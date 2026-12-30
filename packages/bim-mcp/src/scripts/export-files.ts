@@ -171,6 +171,22 @@ async function ensureTargetLoaded(target: string): Promise<void> {
       // Non-fatal: exportTo will report a clear unknown-target error if CAD export is unavailable.
     }
   }
+  if (target === "landxml" || target.endsWith(".landxml")) {
+    try {
+      const modName = "@permitzip/bim-pack-civil";
+      await import(modName);
+    } catch {
+      // Non-fatal: exportTo will report a clear unknown-target error if Civil export is unavailable.
+    }
+  }
+  if (target === "radiance" || target.endsWith(".radiance")) {
+    try {
+      const modName = "@permitzip/bim-pack-electrical";
+      await import(modName);
+    } catch {
+      // Non-fatal: exportTo will report a clear unknown-target error if Electrical export is unavailable.
+    }
+  }
 }
 
 const isPdfRequest = (req: ScriptExportRequest) => !req.render && (req.scope.kind === "sheets" || req.target === "pdf");
@@ -194,7 +210,7 @@ function sharedProjection(model: ModelState): () => ModelState {
 }
 
 /**
- * The first request its format can never write (IFC of one level), in words
+ * The first request its format can never write (IFC of one sheet), in words
  * that name it; null when every one can be tried. Reads each format's own
  * `scopes` and builds nothing, so a preview can refuse the request before
  * anyone approves an edit, and a batch before its first file (#1958).
@@ -302,6 +318,7 @@ export async function exportScriptRequests(
     scope: toKernelScope(req.scope),
     ...(req.fileName !== undefined ? { fileName: req.fileName } : {}),
     options: {
+      ...(req.options ?? {}),
       ...(req.schema !== undefined ? { schema: req.schema } : {}),
       ...(req.include4d === true ? { include4d: true } : {}),
       ...(req.recordEvidenceIds !== undefined ? { recordEvidenceIds: req.recordEvidenceIds } : {}),

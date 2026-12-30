@@ -18,6 +18,8 @@ const conductorSchema = z.object({
   sets: z.number().int().min(1).max(20),
   phaseSize: key(12),
   neutralSize: key(12).optional(),
+  /** Explicit phase-only inventory. A blank neutral size alone is inconclusive. */
+  neutralCount: z.literal(0).optional(),
   groundSize: key(12).optional(),
   material: z.enum(CONDUCTOR_MATERIALS),
 });
@@ -53,6 +55,9 @@ export const feederTypeSchema = z.object({
       cite: z.array(text(160)).max(16),
     })
     .optional(),
+}).refine(({ conductors, poles }) => conductors.neutralCount !== 0 || (poles > 1 && conductors.neutralSize === undefined), {
+  path: ["conductors", "neutralCount"],
+  message: "Use zero neutrals only for a two- or three-pole type without a neutral size.",
 });
 export type FeederTypeEntry = z.infer<typeof feederTypeSchema>;
 

@@ -10,7 +10,7 @@ import type { MechanicalAction, MechanicalRibbon } from './mechanical-tab'
 import { useHeatGainColumns } from './heat-gain-column'
 import { useAirPlans } from './use-air-plans'
 import { Button } from '../../ui/button'
-import { THERMAL_LOADS_RAIL_ID } from './thermal-rail'
+import { playbackForView, THERMAL_LOADS_RAIL_ID } from './thermal-rail'
 
 const LOADING = 'The model is still loading.'
 
@@ -102,7 +102,7 @@ export function WorkflowHost({ services, outlet }: WorkflowHostProps): ReactNode
   const equipmentListColumns = useHeatGainColumns(services.projectId)
   const { openViewRail } = services
   usePublishWorkflow(outlet, {
-    data: { ribbon, autoTab: null, shared: { equipmentListColumns } },
+    data: { ribbon, autoTab: null, shared: { equipmentListColumns, playbackForView } },
     viewProperties: (view: ViewElement) => openViewRail && isLiveElement(view) && view.props?.velocityPlayback ? (
       <Button type="button" size="sm" variant="outline" className="w-full whitespace-normal"
         onClick={() => openViewRail(THERMAL_LOADS_RAIL_ID, view.id)}>

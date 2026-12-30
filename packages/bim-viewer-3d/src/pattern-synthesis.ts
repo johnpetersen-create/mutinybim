@@ -195,6 +195,7 @@ export type PatternVariant =
   | "barrel"
   | "leather"
   | "boucle"
+  | "carpet"
   | "foam"
   | "turf"
   | "asphalt"
@@ -812,7 +813,26 @@ export function synthesizePatternBuffers(
     }
 
     case "fabric": {
-      if (variant === "leather") {
+      if (variant === "carpet") {
+        // Low pile. At the default 1500 mm repeat a texel covers several fibres.
+        // Blend short runs of yarn across the nap with finer, irregular tips.
+        sobelStrength = 1.15;
+        normalScale = 0.55;
+        for (let y = 0; y < size; y++) {
+          const v = y / size;
+          for (let x = 0; x < size; x++) {
+            const u = x / size;
+            const yarn = periodicNoise(u, v, 224, 56, 829) - 0.5;
+            const tip = periodicNoise(u, v, 336, 288, 839) - 0.5;
+            const blend = periodicNoise(u, v, 35, 19, 853) - 0.5;
+            const shade = yarn * 32 + tip * 42 + blend * 16;
+            const h = 128 + tip * 46 + yarn * 14;
+            const rough = 242 - tip * 18;
+            const occ = 240 + tip * 28;
+            setPixel(y * size + x, br + shade + blend * 5, bg + shade, bb + shade - blend * 5, h, rough, occ);
+          }
+        }
+      } else if (variant === "leather") {
         sobelStrength = 1.45;
         normalScale = 0.85;
         for (let y = 0; y < size; y++) {

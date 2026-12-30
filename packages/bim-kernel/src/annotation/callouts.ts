@@ -630,8 +630,22 @@ function sameViewFloor(a: ReadonlySet<string> | null, b: ReadonlySet<string> | n
   return false;
 }
 
+/** Whether a view currently has a live viewport placed on a live sheet. */
+function isViewPlaced(model: Pick<ModelState, "elements">, index: ReturnType<typeof documentIndex>): (viewId: string) => boolean {
+  return (viewId) => {
+    const vp = viewPlacement(index, viewId);
+    const sheet = vp ? model.elements[vp.sheetId] : undefined;
+    return Boolean(vp && sheet?.kind === "sheet" && !sheet.deleted);
+  };
+}
+
 /** Whether a plan shows a view's reference mark. Null when `rawPlanView` isn't a plan, so it shows none. */
-function planReferenceTest(model: Pick<ModelState, "elements">, rawPlanView: ViewElement, floorOf: ViewFloor): ((v: ViewElement) => boolean) | null {
+function planReferenceTest(
+  model: Pick<ModelState, "elements">,
+  rawPlanView: ViewElement,
+  floorOf: ViewFloor,
+  isPlaced?: (viewId: string) => boolean,
+): ((v: ViewElement) => boolean) | null {
   const planView = resolveViewElement(model.elements, rawPlanView);
   if (planView.viewType !== "floor_plan" && planView.viewType !== "ceiling_plan") return null;
   const cropOn = planView.props?.cropView !== false;
@@ -639,15 +653,17 @@ function planReferenceTest(model: Pick<ModelState, "elements">, rawPlanView: Vie
   const defaultDisc = BUILDING_VIEW_DISCIPLINE;
   const planDisc = planView.props?.discipline ?? defaultDisc;
   const allowedByPlan = planView.props?.showReferenceDisciplines;
+  const hideUnplaced = planView.props?.hideUnplacedMarks === true;
   return (v) => {
     if (v.deleted || (v.viewType !== "section" && v.viewType !== "elevation")) return false;
     const cut = v.props?.section;
     if (!cut) return false;
     if (cut.markOnSourceOnly && cut.referencingViewId !== planView.id) return false;
+    if (hideUnplaced && isPlaced && !isPlaced(v.id)) return false;
     if (!sameViewFloor(floorOf(planView), floorOf(v))) return false;
-    // Discipline reference filtering: a vertical view can scope which plan disciplines show its callout,
-    // and a plan can scope which vertical view disciplines it displays.
-    if (cut.showInDisciplines && cut.showInDisciplines.length > 0 && !disciplineListCovers(cut.showInDisciplines, planDisc)) return false;
+    // Discipline reference filtering: a vertical view can scope which plan disciplines show its callout
+    // (absent or ["all"]: every plan; []: none), and a plan can scope which vertical view disciplines it displays.
+    if (cut.showInDisciplines !== undefined && !disciplineListCovers(cut.showInDisciplines, planDisc)) return false;
     if (allowedByPlan) {
       const viewDisc = resolveViewElement(model.elements, v).props?.discipline ?? defaultDisc;
       if (!disciplineListCovers(allowedByPlan, viewDisc)) return false;
@@ -687,8 +703,9 @@ function markTestIn(model: Pick<ModelState, "elements" | "connections">): (plan:
  * two views' lists take in. Printing, picking and the live plan all ask here.
  */
 export function planReferenceViews(model: Pick<ModelState, "elements" | "connections">, rawPlanView: ViewElement): ViewElement[] {
-  const shows = planReferenceTest(model, rawPlanView, viewFloors(model));
-  return shows ? documentIndex(model).views.filter(shows) : [];
+  const index = documentIndex(model);
+  const shows = planReferenceTest(model, rawPlanView, viewFloors(model), isViewPlaced(model, index));
+  return shows ? index.views.filter(shows) : [];
 }
 
 export interface ReferencingSheet {
@@ -739,11 +756,12 @@ export function referencingSheet(model: Pick<ModelState, "elements" | "connectio
   if (shown) {
     // Ask each plan about this one view. Listing every plan's marks here made a sheet cost plans x sections.
     const floorOf = viewFloors(model);
+    const placed = isViewPlaced(model, index);
     for (const candidate of index.views) {
       if (candidate.deleted || (candidate.viewType !== "floor_plan" && candidate.viewType !== "ceiling_plan")) continue;
       const hit = sheetOf(candidate.id);
       if (!hit) continue;
-      if (planReferenceTest(model, candidate, floorOf)?.(shown)) {
+      if (planReferenceTest(model, candidate, floorOf, placed)?.(shown)) {
         if (hit.sheetId !== ownSheetId) return hit;
         if (!fallback) fallback = hit;
       }

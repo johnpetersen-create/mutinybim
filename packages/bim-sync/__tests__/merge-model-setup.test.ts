@@ -7,9 +7,9 @@
  * Fails on the previous code: a branch-to-branch merge with both was always refused, a rebase warned about a problem
  * that wasn't there, and a merge into Main told people to add what the branch was already adding.
  */
-import { DEFAULT_SETTINGS, DISCIPLINE_POINT, installModelSetupHost, landMergePart, mergeDependencies, withUpgradePolicy, type BimElement, type Command, type DisciplineDef, type MergeApprovalRecord, type ModelSettings, type ModelState, type Revision } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, DISCIPLINE_POINT, installModelSetupHost, landMergePart, mergeDependencies, planCommit, withUpgradePolicy, type BimElement, type Command, type DisciplineDef, type MergeApprovalRecord, type ModelSettings, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { bindModelPacks, contribute, definePack, PackSet, unbindModelPacks, type PackPin } from "@permitzip/bim-kernel/packs";
-import { applyMerge, InMemoryBranchHost, previewMerge, sequencerLander, type ApprovalSnapshot, type MergeApprovalSource, type MergeSides } from "../src";
+import { applyMerge, InMemoryBranchHost, InMemoryCommitStore, previewMerge, requireInstalledAddOns, Sequencer, sequencerLander, type ApprovalSnapshot, type MergeApprovalSource, type MergeSides, type ModelSetupGate } from "../src";
 import { attach, avery, expectAnswer, settle, type Attached } from "./support/b8-branch-host";
 
 const ELEVATORS: DisciplineDef = { id: "vt.elevators", label: "Elevators", display: { colour: "#0f766e" } };
@@ -36,13 +36,13 @@ const pin: Command = { type: "pin_firm_discipline", discipline: LOW_VOLTAGE };
 const switchOn: Command = { type: "set_model_addon", packId: "vt", version: "1.0.0", on: true };
 const view = (viewId: string, discipline: string): Command => ({ type: "create_view", viewId, name: `Plan ${viewId}`, viewType: "floor_plan", props: { level: "L1", scale: 48, discipline } });
 
-async function project(branches: number, before: readonly Command[] = [], settings: ModelSettings = DEFAULT_SETTINGS) {
+async function project(branches: number, before: readonly Command[] = [], settings: ModelSettings = DEFAULT_SETTINGS, modelSetupGate?: ModelSetupGate) {
   let sidesNow: (() => Promise<MergeSides>) | undefined;
   const empty: ModelState = { modelId: "site-1", revision: 0 as Revision, elements: {}, connections: [], settings };
   const host = await InMemoryBranchHost.start(empty, {}, (session) => {
     sidesNow = session.sides;
     return async (msg) => ({ type: "merge_refused", requestId: msg.requestId, message: "unused" });
-  });
+  }, modelSetupGate ? { modelSetupGate } : {});
   const main = attach(host.main.hub, avery, "main", { modelId: "site-1" });
   await settle();
   const send = async (to: Attached, ...commands: readonly Command[]) => {
@@ -196,4 +196,51 @@ describe("work filed under an add-on the branch's model settings turn on", () =>
     expect(landed.ok ? landed.model.elements.v?.partition?.discipline : landed.error.message).toBe("vt.elevators");
     expect(() => land()).toThrow(/comes from the vt add-on/);
   });
+});
+
+it("refuses an undo that would expose an unavailable settings pin before publishing it", async () => {
+  const modelId = "restore-add-on";
+  const settings = { ...DEFAULT_SETTINGS, packs: [{ id: "vt", version: "1.0.0" }] };
+  const empty: ModelState = { modelId, revision: 0 as Revision, elements: {}, connections: [], settings };
+  const turnOff = withUpgradePolicy(() => true, () => planCommit(empty, [], {
+    idempotencyKey: "vt-switch-off", baseRevision: empty.revision, actor: avery,
+    command: { type: "set_model_addon", packId: "vt", version: "1.0.0", on: false },
+  }));
+  if (!turnOff.ok) throw new Error(turnOff.error.message);
+  const edit = { idempotencyKey: "vt-undo", baseRevision: turnOff.model.revision, actor: avery,
+    command: { type: "undo" as const, revision: turnOff.model.revision } };
+  const serve = async () => {
+    const sequencer = await Sequencer.start(new InMemoryCommitStore(turnOff.model, [turnOff.changeset]));
+    sequencer.setUpgradePolicy(() => true);
+    return sequencer;
+  };
+  const unavailable = requireInstalledAddOns([]);
+  expect(unavailable(turnOff.model)).toBeNull();
+  const strict = await serve();
+  strict.setModelSetupGate(unavailable);
+  const published = jest.fn();
+  strict.onCommit(published);
+  const undo = await strict.submit(edit);
+  expect(undo).toMatchObject({ status: "rejected", error: { code: "undo_refused", message: expect.stringContaining("vt 1.0.0") } });
+  expect(published).not.toHaveBeenCalled();
+  expect(await strict.head()).toEqual(turnOff.model);
+  const installed = await serve();
+  installed.setModelSetupGate(requireInstalledAddOns([VT]));
+  expect(await installed.submit(edit)).toMatchObject({ status: "committed" });
+  const open = await serve();
+  expect(await open.submit(edit)).toMatchObject({ status: "committed" });
+});
+
+it("leaves a copy on its old base when the parent gained an add-on unavailable to that copy", async () => {
+  const requireHere = requireInstalledAddOns([]);
+  const p = await project(1, [], DEFAULT_SETTINGS, (model) => model.modelId === "site-1" ? null : requireHere(model));
+  const [line] = p.lines;
+  if (!line) throw new Error("no branch");
+  const copy = await p.host.open(line.modelId);
+  if (!copy) throw new Error("branch not served");
+  const before = await copy.sequencer.head();
+  await p.send(p.main, switchOn);
+  const answer = expectAnswer(await line.at.client.request({ type: "branch_rebase", resolutions: [] }), "request_refused");
+  expect(answer.reason).toContain("vt 1.0.0");
+  expect(await copy.sequencer.head()).toEqual(before);
 });

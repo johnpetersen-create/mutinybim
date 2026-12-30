@@ -59,6 +59,9 @@ export interface FittingBody {
   readonly faces: Readonly<Record<string, ConnectorFace>>;
   /** How far the body reaches into the element linked at each port (that element's straight piece is cut back by this). */
   readonly takeoffs: Readonly<Record<string, number>>;
+  /** Explicit trapped turn. Distance along the outlet from the virtual intersection
+   * to the crest, and elevation of the crest centreline relative to that intersection. */
+  readonly outletCrest?: { readonly alongMm: number; readonly riseMm: number; readonly invertRiseMm: number };
   /** Elbows and offsets: centreline radius (mm). */
   readonly radiusMm?: number;
   /** Transitions: body length; offsets: length along the run. */

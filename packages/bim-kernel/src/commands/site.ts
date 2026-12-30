@@ -7,11 +7,14 @@ import { GLOBAL_PARTITION } from "../partition";
 import { draftElements } from "../store";
 import {
   DEFAULT_SITE,
+  LEGACY_MAX_SITE_MASSING,
   MAX_SITE_COORD_MM,
+  MAX_SITE_MASSING,
   SITE_BENCHMARK_LIMIT,
   SITE_CRS_FEATURE,
   SITE_ID,
   SITE_IMAGERY_MAX_URI_CHARS,
+  SITE_LARGE_MASSING_FEATURE,
   SITE_LINEAR_UNITS,
   SITE_LOCATION_FEATURE,
   bearingDeg,
@@ -211,7 +214,7 @@ export const siteCommandSchemas = [
           materialId: z.string().min(1).max(120).optional(),
         }),
       )
-      .max(256)
+      .max(MAX_SITE_MASSING)
       .nullable()
       .optional(),
     /** GPU-instanced site visual scatter groups (`null` or `[]` to clear). */
@@ -604,6 +607,13 @@ export function executeSiteCommand(model: ModelState, command: SiteCommand): Exe
         if (command.surroundingMassing === null || (command.surroundingMassing !== undefined && command.surroundingMassing.length === 0)) {
           nextMassing = undefined;
         } else if (command.surroundingMassing !== undefined) {
+          if (command.surroundingMassing.length > LEGACY_MAX_SITE_MASSING && !peerReads(SITE_LARGE_MASSING_FEATURE)) {
+            refuse(
+              "invalid_value",
+              `More than ${LEGACY_MAX_SITE_MASSING} surrounding massing buildings can't be saved yet: the model server, or another page open on this model, is an older version. Try again once it is updated.`,
+              [id],
+            );
+          }
           const seen = new Set<string>();
           nextMassing = command.surroundingMassing.map((m) => {
             if (seen.has(m.id)) refuse("invalid_value", `Duplicate context massing id "${m.id}"`, [id]);

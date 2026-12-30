@@ -55,6 +55,7 @@ What the add-ons let a script read with `ctx.read("<id>", input)`. A read never 
 | `electrical.disconnect_starter` | Local disconnect type for the supply voltage and switch rating |
 | `electrical.element_row_facts` | A circuit's panel, slots and load; the circuit a device is on |
 | `electrical.export_radiance` | Export LBNL Radiance .rad, .ies, and .pts scene files from the model |
+| `electrical.extra_conductors` | Plan extra phase-size conductors on assigned conduit segments |
 | `electrical.feeder_proposal` | The feeder a panel's demand load needs |
 | `electrical.load_inventory` | Recorded panel VA and missing circuit data, without sizing |
 | `electrical.loads` | A panel's connected and demand loads, per phase, and declared simultaneous-load scenarios |

@@ -1,3 +1,4 @@
+import { castInHost } from "./cast-in";
 import { partLabelOf, routingIssues, runLabel, type ModelState, type RunIssue } from "@permitzip/bim-kernel";
 import { withDefaultModelStatePacks } from "@permitzip/bim-kernel/packs";
 import type { Aabb } from "./geometry/convex";
@@ -49,12 +50,14 @@ export interface LintBlock {
   readonly reason?: string;
 }
 
-/** A placed part the coordination rules read as structure (`partBodyRole`): an obstacle that starts no clash pair. */
-function isStructuralPart(model: ModelState, id: string): boolean {
+/** A placed part the coordination rules read as structure or building fabric (`partBodyRole`): an obstacle that starts no clash pair with ours. */
+function isObstaclePart(model: ModelState, id: string): boolean {
   const el = model.elements[id];
   if (el?.kind !== "part") return false;
   const type = model.elements[el.typeId];
-  return type?.kind === "part_type" && partBodyRole(model.elements, el, type) === "structure";
+  if (type?.kind !== "part_type") return false;
+  const role = partBodyRole(model.elements, el, type);
+  return role === "structure" || role === "architecture";
 }
 
 export function blockFinding(f: Finding): LintBlockFinding {
@@ -129,8 +132,10 @@ function lintModelEdit(engine: LintEngine, input: LintEditInput, t0: number): Li
   const obstacleIds = moved.filter((id) => {
     const was = before.elements[id]?.kind;
     const now = after.elements[id]?.kind;
-    // A part in the structure role starts no pair of its own, as a column or beam: the services near it speak, on either side of the edit.
-    return wakesNeighbors(was) || (was !== now && wakesNeighbors(now)) || isStructuralPart(before, id) || isStructuralPart(after, id);
+    // A part read as structure or building fabric starts no pair with ours, as a column or slab: the services near it speak, on either side of the edit.
+    return wakesNeighbors(was) || (was !== now && wakesNeighbors(now)) || isObstaclePart(before, id) || isObstaclePart(after, id)
+      // A sleeve cast into a wall decides whether the pipe through it meets that wall.
+      || castInHost(before.elements[id]) !== undefined || castInHost(after.elements[id]) !== undefined;
   });
   const pairPadMm = Math.max(Math.max(config.soft_clearance_in, config.structure_clearance_in, 1) * 25.4, config.tolerance_in * 25.4 + obstacles.paddingMm);
   const pairObstacleBoxes = obstacleIds.length === moved.length

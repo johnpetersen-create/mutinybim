@@ -5,7 +5,7 @@ import { resolveConnectors } from "../parts";
 import type { BimElement, ElementId, ModelSettings, PartInstance } from "../types";
 import { angleBetween, connectorRunFit, dist3, isPlumbLeg, len3, linkAt, partConnector, segmentAxis, segmentLength3 } from "./geometry";
 import { hostedBranchFitTarget, straightPiece, transitionSeat } from "./fittings/geometry";
-import { shortestStraightMm } from "./pipe/geometry";
+import { shortestStraightMm, trappedTurnIssue } from "./pipe/geometry";
 import { domainHasFamilies, familyMismatch, fittingFamily, missingFittingFamilyOwnerWords, paramIssue } from "./fittings/library";
 import { sizeWidth, sizeHeight, branchFitMessage, systemRules, connectorDomainOf, domainWord, profileSizeIssue, sameSize, sizeFitsDomain, sizeLabel, transitionReason } from "./rules";
 import { isFaceConnection, isBranchTakeoff, orphanedFittingReason } from "./topology";
@@ -343,7 +343,7 @@ function fittingIssues(elements: Elements, el: RunFitting, settings: ModelSettin
     }
     const sizes = el.fittingType === "accessory" && host?.kind === "run_segment" ? [host.size] : el.ports.map((p) => p.size);
     const angleDeg = el.angleDeg ?? el.host?.angleDeg;
-    const why = familyMismatch(family, { fittingType: el.fittingType, domain: el.domain, sizes, systemKind: system.systemKind, ...(angleDeg !== undefined ? { angleDeg } : {}), ...(host?.kind === "run_segment" ? { main: host.size } : {}) });
+    const why = trappedTurnIssue(el, family) ?? familyMismatch(family, { fittingType: el.fittingType, domain: el.domain, sizes, systemKind: system.systemKind, ...(angleDeg !== undefined ? { angleDeg } : {}), ...(host?.kind === "run_segment" ? { main: host.size } : {}) });
     if (why) issues.push({ code: "profile_incompatible", message: why, elementIds: [el.id] });
     const bad = paramIssue(family, el.params);
     if (bad) issues.push({ code: "invalid_value", message: `${family.name}: ${bad}`, elementIds: [el.id] });

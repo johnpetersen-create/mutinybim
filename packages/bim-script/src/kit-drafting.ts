@@ -252,6 +252,8 @@ export interface DraftRegionSpec extends DraftStyleSpec {
   readonly hatch?: HatchPattern;
   /** Ink tone for figure-ground hierarchy: `"ink"` (default black), `"halftone"` (mid-grey), or `"screened"` (light grey). */
   readonly tone?: RegionTone;
+  /** `#rrggbb` hatch line or solid fill colour, independent of the outline `colour`. A halftone/screened `tone` prints grey and Black-only prints monochrome. */
+  readonly fillColour?: string;
   /**
    * Shade of a solid fill (`hatch: "solid"`), 0 black to 1 white; default 0.8 (light grey). `0` is a
    * solid black fill (a black band on a cover sheet, a poché), `0.5` a mid grey. A `tone` other than
@@ -469,6 +471,8 @@ export interface DraftNoteSpec {
   readonly mask?: boolean;
   readonly textStyleId?: string;
   readonly leaders?: readonly DraftLeaderSpec[];
+  /** Element IDs this note speaks for (up to 50). Draws nothing; lint warns if any named element is deleted. */
+  readonly about?: readonly string[];
   readonly id?: string;
 }
 
@@ -495,6 +499,8 @@ export interface DraftEditNoteSpec {
   readonly underline?: boolean;
   /** Turn the paper-white background mask on or off; absent keeps it. */
   readonly mask?: boolean;
+  /** Replace the element IDs this note speaks for (up to 50), or pass `[]` / `null` to clear. Absent keeps the existing list. */
+  readonly about?: readonly string[] | null;
 }
 
 export interface CalloutStackEntry {
@@ -904,7 +910,7 @@ const ARC_TANGENT_OPTIONS = knownOptionKeys<DraftArcTangentSpec>({ ...ITEM_STYLE
 const CIRCLE_OPTIONS = knownOptionKeys<DraftCircleSpec>({ ...ITEM_STYLE, view: true, center: true, radius: true, id: true });
 const SPLINE_OPTIONS = knownOptionKeys<DraftSplineSpec>({ ...ITEM_STYLE, view: true, points: true, closed: true, id: true });
 const REGION_OPTIONS = knownOptionKeys<DraftRegionSpec>({
-  ...ITEM_STYLE, view: true, points: true, rect: true, hatch: true, grey: true, masking: true, boundary: true, spacing: true, id: true,
+  ...ITEM_STYLE, view: true, points: true, rect: true, hatch: true, fillColour: true, grey: true, masking: true, boundary: true, spacing: true, id: true,
 });
 const COMPONENT_OPTIONS = knownOptionKeys<DraftComponentSpec>({
   ...ITEM_STYLE, view: true, symbol: true, at: true, width: true, height: true, rotationDeg: true, mirror: true, options: true, id: true,
@@ -923,12 +929,12 @@ const BATT_OPTIONS = knownOptionKeys<DraftBattSpec>({ ...ITEM_STYLE, view: true,
 const BREAK_LINE_OPTIONS = knownOptionKeys<DraftBreakLineSpec>({ ...ITEM_STYLE, view: true, from: true, to: true, maskSide: true, maskDepth: true, id: true });
 const NOTE_OPTIONS = knownOptionKeys<DraftNoteSpec>({
   view: true, at: true, text: true, paragraphs: true, width: true, textHeight: true, align: true, bold: true, italic: true, underline: true,
-  mask: true, textStyleId: true, leaders: true, id: true,
+  mask: true, textStyleId: true, leaders: true, about: true, id: true,
 });
 const LEADER_OPTIONS = knownOptionKeys<DraftLeaderSpec>({ to: true, elbow: true, arrow: true, route: true });
 const EDIT_NOTE_OPTIONS = knownOptionKeys<DraftEditNoteSpec>({
   note: true, text: true, paragraphs: true, replace: true, append: true, insertAt: true, removeParagraphs: true, textHeight: true,
-  align: true, bold: true, italic: true, underline: true, mask: true,
+  align: true, bold: true, italic: true, underline: true, mask: true, about: true,
 });
 const DETAIL_TITLE_OPTIONS = knownOptionKeys<DraftDetailTitleSpec>({
   view: true, at: true, title: true, subtitle: true, width: true, ruleLength: true, textHeight: true, underline: true, id: true,
@@ -1209,6 +1215,12 @@ export const drafting = {
       if (spec.masking) throw new ScriptRunError("drafting.region: a masking region is always white; drop grey, or drop masking for a solid fill.");
       if ((spec.hatch ?? "diagonal") !== "solid") throw new ScriptRunError(`drafting.region: grey shades a solid fill; set hatch: "solid" (the hatch is "${spec.hatch ?? "diagonal"}").`);
     }
+    if (spec.fillColour !== undefined) {
+      if (typeof spec.fillColour !== "string" || !/^#[0-9a-f]{6}$/i.test(spec.fillColour)) {
+        throw new ScriptRunError(`drafting.region: fillColour must be a 6-digit hex colour such as "#dc2626"; got ${String(spec.fillColour)}.`);
+      }
+      if (spec.masking) throw new ScriptRunError("drafting.region: a masking region is always white; drop fillColour, or drop masking for a coloured fill.");
+    }
     const itemId = spec.id ?? ctx.id("reg");
     const spacingMm = spec.spacing ? mm(spec.spacing, "region.spacing") : undefined;
     ctx.edit({
@@ -1219,15 +1231,16 @@ export const drafting = {
       points: pts,
       // A styled region that states no fill of its own takes the style's: writing the default diagonal hatch here
       // would be the item's own choice, and the item's own choice wins over the style.
-      ...(spec.style && !spec.masking && !spec.hatch && !spec.tone && spec.grey === undefined && spec.boundary === undefined && spacingMm === undefined
+      ...(spec.style && !spec.masking && !spec.hatch && !spec.tone && spec.fillColour === undefined && spec.grey === undefined && spec.boundary === undefined && spacingMm === undefined
         ? {}
         : {
             fill: {
               pattern: spec.masking ? "solid" : (spec.hatch ?? "diagonal"),
-              // A styled region that sets only its boundary, tone or spacing still takes the style's fill and pattern.
+              // A styled region that sets only its boundary, tone, fillColour or spacing still takes the style's fill and pattern.
               ...(spec.style && !spec.masking && !spec.hatch ? { fromStyle: true as const } : {}),
               ...(spec.masking ? { masking: true } : {}),
               ...(spec.tone ? { tone: spec.tone } : {}),
+              ...(spec.fillColour !== undefined ? { colour: spec.fillColour } : {}),
               ...(spec.grey !== undefined ? { grey: spec.grey } : {}),
               ...(spec.boundary !== undefined ? { boundary: spec.boundary } : {}),
               ...(spacingMm !== undefined ? { spacingMm } : {}),
@@ -1542,6 +1555,7 @@ export const drafting = {
       ...(mask ? { mask: true } : {}),
       ...(spec.textStyleId ? { textStyleId: spec.textStyleId } : {}),
       ...(leaders && leaders.length > 0 ? { leaders } : {}),
+      ...(spec.about && spec.about.length > 0 ? { aboutElementIds: [...spec.about] } : {}),
     });
     return itemId;
   },
@@ -1603,6 +1617,7 @@ export const drafting = {
       ...(appendParagraphs ? { appendParagraphs } : {}),
       ...(spec.textHeight ? { textSize: mm(spec.textHeight, "editNote.textHeight") } : {}),
       ...(spec.mask !== undefined ? { mask: spec.mask } : {}),
+      ...(spec.about !== undefined ? { aboutElementIds: spec.about === null ? null : [...spec.about] } : {}),
     });
   },
 

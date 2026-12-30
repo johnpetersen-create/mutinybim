@@ -1,10 +1,12 @@
 import { isReadonlyArray } from "./is-readonly-array";
 import { sha256HexOf } from "./authorship/canonical";
 import { canonicalJson } from "./canonical";
-import type {
-  SiteContextMassing,
-  SiteElement,
-  SiteImageryDrape,
+import {
+  LEGACY_MAX_SITE_MASSING,
+  MAX_SITE_MASSING,
+  type SiteContextMassing,
+  type SiteElement,
+  type SiteImageryDrape,
 } from "./site";
 import type { Vec2 } from "./types";
 
@@ -123,7 +125,166 @@ export function isSiteContextPreviewOnly(bundle: { readonly provider?: unknown; 
 }
 
 const FETCHED_PREFIX = "ctx-mass:fetch:v1:";
-const MAX_SITE_MASSING = 256; // set_site_visual_context.surroundingMassing
+/** Distance from site origin (mm) within which surrounding massing keeps full polygon detail (150 m). */
+export const MASSING_LOD_NEAR_MM = 150_000;
+/** Distance from site origin (mm) beyond which surrounding massing simplifies to an oriented 4-corner box (400 m). */
+export const MASSING_LOD_MID_MM = 400_000;
+/** Vertex simplification tolerance (mm) for mid-distance massing rings (150 m–400 m). */
+export const MASSING_LOD_MID_TOLERANCE_MM = 1_500;
+
+/** Oriented minimum-area 2D bounding box of a building footprint ring, in model mm. */
+export interface OrientedMassingBox {
+  readonly centerX: number;
+  readonly centerY: number;
+  readonly widthMm: number;
+  readonly depthMm: number;
+  readonly angleRad: number;
+  readonly corners: readonly Vec2[];
+}
+
+/**
+ * Computes a tight 4-corner oriented bounding box for a footprint ring by
+ * testing each edge's heading and picking the minimum-area enclosing rectangle.
+ * Shared by distant-massing LOD ingestion and 3D viewer InstancedMesh transforms.
+ */
+export function orientedMassingBox(outline: readonly Vec2[]): OrientedMassingBox | null {
+  if (outline.length < 3) return null;
+  let bestArea = Infinity;
+  let best: OrientedMassingBox | null = null;
+  const n = outline.length;
+  for (let i = 0; i < n; i += 1) {
+    const a = outline[i];
+    const b = outline[(i + 1) % n];
+    if (!a || !b) continue;
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const len = Math.hypot(dx, dy);
+    if (len < 1e-3) continue;
+    const ux = dx / len;
+    const uy = dy / len;
+    const vx = -uy;
+    const vy = ux;
+    let minU = Infinity;
+    let maxU = -Infinity;
+    let minV = Infinity;
+    let maxV = -Infinity;
+    for (const p of outline) {
+      const u = p.x * ux + p.y * uy;
+      const v = p.x * vx + p.y * vy;
+      if (u < minU) minU = u;
+      if (u > maxU) maxU = u;
+      if (v < minV) minV = v;
+      if (v > maxV) maxV = v;
+    }
+    const widthMm = maxU - minU;
+    const depthMm = maxV - minV;
+    if (widthMm < 1 || depthMm < 1) continue;
+    const area = widthMm * depthMm;
+    if (area < bestArea) {
+      bestArea = area;
+      const midU = (minU + maxU) / 2;
+      const midV = (minV + maxV) / 2;
+      const centerX = midU * ux + midV * vx;
+      const centerY = midU * uy + midV * vy;
+      const hw = widthMm / 2;
+      const hd = depthMm / 2;
+      const corner = (su: number, sv: number): Vec2 => ({
+        x: roundMm(centerX + su * ux + sv * vx),
+        y: roundMm(centerY + su * uy + sv * vy),
+      });
+      best = {
+        centerX,
+        centerY,
+        widthMm,
+        depthMm,
+        angleRad: Math.atan2(uy, ux),
+        corners: [corner(-hw, -hd), corner(hw, -hd), corner(hw, hd), corner(-hw, hd)],
+      };
+    }
+  }
+  return best;
+}
+
+function pointSegDist(p: Vec2, a: Vec2, b: Vec2): number {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq < 1e-6) return Math.hypot(p.x - a.x, p.y - a.y);
+  const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / lenSq));
+  return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
+}
+
+function simplifyOpenPolyline(pts: readonly Vec2[], tolMm: number): Vec2[] {
+  if (pts.length <= 2) return [...pts];
+  const first = pts[0];
+  const last = pts[pts.length - 1];
+  if (!first || !last) return [...pts];
+  let maxDist = -1;
+  let split = -1;
+  for (let i = 1; i < pts.length - 1; i += 1) {
+    const p = pts[i];
+    if (!p) continue;
+    const d = pointSegDist(p, first, last);
+    if (d > maxDist) {
+      maxDist = d;
+      split = i;
+    }
+  }
+  if (maxDist > tolMm && split > 0) {
+    const left = simplifyOpenPolyline(pts.slice(0, split + 1), tolMm);
+    const right = simplifyOpenPolyline(pts.slice(split), tolMm);
+    return [...left.slice(0, -1), ...right];
+  }
+  return [first, last];
+}
+
+function simplifyClosedRing(ring: readonly Vec2[], tolMm: number): readonly Vec2[] {
+  if (ring.length <= 4) return ring;
+  let bestA = 0;
+  let bestB = Math.floor(ring.length / 2);
+  let bestDist = -1;
+  for (let i = 0; i < ring.length; i += 1) {
+    const a = ring[i];
+    if (!a) continue;
+    for (let j = i + 1; j < ring.length; j += 1) {
+      const b = ring[j];
+      if (!b) continue;
+      const d = (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
+      if (d > bestDist) {
+        bestDist = d;
+        bestA = i;
+        bestB = j;
+      }
+    }
+  }
+  const arc1 = ring.slice(bestA, bestB + 1);
+  const arc2 = [...ring.slice(bestB), ...ring.slice(0, bestA + 1)];
+  const s1 = simplifyOpenPolyline(arc1, tolMm);
+  const s2 = simplifyOpenPolyline(arc2, tolMm);
+  const merged = [...s1.slice(0, -1), ...s2.slice(0, -1)];
+  return merged.length >= 3 ? merged : ring;
+}
+
+/**
+ * Distance-based footprint level of detail:
+ * - <= nearMm (150 m): full footprint preserved;
+ * - nearMm..midMm (150–400 m): Ramer–Douglas–Peucker simplified ring;
+ * - > midMm (> 400 m): 4-corner oriented bounding box.
+ */
+export function simplifySiteMassingOutline(
+  outline: readonly Vec2[],
+  distFromOriginMm: number,
+  opts?: { readonly nearMm?: number; readonly midMm?: number; readonly midToleranceMm?: number },
+): readonly Vec2[] {
+  const nearMm = opts?.nearMm ?? MASSING_LOD_NEAR_MM;
+  const midMm = opts?.midMm ?? MASSING_LOD_MID_MM;
+  const tolMm = opts?.midToleranceMm ?? MASSING_LOD_MID_TOLERANCE_MM;
+  if (outline.length <= 4 || distFromOriginMm <= nearMm) return outline;
+  if (distFromOriginMm > midMm) {
+    return orientedMassingBox(outline)?.corners ?? outline;
+  }
+  return simplifyClosedRing(outline, tolMm);
+}
 
 /** Only ids explicitly created for a fetched layer can be removed by its next refresh. */
 export function isFetchedSiteMassingId(id: string): boolean {
@@ -199,10 +360,12 @@ export interface IngestMassingGeoJsonOptions {
   readonly defaultHeightMm?: number;
   /** Assumed floor-to-floor height when only `building:levels` / `levels` is present (mm, default 3600). */
   readonly floorHeightMm?: number;
-  /** Maximum number of footprints retained, ordered nearest-first (default 250). */
+  /** Maximum number of footprints retained, ordered nearest-first (default 250, up to 2000). */
   readonly maxFootprints?: number;
   /** Exclude footprints whose centroid is closer than this radius to the site origin (mm, default 0). */
   readonly excludeRadiusMm?: number;
+  /** Simplify distant footprints by distance from origin (default true when importing > 256 buildings, false to preserve exact rings). */
+  readonly lod?: boolean;
   /** Optional default registered material id for ingested massing blocks. */
   readonly defaultMaterialId?: string;
   /** Optional ID prefix (default `"ctx-mass"`). */
@@ -624,7 +787,7 @@ export function prepareSiteMassingImport(
 ): { readonly massing: readonly SiteContextMassing[]; readonly sources: readonly SiteMassingSource[] } {
   const defaultHeightMm = opts?.defaultHeightMm ?? 9000;
   const floorHeightMm = opts?.floorHeightMm ?? 3600;
-  const maxFootprints = Math.max(1, Math.min(2000, opts?.maxFootprints ?? 250));
+  const maxFootprints = Math.max(1, Math.min(MAX_SITE_MASSING, opts?.maxFootprints ?? 250));
   const excludeRadiusMm = Math.max(0, opts?.excludeRadiusMm ?? 0);
   const prefix = opts?.idPrefix ?? "ctx-mass";
   if (isFetchedSiteMassingId(prefix)) throw new Error(`The ${FETCHED_PREFIX} prefix is reserved for fetched site context.`);
@@ -754,9 +917,17 @@ export function prepareSiteMassingImport(
 
   candidates.sort((a, b) => a.distMm - b.distMm || a.massing.id.localeCompare(b.massing.id));
   const selected = candidates.slice(0, maxFootprints);
+  const applyLod = opts?.lod === true || (opts?.lod !== false && selected.length > LEGACY_MAX_SITE_MASSING);
   const sources = new Set<SiteMassingSource>();
   for (const item of selected) if (item.source) sources.add(item.source);
-  return { massing: selected.map((c) => c.massing), sources: [...sources] };
+  return {
+    massing: selected.map((c) => {
+      if (!applyLod) return c.massing;
+      const simplified = simplifySiteMassingOutline(c.massing.outline, c.distMm);
+      return simplified === c.massing.outline ? c.massing : { ...c.massing, outline: simplified };
+    }),
+    sources: [...sources],
+  };
 }
 
 /**

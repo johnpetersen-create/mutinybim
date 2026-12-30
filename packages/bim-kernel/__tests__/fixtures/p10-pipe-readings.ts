@@ -69,3 +69,29 @@ export function pipeReadings(model: ModelState): { readonly elements: Readonly<R
     .sort();
   return { elements: out, issues };
 }
+
+/** Keep the round 9 files intact. Only five inline returns in the product
+ * sample change surface. Their joint, takeoffs and laying length still match.
+ * Four quarter circles of eight intervals, two verticals and both end rings
+ * give 35 rings at 32 samples each. Symmetry fixes the absolute coordinate sum
+ * at 1120 (x + y) + 938.0006570634353 OD for these level returns at z = 0. */
+export function expectedPipeReadings(scenario: string, model: ModelState, stored: Readonly<Record<string, PipeReading>>): Readonly<Record<string, PipeReading>> {
+  if (scenario !== "pipe-every-product") return stored;
+  const expected = { ...stored };
+  for (const [id, radius, prior, sum] of [
+    ["f-6-15", 57.15, 29056388.997, 203387213.475],
+    ["f-7-15", 44.45, 32252746.998, 225763388.258],
+    ["f-8-15", 80.01, 35462944.596, 248230098.865],
+    ["f-9-15", 80.01, 38662944.596, 270630098.865],
+    ["f-12-27", 30.163, 55928649.748, 391496584.890],
+  ] as const) {
+    expect(model.elements[id]).toMatchObject({ kind: "run_fitting", family: "dwv.p_trap", fittingType: "accessory" });
+    const old = stored[id];
+    expect(old).toMatchObject({
+      hubRadii: id === "f-12-27" ? [30.163, 30.162, 30.162, 30.163, 30.163] : Array.from({ length: 5 }, () => radius),
+      meshVertices: 160, meshSum: prior,
+    });
+    expected[id] = { ...old, hubRadii: Array.from({ length: 35 }, () => radius), meshVertices: 1120, meshSum: sum };
+  }
+  return expected;
+}

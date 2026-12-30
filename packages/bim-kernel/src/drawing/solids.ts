@@ -15,9 +15,9 @@ import { placedGeometry, placedIntakePrimitives } from "../part-placed";
 import { mountBox, mountedPositions } from "../part-mount";
 import { isFaceConnection } from "../routing/topology";
 import { flexRings } from "../routing/flex-path";
-import { faceOpeningMesh } from "../routing/fittings/face-openings";
+import { faceOpeningMesh, interruptedPipeSpans } from "../routing/fittings/face-openings";
 import { cutsStraightEnd, drawsLibraryBody, fittingBody, openSectionTubes, loftRim, segmentRings, straightPiece, widthAxisFor, type Ring } from "../routing/fittings/geometry";
-import { len3, p3, scale3, sub3, unit3 } from "../routing/geometry";
+import { add3, len3, p3, scale3, sub3, unit3 } from "../routing/geometry";
 import { drawnWidth } from "../routing/pipe/geometry";
 import { surfaceGroupOfPart, shapeMaterial, surfaceGroupOfClassPart, surfaceGroupOfShape, type SurfacePiece } from "../materials/surface";
 import { elementDrawsJoints, elementViewCategory } from "../categories/element";
@@ -247,7 +247,12 @@ export function elementSolid(model: ModelState, el: BimElement, floorMm: number,
       const rings = el.domain === "duct" ? segmentRings(model.elements, el) : null;
       const end0 = rings ? { ...rings.start, center: s } : sizeRing(s, along, el.size);
       const end1 = rings ? { ...rings.end, center: e } : sizeRing(e, along, el.size);
+      const spans = purpose === "display" ? interruptedPipeSpans(model.elements, el) : null;
       const pieces = piece && piece.lengthMm <= 0 ? []
+        : spans ? spans.map(([start, end]) => {
+          const axis = unit3(along);
+          return loft({ ...end0, center: add3(a, scale3(axis, start)) }, { ...end1, center: add3(a, scale3(axis, end)) }, true, true);
+        })
         : el.domain === "profile" && el.size.shape === "rect" && el.size.openWallMm !== undefined
           ? openSectionTubes([{ rings: [end0, end1], faceted: true }], el.size).flatMap(({ rings: [from, to] }) =>
             from && to ? [loft(from, to, true, true)] : [])
@@ -585,7 +590,7 @@ export function viewSolid3d(model: ModelState, el: BimElement, floorMm: number, 
   if (el.kind === "run_fitting" && isFaceConnection(model.elements, el)) return null;
   const own = elementSolid(model, el, floorMm, "display", standing, detail);
   const solid = own && drawnSolid(own);
-  if (solid && el.kind === "run_segment" && el.branches.length) {
+  if (solid && el.kind === "run_segment") {
     const cut = faceOpeningMesh(model.elements, el, { floorMm: levelElevation(model, el.levelId) });
     if (cut) {
       const positions = Float64Array.from(cut.positions);

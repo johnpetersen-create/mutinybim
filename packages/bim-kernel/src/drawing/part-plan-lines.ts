@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { partModelReady } from "../part-model/engine";
 import type { DetailLevel } from "../part-model/schema";
 import type { ModelState, PartInstance } from "../types";
 import type { WorldMesh } from "./mesh-projection";
@@ -61,9 +62,15 @@ function* ownVisibleEdges(solid: ElementSolid, projector: Projector): Generator<
  * them against other objects, at the new crop, rotation, scale and pen. Before
  * the geometry engine is loaded the body is plain boxes and cylinders, as 3D
  * views and sections draw it then. */
-export function drawPartModelPlan(model: ModelState, part: PartInstance, line: LineFn, detail: DetailLevel, scale: number): void {
+export function drawPartModelPlan(model: ModelState, part: PartInstance, line: LineFn, detail: DetailLevel, scale: number, missingPlanParts?: string[], noHiddenLines = false): void {
+  // Proof skips edge projection but must report exactly the same missing bodies as print.
+  const type = missingPlanParts ? model.elements[part.typeId] : undefined;
+  const needsBody = type?.kind === "part_type" && type.definition.model && type.definition.geometry.length === 0 && !partModelReady(type.definition);
+  if (noHiddenLines && !needsBody) return;
+  // A simple extrusion can still produce a mesh without the full geometry engine.
   const solid = elementSolid(model, part, 0, "display", undefined, detail);
-  if (!solid) return;
+  if (needsBody && !solid?.mesh) missingPlanParts?.push(part.id);
+  if (noHiddenLines || !solid) return;
   const projector = atDrawingScale(planProjector(false), scale, detail);
   if (!solid.mesh) {
     for (const { a, b } of ownVisibleEdges(solid, projector)) line({ x: a.u, y: a.v }, { x: b.u, y: b.v }, "medium");

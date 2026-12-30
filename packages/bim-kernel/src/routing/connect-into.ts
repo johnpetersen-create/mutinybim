@@ -21,6 +21,7 @@ import { planDistanceToRun, runsNear } from "./run-index";
 import { gripRoutesDomain } from "./commands";
 import { RUN_DOMAINS, type MepSystem, type RunFitting, type RunPoint, type RunSegment, type RunSize } from "./types";
 import { serviceBranchesFrom } from "./service-branch";
+import { runHeightIssue, runHeightSchema } from "./run-height";
 import { partLabelOf, runLabel } from "./validate";
 import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
@@ -66,7 +67,7 @@ export const connectIntoCommandSchemas = [
     points: z.array(z.object({
       x: z.number().finite(),
       y: z.number().finite(),
-      elevationMm: z.number().finite().min(-30_000).max(30_000).optional(),
+      elevationMm: runHeightSchema.optional(),
     }).strict()).min(1).max(MAX_CONNECT_INTO_POINTS).optional(),
     /** New ids start with this (a retried request builds the same elements). */
     idPrefix: z.string().min(1).max(80),
@@ -589,15 +590,16 @@ function described(after: ModelState, prefix: string): Pick<ConnectIntoSourcePla
 }
 
 /** Why drawn points can't be followed as asked, in words; null when they can. */
-function drawnRefusal(request: ConnectInto): string | null {
+function drawnRefusal(model: ModelState, request: ConnectInto): string | null {
   const points = request.points ?? [];
   if (request.from.length !== 1) return "A drawn path joins one end: give one end in from for each path";
   if (request.into === "nearest") return "A drawn path joins the run it is drawn to: name that run in into, not nearest";
   if (points.length === 0) return "A drawn path needs at least one point; leave points out to let the connection find its own way";
   if (points.length > MAX_CONNECT_INTO_POINTS) return `A drawn path takes at most ${MAX_CONNECT_INTO_POINTS} points`;
   if (points.some((p) => !Number.isFinite(p.x) || !Number.isFinite(p.y) || (p.elevationMm !== undefined && !Number.isFinite(p.elevationMm)))) return "Every drawn point needs a finite x and y (and height, when given)";
-  if (points.some((p) => p.elevationMm !== undefined && Math.abs(p.elevationMm) > 30_000)) return "Drawn heights must be within 30 m of the host level";
-  return null;
+  // Drawn heights are above the level of the run they join.
+  const host = model.elements[request.into];
+  return host?.kind === "run_segment" ? runHeightIssue(model, host.levelId, points.map((p) => p.elevationMm)) : null;
 }
 
 function planWith(model: ModelState, request: ConnectInto, exec: Execute): { readonly plan: ConnectIntoPlan; readonly chain: Chain } {
@@ -615,7 +617,7 @@ function planWith(model: ModelState, request: ConnectInto, exec: Execute): { rea
       sources.push({ source, refused: end.words, missing: [asElementId(end.missing)] });
       return;
     }
-    const drawnWhy = request.points ? drawnRefusal(request) : null;
+    const drawnWhy = request.points ? drawnRefusal(chain.current, request) : null;
     if (drawnWhy !== null) {
       sources.push({ source, refused: drawnWhy });
       return;

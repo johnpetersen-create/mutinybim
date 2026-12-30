@@ -20,7 +20,7 @@ function open(...setup: kernel.Command[]) {
     const done = save(command)
     return done.ok ? { ok: true, request: { idempotencyKey: `k${++sent}` } } : done
   }
-  Object.assign(session, { kernel, client: { view: () => model, branch: () => null, serverProtocolOf: () => null, submit } })
+  Object.assign(session, { kernel, client: { view: () => model, branch: () => null, serverProtocolOf: () => null, saveState: () => ({ pending: 0, retrying: 0, message: null }), unfoundSaves: () => [], submit } })
   return { session, get: (id: string) => model.elements[id], put: (el: kernel.BimElement) => { model = { ...model, elements: { ...model.elements, [el.id]: el } } } }
 }
 

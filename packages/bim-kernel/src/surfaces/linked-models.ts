@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { BimElement } from "../types";
 import type { LinkedSurfaceElement, LinkedSurfaceSource } from "./surfaces-at";
+import { recordsOfKinds } from "../store";
 import { storedFields } from "../stored-record";
 
 export type LinkedOpeningKind = "door" | "window" | "opening";
@@ -106,8 +107,7 @@ export function summarizeLinkedModels(
       levels.add(storey);
     }
   }
-  for (const el of Object.values(elements)) {
-    if (!el) continue;
+  for (const el of recordsOfKinds(elements, ["level", "view", "reference_model", "linked_model"])) {
     if (el.kind === "level") {
       if (el.source?.referenceId) remember(el.source.referenceId, el.source.storeyId || el.id);
       if (el.linkedStoreys) {

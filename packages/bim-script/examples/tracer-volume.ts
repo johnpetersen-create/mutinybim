@@ -40,6 +40,18 @@ export default defineScript({
         thermal.encodeTracerRuns([3, 4, 2, 2, 3, 4, 5]),
       ],
     });
+    thermal.setTracerPassages(ctx, plan, {
+      runId: grid.runId, watchedIds: [spaceId], method: "Synthetic section order test",
+      routes: [{ label: "Test duct", cells: [
+        { centerMm: [3450, 3000, 700], axis: [1, 0, 0], lengthMm: 400, diameterMm: 200 },
+        { centerMm: [3850, 3000, 700], axis: [1, 0, 0], lengthMm: 400, diameterMm: 200 },
+      ] }],
+      frames: [
+        { seconds: 0, bands: thermal.encodeTracerRuns([0, 0]) },
+        { seconds: 30, bands: thermal.encodeTracerRuns([5, 3]) },
+        { seconds: 60, bands: thermal.encodeTracerRuns([1, 2]) },
+      ],
+    });
     ctx.report("Volume test", { spaceId, plan, runId: grid.runId });
     ctx.label("Attach a test volume to a timed tracer plan");
   },

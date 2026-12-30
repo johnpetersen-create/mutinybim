@@ -78,12 +78,12 @@ function wallSheet(template: string, name: string, i: Wall, r: CfsStrapWallResul
 
 const HOW_FINISH_COUNTS = { stated: "as stated", least: "the least that counts", ceiling: "cut off by the 1.8 limit" } as const;
 const FORCES = { title: "Which force each part holds", headers: ["Part", "Force", "Set by"] } as const;
-const issuesOf = (error: { readonly issues: readonly { readonly path: readonly PropertyKey[]; readonly message: string }[] }) => error.issues.map((x) => `${x.path.join(".") || "options"}: ${x.message}`).join("; ");
-const optionsOf = (request: CalcSheetBuildRequest): Tree => { const { useBuiltinFallback: _unused, ...options } = request.options ?? {}; return nested(options); };
+export const inputIssues = (error: { readonly issues: readonly { readonly path: readonly PropertyKey[]; readonly message: string }[] }) => error.issues.map((x) => `${x.path.join(".") || "options"}: ${x.message}`).join("; ");
+export const calcSheetOptions = (request: CalcSheetBuildRequest): Tree => { const { useBuiltinFallback: _unused, ...options } = request.options ?? {}; return nested(options); };
 
 export function cfsStrapWallSheet(_model: ModelState, request: CalcSheetBuildRequest): CalcSheetSpec | { readonly refused: string } {
-  const parsed = cfsStrapWallSchema.safeParse(optionsOf(request));
-  if (!parsed.success) return { refused: `This strap wall check needs: ${issuesOf(parsed.error)}` };
+  const parsed = cfsStrapWallSchema.safeParse(calcSheetOptions(request));
+  if (!parsed.success) return { refused: `This strap wall check needs: ${inputIssues(parsed.error)}` };
   const i = parsed.data;
   const r = checkCfsStrapWall(i);
   if ("refused" in r) return { refused: r.refused };
@@ -101,8 +101,8 @@ export function cfsStrapWallSheet(_model: ModelState, request: CalcSheetBuildReq
 }
 
 export function cfsShearWallSheet(_model: ModelState, request: CalcSheetBuildRequest): CalcSheetSpec | { readonly refused: string } {
-  const parsed = cfsShearWallSchema.safeParse(optionsOf(request));
-  if (!parsed.success) return { refused: `This shear wall check needs: ${issuesOf(parsed.error)}` };
+  const parsed = cfsShearWallSchema.safeParse(calcSheetOptions(request));
+  if (!parsed.success) return { refused: `This shear wall check needs: ${inputIssues(parsed.error)}` };
   const i = parsed.data;
   const r = checkCfsShearWall(i);
   if ("refused" in r) return { refused: r.refused };

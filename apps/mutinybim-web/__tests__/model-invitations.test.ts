@@ -121,6 +121,23 @@ afterEach(async () => {
 });
 
 describe("invitations from shared models", () => {
+  test("the owner can manage releases from a model share page until it becomes a template", async () => {
+    const { db } = await start();
+    const owner = await signUpOwner("alex@example.test", "Alex");
+    const id = await makeModel(owner, "Plant room");
+    const release = `/models/${id}/releases`;
+    const page = async () => {
+      const response = await get(`/models/${id}/share`, owner);
+      expect(response.status).toBe(200);
+      return response.text();
+    };
+    expect(await page()).toContain(release);
+    expect((await get(release, owner)).status).toBe(200);
+    expect(await db.markTemplate?.(id, await idOf("alex@example.test"))).toBe(true);
+    expect(await page()).not.toContain(release);
+    expect((await get(release, owner)).status).toBe(404);
+  });
+
   test.each(["view", "edit"] as const)("%s members can invite within their role without seeing owner controls", async (role) => {
     const { db } = await start();
     const owner = await signUpOwner("alex@example.test", "Alex");
@@ -135,6 +152,9 @@ describe("invitations from shared models", () => {
     expect(await (await get("/models", member)).text()).toContain(share);
     const page = await (await get(share, member)).text();
     expect(page).toContain("Invite someone");
+    expect(page).not.toContain('data-testid="who-can-open"');
+    expect(page).not.toContain(`/models/${id}/releases`);
+    expect((await get(`/models/${id}/releases`, member)).status).toBe(403);
     expect(page).not.toMatch(/private@example.test|Owner and personal shares|Transfer ownership|No invitations waiting/);
     expect(page.includes('value="edit"')).toBe(role === "edit");
     expect((await post(share, { email: "private@example.test", role }, member)).status).toBe(409);
@@ -963,6 +983,12 @@ describe("organization membership and model access", () => {
     expect(await org(bea, upgrade)).toBe(409);
     expect(await db.accessTo(beaId, model)).toMatchObject({ access: "edit" });
     expect(await db.accessTo(ownerId, model)).toMatchObject({ access: "owner" });
+    // Managing an organization's grant does not confer model ownership.
+    const inviteOnly = await (await get(`/models/${model}/share`, cam)).text();
+    expect(inviteOnly).toContain("Invite someone");
+    expect(inviteOnly).not.toContain('data-testid="who-can-open"');
+    const ownerPage = await (await get(`/models/${model}/share`, owner)).text();
+    expect(ownerPage).toContain('data-way="team"');
     const downgrade = { ...upgrade, grant: "view", previous: "edit" };
     expect(await org(owner, { ...fields(camId), previous: "member:share" })).toBe(303);
     expect(await org(cam, downgrade)).toBe(409);

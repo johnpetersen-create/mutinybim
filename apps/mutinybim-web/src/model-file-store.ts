@@ -154,6 +154,19 @@ function sourceOfFolder(segment: string): string {
   return segment.replace("_", "~");
 }
 
+/** Model file rows also list sets from working copies. A matching revision alone
+ * cannot establish that a print was made on Main. Issued sets carry their source
+ * in the checked manifest that describe reads. */
+export async function mainDrawing(store: Pick<ModelFileStore, "describe">, file: ModelFile): Promise<boolean> {
+  if (file.kind === "export_pdf") return STORED_EXPORT.exec(file.storage_key)?.[2] === file.model_id;
+  const stored = STORED_SET.exec(file.storage_key);
+  if (!stored?.[1]) return false;
+  if (file.kind === "issued_set") return Boolean((await store.describe([file])).get(file.id)?.issueSheetNumbers);
+  const key = file.storage_key.slice(`${stored[1]}/sets/`.length);
+  const folder = SET_MODEL_FOLDER.exec(key)?.[1];
+  return file.kind === "printed_set" && PRINT_PDF.test(key) && !!folder && sourceOfFolder(folder) === file.model_id;
+}
+
 interface SetRecord {
   readonly kind: ModelFileKind;
   readonly name: string;

@@ -1,7 +1,9 @@
 /** @jest-environment node */
 import {
   DEFAULT_SETTINGS,
+  ELEMENT_KIND_POINT,
   SIGHTLINE_EYE_HEIGHT_MM,
+  asElementId,
   buildViewScene,
   builtinPartType,
   elementsAabb,
@@ -11,11 +13,15 @@ import {
   sightlineTableCommand,
   sightlineViewCommands,
   sightlineVisibility,
+  throughModel,
   withUpgradePolicy,
+  type BimElement,
   type Command,
+  type ElementKindItem,
   type ModelState,
   type Revision,
 } from "../src/index";
+import { PackSet, contribute, definePack, withPackSet } from "../src/packs";
 import { sectionProjector } from "../src/drawing/projection";
 
 /**
@@ -340,3 +346,108 @@ describe("sightline drawings", () => {
 function box(m: ModelState) {
   return elementsAabb(m, ["unit"])!;
 }
+
+describe("open height-surface occlusion contract", () => {
+  const KIND = "testsurf.height_mesh";
+  interface HeightMeshRecord {
+    readonly id: string;
+    readonly kind: typeof KIND;
+    readonly version: number;
+    readonly authoredRev: Record<string, never>;
+    readonly name: string;
+    readonly positionsMm: readonly number[];
+    readonly indices: readonly number[];
+  }
+  const surfaceRow: ElementKindItem = {
+    kind: KIND,
+    label: "Height surface",
+    nature: "physical",
+    solid(el) {
+      const rec = el as unknown as HeightMeshRecord;
+      return { form: "mesh", positionsMm: rec.positionsMm, indices: rec.indices, category: "structure", role: "architecture" };
+    },
+    surfaceQuery(el) {
+      const rec = el as unknown as HeightMeshRecord;
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      for (let i = 0; i + 2 < rec.positionsMm.length; i += 3) {
+        const x = rec.positionsMm[i] ?? 0, y = rec.positionsMm[i + 1] ?? 0;
+        if (x < minX) minX = x;
+        if (y < minY) minY = y;
+        if (x > maxX) maxX = x;
+        if (y > maxY) maxY = y;
+      }
+      return {
+        boundsMm: () => ({ minX, minY, maxX, maxY }),
+        elevationAt: () => null,
+      };
+    },
+  };
+  const pack = definePack(
+    { id: "testsurf", name: "Test height surface", version: "1.0.0", kernel: "^1.0.0" },
+    [contribute(ELEMENT_KIND_POINT, [surfaceRow])],
+  );
+  const packSet = PackSet.create([pack]);
+
+  function withSurface(name: string, positionsMm: readonly number[], indices: readonly number[]): ModelState {
+    const rtu = builtinPartType("builtin:rtu-5-ton@1");
+    if (!rtu) throw new Error("builtin RTU part type missing");
+    const base = runCmds(
+      { modelId: "surface-contract-test", revision: 0 as Revision, elements: {}, connections: [], settings: DEFAULT_SETTINGS },
+      [
+        { type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 },
+        { type: "save_part_types", types: [{ typeId: rtu.id, definition: rtu.definition }] },
+        { type: "place_part", partId: "unit", typeId: rtu.id, levelId: "L1", position: { x: 0, y: 20_000 }, offsetMm: 0, mark: "U-1" },
+      ],
+    );
+    const rec: HeightMeshRecord = {
+      id: asElementId("surf-1"),
+      kind: KIND,
+      version: 0,
+      authoredRev: {},
+      name,
+      positionsMm,
+      indices,
+    };
+    return { ...base, elements: { ...base.elements, [rec.id]: rec as unknown as BimElement } };
+  }
+
+  it("blocks sightlines passing beneath a raised open height surface and isolates caches per PackSet", () => {
+    const plateau = withSurface(
+      "Raised Shelf",
+      [-10_000, 5000, 5000, 10_000, 5000, 5000, 10_000, 15_000, 5000, -10_000, 15_000, 5000],
+      [0, 1, 2, 0, 2, 3],
+    );
+    const eye = { x: 0, y: 0, z: SIGHTLINE_EYE_HEIGHT_MM };
+    // Querying without the pack active must not poison caches for a later PackSet.
+    expect(sightlineVisibility(plateau, { eye, groundMm: 0, targets: ["unit"] }).verdict).toBe("visible");
+    withPackSet(packSet, () => {
+      const report = sightlineVisibility(plateau, { eye, groundMm: 0, targets: ["unit"] });
+      expect(report.verdict).toBe("hidden");
+      const target = report.targets[0]!;
+      expect(target.blockers[0]?.id).toBe("surf-1");
+      expect(target.critical.occluderId).toBe("surf-1");
+      expect(target.critical.occluderLabel).toBe("Raised Shelf");
+      expect(target.critical.grazing!.z).toBeCloseTo(5000, 0);
+      expect(target.critical.clearanceMm!).toBeGreaterThan(0);
+    });
+  });
+
+  it("keeps open height-surface normals facing upward in throughModel even when vertex 0 sits above lower faces", () => {
+    // Vertex 0 is at z = 5000 while the second triangle sits at z = 0; closed-volume faceOut would invert the mesh.
+    const stepped = withSurface(
+      "Stepped Surface",
+      [
+        0, 0, 5000, 2000, 0, 5000, 0, 2000, 5000,
+        2000, 0, 0, 4000, 0, 0, 2000, 2000, 0,
+      ],
+      [0, 1, 2, 3, 4, 5],
+    );
+    withPackSet(packSet, () => {
+      const hits = throughModel(stepped, { from: { x: 500, y: 500, z: 8000 }, direction: { x: 0, y: 0, z: -1 }, reachMm: 10_000 });
+      expect(hits).toHaveLength(1);
+      expect(hits[0]?.elementId).toBe("surf-1");
+      expect(hits[0]?.fromMm).toBeCloseTo(3000, 1);
+      expect(hits[0]?.toMm).toBeNull();
+    });
+  });
+});

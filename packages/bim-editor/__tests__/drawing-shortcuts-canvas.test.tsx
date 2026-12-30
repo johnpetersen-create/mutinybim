@@ -75,7 +75,7 @@ test('Zoom menu typeahead never tags the plan', async () => {
 
 test('T then a quick paper click starts a note at that click, even with TG assigned', async () => {
   const { choose, tagAll } = canvas('TG')
-  const svg = screen.getByTestId('drawing-paper').querySelector<SVGSVGElement>(':scope > svg')!
+  const svg = screen.getByTestId('drawing-paper').querySelector<SVGSVGElement>(':scope > svg[data-testid="drawing-input-layer"]')!
   svg.setPointerCapture = () => {}
   svg.releasePointerCapture = () => {}
   svg.getBoundingClientRect = () => new DOMRect(0, 0, 1200, 900)

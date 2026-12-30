@@ -10,6 +10,7 @@ export * from "./changeset-patch";
 export * from "./client";
 export * from "./hub";
 export * from "./presence-sender";
+export * from "./camera-presence";
 export * from "./agent-principal";
 export * from "./agent-session";
 export * from "./agent-reads";

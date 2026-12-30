@@ -32,7 +32,9 @@ const without = (id: string) => run(model, { type: "delete_elements", ids: [id],
 describe("Showcase S-634 to S-638, S-640 and S-656", () => {
   it.each(KEYS)("frames the %s completely, with every member and connection checked", (key) => {
     const r = deck(model, key);
-    expect(r).toMatchObject({ complete: true, engineering: "complete", unresolved: [] });
+    // S-636 names a product nobody has checked against its maker's document, and says so.
+    const unresolved = key === "ell" ? ["The selected product for 1000S162-54 is not verified against its maker's document"] : [];
+    expect(r).toMatchObject({ complete: true, engineering: unresolved.length ? "open" : "complete", unresolved });
     expect(r.rows.filter((x) => x.status !== "ok").map((x) => `${x.target} ${x.status}`)).toEqual([]);
     expect(r.findings.filter((f) => f.severity === "error")).toEqual([]);
   });

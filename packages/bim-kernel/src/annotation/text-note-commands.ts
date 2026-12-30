@@ -1,13 +1,13 @@
 import { z } from "zod";
 import { canonicalJson } from "../canonical";
 import type { AuthoredWrite } from "../commands";
-import { DEFAULT_DETAIL_SCALE, DEFAULT_PLAN_SCALE, VIEW_3D_ANNOTATIONS_FEATURE, sheetPaperSize, type DrawingItem } from "../documents";
+import { DEFAULT_DETAIL_SCALE, DEFAULT_PLAN_SCALE, MAX_NOTE_ABOUT_ELEMENTS, VIEW_3D_ANNOTATIONS_FEATURE, sheetPaperSize, type DrawingItem } from "../documents";
 import { round, roundVec } from "../geometry";
 import { KernelError, type TrackedReader } from "../model";
 import { asElementId, type BimElement, type ElementId, type ModelState, type Vec2 } from "../types";
 import { peerReads } from "../elements/feature";
 import { DRAFTING_CAD_STANDARDS_FEATURE } from "./detailing";
-import { LEADER_ROUTING_FEATURE, NOTE_LEADER_REFS_FEATURE, PLACEMENT_ANCHORS_FEATURE } from "../contract-features";
+import { LEADER_ROUTING_FEATURE, NOTE_ABOUT_ELEMENTS_FEATURE, NOTE_LEADER_REFS_FEATURE, PLACEMENT_ANCHORS_FEATURE } from "../contract-features";
 import { parseLinkedElementKey } from "../reference-geometry/index-geometry";
 import { BOX_EDGE_ANCHORS } from "./annotations";
 import { leadersOf, resolveReference } from "./anchor-resolution";
@@ -45,6 +45,9 @@ import { DETAIL_GROUP_MAX_LENGTH, ELEMENT_ID_MAX_LENGTH } from "../ids";
  */
 
 const id = z.string().min(1).max(ELEMENT_ID_MAX_LENGTH);
+export const aboutElementIdsSchema = z.array(id).max(MAX_NOTE_ABOUT_ELEMENTS);
+export const NOTE_ABOUT_UNREAD =
+  "Notes that name the elements they are about can't be saved yet: the model server or another open page is an older version. Clear the element list or try again once it is updated.";
 const vec2 = z.object({ x: z.number().finite(), y: z.number().finite() });
 const width = z.number().finite().min(NOTE_LIMITS.minWidthMm).max(NOTE_LIMITS.maxWidthMm);
 const height = z.number().finite().min(NOTE_LIMITS.minHeightMm).max(NOTE_LIMITS.maxHeightMm).nullable();
@@ -82,6 +85,8 @@ export const textNoteCommandSchemas = [
     leaders: z.array(noteLeaderSchema).max(9).optional(),
     /** The detail group the note belongs to, so it is picked, moved, turned, copied and deleted with the rest of the detail. */
     detailGroup: z.string().min(1).max(DETAIL_GROUP_MAX_LENGTH).optional(),
+    /** Elements this note speaks for (up to 50). Draws nothing; lint warns if any is deleted. */
+    aboutElementIds: aboutElementIdsSchema.optional(),
   }),
   z.object({
     type: z.literal("edit_text_note"),
@@ -105,6 +110,8 @@ export const textNoteCommandSchemas = [
     textSize: size.optional(),
     lineSpacing: lineSpacingSchema.optional(),
     mask: z.boolean().optional(),
+    /** Replace the elements this note speaks for (up to 50), or null / [] to clear the list. */
+    aboutElementIds: aboutElementIdsSchema.nullable().optional(),
   }),
   z.object({
     type: z.literal("resize_text_note"),
@@ -139,7 +146,7 @@ export function isTextNoteCommand(command: { readonly type: string }): command i
 }
 
 /** Conflict-check field names; see `noteFieldValue`. */
-export const NOTE_FIELDS = { content: "doc.note", box: "doc.noteBox", points: "doc.points", deleted: "doc.deleted" } as const;
+export const NOTE_FIELDS = { content: "doc.note", box: "doc.noteBox", points: "doc.points", aboutElementIds: "doc.aboutElementIds", deleted: "doc.deleted" } as const;
 
 /** 32-bit FNV-1a, twice with different offsets: a short, stable fingerprint (not a security hash). */
 function fingerprint(text: string): string {
@@ -270,6 +277,30 @@ export function checkLeaderRouting(owner: BimElement, leaders: readonly NoteLead
   return leaders;
 }
 
+/**
+ * Validates and deduplicates a text note's `aboutElementIds` list (order-preserving, up to `MAX_NOTE_ABOUT_ELEMENTS`).
+ * Refuses missing or deleted targets when explicitly assigned, and refuses saving a non-empty list while an older peer is connected.
+ */
+export function normalizeAboutElementIds(reader: TrackedReader, ids: readonly string[] | null | undefined, itemId: string): readonly ElementId[] {
+  if (!ids || ids.length === 0) return [];
+  if (!peerReads(NOTE_ABOUT_ELEMENTS_FEATURE)) fail(NOTE_ABOUT_UNREAD, [itemId]);
+  const seen = new Set<string>();
+  const out: ElementId[] = [];
+  for (const raw of ids) {
+    if (seen.has(raw)) continue;
+    seen.add(raw);
+    if (out.length >= MAX_NOTE_ABOUT_ELEMENTS) {
+      fail(`A text note can name at most ${MAX_NOTE_ABOUT_ELEMENTS} elements.`, [itemId]);
+    }
+    const target = reader.find(asElementId(raw));
+    if (!target || ("deleted" in target && target.deleted)) {
+      fail(`The element ${raw} named by this note doesn't exist.`, [itemId, raw], "element_not_found");
+    }
+    out.push(target.id);
+  }
+  return out;
+}
+
 function liveNote(reader: TrackedReader, itemId: string): DrawingItem {
   const el = reader.find(asElementId(itemId));
   if (!el || ("deleted" in el && el.deleted)) fail("That note no longer exists. Someone may have deleted it.", [itemId], "element_not_found");
@@ -337,6 +368,7 @@ export function executeTextNoteCommand(ctx: NoteCommandContext, command: TextNot
       const at = roundVec(command.at);
       checkOnSheet(paper, at, command.itemId);
       const paragraphs = checkContent(command.paragraphs, command.itemId);
+      const aboutElementIds = normalizeAboutElementIds(reader, command.aboutElementIds, command.itemId);
       const note: RichTextNote = {
         space,
         box: { width: round(command.width), height: command.height ?? null, rotation: normRotation(command.rotation ?? 0) },
@@ -355,6 +387,7 @@ export function executeTextNoteCommand(ctx: NoteCommandContext, command: TextNot
         points: [at],
         textSize: command.textSize ?? DEFAULT_NOTE_SIZE_MM,
         note,
+        ...(aboutElementIds.length > 0 ? { aboutElementIds } : {}),
         ...(command.detailGroup ? { detailGroup: command.detailGroup } : {}),
         ...(owner.partition ? { partition: owner.partition } : {}),
       });
@@ -388,9 +421,10 @@ export function executeTextNoteCommand(ctx: NoteCommandContext, command: TextNot
         !hasPatch &&
         command.textSize === undefined &&
         command.lineSpacing === undefined &&
-        command.mask === undefined
+        command.mask === undefined &&
+        command.aboutElementIds === undefined
       ) {
-        fail("Nothing to change: pass paragraphs, a text patch (replace/appendParagraphs/insertParagraphs/removeParagraphs), or style changes.", [item.id]);
+        fail("Nothing to change: pass paragraphs, a text patch (replace/appendParagraphs/insertParagraphs/removeParagraphs), style changes, or aboutElementIds.", [item.id]);
       }
       const nextRawParagraphs = command.paragraphs !== undefined
         ? command.paragraphs
@@ -408,7 +442,8 @@ export function executeTextNoteCommand(ctx: NoteCommandContext, command: TextNot
             )
           : note.paragraphs;
       const paragraphs = checkContent(nextRawParagraphs, item.id);
-      const { text: _plain, ...rest } = item;
+      const nextAbout = command.aboutElementIds !== undefined ? normalizeAboutElementIds(reader, command.aboutElementIds, item.id) : item.aboutElementIds;
+      const { text: _plain, aboutElementIds: _oldAbout, ...rest } = item;
       const { mask: _oldMask, ...noteWithoutMask } = note;
       const nextMask = command.mask !== undefined ? command.mask : note.mask;
       const next: DrawingItem = {
@@ -416,9 +451,11 @@ export function executeTextNoteCommand(ctx: NoteCommandContext, command: TextNot
         points: [at],
         textSize: command.textSize ?? item.textSize ?? DEFAULT_NOTE_SIZE_MM,
         note: { ...noteWithoutMask, paragraphs, lineSpacing: command.lineSpacing ?? note.lineSpacing, ...(nextMask ? { mask: true } : {}) },
+        ...(nextAbout && nextAbout.length > 0 ? { aboutElementIds: nextAbout } : {}),
       };
       write(next);
       authored.push({ elementId: item.id, field: NOTE_FIELDS.content, value: contentValue(next) });
+      if (command.aboutElementIds !== undefined) authored.push({ elementId: item.id, field: NOTE_FIELDS.aboutElementIds, value: canonicalJson(next.aboutElementIds ?? []) });
       if (at !== item.points[0]) authored.push({ elementId: item.id, field: NOTE_FIELDS.points, value: canonicalJson(next.points) });
       return null;
     }

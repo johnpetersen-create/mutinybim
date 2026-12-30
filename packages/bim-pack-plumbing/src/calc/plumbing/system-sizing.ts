@@ -26,7 +26,7 @@ import {
   type PipeLoadWalk,
   type PipeWarning,
 } from "../../routing/pipe/hydraulics";
-import { buildDhwrPumpMetadata } from "../../routing/pipe/hydraulics-extras";
+import { buildDhwrPumpMetadata, dhwrPumpIssue } from "../../routing/pipe/hydraulics-extras";
 import { PLUMBING_STARTER_CONNECTION_TYPES } from "../../library/plumbing";
 import { projectPlumbingSettings } from "../../routing/pipe/plumbing-catalog";
 import { z } from "zod";
@@ -92,6 +92,7 @@ export type PipeSizingFindingCode =
   | "storm_slope"
   | "missing_fitting_loss"
   | "pump_undersized"
+  | "pump_duty_unknown"
   | "walk";
 
 export interface PipeSizingFinding {
@@ -660,12 +661,13 @@ function sizeDhwr(model: ModelState, system: MepSystem, ipc: IpcEdition, mode: R
   const totalHeadPsi = loopFrictionPsi + deviceLossPsi;
   const totalHeadFt = totalHeadPsi / WATER_STATIC_PSI_PER_FT;
   const pump = buildDhwrPumpMetadata(model.elements, pumpPart, designFlowGpm, totalHeadFt, dhwrDesign, missingFittingLoss);
-  if (pump && pump.meetsDuty === false) {
-    findings.push({
-      code: "pump_undersized",
-      severity: "error",
+  if (pump) {
+    const message = dhwrPumpIssue(pump, designFlowGpm, totalHeadFt);
+    if (message) findings.push({
+      code: pump.meetsDuty === false ? "pump_undersized" : "pump_duty_unknown",
+      severity: pump.meetsDuty === false ? "error" : "warning",
       elementId: pump.elementId,
-      message: `${pump.label} delivers ${pump.availableHeadAtDutyFt ?? pump.ratedHeadFt ?? 0} ft at ${round(designFlowGpm, 2)} gpm, less than the ${round(totalHeadFt, 2)} ft loop head required`,
+      message,
     });
   }
   steps.push({

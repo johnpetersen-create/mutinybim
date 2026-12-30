@@ -68,8 +68,10 @@ export function branchWireForVoltageDrop(model: ModelState, link: ServiceLink, p
   const prior = wireSize(old?.groundSize);
   if (old?.groundSize !== undefined && !prior) return { refused: "Check the existing equipment ground size before changing wire." };
   const groundSize = prior && sizeIndex(prior) > sizeIndex(ground.size) ? prior : ground.size;
-  // A matching neutral follows the phase. A separately specified neutral stays separate.
-  const neutralSize = neutral && neutral === before ? phase : old?.neutralSize;
+  // The manual set replaces the breaker default, including the return conductor.
+  // Carry the panel's one-pole neutral into takeoff and fill. Keep an independent size.
+  const lineToNeutral = link.members.length > 0 && link.source.positions.length === 1 && output.lineToNeutral !== null;
+  const neutralSize = neutral ? (neutral === before ? phase : old?.neutralSize) : (lineToNeutral ? phase : undefined);
   const conductors = { sets: 1, material, phaseSize: phase, ...(neutralSize ? { neutralSize } : {}), groundSize } satisfies ConductorSet;
   return { conductors, edition: nec.edition, minimum, tableGround: ground.tableSize };
 }

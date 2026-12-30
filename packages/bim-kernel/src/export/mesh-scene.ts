@@ -2,15 +2,15 @@ import { asCeiling } from "../ceilings/read";
 import { rectangularBeamPrism, rolledBeamMesh } from "../elements/beam-prism";
 import { beamSectionMesh, columnSectionHolePlan, columnSectionPlan, uprightSectionMesh } from "../elements/member-section";
 import { BUILDING_ROLE } from "../drawing/solids";
-import { componentBaseMm, storedComponentHeightMm } from "../elements/component-box";
-import { perp, sub, tiltedZ, unit, type Tilt } from "../geometry";
+import { componentBaseMm, flatFinishSkin, storedComponentHeightMm } from "../elements/component-box";
+import { perp, srgbToLinear, sub, tiltedZ, unit, type Tilt } from "../geometry";
 import { hostSolidBlocks } from "../hosting/voids";
 import { classSolidsOf, hasClassSolids, type ClassSolidPart } from "../kinds/class-solids-point";
 import { kindRowOf } from "../kinds/rows";
 import { loadPointPosition } from "../load-points/model";
-import { instanceMaterial, materialIn, parseHexColor } from "../materials/registry";
+import { instanceMaterial, materialIn, parseHexColor, resolveElementMaterialUvTransform } from "../materials/registry";
 import { networkSurfaceName, elementSurfaceGroup, elementSurfaces, surfaceGroupOfClassPart, surfaceGroupOfShape, surfaceLook, shapeMaterial, type Surface, type SurfaceGroup, type SurfacePiece } from "../materials/surface";
-import type { MaterialDef } from "../materials/contract";
+import { isIdentityMaterialUvTransform, type MaterialDef, type MaterialUvTransform } from "../materials/contract";
 import { isPartMaterialRef } from "../materials/part-materials";
 import { partMaterialMeshes, partMesh, partModelReady } from "../part-model/engine";
 import type { PhaseStanding } from "../organization/standing";
@@ -112,6 +112,15 @@ export interface ExportMaterial {
   readonly transmission?: number;
   /** The material id a Realistic view draws in its place, at its real size. Written to a glTF file as `extras.finish`. */
   readonly finish?: string;
+  /** Opt-in repeatable scan. The albedo is a material key, never a request to load a file. */
+  readonly scan?: {
+    readonly albedo: string;
+    readonly widthMm: number;
+    readonly heightMm: number;
+    readonly rotationDeg: number | null;
+    readonly uv: MaterialUvTransform;
+    readonly average: readonly [number, number, number];
+  };
 }
 
 export interface ExportMaterialGroup {
@@ -171,10 +180,6 @@ const lift = (p: RunPoint, dz: number): RunPoint => p3(p.x, p.y, p.z + dz);
 
 function radialSegmentsFor(detail: ExportDetail): number {
   return RADIAL_SEGMENTS[detail];
-}
-
-function srgbToLinear(c: number): number {
-  return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
 }
 
 function hexToLinearRgb(hex: string): [number, number, number] {
@@ -915,17 +920,23 @@ function systemColorName(system: MepSystem): string {
 }
 
 /** The material of one piece of an element: the surface the 3D editor and printed drawings show there. */
-function exportMaterialOf(model: ModelState, el: BimElement, surface: Surface, mat: MaterialDef | null): ExportMaterial {
-  const look = surfaceLook(surface, mat);
-  const system = surface.tint !== undefined && "systemId" in el && typeof el.systemId === "string" ? model.elements[el.systemId] : undefined;
-  const hexColor = mat && surface.tint === undefined ? mat.color : `#${look.color.toString(16).padStart(6, "0")}`;
+function exportMaterialOf(model: ModelState, el: BimElement, surface: Surface, mat: MaterialDef | null, physicalFinishes: boolean): ExportMaterial {
+  const look = surfaceLook(surface, mat, physicalFinishes);
+  const tinted = !physicalFinishes && surface.tint !== undefined;
+  const system = tinted && "systemId" in el && typeof el.systemId === "string" ? model.elements[el.systemId] : undefined;
+  const hexColor = mat && !tinted ? mat.color : `#${look.color.toString(16).padStart(6, "0")}`;
   // Glass or an envelope makes a material see-through that isn't elsewhere, so it is listed apart.
   const apart = surface.group === "translucent" || look.opacity !== mat?.opacity;
   const base = mat ? `${apart ? `${surface.group}:` : ""}mat:${mat.id}` : `default:${surface.group}`;
   const alpha = clamp01(look.opacity ?? 1, 1);
+  const map = physicalFinishes && alpha === 1 && !(mat?.transmission ?? 0) ? mat?.textures : undefined;
+  const scan = map?.scan && map.albedo && map.tileWidthMm && map.tileHeightMm && !map.tufts && !map.paint?.color && !map.cutout
+    ? { albedo: map.albedo, widthMm: map.tileWidthMm, heightMm: map.tileHeightMm, rotationDeg: map.rotationDeg ?? null,
+        uv: resolveElementMaterialUvTransform(model, el), average: hexToLinearRgb(map.scanColor ?? hexColor) }
+    : undefined;
   const groupLabel = Object.hasOwn(GROUP_NAME, surface.group) ? GROUP_NAME[surface.group] : networkSurfaceName(surface.group);
   return {
-    id: surface.tint === undefined ? base : `system:${hexColor}:${base}`,
+    id: !tinted ? base : `system:${hexColor}:${base}`,
     name: system?.kind === "mep_system" ? systemColorName(system) : (mat?.name ?? groupLabel ?? surface.group),
     hexColor,
     baseColorFactor: [...hexToLinearRgb(hexColor), alpha],
@@ -935,6 +946,7 @@ function exportMaterialOf(model: ModelState, el: BimElement, surface: Surface, m
     alphaMode: alpha < 0.99 ? "BLEND" : "OPAQUE",
     ...(mat ? emissionOf(mat) : {}),
     ...(mat?.transmission !== undefined ? { transmission: clamp01(mat.transmission, 0), ior: mat.ior ?? 1.5 } : {}),
+    ...(scan ? { scan } : {}),
   };
 }
 
@@ -1095,7 +1107,7 @@ function appendElementGeometry(
         }
         return "handled";
       }
-      const cut = el.branches.length && faceOpeningMesh(model.elements, el, { radialSegments, floorMm: z });
+      const cut = faceOpeningMesh(model.elements, el, { radialSegments, floorMm: z });
       if (cut) {
         appendTriMeshWithCreaseNormals(builder, Float64Array.from(cut.positions), cut.indices, creaseAngleDeg);
         return "handled";
@@ -1166,6 +1178,11 @@ function appendElementGeometry(
       return "handled";
     }
     case "component": {
+      const skin = flatFinishSkin(el, floorMm);
+      if (skin) {
+        appendPrism(builder, skin.outline, skin.holes, skin.z0, skin.z1);
+        return "handled";
+      }
       // A furniture or casework height of its own, from its base; else 900 from the floor, as always.
       const height = storedComponentHeightMm(el) ?? 900;
       const baseMm = floorMm + componentBaseMm(el);
@@ -1237,6 +1254,8 @@ function selectElementsForScope(model: ModelState, scope: ExportScope, warn: (ms
 
 interface SceneOptions extends ExportMeshOptions {
   readonly separatePartMaterials?: boolean;
+  /** Presentation mode uses the physical finish and scan instead of a drawing’s network tint. */
+  readonly physicalFinishes?: boolean;
   readonly doublePrecision?: boolean;
   /** Unit of the serialized positions when the writer performs a second float32 conversion. */
   readonly float32Unit?: ExportUnit;
@@ -1283,11 +1302,14 @@ function extractExportSceneInScope(model: ModelState, scope: ExportScope, option
       const surface = surfaceOf({ group: ref.group ?? elementSurfaceGroup(model, el) ?? "structure", ...(materialId ? { materialId } : {}) });
       const mat = surface.finish ?? (surface.materialId ? materialIn(model.elements, surface.materialId) : null);
       if (mat?.textures?.paint?.color) omitsPaint = true;
-      const material = exportMaterialOf(model, el, surface, mat);
-      let index = materialMap.get(material.id);
+      const material = exportMaterialOf(model, el, surface, mat, options.physicalFinishes === true);
+      // Material indices normally group by material. Preserve per-element course and grain overrides.
+      const uv = material.scan?.uv;
+      const key = uv && !isIdentityMaterialUvTransform(uv) ? JSON.stringify([material.id, uv]) : material.id;
+      let index = materialMap.get(key);
       if (index === undefined) {
         index = materials.push(material) - 1;
-        materialMap.set(material.id, index);
+        materialMap.set(key, index);
       }
       return index;
     };

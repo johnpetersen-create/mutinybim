@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { solidEngineFor } from "../render/solid-engine";
 import { createHash } from "node:crypto";
 import { buildSheetSceneFor, sheetViewports, type ModelState, type Sheet, type SheetImage, type ViewBackgrounds, type ViewElement } from "@permitzip/bim-kernel";
 import { describeExport, type ExportTargetInput, type ExportedArtifact } from "@permitzip/bim-kernel/formats";
@@ -57,10 +58,14 @@ export async function printBackgrounds(model: ModelState, job: PdfPrintJob, load
 }
 
 /** Draws one PDF. The same model, job and backgrounds give the same bytes in any process. */
-export function printPdf(model: ModelState, job: PdfPrintJob, backgrounds: ViewBackgrounds | undefined): Promise<ExportedArtifact> {
+export async function printPdf(model: ModelState, job: PdfPrintJob, backgrounds: ViewBackgrounds | undefined): Promise<ExportedArtifact> {
   const input: ExportTargetInput = { ...job.input, model };
   if (job.cadPage) return printCadPage(input, job.cadPage);
   const sheets = sheetsOf(model, job);
+  // The CLI and the isolated print worker share this path. Load before drawing.
+  // If loading fails the sheet may still be printable with simple extrusions.
+  // The kernel records any missing plan bodies for the PDF writer to refuse.
+  await solidEngineFor(model);
   const counts = { sheets: sheets.length, viewports: viewsOn(model, sheets).length, linkedPlans: Object.values(backgrounds ?? {}).filter((r) => r.length > 0).length };
   const [sheet] = sheets;
   if (job.sheetIds) return printSheetSet(input, job.sheetIds, backgrounds, counts);

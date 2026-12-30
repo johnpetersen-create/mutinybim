@@ -6,6 +6,7 @@ import { elementsDrawnInView } from "./element-in-crop";
 import { view3dShows } from "./views";
 import { resolveViewElement } from "../documents";
 import { disciplineCovers } from "../disciplines/registry";
+import { disciplineDraws, importedDisciplinesOf } from "../import/imported-disciplines";
 import { elementsOfKind } from "../store";
 import { DEFAULT_SETTINGS, type BimElement, type ModelState, type Revision, type Sheet, type ViewElement } from "../types";
 
@@ -32,14 +33,15 @@ function elementSystemId(el: BimElement): string | null {
   return null;
 }
 
-/** Does a view's discipline match an element's discipline? */
-function disciplineMatches(viewDisc: string | undefined, elDisc: string | null): boolean {
+/** Does a view's discipline match an element's? */
+function disciplineMatches(viewDisc: string | undefined, elements: ModelState["elements"], el: BimElement): boolean {
+  const elDisc = elementDiscipline(el);
   if (!viewDisc || !elDisc) return true;
   const v = viewDisc.toLowerCase();
   const e = elDisc.toLowerCase();
   if (v === e) return true;
   if (v === "general" || v === "coordination" || v === "all") return true;
-  return disciplineCovers(v, e);
+  return disciplineCovers(v, e) || disciplineDraws(v, elements, el);
 }
 
 /** View ids placed by live `viewport` elements, by sheet id: read once for a pass over many sheets. */
@@ -94,7 +96,7 @@ export function viewShows(model: ModelState, view: ViewElement, els: readonly Bi
   const asked = new Set<string>();
   for (const el of els) {
     if (linkedToView(view, el)) out.set(String(el.id), "linked_detail");
-    else if (disciplineMatches(view.props?.discipline, elementDiscipline(el)) || planRequestsRun(model.elements, view, el)) asked.add(String(el.id));
+    else if (disciplineMatches(view.props?.discipline, model.elements, el) || planRequestsRun(model.elements, view, el)) asked.add(String(el.id));
   }
   const reason = geometricReason(view);
   if (!reason || asked.size === 0) return out;
@@ -185,19 +187,19 @@ const LOCATING: readonly SheetMatchReason[] = ["direct_anchor", "linked_detail",
  * The sheets that locate `el`: a plan viewport that shows it, a detail view
  * linked to it, or the sheet itself. A section or 3D view shows everything
  * of its discipline, so it never locates one element and is left out. Sheets
- * of the element's own discipline (its partition's, else `discipline`) come
- * first, then by the usual precedence and sheet number. Empty when none does,
+ * of the element's own discipline (its partition's, else `discipline`; for an
+ * imported object stored under none, any its IFC class belongs to) come first, then by the usual precedence and sheet number. Empty when none does,
  * or the element is gone.
  */
 export function shownOnSheets(elements: ModelState["elements"], el: BimElement, discipline?: string | null): readonly ShownOnSheet[] {
   const model: ModelState = { modelId: "sheet-lookup", revision: 0 as Revision, elements, connections: [], settings: DEFAULT_SETTINGS };
   const matches = sheetsShowingElements(model, [el.id]).filter((m) => m.reasons.some((r) => LOCATING.includes(r)));
-  const own = (elementDiscipline(el) ?? discipline ?? "").trim().toLowerCase();
+  const own = new Set((importedDisciplinesOf(elements, el) ?? [elementDiscipline(el) ?? discipline ?? ""]).map((d) => d.trim().toLowerCase()).filter(Boolean));
   const disciplineOf = (id: string) => {
     const s = elements[id];
     return s?.kind === "sheet" ? (s.props?.discipline ?? "").trim().toLowerCase() : "";
   };
-  const ranked = own ? [...matches.filter((m) => disciplineOf(m.sheetId) === own), ...matches.filter((m) => disciplineOf(m.sheetId) !== own)] : matches;
+  const ranked = own.size > 0 ? [...matches.filter((m) => own.has(disciplineOf(m.sheetId))), ...matches.filter((m) => !own.has(disciplineOf(m.sheetId)))] : matches;
   return ranked.map((m) => ({ sheetId: m.sheetId, number: m.sheetNumber, title: m.sheetTitle }));
 }
 

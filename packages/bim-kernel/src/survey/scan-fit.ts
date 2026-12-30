@@ -8,6 +8,8 @@
  * with no thickness: the scan saw one side only, and the thickness and which side the wall lies on are the person's.
  */
 
+import type { PathPlacement } from "../placement/geometric";
+import { pathLength, pointAtStation, stationOfPoint } from "../placement/geometric-math";
 import { wallProfileAt } from "../placement/wall-span";
 import type { WallBodyPoint } from "../types";
 
@@ -288,6 +290,8 @@ export interface DeviationWall {
   readonly thicknessMm: number;
   readonly baseMm: number;
   readonly topMm: number;
+  /** Follow a placed path along its actual length. Omitting it means a straight line from start to end. */
+  readonly path?: PathPlacement;
   /** World elevations at stations measured from the start. */
   readonly profile?: readonly WallBodyPoint[];
 }
@@ -303,53 +307,100 @@ export interface WallDeviation {
   readonly p95Mm: number | null;
   /** Points further from the faces than the tolerance. */
   readonly beyondTolerance: number;
-  /** within: the largest distance is within the tolerance; beyond: it isn't; no_points: no scan points near it. */
+  /** within: the largest distance is within the tolerance; beyond: it isn't; no_points: no scan points near it. Says nothing of the unmeasured lengths. */
   readonly status: "within" | "beyond" | "no_points";
+  /** The wall's length that points measured, mm: its length less every unmeasured part. */
+  readonly measuredMm: number;
+  /** Lengths along the wall, from its start, longer than `gapMm` with no counted point at any height on either face, mm. */
+  readonly unmeasured: readonly { readonly fromMm: number; readonly toMm: number }[];
+  /** Faces with a counted point: 1 where the scan saw one side only. */
+  readonly facesSeen: 0 | 1 | 2;
+}
+
+/** The stretches of `lengthMm` further than `gapMm` between neighbouring stations, the wall's two ends included. */
+function unmeasuredLengths(stations: readonly number[], lengthMm: number, gapMm: number): { fromMm: number; toMm: number }[] {
+  const out: { fromMm: number; toMm: number }[] = [];
+  let from = 0;
+  for (const at of [...[...stations].sort((a, b) => a - b), lengthMm]) {
+    if (at - from > gapMm) out.push({ fromMm: from, toMm: at });
+    from = at;
+  }
+  return out;
 }
 
 /**
  * Distance from each wall's nearer face to the scan points round it. A point counts for the wall whose face it is
  * nearest, within `searchMm` of the face, between the wall's base and top less `edgeMm` (so floor and ceiling points
  * don't count). Distances are rounded to 0.1 mm.
+ *
+ * A length over `gapMm` with no counted point is given as unmeasured, never as agreeing. The points can't tell why:
+ * something stood in front, the scanner didn't reach, an opening, or the wall isn't there.
  */
-export function scanWallDeviation(points: readonly number[], walls: readonly DeviationWall[], toleranceMm: number, options: { readonly searchMm?: number; readonly edgeMm?: number } = {}): WallDeviation[] {
+export function scanWallDeviation(points: readonly number[], walls: readonly DeviationWall[], toleranceMm: number, options: { readonly searchMm?: number; readonly edgeMm?: number; readonly gapMm?: number } = {}): WallDeviation[] {
   const search = options.searchMm ?? 150;
   const edge = options.edgeMm ?? 100;
+  const gap = options.gapMm ?? 250;
   const frames = walls.map((w) => {
     const dx = w.end.x - w.start.x; const dy = w.end.y - w.start.y;
-    const len = Math.hypot(dx, dy) || 1;
-    return { w, ux: dx / len, uy: dy / len, len };
+    const len = w.path ? pathLength(w.path) : Math.hypot(dx, dy);
+    return { w, ux: dx / (len || 1), uy: dy / (len || 1), len };
   });
   const hits: number[][] = walls.map(() => []);
+  const stations: number[][] = walls.map(() => []);
+  const sides = walls.map(() => new Set<boolean>());
   for (let i = 0; i + 2 < points.length; i += 3) {
     const x = (points[i] ?? 0); const y = (points[i + 1] ?? 0); const z = (points[i + 2] ?? 0);
     let bestWall = -1;
     let bestD = Infinity;
+    let bestT = 0;
+    let bestLeft = false;
     frames.forEach((f, k) => {
       if (z < f.w.baseMm + edge || z > f.w.topMm - edge) return;
       const px = x - f.w.start.x; const py = y - f.w.start.y;
-      const t = px * f.ux + py * f.uy;
+      const path = f.w.path;
+      const projection = path ? stationOfPoint(path, { x, y }) : null;
+      const t = projection ? projection.stationMm - (path?.startStationMm ?? 0) : px * f.ux + py * f.uy;
       if (t < 0 || t > f.len) return;
+      // The nearest station clamps beyond either end. A point past a wall's end
+      // is not on its face, even when it lies within the search radius.
+      if (path && projection && (t === 0 || t === f.len)) {
+        const end = pointAtStation(path, projection.stationMm);
+        if (!end) return;
+        const a = end.directionDeg * Math.PI / 180;
+        const along = (x - end.point.x) * Math.cos(a) + (y - end.point.y) * Math.sin(a);
+        if (Math.abs(along) > 1e-6) return;
+      }
       if (f.w.profile?.length) {
         const span = wallProfileAt(f.w.profile, t);
         if (z < span.baseMm + edge || z > span.topMm - edge) return;
       }
-      const off = Math.abs(px * -f.uy + py * f.ux);
-      const d = Math.abs(off - f.w.thicknessMm / 2);
+      const across = projection?.offsetMm ?? (px * -f.uy + py * f.ux);
+      const d = Math.abs(Math.abs(across) - f.w.thicknessMm / 2);
       if (d > search) return;
-      if (d < bestD) { bestD = d; bestWall = k; }
+      if (d < bestD) { bestD = d; bestWall = k; bestT = t; bestLeft = across >= 0; }
     });
-    if (bestWall >= 0) hits[bestWall]?.push(bestD);
+    if (bestWall >= 0) {
+      hits[bestWall]?.push(bestD);
+      stations[bestWall]?.push(bestT);
+      sides[bestWall]?.add(bestLeft);
+    }
   }
-  return walls.map((w, k) => {
+  return frames.map(({ w, len }, k) => {
     const d = (hits[k] ?? []).sort((a, b) => a - b);
-    if (!d.length) return { wallId: w.id, pointCount: 0, meanMm: null, maxMm: null, p95Mm: null, beyondTolerance: 0, status: "no_points" as const };
+    const unmeasured = unmeasuredLengths(stations[k] ?? [], len, gap);
+    const seen = sides[k]?.size ?? 0;
+    const covered = {
+      measuredMm: d.length ? round(len - unmeasured.reduce((s, u) => s + u.toMm - u.fromMm, 0)) : 0,
+      unmeasured: d.length ? unmeasured.map((u) => ({ fromMm: round(u.fromMm), toMm: round(u.toMm) })) : [{ fromMm: 0, toMm: round(len) }],
+      facesSeen: seen === 2 ? 2 as const : seen === 1 ? 1 as const : 0 as const,
+    };
+    if (!d.length) return { wallId: w.id, pointCount: 0, meanMm: null, maxMm: null, p95Mm: null, beyondTolerance: 0, status: "no_points" as const, ...covered };
     const mean = d.reduce((s, v) => s + v, 0) / d.length;
     const max = (d[d.length - 1] ?? 0);
     const p95 = (d[Math.min(d.length - 1, Math.ceil(0.95 * d.length) - 1)] ?? 0);
     return {
       wallId: w.id, pointCount: d.length, meanMm: round(mean, 1), maxMm: round(max, 1), p95Mm: round(p95, 1),
-      beyondTolerance: d.filter((v) => v > toleranceMm).length, status: max <= toleranceMm ? "within" as const : "beyond" as const,
+      beyondTolerance: d.filter((v) => v > toleranceMm).length, status: max <= toleranceMm ? "within" as const : "beyond" as const, ...covered,
     };
   });
 }

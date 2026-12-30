@@ -109,6 +109,45 @@ describe("bim-script rendering kit", () => {
   });
 
   describe("materials() and material()", () => {
+    it("finds a saved glowing lens in a fresh slice and clears its emission on replacement", async () => {
+      const plain = { id: "project.lens", name: "Lens", color: "#fff4e6", roughness: 0.2 };
+      const glow = { emissive: "#ffb46b", emissiveIntensity: 18 };
+      const features = Object.values(PROTOCOL_FEATURES);
+      const create = defineScript({
+        kind: "layout", reads: { levels: true }, parameters: {},
+        run(ctx) { rendering.defineMaterial(ctx, { ...plain, ...glow }); },
+      });
+      const model = emptyModel();
+      const saved = applyOutput(model, await runScript(create, {
+        slice: sliceModel(model, create.manifest.reads, [], features), values: {}, scriptHash: "sha256:lens",
+      }));
+      const replace = defineScript({
+        kind: "layout", reads: { levels: true }, parameters: {},
+        run(ctx) {
+          ctx.report("Before", rendering.materials(ctx, { query: plain.id, emissive: true }));
+          rendering.defineMaterial(ctx, plain);
+          ctx.report("After", rendering.materials(ctx, { query: plain.id, emissive: true }));
+        },
+      });
+      const changed = await runScript(replace, {
+        slice: sliceModel(saved, replace.manifest.reads, [], features), values: {}, scriptHash: "sha256:plain",
+      });
+      expect(changed.report?.[0]?.value).toMatchObject([{ ...plain, ...glow, project: true }]);
+      expect(changed.report?.[1]?.value).toEqual([]);
+    });
+
+    it("gives just one part body a lens finish and checks its brightness", () => {
+      const fixture = parts.part("Track", { type: "Head", category: "lighting_fixture" });
+      const lens = { id: "lens", color: "#fff4e6", emissive: "#ffb46b", emissiveIntensity: 2.4 };
+      expect(() => fixture.material({ ...lens, emissiveIntensity: -1 })).toThrow(/emissiveIntensity/);
+      fixture.box({ length: units.mm(88), width: units.mm(88), height: units.mm(2) }, { id: "lens", material: fixture.material(lens) });
+      fixture.box({ length: units.mm(100), width: units.mm(100), height: units.mm(118) }, { id: "housing", base: units.mm(2) });
+      expect(fixture.build()).toMatchObject({
+        materials: [{ ...lens, id: "part.lens" }],
+        model: { features: [{ id: "lens", material: "part.lens" }, { id: "housing" }] },
+      });
+    });
+
     it("persists project water properties and reads them back from a fresh script slice", async () => {
       const model = emptyModel();
       const spec = {

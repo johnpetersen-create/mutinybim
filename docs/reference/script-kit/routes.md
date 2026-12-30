@@ -10,6 +10,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`routes.rect`](#routesrect): A rectangular duct size.
 - [`routes.round`](#routesround): A round duct size.
 - [`routes.oval`](#routesoval): A flat-oval duct size.
+- [`routes.setSpiralSeam`](#routessetspiralseam): Fold the 3D surface of one straight, level, unwrapped flat oval duct in the viewer and export.
 - [`routes.pipe`](#routespipe): A pipe size: nominal diameter and material.
 - [`routes.reviewPipeBody`](#routesreviewpipebody): Compare a pipe size with its drawn outside diameter using the active catalog.
 - [`routes.atConnector`](#routesatconnector): A route end at a placed part's connector (equipment, a fixture, a device).
@@ -32,7 +33,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`routes.measureEnds`](#routesmeasureends): Measure between two chosen run ends, as the editor's 3D run-end measurement does: the straight 3D distance, its length in plan and the height between them, each end at its own level's height.
 - [`routes.reviewSelection`](#routesreviewselection): Review native route connections.
 - [`routes.suggestConduit`](#routessuggestconduit): Level, square routes for one conduit between two known ends, for a person to choose from.
-- [`routes.along`](#routesalong): For a box offset use riseStyle: 'vertices' (example box-offset).
+- [`routes.along`](#routesalong): Heights are above `level` and may be any number inside the building's reach: from 30 m below its lowest level to 30 m above its highest (example `high-pipe-branch`).
 - [`routes.conduit`](#routesconduit): A conduit size: trade size and type (`"emt" | "rmc" | "imc" | "pvc" | "fmc"`).
 - [`routes.ductBank`](#routesductbank): A duct bank: `rows` x `columns` conduits of one size at `spacing` centre to centre, routed side by side along a level centreline at `height` (negative: below grade).
 - [`routes.branch`](#routesbranch): A perpendicular drag_run with reroute leaves straight duct between a fixed tap and the new elbow.
@@ -47,6 +48,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`routes.riser`](#routesriser): Collects everything that belongs to a riser from any one piece of it: the plumb pieces on every level, fittings in line between them, the takeoffs hosted on them and the open stubs that hang on it alone.
 - [`routes.moveRiser`](#routesmoveriser): Moves a whole riser in plan (`to` a point or `by` a distance) with one `move_elements`: its plumb pieces on every level, takeoffs and open stubs go together.
 - [`routes.changeHeight`](#routeschangeheight): Raises or lowers a connected duct or pipe network together with its fittings, taps and terminal parts in one undo step (#1377).
+- [`routes.changeLevel`](#routeschangelevel): Puts existing duct, pipe or conduit runs on another level in one undo step (`set_run_level`).
 - [`routes.removeBranch`](#routesremovebranch): Cleanly removes a routed branch — its segments, elbows/transitions/caps, and its hosted trunk takeoff (`tap`, `tee`, or `wye`) — while leaving the trunk intact and freeing connected part connectors. `keepTakeoff: true` keeps the tee, wye or tap on the trunk instead. `openPorts` lists only ports this call leaves open, excluding caps.
 - [`routes.deleteRun`](#routesdeleterun): Cleanly removes an entire routed run by id `prefix`, `handle`, connected `segment`, or explicit `ids`, deleting every segment, elbow, transition, cap, and hosted takeoff together without leaving orphaned fittings. `prefix` is a run's id, the part before -s1 and -f1: for cd-1a-dis-s1 and cd-1a-dis-f1 pass `{ prefix: "cd-1a-dis" }` (a trailing hyphen is fine); when nothing matches, the refusal names the runs whose pieces start that way.
 - [`routes.drop`](#routesdrop): The route, then straight down (or up) at its last point to a height above another level; the kernel cuts the riser at each floor.
@@ -55,10 +57,11 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`routes.setRodLength`](#routessetrodlength): Changes the rods of hangers already placed: a length, or `"to_structure"` to reach the slab, deck or beam above again after it moved.
 - [`routes.connectInto`](#routesconnectinto): Join open ends to a run with its fittings and slope.
 - [`routes.legalAngles`](#routeslegalangles): Returns the legal plan headings and discrete elbow turn angles (`allowsAnyAngle`, `turnAnglesDeg`, `planStepsDeg`, `headingsDeg`, `maxTurnDeg`) for any pipe, duct, or conduit run.
+- [`routes.branchOptions`](#routesbranchoptions): The ways a pipe can join a trunk from a point: straight into a 45° wye or a square takeoff, or with one elbow.
 - [`routes.planLRoute`](#routesplanlroute): Computes a clean in-plane orthogonal route (1 straight leg, 2-leg L-bend, or 3-leg Z-jog) between two plan points, optionally honoring connector exit/entry directions.
 - [`routes.setSystemGraphics`](#routessetsystemgraphics): Single-line service codes move along a run to clear fittings, crossings, labels and pinned leader dots.
 - [`routes.reachableFrom`](#routesreachablefrom): Every part, segment and fitting reachable from `seeds`, and the segments and fittings (of `system`, when given) none of them reaches.
-- [`routes.fittingTypes`](#routesfittingtypes): The fitting library routing places (the model's add-ons' families included): id, what it fits, shapes, parameters, and for pipe its services and joints.
+- [`routes.fittingTypes`](#routesfittingtypes): For a vertical tailpiece turning into a graded plastic drain arm, choose dwv.fixture_p_trap in drain_turn_vh (example dwv-fitting-rules).
 - [`routes.fittingSlots`](#routesfittingslots): The `fittings` slots a route of `domain` on a system of `systemKind` fills, so `routes.along`, `routes.branch` and `routes.drop` name one the kernel will use.
 
 ## routes.setSystemProduct
@@ -204,6 +207,33 @@ export default defineScript({
   parameters: {},
   run(ctx) {
     routes.along(ctx, { level: "L1", domain: "duct", size: routes.oval(units.in(18), units.in(8)), system: { id: "sa-1", kind: "supply_air" }, height: units.ft(9), points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(15), y: units.ft(0) }] });
+  },
+});
+```
+
+</details>
+
+## routes.setSpiralSeam
+
+Fold the 3D surface of one straight, level, unwrapped flat oval duct in the viewer and export. Specify pitch per turn, fold width, rise and extra smooth seat beyond each mounted opening. Optional phase starts the first crest that far from the inlet fitting face on the positive width axis. Supply the selected mill dimensions. Maximum 256 turns per segment. Pass null to clear. Nominal size, sheet takeoff, airflow and clearance checks stay unchanged.
+
+```ts
+setSpiralSeam(ctx: ScriptContext, segmentId: string, spec: SpiralSeamSpec | null): void
+```
+
+Topics: duct, oval, spiral, lock, seam
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "route",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const duct = routes.along(ctx, { level: "L1", domain: "duct", size: routes.oval(units.in(18), units.in(8)), system: { id: "sa-1", kind: "supply_air" }, height: units.ft(9), points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(15), y: units.ft(0) }] });
+    routes.setSpiralSeam(ctx, duct.segment(1), { pitch: units.mm(120), width: units.mm(8), rise: units.mm(2), seatClearance: units.mm(80) });
   },
 });
 ```
@@ -389,7 +419,7 @@ Topics: service link, feeder, circuit, conduit, raceway, assign, replace, clear,
  * Inspect first, then preview clearing or restoring the overhead EMT span.
  * No drops, complete route, fill or code compliance are inferred.
  */
-import { defineScript, routes } from "@permitzip/bim-script";
+import { defineScript, electrical, routes } from "@permitzip/bim-script";
 
 export default defineScript({
   kind: "layout",
@@ -399,6 +429,7 @@ export default defineScript({
       type: "choice", label: "Feeder assignment", default: "inspect",
       choices: [
         { value: "inspect", label: "Inspect assigned segments" },
+        { value: "schedule", label: "Declare Schedule 40 on E-104 duct bank way R1C1" },
         { value: "clear", label: "Clear the HP-1 assignment" },
         { value: "restore", label: "Assign the HP-1 span" },
       ],
@@ -411,6 +442,14 @@ export default defineScript({
       if (step !== "inspect") throw new Error("Use a disposable Showcase with the HP-1 span.");
       ctx.report("Service runs", "Open Showcase to inspect HP-1 and T-1.");
       return;
+    }
+    if (step === "schedule") {
+      ctx.note({ publicNote: "Record below-grade Schedule 40 PVC on both segments of duct bank way R1C1 on E-104." });
+      for (const id of ["db-1-r1c1-s1", "db-1-r1c1-s2"]) {
+        electrical.setRacewayInstallation(ctx, id, { grade: "below", pvcSchedule: "40" });
+        const run = ctx.model.get(id);
+        if (run.kind === "run_segment") ctx.report(id, run.values ?? {});
+      }
     }
     if (step === "clear" || step === "restore") {
       ctx.note({ publicNote: step === "clear"
@@ -1226,7 +1265,7 @@ Topics: service link, feeder, circuit, conduit, raceway, read, assigned, realize
  * Inspect first, then preview clearing or restoring the overhead EMT span.
  * No drops, complete route, fill or code compliance are inferred.
  */
-import { defineScript, routes } from "@permitzip/bim-script";
+import { defineScript, electrical, routes } from "@permitzip/bim-script";
 
 export default defineScript({
   kind: "layout",
@@ -1236,6 +1275,7 @@ export default defineScript({
       type: "choice", label: "Feeder assignment", default: "inspect",
       choices: [
         { value: "inspect", label: "Inspect assigned segments" },
+        { value: "schedule", label: "Declare Schedule 40 on E-104 duct bank way R1C1" },
         { value: "clear", label: "Clear the HP-1 assignment" },
         { value: "restore", label: "Assign the HP-1 span" },
       ],
@@ -1248,6 +1288,14 @@ export default defineScript({
       if (step !== "inspect") throw new Error("Use a disposable Showcase with the HP-1 span.");
       ctx.report("Service runs", "Open Showcase to inspect HP-1 and T-1.");
       return;
+    }
+    if (step === "schedule") {
+      ctx.note({ publicNote: "Record below-grade Schedule 40 PVC on both segments of duct bank way R1C1 on E-104." });
+      for (const id of ["db-1-r1c1-s1", "db-1-r1c1-s2"]) {
+        electrical.setRacewayInstallation(ctx, id, { grade: "below", pvcSchedule: "40" });
+        const run = ctx.model.get(id);
+        if (run.kind === "run_segment") ctx.report(id, run.values ?? {});
+      }
     }
     if (step === "clear" || step === "restore") {
       ctx.note({ publicNote: step === "clear"
@@ -1458,13 +1506,13 @@ export default defineScript({
 
 ## routes.along
 
-For a box offset use riseStyle: 'vertices' (example box-offset). Give each point its own height, match the route height to the first point and connect open ends separately. An any-angle elbow family can mix plumb and level legs with slopes of 15°, 22½°, 30°, 45°, 60°, 67½° or 75°. Short straights, fitting space and turn limits still apply. For a new pipe system, system.planHeadings: "any" allows any straight heading without changing fitting turn limits. Existing systems are changed with plumbing.setSystemDesign. Set points[i].fitting to { family, params? } (or the family id alone) for one turn, or both bends at a height change there. It overrides the route's `fittings` and the system's choice. A point without a turn is refused. A duct, pipe or conduit run through the points in order; the kernel places elbows (conduit: bends at the trade size's minimum radius), and `slope` makes a drain fall along it (site drains too, level without one: `site-drain-slope`). Conduit bodies use the product outside diameter where known. IMC uses an upper bound. Where no diameter is listed, the body shows the trade size only. Check actual clearances separately. Pass `pumped: true` for lifted discharge on gravity systems (sets `flow.pumped: true`, takes no slope, skips slope checks; auto-detected when starting from a pump discharge connector or continuing a pumped run). Inline accessories (`duct_accessory`, `pipe_accessory`, or connectors with explicit `role: "passthrough"`) pass downstream flow upstream automatically, and saving a `part_type` refreshes serving run flows in the same commit. Every leg is at least the shortest straight piece: the model's setting (150 mm by default) for duct and conduit, and for pipe one outside diameter when that is less (a close nipple, as in the 90 mm stub of 1-1/2" PVC in dwv-fitting-rules), as long as the fittings at its ends fit; the refusal gives the leg and the length it needs, and names the gentlest elbow that leaves room with its slot and parameters (round duct: a smooth elbow at r/D 1.5, then 1 and 0.75, or gored; rectangular: the radius elbow at r/W 1, then 0.75, then turning vanes; example `short-leg-elbows`). Every duct elbow's radius parameter is `r_over_w`, on round duct the centreline radius over the diameter (r/D): `fittings: { elbow_round: { family: "duct.elbow.round_smooth", params: { r_over_w: 1 } } }`. See `routes.fittingTypes` for valid parameters and limits. Unknown keys (such as `r_over_d` for duct elbows) or values outside those limits are refused. Suggestions check space only. Verify pressure loss for the turn. An unvaned mitred elbow is a last resort and adds a "Warning: step N … made a last-resort fitting" report to route and `swap_fitting` previews. `capEnd: true` adds an end cap to a free end. From one vertical end to another directly above or below it that faces back at it (a riser's open top, a part connector such as an air admittance valve's `vent_in`, or a top/bottom takeoff), pass `points: []` and no `height`: the run goes straight between them, with a reducer where the sizes differ (example `aav-trap-arm`, valve AAV-2). At a straight piece's open end (`from: routes.atRunEnd(…)`), continue straight or use `turnAtStart: true` for an elbow there. The option has no effect at other starts such as fitting ports. Too little room, a size change or a rectangular duct turning vertically can prevent that turn. To turn horizontally on a vertical pipe or round duct, omit `height` or match the riser end height. See `dwv-fitting-rules`. A height change uses `riseStyle: "vertical"` by default. Other options are `"60" | "45" | "22.5"` (60°, 45°, 22½°) where fittings allow, including 1/6 and 1/16 bends on PVC and cast iron drains. For a short gravity drop, try `riseStyle: "45"` with both heights at one point. Two eighth bends take less room than two quarter bends. Between fixed ends, the drop adjusts in length to preserve grade (see `condensate-short-drop`). When `from` or `to` is a side `run_branch` on a level trunk, the point at that end must be on the trunk in plan (see routes.branch). `fittings` names a family per slot over the system's defaults, and only slots the run fills (`routes.fittingSlots`): duct and conduit turns fill `elbow_rect` / `elbow_round` / `elbow_oval`; pressure pipe `pipe_elbow_90` / `pipe_elbow_45`; a gravity drain picks each turn by how the flow changes direction (`drain_turn_vh` is a vertical drop turning level, the turn under a water closet; `drain_turn_hv`, `drain_turn_hh`, `drain_turn_45`). Unused slots (`elbow_round` on pipe) and unknown keys (`elbow_pipe`) are refused with the valid choices. On drains, `pipe_elbow_90` and `pipe_elbow_45` set a family for compatible turns only, so a closet bend fills drops and level turns keep the system's sweep. A leg too short for its fittings is refused with the family whose take-out it used and, when one fits, the shorter family and its slot: `fittings: { drain_turn_vh: { family: "dwv.closet_bend" } }` routes a water closet's 16 in. leg that two long sweeps can't (example `wc-closet-bend`). A choice is `{ family, params? }`; a family's id alone is shorthand for `{ family }` at its default parameters (`fittings: { elbow_round: "duct.elbow.round_smooth" }`), and the refusal writes its suggestion in the object form a route takes. A duct that continues from a run end at a new size gets the system's transition there; `fittings: { transition: { family: "duct.transition.eccentric", params: { flat: "top" } } }` asks for an eccentric reducer that keeps one side flat (`top` | `bottom` | `left` | `right`, read looking from the duct already there into the new one; on a riser, the sides of its own section). The new run goes on the reducer's shifted centreline, so 30x16 to 24x14 flat on top lands 1 in. higher with the top of duct unchanged, and the preview says how far it moved; points already drawn on that centreline are kept. A run that can't move (its far end on a fixed part) refuses and names the part (example `flat-top-reducers`). Use `insulation: null` to model a bare run. For a continuous PEX water pipe field bend use `fittings: { pipe_elbow_90: { family: "pipe.water.pex_bend_90", params: { r_over_d: 8 } } }` or `pipe_elbow_45` with `pipe.water.pex_bend_45` (example `pipe-plan-offset`). The centreline bend radius is the ratio times the tube outside diameter. The example uses 8 as a starting value. Check the product, coil direction and required straight lengths. A field bend has no joint or take-out override. Supply a verified loss coefficient for pressure checks. Omitting the choice keeps the jointed elbow.
+Heights are above `level` and may be any number inside the building's reach: from 30 m below its lowest level to 30 m above its highest (example `high-pipe-branch`). For a box offset use riseStyle: 'vertices' (example box-offset). Give each point its own height, match the route height to the first point and connect open ends separately. An any-angle elbow family can mix plumb and level legs with slopes of 15°, 22½°, 30°, 45°, 60°, 67½° or 75°. Short straights, fitting space and turn limits still apply. For a new pipe system, system.planHeadings: "any" allows any straight heading without changing fitting turn limits. Existing systems are changed with plumbing.setSystemDesign. Set points[i].fitting to { family, params? } (or the family id alone) for one turn, or both bends at a height change there. It overrides the route's `fittings` and the system's choice. A point without a turn is refused. A duct, pipe or conduit run through the points in order; the kernel places elbows (conduit: bends at the trade size's minimum radius), and `slope` makes a drain fall along it (site drains too, level without one: `site-drain-slope`). Conduit bodies use the product outside diameter where known. IMC uses an upper bound. Where no diameter is listed, the body shows the trade size only. Check actual clearances separately. Pass `pumped: true` for lifted discharge on gravity systems (sets `flow.pumped: true`, takes no slope, skips slope checks; auto-detected when starting from a pump discharge connector or continuing a pumped run). Inline accessories (`duct_accessory`, `pipe_accessory`, or connectors with explicit `role: "passthrough"`) pass downstream flow upstream automatically, and saving a `part_type` refreshes serving run flows in the same commit. Every leg is at least the shortest straight piece: the model's setting (150 mm by default) for duct and conduit, and for pipe one outside diameter when that is less (a close nipple, as in the 90 mm stub of 1-1/2" PVC in dwv-fitting-rules), as long as the fittings at its ends fit; the refusal gives the leg and the length it needs, and names the gentlest elbow that leaves room with its slot and parameters (round duct: a smooth elbow at r/D 1.5, then 1 and 0.75, or gored; rectangular: the radius elbow at r/W 1, then 0.75, then turning vanes; example `short-leg-elbows`). Every duct elbow's radius parameter is `r_over_w`, on round duct the centreline radius over the diameter (r/D): `fittings: { elbow_round: { family: "duct.elbow.round_smooth", params: { r_over_w: 1 } } }`. See `routes.fittingTypes` for valid parameters and limits. Unknown keys (such as `r_over_d` for duct elbows) or values outside those limits are refused. Suggestions check space only. Verify pressure loss for the turn. An unvaned mitred elbow is a last resort and adds a "Warning: step N … made a last-resort fitting" report to route and `swap_fitting` previews. `capEnd: true` adds an end cap to a free end. From one vertical end to another directly above or below it that faces back at it (a riser's open top, a part connector such as an air admittance valve's `vent_in`, or a top/bottom takeoff), pass `points: []` and no `height`: the run goes straight between them, with a reducer where the sizes differ (example `aav-trap-arm`, valve AAV-2). At a straight piece's open end (`from: routes.atRunEnd(…)`), continue straight or use `turnAtStart: true` for an elbow there. The option has no effect at other starts such as fitting ports. Too little room, a size change or a rectangular duct turning vertically can prevent that turn. To turn horizontally on a vertical pipe or round duct, omit `height` or match the riser end height. See `dwv-fitting-rules`. A height change uses `riseStyle: "vertical"` by default. Other options are `"60" | "45" | "22.5"` (60°, 45°, 22½°) where fittings allow, including 1/6 and 1/16 bends on PVC and cast iron drains. For a short gravity drop, try `riseStyle: "45"` with both heights at one point. Two eighth bends take less room than two quarter bends. Between fixed ends, the drop adjusts in length to preserve grade (see `condensate-short-drop`). When `from` or `to` is a side `run_branch` on a level trunk, the point at that end must be on the trunk in plan (see routes.branch). `fittings` names a family per slot over the system's defaults, and only slots the run fills (`routes.fittingSlots`): duct and conduit turns fill `elbow_rect` / `elbow_round` / `elbow_oval`; pressure pipe `pipe_elbow_90` / `pipe_elbow_45`; a gravity drain picks each turn by how the flow changes direction (`drain_turn_vh` is a vertical drop turning level, the turn under a water closet; `drain_turn_hv`, `drain_turn_hh`, `drain_turn_45`). Unused slots (`elbow_round` on pipe) and unknown keys (`elbow_pipe`) are refused with the valid choices. On drains, `pipe_elbow_90` and `pipe_elbow_45` set a family for compatible turns only, so a closet bend fills drops and level turns keep the system's sweep. A leg too short for its fittings is refused with the family whose take-out it used and, when one fits, the shorter family and its slot: `fittings: { drain_turn_vh: { family: "dwv.closet_bend" } }` routes a water closet's 16 in. leg that two long sweeps can't (example `wc-closet-bend`). A choice is `{ family, params? }`; a family's id alone is shorthand for `{ family }` at its default parameters (`fittings: { elbow_round: "duct.elbow.round_smooth" }`), and the refusal writes its suggestion in the object form a route takes. A duct that continues from a run end at a new size gets the system's transition there; `fittings: { transition: { family: "duct.transition.eccentric", params: { flat: "top" } } }` asks for an eccentric reducer that keeps one side flat (`top` | `bottom` | `left` | `right`, read looking from the duct already there into the new one; on a riser, the sides of its own section). The new run goes on the reducer's shifted centreline, so 30x16 to 24x14 flat on top lands 1 in. higher with the top of duct unchanged, and the preview says how far it moved; points already drawn on that centreline are kept. A run that can't move (its far end on a fixed part) refuses and names the part (example `flat-top-reducers`). Use `insulation: null` to model a bare run. For a continuous PEX water pipe field bend use `fittings: { pipe_elbow_90: { family: "pipe.water.pex_bend_90", params: { r_over_d: 8 } } }` or `pipe_elbow_45` with `pipe.water.pex_bend_45` (example `pipe-plan-offset`). The centreline bend radius is the ratio times the tube outside diameter. The example uses 8 as a starting value. Check the product, coil direction and required straight lengths. A field bend has no joint or take-out override. Supply a verified loss coefficient for pressure checks. Omitting the choice keeps the jointed elbow.
 
 ```ts
 along(ctx: ScriptContext, spec: RouteSpec): RouteHandle
 ```
 
-Topics: box offset, shallow offset, XYZ vertices, mixed slopes, vertical riser offset, point fitting, short elbow, diffuser drop, per point elbow, vertical run end, riser elbow, turn at bottom of drop, turn from vertical pipe, draw a pipe, PEX field bend, continuous PEX bend, bend radius, PEX water pipe, route, duct, pipe, run, slope, drain, sanitary, gravity, pumped, force main, sump pump, lifted discharge, passthrough, conduit, rise, 60 degree, 22.5 degree, offset, cap, end cap, close the end, shortest straight piece, minimum straight length, short stub, trap arm, close nipple, riser top, vertical connector, run height, straight up into connector, air admittance valve, fittings, fittings slot, closet bend, take-out, takeout, shorter fitting, short leg, smooth elbow, r/D, r_over_w, r_over_d, turning vanes, mitred elbow, last resort, fitting family, family shorthand, fittings string, eccentric reducer, flat top, flat on top, flat side, top of duct
+Topics: height limit, 30 m limit, tall building, box offset, shallow offset, XYZ vertices, mixed slopes, vertical riser offset, point fitting, short elbow, diffuser drop, per point elbow, vertical run end, riser elbow, turn at bottom of drop, turn from vertical pipe, draw a pipe, PEX field bend, continuous PEX bend, bend radius, PEX water pipe, route, duct, pipe, run, slope, drain, sanitary, gravity, pumped, force main, sump pump, lifted discharge, passthrough, conduit, rise, 60 degree, 22.5 degree, offset, cap, end cap, close the end, shortest straight piece, minimum straight length, short stub, trap arm, close nipple, riser top, vertical connector, run height, straight up into connector, air admittance valve, fittings, fittings slot, closet bend, take-out, takeout, shorter fitting, short leg, smooth elbow, r/D, r_over_w, r_over_d, turning vanes, mitred elbow, last resort, fitting family, family shorthand, fittings string, eccentric reducer, flat top, flat on top, flat side, top of duct
 
 <details><summary>Example script</summary>
 
@@ -1754,8 +1802,10 @@ export default defineScript({
     const east = lav("demo-dwv-lav-e", 610, -20, 0, "DR-L1");
     const west = lav("demo-dwv-lav-w", -610, 20, 180, "DR-L2");
     const arm = { ...base, size: pvc(1.25), height: units.ft(-1), trunk: riser.segment(1), points: [pt(R.x, R.y)] };
-    routes.branch(ctx, { ...arm, id: "demo-dwv-arm-e", to: routes.atConnector(east.id, "w") });
-    routes.branch(ctx, { ...arm, id: "demo-dwv-arm-w", to: routes.atConnector(west.id, "w"), fittings: { drain_branch_hv: { family: long_turn ? "dwv.double_fixture_fitting" : "dwv.double_sanitary_tee" } } });
+    // One vertical-inlet trap at each tailpiece. The arm reaches the stack directly.
+    const trap = { family: "dwv.fixture_p_trap", params: { seal_mm: 63.5 } };
+    routes.branch(ctx, { ...arm, id: "demo-dwv-arm-e", fittings: { drain_turn_vh: trap }, to: routes.atConnector(east.id, "w") });
+    routes.branch(ctx, { ...arm, id: "demo-dwv-arm-w", to: routes.atConnector(west.id, "w"), fittings: { drain_turn_vh: trap, drain_branch_hv: { family: long_turn ? "dwv.double_fixture_fitting" : "dwv.double_sanitary_tee" } } });
     // One fitting on the riser, with an opening (branch, branch_2) on each side; the venting rules see both lavatories on it.
     const double = routes.hostedOn(ctx, riser.segment(1)).find((f) => f.double) ?? null;
     const venting = checks.clashReport(ctx, { onlyRules: ["trap-arm-length", "common-vent"], scope: "touched", detail: "compact", maxFindings: 20 });
@@ -1944,8 +1994,10 @@ export default defineScript({
     const east = lav("demo-dwv-lav-e", 610, -20, 0, "DR-L1");
     const west = lav("demo-dwv-lav-w", -610, 20, 180, "DR-L2");
     const arm = { ...base, size: pvc(1.25), height: units.ft(-1), trunk: riser.segment(1), points: [pt(R.x, R.y)] };
-    routes.branch(ctx, { ...arm, id: "demo-dwv-arm-e", to: routes.atConnector(east.id, "w") });
-    routes.branch(ctx, { ...arm, id: "demo-dwv-arm-w", to: routes.atConnector(west.id, "w"), fittings: { drain_branch_hv: { family: long_turn ? "dwv.double_fixture_fitting" : "dwv.double_sanitary_tee" } } });
+    // One vertical-inlet trap at each tailpiece. The arm reaches the stack directly.
+    const trap = { family: "dwv.fixture_p_trap", params: { seal_mm: 63.5 } };
+    routes.branch(ctx, { ...arm, id: "demo-dwv-arm-e", fittings: { drain_turn_vh: trap }, to: routes.atConnector(east.id, "w") });
+    routes.branch(ctx, { ...arm, id: "demo-dwv-arm-w", to: routes.atConnector(west.id, "w"), fittings: { drain_turn_vh: trap, drain_branch_hv: { family: long_turn ? "dwv.double_fixture_fitting" : "dwv.double_sanitary_tee" } } });
     // One fitting on the riser, with an opening (branch, branch_2) on each side; the venting rules see both lavatories on it.
     const double = routes.hostedOn(ctx, riser.segment(1)).find((f) => f.double) ?? null;
     const venting = checks.clashReport(ctx, { onlyRules: ["trap-arm-length", "common-vent"], scope: "touched", detail: "compact", maxFindings: 20 });
@@ -2642,6 +2694,70 @@ export default defineScript({
 
 </details>
 
+## routes.changeLevel
+
+Puts existing duct, pipe or conduit runs on another level in one undo step (`set_run_level`). By default they stay where they are in the building: slope, fittings, branches and joints are kept, and heights are measured from the new level. `keep: "offset"` keeps the height above the level instead, so the runs move by the difference; it is refused where a run joins something not named. Name runs by `ids` or id `prefixes`; taps and valves on them and fittings between them go too. For placed parts use `equipment.changeLevel`.
+
+```ts
+changeLevel(ctx: ScriptContext, spec: { ids?: readonly string[]; prefixes?: readonly string[]; level: string; keep?: "elevation" | "offset" }): { levelId: string; keep: "elevation" | "offset"; elementIds: readonly string[] }
+```
+
+Topics: change level, rehost, rehost pipe, rehost run, move run to another level, run level, pipe level, stack level, relevel, set_run_level, keep elevation, upper stack section
+
+Search phrases: put an existing pipe on another level, rehost a stack section, change the level of a run
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Put the top of a stack on the floor it passes.
+ *
+ * A vent stack is drawn in one go from Level 1. Its upper piece runs through
+ * Level 2, but its heights are still measured from Level 1. `routes.changeLevel`
+ * puts that piece on Level 2 without moving it: it stays joined to the pipe
+ * below and to its branch, and its height reads from Level 2. With
+ * `keep: "offset"` a run keeps its height above the level and moves instead.
+ *
+ * Run it: `npm run example -- run-level`.
+ */
+import { building, defineScript, routes, units } from "@permitzip/bim-script";
+
+const ft = units.ft;
+// Outside the building in the Showcase demo, on its own synthetic system.
+const at = (x: number, y: number) => ({ x: ft(1700 + x), y: ft(1400 + y) });
+
+export default defineScript({
+  kind: "route",
+  reads: { levels: true, kinds: ["run_segment", "run_fitting", "mep_system"] },
+  parameters: {},
+  run(ctx) {
+    const l1 = building.level(ctx, { name: "Level 1", elevation: ft(0) });
+    // The model's own Level 2 when it has one, else one 12 ft up.
+    const l2 = ctx.model.levels().find((l) => l.name === "Level 2")?.id ?? building.level(ctx, { name: "Level 2", elevation: ft(12) });
+    const system = { id: "run-level-vent", kind: "vent" as const, name: "Vent (level change demo)" };
+    const startOf = (id: string) => Reflect.get(ctx.model.get(id), "start") as { z: number };
+
+    const stack = routes.along(ctx, { id: "run-level-stack", level: l1, domain: "pipe", size: routes.pipe(units.in(3), "pvc"), system, height: ft(1), points: [at(0, 0), { ...at(0, 0), height: ft(20) }] });
+    // The stack is cut at each floor it passes; the last piece is the one through Level 2.
+    let n = 1;
+    while (ctx.model.find(stack.segment(n + 1))) n++;
+    const upper = stack.segment(n);
+    routes.branch(ctx, { id: "run-level-branch", trunk: upper, level: l1, domain: "pipe", size: routes.pipe(units.in(2), "pvc"), system, height: ft(18), slope: { rise: units.in(0), per: ft(1) }, points: [at(0, 0), at(6, 0)] });
+
+    const before = startOf(upper).z;
+    const moved = routes.changeLevel(ctx, { ids: [upper], level: l2 });
+    const after = startOf(upper).z;
+
+    ctx.report("level change", { pieces: moved.elementIds, heightAboveLevel1Mm: Math.round(before), heightAboveLevel2Mm: Math.round(after) });
+    ctx.note({ publicNote: "Put the upper piece of a synthetic vent stack on Level 2 without moving it." });
+    ctx.label("Put the top of the vent stack on Level 2, in place");
+  },
+});
+```
+
+</details>
+
 ## routes.removeBranch
 
 Cleanly removes a routed branch — its segments, elbows/transitions/caps, and its hosted trunk takeoff (`tap`, `tee`, or `wye`) — while leaving the trunk intact and freeing connected part connectors. `keepTakeoff: true` keeps the tee, wye or tap on the trunk instead. `openPorts` lists only ports this call leaves open, excluding caps. Start the next branch at one of them with `from: routes.atRunEnd(openPorts[0].elementId, openPorts[0].port)`. See `keep-branch-port`.
@@ -2951,6 +3067,34 @@ export default defineScript({
 
 </details>
 
+## routes.branchOptions
+
+The ways a pipe can join a trunk from a point: straight into a 45° wye or a square takeoff, or with one elbow. Fewest bends come first, with `angleDeg` and `points` ready for `routes.branch`. Only angles a fitting is made at for this service, material and size are offered; `refused` says why each other takeoff has no route. Give `headingDeg` when the pipe already heads one way. It reads the plan only: the fall, the fittings' lengths and clashes are checked when the branch is routed. See the drainage-angles example.
+
+```ts
+branchOptions(ctx: ScriptContext, spec: BranchOptionsSpec): BranchOptions
+```
+
+Topics: wye, 45 degree, takeoff angle, fewer bends, fewest elbows, drainage angle, branch angle, lateral, 22.5 degree, 60 degree, plan heading, straight into it, drain, condensate
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "route",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const main = routes.along(ctx, { level: "L1", domain: "pipe", size: routes.pipe(units.in(4), "pvc"), system: { id: "san-1", kind: "sanitary" }, height: units.ft(8), slope: { rise: units.in(0.25), per: units.ft(1) }, points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(40), y: units.ft(0) }] });
+    const found = routes.branchOptions(ctx, { trunk: main.segment(1), from: { x: units.ft(10), y: units.ft(6) }, size: routes.pipe(units.in(2), "pvc") });
+    ctx.report("ways in", found.options.map((o) => ({ angleDeg: o.angleDeg, bends: o.bends })));
+  },
+});
+```
+
+</details>
+
 ## routes.planLRoute
 
 Computes a clean in-plane orthogonal route (1 straight leg, 2-leg L-bend, or 3-leg Z-jog) between two plan points, optionally honoring connector exit/entry directions.
@@ -3035,13 +3179,13 @@ export default defineScript({
 
 ## routes.fittingTypes
 
-The fitting library routing places (the model's add-ons' families included): id, what it fits, shapes, parameters, and for pipe its services and joints. Includes SMACNA duct tees (`duct.tee.rect`, `duct.tee.rect_vanes`, `duct.tee.bullhead`), curved-throat pants wye (`duct.wye.pants`), taps, elbows, transitions, and offsets. For `duct.elbow.mitred_vanes` and `duct.tee.rect_vanes`, `params: { vanes: "double" }` adds a schematic straight back to each arc in fine plans and 3D. Single vanes stay open. See `duct-top-bottom-taps-and-tees`. Use an id with `swap_fitting`, `routes.branch({ fittings })`, or a system's design. `ctx.edit({ type: "swap_fitting", fittingId, family: "duct.transition.eccentric", params: { flat: "top" } })` makes a reducer flat on one side (`top` | `bottom` | `left` | `right`, read looking from its `a` end, the duct that stays, to the duct that moves; on a riser, the sides of its own section). The duct beyond its small end moves onto the shifted centreline with its taps, branches and fittings; level runs move, plumb ones stretch, and a run that ends on a fixed part refuses and names it. Swapping to concentric, or changing `flat`, moves it back the same way, and swapping to the same type again re-seats a run found off its reducer (example `flat-top-reducers`). A cap (`duct.cap.flat`) isn't placed on its own: `capEnd: true` on `routes.along`, `routes.branch` or `routes.drop` closes the route's last point with one.
+For a vertical tailpiece turning into a graded plastic drain arm, choose dwv.fixture_p_trap in drain_turn_vh (example dwv-fitting-rules). Its seal_mm defaults to 63.5 mm. Confirm the actual product and vent path. Omit the separate inline dwv.p_trap on that arm. The fitting library routing places (the model's add-ons' families included): id, what it fits, shapes, parameters, and for pipe its services and joints. Includes SMACNA duct tees (`duct.tee.rect`, `duct.tee.rect_vanes`, `duct.tee.bullhead`), curved-throat pants wye (`duct.wye.pants`), taps, elbows, transitions, and offsets. For `duct.elbow.mitred_vanes` and `duct.tee.rect_vanes`, `params: { vanes: "double" }` adds a schematic straight back to each arc in fine plans and 3D. Single vanes stay open. See `duct-top-bottom-taps-and-tees`. Use an id with `swap_fitting`, `routes.branch({ fittings })`, or a system's design. `ctx.edit({ type: "swap_fitting", fittingId, family: "duct.transition.eccentric", params: { flat: "top" } })` makes a reducer flat on one side (`top` | `bottom` | `left` | `right`, read looking from its `a` end, the duct that stays, to the duct that moves; on a riser, the sides of its own section). The duct beyond its small end moves onto the shifted centreline with its taps, branches and fittings; level runs move, plumb ones stretch, and a run that ends on a fixed part refuses and names it. Swapping to concentric, or changing `flat`, moves it back the same way, and swapping to the same type again re-seats a run found off its reducer (example `flat-top-reducers`). A cap (`duct.cap.flat`) isn't placed on its own: `capEnd: true` on `routes.along`, `routes.branch` or `routes.drop` closes the route's last point with one.
 
 ```ts
 fittingTypes(ctx: ScriptContext, filter?: { domain?: "duct" | "pipe"; service?: "water" | "drainage" | "vent" | "gas" }): readonly FittingFamily[]
 ```
 
-Topics: fitting types, fitting library, elbows, takeoffs, pipe fittings, catalogue, SMACNA, rectangular tee, turning vanes, double wall vanes, duct fittings, mitred elbow, bullhead tee, pants wye, twin-elbow, swap_fitting, swap fitting, change fitting type, eccentric reducer, eccentric transition, flat top, flat on top, flat bottom, flat side, top of duct, concentric, reducer off the duct, reducer misaligned, reducer off centre, re-seat reducer
+Topics: fitting types, fixture trap, P-trap, trap seal, tailpiece, fitting library, elbows, takeoffs, pipe fittings, catalogue, SMACNA, rectangular tee, turning vanes, double wall vanes, duct fittings, mitred elbow, bullhead tee, pants wye, twin-elbow, swap_fitting, swap fitting, change fitting type, eccentric reducer, eccentric transition, flat top, flat on top, flat bottom, flat side, top of duct, concentric, reducer off the duct, reducer misaligned, reducer off centre, re-seat reducer
 
 <details><summary>Example script</summary>
 

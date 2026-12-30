@@ -326,6 +326,8 @@ export interface SheetGraphicStyleUse {
 export interface SheetScene {
   /** Layout used the project’s capital lettering option. */
   readonly printCapitals?: boolean;
+  /** Model-only parts missing from plan views because the geometry engine was unavailable. */
+  readonly missingPlanParts?: readonly string[];
   readonly paper: Vec2;
   readonly revision: number;
   readonly primitives: readonly Primitive[];

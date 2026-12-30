@@ -7,11 +7,16 @@
  * sleeve and seal. Before the fix, the duct ending in the wall reported
  * `passes ... into wall` and asked for the opening it already had.
  */
-import { buildViewScene, validateModel, type ModelState } from "@permitzip/bim-kernel";
+import { buildViewScene, sheetProof, validateModel, type ModelState } from "@permitzip/bim-kernel";
 import { DEFAULT_LINT_CONFIG, LintEngine, type Finding } from "@permitzip/bim-lint";
 import { installFirstPartyAddOns } from "../src";
 import { createShowcaseDemoModel } from "../src/seed";
 import {
+  WALL_HEAD_ELEVATION,
+  WALL_HEAD_JOINED,
+  WALL_HEAD_PIPE,
+  WALL_HEAD_SLEEVE,
+  WALL_HEAD_WALL,
   WALL_OPENINGS_EA_DUCT,
   WALL_OPENINGS_ELEVATION,
   WALL_OPENINGS_LOUVER,
@@ -56,12 +61,23 @@ describe("Showcase M-211: ducts through wall openings", () => {
     expect(Math.max(oa.start.y, oa.end.y) - wall.start.y).toBeLessThan(wall.thickness / 2);
   });
 
+  it("sleeves a pipe at the head of a wall, and joins a sleeve to a louver opening (#286)", () => {
+    expect(m.elements[WALL_HEAD_SLEEVE]).toMatchObject({ kind: "opening", mark: "SL-1", hostId: WALL_HEAD_WALL, values: { "opening.past_top": true } });
+    for (const id of WALL_HEAD_JOINED) expect(m.elements[id]).toMatchObject({ kind: "opening", hostId: WALL_HEAD_WALL });
+    const mine = found.filter((f) => f.elementIds.includes(`${WALL_HEAD_PIPE}-s1`) && f.elementIds.includes(WALL_HEAD_WALL));
+    expect(mine.map((f) => f.rule)).toEqual(["penetration"]);
+    expect(found.filter((f) => f.rule === "envelope-opening-geometry" && f.elementIds.includes(WALL_HEAD_WALL))).toEqual([]);
+    const wall = found.filter((f) => f.rule === "envelope-opening-past-top" && f.elementIds.includes(WALL_HEAD_WALL));
+    expect(wall.map((f) => [f.severity, f.elementIds[0]])).toEqual([["warning", WALL_HEAD_SLEEVE]]);
+  });
+
   it("puts the elevation, the plan and the note on M-211, and the demo adds no model problems", () => {
     expect(m.elements[WALL_OPENINGS_SHEET]).toMatchObject({ kind: "sheet", number: "M-211", props: { sortOrder: 413 } });
     const sheets = Object.values(m.elements).filter((e) => e.kind === "sheet");
     expect(sheets.filter((e) => e.number === "M-211" || (e.props?.discipline === "mechanical" && e.props.sortOrder === 413)).map((e) => e.id)).toEqual([WALL_OPENINGS_SHEET]);
     const viewports = Object.values(m.elements).filter((e) => e.kind === "viewport" && (e as { sheetId?: string }).sheetId === WALL_OPENINGS_SHEET);
-    expect(viewports.map((v) => (v as { viewId?: string }).viewId).sort()).toEqual([WALL_OPENINGS_PLAN, WALL_OPENINGS_ELEVATION].sort());
+    expect(viewports.map((v) => (v as { viewId?: string }).viewId).sort()).toEqual([WALL_HEAD_ELEVATION, WALL_OPENINGS_PLAN, WALL_OPENINGS_ELEVATION].sort());
+    expect(sheetProof(m, WALL_OPENINGS_SHEET, { projectName: "Showcase" }).counts).toMatchObject({ collision: 0, viewport_overlap: 0, viewport_overhang: 0 });
     // Each view draws the demo: hiding its group takes the wall, openings and ducts away.
     for (const viewId of [WALL_OPENINGS_PLAN, WALL_OPENINGS_ELEVATION]) {
       const view = m.elements[viewId];

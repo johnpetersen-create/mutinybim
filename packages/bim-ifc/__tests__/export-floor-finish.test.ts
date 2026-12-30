@@ -24,3 +24,25 @@ test("a turned floor sample has a surface at its placement without an invented t
   ]);
   expect(ofType(file, "IFCEXTRUDEDAREASOLID")).toHaveLength(0);
 });
+
+test("a finish follows its saved top area and leaves the shaft open", () => {
+  const m = twoLevels("finish-area");
+  m.ok({ type: "create_element", elementId: "panel", levelId: "L2", kind: "component", category: "floor_finish",
+    placement: { kind: "point", position: { x: 1000, y: 1000 }, rotationDeg: 90 }, size: { widthMm: 900, depthMm: 600 } });
+  const ring = (pairs: readonly (readonly [number, number])[]) => pairs.map(([x, y]) => ({ x, y }));
+  m.ok({ type: "set_element_placement", elementId: "panel", placement: {
+    kind: "area", levelId: "L2", offsetMm: 18, vertical: "top",
+    outline: ring([[0, 0], [4000, 0], [4000, 3000], [1000, 3000], [1000, 1000], [0, 1000]]),
+    holes: [ring([[2000, 1000], [2000, 2000], [3000, 2000], [3000, 1000]])],
+  } });
+  const { file } = exported(m.head);
+  const [face] = ofType(file, "IFCTRIANGULATEDFACESET");
+  if (!face) throw new Error("Missing finish surface");
+  expect(text(face, 2)).toBe("F");
+  const points = file.entities.get(ref(face, 0))?.args[0];
+  if (points?.kind !== "list") throw new Error("Missing surface points");
+  const vertices = points.items.map(row => row.kind === "list" ? row.items.map(v => v.kind === "number" ? v.value : NaN) : []);
+  expect(vertices.every(v => v[2] === 18)).toBe(true);
+  expect(vertices).toContainEqual([4000, 3000, 18]);
+  expect(vertices).toContainEqual([2000, 1000, 18]);
+});

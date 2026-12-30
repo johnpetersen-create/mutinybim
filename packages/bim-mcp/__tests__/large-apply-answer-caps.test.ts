@@ -37,6 +37,14 @@ const REPO_ROOT = resolve(__dirname, "../../..");
 /** "A few KB": the whole answer an agent reads for a 600-element apply. */
 const ANSWER_BUDGET_CHARS = 4_000;
 
+it("keeps small answers indented and preserves every field when whitespace alone would exceed the budget", () => {
+  const reply = { coverage: { whole_model: false, limited_by: ["level", "partial read"] } };
+  const compact = JSON.stringify(reply);
+  const indented = JSON.stringify(reply, null, 2);
+  expect(stringifyToolJson(reply, indented.length)).toBe(indented);
+  expect(stringifyToolJson(reply, indented.length - 1)).toBe(compact);
+});
+
 const ids = (n: number) => Array.from({ length: n }, (_, i) => `wall-3f2a9c-${i + 1}` as ElementId);
 const drewLines = (n: number) =>
   Array.from({ length: n }, (_, i) => `Drew ${4 + (i % 35)} walls on Level ${1 + (i % 6)}, closed`);

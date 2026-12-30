@@ -47,6 +47,7 @@ function readConductors(entry: FeederTypeEntry, text: string): Conductors | stri
   if (!folded && !neutral && next.neutralSize === phaseSize) {
     return `Include the matching neutral in the count (${entry.poles + 1}#${phaseSize}) or change it in Edit feeder type.`;
   }
+  if (folded || neutral) delete next.neutralCount;
   return next;
 }
 

@@ -36,6 +36,14 @@ const REGION_TONE_LABEL: Record<RegionTone, string> = {
   halftone: 'Halftone (50% grey)',
   screened: 'Screened (32% grey)',
 }
+const DRAFTING_COLOURS = [
+  { hex: '#dc2626', label: 'Red' },
+  { hex: '#ea580c', label: 'Orange' },
+  { hex: '#ca8a04', label: 'Amber' },
+  { hex: '#16a34a', label: 'Green' },
+  { hex: '#2563eb', label: 'Blue' },
+  { hex: '#7c3aed', label: 'Purple' },
+] as const
 
 /**
  * Drawn items selected in a drawing (one, or several with Shift+click): line
@@ -93,13 +101,25 @@ export function DetailSelectionProperties({
     ...sheetsByNumber(index.sheets).filter((sh) => !sh.deleted && sh.id !== ownerId).map((sh) => ({ id: sh.id as string, label: `Sheet ${sh.number} ${sh.title}` })),
   ]
   const restyle = (id: DetailLineStyleId) => {
-    const lineStyle = lineStyleFor(id)
+    const base = lineStyleFor(id)
     const command = batch(
-      styled.map((i) => ({ type: 'update_drawing_item', itemId: i.id, lineStyle })),
+      styled.map((i) => ({ type: 'update_drawing_item', itemId: i.id, lineStyle: { ...base, ...(i.lineStyle?.colour ? { colour: i.lineStyle.colour } : {}) } })),
       `Restyle ${styled.length} items`,
     )
     if (command) send(command, 'change the line style')
   }
+  const setLineColour = (colour: string | null) => {
+    const command = batch(
+      styled.map((i) => {
+        const { colour: _prev, ...rest } = i.lineStyle ?? {}
+        return { type: 'update_drawing_item', itemId: i.id, lineStyle: colour ? { ...rest, colour } : rest }
+      }),
+      colour ? `Set line colour on ${styled.length} items` : `Clear line colour on ${styled.length} items`,
+    )
+    if (command) send(command, colour ? 'change the line colour' : 'clear the line colour')
+  }
+  const lineColours = new Set(styled.map((i) => i.lineStyle?.colour?.toLowerCase() ?? ''))
+  const lineColour = lineColours.size === 1 ? ([...lineColours][0] ?? '') : null
   const regroup = (group: string | null) => {
     const command = batch(
       items.map((i) => ({ type: 'update_drawing_item', itemId: i.id, detailGroup: group })),
@@ -136,6 +156,41 @@ export function DetailSelectionProperties({
           </Select>
         </Field>
       )}
+      {styled.length > 0 && (
+        <Field>
+          <FieldLabel>{n === 1 && first.shape === 'region' ? 'Outline colour' : 'Line colour'}</FieldLabel>
+          <div className="flex flex-wrap items-center gap-1.5" data-testid="detail-line-colour">
+            <Button
+              type="button"
+              variant={lineColour === '' ? 'secondary' : 'outline'}
+              size="sm"
+              className="h-6 px-2 text-xs"
+              disabled={!canEdit}
+              onClick={() => setLineColour(null)}
+              data-testid="detail-line-colour-default"
+            >
+              Default
+            </Button>
+            {DRAFTING_COLOURS.map((c) => {
+              const active = lineColour === c.hex
+              return (
+                <button
+                  key={c.hex}
+                  type="button"
+                  title={c.label}
+                  aria-label={`Line colour ${c.label}`}
+                  aria-pressed={active}
+                  disabled={!canEdit}
+                  onClick={() => setLineColour(c.hex)}
+                  data-testid={`detail-line-colour-${c.label.toLowerCase()}`}
+                  className={`h-6 w-6 rounded-sm border transition-transform ${active ? 'scale-110 ring-2 ring-foreground ring-offset-1 ring-offset-background' : 'border-border'}`}
+                  style={{ backgroundColor: c.hex }}
+                />
+              )
+            })}
+          </div>
+        </Field>
+      )}
       {n === 1 && first.shape === 'region' && (
         <>
           <Field>
@@ -151,6 +206,7 @@ export function DetailSelectionProperties({
                         pattern: v as HatchPattern,
                         boundary: first.fill?.boundary ?? true,
                         ...(first.fill?.tone ? { tone: first.fill.tone } : {}),
+                        ...(first.fill?.colour ? { colour: first.fill.colour } : {}),
                         ...(first.fill?.spacingMm ? { spacingMm: first.fill.spacingMm } : {}),
                       }
                 send({ type: 'update_drawing_item', itemId: first.id, fill: nextFill }, 'change the fill pattern')
@@ -198,6 +254,48 @@ export function DetailSelectionProperties({
                   </SelectGroup>
                 </SelectContent>
               </Select>
+            </Field>
+          )}
+          {!first.fill?.masking && (
+            <Field>
+              <FieldLabel>Fill / hatch colour</FieldLabel>
+              <div className="flex flex-wrap items-center gap-1.5" data-testid="detail-region-colour">
+                <Button
+                  type="button"
+                  variant={!first.fill?.colour ? 'secondary' : 'outline'}
+                  size="sm"
+                  className="h-6 px-2 text-xs"
+                  disabled={!canEdit || first.pinned === true}
+                  onClick={() => {
+                    const base: RegionFill = first.fill ?? { pattern: 'diagonal' }
+                    const { colour: _prev, ...rest } = base
+                    send({ type: 'update_drawing_item', itemId: first.id, fill: rest }, 'clear the fill colour')
+                  }}
+                  data-testid="detail-region-colour-default"
+                >
+                  Default
+                </Button>
+                {DRAFTING_COLOURS.map((c) => {
+                  const active = first.fill?.colour?.toLowerCase() === c.hex
+                  return (
+                    <button
+                      key={c.hex}
+                      type="button"
+                      title={c.label}
+                      aria-label={`Fill colour ${c.label}`}
+                      aria-pressed={active}
+                      disabled={!canEdit || first.pinned === true}
+                      onClick={() => {
+                        const base: RegionFill = first.fill ?? { pattern: 'diagonal' }
+                        send({ type: 'update_drawing_item', itemId: first.id, fill: { ...base, colour: c.hex } }, 'change the fill colour')
+                      }}
+                      data-testid={`detail-region-colour-${c.label.toLowerCase()}`}
+                      className={`h-6 w-6 rounded-sm border transition-transform ${active ? 'scale-110 ring-2 ring-foreground ring-offset-1 ring-offset-background' : 'border-border'}`}
+                      style={{ backgroundColor: c.hex }}
+                    />
+                  )
+                })}
+              </div>
             </Field>
           )}
           {!first.fill?.masking && (

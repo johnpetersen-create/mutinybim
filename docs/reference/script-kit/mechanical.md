@@ -75,13 +75,13 @@ export default defineScript({
 
 ## mechanical.sizeDucts
 
-Sizes duct segments (or computes a standalone CFM lookup) via `mechanical.duct_size` using the system's equal-friction, velocity, and height constraints, optionally applying `resize_stretch` when `apply: true`. Sizing from the airflow a drawn duct carries needs its whole system: put `run_segment`, `run_fitting` and `part` in reads.kinds, and leave out the run's level and zone. A partial read is refused, unless you give `cfm`. When no width at the held depth meets the criteria, a proposal has `heightHeld: false` and a `note`, and `suggested` is the least sheet metal at any depth. An apply can be partial: a segment the model refuses to resize (for example a short leg between two elbows) stays as it is and is listed in `skipped` and in the run's report; `strict: true` stops the run instead.
+Sizes duct segments (or computes a standalone CFM lookup) via `mechanical.duct_size` using the system's equal-friction, velocity, and height constraints, optionally applying `resize_stretch` when `apply: true`. Sizing from the airflow a drawn duct carries needs its whole system: put `run_segment`, `run_fitting` and `part` in reads.kinds, and leave out the run's level and zone. A partial read is refused, unless you give `cfm`. When no width at the held depth meets the criteria, a proposal has `heightHeld: false` and a `note`, and `suggested` is the least sheet metal at any depth. An apply can be partial: a segment the model refuses to resize (for example a short leg between two elbows) stays as it is and is listed in `skipped` and in the run's report; `strict: true` stops the run instead. Each proposal has the `criteria` it meets and a `basis`: for the friction rate, velocity, aspect ratio, material, temperature and altitude, `given` (this call), `system` (set with mechanical.setSystemDesign), `same_kind_system` (another system of that kind, for a lookup) or `typical` (a general value nobody chose for this project). `notCovered` says what the sizes leave out: it isn't ACCA Manual D, fittings and terminals aren't in it, and the airflow isn't checked against a load.
 
 ```ts
 sizeDucts(ctx: ScriptContext, spec: SizeDuctsSpec): SizeDuctsResult
 ```
 
-Topics: mechanical, hvac, size ducts, duct sizing, equal friction, resize_stretch, cfm
+Topics: mechanical, hvac, size ducts, duct sizing, Manual D, sizing criteria source, design basis, equal friction, resize_stretch, cfm
 
 <details><summary>Example script</summary>
 
@@ -281,6 +281,10 @@ export default defineScript({
         segment: main.segment(1), face: "left", at: units.ft(6),
         typeId: "builtin:sidewall-register-10x6@1", mark: "DR-" + (i + 1), values: { airflow: 80 },
       });
+      // Study dimensions only. Set the lock to the selected mill profile.
+      if (size.shape === "oval") routes.setSpiralSeam(ctx, main.segment(1), {
+        pitch: units.mm(120), width: units.mm(8), rise: units.mm(2), seatClearance: units.mm(80),
+      });
       ctx.report("Register " + (i + 1), register);
     });
   },
@@ -424,6 +428,9 @@ export default defineScript({
       grilles: revised.terminals,
       runCfm: sized.segments[0]?.cfm,
       suggested: sized.segments[0]?.suggested,
+      // Which criteria are general values nobody chose for this project, and what the size leaves out.
+      basis: sized.segments[0]?.basis,
+      notCovered: sized.notCovered,
     });
     ctx.label(`${grilles.length} bath exhaust grilles at ${BATH_CFM} CFM each on the ERV exhaust run`);
   },
@@ -513,6 +520,9 @@ export default defineScript({
       grilles: revised.terminals,
       runCfm: sized.segments[0]?.cfm,
       suggested: sized.segments[0]?.suggested,
+      // Which criteria are general values nobody chose for this project, and what the size leaves out.
+      basis: sized.segments[0]?.basis,
+      notCovered: sized.notCovered,
     });
     ctx.label(`${grilles.length} bath exhaust grilles at ${BATH_CFM} CFM each on the ERV exhaust run`);
   },

@@ -374,6 +374,7 @@ export function useDraftInput(ctx: DraftInputContext): DraftInput {
   const prompt = useMemo(() => {
     if (pending?.kind === 'modify') return modifyPrompt(pending.op, clicks.length, ctx.selectedIds.length, ctx.params)
     if (pending?.kind === 'leader') return `${pending.elbow && clicks.length === 0 ? 'Click where the leader bends' : 'Click what the leader points at'}. Esc cancels.`
+    if (pending?.kind === 'note_about') return 'Click elements on the plan to add or remove them from this note. Esc finishes.'
     if (shapeTool) return `${shapePrompt(shapeTool, settings, clicks.length)}${typedLength ? `  Length: ${typedLength} (Enter)` : hover?.snapLabel ? `  Snapped to the ${hover.snapLabel}.` : hover?.tracking ? `  Tracking ${Math.round(hover.tracking.angleDeg)}°.` : ''}`
     return null
   }, [pending, clicks.length, ctx.selectedIds.length, ctx.params, shapeTool, settings, hover, typedLength])

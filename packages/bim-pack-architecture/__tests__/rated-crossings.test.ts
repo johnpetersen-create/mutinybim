@@ -70,6 +70,15 @@ describe("ratedCrossings", () => {
     expect(rows(slot)[0]?.opening?.spaceMm).toBeCloseTo((64 - 53.975) / 2, 5);
   });
 
+  it("still lists a pipe sleeved at the head of a rated wall, with the sleeve it goes through (#286)", () => {
+    const sleeve = { ...hole("head", "a", 1000, 150, 150, 2925, "round"), values: { "opening.sill_mm": 2925, "opening.shape": "round", "opening.past_top": true } };
+    // 10 mm below the wall's 3,000 top, so its middle is in the wall.
+    const [c, ...rest] = rows(read(model(wall("a", 0), sleeve, pipe("p", [[1000, -1000, 2990], [1000, 1000, 2990]]))));
+    expect(rest).toEqual([]);
+    expect(c).toMatchObject({ host: "a", way: "through", opening: { id: "head", filled: false } });
+    expect(c?.opening?.spaceMm).toBeCloseTo((150 - 53.975) / 2 - 10, 1);
+  });
+
   it("measures the space round a run in its hole", () => {
     const m = model(wall("a", 0),
       // A 150 round bore on centre, and a 54 mm copper tube (2 in nominal is 2-1/8 in outside): (150 - 53.975) / 2.

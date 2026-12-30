@@ -22,12 +22,12 @@ describe("Showcase A-204: inside a wall", () => {
   const found = withModelStatePacks(model, () => {
     const engine = new LintEngine();
     engine.build(model, []);
-    return engine.check({ config: DEFAULT_LINT_CONFIG, onlyRules: ["clash-hard", "clash-soft", "struct.member_clash"] }).filter((f) => f.elementIds.some((id) => strip.has(id)));
+    return engine.check({ config: DEFAULT_LINT_CONFIG, onlyRules: ["clash-hard", "clash-soft", "struct.member_clash", "cast-in-host", "penetration"] }).filter((f) => f.elementIds.some((id) => strip.has(id)));
   });
 
   it("reports the two that don't fit the studs, the riser out of the wall's end, the pipe in block and the box past its pocket, and nothing else", () => {
     const sorted = (rows: readonly (readonly [string, readonly string[]])[]) => rows.map(([rule, ids]) => `${rule} ${[...ids].sort().join(" ")}`).sort();
-    expect(sorted(found.map((f) => [f.rule, f.elementIds]))).toEqual(sorted(STUD_SPACE_FINDINGS));
+    expect(sorted(found.filter((f) => f.rule !== "penetration").map((f) => [f.rule, f.elementIds]))).toEqual(sorted(STUD_SPACE_FINDINGS));
     const about = (id: string) => found.find((f) => f.elementIds.some((e) => e === id))?.message ?? "";
     expect(about("a204-pipe-2-s1")).toMatch(/doesn't fit in the studs of wall .* into .*[Gg]ypsum/);
     expect(about("a204-box-2")).toMatch(/BX-2 doesn't fit in the studs of wall .* into .*[Gg]ypsum/);
@@ -37,6 +37,13 @@ describe("Showcase A-204: inside a wall", () => {
     // The wall over the boxes really slopes.
     const wall = model.elements["a204-wall-4"];
     expect(wall?.kind === "wall" && wall.bodyProfile?.map((q) => Math.round(q.topMm / 304.8))).toEqual([5, 11]);
+  });
+
+  it("lists the pipe in the sleeve cast into the block as a crossing to seal, not a clash (#275)", () => {
+    expect(model.elements["a204-sleeve-1"]).toMatchObject({ kind: "part", castInId: "a204-wall-3" });
+    const listed = found.filter((f) => f.rule === "penetration");
+    expect(listed.map((f) => [...f.elementIds].sort())).toEqual([["a204-pipe-6-s1", "a204-wall-3"]]);
+    expect(listed[0]?.message).toMatch(/at .*SL-1/);
   });
 
   it("stays out of the building's schedules", () => {

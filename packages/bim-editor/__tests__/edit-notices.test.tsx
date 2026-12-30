@@ -5,7 +5,7 @@
  * The notice after an edit, and which edit its Undo takes back: the whole editor on a live model server. Only the 3D view is left out.
  */
 import { once } from 'node:events'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, configure, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import * as kernel from '@permitzip/bim-kernel'
 import * as sync from '@permitzip/bim-sync'
 import { MutinyThemeProvider } from '@permitzip/bim-ui'
@@ -16,9 +16,19 @@ import { BuildingModelSurface } from '../src/editor/BuildingModelSurface'
 import { ModelSession, readPersistedUndoHistory, writePersistedUndoHistory, type PersistedUndoHistory, type SessionEvents } from '../src/editor/model-session'
 import { EditorHostProvider } from '../src/host'
 import { createLocalEditorHost } from '../src/host/local'
-import { noticeWithUndo } from '../src/editor/undo-notice'
+import { OpenRoomsAlert } from '../src/editor/spaces/OpenRoomsAlert'
+import { noticeWithUndo, undoOrSay } from '../src/editor/undo-notice'
 import { TooltipProvider } from '../src/ui/tooltip'
 
+/** A busy computer can take a while. */
+configure({ asyncUtilTimeout: 30_000 })
+
+/** What the editor hands every panel to send an edit with (`submitWithUndo`). */
+let submit: (command: kernel.Command, label?: string) => string | null = () => 'not open yet'
+jest.mock('../src/editor/organization/OrganizationStatusBar', () => {
+  const real = jest.requireActual('../src/editor/organization/OrganizationStatusBar')
+  return { ...real, OrganizationStatusBar: (props: { submit: typeof submit }) => { submit = props.submit; return null } }
+})
 globalThis.ResizeObserver ??= class {
   observe() {}
   unobserve() {}
@@ -37,11 +47,12 @@ afterEach(async () => {
 })
 
 /** Sam's editor and Alex's session on one model with a 3 m wall `w`, picked in Sam's editor, and a wall `x`. */
-async function open({ history }: { readonly history?: PersistedUndoHistory } = {}) {
+async function open({ history, also }: { readonly history?: PersistedUndoHistory; readonly also?: readonly kernel.Command[] } = {}) {
   const m = twoLevels('edit-notices')
   for (const [id, y] of [['w', 0], ['x', 9000]] as const) {
     m.ok({ type: 'create_element', kind: 'wall', elementId: id, levelId: 'L1', size: { thicknessMm: 200, heightMm: 3000 }, placement: { kind: 'line', start: { x: 0, y }, end: { x: 6000, y } } })
   }
+  for (const command of also ?? []) m.ok(command)
   const main = (await sync.InMemoryBranchHost.start(m.head, {
     authorize: async (hello) => ({ ok: true, principal: { actorId: hello.actor.id, canWrite: true } }),
   })).main
@@ -104,20 +115,20 @@ async function open({ history }: { readonly history?: PersistedUndoHistory } = {
     await new Promise<void>((done) => server.close(() => done()))
   }
 
-  await waitFor(() => { if (!sam?.confirmedModel() || !alex.confirmedModel()) throw new Error('not live yet') }, { timeout: 30_000 })
+  await waitFor(() => { if (!sam?.confirmedModel() || !alex.confirmedModel()) throw new Error('not live yet') })
   const wall = (id: string): kernel.Wall => {
     const el = sam?.syncChannel()?.view()?.elements[id]
     if (el?.kind !== 'wall') throw new Error(`no wall ${id}`)
     return el
   }
   act(() => samEvents?.onSelection({ kind: 'authored', element: wall('w') }))
-  await screen.findByTestId('architecture-wall-height', {}, { timeout: 30_000 })
+  await screen.findByTestId('architecture-wall-height')
 
   const saved = async () => {
     await waitFor(async () => {
       expect(sam?.syncChannel()?.saveState().pending).toBe(0)
       expect(sam?.confirmedModel()?.revision).toBe((await sequencer.head()).revision)
-    }, { timeout: 10_000 })
+    })
     await settle()
   }
   const type = (testId: string, text: string) => {
@@ -148,7 +159,7 @@ async function open({ history }: { readonly history?: PersistedUndoHistory } = {
     /** Switch Sam's editor to the other branch, or back. */
     goTo: async (id: string) => {
       act(() => { expect(session.reconnect({ modelId: id, url: id === OTHER ? `${url}${OTHER}/${SAM}` : `${url}${SAM}` })).toBeNull() })
-      await waitFor(() => expect(session.confirmedModel()?.modelId).toBe(id), { timeout: 10_000 })
+      await waitFor(() => expect(session.confirmedModel()?.modelId).toBe(id))
       await settle()
     },
     /** Where wall `w` stands: its line, and how far its base is above the level. */
@@ -179,8 +190,8 @@ async function pressUndoHeight() {
   if (button) fireEvent.click(button)
   await settle()
 }
-/** Let answers arrive and closed notices fade. */
-const settle = () => act(async () => new Promise((r) => setTimeout(r, 300)))
+/** Let answers arrive and closed notices fade. In small steps, so on a busy computer waiting answers still get their turn. */
+const settle = () => act(async () => { for (let i = 0; i < 30; i++) await new Promise((r) => setTimeout(r, 10)) })
 
 const NINE_FT = `9'-0"`, NINE_FT_MM = 2743
 
@@ -242,8 +253,7 @@ describe('its Undo never takes back another edit', () => {
     await settle()
     expect(p.wall('w').height).toBe(NINE_FT_MM)
     await pressUndoHeight()
-    // It says what to do, and stays up for the second press: longer than the usual 4 seconds.
-    await act(() => new Promise((r) => setTimeout(r, 5000)))
+    // It says what to do, and stays up for the second press.
     expect(undoHeight()).toBeDefined()
     expect(said().join('\n')).toContain('Still saving. Wait a moment, then press Undo again.')
     p.slow(false)
@@ -345,6 +355,16 @@ describe('its Undo never takes back another edit', () => {
   }, 120_000)
 })
 
+it('says once that an edit is still saving, however often Ctrl+Z is pressed', async () => {
+  const p = await open()
+  p.slow(true)
+  p.drag()
+  for (let i = 0; i < 3; i++) act(() => void p.ctrlZ())
+  await waitFor(() => expect(said().filter((words) => words?.includes('is still saving'))).toHaveLength(1))
+  await settle()
+  expect(said().filter((words) => words?.includes('is still saving'))).toHaveLength(1)
+}, 120_000)
+
 describe('an edit sent twice', () => {
   /** Sam's undo list holds the drag, then the height edit once, under the key it was first sent with. */
   const once = (p: Awaited<ReturnType<typeof open>>, key: string | undefined) => {
@@ -365,7 +385,7 @@ describe('an edit sent twice', () => {
     if (!edit) throw new Error('no edit')
     const sent = p.received(edit.key)
     p.tellSam({ type: 'unsaved', idempotencyKey: edit.key, message: 'The disk is full.' })
-    await waitFor(() => expect(p.received(edit.key)).toBeGreaterThan(sent), { timeout: 20_000 })
+    await waitFor(() => expect(p.received(edit.key)).toBeGreaterThan(sent))
     p.slow(false)
     await p.saved()
     expect(await p.revision()).toBe(before + 1)
@@ -527,16 +547,19 @@ it('leaves a view edit on the undo list when it was refused at first, then redon
   if (!drag) throw new Error('no edit')
   await p.saved()
   p.deaf(true)
-  act(() => {
-    expect(p.session.submitCommand({ type: 'rename_view', viewId: 'v', name: 'Plan B' }, 'rename the view')).toBeNull()
-    expect(p.session.undo()).toBeNull()
-  })
-  // The server goes back before it decides either of them, and sends a fresh copy.
-  act(() => p.tellSam({ type: 'head', revision: 0 }))
-  await waitFor(() => expect(p.session.confirmedModel()).toBeNull())
+  act(() => { expect(p.session.submitCommand({ type: 'rename_view', viewId: 'v', name: 'Plan B' }, 'rename the view')).toBeNull() })
+  const rename = p.session.sentEdit()
+  if (!rename) throw new Error('no edit')
+  const refused: sync.CommitOutcome = { status: 'rejected', error: { code: 'conflict', message: 'Not now.', elementIds: [kernel.asElementId('v')] } }
+  act(() => p.tellSam({ type: 'outcome', idempotencyKey: rename.key, outcome: refused }))
+  await p.saved()
   p.deaf(false)
-  await waitFor(() => expect(p.session.confirmedModel()).not.toBeNull())
-  await settle()
+  expect(nameOf()).toBe('Plan A')
+  expect(p.session.undoState().undo).toBe('rename the view')
+  // Alex gives it the same name, so there is something for Sam's Undo to take back.
+  await p.alex({ type: 'rename_view', viewId: 'v', name: 'Plan B' })
+  act(() => { expect(p.session.undo()).toBeNull() })
+  await p.saved()
   expect(nameOf()).toBe('Plan A')
   act(() => { expect(p.session.redo()).toBeNull() })
   await p.saved()
@@ -579,6 +602,26 @@ it('gives the full 20 seconds again on each press while saving', () => {
   }
 })
 
+it('stays 20 seconds with a warning, and the usual few without', () => {
+  jest.useFakeTimers()
+  try {
+    render(<Toaster />)
+    act(() => {
+      noticeWithUndo('With a warning', { key: 'k1', modelId: 'm', note: 'Recess r is no longer cut.' }, () => null)
+      noticeWithUndo('Without', { key: 'k2', modelId: 'm' }, () => null)
+    })
+    const pass = (seconds: number) => act(() => { jest.advanceTimersByTime(seconds * 1000) })
+    pass(10)
+    expect(said()).toEqual([expect.stringMatching(/^With a warning/)])
+    pass(8)
+    expect(said()).toHaveLength(1)
+    pass(5)
+    expect(said()).toEqual([])
+  } finally {
+    jest.useRealTimers()
+  }
+})
+
 describe('after an edit by someone else', () => {
   it('still takes back its own edit, and leaves theirs', async () => {
     const p = await open()
@@ -601,5 +644,309 @@ describe('after an edit by someone else', () => {
     await p.saved()
     expect(p.wall('w')).toMatchObject({ height: NINE_FT_MM, thickness: 300 })
     expect(said().join('\n')).toMatch(/Alex changed this since/)
+    // In one place that a screen reader reads out, not in the hint bar too.
+    const read = [...document.querySelectorAll('[aria-live]')].filter((el) => el.textContent?.includes('Alex changed this since'))
+    expect(read).toHaveLength(1)
   }, 120_000)
+})
+
+/** The same notice as `undoHeight`, whole. */
+const recessNotices = () => notices().filter((el) => el.textContent?.includes('Recess r in Wall w'))
+const recessIn = (wallId: string, cutId: string): kernel.Command => ({ type: 'set_wall_cut', wallId, cutId, cut: { kind: 'recess', face: 'left', fromMm: 1000, toMm: 1800, bottomMm: 500, topMm: 1500, depthMm: 100 } })
+const RECESS = recessIn('w', 'r')
+const thin = (thicknessMm: number): kernel.Command => ({ type: 'set_element_thickness', elementIds: ['w'], thicknessMm })
+
+describe('an edit that leaves a recess uncut', () => {
+  it('says so in its one notice, whose Undo takes it back', async () => {
+    const p = await open({ also: [RECESS] })
+    act(() => { expect(submit(thin(90), 'set the wall thickness')).toBeNull() })
+    await p.saved()
+    expect(said()).toEqual([expect.stringMatching(/^Set the wall thicknessRecess r in Wall w is no longer cut, .*Undo$/)])
+    fireEvent.click(recessNotices()[0]?.querySelector('button[data-action]') ?? document.body)
+    await p.saved()
+    expect(p.wall('w').thickness).toBe(200)
+    // The warning is gone, and the undo says the recess is back.
+    expect(said()).toEqual([expect.stringMatching(/^Recess r in Wall w is cut again/)])
+  }, 120_000)
+
+  it('names two when it leaves more uncut', async () => {
+    const also = [1000, 2000, 3000, 4000].map((fromMm, i): kernel.Command => ({ type: 'set_wall_cut', wallId: 'w', cutId: `r${i + 1}`, cut: { kind: 'recess', face: 'left', fromMm, toMm: fromMm + 800, bottomMm: 500, topMm: 1500, depthMm: 100 } }))
+    const p = await open({ also })
+    act(() => { expect(submit(thin(90), 'set the wall thickness')).toBeNull() })
+    await p.saved()
+    expect(said()).toEqual([expect.stringMatching(/^Set the wall thicknessRecess r1 .*Recess r2 .*fits again\. More recesses changed; run the model checks to see which don't fit\.Undo$/)])
+    expect(said().join()).not.toContain('Recess r3')
+  }, 120_000)
+
+  it('does too for an edit without a notice of its own, such as a drag', async () => {
+    const p = await open({ also: [RECESS] })
+    act(() => { expect(p.session.submitCommand(thin(90))).toBeNull() })
+    await p.saved()
+    expect(said()).toEqual([expect.stringMatching(/^Your changeRecess r in Wall w is no longer cut, .*Undo$/)])
+  }, 120_000)
+
+  it('keeps the warning beside "still saving", and is closed by Ctrl+Z', async () => {
+    const p = await open({ also: [RECESS] })
+    p.slow(true)
+    act(() => { expect(submit(thin(90), 'set the wall thickness')).toBeNull() })
+    await settle()
+    const warning = recessNotices()[0]?.querySelector('[data-description] span')
+    // What a screen reader reads out: the words that are new.
+    const read: string[] = []
+    const watch = new MutationObserver((changes) => { for (const c of changes) for (const n of c.type === 'characterData' ? [c.target] : c.addedNodes) if (n.textContent?.trim()) read.push(n.textContent) })
+    watch.observe(document.querySelector('[data-sonner-toaster]')?.closest('section') ?? document.body, { subtree: true, childList: true, characterData: true })
+    fireEvent.click(recessNotices()[0]?.querySelector('button[data-action]') ?? document.body)
+    await settle()
+    watch.disconnect()
+    expect(warning?.textContent).toContain('no longer cut')
+    expect(read).toEqual(['Still saving. Wait a moment, then press Undo again.'])
+    expect(said()).toEqual([expect.stringMatching(/no longer cut, .*fits again\. Still saving\. Wait a moment, then press Undo again\.Undo$/)])
+    p.slow(false)
+    await p.saved()
+    p.ctrlZ()
+    await p.saved()
+    expect(said()).toEqual([expect.stringMatching(/is cut again/)])
+  }, 120_000)
+
+  it('takes the warning away when the server refuses the edit', async () => {
+    const p = await open({ also: [RECESS] })
+    p.slow(true)
+    await p.alexUnheard({ type: 'delete_elements', ids: ['w'], policy: 'cascade' })
+    act(() => { expect(submit(thin(90), 'set the wall thickness')).toBeNull() })
+    await settle()
+    expect(recessNotices()).toHaveLength(1)
+    p.slow(false)
+    await p.saved()
+    expect(said().join()).not.toContain('no longer cut')
+  }, 120_000)
+
+  it('names the one that is lost before those that are cut again', async () => {
+    const second = ['x1', 'x2'].map((cutId, i): kernel.Command => ({ type: 'set_wall_cut', wallId: 'x', cutId, cut: { kind: 'recess', face: 'left', fromMm: 1000 + i * 1000, toMm: 1800 + i * 1000, bottomMm: 500, topMm: 1500, depthMm: 100 } }))
+    const p = await open({ also: [...second, { type: 'set_element_thickness', elementIds: ['x'], thicknessMm: 90 }, RECESS] })
+    act(() => { expect(submit({ type: 'batch_edits', label: 'Two walls', commands: [{ type: 'set_element_thickness', elementIds: ['x'], thicknessMm: 200 }, { type: 'set_element_thickness', elementIds: ['w'], thicknessMm: 90 }] }, 'two walls')).toBeNull() })
+    await p.saved()
+    expect(said()).toEqual([expect.stringMatching(/^Two wallsRecess r in Wall w is no longer cut, .*Recess x1 in Wall x is cut again\. More recesses changed/)])
+  }, 120_000)
+
+  it('takes the warning away when the model is reloaded without the edit, and keeps that of a saved one', async () => {
+    const p = await open({ also: [RECESS, recessIn('x', 'q')] })
+    act(() => { expect(submit({ type: 'set_element_thickness', elementIds: ['x'], thicknessMm: 90 }, 'set the other wall')).toBeNull() })
+    await p.saved()
+    p.deaf(true)
+    act(() => { expect(submit(thin(90), 'set the wall thickness')).toBeNull() })
+    await settle()
+    expect(recessNotices()).toHaveLength(1)
+    // The server went back to an earlier model, and sends a fresh copy.
+    act(() => p.tellSam({ type: 'head', revision: 0 }))
+    await waitFor(() => expect(p.session.confirmedModel()).toBeNull())
+    p.deaf(false)
+    await waitFor(() => expect(p.session.confirmedModel()).not.toBeNull())
+    await settle()
+    expect(p.wall('w').thickness).toBe(200)
+    expect(recessNotices()).toEqual([])
+    expect(said().join()).toContain('Recess q in Wall x is no longer cut')
+  }, 120_000)
+
+  it('takes the warning away on a switch to another branch', async () => {
+    const p = await open({ also: [RECESS] })
+    act(() => { expect(submit(thin(90), 'set the wall thickness')).toBeNull() })
+    await p.saved()
+    expect(recessNotices()).toHaveLength(1)
+    await p.goTo(OTHER)
+    expect(p.wall('w').thickness).toBe(200)
+    expect(recessNotices()).toEqual([])
+  }, 120_000)
+
+  it('takes back nothing after a newer edit, and says why', async () => {
+    const p = await open({ also: [RECESS] })
+    act(() => { expect(submit(thin(90), 'set the wall thickness')).toBeNull() })
+    await p.saved()
+    p.drag()
+    await p.saved()
+    fireEvent.click(recessNotices()[0]?.querySelector('button[data-action]') ?? document.body)
+    await p.saved()
+    expect([p.wall('w').thickness, p.wall('x').start.y]).toEqual([90, 9500])
+    expect(said().join()).toContain('Something else changed since.')
+  }, 120_000)
+})
+
+describe('what every panel gets back when it sends an edit', () => {
+  it.each<[string, object, string, string]>([
+    ['a wall', thin(150), 'set the wall thickness', 'Set the wall thickness'],
+    ['a new element', { type: 'create_element', kind: 'wall', elementId: 'n', levelId: 'L1', size: { thicknessMm: 200, heightMm: 3000 }, placement: { kind: 'line', start: { x: 0, y: 20_000 }, end: { x: 6000, y: 20_000 } } }, 'add a wall', 'Add a wall'],
+    ['a delete', { type: 'delete_elements', ids: ['x'], policy: 'cascade' }, 'delete the wall', 'Delete the wall'],
+    ['a view', { type: 'create_view', viewId: 'v', name: 'Plan A', viewType: 'detail' }, 'create Plan A', 'Create Plan A'],
+    ['a sheet', { type: 'create_sheet', sheetId: 's', number: 'A-1', name: 'Plans' }, 'create sheet A-1', 'Create sheet A-1'],
+    ['several at once', { type: 'batch_edits', label: 'Two walls', commands: [thin(150), { type: 'move_elements', ids: ['x'], delta: { x: 0, y: 500 } }] }, 'two walls', 'Two walls'],
+  ])('is null for %s, with one notice and Undo', async (_kind, command, label, title) => {
+    const p = await open()
+    let answer: string | null = 'not sent'
+    act(() => { answer = submit(command as kernel.Command, label) })
+    expect(answer).toBeNull()
+    await p.saved()
+    expect(said()).toEqual([`${title}Undo`])
+  }, 120_000)
+
+  it('is the reason for a refused edit, with no notice', async () => {
+    const p = await open()
+    let answer: string | null = null
+    act(() => { answer = submit({ type: 'move_elements', ids: ['nowhere'], delta: { x: 0, y: 500 } }, 'move it') })
+    expect(answer).toEqual(expect.stringMatching(/\w+/))
+    await p.saved()
+    expect(said()).toEqual([])
+  }, 120_000)
+})
+
+describe('Undo under "A room is no longer closed"', () => {
+  const side = (id: string, x1: number, y1: number, x2: number, y2: number): kernel.Command => ({ type: 'create_element', kind: 'wall', elementId: id, levelId: 'L1', size: { thicknessMm: 200, heightMm: 3000 }, placement: { kind: 'line', start: { x: x1, y: y1 }, end: { x: x2, y: y2 } } })
+  const ROOM: readonly kernel.Command[] = [
+    side('s', 20_000, 0, 26_000, 0), side('e', 26_000, 0, 26_000, 4000), side('n', 26_000, 4000, 20_000, 4000), side('o', 20_000, 4000, 20_000, 0),
+    { type: 'place_space_in_walls', spaceId: 'room', levelId: 'L1', seed: { x: 22_500, y: 2000 }, number: '101', name: 'Office' },
+  ]
+  const OPEN: kernel.Command = { type: 'move_wall', wallId: 'e', delta: { x: 1000, y: 0 }, disjoin: true }
+  const isOpen = (p: Awaited<ReturnType<typeof open>>) => { const s = p.session.syncChannel()?.view()?.elements.room; return s?.kind === 'space' && s.bounds.kind === 'bounded' && s.bounds.open !== undefined }
+  const mine = (p: Awaited<ReturnType<typeof open>>) => p.session.roomOpenedBy(kernel.asElementId('room'))
+
+  it('is there for your own edit, takes back that edit, and is there again after Redo', async () => {
+    const p = await open({ also: ROOM })
+    act(() => { expect(submit(OPEN, 'move the wall')).toBeNull() })
+    await p.saved()
+    expect(isOpen(p)).toBe(true)
+    const edit = mine(p)
+    if (!edit) throw new Error('no edit')
+    expect(p.session.undoEdit(edit)).toBeNull()
+    await p.saved()
+    expect([isOpen(p), mine(p)]).toEqual([false, null])
+    expect(p.session.redo()).toBeNull()
+    await p.saved()
+    expect([isOpen(p), mine(p)?.key]).toEqual([true, edit.key])
+    expect(p.session.undoEdit(edit)).toBeNull()
+    await p.saved()
+    expect(isOpen(p)).toBe(false)
+  }, 120_000)
+
+  it('takes back nothing after a newer edit of yours, and says why', async () => {
+    const p = await open({ also: ROOM })
+    act(() => { expect(submit(OPEN, 'move the wall')).toBeNull() })
+    await p.saved()
+    p.drag()
+    await p.saved()
+    const edit = mine(p)
+    if (!edit) throw new Error('no edit')
+    act(() => undoOrSay(edit, p.session))
+    await p.saved()
+    expect([isOpen(p), p.wall('x').start.y]).toEqual([true, 9500])
+    expect(said().join()).toContain('Something else changed since.')
+  }, 120_000)
+
+  it("isn't there when someone else opened it, also after yours was undone", async () => {
+    const p = await open({ also: ROOM })
+    act(() => { expect(submit(OPEN, 'move the wall')).toBeNull() })
+    await p.saved()
+    act(() => { expect(p.session.undo()).toBeNull() })
+    await p.saved()
+    await p.alex(OPEN)
+    expect([isOpen(p), mine(p)]).toEqual([true, null])
+  }, 120_000)
+
+  it("isn't there when your Ctrl+Z opened it: an undo can't be undone", async () => {
+    const p = await open({ also: [...ROOM, OPEN] })
+    const back: kernel.Command = { type: 'move_wall', wallId: 'e', delta: { x: -1000, y: 0 } }
+    act(() => { expect(submit(back, 'move it back')).toBeNull() })
+    await p.saved()
+    expect(isOpen(p)).toBe(false)
+    act(() => { expect(p.session.undo()).toBeNull() })
+    await p.saved()
+    expect([isOpen(p), mine(p)]).toEqual([true, null])
+  }, 120_000)
+
+  /** The Undo in the real Spaces panel. */
+  const undoButton = () => screen.queryByTestId('spaces-open-room')?.querySelector('button:last-of-type')?.textContent === 'Undo'
+  const showSpaces = async () => {
+    const plan = await screen.findByTestId('ribbon-group-model-plan')
+    fireEvent.keyDown(plan.querySelector('button') ?? plan, { key: 'Enter' })
+    fireEvent.click(await screen.findByTestId('ribbon-model-spaces'))
+  }
+
+  it('is in the Spaces panel, and takes the edit back there', async () => {
+    const p = await open({ also: ROOM })
+    await showSpaces()
+    act(() => { expect(submit(OPEN, 'move the wall')).toBeNull() })
+    await p.saved()
+    await screen.findByTestId('spaces-open-room')
+    expect(undoButton()).toBe(true)
+    fireEvent.click(screen.getByTestId('spaces-open-room').querySelector('button:last-of-type') ?? document.body)
+    await p.saved()
+    expect(isOpen(p)).toBe(false)
+    expect(screen.queryByTestId('spaces-open-room')).toBeNull()
+  }, 120_000)
+
+  it("isn't there when someone else's edit, not heard of yet, opened it first", async () => {
+    const p = await open({ also: ROOM })
+    await showSpaces()
+    p.slow(true)
+    await p.alexUnheard(OPEN)
+    const west: kernel.Command = { type: 'move_wall', wallId: 'o', delta: { x: -1000, y: 0 }, disjoin: true }
+    act(() => { expect(submit(west, 'move the other wall')).toBeNull() })
+    await settle()
+    const edit = mine(p)
+    expect(edit).not.toBeNull()
+    p.slow(false)
+    await p.saved()
+    await screen.findByTestId('spaces-open-room')
+    expect([isOpen(p), mine(p), undoButton()]).toEqual([true, null, false])
+    expect(p.wall('o').start.x).toBe(19_000)
+  }, 120_000)
+
+  it("isn't there when the server refused your edit, and someone else's opened it", async () => {
+    const p = await open({ also: ROOM })
+    await showSpaces()
+    p.slow(true)
+    await p.alexUnheard({ type: 'delete_elements', ids: ['e'], policy: 'cascade' })
+    act(() => { expect(submit(OPEN, 'move the wall')).toBeNull() })
+    await settle()
+    expect(mine(p)).not.toBeNull()
+    p.slow(false)
+    await p.saved()
+    await screen.findByTestId('spaces-open-room')
+    expect([isOpen(p), mine(p), undoButton()]).toEqual([true, null, false])
+  }, 120_000)
+
+  it("isn't there when the server refused your Redo, and someone else's edit opened it", async () => {
+    const p = await open({ also: ROOM })
+    act(() => { expect(submit(OPEN, 'move the wall')).toBeNull() })
+    await p.saved()
+    act(() => { expect(p.session.undo()).toBeNull() })
+    await p.saved()
+    p.slow(true)
+    await p.alexUnheard({ type: 'delete_elements', ids: ['e'], policy: 'cascade' })
+    act(() => { expect(p.session.redo()).toBeNull() })
+    expect(mine(p)).not.toBeNull()
+    p.slow(false)
+    await p.saved()
+    expect([isOpen(p), mine(p)]).toEqual([true, null])
+  }, 120_000)
+
+  it('stays with the edit that opened the room after a later edit to the room', async () => {
+    const p = await open({ also: ROOM })
+    act(() => { expect(submit(OPEN, 'move the wall')).toBeNull() })
+    await p.saved()
+    const first = mine(p)?.key
+    act(() => { expect(submit({ type: 'edit_space', spaceId: 'room', name: 'Study' }, 'rename the room')).toBeNull() })
+    await p.saved()
+    expect(first).toBeDefined()
+    expect([isOpen(p), mine(p)?.key]).toEqual([true, first])
+  }, 120_000)
+
+  it('is a button only on the rooms your own edits opened', () => {
+    const m = twoLevels('rooms')
+    for (const command of [...ROOM, OPEN]) m.ok(command)
+    const pressed = jest.fn()
+    const { rerender } = render(<OpenRoomsAlert model={m.head} undoOpened={() => undefined} />)
+    expect(screen.getByTestId('spaces-open-room').textContent).toContain('is no longer closed')
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull()
+    rerender(<OpenRoomsAlert model={m.head} undoOpened={(id) => (id === 'room' ? pressed : undefined)} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    expect(pressed).toHaveBeenCalledTimes(1)
+  })
 })

@@ -720,7 +720,7 @@ export function evaluateAnalyticalDesignDaySpaces(options: EvaluateAnalyticalDes
       roomCoolingSensibleW: round2(roomCoolingSensibleW),
       roomHeatingW: round2(roomHeatingW),
       outdoorAirM3PerS: loads.totalOutdoorAirM3PerS,
-      airDensityKgPerM3: rhoIndoor,
+      airDensityKgPerM3: spaceCoolC === indoorCoolC ? rhoIndoor : moistAirDensityKgPerM3(spaceCoolC, spaceIndoorW, barometricPa),
       roomCoolingTempC: spaceCoolC,
       roomHeatingTempC: spaceHeatC,
       ...(options.supplyAirDeltaTC !== undefined ? { coolingSupplyDeltaTC: options.supplyAirDeltaTC } : {}),

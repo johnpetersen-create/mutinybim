@@ -257,7 +257,7 @@ function baseFields(registry: Registry, roots: readonly ClassId[]): ProviderFiel
         classes,
         valueType: "text",
         writer: locked(SHEETS),
-        deps: { elementKinds: ["sheet", "view", "viewport", "level", "organization"] },
+        deps: { elementKinds: ["sheet", "view", "viewport", "level", "organization", "part_type"] },
         group: "Location",
         description: "The first sheet that locates it: a plan that shows it, a detail linked to it. Its own discipline's sheets first. Sections and 3D views show everything, so they don't count.",
         read: read((els, el) => shownOnSheets(els, el, disciplineOfRoot)[0]?.number ?? null),

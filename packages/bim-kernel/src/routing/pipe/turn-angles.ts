@@ -121,6 +121,6 @@ export function isSlopeAt(v: RunPoint, angles: readonly number[]): boolean {
 
 /** "45° or 90°", "22½°, 45°, 60° or 90°". */
 export function turnAnglesWords(angles: readonly number[]): string {
-  const w = angles.map((a) => (a === 22.5 ? "22½°" : `${a}°`));
+  const w = angles.map((a) => (a % 1 === 0.5 ? `${Math.floor(a)}½°` : `${a}°`));
   return w.length <= 1 ? (w[0] ?? "") : `${w.slice(0, -1).join(", ")} or ${w[w.length - 1]}`;
 }

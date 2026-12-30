@@ -1,0 +1,3 @@
+# The optional IFC export cross-check (crosscheck.py) only. Not a MutinyBIM dependency.
+# pip resolves IfcOpenShell's own dependencies (numpy, shapely and a few small ones).
+ifcopenshell==0.9.0.post1

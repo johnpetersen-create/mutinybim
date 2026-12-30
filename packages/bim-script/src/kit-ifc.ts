@@ -179,8 +179,8 @@ export interface IfcExportReportRead {
   /**
    * Each thing the writer would do to a building element instead of writing it as the model has it, sorted by element
    * id (an element can have two entries, such as a proxy written as a box), as the writer decided while writing it: `proxy` (written as IfcBuildingElementProxy), `predefined_type` (a predefined type it adjusted),
-   * `placeholder_body` (a box, flat or a leg per port instead of its shape), `no_body`, or `mesh` (a modelled solid
-   * as triangles). `why` is the writer's words, the same as its warning where it gives one. Empty when none.
+   * `placeholder_body` (a box, flat or a leg per port instead of its shape), `no_body`, `mesh` (a modelled solid
+   * as triangles), or `without_recesses` (a wall written whole). `why` is the writer's words, the same as its warning where it gives one. Empty when none.
    */
   readonly approximated: readonly IfcExportApproximation[];
 }
@@ -190,7 +190,7 @@ export interface IfcExportApproximation {
   readonly elementId: string;
   /** The IFC class it would be written as ("IfcBuildingElementProxy"). */
   readonly ifcClass: string;
-  /** "proxy", "predefined_type", "placeholder_body", "no_body" or "mesh". */
+  /** "proxy", "predefined_type", "placeholder_body", "no_body", "mesh" or "without_recesses" (a wall written whole). */
   readonly kind: string;
   readonly why: string;
 }

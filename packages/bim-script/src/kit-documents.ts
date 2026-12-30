@@ -362,6 +362,7 @@ export type { PhaseBlocker, PhaseDeliverable, PhaseFreezeReceipt, PhaseHandoffRe
 import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import { technicalRoomFitSchedule, type TechnicalRoomFitSpec } from "@permitzip/bim-kernel";
 import { MAX_REFERENCE_HIDDEN_ELEMENTS, linkedGlobalIdSchema, referenceDisplaySchema, referenceSurfaceOf, withHiddenLinkedElements, withReferenceDisplay, type ReferenceDisplay } from "@permitzip/bim-kernel";
+import { referenceRegionScaleText } from "@permitzip/bim-kernel";
 import { assertKnownOptions, knownOptionKeys, nearestOf } from "./option-keys";
 import { SHEET_NAME_MAX_CHARS, SHEET_NUMBER_MAX_CHARS, STATIC_TABLE_COLUMN_MAX_MM, STATIC_TABLE_COLUMN_MIN_MM, VIEW_NAME_MAX_CHARS, parseContentDigest, sheetPrintHash, sheetProof as kernelSheetProof, sheetTitleBlock, tagAudit as kernelTagAudit, type TagAuditResult, setProof as kernelSetProof, type SetProofFinding, type SetProofKind, type SetProofSheet, sheetIndexCheck as kernelSheetIndexCheck, type SheetIndexCheckResult, type SheetIndexEntry, titleBlocksInUse as kernelTitleBlocksInUse, type TitleBlockUse, type SheetProofFinding, type SheetProofKind, type SheetProofResult } from "@permitzip/bim-kernel";
 export type { SheetProofFinding, SheetProofKind, SheetProofResult, SheetProofView } from "@permitzip/bim-kernel";
@@ -416,6 +417,7 @@ export type { ConflictRow, ConflictSource, ConflictSpec, ConflictTable } from ".
 import { openingReviewSchedule, planOpeningReview, type OpeningReviewSchedule, type OpeningReviewSpec } from "./opening-review";
 import { type IssuedAgainRow, ScriptReadError, sliceAsModel, sliceHoldsAll, type ModelSlice } from "./slice";
 import { underlayControlReview, type UnderlayControlReview, type UnderlayControlReviewSpec } from "./underlay-controls";
+import { asMeasure, planOpeningFromCad, type OpeningFromCadResult, type OpeningFromCadSpec } from "./underlay-opening";
 import { readDrawingSchedule, type ReadDrawingScheduleSpec, type DrawingScheduleRead } from "./underlay-schedule";
 export type { ReadDrawingScheduleSpec, DrawingScheduleRead } from "./underlay-schedule";
 import { readDrawingTags, type ReadDrawingTagsSpec, type DrawingTagRead } from "./underlay-reads";
@@ -469,6 +471,20 @@ export type {
   TitleBlockSlot,
 };
 
+/** One named region of a linked PDF page at its own scale (`documents.referenceRegions`). */
+export interface ReferenceRegionReading {
+  readonly id: string;
+  readonly name: string;
+  /** The region on the page, in page units with y up. */
+  readonly rect: { readonly min: { readonly x: number; readonly y: number }; readonly max: { readonly x: number; readonly y: number } };
+  /** Model mm per page unit inside the region. Pass it as `expectedMmPerUnit` to measure inside it. */
+  readonly mmPerUnit: number;
+  /** The drawing scale on paper it works out to, such as "1:20". */
+  readonly scale: string;
+  /** The known distance it was calibrated from, in millimetres. */
+  readonly distanceMm: number;
+}
+
 /** One reference measurement as stored on its linked PDF page (`documents.referenceMeasurement`). */
 export interface ReferenceMeasurementReading {
   readonly id: string;
@@ -486,6 +502,8 @@ export interface ReferenceMeasurementReading {
   readonly deductions: number;
   readonly review: "pending" | "accepted" | "omitted";
   readonly reviewNote: string | null;
+  /** The named region of the page it was measured in, at that region's own scale. Null when the page's scale applied. */
+  readonly region: { readonly id: string; readonly name: string; readonly mmPerUnit: number } | null;
 }
 
 /** A schedule of one v1 category (the older list format). */
@@ -1709,6 +1727,9 @@ export interface TagAuditSpec {
   readonly maxRows?: number;
 }
 
+const REFERENCE_REGION_OPTIONS = knownOptionKeys<Omit<Extract<Command, { type: "calibrate_reference_region" }>, "type">>({
+  underlayId: true, regionId: true, name: true, expectedDigest: true, pageSize: true, rect: true, a: true, b: true, distanceMm: true,
+});
 const TAG_AUDIT_OPTIONS = knownOptionKeys<TagAuditSpec>({ schedule: true, sheets: true, maxRows: true });
 
 /** `documents.tagAudit`'s answer. Every count lists the element ids behind it. */
@@ -1846,6 +1867,8 @@ export interface PlanViewSpec {
    * It also brings back beams, columns and trusses above the plan's cut, which another discipline's plan leaves out.
    */
   readonly showReferenceDisciplines?: readonly string[];
+  /** Plans: hide section and elevation reference marks whose views are not placed on any sheet. Default false. */
+  readonly hideUnplacedMarks?: boolean;
   /** Multiplier for annotative paper-space symbols and `minPaperMm` floors in this plan (0.5–3.0). Absent: 1. */
   readonly symbolScale?: number;
   /** Categories the view hides. */
@@ -1858,6 +1881,8 @@ export interface PlanViewSpec {
   readonly showClearanceLabels?: boolean;
   /** Plans: hide automatic per-instance marks on repetitive devices (receptacles, switches, fixtures) while keeping equipment & manual tags visible. Default false. */
   readonly hideDeviceMarks?: boolean;
+  /** Plans: print automatic marks only on these parts, by discipline, category or both (both must match). The other parts still draw, and placed tags stay. Default: every part. */
+  readonly partMarkFilter?: ViewProps["partMarkFilter"];
   /** Plans: false leaves a part with a blank mark unmarked, instead of printing its type mark. Marks of its own and placed tags still print. Default true. */
   readonly typeMarkFallback?: boolean;
   /**
@@ -1956,6 +1981,10 @@ export interface ViewChanges {
   readonly stackedRunSpacingMm?: number;
   readonly stackedRunCallout?: boolean;
   readonly showReferenceDisciplines?: readonly string[];
+  /** Plans: hide section and elevation reference marks whose views are not placed on any sheet. Default false. */
+  readonly hideUnplacedMarks?: boolean;
+  /** Sections and elevations: discipline ids of plans on which this view's mark prints (`["architecture"]`, `["all"]`, `[]` to hide on every plan, or `null` to reset to all matching-level plans). */
+  readonly showInDisciplines?: readonly string[] | null;
   /** Multiplier for annotative paper-space symbols and `minPaperMm` floors in this plan (0.5–3.0). */
   readonly symbolScale?: number;
   readonly hide?: ViewProps["hiddenCategories"];
@@ -1980,6 +2009,8 @@ export interface ViewChanges {
   readonly showClearanceLabels?: boolean;
   /** Plans: hide automatic per-instance marks on repetitive devices (receptacles, switches, fixtures) while keeping equipment & manual tags visible. */
   readonly hideDeviceMarks?: boolean;
+  /** Plans: print automatic marks only on these parts, by discipline, category or both (both must match). The other parts still draw, and placed tags stay. Default: every part. null marks every part again. */
+  readonly partMarkFilter?: ViewProps["partMarkFilter"] | null;
   /** Plans: false leaves a part with a blank mark unmarked, instead of printing its type mark. Marks of its own and placed tags still print. Default true. */
   readonly typeMarkFallback?: boolean;
   /**
@@ -2019,8 +2050,8 @@ const VIEW_CHANGE_OPTIONS = knownOptionKeys<ViewChanges>({
   gridHeadOffsets: true,
   viewTemplate: true, discipline: true, scale: true, cutHeight: true, viewTop: true, viewTopRef: true, browserGroup: true, sortOrder: true,
   viewBottom: true, viewDepth: true, showFloorUnderlay: true, cutFill: true, embeddedBeyond: true, siteImagery: true, detailLevel: true, visualStyle: true, surfaceColors: true, showLineCodes: true,
-  offsetStackedRuns: true, stackedRunSpacingMm: true, stackedRunCallout: true, showReferenceDisciplines: true, symbolScale: true, hide: true,
-  hideElements: true, halftoneElements: true, hatchedElements: true, showClearanceOutlines: true, showClearanceLabels: true, hideDeviceMarks: true, typeMarkFallback: true, hideDrafting: true, categoryOverrides: true, cropPolygon: true,
+  offsetStackedRuns: true, stackedRunSpacingMm: true, stackedRunCallout: true, showReferenceDisciplines: true, hideUnplacedMarks: true, showInDisciplines: true, symbolScale: true, hide: true,
+  hideElements: true, halftoneElements: true, hatchedElements: true, showClearanceOutlines: true, showClearanceLabels: true, hideDeviceMarks: true, partMarkFilter: true, typeMarkFallback: true, hideDrafting: true, categoryOverrides: true, cropPolygon: true,
   diagramHints: true, locked: true, references: true,
 });
 
@@ -2172,7 +2203,7 @@ export interface VerticalViewSpec {
   readonly referencingView?: string;
   /** Limit the mark to referencingView, for example on a comparison sheet. */
   readonly markOnSourceOnly?: boolean;
-  /** Disciplines whose plans print this section/elevation callout marker (e.g. `["architecture"]`; absent or `["all"]`: every plan). */
+  /** Disciplines whose plans print this section/elevation callout marker (e.g. `["architecture"]`; absent or `["all"]`: every plan; `[]`: none). */
   readonly showInDisciplines?: readonly string[];
   readonly hide?: ViewProps["hiddenCategories"];
   /** Per-category or per-service overrides in this section/elevation (e.g. `{ pipe: { detailLevel: "fine" } }`). */
@@ -2359,11 +2390,15 @@ export interface ViewTemplateSpec {
   readonly stackedRunSpacingMm?: number;
   readonly stackedRunCallout?: boolean;
   readonly showReferenceDisciplines?: readonly string[];
+  /** Plans: hide section and elevation reference marks whose views are not placed on any sheet. Default false. */
+  readonly hideUnplacedMarks?: boolean;
   readonly symbolScale?: number;
   readonly hide?: ViewProps["hiddenCategories"];
   readonly showClearanceOutlines?: boolean;
   readonly showClearanceLabels?: boolean;
   readonly hideDeviceMarks?: boolean;
+  /** Plans: print automatic marks only on these parts, by discipline, category or both (both must match). The other parts still draw, and placed tags stay. Default: every part. null marks every part again. */
+  readonly partMarkFilter?: ViewProps["partMarkFilter"] | null;
   /** Plans: false leaves a part with a blank mark unmarked, instead of printing its type mark. Marks of its own and placed tags still print. Default true. */
   readonly typeMarkFallback?: boolean;
   /** Drafting categories this template hides. tags hides every tag, placed ones included (explicit_tags hides only the placed ones); callouts stay until callouts is listed. Granular toggles (`run_labels`, `run_insulation`, `part_marks`, `space_labels`, `explicit_tags`) apply too. Applied when category_overrides is locked. */
@@ -2412,11 +2447,13 @@ function toTemplateProps(spec: Omit<ViewTemplateSpec, "id" | "name" | "descripti
     ...(spec.stackedRunSpacingMm !== undefined ? { stackedRunSpacingMm: spec.stackedRunSpacingMm } : {}),
     ...(spec.stackedRunCallout !== undefined ? { stackedRunCallout: spec.stackedRunCallout } : {}),
     ...(spec.showReferenceDisciplines !== undefined ? { showReferenceDisciplines: [...spec.showReferenceDisciplines] } : {}),
+    ...(spec.hideUnplacedMarks !== undefined ? { hideUnplacedMarks: spec.hideUnplacedMarks } : {}),
     ...(spec.symbolScale !== undefined ? { symbolScale: spec.symbolScale } : {}),
     ...(spec.hide !== undefined ? { hiddenCategories: spec.hide } : {}),
     ...(spec.showClearanceOutlines !== undefined ? { showClearanceOutlines: spec.showClearanceOutlines } : {}),
     ...(spec.showClearanceLabels !== undefined ? { showClearanceLabels: spec.showClearanceLabels } : {}),
     ...(spec.hideDeviceMarks !== undefined ? { hideDeviceMarks: spec.hideDeviceMarks } : {}),
+    ...(spec.partMarkFilter !== undefined ? { partMarkFilter: spec.partMarkFilter } : {}),
     ...(spec.typeMarkFallback !== undefined ? { typeMarkFallback: spec.typeMarkFallback } : {}),
     ...(spec.hideDrafting !== undefined ? { hideDrafting: [...spec.hideDrafting] } : {}),
     ...(spec.categoryOverrides !== undefined ? { categoryOverrides: toCategoryOverrides(spec.categoryOverrides) } : {}),
@@ -2426,8 +2463,8 @@ function toTemplateProps(spec: Omit<ViewTemplateSpec, "id" | "name" | "descripti
 const PLAN_VIEW_KEYS = {
   level: true, name: true, discipline: true, scale: true, cutHeight: true, viewTop: true, viewTopRef: true, browserGroup: true, sortOrder: true,
   viewBottom: true, viewDepth: true, detailLevel: true, visualStyle: true, surfaceColors: true, showLineCodes: true, offsetStackedRuns: true,
-  stackedRunSpacingMm: true, stackedRunCallout: true, showReferenceDisciplines: true, symbolScale: true, hide: true, hideElements: true,
-  showClearanceOutlines: true, showClearanceLabels: true, hideDeviceMarks: true, typeMarkFallback: true, hideDrafting: true, categoryOverrides: true, crop: true, cropPolygon: true, viewTemplate: true,
+  stackedRunSpacingMm: true, stackedRunCallout: true, showReferenceDisciplines: true, hideUnplacedMarks: true, symbolScale: true, hide: true, hideElements: true,
+  showClearanceOutlines: true, showClearanceLabels: true, hideDeviceMarks: true, partMarkFilter: true, typeMarkFallback: true, hideDrafting: true, categoryOverrides: true, crop: true, cropPolygon: true, viewTemplate: true,
   id: true,
 } as const;
 const PLAN_VIEW_OPTIONS = knownOptionKeys<PlanViewSpec>(PLAN_VIEW_KEYS);
@@ -2462,8 +2499,8 @@ const VIEW_TEMPLATE_OPTIONS = knownOptionKeys<ViewTemplateSpec>({
   id: true, name: true, description: true, viewTypes: true, locks: true, discipline: true, browserGroup: true, scale: true, cutHeight: true,
   viewTop: true, viewTopRef: true, viewBottom: true, viewDepth: true, showFloorUnderlay: true, detailLevel: true, visualStyle: true,
   surfaceColors: true, showHiddenLines: true, hiddenLineCategories: true, cutPattern: true, cutFill: true, embeddedBeyond: true, lineWeights: true,
-  showLineCodes: true, offsetStackedRuns: true, stackedRunSpacingMm: true, stackedRunCallout: true, showReferenceDisciplines: true,
-  symbolScale: true, hide: true, showClearanceOutlines: true, showClearanceLabels: true, hideDeviceMarks: true, typeMarkFallback: true, hideDrafting: true, categoryOverrides: true, packProps: true,
+  showLineCodes: true, offsetStackedRuns: true, stackedRunSpacingMm: true, stackedRunCallout: true, showReferenceDisciplines: true, hideUnplacedMarks: true,
+  symbolScale: true, hide: true, showClearanceOutlines: true, showClearanceLabels: true, hideDeviceMarks: true, partMarkFilter: true, typeMarkFallback: true, hideDrafting: true, categoryOverrides: true, packProps: true,
   sourceLibraryId: true,
 });
 const SHEET_OPTIONS = knownOptionKeys<SheetSpec>({
@@ -2520,6 +2557,7 @@ function view(ctx: ScriptContext, viewType: CreateView["viewType"], spec: Ceilin
     ...(spec.stackedRunSpacingMm !== undefined ? { stackedRunSpacingMm: spec.stackedRunSpacingMm } : {}),
     ...(spec.stackedRunCallout !== undefined ? { stackedRunCallout: spec.stackedRunCallout } : {}),
     ...(spec.showReferenceDisciplines ? { showReferenceDisciplines: [...spec.showReferenceDisciplines] } : {}),
+    ...(spec.hideUnplacedMarks !== undefined ? { hideUnplacedMarks: spec.hideUnplacedMarks } : {}),
     ...(spec.symbolScale !== undefined ? { symbolScale: spec.symbolScale } : {}),
     ...(spec.hide ? { hiddenCategories: spec.hide } : {}),
     ...(spec.hideDrafting ? { hideDrafting: [...spec.hideDrafting] } : {}),
@@ -2527,6 +2565,7 @@ function view(ctx: ScriptContext, viewType: CreateView["viewType"], spec: Ceilin
     ...(spec.showClearanceOutlines !== undefined ? { showClearanceOutlines: spec.showClearanceOutlines } : {}),
     ...(spec.showClearanceLabels !== undefined ? { showClearanceLabels: spec.showClearanceLabels } : {}),
     ...(spec.hideDeviceMarks !== undefined ? { hideDeviceMarks: spec.hideDeviceMarks } : {}),
+    ...(spec.partMarkFilter !== undefined ? { partMarkFilter: spec.partMarkFilter } : {}),
     ...(spec.typeMarkFallback !== undefined ? { typeMarkFallback: spec.typeMarkFallback } : {}),
     ...(spec.categoryOverrides ? { categoryOverrides: toCategoryOverrides(spec.categoryOverrides) } : {}),
     ...(cropPolygon ? { cropPolygon } : {}),
@@ -2722,9 +2761,12 @@ const REVISION_DOCUMENT_OPTIONS = knownOptionKeys<NonNullable<SubmittalRevisionC
 
 const EXPORT_MODEL_OPTIONS = knownOptionKeys<ExportModelSpec>({
   format: true, scope: true, label: true, fileName: true, detail: true, centerAtOrigin: true, unit: true,
-  upAxis: true, version: true, mode: true, points: true, columns: true, zip: true, questions: true, findings: true, metrics: true, recordEvidenceIds: true, schema: true, include4d: true, zones: true,
+  upAxis: true, version: true, mode: true, points: true, columns: true, zip: true, questions: true, findings: true, metrics: true, recordEvidenceIds: true, schema: true, include4d: true, zones: true, options: true,
 });
 const BCF_TOPIC_OPTIONS = knownOptionKeys<Pick<ExportModelSpec, "questions">>({ questions: true });
+const CAD_OPENING_OPTIONS = knownOptionKeys<OpeningFromCadSpec>({
+  underlay: true, line: true, wall: true, openingLayers: true, height: true, sill: true, tolerance: true, id: true, mark: true,
+});
 const BCF_IMPORT_PREVIEW_OPTIONS = knownOptionKeys<Pick<BcfImportScriptOptions, "projectId">>({ projectId: true });
 const BCF_IMPORT_APPLY_OPTIONS = knownOptionKeys<BcfImportScriptOptions>({ projectId: true, topics: true });
 const SITE_SUMMARY_SHEET_OPTIONS = knownOptionKeys<SiteSummarySheetSpec>({ number: true, name: true, id: true, parcelId: true, sources: true, proForma: true, showAmounts: true });
@@ -3339,6 +3381,10 @@ export interface ViewSettingsReport {
   readonly offsetStackedRuns: boolean;
   readonly stackedRunSpacingMm: number;
   readonly stackedRunCallout: boolean;
+  /** Plans: whether section and elevation marks of views not placed on any sheet are hidden. */
+  readonly hideUnplacedMarks: boolean;
+  /** Sections and elevations: discipline ids whose plans show this view's mark, or null when unrestricted. */
+  readonly showInDisciplines: readonly string[] | null;
   readonly hiddenCategories: readonly ViewCategory[];
   readonly hiddenElementIds: readonly string[];
   /** Elements this view draws halftone by id (`setView`'s `halftoneElements`). */
@@ -3404,6 +3450,8 @@ export interface ExportModelSpec {
   readonly findings?: readonly BcfFindingLike[];
   /** `metrics-json` only (and required there): the metric set the file computes on the saved revision, as `documents.metricsPackage` takes it. */
   readonly metrics?: MetricSet;
+  /** Optional format-specific settings passed through to `EXPORT_TARGET_POINT` writers (for example LandXML `linearUnit`/`includeSurfaces`/`includeAlignments` or Radiance `skyModel`/`sunAzimuthDeg`/`sunElevationDeg`/`includeLuminaires`/`gridSpacingFt`/`workplaneHeightIn`). */
+  readonly options?: Readonly<Record<string, unknown>>;
 }
 
 /** Where a linked CAD (`.dwg` / `.dxf`) or scaled vector PDF underlay sits in 3D model space. */
@@ -4026,6 +4074,29 @@ export const documents = {
   designMetricsChange: designMetricsChangeOf,
   /** Creates a live design metrics schedule (area by use and level, floors left out, counts; never cost). Returns its view id. */
   designMetricsSchedule,
+  /**
+   * Names a rectangle of a calibrated, pinned PDF page that is drawn at its own scale (a 1:20 detail on a 1:100 plan),
+   * from two points inside it and the real distance between them. A measurement wholly inside the region then uses its
+   * scale (pass the region's `mmPerUnit` as `expectedMmPerUnit`); one that crosses its edge is refused. The same
+   * `regionId` again recalibrates it, and measurements taken in it go stale. Returns the region id.
+   */
+  calibrateReferenceRegion(ctx: ScriptContext, input: Omit<Extract<Command, { type: "calibrate_reference_region" }>, "type" | "regionId"> & { readonly regionId?: string }): string {
+    assertKnownOptions(input, REFERENCE_REGION_OPTIONS, "documents.calibrateReferenceRegion");
+    const regionId = input.regionId ?? ctx.id("region");
+    ctx.edit({ ...input, type: "calibrate_reference_region", regionId });
+    return regionId;
+  },
+  /** The named regions of a linked PDF page, each with its own scale in model mm per page unit. Empty when it has none. */
+  referenceRegions(ctx: ScriptContext, underlayId: string): readonly ReferenceRegionReading[] {
+    return onWorking(ctx, "documents.referenceRegions", (model) => {
+      const page = model.elements[underlayId];
+      if (!isLiveElement(page) || page.kind !== "drawing_underlay") throw new ScriptRunError(`documents.referenceRegions: "${underlayId}" is no linked drawing this script read. Add its id to reads.ids.`);
+      return (page.referenceRegions ?? []).map((r) => ({
+        id: r.id, name: r.name, rect: { min: { ...r.rect.min }, max: { ...r.rect.max } }, mmPerUnit: r.mmPerUnit,
+        scale: referenceRegionScaleText(r.mmPerUnit), distanceMm: r.distanceMm,
+      }));
+    });
+  },
   /** Records source geometry from a calibrated, pinned PDF. It stays pending until reviewed. */
   recordReferenceMeasurement(ctx: ScriptContext, input: Omit<Extract<Command, { type: "record_reference_measurement" }>, "type" | "measurementId"> & { readonly measurementId?: string }): string {
     const measurementId = input.measurementId ?? ctx.id("measurement");
@@ -4045,6 +4116,7 @@ export const documents = {
         outlines: row.kind === "area" ? 1 + (row.otherOutlines?.length ?? 0) : 0,
         deductions: row.deductions?.length ?? 0,
         review: row.review, reviewNote: row.reviewNote ?? null,
+        region: row.region ? { id: row.region.id, name: row.region.name, mmPerUnit: row.region.mmPerUnit } : null,
       };
     });
   },
@@ -4698,6 +4770,22 @@ export const documents = {
     assertKnownOptions(changes, VIEW_CHANGE_OPTIONS, "documents.setView");
     if (changes.level !== undefined && changes.level !== null) throw new ScriptRunError("documents.setView: use level: null to clear a section or elevation filter. Use markerLevelId to place its marker on one floor.");
     const linked = changes.references === undefined ? undefined : viewReferencesPatch(ctx, viewId, changes.references);
+    const showInDisciplines = changes.showInDisciplines;
+    const sectionUpdate =
+      showInDisciplines === undefined
+        ? undefined
+        : onWorking(ctx, "documents.setView", (m) => {
+            const v = viewIn(m, viewId, "view");
+            const cut = v.props?.section;
+            if ((v.viewType !== "section" && v.viewType !== "elevation") || !cut) {
+              throw new ScriptRunError("documents.setView: showInDisciplines applies only to section and elevation views (on a plan, use showReferenceDisciplines).");
+            }
+            if (showInDisciplines === null) {
+              const { showInDisciplines: _drop, ...rest } = cut;
+              return rest;
+            }
+            return { ...cut, showInDisciplines: [...showInDisciplines] };
+          });
     const cropPolygon =
       changes.cropPolygon === undefined ? undefined : changes.cropPolygon === null ? null : planPolyMm(changes.cropPolygon, "Crop polygon");
     const { viewTemplate } = changes;
@@ -4735,6 +4823,8 @@ export const documents = {
           gridHeadOffsetsMm: Object.fromEntries(Object.entries(changes.gridHeadOffsets).map(([id, value]) => [id, mm(value, "Grid head paper offset")])),
         } : {}),
         ...(changes.showReferenceDisciplines !== undefined ? { showReferenceDisciplines: [...changes.showReferenceDisciplines] } : {}),
+        ...(changes.hideUnplacedMarks !== undefined ? { hideUnplacedMarks: changes.hideUnplacedMarks } : {}),
+        ...(sectionUpdate !== undefined ? { section: sectionUpdate } : {}),
         ...(changes.symbolScale !== undefined ? { symbolScale: changes.symbolScale } : {}),
         ...(changes.hide !== undefined ? { hiddenCategories: changes.hide } : {}),
         ...(changes.hideElements !== undefined ? { hiddenElementIds: [...changes.hideElements] } : {}),
@@ -4743,6 +4833,7 @@ export const documents = {
         ...(changes.showClearanceOutlines !== undefined ? { showClearanceOutlines: changes.showClearanceOutlines } : {}),
         ...(changes.showClearanceLabels !== undefined ? { showClearanceLabels: changes.showClearanceLabels } : {}),
         ...(changes.hideDeviceMarks !== undefined ? { hideDeviceMarks: changes.hideDeviceMarks } : {}),
+        ...(changes.partMarkFilter !== undefined ? { partMarkFilter: changes.partMarkFilter } : {}),
         ...(changes.typeMarkFallback !== undefined ? { typeMarkFallback: changes.typeMarkFallback } : {}),
         ...(changes.hideDrafting !== undefined ? { hideDrafting: [...changes.hideDrafting] } : {}),
         ...(changes.categoryOverrides !== undefined ? { categoryOverrides: toCategoryOverrides(changes.categoryOverrides) } : {}),
@@ -4951,6 +5042,8 @@ export const documents = {
         offsetStackedRuns: v.viewType === "ceiling_plan" ? props.offsetStackedRuns === true : props.offsetStackedRuns !== false,
         stackedRunSpacingMm: props.stackedRunSpacingMm ?? 1.6,
         stackedRunCallout: props.stackedRunCallout === true,
+        hideUnplacedMarks: props.hideUnplacedMarks === true,
+        showInDisciplines: props.section?.showInDisciplines !== undefined ? [...props.section.showInDisciplines] : null,
         hiddenCategories: props.hiddenCategories ?? [],
         hiddenElementIds: props.hiddenElementIds ?? [],
         halftoneElementIds: props.halftoneElementIds ?? [],
@@ -5227,7 +5320,9 @@ export const documents = {
    * level) whether it is drawn, in ink or as halftone reference, or the reason it isn't; each placed tag and whether its
    * element is drawn; and findings that name the view setting responsible (no view range, no discipline, another
    * discipline's reference, other levels reaching in). The script must read the plan's elements and the views and
-   * placed tags: `reads.kinds` with `view`, `drawing_item` and the kinds in the plan.
+   * placed tags: `reads.kinds` with `view`, `drawing_item` and the kinds in the plan, and `view_template` when the plan
+   * uses a template (it may set the discipline). `drawnFor` lists the disciplines whose plans draw an element in ink;
+   * one stored under "general" takes them from the IFC class its type names.
    */
   planVisibility(ctx: ScriptContext, plan: string): PlanVisibilityReport {
     return onWorking(ctx, "documents.planVisibility", (model) => {
@@ -7852,6 +7947,12 @@ export const documents = {
       readonly around?: readonly string[];
       readonly padding?: Measure;
       readonly highlightIds?: readonly string[];
+      /** Draw review markups owned by this view on top of the rendered view (default false). */
+      readonly includeMarkups?: boolean;
+      /** Include resolved markups when `includeMarkups` is true (default false). */
+      readonly includeResolvedMarkups?: boolean;
+      /** Render view linework monochrome so coloured markups stand out (default false). */
+      readonly monochromeSheet?: boolean;
       /** Saved 3D views: draw linked models (the architect's IFC) as halftone context. Default true. */
       readonly linkedModels?: boolean;
       /** Dots per paper inch (default 150). */
@@ -7887,6 +7988,9 @@ export const documents = {
         ...(opts.modelRegion ? { modelRegionMm: renderBox(opts.modelRegion, "modelRegion", true) } : {}),
         ...(opts.around ? { aroundIds: [...opts.around], ...(opts.padding ? { aroundPadMm: mm(opts.padding, "padding") } : {}) } : {}),
         ...(opts.highlightIds && opts.highlightIds.length > 0 ? { highlightIds: [...opts.highlightIds] } : {}),
+        ...(opts.includeMarkups ? { includeMarkups: true } : {}),
+        ...(opts.includeResolvedMarkups ? { includeResolvedMarkups: true } : {}),
+        ...(opts.monochromeSheet ? { monochromeSheet: true } : {}),
         ...(opts.linkedModels === false ? { linkedModels: false } : {}),
         ...renderSize(opts),
       };
@@ -7898,8 +8002,9 @@ export const documents = {
    * Queues a 3D mesh, BIM, CAD or sheet export (`glb`, `obj`, `stl`, `ifc`, `dwg`,
    * `dxf`, `pdf`, or an add-on export target) to be written by the host and returned
    * with a download URL or file path in `bim_run_script`'s answer.
-   * IFC writes the whole model, or only chosen rooms, ceilings, slabs, walls (with the doors, windows and openings cut in them), parts,
-   * run segments and fittings with `scope: { elements }`.
+   * IFC writes the whole model, one level (`scope: { level }`), one model view (`scope: { view }`),
+   * or chosen rooms, ceilings, slabs, walls (with the doors, windows and openings cut in them),
+   * parts, run segments and fittings with `scope: { elements }`.
    */
   exportModel(ctx: ScriptContext, spec: ExportModelSpec = {}): ScriptExportRequest {
     assertKnownOptions(spec, EXPORT_MODEL_OPTIONS, "documents.exportModel");
@@ -8038,6 +8143,7 @@ export const documents = {
         ...(questions ? { questions } : {}),
         ...(findings ? { findings } : {}),
         ...(metrics ? { metrics } : {}),
+        ...(spec.options !== undefined ? { options: spec.options } : {}),
       };
     });
     ctx.export(req);
@@ -8435,6 +8541,25 @@ export const documents = {
     const slice = sliceOf(ctx);
     if (!slice) throw new ScriptRunError("Read the saved opening, host wall, level and both underlays before checking revision impacts.");
     return reviewUnderlayOpeningImpacts(sliceAsModel(slice), beforeId, afterId, opts.openingIds, mm(opts.grid, "Comparison grid"));
+  },
+  /**
+   * Places one unfilled opening in a wall from one line of a linked DXF or DWG. Give the line by its two ends in
+   * drawing units, exactly as the drawing has them, and name the opening layers: the line must be a stored line on
+   * one of them, not part of an arc or polyline. Both ends, mapped through the drawing's saved scale and placement,
+   * must lie on the wall's centreline within `tolerance` (default 5 mm); the line gives the width and centre, `height`
+   * and `sill` the rest. Otherwise it returns `not_placed` with the reason and stages nothing. The opening keeps the
+   * drawing, layer and line ends in its values, and the usual preview and approval apply.
+   */
+  openingFromCad(ctx: ScriptContext, spec: OpeningFromCadSpec): OpeningFromCadResult {
+    assertKnownOptions(spec, CAD_OPENING_OPTIONS, "documents.openingFromCad");
+    const id = spec.id ?? ctx.id("cad-opening");
+    const planned = onWorking(ctx, "documents.openingFromCad", (model) => {
+      try { return planOpeningFromCad(model, spec, id); }
+      catch (error) { throw new ScriptRunError(error instanceof Error ? error.message : String(error)); }
+    });
+    if (!planned.ok) return { status: "not_placed", reason: planned.reason };
+    ctx.edit(planned.command);
+    return { status: "staged", openingId: id, wall: planned.command.hostId, layer: planned.layer, along: asMeasure(planned.alongMm), width: asMeasure(planned.widthMm) };
   },
   /** Checks points on a saved underlay against exact native site benchmarks, without editing the model. */
   reviewUnderlayControls(ctx: ScriptContext, spec: UnderlayControlReviewSpec): UnderlayControlReview {

@@ -35,8 +35,10 @@ import {
 import type { Fetch } from "./oauth";
 import { withinLimit } from "./answer-limit";
 import { hostedOrganizations } from "./organizations";
-import { invitationAnswer, invitationCard, invitationRow, normalizeInviteEmail } from "./model-invitations";
+import { ANSWERED_COLUMNS, invitationAnswer, invitationCard, invitationRow, normalizeInviteEmail } from "./model-invitations";
+import { answeredInvitationSchema, readRows, teamGrantSchema } from "./model-audience";
 import { modelFileId, modelFileRow, recordedFile } from "./model-files";
+import { createIssuedSheetShareResult, issuedSheetShareRow, normalizeShareEmail, revokeIssuedSheetShareResult } from "./issued-sheet-shares";
 import { transferResult, transferRow } from "./model-transfers";
 
 const REST_TIMEOUT_MS = 10_000;
@@ -78,6 +80,13 @@ function failureCode(text: string): string {
 }
 
 export type WebRest = ReturnType<typeof webRest>;
+
+async function selectData(request: WebRest["request"], table: string, params: Record<string, string>): Promise<unknown> {
+  const query = new URLSearchParams(params).toString();
+  const { data } = await request(`/rest/v1/${table}${query ? `?${query}` : ""}`);
+  return data;
+}
+
 export function webRest(options: SupabaseStoreOptions) {
   const baseUrl = options.url.replace(/\/$/, "");
   const fetchImpl = options.fetchImpl ?? fetch;
@@ -121,8 +130,7 @@ export function webRest(options: SupabaseStoreOptions) {
   }
 
   async function selectRows(table: string, params: Record<string, string>): Promise<readonly unknown[]> {
-    const query = new URLSearchParams(params).toString();
-    const { data } = await request(`/rest/v1/${table}${query ? `?${query}` : ""}`);
+    const data = await selectData(request, table, params);
     return isReadonlyArray(data) ? data : [];
   }
 
@@ -184,6 +192,14 @@ export function openSupabaseStore(options: SupabaseStoreOptions): WebStore {
         if (!Array.isArray(rows)) throw new Error("[mutinybim-web supabase-db] expected an invitation list");
         return rows.map(invitationRow);
       },
+      async answered(modelId, ownerId, limit) {
+        return readRows(answeredInvitationSchema, await selectData(request, "model_invitations", { select: ANSWERED_COLUMNS,
+          model_id: eq(modelId), invited_by: eq(ownerId), state: "neq.open", order: "answered_at.desc,id.desc", limit: String(limit) }), "answered invitations");
+      },
+      async accepted(modelId) {
+        return readRows(answeredInvitationSchema, await selectData(request, "model_invitations", { select: ANSWERED_COLUMNS,
+          model_id: eq(modelId), state: eq("accepted"), answered_by: "not.is.null", order: "answered_at.desc,id.desc" }), "accepted invitations");
+      },
       async cancel(id, modelId, ownerId) {
         return (await rpc("web_cancel_model_invitation", { p_id: id, p_model: modelId, p_owner: ownerId })) === true;
       },
@@ -214,6 +230,43 @@ export function openSupabaseStore(options: SupabaseStoreOptions): WebStore {
       async byId(id) {
         const rows = await rpc("web_model_files", { p_model: null, p_id: id });
         return Array.isArray(rows) && rows[0] ? modelFileRow(rows[0]) : null;
+      },
+    },
+    issuedSheetShares: {
+      async create(input) {
+        return createIssuedSheetShareResult(await rpc("web_create_issued_sheet_share", {
+          p_id: input.id,
+          p_model: input.modelId,
+          p_file: input.fileId,
+          p_storage_key: input.storageKey,
+          p_file_name: input.fileName,
+          p_sheet_number: input.sheetNumber,
+          p_sha256: input.sha256,
+          p_size_bytes: input.sizeBytes,
+          p_model_revision: input.modelRevision,
+          p_linked_source_revisions: input.linkedSourceRevisions,
+          p_recipient_email: normalizeShareEmail(input.recipientEmail),
+          p_token_hash: input.tokenHash,
+          p_granted_by: input.grantedBy,
+          p_created_at: input.createdAt,
+          p_expires_at: input.expiresAt,
+        }));
+      },
+      async ofModel(modelId, fileId = null) {
+        const rows = await rpc("web_issued_sheet_shares", { p_model: modelId, p_file: fileId, p_id: null, p_token_hash: null });
+        if (!Array.isArray(rows)) throw new Error("[mutinybim-web supabase-db] expected an issued sheet share list");
+        return rows.map(issuedSheetShareRow);
+      },
+      async byId(id) {
+        const rows = await rpc("web_issued_sheet_shares", { p_model: null, p_file: null, p_id: id, p_token_hash: null });
+        return Array.isArray(rows) && rows[0] ? issuedSheetShareRow(rows[0]) : null;
+      },
+      async byTokenHash(tokenHash) {
+        const rows = await rpc("web_issued_sheet_shares", { p_model: null, p_file: null, p_id: null, p_token_hash: tokenHash });
+        return Array.isArray(rows) && rows[0] ? issuedSheetShareRow(rows[0]) : null;
+      },
+      async revoke(id, modelId, actorId) {
+        return revokeIssuedSheetShareResult(await rpc("web_revoke_issued_sheet_share", { p_id: id, p_model: modelId, p_actor: actorId }));
       },
     },
     async close() {
@@ -489,6 +542,9 @@ export function openSupabaseStore(options: SupabaseStoreOptions): WebStore {
         after = [...ids].at(-1);
       }
       return editors;
+    },
+    async teamGrantsOf(modelId) {
+      return readRows(teamGrantSchema, await selectData(request, "team_shares", { select: "role,created_at", model_id: eq(modelId), order: "created_at.asc" }), "team grants");
     },
     async sharesOf(modelId) {
       const rows = await selectRows("model_shares", {

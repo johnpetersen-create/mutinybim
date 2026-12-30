@@ -26,12 +26,14 @@ export const SQLITE_MODEL_FILES_SCHEMA = `
 `;
 
 /** The kinds written today. The column is an open string, so later kinds (single sheets and views) need no schema change. */
-export type ModelFileKind = "printed_set" | "issued_set" | "export_3d" | "export_ifc" | "export_render" | "export_pdf";
+export type ModelFileKind = "printed_set" | "issued_set" | "issued_sheet" | "export_3d" | "export_ifc" | "export_render" | "export_pdf" | "export_landxml" | "export_radiance";
 
 export function modelExportKind(target: string): ModelFileKind {
   // A script's presentation renders (rendering.renderStill / renderFlythrough): a PNG still or a ZIP of PNG frames.
   if (target === "still" || target === "flythrough") return "export_render";
   if (target === "pdf") return "export_pdf";
+  if (target === "landxml" || target.endsWith(".landxml")) return "export_landxml";
+  if (target === "radiance" || target.endsWith(".radiance")) return "export_radiance";
   return target === "ifc" || target.endsWith(".ifc") ? "export_ifc" : "export_3d";
 }
 
@@ -153,10 +155,13 @@ export function sqliteModelFiles(db: DatabaseSync, write: <T>(f: () => T) => T):
 const KIND_LABELS: Readonly<Record<string, string>> = {
   printed_set: "Printed set",
   issued_set: "Issued set",
+  issued_sheet: "Issued sheet",
   export_3d: "3D export",
   export_ifc: "IFC export",
   export_render: "Render",
   export_pdf: "Sheet PDF",
+  export_landxml: "LandXML export",
+  export_radiance: "Radiance scene",
 };
 
 /** A kind in words. A kind this release doesn't know is shown as it is stored. */
@@ -168,11 +173,14 @@ export function fileKindLabel(kind: string): string {
 export function fileKindHint(file: Pick<ModelFile, "kind" | "revision">): string {
   const at = file.revision === null ? "" : ` at Rev ${file.revision}`;
   if (file.kind === "issued_set") return `Issued set: drawn from a capture of the model${at} and kept as issued. Later edits never change it.`;
+  if (file.kind === "issued_sheet") return `Issued sheet: drawn from a capture of the model${at} and kept as issued. Later edits never change it.`;
   if (file.kind === "printed_set") return `Printed set: a check print of the saved model${at}, for review. It has not been issued.`;
   if (file.kind === "export_3d") return `3D export: GLB, OBJ, or STL mesh exported from the model${at} for SketchUp, Blender, Rhino, or CAD.`;
   if (file.kind === "export_pdf") return `Review print of a single sheet${at}. It has not been issued.`;
   if (file.kind === "export_ifc") return `IFC export: IFC 4.3 coordination file exported from the model${at}.`;
   if (file.kind === "export_render") return `Render: a path-traced still (PNG) or flythrough frames (ZIP of PNG) made from the saved model${at}.`;
+  if (file.kind === "export_landxml") return `LandXML export: LandXML 1.2 surfaces, alignments, and pipe networks exported from the model${at}.`;
+  if (file.kind === "export_radiance") return `Radiance scene: ZIP archive of LBNL Radiance .rad, .ies, and .pts files exported from the model${at}.`;
   return fileKindLabel(file.kind);
 }
 
@@ -278,10 +286,13 @@ export interface ModelFileGroup {
 
 const GROUPS: readonly { readonly kind: string; readonly title: string; readonly about: string }[] = [
   { kind: "issued_set", title: "Issued sets", about: "The record of what went out. Each is drawn from a capture of the model and never changes." },
+  { kind: "issued_sheet", title: "Issued sheets", about: "Individual sheets issued from a capture of the model and kept as issued." },
   { kind: "printed_set", title: "Printed sets", about: "Check prints of the saved model, for review. They are not issued." },
   { kind: "export_3d", title: "3D exports", about: "High-detail GLB, OBJ, and STL exports ready for SketchUp, Blender, Rhino, and CAD." },
   { kind: "export_pdf", title: "Sheet PDFs", about: "Single sheets printed for review." },
   { kind: "export_ifc", title: "IFC exports", about: "IFC 4.3 coordination exports for BIM software." },
+  { kind: "export_landxml", title: "LandXML exports", about: "LandXML 1.2 site surfaces, alignments, and pipe networks for Civil 3D and civil CAD." },
+  { kind: "export_radiance", title: "Radiance scenes", about: "LBNL Radiance scene ZIP archives (.rad, ies/*.ies, sensors.pts) ready for oconv and rtrace." },
   { kind: "export_render", title: "Renders", about: "Path-traced stills and flythrough frames a script made from the saved model." },
 ];
 
@@ -305,6 +316,7 @@ export function formatBytes(bytes: number): string {
 const EXTENSIONS: Readonly<Record<string, string>> = {
   "application/pdf": "pdf",
   "application/json": "json",
+  "application/xml": "xml",
   "image/png": "png",
   "image/vnd.dwg": "dwg",
   "image/vnd.dxf": "dxf",

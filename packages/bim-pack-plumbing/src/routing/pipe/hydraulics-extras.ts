@@ -251,6 +251,11 @@ export function evaluatePumpCurve(elements: Elements, part: PartInstance, flowGp
     null;
   if (curve) {
     const ev = evaluatePerformanceCurve(curve, Math.max(0, flowGpm));
+    // A clamped endpoint (or a polynomial outside its stated range) is
+    // not a measured pump duty. Do not infer either a pass or a shortfall.
+    if (ev.extrapolated) {
+      return { curve, ratedGpm, ratedHeadFt, availableHeadAtDutyFt: null, meetsDuty: null, extrapolated: true };
+    }
     const head = Math.max(0, ev.value);
     return {
       curve,
@@ -262,12 +267,13 @@ export function evaluatePumpCurve(elements: Elements, part: PartInstance, flowGp
     };
   }
   if (ratedGpm !== null && ratedHeadFt !== null) {
+    const enoughFlow = ratedGpm >= flowGpm - 1e-6;
     return {
       curve: null,
       ratedGpm,
       ratedHeadFt,
-      availableHeadAtDutyFt: r(ratedHeadFt, 2),
-      meetsDuty: ratedGpm >= flowGpm - 1e-6 && ratedHeadFt >= requiredHeadFt - 1e-6,
+      availableHeadAtDutyFt: enoughFlow ? r(ratedHeadFt, 2) : null,
+      meetsDuty: enoughFlow && ratedHeadFt >= requiredHeadFt - 1e-6,
       extrapolated: false,
     };
   }
@@ -341,6 +347,23 @@ export interface DhwrPumpMetadata {
   readonly availableHeadAtDutyFt: number | null;
   readonly meetsDuty: boolean | null;
   readonly hasCurve: boolean;
+}
+
+/** A rated point does not give a head at a higher flow. Only a curve does. */
+export function dhwrPumpIssue(pump: DhwrPumpMetadata, flowGpm: number, headFt: number): string | null {
+  if (pump.meetsDuty === false) {
+    const duty = `${r(flowGpm, 2)} gpm at ${r(headFt, 2)} ft of head`;
+    return pump.hasCurve
+      ? `${pump.label} delivers ${pump.availableHeadAtDutyFt} ft at ${r(flowGpm, 2)} gpm, less than the ${r(headFt, 2)} ft loop head required`
+      : `${pump.label} is rated for ${pump.ratedGpm} gpm at ${pump.ratedHeadFt} ft of head. The loop needs ${duty}.`;
+  }
+  if (pump.hasCurve && pump.availableHeadAtDutyFt === null) {
+    return `Cannot verify ${pump.label}. Provide a pump curve covering ${r(flowGpm, 2)} gpm.`;
+  }
+  // A missing fitting loss can also withhold a pass. It has its own finding.
+  return pump.meetsDuty === null && pump.availableHeadAtDutyFt === null
+    ? `Cannot verify ${pump.label}. Provide a pump curve or both rated flow and head.`
+    : null;
 }
 
 export interface DhwrBufferTankMetadata {

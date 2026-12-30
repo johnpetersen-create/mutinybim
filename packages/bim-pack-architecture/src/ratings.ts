@@ -80,6 +80,15 @@ export function writtenFireRating(elements: Elements, el: BimElement, use: "sche
   return null;
 }
 
+/** What a door or wall schedule's RATING column prints: the rating in words, typed text that doesn't read as one marked "(not read)", or null. */
+export function scheduleFireRatingText(elements: Elements, el: BimElement): string | null {
+  // Typed text that doesn't read as a rating prints as typed, marked, so it can't pass for a door with none.
+  const written = writtenFireRating(elements, el, "schedule");
+  if (written === null) return null;
+  if ("raw" in written) return `${written.raw} (not read)`;
+  return FIRE_RESISTANCE_RATING.format?.(written.hours) ?? `${written.hours} h`;
+}
+
 export const SMOKE_BARRIER_RATING: RatingKindRow = {
   id: "smoke_barrier",
   label: "Smoke barrier",

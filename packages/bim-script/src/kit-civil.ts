@@ -3,6 +3,7 @@ import { compareMassing, massingCompareReadInput, massingFitReadInput, readMassi
 import { type RunResult } from "@permitzip/bim-calc";
 import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
+import type { ScriptExportRequest } from "./output";
 import { building, equipment, type PlacedPart, type PlanPoint, type WallMountSpec } from "./kit-building";
 import { zoningEnvelope, type CivilZoningEnvelope, type CivilZoningEnvelopeSpec } from "./civil-zoning-envelope";
 import { PLANT_LIST_OPTIONS, type CivilPlantList, type CivilPlantListSpec } from "./civil-plant-list";
@@ -199,6 +200,10 @@ export interface CivilGroundcoverSpec {
 }
 
 const SITE_PLACEMENT_KEYS = { level: true, at: true, rotationDeg: true, onSlab: true, mark: true, id: true } as const;
+const LAND_XML_FILE_OPTIONS = knownOptionKeys<CivilExportLandXmlFileSpec>({
+  linearUnit: true, includeSurfaces: true, includeAlignments: true, projectName: true,
+  diameterUnit: true, networkIds: true, fileName: true, label: true,
+});
 const STORM_DEPTH_OPTIONS = knownOptionKeys<NonNullable<CivilDesignStormSpec["depths"]>[number]>({ durationMin: true, depth: true });
 const DESIGN_STORM_OPTIONS = knownOptionKeys<CivilDesignStormSpec>({ durationMin: true, stepMin: true, returnPeriodYr: true, depths: true });
 const SWEPT_PATH_OPTIONS = knownOptionKeys<CivilSweptPathSpec>({
@@ -828,6 +833,17 @@ export interface CivilExportLandXmlSpec {
   readonly includeSurfaces?: boolean;
   readonly includeAlignments?: boolean;
   readonly projectName?: string;
+}
+
+export interface CivilExportLandXmlFileSpec extends CivilExportLandXmlSpec {
+  /** Pipe diameter unit (`"inch"` default for imperial, `"millimeter"` default for metric). */
+  readonly diameterUnit?: "inch" | "millimeter" | "foot" | "meter";
+  /** Optional list of civil pipe network system IDs to include. */
+  readonly networkIds?: readonly string[];
+  /** Optional download file name (`.xml` appended if omitted). */
+  readonly fileName?: string;
+  /** Optional label shown in `exported_files`. */
+  readonly label?: string;
 }
 
 /** The civil plan graphics a floor/site plan draws (`view.props.civilSite`), as `civil.setSitePlanGraphics` sets them. */
@@ -2346,6 +2362,30 @@ export const civil = {
   /** Exports native civil pipe networks, structures, grading TIN surfaces, and alignments to a LandXML 1.2 XML document (`civil.export_landxml`). */
   exportLandXml(ctx: ScriptContext, options: CivilExportLandXmlSpec = {}): unknown {
     return ctx.read("civil.export_landxml", options);
+  },
+
+  /**
+   * Queues a downloadable LandXML 1.2 `.xml` file export (`target: "landxml"`) through
+   * `EXPORT_TARGET_POINT` so the host writes the saved model's grading surfaces,
+   * alignments, and civil pipe networks as a file in `exported_files`.
+   */
+  exportLandXmlFile(ctx: ScriptContext, spec: CivilExportLandXmlFileSpec = {}): ScriptExportRequest {
+    assertKnownOptions(spec, LAND_XML_FILE_OPTIONS, "civil.exportLandXmlFile");
+    const options: Record<string, unknown> = {
+      ...(spec.linearUnit !== undefined ? { linearUnit: spec.linearUnit } : {}),
+      ...(spec.diameterUnit !== undefined ? { diameterUnit: spec.diameterUnit } : {}),
+      ...(spec.includeSurfaces !== undefined ? { includeSurfaces: spec.includeSurfaces } : {}),
+      ...(spec.includeAlignments !== undefined ? { includeAlignments: spec.includeAlignments } : {}),
+      ...(spec.networkIds !== undefined ? { networkIds: [...spec.networkIds] } : {}),
+      ...(spec.projectName !== undefined ? { projectName: spec.projectName } : {}),
+    };
+    return documents.exportModel(ctx, {
+      format: "landxml",
+      scope: "model",
+      label: spec.label?.trim() || "LandXML 1.2 export",
+      ...(spec.fileName !== undefined ? { fileName: spec.fileName } : {}),
+      ...(Object.keys(options).length > 0 ? { options } : {}),
+    });
   },
 
   /** Creates a civil site-plan, zoning, easement, parking, E&SC, or landscape zone on a level with optional parameters and construction stage. Parcel, setback and easement zones are site context, created in the first phase. */

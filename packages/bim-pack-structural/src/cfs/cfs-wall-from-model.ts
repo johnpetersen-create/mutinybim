@@ -6,6 +6,7 @@ import { framingSetsByWall, otherWallMaterial } from "../wall-material";
 import { framingMemberId, joinsOf, openingsOf } from "../wood-framing/wall-framing-from-model";
 import { isComplete, type FramingFinding } from "../wood-framing/wall-framing-members";
 import { canRoll, selectedProduct, twiceSelected, type CfsRolling } from "./cfs-catalog";
+import { productConflicts } from "./cfs-product-check";
 import { designationKey } from "./cfs-section";
 import { cautionFinding } from "./cfs-check";
 import { cfsCodes, editionMarks, type CfsEditions } from "./cfs-edition";
@@ -140,11 +141,13 @@ function compute(elements: Elements, el: BimElement, units: UnitSystem | undefin
   const openItems = designed.items.filter((i) => i.status === "open");
   if (settings.design && openItems.length) findings.push({ code: "design-separate", severity: "warning", subject: "separately", message: `Not worked out here, and nobody says where it is: ${openItems.map((i) => i.label.toLowerCase()).join("; ")}.` });
   if (settings.design && !settings.design.bracing && result.rowsMm.length) findings.push({ code: "bridging-not-counted", severity: "info", message: "Bridging is drawn and braces nothing in the checks: its strength, stiffness and anchorage are not stated." });
+  const conflicts = productConflicts(settings.products, members.map((m) => m.designation));
   const unresolved = [
     ...(framed ? [] : [`framing incomplete: ${findings.find((f) => f.severity === "error" || f.incomplete)?.message ?? "see its findings"}`]),
     ...(settings.design ? [] : [settings.drawingOnly ? NOT_SHARED : "no loads are stated"]), ...design.filter((r) => r.status !== "ok").map((r) => `${r.target}: ${r.why}`), ...openItems.map((i) => `${i.label}: ${i.why}`),
     // A product nobody compared with its maker's document has a size and a strength nobody confirmed.
     ...settings.products.filter((x) => x.selected && x.status === "unverified" && members.some((m) => m.designation === designationKey(x.designation))).map((x) => `The selected product for ${x.designation} is not verified against its maker's document`),
+    ...conflicts.map((x) => x.message),
   ];
   const despite = settings.design?.acceptedDespite ?? null;
   if (choice === "current" && unresolved.length) findings.push({ code: "accepted-open", severity: "warning", message: `Accepted with ${unresolved.length} items open. Reason given: ${despite ?? "none"}` });
@@ -156,6 +159,7 @@ function compute(elements: Elements, el: BimElement, units: UnitSystem | undefin
   for (const d of new Set(settings.products.filter((x) => x.selected).map((x) => designationKey(x.designation)))) {
     if (selectedProduct(settings.products, d)?.status === "unverified") findings.push({ code: "product-unverified", severity: "info", subject: d, message: `The selected product for ${d} is not verified against its maker's document.` });
   }
+  for (const x of conflicts) findings.push({ code: "product-mismatch", severity: "warning", subject: x.designation, message: x.message });
   const generic = settings.products.length ? used.filter((d) => !selectedProduct(settings.products, d)) : [];
   if (generic.length) findings.push({ code: "generic-section", severity: "info", message: `No product is selected for ${generic.join(", ")}: the generic section is used.` });
   const maker = machine?.machine ?? "The roll former";

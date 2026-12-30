@@ -50,7 +50,7 @@ import { localDrawingSetToolsHost } from "@permitzip/bim-mcp-packs/drawings/loca
 import type { OfferedFigures } from "@permitzip/bim-script/offered-figures";
 import { CONSEQUENCES_HEADING, consequenceLines, scriptPullRequestSchema, type MergeProposalChecks } from "@permitzip/bim-script";
 import type { ModelStore } from "./models";
-import type { AgentEditResult, AgentSocketFactory } from "@permitzip/bim-sync";
+import type { AgentEditResult, AgentSocketFactory, WelcomeMessage } from "@permitzip/bim-sync";
 import { agentActorId } from "@permitzip/bim-sync";
 import { requestedPlanReview, type RequestedPlanReview } from "./approval-feedback";
 import { buildScriptApprovalPlan } from "./approval-plan";
@@ -76,6 +76,8 @@ import { MergeRefusal, stale } from "./hosted-pull-access";
 /** What a model connection can do to the side that opened it. */
 export interface ModelEndpoint {
   send(data: string): void;
+  /** Only from a side in this process: takes a whole model as records it can't change, not as text. */
+  welcome?(welcome: WelcomeMessage): void;
   close(code: number, reason: string): void;
   /** Bytes sent that the network hasn't taken yet. */
   waitingBytes?(): number;
@@ -539,6 +541,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
   function personModelServer(person: UserRow, actorId: string, ownModelIds: readonly string[]): LocalModelServer {
     const socketFactory: AgentSocketFactory = (url, handlers) => {
       const modelId = new URL(url).searchParams.get("model");
+      const onWelcome = handlers.onWelcome?.bind(handlers);
       let closed = false;
       let queue: Promise<void> = Promise.resolve();
       function leave(reason: string): void {
@@ -550,6 +553,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
       const attachment = options.attach(person, actorId, modelId, {
         // Delivered on a later turn, as a socket would: the session never receives inside its own send.
         send: (data) => void setTimeout(() => !closed && handlers.onMessage(data), 0),
+        ...(onWelcome ? { welcome: (message: WelcomeMessage) => void setTimeout(() => !closed && onWelcome(message), 0) } : {}),
         close: (_code, reason) => leave(reason),
       });
       setTimeout(() => !closed && handlers.onOpen(), 0);

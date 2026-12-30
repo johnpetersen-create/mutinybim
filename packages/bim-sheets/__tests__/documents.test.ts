@@ -24,6 +24,12 @@ function apply(model: ModelState, cmd: Parameters<typeof executeCommand>[1]): Mo
   return { ...res.model, revision: (model.revision + 1) as ModelState["revision"] };
 }
 
+it("refuses a PDF when a plan part needed the missing geometry engine", async () => {
+  const scene = buildSheetScene(createDemoModel(), demoSheetDefinition());
+  const incomplete = { ...scene, missingPlanParts: ["part"] };
+  await expect(renderSheetPdf(incomplete, { title: "t", modelRevision: 0, snapshotSha256: "x", renderer: "t" })).rejects.toThrow(/geometry engine/);
+});
+
 describe("live documents follow the model", () => {
   it("a branch slide updates its tag position and both affected dimensions", () => {
     const sheet = demoSheetDefinition();

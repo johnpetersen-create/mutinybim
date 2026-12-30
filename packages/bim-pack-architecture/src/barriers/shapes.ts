@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
-  hostSolidBlocks, hostVoidsOf, layerBandsMm, layerSetOf, layerStackMm, levelOf, lineJoinsOf, materialIn, resolveElementMaterial, tiltedZ, wallBaseAtMm, wallBodyProfile, wallCutsOf,
+  hostVoidsOf, layerBandsMm, layerSetOf, layerStackMm, levelOf, materialIn, resolveElementMaterial, wallBaseAtMm, wallCutsOf,
   type BimElement, type MaterialLayer, type PartInstance, type Wall,
 } from "@permitzip/bim-kernel";
 import {
   aabbOfPoints, backedSide, elementName, elementShape, freeEdges, loftConvex, measuredOnOutline, openSide, p3, panelOfBody, pointsInBand, sheetPanel,
   type Aabb, type Convex, type P3, type SheetEdge, type SheetPanel,
 } from "@permitzip/bim-lint";
+import { wallBodies } from "../wall-bodies";
 import type { BarrierEdge, BarrierPiece } from "./records";
 
 /** What a barrier piece is in space: read from the body its element already has. World millimetres. */
@@ -70,16 +71,6 @@ function frameOf(elements: Elements, el: BimElement | undefined): WallFrame | nu
   return { wall: el, u, left: { x: -u.y, y: u.x }, floorMm: levelOf(elements, el)?.elevationMm ?? 0 };
 }
 
-/** A wall with its ends joined and its openings cut out: what a sheet on it can lie on. */
-function wallBodies(elements: Elements, { wall, floorMm }: WallFrame): Convex[] {
-  const blocks = hostSolidBlocks(elements, wall, wall.height, wallBodyProfile(wall));
-  if (blocks) {
-    return blocks.map((b) => loftConvex(b.outline.map((q) => p3(q.x, q.y, floorMm + tiltedZ(b.z0, b.tilt0, q))), b.outline.map((q) => p3(q.x, q.y, floorMm + tiltedZ(b.z1, b.tilt1, q)))));
-  }
-  const outline = lineJoinsOf(elements, wall.id)?.outline;
-  return outline ? [loftConvex(outline.map((q) => p3(q.x, q.y, floorMm)), outline.map((q) => p3(q.x, q.y, floorMm + wall.height)))] : [];
-}
-
 /** 1 when a wall's exterior is on its left, -1 on its right, 0 when neither the wall nor its type says. */
 function exteriorSide(elements: Elements, wall: Wall): 1 | 0 | -1 {
   const bands = layerBandsMm(elements, wall, wall.thickness);
@@ -126,7 +117,7 @@ function wallLayer(elements: Elements, frame: WallFrame, name: string | undefine
   const mid = (outerMm + innerMm) / 2, thickness = Math.abs(outerMm - innerMm);
   const across = (p: P3) => dot2({ x: p.x - wall.start.x, y: p.y - wall.start.y }, left) - mid;
   const sign = side === 0 ? 1 : side;
-  const panels = wallBodies(elements, frame).flatMap((body) => sheetPanel(pointsInBand(body, across, thickness / 2, TOUCH_MM), p3(left.x * sign, left.y * sign, 0), thickness) ?? [])
+  const panels = wallBodies(elements, frame.wall, frame.floorMm).flatMap((body) => sheetPanel(pointsInBand(body, across, thickness / 2, TOUCH_MM), p3(left.x * sign, left.y * sign, 0), thickness) ?? [])
     .filter(({ ring }) => [ring.map((p) => p.x * u.x + p.y * u.y), ring.map((p) => p.z)].every((at) => Math.max(...at) - Math.min(...at) > LEAST_STRIP_MM));
   const coreAt = core === null ? undefined : p3(wall.start.x + left.x * core, wall.start.y + left.y * core, frame.floorMm);
   return panels.length > 0 ? { panels, bodies: panels.map((p) => p.solid), ...(layer ? { layer } : {}), ...(coreAt ? { coreAt } : {}) } : "it has no body to measure";
@@ -250,7 +241,7 @@ export function pieceShape(elements: Elements, piece: BarrierPiece): PieceShape 
   let known = panels.map(() => true);
   if (frame) known = panels.map(() => outward !== 0);
   else if (!flat) {
-    const backing = wall ? wallBodies(elements, wall) : on ? (bodiesOf(elements, on) ?? []) : [];
+    const backing = wall ? wallBodies(elements, wall.wall, wall.floorMm) : on ? (bodiesOf(elements, on) ?? []) : [];
     const alongWall = (p: SheetPanel) => (wall ? dot2(p.normal, wall.left) : 0);
     const onFace = (p: SheetPanel) => Math.abs(alongWall(p)) > 0.98;
     const awayFromBacking = (p: SheetPanel): 1 | 0 | -1 => { const s = backedSide(p, backing); return s === 1 ? -1 : s === -1 ? 1 : 0; };

@@ -60,13 +60,16 @@ export function backwaterVerdict(floorMm: number, rimMm: number | null): Backwat
   return floorMm < rimMm - 0.5 ? "below_rim" : "above_rim";
 }
 
-/** Every floor with drainage loads against one sewer connection, lowest first. */
+/** Floors with loads that may drain to this sewer connection, lowest first. */
 export function floorsAgainstSewer(elements: Elements, connection: SewerConnection): FloorAgainstSewer[] {
   const limit = connection.invertMm === null ? null : gravityLimit({ sewerInvertMm: connection.invertMm, slopeInPerFt: connection.drain.slopeInPerFt, lengthMm: connection.drain.lengthMm }).limitMm;
-  return drainageLoadsByFloor(elements).floors.map((floor) => {
+  const sewers = new Set(drainageParts(elements).sewerConnections);
+  const floors: FloorAgainstSewer[] = [];
+  for (const floor of drainageLoadsByFloor(elements).floors) {
     const drainInvertMm = floor.floorMm - connection.depthBelowFloorMm;
     const gravity = gravityVerdict(drainInvertMm, limit);
     const backwater = backwaterVerdict(floor.floorMm, connection.rimMm);
+    const loadIds: ElementId[] = [];
     const needPump: ElementId[] = [];
     const needValve: ElementId[] = [];
     const throughValveAboveRim: ElementId[] = [];
@@ -74,12 +77,17 @@ export function floorsAgainstSewer(elements: Elements, connection: SewerConnecti
       const lp = elements[id];
       if (lp?.kind !== "load_point") continue;
       const p = drainageProtectionOf(elements, lp);
+      // Only a named sewer rules out another connection. A pump or valve
+      // tells us what protects the load, but not where it discharges.
+      if (p.sourceId && p.sourceId !== connection.id && sewers.has(p.sourceId)) continue;
+      loadIds.push(id);
       if (gravity === "needs_pump" && !p.pumped) needPump.push(id);
       if (backwater === "below_rim" && !p.backwaterValve) needValve.push(id);
       if (backwater === "above_rim" && p.backwaterValve && !p.pumped) throughValveAboveRim.push(id);
     }
-    return { ...floor, drainInvertMm, gravityLimitMm: limit, gravity, backwater, needPump, needValve, throughValveAboveRim };
-  });
+    if (loadIds.length > 0) floors.push({ ...floor, loadIds, drainInvertMm, gravityLimitMm: limit, gravity, backwater, needPump, needValve, throughValveAboveRim });
+  }
+  return floors;
 }
 
 // ------------------------------------------------------------ drain capacity

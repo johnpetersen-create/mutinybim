@@ -20,6 +20,12 @@
  * calc, whose answer is a water demand in gpm. The two totals are not
  * interchangeable, and the demand result is in gpm, not fixture units.
  *
+ * Naming the drainage table: a DFU total depends on which table assigns each
+ * fixture's value — for 2 WCs and 1 lavatory, a made-up Table A (WC = 4,
+ * lav = 1) gives 9 DFU while a made-up Table B (WC = 3, lav = 1) gives 7 DFU
+ * (neither is an adopted code basis). See `plumbing-riser-dfu-tables.md` next
+ * to this file for the side-by-side worked note.
+ *
  * The routes in this script are made in the same run. A later script tapping
  * an existing branch should include "run_segment" and "run_fitting" in
  * reads.kinds. Read the branch's level fact, not its area, when interpreting

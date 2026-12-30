@@ -84,6 +84,9 @@ jobs:
         run: $REPORT --kind lines --name "Station 9 benchmark, fast tier" -- node node_modules/tsx/dist/cli.mjs benchmarks/station-9/run.mts --ci
       - name: Station 9 benchmark, the runner's mutation tests
         run: $REPORT --kind lines --name "Station 9 benchmark mutation tests" -- python3 benchmarks/station-9/test-mutations.py
+      # About 10 s, against a stand-in server. MUTINYBIM_LIVE=1 also runs them against the real tool server.
+      - name: Python client tests
+        run: $REPORT --kind lines --name "Python client tests" -- python3 -m unittest discover -s clients/python/tests
       - name: Install the model server's own dependencies (their licenses are checked too)
         working-directory: services/bim-authority
         run: node "$GITHUB_WORKSPACE/.github/scripts/ci-report.cjs" run --kind lines --name "Install the model server" -- bash -c "$INSTALL"

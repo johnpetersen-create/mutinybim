@@ -33,6 +33,7 @@ export * from "./packs/code-library/gas-table";
 export * from "./packs/code-library/proposal";
 export * from "./loads/source-load";
 export * from "./loads/drain-fall";
+export * from "./loads/run-insulation-takeoff";
 export * from "./loads/combustion-connectors";
 export { VFGC_2021_GAS_TABLES, VFGC_2021_TABLE_INDEX } from "./packs/code-library/vfgc-2021-snapshot";
 const BUILTIN_CALCS: readonly RegisteredCalc[] = [];

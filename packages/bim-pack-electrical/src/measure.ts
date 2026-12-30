@@ -1,6 +1,7 @@
 import { branchWireReadId, projectBranchMinimum } from "./circuiting/wire-settings";
 import { catalogElementId, linkAdapterId, type BimElement, type ConductorSet, type MeasureRuleDef, type PartInstance, type ServiceLink } from "@permitzip/bim-kernel";
 import { NEC_EDITIONS, parseConductorSize } from "@permitzip/bim-calc";
+import { extraInventory, hasExtraConductors } from "./calc/modeled-fill";
 import { necRulesFor } from "./calc/aggregation-rules";
 import { electricalLinkDesign, linkConstruction } from "./catalog/feeder-types";
 import { isSpareBranch } from "./connections/panel";
@@ -167,7 +168,7 @@ export const ELECTRICAL_MEASURE_RULE: MeasureRuleDef = {
   kinds: ["service_link"],
   appliesTo: (el) => isElectricalLink(el),
   measures: [
-    { key: "qto.conductor_length", kind: "length", unit: "m", from: "one-way length × phase and neutral conductors × sets", label: "Conductor length", primary: true },
+    { key: "qto.conductor_length", kind: "length", unit: "m", from: "one-way length × phase and neutral conductors × sets, plus extra conductors × their segment lengths", label: "Conductor length", primary: true },
     { key: "qto.ground_length", kind: "length", unit: "m", from: "one-way length × sets", label: "Ground length" },
     { key: "qto.length", kind: "length", unit: "m", from: "one-way length as entered, else 3D Manhattan run from source to connected members", label: "Run length" },
     { key: "qto.count", kind: "count", unit: "ea", from: "one per circuit or feeder", label: "Count" },
@@ -188,6 +189,7 @@ export const ELECTRICAL_MEASURE_RULE: MeasureRuleDef = {
         ids.push(id);
       }
     };
+    if (hasExtraConductors(el)) for (const id of el.realizedBy ?? []) push(id);
     const design = electricalLinkDesign(el);
     if (el.role === "branch" && el.members.length && !design?.conductors && !design?.feederType) {
       push(branchWireReadId(elements, design?.ratingA));
@@ -220,7 +222,11 @@ export const ELECTRICAL_MEASURE_RULE: MeasureRuleDef = {
     const c = effectiveConductors(elements, el);
     if (!c) return out;
     const sets = Math.max(1, c.sets);
-    out["qto.conductor_length"] = run * sets * (hots(elements, el) + (c.neutralSize ? 1 : 0));
+    const extras = extraInventory(elements, el);
+    // A partial wire total would silently omit an unreadable segment.
+    if (typeof extras !== "string") {
+      out["qto.conductor_length"] = run * sets * (hots(elements, el) + (c.neutralSize ? 1 : 0)) + (extras?.lengthMm ?? 0) / MM_PER_M;
+    }
     if (c.groundSize) out["qto.ground_length"] = run * sets;
     return out;
   },

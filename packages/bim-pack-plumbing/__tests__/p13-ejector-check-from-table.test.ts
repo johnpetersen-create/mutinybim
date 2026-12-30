@@ -45,6 +45,24 @@ describe("p13-ejector-check-from-table", () => {
     expect(r?.message).toBe("Inflow 38 gpm (54 drainage units, Firm ejector flow table, Firm design guide Table 3) against EP-1's 45 gpm at 22 ft: passes");
   });
 
+  it("selects the first row covering the actual load, even just above a row", () => {
+    const check = (dfu: number, rows: number[][]) => {
+      const s = new SewerSite();
+      s.pump("ep-1", "EP-1", { pump_rated_gpm: 45, pump_rated_head_ft: 22, pump_head_ft: 22 });
+      s.drains("b1", "lvl-b", 1, dfu, "ep-1");
+      return sewagePumpFlowCheckFromLookup(s.head.elements, EP_1, { firm: [table("firm-1", rows, "Firm design guide")] });
+    };
+    const rows = [[60, 38], [100, 50]];
+    expect(check(60, rows)).toMatchObject({ inflowGpm: 38, verdict: { kind: "ok" } });
+    expect(check(60.004, rows)).toMatchObject({
+      dfu: 60.004, from: { rowDfu: 100 }, inflowGpm: 50, verdict: { kind: "undersized" },
+      message: expect.stringContaining("60.004 drainage units"),
+    });
+    expect(check(60.004, [[60, 38]])).toMatchObject({
+      kind: "needs_table", dfu: 60.004, message: expect.stringContaining("stops below 60.004 drainage units"),
+    });
+  });
+
   it("the project's table wins over the firm's; a pump too small for it says so", () => {
     const s = pumped();
     const r = sewagePumpFlowCheckFromLookup(s.head.elements, EP_1, { project: [table("proj-1", [[60, 52]], "Project basis of design")], firm: [table("firm-1", [[60, 38]], "Firm design guide")] });

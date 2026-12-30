@@ -10,6 +10,7 @@ import { isComplete, type FramingFinding } from "../wood-framing/wall-framing-me
 import { readRoofHost, ROOF_BEARING_TOLERANCE_MM, roofSupportOf, type RoofHost } from "../wood-roof/roof-framing-from-model";
 import { frameRoof, planeZ, type RoofMember, type RoofOpeningInput, type RoofSupportInput } from "../wood-roof/roof-framing-members";
 import { canRoll, selectedProduct, twiceSelected, type CfsRolling } from "./cfs-catalog";
+import { productConflicts } from "./cfs-product-check";
 import { designCfsDeck, type CfsDeckDesignRead } from "./cfs-deck-design";
 import { layTrusses } from "./cfs-deck-trusses";
 import type { RoofTrussFit } from "../truss-fit";
@@ -233,6 +234,7 @@ function compute(elements: Elements, el: BimElement, kind: CfsDeckKind, units: U
     if (gap > every * IN + 150) findings.push({ code: "bracing-not-drawn", severity: "warning", message: `The checks count braces every ${braceSpacing(every, units)} along the ${kind === "floor" ? "joists" : "rafters"}. ${rows.length ? "The rows of bridging and blocking drawn leave" : "No rows are drawn between supports, which leaves"} up to ${units === "metric" ? lengthText(gap, units, { round: "up" }) : `${Math.round(gap / IN)} in`}.` });
   }
   const used = [...new Set(members.filter((m) => m.role !== "strap").map((m) => m.designation))].sort();
+  const conflicts = productConflicts(settings.products, used);
   const unresolved = [
     ...(laid.byHand ?? []),
     ...(stale ? [mismatch] : []),
@@ -240,6 +242,7 @@ function compute(elements: Elements, el: BimElement, kind: CfsDeckKind, units: U
     ...(d ? [] : [settings.drawingOnly ? NOT_SHARED : "no loads are stated"]),
     ...designed.rows.filter((r) => r.status !== "ok").map((r) => `${r.target}: ${r.why}`), ...open.map((i) => `${i.label}: ${i.why}`),
     ...used.filter((x) => selectedProduct(settings.products, x)?.status === "unverified").map((x) => `The selected product for ${x} is not verified against its maker's document`),
+    ...conflicts.map((x) => x.message),
   ];
   const despite = d?.acceptedDespite ?? null;
   if (choice === "current" && unresolved.length) findings.push({ code: "accepted-open", severity: "warning", message: `Accepted with ${unresolved.length} items open. Reason given: ${despite ?? "none"}` });
@@ -248,6 +251,7 @@ function compute(elements: Elements, el: BimElement, kind: CfsDeckKind, units: U
   const machine = settings.rollFormer;
   const rolling = machine ? used.map((x) => ({ designation: x, rolling: canRoll(x, d?.fyKsi, machine, settings.products) })) : [];
   for (const x of used) if (selectedProduct(settings.products, x)?.status === "unverified") findings.push({ code: "product-unverified", severity: "info", subject: x, message: `The selected product for ${x} is not verified against its maker's document.` });
+  for (const x of conflicts) findings.push({ code: "product-mismatch", severity: "warning", subject: x.designation, message: x.message });
   const generic = settings.products.length ? used.filter((x) => !selectedProduct(settings.products, x)) : [];
   if (generic.length) findings.push({ code: "generic-section", severity: "info", message: `No product is selected for ${generic.join(", ")}: the generic section is used.` });
   for (const r of rolling) {

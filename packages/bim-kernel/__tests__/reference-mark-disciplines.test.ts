@@ -89,19 +89,82 @@ describe("a plan's showReferenceDisciplines", () => {
   });
 });
 
-describe("a section's showInDisciplines", () => {
-  const only = (list: readonly string[], discipline?: string) => shown(discipline ? { discipline } : {}, [LEVEL, cut("one", "section", 8, {}, list)]);
+describe("a section or elevation's showInDisciplines", () => {
+  const only = (list: readonly string[], discipline?: string, viewType: "section" | "elevation" = "section") =>
+    shown(discipline ? { discipline } : {}, [LEVEL, cut("one", viewType, 8, {}, list)]);
 
-  it("puts the mark on every discipline's plans for \"all\"", () => {
+  it("puts the mark on every discipline's plans for \"all\" or when absent", () => {
     expect(only(["all"], "electrical")).toEqual(["one"]);
     expect(only(["all"])).toEqual(["one"]);
+    expect(shown({ discipline: "plumbing" }, [LEVEL, cut("one", "elevation", 8)])).toEqual(["one"]);
   });
 
-  it("puts it on the listed disciplines' plans otherwise, children included", () => {
+  it("puts it on the listed disciplines' plans otherwise, children included, and hides on every plan for []", () => {
     expect(only(["structure"], "electrical")).toEqual([]);
+    expect(only(["architecture"], "plumbing", "elevation")).toEqual([]);
+    expect(only(["architecture"], "architecture", "elevation")).toEqual(["one"]);
     expect(only(["electrical"], "electrical")).toEqual(["one"]);
     expect(only(["fire_protection"], "fire_alarm")).toEqual(["one"]);
-    expect(only([], "electrical")).toEqual(["one"]);
+    expect(only([], "electrical")).toEqual([]);
+    expect(only([], "plumbing", "elevation")).toEqual([]);
+    expect(only([])).toEqual([]);
+  });
+});
+
+describe("a plan's hideUnplacedMarks (#1294)", () => {
+  it("hides marks of sections and elevations not placed on any sheet, and shows them once placed", () => {
+    const base: readonly Raw[] = [
+      ...MARKED,
+      plan({ discipline: "plumbing", hideUnplacedMarks: true }),
+      { type: "create_sheet", sheetId: "s-plumb", number: "P-101", name: "Plumbing Plan" },
+      { type: "place_viewport", viewportId: "vp-plan", sheetId: "s-plumb", viewId: "plan", center: { x: 300, y: 300 } },
+      { type: "create_sheet", sheetId: "s-arch", number: "A-301", name: "Elevations" },
+      { type: "place_viewport", viewportId: "vp-alarm", sheetId: "s-arch", viewId: "alarm", center: { x: 300, y: 300 } },
+    ];
+    const m = run(base);
+    expect(marks(m)).toEqual(["alarm"]);
+    // Without hideUnplacedMarks all three show.
+    expect(shown({ discipline: "plumbing" })).toEqual(["alarm", "building", "framing"]);
+    // Placing a previously unplaced section on a sheet invalidates P-101 and shows its mark.
+    const placedModel = run([
+      ...base,
+      { type: "place_viewport", viewportId: "vp-framing", sheetId: "s-arch", viewId: "framing", center: { x: 500, y: 300 } },
+    ]);
+    expect(marks(placedModel)).toEqual(["alarm", "framing"]);
+    expect(sheetDependsOn(m, "s-plumb")("vp-framing", placedModel.elements["vp-framing"])).toBe(true);
+    // Deleting the sheet that held alarm hides alarm's mark again.
+    const deletedSheet = run([...base, { type: "delete_sheet", sheetId: "s-arch" }]);
+    expect(marks(deletedSheet)).toEqual([]);
+  });
+
+  it("reads hideUnplacedMarks from a bound view template locking annotations", () => {
+    const m = run([
+      ...MARKED,
+      { type: "create_view_template", viewTemplateId: "t-ann", name: "Clean Plan", locks: ["annotations"], props: { hideUnplacedMarks: true } },
+      plan({ discipline: "plumbing", hideUnplacedMarks: false, viewTemplateId: "t-ann" }),
+      { type: "create_sheet", sheetId: "s-arch", number: "A-301", name: "Sections" },
+      { type: "place_viewport", viewportId: "vp-building", sheetId: "s-arch", viewId: "building", center: { x: 300, y: 300 } },
+    ]);
+    expect(marks(m)).toEqual(["building"]);
+  });
+
+  it("preserves custom section crop when updating only section metadata via set_view_properties", () => {
+    const m = run([
+      LEVEL,
+      {
+        type: "create_view", viewId: "elev", name: "South Elev", viewType: "elevation",
+        crop: { min: { x: 100, y: -500 }, max: { x: 3000, y: 4000 } },
+        props: { section: { start: at(2, 8), end: at(18, 8), direction: 1, depthMm: 5 * FT } },
+      },
+      {
+        type: "set_view_properties", viewId: "elev",
+        props: { section: { start: at(2, 8), end: at(18, 8), direction: 1, depthMm: 5 * FT, showInDisciplines: ["architecture"] } },
+      },
+    ]);
+    const elev = m.elements["elev"] as ViewElement;
+    expect(elev.cropMin).toEqual({ x: 100, y: -500 });
+    expect(elev.cropMax).toEqual({ x: 3000, y: 4000 });
+    expect(elev.props?.section?.showInDisciplines).toEqual(["architecture"]);
   });
 });
 

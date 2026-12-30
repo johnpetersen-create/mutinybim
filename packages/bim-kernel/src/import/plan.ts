@@ -80,6 +80,8 @@ export interface PlanImportOptions {
   readonly blockedPartDisciplines?: ReadonlyMap<string, string>;
   /** The destination can't store classification codes yet, in words: the file's codes are all left out with this reason (#2145). */
   readonly classificationBlocked?: string;
+  /** The destination can't store recesses in walls yet, in words: a wall that needs one stays linked with this reason. */
+  readonly wallCutsBlocked?: string;
   /**
    * The caller can keep mesh files (`part-model/mesh-file.ts`): a product whose shape is a free-form mesh may then
    * convert, its file handed back in `IfcImportPlan.meshFiles` to store before the records land. Absent: such a
@@ -766,6 +768,7 @@ function planInScope(given: ImportSource, opts: PlanImportOptions): IfcImportPla
         return made;
       },
       ...(opts.meshFiles ? { meshFile } : {}),
+      ...(opts.wallCutsBlocked ? { wallCutsBlocked: opts.wallCutsBlocked } : {}),
       values: (p) => mappedValues(withPackParameters(registry), cls.id, p, note),
       saysClass: (p, recognisedAs) => saysClass(p, mappedValues(withPackParameters(registry), cls.id, p), cls.id, recognisedAs, registry),
       provenance: (p) => ({ ifcGlobalId: p.sourceId, ifcReferenceId: opts.referenceId, source: source.id }),
@@ -931,6 +934,12 @@ function planInScope(given: ImportSource, opts: PlanImportOptions): IfcImportPla
       const text = joins ? angledEndNote(wall.label, wall.footprint, joins, units, wall.stepped === true) : null;
       if (text) note(text);
     }
+  }
+
+  const recessed = records.flatMap((r) => (r.kind === "wall" && r.cuts ? [r.cuts.length] : []));
+  if (recessed.length > 0) {
+    const n = recessed.reduce((sum, c) => sum + c, 0);
+    note(`${n === 1 ? "1 opening that stops" : `${n} openings that stop`} part way through a wall came in as ${n === 1 ? "a recess" : `recesses, in ${plural(recessed.length, "walls")}`}`);
   }
 
   // Groups, after every product: each asks for its class and that class's rule as a product does.
