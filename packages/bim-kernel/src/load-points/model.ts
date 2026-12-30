@@ -1,3 +1,5 @@
+import { declaredConnectionType } from "../catalog/key";
+export { declaredConnectionType } from "../catalog/key";
 import { catalogKey, connectionTypeOf, loadTemplateOf } from "../catalog/model";
 import type { ConnectionTypeEntry } from "../catalog/types";
 import type { SystemKind } from "../parts";
@@ -251,9 +253,9 @@ export function partConnectionTypeLoad(elements: Elements, part: { readonly type
 
 /** The connection type a part names: its own value, else its type's starter (`default_connection_type`) once the project catalog has it. */
 export function partConnectionTypeName(elements: Elements, part: { readonly typeId: string; readonly values: Readonly<Record<string, unknown>> }): string | null {
-  const own = part.values.connection_type;
-  if (typeof own === "string" && own.trim() !== "") return own;
+  const own = declaredConnectionType(part.values.connection_type, null);
+  if (own) return own;
   const type = elements[part.typeId];
-  const starter = type?.kind === "part_type" ? type.definition.typeValues.default_connection_type : undefined;
-  return typeof starter === "string" && starter.trim() !== "" && connectionTypeOf(elements, starter) ? starter : null;
+  const starter = type?.kind === "part_type" ? declaredConnectionType(undefined, type.definition.typeValues.default_connection_type) : null;
+  return starter && connectionTypeOf(elements, starter) ? starter : null;
 }

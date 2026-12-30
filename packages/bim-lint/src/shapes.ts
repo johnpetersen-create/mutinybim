@@ -22,6 +22,7 @@ import {
   sampleWallProfileMm,
   wallBaseAtMm,
   wallBodyProfile,
+  wallProfileHasCrossSlope,
   wallCutsOf,
   wallSpan,
   flexPoints,
@@ -1378,7 +1379,7 @@ export function elementShape(elements: Elements, el: BimElement, levelElevationB
       // A top or base that slopes or steps along the wall is its real shape: a part over the low end is clear of it.
       const profile = wallBodyProfile(el.height > 0 ? el : { ...el, height: DEFAULT_WALL_HEIGHT_MM });
       const first = profile?.[0];
-      if (profile && first && profile.some((q) => q.baseMm !== first.baseMm || q.topMm !== first.topMm)) {
+      if (profile && first && (wallProfileHasCrossSlope(profile) || profile.some((q) => q.baseMm !== first.baseMm || q.topMm !== first.topMm))) {
         const { base, top } = wallSpan(el.height > 0 ? el : { ...el, height: DEFAULT_WALL_HEIGHT_MM });
         const plan = (s: number, side: -1 | 1) => ({ x: el.start.x + w.u.x * s + side * nx, y: el.start.y + w.u.y * s + side * ny });
         return {

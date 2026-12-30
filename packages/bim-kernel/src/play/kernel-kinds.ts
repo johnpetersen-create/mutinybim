@@ -189,7 +189,7 @@ export const KERNEL_PLAY: Readonly<Partial<Record<Kernel, KindPlayFace | false>>
     play("wall", ["start", "end", "thickness", "height", "endAttachments", "bodyProfile", "placement"], { shape: (wall, ctx) => ({ wallType: wordsOnly(wall.wallType, WALL_WORDS) || "Wall", ...playRecesses(wall, ctx) }) }),
     play("slab", ["outline", "thickness", "edgeThickenings", "placement"]),
     play("column", ["material", "position", "size", "height", "sectionOutline", "sectionHole", "placement"]),
-    play("beam", ["start", "end", "widthMm", "depthMm", "depthMeasured", "sectionOutline", "sectionHole", "placement"], { shape: (beam) => ({ sectionName: beam.sectionName ? SECTION_NAME.exec(beam.sectionName)?.[0] ?? "" : "" }) }),
+    play("beam", ["start", "end", "widthMm", "depthMm", "depthMeasured", "sectionOutline", "sectionHole", "startCutDeg", "endCutDeg", "placement"], { shape: (beam) => ({ sectionName: beam.sectionName ? SECTION_NAME.exec(beam.sectionName)?.[0] ?? "" : "" }) }),
     play("component", ["category", "position", "size", "rotationDeg", "height", "placement"], { blank: { typeName: "" } }),
     play("ceiling", ["levelId", "outline", "holes", "form", "heightMm", "thicknessMm", "reference", "slope", "grid", "placement"]),
     play("opening", ["openingType", "hostId", "offset", "width", "height", "position", "placement"], { shape: markShown }),

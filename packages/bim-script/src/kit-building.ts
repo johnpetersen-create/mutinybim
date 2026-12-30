@@ -1934,7 +1934,8 @@ const FLOOR_OPTIONS = knownOptionKeys<Parameters<typeof building.floor>[1]>({ le
 const ROOF_OPTIONS = knownOptionKeys<Parameters<typeof building.roof>[1]>({ level: true, points: true, holes: true, form: true, shape: true, slopeRise: true, slopeDirectionDeg: true, zones: true, typeId: true, classId: true, thickness: true, height: true, baseOffset: true, material: true, values: true, label: true, id: true });
 const RAILING_OPTIONS = knownOptionKeys<Parameters<typeof building.railing>[1]>({ level: true, from: true, to: true, points: true, closed: true, height: true, style: true, postSpacing: true, balusterSpacing: true, handrail: true, baseOffset: true, material: true, id: true });
 const COLUMN_OPTIONS = knownOptionKeys<Parameters<typeof building.column>[1]>({ level: true, at: true, width: true, depth: true, height: true, topLevel: true, topOffset: true, baseOffset: true, rotationDeg: true, typeId: true, classId: true, section: true, grade: true, mark: true, columnMaterial: true, material: true, outline: true, sectionHole: true, values: true, id: true });
-const BEAM_OPTIONS = knownOptionKeys<Parameters<typeof building.beam>[1]>({ level: true, from: true, to: true, width: true, depth: true, section: true, grade: true, elasticModulus: true, camber: true, mark: true, baseOffset: true, startOffset: true, endOffset: true, blockouts: true, typeId: true, classId: true, material: true, outline: true, sectionHole: true, label: true, values: true, id: true });
+const BEAM_OPTIONS = knownOptionKeys<Parameters<typeof building.beam>[1]>({ level: true, from: true, to: true, width: true, depth: true, section: true, grade: true, elasticModulus: true, camber: true, mark: true, baseOffset: true, startOffset: true, endOffset: true, startCutDeg: true, endCutDeg: true, blockouts: true, typeId: true, classId: true, material: true, outline: true, sectionHole: true, label: true, values: true, id: true });
+const BEAM_END_CUTS_OPTIONS = knownOptionKeys<Parameters<typeof building.setBeamEndCuts>[2]>({ startCutDeg: true, endCutDeg: true });
 const FOOTING_OPTIONS = knownOptionKeys<Parameters<typeof building.footing>[1]>({ level: true, at: true, width: true, depth: true, outline: true, thickness: true, rotationDeg: true, baseOffset: true, mark: true, label: true, typeId: true, classId: true, material: true, values: true, id: true });
 const PILE_OPTIONS = knownOptionKeys<Parameters<typeof building.pile>[1]>({ level: true, at: true, diameter: true, length: true, baseOffset: true, mark: true, label: true, typeId: true, material: true, values: true, id: true });
 const PEDESTAL_OPTIONS = knownOptionKeys<Parameters<typeof building.pedestal>[1]>({ level: true, at: true, width: true, depth: true, height: true, shape: true, rotationDeg: true, baseOffset: true, mark: true, label: true, typeId: true, material: true, values: true, id: true });
@@ -3772,6 +3773,10 @@ export const building = {
       readonly startOffset?: Measure;
       /** A sloped beam: its end's top above the level. Absent: level with the start. */
       readonly endOffset?: Measure;
+      /** Plan mitre angle at the start end, degrees from square ([-60, 60]; 0 or absent: square). For rectangular beams only. */
+      readonly startCutDeg?: number;
+      /** Plan mitre angle at the end, degrees from square ([-60, 60]; 0 or absent: square). For rectangular beams only. */
+      readonly endCutDeg?: number;
       /** A precast beam's blockouts (a double tee's flange cut round a column at a tee joint); see `building.setBeamBlockouts`. */
       readonly blockouts?: readonly BeamBlockout[];
       readonly typeId?: string;
@@ -3849,6 +3854,8 @@ export const building = {
       ...(sec ? { label: sec.id } : spec.label ? { label: spec.label } : {}),
       ...(startOffsetMm !== undefined ? { baseOffsetMm: startOffsetMm } : {}),
       ...(endOffsetMm !== undefined && endOffsetMm !== (startOffsetMm ?? 0) ? { endOffsetMm } : {}),
+      ...(spec.startCutDeg !== undefined ? { startCutDeg: spec.startCutDeg } : {}),
+      ...(spec.endCutDeg !== undefined ? { endCutDeg: spec.endCutDeg } : {}),
       ...(size && !spec.outline ? { size } : {}),
       ...(spec.outline ? { sectionOutline: spec.outline.map((q, i) => planMm(q, `Beam outline corner ${i + 1}`)) } : {}),
       ...(spec.sectionHole ? { sectionHole: spec.sectionHole.map((q, i) => planMm(q, `Beam void corner ${i + 1}`)) } : {}),
@@ -3856,6 +3863,21 @@ export const building = {
     };
     ctx.edit(command);
     return command.elementId;
+  },
+  /** Set or clear (`null` or `0`) plan mitre end-cut angles (`startCutDeg` / `endCutDeg`, degrees from square, [-60, 60]) on one or more rectangular beams. */
+  setBeamEndCuts(
+    ctx: ScriptContext,
+    beamIds: string | readonly string[],
+    spec: { readonly startCutDeg?: number | null; readonly endCutDeg?: number | null },
+  ): void {
+    assertKnownOptions(spec, BEAM_END_CUTS_OPTIONS, "setBeamEndCuts");
+    const ids: string[] = typeof beamIds === "string" ? [beamIds] : [...beamIds];
+    ctx.edit({
+      type: "set_beam_end_cuts",
+      elementIds: ids,
+      ...(spec.startCutDeg !== undefined ? { startCutDeg: spec.startCutDeg } : {}),
+      ...(spec.endCutDeg !== undefined ? { endCutDeg: spec.endCutDeg } : {}),
+    } as Command);
   },
   /**
    * A precast beam's blockouts, as `building.beam` and `building.setBeamBlockouts`

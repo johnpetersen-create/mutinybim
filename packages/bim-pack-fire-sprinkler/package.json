@@ -1,0 +1,24 @@
+{
+  "name": "@permitzip/bim-pack-fire-sprinkler",
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/permitzip/mutinybim.git",
+    "directory": "packages/bim-pack-fire-sprinkler"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
+  },
+  "type": "module",
+  "description": "MutinyBIM Fire Sprinkler add-on (namespace fire_sprinkler): NFPA 13 sprinkler heads (pendent, upright, sidewall, concealed; K-factors, temperature ratings, response types), wet/dry/pre-action/deluge branch lines and mains on the shared pipe network, per-space occupancy hazard classifications, and spacing/coverage coordination rules (opt-in).",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "peerDependencies": {
+    "@permitzip/bim-kernel": "*",
+    "@permitzip/bim-pack": "*",
+    "@permitzip/bim-units": "*",
+    "zod": "^4.0.0"
+  }
+}

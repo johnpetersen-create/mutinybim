@@ -337,7 +337,11 @@ function collinearDropped(points: readonly WallBodyPoint[]): WallBodyPoint[] {
 }
 
 const sameProfile = (a: readonly WallBodyPoint[] | undefined, b: readonly WallBodyPoint[] | null): boolean =>
-  (a === undefined || a.length === 0) && b === null ? true : a !== undefined && b !== null && a.length === b.length && a.every((p, i) => p.atMm === b[i]?.atMm && p.baseMm === b[i]?.baseMm && p.topMm === b[i]?.topMm);
+  (a === undefined || a.length === 0) && b === null
+    ? true
+    : a !== undefined && b !== null && a.length === b.length && a.every((p, i) =>
+      p.atMm === b[i]?.atMm && p.baseMm === b[i]?.baseMm && p.topMm === b[i]?.topMm &&
+      p.leftTopMm === b[i]?.leftTopMm && p.rightTopMm === b[i]?.rightTopMm);
 
 /** The element with a resolved body written (height, the base offsets when its base is bound, the profile), or null when nothing changes. */
 export function withBoundBody(el: BimElement, body: BoundBodyOk): BimElement | null {
@@ -351,4 +355,4 @@ export function withBoundBody(el: BimElement, body: BoundBodyOk): BimElement | n
   return { ...rest, placement, ...(body.profile ? { bodyProfile: body.profile } : {}) };
 }
 
-export { sampleWallProfileMm, wallBaseAtMm, wallBodyProfile, wallProfileAt, wallSpan } from "./wall-span";
+export { sampleWallProfileMm, wallBaseAtMm, wallBodyProfile, wallPointTopAtOffsetMm, wallPointTopMm, wallProfileAt, wallProfileHasCrossSlope, wallSpan, type WallProfileSample } from "./wall-span";

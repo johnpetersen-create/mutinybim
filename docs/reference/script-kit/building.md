@@ -45,6 +45,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.applyMemberJoint`](#buildingapplymemberjoint): Apply the explicitly selected bevel or shoulder-notch geometry (`set_column_head_cut`) to a vertical column or post head so Coordination, 3D views, sections, quantity takeoff and IFC export all use the same cut solid.
 - [`building.setColumnHeadCut`](#buildingsetcolumnheadcut): Directly set or clear (`cut: null`) an explicit planar bevel (`{ kind: "bevel", offset?, riseX, riseY }`) or rectangular shoulder notch (`{ kind: "notch", side, width, depth, seatRiseX?, seatRiseY? }`) on a rectangular vertical column or post head.
 - [`building.beam`](#buildingbeam): A structural beam from `from` to `to` (top aligned to `level` + optional `baseOffset`) with rectangular `width`/`depth`, an AISC wide-flange `section` (`W8X10`, `W16X26`), or a precast concrete `section`: double tees `10DT24` `10DT26` `12DT30` `12DT34` `15DT34` (pretopped, 4 in. flange) and their field-topped forms `12DT34+3` / `+2` (a 2 in. flange for a 3 in. or 2 in. site topping, drawn as its own floor); a double tee's `width` is its flange width, cut down or cast wider with the stems where they are (refused when it would miss its stems or overhang more than the space between them); inverted tees `IT24/20`…`IT42/24` and L-beams `L24/20`…`L42/24` (depth/web, 6 × 12 in. ledges; an L-beam's ledge is on its left looking from `from`), rectangular beams `RB24/16`…`RB36/24` and spandrels `SP60/8`…`SP84/8`.
+- [`building.setBeamEndCuts`](#buildingsetbeamendcuts): Set or clear (`null` or `0`) plan mitre end-cut angles (`startCutDeg` and/or `endCutDeg`, degrees from square in `[-60, 60]`) on one or more rectangular beams.
 - [`building.annotateBeam`](#buildingannotatebeam): Enters what a steel beam's framing-plan key prints, as values on the beam: `reactionStart` / `reactionEnd` in kips (at the physical start and end of the beam; entered, never calculated), `studs` (a count, printed `(24)`), `camber` (a length, printed `C=3/4"`), `gradeNote` (typed, e.g. `65 KSI`), `startConnection` / `endConnection` (`"moment"` draws a filled triangle at that end only; `"shear"` none), `reactionSource` (kept, not printed) and `tosReference` (the id of a reference top of steel to measure from). `null` clears a value.
 - [`building.turnKey`](#buildingturnkey): Turns the plan keys of columns and foundations: `up_left`, `up_right`, `down_left` or `down_right`.
 - [`building.annotateSlab`](#buildingannotateslab): Sets how concrete slabs are noted on a structural plan. `tag`: `full` (the default: thickness, reinforcement, prepared subgrade, the general notes sheet, geotechnical report and vapor retarder), `short` (`5" SLAB ON GRADE REINF WITH #4 AT 12" OC EA WAY TOP.`) or `mark` (the slab type's mark, for a legend). `barSize`, `barSpacing`, `barDirection` and `barLayer` are what the engineer entered; without a size and spacing the note shows a blank line for the bars. `reference` names the general notes sheet, `notes` replaces the standard wording after the reinforcement, `instructions` adds a line, and `onGrade` settles what the model can't show.
@@ -229,7 +230,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.deleteLoadTemplate`](#buildingdeleteloadtemplate): Deletes an unused `load_template` from the service catalog (refused if linked load points still reference it).
 - [`building.roomAssemblyProvenance`](#buildingroomassemblyprovenance): Read a native space's plan area, level datum and stated heights, plus elevations and authored material or layer-set references of named floor, ceiling and overhead slab records at one point inside it.
 - [`building.classification`](#buildingclassification): An element's classification codes (`{ elementId, typeId, codes }`): its own codes, then its type's for every code list it doesn't code itself.
-- [`building.lockableCategories`](#buildinglockablecategories): List every canonical view category accepted by `building.lockCategory` and `lock_category`: duct, duct_fitting, pipe, air_terminal, equipment, walls, doors_windows, rooms, grids, structure, tags, dimensions, electrical_devices, lighting_fixtures, electrical_equipment, sections, elevations, callouts.
+- [`building.lockableCategories`](#buildinglockablecategories): List every canonical view category accepted by `building.lockCategory` and `lock_category`: duct, duct_fitting, pipe, air_terminal, equipment, walls, doors_windows, rooms, grids, structure, tags, dimensions, electrical_devices, lighting_fixtures, electrical_equipment, load_point, sections, elevations, callouts.
 - [`building.inspectAssembly`](#buildinginspectassembly): Inspect the resolved envelope assembly & thermal metadata of a wall, slab, roof, ceiling, opening, or `element_type` (authored U-factor, R-value, SHGC, material conductivity/density/specific heat, layer-set id and its R/U from its layers, `boundary.condition` override). `effective` is the U/R EnergyPlus gets and where it came from (authored, layer set, material, default); `incompleteFields` names every missing piece in words, including each layer-set layer with no conductivity, and is empty only when nothing is missing.
 
 ## building.setSprinklered
@@ -2228,13 +2229,13 @@ export default defineScript({
 
 ## building.beam
 
-A structural beam from `from` to `to` (top aligned to `level` + optional `baseOffset`) with rectangular `width`/`depth`, an AISC wide-flange `section` (`W8X10`, `W16X26`), or a precast concrete `section`: double tees `10DT24` `10DT26` `12DT30` `12DT34` `15DT34` (pretopped, 4 in. flange) and their field-topped forms `12DT34+3` / `+2` (a 2 in. flange for a 3 in. or 2 in. site topping, drawn as its own floor); a double tee's `width` is its flange width, cut down or cast wider with the stems where they are (refused when it would miss its stems or overhang more than the space between them); inverted tees `IT24/20`…`IT42/24` and L-beams `L24/20`…`L42/24` (depth/web, 6 × 12 in. ledges; an L-beam's ledge is on its left looking from `from`), rectangular beams `RB24/16`…`RB36/24` and spandrels `SP60/8`…`SP84/8`. A precast beam (`struct.beam_precast`) draws its real cross-section in 3D, sections and plan (tee stems dashed), and `cost.takeoff` reports `qto.volume` from the true section area × plan length. An unknown section is refused with the families available; a wide flange the catalogue lacks takes its own published dimensions as `section` (see `building.setSection`). Also `grade`, `elasticModulus` (E), `camber`, and `mark`; returns its id. A sloped beam takes `startOffset` and `endOffset` for its top elevations above the level. Before roll, ends stay plumb and depth vertical up to 45°. For a plain rectangle, set `rollDeg` with `set_element_placement` to rotate about the placement line (positive by the right-hand rule from start to end). See the beam-roll example for 3D, sections and clashes. Reported length follows the slope. A precast beam takes `blockouts`: rectangular cuts down through its section from one side (a double tee's flange blocked out round a column at a tee joint); see `building.setBeamBlockouts`. Its own section (an angle on its heel, a lintel, an I from a file): `outline`, one outer ring with optional `sectionHole` across its line (x to its left looking from `from` to `to`, y up, its top placed on the line); it sets the width and depth, and the beam is drawn, cut, measured and exported as that outline (see the steel-section-outline example).
+A structural beam from `from` to `to` (top aligned to `level` + optional `baseOffset`) with rectangular `width`/`depth`, an AISC wide-flange `section` (`W8X10`, `W16X26`), or a precast concrete `section`: double tees `10DT24` `10DT26` `12DT30` `12DT34` `15DT34` (pretopped, 4 in. flange) and their field-topped forms `12DT34+3` / `+2` (a 2 in. flange for a 3 in. or 2 in. site topping, drawn as its own floor); a double tee's `width` is its flange width, cut down or cast wider with the stems where they are (refused when it would miss its stems or overhang more than the space between them); inverted tees `IT24/20`…`IT42/24` and L-beams `L24/20`…`L42/24` (depth/web, 6 × 12 in. ledges; an L-beam's ledge is on its left looking from `from`), rectangular beams `RB24/16`…`RB36/24` and spandrels `SP60/8`…`SP84/8`. A precast beam (`struct.beam_precast`) draws its real cross-section in 3D, sections and plan (tee stems dashed), and `cost.takeoff` reports `qto.volume` from the true section area × plan length. An unknown section is refused with the families available; a wide flange the catalogue lacks takes its own published dimensions as `section` (see `building.setSection`). Also `grade`, `elasticModulus` (E), `camber`, and `mark`; returns its id. A sloped beam takes `startOffset` and `endOffset` for its top elevations above the level. Before roll, ends stay plumb and depth vertical up to 45°. Rectangular beams can also carry plan-mitred end cuts via `startCutDeg` / `endCutDeg` (degrees from square, [-60, 60]; see `building.setBeamEndCuts`). For a plain rectangle, set `rollDeg` with `set_element_placement` to rotate about the placement line (positive by the right-hand rule from start to end). See the beam-roll example for 3D, sections and clashes. Reported length follows the slope. A precast beam takes `blockouts`: rectangular cuts down through its section from one side (a double tee's flange blocked out round a column at a tee joint); see `building.setBeamBlockouts`. Its own section (an angle on its heel, a lintel, an I from a file): `outline`, one outer ring with optional `sectionHole` across its line (x to its left looking from `from` to `to`, y up, its top placed on the line); it sets the width and depth, and the beam is drawn, cut, measured and exported as that outline (see the steel-section-outline example).
 
 ```ts
-beam(ctx: ScriptContext, spec: { readonly level: string; readonly from: PlanPoint; readonly to: PlanPoint; readonly width?: Measure; readonly depth?: Measure; readonly section?: string | WideFlangeSpec; readonly grade?: string; readonly elasticModulus?: Measure; readonly camber?: Measure; readonly mark?: string; readonly baseOffset?: Measure; readonly startOffset?: Measure; readonly endOffset?: Measure; readonly blockouts?: readonly BeamBlockout[]; readonly typeId?: string; readonly classId?: string; readonly material?: string; readonly outline?: readonly PlanPoint[]; readonly sectionHole?: readonly PlanPoint[]; readonly label?: string; readonly values?: Readonly<Record<string, number | string | boolean>>; readonly id?: string }): string
+beam(ctx: ScriptContext, spec: { readonly level: string; readonly from: PlanPoint; readonly to: PlanPoint; readonly width?: Measure; readonly depth?: Measure; readonly section?: string | WideFlangeSpec; readonly grade?: string; readonly elasticModulus?: Measure; readonly camber?: Measure; readonly mark?: string; readonly baseOffset?: Measure; readonly startOffset?: Measure; readonly endOffset?: Measure; readonly startCutDeg?: number; readonly endCutDeg?: number; readonly blockouts?: readonly BeamBlockout[]; readonly typeId?: string; readonly classId?: string; readonly material?: string; readonly outline?: readonly PlanPoint[]; readonly sectionHole?: readonly PlanPoint[]; readonly label?: string; readonly values?: Readonly<Record<string, number | string | boolean>>; readonly id?: string }): string
 ```
 
-Topics: beam, W8X10, framing, steel, concrete, wide flange, structure, width, depth, deflection, elastic modulus, precast, prestressed, double tee, 12DT30, field-topped, 12DT34+3, flange width, narrow tee, inverted tee, IT girder, ledger beam, L-beam, spandrel, parking garage, section profile, sloped beam, ramp, parking ramp, start offset, end offset, blockout, section outline, own section, custom section, section not in catalogue, angle, lintel, off-centre section, IFC section
+Topics: beam, W8X10, framing, steel, concrete, wide flange, structure, width, depth, deflection, elastic modulus, precast, prestressed, double tee, 12DT30, field-topped, 12DT34+3, flange width, narrow tee, inverted tee, IT girder, ledger beam, L-beam, spandrel, parking garage, section profile, sloped beam, ramp, parking ramp, start offset, end offset, mitred beam, angled beam end, beam end cut, blockout, section outline, own section, custom section, section not in catalogue, angle, lintel, off-centre section, IFC section
 
 <details><summary>Example script</summary>
 
@@ -2249,6 +2250,34 @@ export default defineScript({
     building.beam(ctx, { level: "L2", from: { x: units.ft(0), y: units.ft(0) }, to: { x: units.ft(5), y: units.ft(0) }, section: "W8X10", grade: "A992", mark: "T1" });
     // A sloped precast double tee on a 5% ramp: 59.5 ft long, its top rising 2.975 ft from start to end.
     building.beam(ctx, { level: "L1", from: { x: units.ft(0), y: units.ft(30) }, to: { x: units.ft(59.5), y: units.ft(30) }, section: "12DT30", startOffset: units.ft(0), endOffset: units.ft(2.975), mark: "DT-R1" });
+  },
+});
+```
+
+</details>
+
+## building.setBeamEndCuts
+
+Set or clear (`null` or `0`) plan mitre end-cut angles (`startCutDeg` and/or `endCutDeg`, degrees from square in `[-60, 60]`) on one or more rectangular beams. Positive rotates the end face counter-clockwise in plan (pulling the left side back and extending the right side). The resulting mitred prism is shared across 3D, sections, clashes, mesh export, QTO and IFC round-trip.
+
+```ts
+setBeamEndCuts(ctx: ScriptContext, beamIds: string | readonly string[], spec: { readonly startCutDeg?: number | null; readonly endCutDeg?: number | null }): void
+```
+
+Topics: beam end cut, mitred beam, mitered beam, angled beam end, set_beam_end_cuts, startCutDeg, endCutDeg, beam mitre, strip footing corner, concrete upstand corner
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const b = building.beam(ctx, { level: "L1", from: { x: units.mm(0), y: units.mm(0) }, to: { x: units.mm(3900), y: units.mm(0) }, width: units.mm(200), depth: units.mm(400), endCutDeg: 45 });
+    building.setBeamEndCuts(ctx, b, { startCutDeg: -45, endCutDeg: 45 });
+    building.setBeamEndCuts(ctx, b, { startCutDeg: null, endCutDeg: null });
   },
 });
 ```
@@ -6562,7 +6591,7 @@ export default defineScript({
 
 ## building.lockCategory
 
-Lock or unlock an entire canonical view category across the model. Validated up front against `building.lockableCategories()` (duct, duct_fitting, pipe, air_terminal, equipment, walls, doors_windows, rooms, grids, structure, tags, dimensions, electrical_devices, lighting_fixtures, electrical_equipment, sections, elevations, callouts) with "Did you mean ...?" hints on typos.
+Lock or unlock an entire canonical view category across the model. Validated up front against `building.lockableCategories()` (duct, duct_fitting, pipe, air_terminal, equipment, walls, doors_windows, rooms, grids, structure, tags, dimensions, electrical_devices, lighting_fixtures, electrical_equipment, load_point, sections, elevations, callouts) with "Did you mean ...?" hints on typos.
 
 ```ts
 lockCategory(ctx: ScriptContext, category: string, locked?: boolean): void
@@ -10166,7 +10195,7 @@ export default defineScript({
 
 ## building.loadTemplate
 
-Defines or updates a reusable unit/assembly `load_template` (`items` of connection types/quantities and/or a detailed `sourceGroupId`); every linked `load_point` resolves its quantities live. Quantities add; connection sizes don't: the template keeps the largest written size of each kind among its items (`perInstance.sizes`). For a unit with a water closet, either name it (`{ connectionType: "WC-FT" }`, or a label that says water closet) or write its waste connection (`values: { dfu: 5, sizes: { w: '3"' } }`): `plumbing.sizeSystem` then holds every drain below its load points at 3 in.
+Defines or updates a reusable unit/assembly `load_template` (`items` of connection types/quantities and/or a detailed `sourceGroupId`); every linked `load_point` resolves its quantities live. Quantities add; connection sizes don't: the template keeps the largest written size of each kind among its items (`perInstance.sizes`). For a unit with a water closet, either name it (`{ connectionType: "WC-FT-PRIV" }` for a private 1.6 gpf flush tank at 3 DFU, `{ connectionType: "WC-FT" }` for public at 4 DFU per IPC Table 709.1, or a label that says water closet) or write its waste connection (`values: { dfu: 5, sizes: { w: '3"' } }`): `plumbing.sizeSystem` then holds every drain below its load points at 3 in.
 
 ```ts
 loadTemplate(ctx: ScriptContext, spec: LoadTemplateSpec): LoadTemplateSummary
@@ -10381,7 +10410,7 @@ export default defineScript({
 
 ## building.lockableCategories
 
-List every canonical view category accepted by `building.lockCategory` and `lock_category`: duct, duct_fitting, pipe, air_terminal, equipment, walls, doors_windows, rooms, grids, structure, tags, dimensions, electrical_devices, lighting_fixtures, electrical_equipment, sections, elevations, callouts.
+List every canonical view category accepted by `building.lockCategory` and `lock_category`: duct, duct_fitting, pipe, air_terminal, equipment, walls, doors_windows, rooms, grids, structure, tags, dimensions, electrical_devices, lighting_fixtures, electrical_equipment, load_point, sections, elevations, callouts.
 
 ```ts
 lockableCategories(): readonly LockableCategory[]

@@ -127,6 +127,7 @@ import {
   scheduleTemplatesOf,
   SCHEDULE_CATEGORIES,
   SCHEDULE_CATEGORY_CLASSES,
+  SYSTEM_LINE_PATTERNS,
   scheduleFields as sheetListFields,
   layoutOneLine,
   modelAabb,
@@ -2041,8 +2042,12 @@ export interface ViewChanges {
    * Replaces the view's hidden drafting list (classic categories and granular toggles).
    */
   readonly hideDrafting?: readonly HideDrafting[];
-  /** Replaces the view's per-category and per-service (`"service:<id>"`) graphics overrides map. Pass `{}` to clear all overrides. */
-  readonly categoryOverrides?: Readonly<Record<string, CategoryOverrideSpec>>;
+  /**
+   * Merges per-category and per-service (`"service:<id>"`) graphics overrides into the view's existing overrides:
+   * categories omitted keep their overrides; named categories replace their override; `null` clears that single
+   * category (`{ pipe: null }`); `{}` or `null` clears every override on the view.
+   */
+  readonly categoryOverrides?: Readonly<Record<string, CategoryOverrideSpec | null>> | null;
   /** Optional custom closed polygon crop boundary (model coordinates, >= 3 corners); `null` resets to rectangular crop. */
   readonly cropPolygon?: readonly { readonly x: Measure; readonly y: Measure }[] | null;
   /** Partial diagram layout hints merged in place into a live diagram view (`compact`, `maxWidthMm`, `labels`, `textOffsets`, `pins`, etc.). */
@@ -2179,6 +2184,52 @@ function toCategoryOverrides(spec: Readonly<Record<string, CategoryOverrideSpec>
     };
   }
   return out;
+}
+
+function viewCategoryOverridesPatch(
+  ctx: ScriptContext,
+  viewId: string,
+  changes: NonNullable<ViewChanges["categoryOverrides"]> | null,
+): { readonly viewId: string; readonly categoryOverrides: NonNullable<ViewProps["categoryOverrides"]> } {
+  if (changes === null) {
+    const resolvedId = onWorking(ctx, "documents.setView", (m) => viewIn(m, viewId, "view").id);
+    return { viewId: resolvedId, categoryOverrides: {} };
+  }
+  if (typeof changes !== "object" || Array.isArray(changes)) {
+    throw new ScriptRunError("documents.setView: `categoryOverrides` must be an object mapping category ids to overrides (or null to clear all).");
+  }
+  const entries = Object.entries(changes);
+  if (entries.length === 0) {
+    const resolvedId = onWorking(ctx, "documents.setView", (m) => viewIn(m, viewId, "view").id);
+    return { viewId: resolvedId, categoryOverrides: {} };
+  }
+  const view = onWorking(ctx, "documents.setView", (m) => viewIn(m, viewId, "view"));
+  const next: Record<string, PatchCategoryOverride> = {};
+  for (const [id, o] of Object.entries(view.props?.categoryOverrides ?? {})) {
+    const { pattern, ...rest } = o;
+    if (pattern !== undefined) {
+      const known = SYSTEM_LINE_PATTERNS.find((p) => p === pattern);
+      if (!known) {
+        throw new ScriptRunError(`documents.setView: existing override for "${id}" uses line pattern "${pattern}" from a newer version; set its pattern explicitly or clear it with null.`);
+      }
+      next[id] = { ...rest, pattern: known };
+    } else {
+      next[id] = { ...rest };
+    }
+  }
+  for (const [id, spec] of entries) {
+    if (spec === undefined) continue;
+    if (spec === null) {
+      delete next[id];
+      continue;
+    }
+    const { singleLineBelow, ...rest } = spec;
+    next[id] = {
+      ...rest,
+      ...(singleLineBelow !== undefined ? { singleLineBelowMm: mm(singleLineBelow, `Single-line threshold for ${id}`) } : {}),
+    };
+  }
+  return { viewId: view.id, categoryOverrides: next };
 }
 
 /** A vertical orthographic view (section or elevation): the line it cuts/looks from, which side it faces, and how far it sees. */
@@ -5044,6 +5095,7 @@ export const documents = {
     assertKnownOptions(changes, VIEW_CHANGE_OPTIONS, "documents.setView");
     if (changes.level !== undefined && changes.level !== null) throw new ScriptRunError("documents.setView: use level: null to clear a section or elevation filter. Use markerLevelId to place its marker on one floor.");
     const linked = changes.references === undefined ? undefined : viewReferencesPatch(ctx, viewId, changes.references);
+    const categoryPatch = changes.categoryOverrides === undefined ? undefined : viewCategoryOverridesPatch(ctx, viewId, changes.categoryOverrides);
     const showInDisciplines = changes.showInDisciplines;
     const sectionUpdate =
       showInDisciplines === undefined
@@ -5110,7 +5162,7 @@ export const documents = {
         ...(changes.partMarkFilter !== undefined ? { partMarkFilter: changes.partMarkFilter } : {}),
         ...(changes.typeMarkFallback !== undefined ? { typeMarkFallback: changes.typeMarkFallback } : {}),
         ...(changes.hideDrafting !== undefined ? { hideDrafting: [...changes.hideDrafting] } : {}),
-        ...(changes.categoryOverrides !== undefined ? { categoryOverrides: toCategoryOverrides(changes.categoryOverrides) } : {}),
+        ...(categoryPatch !== undefined ? { categoryOverrides: categoryPatch.categoryOverrides } : {}),
         ...(cropPolygon !== undefined ? { cropPolygon } : {}),
         ...(changes.diagramHints !== undefined ? { diagramHints: changes.diagramHints } : {}),
         ...(changes.locked !== undefined ? { locked: changes.locked } : {}),
@@ -5118,7 +5170,7 @@ export const documents = {
     };
     // Nothing named a change: no step, rather than an edit that changes nothing.
     if (Object.keys(props).length === 0) return;
-    ctx.edit({ type: "set_view_properties", viewId: linked?.viewId ?? viewId, props });
+    ctx.edit({ type: "set_view_properties", viewId: linked?.viewId ?? categoryPatch?.viewId ?? viewId, props });
   },
   /**
    * Hides linked elements in one view, one by one, by IFC GlobalId: an old

@@ -21,11 +21,13 @@ export function sequencerLander(input: {
   readonly recheck?: () => Promise<string | null>;
   /** For branch-to-branch landings only. */
   readonly sourceFork?: Pick<BranchRef, "baseRevision" | "parentBranchId">;
+  /** Server-only initialization of a brand-new proposed reversal branch (#1488); never set on Main. */
+  readonly reversalBranchInit?: true;
 }): MainLander {
   const session = `merge-${globalThis.crypto.randomUUID()}`;
   const sourceFork = input.sourceFork;
   return {
-    async land({ writes, add, remove, label, discipline, disciplines, settings, mainHead, sourceRevision }) {
+    async land({ writes, add, remove, label, discipline, disciplines, settings, mainHead, sourceRevision, reversesRevision }) {
       const base = mainHead ?? (await input.sequencer.head()).revision;
       const outcome = await input.sequencer.submit(
         {
@@ -44,11 +46,13 @@ export function sequencerLander(input: {
               baseRevision: sourceFork.baseRevision,
               ...(sourceFork.parentBranchId ? { parentBranchId: sourceFork.parentBranchId } : {}),
             } } : {}),
+            ...(reversesRevision !== undefined ? { reversesRevision } : {}),
           },
         },
         {
           writerReads: thisServerReads,
           ...(input.managerRequired ? { managerRequired: true } : {}),
+          ...(input.reversalBranchInit ? { reversalBranchInit: true as const } : {}),
           mergeLanding: { writes, add, remove, ...(settings ? { settings } : {}) },
           ...(input.recheck ? { recheck: input.recheck } : {}),
         },

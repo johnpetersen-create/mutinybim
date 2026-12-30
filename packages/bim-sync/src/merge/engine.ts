@@ -128,6 +128,8 @@ export interface MainLander {
     readonly mainHead?: number;
     /** Source head used to compute this landing, including partial merges. */
     readonly sourceRevision?: number;
+    /** Historical Main merge revision being reversed when initializing a reversal branch (#1488). */
+    readonly reversesRevision?: number;
   }): Promise<{ readonly ok: true; readonly revision: number } | { readonly ok: false; readonly message: string }>;
 }
 

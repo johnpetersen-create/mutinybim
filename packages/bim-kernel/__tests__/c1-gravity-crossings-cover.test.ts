@@ -461,6 +461,34 @@ describe("surface cover-depth and trench-depth evaluator", () => {
   });
 });
 
+describe("cover over a vertical pipe", () => {
+  const FT = 304.8;
+  const riser = (fromFt: number, toFt: number): RunSegment =>
+    makeSegment("riser", "sys", { x: 0, y: 0, z: fromFt * FT }, { x: 0, y: 0, z: toFt * FT }, { diameterMm: 0.5 * FT });
+  const read = (pipe: RunSegment, minCoverMm: number, ground: number | null = 10 * FT) => evaluateRunCoverDepth(pipe, () => ground, { minCoverMm });
+
+  it("is read at its top, whichever end was drawn first", () => {
+    for (const pipe of [riser(5, 8), riser(8, 5)]) {
+      const res = read(pipe, 2.5 * FT);
+      expect(res.minCoverMm).toBeCloseTo(1.75 * FT, 6);
+      expect(res.maxCoverMm).toBeCloseTo(4.75 * FT, 6);
+      expect(res.maxTrenchDepthMm).toBeCloseTo(5.25 * FT, 6);
+      expect(res).toMatchObject({ meetsMinCover: false, minCoverPointMm: { x: 0, y: 0 }, uncoveredLengthMm: 0 });
+      expect(read(pipe, 1.5 * FT).meetsMinCover).toBe(true);
+      expect(read(pipe, 1.5 * FT, null)).toMatchObject({ minCoverMm: null, meetsMinCover: null });
+    }
+  });
+
+  it("is read from the inverts given for its two ends", () => {
+    for (const [startMm, endMm] of [[1000, 2000], [2000, 1000]] as const)
+      expect(evaluateRunCoverDepth(riser(5, 8), () => 3000, { endInvertsMm: { startMm, endMm } }).minCoverMm).toBeCloseTo(1000 - 0.5 * FT, 6);
+  });
+
+  it("a pipe with no length at all is still one reading", () => {
+    expect(read(riser(5, 5), 0).samples).toHaveLength(1);
+  });
+});
+
 describe("cover read along a surface's own faces", () => {
   // Level pipe, 200 mm across, crown at 9,100. Ground at 10,000: 900 mm of cover on the flat.
   const pipe = (lengthMm: number): RunSegment => makeSegment("p", "sys", { x: 0, y: 0, z: 9_000 }, { x: lengthMm, y: 0, z: 9_000 }, { diameterMm: 200 });

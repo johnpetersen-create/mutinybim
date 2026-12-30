@@ -726,24 +726,57 @@ export class GeometryWriter {
    * A counterclockwise elevation (distance, height) pushed across local y.
    * One closed shell keeps both sides of each step and lets a reader cut
    * the host's openings once, through their IfcRelVoidsElement relations.
+   * When `backOutline` is given (matching `outline` corner-for-corner on the
+   * `+thickness / 2` face, while `outline` sits on `-thickness / 2`), the top
+   * slopes cleanly across the thickness; any non-planar side quad is split into
+   * two triangles so every face stays strictly planar.
    */
-  elevationPrism(outline: readonly Vec2[], thickness: number): StepRef | null {
-    const ring = this.ring(outline);
-    if (!ring || !(thickness > EPS)) return null;
-    const side = (y: number) => ring.map((p) => this.point({ x: p.x, y, z: p.y }));
-    const front = side(-thickness / 2);
-    const back = side(thickness / 2);
+  elevationPrism(outline: readonly Vec2[], thickness: number, backOutline?: readonly Vec2[]): StepRef | null {
+    if (!(thickness > EPS)) return null;
+    let frontRing: readonly Vec2[];
+    let backRing: readonly Vec2[];
+    if (backOutline) {
+      if (outline.length !== backOutline.length || outline.length < 3) return null;
+      const keep: number[] = [];
+      for (let i = 0; i < outline.length; i++) {
+        const prev = keep[keep.length - 1];
+        if (prev === undefined) { keep.push(i); continue; }
+        const pf = outline[prev] as Vec2, cf = outline[i] as Vec2;
+        const pb = backOutline[prev] as Vec2, cb = backOutline[i] as Vec2;
+        if (Math.hypot(cf.x - pf.x, cf.y - pf.y) > EPS || Math.hypot(cb.x - pb.x, cb.y - pb.y) > EPS) keep.push(i);
+      }
+      if (keep.length > 1) {
+        const first = keep[0] as number, last = keep[keep.length - 1] as number;
+        const pf = outline[first] as Vec2, cf = outline[last] as Vec2;
+        const pb = backOutline[first] as Vec2, cb = backOutline[last] as Vec2;
+        if (Math.hypot(cf.x - pf.x, cf.y - pf.y) <= EPS && Math.hypot(cb.x - pb.x, cb.y - pb.y) <= EPS) keep.pop();
+      }
+      if (keep.length < 3) return null;
+      frontRing = keep.map((i) => outline[i] as Vec2);
+      backRing = keep.map((i) => backOutline[i] as Vec2);
+    } else {
+      const ring = this.ring(outline);
+      if (!ring) return null;
+      frontRing = ring;
+      backRing = ring;
+    }
+    const front = frontRing.map((p) => this.point({ x: p.x, y: -thickness / 2, z: p.y }));
+    const back = backRing.map((p) => this.point({ x: p.x, y: thickness / 2, z: p.y }));
     const face = (loop: readonly StepRef[]) => {
       const poly = this.g.add("IFCPOLYLOOP", [list(loop)]);
       const bound = this.g.add("IFCFACEOUTERBOUND", [poly, bool(true)]);
       return this.g.add("IFCFACE", [list([bound])]);
     };
     const faces = [face(front), face([...back].reverse())];
-    for (let i = 0; i < ring.length; i++) {
-      const next = (i + 1) % ring.length;
+    for (let i = 0; i < frontRing.length; i++) {
+      const next = (i + 1) % frontRing.length;
       const a = front[i], b = back[i], c = back[next], d = front[next];
       if (!a || !b || !c || !d) throw new Error("An elevation's front and back outlines don't have the same corners.");
-      faces.push(face([a, b, c, d]));
+      const f0 = frontRing[i] as Vec2, b0 = backRing[i] as Vec2;
+      const f1 = frontRing[next] as Vec2, b1 = backRing[next] as Vec2;
+      const planar = Math.abs((b0.y - f0.y) - (b1.y - f1.y)) <= 1e-3 && Math.abs((b0.x - f0.x) - (b1.x - f1.x)) <= 1e-3;
+      if (planar) faces.push(face([a, b, c, d]));
+      else faces.push(face([a, b, c]), face([a, c, d]));
     }
     const shell = this.g.add("IFCCLOSEDSHELL", [list(faces)]);
     const solid = this.g.add("IFCFACETEDBREP", [shell]);

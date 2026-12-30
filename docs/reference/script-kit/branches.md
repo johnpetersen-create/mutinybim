@@ -15,6 +15,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`branches.checkout`](#branchescheckout): Requests switching this connection onto an existing open branch (by branch id or exact name), or `"main"` to return to Main.
 - [`branches.proposeMerge`](#branchesproposemerge): Request a merge proposal for the whole current hosted branch.
 - [`branches.approveMerge`](#branchesapprovemerge): Requests an approval-gated hosted branch merge into Main (or the branch's parent branch).
+- [`branches.reverseMerge`](#branchesreversemerge): Requests a reviewed reversal of a specific historical merge revision on Main while keeping later unrelated work and preserving the original merge and review history.
 - [`branches.rebaseFromMain`](#branchesrebasefrommain): Requests pulling/rebasing Main's latest changes into the current open hosted branch using field-level three-way merge.
 - [`branches.mergeInto`](#branchesmergeinto): Requests merging one hosted branch into another.
 - [`branches.setApprovals`](#branchessetapprovals): A model manager sets this rule on Main with human approval. `each_step` (default) asks for every step.
@@ -289,6 +290,38 @@ export default defineScript({
       note: "Reviewed and approved for Main",
     });
     ctx.label("Approve and merge Design Option B into Main");
+  },
+});
+```
+
+</details>
+
+## branches.reverseMerge
+
+Requests a reviewed reversal of a specific historical merge revision on Main while keeping later unrelated work and preserving the original merge and review history. Pass `{ revision, name?, summary? }`, where `revision` is the Main revision number of the landed merge (`merge_branch_part`). Preview (`bim_run_script`) computes the three-way reverse merge (`base = after merge`, `ours = Main now`, `theirs = before merge`) without changing Main or creating any branch, reporting which source branch, revision, and elements would be removed, reverted, or restored, which later revisions on Main stay untouched (`kept_later_revisions`), and any conflicting later edits (`conflicts`). Conflicts or already-reversed merges are refused cleanly. Applying (`bim_apply_output`) requires approval, re-verifies Main has not moved (`stale_preview` if Main advanced), and creates a new open reversal branch forked from Main's current head containing the reversal commit. Main stays unchanged until that reversal branch passes the same branch comparison, affected drawings, automated checks, access, and review rules (`branches.proposeMerge` / Pull requests) as any other merge. Run in its own script without model edits.
+
+```ts
+reverseMerge(ctx: ScriptContext, spec: BranchReverseMergeSpec): void
+```
+
+Topics: reverse merge, revert merge, undo merge, merge reversal, history, pull request
+
+Search phrases: reverseMerge, branches.reverseMerge, reverse merge, revert merge, undo merge, roll back merge, backout merge, reverse a merge from history, reviewed merge reversal, propose merge reversal, undo a specific merge, revert branch merge
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    branches.reverseMerge(ctx, {
+      revision: 2,
+      summary: "Reverse lobby merge while keeping later roof edits",
+    });
+    ctx.label("Propose reversal of merge Rev 2");
   },
 });
 ```

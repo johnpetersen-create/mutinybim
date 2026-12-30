@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { areaRingsProblem, beamTopZ, catalogueSectionOf, derivedId, hostVoidsOf, levelOf, memberSectionOutline, planHostHoles, sectionOutlineBox, slabIsSloped, slabTop, lengthText, wallBodyProfile, type BimElement, type UnitSystem, type Vec2 } from "@permitzip/bim-kernel";
+import { areaRingsProblem, beamPlanOutline, beamTopZ, catalogueSectionOf, derivedId, hostVoidsOf, levelOf, memberSectionOutline, planHostHoles, sectionOutlineBox, slabIsSloped, slabTop, lengthText, wallBodyProfile, type BimElement, type UnitSystem, type Vec2 } from "@permitzip/bim-kernel";
 import { otherHostMaterial } from "../host-material";
 import { isComplete, type FramingFinding } from "../wood-framing/wall-framing-members";
 import { frameFloor, memberCorners, type FloorFramingInput, type FloorGirderInput, type FloorMember, type FloorOpeningInput, type FloorSupportInput } from "./floor-framing-members";
@@ -185,7 +185,9 @@ export function floorSupportOf(elements: Elements, id: string, frame: Frame, und
     if (!box) return { error: `beam ${id} has no section size to bear on` };
     if ((el.placement?.kind === "line" ? (el.placement.rollDeg ?? 0) % 360 : 0) !== 0) return { id, footprint: supportRect(el.start, el.end, box.width, frame), bears: false, why: `beam ${id} is rolled, so its top is not level across` };
     const z = beamTopZ(el, levelMm(elements, el), box.depth);
-    const footprint = supportRect(el.start, el.end, box.width, frame);
+    const outline = beamPlanOutline(el, elements, box.width);
+    if (!outline) return { error: `beam ${id} has no usable bearing footprint` };
+    const footprint = outline.map(p => toFloorFrame(frame, p));
     if (Math.abs(z.start - z.end) > BEARING_TOLERANCE_MM) return { id, footprint, bears: false, why: `beam ${id} slopes` };
     // A dropped beam carries the joists on its top; a flush beam carries them in hangers, its top at theirs.
     if (Math.abs(z.start - undersideMm) <= BEARING_TOLERANCE_MM) return { id, footprint, bears: true };

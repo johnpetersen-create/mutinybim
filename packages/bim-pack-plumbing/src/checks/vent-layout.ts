@@ -1,5 +1,6 @@
 import { ipcTables, nominalLabel } from "@permitzip/bim-calc";
 import {
+  declaredConnectionType,
   elementsOfKind,
   fittingFamily,
   fittingBody,
@@ -216,6 +217,7 @@ const CLASS_WORDS: ReadonlyArray<readonly [FixtureClass, RegExp]> = [
 
 const CLASS_STARTER: Readonly<Record<string, FixtureClass>> = {
   "WC-FT": "water_closet",
+  "WC-FT-PRIV": "water_closet",
   "WC-FV": "water_closet",
   WC: "water_closet",
   UR: "urinal",
@@ -322,7 +324,7 @@ function refNode(els: Elements, ref: PortRef | undefined): string | null {
 export function fixtureClassOf(els: Elements, part: PartInstance): FixtureClass {
   const def = partDefOf(els, part);
   if (!def) return "other";
-  const starter = readPartParam(def, part, "default_connection_type");
+  const starter = declaredConnectionType(part.values.connection_type, readPartParam(def, part, "default_connection_type"));
   if (typeof starter === "string") {
     const byStarter = CLASS_STARTER[starter.trim().toUpperCase()];
     if (byStarter) return byStarter;

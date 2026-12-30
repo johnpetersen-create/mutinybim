@@ -912,6 +912,8 @@ export function DrawingCanvas({ target, drawingAliases, onTagAll, model, shapes,
    */
   const openPlaced = useCallback(
     (viewportId: string, at?: Vec2 | null) => {
+      // An outside press can fail to save. The ensuing double click must keep that draft.
+      if (noteEdit) return
       const entry = placed.find((p) => p.viewport.id === viewportId)
       if (entry && doubleClickOpensView(entry.view)) {
         if (openScheduleCellInline(viewportId, at ?? null)) return
@@ -920,20 +922,13 @@ export function DrawingCanvas({ target, drawingAliases, onTagAll, model, shapes,
       }
       activate(viewportId)
     },
-    [placed, openScheduleCellInline, activate, onOpenView],
+    [placed, openScheduleCellInline, activate, onOpenView, noteEdit],
   )
-
-  const finishEditing = useCallback(() => {
-    const was = active
-    setActiveId(null)
-    setTool('select')
-    setNoteEdit(null)
-    setSelection(was ? { kind: 'viewport', id: was.viewport.id } : null)
-  }, [active, setTool])
 
   /** Open a saved note in the in-place editor, unless someone else is editing it. */
   const editNote = useCallback(
     (item: DrawingItem) => {
+      if (noteEdit) return
       if (!canEdit) {
         toast.error(blockedReason)
         return
@@ -964,31 +959,32 @@ export function DrawingCanvas({ target, drawingAliases, onTagAll, model, shapes,
       setSelection({ kind: 'item', id: item.id })
       setTool('select')
     },
-    [canEdit, blockedReason, locks, blocks, setTool, selfActorId, model],
+    [canEdit, blockedReason, locks, blocks, setTool, selfActorId, model, noteEdit],
   )
 
   /** Save the open note: one create, or one edit (plus a resize if its box changed while open). A refusal keeps the editor open with your text. */
   const commitNote = useCallback(
     (paragraphs: readonly NoteParagraph[]) => {
       const e = noteEdit
-      if (!e) return
+      if (!e) return true
       const content = normalizeParagraphs(paragraphs)
       const empty = noteText(content).trim().length === 0
       if (e.itemId === null) {
         if (empty) {
           setNoteEdit(null)
-          return
+          return true
         }
         const id = newId('note')
         if (send({ type: 'create_text_note', itemId: id, ownerId: e.ownerId, at: e.stored, width: e.width, height: e.height, textSize: e.size, paragraphs: paragraphsForCommand(content) }, 'add a note')) {
           setNoteEdit(null)
           setSelection({ kind: 'item', id })
+          return true
         }
-        return
+        return false
       }
       if (empty) {
         toast('A note needs some text. Type something, or press Delete after closing it to remove the note.')
-        return
+        return false
       }
       const saved = model.elements[e.itemId]
       const savedNote = saved?.kind === 'drawing_item' ? resolveNote(saved) : null
@@ -999,9 +995,18 @@ export function DrawingCanvas({ target, drawingAliases, onTagAll, model, shapes,
       if (textChanged && e.startedFrom) ok = send({ type: 'edit_text_note', itemId: e.itemId, expectedContent: e.startedFrom, paragraphs: paragraphsForCommand(content) }, 'edit the note')
       if (ok && (boxChanged || moved)) ok = send({ type: 'resize_text_note', itemId: e.itemId, width: e.width, height: e.height, ...(moved ? { at: e.stored } : {}) }, 'resize the note')
       if (ok) setNoteEdit(null)
+      return ok
     },
     [noteEdit, send, model],
   )
+
+  const finishEditing = useCallback(() => {
+    if (noteEdit && !commitNote(noteEdit.draft)) return
+    const was = active
+    setActiveId(null)
+    setTool('select')
+    setSelection(was ? { kind: 'viewport', id: was.viewport.id } : null)
+  }, [active, setTool, noteEdit, commitNote])
 
   const discardNote = useCallback(() => {
     if (noteEdit?.itemId === null || !noteEdit) {
@@ -2573,7 +2578,7 @@ export function DrawingCanvas({ target, drawingAliases, onTagAll, model, shapes,
       canEdit={canEdit}
       blockedReason={blockedReason}
       onSelect={(e) => {
-        if (tool !== 'select' || e.button !== 0) return
+        if (tool !== 'select' || e.button !== 0 || noteEdit) return
         e.stopPropagation()
         // Handle double-click directly on pointerdown before startDrag calls root.setPointerCapture(), which retargets dblclick to the parent <svg>.
         if (e.detail >= 2 && !e.shiftKey) {
@@ -3011,7 +3016,12 @@ export function DrawingCanvas({ target, drawingAliases, onTagAll, model, shapes,
                   fill="white"
                   fillOpacity={0.65}
                   data-testid="sheet-dim"
-                  onPointerDown={(e) => e.stopPropagation()}
+                  onPointerDown={(e) => {
+                    e.stopPropagation()
+                    // The dimmer intercepts the canvas click-away handler. Save the
+                    // draft before leaving its view, keeping both open on refusal.
+                    if (noteEdit && e.button === 0) finishEditing()
+                  }}
                   onDoubleClick={finishEditing}
                 >
                   <title>Double-click outside the view to finish editing it</title>

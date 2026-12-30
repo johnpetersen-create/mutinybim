@@ -183,7 +183,7 @@ describe("a wall whose foot is cut", () => {
       expect(wall).toBeUndefined();
       const reason = side < 0
         ? "its foot isn't the same across its thickness (sloped across it, or cut under part of it)"
-        : "its top isn't the same across its thickness (sloped across it, or cut over part of it)";
+        : "its top isn't one straight line across its thickness (stepped, or cut over part of it)";
       expect(wallClass(plan)?.linked).toEqual([expect.objectContaining({ reason })]);
       expect(one([strip(-120, 0), strip(0, 120)]).wall).toBeDefined();
     }
@@ -203,7 +203,7 @@ describe("a wall whose foot is cut", () => {
     t.product("Level 1", "IFCWALL", "Layers", [0, 0, 0], body, ".STANDARD.", { axis: [1, 0, 0] });
     const plan = importIfc(t.text(), opts);
     expect(wallsOf(plan)).toEqual([]);
-    expect(wallClass(plan)?.linked).toEqual([expect.objectContaining({ reason: "its top isn't the same across its thickness (sloped across it, or cut over part of it)" })]);
+    expect(wallClass(plan)?.linked).toEqual([expect.objectContaining({ reason: "its top isn't one straight line across its thickness (stepped, or cut over part of it)" })]);
   });
 
   it("a foot sloping across its thickness stays linked and says why", () => {

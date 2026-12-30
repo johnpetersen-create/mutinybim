@@ -32,6 +32,7 @@ import {
   receivedReader,
   type ReceivedReader,
   type BranchMergeIntoHost,
+  type BranchReverseMergeHost,
   type HistoryReader,
   type MainLander,
   parseClientMessage,
@@ -49,7 +50,7 @@ import {
   LineageService,
   type LineageStore,
 } from "@permitzip/bim-sync/lineages";
-import { LineageError, lineageModelId } from "@permitzip/bim-kernel/lineages";
+import { LineageError, lineageModelId, ROOT_LINEAGE_ID } from "@permitzip/bim-kernel/lineages";
 import { ForkHistoryError, branchAcceptsEdits, branchClosedMessage, branchModelId, parseBranchModelId, warmModel, type Actor, type BranchRef, type Changeset, type ModelState, type WarmTimings } from "@permitzip/bim-kernel";
 import { MissingAddOnsError, unbindModelPacks, withModelPacks } from "@permitzip/bim-kernel/packs";
 import { authorityProtocol } from "./authority-protocol";
@@ -497,6 +498,53 @@ async function createRuntime(modelId: string): Promise<ModelRuntime> {
       });
     },
   };
+  const reverseMerge: BranchReverseMergeHost = {
+    mainLine: () => copyLine(pgLineages, baseModelId, ROOT_LINEAGE_ID, lineageSourceFor),
+    createReversalBranch: async ({ name, baseRevision, settings, actor, managerRequired, plan, label, recheck }) => {
+      const refused = await recheck();
+      if (refused) return { ok: false, message: refused };
+      const branch = await branchRegistry.create({
+        baseModelId,
+        name,
+        baseRevision,
+        createdBy: actor.id,
+        ...(settings ? { settings } : {}),
+      });
+      let opened;
+      try {
+        opened = await runtimeFor(branch.modelId);
+      } catch (err) {
+        await branchRegistry.close(branch.modelId, actor.id).catch(() => {});
+        if (err instanceof LeaseHeldError) {
+          return { ok: false, message: `Reversal branch "${branch.name}" is open on another model server right now. Try again in a moment.` };
+        }
+        console.error("[bim-authority] opening a reversal branch failed", { branch: branch.modelId, err });
+        return { ok: false, message: STORAGE_UNAVAILABLE };
+      }
+      const landed = await sequencerLander({
+        sequencer: opened.runtime.sequencer,
+        actor,
+        managerRequired,
+        branchModelId: baseModelId,
+        recheck,
+        reversalBranchInit: true,
+      }).land({
+        writes: plan.writes,
+        add: plan.addConnections,
+        remove: plan.removeConnections,
+        label,
+        discipline: "branch",
+        ...(plan.settings ? { settings: plan.settings } : {}),
+        mainHead: baseRevision,
+        reversesRevision: plan.target.revision,
+      });
+      if (!landed.ok) {
+        await branchRegistry.close(branch.modelId, actor.id).catch(() => {});
+        return { ok: false, message: landed.message };
+      }
+      return { ok: true, branch, branchHead: landed.revision };
+    },
+  };
   const parentLineageId = chain?.[1]?.lineage.id ?? null;
   // What the parent got of this branch's work through other branches: for merging into it and for updating from it.
   const received = parentLineageId && branchRef
@@ -507,6 +555,7 @@ async function createRuntime(modelId: string): Promise<ModelRuntime> {
     registry: branchRegistry,
     history: ownHistory,
     mergeInto,
+    reverseMerge,
     ...(mainHistory ? { main: mainHistory } : {}),
     historyOfBranch,
     branch: branchRef,

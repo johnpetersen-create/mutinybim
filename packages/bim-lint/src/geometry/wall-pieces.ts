@@ -1,4 +1,4 @@
-import { wallProfileAt, type WallBodyPoint } from "@permitzip/bim-kernel";
+import { wallPointTopMm, wallProfileAt, wallProfileHasCrossSlope, type WallBodyPoint } from "@permitzip/bim-kernel";
 import { loftConvex, p3, type Convex, type P3 } from "./convex";
 import type { WallCorner } from "./recessed-wall";
 
@@ -8,6 +8,8 @@ interface Stretch {
   readonly b: number;
   readonly base: Line;
   readonly top: Line;
+  readonly leftTop: Line;
+  readonly rightTop: Line;
 }
 
 /** A height along the wall: `at` a station, rising `slope` per mm. */
@@ -31,7 +33,13 @@ function stretchesOf(profile: readonly WallBodyPoint[], length: number): Stretch
     const s0 = a + (b - a) / 3, s1 = b - (b - a) / 3;
     const p = wallProfileAt(profile, s0), q = wallProfileAt(profile, s1);
     const line = (z0: number, z1: number): Line => ({ s: s0, z: z0, slope: (z1 - z0) / (s1 - s0) });
-    out.push({ a, b, base: line(p.baseMm, q.baseMm), top: line(p.topMm, q.topMm) });
+    out.push({
+      a, b,
+      base: line(p.baseMm, q.baseMm),
+      top: line(p.topMm, q.topMm),
+      leftTop: line(wallPointTopMm(p, "left"), wallPointTopMm(q, "left")),
+      rightTop: line(wallPointTopMm(p, "right"), wallPointTopMm(q, "right")),
+    });
     a = b;
   }
   return out;
@@ -80,8 +88,8 @@ function corners(ring: readonly { readonly s: number; readonly z: number }[]) {
 }
 
 /**
- * The convex solids of a wall whose top or base slopes or steps along it.
- * `at` gives the plan point at a station, on one face (-1) or the other (1);
+ * The convex solids of a wall whose top or base slopes or steps along it (or whose top slopes across its thickness).
+ * `at` gives the plan point at a station, on one face (-1, right) or the other (1, left);
  * the profile's heights are above `floorMm`.
  *
  * The solids overlap on purpose. A cut at each step or change of slope would
@@ -91,6 +99,42 @@ function corners(ring: readonly { readonly s: number; readonly z: number }[]) {
  * valley as far as it stays inside the wall.
  */
 export function profiledWallPieces(profile: readonly WallBodyPoint[], length: number, floorMm: number, at: (station: number, side: -1 | 1) => { readonly x: number; readonly y: number }): Convex[] {
+  if (wallProfileHasCrossSlope(profile)) {
+    const stretches = stretchesOf(profile, length);
+    const pieces: Convex[] = [];
+    const faceAt = (side: -1 | 1, ring: readonly { readonly s: number; readonly z: number }[]): P3[] =>
+      ring.map(({ s, z }) => {
+        const q = at(s, side);
+        return p3(q.x, q.y, floorMm + z);
+      });
+    for (let first = 0; first < stretches.length;) {
+      let last = first;
+      for (; ; last++) {
+        const here = stretches[last], next = stretches[last + 1];
+        if (!here || !next) break;
+        const meets = (x: Line, y: Line) => Math.abs(heightOf(x, here.b) - heightOf(y, here.b)) <= EPS_MM;
+        const sameCross = Math.abs((heightOf(here.leftTop, here.b) - heightOf(here.rightTop, here.b)) - (heightOf(next.leftTop, here.b) - heightOf(next.rightTop, here.b))) <= EPS_MM;
+        if (sameCross && meets(here.leftTop, next.leftTop) && meets(here.rightTop, next.rightTop) && meets(here.base, next.base) &&
+          next.leftTop.slope <= here.leftTop.slope + 1e-9 && next.rightTop.slope <= here.rightTop.slope + 1e-9 && next.base.slope >= here.base.slope - 1e-9) continue;
+        break;
+      }
+      const run = stretches.slice(first, last + 1);
+      const a = run[0], b = run[run.length - 1];
+      if (!a || !b) break;
+      const inner = run.slice(0, -1);
+      const ringFor = (topOf: (st: Stretch) => Line) => [
+        { s: a.a, z: heightOf(a.base, a.a) },
+        ...inner.map((r) => ({ s: r.b, z: heightOf(r.base, r.b) })),
+        { s: b.b, z: heightOf(b.base, b.b) },
+        { s: b.b, z: heightOf(topOf(b), b.b) },
+        ...inner.map((r) => ({ s: r.b, z: heightOf(topOf(r), r.b) })).reverse(),
+        { s: a.a, z: heightOf(topOf(a), a.a) },
+      ];
+      pieces.push(loftConvex(faceAt(-1, ringFor((r) => r.rightTop)), faceAt(1, ringFor((r) => r.leftTop))));
+      first = last + 1;
+    }
+    return pieces;
+  }
   return profiledWallOutlines(profile, length).map((outline) => {
     const face = (side: -1 | 1): P3[] => outline.map(({ s, z }) => {
       const q = at(s, side);
