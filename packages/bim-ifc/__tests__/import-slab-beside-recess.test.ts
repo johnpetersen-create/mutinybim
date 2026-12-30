@@ -15,12 +15,12 @@ import { hostModel, IfcText } from "./i9-fixtures";
 type V = readonly [number, number, number];
 const opts = { model: hostModel(), referenceId: "ref", sourceKey: "recess", sourceId: "v1", label: "Other tool", disciplines: ["architecture"], meshFiles: true };
 
-/** A block whose far side leans 50 mm at the top, so it comes in as a mesh file and not as a native element. */
+/** A block whose far side leans 50 mm at the top, and one end too, so it comes in as a mesh file and not as a native element or an extrusion. */
 function block(entity: string, rest: string, [x0, y0, z0]: V, [x1, y1, z1]: V): string {
   const t = IfcText.start();
   t.storey("Level 1", 0);
   const bottom: V[] = [[x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0]];
-  const top: V[] = [[x0, y0, z1], [x1, y0, z1], [x1, y1 - 50, z1], [x0, y1 - 50, z1]];
+  const top: V[] = [[x0, y0, z1], [x1 - 50, y0, z1], [x1 - 50, y1 - 50, z1], [x0, y1 - 50, z1]];
   const faces = [[...bottom].reverse(), top, ...bottom.map((a, i) => [a, bottom[(i + 1) % 4]!, top[(i + 1) % 4]!, top[i]!])];
   const shell = t.add("IFCCLOSEDSHELL", `(${faces.map((loop) => `#${t.add("IFCFACE", `(#${t.add("IFCFACEOUTERBOUND", `#${t.add("IFCPOLYLOOP", `(${loop.map((c) => `#${t.pt(...c)}`).join(",")})`)},.T.`)})`)}`).join(",")})`);
   t.product("Level 1", entity, "Block", [0, 0, 0], t.body([t.add("IFCFACETEDBREP", `#${shell}`)], "Body", "Brep"), rest, { tag: "B" });
@@ -32,6 +32,7 @@ const RECESS = { kind: "recess", face: "left", fromMm: 2000, toMm: 3000, bottomM
 /** The block beside an 8 m wall along x, 200 thick and 3 m high with its left face at y = 100, and a 50 mm riser from 1 m to 5 m up at y = `riser`. */
 function model(ifc: string, recessed: boolean, riser?: number): ModelState {
   const plan = importIfc(ifc, opts);
+  expect(plan.meshFiles?.size).toBe(1);
   for (const [digest, bytes] of plan.meshFiles ?? []) meshFileBodies.add(opts.model.modelId, digest, bytes);
   const landed = withUpgradePolicy(() => true, () => landImport(opts.model, plan.records));
   expect(landed.dropped).toEqual([]);
@@ -79,20 +80,21 @@ describe("a recessed wall beside a slab kept as a mesh file", () => {
     const [recessed, whole] = [checker(model(slab, true, 60)), checker(model(slab, false, 60))];
     for (const loaded of [false, true]) {
       if (loaded) await loadEngine();
-      expect(recessed()).toEqual(["clash-hard b+d"]);
-      expect(whole()).toEqual(["clash-hard b+d", "clash-hard d+w"]);
+      // Until the engine loads, the slab is read on its outline: a place to look first.
+      const slabToo = loaded ? "clash-hard b+d" : "clash-outline b+d";
+      expect(recessed()).toEqual([slabToo]);
+      expect(whole()).toEqual([slabToo, "clash-hard d+w"].sort());
     }
   });
 
   it("still clashes with a riser that is half in the wall behind the recess", async () => {
-    const both = ["clash-hard b+d", "clash-hard d+w"];
-    expect(await beforeAndAfter(model(slab, true, 0))).toEqual([both, both]);
+    expect(await beforeAndAfter(model(slab, true, 0))).toEqual([["clash-hard d+w", "clash-outline b+d"], ["clash-hard b+d", "clash-hard d+w"]]);
   });
 });
 
 describe("a body kept as a mesh file in the recess", () => {
-  /** 85 mm deep from y = `y0`, so it stands clear of the recess's back from y = 0 up. */
-  const body = (y0: number) => block("IFCMEMBER", ".MULLION.", [2050, y0, 550], [2950, y0 + 85, 1950]);
+  /** A panel, which isn't read as part of the building, 85 mm deep from y = `y0`: clear of the recess's back from y = 0 up. */
+  const body = (y0: number) => block("IFCPLATE", ".CURTAIN_PANEL.", [2050, y0, 550], [2950, y0 + 85, 1950]);
 
   it("is clear of the wall, on its outline and on its own shape", async () => {
     expect(await beforeAndAfter(model(body(8), false))).toEqual([["clash-outline b+w"], ["clash-hard b+w"]]);
