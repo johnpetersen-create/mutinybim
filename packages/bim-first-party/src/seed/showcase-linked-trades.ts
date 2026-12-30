@@ -67,7 +67,7 @@ export function showcaseLinkedTradesSheet(): Command[] {
           columns: COLUMNS.map((c) => ({ id: c.key, kind: "field" as const, path: c.key, heading: c.label })),
           filters: [], sort: [], groups: [], grandTotals: false, itemize: true,
           presentation: { kind: "list" },
-          display: { textSizeMm: 2.2, emptyText: "—" },
+          display: { textSizeMm: 2.1, emptyText: "—" },
           footerNotes: [
             "An object may be several disciplines' work: a floor is the architect's and the structural engineer's.",
             "The light and the sprinkler head have one IFC class; the class of each one's type tells them apart.",
@@ -85,6 +85,6 @@ export function showcaseLinkedTradesSheet(): Command[] {
         { runs: [{ text: "A script reads this with ctx.model.linkedElements(): disciplines on each object, and linkedElements({ discipline: \"plumbing\" }) for one discipline's objects. It goes by the object's IFC class, its type's class, its subtype and the systems it is in. A pipe in a cold water system is plumbing; a pipe in no system may be plumbing, mechanical or fire protection. The heating pipe's system is only in the properties Revit writes." }] },
       ],
     },
-    { type: "place_viewport", viewportId: "vp-g949-linked-trades", sheetId: SHEET, viewId: VIEW, center: { x: 175, y: 130 }, title: "none" },
+    { type: "place_viewport", viewportId: "vp-g949-linked-trades", sheetId: SHEET, viewId: VIEW, center: { x: 181, y: 130 }, title: "none" },
   ];
 }

@@ -27,10 +27,10 @@ export const LINKED_ROOFS_SHOWCASE_SOURCE: LinkedSurfaceSource = {
   label: "roof-parts.ifc",
   discipline: "architecture",
   elements: [
-    { globalId: "0RoofPartsFloor0000001", name: "Hall floor", ifcClass: "IFCSLAB", kind: "slab", storey: "Level 1", box: [0, 0, -200, 8000, 6000, 0] },
-    { globalId: "0RoofPartsSouth0000001", name: "Hall roof south slope", ifcClass: "IFCSLAB", kind: "roof", box: [0, -120, 3000, 8000, 3000, 5410] },
-    { globalId: "0RoofPartsNorth0000001", name: "Hall roof north slope", ifcClass: "IFCSLAB", kind: "roof", box: [0, 3000, 3000, 8000, 6120, 5410] },
-    { globalId: "0RoofPartsDeck00000001", name: "Porch deck", ifcClass: "IFCSLAB", kind: "roof", storey: "Level 1", box: [8000, 0, 2800, 12000, 6000, 3000] },
+    { globalId: "0RoofPartsFloor0000001", name: "Hall floor", ifcClass: "IFCSLAB", kind: "slab", predefinedType: "FLOOR", storey: "Level 1", box: [0, 0, -200, 8000, 6000, 0] },
+    { globalId: "0RoofPartsSouth0000001", name: "Hall roof south slope", ifcClass: "IFCSLAB", kind: "roof", predefinedType: "ROOF", box: [0, -120, 3000, 8000, 3000, 5410] },
+    { globalId: "0RoofPartsNorth0000001", name: "Hall roof north slope", ifcClass: "IFCSLAB", kind: "roof", predefinedType: "ROOF", box: [0, 3000, 3000, 8000, 6120, 5410] },
+    { globalId: "0RoofPartsDeck00000001", name: "Porch deck", ifcClass: "IFCSLAB", kind: "roof", predefinedType: "ROOF", storey: "Level 1", box: [8000, 0, 2800, 12000, 6000, 3000] },
     { globalId: "0RoofPartsCanopy000001", name: "Entry canopy", ifcClass: "IFCROOF", kind: "roof", storey: "Level 1", box: [-4000, 0, 2600, 0, 6000, 2800] },
   ],
 };
