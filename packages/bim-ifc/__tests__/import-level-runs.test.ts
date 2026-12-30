@@ -94,6 +94,16 @@ describe("runs drawn a hair off level", () => {
     expect(notes(p)).toHaveLength(1);
   });
 
+  it.each([1000, 3000, 10000])("applies the inclusive 0.1 mm limit at elevation %d", (z) => {
+    const atLimit = ducts([[[0, 0, z], [3000, 0, z + 0.1]]]);
+    expect(atLimit.runs).toHaveLength(1);
+    expect(atLimit.runs[0]?.start.z).toBeCloseTo(z + 0.05, 6);
+    expect(atLimit.runs[0]?.end.z).toBe(atLimit.runs[0]?.start.z);
+    const over = ducts([[[0, 0, z], [3000, 0, z + 0.100001]]]);
+    expect(over.runs).toHaveLength(0);
+    expect(notes(over.p)).toEqual([]);
+  });
+
   it("keeps the ends of a duct the level check takes already exactly as read, and says nothing", () => {
     const { p, runs } = ducts([[[0, 0, 3000], [3000, 0, 3000.005]], [[0, 5000, 3000], [3000, 5000, 3000]]]);
     expect(runs.map((r) => [r.start.z, r.end.z])).toEqual([[3000, expect.closeTo(3000.005, 6)], [3000, 3000]]);
