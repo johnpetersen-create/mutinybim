@@ -65,6 +65,7 @@ export * from "./kit-anchorage";
 export * from "./kit-routes";
 export type { DrawnProposal, RouteCheckAnswer, RouteCheckOutcome, RouteProposal, RouteProposalFinding, RouteProposalResult, RouteProposalReview, RouteProposalStatus, RouteReviewSpec, RouteSubject, RouteSubjectResult } from "./kit-route-proposals";
 export type { ConduitRouteCandidate, ConduitRouteEnd, ConduitRouteNeighbour, ConduitRouteStatus, ConduitRouteSuggestions, ConduitRouteSuggestionSpec } from "./kit-conduit-routes";
+export type { RouteChoice, RouteChoiceResult, RouteChoiceStatus, RouteCompareSpec, RouteComparison } from "./kit-route-compare";
 export * from "./kit-building";
 export type { PlaceWoodTrussesSpec, SteelTrussSpec, WoodTrussBearingSpec, WoodTrussChordSpec, WoodTrussDesignLoads, WoodTrussInfo, WoodTrussLumber, WoodTrussMemberInfo, WoodTrussPlateSpec, WoodTrussPoint, WoodTrussRecord, WoodTrussSpec, WoodTrussWebSpec } from "./kit-wood-truss";
 export type { FitWallsSpec, ScanDeviationReport, ScanDeviationSpec, ScanLinkRead, ScanSlice, WallCandidate } from "./kit-scan";
@@ -122,6 +123,7 @@ export type { EgressDoor, EgressDoorOpens, EgressLeg, EgressReport, EgressRoute,
 export type { CatalogComponentMatch, CatalogComponentReport, CatalogMatchSpec } from "./kit-catalog-match";
 export type { CatalogCitation, CatalogMatch, CatalogMatchStatus, CatalogPick, ProductRecord, ProductCatalog } from "@permitzip/bim-kernel";
 export type { RoomLayoutClash, RoomLayoutPieceResult, RoomLayoutPieceSpec, RoomLayoutResult, RoomLayoutSpec } from "./kit-room-layout";
+export type { LayoutItemSpec, LayoutPlacement, LayoutProposalItem, LayoutProposalPiece, LayoutProposalResult, LayoutProposalSpec } from "./kit-propose-layout";
 export type { CountertopCutoutSpec, CountertopReportSpec, CountertopSpec } from "./kit-countertop";
 export type { CountertopCutout, CountertopReport } from "@permitzip/bim-pack-architecture";
 export type { CompartmentReportSpec, CompartmentSpec } from "./kit-compartments";
@@ -139,7 +141,7 @@ export type { CompareOptionsSpec, PlaceOptionComparisonSpec, DesignOptionCompari
 export type { DesignValueSpec, PlaceDesignValueSpec, DesignValueColumn, DesignValueDecisionInput, DesignValueEnergy, DesignValueEnergyCost, DesignValueEnergyPrice, DesignValueFirstCost, DesignValueLedger, DesignValueNotCompared, DesignValuePayback, DesignValueRecord, DesignValueRow, DesignValueTotal } from "./kit-design-value";
 export type { CompareMeasuredSpec, PlaceMeasuredEnergySpec, MeasuredEnergyAnnual, MeasuredEnergyComparison, MeasuredEnergyFuel, MeasuredEnergyMeter, MeasuredEnergyMonth, MeasuredEnergySkipped, MeasuredEnergySource, MeasuredEnergyUnit, MeasuredEnergyWithheld, MeasuredReading, MeasuredSeries, PredictedFuelSeries, PredictedRun, ReadingSource } from "./kit-measured-energy";
 export * from "./kit-schedule";
-export type { ProposeSpoolsOptions, ProposedSpool, SpoolCutRule, SpoolFitting, SpoolJoint, SpoolPiece, SpoolProblem, SpoolProposal, SpoolSheets, SpoolSheetsSpec, SpoolTakeoff, SpoolTakeoffOptions } from "./kit-spools";
+export type { MakeSpoolsOptions, ProposeSpoolsOptions, ProposedSplit, ProposedSpool, SplitRunOptions, SpoolCutRule, SpoolFitting, SpoolJoint, SpoolPiece, SpoolProblem, SpoolProposal, SpoolSheets, SpoolSheetsSpec, SpoolTakeoff, SpoolTakeoffOptions, SpoolTakeoutEntry, SpoolTakeoutEntryInput, SpoolTakeoutTable, SpoolTakeoutTableInput } from "./kit-spools";
 export type { BillBasis, BillLeadTime, BillOfMaterials, BillOfMaterialsProblem, BillOfMaterialsReadOptions, BillOfMaterialsRow, BillOfMaterialsRunRow, BillRunSize, BillRunSubmittal, BillSubmittal, LeadTimeInput, RunBillOfMaterialsScheduleOptions, RunProductInput, LongLeadTimeline, LongLeadTimelineReadOptions, LongLeadTimelineRow, LongLeadUndated } from "./kit-bill-of-materials";
 export type { DesignMetrics, DesignMetricsChange, DesignMetricsCost, DesignMetricsCostInput, DesignMetricsCostUseLine, DesignMetricsLevelLine, DesignMetricsListed, DesignMetricsRates, DesignMetricsRead, DesignMetricsReadOptions, DesignMetricsUnpriced, DesignMetricsUseLine } from "./kit-design-metrics";
 export type { RecordSetCheck, RecordSetCheckInput, RecordSetManifest, RecordSetPlan, RecordSetPlanOptions, RecordSetVerifyInput } from "./kit-record-set";
@@ -203,6 +205,7 @@ export type { PoolFeatureKind, PoolFeatureSpec, PoolPartUse, PoolReport, PoolRep
 export type { RoadPoint, RoadPoints, RoadPointsSpec } from "./kit-road-points";
 export type { AlignmentSpec, GradeRoadSpec, RoadGroundReport, RoadGroundSide, RoadGroundSpec, RoadReport, RoadReportSpec, RoadSectionPoint, RoadSpec, RoadStripQuantity, RoadStripSpec, RoadStripUse, JunctionSpec, RoadJunctionPart, RoadJunctionReport, RoadNetwork } from "./kit-roads";
 export type { CivilSlopeTieIn, CivilSlopeTieInSpec } from "./civil-slope-tie-in";
+export type { CivilPathLeg, CivilPathLimits, CivilPathPoint, CivilPathReview, CivilPathReviewSpec, CivilPathSlope, CivilPathSpec } from "./kit-path-review";
 export type { CivilMulch, CivilMulchSpec, CivilPathPlace, CivilPlantingAlong, CivilPlantingAlongSpec } from "./civil-planting-path";
 export type { CivilPlantCategory, CivilPlantingLayout, CivilPlantingLayoutSpec, CivilPlantingMixItem, CivilPlantingPlace } from "./civil-planting";
 export * from "./kit-rendering";

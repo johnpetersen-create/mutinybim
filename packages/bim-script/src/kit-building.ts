@@ -273,6 +273,7 @@ import { measurePathOfTravel, pathOfTravel, pathOfTravelInPhases } from "./kit-p
 import { daylight } from "./kit-daylight";
 import { roomConstraints } from "./kit-room-constraints";
 import { checkLayout } from "./kit-room-layout";
+import { proposeLayout } from "./kit-propose-layout";
 import { furnitureList } from "./kit-furniture-list";
 import { sunHours } from "./kit-sun-hours";
 import { ffeSchedule, ffeValues } from "./kit-ffe";
@@ -2413,6 +2414,8 @@ export const building = {
   /** What a layout in one room works round: outline, doors with their swings and clear paths, windows, what stands on the floor, and keep-clear zones with what stands in each. Read-only. */
   roomConstraints,
   checkLayout,
+  /** Finds places for stated items in one room that leave their clear floor open, or says what stopped it. Read-only: place the pieces you accept with building.furniture. */
+  proposeLayout,
   furnitureList,
   sunHours,
   /** Checks FF&E values (tag, vendor, item code, finish, fabric, the vendor's size) and keys them by parameter, to store on a furniture element type. */

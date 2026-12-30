@@ -13,6 +13,7 @@ import { mulchFor, plantingAlong, type CivilMulch, type CivilMulchSpec, type Civ
 import { documents } from "./kit-documents";
 import { routes } from "./kit-routes";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
+import { pathReview as reviewPathNetwork, type CivilPathReview, type CivilPathReviewSpec } from "./kit-path-review";
 import { lengthOptionIn, refuseExtraUnit } from "./length-option";
 import { levelOf } from "./levels";
 import {
@@ -2477,6 +2478,15 @@ export const civil = {
         ...(options.peripheralTreeSpacingFt !== undefined ? { peripheralTreeSpacingFt: options.peripheralTreeSpacingFt } : {}),
       },
     });
+  },
+
+  /**
+   * Reviews a network of walks: which ends join, which are loose, where walks cross, how steep the ground is along and
+   * across each straight length, and where a walk has no ground or no paving under it. Limits are yours, with their
+   * source. Paving comes back with its area and volume. Declare reads: { all: true }. Changes nothing.
+   */
+  pathReview(ctx: ScriptContext, spec: CivilPathReviewSpec): CivilPathReview {
+    return reviewPathNetwork(ctx, spec);
   },
 
   /**

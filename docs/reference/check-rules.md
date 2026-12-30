@@ -138,7 +138,7 @@ Built in.
 | `wall-recess-fit` | warning | 1 | `default`, `coordination`, `issue` | none | A wall recess that isn't cut, is cut off, or is in the way of an opening, a wall or another recess |
 | `cast-in-host` | error | 2 | `default`, `coordination`, `issue` | none | A part cast into another element stands out of it by more than the tolerance (reinforcing in its pier), or a sleeve cast in doesn't go right through |
 | `ceiling-through-roof` | error | 2 | `default`, `coordination`, `issue`, `constructability` | none | A ceiling comes out through a roof, or lies above it |
-| `ceiling-no-opening` | warning | 2 | `default`, `coordination`, `issue` | [`cover_up_to_in`](#ceiling-no-opening) | A part passes through a ceiling with no opening that fits it |
+| `ceiling-no-opening` | warning | 3 | `default`, `coordination`, `issue` | [`cover_up_to_in`](#ceiling-no-opening) | A part passes through a ceiling with no opening that fits it, or equipment that goes above the ceiling hangs below it |
 | `ceiling-riser-opening` | info | 2 | `default`, `coordination`, `issue` | [`cover_up_to_in`](#ceiling-riser-opening) | A pipe or duct riser passes through a ceiling with no opening that fits it |
 | `wall-thickness-differs-from-type` | warning | 1 | `default`, `coordination`, `issue` | none | A wall's thickness differs from its type's |
 | `barrier-reversed-lap` | error | 1 | `default`, `coordination`, `issue` | none | A lap that leads water behind the piece below |
@@ -544,7 +544,7 @@ A wall top stops short of the slab or flat roof over it. Pack `coordination`, wa
 
 ### ceiling-no-opening
 
-A part passes through a ceiling with no opening that fits it. Pack `coordination`, warning.
+A part passes through a ceiling with no opening that fits it, or equipment that goes above the ceiling hangs below it. Pack `coordination`, warning.
 
 | Parameter | Type | Default | Unit | Range | What it changes |
 | --- | --- | --- | --- | --- | --- |

@@ -3701,13 +3701,16 @@ export default defineScript({
     expect(searchReference(query, 5).map(hit => hit.name)).toContain("checks.clashes");
   });
 
-  it("ceiling-crossings reports the ladder through the ceiling with the opening it needs, and nothing once that is cut", async () => {
+  it("ceiling-crossings reports the ladder through the ceiling and the VAV box below it, and nothing once both are fixed", async () => {
     const { report } = await run("ceiling-crossings");
     expect(report).toEqual([
-      { label: "As drawn", value: expect.objectContaining({ total: 1, by_rule: { "ceiling-no-opening": 1 }, by_severity: { error: 0, warning: 1, info: 0 } }) },
-      { label: "With the opening cut", value: expect.objectContaining({ total: 0 }) },
+      { label: "As drawn", value: expect.objectContaining({ total: 2, by_rule: { "ceiling-no-opening": 2 }, by_severity: { error: 0, warning: 2, info: 0 } }) },
+      { label: "Both fixed", value: expect.objectContaining({ total: 0 }) },
     ]);
-    expect(((report?.[0]?.value as ClashReport).findings ?? []).map((f) => f.message)).toEqual(["L-1 passes through ceiling crossing-ceiling at 9'-0\" with no opening: it needs one at least 1'-8\" x 0'-2 1/2\""]);
+    expect(((report?.[0]?.value as ClashReport).findings ?? []).map((f) => f.message).sort()).toEqual([
+      "L-1 passes through ceiling crossing-ceiling at 9'-0\" with no opening: it needs one at least 1'-8\" x 0'-2 1/2\"",
+      "VAV-1 goes above the ceiling, but hangs 0'-3\" below ceiling crossing-ceiling at 9'-0\"",
+    ]);
   }, 120_000);
 
   it("equipment-service-space reports the unit between trusses and the ceiling through filter access, and nothing once both are fixed", async () => {

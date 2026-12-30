@@ -181,6 +181,15 @@ in **Organizations → Roles and permissions**. Use the returned `canRepresent`
 value rather than inferring eligibility from the role name. Print the sheets on the same
 Main revision. Check the PDF for names and other information before sharing.
 
+For a shared company project, run status on Main. When `delegated: true`,
+only active company listings are returned. The organization owner can enable
+**Manage covers for published company showcases** for a role in Organizations.
+Use `step: "cover"`, `source: "auto"`, `consent: true`, the returned
+`coverVersion` and the same public UUID for both `id` and `link`. The
+connected person approves each change. The web form also accepts a local
+image. Private drafts, stored files and publication controls stay with the
+model owner.
+
 For a custom cover, choose an exported render or view from `showcase.covers`
 at the snapshot revision. To upload an image from your computer, open
 **Share → Manage releases**. Copy the release's current `id` and `coverVersion`

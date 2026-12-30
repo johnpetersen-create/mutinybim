@@ -12,6 +12,9 @@
  * owner can configure them in Pull requests under Branch rules. The flags
  * describe the rule only. Check the current approvals and access in the editor.
  *
+ * In the discussion step, read again later if checksRunning is true.
+ * If checks.complete is false, look for checks.checks to see which checks ran.
+ *
  * Step "conflicts" (with one id in reads, as for the discussion step)
  * answers a request whose blocker says "Resolve the merge conflicts on the
  * branch": it reports each conflicting element (id, record
@@ -54,7 +57,10 @@ export default defineScript({
     }
     const pull = pullRequests.get(ctx);
     if (step === "discussion") {
-      ctx.report("Review", pull ? { title: pull.title, version: pull.version, checks: pull.checks, commits: pull.commits?.slice(-5), threads: pull.threads.slice(-5) } : "No model review service.");
+      ctx.report("Review", pull ? {
+        title: pull.title, version: pull.version, checksRunning: pull.checksRunning ?? null,
+        checks: pull.checks, commits: pull.commits?.slice(-5), threads: pull.threads.slice(-5),
+      } : "No model review service.");
       return;
     }
     if (step === "conflicts") {

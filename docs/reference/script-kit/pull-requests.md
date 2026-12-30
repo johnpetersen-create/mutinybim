@@ -45,7 +45,7 @@ export default defineScript({
 
 ## pullRequests.get
 
-Read one hosted pull request with discussion threads, reactions, participants, blockers, current checks, events and up to 200 recent branch commits. The checks cover the source branch at checks.revision. When supplied, checks.scope gives the base and target revisions of the comparison. Rebase and refresh to include target changes. When the comparison conflicts with the target, a blocker names the first conflicting element ids and conflicts lists each one (see pullRequests.conflicts). When submitted is present, it identifies the revisions awaiting re-submission. When available, mergePolicy shows whether the destination allows the model owner or named merge admins to merge in addition to the author. Only a person in the editor can change branch rules or merge. Set reads.pullRequests to its id from pullRequests.list. Hosts without this service return null.
+Read one hosted pull request with discussion threads, reactions, participants, blockers, current checks, events and up to 200 recent branch commits. If checksRunning is true, checks is null. Read again later. The checks cover the source branch at checks.revision. If supplied, checks.checks shows which of the clash, validation and sheet checks ran. Zero errors alone do not mean the checks finished. When supplied, checks.scope gives the base and target revisions of the comparison. Rebase and refresh to include target changes. When the comparison conflicts with the target, a blocker names the first conflicting element ids and conflicts lists each one (see pullRequests.conflicts). When submitted is present, it identifies the revisions awaiting re-submission. When available, mergePolicy shows whether the destination allows the model owner or named merge admins to merge in addition to the author. Only a person in the editor can change branch rules or merge. Set reads.pullRequests to its id from pullRequests.list. Hosts without this service return null.
 
 ```ts
 get(ctx: ScriptContext): ScriptPullRequest | null
@@ -65,7 +65,7 @@ export default defineScript({
   parameters: {},
   run(ctx) {
     const pr = pullRequests.get(ctx);
-    ctx.report("Review", pr ? { title: pr.title, version: pr.version, mergePolicy: pr.mergePolicy ?? null, threads: pr.threads.slice(-3), commits: pr.commits?.slice(-5), checks: pr.checks } : "Hosted reviews unavailable");
+    ctx.report("Review", pr ? { title: pr.title, version: pr.version, mergePolicy: pr.mergePolicy ?? null, threads: pr.threads.slice(-3), commits: pr.commits?.slice(-5), checksRunning: pr.checksRunning ?? null, checks: pr.checks } : "Hosted reviews unavailable");
   },
 });
 ```

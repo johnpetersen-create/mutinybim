@@ -106,6 +106,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.daylight`](#buildingdaylight): A daylight study of rooms, typed: per room the mean and minimum daylight factor (meanDf, minDf as fractions, 0.02 = 2 %) under a CIE overcast sky, the illuminance on a workplane grid (mean, minimum, maximum and every point as measures), and shareAboveThreshold: the share of grid points at or above a threshold you supply (threshold: { daylightFactor } or { illuminance }; no rating-scheme threshold is built in). sky: "overcast" (default) or { kind: "sunny", at: "2027-03-21T12:00" }, the sun placed from the site's location at that local standard time (sky.sun gives altitude and azimuth).
 - [`building.egressRoutes`](#buildingegressroutes): Walks ways out that you name stop by stop, such as a room, its door, a stair and the last door, and measures each.
 - [`building.checkLayout`](#buildingchecklayout): Checks whether furniture and casework fit in a room, before or after you place them.
+- [`building.proposeLayout`](#buildingproposelayout): Finds places for furniture and casework in one room.
 - [`building.countertop`](#buildingcountertop): Draws a countertop or vanity top with its cutouts and returns its id.
 - [`building.countertopReport`](#buildingcountertopreport): Reads each countertop (building.countertop) as it stands now: net and gross area in m2, volume, outer and cutout edge lengths, the casework whose top meets its underside, how much of it has no casework under it and how far its furthest spot reaches, each cutout's size, its narrowest strip and the elements standing in it, and what stands on top. problems names a top with nothing under it, an empty cutout, something running into the top where there is no cutout, a missing material, and, if you give maxReach or minStrip, a longer reach or a thinner strip.
 - [`building.spaceAdjacency`](#buildingspaceadjacency): Read only.
@@ -4708,6 +4709,76 @@ export default defineScript({
     const sheet = documents.sheet(ctx, { number: "A-1155", name: "ROOM LAYOUT", discipline: "architecture" });
     documents.place(ctx, sheet, plan, { x: mm(90), y: mm(110) });
     documents.placeCalcBlock(ctx, sheet, "architecture.room_layout", { x: mm(182), y: mm(20) }, { title: "ROOM LAYOUT", options: { spaceId: placed.space } });
+  },
+});
+```
+
+</details>
+
+## building.proposeLayout
+
+Finds places for furniture and casework in one room. Give each item a key, count, width, depth, height and whether it stands on a wall or in the open, with the clear floor it needs in front and at its sides. It tries places at `step`, keeps the ones building.checkLayout calls clear, and returns one arrangement in which nothing stands in another piece's clear floor. Clear floors may overlap each other and a door's path. It is the first arrangement found, not the best. `status` is found, none_found (no arrangement among the places tried, which doesn't prove none exists), stopped (the search reached its limit) or kept_piece_problem. `items` says how many places were tried for each, how many fit alone and what stopped the rest. It edits nothing: look at the preview, then pass `place` of each piece whose state is `new` to building.furniture. Ids come from `name` and `key`, so a second run keeps pieces already placed where they stand, even after a person moved one, and proposes only the missing ones. If one no longer fits it is listed in `problems` and nothing new is proposed. Sizes and clear distances are yours, and it applies no code. Set reads: { all: true }.
+
+```ts
+proposeLayout(ctx: ScriptContext, spec: LayoutProposalSpec): LayoutProposalResult
+```
+
+Topics: furniture layout, furniture preview, arrange furniture, furnishing, room layout, clear floor, casework, A-1177
+
+Search phrases: arrange furniture in a room, find a place for the desks, lay out this room, will four desks fit
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Find places for furniture in a room.
+ *
+ * Builds a 5 m by 4 m office with a door that opens in and a column, then asks
+ * for two desks, a cabinet and a table. Each gets a place where nothing stands
+ * in the floor it needs. Asking for twelve desks finds none and says what the
+ * places tried ran into. A second look, with the pieces placed, keeps them.
+ *
+ * Run: npm run example -- propose-room-layout
+ */
+import { building, defineScript, documents, units, type LayoutItemSpec, type LayoutProposalResult } from "@permitzip/bim-script";
+
+const { mm } = units;
+// Clear of anything else in the model.
+const X = 720_000, Y = 300_000;
+const at = (x: number, y: number) => ({ x: mm(X + x), y: mm(Y + y) });
+const rect = (x0: number, y0: number, x1: number, y1: number) => [at(x0, y0), at(x1, y0), at(x1, y1), at(x0, y1)];
+const brief = (r: LayoutProposalResult) => ({ status: r.status, pieces: r.pieces.map((p) => `${p.place.id}: ${p.state}`), items: r.items, problems: r.problems });
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Find places for two desks, a cabinet and a table in an office, and place them." });
+    const level = building.level(ctx, { name: "Proposed layout sample", elevation: mm(0) });
+    const walls = building.walls(ctx, { level, points: rect(0, 0, 5200, 4200), closed: true, thickness: mm(200), height: mm(2700) });
+    building.door(ctx, { wall: walls.element(1), along: mm(1000), width: mm(900), height: mm(2100), mark: "D-1", swing: "inward" });
+    building.column(ctx, { level, at: at(3600, 2100), width: mm(300), depth: mm(300), height: mm(2700), mark: "C-1" });
+    building.space(ctx, { level, number: "PRO-1", name: "Office", outline: rect(100, 100, 5100, 4100), use: "office_space" });
+
+    // The sizes and clear distances are made up for this sample.
+    const desk: LayoutItemSpec = { key: "desk", label: "Desk", count: 2, width: mm(1400), depth: mm(700), height: mm(740), place: "wall", clearFront: mm(900) };
+    const items: LayoutItemSpec[] = [
+      desk,
+      { key: "cabinet", label: "Cabinet", count: 1, width: mm(900), depth: mm(450), height: mm(1200), place: "wall", clearFront: mm(600), category: "casework" },
+      { key: "table", label: "Table", count: 1, width: mm(700), depth: mm(700), height: mm(740), place: "open", clearSides: mm(300), clearFront: mm(300) },
+    ];
+    ctx.report("Twelve desks", brief(building.proposeLayout(ctx, { space: "PRO-1", name: "too-many", items: [{ ...desk, count: 12 }], step: mm(200) })));
+
+    const proposal = building.proposeLayout(ctx, { space: "PRO-1", name: "office-a", items });
+    ctx.report("Proposal", brief(proposal));
+    for (const piece of proposal.pieces) if (piece.state === "new") building.furniture(ctx, piece.place);
+
+    ctx.report("Run again", brief(building.proposeLayout(ctx, { space: "PRO-1", name: "office-a", items })));
+    const plan = documents.planView(ctx, { level, name: "Proposed layout sample plan", scale: 50, discipline: "architecture", crop: { from: at(-300, -300), to: at(5500, 4500) } });
+    const sheet = documents.sheet(ctx, { number: "A-1178", name: "PROPOSED LAYOUT", discipline: "architecture" });
+    documents.place(ctx, sheet, plan, { x: mm(120), y: mm(140) });
   },
 });
 ```

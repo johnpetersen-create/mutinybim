@@ -5644,8 +5644,12 @@ export interface ScriptPullRequest {
   commits?: { revision: number; actorName: string; actorKind: "agent" | "human" | "system"; committedAt: string; summary: string; elementCount: number }[];
   earlierCommits?: boolean;
   reviewers: (ScriptPullPerson & { state: "pending" | "approved" | "changes_requested" })[];
+  /** When true, checks is null. Read again later for the results. */
+  checksRunning?: boolean;
   checks: { checked?: number; removed?: number; scope?: { model: "source"; baseRevision: number; targetRevision: number }; revision: number; complete: boolean; total: number; words: string;
     counts: { error: number; warning: number; info: number };
+    /** Each ran flag records whether the check ran. Only coverage notes from checks that ran are included. */
+    checks?: MergeProposalChecks["checks"];
     top: { check: string; severity: string; rule: string; message: string; elementIds: string[]; sheet?: string; level?: string }[];
   } | null;
   threads: { id: string; anchor?: ScriptPullAnchor & { label?: string }; resolved: boolean; comments: ScriptPullCommentView[] }[];
@@ -5657,7 +5661,7 @@ export interface BranchProposeMergeSpec { readonly summary?: string }
 export interface BranchApproveMergeSpec { readonly branch?: string; readonly proposalId?: string; readonly note?: string }
 export interface BranchReverseMergeSpec { readonly revision: number; readonly name?: string; readonly summary?: string }
 export interface MergeCheckCounts { readonly error: number; readonly warning: number; readonly info: number }
-/** ran: false when the check couldn't run (note says why). */
+/** ran is false when the check couldn't run. A note can explain a failure or a coverage limit. */
 export interface MergeCheckSummary extends MergeCheckCounts { readonly ran: boolean; readonly note?: string }
 /** check: "clash" (coordination lint), "validation" (model invariants, routing zones) or "sheet" (Print Proof). rule: the lint rule id, validation code or Print Proof kind. */
 export interface MergeCheckFinding { readonly check: "clash" | "validation" | "sheet"; readonly rule: string; readonly severity: "error" | "warning" | "info"; readonly message: string; readonly elementIds: readonly string[]; readonly sheet?: string; readonly level?: string }
@@ -8359,6 +8363,75 @@ export interface ConduitRouteSuggestions {
   /** False when the search stopped at a limit before it ran out of routes to try. */
   readonly searchedAll: boolean;
 }
+export interface RouteChoice {
+  /** The caller's name for it, unique in the list. */
+  readonly id: string;
+  /** Points between the two ends, in order. Empty: straight from start to end. */
+  readonly via: readonly PlanPoint[];
+}
+
+export interface RouteCompareSpec {
+  /** The level the route is drawn on (its id). */
+  readonly level: string;
+  /** { id, kind: "electrical.busway_path" } or "electrical.data_tray": a profile route's system. */
+  readonly system: RouteSpec["system"];
+  /** routes.rect(...) or routes.openRect(...). */
+  readonly size: RunSize;
+  /** Centreline height above the level. The whole route stays at it. */
+  readonly elevation: Measure;
+  readonly start: PlanPoint;
+  readonly end: PlanPoint;
+  /** One to twelve routes to compare. */
+  readonly choices: readonly RouteChoice[];
+  /** Ids of the walls and parts to keep clear of. Nothing else is measured. */
+  readonly obstacles: readonly string[];
+  /** Clear distance from the route's outside to each obstruction. No default: it is the project's to set. */
+  readonly minimumClearance: Measure;
+  /** As routes.along's. */
+  readonly fittings?: RouteSpec["fittings"];
+}
+
+/**
+ * clear: built, and at least minimumClearance from every obstruction named. too_close: nearer than that.
+ * blocked: it runs into one. unknown: an obstruction can't be read, so it can't be shown clear.
+ * refused: the kernel won't build it (for example a bend the system has no fitting for).
+ */
+export type RouteChoiceStatus = "clear" | "too_close" | "blocked" | "unknown" | "refused";
+
+export interface RouteChoiceResult {
+  readonly id: string;
+  readonly status: RouteChoiceStatus;
+  /** 1 is the shortest clear choice. Choices of equal length and fitting count share a rank. Null unless clear. */
+  readonly rank: number | null;
+  /** Along the centreline, through the fittings. Null when the kernel refused it. */
+  readonly length: Measure | null;
+  /** The straight pieces only. Null when refused. */
+  readonly straightLength: Measure | null;
+  /** Fittings the kernel placed. Null when refused. */
+  readonly fittings: number | null;
+  /** Why it isn't clear, one sentence each. Empty when it is. */
+  readonly reasons: readonly string[];
+  /** Obstructions nearer than minimumClearance, nearest first. gap is null where the route runs into it. */
+  readonly near: readonly { readonly id: string; readonly name: string; readonly gap: Measure | null }[];
+  /** Give this to routes.along once a person has picked the choice. */
+  readonly route: RouteSpec;
+}
+
+export interface RouteComparison {
+  /** compared: every choice has a status. incomplete: an input is missing and nothing was built. */
+  readonly status: "compared" | "incomplete";
+  readonly message: string;
+  /** Inputs still to give. */
+  readonly missing: readonly string[];
+  /** In the order given. */
+  readonly choices: readonly RouteChoiceResult[];
+  /** Ids of the clear choices, shortest first, then fewest fittings. */
+  readonly ranked: readonly string[];
+  /** The one clear choice ranked first. Null when none is clear or two or more tie. */
+  readonly best: string | null;
+  /** What this didn't look at. */
+  readonly notChecked: readonly string[];
+}
 export interface TrimExtendRunsOptions {
   readonly mode: "corner" | "single" | "multiple" | "axis";
   readonly primaryId: string;
@@ -9790,27 +9863,37 @@ export interface UnhostedAnchor { readonly id: string; readonly supportId: strin
 export interface AnchorPointSet { readonly points: readonly AnchorPoint[]; readonly unhosted: readonly UnhostedAnchor[]; readonly skipped: readonly { readonly supportId: string; readonly reason: string }[]; readonly siteDefined: boolean; readonly edgeZoneMm: number; readonly beamZoneMm: number; }
 /** routes.placeAnchorPoints: the support whose holes a live block lists, the sheet and the block's top-left corner (paper mm), and optionally a floor or ceiling plan view that rings them too. */
 export interface PlaceAnchorPointsSpec extends Pick<AnchorPointsOptions, "edgeZone" | "beamZone"> { readonly support: string; readonly sheet: string; readonly at: { readonly x: Measure; readonly y: Measure }; readonly view?: string; readonly title?: string; readonly textSize?: Measure; readonly id?: string; }
-/** routes.proposeSpools options. maxLength: start a new spool before the segments' centreline length passes it (absent: no limit). splitAtBranches absent: true. startNumber absent: "SP-101". */
-export interface ProposeSpoolsOptions { readonly maxLength?: Measure; readonly splitAtBranches?: boolean; readonly startNumber?: string; }
+/** One row of a fabricator's fitting take-out table (typed lengths). At least family or fittingType is required. */
+export interface SpoolTakeoutEntryInput { readonly family?: string; readonly fittingType?: "elbow" | "tee" | "wye" | "transition" | "cap" | "accessory" | "tap"; readonly nominal?: Measure; readonly branchNominal?: Measure; readonly takeout: Measure; readonly runHalf?: Measure; readonly branchTakeout?: Measure; readonly portTakeouts?: Readonly<Record<string, Measure>>; }
+/** Explicit fabricator take-out override table for spool cut lengths. */
+export interface SpoolTakeoutTableInput { readonly name?: string; readonly weldGap?: Measure; readonly entries: readonly SpoolTakeoutEntryInput[]; }
+/** routes.proposeSpools options. maxLength: start a new spool before the segments' centreline length passes it (absent: no limit). splitAtBranches absent: true. splitLongSegments: plan legal field-joint splits along over-long segments (absent: false). startNumber absent: "SP-101". */
+export interface ProposeSpoolsOptions { readonly maxLength?: Measure; readonly splitAtBranches?: boolean; readonly splitLongSegments?: boolean; readonly startNumber?: string; }
+/** Planned field-joint split points along one over-long pipe segment. */
+export interface ProposedSplit { readonly segmentId: string; readonly atMm: readonly number[]; readonly points: readonly { readonly x: number; readonly y: number; readonly z: number }[]; readonly pieceLengthsMm: readonly number[]; readonly idPrefixes: readonly string[]; readonly resultingSegmentIds: readonly string[]; }
+/** routes.makeSpools options: planned field-joint splits to apply before assigning spool numbers. */
+export interface MakeSpoolsOptions { readonly splits?: readonly ProposedSplit[]; }
+/** routes.split options. */
+export interface SplitRunOptions { readonly idPrefix?: string; }
 export type SpoolProblemCode = "not_found" | "not_pipe" | "flexible" | "no_length" | "missing_takeout" | "unknown_family" | "too_short" | "longer_than_max" | "broken_link" | "number_in_use";
 /** Something to check before cutting: named, never dropped. */
 export interface SpoolProblem { readonly code: SpoolProblemCode; readonly elementIds: readonly string[]; readonly message: string; }
 /** A proposed spool: its segments, the fittings that go with it, and the segments' centreline length (mm). */
 export interface ProposedSpool { readonly number: string; readonly segmentIds: readonly string[]; readonly fittingIds: readonly string[]; readonly centrelineMm: number; }
-/** skippedNumbers: numbers passed over because a segment outside the proposal already carries them. */
-export interface SpoolProposal { readonly spools: readonly ProposedSpool[]; readonly skippedNumbers: readonly string[]; readonly problems: readonly SpoolProblem[]; }
-/** "takeout": centre to centre less each fitting's take-out (default). "centre": centre to centre, no take-out. */
-export type SpoolCutRule = "takeout" | "centre";
-export interface SpoolTakeoffOptions { readonly cutRule?: SpoolCutRule; }
+/** splits: planned field-joint splits when splitLongSegments is true. skippedNumbers: numbers passed over because a segment outside the proposal already carries them. */
+export interface SpoolProposal { readonly spools: readonly ProposedSpool[]; readonly splits?: readonly ProposedSplit[]; readonly skippedNumbers: readonly string[]; readonly problems: readonly SpoolProblem[]; }
+/** "takeout": centre to centre less each fitting's take-out (default). "centre": centre to centre, no take-out. "fabricator": only entries from takeoutTable (or stored on the system). */
+export type SpoolCutRule = "takeout" | "centre" | "fabricator";
+export interface SpoolTakeoffOptions { readonly cutRule?: SpoolCutRule; readonly takeoutTable?: SpoolTakeoutTableInput; }
 /** One piece of pipe to cut (mm). A segment with a hosted tee or valve gives two or more pieces. */
-export interface SpoolPiece { readonly mark: number; readonly segmentId: string; readonly piece: number; readonly size: string; readonly nominalMm: number; readonly cutLengthMm: number; readonly takeoutStartMm: number; readonly takeoutEndMm: number; }
-export interface SpoolFitting { readonly id: string; readonly fittingType: string; readonly label: string; readonly family: string | null; readonly size: string; readonly hostId: string | null; }
+export interface SpoolPiece { readonly mark: number; readonly pieceMark: string; readonly segmentId: string; readonly piece: number; readonly size: string; readonly nominalMm: number; readonly cutLengthMm: number; readonly takeoutStartMm: number; readonly takeoutEndMm: number; readonly startStationMm: number; readonly endStationMm: number; }
+export interface SpoolFitting { readonly mark: string; readonly id: string; readonly fittingType: string; readonly label: string; readonly family: string | null; readonly size: string; readonly hostId: string | null; }
 /** shop: welded or made up inside the spool. field: where it meets pipe outside it (to, and that pipe's spool). open: a free end. */
 export interface SpoolJoint { readonly kind: "shop" | "field" | "open"; readonly at: string; readonly to?: string; readonly toSpool?: string | null; }
 /** routes.spoolTakeoff: one spool read from the model now. A number no segment carries gives no pieces and a not_found problem. */
-export interface SpoolTakeoff { readonly number: string; readonly cutRule: SpoolCutRule; readonly systems: readonly { readonly id: string; readonly name: string }[]; readonly segmentIds: readonly string[]; readonly fittingIds: readonly string[]; readonly pieces: readonly SpoolPiece[]; readonly fittings: readonly SpoolFitting[]; readonly joints: { readonly shop: number; readonly field: number; readonly open: number; readonly list: readonly SpoolJoint[] }; readonly totalCutLengthMm: number; readonly problems: readonly SpoolProblem[]; }
-/** documents.spoolSheets: the spools (one sheet each, in order; an empty list draws none), the first sheet number (later ones count up), and optionally a spool schedule sheet number. isometric (default true): a 3D view of the spool alone beside each block; it needs reads: { all: true }, false leaves the block alone. */
-export interface SpoolSheetsSpec { readonly spools: readonly string[]; readonly firstSheet: string; readonly scheduleSheet?: string; readonly cutRule?: SpoolCutRule; readonly textSize?: Measure; readonly isometric?: boolean; }
+export interface SpoolTakeoff { readonly number: string; readonly cutRule: SpoolCutRule; readonly takeoutTableName?: string; readonly systems: readonly { readonly id: string; readonly name: string }[]; readonly segmentIds: readonly string[]; readonly fittingIds: readonly string[]; readonly pieces: readonly SpoolPiece[]; readonly fittings: readonly SpoolFitting[]; readonly joints: { readonly shop: number; readonly field: number; readonly open: number; readonly list: readonly SpoolJoint[] }; readonly totalCutLengthMm: number; readonly problems: readonly SpoolProblem[]; }
+/** documents.spoolSheets: the spools (one sheet each, in order; an empty list draws none), the first sheet number (later ones count up), and optionally a spool schedule sheet number. isometric (default true): a locked 3D view of the spool alone beside each block with piece marks, fitting marks and cut-length dimensions (annotateIsometric, default true); it needs reads: { all: true }, false leaves the block alone. */
+export interface SpoolSheetsSpec { readonly spools: readonly string[]; readonly firstSheet: string; readonly scheduleSheet?: string; readonly cutRule?: SpoolCutRule; readonly takeoutTable?: SpoolTakeoutTableInput; readonly textSize?: Measure; readonly isometric?: boolean; readonly annotateIsometric?: boolean; }
 /** Sheet id by spool number, the schedule sheet's id (null when none was asked for), and each isometric's 3D view id by spool number. */
 export interface SpoolSheets { readonly sheets: Readonly<Record<string, string>>; readonly scheduleSheetId: string | null; readonly isometricViews: Readonly<Record<string, string>>; }
 /** checks.orphanRuns: one system (id or name), and the seeds; absent seeds: every part joined to a run of the system, directly or through a fitting port. */
@@ -16410,6 +16493,67 @@ export interface CivilImportLandXmlSpec {
   /** A surface's role by its name. Leave one out and its role is read from its name. */
   readonly roles?: Readonly<Record<string, "existing" | "proposed">>;
 }
+export interface CivilPathReviewSpec {
+  /** The grading surface to measure against. */
+  readonly surface: string;
+  readonly paths: readonly CivilPathSpec[];
+  /** Slabs that pave the walks. Left out, paving isn't checked. */
+  readonly paving?: readonly string[];
+  /** Left out, slopes are measured and nothing is judged. */
+  readonly limits?: CivilPathLimits;
+}
+export interface CivilPathReview {
+  readonly surfaceId: string;
+  readonly limits: { readonly runningPct?: number; readonly crossPct?: number; readonly widthMm?: number; readonly source: string } | null;
+  readonly legs: readonly CivilPathLeg[];
+  /** Both ends of each walk. An empty \`joins\` is a loose end. */
+  readonly ends: readonly { readonly path: string; readonly end: "start" | "finish"; readonly at: CivilPathPoint; readonly joins: readonly string[] }[];
+  /** Where two walks cross and neither ends. */
+  readonly crossings: readonly { readonly paths: readonly [string, string]; readonly at: CivilPathPoint }[];
+  /** Walks reachable from one another. More than one group means the network is in parts. */
+  readonly groups: readonly (readonly string[])[];
+  /** Each slab's area less its openings, and that area times its thickness. */
+  readonly paving: readonly { readonly id: string; readonly areaMm2: number; readonly thicknessMm: number; readonly volumeMm3: number }[];
+  /** Paving slabs that lie over one another. */
+  readonly pavingOverlaps: readonly { readonly ids: readonly [string, string]; readonly areaMm2: number }[];
+  readonly note: string;
+}
+export interface CivilPathSpec {
+  /** A name the answer uses: "P1". */
+  readonly id: string;
+  /** The walk's middle line, in order. */
+  readonly line: readonly PlanPoint[];
+  readonly width: Measure;
+}
+export interface CivilPathLimits {
+  /** Steepest along the walk, percent. */
+  readonly runningPct?: number;
+  /** Steepest across it, percent. */
+  readonly crossPct?: number;
+  /** Narrowest. */
+  readonly width?: Measure;
+  /** Where the limits come from, with its edition. It is printed back, not looked up. */
+  readonly source: string;
+}
+/** One straight length of a walk. */
+export interface CivilPathLeg {
+  readonly path: string;
+  readonly leg: number;
+  readonly lengthMm: number;
+  /** Steepest along it, over its whole width. Null with no surface. */
+  readonly running: CivilPathSlope | null;
+  /** Steepest across it. */
+  readonly cross: CivilPathSlope | null;
+  readonly noSurfaceMm2: number;
+  /** Null when no paving was named. */
+  readonly notPavedMm2: number | null;
+  /** \`unknown\`: nothing found over a limit, but part of it has no surface to measure. */
+  readonly status: "within_limits" | "over_a_limit" | "unknown" | "no_limits";
+  readonly problems: readonly ("too_steep_along" | "too_steep_across" | "too_narrow" | "no_surface" | "not_paved")[];
+}
+export type CivilPathPoint = { readonly x: number; readonly y: number };
+export interface CivilPathSlope { readonly pct: number; readonly at: CivilPathPoint }
+
 export interface CivilFeatureLineVertexSpec {
   readonly x: Measure | number; readonly y: Measure | number;
   readonly elevation?: Measure | number; readonly gradePctFromPrev?: number;
@@ -18351,6 +18495,86 @@ export interface EgressReport {
   readonly linkedNearIds: readonly string[];
   /** Linked models that were not fully read. */
   readonly linkedUnread: readonly string[];
+}
+
+/** Pieces of one size to find places for. */
+export interface LayoutItemSpec {
+  /** Names the pieces: "desk" gives desk-1, desk-2. */
+  readonly key: string;
+  readonly label?: string;
+  readonly count: number;
+  readonly width: Measure;
+  readonly depth: Measure;
+  readonly height: Measure;
+  /** Its bottom above the floor. Default 0. */
+  readonly baseOffset?: Measure;
+  /** \`wall\`: its back on a wall, facing the room. \`open\`: anywhere on the floor, nearest the middle first. */
+  readonly place: "wall" | "open";
+  /** Floor to keep free of bodies in front of it, and on each side. Default 0. */
+  readonly clearFront?: Measure;
+  readonly clearSides?: Measure;
+  /** Default furniture. */
+  readonly category?: "furniture" | "casework";
+}
+export interface LayoutProposalSpec {
+  /** The room, by id or number. */
+  readonly space: string;
+  /** Names this layout. Ids start with it, so a second run finds the pieces placed before. */
+  readonly name: string;
+  readonly items: readonly LayoutItemSpec[];
+  /** Between the places tried. Default 150 mm. A smaller step finds tighter arrangements and takes longer. */
+  readonly step?: Measure;
+  /** Placed parts to treat as pieces too, by id. */
+  readonly also?: readonly string[];
+  /** Ids to read as not there. */
+  readonly setAside?: readonly string[];
+  /** How deep a door's clear path reaches into the room. Default 48 in., a layout default and not a code value. */
+  readonly approach?: Measure;
+  /** How far a piece may overlap something and still only touch it. Default 1 mm, at most 50 mm. */
+  readonly touch?: Measure;
+}
+/** What to give building.furniture for one piece. */
+export interface LayoutPlacement {
+  readonly id: string;
+  readonly level: string;
+  readonly at: PlanPoint;
+  readonly width: Measure;
+  readonly depth: Measure;
+  readonly height: Measure;
+  readonly baseOffset: Measure;
+  readonly rotationDeg: number;
+  readonly category: "furniture" | "casework";
+  readonly label: string;
+}
+export interface LayoutProposalPiece {
+  readonly item: string;
+  /** kept: in the model already, and left where it stands. */
+  readonly state: "new" | "kept";
+  readonly place: LayoutPlacement;
+  /** The floor it needs, its own included. */
+  readonly clearZone: readonly PlanPoint[];
+}
+export interface LayoutProposalItem {
+  readonly item: string;
+  readonly wanted: number;
+  readonly kept: number;
+  /** Places tried, and how many hold one piece by itself. */
+  readonly tried: number;
+  readonly fits: number;
+  /** What stopped the other places, most often first. A place stopped by two things counts under each. */
+  readonly against: readonly { readonly what: RoomLayoutClash["kind"] | "unread"; readonly places: number }[];
+}
+export interface LayoutProposalResult {
+  readonly space: string;
+  readonly number: string;
+  readonly name: string;
+  /** none_found: no arrangement among the places tried. stopped: the search reached its limit first. kept_piece_problem: see problems. */
+  readonly status: "found" | "none_found" | "stopped" | "kept_piece_problem";
+  readonly step: Measure;
+  readonly pieces: readonly LayoutProposalPiece[];
+  readonly items: readonly LayoutProposalItem[];
+  /** Pieces placed before that no longer match their item or no longer fit. */
+  readonly problems: readonly { readonly id: string; readonly why: string }[];
 }
 
 /** A piece to try in a room before you place it: a box turned about its middle. */
@@ -21659,6 +21883,7 @@ export interface CreateMechanicalSchematicViewResult {
   readonly kind: MechanicalSchematicViewKind;
 }
 /** One request per layout script. Supply UUIDs from the host, with a fresh requestId for each new save. */
+/** Delegated company cover managers use status and public cover with source auto only. */
 export type ShowcaseRequest =
   | { action: "status" }
   | { action: "save"; requestId: string; title: string; description?: string; organization?: string; slug?: string; file?: string }

@@ -855,14 +855,26 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
     // CLI grants and branch approval rules outside this publication boundary.
     const release = options.showcase;
     const showcase: BimToolHost["showcase"] = !release || cli ? undefined : async (extra, modelId, revision, request, apply, io) => {
-      const recheck = async () => {
-        if (parseBranchModelId(modelId) || isLinkedAlias(modelId) || (await accessTo(modelId))?.access !== "owner")
-          throw new ReleaseRefusal(403, "Only the model owner can manage showcases on Main.");
-        if (!await db.assistantGrantExists(grant.grantId)) throw new ReleaseRefusal(403, DISCONNECTED);
-      };
+      // The release authority checks the company permission and its public listing.
+      // A delegate can only use the public link as the release id, never a private render.
+      const publicCover = request.action === "cover" && request.id === request.link &&
+        request.consent === true && request.source === "auto";
+      const denied = new ReleaseRefusal(403, "Only the model owner can manage showcases on Main.");
       try {
+        if (parseBranchModelId(modelId) || isLinkedAlias(modelId)) throw denied;
+        const initial = await accessTo(modelId);
+        if (!initial) throw denied;
+        const delegated = initial.access !== "owner";
+        if (delegated && request.action !== "status" && !publicCover) throw denied;
+        const recheck = async () => {
+          const current = await accessTo(modelId);
+          if (!current || (current.access !== "owner") !== delegated) throw denied;
+          if (!await db.assistantGrantExists(grant.grantId)) throw new ReleaseRefusal(403, DISCONNECTED);
+        };
         await recheck();
         const preview = await release(person, modelId, revision, request, false, recheck);
+        if (delegated && (preview.delegated !== true || (publicCover &&
+            (preview.action !== "cover" || preview.id !== request.id || preview.link !== request.link)))) throw denied;
         if (!apply || request.action === "status") return preview;
         // A matching save or publication already exists. Reading it again
         // after a lost response needs no second approval and cannot mutate.
@@ -889,7 +901,10 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
         );
         if (request.action === "withdraw") reasons.unshift("Retire this link permanently: " + String(preview.url));
         const binding = digestSha512(canonicalJson({ grant: grant.grantId, modelId, revision, request, preview }));
-        const decision = await approvalsGate.decide(extra, {
+        // Only this verified preview gets a separate gate. No script-supplied
+        // proposal can opt into the exception for a view-only model.
+        const gate = delegated ? makeApprovalsGate(binding) : approvalsGate;
+        const decision = await gate.decide(extra, {
           tool: "bim_apply_output", projectId: HOSTED_PROJECT_ID, modelId, summary, reasons,
           tier: "ask_every_time", previewBinding: binding,
           outputEvidence: { baseRevision: revision, previewHash: binding, outputHash: binding },
@@ -905,7 +920,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
         throw new Error("Could not confirm the release. Check showcase status before retrying.");
       }
     };
-    const approvalsGate: ApprovalGate = {
+    const makeApprovalsGate = (companyCoverBinding?: string): ApprovalGate => ({
       mode: "elicitation",
       pinBaseRevision: true,
       // #1401: a waiting approval survives disjoint work by others on the same model or branch; overlaps stay stale.
@@ -919,7 +934,8 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
         // Library saves and new model requests have no existing model to check.
         const found = modelId ? await accessTo(modelId) : null;
         if (modelId && !found) return { approved: false, message: `Not applied: ${NOT_YOURS}` };
-        if (found?.access === "view") return { approved: false, message: `Not applied: ${viewOnlyWords(found.model.name)}` };
+        const companyCover = companyCoverBinding !== undefined && companyCoverBinding === proposal.previewBinding;
+        if (found?.access === "view" && !companyCover) return { approved: false, message: `Not applied: ${viewOnlyWords(found.model.name)}` };
         const where = found ? found.model.name : proposal.tool === "bim_apply_output" ? "My models" : LIBRARY_NAME;
         const displayed = { tool: proposal.tool, modelId, summary: proposal.summary, reasons: proposal.reasons ?? [], ...(proposal.previewBinding ? { previewBinding: proposal.previewBinding } : {}), ...(proposal.reviewedActionReceipt ? { reviewedActionReceipt: proposal.reviewedActionReceipt } : {}) };
         // Keep the checked identity in the retry key. Similar-looking actions
@@ -946,7 +962,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
         const prior = await reviewReturned();
         if (prior) return prior;
         // Enabling unattended work does not overturn an explicit return for changes.
-        if (found && branchRuleApplies(proposal)) return { approved: true, by: "branch_rule" };
+        if (!companyCover && found && branchRuleApplies(proposal)) return { approved: true, by: "branch_rule" };
         const inCall = approvedInCall.getStore();
         const retry = await inTurn(person.id, () => approvals.takeApprovedRetry(person.id, key, inCall !== undefined));
         if (retry) {
@@ -988,7 +1004,8 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
         if (asked.outdated) return { approved: false, outdated: true, message: "Not applied: the model changed while this waited for approval, so this preview can't be approved any more. Nothing changed. Run bim_run_script again and show the person the new preview." };
         return { approved: false, message: `Not applied yet: waiting for ${person.display_name} to approve it at ${origin}/approvals/${asked.item.id}. Tell them to open that link and press Approve, then send exactly the same request again. Nothing changed.` };
       },
-    };
+    });
+    const approvalsGate = makeApprovalsGate();
 
     // The signed-in grant supplies identity. The same service as the editor
     // authorizes both copies and serializes publication at the reviewed version.

@@ -2,9 +2,9 @@ import { slideContactBounds, slideContactInterval, slideRoundoff } from "./slide
 import { linkedMoveBounds, type MoveLink } from "./linked-bounds";
 import { modelNamesLink } from "./model-names-link";
 import {
-  copyPlainData, isPlainData, copyPoint, copyVector, typicalOf, virtualCopyId, PART_MOUNTS, resolvedColumnSpan, resolvedModelPrisms, type TypicalCopy, type TypicalSpec,
+  copyPlainData, isPlainData, copyPoint, copyVector, typicalOf, virtualCopyId, componentBaseMm, componentPlanOutline, keepsOwnHeight, storedComponentHeightMm, PART_MOUNTS, resolvedColumnSpan, resolvedModelPrisms, type TypicalCopy, type TypicalSpec,
   memberSectionOutline, readSlabEdgeThickenings, statedBeamDimensions, activeClassRegistry, canonicalJson, classSolidsFace, classSolidsOf, elementTypeValue, elementValues, hostedIds, importedBodyGeometryKey, joinsChangeNothing, kindRowOf, lineJoinsOf, mountedGeometry, mountPoint,
-  partBaseMm, partToWorld, runOuterSize, sha256HexOf, slabEdgeBodies, wallBodyProfile, type BimElement, type ModelState, type PartInstance, type ResolvedSlider, type Vec3,
+  partBaseMm, partToWorld, runOuterSize, sha256HexOf, slabEdgeBodies, wallBodyProfile, type BimElement, type Component, type ModelState, type PartInstance, type ResolvedSlider, type Vec3,
 } from "@permitzip/bim-kernel";
 import { aabbOfPoints, aabbOverlap, boxConvex, growAabb, loftConvex, p3, type Aabb, type Convex, type P3 } from "@permitzip/bim-lint";
 import { moveCeilingEnvelope, moveClassEnvelope, movePassageLining, moveStairOuter, moveWallAroundOpenings, moveWallBinding, moveWallEnvelope } from "./move-building-envelope";
@@ -68,6 +68,8 @@ export type Body = { pieces: readonly Convex[]; grade: "exact" | "outer" | "unkn
   exactPieces?: readonly boolean[];
   /** The lowest point of the solid itself, when an outer bound of a round piece may dip below it. */
   lowestMm?: number;
+  /** Nobody stated its height, so its pieces stop at a height that is no top. Read it with `readFor`. */
+  topNotStated?: true;
   /** How far rounding in earlier moves can have put it from its true place. */
   offMm?: number;
   inexactTurn?: boolean;
@@ -153,6 +155,29 @@ function slabEdgePieces(slab: Extract<BimElement, {kind:"slab"}>, floorMm: numbe
   return slabEdgeBodies(slab,floorMm).flatMap(b => b.segments.map(s => loftConvex(
     ring([s.outerA,s.outerB,s.innerBotB,s.innerBotA],b.bottomZ), ring([s.outerA,s.outerB,s.innerTopB,s.innerTopA],b.underZ), { preserveDirections: true })));
 }
+/** How far up the pieces of furniture with no stated height go, 10,000 km. It is no top: `readFor` refuses a move that gets near it. */
+const UNSTATED_TOP_MM = 1e10;
+/** What stands in the way, for a move that gets no higher than `highestMm`. A solid whose top nobody stated is drawn only so far up.
+ * A move past the middle of that isn't known to pass over it, so the solid is unknown there. Half leaves room for any rounding. */
+export function readFor(o: Body, highestMm: number): Body {
+  const reaches = (c: Convex) => { const { min, max } = aabbOfPoints(c.points); return highestMm <= (min.z + max.z) / 2; };
+  return !o.topNotStated || o.pieces.every(reaches) ? o : unknown(o.reason);
+}
+/** Furniture and casework, as the box the 3D view draws. Only a stated height can witness contact: without one, the piece is
+ * ruled out by its plan outline alone, at any height from its floor up. */
+function furnitureBody(els: ModelState["elements"], e: Component, byName: (name:string)=>number|null): Body {
+  const classes=activeClassRegistry();
+  if(e.classId && !classes.getClass(e.classId) || classSolidsFace(e,els,classes)) return unknown("furniture-class-not-bounded");
+  const floor=placedFloor(els,e,byName);
+  if(floor.layer!==null) return unknown("furniture-level-missing");
+  if(!(e.size.x>0 && e.size.y>0)) return unknown("furniture-size-not-stated");
+  const height=storedComponentHeightMm(e), z0=floor.floorMm+componentBaseMm(e), outline=componentPlanOutline(e);
+  const ring=(z:number)=>outline.map(q=>p3(q.x,q.y,z));
+  const solid=[loftConvex(ring(z0),ring(z0+(height??UNSTATED_TOP_MM)),{preserveDirections:true})];
+  if(height!==null) return parts(solid,"exact","furniture-at-its-stated-height");
+  const open=parts(solid,"outer","furniture-height-not-stated");
+  return open.pieces.length ? {...open,topNotStated:true} : open;
+}
 function body(m: ModelState, e: BimElement, byName: (name:string)=>number|null, obstacle:boolean, levels: readonly Extract<BimElement, {kind:"level"}>[]): Body {
   const els=m.elements;
   if (obstacle) {
@@ -223,6 +248,7 @@ function body(m: ModelState, e: BimElement, byName: (name:string)=>number|null, 
     const p=classSolidConvexes(s);
     return parts(p,"outer","resolved-section-prisms");
   }
+  if (e.kind === "component" && keepsOwnHeight(e.category)) return furnitureBody(els,e,byName);
   if (e.kind === "run_fitting") {
     const valid = moveRouteGeometry(e);
     if (!valid.ok) return unknown(valid.reason);
@@ -484,7 +510,8 @@ export function underfoot(moving: Body, offsetZ: number, slack: number, reachMm:
   const lowestMm = (moving.lowestMm ?? Math.min(...moving.pieces.map(bottomOf))) + offsetZ;
   const bounded = (b: Body) => (b.grade === "exact" || b.grade === "outer") && b.pieces.length > 0;
   return (o: Body): boolean | null => {
-    if (!bounded(moving) || !bounded(o)) return false;
+    // A drawn extent is not a real support top, even when the rounding allowance exceeds it.
+    if (o.topNotStated || !bounded(moving) || !bounded(o)) return false;
     const offMm = (moving.heightOffMm ?? 0) + (o.heightOffMm ?? 0);
     const below = o.pieces.map(b => within(aabbOfPoints(b.points).max.z - lowestMm, Math.max(slack, slideRoundoff([b], reachMm)), offMm));
     return below.includes(false) ? false : below.includes(null) ? null : true;
@@ -562,7 +589,8 @@ function checkTravel(model: ModelState, spec: StraightMove, links: readonly Move
     unresolved.push(id);
     unresolvedEvidence.push({ obstacleId: id, reason: UNRESOLVED_SUPPORT, earliestPossibleMm: 0, possibleSpanMm: null });
   }
-  for(const [id,o] of obstacleBodies) {
+  for(const [id,stands] of obstacleBodies) {
+    const o = readFor(stands, swept.max.z);
     const named = standsOn.has(id), under = named && isLevel !== false && isUnderfoot(o), excused = isLevel === true && under === true;
     // Named, and only rounding in earlier moves keeps it from being excused. Touching it is a doubt, not a contact.
     const maybeUnder = under !== false && !excused;

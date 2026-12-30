@@ -24,6 +24,7 @@ import { sizeLabel, systemRules } from "./rules";
 import type { RunPoint, RunSegment, RunSize } from "./types";
 import { branchClearance, runLabel } from "./validate";
 import { systemKindLabelOf } from "./system-label";
+import { uprightPaths } from "./facing-verticals";
 import { heightFrameOf, portInfoIn } from "./levels-across";
 import { routingCommandSchemas } from "./commands";
 import { joinSegmentsAtCorner } from "./trim-align-commands";
@@ -512,7 +513,8 @@ function autoConnect(model: ModelState, cmd: Extract<ConnectCommand, { type: "au
   const segB = segment(model, cmd.b.elementId, "The second end");
   const upDownA = isVertical(ia.direction);
   const upDownB = isVertical(ib.direction);
-  if (upDownA && upDownB) refuse("unsupported_geometry", "Both ends face up or down; route on from one of them to a level run, then connect");
+  const upright = upDownA && upDownB ? uprightPaths(ia, ib, [{ x: ib.position.x, y: ia.position.y }, { x: ia.position.x, y: ib.position.y }]) : [];
+  if (upDownA && upDownB && upright.length === 0) refuse("unsupported_geometry", "Both ends face up or down; route on from one of them to a level run, then connect");
   const size = ia.size ?? segA.size;
   const clear = Math.max(model.settings.minStraightMm, across(size) * 1.5);
   // An end facing down (a part's outlet) or up leaves straight out of it to the other end's height, then runs level: the route takes that height.
@@ -531,6 +533,14 @@ function autoConnect(model: ModelState, cmd: Extract<ConnectCommand, { type: "au
     to: { kind: "run_end" as const, elementId: cmd.b.elementId, port: cmd.b.port },
     ...(segA.domain === "duct" || segA.domain === "pipe" ? { insulation: segA.insulation ?? null } : {}),
   };
+  // One faces up and the other down above it: out of each, with a level leg between them.
+  let uprightWhy: string | null = null;
+  for (const { elevationMm, points } of upright) {
+    const r = exec(model, { ...base, elevationMm, points: [...points] });
+    if (r.ok) return { ...r, summary: [`Connected the two ends: ${sizeLabel(size)} ${systemKindLabelOf(model.elements, base.system.id, base.system.kind).toLowerCase()}`] };
+    uprightWhy ??= r.error.message;
+  }
+  if (uprightWhy) refuse("unsupported_geometry", `Those ends face each other up and down, but no route between them fits: ${uprightWhy}`);
   // Face to face already: the plain route joins them.
   const direct = exec(model, { ...base, points: [] });
   if (direct.ok) return { ...direct, summary: [`Connected the two ends: ${sizeLabel(size)} ${systemKindLabelOf(model.elements, base.system.id, base.system.kind).toLowerCase()}`] };

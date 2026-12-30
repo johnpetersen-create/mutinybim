@@ -180,7 +180,7 @@ describe("prefab spools in the kit (#2293)", () => {
       expect(() => routes.proposeSpools(ctx, ids, { maxLenght: units.ft(30) } as never)).toThrow(/maxLenght/);
       expect(() => routes.proposeSpools(ctx, ids, { maxLength: units.ft(0) })).toThrow(/more than 0/);
       expect(() => routes.proposeSpools(ctx, ids, { startNumber: "SP" })).toThrow(/routes\.proposeSpools: .*end in digits/);
-      expect(() => routes.spoolTakeoff(ctx, "SP-1", { cutRule: "inside" as never })).toThrow(/"takeout" or "centre"/);
+      expect(() => routes.spoolTakeoff(ctx, "SP-1", { cutRule: "inside" as never })).toThrow(/"takeout", "centre", or "fabricator"/);
       expect(() => documents.spoolSheets(ctx, { spools: ["SP-9"], firstSheet: "M-601" })).toThrow(/no segment carries spool number SP-9/);
       routes.makeSpools(ctx, [{ number: "SP-9", segmentIds: [ids[2]!] }]);
       expect(() => documents.spoolSheets(ctx, { spools: ["SP-9"], firstSheet: "SPOOLS" })).toThrow(/firstSheet must end in digits/);
@@ -217,4 +217,61 @@ it("prints the same centreline lengths on the schedule and its shop sheets", asy
   const text = resolveField(elements, SYSTEM.id, "spool_schedule.centre").text;
   expect(text).toContain("35'");
   expect(text).not.toEqual(resolveField(elements, SYSTEM.id, "spool_schedule").text);
+});
+
+it("splits over-long segments when proposing spools and applies them cleanly via makeSpools", async () => {
+  let proposal: SpoolProposal | undefined;
+  const out = await run((ctx) => {
+    const ids = route(ctx);
+    proposal = routes.proposeSpools(ctx, ids, { maxLength: units.ft(15), splitLongSegments: true });
+    expect(proposal.problems).toEqual([]);
+    expect(proposal.splits).toHaveLength(1);
+    const stored = routes.makeSpools(ctx, proposal.spools, { splits: proposal.splits });
+    expect(stored).toHaveLength(proposal.spools.length);
+    // Manual split helper also works directly.
+    const manual = routes.split(ctx, ids[1]!, units.ft(5));
+    expect(manual.headId).toBe(ids[1]);
+    expect(manual.tailId).toContain("-s1");
+  });
+  const model = applyOutput(baseModel(), out);
+  for (const s of proposal!.spools) {
+    expect(s.centrelineMm).toBeLessThanOrEqual(15 * 304.8 + 1);
+    expect(model.elements[s.segmentIds[0]!]).toMatchObject({ kind: "run_segment" });
+  }
+});
+
+it("supports fabricator cutRule, setSpoolTakeouts, and annotated spool isometrics on sheets", async () => {
+  let sheets: ReturnType<typeof documents.spoolSheets> | undefined;
+  const out = await run((ctx) => {
+    const ids = route(ctx);
+    routes.makeSpools(ctx, routes.proposeSpools(ctx, ids, { maxLength: units.ft(32) }).spools);
+    const table = {
+      name: "Shop A",
+      weldGap: units.mm(3),
+      entries: [
+        { fittingType: "elbow" as const, nominal: units.in(4), takeout: units.in(6) },
+        { fittingType: "tee" as const, nominal: units.in(4), branchNominal: units.in(2), takeout: units.in(3.5), runHalf: units.in(4) },
+      ],
+    };
+    routes.setSpoolTakeouts(ctx, SYSTEM.id, table);
+    const fab = routes.spoolTakeoff(ctx, "SP-102", { cutRule: "fabricator" });
+    expect(fab.problems).toEqual([]);
+    expect(fab.takeoutTableName).toBe("Shop A");
+    expect(fab.pieces[2]?.cutLengthMm).toBeCloseTo(10 * 304.8 - (6 * 25.4 + 3), 3);
+    sheets = documents.spoolSheets(ctx, { spools: ["SP-102"], firstSheet: "M-611", scheduleSheet: "M-610", cutRule: "fabricator" });
+  });
+  const model = applyOutput(baseModel(), out);
+  expect(JSON.stringify(model.elements)).toContain("{spool_sheet.SP_102.fabricator}");
+  expect(JSON.stringify(model.elements)).toContain("{spool_schedule.fabricator}");
+  const text = resolveField(model.elements, SYSTEM.id, "spool_sheet.SP_102.fabricator").text;
+  expect(text).toContain("fabricator take-out table (Shop A)");
+  expect(text).toContain("P1.");
+  expect(text).toContain("F1.");
+  // Isometric is locked and holds piece-mark notes and cut-length 3D dimensions.
+  const viewId = sheets!.isometricViews["SP-102"]!;
+  const view = model.elements[viewId] as ViewElement;
+  expect(view.props?.locked).toBe(true);
+  const owned = Object.values(model.elements).filter((e) => e.kind === "drawing_item" && e.ownerId === viewId);
+  expect(owned.filter((e) => e.kind === "drawing_item" && e.shape === "dimension").length).toBeGreaterThanOrEqual(3);
+  expect(owned.filter((e) => e.kind === "drawing_item" && e.shape === "text").length).toBeGreaterThanOrEqual(5);
 });

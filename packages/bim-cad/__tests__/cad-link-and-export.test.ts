@@ -730,6 +730,11 @@ describe("@permitzip/bim-cad: DWG/DXF export, 3D plane CAD/PDF linking, and alig
     if (parapet?.kind !== "wall" || parapet.groupId !== "group-p147") throw new Error("Missing P-147 parapet");
     expect(Math.min(parapet.start.x, parapet.end.x) - parapet.thickness / 2).toBeGreaterThan(extents.max.x + searchRadiusMm);
     offCampus.push(parapet.id);
+    // The wall in the M-155 busway comparison also lies east of the survey.
+    const obstacle = showcase.elements["m155-wall"];
+    if (obstacle?.kind !== "wall" || obstacle.groupId !== "group-m155-route-compare") throw new Error("Missing M-155 obstacle");
+    expect(Math.min(obstacle.start.x, obstacle.end.x) - obstacle.thickness / 2).toBeGreaterThan(extents.max.x + searchRadiusMm);
+    offCampus.push(obstacle.id);
     const wallIds = Object.values(showcase.elements)
       .filter((el) => el.kind === "wall" && !("deleted" in el && el.deleted))
       .map((el) => asElementId(el.id));
@@ -757,7 +762,10 @@ describe("@permitzip/bim-cad: DWG/DXF export, 3D plane CAD/PDF linking, and alig
     const rated = showcase.elements["rating-swap-wall"];
     if (rated?.kind !== "wall" || rated.groupId !== "group-a1140-rating-swap") throw new Error("Missing A-1140 rating sample");
     expect(align.items.find(item => item.elementId === rated.id)?.status).toBe("unmatched");
-    const expectedUnmatched = [...offCampus, ...seamWalls, rated.id];
+    // A-1177 is a separate synthetic office. Its four walls have no counterpart in the base file.
+    const office = ["s", "e", "n", "w"].map(side => `a1177-wall-${side}`);
+    for (const id of office) expect(showcase.elements[id]).toMatchObject({ kind: "wall", groupId: "group-a1177" });
+    const expectedUnmatched = [...offCampus, ...seamWalls, rated.id, ...office];
     expect(align.alignedCount).toBeGreaterThan(5);
     expect(align.alignedCount).toBe(align.checkedCount - expectedUnmatched.length);
     expect(align.shiftedCount).toBe(0);

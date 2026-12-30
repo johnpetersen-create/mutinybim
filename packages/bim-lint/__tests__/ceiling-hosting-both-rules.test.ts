@@ -62,3 +62,12 @@ it("a sidewall grille whose type says nothing is guessed at by neither", () => {
   expect(reported("firm:sidewall", tall(grille([0, -1, 0])), true)).toEqual([]);
   expect(reported("firm:sidewall", tall(grille([0, -1, 0])), false)).toEqual([]);
 });
+
+it("a VAV box saved before the library said it goes above the ceiling is reported 3 in. below it, and never asked for one", () => {
+  const VAV = "builtin:vav-8@2";
+  // Placed at ceiling height, the library's box is centred there, so 150 mm of it shows in the room. This one shows 75 mm.
+  const shallow = { ...blank(VAV), geometry: [{ kind: "box" as const, center: [0, 0, 75] as [number, number, number], size: [900, 500, 300] as [number, number, number] }] };
+  expect(reported(VAV, shallow, true)).toEqual(["ceiling-no-opening"]);
+  expect(reported(VAV, blank(VAV), true)).toEqual(["ceiling-no-opening"]);
+  expect(reported(VAV, blank(VAV), false)).toEqual([]);
+});

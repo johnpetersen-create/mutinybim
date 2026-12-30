@@ -44,6 +44,8 @@ export interface RoomConstraintsQuery {
   readonly clearanceBandMm?: { readonly bottomMm: number; readonly topMm: number };
   /** How deep each door's clear path reaches into the room from the wall face. Default 48 in. (1219.2 mm), a layout default, not a code value. */
   readonly approachMm?: number;
+  /** Optional furniture setback beside each jamb, in addition to clear width. */
+  readonly jambSetbackMm?: number;
 }
 
 /** One swinging leaf, as the plan draws it. */
@@ -77,7 +79,7 @@ export interface RoomDoor {
    */
   readonly swing: "in" | "out" | "both" | "none" | "unknown";
   readonly leaves: readonly RoomDoorLeaf[];
-  /** The door's width, from the wall face into the room `approachMm` deep, counter-clockwise. */
+  /** The door's width plus any requested jamb setbacks, from the wall face into the room `approachMm` deep, counter-clockwise. */
   readonly clearPath: readonly Vec2[];
 }
 
@@ -235,6 +237,8 @@ export function roomConstraints(model: ModelState, query: RoomConstraintsQuery):
   if (!(Number.isFinite(band.bottomMm) && Number.isFinite(band.topMm) && band.bottomMm >= 0 && band.topMm > band.bottomMm)) {
     throw new Error("The band needs a bottom of at least 0 below a finite top.");
   }
+  const jambSetbackMm = query.jambSetbackMm ?? 0;
+  if (!Number.isFinite(jambSetbackMm) || jambSetbackMm < 0) throw new Error("The jamb setback must be finite and nonnegative.");
   const approachMm = query.approachMm ?? DEFAULT_APPROACH_MM;
   if (!(Number.isFinite(approachMm) && approachMm > 0)) throw new Error("The approach depth must be a finite length above zero.");
   const level = space.levelId ? model.elements[space.levelId] : undefined;
@@ -266,7 +270,7 @@ export function roomConstraints(model: ModelState, query: RoomConstraintsQuery):
     doors.push({
       id: o.id, mark: o.mark, wallId: door.hostId, center: o.center, along: o.along, into, widthMm: o.widthMm,
       operation: resolveDoorOperation(door, model.elements), swing, leaves,
-      clearPath: rect(o.center, o.along, into, o.widthMm / 2, o.depthMm / 2, o.depthMm / 2 + approachMm),
+      clearPath: rect(o.center, o.along, into, o.widthMm / 2 + jambSetbackMm, o.depthMm / 2, o.depthMm / 2 + approachMm),
     });
   }
 

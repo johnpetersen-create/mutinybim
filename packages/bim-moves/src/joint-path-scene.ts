@@ -6,7 +6,7 @@ import {
   boxOf, hasCorners, jointPathModel, outsidePin, triple, zero,
   type JointPathMove, type PathBox, type PinAllowance,
 } from "./joint-path-model";
-import type { moveScene } from "./moves";
+import { readFor, type moveScene } from "./moves";
 
 /** The two spatial/3 modules come unchanged from permitzip/mutinybim PR 1906,
  * 90c02f6c89848520d6cd060ab15779df61b047b2. This adapter keeps their geometry
@@ -73,6 +73,7 @@ export function jointPathScene(
   // be excluded by their enclosing box, but it cannot prove a collision.
   const yaws = new Map<number, number>([[0, -1], [part.rotationDeg, part.rotationDeg ? 0 : -1]]);
   const enclosed = new Set<string>();
+  for (const [id, obstacle] of scene.obstacleBodies) if (readFor(obstacle, z + reach) !== obstacle) throw Error(id + ": " + obstacle.reason);
   for (const [id, obstacle] of scene.obstacleBodies) for (const piece of obstacle.pieces) {
     const { min, max } = aabbOfPoints(piece.points);
     if (Math.max(min.x - x, x - max.x, min.y - y, y - max.y, min.z - z, z - max.z) > reach + 1 + guardMm) continue;
