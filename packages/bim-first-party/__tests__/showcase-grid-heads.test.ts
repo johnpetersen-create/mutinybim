@@ -26,6 +26,15 @@ describe("S-530 grid heads", () => {
     expect(overlapping(circles(GRID_HEADS_VIEWS.manual))).toEqual([]);
   });
 
+  it("separates all six section heads without dropping a crossing", () => {
+    const labels = ["Q.3", "Q.4", "R", "S", "41", "42"];
+    const heads = buildViewScene(model, "view-s530-section").scene.primitives
+      .flatMap(p => p.kind === "text" && labels.includes(p.text) ? [p] : [])
+      .sort((a, b) => a.at.x - b.at.x);
+    expect(heads.map(p => p.text)).toEqual(labels);
+    for (const [i, p] of heads.slice(1).entries()) expect(p.at.x - heads[i]!.at.x).toBeGreaterThanOrEqual(8.4 - 1e-6);
+  });
+
   it("moves nothing on the model and leaves widely spaced grids straight", () => {
     for (const g of GRID_HEADS_GRIDS) {
       const el = model.elements[g.id];

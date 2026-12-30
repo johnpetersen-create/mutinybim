@@ -2,8 +2,9 @@
 import type { Command, GridHeadSettings } from "@permitzip/bim-kernel";
 
 /**
- * S-530: grid head jogging. The same eight synthetic grid lines on three plans of one level:
+ * S-530: grid head jogging. The same eight synthetic grid lines on three plans and one section:
  *
+ * - Above: the six grids crossing a section. The heads stay inside the crop and the shafts stay on axis.
  * - Left: automatic jogging off. The bubbles of Q.3, Q.4, R and S, and of W and X, sit on top of each other.
  * - Middle: the default. The plan jogs the overlapping bubbles apart with a slanted leader; the lines and the
  *   widely spaced grids 41 and 42 do not move.
@@ -52,7 +53,16 @@ export function showcaseGridHeads(): readonly Command[] {
     view(GRID_HEADS_VIEWS.off, "Grid heads, automatic jogging off", { auto: false }),
     view(GRID_HEADS_VIEWS.auto, "Grid heads, automatic jogging"),
     view(GRID_HEADS_VIEWS.manual, "Grid heads, S placed by hand", { manual: { "s530-s": { a: -18 } } }),
+    {
+      type: "create_view", viewId: "view-s530-section", name: "Grid heads in section", viewType: "section",
+      crop: { min: { x: 0, y: -FT }, max: { x: 40 * FT, y: 18 * FT } },
+      props: {
+        scale: 96, discipline: "structure", groupDisplay: { [GRID_HEADS_GROUP]: "show" },
+        section: { start: at(-6, 3), end: at(34, 3), depthMm: FT, direction: 1, showInDisciplines: [] },
+      },
+    },
     { type: "create_sheet", sheetId: GRID_HEADS_SHEET, number: "S-530", name: "GRID HEAD JOGGING", discipline: "structure", group: "Structural", sortOrder: 374 },
+    { type: "place_viewport", viewportId: "vp-s530-section", sheetId: GRID_HEADS_SHEET, viewId: "view-s530-section", center: { x: 410, y: 89 } },
     { type: "place_viewport", viewportId: "vp-s530-off", sheetId: GRID_HEADS_SHEET, viewId: GRID_HEADS_VIEWS.off, center: { x: 170, y: 250 }, titleOffsetMm: { x: 0, y: 56 } },
     { type: "place_viewport", viewportId: "vp-s530-auto", sheetId: GRID_HEADS_SHEET, viewId: GRID_HEADS_VIEWS.auto, center: { x: 410, y: 250 }, titleOffsetMm: { x: 0, y: 56 } },
     { type: "place_viewport", viewportId: "vp-s530-manual", sheetId: GRID_HEADS_SHEET, viewId: GRID_HEADS_VIEWS.manual, center: { x: 650, y: 250 }, titleOffsetMm: { x: 0, y: 56 } },
@@ -67,7 +77,7 @@ export function showcaseGridHeads(): readonly Command[] {
         { runs: [{ text: "GRID HEAD JOGGING", bold: true }] },
         { runs: [{ text: "1. LEFT: AUTOMATIC JOGGING OFF. MIDDLE: THE DEFAULT, THE PLAN JOGS OVERLAPPING BUBBLES APART. RIGHT: THE S HEAD IS PLACED BY HAND AND THE OTHERS RE-SPACE AROUND IT." }] },
         { runs: [{ text: "2. THE GRID LINES NEVER MOVE. JOGGING CHANGES THE DRAWING ONLY: EVERY GRID KEEPS ITS POSITION, NAME AND DIMENSIONS." }] },
-        { runs: [{ text: "3. GRIDS 41 AND 42 CLEAR EACH OTHER AND PRINT STRAIGHT. SYNTHETIC DEMONSTRATION GRIDS." }] },
+        { runs: [{ text: "3. GRIDS 41 AND 42 CLEAR EACH OTHER AND PRINT STRAIGHT. THE SECTION ABOVE SHOWS ALL SIX CROSSINGS. ONLY THE HEADS MOVE." }] },
       ],
     },
   ];
