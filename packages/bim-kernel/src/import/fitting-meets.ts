@@ -71,7 +71,11 @@ function inBox(box: Box | null, p: ImportPoint, reach: number): boolean {
 /** Whether two directions are one, within `STRAIGHT_DEG`. */
 const alongside = (a: ImportPoint, b: ImportPoint): boolean => dot(unit(a), unit(b)) >= Math.cos((STRAIGHT_DEG * Math.PI) / 180);
 
-/** Whether a round section is the size of a straight piece: as wide as it is drawn, or as the nominal size the file states for it (some tools draw a pipe at its outside diameter and its bends at its nominal one). */
+/**
+ * Whether a round section is the size of a straight piece: as wide as it is drawn, or as the nominal size the file
+ * states for it as a size, in inches or by its metric name (some tools draw a pipe at its outside diameter and its
+ * bends at its nominal one). A piece comes in only when its stated size fits how wide it is drawn.
+ */
 function sizedAs(diameter: number, { far, sweep }: Meeting): boolean {
   if (sweep.section.shape !== "round") return false;
   const stated = far.runSizing?.nominalMm;
@@ -81,7 +85,7 @@ function sizedAs(diameter: number, { far, sweep }: Meeting): boolean {
 /**
  * A bend with no box, whose body is one arc that shows where it is instead. Each end of the arc lies on one of its
  * openings and on that run's end, and faces along the run; the arc turns as far as the runs do (a right angle or
- * less), and its section is as wide as theirs. Its place, plane, way round and bend radius all follow from its ends
+ * less), and its section is as wide as theirs, which are one size: the bend takes its size from them. Its place, plane, way round and bend radius all follow from its ends
  * and how they face, so an arc drawn anywhere else, or turning any other way, isn't read.
  */
 function sweptBend(fitting: ImportProduct, reading: Reading): boolean {
@@ -89,7 +93,11 @@ function sweptBend(fitting: ImportProduct, reading: Reading): boolean {
   const [a, b] = reading.moves;
   if (fitting.geometry.bounds || !arc || reading.type !== BEND || !a || !b) return false;
   const turnDeg = (Math.acos(Math.max(-1, Math.min(1, -dot(a.meeting.out, b.meeting.out)))) * 180) / Math.PI;
-  if (turnDeg > 90 + STRAIGHT_DEG || Math.abs(arc.sweepDeg - turnDeg) > 2 * STRAIGHT_DEG || arc.bendRadiusMm < arc.radiusMm) return false;
+  if (turnDeg > 90 + STRAIGHT_DEG || Math.abs(arc.sweepDeg - turnDeg) > 2 * STRAIGHT_DEG) return false;
+  // A tighter bend would fold the section through itself.
+  if (arc.bendRadiusMm < arc.radiusMm) return false;
+  const [s, t] = [a.meeting.sweep.section, b.meeting.sweep.section];
+  if (s.shape !== "round" || t.shape !== "round" || Math.abs(s.diameter - t.diameter) > MEET_MM) return false;
   const [first, last] = arc.ends;
   const meets = ({ meeting, to }: Reading["moves"][number], end: ImportRoundArcEnd): boolean => {
     const { port, at, out } = meeting;

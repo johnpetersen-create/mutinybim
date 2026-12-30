@@ -34,13 +34,15 @@ interface Arc {
   readonly middle?: readonly [number, number];
   /** StartParam and EndParam, as written. */
   readonly trims?: string;
+  /** Angles written in degrees (the file says so: `inDegrees`), not radians. */
+  readonly degrees?: boolean;
 }
 
 /** One round section swept along an arc. As it comes: a quarter turn, in at (-bend, 0), out at (0, bend), its corner at the origin. */
 function arc(t: IfcText, a: Arc = {}): number {
   const { r = 100, bend = 150, from = 270, to = 360, forward = true, trims = "$,$" } = a;
   const circle = t.add("IFCCIRCLE", `#${t.axis2(a.middle ?? [-bend, bend])},${bend.toFixed(6)}`);
-  const at = (deg: number) => `(IFCPARAMETERVALUE(${((deg * Math.PI) / 180).toFixed(14)}))`;
+  const at = (deg: number) => `(IFCPARAMETERVALUE(${(a.degrees ? deg : (deg * Math.PI) / 180).toFixed(14)}))`;
   const path = t.add("IFCTRIMMEDCURVE", `#${circle},${at(from)},${at(to)},.${forward ? "T" : "F"}.,.PARAMETER.`);
   return t.add("IFCSURFACECURVESWEPTAREASOLID", `#${a.profile ?? t.circle(r)},${a.position ? `#${a.position}` : "$"},#${path},${trims},#${t.add("IFCPLANE", `#${t.axis3([0, 0, 0])}`)}`);
 }
@@ -172,31 +174,70 @@ describe("an elbow drawn as one round section swept along one arc", () => {
   });
 
   /** Two level 2 in. PVC pipes, 60.325 mm outside, and an elbow of `diameter` between them. */
-  function pipes(diameter: number, stated?: number) {
+  function pipes(diameter: number, stated: number | string | undefined, name: string) {
     const [t, bend] = [start(), 90];
-    const upper = segment(t, "IFCPIPESEGMENT", "A", [0, 0, 3000], [1000 - bend, 0, 3000], { r: 30.1625 });
-    const lower = segment(t, "IFCPIPESEGMENT", "B", [1000, bend, 3000], [1000, 1000, 3000], { r: 30.1625 });
+    const upper = segment(t, "IFCPIPESEGMENT", name, [0, 0, 3000], [1000 - bend, 0, 3000], { r: 30.1625 });
+    const lower = segment(t, "IFCPIPESEGMENT", name, [1000, bend, 3000], [1000, 1000, 3000], { r: 30.1625 });
     const id = t.product("Level 1", "IFCPIPEFITTING", "Bend", [1000, 0, 3000], t.body([arc(t, { r: diameter / 2, bend })], "Body", "AdvancedSweptSolid"), "$");
     join(t, upper.ports[1]!, port(t, id, "Port 1", [1000 - bend, 0, 3000], [-1, 0, 0]));
     join(t, port(t, id, "Port 2", [1000, bend, 3000], [0, 1, 0]), lower.ports[0]!);
     t.pset("Mechanical", [upper.id, lower.id, id], { "System Classification": "Domestic Cold Water", "System Name": "Cold 1" });
     material(t, "PVC", [upper.id, lower.id, id]);
-    if (stated !== undefined) {
+    if (typeof stated === "string") t.pset("Dimensions", [upper.id, lower.id], { Size: stated });
+    else if (stated !== undefined) {
       const size = t.add("IFCPROPERTYSINGLEVALUE", `'NominalDiameter',$,IFCPOSITIVELENGTHMEASURE(${stated.toFixed(3)}),$`);
       const set = t.add("IFCPROPERTYSET", `'0nOmInAlDiAmEtErSeTx01',$,'Pset_PipeSegmentTypeCommon',$,(#${size})`);
       t.add("IFCRELDEFINESBYPROPERTIES", `'0nOmInAlDiAmEtErReLx01',$,$,$,(#${upper.id},#${lower.id}),#${set}`);
     }
-    return fittings(plan(t)).map((f) => f.fittingType);
+    const p = plan(t);
+    // Whatever width it is drawn at, it is the size its pipes are.
+    for (const f of fittings(p)) expect(f.ports.map((q) => q.size)).toEqual(segments(p).map((s) => s.size));
+    return fittings(p).map((f) => f.fittingType);
   }
 
-  it.each<[string, number, number | undefined, readonly string[]]>([
-    ["comes in at the pipes' outside diameter", 60.325, undefined, ["elbow"]],
-    ["comes in at the size the pipes state, in inches", 50.8, 50.8, ["elbow"]],
-    ["comes in at the metric name of the size the pipes state", 50, 50.8, ["elbow"]],
-    ["stays linked at a nominal size no pipe states", 50, undefined, []],
-    ["stays linked at the next size down from what the pipes state", 40, 50.8, []],
-  ])("%s", (_, diameter, stated, kinds) => {
-    expect(pipes(diameter, stated)).toEqual(kinds);
+  it.each<[string, number, number | string | undefined, readonly string[], string]>([
+    ["comes in at the pipes' outside diameter", 60.325, undefined, ["elbow"], "Pipe"],
+    ["comes in at the size the pipes state, in inches", 50.8, 50.8, ["elbow"], "Pipe"],
+    ["comes in at the metric name of the size the pipes state", 50, 50.8, ["elbow"], "Pipe"],
+    ["comes in at the size in the pipes' own size property", 50, "2\"", ["elbow"], "Pipe"],
+    ["stays linked at a nominal size no pipe states", 50, undefined, [], "Pipe"],
+    ["stays linked at a size only the pipes' name gives", 50, undefined, [], "Pipe DN50 2 in"],
+    ["stays linked at a stated size that isn't the pipes' own", 80, 76.2, [], "Pipe"],
+    ["stays linked at the next size down from what the pipes state", 40, 50.8, [], "Pipe"],
+  ])("%s", (_, diameter, size, kinds, name) => {
+    expect(pipes(diameter, size, name)).toEqual(kinds);
+  });
+
+  it("stays linked between ducts of two sizes, even when it is near both", () => {
+    const t = start();
+    const a = duct(t, "A", [0, 0, 3000], [850, 0, 3000], 100);
+    const b = duct(t, "B", [1000, 150, 3000], [1000, 1000, 3000], 100.8);
+    const f = elbow(t, [1000, 0, 3000], swept({ r: 100.4 }));
+    join(t, a.ports[1]!, f.ports[0]!);
+    join(t, f.ports[1]!, b.ports[0]!);
+    expect(fittings(plan(t))).toEqual([]);
+  });
+
+  /** The file with its angle unit stated. */
+  function stated(text: string, unit: "degrees" | "radians"): string {
+    const radian = "#900001=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);";
+    const degree = `#900002=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);\n#900003=IFCMEASUREWITHUNIT(IFCRATIOMEASURE(${Math.PI / 180}),#900001);\n#900004=IFCCONVERSIONBASEDUNIT(#900002,.PLANEANGLEUNIT.,'DEGREE',#900003);`;
+    const added = text.replace(/IFCUNITASSIGNMENT\(\((#\d+)\)\)/, `IFCUNITASSIGNMENT(($1,#${unit === "degrees" ? 900004 : 900001}))`);
+    expect(added).not.toBe(text);
+    return added.replace("DATA;\n", `DATA;\n${radian}\n${unit === "degrees" ? `${degree}\n` : ""}`);
+  }
+
+  it.each<["degrees" | "radians", string, number]>([
+    ["degrees", "0.,90.", 1],
+    ["degrees", "0.,1.5707963267949", 0],
+    ["degrees", "0.,45.", 0],
+    ["radians", "0.,1.5707963267949", 1],
+    ["radians", "0.,90.", 0],
+    ["radians", "0.,0.785398163397448", 0],
+  ])("in a file in %s, with trims %s, brings in %d", (unit, trims, count) => {
+    const text = stated(corner(swept({ trims, degrees: unit === "degrees" })).text(), unit);
+    const p = importIfc(text, { model: hostModel(), ...READ });
+    expect(met(p)).toEqual(count ? MET : { kinds: [], ends: [[{ x: 0, y: 0, z: 3000 }, { x: 850, y: 0, z: 3000 }], [{ x: 1000, y: 150, z: 3000 }, { x: 1000, y: 1000, z: 3000 }]] });
   });
 
   const spoilt: [string, Elbow][] = [
