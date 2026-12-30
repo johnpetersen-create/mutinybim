@@ -419,7 +419,7 @@ function jog(ctx: JogContext, seg: RunSegment, s: number, d: RunPoint, style: Of
   if (system.design?.pipe?.planHeadings === "any" && !peerReads(ROUTING_PIPE_HEADINGS_FEATURE)) refuse("unsupported_geometry", "This model server does not store pipe plan headings yet", [system.id]);
   const freeHeading = arbitraryPipeHeadings(seg.domain, system.systemKind, system.design?.pipe?.planHeadings);
   const pure = level ? Math.abs(dh.z) < 1e-6 || Math.hypot(dh.x, dh.y) < 1e-6 : Math.abs(dh.z) < 1e-6 && (freeHeading || planOk(dh, workDeg));
-  if (!pure) refuse("unsupported_geometry", level ? `Offset ${name} either sideways or up / down, one at a time` : `A riser offsets level, east-west, north-south or at 45°`, [seg.id]);
+  if (!pure) refuse("unsupported_geometry", level ? `Offset ${name} either sideways or up / down, one at a time` : `${name} isn't level, so it offsets level, east-west, north-south or at 45°`, [seg.id]);
   const offsetChoice = style === "ogee" ? chooseFitting(system, "offset", seg.domain, [seg.size, seg.size], undefined, undefined) : null;
   const bend = typeof offsetChoice?.fields.params?.bend_angle_deg === "number" ? offsetChoice.fields.params.bend_angle_deg : 45;
   const along = style === "90" ? 0 : style === "45" ? dl : Math.round(ogeeLength(dl, bend) * 1000) / 1000;

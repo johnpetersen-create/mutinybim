@@ -19,7 +19,8 @@ import type { BimElement, ElementId, ModelState, RunPoint, RunSegment } from "..
  *
  * Moving a run by a few hundredths can still cost something it joins: a fitting whose runs then lie too far apart to
  * be read, or a joint that only just met. So a file with such a run is planned a second time with every run as drawn,
- * and all that comes in that way has to come in still, joined as it was (`levelWithoutLoss`).
+ * and all that comes in that way has to come in still, joined as it was but for what a run set level joined only by its
+ * lean (`levelWithoutLoss`).
  */
 
 /** What the level check itself allows between a run's two ends, mm (`validate.ts`). */
@@ -83,7 +84,7 @@ interface Planned {
 
 /**
  * The file planned with its near-level runs set level, and nothing lost by it. `plan` plans the file once. What comes in
- * with every run as drawn is worked out once; where setting runs level loses some of it, the runs set level next to
+ * with every run as drawn is worked out with that one plan; where setting runs level loses some of it, the runs set level next to
  * what is lost are left as drawn and the file is planned again, then every one joined to it however far along. If
  * something is lost even so, all are left as drawn. So a file is planned once when it has no such run, twice when it has
  * and nothing is lost, and never more than four times.

@@ -13,7 +13,6 @@ import {
   add3,
   angleBetween,
   dir3,
-  dot3,
   isVertical,
   len3,
   p3,
@@ -22,13 +21,14 @@ import {
   segmentAxis,
   sub3,
 } from "./geometry";
+import { isLevelRun, wouldTilt } from "./own-line";
 import { isGravity } from "./pipe/design";
 import { shortestStraightMm } from "./pipe/geometry";
 import { isPitchedOrLevel, isPumpedSegment, turnOrientation } from "./pipe/gravity";
 import { pipeTurnAngles } from "./pipe/turn-angles";
 import { anyAngleTurnLimit, elbowTurnFor } from "./route-angles";
 import { fittingLabel, sameSize, systemRules, transitionReason } from "./rules";
-import { AIR_RUN_DOMAIN, ELBOW_FITTING, type MepSystem, type RunFitting, type RunPoint, type RunSegment, type RunSize } from "./types";
+import { ELBOW_FITTING, type MepSystem, type RunFitting, type RunPoint, type RunSegment, type RunSize } from "./types";
 import { PIPE_TURN_TOLERANCE_DEG, runLabel } from "./validate";
 import { exactDrag, moveTrimEnd } from "./trim-end";
 import { executeAxisTrimExtend } from "./trim-axis";
@@ -203,24 +203,13 @@ function pickMoveEnd(
   return s >= planLen - s ? "end" : "start";
 }
 
-/** What the level check allows between a run's two ends, mm (`validate.ts`). */
-const LEVEL_MM = 0.01;
-
-/**
- * Why an air run can't be drawn to `corner`: it would tilt. The model takes such a run at any slope, so nothing after this would
- * catch it. A level run stays level to what the level check allows, and a sloping one keeps to its own line as nearly
- * as a listed slope is held (`isSlopeAt`).
- */
+/** Why an air run can't be drawn to `corner`: it would tilt. */
 function tiltIssue(elements: ModelState["elements"], seg: RunSegment, fixed: RunPoint, corner: RunPoint): string | null {
-  if (seg.domain !== AIR_RUN_DOMAIN || seg.flex) return null;
+  if (!wouldTilt(seg, fixed, corner)) return null;
   const name = runLabel(elements, seg);
-  if (Math.abs(seg.end.z - seg.start.z) < LEVEL_MM) {
-    return Math.abs(corner.z - fixed.z) < LEVEL_MM ? null : `Meeting there would tilt the ${name}, which is level: the two ends aren't at one height. Set both to one height first`;
-  }
-  const along = segmentAxis(seg);
-  const to = sub3(corner, fixed);
-  const off = len3(sub3(to, scale3(along, dot3(to, along))));
-  return off < LEVEL_MM * Math.max(1, Math.hypot(to.x, to.y) / 1000) ? null : `Meeting there would tilt the ${name}: the corner is off the line it slopes along. Continue it along its slope first, or end the other one on that line`;
+  return isLevelRun(seg)
+    ? `Meeting there would tilt the ${name}, which is level: the two ends aren't at one height. Set both to one height first`
+    : `Meeting there would tilt the ${name}: the corner is off the line it slopes along. Continue it along its slope first, or end the other one on that line`;
 }
 
 /** Why two runs can't meet at `corner` without one of them tilting, or null when they can. */

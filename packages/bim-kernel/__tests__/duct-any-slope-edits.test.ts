@@ -119,6 +119,29 @@ describe("a corner join", () => {
   });
 });
 
+describe("a push that runs almost along a duct", () => {
+  // Under the join tolerance (0.5 mm), such a push isn't split into its two parts, and it is within a hair of parallel.
+  it.each<[string, readonly P[], string, "start" | "end" | undefined, { x: number; y: number; z: number }]>([
+    ["a level duct's end, 0.49 mm up", [[0, 0, 3000], [5000, 0, 3000]], "d-s1", "end", { x: 3000, y: 0, z: 0.49 }],
+    ["a level duct's start, 0.49 mm up", [[0, 0, 3000], [5000, 0, 3000]], "d-s1", "start", { x: -3000, y: 0, z: 0.49 }],
+    ["an upright duct's end, 0.4 mm aside", [[0, 0, 1000], [0, 0, 3000]], "d-s1", "end", { x: 0.4, y: 0, z: 500 }],
+    ["a duct's end at 20°, 0.3 mm up", [[0, 0, 3000], up(20, 4000)], "d-s1", "end", { x: 939.693, y: 0, z: 342.32 }],
+    ["the next leg, 0.4 mm up", [[0, 0, 3000], [5000, 0, 3000], [5000, 4000, 3000]], "d-s2", undefined, { x: 500, y: 0, z: 0.4 }],
+  ])("never tilts it: %s", (_, points, elementId, grip, delta) => {
+    const m = new Model();
+    m.duct("d", RECT, points);
+    const ends = () => ["d-s1", "d-s2"].flatMap((id) => (m.head.elements[id] ? [m.run(id)] : [])).map((r) => {
+      const v = { x: r.end.x - r.start.x, y: r.end.y - r.start.y, z: r.end.z - r.start.z };
+      const l = Math.hypot(v.x, v.y, v.z);
+      return [v.x / l, v.y / l, v.z / l];
+    });
+    const before = ends();
+    const said = m.try({ type: "drag_run", elementId, ...(grip ? { grip } : {}), delta });
+    if (said !== null) expect(said).toMatch(/would tilt it\. Move it exactly along itself, or square to itself$/);
+    expect(ends()).toEqual(before.map((v) => v.map((x) => expect.closeTo(x, 6))));
+  });
+});
+
 describe("joining a sloping duct any other way", () => {
   it("joins two that lie in one line", () => {
     const m = new Model();
