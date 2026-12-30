@@ -6,7 +6,7 @@
  * never sent the rest.
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { DISCIPLINE_POINT, activeCategoryRegistry, buildCategoryRegistry, buildViewPickIndex, buildViewScene, elementLook, executeCommand, explainPlanVisibility, findImpactedSheets, isUnidentified, landImport, linkedLeftOutByShowOnly, linkedUnidentified, partitionOf, playCopy, sheetsShowingElements, shownDisciplinesOf, unidentifiedCount, updatePlayCopy, visiblePlanParts, visibleViewLevelElements, withCategoryRegistry, withUpgradePolicy, type BimElement, type ModelState, type PartInstance, type PartTypeElement, type ViewElement } from "@permitzip/bim-kernel";
+import { DISCIPLINE_POINT, activeCategoryRegistry, bidPackageScope, buildCategoryRegistry, buildViewPickIndex, buildViewScene, elementLook, executeCommand, explainPlanVisibility, findImpactedSheets, isUnidentified, landImport, linkedLeftOutByShowOnly, linkedUnidentified, partitionOf, playCopy, sheetsShowingElements, shownDisciplinesOf, unidentifiedCount, updatePlayCopy, visiblePlanParts, visibleViewLevelElements, withCategoryRegistry, withUpgradePolicy, type BimElement, type ModelState, type PartInstance, type PartTypeElement, type ViewElement } from "@permitzip/bim-kernel";
 import { PackSet, bindModelPacks, contribute, unbindModelPacks, withPackSet } from "@permitzip/bim-kernel/packs";
 import { ModelViewer3D } from "../../bim-viewer-3d/src";
 import { liveDisplayOf } from "../../bim-viewer-3d/src/live-display";
@@ -260,6 +260,21 @@ describe("what else follows a view's Show only", () => {
     expect(seen(architects)).toEqual(["own-wall"]);
     expect(seen(only(architects, "plan", P))).toEqual(["pipe-cold"]);
     expect(seen(only(architects, "plan", A, S))).toEqual(["own-wall", brace]);
+  });
+
+  it("gives a bid package the same sheets, read outside the model's scope", () => {
+    const system = "firm:csi_2018", ids = ["bar-wall", "own-wall", "pipe-cold"];
+    const coded = put(architects, ...ids.map((id) => ({ ...architects.elements[id as BimElement["id"]], classification: [{ system, code: "22 11 16" }] })));
+    const read = (m: ModelState) => {
+      const scope = bidPackageScope(m, { id: "BP-22", label: "Pipes", system, codes: ["22"] });
+      expect(scope.package.elementIds).toEqual(ids);
+      const same = sheetsShowingElements(m, ids).map((sheet) => ({ ...sheet, matchedElementIds: [...sheet.matchedElementIds].sort() }));
+      expect(scope.sheets).toEqual(same);
+      return [scope.sheets.map((sheet) => [sheet.sheetNumber, sheet.matchedElementIds]), scope.unshownElementIds];
+    };
+    expect(read(coded)).toEqual([[["P-1", ["own-wall"]]], ["bar-wall", "pipe-cold"]]);
+    // The firm's own trade is part of plumbing, which only the model's packs say.
+    expect(read(only(coded, "plan", P))).toEqual([[["P-1", ["bar-wall", "pipe-cold"]]], ["own-wall"]]);
   });
 
   it("draws a plan and a section as if what it leaves out weren't there", () => {
