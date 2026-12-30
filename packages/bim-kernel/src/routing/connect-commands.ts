@@ -719,7 +719,7 @@ export function splitDragRun(model: ModelState, cmd: { readonly elementId: strin
   const len = Math.hypot(v.x, v.y, v.z);
   if (len < 1) return null;
   // An upright air run a hair out of plumb splits as upright: along its own line, a long push would carry its end aside.
-  const axis = el.domain === AIR_RUN_DOMAIN && isPlumbLeg(v) ? { x: 0, y: 0, z: Math.sign(v.z) } : { x: v.x / len, y: v.y / len, z: v.z / len };
+  const axis = el.domain === AIR_RUN_DOMAIN && !el.flex && isPlumbLeg(v) ? { x: 0, y: 0, z: Math.sign(v.z) } : { x: v.x / len, y: v.y / len, z: v.z / len };
   const k = cmd.delta.x * axis.x + cmd.delta.y * axis.y + cmd.delta.z * axis.z;
   const along = { x: r3(axis.x * k), y: r3(axis.y * k), z: r3(axis.z * k) };
   const square = { x: r3(cmd.delta.x - along.x), y: r3(cmd.delta.y - along.y), z: r3(cmd.delta.z - along.z) };

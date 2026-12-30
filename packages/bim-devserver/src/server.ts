@@ -83,8 +83,7 @@ const localSiteContextHandler = createLocalSiteContextHandler();
 const SITE_7301_ORIGIN = { x: 119_500, y: -26_000 } as const;
 /**
  * The demo with one routed run already invalid (a conduit tilted 5 mm), as an older
- * model or an import leaves it: edits elsewhere must still save (bug log #18,
- * e2e/building-model-open-issue.spec.ts).
+ * model or an import leaves it: edits elsewhere must still save (bug log #18).
  */
 function openIssueModel(): ModelState {
   let m = createDemoModel("f-a-demo");

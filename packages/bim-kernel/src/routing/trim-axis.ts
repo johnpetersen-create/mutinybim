@@ -357,7 +357,7 @@ export function executeAxisTrimExtend(model: ModelState, cmd: AxisTrimCommand, e
       if (!exec) return `${sizes}, and this caller can't place a reducer`;
     }
     if (offset !== undefined && Math.abs(offset) > 0.5) return "its branch leaves off the run's centreline";
-    if (wouldTilt(branchEl, branchEl[other(branchLink.port as End)], corner)) return "its branch leaves a little above or below the run's centreline, and meeting it there would tilt the branch";
+    if (wouldTilt(branchEl, branchEl[other(branchLink.port as End)], corner)) return "its branch leaves a little off the run's centreline, and meeting it there would tilt the branch";
     const turn = Math.round((180 - angleBetween(dirIntoRun, dirIntoBranch)) * 100) / 100;
     const isPipe = seg.domain === "pipe";
     const pipeAngles = isPipe && seg.size.shape === "pipe" ? pipeTurnAngles(sys.systemKind, seg.size) : undefined;

@@ -272,7 +272,7 @@ export class RunPropagator {
     // Carry only its sideways travel. Projecting in 3D here would move the
     // far elevation by the accumulated rounding error on a short drain.
     // An upright air run a hair out of plumb is carried as upright: along its own line it would lean out further the longer it gets.
-    const upright = seg.domain === AIR_RUN_DOMAIN && isPlumbLeg(sub3(seg.end, seg.start));
+    const upright = seg.domain === AIR_RUN_DOMAIN && !seg.flex && isPlumbLeg(sub3(seg.end, seg.start));
     const own = upright ? { x: 0, y: 0, z: Math.sign(u.z) } : u;
     const axis = atGrade ? unit3({ x: u.x, y: u.y, z: 0 }) : own;
     const shift = atGrade ? { x: d.x, y: d.y, z: 0 } : d;

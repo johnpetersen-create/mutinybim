@@ -242,7 +242,7 @@ describe("ending a duct on the takeoff it was cut back to", () => {
     const before = m.head;
     // Beside an upright trunk the branch meets it at its own height, so nothing tilts.
     if (trunk === "level") {
-      expect(m.try(cut(m, "elbow"))).toMatch(/can't become an elbow: its branch leaves a little above or below the run's centreline, and meeting it there would tilt the branch\. Trim with closeWith: "cap"/);
+      expect(m.try(cut(m, "elbow"))).toMatch(/can't become an elbow: its branch leaves a little off the run's centreline, and meeting it there would tilt the branch\. Trim with closeWith: "cap"/);
       expect(m.head).toBe(before);
     } else m.try(cut(m, "elbow"));
     expect(m.slopes()["b-s1"]).toBe(0);
@@ -338,5 +338,34 @@ describe("joining a duct to one at another slope", () => {
         expect(Object.values(m.head.elements)).toContainEqual(expect.objectContaining({ fittingType: "elbow", angleDeg: 1.2 }));
       } else expect(why).toMatch(/^The run has to leave .+ straight out of it/);
     }
+  });
+  // A flexible duct's direction is the straight line between its ends, and it bends to meet what it joins.
+  describe.each([10, 20, 40])("with a flexible duct that drops %d mm over a metre", (drop) => {
+    const NECK: PartTypeDefinition = {
+      familyName: "Box", typeName: "Neck", category: "air_terminal", typeParams: [], typeValues: {}, instanceParams: [], tagFields: ["mark"], source: { kind: "builtin", libraryVersion: "test" },
+      geometry: [{ kind: "box", center: [0, 0, 150], size: [300, 300, 300] }], symbol: [{ kind: "rect", center: [0, 0], size: [300, 300] }],
+      connectors: [{ id: "neck", label: "Neck", domain: "duct", systemKind: "supply_air", shape: "round", diameter: 150, position: [-150, 0, 150], direction: [-1, 0, 0] }],
+    };
+    const flex = (): Model => {
+      const m = new Model();
+      m.duct("d", SMALL, [[0, 0, 3000], [4000, 0, 3000]]);
+      m.ok({ type: "place_part", partId: "g", typeId: "t:neck@1", partType: NECK, levelId: "L", position: { x: 5150, y: 0 }, offsetMm: 3000 - 150 - drop, mark: "G" });
+      m.ok({ type: "route_flex", segmentId: "fx", from: { elementId: "d-s1", port: "end" }, to: { partId: "g", connectorId: "neck" } });
+      return m;
+    };
+    it("joins it again after a disconnect", () => {
+      const m = flex();
+      m.ok({ type: "disconnect_run", elementId: "fx", port: "start" });
+      m.ok({ type: "connect_runs", a: { elementId: "d-s1", port: "end" }, b: { elementId: "fx", port: "start" } });
+      expect(m.run("d-s1").links.end).toEqual({ elementId: "fx", port: "start" });
+    });
+    it("goes on level from its loose end", () => {
+      const m = flex();
+      m.ok({ type: "disconnect_run", elementId: "fx", port: "end" });
+      const end = m.run("fx").end;
+      m.ok({ type: "route_run", idPrefix: "e", levelId: "L", domain: "duct", size: SMALL, elevationMm: end.z, system: { id: "sa", kind: "supply_air", name: "Supply" }, from: { kind: "run_end", elementId: "fx", port: "end" }, points: [{ x: end.x + 2000, y: end.y }] });
+      expect(m.run("fx").links.end).toEqual({ elementId: "e-s1", port: "start" });
+      expect(m.slopes()["e-s1"]).toBe(0);
+    });
   });
 });

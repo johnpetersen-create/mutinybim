@@ -997,7 +997,8 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
   if (!firstLeg || !lastLeg) refuse("invalid_value", "A route needs at least one straight piece");
   // An elbow right on the straight piece's open end the route starts on: the turn is between that piece and the first leg.
   const straightDot = straightJoinDot(cmd.domain);
-  const bendsAt = (anchor: Anchor, along: RunPoint, on: RunPoint): boolean => anchor.kind === "run_end" && slopeBendDeg(cmd.domain, along, on) !== null;
+  const bendsAt = (anchor: Anchor, along: RunPoint, on: RunPoint): boolean =>
+    anchor.kind === "run_end" && !(anchor.ref && isFlexRun(b.working[anchor.ref.elementId])) && slopeBendDeg(cmd.domain, along, on) !== null;
   const turnOn = allowsTurnAtStart(b.model, cmd) && start?.ref && (dot3(firstLeg, start.outward) < straightDot || bendsAt(start, start.outward, firstLeg)) ? start.ref : null;
   let turnAtStartDeg: number | null = null;
   if (turnOn && start) {
@@ -1410,12 +1411,15 @@ function straightJoinDot(domain: RunSegment["domain"]): number {
   return hasTurnLimit(domain) ? Math.cos(0.5 * Math.PI / 180) : 0.999;
 }
 
+const isFlexRun = (el: BimElement | undefined): boolean => el?.kind === "run_segment" && el.flex !== undefined;
+
 /** Steeper than any listed slope: only upright and nearly upright runs are. */
 const STEEP = Math.sin((80 * Math.PI) / 180);
 /**
  * The bend where an air run going along `a` is joined straight to one going on along `b`, when it's one a route makes with an elbow:
  * half a degree or more up, down or between leaning uprights. Null when they join straight. A small bend in plan stays a straight
- * joint, as it was before runs could take any slope: no two of the listed slopes are this near each other.
+ * joint, as it was before runs could take any slope: no two of the listed slopes are this near each other. Leave flexible runs out:
+ * they bend to meet what they join, and their direction is only the straight line between their ends.
  */
 function slopeBendDeg(domain: RunSegment["domain"], a: RunPoint, b: RunPoint): number | null {
   if (domain !== AIR_RUN_DOMAIN) return null;
@@ -1737,7 +1741,7 @@ function connectRuns(model: ModelState, cmd: Extract<RoutingCommand, { type: "co
   if (dot3(ia.direction, ib.direction) > -straightDot) refuse("unsupported_geometry", "Those ends don't face each other; route between them with an elbow", [a.id, c.id]);
   const run = (el: BimElement) => (el.kind === "run_segment" || el.kind === "run_fitting" ? el.domain : null);
   const [da, dc] = [run(a), run(c)];
-  const bend = da && dc ? slopeBendDeg(da, ia.direction, scale3(ib.direction, -1)) : null;
+  const bend = da && dc && !isFlexRun(a) && !isFlexRun(c) ? slopeBendDeg(da, ia.direction, scale3(ib.direction, -1)) : null;
   if (bend !== null) refuse("unsupported_geometry", `Those ends meet at a ${Math.round(bend * 10) / 10}° bend, which takes an elbow. Draw the two as one route, and it puts the elbow in`, [a.id, c.id]);
   const na = withLink(a, ra.port, rb);
   const nb = withLink(c, rb.port, ra);
