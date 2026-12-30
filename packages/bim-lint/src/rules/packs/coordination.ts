@@ -1,6 +1,6 @@
 import { assignedMaterialId, faceHoldsUp, forEachRingEdge, inspectPlanRings, planHostHoles, pointInOutline, portInfo, surfaceFaceRow, type PortRef, lineLikeOf, linkedCopyLine, wallRecessOf, pipeRow, tradeSizeEnvelope, wallBodyProfile, wallSpan, elementsOfKind, fineLengthText, hostVoidsOf, hostState, isAnalyticalStandIn, isOpeningAccessory, openingWrapOf, partFootprint, partIsSlab, partToWorld, organizationOf, phaseCoversOverlap, lengthText, sizeHeight, sizeWidth, unitSystemOf, SEATED_TOLERANCE_MM, type BimElement, type ElementId, type ModelState, type UnitSystem, type Vec2, type Wall, RECESS_MIN_WALL_MM, wallCutsOf } from "@permitzip/bim-kernel";
-import { castInHost, inBoreOf, isCastInPair, pastHost, seatOf } from "../../cast-in";
-import { facetDepthMm, growAabb, pointsInBand, sharedCentre, type Aabb, type Convex, type ConvexCorners, type P3, type PairMeasure } from "../../geometry/convex";
+import { castInHost, inBoreOf, isCastInPair, pastHost, pastSeat, seatOf } from "../../cast-in";
+import { facetDepthMm, growAabb, measurePair, pointsInBand, sharedCentre, type Aabb, type Convex, type ConvexCorners, type P3, type PairMeasure } from "../../geometry/convex";
 import { linkedFaceCrossing } from "../../geometry/linked-faces";
 import { extrusionFootprint, footprintArea, sharedFootprintArea, type Footprint } from "../../geometry/footprint-overlap";
 import { slabOpeningPieces, standsInOpening } from "../../geometry/slab-overlap";
@@ -685,17 +685,28 @@ function threadsShell(model: ModelState, run: BimElement | undefined, pieces: re
 /**
  * The sleeve cast into this wall or slab that a body stands in where it passes
  * it, if there is one. The sleeve has to go right through the host, and all of
- * the body there has to be in its bore.
+ * the body there has to be in its bore. In a wall with recesses, what is past
+ * the sleeve has to be clear of the wall too, or in another sleeve.
  */
 function castInSleeve(ctx: RuleContext, el: BimElement, body: BodyRecord, hostBody: BodyRecord, host: BimElement): ElementId | undefined {
   if (host.kind !== "wall" && host.kind !== "slab") return undefined;
+  const tol = ctx.config.tolerance_in * MM_PER_IN;
+  // Past its sleeve, a run can go into a wall again where a recess ends.
+  const recessed = host.kind === "wall" && wallCutsOf(ctx.model.elements, host).recesses.length > 0;
+  let first: ElementId | undefined;
+  let left = body.pieces();
   for (const near of ctx.obstaclesNear(body.box)) {
     const sleeve = near.elementId ? ctx.model.elements[near.elementId] : undefined;
     if (!sleeve || near.key === body.key || castInHost(sleeve) !== host.id) continue;
     // A sleeve can clear only the phases it actually protects.
     if (!phaseCoversOverlap(organizationOf(ctx.model), sleeve, el, host)) continue;
-    const seat = seatOf(near.pieces(), hostBody.pieces(), ctx.config.tolerance_in * MM_PER_IN);
-    if (seat && !("fault" in seat) && inBoreOf(body.pieces(), near.pieces(), seat)) return sleeve.id;
+    const seat = seatOf(near.pieces(), hostBody.pieces(), tol);
+    if (!seat || "fault" in seat || !inBoreOf(body.pieces(), near.pieces(), seat)) continue;
+    if (!recessed) return sleeve.id;
+    first ??= sleeve.id;
+    left = pastSeat(left, seat);
+    const rest = measurePair(left, hostBody.pieces(), 0);
+    if (rest.kind !== "overlap" || !exceedsTolerance(rest.depthMm, tol, hostBody.box)) return first;
   }
   return undefined;
 }
