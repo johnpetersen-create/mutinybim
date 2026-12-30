@@ -12,17 +12,18 @@ import { cfsMemberSchema, cfsSelectSchema, checkCfsMember, selectCfsSection, typ
 
 export const CFS_REVIEW =
   "A design aid, not a finding of compliance. It checks one simply supported lipped C-section to AISI S100-16 (reaffirmed 2020) with Supplement 2 by the Effective Width Method. Compare the loads, material, bracing and results with the project's own calculations before relying on them.";
+const DIRECT_REVIEW = CFS_REVIEW.replace("by the Effective Width Method", "by the Direct Strength Method where a check says so and by the Effective Width Method elsewhere, with elastic buckling stresses read from a catalog or stated");
 export const CFS_NOT_CHECKED =
   "Not checked: twist together with an axial load or with bending both ways unless twist.combined asks for it, what stands behind the stated bracing, fire, corrosion, and connections. More spans, built-up members, headers, track, uplift, shear walls and strap-braced walls are their own calculations.";
 
-const NOT_CHECKED_ISSUES: CalcIssue[] = [CFS_REVIEW, CFS_NOT_CHECKED].map((message) => ({ severity: "info", message, cite: [] }));
+const notChecked = (direct: unknown): CalcIssue[] => [direct ? DIRECT_REVIEW : CFS_REVIEW, CFS_NOT_CHECKED].map((message) => ({ severity: "info", message, cite: [] }));
 
 export function runCfsMember(input: z.output<typeof cfsMemberSchema>): CalcOutput<CfsMemberResult | null> {
   const r = checkCfsMember(input);
   if ("refused" in r) {
     return {
       values: [{ key: "passes", label: "Every check made is within its limit", value: false, unit: null, cite: [] }, { key: "status", label: "Status", value: "not checked", unit: null, cite: [] }],
-      steps: [], issues: [...NOT_CHECKED_ISSUES, { severity: "error", message: r.refused, cite: [] }], detail: null,
+      steps: [], issues: [...notChecked(input.directStrength), { severity: "error", message: r.refused, cite: [] }], detail: null,
     };
   }
   const all = citeChecks(r.checks, cite);
@@ -42,7 +43,7 @@ export function runCfsMember(input: z.output<typeof cfsMemberSchema>): CalcOutpu
     values,
     steps: r.checks.map((c) => ({ label: c.label, detail: `${c.ratio === null ? "not checked" : c.ratio.toFixed(3)}. ${c.how}`, cite: cite(c.clause) })),
     issues: [
-      ...NOT_CHECKED_ISSUES,
+      ...notChecked(input.directStrength),
       ...(r.shape.basis.lip === "convention" ? [{ severity: "info" as const, message: "The lip and bend radius are the trade's usual ones for this designation. Compare them with the supplier's.", cite: [] }] : []),
       ...cautions(r.checks),
       ...r.checks.flatMap((c): CalcIssue[] => (c.status === "over" ? [{ severity: "error", message: `${c.label} is at ${(c.ratio ?? 0).toFixed(2)}.`, cite: cite(c.clause) }] : c.status === "ok" ? [] : [{ severity: "warning", message: `${c.label} is not checked. ${c.how}`, cite: cite(c.clause) }])),
@@ -60,8 +61,8 @@ const MEMBER_EXAMPLE: CfsMemberInput = {
 };
 
 export const CFS_MEMBER_CALC = defineCalc({
-  id: "struct.cfs_member", version: "1.5.0", domain: "struct", title: "Cold-formed steel member (AISI S100-16)",
-  summary: "One lipped C-section stud, joist, rafter or header as a simply supported member: compression or tension, strong-axis bending, shear, their combinations, the web and the axial load at each end, a load at one place, and deflection. Local, distortional and global buckling are each worked out, with or without web punchouts. On request: weak-axis bending and both ways at once, twist from load off the shear center, sheathing that braces the stud, and strength from cold work. ASD or LRFD. The engineer states the loads, material and bracing with their sources.",
+  id: "struct.cfs_member", version: "1.6.0", domain: "struct", title: "Cold-formed steel member (AISI S100-16)",
+  summary: "One lipped C-section stud, joist, rafter or header as a simply supported member: compression or tension, strong-axis bending, shear, their combinations, the web and the axial load at each end, a load at one place, and deflection. Local, distortional and global buckling are each worked out, with or without web punchouts. On request: the Direct Strength Method in place of the Effective Width Method, weak-axis bending and both ways at once, twist from load off the shear center, sheathing that braces the stud, and strength from cold work. ASD or LRFD. The engineer states the loads, material and bracing with their sources.",
   codeFamily: null, needsModel: false, input: cfsMemberSchema, example: MEMBER_EXAMPLE, run: (input) => runCfsMember(input),
 });
 
@@ -72,8 +73,8 @@ const SELECT_EXAMPLE: CfsSelectInput = {
 };
 
 export const CFS_SELECT_CALC = defineCalc({
-  id: "struct.cfs_select", version: "1.5.0", domain: "struct", title: "Choose a cold-formed steel section (AISI S100-16)",
-  summary: "Checks a stated list of lipped C-sections with struct.cfs_member and lists them lightest first, each with its governing check or the reason it was rejected. It proposes. It never changes the model or treats an unverified product as available.",
+  id: "struct.cfs_select", version: "1.7.0", domain: "struct", title: "Choose a cold-formed steel section (AISI S100-16)",
+  summary: "Checks a stated list of lipped C-sections, or of a maker's products of them, with struct.cfs_member and lists them lightest first, each with its governing check or the reason it was rejected. A stated roll former rejects what it can't make. It proposes. It never changes the model or treats an unverified product as available.",
   codeFamily: null, needsModel: false, input: cfsSelectSchema, example: SELECT_EXAMPLE,
   run: (input): CalcOutput<readonly CfsCandidate[]> => {
     const rows = selectCfsSection(input);
@@ -84,7 +85,7 @@ export const CFS_SELECT_CALC = defineCalc({
         { key: "fits", label: "Sections that fit", value: rows.filter((r) => r.verdict === "fits").length, unit: "1", cite: cite("Chapters E to H") },
       ],
       steps: rows.map((r) => ({ label: r.designation, detail: `${r.verdict}${r.worst === null ? "" : `, ${r.worst.toFixed(3)} (${r.governs})`}. ${r.reason}`, cite: [] })),
-      issues: [...NOT_CHECKED_ISSUES, ...rows.flatMap((r): CalcIssue[] => (r.verdict === "fits" && r.caution ? [{ severity: "warning", message: `${r.designation}: ${r.caution}`, cite: [] }] : [])), ...(best ? [] : [{ severity: "error" as const, message: "No stated section fits.", cite: [] }])],
+      issues: [...notChecked(input.member.directStrength), ...rows.flatMap((r): CalcIssue[] => (r.verdict === "fits" && r.caution ? [{ severity: "warning", message: `${r.designation}: ${r.caution}`, cite: [] }] : [])), ...(best ? [] : [{ severity: "error" as const, message: "No stated section fits.", cite: [] }])],
       detail: rows,
     };
   },

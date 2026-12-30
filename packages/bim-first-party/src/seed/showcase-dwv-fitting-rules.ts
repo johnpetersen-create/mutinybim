@@ -42,7 +42,7 @@ export function showcaseDwvFittingRuleRuns(): readonly Command[] {
   const system = { id: DWV_RULES_SYSTEM, kind: "sanitary" as const, name: "Fitting rules demo" };
   const base = { levelId: "L1", domain: "pipe" as const, system };
   const gap = { ...base, type: "route_run" as const, size: pvc(2), slopeInPerFt: 0.25 };
-  const at = (x: number) => pt(X0 + x, Y0 + 1880);
+  const at = (x: number, y: number) => pt(X0 + x, Y0 + y);
   return [
     { type: "route_run", ...base, idPrefix: DWV_RULES_TRUNK, size: pvc(3), elevationMm: 1000, slopeInPerFt: 0.25, points: [pt(X0, Y0), pt(X0 + 3000, Y0), pt(X0 + 3000, Y0 + 1700)] },
     { type: "route_run", ...base, idPrefix: DWV_RULES_WYE, size: pvc(2), from: { kind: "run_branch", segmentId: `${DWV_RULES_TRUNK}-s1`, angleDeg: 45 }, points: [pt(X0 + 1200, Y0), pt(X0 + 200, Y0 - 1000)] },
@@ -50,10 +50,10 @@ export function showcaseDwvFittingRuleRuns(): readonly Command[] {
     { type: "route_run", ...base, idPrefix: "p001-dwv-foot", size: pvc(1.5), from: { kind: "run_end", elementId: `${DWV_RULES_SHORT_STUB}-s2`, port: "end" }, turnAtStart: true, slopeInPerFt: 0.25, flow: "with_points", points: [pt(X0 + 2850, Y0 - 1200)] },
     { type: "route_run", ...base, idPrefix: DWV_RULES_BRANCH, size: pvc(2), from: { kind: "run_branch", segmentId: `${DWV_RULES_TRUNK}-s1` }, points: [pt(X0 + 2550, Y0), pt(X0 + 2550, Y0 + 1500), pt(X0 + 1000, Y0 + 1500)] },
     { type: "resize_stretch", idPrefix: DWV_RULES_RESIZE, segmentIds: [`${DWV_RULES_TRUNK}-s1`, `${DWV_RULES_TRUNK}-s2`], size: pvc(6), slideHosted: true },
-    // Two existing ends, 2400 mm apart with 50 mm of fall between them.
-    { ...gap, idPrefix: "p001-dwv-high", elevationMm: 1010, points: [at(0), at(480)] },
-    { ...gap, idPrefix: "p001-dwv-low", elevationMm: 950, points: [at(2880), at(3360)] },
-    { ...gap, idPrefix: "p001-dwv-join", from: { kind: "run_end", elementId: "p001-dwv-high-s1", port: "end" }, to: { kind: "run_end", elementId: "p001-dwv-low-s1", port: "start" }, points: [] },
+    // Two fixed ends. At 1 in 48 the two legs fall 10 mm and 40 mm.
+    { ...gap, idPrefix: "p001-dwv-high", elevationMm: 1010, points: [at(480, 920), at(480, 1400)] },
+    { ...gap, idPrefix: "p001-dwv-low", elevationMm: 950, points: [at(2400, 1880), at(2880, 1880)] },
+    { ...gap, idPrefix: "p001-dwv-join", from: { kind: "run_end", elementId: "p001-dwv-high-s1", port: "end" }, to: { kind: "run_end", elementId: "p001-dwv-low-s1", port: "start" }, points: [at(480, 1880)] },
     // A 3" drain at 1/8" per ft, the least IPC Table 704.1 allows for it (#279).
     { type: "route_run", ...base, idPrefix: "p001-dwv-least", size: pvc(3), elevationMm: 1000, slopeInPerFt: 0.125, points: [pt(X0, Y0 - 1500), pt(X0 + 2400, Y0 - 1500)] },
     // 4. A cast iron stretch inside a PVC drain, each end joined by a named transition coupling.
@@ -78,10 +78,11 @@ export function showcaseDwvFittingRuleSheet(model: ModelState): readonly Command
   return [
     { type: "create_group", groupId: DWV_RULES_GROUP, name: "P-001 Sanitary Fitting Rules", description: "The wye, the short stub and the resized drain, shown only on P-001.", defaultVisibility: "hide" },
     { type: "assign_elements_to_group", ids, groupId: DWV_RULES_GROUP },
-    // IPC 708.1.4: each of the two 90° turns in a horizontal drain gets a cleanout just past it.
+    // IPC 708.1.4: each of the three 90° turns in a horizontal drain gets a cleanout just past it.
     { type: "place_run_accessory", accessoryId: "p001-dwv-co-trunk", segmentId: `${DWV_RULES_TRUNK}-s2`, atMm: 760, family: "dwv.cleanout_wye" },
     { type: "place_run_accessory", accessoryId: "p001-dwv-co-branch", segmentId: `${DWV_RULES_BRANCH}-s2`, atMm: 500, family: "dwv.cleanout_wye" },
-    { type: "assign_elements_to_group", ids: ["p001-dwv-co-trunk", "p001-dwv-co-branch"], groupId: DWV_RULES_GROUP },
+    { type: "place_run_accessory", accessoryId: "p001-dwv-co-join", segmentId: "p001-dwv-join-s2", atMm: 760, family: "dwv.cleanout_wye" },
+    { type: "assign_elements_to_group", ids: ["p001-dwv-co-trunk", "p001-dwv-co-branch", "p001-dwv-co-join"], groupId: DWV_RULES_GROUP },
     {
       type: "create_text_note", itemId: "note-p001-signed-fall", ownerId: "sheet-p001",
       at: { x: 45, y: 176 }, width: 340,
@@ -103,7 +104,7 @@ export function showcaseDwvFittingRuleSheet(model: ModelState): readonly Command
         { runs: [{ text: "2. SHORT STUB (CLOSE-NIPPLE LEG). The 1-1/2\" pipe at the lower right turns down 3 1/2\" from its start. This 90 mm stub leaves room for its elbow. At the foot, turnAtStart fits the sweep directly on the drop. The 960 mm outlet falls 20 mm. Vent a trap arm before it drops. Pipe may be shorter than the model's 5 15/16\" shortest straight piece, down to one pipe diameter, when the fittings at its ends fit. Duct and 6\" and larger pipe keep the model's limit." }] },
         { runs: [{ text: "3. RESIZE WITH A BRANCH BESIDE THE ELBOW. The drain was drawn 3\" and resized to 6\" (routes.resize with slideHosted: true). At 6\" the elbow and the branch fitting are longer and would overlap, so the fitting slid toward the start of the pipe by the least it needed and its branch followed. Without slideHosted the resize is refused and names the fitting, the direction and the distance." }] },
         { runs: [{ text: "4. MATERIAL CHANGE. The 3\" drain in the middle of the view is PVC with a cast iron stretch, joined by a no-hub transition coupling at each end (routes.resize with transition: { family: \"dwv.transition_coupling\" }). The router never picks a material-change fitting for you: without one named, the edit is refused. It was drawn 2\" and resized to 3\" in one edit with keepMaterial: true, so each piece kept its material. Check the coupling listing and the pipe standards for both materials." }] },
-        { runs: [{ text: "5. The top pipe spans two open ends, falling 50 mm in 2400 mm. See dwv-fitting-rules and dwv-material-transition. The bottom 3\" pipe falls 1/8\" per ft, the least IPC Table 704.1 allows. See drain-least-slope." }] },
+        { runs: [{ text: "5. The top pipe joins two fixed ends through a bend. It falls 50 mm over 480 + 1920 mm. See dwv-fitting-rules and dwv-material-transition. The bottom 3\" pipe falls 1/8\" per ft, the least IPC Table 704.1 allows. See drain-least-slope." }] },
       ],
     },
     {

@@ -1,5 +1,6 @@
 import { connectionTypeOfLoadPoint, connectionTypeTrade, loadPointLabel, type BimElement, type LoadRecord } from "@permitzip/bim-kernel";
 import { electricalFieldsOf } from "../catalog/connection-fields";
+import { supplyStandardOf } from "../catalog/supply-standard";
 import { clip, LOAD_RULE_FIX, loadRuleAt, type RuleDef } from "@permitzip/bim-lint";
 import { distributionOf, loadRefusal } from "../connections/systems";
 
@@ -26,7 +27,7 @@ export const loadVoltageRules: readonly RuleDef[] = [
       if (source?.kind !== "part") return;
       const dist = distributionOf(els, source);
       if (!dist) return;
-      const why = loadRefusal(loadPointLabel(els, el), { connector: "load", voltage: electricalFieldsOf(ct).voltage, poles: ct.poles }, dist.name, dist.system);
+      const why = loadRefusal(loadPointLabel(els, el), { connector: "load", voltage: electricalFieldsOf(ct).voltage, poles: ct.poles }, dist.name, dist.system, supplyStandardOf(els));
       if (!why) return;
       ctx.emit({
         rule: "load-voltage-mismatch",

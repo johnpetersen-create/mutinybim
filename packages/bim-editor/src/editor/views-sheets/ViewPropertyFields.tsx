@@ -8,6 +8,7 @@ import {
   LAYER_JOINT_MAX_SCALE,
   SURFACE_COLORS,
   VISUAL_STYLES,
+  activeCategoryRegistry,
   disciplineLabel,
   fillsFaces,
   graphicsProfiles,
@@ -122,7 +123,9 @@ export type QuickProps = Partial<
     | 'showClearanceOutlines'
     | 'showClearanceLabels'
     | 'hideDeviceMarks'
+    | 'partMarkFilter'
     | 'typeMarkFallback'
+    | 'hideUnplacedMarks'
     | 'embeddedBeyond'
     | 'hiddenDraftingCategories'
     | 'showHiddenLines'
@@ -731,6 +734,14 @@ export function HeightRangeFields({
   )
 }
 
+/** The parts a view's mark filter names, in words: "Plumbing parts", or the view's own discipline before one is set. */
+function partMarkFilterText(props: ViewProps): string {
+  const { disciplines = props.partMarkFilter == null && props.discipline ? [props.discipline] : [], categories = [] } = props.partMarkFilter ?? {}
+  const trades = disciplines.map((d) => disciplineLabel(d)).join(' and ')
+  const kinds = categories.map((id) => activeCategoryRegistry().get(id)?.label ?? id).join(', ')
+  return [trades && `${trades} parts`, kinds && (trades ? `in ${kinds}` : kinds)].filter(Boolean).join(' ')
+}
+
 /** Shared annotation toggles (clearance labels and repetitive device marks) used by ViewPropertiesPanel and ViewTemplateSection. */
 export function AnnotationsFields({
   showDeviceMarks = true,
@@ -795,6 +806,23 @@ export function AnnotationsFields({
           </FieldContent>
         </Field>
       )}
+      {showDeviceMarks && (props.partMarkFilter != null || props.discipline !== undefined) && (
+        <Field orientation="horizontal">
+          <Checkbox
+            id={`${idPrefix}-part-mark-filter`}
+            checked={props.partMarkFilter != null}
+            disabled={!canEdit}
+            data-testid={`${idPrefix}-part-mark-filter`}
+            onCheckedChange={(v) => setQuick({ partMarkFilter: v === true && props.discipline !== undefined ? { disciplines: [props.discipline] } : null }, v === true ? 'mark only this discipline' : 'mark every part')}
+          />
+          <FieldContent>
+            <FieldLabel htmlFor={`${idPrefix}-part-mark-filter`} className="font-normal">
+              Mark only {partMarkFilterText(props)}
+            </FieldLabel>
+            <FieldDescription className="text-xs">Other parts still draw, without their automatic marks. Placed tags stay.</FieldDescription>
+          </FieldContent>
+        </Field>
+      )}
       {showDeviceMarks && (
         <Field orientation="horizontal">
           <Checkbox
@@ -809,6 +837,23 @@ export function AnnotationsFields({
               Leave blank marks blank
             </FieldLabel>
             <FieldDescription className="text-xs">A part with no mark of its own prints none, instead of its type mark.</FieldDescription>
+          </FieldContent>
+        </Field>
+      )}
+      {showDeviceMarks && (
+        <Field orientation="horizontal">
+          <Checkbox
+            id={`${idPrefix}-hide-unplaced-marks`}
+            checked={props.hideUnplacedMarks === true}
+            disabled={!canEdit}
+            data-testid={`${idPrefix}-hide-unplaced-marks`}
+            onCheckedChange={(v) => setQuick({ hideUnplacedMarks: v === true }, v === true ? 'hide unplaced section and elevation marks' : 'show unplaced section and elevation marks')}
+          />
+          <FieldContent>
+            <FieldLabel htmlFor={`${idPrefix}-hide-unplaced-marks`} className="font-normal">
+              Hide unplaced section &amp; elevation marks
+            </FieldLabel>
+            <FieldDescription className="text-xs">Hides section and elevation marks on this plan for views that are not placed on a sheet.</FieldDescription>
           </FieldContent>
         </Field>
       )}

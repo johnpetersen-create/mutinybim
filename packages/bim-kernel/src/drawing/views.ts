@@ -55,7 +55,7 @@ import { evaluateChart } from "../charts/evaluate";
 import type { ChartReads } from "../charts/contract";
 import { chartReadsChange, chartViewPrimitives } from "../charts/view";
 import { figureFrame, figurePrimitives, type SheetImage } from "../annotation/figures";
-import { layoutMarkupLabels, markupBounds, markupTouchesPolygon, markupToPrimitives, type MarkupLabel } from "../annotation/markups";
+import { layoutMarkupLabels, markupBounds, markupTouchesPolygon, markupToPrimitives, projectMarkupToPaper, type MarkupLabel } from "../annotation/markups";
 import { DOCUMENT_ZONE, GLOBAL_LEVEL, partitionOf } from "../partition";
 import { drawingCaps, withDrawingCapitals } from "../annotation/drawing-caps";
 import { organizationOf, displayContextOf, resolveTextStyle, type DisplayResolver } from "../organization/model";
@@ -279,6 +279,7 @@ export function paperToModel(frame: ViewFrame, p: Vec2): Vec2 {
 
 
 interface Painter extends AnnotationWindow {
+  readonly missingPlanParts?: string[];
   readonly prims: Primitive[];
   /** Filled surfaces and poche, printed under the view's linework. */
   readonly fills: Primitive[];
@@ -590,7 +591,7 @@ export function planKeyHidden(model: Pick<ModelState, "elements">, view: Pick<Vi
 
 /** An element's tone: its category's halftone where the view sets one, otherwise by the view's discipline. */
 function toneFor(model: ModelState, view: ViewElement, el: BimElement): Tone {
-  return lookTone(elementLook(model, view, el), disciplineTone(view, el));
+  return lookTone(elementLook(model, view, el), disciplineTone(model.elements, view, el));
 }
 
 /**
@@ -753,11 +754,11 @@ function planVisibility(model: ModelState, rawView: ViewElement, listed?: PlanLi
 /** Resolve phase, group, category and discipline tone once per plan traversal. */
 export function planToneResolver(model: ModelState, view: ViewElement): (el: BimElement) => "ink" | "halftone" {
   const shownAs = organizationDisplay(model, view);
-  return el => planElementTone(view, el, elementLook(model, view, el), shownAs(el).halftone);
+  return el => planElementTone(model, view, el, elementLook(model, view, el), shownAs(el).halftone);
 }
 
-function planElementTone(view: ViewElement, el: BimElement, look: ReturnType<typeof elementLook>, halftone: boolean): "ink" | "halftone" {
-  return halftone ? "halftone" : lookTone(look, disciplineTone(view, el));
+function planElementTone(model: ModelState, view: ViewElement, el: BimElement, look: ReturnType<typeof elementLook>, halftone: boolean): "ink" | "halftone" {
+  return halftone ? "halftone" : lookTone(look, disciplineTone(model.elements, view, el));
 }
 
 /** Margin around the window for the quick reject, so ducts and labels straddling the crop edge still draw (and clip). */
@@ -1202,6 +1203,15 @@ function partMarksShown(view: ViewElement): boolean {
   return generatedTagsShown(view) && categoryLook(view, "part_marks").visible;
 }
 
+/** Which parts the view marks on its own (`partMarkFilter`): the discipline test is the one that greys background trades. */
+function partMarkedIn(model: ModelState, view: ViewElement): (part: PartInstance) => boolean {
+  const { disciplines, categories } = view.props?.partMarkFilter ?? {};
+  if (!disciplines && !categories) return () => true;
+  return (part) =>
+    (!disciplines || disciplineListCovers(disciplines, partitionOf(part).discipline)) &&
+    (!categories || elementCategoryChain(model.elements, part).some((id) => categories.includes(id)));
+}
+
 function spaceLabelsShown(view: ViewElement): boolean {
   return generatedTagsShown(view) && categoryLook(view, "space_labels").visible;
 }
@@ -1329,6 +1339,7 @@ function drawPlan(
   const tagsShown = generatedTagsShown(view);
   const runsLabeled = runLabelsShown(view);
   const marksShown = partMarksShown(view);
+  const marked = partMarkedIn(model, view);
   const spacesLabeled = spaceLabelsShown(view);
   const openingTagsShown = openingMarksShown(view);
   // An element tagged in this view shows its tag, not the plan's own size label as well.
@@ -1476,7 +1487,7 @@ function drawPlan(
         textIn(p, at, text, size, anchor ?? "middle", dp.tone, style);
       const partType = model.elements[dp.el.typeId];
       const isRepetitiveDevice = partType?.kind === "part_type" && isRepetitiveDevicePartCategory(partType.definition.category);
-      const showPartMark = marksShown && partAnchorVisible(p, dp.el.position) && !taggedHere.has(dp.el.id) && !(view.props?.hideDeviceMarks === true && isRepetitiveDevice);
+      const showPartMark = marksShown && partAnchorVisible(p, dp.el.position) && !taggedHere.has(dp.el.id) && !(view.props?.hideDeviceMarks === true && isRepetitiveDevice) && marked(dp.el);
       drawPartSymbol(
         model,
         dp.el,
@@ -1489,6 +1500,7 @@ function drawPlan(
           symbolScale: symScale,
           resolvedPlan: dp.resolved,
           noHiddenLines: p.noHiddenLines,
+          missingPlanParts: p.missingPlanParts,
           showMark: showPartMark,
           typeMarkFallback: view.props?.typeMarkFallback,
           markFits: (at, text, size, width) => textFits(p, at, text, size, "middle", width),
@@ -1579,7 +1591,7 @@ function drawPlan(
     if (el.kind !== "part") return false;
     const t = model.elements[el.typeId];
     const displayMark = autoPartMark(model, el, view.props?.typeMarkFallback);
-    if (marksShown && Boolean(displayMark) && !taggedHere.has(el.id)) return true;
+    if (marksShown && Boolean(displayMark) && !taggedHere.has(el.id) && marked(el)) return true;
     return view.props?.showClearanceOutlines !== false && t?.kind === "part_type" && (t.definition.clearances?.length ?? 0) > 0;
   });
   if (hasPartLabels) {
@@ -1624,7 +1636,7 @@ function drawPlan(
     if (excluded && !isUnderlayBelow) continue;
     const shown = shownAs(el);
     if (!shown.visible) continue;
-    const baseTone = planElementTone(view, el, look, shown.halftone);
+    const baseTone = planElementTone(model, view, el, look, shown.halftone);
     const tone: Tone = isUnderlayBelow ? "screened" : baseTone;
     p.dash = shown.dashed ? PHASE_DASH : patternDash(look);
     const category = elementViewCategory(model.elements, el);
@@ -2045,7 +2057,9 @@ function drawPlan(
     const solid = elementSolid(model, el, reached.get(el.id) ?? floor, "display", graphicsCtx.standing, detailFor(model, view, el, display));
     if (!solid) continue;
     const cutAway = solid.role === BUILDING_ROLE;
-    solids.set(el.id, solid);
+    // Only surface ink looks the full solid up again. Let hidden-line plans
+    // release each mesh as soon as its projected faces and height are known.
+    if (inks) solids.set(el.id, solid);
     const projectedFaces = projectSolidFaces(inks ? solidInFinishes(solid) : solid, cutAway ? cutProjector : projector);
     if (projectedFaces.length === 0) {
       // Wholly beyond the cut: it hides nothing. Its own linework keeps its own height, so services above it still hide it.
@@ -2056,11 +2070,12 @@ function drawPlan(
     let nearest = -Infinity;
     for (const f of projectedFaces) {
       if (!inks?.seeThrough(f)) index.add(f);
-      faces.push(f);
+      // The index keeps every occluder. Only fills and run masks need a second list.
+      if (inks || maskedRunOwners.has(f.owner)) faces.push(f);
       for (const q of f.poly) nearest = Math.max(nearest, q.near);
     }
     top.set(el.id, nearest);
-    tones.set(el.id, shownAs(el).halftone ? "halftone" : toneFor(model, view, el));
+    if (inks) tones.set(el.id, shownAs(el).halftone ? "halftone" : toneFor(model, view, el));
   }
   if (inks) fillFaces(p, facesInSight(faces, inks.seeThrough), inks.ink, (o) => tones.get(o) ?? "ink");
   if (!drawsEdges(style)) {
@@ -2088,9 +2103,8 @@ function drawPlan(
   // In hidden-line floor plans, opaque white interior masks for double-line overhead runs & fittings
   // paint inline over walls, cut poché, room labels, grids, and lower furniture before the run's own ink outlines draw on top.
   if (hidesEdges(style) && !fillsFaces(style) && !ceiling && maskedRunOwners.size > 0) {
-    const runFaces = faces.filter((f) => maskedRunOwners.has(f.owner));
     const masks: ModelBox[] = [];
-    for (const f of runFaces) {
+    for (const f of faces) {
       const poly = f.poly.map((q) => ({ x: q.u, y: q.v }));
       for (const piece of clipFillToPainter(p, poly)) {
         const points = piece.map((q) => p.toPaper(q));
@@ -2293,15 +2307,16 @@ function drawPlanConnections(
   firstPartIdx: number,
 ): void {
   const marksShown = partMarksShown(view);
+  const marked = partMarkedIn(model, view);
   const symScale = view.props?.symbolScale ?? 1;
   for (const copy of typicalCopiesOf(model, shownParts.values())) {
     const look = elementLook(model, view, copy);
-    const tone = lookTone(look, disciplineTone(view, copy));
+    const tone = lookTone(look, disciplineTone(model.elements, view, copy));
     drawing(p, { elementId: copy.id });
     drawPartSymbol(model, copy, (a, b, pen) => lineIn(p, a, b, pen, tone), (at, text, size, anchor, style) => textIn(p, at, text, size, anchor ?? "middle", tone, style), look.planSymbol, display.detail, {
       scale: p.scale,
       symbolScale: symScale,
-      showMark: marksShown,
+      showMark: marksShown && marked(copy),
       typeMarkFallback: view.props?.typeMarkFallback,
       fill: (pts, grey) => {
         for (const piece of clipFillToPainter(p, pts)) {
@@ -2957,7 +2972,7 @@ function drawSpaceLabels(model: ModelState, view: ViewElement, p: Painter, shown
     const rs = resolveTextStyle(model, "space_label");
     const positioned = spaceLabelLines(model, space, anchor, p.scale, p.page.turnDeg);
     if (positioned.length === 0) continue;
-    const spaceTone = planElementTone(view, space, look, shown.halftone);
+    const spaceTone = planElementTone(model, view, space, look, shown.halftone);
     const styleObj = rs
       ? { bold: rs.bold, italic: rs.italic, fontFamily: rs.fontFamily, mask: rs.mask ?? true, color: rs.color }
       : { mask: true };
@@ -4358,7 +4373,7 @@ function drawItemsInModelBody(p: Painter, items: readonly DrawingItem[], model: 
       if (host) {
         if (host.kind === "space" || host.kind === "room") {
           const roomLook = categoryLook(view, "rooms");
-          if (roomLook.halftone === true || disciplineTone(view, host) === "halftone") makeHalftone = true;
+          if (roomLook.halftone === true || disciplineTone(model.elements, view, host) === "halftone") makeHalftone = true;
         } else if (toneFor(model, shown, host) === "halftone") {
           makeHalftone = true;
         }
@@ -4416,7 +4431,7 @@ function keepUnclipped(p: Painter, before: Primitive, after: Primitive): Primiti
 function drawItemInModel(p: Painter, item: DrawingItem, a: Vec2, b: Vec2 | undefined, ctx: AnnotationDrawContext, window: { min: Vec2; max: Vec2 }, model: ModelState, profile: GraphicsProfile | null = null): void {
   const drawnDetail: Primitive[] = [];
   if (drawDetailItem({ unitSystem: unitSystemOf(model), toPaper: p.toPaper, scale: p.scale, prims: drawnDetail, ...(profile ? { patternMm: profile.patternMm } : {}) }, item)) {
-    inkDrawingLines(drawnDetail, 0, item.lineStyle);
+    if (item.shape !== "region") inkDrawingLines(drawnDetail, 0, item.lineStyle);
     for (const prim of drawnDetail) {
       if (prim.kind === "line") {
         const clipped = clipSegment(prim.a, prim.b, window.min, window.max);
@@ -4622,10 +4637,11 @@ export function drawView(
   unresolvedMarks?: UnresolvedPartMark[],
   noHiddenLines = false,
   traceSources = false,
+  missingPlanParts?: string[],
 ): DrawnView {
   const view = resolveViewElement(model.elements, rawView);
   // A print carries the linked elements its dimensions name: they resolve from those, not only the page's loaded links.
-  return withLinkedReferenceModels(linkedAnchorModelsOf(backgrounds), () => drawViewBody(prims, tags, model, view, frame, backgrounds, blocks, clipRegions, linked3d, images, unresolvedMarks, noHiddenLines, traceSources));
+  return withLinkedReferenceModels(linkedAnchorModelsOf(backgrounds), () => drawViewBody(prims, tags, model, view, frame, backgrounds, blocks, clipRegions, linked3d, images, unresolvedMarks, noHiddenLines, traceSources, missingPlanParts));
 }
 
 /** Paper mm the site imagery credit line sits in from the crop's lower-left corner. */
@@ -4708,13 +4724,14 @@ function drawViewBody(
   unresolvedMarks?: UnresolvedPartMark[],
   noHiddenLines = false,
   traceSources = false,
+  missingPlanParts?: string[],
 ): DrawnView {
   const trace: SourceTrace | undefined = traceSources ? {} : undefined;
   const body: Primitive[] = trace ? tracedList(trace) : [];
   const fills: Primitive[] = trace ? tracedList(trace) : [];
   const planJunctions: Vec2[] = [];
   const unclipped = new Set<Primitive>();
-  const p: Painter = { ...painter(body, fills, tags, frame, view, viewCropAndWindow(model, view).crop, blocks, unclipped, trace), noHiddenLines };
+  const p: Painter = { ...painter(body, fills, tags, frame, view, viewCropAndWindow(model, view).crop, blocks, unclipped, trace), noHiddenLines, missingPlanParts };
   const display = displayOf(model, view);
   const shouldClipModel =
     clipRegions !== undefined &&
@@ -5212,6 +5229,10 @@ function sheetReads(model: ModelState, sheetId: string, includeMarkups: boolean)
     if (named) couldName.add(named);
     for (const v of index.views) if (isPlanType(v) && marks(v, cut)) couldName.add(v.id);
   }
+  for (const plan of plans) {
+    if (resolveViewElement(model.elements, plan).props?.hideUnplacedMarks !== true) continue;
+    for (const v of index.views) if (isCutType(v) && marks(plan, v)) couldName.add(v.id);
+  }
   const levelIds = new Set<string>(modelLevels(model).filter((l) => levels.has(l.name)).map((l) => l.id));
   return {
     includeMarkups, anything, owned, levels, levelIds, allLevels, allDisciplines, drawnPlanViews, offLevel, sheetList, cutMaterials, charts,
@@ -5242,7 +5263,7 @@ function ruleFrom(reads: SheetReads): SheetRule {
     // Something new drawn on this sheet or in one of its views, or an incoming callout pointing at one of its views.
     if (el.kind === "drawing_item") return owned.has(el.ownerId) || (el.shape === "callout" && !!el.callout?.viewId && owned.has(el.callout.viewId));
     if (el.kind === "viewport") return owned.has(el.sheetId) || referenced.has(el.viewId) || reads.couldName.has(el.viewId);
-    if (el.kind === "sheet") return reads.sheetList || referenced.size > 0;
+    if (el.kind === "sheet") return reads.sheetList || referenced.size > 0 || reads.couldName.size > 0;
     if (el.kind === "view") {
       if (referenced.has(elementId) || reads.hostViews.has(elementId)) return true;
       return isCutType(el) ? plans.some((plan) => marks(plan, el)) : isPlanType(el) && cuts.some((cut) => marks(el, cut));
@@ -5501,13 +5522,14 @@ function buildPrintableSheetSceneUncached(model: ModelState, sheetId: string, op
   const viewportObstacles: SheetObstacleRect[] = [];
   const clipRegions: Record<string, SheetClipRegion> = {};
   const unresolvedPartMarks: UnresolvedPartMark[] = [];
+  const missingPlanParts: string[] = [];
   for (const { viewport, view, number } of sheetViewports(model, sheet)) {
     const frame = frameForViewport(model, viewport, view);
     const firstPrim = prims.length;
     const firstTag = tags.length;
     const firstBlock = blocks.length;
     const firstImage = images.length;
-    const drawn = drawView(prims, tags, model, view, frame, opts.backgrounds?.[view.id] ?? [], blocks, clipRegions, opts.linked3d ?? [], images, unresolvedPartMarks, opts[withoutHiddenLines], opts.traceSources);
+    const drawn = drawView(prims, tags, model, view, frame, opts.backgrounds?.[view.id] ?? [], blocks, clipRegions, opts.linked3d ?? [], images, unresolvedPartMarks, opts[withoutHiddenLines], opts.traceSources, missingPlanParts);
     if (opts.traceSources) {
       addSource(prims, firstPrim, { viewportId: viewport.id });
       blocks.push(...blocks.splice(firstBlock).map((b) => ({ ...b, viewportId: viewport.id })));
@@ -5584,6 +5606,7 @@ function buildPrintableSheetSceneUncached(model: ModelState, sheetId: string, op
       ...(drawn.codeSlot ? { codeSlot: drawn.codeSlot } : {}),
       ...(drawn.fits.length > 0 ? { titleBlockFits: drawn.fits } : {}),
       ...(unresolvedPartMarks.length > 0 ? { unresolvedPartMarks } : {}),
+      ...(missingPlanParts.length > 0 ? { missingPlanParts } : {}),
       ...(finalBounds && Object.keys(finalBounds).length > 0 ? { itemBounds: finalBounds } : {}),
       ...(Object.keys(clipRegions).length > 0 ? { clipRegions } : {}),
       crossingsBroken: true,
@@ -5602,6 +5625,7 @@ function buildPrintableSheetSceneUncached(model: ModelState, sheetId: string, op
     ...(images.length > 0 ? { images } : {}),
     ...(titleBlockFits.length > 0 ? { titleBlockFits } : {}),
     ...(unresolvedPartMarks.length > 0 ? { unresolvedPartMarks } : {}),
+    ...(missingPlanParts.length > 0 ? { missingPlanParts } : {}),
     ...(finalBounds && Object.keys(finalBounds).length > 0 ? { itemBounds: finalBounds } : {}),
     ...(Object.keys(clipRegions).length > 0 ? { clipRegions } : {}),
     crossingsBroken: true,
@@ -5847,11 +5871,46 @@ export function planPrintedText(model: ModelState, rawView: ViewElement, assumeT
   });
 }
 
+/** Collect review markup overlay primitives for one 2D model view, projecting stored model-mm points through `frame`. */
+export function viewMarkupPrimitives(
+  model: ModelState,
+  viewId: string,
+  frame: ViewFrame,
+  paper: Vec2,
+  opts: { readonly includeResolved?: boolean; readonly base?: SheetScene } = {},
+): Primitive[] {
+  const out: Primitive[] = [];
+  const rawItems = documentIndex(model).markupsBySheet.get(viewId) ?? [];
+  if (rawItems.length === 0) return out;
+  const toPaper = (p: Vec2) => modelToPaper(frame, p);
+  const projected = rawItems.map((item) => projectMarkupToPaper(item, toPaper));
+  const labelByItem = new Map<string, MarkupLabel>();
+  for (const label of layoutMarkupLabels(projected, paper, opts)) {
+    const anchor = label.markupIds?.[0];
+    if (anchor) labelByItem.set(anchor, label);
+  }
+  for (const item of projected) {
+    out.push(...markupToPrimitives(item, { includeResolved: opts.includeResolved, label: labelByItem.get(item.id) }));
+  }
+  return out;
+}
+
 /**
  * One view on its own, framed with a small margin (the detail editor and view
  * previews). `opts.linked3d`: linked models drawn as context in a saved 3D view.
+ * `opts.includeMarkups`: draw non-printing review markups owned by this view (default false).
  */
-export function buildViewScene(model: ModelState, viewId: string, backgrounds: readonly SheetReference[] = [], opts: { readonly linked3d?: readonly LinkedSurfaceSource[]; readonly traceSources?: boolean } = {}): { scene: SheetScene; frame: ViewFrame } {
+export function buildViewScene(
+  model: ModelState,
+  viewId: string,
+  backgrounds: readonly SheetReference[] = [],
+  opts: {
+    readonly linked3d?: readonly LinkedSurfaceSource[];
+    readonly traceSources?: boolean;
+    readonly includeMarkups?: boolean;
+    readonly includeResolvedMarkups?: boolean;
+  } = {},
+): { scene: SheetScene; frame: ViewFrame } {
   if (model.modelId && model.modelId !== modelInForce()) return withModelInForce(model.modelId, () => buildViewScene(model, viewId, backgrounds, opts));
   // The model's own add-ons draw it, as they do on a sheet: an add-on's live diagram would come out blank without them.
   const capitals = organizationOf(model).printCapitals;
@@ -5859,7 +5918,17 @@ export function buildViewScene(model: ModelState, viewId: string, backgrounds: r
   return capitals ? { ...result, scene: { ...result.scene, printCapitals: true } } : result;
 }
 
-function buildViewSceneInScope(model: ModelState, viewId: string, backgrounds: readonly SheetReference[], opts: { readonly linked3d?: readonly LinkedSurfaceSource[]; readonly traceSources?: boolean }): { scene: SheetScene; frame: ViewFrame } {
+function buildViewSceneInScope(
+  model: ModelState,
+  viewId: string,
+  backgrounds: readonly SheetReference[],
+  opts: {
+    readonly linked3d?: readonly LinkedSurfaceSource[];
+    readonly traceSources?: boolean;
+    readonly includeMarkups?: boolean;
+    readonly includeResolvedMarkups?: boolean;
+  },
+): { scene: SheetScene; frame: ViewFrame } {
   const rawView = model.elements[viewId];
   if (!rawView || rawView.kind !== "view" || rawView.deleted) throw new Error(`View ${viewId} does not exist`);
   const view = resolveViewElement(model.elements, rawView);
@@ -5875,26 +5944,35 @@ function buildViewSceneInScope(model: ModelState, viewId: string, backgrounds: r
   const clipRegions: Record<string, SheetClipRegion> = {};
   const images: SheetImage[] = [];
   const unresolvedPartMarks: UnresolvedPartMark[] = [];
-  drawView(prims, tags, model, view, frame, backgrounds, blocks, clipRegions, opts.linked3d ?? [], images, unresolvedPartMarks, false, opts.traceSources);
+  const missingPlanParts: string[] = [];
+  drawView(prims, tags, model, view, frame, backgrounds, blocks, clipRegions, opts.linked3d ?? [], images, unresolvedPartMarks, false, opts.traceSources, missingPlanParts);
   if (unresolvedPartMarks.length > 0) sortUnresolvedPartMarks(unresolvedPartMarks);
   const broken = view.viewType === "floor_plan" || view.viewType === "ceiling_plan";
-  return {
-    scene: {
-      paper,
-      revision: model.revision,
-      primitives: inkGreyTextOnFills(prims),
-      tags,
-      dimensions: [],
-      details: [],
-      schedule: [],
-      textBlocks: blocks,
-      ...(images.length > 0 ? { images } : {}),
-      ...(unresolvedPartMarks.length > 0 ? { unresolvedPartMarks } : {}),
-      ...(Object.keys(clipRegions).length > 0 ? { clipRegions } : {}),
-      ...(broken ? { crossingsBroken: true } : {}),
-    },
-    frame,
+  const baseScene: SheetScene = {
+    paper,
+    revision: model.revision,
+    primitives: inkGreyTextOnFills(prims),
+    tags,
+    dimensions: [],
+    details: [],
+    schedule: [],
+    textBlocks: blocks,
+    ...(images.length > 0 ? { images } : {}),
+    ...(unresolvedPartMarks.length > 0 ? { unresolvedPartMarks } : {}),
+    ...(missingPlanParts.length > 0 ? { missingPlanParts } : {}),
+    ...(Object.keys(clipRegions).length > 0 ? { clipRegions } : {}),
+    ...(broken ? { crossingsBroken: true } : {}),
   };
+  if (opts.includeMarkups) {
+    const markupPrims = viewMarkupPrimitives(model, viewId, frame, paper, {
+      includeResolved: opts.includeResolvedMarkups,
+      base: baseScene,
+    });
+    if (markupPrims.length > 0) {
+      return { scene: { ...baseScene, primitives: [...baseScene.primitives, ...markupPrims] }, frame };
+    }
+  }
+  return { scene: baseScene, frame };
 }
 
 function drawSheetItems(
@@ -5915,7 +5993,7 @@ function drawSheetItems(
     if (!a) continue;
     const from = prims.length;
     if (drawDetailItem({ unitSystem: unitSystemOf(model), toPaper: (q) => q, scale: 1, prims }, item)) {
-      inkDrawingLines(prims, from, item.lineStyle);
+      if (item.shape !== "region") inkDrawingLines(prims, from, item.lineStyle);
       continue;
     }
     const pen = item.lineStyle?.weight ?? "medium";
@@ -6427,6 +6505,7 @@ function planLabelHits(model: ModelState, rawView: ViewElement, frame: ViewFrame
   if (view.viewType !== "floor_plan" && view.viewType !== "ceiling_plan") return [];
   const runsLabeled = !centersOnly && runLabelsShown(view);
   const marksShown = !centersOnly && partMarksShown(view);
+  const marked = partMarkedIn(model, view);
   const spacesShown = spaceLabelsShown(view) && categoryLook(view, "rooms").visible;
   const needCandidates = runsLabeled || marksShown || !!centersOnly;
   if (!needCandidates && !spacesShown) return [];
@@ -6456,7 +6535,7 @@ function planLabelHits(model: ModelState, rawView: ViewElement, frame: ViewFrame
     if (!marksShown || !partAnchorVisible(p, el.position)) return;
     const pt = model.elements[el.typeId];
     const displayMark = autoPartMark(model, el, view.props?.typeMarkFallback);
-    if (!displayMark || taggedHere.has(el.id)) return;
+    if (!displayMark || taggedHere.has(el.id) || !marked(el)) return;
     if (view.props?.hideDeviceMarks === true) {
       if (pt?.kind === "part_type" && isRepetitiveDevicePartCategory(pt.definition.category)) return;
     }

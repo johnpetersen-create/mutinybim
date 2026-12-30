@@ -5,6 +5,9 @@
  * identity it binds; everything else in the section keeps exactly the drawing it had; explicit overrides still win; and
  * only what the section painter really draws may print or issue.
  */
+import { MeshCache } from "@permitzip/bim-geometry";
+import { setPartMeshProvider } from "@permitzip/bim-kernel";
+import { nodeManifoldEngine } from "../../bim-geometry/testing/node-manifold";
 import {
   GraphicStylePrintError,
   ORGANIZATION_PARTITION,
@@ -307,7 +310,12 @@ describe("print and issue", () => {
     const plan = elementValues(base.elements).find((e) => e.kind === "view" && !e.deleted && e.viewType === "floor_plan" && sheetOf(base, e.id)) as ViewElement | undefined;
     if (plan) {
       const p = styled(base, [plan.id], { fill: "opaque", cutPen: "heavy" });
-      await expect(renderSheetPdf(buildSheetSceneFor(p, sheetOf(base, plan.id) as string, { projectName: "t" }), META)).rejects.toThrow(/view_set:floor_plan/);
+      setPartMeshProvider(new MeshCache(await nodeManifoldEngine()));
+      try {
+        await expect(renderSheetPdf(buildSheetSceneFor(p, sheetOf(base, plan.id) as string, { projectName: "t" }), META)).rejects.toThrow(/view_set:floor_plan/);
+      } finally {
+        setPartMeshProvider(null);
+      }
     }
   });
 

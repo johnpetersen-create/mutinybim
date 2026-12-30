@@ -244,7 +244,7 @@ function live() {
   const session = new ModelSession(document.createElement('div'), { id: 'ana', name: 'Ana', kind: 'human' }, { onRefused: nothing, onActivity } as unknown as ConstructorParameters<typeof ModelSession>[2], async () => null)
   const submit = jest.fn((_: unknown) => ({ ok: true, request: { idempotencyKey: `k${++n}` } }))
   Object.assign(session, {
-    kernel: { isViewCommand: () => false, isBlockCommand: () => false }, client: { view: () => null, branch: () => null, committed: () => null, dispose: nothing, submit },
+    kernel: { isViewCommand: () => false, isBlockCommand: () => false }, client: { view: () => null, branch: () => null, committed: () => null, saveState: () => ({ pending: 0, retrying: 0, message: null }), unfoundSaves: () => [], dispose: nothing, submit },
   })
   return { session, submit, onActivity }
 }

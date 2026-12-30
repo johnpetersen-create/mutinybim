@@ -8,11 +8,13 @@ import { gridAxisFamily } from "../datums/rows";
 import { gridArcPlacement, gridArcProblem } from "../datums/grid-curve";
 import { nextGridLabel } from "../datums/grid-labels";
 import type { ReferencePlane } from "../datums/reference-plane";
-import { lengthText, unitSystemOf } from "../display-units";
+import { lengthText, unitSystemOf, type UnitSystem } from "../display-units";
 import { roundVec } from "../geometry";
 import { ELEMENT_ID_MAX_LENGTH, REGISTRY_ID_MAX_LENGTH, REGISTRY_ID_PATTERN } from "../ids";
 import type { TrackedReader } from "../model";
-import { OPENING_SILL_KEY, hostLineOf, openingCutOf, openingCutValuesProblem, openingHoleProblem, openingHolesOverlap, openingHoleSpan, openingWallFit } from "../hosting/rows";
+import { openingNameOf } from "../joins/hosted-openings";
+import { OPENING_SILL_KEY, hostLineOf, openingCutOf, openingCutValuesProblem, openingHoleProblem, openingArrangementProblem, openingHolesOverlap, openingHoleSpan, openingRunsPastTop, openingsCombine, openingWallFit, profileCovers, OPENING_VOID_ROW } from "../hosting/rows";
+import { voidAboveWallTop } from "../hosting/voids";
 import { hostedIds } from "../qto/hosted";
 import { SURFACE_BIND_TARGETS, type GeometricPlacement, type LinePlacement, type PointPlacement, type SurfaceBinding } from "../placement/geometric";
 import { bindingFaceRow } from "../surfaces/faces";
@@ -821,6 +823,29 @@ function createChain(d: Draft, c: CreateElements): string {
   return `Drew ${plural(n, words(c.kind))} on ${level.name}${c.closed ? ", closed" : ""}`;
 }
 
+/** Openings that may overlap still each have to cut some wall of their own. */
+function refuseNeedless(what: string, profile: readonly Vec2[], other: Opening, its: readonly Vec2[]): void {
+  const name = other.mark ? `opening ${other.mark}` : "the opening already there";
+  if (profileCovers(its, profile)) refuse("invalid_value", `The ${what} would lie wholly inside ${name}, so it would cut no wall of its own. Leave it out, or make it reach past ${name}`, [other.id]);
+  if (profileCovers(profile, its)) refuse("invalid_value", `The ${what} would take in the whole of ${name}, which would then cut no wall of its own. Remove ${name} first, or make this one smaller`, [other.id]);
+}
+
+type HoleSpan = Pick<ReturnType<typeof openingHoleSpan>, "a" | "b" | "lo" | "hi">;
+
+/**
+ * Why a hole right through a wall can't go where a door or window is, and only the places it does fit: over the
+ * door's head, or to one side of it. A hole as long as the wall fits on neither side, so moving it along is no answer.
+ */
+function openingOverDoorWords(hole: HoleSpan, door: HoleSpan, doorName: string, len: number, hostHeightMm: number | null, units: UnitSystem): string {
+  const [wide, high] = [hole.b - hole.a, hole.hi - hole.lo];
+  const ways = [
+    ...(hostHeightMm === null || door.hi + high <= hostHeightMm + 0.5 ? [`start it at the head, ${lengthText(door.hi, units, { round: "up" })} above the wall's foot, or higher`] : []),
+    ...(Math.max(door.a, len - door.b) >= wide ? ["move it along the wall"] : []),
+    "cut a recess part way into one face, around the whole of it",
+  ];
+  return `The opening would cut away the wall that holds ${doorName}. To keep both, ${ways.join(", or ")}`;
+}
+
 function createHosted(d: Draft, c: CreateHosted): string {
   if (c.kind !== "opening") {
     const row = kindRowOf(c.kind);
@@ -847,6 +872,8 @@ function createHosted(d: Draft, c: CreateHosted): string {
   const height = c.size?.heightMm ?? typeSize?.heightMm ?? (openingType === "window" ? 1219 : 2134);
   // If it inherits a sill, include that type in the command's read set.
   if (type && values[OPENING_SILL_KEY] === undefined) d.reader.find(type.id);
+  const arrangeWhy = openingArrangementProblem(what, openingType, values);
+  if (arrangeWhy) refuse("invalid_value", arrangeWhy, [host.id]);
   const source = { kind: "opening", openingType, ...(type ? { typeId: type.id } : {}), values };
   const { sillMm: newLo, problem } = openingWallFit(
     source,
@@ -878,6 +905,7 @@ function createHosted(d: Draft, c: CreateHosted): string {
     ...(type ? { typeId: type.id } : {}),
     ...(Object.keys(values).length > 0 ? { values } : {}),
   };
+  const combined: Opening[] = [];
   for (const id of hostedIds(d.reader.model.elements, host.id)) {
     const other = d.reader.model.elements[id];
     if (other?.kind !== "opening") continue;
@@ -886,7 +914,23 @@ function createHosted(d: Draft, c: CreateHosted): string {
     // New openings are stamped with the active phase after creation.
     const org = organizationOf(d.reader.model);
     if (!phasesCoexist(org, { ...opening, phaseCreated: org.activePhaseId }, other)) continue;
+    if (openingType === "opening" && (other.openingType === "door" || other.openingType === "window"))
+      refuse("invalid_value", openingOverDoorWords(hole, o, openingNameOf(other), len, host.kind === "wall" ? host.height : null, units), [other.id]);
+    if (openingsCombine(source, other)) {
+      combined.push(other);
+      continue;
+    }
     refuse("invalid_value", `The ${what} would overlap ${other.mark ? `${other.openingType.replace(/_/g, " ")} ${other.mark}` : `the ${other.openingType.replace(/_/g, " ")} already there`} in this wall; move it along the wall`, [other.id]);
+  }
+  const profile = OPENING_VOID_ROW.voidOf(opening, host, d.working)?.profile;
+  for (const other of combined) {
+    const its = OPENING_VOID_ROW.voidOf(other, host, d.working)?.profile;
+    if (profile && its) refuseNeedless(what, profile, other, its);
+  }
+  // Its head past the wall's own top there, which may be sloped.
+  if (openingRunsPastTop(opening) && host.kind === "wall") {
+    const cutVoid = OPENING_VOID_ROW.voidOf(opening, host, d.working);
+    if (cutVoid && voidAboveWallTop(host, cutVoid)) d.notes.push(`It runs past the top of ${words(host.kind).toLowerCase()} ${host.id}, so only the wall below is cut. The wall's top edge is cut through there: check what sits on it, and its fire rating if it has one`);
   }
   const upgraded = upgradeToElementCore(opening);
   d.working[eid] = { ...(upgraded.kind === "opening" ? upgraded : opening), schemaVersion: currentSchemaVersion("opening") };

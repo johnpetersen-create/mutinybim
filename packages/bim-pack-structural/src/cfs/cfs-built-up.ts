@@ -74,7 +74,8 @@ export function backToBack(s: CfsShape) {
   return {
     areaIn2, ixIn4, iyIn4, rxIn: g.rxIn, ryIn: Math.sqrt(iyIn4 / areaIn2), roIn: Math.sqrt((ixIn4 + iyIn4) / areaIn2), jIn4: 2 * g.jIn4,
     // Each stud turns about the shared line and warps by itself: its own warping, and bending of its shear center's sideways path.
-    cwIn6: 2 * (g.cwIn6 + g.ixIn4 * (g.mIn + s.thicknessIn / 2) ** 2),
+    // The shear center is behind the web, on the other stud's side of the line where they touch, so half a thickness comes off.
+    cwIn6: 2 * (g.cwIn6 + g.ixIn4 * (g.mIn - s.thicknessIn / 2) ** 2),
     riIn: Math.min(g.rxIn, g.ryIn),
   };
 }

@@ -11,6 +11,7 @@ import {
   frameForViewport,
   markupBounds,
   modelToPaper,
+  projectMarkupToPaper,
   sceneToSvg,
   sheetViewports,
   viewMapping,
@@ -103,6 +104,7 @@ function highlightBoxesForView(model: ModelState, view: ViewElement, frame: View
   if (!ids || ids.length === 0) return [];
   const boxes: PaperBox[] = [];
   const index = documentIndex(model);
+  const ownMarkups = new Map<string, DrawingItem>((index.markupsBySheet.get(view.id) ?? []).map((i) => [i.id, i]));
   const drawn = new Map<string, DrawingItem>((index.itemsByOwner.get(view.id) ?? []).map((i) => [i.id, i]));
   let mapping: ReturnType<typeof viewMapping> | null = null;
   try {
@@ -111,6 +113,14 @@ function highlightBoxesForView(model: ModelState, view: ViewElement, frame: View
     mapping = null;
   }
   for (const id of ids) {
+    const mk = ownMarkups.get(id);
+    if (mk && !mk.deleted) {
+      const b = markupBounds(projectMarkupToPaper(mk, (p) => modelToPaper(frame, p)));
+      if (b) {
+        boxes.push({ min: { x: b.min.x - 4, y: b.min.y - 4 }, max: { x: b.max.x + 4, y: b.max.y + 4 } });
+        continue;
+      }
+    }
     const item = drawn.get(id);
     if (item && !item.deleted && item.points.length > 0) {
       const box = drawnItemBox(model, item, (p) => modelToPaper(frame, p));
@@ -498,7 +508,16 @@ export async function renderScriptRequests(
     } else {
       const view = model.elements[req.targetId];
       if (!view || view.kind !== "view" || view.deleted) continue;
-      const { scene, frame } = buildViewScene(model, view.id, req.linkedModels === false ? [] : backgrounds[view.id] ?? [], req.linkedModels !== false && linked3d.length > 0 ? { linked3d } : {});
+      const { scene, frame } = buildViewScene(
+        model,
+        view.id,
+        req.linkedModels === false ? [] : backgrounds[view.id] ?? [],
+        {
+          ...(req.linkedModels !== false && linked3d.length > 0 ? { linked3d } : {}),
+          ...(req.includeMarkups ? { includeMarkups: true } : {}),
+          ...(req.includeResolvedMarkups ? { includeResolvedMarkups: true } : {}),
+        },
+      );
       const region = viewRenderRegion(model, view, frame, scene, req);
       const rendered = await rasterizeScene(scene, req, highlightBoxesForView(model, view, frame, req.highlightIds), fontFiles, fontDirs, region);
       out.push({

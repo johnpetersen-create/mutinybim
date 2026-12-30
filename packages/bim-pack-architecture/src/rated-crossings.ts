@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
   elementsOfKind, elementValueSource, hostVoidsOf, isLiveElement, runOuterSize, segmentLevelElevationMm, sizeHeight, sizeLabel, sizeWidth, slabTopElevationMm, storeyElevationMm, unitSystemOf, wallSpan,
-  isConvexRing, pointInOutline, signedPolygonArea, slabIsSloped, wallBodyProfile, WALL_JOIN_ROW, type BimElement, type ElementId, type ModelState, type RunSegment, type Slab, type Vec2, type Wall,
+  isConvexRing, pointInOutline, signedPolygonArea, slabIsSloped, wallBodyProfile, WALL_JOIN_ROW, type BimElement, type ElementId, type ModelState, type RunSegment, type RunSize, type Slab, type Vec2, type Wall,
 } from "@permitzip/bim-kernel";
 import { ratingOf } from "@permitzip/bim-kernel/rated-routes";
+import { compartmentReport } from "./compartments";
+import { compareWithListing, listingKey, listingSection, wrongListings, type FirestopComparison, type FirestopListing } from "./firestop-listing";
 import { FIRE_RESISTANCE_RATING } from "./ratings";
 
 /**
@@ -16,6 +18,10 @@ export interface RatedCrossingOptions {
   readonly hostIds?: readonly string[];
   /** The parameter that holds each crossing's firestop note, on the opening it goes through or on the run itself. */
   readonly evidenceKey?: string;
+  /** Limits typed from the listings the notes name. Needs `evidenceKey`. Absent: no note is compared with anything. */
+  readonly listings?: readonly FirestopListing[];
+  /** Only the rated walls round these fire compartments. Each host then says which it bounds. Not with `hostIds`. */
+  readonly compartmentIds?: readonly string[];
 }
 
 /** `documented`: a note is given. `missing`: none is. `not_assessed`: no `evidenceKey` was given, so none was looked for. */
@@ -46,6 +52,8 @@ export interface RatedCrossing {
   readonly evidence: string | null;
   /** The element the note is on. */
   readonly evidenceOn: ElementId | null;
+  /** Set when listings were given and this crossing has a note. */
+  readonly listing?: FirestopComparison;
 }
 
 export interface RatedCrossingHost {
@@ -54,6 +62,8 @@ export interface RatedCrossingHost {
   readonly kind: "wall" | "slab";
   readonly hours: number;
   readonly crossings: readonly RatedCrossing[];
+  /** The compartments asked about that it bounds. */
+  readonly bounds?: readonly { readonly id: ElementId; readonly name: string }[];
 }
 
 export interface RatedCrossingReport {
@@ -69,7 +79,7 @@ export interface RatedCrossingReport {
 
 interface P3 { readonly x: number; readonly y: number; readonly z: number }
 type Elements = ModelState["elements"];
-interface Run { readonly seg: RunSegment; readonly a: P3; readonly b: P3; readonly half: { readonly plan: number; readonly up: number } }
+interface Run { readonly seg: RunSegment; readonly bare: RunSize | null; readonly a: P3; readonly b: P3; readonly half: { readonly plan: number; readonly up: number } }
 
 const CELL_MM = 5000;
 const EPS_MM = 0.5;
@@ -109,7 +119,8 @@ function spaceRound(at: Vec2, ring: readonly Vec2[], size: ReturnType<typeof run
  * Against each edge, the centre is closest at one face. The radius along that
  * edge's inward normal grows by hypot(1, centre drift / host depth). */
 function sweptSpace(from: Vec2, to: Vec2, depth: number, ring: readonly Vec2[], run: Run, across: Vec2): number | null {
-  const size = runOuterSize(run.seg.size, run.seg.insulation);
+  if (!run.bare) return null;
+  const size = runOuterSize(run.bare, run.seg.insulation);
   if (!(depth > 0) || !isConvexRing(ring)) return null;
   if (Math.hypot(to.x - from.x, to.y - from.y) <= 1e-7) return spaceRound(from, ring, size, across);
   if (size.shape !== "round") return null;
@@ -203,7 +214,7 @@ function slabBody(model: ModelState, slab: Slab): Body | null {
 }
 
 /** Runs by the plan squares they pass over, so a wall only looks at the ones near it. */
-function indexRuns(elements: Elements, notRead: { id: ElementId; reason: string }[]): (box: Body["box"]) => readonly Run[] {
+function indexRuns(elements: Elements, checkListings: boolean, notRead: { id: ElementId; reason: string }[]): (box: Body["box"]) => readonly Run[] {
   const cells = new Map<string, Run[]>();
   const cellsOf = (box: Body["box"], reach: number): string[] => {
     const out: string[] = [];
@@ -213,12 +224,13 @@ function indexRuns(elements: Elements, notRead: { id: ElementId; reason: string 
   for (const seg of elementsOfKind(elements, "run_segment")) {
     if (!isLiveElement(seg)) continue;
     if (seg.flex) { notRead.push({ id: seg.id, reason: "It is flexible, so its path isn't one straight line." }); continue; }
-    const datum = segmentLevelElevationMm(elements, seg), size = runOuterSize(seg.size, seg.insulation), w = sizeWidth(size) / 2, h = sizeHeight(size) / 2;
+    const bare = checkListings ? listingSection(seg.size) : seg.size;
+    const datum = segmentLevelElevationMm(elements, seg), size = runOuterSize(bare ?? seg.size, seg.insulation), w = sizeWidth(size) / 2, h = sizeHeight(size) / 2;
     const a = { ...seg.start, z: seg.start.z + datum }, b = { ...seg.end, z: seg.end.z + datum };
     const values = [a.x, a.y, a.z, b.x, b.y, b.z, w, h];
     if (!values.every(Number.isFinite)) { notRead.push({ id: seg.id, reason: "Its ends or size can't be read." }); continue; }
     const steep = Math.abs(b.z - a.z) > Math.hypot(b.x - a.x, b.y - a.y);
-    const run: Run = { seg, a, b, half: { plan: steep ? Math.max(w, h) : w, up: steep ? 0 : h } };
+    const run: Run = { seg, bare, a, b, half: { plan: steep ? Math.max(w, h) : w, up: steep ? 0 : h } };
     for (const c of cellsOf({ min: { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), z: 0 }, max: { x: Math.max(a.x, b.x), y: Math.max(a.y, b.y), z: 0 } }, Math.max(w, h))) {
       const list = cells.get(c);
       if (list) list.push(run); else cells.set(c, [run]);
@@ -227,9 +239,17 @@ function indexRuns(elements: Elements, notRead: { id: ElementId; reason: string 
   return (box) => [...new Set(cellsOf(box, 0).flatMap((c) => cells.get(c) ?? []))];
 }
 
+const NO_LISTING: FirestopComparison = { match: "no_listing", listingId: null, outside: [], notKnown: [] };
+
 export function ratedCrossings(model: ModelState, options: RatedCrossingOptions = {}): RatedCrossingReport | { readonly refused: string } {
   const { elements } = model, key = options.evidenceKey?.trim();
   if (options.evidenceKey !== undefined && !key) return { refused: "evidenceKey is empty. Name the parameter that holds the firestop notes, or leave it out." };
+  if (options.listings && !key) return { refused: "listings are matched to the firestop notes, so give evidenceKey too." };
+  const badListing = options.listings !== undefined ? wrongListings(options.listings) : null;
+  if (badListing) return { refused: badListing };
+  if (options.compartmentIds && options.hostIds) return { refused: "Give hostIds or compartmentIds, not both." };
+  const listings = options.listings ? new Map(options.listings.map((l) => [listingKey(l.id), l])) : null;
+  const notRead: { id: ElementId; reason: string }[] = [];
   const rated: { el: Wall | Slab; hours: number }[] = [];
   const consider = (el: BimElement): boolean => {
     if ((el.kind !== "wall" && el.kind !== "slab") || !isLiveElement(el)) return false;
@@ -238,7 +258,25 @@ export function ratedCrossings(model: ModelState, options: RatedCrossingOptions 
     rated.push({ el, hours });
     return true;
   };
-  if (options.hostIds) {
+  const bounds = new Map<ElementId, { id: ElementId; name: string }[]>();
+  if (options.compartmentIds) {
+    if (options.compartmentIds.length === 0) return { refused: "compartmentIds is empty. Name at least one compartment, or leave it out." };
+    const read = compartmentReport(model, { ids: options.compartmentIds });
+    if ("refused" in read) return read;
+    for (const c of read.compartments) {
+      for (const p of c.problems) notRead.push({ id: c.id, reason: p.message });
+      for (const side of c.sides) {
+        if (side.elementId === null || side.built !== "wall") { notRead.push({ id: side.elementId ?? c.id, reason: `Part of the edge of ${c.name} has no wall built, so nothing through it was looked for.` }); continue; }
+        const list = bounds.get(side.elementId) ?? [];
+        if (!list.some((b) => b.id === c.id)) list.push({ id: c.id, name: c.name });
+        bounds.set(side.elementId, list);
+      }
+    }
+    for (const [id, of] of bounds) {
+      const el = elements[id];
+      if (!el || !consider(el)) notRead.push({ id, reason: `It bounds ${of.map((b) => b.name).join(" and ")} and has no fire rating, so nothing through it was looked for.` });
+    }
+  } else if (options.hostIds) {
     for (const id of new Set(options.hostIds)) {
       const el = elements[id];
       if (!el || !consider(el)) return { refused: `${id} isn't a wall or floor with a fire rating.` };
@@ -249,8 +287,7 @@ export function ratedCrossings(model: ModelState, options: RatedCrossingOptions 
     const el = id && key ? elements[id] : undefined, v = el && key ? elementValueSource(elements, el, key).value : undefined;
     return typeof v === "string" && v.trim() !== "" ? v.trim() : null;
   };
-  const notRead: { id: ElementId; reason: string }[] = [];
-  const near = indexRuns(elements, notRead);
+  const near = indexRuns(elements, listings !== null, notRead);
   const hosts = rated.flatMap(({ el, hours }): RatedCrossingHost[] => {
     const body = el.kind === "wall" ? wallBody(elements, el) : slabBody(model, el);
     if (!body) { notRead.push({ id: el.id, reason: "It has no body to go through." }); return []; }
@@ -259,13 +296,17 @@ export function ratedCrossings(model: ModelState, options: RatedCrossingOptions 
       if (!met || Math.hypot(met.to.x - met.from.x, met.to.y - met.from.y, met.to.z - met.from.z) < 1) return [];
       const at = mix(met.from, met.to, 0.5), opening = body.hole(at, run, middle?.throughBoth ? middle : null);
       const system = elements[run.seg.systemId], onOpening = note(opening?.id), evidence = onOpening ?? note(run.seg.id);
+      const way: RatedCrossingWay = !middle ? "edge" : middle.throughBoth ? "through" : "inside";
+      const listing = listings && evidence !== null ? listings.get(listingKey(evidence)) : undefined;
+      const space = opening && !opening.filled ? opening.spaceMm : null;
       return [{
         runId: run.seg.id, domain: run.seg.domain, system: system?.kind === "mep_system" ? system.name : null, size: sizeLabel(run.seg.size, unitSystemOf(model)), insulated: run.seg.insulation !== undefined,
-        way: !middle ? "edge" : middle.throughBoth ? "through" : "inside", at, opening,
+        way, at, opening,
         status: !key ? "not_assessed" : evidence ? "documented" : "missing", evidence, evidenceOn: evidence === null ? null : onOpening && opening ? opening.id : run.seg.id,
+        ...(listings && evidence !== null ? { listing: listing ? compareWithListing(listing, el, hours, run.seg, run.bare, way, space) : NO_LISTING } : {}),
       }];
     }).sort((a, b) => a.at.x - b.at.x || a.at.y - b.at.y || a.runId.localeCompare(b.runId));
-    return crossings.length > 0 ? [{ id: el.id, name: nameOf(elements, el), kind: el.kind, hours, crossings }] : [];
+    return crossings.length > 0 ? [{ id: el.id, name: nameOf(elements, el), kind: el.kind, hours, crossings, ...(options.compartmentIds ? { bounds: bounds.get(el.id) ?? [] } : {}) }] : [];
   }).sort((a, b) => b.hours - a.hours || a.name.localeCompare(b.name, "en", { numeric: true }));
 
   const byRun = new Map<ElementId, Set<ElementId>>();

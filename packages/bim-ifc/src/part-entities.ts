@@ -12,7 +12,7 @@ import { builtinPartType, type ParamValue } from "@permitzip/bim-kernel";
  * - `drainage_role`: a building-sewer part the drainage checks read;
  * - `default_connection_type`: its starter connection type's designator
  * - `reference_type`: the original library type behind a product variant
- * - `accessory_role`: run supports and roof overflow fittings;
+ * - `accessory_role`: run supports, roof overflow fittings and condensate pumps;
  * - the explicit valve family for valves with no calculated service load.
  *
  * A row applies only under the entity its category's class is homed on, so
@@ -120,6 +120,7 @@ interface HomeSpec {
 // Stable type parameters travel with a translated or renamed family, including on IFC import.
 const ACCESSORY_ROLES: ReadonlyMap<string, PartEntity> = new Map([
   ["pipe_hanger", row("IfcDiscreteAccessory")],
+  ["condensate_pump", row("IfcPump", "SUMPPUMP")],
   ["roof_scupper", row("IfcWasteTerminal", "ROOFDRAIN")],
   ["downspout_nozzle", row("IfcWasteTerminal")],
 ]);

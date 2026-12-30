@@ -40,3 +40,20 @@ it("rechecks the unmoved service when a pad enters and leaves the path", () => {
   expect([...hits[0]!.ids].sort()).toEqual(["duct-s1", "pad"]);
   expect(move(-5 * FT).resolved.filter(id => id.startsWith("clash-hard:"))).toHaveLength(1);
 });
+
+it("tags assumed-depth pad bodies on IndexState and clears the tag when thickness is stated", () => {
+  const m = new Model();
+  withUpgradePolicy(() => true, () => m.ok({
+    type: "create_element", elementId: "pad-unstated", kind: "component", category: "footing", classId: "struct.footing_pad",
+    levelId: "lvl-1", placement: { kind: "point", position: { x: 0, y: 0 } },
+    size: { widthMm: 900, depthMm: 1200 }, baseOffsetMm: 0, values: {},
+  }));
+  const index = new IndexState(m.head.elements);
+  index.buildAll();
+  expect(index.body("pad-unstated")?.assumed).toMatch(/depth assumed at 18 in/);
+  const ids = withUpgradePolicy(() => true, () => m.ok({
+    type: "set_element_values", elementIds: ["pad-unstated"], values: { "struct.footing_thickness_mm": 400 },
+  }));
+  index.apply(m.head.elements, ids);
+  expect(index.body("pad-unstated")?.assumed).toBeUndefined();
+});

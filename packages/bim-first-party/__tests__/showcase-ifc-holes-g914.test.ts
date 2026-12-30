@@ -2,13 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 /**
  * Showcase G-914: a wall and a floor slab from an IFC file whose openings nothing fills. The wall comes in with its
- * pass-through, services hole and end doorway as its own openings, each with its file GlobalId; the slab with its
+ * pass-through, services hole and end doorway as its own openings, each with its file GlobalId, and its niche as a recess; the slab with its
  * shaft and L-shaped stair hole as holes in it. A two-leaf wall beside them comes in with no hole, and the window in
  * its cavity stays linked: drawn in the middle of a leaf it would be 220 mm off. Shown only on G-914, west of the campus and clear of every other sheet.
  */
-import { hostVoidsOf, openingSillMm, validateModel, type ModelState } from "@permitzip/bim-kernel";
+import { hostVoidsOf, measureElement, openingSillMm, validateModel, type ModelState } from "@permitzip/bim-kernel";
 import { createShowcaseDemoModel } from "../src/seed";
-import { IFC_CAVITY_LEAF_IDS, IFC_CAVITY_WINDOW_GLOBAL_ID, IFC_HOLES_OPENING_IDS, IFC_HOLES_ORIGIN, IFC_HOLES_SHOWCASE_GROUP, IFC_HOLES_SHOWCASE_SHEET, IFC_HOLES_SLAB_ID, IFC_HOLES_WALL_ID, planShowcaseIfcHoles } from "../src/seed/showcase-ifc-holes";
+import { IFC_CAVITY_LEAF_IDS, IFC_CAVITY_WINDOW_GLOBAL_ID, IFC_HOLES_NICHE_GLOBAL_ID, IFC_HOLES_OPENING_IDS, IFC_HOLES_ORIGIN, IFC_HOLES_SHOWCASE_GROUP, IFC_HOLES_SHOWCASE_SHEET, IFC_HOLES_SLAB_ID, IFC_HOLES_WALL_ID, planShowcaseIfcHoles } from "../src/seed/showcase-ifc-holes";
 
 const model: ModelState = createShowcaseDemoModel("showcase-g914");
 const demoIds = new Set([IFC_HOLES_WALL_ID, IFC_HOLES_SLAB_ID, ...IFC_HOLES_OPENING_IDS, ...IFC_CAVITY_LEAF_IDS]);
@@ -28,6 +28,14 @@ it("lands the wall with its three openings, each the file's opening element, cut
     expect(o).toMatchObject({ kind: "opening", openingType: "opening", hostId: IFC_HOLES_WALL_ID, provenance: { ifcGlobalId: id.split(".").pop() } });
     if (o?.kind === "opening") expect(openingSillMm(o, model.elements)).toBe(id === IFC_HOLES_OPENING_IDS[1] ? 1800 : 0);
   }
+});
+
+it("lands the niche that stops part way as a recess in the wall's south face, taking its own volume out of the wall", () => {
+  const wall = model.elements[IFC_HOLES_WALL_ID];
+  if (wall?.kind !== "wall") throw new Error("no imported wall");
+  expect(wall.cuts).toEqual([{ id: IFC_HOLES_NICHE_GLOBAL_ID, kind: "recess", face: "right", fromMm: 3700, toMm: 4500, bottomMm: 700, topMm: 2000, depthMm: 80 }]);
+  const volume = (w: typeof wall) => measureElement(model.elements, w)?.values["qto.volume"] ?? NaN;
+  expect(volume({ ...wall, cuts: undefined }) - volume(wall)).toBeCloseTo(0.8 * 1.3 * 0.08, 6);
 });
 
 it("lands the slab with its shaft and L-shaped stair hole", () => {

@@ -1,6 +1,7 @@
-import { fineLengthText, resolveFitting, unitSystemOf, type BimElement, type RunFitting, type RunSegment } from "@permitzip/bim-kernel";
+import { asElementId, fineLengthText, linksOf, resolveFitting, serviceLinksByRun, unitSystemOf, type BimElement, type RunFitting, type RunSegment } from "@permitzip/bim-kernel";
 import { clip, feet, type RuleContext, type RuleDef } from "@permitzip/bim-lint";
-import { conduitFillReader, conduitFillReadIssue } from "../calc/modeled-fill";
+import { conduitLabel } from "../calc/nec";
+import { conduitFillReader, conduitFillReadIssue, hasExtraConductors } from "../calc/modeled-fill";
 import { undersizedBendMessage } from "../conduit/fittings";
 import { conduitProduct, conduitSizeIssue, racewayBendCodeCitation, racewayMinBendRadiusMm, type ConduitBendMethod } from "../conduit/products";
 
@@ -18,6 +19,33 @@ function numericParam(params: Readonly<Record<string, number | string>> | undefi
   if (typeof raw === "string" && raw.trim() !== "" && Number.isFinite(Number(raw))) return Number(raw);
   return null;
 }
+
+// A changed bend or leg can affect a short leg outside the edit box.
+// Follow the actual run links only. Never fan out through a panel or box.
+const connectedLegs: NonNullable<RuleDef["readersOf"]> = function* ({ model }, changed) {
+  const pending = new Set(changed);
+  // Invalid additions make the whole assignment unverified, even on a
+  // disconnected span of the same circuit. Use only explicit assignments.
+  let assignments: ReturnType<typeof serviceLinksByRun> | undefined;
+  const visited = new Set<string>();
+  for (const id of changed) {
+    const part = model[id];
+    if (part?.kind === "part") for (const [, link] of linksOf(part)) pending.add(link.elementId);
+    if (part && part.kind !== "run_segment") continue;
+    assignments ??= serviceLinksByRun(model);
+    for (const link of assignments.get(asElementId(id)) ?? []) {
+      if (visited.has(link.id) || !hasExtraConductors(link)) continue;
+      visited.add(link.id);
+      for (const segmentId of link.realizedBy ?? []) pending.add(segmentId);
+    }
+  }
+  for (const id of pending) {
+    const el = model[id];
+    if ((el?.kind !== "run_segment" && el?.kind !== "run_fitting") || el.domain !== "conduit") continue;
+    if (el.kind === "run_segment") yield el;
+    for (const [, link] of linksOf(el)) pending.add(link.elementId);
+  }
+};
 
 type FillReader = ReturnType<typeof conduitFillReader>;
 const fillReaders = new WeakMap<RuleContext, FillReader>();
@@ -140,6 +168,7 @@ export const conduitRules: readonly RuleDef[] = [
     scope: "element",
     kinds: ["run_segment"],
     reads: ["service_link", "service_catalog", "determination"],
+    readersOf: connectedLegs,
     partialModelReadIssue: (_model, scope) => conduitFillReadIssue(scope),
     run(ctx, el) {
       if (el.kind !== "run_segment" || el.domain !== "conduit") return;
@@ -149,7 +178,7 @@ export const conduitRules: readonly RuleDef[] = [
       if (!result.linkIds.length || result.status === "within_limit") return;
       const message = result.status === "unverified"
         ? `Fill unverified. ${result.reason}`
-        : `${result.conduit.tradeSize} in ${result.conduitType.toUpperCase()} uses ${result.areaIn2.toFixed(4)} in², limit ${result.allowedIn2.toFixed(4)} in² (${result.fillPercent}%). NEC ${result.edition} Ch. 9 Tables 1, 4, 5.`;
+        : `${result.conduit.tradeSize} in ${conduitLabel(result.conduitType)} uses ${result.areaIn2.toFixed(4)} in², limit ${result.allowedIn2.toFixed(4)} in² (${result.fillPercent}%). NEC ${result.edition} Ch. 9 Tables 1, 4, 5.`;
       ctx.emit({
         rule: "conduit-fill", severity: "warning", elementIds: [el.id], dependencyIds: result.linkIds,
         at: runPointAt(ctx, el), message: clip(message),
@@ -165,6 +194,7 @@ export const conduitRules: readonly RuleDef[] = [
     scope: "element",
     kinds: ["run_segment"],
     reads: ["service_link", "service_catalog", "determination"],
+    readersOf: connectedLegs,
     partialModelReadIssue: (_model, scope) => conduitFillReadIssue(scope),
     run(ctx, el) {
       if (el.kind !== "run_segment" || el.domain !== "conduit") return;
@@ -178,6 +208,7 @@ export const conduitRules: readonly RuleDef[] = [
       ctx.emit({
         rule: "conduit-ampacity-adjustment", severity: "warning", elementIds: [el.id], dependencyIds: result.linkIds,
         at: runPointAt(ctx, el), message: clip(`${summary} ${screen.cite.text}. Check exceptions, ambient and terminals.`),
+        ...(screen.status === "screen" ? { fix: { tool: "bim_run_script", hint: "Compare installed wires to each trip with electrical.conduitReview(ctx, segmentId, { ambientC, terminalC })." } } : {}),
       });
     },
   },

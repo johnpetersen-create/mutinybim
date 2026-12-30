@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { builtinPartType, resolveConnectors, runFacePlacement, type Command, type ModelState, type RunSize } from "@permitzip/bim-kernel";
+import { spiralSeamValues, builtinPartType, resolveConnectors, runFacePlacement, type Command, type ModelState, type RunSize } from "@permitzip/bim-kernel";
 
 const sizes: RunSize[] = [
   { shape: "round", diameter: 400 },
@@ -36,6 +36,10 @@ export function showcaseRegisterSheet(m: ModelState): readonly Command[] {
     const fittingId = partId + "-tap";
     const pose = runFacePlacement(segment, 2500, "left", connector);
     if ("refused" in pose) throw new Error(pose.refused);
+    if (segment.size.shape === "oval") commands.push({
+      type: "set_element_values", elementIds: [segment.id],
+      values: spiralSeamValues({ pitch: 120, width: 8, rise: 2, seat: 80, phase: 0 }),
+    });
     ids.push(segment.id, partId, fittingId);
     commands.push(
       { type: "place_part", partId, typeId: type.id, ...(!i && !m.elements[type.id] ? { partType: type.definition } : {}),
@@ -55,7 +59,7 @@ export function showcaseRegisterSheet(m: ModelState): readonly Command[] {
     { type: "create_text_note", itemId: "note-m216", ownerId: sheetId, at: { x: 45, y: 55 }, width: 560, paragraphs: [
       { runs: [{ text: "DIRECT MOUNTS ON EXPOSED DUCT", bold: true }] },
       { runs: [{ text: "From bottom to top, DR-1 on round, DR-2 on rectangular, DR-3 on flat oval. Each neck cuts its own opening in the 3D duct skin. Edit its airflow to update the connected duct. Slide the tap to reposition its register." }] },
-      { runs: [{ text: "Generic boot geometry for coordination. Verify the selected opening, saddle radius and trim before fabrication. See the duct-registers script." }] },
+      { runs: [{ text: "DR-3 shows an 8 × 2 mm spiral lock at 120 mm pitch in 3D. Verify the mill profile, saddle and trim before fabrication. See the duct-registers script." }] },
     ] },
   ];
 }

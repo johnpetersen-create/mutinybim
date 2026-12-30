@@ -11,6 +11,8 @@ import { COMPONENT_OPTIONS_MAX, shapedComponent, type ComponentOptions } from ".
 export const DRAFTING_CAD_STANDARDS_FEATURE = "drafting:cad_standards";
 /** A drawing item's own line colour (`lineStyle.colour`). */
 export const DRAFTING_LINE_COLOUR_FEATURE = "drafting:line_colour";
+/** A region's own hatch or solid fill colour (`fill.colour`). */
+export const DRAFTING_REGION_COLOUR_FEATURE = "drafting:region_colour";
 
 /** Peers that store callouts as their own drafting category (`"callouts"` on a view's hidden drafting list or a drawing item's category). */
 export const DRAFTING_CALLOUTS_FEATURE = "drafting:callouts";
@@ -105,6 +107,8 @@ export interface RegionFill {
   readonly grey?: number;
   /** Hatch stroke or fill tone: black ink (default), halftone (50% grey), or screened (68% grey). */
   readonly tone?: Tone;
+  /** `#rrggbb` hatch line or solid fill colour. A halftone or screened `tone` still prints grey, and a black-only print prints monochrome. */
+  readonly colour?: string;
   /** A masking region: white, no boundary, hides what was drawn before it. */
   readonly masking?: boolean;
   /** Draw the boundary (default true; masking regions never do). */
@@ -175,6 +179,14 @@ export function categoryOf(item: Pick<DrawingItem, "shape" | "category" | "fill"
 
 export const lineStyleSchema = z.object({ weight: z.enum(LINE_WEIGHTS_2D).optional(), pattern: z.enum(LINE_PATTERNS).optional(), tone: z.enum(REGION_TONES).optional(), colour: z.string().regex(/^#[0-9a-f]{6}$/i, "a colour as #rrggbb").optional() }).strict();
 
+/** Perceptual luminance (0 = black, 1 = white) for monochrome-safe shading of `#rrggbb` solid fills. */
+function hexToMonochromeGrey(hexColor: string): number {
+  const r = Number.parseInt(hexColor.slice(1, 3), 16) / 255;
+  const g = Number.parseInt(hexColor.slice(3, 5), 16) / 255;
+  const b = Number.parseInt(hexColor.slice(5, 7), 16) / 255;
+  return Math.max(0.08, Math.min(0.95, 0.2126 * r + 0.7152 * g + 0.0722 * b));
+}
+
 /** Give the linework an item added (from `from` on) its own ink. Fills and text are left as drawn. */
 export function inkDrawingLines(prims: Primitive[], from: number, style: LineStyle | undefined): void {
   const color = style?.colour;
@@ -195,6 +207,7 @@ export const regionFillSchema = z
     spacingMm: z.number().min(0.5).max(20).optional(),
     grey: z.number().min(0).max(1).optional(),
     tone: z.enum(REGION_TONES).optional(),
+    colour: z.string().regex(/^#[0-9a-f]{6}$/i, "a colour as #rrggbb").optional(),
     masking: z.boolean().optional(),
     boundary: z.boolean().optional(),
     fromStyle: z.literal(true).optional(),
@@ -834,10 +847,22 @@ export function drawDetailItem(ctx: DetailDrawContext, item: DrawingItem): boole
         ctx.prims.push({ kind: "fill", points: paper, grey: 1 });
         return true;
       }
-      if (fill.pattern === "solid") ctx.prims.push({ kind: "fill", points: paper, grey: fill.grey ?? 0.8, ...(fill.tone ? { tone: fill.tone } : {}) });
-      else ctx.prims.push({ kind: "fill", points: paper, grey: 1 });
-      for (const [a, b, d] of hatchSegments(paper, fill.pattern, fill.spacingMm)) ctx.prims.push({ kind: "line", a, b, pen: "thin", ...(d ? { dash: d } : {}), ...(fill.tone ? { tone: fill.tone } : {}), ...(ctx.patternMm !== undefined ? { widthMm: ctx.patternMm } : {}) });
-      if (fill.boundary !== false) polyLines(ctx.prims, [...paper, ...(paper[0] ? [paper[0]] : [])], pen, dash, tone);
+      if (fill.pattern === "solid") {
+        const grey = fill.grey ?? (fill.colour ? hexToMonochromeGrey(fill.colour) : 0.8);
+        const solidColor = fill.colour && (!fill.tone || fill.tone === "ink") ? { color: fill.colour } : {};
+        ctx.prims.push({ kind: "fill", points: paper, grey, ...(fill.tone ? { tone: fill.tone } : {}), ...solidColor });
+      } else {
+        ctx.prims.push({ kind: "fill", points: paper, grey: 1 });
+      }
+      const hatchInk = fill.colour ? { color: fill.colour, authoredInk: true as const } : {};
+      for (const [a, b, d] of hatchSegments(paper, fill.pattern, fill.spacingMm)) {
+        ctx.prims.push({ kind: "line", a, b, pen: "thin", ...(d ? { dash: d } : {}), ...(fill.tone ? { tone: fill.tone } : {}), ...hatchInk, ...(ctx.patternMm !== undefined ? { widthMm: ctx.patternMm } : {}) });
+      }
+      if (fill.boundary !== false) {
+        const boundaryStart = ctx.prims.length;
+        polyLines(ctx.prims, [...paper, ...(paper[0] ? [paper[0]] : [])], pen, dash, tone);
+        inkDrawingLines(ctx.prims, boundaryStart, item.lineStyle);
+      }
       return true;
     }
     case "component": {

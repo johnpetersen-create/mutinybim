@@ -34,7 +34,10 @@ export interface RoomAirflowInput {
   readonly roomHeatingW: number;
   /** The room's design outdoor air, m³/s. */
   readonly outdoorAirM3PerS: number;
+  /** Indoor dry-air density at the cooling setpoint, also used for heating if no separate value is given. */
   readonly airDensityKgPerM3: number;
+  /** Indoor dry-air density at the heating setpoint. */
+  readonly heatingAirDensityKgPerM3?: number;
   readonly roomCoolingTempC: number;
   readonly roomHeatingTempC: number;
   /** Room air less supply air in cooling, K. Default 11.1 K (20 °F). */
@@ -52,9 +55,9 @@ export function roomSupplyAirflow(input: RoomAirflowInput): { readonly m3PerS: n
   const heatingSupplyDeltaTC = positiveOr(input.heatingSupplyDeltaTC, DEFAULT_HEATING_SUPPLY_DELTA_T_C);
   const roomCoolingSensibleW = Math.max(0, input.roomCoolingSensibleW);
   const roomHeatingW = Math.max(0, input.roomHeatingW);
-  const wattsPerM3PerSPerK = input.airDensityKgPerM3 * CP_AIR_J_PER_KG_K;
-  const coolingM3PerS = roomCoolingSensibleW / (wattsPerM3PerSPerK * coolingSupplyDeltaTC);
-  const heatingM3PerS = roomHeatingW / (wattsPerM3PerSPerK * heatingSupplyDeltaTC);
+  const heatingDensity = input.heatingAirDensityKgPerM3 ?? input.airDensityKgPerM3;
+  const coolingM3PerS = roomCoolingSensibleW / (input.airDensityKgPerM3 * CP_AIR_J_PER_KG_K * coolingSupplyDeltaTC);
+  const heatingM3PerS = roomHeatingW / (heatingDensity * CP_AIR_J_PER_KG_K * heatingSupplyDeltaTC);
   const ventilationM3PerS = Math.max(0, input.outdoorAirM3PerS);
   const m3PerS = Math.max(coolingM3PerS, heatingM3PerS, ventilationM3PerS);
   return {

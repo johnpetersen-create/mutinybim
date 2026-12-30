@@ -113,6 +113,40 @@ Docs linking, branches, reading a picture with AI, a project's adopted code
 editions) answer in plain words that they aren't available here. Every edit any
 pack makes asks you first, like the core's.
 
+### Publish a read-only walkthrough from hosted Main
+
+Use the model owner's hosted connection. Search for **publish showcase** or
+load `bim_script_reference({ example: "showcase-release" })`. Send the example
+source with `reads: {}` to `bim_check_output`, then `bim_run_script` with the
+model ID and one of these `values` objects. The example calls
+`rendering.showcaseRelease(ctx, request)` once per run.
+
+| Step | Example values |
+| --- | --- |
+| Inspect eligible companies, PDFs and releases | `{ "step": "status" }` |
+| Save a private snapshot of the current saved revision | `{ "step": "save", "title": "Sample building", "requestId": "<new UUID>" }` |
+| Make an unlisted, embeddable link | `{ "step": "publish", "id": "<private release UUID>", "consent": true, "listed": false, "portfolio": false }` |
+| Disable the link and remove both listings | `{ "step": "withdraw", "id": "<private release UUID>", "link": "<public link UUID>" }` |
+
+On save, you can include a public `description`, an `organization` UUID,
+a project `slug` and a `file` ID from status. To credit a company you must
+manage or own it and share this model with it. Print the sheets on the same
+Main revision. Check the PDF for names and other information before sharing.
+
+Status only reads. For each change, review the preview and send the returned
+`apply_with.args` unchanged to `bim_apply_output` for owner approval. Check the
+private walk at `showcase.previewUrl` before publishing. Anyone can open or
+embed a public release, including its PDF. Choose `listed` for the Mutiny BIM
+homepage and `portfolio` for the company's feed independently. The result
+includes `showcase.url`, `showcase.embed` and `showcase.link`. Later edits to
+Main leave that release unchanged.
+
+If the connection drops, check status before retrying. Reuse the original
+save request UUID for that snapshot alone. Withdrawing retires the public link
+permanently and changes the private ID. Read status for the new ID. These
+are hosted release operations, separate from the model undo history. The
+standalone demo cannot publish.
+
 ### Start it
 
 ```bash
@@ -318,6 +352,24 @@ tunnel address can read your models; never share it.
 **Any other MCP client:** stdio with the command above, or streamable HTTP at
 `http://127.0.0.1:3333/mcp`.
 
+**Headless container image (no checkout or Node install needed):** run the same
+core MCP server over stdio from the versioned headless image (`docker run --rm -i
+ghcr.io/permitzip/mutinybim-headless:v<version> mutiny mcp --read-only`), or
+mount a model file at `/work`. See [Headless image and CI recipe](HEADLESS-CI.md)
+for Docker and GitHub Actions examples and script safety guidance.
+
+### Collect a pending render or sheet PDF
+
+When `bim_run_script` returns `pending` with `resume_render`, repeat the
+original arguments and add that object unchanged. Use the same connection
+or reconnect with the same grant. This collects the files once, including
+after another save if the script still requests the same export. In that
+case, `revision` identifies the original files and `current_revision` shows
+the newer model. The reply omits the newer script report.
+
+If the receipt no longer matches or has expired, check the model's files.
+Omit `resume_render` to request a fresh render of the changed model.
+
 ### A worked example
 
 Ask your assistant: *"In the MutinyBIM model `demo`, add a second level 4 m
@@ -367,6 +419,17 @@ An assistant that connected before a server update can send a new field as text
 (`"true"` for `true`); it counts as the same call.
 This exact sequence runs in CI
 (`packages/bim-mcp/__tests__/oss-local-end-to-end.test.ts`).
+
+### From Python
+
+A notebook or data script can run the same sequence without an assistant.
+`clients/python/mutinybim_client.py` is a small client that uses only the
+Python standard library. It has one method per core tool, sends kit scripts
+as text and returns each tool's JSON as a dict. `run` only previews. `apply`
+sends the preview's `apply_with`. Obtain approval before sending it because
+some servers and branches save without asking. The client requires an
+approval callback for core writes and uses it when the server asks. See
+`clients/python/README.md` and its worked example.
 
 ### Bring the editor selection to an assistant
 

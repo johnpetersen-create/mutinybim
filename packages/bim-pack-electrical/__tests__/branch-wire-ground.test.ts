@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { referenceDistribution } from "../../bim-kernel/__tests__/fixtures/electrical-building";
 import { ELECTRICAL_SCRIPT_READS } from "../src/script-reads";
-import { builtinFormTemplate, type ConductorSet } from "@permitzip/bim-kernel";
+import { builtinFormTemplate, measureElement, type ConductorSet } from "@permitzip/bim-kernel";
 
 function fixture(ratingA: number, conductors?: ConductorSet) {
   const b = referenceDistribution();
@@ -18,6 +18,34 @@ test.each(["2020", "2023"])("NEC %s 250.122(B) uses circular mils, not the phase
   expect(fixture(60)("2", edition)).toMatchObject({
     minimum: "4", tableGround: "10", conductors: { phaseSize: "2", groundSize: "8", material: "cu" },
   });
+});
+
+test("a single-pole override keeps both conductors in takeoff without adding a neutral to line-to-line loads", () => {
+  const b = referenceDistribution();
+  b.place("lamp", "light", { voltage: 120, load_va: 75 });
+  b.place("heater", "equip2", { voltage: 208, load_va: 2400 });
+  const read = ELECTRICAL_SCRIPT_READS.find(row => row.id === "electrical.branch_wire");
+  if (!read) throw new Error("Missing electrical.branch_wire");
+  for (const [elementId, positions] of [["lamp", [1]], ["heater", [3, 5]]] as const) {
+    const linkId = "branch-" + elementId;
+    b.ok({ type: "create_service_link", linkId, sourceId: "l1", positions: [...positions],
+      members: [{ elementId }], electrical: { ratingA: 20, lengthFt: 75 } });
+    const takeoff = () => measureElement(b.head.elements, b.el(linkId))?.values;
+    // Two conductors over 75 ft = 150 ft (45.72 m), plus one 75 ft ground.
+    expect(takeoff()?.["qto.conductor_length"]).toBeCloseTo(45.72);
+    const wire = read.run(b.head, { linkId, phaseSize: "10", necEdition: "2020" });
+    const conductors = { sets: 1, phaseSize: "10", material: "cu", groundSize: "10",
+      ...(elementId === "lamp" ? { neutralSize: "10" } : {}) } as const;
+    expect(wire).toHaveProperty("conductors", conductors);
+    b.ok({ type: "edit_service_link", linkId, electrical: { conductors } });
+    expect(takeoff()?.["qto.conductor_length"]).toBeCloseTo(45.72);
+    expect(takeoff()?.["qto.ground_length"]).toBeCloseTo(22.86);
+  }
+});
+
+test("an incomplete single-pole override acquires a full-size neutral", () => {
+  expect(fixture(20, { sets: 1, phaseSize: "12", material: "cu", groundSize: "12" })("10", "2020"))
+    .toMatchObject({ conductors: { neutralSize: "10" } });
 });
 
 test("raises a stale ground and matching neutral while keeping larger independent choices", () => {

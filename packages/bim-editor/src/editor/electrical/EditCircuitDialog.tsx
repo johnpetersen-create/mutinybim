@@ -98,7 +98,7 @@ export function EditCircuitDialog({ model, linkId, submit, onClose, sizing, onWi
     if (!sizing || !fedInfo || !fedId) return
     const { report, refused } = electricalNodeSizingReport(model, fedId, sizing.engine)
     if (refused) return setSized(refused)
-    const s = sizeFeederFromDemand(sizing.edition, PERMITZIP_DESIGN_CRITERIA, { system: fedInfo.supply, demandVa: report?.demand.demandVa ?? 0, continuousVa: report?.demand.continuousVa ?? 0, ...(lengthNum !== null && !lengthBad ? { lengthFt: lengthNum } : {}) })
+    const s = sizeFeederFromDemand(sizing.edition, PERMITZIP_DESIGN_CRITERIA, { system: fedInfo.supply, ...(report ? { report } : {}), demandVa: report?.demand.demandVa ?? 0, continuousVa: report?.demand.continuousVa ?? 0, ...(lengthNum !== null && !lengthBad ? { lengthFt: lengthNum } : {}) })
     if (!s.entry) {
       setSized(s.refusal)
       return
@@ -107,7 +107,7 @@ export function EditCircuitDialog({ model, linkId, submit, onClose, sizing, onWi
     setWire(s.entry.conductors.phaseSize)
     setMaterial(s.entry.conductors.material)
     setSizedSet(s.entry.conductors)
-    setSized(`Sized for ${fedInfo.name}'s calculated load: ${feederTypeText(s.entry)}. ${s.entry.description}. Save to use it.`)
+    setSized(`Sized for ${fedInfo.name}'s calculated load: ${feederTypeText(s.entry)}. ${s.entry.description}. ${s.phaseNote ?? 'Save to use it.'}`)
   }
   const plan = planEditCircuit(model, linkId, {
     description,

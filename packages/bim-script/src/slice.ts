@@ -1,4 +1,5 @@
 import { organizationLocksForWrite, organizationOf } from "@permitzip/bim-kernel";
+import { supplyStandardRecordId } from "@permitzip/bim-pack-electrical";
 import { isUntouchedModelFoundationType } from "@permitzip/bim-pack-structural";
 import { asStair, STAIR_KIND } from "@permitzip/bim-pack-architecture";
 import { scriptAddOnsSchema } from "./script-add-ons";
@@ -1003,6 +1004,16 @@ function sliceNow(
   // on any sheet present in the slice, so `markups.list` and `markups.sheetsWithMarkups`
   // work reliably when a script declares `reads.kinds: ["sheet"]` (or reads a sheet by id)
   // without hydrating unrelated views/viewports that the caller did not declare.
+  // Hydrate live member sheets of any sheet_set present in the slice so reading
+  // or exporting a saved sheet set works even when reads.kinds only lists "sheet_set".
+  for (const el of Object.values(elements)) {
+    if (el.kind !== "sheet_set" || el.deleted) continue;
+    for (const memberId of el.sheetIds) {
+      if (elements[memberId]) continue;
+      const sheet = model.elements[memberId];
+      if (sheet?.kind === "sheet" && !sheet.deleted) elements[sheet.id] = sheet;
+    }
+  }
   const sheetIds = new Set<string>();
   const keys = whole || reads.kinds?.includes("sheet") ? undefined : new Set<string>();
   for (const el of Object.values(elements)) {
@@ -1019,6 +1030,9 @@ function sliceNow(
         omitted = true;
         keys.delete(sheetReferenceKey(el.id));
         keys.delete(sheetReferenceKey(el.number));
+      }
+      if (el.kind === "sheet_set" && !el.deleted && el.sheetIds.some((id) => sheetIds.has(id))) {
+        if (!elements[el.id]) elements[el.id] = el;
       }
       if (el.kind === "drawing_item" && !el.deleted && el.shape === "markup" && sheetIds.has(el.ownerId)) {
         if (!elements[el.id]) elements[el.id] = el;
@@ -1044,7 +1058,9 @@ function sliceNow(
   }
   // The model's stored check rule settings (firm, project) come along by id, so `checks.clashes`,
   // `checks.rules` and `checks.configureRules` see the same rules whatever the script's reads name.
-  for (const settingsId of [LINT_SETTINGS_FIRM_ID, LINT_SETTINGS_PROJECT_ID]) {
+  // A narrow read of electrical equipment still needs the project's voltage standard.
+  for (const settingsId of [LINT_SETTINGS_FIRM_ID, LINT_SETTINGS_PROJECT_ID, supplyStandardRecordId()]) {
+    if (!settingsId) continue;
     const settingsEl = model.elements[settingsId];
     if (settingsEl?.kind === "service_catalog" && !elements[settingsEl.id]) elements[settingsEl.id] = settingsEl;
   }

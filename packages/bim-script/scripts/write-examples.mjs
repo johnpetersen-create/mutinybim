@@ -17,8 +17,8 @@ function sourceEntries(dir) {
   return names.map((f) => `  ${JSON.stringify(f.replace(/\.ts$/, ""))}: ${JSON.stringify(readFileSync(path.join(dir, f), "utf8").replace(/\r\n/g, "\n"))},`);
 }
 
-export function examplesModule() {
-  const dir = path.join(root, "examples");
+export function examplesModule(packageRoot = root) {
+  const dir = path.join(packageRoot, "examples");
   const entries = sourceEntries(dir);
   // Examples for a model that pins an add-on: a model-scoped reference topic serves them, not the catalogue.
   const optIn = sourceEntries(path.join(dir, "opt-in"));
@@ -26,10 +26,20 @@ export function examplesModule() {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const check = process.argv.includes("--check");
   const out = path.join(root, "src/examples.generated.ts");
   const text = examplesModule();
   // Left alone when only its line endings differ, so a Windows checkout stays clean in git status.
-  if (existsSync(out) && readFileSync(out, "utf8").replace(/\r\n/g, "\n") === text) {
+  const current = existsSync(out) && readFileSync(out, "utf8").replace(/\r\n/g, "\n") === text;
+  if (check) {
+    if (!current) {
+      process.stderr.write("packages/bim-script/src/examples.generated.ts is stale. Run `npm run docs` and commit the result.\n");
+      process.exit(1);
+    }
+    process.stdout.write("packages/bim-script/src/examples.generated.ts is current\n");
+    process.exit(0);
+  }
+  if (current) {
     process.stdout.write("packages/bim-script/src/examples.generated.ts is current\n");
   } else {
     writeFileSync(out, text);

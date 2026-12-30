@@ -3,7 +3,7 @@ import { building, defineScript, documents, units } from "@permitzip/bim-script"
 
 export default defineScript({
   kind: "layout",
-  reads: { levels: true, kinds: ["opening", "view", "wall", "element_type"] },
+  reads: { levels: true, kinds: ["opening", "view", "wall", "element_type", "organization"] },
   parameters: { showcase: { type: "boolean", label: "Use the metric Showcase Window Schedule", default: false } },
   run(ctx, { showcase }) {
     let text = "1 524 mm";

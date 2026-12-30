@@ -3,7 +3,7 @@
 import { asElementId, buildSheetSceneFor, sceneToSvg, sheetDependsOn, sheetProof, type BimElement } from "@permitzip/bim-kernel";
 import { roadJunctionReport, roadNetwork, roadReport } from "@permitzip/bim-pack-civil";
 import { createShowcaseDemoModel, showcaseInUnits } from "../src/seed/showcase";
-import { ROAD_JUNCTION_SHOWCASE } from "../src/seed/showcase-road-junction";
+import { ROAD_JUNCTION_SHOWCASE, orchardTreeSpots } from "../src/seed/showcase-road-junction";
 
 describe("Showcase C-135 road junction", () => {
   const model = createShowcaseDemoModel();
@@ -28,6 +28,15 @@ describe("Showcase C-135 road junction", () => {
     expect(svg).toContain("MOUTH PAVING");
     expect(svg).toContain(units === "imperial" ? "STA 1+20" : "STA 0+036.576");
     expect(sheetProof(switched, ROAD_JUNCTION_SHOWCASE.sheet).findings).toEqual([]);
+  });
+
+  it("plants the verge by station, and leaves the junction's opening bare", () => {
+    const spots = orchardTreeSpots(model);
+    expect(spots.map((p) => p.stationMm / 304.8)).toEqual([30, 60, 90, 120, 150, 180, 210].map((s) => expect.closeTo(s, 6)));
+    const open = spots.filter((p) => p.status === "in_junction");
+    expect(open.length).toBeGreaterThan(0);
+    const trees = Object.values(model.elements).filter((el) => el.id.startsWith("c135-tree-"));
+    expect(trees).toHaveLength(spots.length - open.length);
   });
 
   it("watches both streets", () => {

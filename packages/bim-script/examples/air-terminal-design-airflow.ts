@@ -66,6 +66,9 @@ export default defineScript({
       grilles: revised.terminals,
       runCfm: sized.segments[0]?.cfm,
       suggested: sized.segments[0]?.suggested,
+      // Which criteria are general values nobody chose for this project, and what the size leaves out.
+      basis: sized.segments[0]?.basis,
+      notCovered: sized.notCovered,
     });
     ctx.label(`${grilles.length} bath exhaust grilles at ${BATH_CFM} CFM each on the ERV exhaust run`);
   },

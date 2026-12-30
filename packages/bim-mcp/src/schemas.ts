@@ -21,6 +21,9 @@ export interface CoreSchemas {
 
 const MODEL_ID = z.string().min(1).max(200);
 
+/** A pending presentation or sheet export. Never a request to render a historical revision. */
+export const resumeRender = z.strictObject({ run_id: z.string().regex(/^run_[0-9a-f]{24}$/), revision: z.number().int().nonnegative() });
+
 // A refine, not .uuid(): the uuid regex is ~40 schema tokens on every MutinyBIM tool a turn loads.
 const PROJECT_UUID = z.string().refine((v) => UUID.test(v), "project_id must be a project uuid");
 

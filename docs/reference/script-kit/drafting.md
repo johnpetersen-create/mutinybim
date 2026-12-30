@@ -24,7 +24,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`drafting.groups`](#draftinggroups): Lists the detail groups in a view: each group's item count, shapes and extent.
 - [`drafting.graphicStyle`](#draftinggraphicstyle): Stores a reusable graphic style (an organization entry) and returns its id.
 - [`drafting.graphicsProfile`](#draftinggraphicsprofile): Sets or clears the graphics profile of a detail view, which fixes the paper line widths it prints: authored linework by its pen, notes, dimensions, leaders and callouts at annotation width, hatch at pattern width. `struct.usgs-1` (structural): thin 0.25, medium 0.35, wide and heavy 0.50, annotation 0.13, hatch 0.09 mm.
-- [`drafting.region`](#draftingregion): Draws a CAD hatched/filled or opaque white masking region (`points` or `rect` shorthand), supporting all CAD hatch patterns and `tone: "ink" | "halftone" | "screened"`.
+- [`drafting.region`](#draftingregion): Draws a CAD hatched/filled or opaque white masking region (`points` or `rect` shorthand), supporting all CAD hatch patterns, independent outline (`colour`, `#rrggbb`) and hatch/fill (`fillColour`, `#rrggbb`) colours, and `tone: "ink" | "halftone" | "screened"`.
 - [`drafting.structuralSymbol`](#draftingstructuralsymbol): Place a bare_deck, composite_deck or negative_moment annotation.
 - [`drafting.structuralSymbolLinks`](#draftingstructuralsymbollinks): Check each linked composite deck note against its slab's current top elevation.
 - [`drafting.refreshStructuralSymbol`](#draftingrefreshstructuralsymbol): Update only the TOSC line on a linked composite deck symbol.
@@ -33,7 +33,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`drafting.batt`](#draftingbatt): Draws a standard CAD batt insulation zig-zag strip of `thickness` between `from` and `to`.
 - [`drafting.breakLine`](#draftingbreakline): Places an architectural/mechanical zig-zag break line along `from -> to`, with an optional masking strip on the cut-off side.
 - [`drafting.note`](#draftingnote): Places a CAD rich-text note (`create_text_note`) on a view or sheet with word wrap, opaque paper-white background mask (on by default when supported), and auto-elbowed horizontal-shoulder leaders with filled NCS arrowheads. `at` is the note box's top-left: view coordinates in a view; on a sheet, paper mm from the sheet's top-left corner (y down).
-- [`drafting.editNote`](#draftingeditnote): Changes or patches a text note (`edit_text_note`) on a view or sheet: either full `text`/`paragraphs`, OR targeted `replace: [{ old, new, all? }]`, `append`, `insertAt`, `removeParagraphs` (preserving bold/italic/size/list formatting without resending the whole note).
+- [`drafting.editNote`](#draftingeditnote): Changes or patches a text note (`edit_text_note`) on a view or sheet: full `text`/`paragraphs`, targeted `replace: [{ old, new, all? }]`, `append`, `insertAt`, `removeParagraphs` (preserving bold/italic/size/list formatting without resending the whole note), or replacing/clearing the `about` element list (`about: [...]` or `about: []` / `null`).
 - [`drafting.calloutStack`](#draftingcalloutstack): Places a vertically aligned left or right margin column of callout notes auto-spaced by wrapped line height with horizontal-shoulder leaders to each target.
 - [`drafting.detailTitle`](#draftingdetailtitle): Draws an NCS-standard detail subtitle heading (bold title + heavy underline rule + optional scale/subtitle) inside a drafting view.
 - [`drafting.dimension`](#draftingdimension): Draws a CAD dimension in a view (two-point `from`/`to`, or `points`) with typed paper offset, prefix, suffix, text override, and style.
@@ -627,13 +627,13 @@ export default defineScript({
 
 ## drafting.region
 
-Draws a CAD hatched/filled or opaque white masking region (`points` or `rect` shorthand), supporting all CAD hatch patterns and `tone: "ink" | "halftone" | "screened"`. A solid fill (`hatch: "solid"`) takes `grey`, 0 black to 1 white (default 0.8, light grey): `grey: 0` is a solid black fill (a cover sheet band, a poché), `0.5` a mid grey; `boundary: false` drops the outline.
+Draws a CAD hatched/filled or opaque white masking region (`points` or `rect` shorthand), supporting all CAD hatch patterns, independent outline (`colour`, `#rrggbb`) and hatch/fill (`fillColour`, `#rrggbb`) colours, and `tone: "ink" | "halftone" | "screened"`. Halftone/screened tones still print grey and Black-only prints monochrome. A solid fill (`hatch: "solid"`) takes `grey`, 0 black to 1 white (default 0.8, light grey): `grey: 0` is a solid black fill (a cover sheet band, a poché), `0.5` a mid grey; `boundary: false` drops the outline. See region-colours.
 
 ```ts
-region(ctx: ScriptContext, spec: DraftStyleSpec & { view: string; points?: readonly PlanPoint[]; rect?: DraftRectGeometry; hatch?: HatchPattern; tone?: RegionTone; grey?: number; masking?: boolean; boundary?: boolean; spacing?: Measure; id?: string }): string
+region(ctx: ScriptContext, spec: DraftStyleSpec & { view: string; points?: readonly PlanPoint[]; rect?: DraftRectGeometry; hatch?: HatchPattern; tone?: RegionTone; fillColour?: string; grey?: number; masking?: boolean; boundary?: boolean; spacing?: Measure; id?: string }): string
 ```
 
-Topics: filled region, hatch, masking region, halftone, screened, concrete, insulation, metal deck, solid fill, black fill, solid black, grey fill, shade, poche
+Topics: filled region, hatch, masking region, halftone, screened, concrete, insulation, metal deck, solid fill, black fill, solid black, grey fill, shade, poche, region colour, region color, hatch colour, hatch color, fill colour, fill color, outline colour, setback hatch
 
 <details><summary>Example script</summary>
 
@@ -645,7 +645,7 @@ export default defineScript({
   parameters: {},
   run(ctx) {
     const detail = drafting.view(ctx, { name: "Roof Deck", scale: 16 });
-    drafting.region(ctx, { view: detail, rect: { at: { x: units.in(0), y: units.in(0) }, width: units.in(48), height: units.in(6) }, hatch: "metal_deck", tone: "halftone" });
+    drafting.region(ctx, { view: detail, rect: { at: { x: units.in(0), y: units.in(0) }, width: units.in(48), height: units.in(6) }, hatch: "diagonal", colour: "#1d4ed8", fillColour: "#dc2626" });
   },
 });
 ```
@@ -894,13 +894,13 @@ export default defineScript({
 
 ## drafting.note
 
-Places a CAD rich-text note (`create_text_note`) on a view or sheet with word wrap, opaque paper-white background mask (on by default when supported), and auto-elbowed horizontal-shoulder leaders with filled NCS arrowheads. `at` is the note box's top-left: view coordinates in a view; on a sheet, paper mm from the sheet's top-left corner (y down). On a locked saved 3D view (`documents.setView(ctx, v, { locked: true })`) `at` is a place in the view's picture (`documents.pointIn3dView`) and a leader's `to` may be a model point (`{ x, y, z }`) or a point on an element (`{ element, at? }`): the arrow then follows the element, and the note is left off the print while the view hides it. Use √ for a square root. For unsupported superscripts, write powers with a caret, as in 10^6. See the annotated-3d-detail example.
+Places a CAD rich-text note (`create_text_note`) on a view or sheet with word wrap, opaque paper-white background mask (on by default when supported), and auto-elbowed horizontal-shoulder leaders with filled NCS arrowheads. `at` is the note box's top-left: view coordinates in a view; on a sheet, paper mm from the sheet's top-left corner (y down). Pass `about` (up to 50 element IDs) to record which elements the note speaks for without drawing leaders; nothing is drawn for it, and the `note-about-missing-element` document check warns if any named element is later deleted. On a locked saved 3D view (`documents.setView(ctx, v, { locked: true })`) `at` is a place in the view's picture (`documents.pointIn3dView`) and a leader's `to` may be a model point (`{ x, y, z }`) or a point on an element (`{ element, at? }`): the arrow then follows the element, and the note is left off the print while the view hides it. Use √ for a square root. For unsupported superscripts, write powers with a caret, as in 10^6. See the annotated-3d-detail and note-about-elements examples.
 
 ```ts
 note(ctx: ScriptContext, spec: DraftNoteSpec): string
 ```
 
-Topics: note, sheet note, square root, √, superscript, math notation, add sheet note, add a note to a sheet, general notes, callout, leader, text note, mask, arrow, annotation, note on 3d view, annotate 3d view, isometric note, locked 3d view, model leader
+Topics: note, sheet note, square root, √, superscript, math notation, add sheet note, add a note to a sheet, general notes, callout, leader, text note, mask, arrow, annotation, note on 3d view, annotate 3d view, isometric note, locked 3d view, model leader, note about elements, aboutElementIds, note elements, note speaks for, note deleted element
 
 <details><summary>Example script</summary>
 
@@ -922,13 +922,13 @@ export default defineScript({
 
 ## drafting.editNote
 
-Changes or patches a text note (`edit_text_note`) on a view or sheet: either full `text`/`paragraphs`, OR targeted `replace: [{ old, new, all? }]`, `append`, `insertAt`, `removeParagraphs` (preserving bold/italic/size/list formatting without resending the whole note). Reads the content fingerprint automatically; refuses on concurrent conflict. A raw edit_text_note command takes the fingerprint, never the note's text.
+Changes or patches a text note (`edit_text_note`) on a view or sheet: full `text`/`paragraphs`, targeted `replace: [{ old, new, all? }]`, `append`, `insertAt`, `removeParagraphs` (preserving bold/italic/size/list formatting without resending the whole note), or replacing/clearing the `about` element list (`about: [...]` or `about: []` / `null`). Reads the content fingerprint automatically; refuses on concurrent conflict. A raw edit_text_note command takes the fingerprint, never the note's text.
 
 ```ts
 editNote(ctx: ScriptContext, spec: DraftEditNoteSpec): void
 ```
 
-Topics: edit note, patch note, replace text, edit note text, change note, reword note, text note, fingerprint, expectedContent, edit_text_note, annotation
+Topics: edit note, patch note, replace text, edit note text, change note, reword note, text note, fingerprint, expectedContent, edit_text_note, annotation, about, aboutElementIds, note about elements
 
 <details><summary>Example script</summary>
 

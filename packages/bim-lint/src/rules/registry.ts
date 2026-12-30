@@ -28,6 +28,12 @@ export interface RuleContext {
   readonly config: LintConfig;
   /** A scoped caller can flag dependencies it could not load for a subject. */
   readonly readIssue?: (element: BimElement) => string | undefined;
+  /** An absent record can be outside a partial read rather than deleted. */
+  readonly mayBeUnread?: (id: string) => boolean;
+  /** True when the run is over an incomplete/partial model slice. */
+  readonly partial?: boolean;
+  /** Elements whose solid bodies could not be read when indexing this model. */
+  readonly unreadBodies?: ReadonlyMap<string, unknown>;
   /** Linked inputs in scope for this run. Empty when include_linked is false. */
   readonly linked: readonly LinkedModelIndex[];
   /** Set when `linked` is known not to be all there is, so a rule that finds nothing there can say so. */
@@ -168,8 +174,8 @@ export interface RuleDef {
   partialModelReadIssue?(model: ModelState, scope: PackReadScope): string | null;
   /** Check a partial script slice against a subject's named dependencies, when bringing every record of a kind is unnecessary. */
   partialReadIssue?(model: ModelState, subject: BimElement, scope: PackReadScope): string | null;
-  /** Specific owners to recheck when their named targets change, including deleted target ids. */
-  readersOf?(index: Pick<IndexState, "wallsAttachedTo">, changedIds: readonly string[]): Iterable<BimElement>;
+  /** Specific owners to recheck. Use the other side of an edit to identify added or deleted targets. */
+  readersOf?(index: Pick<IndexState, "wallsAttachedTo" | "model">, changedIds: readonly string[], otherElements?: ModelState["elements"]): Iterable<BimElement>;
   /**
    * Restrict the rule to pair subjects (see RuleContext.pairsFrom), except
    * for edits whose declared dependencies reach the whole edit scope.

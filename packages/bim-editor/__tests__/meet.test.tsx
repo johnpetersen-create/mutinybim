@@ -90,6 +90,20 @@ beforeEach(() => localStorage.clear())
 
 const hidePanel = () => fireEvent.click(screen.getByLabelText('Hide this panel. You stay in the meeting'))
 
+test('M inside a custom textbox does not toggle the microphone', async () => {
+  const mic = jest.spyOn(MeetRoom.prototype, 'toggleMic').mockResolvedValue()
+  try {
+    await inMeeting('blake', 'avery', 'avery', 'blake')
+    render(<div role="textbox"><span>Notes</span></div>)
+    fireEvent.keyDown(screen.getByText('Notes'), { code: 'KeyM' })
+    expect(mic).not.toHaveBeenCalled()
+    fireEvent.keyDown(document.body, { code: 'KeyM' })
+    expect(mic).toHaveBeenCalledTimes(1)
+  } finally {
+    mic.mockRestore()
+  }
+})
+
 test('with the panel closed, M still turns the microphone on and off, and Enter opens the chat', async () => {
   const mic = jest.spyOn(MeetRoom.prototype, 'toggleMic').mockResolvedValue()
   try {
@@ -172,6 +186,28 @@ test('H puts the panel away with the walk controls and the header still shows th
   r.set({ walking: false })
   expect(screen.getByTestId('meet-panel')).toBeInTheDocument()
   expect(r.sent).toHaveLength(1)
+})
+
+test('Enter on a disclosure, custom button or nested icon leaves meeting chat closed', async () => {
+  await inMeeting('blake', 'avery', 'avery', 'blake')
+  hidePanel()
+  const controls = render(<><details><summary>Options</summary></details><div role="button" tabIndex={0}>Action</div><button><svg data-testid="icon" /></button></>)
+  for (const target of [controls.getByText('Options'), controls.getByText('Action'), controls.getByTestId('icon')]) {
+    expect(fireEvent.keyDown(target, { code: 'Enter' })).toBe(true)
+    expect(screen.queryByTestId('meet-panel')).toBeNull()
+  }
+  fireEvent.keyDown(document.body, { code: 'Enter' })
+  expect(screen.getByLabelText('Message everyone in the meeting')).toBeInTheDocument()
+})
+
+test.each(['menuitemcheckbox', 'menuitemradio', 'treeitem', 'combobox', 'option'])('Enter reaches a focused %s before meeting chat', async (role) => {
+  await inMeeting('blake', 'avery', 'avery', 'blake')
+  hidePanel()
+  const choose = jest.fn()
+  render(<div role={role} tabIndex={0} onKeyDown={choose}><span>Choice</span></div>)
+  expect(fireEvent.keyDown(screen.getByText('Choice'), { code: 'Enter', key: 'Enter' })).toBe(true)
+  expect(choose).toHaveBeenCalledTimes(1)
+  expect(screen.queryByTestId('meet-panel')).toBeNull()
 })
 
 test('Enter opens chat only while walking, sends to everyone, and leaves keys typed there alone', async () => {
@@ -261,7 +297,16 @@ test('taking a guest out says the link lets nobody else in, and what to do about
   expect(screen.getByTestId('meet-invite')).toHaveTextContent(/walk, play and talk in this building for two hours, without an account.*a copy of what the 3D view they start in shows, and what the view of each game shows, with the names shown on parts.*every game.*No drawings, notes or files.*may keep/)
   fireEvent.click(screen.getByTestId('meet-invite-copy'))
   expect(invite.copy).toHaveBeenCalledTimes(1)
-  fireEvent.click(screen.getByRole('button', { name: 'Take sam out of the meeting' }))
+  // A guest can type the same name as a member. Host actions must distinguish them.
+  r.event({ kind: 'person', person: { ...people('member')[0]!, name: 'sam', muted: false } })
+  r.event({ kind: 'person', person: { ...people('sam')[0]!, guest: true, muted: false } })
+  expect(screen.getByRole('button', { name: 'Mute sam' })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Mute sam (guest)' })).toBeInTheDocument()
+  r.set({ walking: true })
+  fireEvent.click(screen.getByRole('button', { name: /^Follow sam \(guest\)/ }))
+  expect(r.calls.at(-1)).toBe('follow sam')
+  fireEvent.click(screen.getByRole('button', { name: 'Stop following sam (guest)' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Take sam (guest) out of the meeting' }))
   expect(r.sent.at(-1)).toEqual({ kind: 'remove', id: 'sam' })
   expect(toast).toHaveBeenCalledWith('Removed. The link no longer lets anyone in. Copy a new one to invite more people.')
   expect(invite.refresh).toHaveBeenCalledTimes(1)
@@ -657,4 +702,35 @@ describe('asking your own assistant for a change', () => {
       expect(r.sent.at(-1)).toEqual({ kind: 'join', start: true })
     })
   })
+})
+
+test('leaving the meeting stops a follow even if the person keeps walking in the model', async () => {
+  const r = await inMeeting('avery', 'avery', 'avery', 'blake', 'casey')
+  fireEvent.click(screen.getByRole('button', { name: /^Follow blake/ }))
+  r.event({ kind: 'gone', id: 'casey' })
+  expect(r.calls.at(-1)).toBe('follow blake')
+  r.event({ kind: 'gone', id: 'blake' })
+  expect(r.calls.at(-1)).toBe('stop')
+  expect(screen.getByTestId('meet-panel')).not.toHaveTextContent('Seeing what')
+})
+
+test('a follow requested from plan expires if the person leaves before Walk opens', async () => {
+  const r = await inMeeting('avery', 'avery', 'avery', 'blake')
+  r.set({ walking: false })
+  fireEvent.click(screen.getByRole('button', { name: /^Follow blake/ }))
+  r.event({ kind: 'gone', id: 'blake' })
+  r.set({ walking: true })
+  expect(r.calls).not.toContain('follow blake')
+})
+
+test('rejoining on the same connection does not revive a queued follow', async () => {
+  const r = await inMeeting('avery', 'avery', 'avery', 'blake')
+  r.set({ walking: false })
+  fireEvent.click(screen.getByRole('button', { name: /^Follow blake/ }))
+  r.event({ kind: 'gone', id: 'blake' })
+  r.event({ kind: 'person', person: { ...people('blake')[0]!, voice: 'rejoined' } })
+  r.set({ walking: true })
+  expect(r.calls).not.toContain('follow blake')
+  fireEvent.click(screen.getByRole('button', { name: /^Follow blake/ }))
+  expect(r.calls.at(-1)).toBe('follow blake')
 })

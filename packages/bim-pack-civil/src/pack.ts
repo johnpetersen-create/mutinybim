@@ -3,6 +3,8 @@ import { MANNING_CAPACITY_REFERENCES } from "./reference-cases";
 import { qty, to } from "@permitzip/bim-units";
 import { CALC_POINT, CHART_KIND_POINT, CLASS_PLAN_GRAPHICS_POINT, CLASS_POINT, COMMAND_POINT, ELEMENT_KIND_POINT, FIELD_PROVIDER_POINT, LIBRARY_ROWS_POINT, LINT_RULE_POINT, NETWORK_ADAPTER_POINT, PACK_READ_POINT, PARAMETER_SET_POINT, BLOCK_DEPENDENCY_POINT, SERVICE_POINT, ZONE_PURPOSE_POINT, EXISTING_CONDITIONS_POINT, contribute, defineCalc, definePack, type BimElement, type Pack, type RuleContext, type RuleDef } from "@permitzip/bim-pack/runtime";
 import { FORM_SCHEDULE_POINT, MATERIAL_POINT, PART_TYPE_POINT, MEASURE_RULE_POINT, slabClassMeasureRule, PIPE_MATERIAL_POINT, VIEW_GRAPHICS_POINT, unitSystemOf, type ModelState, type UnitSystem } from "@permitzip/bim-kernel";
+import { EXPORT_TARGET_POINT } from "@permitzip/bim-kernel/formats";
+import { CIVIL_LANDXML_EXPORT_TARGET } from "./landxml-export-target";
 import { CIVIL_MANIFEST } from "@permitzip/bim-kernel/packs";
 import { CALC_SHEET_POINT } from "@permitzip/bim-kernel/calc-sheets";
 import { PLANT_LIST_SHEET } from "./plant-list";
@@ -270,6 +272,7 @@ export const CIVIL_PACK: Pack = definePack(CIVIL_MANIFEST, [
   contribute(LIBRARY_ROWS_POINT, CIVIL_SCHEDULE_TEMPLATES),
   contribute(FORM_SCHEDULE_POINT, CIVIL_FORM_SCHEDULES),
   contribute(PACK_READ_POINT, CIVIL_PACK_READS),
+  contribute(EXPORT_TARGET_POINT, [CIVIL_LANDXML_EXPORT_TARGET]),
   contribute(CALC_SHEET_POINT, [SITE_YIELD_SHEET, MASSING_FIT_SHEET, MASSING_COMPARE_SHEET, ZONING_ENVELOPE_SHEET, FEATURE_LINE_EXCHANGE_SHEET, ROAD_QUANTITIES_SHEET, POOL_SHEET, STREET_REFERENCE_SHEET, PLANT_LIST_SHEET, SLOPE_TIE_IN_SHEET, ROAD_GROUND_SHEET, ROAD_JUNCTION_SHEET]),
   contribute(BLOCK_DEPENDENCY_POINT, [PARCEL_YIELD_BLOCK_DEPENDENCY]),
 ]);

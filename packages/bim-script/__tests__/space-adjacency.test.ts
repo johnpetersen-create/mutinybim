@@ -1,7 +1,7 @@
 /** @jest-environment node */
 // SPDX-License-Identifier: Apache-2.0
 import { DEFAULT_SETTINGS, asElementId, asRevision, executeCommand, withUpgradePolicy, type ModelState } from "@permitzip/bim-kernel";
-import { building, defineScript, runScript, sliceModel, type SpaceAdjacencyPair, type SpaceAdjacencyReport } from "../src";
+import { building, defineScript, runScript, sliceModel, type SpaceAdjacencyOptions, type SpaceAdjacencyPair, type SpaceAdjacencyReport } from "../src";
 
 /** Four spaces in a row: A | B | C | D. A-B wall has a door, B-C wall has only a window and a duct hole near the ceiling, C-D are split by a room separator line. */
 function seed(): ModelState {
@@ -29,13 +29,13 @@ function seed(): ModelState {
 const model = seed();
 const ALL_KINDS = ["level", "space", "wall", "opening", "space_separator", "ceiling", "slab", "roof"];
 
-async function check(pairs: readonly SpaceAdjacencyPair[], kinds: string[] = ALL_KINDS, input: ModelState = model): Promise<SpaceAdjacencyReport> {
+async function check(pairs: readonly SpaceAdjacencyPair[], kinds: string[] = ALL_KINDS, input: ModelState = model, options?: SpaceAdjacencyOptions): Promise<SpaceAdjacencyReport> {
   const script = defineScript({
     kind: "layout",
     reads: { kinds: kinds as never, levels: true },
     parameters: {},
     run(ctx) {
-      ctx.report("Adjacency", building.spaceAdjacency(ctx, pairs));
+      ctx.report("Adjacency", options ? building.spaceAdjacency(ctx, pairs, options) : building.spaceAdjacency(ctx, pairs));
     },
   });
   const output = await runScript(script, { slice: sliceModel(input, script.manifest.reads, []), values: {}, scriptHash: "adjacency" });
@@ -149,5 +149,148 @@ it("does not count a missing separator still named by old boundary records", asy
   delete elements.cd;
   expect(await check([{ a: "C", b: "D", relation: "required" }], ALL_KINDS, { ...model, elements })).toMatchObject({
     pairs: [{ boundary: "none", connected: false, wallIds: [] }],
+  });
+});
+
+it("respects roomSeparatorCountsAsConnection: false for direct required and prohibited pairs", async () => {
+  const report = await check(
+    [
+      { a: "C", b: "D", relation: "required" },
+      { a: "C", b: "D", relation: "prohibited" },
+      { a: "A", b: "B", relation: "required" },
+    ],
+    ALL_KINDS,
+    model,
+    { roomSeparatorCountsAsConnection: false },
+  );
+  expect(report).toMatchObject({
+    status: "checked",
+    requiredNotMet: 1,
+    preferredNotMet: 0,
+    prohibitedViolated: 0,
+    pairs: [
+      { a: "C", b: "D", boundary: "separator", connected: false, outcome: "not_met", blocker: expect.stringContaining("room separator") },
+      { a: "C", b: "D", boundary: "separator", connected: false, outcome: "met" },
+      { a: "A", b: "B", boundary: "wall", connected: true, outcome: "met" },
+    ],
+  });
+  await expect(check([{ a: "A", b: "B", relation: "required" }], ALL_KINDS, model, { roomSeparatorCountsAsConnection: "no" as never })).rejects.toThrow("true or false");
+  await expect(check([{ a: "A", b: "B", relation: "required" }], ALL_KINDS, model, { allowSeparators: false } as never)).rejects.toThrow("allowSeparators");
+});
+
+it("checks 1-hop adjacency through one intermediate space and reports both hops' doors/openings", async () => {
+  // Add a door between B and C clear of win-bc (1400..2600) so A -> B -> C has doors on both hops, and B -> C -> D crosses a door then separator.
+  const withDoor = withUpgradePolicy(() => true, () => executeCommand(model, {
+    type: "create_hosted", elementId: asElementId("door-bc"), kind: "opening", openingType: "door",
+    hostId: asElementId("bc-1"), s: 700, side: 1, size: { widthMm: 900, heightMm: 2100 },
+  }));
+  if (!withDoor.ok) throw new Error(withDoor.error.message);
+
+  const report = await check(
+    [
+      { a: "A", b: "C", relation: "required_via_one" },
+      { a: "A", b: "C", relation: "prohibited_via_one" },
+      { a: "B", b: "D", relation: "preferred_via_one" },
+      { a: "A", b: "D", relation: "required_via_one" },
+      { a: "A", b: "B", relation: "required_via_one" },
+      { a: "A", b: "B", relation: "required" },
+    ],
+    ALL_KINDS,
+    withDoor.model,
+  );
+  expect(report).toMatchObject({
+    status: "checked",
+    requiredNotMet: 1,
+    preferredNotMet: 0,
+    prohibitedViolated: 1,
+    pairs: [
+      {
+        a: "A", b: "C", relation: "required_via_one", boundary: "none", connected: true, outcome: "met",
+        via: [{
+          spaceId: "B",
+          firstHop: { from: "A", to: "B", boundary: "wall", wallIds: ["ab-1"], access: [{ elementId: "door-ab", openingType: "door" }] },
+          secondHop: { from: "B", to: "C", boundary: "wall", wallIds: ["bc-1"], access: [{ elementId: "door-bc", openingType: "door" }] },
+        }],
+      },
+      {
+        a: "A", b: "C", relation: "prohibited_via_one", connected: true, outcome: "violated",
+        blocker: expect.stringContaining("intermediate space B"),
+      },
+      {
+        a: "B", b: "D", relation: "preferred_via_one", connected: true, outcome: "met",
+        via: [{
+          spaceId: "C",
+          firstHop: { from: "B", to: "C", boundary: "wall", access: [{ elementId: "door-bc" }] },
+          secondHop: { from: "C", to: "D", boundary: "separator", wallIds: [], access: [] },
+        }],
+      },
+      {
+        a: "A", b: "D", relation: "required_via_one", connected: false, via: [], outcome: "not_met",
+        blocker: expect.stringContaining("do not connect directly or through any single intermediate space"),
+      },
+      {
+        a: "A", b: "B", relation: "required_via_one", boundary: "wall", connected: true, via: [], outcome: "met",
+      },
+      {
+        a: "A", b: "B", relation: "required", connected: true, outcome: "met",
+      },
+    ],
+  });
+  if (report.status !== "checked") throw new Error(report.reason);
+  expect(report.pairs[5]).not.toHaveProperty("via");
+
+  // With roomSeparatorCountsAsConnection: false, B -> C -> D is no longer connected via C.
+  const noSep = await check(
+    [{ a: "B", b: "D", relation: "required_via_one" }],
+    ALL_KINDS,
+    withDoor.model,
+    { roomSeparatorCountsAsConnection: false },
+  );
+  expect(noSep).toMatchObject({ status: "checked", requiredNotMet: 1, pairs: [{ connected: false, via: [], outcome: "not_met" }] });
+
+  // Restricting viaSpaceIds filters candidate intermediate spaces and validates inputs.
+  const narrowed = await check(
+    [
+      { a: "A", b: "C", relation: "required_via_one", viaSpaceIds: ["B"] },
+      { a: "A", b: "C", relation: "required_via_one", viaSpaceIds: ["D"] },
+    ],
+    ALL_KINDS,
+    withDoor.model,
+  );
+  expect(narrowed).toMatchObject({
+    status: "checked",
+    requiredNotMet: 1,
+    pairs: [
+      { connected: true, outcome: "met", via: [{ spaceId: "B" }] },
+      { connected: false, outcome: "not_met", via: [], blocker: expect.stringContaining("through any of D") },
+    ],
+  });
+  await expect(check([{ a: "A", b: "C", relation: "required", viaSpaceIds: ["B"] }], ALL_KINDS, withDoor.model)).rejects.toThrow("viaSpaceIds");
+  await expect(check([{ a: "A", b: "C", relation: "required_via_one", viaSpaceIds: ["A"] }], ALL_KINDS, withDoor.model)).rejects.toThrow("endpoint space");
+  await expect(check([{ a: "A", b: "C", relation: "required_via_one", viaSpaceIds: [] }], ALL_KINDS, withDoor.model)).rejects.toThrow("1 to 64");
+});
+
+it("returns not_checked for 1-hop adjacency when a candidate intermediate space has an open outline", async () => {
+  const b = model.elements.B;
+  if (b?.kind !== "space" || b.bounds.kind !== "bounded") throw new Error("Expected wall-bounded B.");
+  const openB: ModelState = {
+    ...model,
+    elements: { ...model.elements, B: { ...b, bounds: { ...b.bounds, boundary: [], open: { near: { x: 4500, y: 2000 } } } } },
+  };
+  expect(await check([{ a: "A", b: "C", relation: "required_via_one" }], ALL_KINDS, openB)).toMatchObject({
+    status: "not_checked",
+    missing: ["B"],
+    reason: expect.stringContaining("intermediate candidate"),
+  });
+  // Explicitly scoping viaSpaceIds to closed space D avoids the broken space B.
+  expect(await check([{ a: "A", b: "C", relation: "required_via_one", viaSpaceIds: ["D"] }], ALL_KINDS, openB)).toMatchObject({
+    status: "checked",
+    requiredNotMet: 1,
+    pairs: [{ connected: false, via: [], outcome: "not_met" }],
+  });
+  // Partial reads still return not_checked.
+  expect(await check([{ a: "A", b: "C", relation: "required_via_one" }], ["level", "space"], model)).toMatchObject({
+    status: "not_checked",
+    reason: expect.stringContaining("reads.kinds"),
   });
 });

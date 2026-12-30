@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { Command, ModelState } from "@permitzip/bim-kernel";
-import { ffeSchedule, ffeScheduleDefinition, ffeValues, type FfeValuesInput } from "@permitzip/bim-pack-architecture";
+import { ffeSchedule, ffeScheduleDefinition, ffeValues, type FfeSchedule, type FfeValuesInput } from "@permitzip/bim-pack-architecture";
 
 /**
  * A-1159: an FF&E schedule from furniture types, in the Level 1 ops office and
@@ -17,14 +17,16 @@ export const FFE_SCHEDULE_VIEW = "view-a1159-ffe-schedule";
 export const FFE_GROUP = "group-a1159-ffe";
 /** The Showcase's own rooms: 219A (office) and 219B (break), inside ops office 219 on Level 1. */
 export const FFE_ROOMS = { office: "sp-219a", meeting: "sp-219b" } as const;
+/** The revisions the note checks against. Q-204 has moved on, so the desk reads stale. */
+export const FFE_CURRENT_SOURCES = [{ source: "Example quote Q-118", revision: "B" }, { source: "Example quote Q-204", revision: "B" }] as const;
 const PLAN = "view-a1159-plan";
 const IN = 25.4;
 const at = (x: number, y: number) => ({ x, y });
 
 /** Illustrative values. The table has no item code, on purpose. */
 const TYPES: readonly { readonly typeId: string; readonly name: string; readonly ffe: FfeValuesInput }[] = [
-  { typeId: "a1159-type-chair", name: "Task chair", ffe: { tag: "CH-1", vendor: "Example Seating Co.", itemCode: "TC-200", finish: "Graphite mesh", fabric: "Charcoal knit", vendorWidthMm: 26 * IN, vendorDepthMm: 25 * IN, vendorHeightMm: 40 * IN } },
-  { typeId: "a1159-type-desk", name: "Workstation desk", ffe: { tag: "DK-1", vendor: "Example Office Works", itemCode: "WD-1560", finish: "White laminate", vendorWidthMm: 60 * IN, vendorDepthMm: 30 * IN, vendorHeightMm: 29 * IN } },
+  { typeId: "a1159-type-chair", name: "Task chair", ffe: { tag: "CH-1", vendor: "Example Seating Co.", itemCode: "TC-200", finish: "Graphite mesh", fabric: "Charcoal knit", vendorWidthMm: 26 * IN, vendorDepthMm: 25 * IN, vendorHeightMm: 40 * IN, leadTimeWeeks: 6, source: "Example quote Q-118", sourceRevision: "B" } },
+  { typeId: "a1159-type-desk", name: "Workstation desk", ffe: { tag: "DK-1", vendor: "Example Office Works", itemCode: "WD-1560", finish: "White laminate", vendorWidthMm: 60 * IN, vendorDepthMm: 30 * IN, vendorHeightMm: 29 * IN, leadTimeWeeks: 10, source: "Example quote Q-204", sourceRevision: "A" } },
   { typeId: "a1159-type-table", name: "Meeting table", ffe: { tag: "TB-1", vendor: "Example Tables Ltd.", finish: "White oak", vendorWidthMm: 96 * IN, vendorDepthMm: 42 * IN, vendorHeightMm: 29 * IN } },
 ];
 const SIZE = { chair: [650, 650, 1000], desk: [1500, 750, 740], table: [2400, 1100, 740] } as const;
@@ -56,7 +58,7 @@ export function showcaseFfeSchedule(): readonly Command[] {
       placement: { kind: "point", position: at(p.x, p.y) }, size: { widthMm: w, depthMm: d, heightMm: h },
     };
   });
-  const definition = ffeScheduleDefinition({ name: "219A AND 219B — FF&E SCHEDULE", roomIds: Object.values(FFE_ROOMS) });
+  const definition = ffeScheduleDefinition({ name: "219A AND 219B — FF&E SCHEDULE", roomIds: Object.values(FFE_ROOMS), procurement: true });
   return [
     ...types,
     ...pieces,
@@ -75,7 +77,7 @@ export function showcaseFfeSchedule(): readonly Command[] {
 
 /** A-1159's note: the blanks counted from the same read a script gets (`building.ffeSchedule` on the two rooms). */
 export function showcaseFfeNote(model: ModelState): readonly Command[] {
-  const read = ffeSchedule(model, { roomIds: Object.values(FFE_ROOMS) });
+  const read = ffeSchedule(model, { roomIds: Object.values(FFE_ROOMS), current: FFE_CURRENT_SOURCES });
   if ("refused" in read) throw new Error(`showcase: A-1159 ${read.refused}`);
   if (read.quantity !== PIECES.length) throw new Error(`showcase: A-1159 expects ${PIECES.length} pieces in its rooms, read ${read.quantity}`);
   return [{
@@ -84,9 +86,17 @@ export function showcaseFfeNote(model: ModelState): readonly Command[] {
       { runs: [{ text: "FF&E SCHEDULE FROM FURNITURE TYPES", bold: true }] },
       { runs: [{ text: "Tag, vendor, item code, finish, fabric and the vendor's size are stored on each furniture type. The schedule reads them live, with how many stand in each room. Rooms are worked out from where each piece stands." }] },
       { runs: [{ text: `Blank values print blank and are counted, never filled. Items with a blank: ${missingText(read.missing)}. The vendor's size is kept apart from the modelled box. No prices are stored in the model.` }] },
+      { runs: [{ text: `A lead time needs its source. ${read.procurement.missing.leadTime} item has no lead time. ${staleText(read)}` }] },
       { runs: [{ text: "Vendor names and item codes are illustrative. Run the example ffe-schedule, or call building.ffeSchedule(ctx)." }] },
     ],
   }] as readonly Command[];
+}
+
+/** The items whose source is behind the revision listed as current, named. */
+function staleText(read: FfeSchedule): string {
+  const stale = read.rows.filter((r) => r.procurement.sourceStatus === "stale");
+  if (stale.length === 0) return "Every source checked is current.";
+  return stale.map((r) => `${r.tag ?? r.name} is stale: it uses ${r.procurement.source} rev. ${r.procurement.sourceRevision}, and rev. ${FFE_CURRENT_SOURCES.find((c) => c.source === r.procurement.source)?.revision} is current.`).join(" ");
 }
 
 function missingText(missing: Readonly<Record<string, number>>): string {

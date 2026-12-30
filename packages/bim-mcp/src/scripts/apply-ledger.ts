@@ -95,6 +95,7 @@ interface Running {
   readonly callerId: string;
   readonly startedAt: number;
   phase: ApplyPhase;
+  showcase?: boolean;
   approval: ApprovalWaiting | undefined;
   answeredPending: boolean;
   done: Promise<ToolResult>;
@@ -119,6 +120,13 @@ const current = new AsyncLocalStorage<Running>();
 export function pinApplyAccess(access: ApplyAccess): void {
   const running = current.getStore();
   if (running) running.access ??= access;
+}
+
+/** Live release state belongs to the host. Polls retain a stable call ID, never a cached link. */
+export function markShowcase(): string | undefined {
+  const running = current.getStore();
+  if (running) running.showcase = true;
+  return running?.id;
 }
 
 /** Inside an apply: what its edit is saved under, so the same call can find that save after a restart. */
@@ -220,6 +228,8 @@ export interface ApplyLedgerOptions {
 }
 
 export interface ApplyCall {
+  /** Collect only this pending render. An expired, consumed or mismatched run never starts new work. */
+  readonly pendingRenderId?: string;
   /** A fresh creation preview has a unique identity even when its source has not changed. */
   readonly distinctCreation?: boolean;
   /** The apply's identity: retry scope, caller and exact apply_with.args. */
@@ -364,7 +374,9 @@ function pendingBody(running: Running, modelId: string | undefined, now: number,
     ...(running.phase === "rendering" && running.progress ? { progress_percent: Math.floor(running.progress.done * 100) } : {}),
     running_s: Math.max(0, Math.round((now - running.startedAt) / 1000)),
     message: `Not finished yet: ${waitingWords(running, tool)}`,
-    next: words.nextIn?.[running.phase] ?? words.next,
+    next: running.showcase
+      ? "Check rendering.showcaseRelease with action status before retrying the exact same request. Withdrawal retires both IDs."
+      : words.nextIn?.[running.phase] ?? words.next,
     ...(modelId ? { model_id: modelId } : {}),
   });
 }
@@ -494,6 +506,13 @@ export function createApplyLedger(options: ApplyLedgerOptions = {}): ApplyLedger
     async answer(call) {
       forget();
       const before = ended.get(call.key);
+      if (call.pendingRenderId !== undefined) {
+        const active = running.get(call.key);
+        const id = before?.answeredPending ? before.applyId : active?.answeredPending ? active.id : undefined;
+        if (tool !== "bim_run_script" || before?.holds || id !== call.pendingRenderId) {
+          return json({ status: "refused", message: "No matching pending render remains available. Check the model's files before starting a new render.", nothing_changed: true });
+        }
+      }
       if (before && before.callerId !== call.callerId) return refusedReplay("unknown");
       if (before && !before.holds) {
         return shown(call, before.access, before.result, before.answeredPending ? before.applyId : undefined);
@@ -558,9 +577,13 @@ export function createApplyLedger(options: ApplyLedgerOptions = {}): ApplyLedger
         clearTimeout(entry.alone);
         if (running.get(call.key) === entry) running.delete(call.key);
         const { answeredPending } = entry;
-        if (!answeredPending && (tool !== "bim_apply_output" || !onlyARetry(result, call) || receiptOf(result).exported_files !== undefined)) return;
-        ended.set(call.key, { answeredPending, access: entry.access, callerId: entry.callerId, result, at: now(), applyId: entry.id, holds: tool === "bim_run_script" ? entry.holds : undefined });
-        forget();
+        // Release links and company permissions can change without a model edit.
+        // Only the host can answer a retry, including a poll after a pending reply.
+        if (!entry.showcase) {
+          if (!answeredPending && (tool !== "bim_apply_output" || !onlyARetry(result, call) || receiptOf(result).exported_files !== undefined)) return;
+          ended.set(call.key, { answeredPending, access: entry.access, callerId: entry.callerId, result, at: now(), applyId: entry.id, holds: tool === "bim_run_script" ? entry.holds : undefined });
+          forget();
+        }
         if (!answeredPending) return;
         try {
           await options.ended?.(call.extra, result);

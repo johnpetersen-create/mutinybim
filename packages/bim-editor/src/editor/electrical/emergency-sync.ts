@@ -56,7 +56,7 @@ export function syncLuminaireEmergencyEdits(
   let intendedOn: boolean | null = null
   if (touchedPackPower) {
     const p = packValues[EM_POWER_KEY]
-    intendedOn = p === 'battery_pack' || p === 'generator_circuit' || p === 'inverter'
+    intendedOn = p === 'battery_pack' || p === 'generator_circuit' || p === 'inverter' || p === 'self_powered'
   } else if (touchedPartMode) {
     const m = partValues.emergency_mode
     intendedOn = m === 'unswitched' || m === 'switched'

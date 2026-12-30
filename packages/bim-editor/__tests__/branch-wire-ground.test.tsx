@@ -42,7 +42,7 @@ test('Edit circuit saves the voltage-drop ground, prints it on the panel and can
   }
   expect(row()).toContain('2#12, #12 G')
   await choose('#10')
-  expect(wire()).toMatchObject({ ratingA: 20, conductors: { phaseSize: '10', groundSize: '10' } })
+  expect(wire()).toMatchObject({ ratingA: 20, conductors: { phaseSize: '10', neutralSize: '10', groundSize: '10' } })
   expect(row()).toContain('2#10, #10 G')
   await choose('#8')
   expect(row()).toContain('2#8, #8 G')

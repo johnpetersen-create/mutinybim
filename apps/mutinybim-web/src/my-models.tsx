@@ -149,10 +149,14 @@ function DeleteItem({ m, question }: { m: ModelRow; question: string }) {
   );
 }
 
+function ShareButton({ model: m }: { model: ModelRow }) {
+  return <Button asChild variant="ghost" className={QUIET}><a href={`/models/${m.id}/share`} aria-label={`Share ${m.name}`}>Share</a></Button>;
+}
+
 function OwnModel({ m, organizations }: { m: ModelRow; organizations: string }) {
   return (
     <Tile name={m.name} find={organizations ? `${m.name} ${organizations}` : m.name} href={cardHref(m.id)} paper={<Picture id={m.id} />} testid="own-model" actions={<>
-      <Button asChild variant="ghost" className={QUIET}><a href={`/models/${m.id}/share`} aria-label={`Share ${m.name}`}>Share</a></Button>
+      <ShareButton model={m} />
       <MoreMenu name={m.name}>
         <MenuLink href={`/models/${m.id}/files`}>Files</MenuLink>
         <MenuLink href={`/models/${m.id}/publish-notes`}>Publish notes</MenuLink>
@@ -169,9 +173,10 @@ function OwnModel({ m, organizations }: { m: ModelRow; organizations: string }) 
 function SharedModel({ m }: { m: SharedModelRow }) {
   const whose = `${m.owner_name}${m.team_names.length > 0 ? ` via ${m.team_names.join(", ")}` : ""}`;
   return (
-    <Tile name={m.name} find={`${m.name} ${whose}`} href={cardHref(m.id)} paper={<Picture id={m.id} />} testid="shared-model" actions={
+    <Tile name={m.name} find={`${m.name} ${whose}`} href={cardHref(m.id)} paper={<Picture id={m.id} />} testid="shared-model" actions={<>
+      <ShareButton model={m} />
       <MoreMenu name={m.name}><MenuLink href={`/models/${m.id}/files`}>Files</MenuLink></MoreMenu>
-    }>
+    </>}>
       <MainLink id={m.id} />{whose}, <Day iso={m.updated_at} relative />{m.role === "edit" ? null : ", view only"}
     </Tile>
   );

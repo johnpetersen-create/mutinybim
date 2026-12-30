@@ -114,6 +114,7 @@ export function showcaseDeleteOpenEndsSheet(model: ModelState): readonly Command
         { runs: [{ text: "C also had a branch at mid-length, removed with routes.removeBranch and keepTakeoff. Its tee stays on the main with the port open, ready for the next branch. Without keepTakeoff the tee goes too. The keep-branch-port script demonstrates it." }] },
         { runs: [{ text: "routes.deleteRun and routes.removeBranch take the same openEnds. Without it, cascade caps and disconnect leaves open, as before. checks.openEnds lists what stays open. The delete-open-ends script demonstrates the edits." }] },
         { runs: [{ text: "Section B (right): the branch drops 3 ft, then turns east for 3 ft directly beneath the main. Run water-straight-drop to review the elbow. Check clearance and supports before moving the tee." }] },
+        { runs: [{ text: "Compare A and B with checks.servicesIn at zero margin. A cut 2 to 4 mm east of the pipe end meets the cap on A and clears the open end on B." }] },
       ],
     },
   ];

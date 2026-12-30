@@ -128,6 +128,18 @@ describe("spaces that make up the dwelling", () => {
     expect(ask({ space_ids: ["hall", "next"] }).floorArea).toBeCloseTo(200, 6);
   });
 
+  it("withholds airflow when a second level repeats the same floor area", () => {
+    const added = executeCommand(model, { type: "create_level", levelId: "other", name: "Other", elevationMm: 0 });
+    if (!added.ok) throw new Error(added.error.message);
+    const hall = added.model.elements.hall;
+    if (hall?.kind !== "space") throw new Error("Expected a hall");
+    const twin = { ...hall, id: asElementId("twin"), levelId: asElementId("other") };
+    const building = { ...added.model, elements: { ...added.model.elements, twin } };
+    expect(ask({ space_ids: ["hall", "twin"] }, building)).toMatchObject({
+      status: "incomplete", floorArea: null, airflow: null, missing: [expect.stringContaining("cover the same floor")],
+    });
+  });
+
   it("never reads bedrooms from a room's name", () => {
     expect(ask({ space_ids: ["home"], bedrooms: undefined })).toMatchObject({ status: "incomplete", bedroomsGiven: null, airflow: null, missing: ["bedrooms. Give 0 for a studio"] });
   });

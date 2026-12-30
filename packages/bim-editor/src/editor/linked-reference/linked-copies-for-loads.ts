@@ -6,6 +6,8 @@ import {
   linkedCopyLevelId,
   linkedCopyStampOf,
   linkedElementKey,
+  linkedElementPose,
+  linkedSurfaceCopyStampOf,
   OPENING_SILL_KEY,
   stationAlong,
   type Command,
@@ -176,6 +178,42 @@ export function updateFromLinkCommand(model: ModelState, index: LinkedReferenceI
     if (!os) return "The linked opening no longer fits in this wall; delete the copy and copy it again."
     steps.push(os)
     stamps.push({ elementId: id, stamp: linkedCopyStampOf(index, row.source) })
+  } else if (row.kind === 'part' && el.kind === 'part') {
+    const pose = linkedElementPose({
+      globalId: row.source.ref.globalId,
+      name: row.source.name,
+      ifcClass: row.source.ifcClass,
+      kind: row.source.kind ?? 'other',
+      box: row.source.box,
+      hull: row.source.outline.flatMap((p) => [p.x, p.y]),
+    })
+    const dx = Math.round((pose.center.x - el.position.x) * 10) / 10
+    const dy = Math.round((pose.center.y - el.position.y) * 10) / 10
+    const level = model.elements[el.levelId]
+    const levelElev = level?.kind === 'level' ? level.elevationMm : 0
+    const targetOffsetMm = Math.max(0, Math.round(pose.baseMm - levelElev))
+    const dz = targetOffsetMm - el.offsetMm
+    const partSteps: Step[] = []
+    if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5 || Math.abs(dz) > 0.5) {
+      partSteps.push({ type: 'move_elements', ids: [el.id], delta: { x: dx, y: dy }, ...(Math.abs(dz) > 0.5 ? { dzMm: dz } : {}) })
+    }
+    const rotDelta = Math.round(((((pose.rotationDeg - el.rotationDeg) % 360) + 540) % 360 - 180) * 10) / 10
+    if (Math.abs(rotDelta) > 0.5) {
+      partSteps.push({ type: 'rotate_elements', ids: [el.id], angleDeg: rotDelta })
+    }
+    const stamp = linkedSurfaceCopyStampOf(
+      { linkId: row.source.ref.sourceId, modelId: row.source.ref.sourceId, ...(row.source.sourceVersion ? { revision: row.source.sourceVersion } : {}) },
+      {
+        globalId: row.source.ref.globalId,
+        name: row.source.name,
+        ifcClass: row.source.ifcClass,
+        kind: row.source.kind ?? 'other',
+        box: row.source.box,
+        hull: row.source.outline.flatMap((p) => [p.x, p.y]),
+      },
+    )
+    partSteps.push(stampStep([{ elementId: el.id, stamp }]))
+    return { type: 'batch_edits', label: `Update ${el.mark || el.id} from the linked model`, commands: partSteps }
   } else {
     return `Updating a ${row.kind} from the link isn't supported yet; keep yours, or delete it and copy it again.`
   }

@@ -27,8 +27,14 @@ const table = (section: LoadReportSection, at: { x: number; y: number }): Comman
 export function showcaseLoadReportSheet(): readonly Command[] {
   return [
     { type: "create_sheet", sheetId: LOAD_REPORT_SHEET, number: "M-310", name: "LOAD CALCULATION REPORT", discipline: "mechanical", group: "Mechanical", sortOrder: 410 },
+    { type: "create_text_note", itemId: "note-m310-motor-heat-balance", ownerId: LOAD_REPORT_SHEET, at: { x: 45, y: 25 }, width: 244, textSize: 2.8,
+      paragraphs: [{ runs: [{ text: "Motor losses    motor-heat-balance traces shaft work and casing heat." }] }] },
     table("summary", { x: 45, y: 45 }),
+    { type: "create_text_note", itemId: "note-m310-hood-tracer-balance", ownerId: LOAD_REPORT_SHEET, at: { x: 302, y: 25 }, width: 244, textSize: 2.8,
+      paragraphs: [{ runs: [{ text: "Hood capture    hood-tracer-balance checks spill and storage using gross tracer mass." }] }] },
     table("rooms", { x: 422, y: 45 }),
-    table("assumptions", { x: 422, y: 150 }),
+    { type: "create_text_note", itemId: "note-m310-seating-gains", ownerId: LOAD_REPORT_SHEET, at: { x: 422, y: 34 }, width: 244, textSize: 2.8,
+      paragraphs: [{ runs: [{ text: "Seating    seating-gains divides one room allowance and retains the unassigned load." }] }] },
+    table("assumptions", { x: 422, y: 230 }),
   ];
 }

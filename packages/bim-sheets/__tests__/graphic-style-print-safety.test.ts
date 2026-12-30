@@ -5,6 +5,8 @@
  * names a style, or names one that doesn't exist, is refused at print and issue rather than printed in its old look.
  * Sheets that name no style are untouched.
  */
+import { MeshCache } from "@permitzip/bim-geometry";
+import { nodeManifoldEngine } from "../../bim-geometry/testing/node-manifold";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -18,6 +20,7 @@ import {
   asElementId,
   buildSheetSceneFor,
   elementValues,
+  setPartMeshProvider,
   sheetGraphicStyleUse,
   sheetPrintHash,
   type BimElement,
@@ -35,8 +38,10 @@ describe("print and issue safety for graphic styles", () => {
   let model: ModelState;
   let sheetId: string;
   let viewId: string;
-  beforeAll(() => {
+  afterAll(() => setPartMeshProvider(null));
+  beforeAll(async () => {
     installFirstPartyAddOns();
+    setPartMeshProvider(new MeshCache(await nodeManifoldEngine()));
     model = copyOfShowcase("gs-print");
     const vp = elementValues(model.elements).find((e) => e.kind === "viewport" && !e.deleted && model.elements[e.viewId]?.kind === "view") as unknown as { sheetId: string; viewId: string };
     sheetId = vp.sheetId;

@@ -31,7 +31,7 @@ export function showcasePlaceLookSheet(): Command[] {
       type: "create_text_note", itemId: "note-g450-place-look", ownerId: sheetId, at: { x: 22, y: 20 }, width: 312, textSize: 3.2,
       paragraphs: [
         { runs: [{ text: "ONE ROOM, TWO LOOKS", bold: true }] },
-        { runs: [{ text: "Open either view in 3D and choose Walk beside the compass. The first is an afternoon in June. After hours, most daylight is gone, fog closes in at 9 m, the lamps are warm and dim and dip now and then, and you carry a flashlight: press 1 to switch it. Lamps never flash more than three times a second, and hold steady for people who ask for less motion. The look is saved on the view, so drawings stay as they are and this sheet prints both alike. The after-hours-walk script example sets each number." }] },
+        { runs: [{ text: "Open either view in 3D and choose Walk beside the compass. The first is an afternoon in June. After hours, most daylight is gone, fog closes in at 9 m, the lamps are warm and dim and dip now and then, and you carry a flashlight: press 1 to switch it. Lamps never flash more than three times a second, and hold steady for people who ask for less motion. The look is saved on the view, so drawings stay as they are and this sheet prints both alike. The after-hours-walk example sets each number. Run showcase-snapshot to check the guest walk before you save a release in Share." }] },
       ],
     },
     { type: "place_viewport", viewportId: "vp-g450-day", sheetId, viewId: dayId, center: { x: 150, y: 110 }, scale: 64 },

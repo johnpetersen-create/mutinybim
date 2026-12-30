@@ -8,12 +8,13 @@
  * one of the six every peer stores, or a row this model's add-ons, packs or
  * firm library register (`disciplineWriteProblem`).
  */
+import { z } from "zod";
 import { editDistance } from "../edit-distance";
 import { isRegistryIdShape, rawRegistryWords } from "../ids";
 import { activePackSet } from "../packs/scope";
 import { installedFirstPartyPacks, type PackSet } from "../packs/set";
 import { CLASS_DISCIPLINES } from "../registry/types";
-import { DISCIPLINE_POINT, type DisciplineDef } from "./types";
+import { DISCIPLINE_POINT, NO_SUBTYPE, type DisciplineDef, type ImportedClass } from "./types";
 
 /** The four class disciplines peers store behind `partition:class_disciplines` (round 5c). */
 export const CLASS_DISCIPLINE_EXTRAS: readonly string[] = Object.freeze(["civil", "general_contracting", "documentation", "general"]);
@@ -30,6 +31,37 @@ interface DisciplineTable {
   /** Ancestors nearest first, self excluded; a parent cycle or a missing parent stops the walk. */
   readonly ancestors: ReadonlyMap<string, readonly string[]>;
   readonly children: ReadonlyMap<string, readonly string[]>;
+  /** The disciplines that name an IFC class, each with its rule. All names in upper case. */
+  readonly importedClasses: ReadonlyMap<string, readonly { readonly id: string; readonly rule: ImportedClass }[]>;
+}
+
+/** IFC's own names for a class with a plain layout, which say nothing about whose it is. */
+const LAYOUT_NAME = /(?:STANDARD|ELEMENTED)CASE$/;
+const classKey = (entity: string): string => entity.toUpperCase().replace(LAYOUT_NAME, "");
+
+const upper = z.string().transform((value) => value.toUpperCase());
+const importedClassSchema = z.looseObject({
+  entity: z.string().regex(/^ifc[a-z0-9]+$/i).transform(classKey),
+  only: z.array(upper).optional(),
+  except: z.array(upper).optional(),
+});
+
+/**
+ * A discipline row's `importedClasses`, names in upper case, and what is wrong
+ * with it. An add-on's list is outside data: a row that can't be read is left
+ * out here and refused where the add-on is checked.
+ */
+export function readImportedClasses(stored: unknown): { readonly rules: readonly ImportedClass[]; readonly problems: readonly string[] } {
+  if (stored === undefined) return { rules: [], problems: [] };
+  if (!Array.isArray(stored)) return { rules: [], problems: ["importedClasses must be a list"] };
+  const rules: ImportedClass[] = [];
+  const problems: string[] = [];
+  for (const [i, row] of stored.entries()) {
+    const read = importedClassSchema.safeParse(row);
+    if (read.success) rules.push(read.data);
+    else problems.push(`importedClasses row ${i + 1} needs an entity, an IFC class name (IfcRailing), and only or except as lists of subtypes`);
+  }
+  return { rules, problems };
 }
 
 function buildTable(set: PackSet): DisciplineTable {
@@ -53,7 +85,16 @@ function buildTable(set: PackSet): DisciplineTable {
       children.set(row.parent, list);
     }
   }
-  return { rows, byId, ancestors, children };
+  const importedClasses = new Map<string, { id: string; rule: ImportedClass }[]>();
+  for (const row of rows) {
+    for (const rule of readImportedClasses(row.importedClasses).rules) {
+      const key = rule.entity;
+      const named = importedClasses.get(key);
+      if (named) named.push({ id: row.id, rule });
+      else importedClasses.set(key, [{ id: row.id, rule }]);
+    }
+  }
+  return { rows, byId, ancestors, children, importedClasses };
 }
 
 function table(set: PackSet = activePackSet()): DisciplineTable {
@@ -134,6 +175,21 @@ export function disciplineCovers(scope: string, id: string, set?: PackSet): bool
 /** Whether a view's list of disciplines (`showReferenceDisciplines`, `showInDisciplines`) takes in `id`: it lists `"all"`, the id itself or a parent. */
 export function disciplineListCovers(list: readonly string[], id: string): boolean {
   return list.some((d) => d === "all" || disciplineCovers(d, id));
+}
+
+/** The class that only says "an object": nothing tells whose it is, so every discipline draws it as its own. */
+const UNIDENTIFIED = "IFCBUILDINGELEMENTPROXY";
+
+/**
+ * The disciplines that draw an object of this IFC class and subtype as their
+ * own (`DisciplineDef.importedClasses`), in registry order; `["all"]` for a
+ * class that only says "an object". Empty for a class no discipline here names.
+ */
+export function importedClassDisciplines(entity: string, subtype: string | null, set?: PackSet): readonly string[] {
+  const key = classKey(entity);
+  if (key === UNIDENTIFIED) return ["all"];
+  const own = subtype?.toUpperCase() ?? NO_SUBTYPE;
+  return (table(set).importedClasses.get(key) ?? []).filter(({ rule }) => (rule.only?.includes(own) ?? true) && !rule.except?.includes(own)).map(({ id }) => id);
 }
 
 /** The protocol feature a writer needs the peers to advertise before storing `id`; null for the six frozen ids. */

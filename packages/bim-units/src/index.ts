@@ -1,5 +1,6 @@
 export * from "./adapters";
 export * from "./codes";
+export * from "./decimal-balance";
 export * from "./dimension";
 export * from "./duration-text";
 export * from "./errors";

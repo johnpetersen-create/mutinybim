@@ -2,6 +2,7 @@ import { organizationOf, phasesCoexist } from "./organization/model";
 import { z } from "zod";
 import { withInstallRecord } from "./construction/install-status";
 import { PARTS_SAVED_SLIDER_FEATURE, savedSliderStatus, sliderPlacementAt, straightSliderAttachmentSchema } from "./straight-slider";
+import { MAX_SAVED_OPERATIONS_PER_PART, PARTS_SAVED_OPERATIONS_FEATURE, savedOperationReferencedIds, savedOperationSchema } from "./saved-operations";
 import { discardBranchChanges, type BranchBase } from "./discard-branch-changes";
 import { packParameterByKey } from "./fields/pack-parameters";
 import { MATERIAL_ID_KEY, validateKernelMaterialValue } from "./materials/contract";
@@ -17,7 +18,7 @@ import { networkOf } from "./network";
 import { TranslateWorkingCopy } from "./solver";
 import { checkHostedMotion, movedOpeningOffset } from "./joins/hosted-openings";
 import { carryJoinedEndsOfMove } from "./joins/carry";
-import { hasOpeningCut, openingHolesOverlap, openingHoleSpan } from "./hosting/rows";
+import { hasOpeningCut, openingHolesOverlap, openingHoleSpan, openingsCombine } from "./hosting/rows";
 import { translatedFlatLine, translatedPlacement } from "./placement/line-face";
 import { partsStandingOnSlabs, refuseStrandedBodies, translatedSlab } from "./placement/slab-move";
 import { draftElements, elementValues, elementsOfKind } from "./store";
@@ -78,10 +79,12 @@ import { catalogEntryName } from "./catalog/model";
 import { adoptPartStarterConnectionType } from "./load-points/adopt-starter";
 import { isKernelElementKind } from "./registry/element-kinds";
 import { isPartMount, mountCarrier, MAX_CURB_MM, PARTS_WALL_FACE_HOST_FEATURE, partHostSchema, partOnPartFrame, partsFollowingBeams, partsHostedOn, resolveMovedWallFacePart, linkedWallFrame, wallFaceFrame } from "./spatial";
+import { VALUES_BASIS_FEATURE } from "./basis/types";
+import { peersReadStoredFeature } from "./schema-version/registry";
 import { elementCoreWritable, peerReads } from "./elements/feature";
 import { sheetsWithoutViews } from "./commands/sheet-placements";
 import { standingHost } from "./commands/standing-host";
-import { documentIndex, documentRestoreRefusal, placementRefusal } from "./commands/views";
+import { documentIndex, documentRestoreRefusal, placementRefusal, sheetSetRefusal } from "./commands/views";
 import { fieldText } from "./fields/resolver";
 import { DOCUMENT_FIELDS } from "./document-fields";
 import { boundScheduleViewRenames } from "./schedules/bound-view-name";
@@ -113,6 +116,16 @@ export const partCommandSchemas = [
     type:z.literal("park_straight_slider"),
     childId:idSchema,
     at:z.string().min(1).max(48).optional().describe("A named pose; omit to realign the already selected pose."),
+  }),
+  z.object({
+    type: z.literal("set_saved_operation"),
+    partId: idSchema,
+    operation: savedOperationSchema.describe("Ordered 3D move sequence saved on this part."),
+  }),
+  z.object({
+    type: z.literal("remove_saved_operation"),
+    partId: idSchema,
+    operationId: z.string().min(1).max(80).describe("Id of the saved operation to remove from this part."),
   }),
   z.object({
     type: z.literal("place_part"),
@@ -602,7 +615,7 @@ function refuseOverlappingHoles(model: ModelState, working: Readonly<Record<stri
     const hole = openingHoleSpan(el, working);
     for (const otherId of hostedIds(working, el.hostId)) {
       const other = working[otherId];
-      if (otherId === id || other?.kind !== "opening" || (!hasOpeningCut(el, working) && !hasOpeningCut(other, working))) continue;
+      if (otherId === id || other?.kind !== "opening" || openingsCombine(el, other) || (!hasOpeningCut(el, working) && !hasOpeningCut(other, working))) continue;
       const o = openingHoleSpan(other, working);
       if (openingHolesOverlap(hole, o) && phasesCoexist(organizationOf(model), el, other)) {
         refuse("invalid_value", `The hole around ${name(el)} would overlap the one around ${name(other)} in this wall; move them less far, or one at a time`, [el.id, other.id]);
@@ -958,7 +971,7 @@ function copyElements(model: ModelState, command: Extract<PartCommand, { type: "
       return;
     }
     if (src.kind !== "part") refuse("wrong_kind", `${label(src)} can't be copied yet; copy works on placed parts, beams, columns and components`, [id]);
-    const { links: _connected, served: _served, feeds: _feeds, supportedRunId: _support, straightSlider: _slider, castInId, ...unconnected } = src;
+    const { links: _connected, served: _served, feeds: _feeds, supportedRunId: _support, straightSlider: _slider, savedOperations: _ops, castInId, ...unconnected } = src;
     const values = unlinkedCopyValues(src.values);
     // A copied assembly keeps its local mount. A guest copied alone stays on the original carrier.
     const host = src.host;
@@ -1748,6 +1761,13 @@ function changedSettingsKeys(change: Changeset): string[] {
   });
 }
 
+/** Compare only the two stored inputs, without inferring a basis from the record's other fields. */
+function storedBasisOf(el: BimElement | undefined): string {
+  const provenance = el && storedField(el, "provenance");
+  const basis = provenance && typeof provenance === "object" ? storedField(provenance, "basis") : null;
+  return canonicalJson([basis ?? null, el ? storedField(el, "valueBasis") ?? null : null]);
+}
+
 /**
  * Collaborative undo: apply the inverse of one of your own changes against the
  * current revision. Refused, and nothing changes, when anyone has changed any
@@ -1789,7 +1809,11 @@ function undo(model: ModelState, command: Extract<PartCommand, { type: "undo" }>
       }
       continue;
     }
-    const refusal = documentRestoreRefusal(prior, reader.find(id));
+    const current = reader.find(id);
+    if (!peersReadStoredFeature(VALUES_BASIS_FEATURE) && storedBasisOf(prior) !== storedBasisOf(current)) {
+      refuse("undo_refused", "Update the model server and all open pages before undoing a change to where a value came from.", [id]);
+    }
+    const refusal = documentRestoreRefusal(prior, current);
     if (refusal) refuse("undo_refused", refusal, [id]);
     working[id] = prior;
     restored.push(id);
@@ -1807,6 +1831,8 @@ function undo(model: ModelState, command: Extract<PartCommand, { type: "undo" }>
   removed = removed.filter((id) => !stay.has(id));
   const placement = placementRefusal(model, { elements: working }, restored);
   if (placement) refuse("undo_refused", placement.message, placement.ids);
+  const sheetSetIssue = sheetSetRefusal(model, { elements: working }, [...restored, ...removed]);
+  if (sheetSetIssue) refuse("undo_refused", sheetSetIssue.message, sheetSetIssue.ids);
   // A type or level this change created may since be used by someone else's part.
   const holders = new Set(removed.filter((id) => {
     const k = model.elements[id]?.kind;
@@ -1938,10 +1964,55 @@ function parkStraightSlider(model: ModelState, command: Extract<PartCommand,{typ
   return finish(reader,working,[child.id],authored,fieldIntents(authored));
 }
 
+function setSavedOperation(model: ModelState, command: Extract<PartCommand, { type: "set_saved_operation" }>): ExecuteResult {
+  const reader = new TrackedReader(model);
+  const part = requireKind(reader.get(asElementId(command.partId)), "part");
+  if (!peerReads(PARTS_SAVED_OPERATIONS_FEATURE)) {
+    refuse("invalid_value", "This model version cannot store saved operations. Update the server and connected peers.", [part.id]);
+  }
+  const op = command.operation;
+  const refs = savedOperationReferencedIds(op);
+  if (refs.includes(part.id)) {
+    refuse("invalid_value", "A saved operation cannot reference its own subject element as a removed or destination element.", [part.id]);
+  }
+  reader.find(part.typeId);
+  reader.find(part.levelId);
+  for (const refId of refs) reader.find(asElementId(refId));
+  const prior = part.savedOperations ?? [];
+  const idx = prior.findIndex((o) => o.id === op.id);
+  if (idx < 0 && prior.length >= MAX_SAVED_OPERATIONS_PER_PART) {
+    refuse("invalid_value", `A part can hold at most ${MAX_SAVED_OPERATIONS_PER_PART} saved operations.`, [part.id]);
+  }
+  const next = idx >= 0 ? prior.map((o, i) => (i === idx ? op : o)) : [...prior, op];
+  const working = draftElements(model.elements);
+  if (canonicalJson(prior) === canonicalJson(next)) return finish(reader, working, [], [], NO_INTENTS);
+  working[part.id] = { ...part, savedOperations: next };
+  const authored = [{ elementId: part.id, field: "savedOperations", value: canonicalJson(next) }];
+  return finish(reader, working, [part.id], authored, fieldIntents(authored));
+}
+
+function removeSavedOperation(model: ModelState, command: Extract<PartCommand, { type: "remove_saved_operation" }>): ExecuteResult {
+  const reader = new TrackedReader(model);
+  const part = requireKind(reader.get(asElementId(command.partId)), "part");
+  if (!peerReads(PARTS_SAVED_OPERATIONS_FEATURE)) {
+    refuse("invalid_value", "This model version cannot modify saved operations. Update the server and connected peers.", [part.id]);
+  }
+  const prior = part.savedOperations ?? [];
+  const next = prior.filter((o) => o.id !== command.operationId);
+  const working = draftElements(model.elements);
+  if (next.length === prior.length) return finish(reader, working, [], [], NO_INTENTS);
+  const { savedOperations: _prev, ...rest } = part;
+  working[part.id] = next.length > 0 ? { ...rest, savedOperations: next } : rest;
+  const authored = [{ elementId: part.id, field: "savedOperations", value: canonicalJson(next.length > 0 ? next : null) }];
+  return finish(reader, working, [part.id], authored, fieldIntents(authored));
+}
+
 export function executePartCommand(model: ModelState, command: PartCommand, context: CommandContext): ExecuteResult {
   switch (command.type) {
     case "set_straight_slider": return setStraightSlider(model,command);
     case "park_straight_slider": return parkStraightSlider(model,command);
+    case "set_saved_operation": return setSavedOperation(model, command);
+    case "remove_saved_operation": return removeSavedOperation(model, command);
     case "place_part":
       return placePart(model, command);
     case "set_part_type":

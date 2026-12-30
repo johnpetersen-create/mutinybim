@@ -9,7 +9,9 @@
 import { mkdtemp, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { getHeapStatistics } from "node:v8";
+import { constants, PerformanceObserver } from "node:perf_hooks";
+import { getHeapStatistics, setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import type { Actor, Command, ModelState } from "@permitzip/bim-kernel";
 import { SyncClient, type CommitOutcome, type SyncHub } from "@permitzip/bim-sync";
 import { openDb, type Db } from "../src/db";
@@ -40,15 +42,17 @@ afterEach(async () => {
 const empty = { used: 0, limit: 1024 * MiB };
 /** A heap this test decides, so nothing goes for lack of memory unless the test says so. */
 function storeWith(limits: Partial<OpenModelLimits> = {}, db?: Db): ModelStore {
-  const store = new ModelStore(dir, undefined, undefined, db, undefined, undefined, { checkMs: 5, idleMs: 20, recheckMs: 2, heap: () => empty, ...limits });
+  const store = new ModelStore(dir, undefined, undefined, db, undefined, undefined, { checkMs: 5, idleMs: 20, recheckMs: 2, collectMs: 0, heap: () => empty, ...limits });
   stores.push(store);
   return store;
 }
 
-/** `collect` empties what nothing can reach. A weak reference read in a turn lasts until that turn ends. */
+setFlagsFromString("--expose-gc");
+const gc = runInNewContext("gc") as () => void;
+/** Empties what nothing can reach, and holds everything up meanwhile. A weak reference read in a turn lasts until that turn ends. */
 async function collected(): Promise<void> {
   await pause(1);
-  OPEN_MODEL_LIMITS.collect();
+  gc();
 }
 
 /** The same, once what just finished has stopped holding it too. */
@@ -284,6 +288,38 @@ test("a file whose guess is more than the whole heap is still read when it fits"
   expect((await store.head("m-large-007")).revision).toBe(40);
 });
 
+test("memory is collected in steps: what nothing can reach goes, and no collection is forced", async () => {
+  const seen: { readonly kind: number; readonly flags: number }[] = [];
+  const note = (entries: readonly object[]) => { for (const entry of entries) if ("detail" in entry) seen.push(entry.detail as { kind: number; flags: number }); };
+  const observer = new PerformanceObserver((list) => note(list.getEntries()));
+  let gone = false;
+  const registry = new FinalizationRegistry(() => { gone = true; });
+  // In a function of its own, so that nothing here still names it.
+  (() => registry.register({ words: "unused ".repeat(1000) }, null))();
+  await collected();
+  await pause(20);
+  gone = false;
+  (() => registry.register({ words: "unused ".repeat(1000) }, null))();
+  observer.observe({ entryTypes: ["gc"] });
+  OPEN_MODEL_LIMITS.collect();
+  // Still there: it takes its time, and the server answers meanwhile.
+  expect(gone).toBe(false);
+  for (let i = 0; !gone && i < 1000; i++) await pause(10);
+  note(observer.takeRecords());
+  observer.disconnect();
+  expect(gone).toBe(true);
+  expect(seen.some(({ kind }) => kind === constants.NODE_PERFORMANCE_GC_INCREMENTAL)).toBe(true);
+  expect(seen.filter(({ flags }) => (flags & constants.NODE_PERFORMANCE_GC_FLAGS_FORCED) !== 0)).toEqual([]);
+}, 20_000);
+
+test("a large model isn't refused while the memory it waits for is still being collected", async () => {
+  await bigFile("m-large-009", 2 * MiB);
+  let room = false;
+  const collect = () => void setTimeout(() => { room = true; }, 100);
+  const store = storeWith({ largeFileBytes: MiB, waitMs: 20, collectEveryMs: 60_000, collectMs: 5000, collect, heap: () => (room ? empty : { ...empty, used: empty.limit }) });
+  expect((await store.head("m-large-009")).modelId).toBe("m-large-009");
+});
+
 test("a large file that fills the heap while it is read is refused, and opens once there is room", async () => {
   await withHistory("m-large-008");
   let looks = 0, room = false;
@@ -336,7 +372,7 @@ async function needingRoom(modelId: string, inUse = 550) {
   await bigFile(modelId, 2 * MiB);
   let used = inUse * MiB;
   return {
-    checkMs: 60_000, idleMs: 60_000, waitMs: 2000, collectEveryMs: 20, largeFileBytes: MiB,
+    checkMs: 60_000, idleMs: 60_000, waitMs: 2000, collectEveryMs: 20, collectMs: 0, largeFileBytes: MiB,
     readPerFileByte: 420 * MiB / (await stat(path.join(dir, `${modelId}.json`))).size,
     collect: () => { used = (inUse - 100 * letGoLines().length) * MiB; },
     heap: () => ({ used, limit: 1000 * MiB }),

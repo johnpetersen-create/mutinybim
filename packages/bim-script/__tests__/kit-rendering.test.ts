@@ -109,6 +109,45 @@ describe("bim-script rendering kit", () => {
   });
 
   describe("materials() and material()", () => {
+    it("finds a saved glowing lens in a fresh slice and clears its emission on replacement", async () => {
+      const plain = { id: "project.lens", name: "Lens", color: "#fff4e6", roughness: 0.2 };
+      const glow = { emissive: "#ffb46b", emissiveIntensity: 18 };
+      const features = Object.values(PROTOCOL_FEATURES);
+      const create = defineScript({
+        kind: "layout", reads: { levels: true }, parameters: {},
+        run(ctx) { rendering.defineMaterial(ctx, { ...plain, ...glow }); },
+      });
+      const model = emptyModel();
+      const saved = applyOutput(model, await runScript(create, {
+        slice: sliceModel(model, create.manifest.reads, [], features), values: {}, scriptHash: "sha256:lens",
+      }));
+      const replace = defineScript({
+        kind: "layout", reads: { levels: true }, parameters: {},
+        run(ctx) {
+          ctx.report("Before", rendering.materials(ctx, { query: plain.id, emissive: true }));
+          rendering.defineMaterial(ctx, plain);
+          ctx.report("After", rendering.materials(ctx, { query: plain.id, emissive: true }));
+        },
+      });
+      const changed = await runScript(replace, {
+        slice: sliceModel(saved, replace.manifest.reads, [], features), values: {}, scriptHash: "sha256:plain",
+      });
+      expect(changed.report?.[0]?.value).toMatchObject([{ ...plain, ...glow, project: true }]);
+      expect(changed.report?.[1]?.value).toEqual([]);
+    });
+
+    it("gives just one part body a lens finish and checks its brightness", () => {
+      const fixture = parts.part("Track", { type: "Head", category: "lighting_fixture" });
+      const lens = { id: "lens", color: "#fff4e6", emissive: "#ffb46b", emissiveIntensity: 2.4 };
+      expect(() => fixture.material({ ...lens, emissiveIntensity: -1 })).toThrow(/emissiveIntensity/);
+      fixture.box({ length: units.mm(88), width: units.mm(88), height: units.mm(2) }, { id: "lens", material: fixture.material(lens) });
+      fixture.box({ length: units.mm(100), width: units.mm(100), height: units.mm(118) }, { id: "housing", base: units.mm(2) });
+      expect(fixture.build()).toMatchObject({
+        materials: [{ ...lens, id: "part.lens" }],
+        model: { features: [{ id: "lens", material: "part.lens" }, { id: "housing" }] },
+      });
+    });
+
     it("persists project water properties and reads them back from a fresh script slice", async () => {
       const model = emptyModel();
       const spec = {
@@ -1295,6 +1334,51 @@ describe("bim-script rendering kit", () => {
       expect(commands[2]).toMatchObject({ featureLineIds: [] });
       expect(summary.dem.surfaceId).toBe("dem-existing-ground");
       expect(summary.dem.pointCount).toBe(64);
+    });
+
+    it("stitches multi-tile DEM arrays in rendering.importSiteDemGrid with deduplicated seam posts and full provenance", async () => {
+      const origin = { latitudeDeg: 43, longitudeDeg: -80, elevationMm: 0 };
+      const midLon = -80;
+      const westTile = {
+        cols: 5,
+        rows: 5,
+        boundsWgs84: { south: 42.999, west: -80.002, north: 43.001, east: midLon },
+        elevationsM: Array(25).fill(120),
+        demSource: { kind: "live" as const, provider: "Copernicus GLO-30", resolutionM: 30, spacingM: 40, surface: "DSM" as const, notice: "Tile notice" },
+      };
+      const eastTile = {
+        cols: 5,
+        rows: 5,
+        boundsWgs84: { south: 42.999, west: midLon, north: 43.001, east: -79.998 },
+        elevationsM: Array(25).fill(120),
+        demSource: { kind: "live" as const, provider: "Copernicus GLO-30", resolutionM: 30, spacingM: 40, surface: "DSM" as const, notice: "Tile notice" },
+      };
+      const base = emptyModel("tiled-dem-script");
+      const script = defineScript({
+        kind: "layout",
+        reads: {},
+        parameters: {},
+        run(ctx) {
+          const res = rendering.importSiteDemGrid(ctx, [westTile, eastTile], { origin, id: "dem-mosaic" });
+          ctx.report("mosaic", res);
+        },
+      });
+      const out = await runScript(script, {
+        slice: sliceModel(base, script.manifest.reads, [], [...FEATURES, ...Object.values(PROTOCOL_FEATURES)]),
+        values: {},
+        scriptHash: "sha256:tiled-dem",
+      });
+      if (out.kind !== "edits") throw new Error("Expected edits");
+      // 2 adjacent 5x5 tiles share 5 seam vertices -> 50 - 5 = 45 unique points
+      expect(out.report?.find((r) => r.label === "mosaic")?.value).toEqual({ surfaceId: "dem-mosaic", pointCount: 45 });
+      const cmd = out.batches.flatMap((b) => b.commands)[0];
+      expect(cmd).toMatchObject({
+        type: "civil.build_grading_surface",
+        id: "dem-mosaic",
+        role: "existing",
+        sourceNotice: "Tile notice",
+      });
+      expect((cmd as { name: string }).name).toContain("Live DEM (2 tiles)");
     });
 
     it("anchors a State Plane aerial with its credit and switches it on under a site plan", async () => {

@@ -17,6 +17,7 @@ export const KERNEL_ELEMENT_KINDS = [
   "view",
   "view_template",
   "sheet",
+  "sheet_set",
   "tag",
   "dimension",
   "viewport",

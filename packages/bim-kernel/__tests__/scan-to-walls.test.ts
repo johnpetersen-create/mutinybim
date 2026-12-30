@@ -4,7 +4,7 @@
  * Scan to walls, first slice (#2272): a linked LAS file read into a bounded sample under the unit and placement the
  * person stated, a plan cut, straight wall candidates fitted to it, and a deviation check. Synthetic clouds only.
  */
-import { fitWallCandidates, readScanCloud, scanCut, scanLinkProblem, scanWallDeviation, ScanReadError, writeLas12, type ScanLink } from "../src";
+import { asElementId, fitWallCandidates, readScanCloud, scanCut, scanLinkProblem, scanWallDeviation, ScanReadError, writeLas12, type ScanLink } from "../src";
 
 const LINK: ScanLink = { id: "scan", label: "Test scan", digest: `sha384:${"0".repeat(96)}`, format: "las", units: "m", basis: { kind: "file_origin" } };
 
@@ -219,6 +219,54 @@ describe("deviation from the scan", () => {
     expect(straight!.maxMm).toBeLessThan(10);
     expect(bowed).toMatchObject({ wallId: "bowed", status: "beyond" });
     expect(bowed!.maxMm).toBeGreaterThan(14);
-    expect(nowhere).toEqual({ wallId: "nowhere", pointCount: 0, meanMm: null, maxMm: null, p95Mm: null, beyondTolerance: 0, status: "no_points" });
+    expect(nowhere).toEqual({ wallId: "nowhere", pointCount: 0, meanMm: null, maxMm: null, p95Mm: null, beyondTolerance: 0, status: "no_points", measuredMm: 0, unmeasured: [{ fromMm: 0, toMm: 4000 }], facesSeen: 0 });
+    expect(straight).toMatchObject({ measuredMm: 4000, unmeasured: [], facesSeen: 2 });
+  });
+
+  // #238: a sliver of matching points must not read as a wall the scan agrees with.
+  describe("lengths the scan didn't measure", () => {
+    const placed = { id: "w", start: { x: 0, y: 0 }, end: { x: 4000, y: 0 }, thicknessMm: 200, baseMm: 0, topMm: 2700 };
+    const at = (from: number, to: number, y = 100) => Array.from({ length: Math.round((to - from) / 50) + 1 }, (_, i) => [from + 50 * i, y, 1200]).flat();
+    const check = (points: number[], wall = placed, gapMm?: number) => scanWallDeviation(points, [wall], 10, gapMm === undefined ? {} : { gapMm })[0];
+
+    it("lists what is past the end of a partial scan, from the wall's start", () => {
+      expect(check(at(0, 400))).toMatchObject({ status: "within", measuredMm: 400, unmeasured: [{ fromMm: 400, toMm: 4000 }], facesSeen: 1 });
+      const reversed = { ...placed, start: placed.end, end: placed.start };
+      expect(check(at(0, 400), reversed)).toMatchObject({ measuredMm: 400, unmeasured: [{ fromMm: 0, toMm: 3600 }] });
+    });
+
+    it("lists a hidden middle and both hidden ends", () => {
+      expect(check([...at(500, 1500), ...at(2500, 3500)])).toMatchObject({ measuredMm: 2000,
+        unmeasured: [{ fromMm: 0, toMm: 500 }, { fromMm: 1500, toMm: 2500 }, { fromMm: 3500, toMm: 4000 }] });
+    });
+
+    it("counts a length seen from either side, at any height", () => {
+      expect(check([...at(0, 2000), ...at(2000, 4000, -100)])).toMatchObject({ unmeasured: [], measuredMm: 4000, facesSeen: 2 });
+    });
+
+    it("takes a gap of exactly the limit as measured and a longer one as not", () => {
+      const points = [...at(0, 1000), ...at(1250, 4000)];
+      expect(check(points)).toMatchObject({ unmeasured: [] });
+      expect(check(points, placed, 249)).toMatchObject({ unmeasured: [{ fromMm: 1000, toMm: 1250 }] });
+    });
+
+    it("uses both faces and stations of the arc, with no credit for a point past the end", () => {
+      const path = { kind: "path", levelId: asElementId("L1"), start: placed.start, startStationMm: 7000,
+        segments: [{ kind: "arc", to: placed.end, bulge: 1 }], offsetMm: 0, lateral: "center" } as const;
+      // Radius 2 m semicircle, thickness 200 mm. Stations run from 0 to 2π m.
+      const points = [0, 100, 1200, 2000, -1900, 1200, 2000, -2100, 1100];
+      const [row] = scanWallDeviation(points, [{ ...placed, path }], 10);
+      expect(row).toMatchObject({ status: "within", pointCount: 2, facesSeen: 2, measuredMm: 0,
+        unmeasured: [{ fromMm: 0, toMm: 3142 }, { fromMm: 3142, toMm: 6283 }] });
+    });
+
+    it("totals observed spans before rounding the displayed gap endpoints", () => {
+      const points = [500, 1500, 2500, 3500].flatMap((x) => [x + 0.49, 100, 1200, x + 50.51, 100, 1200]);
+      expect(check(points)?.measuredMm).toBe(200);
+    });
+
+    it("leaves the distances and the status as they were", () => {
+      expect(check(at(0, 400, 130))).toMatchObject({ status: "beyond", pointCount: 9, meanMm: 30, maxMm: 30, beyondTolerance: 9 });
+    });
   });
 });

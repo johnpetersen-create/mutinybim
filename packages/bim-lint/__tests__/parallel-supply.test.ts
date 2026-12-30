@@ -109,6 +109,17 @@ describe("parallel supply flow (#1316 A)", () => {
     expect(findings(hot)).toHaveLength(1);
   });
 
+  // #260: the balanced case for another fluid, and the finding itself (not only the tree test) on a loop.
+  it("accepts a balanced heating water header and asks again once it is a loop", () => {
+    const m = header("heating_water_supply", "a", "b", true, [90, 60]);
+    expect(findings(m)).toEqual([]);
+    const run = m.head.elements["main-s1"];
+    const leg = m.head.elements["hdr-s3"];
+    if (run?.kind !== "run_segment" || leg?.kind !== "run_segment") throw new Error("Missing leg");
+    const elements = { ...m.head.elements, [run.id]: { ...run, branches: [...run.branches, leg.id] }, [leg.id]: { ...leg, branches: [...leg.branches, run.id] } };
+    expect(engineFor({ ...m.head, elements }).check({ config: config() }).filter(f => f.rule === rule)).toHaveLength(1);
+  });
+
   it("keeps distinct components on the same system clear after disconnecting a leg", () => {
     const m = header("chilled_water_supply");
     m.ok({ type: "disconnect_run", elementId: "hdr-s3", port: "start" });

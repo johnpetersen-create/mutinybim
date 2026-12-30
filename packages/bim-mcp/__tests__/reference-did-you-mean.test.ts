@@ -158,6 +158,7 @@ describe("reference-did-you-mean", () => {
         expect(examples.featured.map(row => row.split(": ", 1)[0])).toEqual(FEATURED_EXAMPLES);
         const rules = reply.rules as Record<string, string>;
         expect(rules.provenance).toContain("strictProvenance");
+        expect(rules.native_first).toMatch(/search.*native.*first.*gap/i);
         if (rules.topic) expect(rules.topic).toBe(guide.name);
         else expect(rules).toEqual(guide.rules);
         for (const [i, { namespace, count, names }] of kitNamespaceCatalog(1).entries()) {

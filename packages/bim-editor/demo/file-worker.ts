@@ -7,7 +7,7 @@ import { writeIfc } from '../src/host/write-ifc'
 import { registerOptInAddOns } from './opt-in-addons'
 
 async function exportFile(job: IfcFileJob) {
-  const { model, meshes, packs, project, startedAt, fileName } = job
+  const { model, meshes, packs, project, startedAt, fileName, scope } = job
   registerOptInAddOns()
   const set = bindPinnedPacks(model)
   if (JSON.stringify(set.pins()) !== packs) throw new Error('The writer cannot load the same add-ons as the open model.')
@@ -16,7 +16,7 @@ async function exportFile(job: IfcFileJob) {
     if (problem) throw new Error(`The writer could not verify an imported mesh: ${problem}`)
   }
   if (hasModeledParts(model)) await initPartGeometry()
-  return writeIfc(model, project, startedAt, fileName)
+  return writeIfc(model, project, startedAt, fileName, scope)
 }
 
 // This worker has one private message channel and exits with its job. Returning

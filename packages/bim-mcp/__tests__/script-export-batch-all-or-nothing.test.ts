@@ -24,11 +24,13 @@ it("writes no file when a later export in the batch is refused", async () => {
   const model = createShowcaseDemoModel("showcase-export-batch-800");
   const script = defineScript({
     kind: "layout",
-    reads: { levels: true, kinds: ["wall"] },
+    reads: { levels: true, kinds: ["wall", "sheet"] },
     parameters: {},
     run(ctx) {
+      const sheet = ctx.model.ofKind("sheet")[0];
+      if (!sheet) throw new Error("the Showcase has sheets");
       documents.exportModel(ctx, { format: "ifc", fileName: "batch-first.ifc" });
-      documents.exportModel(ctx, { format: "ifc", scope: { level: "Level 1" }, fileName: "batch-second.ifc" });
+      documents.exportModel(ctx, { format: "ifc", scope: { sheet: sheet.id }, fileName: "batch-second.ifc" });
     },
   });
   const output = await runScript(script, { slice: sliceModel(model, script.manifest.reads), values: {}, scriptHash: "export-batch-800" });
@@ -39,7 +41,7 @@ it("writes no file when a later export in the batch is refused", async () => {
   const outDir = await mkdtemp(path.join(tmpdir(), "mutinybim-export-batch-"));
   try {
     const exporter = localScriptFileExporter(outDir);
-    await expect(exporter(null, { project_id: "local", model_id: model.modelId }, model, requests)).rejects.toThrow(/IFC writes the whole model or chosen elements, not one level\. Nothing was written/);
+    await expect(exporter(null, { project_id: "local", model_id: model.modelId }, model, requests)).rejects.toThrow(/IFC writes the whole model or one level or one view or chosen elements, not one sheet\. Nothing was written/);
     const written = await readdir(path.join(outDir, model.modelId));
     expect(written).toEqual([]);
   } finally {

@@ -1,4 +1,5 @@
-import { branchApprovalsOf, canonicalJson, filesNamedIn, filesToBring, INSTALL_STATUS_FEATURE, lookAddressesIn, managedRecordsChanged, meshFileNamed, privateRecordNotesDiffer, partTypeFeatureRefusal, PARTS_SAVED_SLIDER_FEATURE, planCommit, type BranchWrite, type Changeset, type ManagedRecordChange, type CommandRequest, type CommitDecision, type ModelState, type ServerCommandContext, type StoredFileInfo, type UpgradePolicy } from "@permitzip/bim-kernel";
+import { branchApprovalsOf, canonicalJson, filesNamedIn, filesToBring, INSTALL_STATUS_FEATURE, isModelSetupRecordId, modelSetupOf, resolveModelSetup, lookAddressesIn, managedRecordsChanged, meshFileNamed, privateRecordNotesDiffer, partTypeFeatureRefusal, PARTS_SAVED_SLIDER_FEATURE, planCommit, type BranchWrite, type Changeset, type ManagedRecordChange, type CommandRequest, type CommitDecision, type ModelState, type ServerCommandContext, type StoredFileInfo, type UpgradePolicy } from "@permitzip/bim-kernel";
+import { missingAddOnsMessage, type Pack } from "@permitzip/bim-kernel/packs";
 import { decideWithUpgrades } from "./upgrade-policy";
 import { isPipelinedStore, type DecidedCommit, type PipelinedCommitStore } from "./group-commit";
 import { PipelineBrokenError, StaleLeaseError, keyReusedOutcome, mergeHistory, withoutCommandDigest, type CommitOutcome, type CommitStore, type StoreHeadSnapshot } from "./store";
@@ -31,6 +32,23 @@ type Listener = (cs: Changeset) => void;
 type DurableListener = (durableRevision: number, committed: readonly Changeset[]) => void;
 /** Why edits are refused right now, or null when they are accepted. */
 export type WriteGate = (write: BranchWrite) => string | null;
+
+/** A switch can mask a settings pin. Removing it (including by undo) can expose the pin again. */
+export function touchesModelSetup(change: Changeset): boolean {
+  return change.settings !== undefined || change.elements.some((e) => isModelSetupRecordId(e.id))
+    || (change.removedIds?.some(isModelSetupRecordId) ?? false);
+}
+
+/** The proposed head must still be openable on the server after a save or a rebase. */
+export type ModelSetupGate = (model: ModelState) => string | null;
+
+export function requireInstalledAddOns(available: readonly Pack[]): ModelSetupGate {
+  return (model) => {
+    const { missing } = resolveModelSetup(modelSetupOf(model), available);
+    return missing.length ? missingAddOnsMessage(missing) : null;
+  };
+}
+
 /**
  * Puts the files an edit's part types name, and the model doesn't have, beside the model. Answers what it now keeps, by
  * digest, leaving out any it doesn't offer (the edit then saves as it does without this), or why the edit can't be saved.
@@ -389,6 +407,12 @@ export class Sequencer {
   }
 
   private writeGate: WriteGate = () => null;
+  private setupGate?: ModelSetupGate;
+
+  /** Servers that refuse missing add-ons check the resulting setup before it is saved. */
+  setModelSetupGate(gate: ModelSetupGate): void {
+    this.setupGate = gate;
+  }
 
   /**
    * Refuse every edit while the gate answers a reason (a branch that was merged
@@ -454,6 +478,10 @@ export class Sequencer {
         if (settings && branchApprovalsOf(settings) !== branchApprovalsOf(head.settings)) {
           return { ok: false, error: { code: "forbidden", message: BRANCH_APPROVALS_MANAGER_ONLY, elementIds: [] } };
         }
+      }
+      if (decision.ok && this.setupGate && touchesModelSetup(decision.changeset)) {
+        const message = this.setupGate(decision.model);
+        if (message) return { ok: false, error: { code: request.command.type === "undo" ? "undo_refused" : "invalid_value", message, elementIds: [] } };
       }
       if (decision.ok && server.withoutFiles) {
         return { ok: false, error: { code: "invalid_value", message: "The model changed while this was being saved, so nothing was saved. Try again.", elementIds: [] } };

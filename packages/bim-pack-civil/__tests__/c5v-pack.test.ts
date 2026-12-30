@@ -137,6 +137,7 @@ describe("civil pack contract", () => {
       "civil.zoning_envelope",
       "civil.feature_line_exchange",
       "civil.road_report",
+      "civil.road_points",
       "civil.pool_report",
       "civil.street_references",
       "civil.road_ground",

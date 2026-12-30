@@ -129,3 +129,80 @@ test("the only open edges are on the two projected cut lines", () => {
     }
   }
 });
+
+test("a graded drain stops at both trap faces in the viewer and exported mesh", () => {
+  const m: ModelState = { modelId: "traps", revision: 0 as ModelState["revision"], elements: {}, connections: [], settings: DEFAULT_SETTINGS };
+  const level = edit(m, { type: "create_level", levelId: "L", name: "Level", elevationMm: 3700 });
+  const bare = edit(level, { type: "route_run", idPrefix: "run", levelId: "L", size: { shape: "pipe", nominalMm: 38.1, material: "pvc" },
+    elevationMm: 3000, domain: "pipe", points: [{ x: 0, y: 0 }, { x: 4000, y: 0 }], system: { id: "san", kind: "sanitary" } });
+  const trapped = edit(bare, { type: "place_run_accessory", segmentId: id, accessoryId: "trap", atMm: 2500, family: "dwv.p_trap" });
+  const seg = trapped.elements[id];
+  if (seg?.kind !== "run_segment") throw new Error("Missing drain");
+  expect(seg.start.z).not.toBe(seg.end.z);
+  const span = Math.hypot(seg.end.x, seg.end.z - seg.start.z);
+  const rise = (seg.end.z - seg.start.z) / span;
+  const host = modelSolids(trapped).find(s => s.elementId === id)!;
+  for (const mesh of [exported(trapped), world(host)]) {
+    const pipeAt = (s: number) => hit(mesh, s * seg.end.x / span, seg.start.z - 3000 + s * rise);
+    // 1½ inch PVC has a 48.26 mm OD. The generic trap occupies three outside diameters.
+    expect(pipeAt(2500)).toBe(false);
+    for (const sign of [-1, 1]) {
+      expect(pipeAt(2500 + sign * 72)).toBe(false);
+      expect(pipeAt(2500 + sign * 73)).toBe(true);
+    }
+  }
+});
+
+const lock = {
+  "kernel.spiral_pitch_mm": 100, "kernel.spiral_width_mm": 8, "kernel.spiral_rise_mm": 2,
+  "kernel.spiral_seat_mm": 25, "kernel.spiral_phase_mm": 0,
+};
+test.each([false, true])("a pitched flat oval lock belongs to the duct; register present: %s", withRegister => {
+  const bare = route({ shape: "oval", width: 500, height: 300 });
+  const plain = withRegister ? mount(bare, "left") : bare;
+  const m = edit(plain, { type: "set_element_values", elementIds: [id], values: lock });
+  expect(Object.keys(m.elements)).toEqual(Object.keys(plain.elements));
+  for (const mesh of [exported(m), world(elementSolids(m.elements[id]!, undefined, m)[0]!)]) {
+    const tops: number[] = [];
+    let lo = Infinity, hi = -Infinity, seat = -Infinity;
+    for (let i = 0; i < mesh.positions.length; i += 3) {
+      const x = mesh.positions[i]!, y = mesh.positions[i + 1]!, h = mesh.positions[i + 2]! - z;
+      lo = Math.min(lo, x);
+      hi = Math.max(hi, x);
+      if (Math.abs(y) < 0.001 && h > 151.9) tops.push(x);
+      if (Math.abs(x - 2000) < 152.01) seat = Math.max(seat, h);
+    }
+    expect(lo).toBeCloseTo(0, 2);
+    expect(hi).toBeCloseTo(4000, 2);
+    if (withRegister) expect(seat).toBeCloseTo(150, 2);
+    expect(tops.some(x => Math.abs(x - 1023) < 0.01)).toBe(true);
+    expect(tops.some(x => Math.abs(x - 1123) < 0.01)).toBe(true);
+    expect(hit(mesh, 2001, 1)).toBe(!withRegister);
+    expect(hit(mesh, 1820, 1)).toBe(true);
+    expect(mesh.indices.length / 3).toBeLessThan(20000);
+  }
+  const reset = edit(m, { type: "set_element_values", elementIds: [id], values: { "kernel.spiral_pitch_mm": null } });
+  expect(exported(reset).positions).toEqual(exported(plain).positions);
+  const smooth = world(elementSolids(reset.elements[id]!, undefined, reset)[0]!);
+  const heights = Array.from(smooth.positions).filter((_, i) => i % 3 === 2);
+  expect(Math.max(...heights) - Math.min(...heights)).toBeCloseTo(300, 2);
+});
+
+test("a folded oval shell closes at the wrap, both fitting faces and the phase boundary", () => {
+  const bare = route({ shape: "oval", width: 500, height: 300 });
+  const m = edit(bare, { type: "set_element_values", elementIds: [id], values: { ...lock, "kernel.spiral_phase_mm": 13 } });
+  const run = m.elements[id];
+  if (run?.kind !== "run_segment") throw new Error("Missing oval");
+  const { indices } = faceOpeningMesh(m.elements, run)!;
+  const edges = new Set<string>();
+  for (let i = 0; i < indices.length; i++) {
+    const a = indices[i]!, b = indices[i % 3 === 2 ? i - 2 : i + 1]!;
+    if (a === b) throw new Error("Collapsed seam face");
+    if (!edges.delete(b + "," + a)) edges.add(a + "," + b);
+  }
+  expect(edges.size).toBe(0);
+  for (const pitch of [0, -20, 12, 0.001]) {
+    const changed = edit(m, { type: "set_element_values", elementIds: [id], values: { "kernel.spiral_pitch_mm": pitch } });
+    expect(exported(changed).positions).toEqual(exported(bare).positions);
+  }
+});

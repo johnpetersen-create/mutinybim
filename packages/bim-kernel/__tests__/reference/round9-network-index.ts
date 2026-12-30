@@ -28,6 +28,7 @@ export const DOWNSTREAM_ENDS: Record<Exclude<BimElement["kind"], `${string}.${st
   view: [],
   view_template: [],
   sheet: [],
+  sheet_set: [],
   tag: [],
   dimension: [],
   viewport: [],

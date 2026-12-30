@@ -323,8 +323,8 @@ export function junctionsSolved(elements: Elements, units: UnitSystem = "metric"
 }
 
 /** Station ranges junctions take from a strip, in order. */
-export function stripCuts(elements: Elements, strip: Pick<RoadStrip, "id">): { readonly fromMm: number; readonly toMm: number }[] {
-  return [...junctionsSolved(elements).values()].flatMap((j) => { const c = "refused" in j ? undefined : j.cuts.get(strip.id); return c ? [c] : []; }).sort((a, b) => a.fromMm - b.fromMm);
+export function stripCuts(elements: Elements, strip: Pick<RoadStrip, "id">, solved = junctionsSolved(elements)): { readonly fromMm: number; readonly toMm: number }[] {
+  return [...solved.values()].flatMap((j) => { const c = "refused" in j ? undefined : j.cuts.get(strip.id); return c ? [c] : []; }).sort((a, b) => a.fromMm - b.fromMm);
 }
 
 /** The parts of a strip that are left once junctions have taken theirs, in station order. */

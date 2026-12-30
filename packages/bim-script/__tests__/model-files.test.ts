@@ -70,3 +70,45 @@ test("each file request closes its connection, so slow work on a download leaves
     server.close();
   }
 });
+
+test("plain-text briefs and editor-only audience round-trip through the scoped client", async () => {
+  const id = "44b588a0-d7a0-46a6-9d13-91352c84ee22";
+  const seen: { path: string; body: unknown }[] = [];
+  let origin = "";
+  const server = createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on("data", chunk => chunks.push(Buffer.from(chunk)));
+    req.on("end", () => {
+      const url = req.url ?? "";
+      const body = chunks.length && req.headers["content-type"] === "application/json" ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : null;
+      seen.push({ path: url, body });
+      res.setHeader("content-type", "application/json");
+      if (url === "/bucket") { res.statusCode = 200; res.end(); return; }
+      if (url.endsWith("/uploads")) {
+        res.end(JSON.stringify({ id, url: origin + "/bucket", headers: { "content-type": "application/octet-stream", "if-none-match": "*" } }));
+        return;
+      }
+      if (url.endsWith("/commit")) { res.end(JSON.stringify({ id })); return; }
+      if (url.endsWith("/audience")) { res.end(JSON.stringify({ id, audience: "all" })); return; }
+      res.end(JSON.stringify({ more: false, files: [{ id, name: "brief.txt", sizeBytes: 14, category: "brief", audience: "editors" }] }));
+    });
+  });
+  await new Promise<void>(accept => server.listen(0, "127.0.0.1", accept));
+  try {
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Missing port");
+    origin = "http://127.0.0.1:" + address.port;
+    const files = modelFiles(origin, "design", "fixture");
+    await expect(files.upload("brief.txt", new Blob(["Scope notes.\n"]), undefined, { audience: "editors" })).resolves.toEqual({ id });
+    expect(seen[0]?.body).toEqual({ name: "brief.txt", size: 13, audience: "editors" });
+    await expect(files.list(0)).resolves.toEqual({
+      more: false,
+      files: [{ id, name: "brief.txt", sizeBytes: 14, category: "brief", audience: "editors" }],
+    });
+    await expect(files.setAudience(id, "all", { confirm: true })).resolves.toEqual({ id, audience: "all" });
+    expect(seen.at(-1)?.body).toEqual({ audience: "all", confirm: true });
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
+});

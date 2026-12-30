@@ -176,6 +176,54 @@ describe("project feeder raceway coordination", () => {
     expect(results.some((f) => f.message.includes("gone. Cannot verify"))).toBe(true);
   });
 
+  it("uses each segment's declared grade and PVC schedule, with no inference from elevation", () => {
+    const b = site({ conduit: { type: "RMC", tradeSize: "2" }, conduitBelowGrade: { type: "pvc40", tradeSize: "2" } });
+    const rmc = run(b, 2, "rmc");
+    const pvc = run(b, 2, "pvc");
+    withUpgradePolicy(() => true, () => {
+      b.ok({ type: "edit_service_link", linkId: "f-h1", realizedBy: [rmc, pvc] });
+      const declare = (id: string, values: Record<string, string | null>) =>
+        b.ok({ type: "set_element_values", elementIds: [id], values });
+      expect(check(b.head).map(f => f.message)).toEqual(expect.arrayContaining([
+        expect.stringContaining("Cannot verify above/below grade."),
+        expect.stringContaining("Cannot verify above/below grade, PVC schedule."),
+      ]));
+      declare(rmc, { "electrical.raceway_grade": "above" });
+      declare(pvc, { "electrical.raceway_grade": "below" });
+      expect(check(b.head)).toEqual([expect.objectContaining({
+        elementIds: ["f-h1", pvc], message: expect.stringContaining("Cannot verify PVC schedule."),
+      })]);
+      declare(pvc, { "electrical.pvc_schedule": "40" });
+      expect(check(b.head)).toEqual([]);
+      expect(check(JSON.parse(canonicalJson(b.head)) as ModelState)).toEqual([]);
+
+      const wrong = declare(pvc, { "electrical.pvc_schedule": "80" });
+      expect(check(b.head, undefined, pvc)[0]?.message).toMatch(/Conflict.*PVC Sch 80.*PVC Sch 40/);
+      b.ok({ type: "undo", revision: wrong.revision });
+      expect(check(b.head)).toEqual([]);
+      declare(rmc, { "electrical.raceway_grade": "below" });
+      expect(check(b.head)[0]?.message).toMatch(/Conflict.*RMC.*below/);
+      declare(pvc, { "electrical.raceway_grade": null });
+      expect(check(b.head).find(f => f.elementIds.includes(pvc))?.message).toContain("Cannot verify above/below grade.");
+    });
+  });
+
+  it("keeps parallel sets unresolved and flags stale or unreadable segment declarations", () => {
+    const b = site({ conductors: { ...F225.conductors, sets: 2 }, conduitBelowGrade: { type: "pvc80", tradeSize: "2" } });
+    const id = run(b, 2);
+    storedLink(b, "f-h1", { realizedBy: [id] });
+    const segment = b.el(id);
+    if (segment.kind !== "run_segment") throw Error("Missing test segment");
+    const storedValues = (values: Record<string, string>) => {
+      b.head = { ...b.head, elements: { ...b.head.elements, [id]: { ...segment, values } } };
+      return check(b.head)[0]?.message;
+    };
+    expect(storedValues({ "electrical.raceway_grade": "above" })).toContain("Cannot verify 2 parallel sets.");
+    expect(storedValues({ "electrical.raceway_grade": "above", "electrical.pvc_schedule": "40" })).toMatch(/Conflict.*PVC.*EMT/);
+    expect(storedValues({ "electrical.raceway_grade": "inside" })).toContain("Cannot verify");
+    expect(storedValues({ "electrical.raceway_grade": "above", "electrical.pvc_schedule": "future" })).toContain("Cannot verify");
+  });
+
   it("never guesses a size, product, missing specification or a threshold that depends on grade", () => {
     const b = site({ conduit: { type: "custom", tradeSize: "2spec" } });
     expect(check(b.head, 2).filter((f) => f.message.includes("Cannot verify"))).toHaveLength(3);

@@ -237,6 +237,7 @@ export function avatar(person: Walker, now: number, wardrobe?: Wardrobe, crowd?:
     unseen.movedM = Math.max(unseen.movedM, paceMPerS * unseen.seconds);
   };
   return {
+    name: person.name,
     target: person.pose,
     seen: now,
     root,
@@ -633,8 +634,8 @@ export class WalkTogether {
   }
 
   /** Everyone else in the walk. */
-  *others(): Generator<OtherWalker> {
-    for (const [connection, { target, root }] of this.peers) yield { connection, feet: target, root };
+  *others(): Generator<OtherWalker & { readonly name: string }> {
+    for (const [connection, { target, root, name }] of this.peers) yield { connection, name, feet: target, root };
   }
 
   isGuest(connection: string): boolean {

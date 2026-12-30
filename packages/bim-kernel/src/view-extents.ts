@@ -43,7 +43,7 @@ export function levelContentExtent(model: Pick<ModelState, "elements"> & Partial
     maxY = Math.max(maxY, p.y);
   };
   for (const el of elementValues(model.elements)) {
-    if (el.kind === "view" || el.kind === "view_template" || el.kind === "sheet" || el.kind === "viewport" || el.kind === "drawing_item" || el.kind === "level") continue;
+    if (el.kind === "view" || el.kind === "view_template" || el.kind === "sheet" || el.kind === "sheet_set" || el.kind === "viewport" || el.kind === "drawing_item" || el.kind === "level") continue;
     if (names && !names.has(el.partition?.level ?? DEFAULT_PARTITION.level)) continue;
     if (el.kind === "grid") for (const q of gridCurveExtremes(gridCurveOf(el))) take(q);
     else if ("start" in el && "end" in el) {

@@ -11,7 +11,7 @@ import { Field, FieldLabel } from '../../ui/field'
 import { newId, type SubmitCommand } from './types'
 
 type Crop = SheetPdf['crop']
-type Source = { name: string; blob: Blob; fileId?: string }
+type Source = { name: string; blob: Blob; fileId?: string; restricted?: boolean }
 
 async function preview(source: Blob | string, page: number, crop: Crop) {
   const [{ pdfjs }, { PDF_WORKER_SRC, PDF_DOCUMENT_OPTIONS }] = await Promise.all([import('react-pdf'), import('@permitzip/bim-editor/assets/pdf-worker')])
@@ -83,7 +83,8 @@ export function SheetPdfDialog({ sheet, initial, projectId, files, submit, close
   const [view, setView] = useState<Awaited<ReturnType<typeof preview>> | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const [choices, setChoices] = useState<readonly { id: string; name: string }[]>([])
+  const [confirmRestricted, setConfirmRestricted] = useState(false)
+  const [choices, setChoices] = useState<readonly { id: string; name: string; audience?: 'all' | 'editors' }[]>([])
   useEffect(() => {
     if (!files) return
     const controller = new AbortController()
@@ -103,6 +104,7 @@ export function SheetPdfDialog({ sheet, initial, projectId, files, submit, close
   }, [source, page])
   const choose = (value: Source) => {
     setSource(value)
+    setConfirmRestricted(false)
     setPage(1)
     setView(null)
     setCrop(FULL_PDF_PAGE)
@@ -146,8 +148,8 @@ export function SheetPdfDialog({ sheet, initial, projectId, files, submit, close
         <p className="text-sm">Project PDFs</p>
         {choices.map(f => <Button key={f.id} variant="outline" disabled={busy} onClick={() => {
           setBusy(true)
-          void files.read(projectId, f.id).then(blob => choose({ name: f.name, blob, fileId: f.id }), () => setError('Source file missing or unavailable.')).finally(() => setBusy(false))
-        }}>{f.name}</Button>)}
+          void files.read(projectId, f.id).then(blob => choose({ name: f.name, blob, fileId: f.id, restricted: f.audience === 'editors' }), () => setError('Source file missing or unavailable.')).finally(() => setBusy(false))
+        }}>{f.audience === 'editors' ? `${f.name} (Owner & editors only)` : f.name}</Button>)}
       </div>}
       {source && !view && !error && <p role="status">Reading page…</p>}
       {view && <>
@@ -158,11 +160,18 @@ export function SheetPdfDialog({ sheet, initial, projectId, files, submit, close
         </div>
         <img className="mx-auto max-h-48 max-w-full" alt={source?.name} src={view.url} style={{ clipPath: 'inset(' + [crop.top, crop.right, crop.bottom, crop.left].map(n => n * 100 + '%').join(' ') + ')' }} />
         <PdfMargins crop={crop} change={setCrop} disabled={busy} />
+        {source?.restricted && <div className="grid gap-2 rounded-md border p-3 text-xs" data-testid="sheet-pdf-restricted-disclosure">
+          <p>This PDF is restricted to owner and editors only. Placing a page on this sheet copies its content into the shared model for all model readers, and restricting the file cannot recall copies already downloaded.</p>
+          <label className="flex items-start gap-2 cursor-pointer">
+            <input type="checkbox" checked={confirmRestricted} onChange={e => setConfirmRestricted(e.target.checked)} data-testid="sheet-pdf-confirm-restricted" className="mt-0.5" />
+            <span>I understand placing this page reveals its content in the shared model.</span>
+          </label>
+        </div>}
       </>}
       {(!valid || error) && <p role="alert">{valid ? error : 'Keep part of the page visible.'}</p>}
       <DialogFooter>
         <Button variant="outline" disabled={busy} onClick={close}>Cancel</Button>
-        <Button disabled={!view || busy || !valid} onClick={() => void place()}>Place page</Button>
+        <Button disabled={!view || busy || !valid || (source?.restricted === true && !confirmRestricted)} onClick={() => void place()}>Place page</Button>
       </DialogFooter>
     </DialogContent>
   </Dialog>

@@ -4,7 +4,7 @@
  * from this read; when the Showcase changes, rerun with
  * RECORD_HIDDEN_SERVICES=1 npx jest packages/bim-script/__tests__/services-in.test.ts
  */
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { createShowcaseDemoModel, showcaseInUnits, HIDDEN_SERVICES_REGION, HIDDEN_SERVICES_SHEET, HIDDEN_SERVICES_WALL, RECORDED_HIDDEN_SERVICES, RECORDED_HIDDEN_SERVICES_NOT_CHECKED, type HiddenServiceRow } from "@permitzip/bim-first-party/seed";
@@ -59,6 +59,113 @@ it("lists a pipe through the wall with its system, what it carries, its size and
     expect(mm(found.items[0]!.gap)).toBe(0);
     expect(found.zone).toMatchObject({ kind: "wall", wallId: s.wall, face: "left" });
     expect(found.note).toMatch(/never says one is off/);
+  });
+});
+
+it.each(["sanitary", "domestic_cold_water"] as const)("includes a hosted %s tee even when its port sits at its center", async (kind) => {
+  await run(empty(), (ctx) => {
+    const level = building.level(ctx, { name: "Level 1", elevation: ft(0) });
+    const system = { id: "riser", kind, name: "Riser" };
+    const at = (x: number) => ({ x: ft(x), y: ft(0) });
+    const spec = { level, system, domain: "pipe", insulation: null } as const;
+    const material = kind === "sanitary" ? "pvc" : "copper";
+    const trunk = routes.along(ctx, { ...spec, size: routes.pipe(inch(2), material), height: ft(0),
+      points: [at(0), { ...at(0), height: ft(8) }] }).segment(1);
+    routes.branch(ctx, { ...spec, trunk, size: routes.pipe(inch(1.5), material), height: ft(4), points: [at(0), at(4)] });
+    const tee = ctx.model.ofKind("run_fitting").find(f => f.host?.segmentId === trunk);
+    if (!tee) throw new Error("The tee was not made");
+    expect(tee.ports[0]?.position).toEqual(tee.position);
+    const cut = (x: number) => checks.servicesIn(ctx, { margin: inch(0), box: {
+      min: { x: inch(x - 2), y: inch(-2), z: inch(42) }, max: { x: inch(x + 2), y: inch(2), z: inch(54) },
+    } });
+    expect(ids(cut(0).items)).toContain(tee.id);
+    expect(ids(cut(-10).items)).not.toContain(tee.id);
+    if (kind === "sanitary") {
+      // The rear of the 2 in. PVC hub (2.66 in. OD) projects past the 2.375 in. pipe.
+      const hub = checks.servicesIn(ctx, { margin: inch(0), box: {
+        min: { x: inch(-1.5), y: inch(-1), z: inch(43) }, max: { x: inch(-1.22), y: inch(1), z: inch(53) },
+      } });
+      expect(ids(hub.items)).toEqual([tee.id]);
+    }
+  });
+});
+
+it.each([
+  ["legacy, bare", false, false],
+  ["legacy, wrapped", true, false],
+  ["shorter than the tee takeoff", true, true],
+] as const)("accounts for the whole branch at a tee (%s)", async (_name, wrapped, short) => {
+  const id = asElementId;
+  const base = { version: 1, authoredRev: {}, domain: "pipe", levelId: id("L1"), systemId: id("cold") } as const;
+  const position = { x: 0, y: 0, z: 0 };
+  const size = { shape: "pipe", nominalMm: 38.1, material: "copper" } as const;
+  const insulation = wrapped ? { kind: "wrap" as const, thicknessMm: 20 } : undefined;
+  const elements: ModelState["elements"] = {
+    cold: { id: id("cold"), kind: "mep_system", version: 1, authoredRev: {}, domain: "pipe", systemKind: "domestic_cold_water", name: "Cold" },
+    main: { ...base, kind: "run_segment", id: id("main"), size: { ...size, nominalMm: 50.8 }, start: { ...position, y: -500 }, end: { ...position, y: 500 },
+      flow: 0, links: {}, branches: [id("tee")] },
+    tee: { ...base, kind: "run_fitting", id: id("tee"), label: "Tee", fittingType: "tee", position, insulation, family: short ? "pipe.water.tee" : undefined, host: { segmentId: id("main"), s: 500, side: -1 },
+      ports: [{ id: "branch", position, direction: { x: 1, y: 0, z: 0 }, size, link: { elementId: id("leg"), port: "start" } }] },
+    leg: { ...base, kind: "run_segment", id: id("leg"), start: position, end: { ...position, x: short ? 6 : 500 }, size, insulation,
+      flow: 0, links: { start: { elementId: id("tee"), port: "branch" } }, branches: [] },
+  };
+  await run({ ...empty(), elements }, ctx => {
+    const point = (n: number) => ({ x: units.mm(n), y: units.mm(n), z: units.mm(n) });
+    const found = checks.servicesIn(ctx, { box: { min: point(-10), max: point(10) }, margin: inch(0) });
+    // A familyless tee leaves the branch intact. A real fitting whose takeoff
+    // exceeds the available straight must not make the run silently disappear.
+    expect(ids(found.items).sort()).toEqual(short ? ["main", "tee"] : ["leg", "main"]);
+    expect(found.notChecked.map(item => item.id)).toEqual(short ? ["leg"] : ["tee"]);
+  });
+});
+
+it.each(["tee", "wye"] as const)("does not substitute a default body for a hosted %s with an unavailable family", async fittingType => {
+  const id = asElementId;
+  const drain = fittingType === "wye";
+  const base = { version: 1, authoredRev: {}, domain: "pipe", levelId: id("L1"), systemId: id("system") } as const;
+  const position = { x: 0, y: 0, z: 0 };
+  const size = { shape: "pipe", nominalMm: 38.1, material: drain ? "pvc" : "copper" } as const;
+  const direction = drain ? { x: Math.SQRT1_2, y: -Math.SQRT1_2, z: 0 } : { x: 1, y: 0, z: 0 };
+  async function read(family: string | undefined) {
+    const elements: ModelState["elements"] = {
+      system: { id: id("system"), kind: "mep_system", version: 1, authoredRev: {}, domain: "pipe", systemKind: drain ? "sanitary" : "domestic_cold_water", name: "Test" },
+      main: { ...base, kind: "run_segment", id: id("main"), size: { ...size, nominalMm: 50.8 }, start: { ...position, y: -500 }, end: { ...position, y: 500 },
+        flow: 0, links: {}, branches: [id("hub")] },
+      hub: { ...base, kind: "run_fitting", id: id("hub"), label: "Hub", fittingType, position, family, host: { segmentId: id("main"), s: 500, side: -1 },
+        ports: [{ id: "branch", position, direction, size }] },
+    };
+    const hits: boolean[] = [], warnings: string[] = [];
+    await run({ ...empty(), elements }, ctx => {
+      for (const center of [0, 200]) {
+        const point = (n: number) => ({ x: units.mm(center + n), y: units.mm(n), z: units.mm(n) });
+        const result = checks.servicesIn(ctx, { margin: inch(0), box: { min: point(-10), max: point(10) } });
+        hits.push(result.items.some(item => item.id === "hub"));
+        warnings.push(...result.notChecked.filter(item => item.id === "hub").map(item => item.reason));
+      }
+    });
+    return { hits, warnings };
+  }
+  expect(await read(drain ? "dwv.wye" : "pipe.water.tee")).toEqual({ hits: [true, false], warnings: [] });
+  const legacy = await read(undefined);
+  expect(legacy.hits).toEqual([false, false]);
+  expect(legacy.warnings).toHaveLength(2);
+  const missing = await read("missing.branch");
+  expect(missing.warnings).toEqual([expect.stringMatching(/family is unavailable/), expect.stringMatching(/family is unavailable/)]);
+  expect(missing.hits).toEqual([false, false]);
+});
+
+it.each([true, false])("reports a centered tee without a usable host as unchecked (host reference: %s)", async referenced => {
+  const position = { x: 0, y: 0, z: 0 };
+  const tee = {
+    kind: "run_fitting", id: asElementId("tee"), version: 1, authoredRev: {}, levelId: asElementId("L1"),
+    label: "Sanitary tee", family: "dwv.sanitary_tee", fittingType: "wye", domain: "pipe", systemId: asElementId("drain"),
+    position, host: referenced ? { segmentId: asElementId("missing"), s: 100, side: 1 as const } : undefined,
+    ports: [{ id: "branch", position, direction: { x: 1, y: 0, z: 0 }, size: { shape: "pipe", nominalMm: 38.1, material: "pvc" } }],
+  } as const;
+  await run({ ...empty(), elements: { tee } }, (ctx) => {
+    const found = checks.servicesIn(ctx, { box: { min: { x: ft(-1), y: ft(-1), z: ft(-1) }, max: { x: ft(1), y: ft(1), z: ft(1) } } });
+    expect(found.items).toEqual([]);
+    expect(found.notChecked).toEqual([expect.objectContaining({ id: "tee", element: "run_fitting" })]);
   });
 });
 
@@ -249,16 +356,20 @@ it("matches the Showcase G-950 table: the read on the finished Showcase", async 
     notChecked = found.notChecked.map((n) => ({ id: n.id, reason: n.reason }));
   });
   if (process.env.RECORD_HIDDEN_SERVICES === "1") {
+    const recorded = readFileSync(RECORDING, "utf8");
+    const floor = recorded.indexOf("export const RECORDED_FLOOR_CEILING_SERVICES");
+    if (floor < 0) throw new Error("Missing G-954 recording");
     writeFileSync(RECORDING, [
       "// SPDX-License-Identifier: Apache-2.0",
       "// Recorded from checks.servicesIn on the Showcase by packages/bim-script/__tests__/services-in.test.ts. Don't edit it by hand.",
-      'import type { HiddenServiceRow } from "./showcase-hidden-services";',
+      'import type { FloorCeilingServiceRow, HiddenServiceRow } from "./showcase-hidden-services";',
       "",
       `export const RECORDED_HIDDEN_SERVICES: readonly HiddenServiceRow[] = ${JSON.stringify(rows, null, 2)};`,
       "",
       "/** Services near the cut whose bodies couldn't be read, so the read couldn't say whether the cut meets them. */",
       `export const RECORDED_HIDDEN_SERVICES_NOT_CHECKED: readonly { readonly id: string; readonly reason: string }[] = ${JSON.stringify(notChecked, null, 2)};`,
       "",
+      recorded.slice(floor),
     ].join("\n"));
   }
   expect(rows.length).toBeGreaterThan(0);

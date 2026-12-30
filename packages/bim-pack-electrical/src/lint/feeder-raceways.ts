@@ -3,6 +3,7 @@ import type { PackReadScope } from "@permitzip/bim-kernel/packs";
 import { clip, resolveRuleParams, type RuleContext } from "@permitzip/bim-lint";
 import { linkConstruction, racewayText, type FeederRaceway } from "../catalog/feeder-types";
 import { CONDUIT_TRADE_SIZES, conduitProduct, conduitTradeInches } from "../conduit/products";
+import { PVC_SCHEDULE, RACEWAY_GRADE } from "../conduit/installation";
 import { atOf } from "./electrical";
 
 const RULE = "feeder-raceway";
@@ -21,7 +22,7 @@ function nominalInches(text: string): number | null {
 
 function specification(raceway: FeederRaceway | null) {
   const type = raceway?.type.toLowerCase();
-  const schedule = type === "pvc40" || type === "pvc80";
+  const schedule = type === "pvc40" ? "40" : type === "pvc80" ? "80" : null;
   const product = type ? conduitProduct(schedule ? "pvc" : type) : null;
   return {
     label: raceway ? racewayText(raceway) : "unspecified",
@@ -39,18 +40,28 @@ function compare(run: RunSegment, specs: readonly Specification[], sets: number)
   if (run.domain !== "conduit" || size.shape !== "conduit" || conduitProduct(size.conduitType)?.isCable) {
     return "Cannot verify the linked segment as a raceway.";
   }
+  const grade = run.values?.[RACEWAY_GRADE];
+  const schedule = run.values?.[PVC_SCHEDULE];
+  if (grade !== undefined && grade !== "above" && grade !== "below") return "Cannot verify grade. Check the segment declaration.";
+  if (schedule !== undefined && schedule !== "40" && schedule !== "80") return "Cannot verify PVC schedule. Check the segment declaration.";
+  if (schedule && size.conduitType !== "pvc") return `Conflict. Clear the PVC schedule on ${size.conduitType.toUpperCase()}.`;
+
   const inches = conduitTradeInches(size.tradeSizeMm);
-  const matches = specs.filter((s) =>
+  const selected = grade === "below" ? specs[1] : grade === "above" ? specs[0] : undefined;
+  const applicable = selected ? [selected] : specs;
+  const matches = applicable.filter((s) =>
+    (!s.schedule || !schedule || s.schedule === schedule) &&
     (!s.family || s.family === size.conduitType) && (s.inches === null || inches === null || s.inches === inches),
   );
   if (!matches.length) {
     const actual = `${inches === null ? "unlisted size" : inches + " in"} ${size.conduitType.toUpperCase()}`;
-    return `Conflict. Modeled ${actual} does not match the schedule.`;
+    const installed = actual + (schedule ? " Sch " + schedule : "") + (grade ? " " + grade + " grade" : "");
+    return `Conflict. Modeled ${installed} does not match the schedule.`;
   }
   const gaps: string[] = [];
-  if (specs.length > 1) gaps.push("above/below grade");
+  if (applicable.length > 1) gaps.push("above/below grade");
   if (sets > 1) gaps.push(`${sets} parallel sets`);
-  if (matches.some((s) => s.schedule)) gaps.push("PVC schedule");
+  if (!schedule && matches.some((s) => s.schedule)) gaps.push("PVC schedule");
   if (inches === null || matches.some((s) => s.inches === null || !s.family)) gaps.push("trade size or product");
   return gaps.length ? `Cannot verify ${gaps.join(", ")}.` : null;
 }

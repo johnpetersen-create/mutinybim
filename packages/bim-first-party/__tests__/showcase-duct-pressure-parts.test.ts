@@ -22,6 +22,7 @@ import {
   DUCT_PRESSURE_SCHEMATIC,
   DUCT_PRESSURE_SHEET,
   DUCT_PRESSURE_SYSTEM,
+  FUTURE_DUCT_SYSTEM,
 } from "../src/seed/showcase-duct-pressure-parts";
 
 describe("Showcase M-404 duct pressure with parts and terminals counted", () => {
@@ -88,6 +89,16 @@ describe("Showcase M-404 duct pressure with parts and terminals counted", () => 
       const view = model.elements[id];
       expect(view?.kind === "view" && view.props?.diagram?.hints?.hidden).toContain(DUCT_PRESSURE_SYSTEM);
     }
+  });
+
+  it("shows the separate future load with a measured friction loss and no fan ESP", () => {
+    const future = systemPressure(model, FUTURE_DUCT_SYSTEM);
+    if (!future) throw new Error("missing future outlet");
+    expect(future.requiredEspInWc).toBeNull();
+    expect(future.totalPa).toBeGreaterThan(7);
+    expect(future.totalPa).toBeLessThan(10);
+    expect(future.ends[0]?.label).toContain("Future S-3");
+    expect(JSON.stringify(model.elements[DUCT_PRESSURE_NOTE])).toContain(`${future.totalPa.toFixed(1)} Pa up to the load point`);
   });
 
   it("prints the note's numbers from the live report, inside the sheet", () => {

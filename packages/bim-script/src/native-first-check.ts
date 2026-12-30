@@ -11,6 +11,7 @@ import type { ScriptOutput } from "./output";
  */
 
 export type NativeFirstWarningCode =
+  | "hand_drawn_legend"
   | "hand_drawn_schematic"
   | "hand_drawn_schedule_or_table";
 
@@ -136,7 +137,12 @@ interface Point2 {
   readonly y: number;
 }
 
+// Recognize a stand-alone heading, including a numbered section. A reference
+// in prose ("see legend on sheet ...") doesn't identify a hand-drawn key.
+const LEGEND_HEADING = /^(?:\d+\s*[/.:–-]\s*)?(?:(?!(?:see|refer\s+to|consult)\s)(?:[\w-]+\s+){0,3}legend|symbols?\s+(?:and|&)\s+abbreviations|symbol key|plan graphics)$/i;
+
 interface OwnerDrawingStats {
+  legendHeading?: boolean;
   primitiveCount: number;
   gridLineOrRectCount: number;
   textPositions: Point2[];
@@ -254,6 +260,7 @@ export function nativeFirstOutputWarnings(output: ScriptOutput): NativeFirstWarn
         const points = rawPoints.map(readPoint).filter((p): p is Point2 => p !== null);
         if (shape === "text") {
           if (points[0]) owner.textPositions.push(points[0]);
+          if (typeof rec.text === "string" && LEGEND_HEADING.test(rec.text.trim())) owner.legendHeading = true;
         } else if (shape === "line" || shape === "polyline") {
           owner.primitiveCount += 1;
           if (isAxisAlignedSegment(points)) owner.gridLineOrRectCount += 1;
@@ -273,6 +280,10 @@ export function nativeFirstOutputWarnings(output: ScriptOutput): NativeFirstWarn
         const owner = statsFor(rec.ownerId);
         const pt = readPoint(rec.at);
         if (pt) owner.textPositions.push(pt);
+        if (step.type === "create_text_note") {
+          const title = step.paragraphs[0]?.runs.map(r => r.text).join("").trim();
+          if (title && LEGEND_HEADING.test(title)) owner.legendHeading = true;
+        }
       }
     }
   }
@@ -280,6 +291,7 @@ export function nativeFirstOutputWarnings(output: ScriptOutput): NativeFirstWarn
   const out: NativeFirstWarning[] = [];
   let warnedSchematic = false;
   let warnedTable = false;
+  let warnedLegend = false;
 
   for (const [ownerId, stats] of statsByOwner) {
     if (!warnedSchematic) {
@@ -300,6 +312,20 @@ export function nativeFirstOutputWarnings(output: ScriptOutput): NativeFirstWarn
       }
     }
 
+    // A symbol key is usually one column. An unrelated schedule or block
+    // anywhere in this script must not silence the owner-local signal.
+    if (stats.legendHeading && stats.primitiveCount >= 3 && stats.textPositions.length >= 4) {
+      if (!warnedLegend) {
+        warnedLegend = true;
+        out.push({
+          line: 0,
+          rule: "native_first",
+          code: "hand_drawn_legend",
+          message: `Possible manually drawn legend on ${ownerId}. Check documents.placeLegend or documents.updateLegend for live system lines and part symbols. Explain any unsupported symbols before using a fallback.`,
+        });
+      }
+      continue;
+    }
     if (!warnedTable && !hasNativeScheduleOrBlock) {
       // Parallel lines with a single row of labels also occur in parking and equipment plans.
       // A named schedule can have just one column. Otherwise look for both rows and columns.

@@ -46,6 +46,12 @@ function subjectOf(model: ModelState | null, f: Finding): { key: string; label: 
     const label = labelOf(model, id)
     if (f.message.startsWith(label)) return { key: id, label }
   }
+  if (f.rule === 'saved-operation-blocked') {
+    for (const id of f.elementIds) {
+      const el = model?.elements[id]
+      if (el?.kind === 'part' && el.savedOperations?.length) return { key: id, label: labelOf(model, id) }
+    }
+  }
   const first = f.elementIds[0] as string
   return { key: first, label: labelOf(model, first) }
 }

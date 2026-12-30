@@ -147,6 +147,26 @@ Open **Shell Crossings, 3D** to check the joint from another angle.
 
 [Section in light mode](images/soffit-section-light.png) · [Dark mode](images/soffit-section-dark.png) · [3D view](images/soffit-roof-3d.png)
 
+## Finding your way in Walk
+
+The round map in the lower right follows you. Project north stays at the
+top. The arrow points the way you face, and the map highlights the room
+you’re in when the floor has room outlines.
+
+- Use **Zoom in** and **Zoom out** to see a doorway or more of the floor.
+- Choose **Fit building** for an overview. On a large site, the map uses
+  the floor slab beneath you. Keep zooming out to see the whole site.
+  **Follow my position** returns to the nearby view.
+- Look for the initials of people sharing the walk. A pointer at the rim
+  shows the direction of someone outside the map. An up or down arrow
+  beside their initials means they’re on another floor.
+
+Press **H** to hide or restore the Walk controls and map.
+
+<img alt="Walk in Showcase with the current room highlighted and the heading arrow on the round map at lower right" src="images/walk-map.png" width="720">
+
+[See the map below the meeting panel in a narrow window](images/walk-map-narrow.png)
+
 ## Opening doors in Walk
 
 In first-person **Walk**, face a door within 2.4 m and press **E** when

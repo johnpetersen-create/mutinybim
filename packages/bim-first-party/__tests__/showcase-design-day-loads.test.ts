@@ -54,10 +54,14 @@ describe("Showcase M-301: design-day loads worked from the model", () => {
     // The eave over the west window drops its shadow short of the glass.
     // Including sun through the full exterior curtain glass changes only 103 (net of
     // its door) and 104 (south and east), adding 850 CFM at their sensible peaks: 2,234 − 23 + 850 = 3,061 CFM.
-    expect(coil).toContain("RTU-1 Room sum / Scheduled | 3,061 / 2,000 | CFM");
-    // 303 CFM uncorrected outdoor air / 3,061 supply = 0.0990. The critical conference
-    // room takes 118 of 593 CFM, 0.1985: Ev = 1 + 0.0990 − 0.1985 = 0.9005, giving 337 CFM.
-    expect(coil).toContain("Vot / Scheduled OA | 337 / 400 | CFM");
+    // D-107 adds solar gain to 103 at noon. Its 1.067 × 2.438 m of glass at SHGC 0.34
+    // admits about 410 W/m² × 2.601 m² × 0.34 = 363 W. At 20 °F supply difference
+    // that adds 59 CFM to the sum of the room peaks, independent of outdoor air.
+    expect(coil).toContain("RTU-1 Room sum / Scheduled | 3,120 / 2,000 | CFM");
+    // 303 CFM uncorrected outdoor air / 3,120 supply gives Xs ≈ 0.097. With the
+    // conference room fraction 0.1985, Ev ≈ 0.899. 303 / 0.899 ≈ 337 CFM
+    // using rounded inputs. The sheet rounds only after applying the efficiency.
+    expect(coil).toContain("Vot / Scheduled OA | 338 / 400 | CFM");
     expect(coil).toContain("room airflow exceeds RTU-1 scheduled supply");
     expect(coil).toContain("HYPOTHETICAL COIL • RETURN + RAW OUTDOOR AIR • NO RECOVERY");
     expect(coil).toContain("400 CFM OA only • Do not add to coil");

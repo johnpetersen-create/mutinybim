@@ -14,9 +14,11 @@ export { setOrder };
  * caller's: this module returns bytes and the manifest, write-once is theirs.
  */
 
-/** The sheets to print: the named ones (id or number) in the order given, or every sheet in binding order. */
+export const EMPTY_SHEET_SELECTION = "No sheets selected. Choose at least one sheet.";
+
+/** Resolve IDs or numbers in the given order. Only an omitted list selects every sheet in binding order. */
 export function resolveSetSheets(model: ModelState, wanted: readonly string[] | undefined): { sheets: Sheet[]; missing: string[] } {
-  if (!wanted || wanted.length === 0) return { sheets: setOrder(documentIndex(model).sheets), missing: [] };
+  if (wanted === undefined) return { sheets: setOrder(documentIndex(model).sheets), missing: [] };
   const sheets = new Set<Sheet>();
   const missing: string[] = [];
   for (const w of wanted) {
@@ -90,7 +92,7 @@ export function setDrawOptions(opts: Pick<RenderSetOptions, "projectName" | "pro
 export async function renderDrawingSet(model: ModelState, opts: RenderSetOptions): Promise<RenderedDrawingSet> {
   const { sheets, missing } = resolveSetSheets(model, opts.sheets);
   if (missing.length > 0) throw new Error(`No sheet ${missing.map((m) => `"${m}"`).join(", ")} in this model. List views and sheets first.`);
-  if (sheets.length === 0) throw new Error("This model has no sheets to print yet.");
+  if (sheets.length === 0) throw new Error(opts.sheets === undefined ? "This model has no sheets to print yet." : EMPTY_SHEET_SELECTION);
   const pages = [];
   const references = new Map<string, Set<string>>();
   const entries: Omit<SetSheetEntry, "page">[] = [];

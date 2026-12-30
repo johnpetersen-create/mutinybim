@@ -1,4 +1,4 @@
-import { clearanceBounds, mountedClearances, partClearances, partSweep, placeClearance, resolveGeometry, type ModelState, type PartInstance, type PlacedClearance } from "@permitzip/bim-kernel";
+import { clearanceBounds, mountedClearances, partClearances, partSweep, placeClearance, resolveGeometry, resolveSavedOperationSteps, type ModelState, type PartInstance, type PlacedClearance } from "@permitzip/bim-kernel";
 import { unionAabb, type Aabb } from "./geometry/convex";
 import { openingKeepOutZones, type Opening } from "@permitzip/bim-kernel";
 
@@ -35,7 +35,7 @@ export function sweptEnclosure(zone: PlacedClearance | undefined, part: PartInst
  * owner whose filed reach meets an edited obstacle. dedicated-space-intrusion reads the zones that
  * clearance-intrusion skips (`excludes: "foreign_systems"`); both come from partClearances, so one box covers both.
  */
-export const REACH_ZONE_RULES: ReadonlySet<string> = new Set(["clearance-intrusion", "dedicated-space-intrusion"]);
+export const REACH_ZONE_RULES: ReadonlySet<string> = new Set(["clearance-intrusion", "dedicated-space-intrusion", "saved-operation-blocked"]);
 
 export interface ClearanceReach {
   /** Plan box holding every zone the clearance rule tests for the part, with height left open. Null: none to file. */
@@ -102,21 +102,35 @@ export function clearanceReach(elements: ModelState["elements"], part: PartInsta
   if (part.planned !== undefined) return null;
   // Zones and sweeps read only the part, its type and its level; the units only word a sweep's refusal (kernel partSweep).
   const model = { elements } as ModelState;
+  const savedOps = part.savedOperations ?? [];
+  let box: Aabb | null = null;
+  let unbounded = false;
+  for (const op of savedOps) {
+    const resolved = resolveSavedOperationSteps(model, part, op);
+    if (resolved.ok) {
+      box = addBox(box, {
+        min: { x: resolved.totalBounds.min[0], y: resolved.totalBounds.min[1], z: -OPEN_Z },
+        max: { x: resolved.totalBounds.max[0], y: resolved.totalBounds.max[1], z: OPEN_Z },
+      });
+    } else {
+      unbounded = true;
+    }
+  }
   const type = elements[part.typeId];
-  if (type?.kind !== "part_type") return null;
+  if (type?.kind !== "part_type") return box || unbounded ? { box, unbounded } : null;
   const def = type.definition;
   const positions = def.positions ?? [];
   const travels = positions.filter((p) => p.role === "travel" && p.sweep);
-  if (!def.clearances?.length && !part.clearances && travels.length === 0 && !positions.some((p) => p.envelopes?.length)) return null;
+  if (!def.clearances?.length && !part.clearances && travels.length === 0 && !positions.some((p) => p.envelopes?.length)) {
+    return box || unbounded ? { box, unbounded } : null;
+  }
   let zones: ReturnType<typeof unshiftedZones>;
   try {
     zones = unshiftedZones(model, part, travels.length > 0);
   } catch {
     // not skipped: a part whose zones can't be worked out here is rechecked on every obstacle edit, as the rule decides.
-    return { box: null, unbounded: true };
+    return { box, unbounded: true };
   }
-  let box: Aabb | null = null;
-  let unbounded = false;
   const swept = new Set<string>();
   for (const position of travels) {
     if (!position.sweep) continue;

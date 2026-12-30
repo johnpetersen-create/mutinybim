@@ -124,6 +124,18 @@ describe("movement pressed and released between frames", () => {
     expect(camera.position.z).toBeGreaterThan(-0.06);
   });
 
+  it("takes a short sideways step even with forward held across frames", () => {
+    window.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyW" }));
+    walk.step(0.25);
+    tap("KeyD");
+    walk.step(0.25);
+    expect(camera.position.x).toBeGreaterThan(0);
+    expect(camera.position.z).toBeLessThan(-1);
+    walk.step(0.25);
+    expect(camera.position.x).toBeLessThan(0.06);
+    expect(walk.steering()).toMatchObject({ throttle: 1, steer: 0 });
+  });
+
   it("checks a tap against the wall beside the walker", () => {
     const wall = block(0.1, 3, 5, 0.39, 1.5, 0);
     walk.start(camera, null, () => [floor, wall]);

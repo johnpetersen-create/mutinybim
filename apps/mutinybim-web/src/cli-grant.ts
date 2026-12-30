@@ -20,7 +20,9 @@ const reads = new Set(["bim_model_summary", "bim_query_elements", "bim_inspect_n
 const scripts = new Set(["bim_check_output", "bim_run_script", "bim_apply_output"]);
 
 export function permitsTool(grant: CliGrant, name: string, args: Record<string, unknown>): boolean {
-  if (typeof args.model_id !== "string" || args.model_id === "list") return false;
+  if (typeof args.model_id !== "string" || args.model_id !== args.model_id.trim()) return false;
+  const lowerId = args.model_id.toLowerCase();
+  if (lowerId === "list" || lowerId.startsWith("list:")) return false;
   if (grant.target && args.model_id !== grant.target) return false;
   // A preview pins Main so a later checkout cannot redirect the approved edit.
   // Only an apply to the exact Main already named in the write grant can echo that pin.

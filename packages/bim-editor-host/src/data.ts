@@ -156,6 +156,12 @@ export interface EditorCodeAdoptionPort {
   read(input: { readonly projectId: string }): Promise<EditorDataAnswer>
 }
 
+/** Scope of an IFC file written from the open saved model. */
+export type EditorIfcExportScope =
+  | { readonly kind: 'model' }
+  | { readonly kind: 'level'; readonly levelId: string }
+  | { readonly kind: 'view'; readonly viewId: string }
+
 /** Export IFC: the model's IFC exports, starting one, and a download link. */
 export interface EditorIfcExportPort {
   /** Body: `{ exports: [...] }`. Browser history requires the exact live model, including its branch. */
@@ -177,6 +183,7 @@ export interface EditorIfcExportPort {
     readonly isCurrent?: () => boolean
     readonly signal?: AbortSignal
     readonly project?: { readonly name: string; readonly number?: string }
+    readonly scope?: EditorIfcExportScope
   }): Promise<EditorDataAnswer>
 }
 
@@ -596,7 +603,7 @@ export interface EditorDataHost {
   readonly schedulePrefs?: EditorSchedulePrefsPort
   /** Original drawings that the editor can parse with the same CAD/vector PDF reader as local files. */
   readonly drawingFiles?: {
-    list(projectId: string, signal: AbortSignal): Promise<readonly { id: string; name: string }[]>
+    list(projectId: string, signal: AbortSignal): Promise<readonly { id: string; name: string; audience?: 'all' | 'editors' }[]>
     read(projectId: string, id: string, signal?: AbortSignal): Promise<Blob>
     /** Shared across the model's branches. Return only the committed asset id. */
     uploadPdf?(projectId: string, file: File, signal: AbortSignal): Promise<string>

@@ -11,6 +11,7 @@ import { activePackSet } from "../packs/scope";
 import type { PackSet } from "../packs/set";
 import { OPENING_ACCESSORY_PARAM, OPENING_WRAP_OFFSET, OPENING_WRAP_PARAMS, referencedParams, storedPartTypeDefinitionSchema, WALL_RECESS_OFFSET, WALL_RECESS_PARAMS, type ParamDef, type PartConnector, type PartTypeDefinition } from "../parts";
 import type { PlayContext } from "./face";
+import { GUEST_SOURCE } from "./guest-source";
 import { playMaterial } from "./material";
 import { namedOnly, sentOf, travels, type Decided } from "./named";
 import { playValueKept } from "./values";
@@ -162,7 +163,7 @@ export function playPartType(def: PartTypeDefinition, words: ReadonlySet<string>
     geometry: def.geometry,
     symbol: [],
     tagFields: [],
-    source: { kind: "builtin", libraryVersion: "guest" },
+    source: GUEST_SOURCE,
     ...(model ? { model: playedModel(model) } : {}),
     ...(visualAsset ? { visualAsset } : {}),
     ...(datumFrames ? { datumFrames } : {}),

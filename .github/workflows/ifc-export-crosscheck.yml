@@ -1,0 +1,80 @@
+name: IFC export cross-check
+
+# Optional, never a required check (#2119). Exports the Showcase to IFC through
+# the script kit's export-ifc example, reads the file back with IfcOpenShell, a
+# reader that shares no code with our writer, and compares it with what the
+# export says it wrote. The JSON report and a short summary are kept as an
+# artifact. Nightly and by hand only; nothing in the TypeScript packages
+# depends on Python. See packages/bim-ifc-witness/export-crosscheck/README.md.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "37 3 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ifc-export-crosscheck
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  crosscheck:
+    name: IFC export cross-check (IfcOpenShell)
+    # Forks keep the manual run; the nightly runs on the main repository only.
+    if: github.event_name == 'workflow_dispatch' || github.repository == 'permitzip/mutinybim'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Name the work folders
+        run: |
+          echo "CAPTURE=$RUNNER_TEMP/ifc-crosscheck/capture" >> "$GITHUB_ENV"
+          echo "OUT=$RUNNER_TEMP/ifc-crosscheck/report" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: "22"
+          package-manager-cache: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: packages/bim-ifc-witness/export-crosscheck/requirements.txt
+      - name: Install
+        run: npm ci --no-audit --no-fund
+      - name: Install IfcOpenShell (pinned, in its own venv)
+        run: |
+          python -m venv "$RUNNER_TEMP/ifc-venv"
+          "$RUNNER_TEMP/ifc-venv/bin/pip" install --disable-pip-version-check -r packages/bim-ifc-witness/export-crosscheck/requirements.txt
+      - name: Unit tests of the checker
+        run: |
+          cd packages/bim-ifc-witness/export-crosscheck
+          "$RUNNER_TEMP/ifc-venv/bin/python" -m unittest discover -s . -v
+      - name: Export the Showcase to IFC
+        run: node --import tsx packages/bim-ifc-witness/export-crosscheck/capture.ts "$CAPTURE"
+      - name: Read it back with IfcOpenShell
+        run: |
+          mkdir -p "$OUT"
+          "$RUNNER_TEMP/ifc-venv/bin/python" packages/bim-ifc-witness/export-crosscheck/crosscheck.py "$CAPTURE" \
+            --require --report "$OUT/report.json" --summary "$OUT/summary.txt"
+      - name: Summary
+        if: always()
+        run: |
+          if [ -f "$OUT/summary.txt" ]; then
+            { echo '```'; cat "$OUT/summary.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [ -f "$CAPTURE/showcase.export.json" ]; then cp "$CAPTURE/showcase.export.json" "$OUT/"; fi
+      - name: Keep the report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ifc-export-crosscheck
+          path: ${{ runner.temp }}/ifc-crosscheck/report
+          retention-days: 14
+          if-no-files-found: ignore

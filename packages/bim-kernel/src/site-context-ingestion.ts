@@ -1,10 +1,12 @@
 import { isReadonlyArray } from "./is-readonly-array";
 import { sha256HexOf } from "./authorship/canonical";
 import { canonicalJson } from "./canonical";
-import type {
-  SiteContextMassing,
-  SiteElement,
-  SiteImageryDrape,
+import {
+  LEGACY_MAX_SITE_MASSING,
+  MAX_SITE_MASSING,
+  type SiteContextMassing,
+  type SiteElement,
+  type SiteImageryDrape,
 } from "./site";
 import type { Vec2 } from "./types";
 
@@ -63,6 +65,54 @@ export interface DemElevationGrid {
   readonly nodataValue?: number;
 }
 
+/** Maximum georeferenced site context fetch radius in metres (25 km). */
+export const MAX_SITE_CONTEXT_RADIUS_M = 25_000;
+
+/** Maximum odd grid dimension per axis supported by the native TIN path (61 × 61 = 3,721 posts). */
+export const MAX_DEM_GRID_DIMENSION = 61;
+
+/** Hard cap on total deduplicated elevation posts for native TIN ingestion (64 × 64 = 4,096). */
+export const MAX_DEM_TOTAL_POINTS = 4096;
+
+/** Options controlling adaptive DEM grid dimension calculation. */
+export interface DemGridDimensionOptions {
+  /** Minimum samples per axis (odd integer >= 3, default 7). */
+  readonly minDimension?: number;
+  /** Maximum samples per axis (odd integer <= 61, default 61). */
+  readonly maxDimension?: number;
+}
+
+/**
+ * Compute an odd, origin-centred DEM grid dimension (samples per axis) sized
+ * to a site's extent (`2 * radiusM`) and source posting resolution, bounded by
+ * `[minDimension, maxDimension]` and the native 61 × 61 TIN cap.
+ */
+export function computeDemGridDimension(
+  radiusM: number,
+  resolutionM: number,
+  opts?: DemGridDimensionOptions,
+): number {
+  if (!Number.isFinite(resolutionM) || resolutionM <= 0) {
+    throw new Error("DEM resolutionM must be a positive finite number.");
+  }
+  const minRaw = opts?.minDimension ?? 7;
+  const maxRaw = opts?.maxDimension ?? MAX_DEM_GRID_DIMENSION;
+  if (
+    !Number.isInteger(minRaw) ||
+    minRaw < 3 ||
+    minRaw % 2 === 0 ||
+    !Number.isInteger(maxRaw) ||
+    maxRaw < minRaw ||
+    maxRaw % 2 === 0
+  ) {
+    throw new Error("DEM grid dimension bounds must be odd integers with 3 <= minDimension <= maxDimension.");
+  }
+  const radius = Math.max(10, Math.min(MAX_SITE_CONTEXT_RADIUS_M, Number.isFinite(radiusM) ? radiusM : 120));
+  const maxDim = Math.min(MAX_DEM_GRID_DIMENSION, maxRaw);
+  const minDim = Math.min(minRaw, maxDim);
+  return Math.min(maxDim, Math.max(minDim, 2 * Math.ceil(radius / resolutionM) + 1));
+}
+
 /** Preserve live provenance on the native surface through editor, kit and pack imports. */
 export function demSurfaceProperties(grid: DemElevationGrid, name?: string): { name: string; sourceNotice?: string } {
   const source = grid.demSource;
@@ -75,6 +125,56 @@ export function demSurfaceProperties(grid: DemElevationGrid, name?: string): { n
     : `Synthetic DEM · ${provider} ${source.resolutionM} m · ${spacing}${name ? " · " + name : ""}`;
   // The name is a short display string. Keep the provider's entire credit separately.
   return { name: label.slice(0, 120 - warning.length) + warning, ...(source.notice ? { sourceNotice: source.notice } : {}) };
+}
+
+function demMosaicKind(tiles: readonly DemElevationGrid[]) {
+  const kind = tiles[0]?.demSource?.kind;
+  for (const tile of tiles) {
+    if (!!tile.demSource !== (kind !== undefined)) {
+      throw new Error("Tiled DEM import cannot mix tagged and untagged elevation grids.");
+    }
+    if (tile.demSource?.kind !== kind) {
+      throw new Error("Tiled DEM import cannot mix live and synthetic elevation grids.");
+    }
+  }
+  return kind;
+}
+
+/** Preserve live provenance and full deduplicated credits across a tiled DEM mosaic. */
+export function demTilesSurfaceProperties(
+  tiles: readonly DemElevationGrid[],
+  name?: string,
+): { name: string; sourceNotice?: string } {
+  if (tiles.length === 1 && tiles[0]) return demSurfaceProperties(tiles[0], name);
+  const kind = demMosaicKind(tiles);
+  const sources = tiles.flatMap((t) => (t.demSource ? [t.demSource] : []));
+  if (sources.length === 0) return { name: name ?? "Existing Ground (DEM)" };
+  const isLive = kind === "live";
+  const providers = [...new Set(sources.map((s) => s.provider.trim()).filter(Boolean))];
+  const provider = providers.join(" + ").slice(0, 42);
+  let minRes = Infinity;
+  let minSpacing = Infinity;
+  let maxSpacing = 0;
+  for (const source of sources) {
+    minRes = Math.min(minRes, source.resolutionM);
+    minSpacing = Math.min(minSpacing, source.spacingM);
+    maxSpacing = Math.max(maxSpacing, source.spacingM);
+  }
+  const spacing = Math.abs(maxSpacing - minSpacing) < 0.05
+    ? `${minSpacing.toFixed(1)} m spacing`
+    : `${minSpacing.toFixed(1)}–${maxSpacing.toFixed(1)} m spacing`;
+  const surfaces = [...new Set(sources.flatMap((s) => (s.surface ? [s.surface] : [])))];
+  const surfaceTag = surfaces.length === 1 ? ` ${surfaces[0]}` : "";
+  const warning = isLive ? " · approximate, not survey" : "";
+  const label = isLive
+    ? `Live DEM (${tiles.length} tiles) · ${provider} ≈${minRes} m${surfaceTag} · ${spacing}`
+    : `Synthetic DEM (${tiles.length} tiles) · ${provider} ${minRes} m · ${spacing}${name ? " · " + name : ""}`;
+  const notices = [...new Set(sources.flatMap((s) => (s.notice?.trim() ? [s.notice.trim()] : [])))];
+  const sourceNotice = notices.length > 0 ? notices.join(" | ") : undefined;
+  return {
+    name: label.slice(0, 120 - warning.length) + warning,
+    ...(sourceNotice ? { sourceNotice } : {}),
+  };
 }
 
 /** Local model-space elevation sample point ready for TIN surface builders. */
@@ -123,7 +223,166 @@ export function isSiteContextPreviewOnly(bundle: { readonly provider?: unknown; 
 }
 
 const FETCHED_PREFIX = "ctx-mass:fetch:v1:";
-const MAX_SITE_MASSING = 256; // set_site_visual_context.surroundingMassing
+/** Distance from site origin (mm) within which surrounding massing keeps full polygon detail (150 m). */
+export const MASSING_LOD_NEAR_MM = 150_000;
+/** Distance from site origin (mm) beyond which surrounding massing simplifies to an oriented 4-corner box (400 m). */
+export const MASSING_LOD_MID_MM = 400_000;
+/** Vertex simplification tolerance (mm) for mid-distance massing rings (150 m–400 m). */
+export const MASSING_LOD_MID_TOLERANCE_MM = 1_500;
+
+/** Oriented minimum-area 2D bounding box of a building footprint ring, in model mm. */
+export interface OrientedMassingBox {
+  readonly centerX: number;
+  readonly centerY: number;
+  readonly widthMm: number;
+  readonly depthMm: number;
+  readonly angleRad: number;
+  readonly corners: readonly Vec2[];
+}
+
+/**
+ * Computes a tight 4-corner oriented bounding box for a footprint ring by
+ * testing each edge's heading and picking the minimum-area enclosing rectangle.
+ * Shared by distant-massing LOD ingestion and 3D viewer InstancedMesh transforms.
+ */
+export function orientedMassingBox(outline: readonly Vec2[]): OrientedMassingBox | null {
+  if (outline.length < 3) return null;
+  let bestArea = Infinity;
+  let best: OrientedMassingBox | null = null;
+  const n = outline.length;
+  for (let i = 0; i < n; i += 1) {
+    const a = outline[i];
+    const b = outline[(i + 1) % n];
+    if (!a || !b) continue;
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const len = Math.hypot(dx, dy);
+    if (len < 1e-3) continue;
+    const ux = dx / len;
+    const uy = dy / len;
+    const vx = -uy;
+    const vy = ux;
+    let minU = Infinity;
+    let maxU = -Infinity;
+    let minV = Infinity;
+    let maxV = -Infinity;
+    for (const p of outline) {
+      const u = p.x * ux + p.y * uy;
+      const v = p.x * vx + p.y * vy;
+      if (u < minU) minU = u;
+      if (u > maxU) maxU = u;
+      if (v < minV) minV = v;
+      if (v > maxV) maxV = v;
+    }
+    const widthMm = maxU - minU;
+    const depthMm = maxV - minV;
+    if (widthMm < 1 || depthMm < 1) continue;
+    const area = widthMm * depthMm;
+    if (area < bestArea) {
+      bestArea = area;
+      const midU = (minU + maxU) / 2;
+      const midV = (minV + maxV) / 2;
+      const centerX = midU * ux + midV * vx;
+      const centerY = midU * uy + midV * vy;
+      const hw = widthMm / 2;
+      const hd = depthMm / 2;
+      const corner = (su: number, sv: number): Vec2 => ({
+        x: roundMm(centerX + su * ux + sv * vx),
+        y: roundMm(centerY + su * uy + sv * vy),
+      });
+      best = {
+        centerX,
+        centerY,
+        widthMm,
+        depthMm,
+        angleRad: Math.atan2(uy, ux),
+        corners: [corner(-hw, -hd), corner(hw, -hd), corner(hw, hd), corner(-hw, hd)],
+      };
+    }
+  }
+  return best;
+}
+
+function pointSegDist(p: Vec2, a: Vec2, b: Vec2): number {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq < 1e-6) return Math.hypot(p.x - a.x, p.y - a.y);
+  const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / lenSq));
+  return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
+}
+
+function simplifyOpenPolyline(pts: readonly Vec2[], tolMm: number): Vec2[] {
+  if (pts.length <= 2) return [...pts];
+  const first = pts[0];
+  const last = pts[pts.length - 1];
+  if (!first || !last) return [...pts];
+  let maxDist = -1;
+  let split = -1;
+  for (let i = 1; i < pts.length - 1; i += 1) {
+    const p = pts[i];
+    if (!p) continue;
+    const d = pointSegDist(p, first, last);
+    if (d > maxDist) {
+      maxDist = d;
+      split = i;
+    }
+  }
+  if (maxDist > tolMm && split > 0) {
+    const left = simplifyOpenPolyline(pts.slice(0, split + 1), tolMm);
+    const right = simplifyOpenPolyline(pts.slice(split), tolMm);
+    return [...left.slice(0, -1), ...right];
+  }
+  return [first, last];
+}
+
+function simplifyClosedRing(ring: readonly Vec2[], tolMm: number): readonly Vec2[] {
+  if (ring.length <= 4) return ring;
+  let bestA = 0;
+  let bestB = Math.floor(ring.length / 2);
+  let bestDist = -1;
+  for (let i = 0; i < ring.length; i += 1) {
+    const a = ring[i];
+    if (!a) continue;
+    for (let j = i + 1; j < ring.length; j += 1) {
+      const b = ring[j];
+      if (!b) continue;
+      const d = (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
+      if (d > bestDist) {
+        bestDist = d;
+        bestA = i;
+        bestB = j;
+      }
+    }
+  }
+  const arc1 = ring.slice(bestA, bestB + 1);
+  const arc2 = [...ring.slice(bestB), ...ring.slice(0, bestA + 1)];
+  const s1 = simplifyOpenPolyline(arc1, tolMm);
+  const s2 = simplifyOpenPolyline(arc2, tolMm);
+  const merged = [...s1.slice(0, -1), ...s2.slice(0, -1)];
+  return merged.length >= 3 ? merged : ring;
+}
+
+/**
+ * Distance-based footprint level of detail:
+ * - <= nearMm (150 m): full footprint preserved;
+ * - nearMm..midMm (150–400 m): Ramer–Douglas–Peucker simplified ring;
+ * - > midMm (> 400 m): 4-corner oriented bounding box.
+ */
+export function simplifySiteMassingOutline(
+  outline: readonly Vec2[],
+  distFromOriginMm: number,
+  opts?: { readonly nearMm?: number; readonly midMm?: number; readonly midToleranceMm?: number },
+): readonly Vec2[] {
+  const nearMm = opts?.nearMm ?? MASSING_LOD_NEAR_MM;
+  const midMm = opts?.midMm ?? MASSING_LOD_MID_MM;
+  const tolMm = opts?.midToleranceMm ?? MASSING_LOD_MID_TOLERANCE_MM;
+  if (outline.length <= 4 || distFromOriginMm <= nearMm) return outline;
+  if (distFromOriginMm > midMm) {
+    return orientedMassingBox(outline)?.corners ?? outline;
+  }
+  return simplifyClosedRing(outline, tolMm);
+}
 
 /** Only ids explicitly created for a fetched layer can be removed by its next refresh. */
 export function isFetchedSiteMassingId(id: string): boolean {
@@ -199,10 +458,12 @@ export interface IngestMassingGeoJsonOptions {
   readonly defaultHeightMm?: number;
   /** Assumed floor-to-floor height when only `building:levels` / `levels` is present (mm, default 3600). */
   readonly floorHeightMm?: number;
-  /** Maximum number of footprints retained, ordered nearest-first (default 250). */
+  /** Maximum number of footprints retained, ordered nearest-first (default 250, up to 2000). */
   readonly maxFootprints?: number;
   /** Exclude footprints whose centroid is closer than this radius to the site origin (mm, default 0). */
   readonly excludeRadiusMm?: number;
+  /** Simplify distant footprints by distance from origin (default true when importing > 256 buildings, false to preserve exact rings). */
+  readonly lod?: boolean;
   /** Optional default registered material id for ingested massing blocks. */
   readonly defaultMaterialId?: string;
   /** Optional ID prefix (default `"ctx-mass"`). */
@@ -215,6 +476,20 @@ export interface IngestDemGridOptions {
   readonly maxGridDim?: number;
   /** Optional ID prefix for generated sample points (default `"dem"`). */
   readonly idPrefix?: string;
+}
+
+/** Options controlling multi-tile DEM mosaic ingestion into local TIN input points. */
+export interface IngestDemTilesOptions extends IngestDemGridOptions {
+  /** Hard cap on combined deduplicated points across all tiles (default and max 4096). */
+  readonly maxTotalPoints?: number;
+}
+
+/** Result of stitching one or more georeferenced DEM tiles into local TIN points. */
+export interface IngestDemTilesResult {
+  readonly points: readonly LocalDemSamplePoint[];
+  readonly boundsMm: { readonly minX: number; readonly minY: number; readonly maxX: number; readonly maxY: number };
+  readonly tileCount: number;
+  readonly deduplicatedCount: number;
 }
 
 function roundMm(value: number): number {
@@ -624,7 +899,7 @@ export function prepareSiteMassingImport(
 ): { readonly massing: readonly SiteContextMassing[]; readonly sources: readonly SiteMassingSource[] } {
   const defaultHeightMm = opts?.defaultHeightMm ?? 9000;
   const floorHeightMm = opts?.floorHeightMm ?? 3600;
-  const maxFootprints = Math.max(1, Math.min(2000, opts?.maxFootprints ?? 250));
+  const maxFootprints = Math.max(1, Math.min(MAX_SITE_MASSING, opts?.maxFootprints ?? 250));
   const excludeRadiusMm = Math.max(0, opts?.excludeRadiusMm ?? 0);
   const prefix = opts?.idPrefix ?? "ctx-mass";
   if (isFetchedSiteMassingId(prefix)) throw new Error(`The ${FETCHED_PREFIX} prefix is reserved for fetched site context.`);
@@ -754,9 +1029,17 @@ export function prepareSiteMassingImport(
 
   candidates.sort((a, b) => a.distMm - b.distMm || a.massing.id.localeCompare(b.massing.id));
   const selected = candidates.slice(0, maxFootprints);
+  const applyLod = opts?.lod === true || (opts?.lod !== false && selected.length > LEGACY_MAX_SITE_MASSING);
   const sources = new Set<SiteMassingSource>();
   for (const item of selected) if (item.source) sources.add(item.source);
-  return { massing: selected.map((c) => c.massing), sources: [...sources] };
+  return {
+    massing: selected.map((c) => {
+      if (!applyLod) return c.massing;
+      const simplified = simplifySiteMassingOutline(c.massing.outline, c.distMm);
+      return simplified === c.massing.outline ? c.massing : { ...c.massing, outline: simplified };
+    }),
+    sources: [...sources],
+  };
 }
 
 /**
@@ -845,11 +1128,134 @@ export function ingestDemGridToLocalPoints(
   };
 }
 
+// Civil triangulates the convex hull. A gap (including a missing corner)
+// would create ground where the source has no data. Check each longitude
+// strip, allowing only floating point noise at coincident WGS84 edges.
+function requireDemCoverage(tiles: readonly DemElevationGrid[]): void {
+  const boxes = tiles.map(t => t.boundsWgs84).sort((a, b) => a.south - b.south);
+  const edges = new Set<number>();
+  let north = -Infinity;
+  let south = Infinity;
+  for (const box of boxes) {
+    edges.add(box.west);
+    edges.add(box.east);
+    north = Math.max(north, box.north);
+    south = Math.min(south, box.south);
+  }
+  const tolerance = 1e-10;
+  let west: number | undefined;
+  for (const east of [...edges].sort((a, b) => a - b)) {
+    if (west !== undefined && east - west > tolerance) {
+      let through = south;
+      for (const box of boxes) {
+        if (box.south > through + tolerance) break;
+        if (box.west <= west && box.east >= east) through = Math.max(through, box.north);
+        if (through >= north) break;
+      }
+      if (through < north - tolerance) {
+        throw new Error("A tagged DEM mosaic must cover its rectangular extent without gaps.");
+      }
+    }
+    west = east;
+  }
+}
+
+/**
+ * Stitch one or more adjacent or overlapping WGS84 DEM tiles into deduplicated
+ * local model-space `(xMm, yMm, elevationMm)` points ready for TIN building.
+ *
+ * - Rejects mixed tagged/untagged tile sets and rejects any incomplete tagged
+ *   tile before returning geometry.
+ * - Orders overlapping tiles by finest `spacingM` first so higher-resolution
+ *   site tiles win over coarser surrounding context tiles.
+ * - Deduplicates shared seam vertices on a 1 mm local grid so adjacent tiles
+ *   share edge posts cleanly without duplicate vertices.
+ * - Enforces a bounded total-point budget (`maxTotalPoints`, default/max 4096).
+ */
+export function ingestDemTilesToLocalPoints(
+  tiles: readonly DemElevationGrid[],
+  origin: SiteGeoOrigin,
+  opts?: IngestDemTilesOptions,
+): IngestDemTilesResult {
+  if (tiles.length === 0) {
+    return {
+      points: [],
+      boundsMm: { minX: 0, minY: 0, maxX: 0, maxY: 0 },
+      tileCount: 0,
+      deduplicatedCount: 0,
+    };
+  }
+
+  const sourceKind = demMosaicKind(tiles);
+  const requestedCap = opts?.maxTotalPoints ?? MAX_DEM_TOTAL_POINTS;
+  if (!Number.isInteger(requestedCap) || requestedCap < 3 || requestedCap > MAX_DEM_TOTAL_POINTS) {
+    throw new Error(`maxTotalPoints must be an integer between 3 and ${MAX_DEM_TOTAL_POINTS}.`);
+  }
+  const maxTotalPoints = requestedCap;
+  const idPrefix = opts?.idPrefix ?? "dem";
+
+  // Sort finer-spacing tiles first so overlapping multi-resolution tiles keep
+  // the higher-resolution elevation at coincident posts.
+  const ordered = tiles
+    .map((tile, index) => ({
+      tile,
+      index,
+      spacing: tile.demSource?.spacingM ?? Number.POSITIVE_INFINITY,
+    }))
+    .sort((a, b) => a.spacing - b.spacing || a.index - b.index);
+
+  const seen = new Set<string>();
+  const points: LocalDemSamplePoint[] = [];
+  let deduplicatedCount = 0;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+
+  for (const { tile, index } of ordered) {
+    const tilePrefix = tiles.length === 1 ? idPrefix : `${idPrefix}-t${index}`;
+    const sampled = ingestDemGridToLocalPoints(tile, origin, {
+      ...(opts?.maxGridDim !== undefined ? { maxGridDim: opts.maxGridDim } : {}),
+      idPrefix: tilePrefix,
+    });
+    for (const pt of sampled.points) {
+      const key = `${Math.round(pt.xMm)},${Math.round(pt.yMm)}`;
+      if (seen.has(key)) {
+        deduplicatedCount++;
+        continue;
+      }
+      if (points.length === maxTotalPoints) {
+        throw new Error(
+          `Tiled DEM exceeds the ${maxTotalPoints}-point native TIN limit. Reduce tile count or grid dimensions.`,
+        );
+      }
+      seen.add(key);
+      if (pt.xMm < minX) minX = pt.xMm;
+      if (pt.yMm < minY) minY = pt.yMm;
+      if (pt.xMm > maxX) maxX = pt.xMm;
+      if (pt.yMm > maxY) maxY = pt.yMm;
+      points.push(pt);
+    }
+  }
+
+  if (sourceKind && tiles.length > 1) requireDemCoverage(tiles);
+
+  return {
+    points,
+    boundsMm: points.length > 0
+      ? { minX: roundMm(minX), minY: roundMm(minY), maxX: roundMm(maxX), maxY: roundMm(maxY) }
+      : { minX: 0, minY: 0, maxX: 0, maxY: 0 },
+    tileCount: tiles.length,
+    deduplicatedCount,
+  };
+}
+
 /**
  * Deterministic offline/local site-context bundle generator for localhost
  * demos, unit tests, and air-gapped environments. Produces realistic
  * surrounding urban-block GeoJSON footprints around a clear project parcel,
- * a gently sloped DEM grid, and a crisp raster/SVG aerial context map data URI.
+ * a gently sloped DEM grid sized to the requested extent, and a crisp
+ * raster/SVG aerial context map data URI.
  */
 export function generateSyntheticSiteContextBundle(
   origin: SiteGeoOrigin,
@@ -863,7 +1269,7 @@ export function generateSyntheticSiteContextBundle(
   const includeBuildings = opts?.includeBuildings ?? true;
   const includeTerrain = opts?.includeTerrain ?? true;
   const includeImagery = opts?.includeImagery ?? true;
-  const safeRadius = Math.max(40, Math.min(1000, Number.isFinite(radiusM) ? radiusM : 120));
+  const safeRadius = Math.max(40, Math.min(MAX_SITE_CONTEXT_RADIUS_M, Number.isFinite(radiusM) ? radiusM : 120));
   const boundsWgs84 = siteBoundingBoxWgs84(origin, safeRadius);
   const siteElevM = (origin.elevationMm ?? 0) / 1000;
 
@@ -917,8 +1323,12 @@ export function generateSyntheticSiteContextBundle(
 
   let demGrid: DemElevationGrid | undefined;
   if (includeTerrain) {
-    const cols = 13;
-    const rows = 13;
+    const dim = computeDemGridDimension(safeRadius, 30, {
+      minDimension: 13,
+      maxDimension: MAX_DEM_GRID_DIMENSION,
+    });
+    const cols = dim;
+    const rows = dim;
     const elevationsM: number[] = [];
     for (let r = 0; r < rows; r++) {
       const ny = 1 - (2 * r) / (rows - 1); // +1 north -> -1 south

@@ -19,8 +19,8 @@ import {
   type SpaceAnalyticalBoundaries,
   type Vec2,
 } from "@permitzip/bim-kernel";
-import { DEFAULT_DESIGN_CONDITIONS, compileModelToEpJson, resolveSpaceInternalLoads } from "../epjson/compiler";
-import { glazedWallFenestration, storefrontFenestration } from "../epjson/glazed-wall";
+import { DEFAULT_DESIGN_CONDITIONS, DEFAULT_DOOR_U_SI, compileModelToEpJson, resolveSpaceInternalLoads } from "../epjson/compiler";
+import { glazedWallFenestration, storefrontFenestration, usableShgc } from "../epjson/glazed-wall";
 import { plenumGeometry } from "../epjson/return-plenum";
 import { personSensibleW } from "../gain-inputs";
 import { coolingDayGainHours, roomGainSchedulesByKind, type RoomGainSchedule } from "../gain-schedules";
@@ -52,7 +52,7 @@ import { DEFAULT_COOLING_SUPPLY_DELTA_T_C, DEFAULT_HEATING_SUPPLY_DELTA_T_C, roo
  * Uses MutinyBIM's exact #304 3D analytical space boundaries, site elevation
  * ISA barometric pressure, moist-air psychrometrics, ASHRAE Clear-Sky solar
  * irradiance by latitude/azimuth/tilt, the shade canopies and eaves cast on
- * each window with the sun where it stands that hour, and evaluates ALL stored site design
+ * windows and glass walls at each hour, and evaluates ALL stored site design
  * days per space so peak cooling (e.g. RTU sensible DB vs. DOAS peak enthalpy)
  * and worst-case winter heating are captured immediately in-browser with zero
  * external server.
@@ -80,7 +80,6 @@ const DEFAULT_U_SI: Readonly<Record<AnalyticalSurface["category"], number>> = {
 };
 const DEFAULT_WINDOW_U_SI = 2.27;
 const DEFAULT_WINDOW_SHGC = 0.38;
-const DEFAULT_DOOR_U_SI = 2.2;
 
 // ASHRAE Fundamentals clear-sky constants (A: W/m², B: optical depth, C: diffuse ratio) by month 1..12
 const ASHRAE_SOLAR_MONTH: ReadonlyArray<readonly [number, number, number, number]> = [
@@ -307,7 +306,7 @@ function subSurfaceUValueSi(sub: AnalyticalSubSurface): number {
 }
 
 function subSurfaceShgc(sub: AnalyticalSubSurface): number {
-  if (sub.openingType === "door") return 0;
+  if (sub.openingType === "door") return usableShgc(sub.shgc.parsedNumericSi) ?? 0;
   if (sub.shgc.parsedNumericSi !== undefined && sub.shgc.parsedNumericSi > 0 && sub.shgc.parsedNumericSi <= 1) {
     return sub.shgc.parsedNumericSi;
   }
@@ -318,14 +317,20 @@ type Vec3 = AnalyticalSurface["normal"];
 const dot = (a: Vec3, b: Vec3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 
 /**
- * The share of a window the direct sun reaches past the shading surfaces: each
- * is cast along the sun's rays onto the window's own plane, and what no shadow
+ * The share of glazing the direct sun reaches past the shading surfaces: each
+ * is cast along the sun's rays onto the glazing's own plane, and what no shadow
  * covers is sunlit. `toSun` is a unit vector in plan axes, up being z.
  */
-export function sunlitShare(windowMm: readonly Vec3[], normal: Vec3, shades: readonly (readonly Vec3[])[], toSun: Vec3): number {
-  const at = windowMm[0];
+export function sunlitShare(
+  glazingMm: readonly Vec3[],
+  normal: Vec3,
+  shades: readonly (readonly Vec3[])[],
+  toSun: Vec3,
+  openings: readonly AnalyticalSubSurface[] = [],
+): number {
+  const at = glazingMm[0];
   const facing = dot(normal, toSun);
-  // Sun behind the window or along it: no direct sun to shade.
+  // Sun behind the glass or along it: no direct sun to shade.
   if (!at || facing < 0.01 || shades.length === 0) return 1;
   const run = Math.hypot(normal[0], normal[1]);
   const u: Vec3 = run > 1e-6 ? [-normal[1] / run, normal[0] / run, 0] : [1, 0, 0];
@@ -333,7 +338,7 @@ export function sunlitShare(windowMm: readonly Vec3[], normal: Vec3, shades: rea
   const from = (p: Vec3): Vec3 => [p[0] - at[0], p[1] - at[1], p[2] - at[2]];
   const flat = (d: Vec3): Vec2 => ({ x: dot(d, u), y: dot(d, v) });
   const shadows = shades.flatMap((shade) => {
-    // Only the part in front of the window's plane can shade it.
+    // Only the part in front of the glass can shade it.
     const front: Vec2[] = [];
     shade.forEach((p, i) => {
       const a = from(p);
@@ -352,8 +357,15 @@ export function sunlitShare(windowMm: readonly Vec3[], normal: Vec3, shades: rea
     return front.length >= 3 ? [front] : [];
   });
   if (shadows.length === 0) return 1;
-  const outline = windowMm.map((p) => flat(from(p)));
-  const whole = outlineAreaMm2(outline);
+  const outline = glazingMm.map((p) => flat(from(p)));
+  // Openings have their own gain. Exclude them from both the net glass area
+  // and the sunlit part, cutting them together with any overlapping shadows.
+  let whole = outlineAreaMm2(outline);
+  for (const opening of openings) {
+    const hole = opening.verticesMm.map((p) => flat(from(p)));
+    whole -= outlineAreaMm2(hole);
+    shadows.push(hole);
+  }
   if (whole <= 0) return 1;
   return Math.min(1, planPiecesOutside(outline, shadows).reduce((sum, piece) => sum + outlineAreaMm2(piece), 0) / whole);
 }
@@ -433,7 +445,14 @@ function evaluateSpaceCooling(
     for (const { s, glass, fenestration } of exposed) {
       if (s.adjacency.kind === "outside") {
         const trueAz = planAzimuthToTrueAzimuthDeg(s.azimuthDeg, trueNorthDeg);
-        const irr = incidentSolarIrradianceWPerM2(latDeg, month, hour, trueAz, s.tiltDeg, clearness, 1.0);
+        // The sun in plan axes: the surface's own plan bearing, turned by the angle between it and the sun.
+        const bearing = sun ? (s.azimuthDeg + sun.azimuthDeg - trueAz) * DEG_TO_RAD : 0;
+        const level = sun ? Math.sqrt(1 - sun.sinAlt * sun.sinAlt) : 0;
+        const toSun: Vec3 | null = sun ? [Math.sin(bearing) * level, Math.cos(bearing) * level, sun.sinAlt] : null;
+        const sunlit = glass && glass.areaM2 > 0 && glass.shgc > 0 && toSun
+          ? sunlitShare(s.verticesMm, s.normal, shades, toSun, s.subSurfaces)
+          : 1;
+        const irr = incidentSolarIrradianceWPerM2(latDeg, month, hour, trueAz, s.tiltDeg, clearness, sunlit);
         if (glass) {
           glazingConductionW += glass.uSi * glass.areaM2 * (outdoorT - indoorTempC);
           glazingSolarW += glass.shgc * glass.areaM2 * irr;
@@ -443,10 +462,6 @@ function evaluateSpaceCooling(
         const tSolAir = outdoorT + solAirDelta;
         if (!glass) envelopeW += surfaceUValueSi(s) * (s.netAreaM2 + emptyAreaM2(s)) * (tSolAir - indoorTempC);
 
-        // The sun in plan axes: the surface's own plan bearing, turned by the angle between it and the sun.
-        const bearing = sun ? (s.azimuthDeg + sun.azimuthDeg - trueAz) * DEG_TO_RAD : 0;
-        const level = sun ? Math.sqrt(1 - sun.sinAlt * sun.sinAlt) : 0;
-        const toSun: Vec3 | null = sun ? [Math.sin(bearing) * level, Math.cos(bearing) * level, sun.sinAlt] : null;
         for (const { sub, areaM2, uSi, shgc } of fenestration) {
           const subIrr = incidentSolarIrradianceWPerM2(latDeg, month, hour, trueAz, s.tiltDeg, clearness, toSun && shgc > 0 ? sunlitShare(sub.verticesMm, s.normal, shades, toSun) : 1);
           glazingConductionW += uSi * areaM2 * (outdoorT - indoorTempC);
@@ -641,8 +656,10 @@ export function evaluateAnalyticalDesignDaySpaces(options: EvaluateAnalyticalDes
   const activeCooling = coolingConditions.length > 0 ? coolingConditions : allConds;
   const activeHeating = heatingConditions.length > 0 ? heatingConditions : allConds;
 
-  const indoorW = humidityRatioFromPw(indoorRh * saturationVaporPressurePa(indoorCoolC), barometricPa);
+  const humidityAt = (tempC: number) => humidityRatioFromPw(indoorRh * saturationVaporPressurePa(tempC), barometricPa);
+  const indoorW = humidityAt(indoorCoolC);
   const rhoIndoor = moistAirDensityKgPerM3(indoorCoolC, indoorW, barometricPa);
+  const rhoHeating = moistAirDensityKgPerM3(indoorHeatC, humidityAt(indoorHeatC), barometricPa);
 
   const roomGains = roomGainSchedulesByKind(options.model);
   const spacesOut: AnalyticalSpaceLoadResult[] = [];
@@ -670,10 +687,7 @@ export function evaluateAnalyticalDesignDaySpaces(options: EvaluateAnalyticalDes
     const spaceInfiltrationAch = infiltrationOverride !== undefined ? infiltrationOverride : loads.infiltrationAch;
     const spaceCoolC = options.indoorCoolingTempC !== undefined ? indoorCoolC : (loads.coolingSetpointC ?? indoorCoolC);
     const spaceHeatC = options.indoorHeatingTempC !== undefined ? indoorHeatC : (loads.heatingSetpointC ?? indoorHeatC);
-    const spaceIndoorW =
-      spaceCoolC === indoorCoolC
-        ? indoorW
-        : humidityRatioFromPw(indoorRh * saturationVaporPressurePa(spaceCoolC), barometricPa);
+    const spaceIndoorW = spaceCoolC === indoorCoolC ? indoorW : humidityAt(spaceCoolC);
 
     let peakCool: CoolingEval | null = null;
     let roomCoolingSensibleW = 0;
@@ -721,7 +735,8 @@ export function evaluateAnalyticalDesignDaySpaces(options: EvaluateAnalyticalDes
       roomCoolingSensibleW: round2(roomCoolingSensibleW),
       roomHeatingW: round2(roomHeatingW),
       outdoorAirM3PerS: loads.totalOutdoorAirM3PerS,
-      airDensityKgPerM3: rhoIndoor,
+      airDensityKgPerM3: spaceCoolC === indoorCoolC ? rhoIndoor : moistAirDensityKgPerM3(spaceCoolC, spaceIndoorW, barometricPa),
+      heatingAirDensityKgPerM3: spaceHeatC === indoorHeatC ? rhoHeating : moistAirDensityKgPerM3(spaceHeatC, humidityAt(spaceHeatC), barometricPa),
       roomCoolingTempC: spaceCoolC,
       roomHeatingTempC: spaceHeatC,
       ...(options.supplyAirDeltaTC !== undefined ? { coolingSupplyDeltaTC: options.supplyAirDeltaTC } : {}),

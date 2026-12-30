@@ -107,15 +107,17 @@ export function readBasis(el: BimElement, options: ReadBasisOptions = {}): Basis
   return NOT_RECORDED;
 }
 
+/** A value's own stored basis, before any record-level fallback. */
+export function storedValueBasis(el: BimElement, key: string): ValueBasis | null {
+  const per = field(el, "valueBasis");
+  if (typeof per !== "object" || per === null || Array.isArray(per) || !Object.hasOwn(per, key)) return null;
+  return readStoredBasis((per as Raw)[key]);
+}
+
 /** One value's basis: `valueBasis[key]` when stored, else the record's. */
 export function readValueBasis(el: BimElement, key: string, options: ReadBasisOptions = {}): BasisReading {
-  const per = field(el, "valueBasis");
-  if (typeof per === "object" && per !== null && !Array.isArray(per)) {
-    const raw = (per as Raw)[key];
-    const stored = raw === undefined ? null : readStoredBasis(raw);
-    if (stored) return { known: true, basis: stored, from: "stored" };
-  }
-  return readBasis(el, options);
+  const stored = storedValueBasis(el, key);
+  return stored ? { known: true, basis: stored, from: "stored" } : readBasis(el, options);
 }
 
 /** The rung id a column groups a reading under: the maturity, or "not recorded". */

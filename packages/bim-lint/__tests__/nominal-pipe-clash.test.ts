@@ -1,4 +1,5 @@
 /** @jest-environment node */
+import { IndexState } from "../src/index-state";
 import { withUpgradePolicy } from "@permitzip/bim-kernel";
 import { config, engineFor, FT, IN, Model, SUPPLY } from "./fixtures";
 
@@ -34,4 +35,53 @@ it("keeps the actual jacket clearance for a listed pipe without the fallback lab
   const [f] = findings("copper", 11.5, true);
   expect(f?.message).toContain('0.438"');
   expect(f?.message).not.toContain("Approximate");
+});
+
+function copperRiser() {
+  const m = new Model();
+  const pipe = {
+    type: "route_run", levelId: "lvl-1", domain: "pipe", insulation: null,
+    system: { id: "water", kind: "domestic_cold_water", name: "Water" },
+  } as const;
+  const size = (inches: number) => ({ shape: "pipe", nominalMm: inches * IN, material: "copper" } as const);
+  withUpgradePolicy(() => true, () => {
+    m.ok({ ...pipe, idPrefix: "up", elevationMm: 0, size: size(2), points: [{ x: 0, y: 0 }, { x: 0, y: 0, elevationMm: 8 * FT }] });
+    m.ok({ ...pipe, idPrefix: "arm", elevationMm: 4 * FT, size: size(1.5), from: { kind: "run_branch", segmentId: "up-s1" },
+      points: [{ x: 0, y: 0 }, { x: 4 * FT, y: 0 }] });
+  });
+  const host = m.head.elements["up-s1"];
+  if (host?.kind !== "run_segment") throw Error("Missing riser");
+  const id = host.branches[0];
+  const fitting = id && m.head.elements[id];
+  if (!id || !fitting || fitting.kind !== "run_fitting") throw Error("Missing tee");
+  expect(fitting.ports[0]?.position).toEqual(fitting.position);
+  return { m, host, id, larger: { ...host, size: size(3) } };
+}
+
+it("refreshes the tee and its branch cutback on a host-only change", () => {
+  const { m, host, id, larger } = copperRiser();
+  const before = m.head.elements;
+  const after = { ...before, [host.id]: larger };
+  const state = new IndexState(before);
+  state.buildAll();
+  const extent = (idx: IndexState) => {
+    const tee = idx.body(id);
+    const branch = idx.body("arm-s1");
+    if (!tee || !branch) throw Error("Expected both the tee and the branch");
+    return {
+      hub: Math.max(...tee.pieces().flatMap(piece => piece.points.map(p => -p.x))),
+      cut: Math.min(...branch.pieces().flatMap(piece => piece.points.map(p => p.x))),
+    };
+  };
+  const small = extent(state);
+  const rebuilt = new IndexState(after);
+  rebuilt.buildAll();
+  const big = extent(rebuilt);
+  expect(big.hub).toBeGreaterThan(small.hub);
+  expect(big.cut).toBeGreaterThan(small.cut);
+  state.apply(after, [host.id]);
+  expect(extent(state)).toEqual(big);
+  expect(state.withBodyDependents([host.id], before, after)).toEqual(expect.arrayContaining([id, "arm-s1"]));
+  state.apply(before, [host.id]);
+  expect(extent(state)).toEqual(small);
 });

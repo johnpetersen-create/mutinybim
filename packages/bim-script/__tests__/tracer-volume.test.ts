@@ -27,6 +27,10 @@ describe("tracer volumes in the script kit", () => {
     expect(searchHits(query, true)[0]?.name).toBe("thermal.setTracerVolume");
   });
 
+  it.each(["duct tracer", "hose playback", "OpenFOAM duct cells", "exhaust hose tracer"])("finds the passage import for %s", query => {
+    expect(searchHits(query, true)[0]?.name).toBe("thermal.setTracerPassages");
+  });
+
   it("encodes integer bands in high-digit order and splits long runs", () => {
     expect(thermal.encodeTracerRuns([1, 1, 1, 0, 1, 1, 1, 1])).toBe("ICAAID");
     expect(thermal.encodeTracerRuns(Array.from({ length: 513 }, () => 7))).toBe("//4A");
@@ -45,6 +49,9 @@ describe("tracer volumes in the script kit", () => {
     const model = await sampleModel();
     const plan = Object.values(model.elements).find(e => e.kind === "view");
     expect(plan).toMatchObject({ props: { velocitySlice: {
+      passages: { method: "Synthetic section order test", frames: [
+        { seconds: 0, bands: "AB" }, { seconds: 30, bands: "oAYA" }, { seconds: 60, bands: "IAQA" },
+      ] },
       rows: [[1.2, 0.03], [0.1, null]],
       playback: { stopSeconds: 30, volume: {
         runId: "test-volume", mask: "ICAAID", sourceCell: 0, outletCells: [7],

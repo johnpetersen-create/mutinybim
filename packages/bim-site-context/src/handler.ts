@@ -10,11 +10,15 @@
  * `DemSource` and an aerial imagery tile. Each layer has six seconds in total.
  * An incomplete live DEM is never filled with synthetic terrain.
  */
+import { resolveDemSource } from "./copernicus-dem";
 import { openElevation, type DemSource } from "./dem-source";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
+  computeDemGridDimension,
   generateSyntheticSiteContextBundle,
   latLonToWebMercatorTile,
+  MAX_DEM_GRID_DIMENSION,
+  MAX_SITE_CONTEXT_RADIUS_M,
   siteBoundingBoxWgs84,
   webMercatorTileBoundsWgs84,
   type DemElevationGrid,
@@ -45,7 +49,7 @@ interface ParsedSiteContextRequest {
 const MAX_BODY_BYTES = 64 * 1024;
 const LIVE_FETCH_TIMEOUT_MS = 6_000;
 const DEFAULT_RADIUS_M = 120;
-const MAX_RADIUS_M = 25_000;
+const MAX_RADIUS_M = MAX_SITE_CONTEXT_RADIUS_M;
 const EARTH_CIRCUMFERENCE_M = 40_075_016.686;
 const OVERPASS_URL = "https://overpass-api.de/api/interpreter";
 const VALID_LAYERS: ReadonlySet<string> = new Set<SiteContextLayer>([
@@ -461,11 +465,14 @@ export async function fetchSiteDem(
   fetchImpl: typeof fetch, origin: SiteGeoOrigin, radiusM: number, source: DemSource = openElevation,
 ): Promise<{ demCoverage: Coverage; demGrid?: DemElevationGrid }> {
   const radius = Math.max(10, Math.min(MAX_RADIUS_M, radiusM));
-  // Limit even an injected provider to the native bounded TIN path.
-  const dimension = Math.min(61, source.maxDimension, Math.max(7, 2 * Math.ceil(radius / source.resolutionM) + 1));
-  if (!Number.isInteger(dimension) || dimension < 7 || dimension % 2 === 0 ||
+  if (!Number.isInteger(source.maxDimension) || source.maxDimension < 7 || source.maxDimension % 2 === 0 ||
       !Number.isInteger(source.batchSize) || source.batchSize < 1 ||
       !Number.isFinite(source.resolutionM) || source.resolutionM <= 0) throw Error("Invalid DEM configuration");
+  // Limit even an injected provider to the native bounded TIN path.
+  const dimension = computeDemGridDimension(radius, source.resolutionM, {
+    minDimension: 7,
+    maxDimension: Math.min(MAX_DEM_GRID_DIMENSION, source.maxDimension),
+  });
   const requested = dimension * dimension;
   const spacingM = 2 * radius / (dimension - 1);
   const boundsWgs84 = siteBoundingBoxWgs84(origin, radius);
@@ -550,7 +557,7 @@ export function createSiteContextHandler(opts?: SiteContextHandlerOptions) {
   const liveEnabled =
     opts?.liveEnabled !== undefined ? opts.liveEnabled : process.env.BIM_LIVE_SITE_CONTEXT === "1";
   const fetchImpl = opts?.fetchImpl ?? globalThis.fetch;
-  const source = opts?.demSource ?? openElevation;
+  const source = opts?.demSource ?? resolveDemSource();
 
   return async function handleSiteContext(
     req: IncomingMessage,

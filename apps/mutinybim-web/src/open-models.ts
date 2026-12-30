@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 /** How many models this process holds open: when those nobody uses are let go, and when another has to wait. */
-import { getHeapStatistics, setFlagsFromString } from "node:v8";
-import { runInNewContext } from "node:vm";
+import { getHeapStatistics } from "node:v8";
 
 const MiB = 1024 * 1024;
 export const inMiB = (bytes: number): number => Math.round(bytes / MiB);
@@ -19,9 +18,12 @@ export interface OpenModelLimits {
   /** It is refused, with words to show, after this long. */
   readonly waitMs: number;
   readonly recheckMs: number;
-  /** A full collection holds everything up for a second or more on a full heap, so there is at most one in this time. */
+  /** A full collection takes a processor for seconds on a full heap, so at most one is asked for in this time. */
   readonly collectEveryMs: number;
+  /** Must not hold other work up: everyone on the server waits for it. */
   readonly collect: () => void;
+  /** It gives memory back only at its end. Nothing is refused for this long after it was asked for. */
+  readonly collectMs: number;
   readonly heap: () => { readonly used: number; readonly limit: number };
   /** Files from this size are read one after another, once there is room. Smaller ones take turns of their own and never wait for room. */
   readonly largeFileBytes: number;
@@ -33,15 +35,15 @@ export interface OpenModelLimits {
   readonly largestShare: number;
 }
 
-const callable = (value: unknown): value is () => unknown => typeof value === "function";
-let collectNow: (() => unknown) | undefined;
+/** V8 looks at its own memory once 64 MiB more is held outside its heap. This is over that. */
+const NUDGE_BYTES = 100 * MiB;
+/**
+ * Asks V8 for a full collection in its own steps, most of it beside other work. `gc()` stops everything instead, for
+ * seconds on a full heap. V8 begins one when memory outside its heap has grown, so this takes some and leaves it at once.
+ * Nothing is written to it, so the system never has to provide it.
+ */
 function collect(): void {
-  if (!collectNow) {
-    setFlagsFromString("--expose-gc");
-    const gc: unknown = runInNewContext("gc");
-    collectNow = callable(gc) ? gc : () => {};
-  }
-  collectNow();
+  new ArrayBuffer(NUDGE_BYTES);
 }
 
 export const OPEN_MODEL_LIMITS: OpenModelLimits = {
@@ -54,6 +56,7 @@ export const OPEN_MODEL_LIMITS: OpenModelLimits = {
   recheckMs: 250,
   collectEveryMs: 10_000,
   collect,
+  collectMs: 8_000,
   heap: () => {
     const { used_heap_size, heap_size_limit } = getHeapStatistics();
     return { used: used_heap_size, limit: heap_size_limit };

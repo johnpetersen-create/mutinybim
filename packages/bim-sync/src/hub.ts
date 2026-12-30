@@ -1,3 +1,4 @@
+import { z } from "zod";
 import {
   addedInterest,
   branchAcceptsEdits,
@@ -5,6 +6,7 @@ import {
   elementCount,
   elementKindTable,
   elementValues,
+  inProcessModel,
   beamDepthScale,
   isListFilter,
   isServerOnlyCommand,
@@ -14,6 +16,7 @@ import {
   lowerWalkBehindForOlderPeer,
   lowerWalkWearForOlderPeer,
   partTypeProtocolFeatures,
+  projectModelForAudience,
   knownHostingMode,
   readPartCategory,
   mergedPartTypeDefinitionSchema,
@@ -36,6 +39,7 @@ import {
   type Revision,
   timedWork,
   withInstallRecord,
+  withoutInternalNotesOnWire,
   writeModelSettings,
 } from "@permitzip/bim-kernel";
 import { activePackSet, modelPackSet, modelStatePackSet, withPackSet, type PackSet } from "@permitzip/bim-kernel/packs";
@@ -44,7 +48,8 @@ import { Budget } from "./budget";
 import { GuestRoom } from "./guests/room";
 import type { GuestLink, GuestOut } from "./guests/protocol";
 import { ASKS_FEATURE, AskBook, MEETINGS_FEATURE, MeetingRoom, type MeetingActor } from "./meetings";
-import { messageErrorReply, readClientMessage, type ClientMessage, type Presence, type ServerMessage, type SessionReport } from "./protocol";
+import { CAMERA_POSE_FLUSH_MS, messageErrorReply, readClientMessage, type ClientMessage, type Presence, type ServerMessage, type SessionReport, type WelcomeMessage } from "./protocol";
+import { isCameraPresenceExpired } from "./camera-presence";
 import { peerHas, peerProtocol, PROTOCOL_FEATURES, serverProtocol, type Protocol } from "./protocol-version";
 import { thisServerReads } from "./upgrade-policy";
 import { CellHoldBoard } from "./schedules/cell-holds";
@@ -71,8 +76,22 @@ import { QUANTITY_DELTA_FEATURE, type QuantityDeltaRequest, type QuantityDeltaSe
 export interface HubConnection {
   /** Apply the host's visibility policy to a whole message before sending it in pieces. */
   readonly filterBeforeSplit?: (data: string) => string;
+  /**
+   * `filterBeforeSplit` goes by field names alone, at any depth, so it answers the same for a model given to it in pieces.
+   * One hidden field then costs reading again the few records beside it, not the whole model.
+   */
+  readonly filtersByField?: true;
   readonly id: string;
   send(data: string): void;
+  /**
+   * For a client in this process: takes a whole model as records instead of text. The hub applies the private-note
+   * rule for `privateNotes()` first, as `filterBeforeSplit` and `send` do for text, and the records can't be changed.
+   */
+  readonly inProcess?: {
+    /** May this connection read private notes? */
+    privateNotes(): boolean;
+    receive(welcome: WelcomeMessage): void;
+  };
   /** Optional file-backed host acknowledgement of this connection's precise committed revision. */
   readonly confirmSavedSnapshot?: (revision: number) => Promise<boolean>;
   /** Bytes written and not yet taken by the network, where the host's socket can say. */
@@ -116,7 +135,76 @@ const ROUND_TALK_AT_ONCE = 128 * 1024;
 const ROUND_TALK_PER_SECOND = 32 * 1024;
 const ROUND_TALK_EACH = 200;
 const JOIN_HISTORY = 50;
+/** A welcome this hub just wrote, read back for a client in this process. */
+const ownWelcome = z.custom<WelcomeMessage>((value) => typeof value === "object" && value !== null && "type" in value && value.type === "welcome");
 const MAX_WELCOME_READS = 4;
+/** A large whole copy that took this long to write is followed by a pause: requests waiting meanwhile are answered before the next one. */
+const LONG_COPY_MS = 40;
+const LARGE_COPY_RECORDS = 2000;
+/** A new request needs several turns of the loop: to connect, to be read, to be answered. One long pause gives it one turn when the reader of the copy runs in it too. */
+const PAUSE_TURNS = 5;
+const PAUSE_TURN_MS = 5;
+/** Set during that pause. One for the process: all its models share one thread. */
+let pausing: Promise<void> | null = null;
+async function pauseTurns(slow: boolean): Promise<void> {
+  if (slow) {
+    for (let turn = 0; turn < PAUSE_TURNS; turn++) await new Promise<void>((resolve) => setTimeout(resolve, PAUSE_TURN_MS));
+  } else {
+    // A cached copy can be quick by itself. Yield once between large welcomes
+    // so a burst of cache hits cannot monopolize the event loop.
+    await new Promise<void>((resolve) => {
+      if (typeof setImmediate === "function") setImmediate(resolve);
+      else setTimeout(resolve, 0);
+    });
+  }
+  pausing = null;
+}
+function pauseAfterCopy(records: number, tookMs: number): void {
+  if (records < LARGE_COPY_RECORDS) return;
+  pausing = pauseTurns(tookMs >= LONG_COPY_MS);
+}
+
+/** Records written, and filtered, as one piece of a welcome. */
+const RECORDS_PER_PIECE = 250;
+const ELEMENTS_HERE = `elements-${globalThis.crypto.randomUUID()}`;
+
+/** The message without its records, then the records in order, each piece JSON of its own. `joinPieces` makes the message of them. */
+export function writeInPieces(message: { readonly type?: string; readonly model: { readonly elements: ModelState["elements"]; readonly settings?: unknown } }): string[] {
+  const { elements } = message.model;
+  const ids = Object.keys(elements);
+  const pieces = [JSON.stringify({ ...message, model: { ...message.model, elements: ELEMENTS_HERE } })];
+  for (let at = 0; at < ids.length; at += RECORDS_PER_PIECE) {
+    pieces.push(JSON.stringify(Object.fromEntries(ids.slice(at, at + RECORDS_PER_PIECE).map((id) => [id, elements[id]]))));
+  }
+  return pieces;
+}
+
+/** A welcome as the host lets it out. The same string comes back when nothing had to be hidden. */
+function filterWelcome(written: ModelText, ending: string, serialized: string, filter: (data: string) => string, byField = false): string {
+  if (!byField) return filter(serialized);
+  const pieces = written.pieces.map(filter), end = filter(ending);
+  if (end === ending && pieces.every((piece, i) => piece === written.pieces[i])) return serialized;
+  return `${joinPieces(pieces).slice(0, -1)},${end.slice(1)}`;
+}
+
+/** The text `JSON.stringify` gives for the whole message. */
+export function joinPieces([message = "", ...records]: readonly string[]): string {
+  const at = message.indexOf(`"${ELEMENTS_HERE}"`);
+  if (at < 0) return message;
+  const inside = records.filter((piece) => piece !== "{}").map((piece) => piece.slice(1, -1)).join(",");
+  return `${message.slice(0, at)}{${inside}}${message.slice(at + ELEMENTS_HERE.length + 2)}`;
+}
+/** The text of a large model is kept this long after its last use: people who lost their line together come back together. */
+const MODEL_TEXT_KEPT_MS = 5_000;
+/** One saved revision, written out for everybody who may read the same of it. */
+interface ModelText {
+  readonly head: ModelState;
+  /** The start of a welcome, up to the end of its model: in pieces, and whole. */
+  readonly pieces: readonly string[];
+  readonly text: string;
+  /** Its parts as they go out, each a JSON string. */
+  readonly parts: string[];
+}
 /** After a fresh copy runs out of reads (or a read fails), it is tried again after this delay, doubling up to the cap. */
 const RECOVERY_RETRY_MS = 100;
 const RECOVERY_RETRY_MAX_MS = 5_000;
@@ -252,6 +340,11 @@ export class SyncHub {
   /** How much each walking person may still say about a round, in characters. */
   private readonly roundTalk = new Map<string, Budget>();
   private readonly presence = new Map<string, Presence>();
+  /** Latest-wins 3D camera poses awaiting the next 10 Hz flush tick, keyed by connection id. */
+  private readonly pendingCamera = new Map<string, Presence>();
+  /** Epoch ms when each connection's current 3D camera pose arrived (for 30 s ghost expiry). */
+  private readonly cameraUpdatedAt = new Map<string, number>();
+  private cameraFlushTimer: ReturnType<typeof setTimeout> | null = null;
   /** Loaded areas per connection; absent means the whole model. */
   private readonly interests = new Map<string, Interest>();
   private dropNext = 0;
@@ -276,6 +369,11 @@ export class SyncHub {
   /** A timed retry for a fresh copy that ran out of reads: a quiet model sends no durability callback to try again. */
   private readonly recoveryRetries = new Map<string, { timer: ReturnType<typeof setTimeout> | undefined; attempt: number }>();
   private durable = -1;
+  /** The last large model written, with private notes left out (true) or not, for the next connection that is sent the same. */
+  private readonly modelTexts = new Map<boolean, ModelText>();
+  private modelTextTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Connections waiting for a welcome. It will hold every change up to then, so none is sent ahead of it. */
+  private readonly awaitingWelcome = new Set<string>();
   readonly metrics: HubMetrics = { commits: 0, rejections: 0, broadcasts: 0, advances: 0, droppedBroadcasts: 0, unsaved: 0, bytesOut: 0, commitMs: [], joins: [] };
   /** Open schedules, evaluated over the whole model (null: this hub has no evaluator). */
   private readonly schedules: ScheduleSubscriptions | null;
@@ -538,6 +636,7 @@ export class SyncHub {
     this.releaseHolds(connectionId);
     this.meeting.gone(connectionId, "access");
     this.principals.delete(connectionId);
+    this.clearPendingCamera(connectionId);
     this.sendTo(conn, { type: "denied", reason });
   }
 
@@ -565,10 +664,12 @@ export class SyncHub {
     this.stopWalking(conn.id);
     this.pointing.delete(conn.id);
     this.presence.delete(conn.id);
+    this.clearPendingCamera(conn.id);
     this.interests.delete(conn.id);
     this.peers.delete(conn.id);
     this.held.delete(conn.id);
     this.recovering.delete(conn.id);
+    this.awaitingWelcome.delete(conn.id);
     this.recoveryReads.delete(conn.id);
     this.clearRecoveryRetry(conn.id);
     this.schedules?.drop(conn.id);
@@ -664,6 +765,44 @@ export class SyncHub {
     if (!this.rounds.hold(round, id, now, guest ? 0 : 1)) return false;
     if (!guest) this.memberRounds.add(round);
     return true;
+  }
+
+  /** Flush queued 3D camera poses now instead of waiting for the 10 Hz tick (also used by tests). */
+  flushCameraPoses(): void {
+    if (this.cameraFlushTimer) {
+      clearTimeout(this.cameraFlushTimer);
+      this.cameraFlushTimer = null;
+    }
+    if (this.pendingCamera.size === 0) return;
+    const batch = [...this.pendingCamera.entries()];
+    this.pendingCamera.clear();
+    const readers = new Set<string>();
+    for (const id of this.connections.keys()) {
+      if (this.principals.has(id) && peerHas(this.peers.get(id), PROTOCOL_FEATURES.cameraPose)) readers.add(id);
+    }
+    if (readers.size === 0) return;
+    for (const [id, presence] of batch) {
+      if (!this.principals.has(id)) continue;
+      this.broadcast({ type: "presence", presence, connectionId: id }, id, readers);
+    }
+  }
+
+  private clearPendingCamera(connectionId: string): void {
+    this.pendingCamera.delete(connectionId);
+    this.cameraUpdatedAt.delete(connectionId);
+    if (this.pendingCamera.size === 0 && this.cameraFlushTimer) {
+      clearTimeout(this.cameraFlushTimer);
+      this.cameraFlushTimer = null;
+    }
+  }
+
+  private scheduleCameraFlush(): void {
+    if (this.cameraFlushTimer) return;
+    this.cameraFlushTimer = setTimeout(() => {
+      this.cameraFlushTimer = null;
+      this.flushCameraPoses();
+    }, CAMERA_POSE_FLUSH_MS);
+    if (typeof this.cameraFlushTimer === "object" && "unref" in this.cameraFlushTimer) this.cameraFlushTimer.unref();
   }
 
   /** Evaluate schedule commits received so far now instead of on the next tick (tests). */
@@ -878,7 +1017,22 @@ export class SyncHub {
         if (msg.interest) this.interests.set(conn.id, msg.interest);
         else this.interests.delete(conn.id);
         await this.sendWelcome(conn, authorizeStarted, { join: true });
-        for (const [id, p] of this.presence) this.sendTo(conn, { type: "presence", presence: p, connectionId: id });
+        const welcomeNow = Date.now();
+        const readsCamera = peerHas(this.peers.get(conn.id), PROTOCOL_FEATURES.cameraPose);
+        for (const [id, p] of [...this.presence.entries()]) {
+          if (p.activity.kind === "camera") {
+            const updatedAt = this.cameraUpdatedAt.get(id) ?? 0;
+            if (isCameraPresenceExpired(updatedAt, p.activity.ttlMs, welcomeNow)) {
+              this.presence.delete(id);
+              this.clearPendingCamera(id);
+              continue;
+            }
+            const shown: Presence = readsCamera ? p : { actor: p.actor, activity: { kind: "idle" } };
+            this.sendTo(conn, { type: "presence", presence: shown, connectionId: id });
+            continue;
+          }
+          this.sendTo(conn, { type: "presence", presence: p, connectionId: id });
+        }
         for (const hold of this.holds.current(Date.now())) if (hold.connectionId !== conn.id) this.sendTo(conn, hold);
         if (this.meeting.people() > 0 && peerHas(this.peers.get(conn.id), MEETINGS_FEATURE) && this.meetsAs(conn.id)) this.sendTo(conn, this.meeting.status());
         return;
@@ -1002,7 +1156,7 @@ export class SyncHub {
         return;
       case "sync": {
         const changes = await this.sequencer.changesSince(msg.fromRevision);
-        if (this.recovering.has(conn.id) || !this.principals.has(conn.id)) return;
+        if (this.recovering.has(conn.id) || this.awaitingWelcome.has(conn.id) || !this.principals.has(conn.id)) return;
         // Compute visibility after the read, as another edit can be decided while history is loading.
         const limit = this.visibleRevision(conn.id, Number.POSITIVE_INFINITY);
         const first = changes[0];
@@ -1060,7 +1214,18 @@ export class SyncHub {
           }
         }
         const turn = this.walk(conn.id, presence);
-        if (presence.activity.kind === "idle" && presence.activity.walk) return turn;
+        if (presence.activity.kind === "idle" && presence.activity.walk) {
+          this.clearPendingCamera(conn.id);
+          return turn;
+        }
+        if (presence.activity.kind === "camera") {
+          this.presence.set(conn.id, presence);
+          this.cameraUpdatedAt.set(conn.id, Date.now());
+          this.pendingCamera.set(conn.id, presence);
+          this.scheduleCameraFlush();
+          return;
+        }
+        this.clearPendingCamera(conn.id);
         this.presence.set(conn.id, presence);
         this.broadcast({ type: "presence", presence, connectionId: conn.id }, conn.id);
         return;
@@ -1198,8 +1363,11 @@ export class SyncHub {
     const headStarted = performance.now();
     let head: ModelState | undefined;
     let copyGeneration: string | undefined;
+    this.awaitingWelcome.add(conn.id);
     try {
       for (let attempt = 0; attempt < MAX_WELCOME_READS; attempt++) {
+        // Many can join, or be owed a fresh copy, at one moment. Written one straight after another, their copies would hold everybody up.
+        while (pausing) await pausing;
         const startedEpoch = this.headEpoch;
         const snapshot = await this.sequencer.headSnapshot();
         if (!this.principals.has(conn.id)) return;
@@ -1227,6 +1395,11 @@ export class SyncHub {
           return;
         }
         if (snapshot.model.revision < latest) continue;
+        // Another connection wrote its copy while this one read the head. Read it again after the pause.
+        if (pausing) {
+          attempt--;
+          continue;
+        }
         head = snapshot.model;
         copyGeneration = snapshot.copyGeneration;
         break;
@@ -1239,6 +1412,7 @@ export class SyncHub {
       }
       throw err;
     } finally {
+      this.awaitingWelcome.delete(conn.id);
       if (recovery) this.recoveryReads.delete(conn.id);
     }
     if (!head) {
@@ -1277,26 +1451,44 @@ export class SyncHub {
       ...(principal?.canonicalActor ? { actor: principal.canonicalActor } : {}),
       ...visibleAccess(principal, this.peers.get(conn.id)),
       ...(branch ? { branch } : {}) } satisfies ServerMessage;
-    const serialized = timedWork("write a whole model", records, () => JSON.stringify({
-      ...welcome, model: { ...model, settings: writeModelSettings(model.settings) },
-    }));
+    const { inProcess } = conn;
+    if (inProcess) {
+      const handed = timedWork("hand over a whole model", records, () => {
+        const includePrivateNotes = inProcess.privateNotes();
+        // Everything but the records is small: it takes the same round trip through text as on a socket.
+        const rest = JSON.stringify({ ...welcome, model: { ...model, elements: {}, connections: [], settings: writeModelSettings(model.settings) } });
+        const message = ownWelcome.parse(JSON.parse(withoutInternalNotesOnWire(rest, includePrivateNotes)));
+        return { ...message, model: { ...message.model, ...inProcessModel(model, includePrivateNotes) } };
+      });
+      const sent = performance.now();
+      inProcess.receive(handed);
+      this.welcomed(conn, { authorizeMs: headStarted - authorizeStarted, headMs: sliceStarted - headStarted, sliceMs: serializeStarted - sliceStarted, serializeMs: sent - serializeStarted, bytes: 0, elements: elementCount(model.elements) });
+      pauseAfterCopy(records, performance.now() - sliceStarted);
+      return;
+    }
+    const written = this.writeModel(head, model, principal?.privateNotesHidden === true, records);
+    const { type: _type, model: _model, ...own } = welcome;
+    const ending = JSON.stringify(own);
+    const serialized = `${written.text},${ending.slice(1)}`;
     // Filtering can shrink a multipart welcome to one ordinary message.
     const canSplit = serialized.length > WELCOME_PART_CHARS && peerHas(this.peers.get(conn.id), PROTOCOL_FEATURES.welcomeParts);
-    const data = canSplit && conn.filterBeforeSplit ? conn.filterBeforeSplit(serialized) : serialized;
+    const data = canSplit && conn.filterBeforeSplit ? filterWelcome(written, ending, serialized, conn.filterBeforeSplit, conn.filtersByField) : serialized;
     const sent = performance.now();
     let sentLength = data.length;
     if (canSplit && data.length > WELCOME_PART_CHARS) {
       const count = Math.ceil(data.length / WELCOME_PART_CHARS);
       sentLength = 0;
+      // Where the filter had nothing to hide, all but the last of them are the same for everybody.
+      const shared = data === serialized ? Math.floor(written.text.length / WELCOME_PART_CHARS) : 0;
       for (let index = 0; index < count; index += 1) {
-        const text = data.slice(index * WELCOME_PART_CHARS, (index + 1) * WELCOME_PART_CHARS);
-        const frame = JSON.stringify({ type: "welcome_part", index, count, text } satisfies ServerMessage);
+        const part = () => JSON.stringify(data.slice(index * WELCOME_PART_CHARS, (index + 1) * WELCOME_PART_CHARS));
+        const text = index < shared ? written.parts[index] ??= part() : part();
+        const frame = `{"type":"welcome_part","index":${index},"count":${count},"text":${text}}`;
         sentLength += frame.length;
         conn.send(frame);
       }
     } else conn.send(data);
-    this.metrics.bytesOut += sentLength;
-    this.metrics.joins.push({
+    this.welcomed(conn, {
       authorizeMs: headStarted - authorizeStarted,
       headMs: sliceStarted - headStarted,
       sliceMs: serializeStarted - sliceStarted,
@@ -1304,8 +1496,39 @@ export class SyncHub {
       bytes: sentLength,
       elements: elementCount(model.elements),
     });
+    pauseAfterCopy(records, performance.now() - sliceStarted);
+  }
+
+  private welcomed(conn: HubConnection, join: JoinTiming): void {
+    this.metrics.bytesOut += join.bytes;
+    this.metrics.joins.push(join);
     this.releaseScheduleHeld(conn.id, conn);
     if (this.metrics.joins.length > JOIN_HISTORY) this.metrics.joins.splice(0, this.metrics.joins.length - JOIN_HISTORY);
+  }
+
+  /**
+   * The start of a welcome, with the model. A saved revision never changes, so everybody sent all of it shares one text:
+   * after a lost line everybody asks at once. Private notes are left out of the records here, so that those who may not
+   * read them share one too. The host's own filter still goes over it for each connection.
+   */
+  private writeModel(head: ModelState, model: ModelState, notesHidden: boolean, records: number): ModelText {
+    const whole = model === head;
+    const kept = (hidden: boolean) => {
+      const text = whole ? this.modelTexts.get(hidden) : undefined;
+      return text?.head === head ? text : undefined;
+    };
+    const shown = notesHidden && !kept(true) ? projectModelForAudience(model) : model;
+    const written = kept(notesHidden) ?? (shown === model ? kept(false) : undefined) ?? timedWork("write a whole model", records, () => {
+      const pieces = writeInPieces({ type: "welcome", model: { ...shown, settings: writeModelSettings(shown.settings) } });
+      return { head, pieces, text: joinPieces(pieces).slice(0, -1), parts: [] };
+    });
+    if (whole && written.text.length > WELCOME_PART_CHARS) {
+      this.modelTexts.set(notesHidden, written);
+      clearTimeout(this.modelTextTimer);
+      this.modelTextTimer = setTimeout(() => this.modelTexts.clear(), MODEL_TEXT_KEPT_MS);
+      (this.modelTextTimer as { unref?: () => void }).unref?.();
+    }
+    return written;
   }
 
   /** Send a fresh welcome to every signed-in connection (used after a branch rebase replaces the branch head and base revision). */
@@ -1325,9 +1548,13 @@ export class SyncHub {
     this.durable = this.sequencer.durableRevision(head.revision);
     this.schedules?.reset();
     this.guests.copies.restart();
-    for (const conn of this.connections.values()) {
-      if (!this.principals.has(conn.id)) continue;
-      await this.sendWelcome(conn, started);
+    // Others get a turn between two large copies. An edit made then must not reach a page that still shows the branch as it was.
+    const waiting = [...this.connections.values()].filter((conn) => this.principals.has(conn.id));
+    for (const conn of waiting) this.awaitingWelcome.add(conn.id);
+    try {
+      for (const conn of waiting) if (this.principals.has(conn.id)) await this.sendWelcome(conn, started);
+    } finally {
+      for (const conn of waiting) this.awaitingWelcome.delete(conn.id);
     }
   }
 
@@ -1395,16 +1622,18 @@ export class SyncHub {
    * their connections until it is durable (see `held`).
    */
   private broadcastChangeset(cs: Changeset): void {
+    const written = new Map<Changeset, string>();
     for (const conn of this.connections.values()) {
-      if (!this.principals.has(conn.id) || this.recovering.has(conn.id)) continue;
+      if (!this.principals.has(conn.id) || this.recovering.has(conn.id) || this.awaitingWelcome.has(conn.id)) continue;
       const queue = this.held.get(conn.id);
       if (queue) queue.push(cs);
       else if (this.visibleRevision(conn.id, cs.revision) < cs.revision) this.held.set(conn.id, [cs]);
-      else this.sendChangeset(conn, cs);
+      else this.sendChangeset(conn, cs, written);
     }
   }
 
   private releaseHeld(): void {
+    const written = new Map<Changeset, string>();
     for (const [id, queue] of this.held) {
       const conn = this.connections.get(id);
       if (!conn || !this.principals.has(id)) {
@@ -1426,7 +1655,7 @@ export class SyncHub {
         continue;
       }
       for (const cs of queue.splice(0, ready)) {
-        if (!this.sendChangeset(conn, cs)) {
+        if (!this.sendChangeset(conn, cs, written)) {
           queue.length = 0;
           break;
         }
@@ -1562,8 +1791,9 @@ export class SyncHub {
   /**
    * The one place a changeset goes out (live, held, catch-up): what is sent is checked as sent, so a part type a page
    * can't read never reaches it, by an edit, an undo or a held change. False when the connection was refused instead.
+   * `written` holds the changes already written for others in the same turn: whoever gets one whole gets the same text.
    */
-  private sendChangeset(conn: HubConnection, cs: Changeset): boolean {
+  private sendChangeset(conn: HubConnection, cs: Changeset, written?: Map<Changeset, string>): boolean {
     if (!this.principals.has(conn.id) || this.visibleRevision(conn.id, cs.revision) < cs.revision) return false;
     const durable = this.durable >= 0 ? { durable: this.durable } : {};
     const out = this.outgoing(conn.id, cs);
@@ -1573,7 +1803,9 @@ export class SyncHub {
         this.revoke(conn.id, unreadable);
         return false;
       }
-      this.sendTo(conn, { type: "changeset", changeset: out, ...durable });
+      const data = written?.get(out) ?? JSON.stringify({ type: "changeset", changeset: out, ...durable } satisfies ServerMessage);
+      if (out === cs) written?.set(cs, data);
+      this.sendText(conn, data);
       return true;
     }
     this.metrics.advances += 1;
@@ -1684,7 +1916,10 @@ export class SyncHub {
   }
 
   private sendTo(conn: HubConnection, msg: ServerMessage): void {
-    const data = JSON.stringify(msg);
+    this.sendText(conn, JSON.stringify(msg));
+  }
+
+  private sendText(conn: HubConnection, data: string): void {
     this.metrics.bytesOut += data.length;
     conn.send(data);
   }

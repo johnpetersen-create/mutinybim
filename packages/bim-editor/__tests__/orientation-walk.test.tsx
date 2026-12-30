@@ -262,3 +262,106 @@ describe('walking together', () => {
     expect(together()).toHaveAttribute('aria-pressed', 'false')
   })
 })
+
+describe('showing and hiding first-person hands in Walk', () => {
+  beforeEach(() => localStorage.clear())
+
+  const mountWalk = (initial = true) => {
+    let showHands = initial
+    const listeners = new Set<(shown: boolean) => void>()
+    const setWalkShowHands = jest.fn((next: boolean) => {
+      if (next === showHands) return
+      showHands = next
+      for (const listen of listeners) listen(next)
+    })
+    const viewer = {
+      ...viewerWith(),
+      gameWalking: () => true,
+      setGameWalk: jest.fn(),
+      onGameWalkChange: () => () => {},
+      walkShowHands: () => showHands,
+      setWalkShowHands,
+      onWalkShowHandsChange: (listen: (shown: boolean) => void) => {
+        listeners.add(listen)
+        return () => listeners.delete(listen)
+      },
+    }
+    viewer.setWalk(true)
+    const rendered = render(
+      <TooltipProvider>
+        <OrientationControls
+          viewer={viewer as unknown as Parameters<typeof OrientationControls>[0]['viewer']}
+          rightInset={0}
+          canCreateViews
+          blockedReason=""
+          onCreatePlan={() => {}}
+          onCreateElevation={() => {}}
+          trueNorthDeg={0}
+          projection="perspective"
+          onProjectionChange={() => {}}
+        />
+      </TooltipProvider>,
+    )
+    return { viewer, setWalkShowHands, rendered }
+  }
+
+  it('is enabled by default, toggles cleanly, and persists across walks', () => {
+    const first = mountWalk()
+    const toggle = screen.getByRole('switch', { name: 'Show hands' })
+    expect(toggle).toBeChecked()
+    fireEvent.click(toggle)
+    expect(first.setWalkShowHands).toHaveBeenLastCalledWith(false)
+    expect(toggle).not.toBeChecked()
+    expect(localStorage.getItem('mutiny.walk.show-hands')).toBe('0')
+
+    first.rendered.unmount()
+
+    const second = mountWalk(true)
+    const restored = screen.getByRole('switch', { name: 'Show hands' })
+    expect(second.setWalkShowHands).toHaveBeenLastCalledWith(false)
+    expect(restored).not.toBeChecked()
+
+    fireEvent.click(restored)
+    expect(second.setWalkShowHands).toHaveBeenLastCalledWith(true)
+    expect(restored).toBeChecked()
+    expect(localStorage.getItem('mutiny.walk.show-hands')).toBe('1')
+  })
+
+  it('keeps keyboard focus after a pointer misses the switch or a press is canceled', () => {
+    mountWalk()
+    const toggle = screen.getByRole('switch', { name: 'Show hands' })
+    fireEvent.pointerDown(toggle.parentElement!)
+    fireEvent.pointerCancel(toggle.parentElement!)
+    toggle.focus()
+    fireEvent.click(toggle, { detail: 0 })
+    expect(toggle).toHaveFocus()
+    expect(toggle).not.toBeChecked()
+    fireEvent.click(toggle, { detail: 1 })
+    expect(toggle).not.toHaveFocus()
+  })
+
+  it('follows viewer changes and falls back gracefully when localStorage cannot write', () => {
+    const { setWalkShowHands } = mountWalk()
+    const toggle = screen.getByRole('switch', { name: 'Show hands' })
+    act(() => setWalkShowHands(false))
+    expect(toggle).not.toBeChecked()
+    act(() => setWalkShowHands(true))
+    expect(toggle).toBeChecked()
+
+    const save = jest.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => {
+      throw new DOMException('Full', 'QuotaExceededError')
+    })
+    try {
+      fireEvent.click(toggle)
+      expect(setWalkShowHands).toHaveBeenLastCalledWith(false)
+      expect(toggle).not.toBeChecked()
+      // Next successful write clears the in-memory fallback cleanly.
+      fireEvent.click(toggle)
+      expect(setWalkShowHands).toHaveBeenLastCalledWith(true)
+      expect(toggle).toBeChecked()
+      expect(localStorage.getItem('mutiny.walk.show-hands')).toBe('1')
+    } finally {
+      save.mockRestore()
+    }
+  })
+})

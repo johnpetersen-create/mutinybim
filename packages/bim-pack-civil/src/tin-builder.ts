@@ -364,7 +364,9 @@ function triangulateConstrained(
     const bi = Math.floor((coordAt(ys, i) - minY) / bandH);
     const bj = Math.floor((coordAt(ys, j) - minY) / bandH);
     if (bi !== bj) return bi - bj;
-    return bi % 2 === 0 ? coordAt(xs, i) - coordAt(xs, j) : coordAt(xs, j) - coordAt(xs, i);
+    // Equal eastings within a band must not let tile order choose the diagonal of a grid cell.
+    const along = bi % 2 === 0 ? coordAt(xs, i) - coordAt(xs, j) : coordAt(xs, j) - coordAt(xs, i);
+    return along || coordAt(ys, j) - coordAt(ys, i);
   });
 
   let walkHint = 0;
@@ -859,21 +861,23 @@ export function buildConstrainedTin(options: BuildConstrainedTinOptions): Gradin
     }
   }
 
-  // Compute local shift origin in metres to maximize precision.
-  let sumX = 0;
-  let sumY = 0;
+  // Center on the bounds. Summing coordinates in arrival order can shift a row
+  // across a band boundary by one ulp and change the diagonal of a grid cell.
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
   let totalCount = 0;
-  for (const p of rawPts) {
-    sumX += p.xMm / MM_PER_M;
-    sumY += p.yMm / MM_PER_M;
+  const include = (p: { readonly xMm: number; readonly yMm: number }): void => {
+    minX = Math.min(minX, p.xMm);
+    maxX = Math.max(maxX, p.xMm);
+    minY = Math.min(minY, p.yMm);
+    maxY = Math.max(maxY, p.yMm);
     totalCount += 1;
-  }
+  };
+  for (const p of rawPts) include(p);
   for (const pl of rawPolylines) {
-    for (const p of pl.pts) {
-      sumX += p.xMm / MM_PER_M;
-      sumY += p.yMm / MM_PER_M;
-      totalCount += 1;
-    }
+    for (const p of pl.pts) include(p);
   }
   if (totalCount < 3) {
     return {
@@ -886,8 +890,8 @@ export function buildConstrainedTin(options: BuildConstrainedTinOptions): Gradin
       faces: [],
     };
   }
-  const originX = sumX / totalCount;
-  const originY = sumY / totalCount;
+  const originX = (minX / MM_PER_M + maxX / MM_PER_M) * 0.5;
+  const originY = (minY / MM_PER_M + maxY / MM_PER_M) * 0.5;
 
   // Deduplicate vertices with priority precedence.
   const pts: Pt3[] = [];

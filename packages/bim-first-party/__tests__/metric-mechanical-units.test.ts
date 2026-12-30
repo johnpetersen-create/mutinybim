@@ -1,5 +1,5 @@
 /** @jest-environment node */
-import { commandSchema, executeCommand, sheetProof, type ModelState } from "@permitzip/bim-kernel";
+import { buildSheetSceneFor, commandSchema, executeCommand, sheetProof, type ModelState } from "@permitzip/bim-kernel";
 import {
   renderBuildingEnvelopeTable,
   renderHvacLoadsTable,
@@ -39,6 +39,18 @@ describe("mechanical load sheets print in the model's units", () => {
   const metricModel = metric(imperialModel);
   const imperial = tables(imperialModel);
   const si = tables(metricModel);
+
+  it("keeps the M-310 room coverage visible above the assumptions in both unit systems", () => {
+    for (const model of [imperialModel, metricModel]) {
+      const { itemBounds, primitives } = buildSheetSceneFor(model, "sheet-m310", { projectName: "Showcase" });
+      const rooms = itemBounds?.["blk-m310-rooms"];
+      const assumptions = itemBounds?.["blk-m310-assumptions"];
+      if (!rooms || !assumptions) throw new Error("Missing load report tables");
+      expect(rooms.y + rooms.h).toBeLessThan(assumptions.y);
+      const text = primitives.flatMap((p) => p.kind === "text" ? [p.text] : []).join(" ");
+      expect(text.match(/11\s+of\s+20\s+rooms/gi)).toHaveLength(2);
+    }
+  });
 
   it("prints the HVAC loads schedule in m², kW and L/s, with cooling density in W/m²", () => {
     const [header] = si.loads.split("\n");

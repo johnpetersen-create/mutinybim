@@ -204,6 +204,14 @@ describe("WS-5 plumbing kit (pack-decoupled)", () => {
           gasSizing: "longest_length",
           heatingValueBtuPerCf: 1000,
         });
+        ctx.edit({ type: "save_catalog_entry", entry: {
+          type: "plumbing_settings", name: "Project", sizingMode: "auto", demandCurve: "ashrae_d",
+          flowTests: {
+            "dcw-1": { staticPsi: 54, residualPsi: 45, testGpm: 100, testedAt: "old measurement" },
+            other: { staticPsi: 60, residualPsi: 50, testGpm: 80 },
+          },
+          dhwr: { deltaTF: 15 }, dhwrBySystem: { "dhwr-1": { ambientTempF: 72 }, other: { deltaTF: 8 } },
+        } });
         plumbing.setSystemDesign(ctx, "dcw-1", {
           demandCurve: "ipc_e_valve",
           staticPressurePsi: 68,
@@ -219,10 +227,6 @@ describe("WS-5 plumbing kit (pack-decoupled)", () => {
             location: "Hydrant #4",
           },
         });
-        ctx.edit({ type: "save_catalog_entry", entry: {
-          type: "plumbing_settings", name: "Project", sizingMode: "auto", demandCurve: "ashrae_d",
-          dhwr: { deltaTF: 15 }, dhwrBySystem: { "dhwr-1": { ambientTempF: 72 }, other: { deltaTF: 8 } },
-        } });
         plumbing.setSystemDesign(ctx, "DHWR", {
           maxVelocityFps: 4,
           waterTempF: 130,
@@ -255,7 +259,7 @@ describe("WS-5 plumbing kit (pack-decoupled)", () => {
 
     const dcw = model.elements["dcw-1"] as MepSystem;
     expect(dcw.design?.pipe?.demandCurve).toBe("ipc_e_valve");
-    expect(dcw.design?.pipe?.supplyPressurePsi).toBe(68);
+    expect(dcw.design?.pipe?.supplyPressurePsi).toBeUndefined();
     expect(dcw.design?.pipe?.fixedLossesPsi).toBe(14);
     expect(dcw.design?.pipe?.minFixturePressurePsi).toBe(25);
 
@@ -265,6 +269,10 @@ describe("WS-5 plumbing kit (pack-decoupled)", () => {
     const catalog = Object.values(model.elements).find((e) => e.kind === "service_catalog");
     expect(catalog?.entry).toEqual({
       type: "plumbing_settings", name: "Project", sizingMode: "auto", demandCurve: "ashrae_d",
+      flowTests: {
+        "dcw-1": { staticPsi: 68, residualPsi: 54, testGpm: 150, elevationFt: 0, safetyMarginPsi: 5, location: "Hydrant #4" },
+        other: { staticPsi: 60, residualPsi: 50, testGpm: 80 },
+      },
       dhwr: { deltaTF: 15 }, dhwrBySystem: {
         "dhwr-1": { ambientTempF: 72, deltaTF: 10, heatLossBtuhPerFt: 11.5, maxVelocityFps: 4, designFlowGpm: 5, bufferTankGal: 40, fittingAllowancePct: 20 },
         other: { deltaTF: 8 },
@@ -274,6 +282,62 @@ describe("WS-5 plumbing kit (pack-decoupled)", () => {
 
     const storm = model.elements["storm-1"] as MepSystem;
     expect(storm.design?.pipe?.rainfallInPerHr).toBe(4.5);
+  });
+
+  it("uses the measured supply curve in sizing and hydraulics, without turning the residual into a fixed pressure", async () => {
+    const { output, model } = await execScript(emptyModel(), defineScript({
+      kind: "layout", parameters: {},
+      reads: { levels: true, kinds: ["service_catalog", "load_point", "mep_system", "part_type"], calc: ["plumbing.size_system", "plumbing.pipe_system"] },
+      run(ctx) {
+        const pipe = routes.along(ctx, {
+          level: "L1", domain: "pipe", size: routes.pipe(units.in(0.5), "copper"),
+          system: { id: "water", kind: "domestic_cold_water", name: "Cold water" },
+          height: units.mm(0), points: [{ x: units.mm(0), y: units.mm(0) }, { x: units.mm(2750), y: units.mm(0) }],
+        });
+        ctx.edit({ type: "create_load_point", points: [{ hostId: pipe.segment(1), port: "end", values: { wsfu_cold: 1 }, mark: "Tap" }] });
+        plumbing.setSystemDesign(ctx, "water", { demandCurve: "legacy_fit", minFixturePressurePsi: 50 });
+        plumbing.setSystemDesign(ctx, "Cold water", { flowTest: { staticPsi: 55, residualPsi: 35, testGpm: 500, safetyMarginPsi: 2 } });
+        const report = plumbing.waterReport(ctx, "water", { plumbingEdition: "2021", pressure: { supplyKind: "flow_test" } });
+        const explicit = plumbing.waterReport(ctx, "water", { plumbingEdition: "2021", pressure: { supplyPsi: 45 } });
+        ctx.report("explicit", explicit.pressureReport?.values.find((v) => v.key === "supply_psi")?.value);
+        ctx.report("pressure", { psi: report.criticalPressurePsi, pass: report.hydraulicsPass, sizing: report.sizingRaw, values: report.pressureReport?.values });
+      },
+    }));
+    // At one fixture's 1.47 gpm, the 20 psi drop at 500 gpm is under 0.001 psi. Subtract the 2 psi margin and 0.17 psi pipe loss.
+    expect(reportValue(output!, "explicit")).toBe(45);
+    expect(reportValue(output!, "pressure")).toMatchObject({
+      psi: expect.closeTo(52.83, 2), pass: true,
+      values: expect.arrayContaining([expect.objectContaining({ key: "supply_psi", value: expect.closeTo(53, 2) })]),
+      sizing: { ok: true, run: { detail: { flowTest: { staticPsi: 55, residualPsi: 35, testGpm: 500 } } } },
+    });
+    expect((model.elements.water as MepSystem).design?.pipe?.supplyPressurePsi).toBeUndefined();
+  });
+
+  it("refuses incomplete catalog reads, conflicting pressures and flow tests on returns", async () => {
+    const script = (mode: "partial" | "existing" | "conflict" | "return") => defineScript({
+      kind: "layout", parameters: {},
+      reads: { levels: true, kinds: mode === "partial" ? [] : ["service_catalog"] },
+      run(ctx) {
+        routes.along(ctx, {
+          level: "L1", domain: "pipe", size: routes.pipe(units.in(0.75), "copper"),
+          system: { id: "water", kind: mode === "return" ? "domestic_hot_water_return" : "domestic_hot_water", name: "Water" },
+          height: units.ft(8), points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(20), y: units.ft(0) }],
+        });
+        if (mode === "existing") plumbing.setSystemDesign(ctx, "water", { staticPressurePsi: 40 });
+        plumbing.setSystemDesign(ctx, "water", {
+          ...(mode === "conflict" ? { supplyPressurePsi: 40 } : {}),
+          flowTest: { staticPsi: 55, residualPsi: 35, testGpm: 500 },
+        });
+      },
+    });
+    const { model } = await execScript(emptyModel(), defineScript({
+      kind: "layout", parameters: {}, reads: { kinds: ["service_catalog"] },
+      run(ctx) { ctx.edit({ type: "save_catalog_entry", entry: { type: "plumbing_settings", name: "Project", sizingMode: "auto" } }); },
+    }));
+    await expect(execScript(model, script("partial"))).rejects.toThrow(/service_catalog/);
+    await expect(execScript(model, script("existing"))).rejects.toThrow(/already has a supply override/);
+    await expect(execScript(model, script("conflict"))).rejects.toThrow(/disagrees with flowTest/);
+    await expect(execScript(model, script("return"))).rejects.toThrow(/cold or hot water supply/);
   });
 
   it("refuses a partial catalog read or a DHWR override on a supply", async () => {
@@ -1277,6 +1341,7 @@ describe("WS-5 worked commercial plumbing examples", () => {
     expect(valves.sort()).toEqual(["pipe.valve.balancing", "pipe.valve.ball", "pipe.valve.check"]);
     const settings = Object.values(model.elements).find((e) => e.kind === "service_catalog" && e.entry.type === "plumbing_settings");
     expect(settings).toMatchObject({ entry: {
+      flowTests: { "dcw-1": { staticPsi: 65, residualPsi: 52, testGpm: 120, safetyMarginPsi: 5 } },
       dhwrBySystem: { "dhwr-1": { heatLossBtuhPerFt: 12, deltaTF: 10, maxVelocityFps: 4 } },
       pipeInsulation: expect.any(Array),
     } });

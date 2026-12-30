@@ -37,9 +37,10 @@ export function readPartition(el: BimElement, elements?: ModelState["elements"])
     const adapter = el.adapter;
     return { ...area, discipline: adapter && isKnownDiscipline(adapter) ? adapter : el.trade };
   }
-  // Ordinary sheet annotations inherit their owner's stored trade. Follow its
-  // current search discipline only when that owner is in the loaded slice.
-  const owner = el.kind === "drawing_item" && el.shape !== "markup" ? elements?.[el.ownerId] : el;
+  // Viewports and ordinary annotations inherit their sheet's stored trade.
+  // Follow its current search discipline only when the sheet is loaded.
+  const owner = el.kind === "viewport" ? elements?.[el.sheetId]
+    : el.kind === "drawing_item" && el.shape !== "markup" ? elements?.[el.ownerId] : el;
   if (owner?.kind === "sheet" && isLiveElement(owner) && area.discipline === partitionOf(owner).discipline) {
     const given = owner.props?.discipline;
     const discipline = isStoredDiscipline(given) ? given : sheetNumberDiscipline(owner.number);

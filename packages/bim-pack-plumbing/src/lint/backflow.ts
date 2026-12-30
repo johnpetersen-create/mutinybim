@@ -278,7 +278,8 @@ interface UpstreamBackflowDevice {
 type UpstreamResult =
   | { readonly status: "protected"; readonly device: UpstreamBackflowDevice | null }
   | { readonly status: "insufficient"; readonly device: UpstreamBackflowDevice }
-  | { readonly status: "missing" };
+  /** `dry`: no preventer on the way, and no water meter or heater either. */
+  | { readonly status: "missing"; readonly dry?: true };
 
 function isOutletSide(els: Elements, part: PartInstance, connectorId: string): boolean {
   const def = partDef(els, part);
@@ -426,7 +427,16 @@ function inspectUpstreamBackflow(els: Elements, equipment: PartInstance, connect
   }
   if (adequateDevice) return { status: "protected", device: adequateDevice };
   if (bestInadequate) return { status: "insufficient", device: bestInadequate };
-  return { status: "missing" };
+  return { status: "missing", dry: true };
+}
+
+/**
+ * The outlet of a part whose stated inlet is piped. Beyond it lies what the part feeds, so finding no preventer there
+ * means nothing unless a water source turns up on that side too.
+ */
+function leadsDownstream(part: PartInstance, connectors: ReturnType<typeof resolveConnectors>, c: ReturnType<typeof resolveConnectors>[number]): boolean {
+  return c.flowDirection === "out"
+    && connectors.some((o) => o.id !== c.id && o.domain === "pipe" && POTABLE_KINDS.has(o.systemKind) && o.flowDirection === "in" && part.links?.[o.id] !== undefined);
 }
 
 function directCrossConnections(els: Elements, seg: RunSegment): Array<{ readonly otherId: ElementId; readonly otherSystem: string }> {
@@ -486,6 +496,7 @@ export const backflowRules: readonly RuleDef[] = [
         if (integral !== null) continue; // Handled by insufficient check if integral < required.
         const upstream = inspectUpstreamBackflow(els, el, c.id, c.systemKind, req.required);
         if (upstream.status !== "missing") continue;
+        if (upstream.dry && leadsDownstream(el, connectors, c)) continue;
         ctx.emit({
           rule: "backflow-protection-missing",
           severity: "error",
@@ -522,6 +533,7 @@ export const backflowRules: readonly RuleDef[] = [
         if (integral !== null && backflowSatisfies(integral, req.required)) continue;
         const upstream = inspectUpstreamBackflow(els, el, c.id, c.systemKind, req.required);
         if (upstream.status === "protected") continue;
+        if (upstream.status === "missing" && upstream.dry && leadsDownstream(el, connectors, c)) continue;
         if (upstream.status === "insufficient") {
           ctx.emit({
             rule: "backflow-protection-insufficient",

@@ -10,7 +10,7 @@ Installed together by `@permitzip/bim-first-party`.
 
 ### Electrical
 
-Id `electrical`, version 1.0.0, written for kernel contract ^1.45.0.
+Id `electrical`, version 1.0.0, written for kernel contract ^1.47.0.
 
 Panels, circuits, feeders and their loads; dedicated equipment space; electrical calcs and checks.
 
@@ -20,10 +20,10 @@ Panels, circuits, feeders and their loads; dedicated equipment space; electrical
 | Agent tools | 17 |
 | Block dependencies | 1 |
 | Block hops | 1 |
-| Built-in part types | 160 |
+| Built-in part types | 181 |
 | Calculation sheets | 2 |
 | Calculations | 13 |
-| Catalog record types | 5 |
+| Catalog record types | 6 |
 | Commands | 2 |
 | Connection fields | 3 |
 | Demand rule sets | 12 |
@@ -33,6 +33,7 @@ Panels, circuits, feeders and their loads; dedicated equipment space; electrical
 | Diagram layouts | 2 |
 | Disciplines | 1 |
 | Element classes | 6 |
+| Export formats | 1 |
 | Field providers | 1 |
 | Field resolvers | 1 |
 | Fitting families | 5 |
@@ -44,8 +45,8 @@ Panels, circuits, feeders and their loads; dedicated equipment space; electrical
 | Materials | 9 |
 | Measure rules | 1 |
 | Network adapters | 1 |
-| Pack reads | 31 |
-| Parameter sets | 7 |
+| Pack reads | 32 |
+| Parameter sets | 8 |
 | Position policies | 1 |
 | Preview calculations | 1 |
 | Proposers | 1 |
@@ -60,7 +61,7 @@ Panels, circuits, feeders and their loads; dedicated equipment space; electrical
 
 ### Plumbing and gas
 
-Id `plumbing_gas`, version 1.0.0, written for kernel contract ^1.45.0.
+Id `plumbing_gas`, version 1.0.0, written for kernel contract ^1.47.0.
 
 Water, drainage, vent and fuel gas networks; fixture units; plumbing and gas sizing.
 
@@ -69,7 +70,7 @@ Water, drainage, vent and fuel gas networks; fixture units; plumbing and gas siz
 | Add-on library rows | 4 |
 | Agent tools | 3 |
 | Block tables | 1 |
-| Built-in part types | 132 |
+| Built-in part types | 133 |
 | Calculation sheets | 10 |
 | Calculations | 16 |
 | Catalog record types | 2 |
@@ -84,7 +85,7 @@ Water, drainage, vent and fuel gas networks; fixture units; plumbing and gas siz
 | Drawn-source checks | 1 |
 | Field providers | 2 |
 | Field resolvers | 4 |
-| Fitting families | 66 |
+| Fitting families | 67 |
 | Form schedules | 3 |
 | Gravity outfalls | 1 |
 | Linked model categories in plans | 2 |
@@ -113,7 +114,7 @@ Water, drainage, vent and fuel gas networks; fixture units; plumbing and gas siz
 
 ### Mechanical
 
-Id `mechanical`, version 1.0.0, written for kernel contract ^1.45.0.
+Id `mechanical`, version 1.0.0, written for kernel contract ^1.47.0.
 
 Air and hydronic networks served by equipment; ventilation and pressurization.
 
@@ -122,7 +123,7 @@ Air and hydronic networks served by equipment; ventilation and pressurization.
 | Add-on library rows | 7 |
 | Block tables | 7 |
 | Built-in part types | 44 |
-| Calculation sheets | 3 |
+| Calculation sheets | 4 |
 | Calculations | 24 |
 | Catalog record types | 3 |
 | Chart coordinate spaces | 1 |
@@ -156,7 +157,7 @@ Air and hydronic networks served by equipment; ventilation and pressurization.
 | Occupant density tables | 1 |
 | Occupant diversity | 1 |
 | Outdoor-air readers | 1 |
-| Pack reads | 15 |
+| Pack reads | 17 |
 | Parameter sets | 7 |
 | Pressure targets | 1 |
 | Route constraints | 3 |
@@ -176,7 +177,7 @@ Air and hydronic networks served by equipment; ventilation and pressurization.
 
 ### Fire protection
 
-Id `fire_protection`, version 1.0.0, written for kernel contract ^1.45.0.
+Id `fire_protection`, version 1.0.0, written for kernel contract ^1.47.0.
 
 Fire protection and its two disciplines, fire alarm and fire suppression, each with its own engineer of record.
 
@@ -191,7 +192,7 @@ Fire protection and its two disciplines, fire alarm and fire suppression, each w
 
 ### Architecture
 
-Id `architecture`, version 1.0.0, written for kernel contract ^1.45.0.
+Id `architecture`, version 1.0.0, written for kernel contract ^1.47.0.
 
 Grids, walls, doors, windows, openings, floors, ceilings, roofs, columns and stairs with their types; clean corners, openings cut in their hosts, rooms bounded by walls, and the building in IFC.
 
@@ -201,7 +202,7 @@ Grids, walls, doors, windows, openings, floors, ceilings, roofs, columns and sta
 | Assembly rating kinds | 3 |
 | Bodies by class | 6 |
 | Built-in part types | 4 |
-| Calculation sheets | 19 |
+| Calculation sheets | 20 |
 | Commands | 1 |
 | Derived-zone rules | 1 |
 | Element classes | 20 |
@@ -227,7 +228,7 @@ Grids, walls, doors, windows, openings, floors, ceilings, roofs, columns and sta
 
 ### Structural
 
-Id `struct`, version 0.1.0, written for kernel contract ^1.45.0.
+Id `struct`, version 0.1.0, written for kernel contract ^1.47.0.
 
 Steel and precast concrete beams, columns and pad footings, wide-flange and precast section catalogues, live load by use, tributary areas and the gravity load path to the footings. One service-level load case.
 
@@ -237,8 +238,8 @@ Steel and precast concrete beams, columns and pad footings, wide-flange and prec
 | Block dependencies | 28 |
 | Bodies by class | 26 |
 | Built-in part types | 83 |
-| Calculation sheets | 34 |
-| Calculations | 50 |
+| Calculation sheets | 35 |
+| Calculations | 51 |
 | Catalog record types | 1 |
 | Commands | 6 |
 | Derived-zone rules | 1 |
@@ -275,7 +276,7 @@ Steel and precast concrete beams, columns and pad footings, wide-flange and prec
 
 ### Civil
 
-Id `civil`, version 0.1.0, written for kernel contract ^1.45.0.
+Id `civil`, version 0.1.0, written for kernel contract ^1.47.0.
 
 Storm catchments, inlets, manholes, outfalls and alignments; rational-method runoff on a gravity network; existing and proposed TIN surfaces from LandXML with prismoidal cut and fill.
 
@@ -290,13 +291,14 @@ Storm catchments, inlets, manholes, outfalls and alignments; rational-method run
 | Element classes | 56 |
 | Element kinds | 10 |
 | Existing conditions | 2 |
+| Export formats | 1 |
 | Field providers | 1 |
 | Form schedules | 5 |
 | Lint rules | 31 |
 | Materials | 38 |
 | Measure rules | 7 |
 | Network adapters | 1 |
-| Pack reads | 31 |
+| Pack reads | 32 |
 | Parameter sets | 11 |
 | Pipe materials | 7 |
 | Plan graphics by class | 3 |

@@ -2517,7 +2517,7 @@ test("a proposal whose checks outlast the call answers pending, and the same cal
   } finally { branch.close(); await Promise.all([client.close(), viewerClient.close()]); }
 }, 180_000);
 
-test("a reconnected assistant reads one pending still from the same saved copy, including after the render ends", async () => {
+test.each([false, true])("a reconnected assistant reads one pending still from the same saved copy (later save: %s)", async changed => {
   await app?.close();
   await start(60_000, 1);
   const email = "still-owner@example.test";
@@ -2555,13 +2555,25 @@ test("a reconnected assistant reads one pending still from the same saved copy, 
   }
   expect(files).toContain("Pavilion");
   expect(files.match(/data-testid="model-file"/g)).toHaveLength(1);
+  const receipt = pending.resume_render as { revision: number };
+  expect(receipt).toEqual({ run_id: pending.run_id, revision: expect.any(Number) });
+  if (changed) {
+    const copy = await openMain(owner, model + "~" + branch, (await app!.db.userByEmail(email))!);
+    try {
+      expect(await copy.edit({ type: "create_level", levelId: "upper", name: "Upper", elevationMm: 4000 },
+        { idempotencyKey: "upper-level" })).toMatchObject({ status: "saved" });
+    } finally {
+      copy.close();
+    }
+  }
   const again = await connect(access);
-  const reply = await again.callTool({ name: "bim_run_script", arguments: args }).finally(() => again.close());
+  const reply = await again.callTool({ name: "bim_run_script", arguments: changed ? { ...args, resume_render: receipt } : args }).finally(() => again.close());
   const content = reply.content as { text?: string; data?: string }[];
   const result = JSON.parse(content[0]!.text!) as Body;
   expect(result).toMatchObject({
     still_preview: { image_index: 1, file_index: 1 },
-    status: "reported", run_id: pending.run_id, report: [{ value: "Pavilion" }],
+    status: "reported", run_id: pending.run_id,
+    ...(changed ? { revision: receipt.revision, current_revision: receipt.revision + 1 } : { report: [{ value: "Pavilion" }] }),
     exported_files: [{ target: "still", mime: "image/png", file_name: "pavilion.png" }],
   });
   const [file] = result.exported_files as { download_url: string; sha256: string }[];
@@ -3655,3 +3667,69 @@ test("a script lists which elements and fields conflict on a model pull request,
     expect((await app!.models.headFor(projectId, made.branch.modelId))!.revision).toBe(fixedHead);
   } finally { main.close(); branch?.close(); await client.close(); }
 }, 120_000);
+
+test("showcase releases go through owner approval, reconnect and withdrawal over /mcp", async () => {
+  // Build the real script runner before starting the MCP client request clock.
+  expect(await runner.availability()).toEqual({ ok: true });
+  if (!app) throw new Error("Missing host");
+  const email = "publisher@example.test";
+  const cookie = await signUp(email, "Publisher");
+  confirmAddress(dataDir, email);
+  const actor = await app.db.userByEmail(email);
+  if (!actor) throw new Error("Missing owner");
+  const model = await makeModel(cookie, "Private building");
+  const other = await signUp("other@example.test", "Collaborator");
+  const member = await app.db.userByEmail("other@example.test");
+  if (!member) throw new Error("Missing member");
+  const team = "252c848a-d65e-4412-8a21-4b5c8752ad15";
+  seedTeamShare(path.join(dataDir, "accounts.sqlite"), { id: team, name: "Sample office", ownerId: actor.id, memberId: member.id, modelId: model, role: "edit" });
+  const token = await signInAssistant(cookie);
+  const prompts: string[] = [];
+  let client = await connect(token, msg => { prompts.push(msg); return "accept"; });
+  const collaborator = await connect(await signInAssistant(other));
+  const script = { source: KIT_EXAMPLE_SOURCES["showcase-release"], reads: {} };
+  const run = (values: Body, who = client) => call(who, "bim_run_script", { model_id: model, script, values });
+  const apply = (preview: Body) => call(client, "bim_apply_output", (preview.apply_with as { args: Body }).args);
+  const feed = (query = "") => fetch(base + "/api/showcases" + query).then(r => r.text());
+  const portfolio = "?organization=" + team;
+  try {
+    expect(await call(client, "bim_check_output", { script })).toMatchObject({ status: "ok", findings: [] });
+    expect(await run({}, collaborator)).toMatchObject({ status: "refused" });
+    const save = await run({ step: "save", title: "Synthetic tour", organization: team, requestId: "cc942510-bdaf-43da-963f-a7e24483ca4e" });
+    expect(save).toMatchObject({ status: "previewed", showcase: { company: "Sample office" } });
+    expect(await run({})).toMatchObject({ showcase: { releases: [] } });
+    expect(prompts).toHaveLength(0);
+    const saved = await apply(save);
+    expect(saved).toMatchObject({ status: "saved", showcase: { link: null } });
+    const { id } = saved.showcase as { id: string };
+    expect(await apply(save)).toMatchObject({ showcase: { id } });
+    expect(prompts).toHaveLength(1);
+    const publish = await run({ step: "publish", id, consent: true, listed: true, portfolio: true });
+    expect(publish).toMatchObject({ status: "previewed" });
+    expect(await feed()).toBe("[]");
+    expect(await feed(portfolio)).toBe("[]");
+    const published = await apply(publish);
+    expect(published).toMatchObject({ status: "saved", showcase: { id, portfolio: true, listed: true } });
+    expect(prompts[1]).toContain("Anyone with the link");
+    expect(prompts[1]).toContain("Mutiny BIM homepage: Yes");
+    expect(prompts[1]).toContain("Company portfolio: Yes");
+    const { link, url } = published.showcase as { link: string; url: string };
+    expect(published.showcase).toMatchObject({ embed: expect.stringContaining(url) });
+    expect(await feed()).toContain(link);
+    expect(await feed(portfolio)).toContain(link);
+    expect((await fetch(url + "/walk")).status).toBe(200);
+    await client.close();
+    client = await connect(token, msg => { prompts.push(msg); return "accept"; });
+    expect(await run({})).toMatchObject({ showcase: { releases: [{ link, id }] } });
+    const withdraw = await run({ step: "withdraw", id, link });
+    expect(await apply(withdraw)).toMatchObject({ status: "saved", showcase: { link: null, listed: false, portfolio: false } });
+    expect(await apply(publish)).toMatchObject({ status: "refused" });
+    expect(prompts).toHaveLength(3);
+    expect(await feed()).toBe("[]");
+    expect(await feed(portfolio)).toBe("[]");
+    expect((await fetch(url + "/walk")).status).toBe(404);
+  } finally {
+    await client.close();
+    await collaborator.close();
+  }
+}, 300_000);

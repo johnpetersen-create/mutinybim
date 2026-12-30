@@ -45,7 +45,7 @@ const SPANS_EXAMPLE: CfsSpansInput = {
   braces: { topIn: "held", bottomIn: 48, source: "SAMPLE: sheathed floor, bottom flange blocked at 4 ft" }, freeEndHeld: true, service: { steadyPlf: 0, patternPlf: 53.3, spanOver: 480, source: "SAMPLE: L/480 live" },
 };
 export const CFS_SPANS_CALC = defineCalc({
-  id: "struct.cfs_spans", version: "1.0.0", domain: "struct", title: "Cold-formed steel over several supports (AISI S100-16)",
+  id: "struct.cfs_spans", version: "1.1.0", domain: "struct", title: "Cold-formed steel over several supports (AISI S100-16)",
   summary: "One lipped C-section joist, girt or stud over up to six spans with overhangs at either end: moments both ways, shear, the web at every support, each with the moment there, uplift at a support, and deflection. Live load is placed on every combination of spans. Rigid supports, one section throughout, and no moment redistribution.",
   codeFamily: null, needsModel: false, input: cfsSpansSchema, example: SPANS_EXAMPLE,
   run: (input: z.output<typeof cfsSpansSchema>) => report<CfsSpansResult>(checkCfsSpans(input), AID, (r): CalcValue[] => [
@@ -59,7 +59,7 @@ const COLUMN_EXAMPLE: CfsBuiltUpColumnInput = {
   fasteners: { spacingIn: 12, availableLb: 900, source: "SAMPLE: two No. 10 screws, from no maker" }, ends: { kind: "seated", gapIn: 0.0625, source: "SAMPLE: both studs tight in the track over concrete" },
 };
 export const CFS_BUILT_UP_COLUMN_CALC = defineCalc({
-  id: "struct.cfs_built_up_column", version: "1.1.0", domain: "struct", title: "Two studs back to back as a column (AISI S100-16 I1.2)",
+  id: "struct.cfs_built_up_column", version: "1.2.0", domain: "struct", title: "Two studs back to back as a column (AISI S100-16 I1.2)",
   summary: "Two equal lipped C-sections with their webs together. They count as one section only where the fasteners' spacing and strength and the tied ends meet I1.2, with the slenderness it adjusts. Otherwise the pair is two studs side by side, and the result says why.",
   codeFamily: null, needsModel: false, input: cfsBuiltUpColumnSchema, example: COLUMN_EXAMPLE,
   run: (input: z.output<typeof cfsBuiltUpColumnSchema>) => report<CfsBuiltUpColumn>(checkBuiltUpColumn(input), AID, (r): CalcValue[] => [{ key: "acts", label: "The pair acts", value: r.acts, unit: null, cite: cite("I1.2") }, ...r.why.slice(0, 1).map((w): CalcValue => ({ key: "why", label: "Why", value: w, unit: null, cite: cite("I1.2") }))]),

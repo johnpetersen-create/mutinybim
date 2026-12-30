@@ -258,6 +258,32 @@ describe("multi-zone ventilation and recirculation with soft-deleted part types"
     expect(scheduledUnitAirflows(restored, unit)).toEqual(scheduledUnitAirflows(live, unit));
   });
 
+  it("counts only live supply diffusers and watches for restoration of a deleted instance", () => {
+    const engine = new VentilationEngine({ uses: catalog });
+    const live = toElements([
+      { ...base, id: L1, kind: "level", name: "Level 1", elevationMm: 0 },
+      makePartType("t-rtu", "mechanical_equipment", [ductPort("sa", "supply_air", "out")]),
+      makePartType("t-sd", "air_terminal", [ductPort("neck", "supply_air", "in")], { instanceParams: numParams(["airflow"]) }),
+      makeSpace("class", "101", "Classroom", "classroom_5_8", 0, 30),
+      makeSpace("art", "102", "Art room", "art_classroom", 35, 30),
+      makeZone("z-class", "Class", ["class"], "rtu"),
+      makeZone("z-art", "Art", ["art"], "rtu", { supply_cfm: 800 }),
+      makePart("rtu", "t-rtu", -10, { outdoor_cfm: 1000 }),
+      makePart("sd-1", "t-sd", 10, { airflow: 1200 }),
+      makePart("sd-2", "t-sd", 20, { airflow: 300 }),
+    ]);
+    const run = (elements: ModelState["elements"]) =>
+      evaluateMultiZoneSystemFromModel(elements, asElementId("rtu"), { engine, standard: "ashrae_62_1" });
+
+    const deleted = softDelete(live, "sd-2");
+    expect(run(live).vpsCfm).toBe(2300);
+    expect(run(deleted).vpsCfm).toBe(2000);
+    expect(run(deleted)).toEqual(run(omitElement(live, "sd-2")));
+    const table = renderVentilationTable(emptyModel("zones", deleted), { kind: "ventilation", scope: { kind: "model" } }, engine);
+    expect(table.dependsOn).toContain("sd-2");
+    expect(run(restoreElement(deleted, live, "sd-2")).vpsCfm).toBe(2300);
+  });
+
   it("excludes soft-deleted supply and return terminal types without triggering the missing-type fallback", () => {
     const engine = new VentilationEngine({ uses: catalog });
     const unitType = makePartType(

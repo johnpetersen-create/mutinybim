@@ -225,9 +225,17 @@ export interface SizeDuctsLine {
 
 const fmt = (n: number, digits = 0) => n.toLocaleString("en-US", { maximumFractionDigits: digits });
 
+const CRITERIA = { frictionInPer100Ft: "friction", maxVelocityFpm: "velocity", maxAspectRatio: "aspect ratio" } as const;
+/** Which of the criteria nobody set on the system. */
+function typicalWords({ typical }: AirSystemSizePlan["systems"][number]): string {
+  if (typical.length === 0) return "";
+  const names = Object.entries(CRITERIA).filter(([k]) => typical.includes(k)).map(([, name]) => name);
+  return typical.length === Object.keys(CRITERIA).length ? " (typical values for its kind; the system sets none of its own)" : ` (typical ${names.join(" and ")} for its kind; the system sets the rest)`;
+}
+
 /** The preview of a plan: each system's rule, then one line per change, then one per run it can't size. */
 export function sizeDuctsLines(plan: AirSystemSizePlan): { readonly rules: readonly string[]; readonly lines: readonly SizeDuctsLine[] } {
-  const rules = plan.systems.map((s) => `${s.name}: ${s.criteria.frictionInPer100Ft}" per 100 ft, ${fmt(s.criteria.maxVelocityFpm)} fpm${s.typical.length > 0 ? " (typical values for its kind; the system sets none of its own)" : ""}; ${s.runs} ${s.runs === 1 ? "run" : "runs"}`);
+  const rules = plan.systems.map((s) => `${s.name}: ${s.criteria.frictionInPer100Ft}" per 100 ft, ${fmt(s.criteria.maxVelocityFpm)} fpm${typicalWords(s)}; ${s.runs} ${s.runs === 1 ? "run" : "runs"}`);
   const lines: SizeDuctsLine[] = [
     ...plan.changes.map((c) => ({ key: `c:${c.runId}`, elementId: c.runId, ok: true, text: `${c.label}: ${sizeLabel(c.from)} → ${sizeLabel(c.to)} (${fmt(c.cfm)} CFM, ${fmt(c.velocityFpm)} fpm, ${fmt(c.frictionInPer100Ft, 3)}" per 100 ft${c.limitedBy === "branches" ? "; kept wider than its taps" : ""})` })),
     ...plan.refused.map((r) => ({ key: `r:${r.runId}`, elementId: r.runId, ok: false, text: r.reason })),

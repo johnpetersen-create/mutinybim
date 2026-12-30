@@ -126,6 +126,44 @@ describe("a canopy over a window, on a site with freestanding walls", () => {
   });
 });
 
+describe("a canopy over a glass wall", () => {
+  function glassOffice(canopy?: Vec2[], withWindow = false) {
+    const m = twoLevels("glass-office");
+    const ratings = { "architecture.thermal_transmittance": 2.27, "architecture.shgc": 0.5 };
+    walls(m, "w", SHELL, 3600);
+    m.ok({ type: "set_element_values", elementIds: ["w0"], values: { ...ratings, "material.id": "architecture.curtain_wall_glass" } });
+    if (withWindow) {
+      m.ok({ type: "create_hosted", elementId: "window", kind: "opening", openingType: "window", hostId: "w0", s: 5000, side: 1, size: { widthMm: 3000, heightMm: 1800 }, values: ratings });
+    }
+    room(m, "101", SHELL);
+    roof(m, "roof", SHELL, 3600);
+    if (canopy) roof(m, "canopy", canopy, 4000);
+    const result = evaluateAnalyticalDesignDaySpaces({ model: m.head });
+    const face = result.boundaries.spaces[0]?.surfaces.find((s) => s.glazedWall);
+    expect(face?.netAreaM2).toBeCloseTo(withWindow ? 30.6 : 36, 6);
+    return result.spaces[0]!;
+  }
+
+  it("cuts direct gain while leaving diffuse light and the heating load", () => {
+    const clear = glassOffice();
+    const shaded = glassOffice(rect(-5000, -8000, 15_000, 0));
+    expect(shaded.components.glazingSolarW).toBeGreaterThan(0);
+    expect(shaded.components.glazingSolarW).toBeLessThan(clear.components.glazingSolarW);
+    expect(shaded.coolingSensibleW).toBeLessThan(clear.coolingSensibleW);
+    expect(shaded.heatingTotalW).toBe(clear.heatingTotalW);
+  });
+
+  it("counts a matching window once, even when only part of the wall is shaded", () => {
+    const clear = glassOffice();
+    for (const canopy of [undefined, CANOPY]) {
+      const wall = canopy ? glassOffice(canopy) : clear;
+      const split = glassOffice(canopy, true);
+      expect(split.components.glazingSolarW).toBeCloseTo(wall.components.glazingSolarW, 2);
+      expect(split.coolingSensibleW).toBeCloseTo(wall.coolingSensibleW, 2);
+    }
+  });
+});
+
 describe("the share of a window an overhang leaves in the sun", () => {
   // 1 m square, facing south, with an eave 0.5 m deep and 0.2 m above its head.
   const window = [[0, 0, 0], [1000, 0, 0], [1000, 0, 1000], [0, 0, 1000]] as const;

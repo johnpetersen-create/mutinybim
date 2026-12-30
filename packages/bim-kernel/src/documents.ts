@@ -293,7 +293,7 @@ export interface SectionCut {
   readonly referencingViewId?: string;
   /** Show the mark only on its named source plan. Other visibility rules still apply. */
   readonly markOnSourceOnly?: boolean;
-  /** Optional discipline ids of plans on which this section/elevation mark should appear, a parent covering its children (absent, empty or `"all"`: all matching-level plans). */
+  /** Optional discipline ids of plans on which this section/elevation mark should appear, a parent covering its children (absent or `"all"`: all matching-level plans; empty: none). */
   readonly showInDisciplines?: readonly string[];
 }
 
@@ -319,8 +319,12 @@ export const VIEW_GRID_HEADS_FEATURE = "views:grid_heads";
 /** Peers that store and draw cut walls, slabs and roofs by material (`ViewProps.cutFill`). */
 export const VIEW_CUT_FILL_FEATURE = "views:cut_fill";
 
+/** Peers that store a plan's part mark filter and leave the other parts unmarked (`ViewProps.partMarkFilter`). */
+export const VIEW_PART_MARK_FILTER_FEATURE = "views:part_mark_filter";
 /** Peers that store whether a plan prints a type mark on a part with no mark of its own (`ViewProps.typeMarkFallback`). */
 export const VIEW_TYPE_MARK_FALLBACK_FEATURE = "views:type_mark_fallback";
+/** Peers that store whether a plan hides section and elevation marks of views not placed on any sheet (`ViewProps.hideUnplacedMarks`). */
+export const VIEW_HIDE_UNPLACED_MARKS_FEATURE = "views:hide_unplaced_marks";
 /** Peers that store and draw what runs on past a section's cut inside the bodies it cuts (`ViewProps.embeddedBeyond`). */
 export const VIEW_EMBEDDED_BEYOND_FEATURE = "views:embedded_beyond";
 
@@ -358,6 +362,17 @@ export interface ViewSiteImagery {
 /** Peers that store and resolve reusable first-class view templates (`view_template` elements & `ViewProps.viewTemplateId`). */
 export const VIEW_TEMPLATES_FEATURE = "views:templates";
 
+/** Peers that store and synchronize native named, ordered sheet sets (`sheet_set` elements and `create_sheet_set` / `update_sheet_set` / `delete_sheet_set`). */
+export const DOCUMENTS_SHEET_SETS_FEATURE = "documents:sheet_sets";
+
+/** Which parts a plan marks on its own (`ViewProps.partMarkFilter`). A list left out doesn't filter; given both, a part must be on each. */
+export interface PartMarkFilter {
+  /** Disciplines marked. A parent takes in its children (Fire protection its fire alarm), as the view's own discipline does. */
+  readonly disciplines?: readonly Discipline[];
+  /** Categories marked: a view category (`equipment`, `air_terminal`) or an object class by its id. */
+  readonly categories?: readonly string[];
+}
+
 /**
  * Property groups a `view_template` can control and lock across all bound views.
  * - `view_range`: `cutHeightMm`, `viewTopMm`, `viewTopRef`, `viewBottomMm`, `viewDepthMm`, `showFloorUnderlay`
@@ -365,7 +380,7 @@ export const VIEW_TEMPLATES_FEATURE = "views:templates";
  * - `detail_level`: `detailLevel`, `scale`, `symbolScale`, `showLineCodes`, `offsetStackedRuns`, `stackedRunSpacingMm`, `stackedRunCallout`, `cutPattern`, `cutFill`, `embeddedBeyond`, `graphicStyleSetId`, `graphicsProfile`
  * - `visual_style`: `visualStyle`, `surfaceColors`, `showHiddenLines`, `hiddenLineCategories`, `atmosphere`, `siteImagery`
  * - `discipline`: `discipline`, `browserGroup`, `showReferenceDisciplines`
- * - `annotations`: `hideDeviceMarks`, `typeMarkFallback`, `showClearanceOutlines`, `showClearanceLabels`
+ * - `annotations`: `hideDeviceMarks`, `partMarkFilter`, `typeMarkFallback`, `hideUnplacedMarks`, `showClearanceOutlines`, `showClearanceLabels`
  * - `pack_props`: any add-on `ViewGraphicsHints` records stored on the template
  */
 export const VIEW_TEMPLATE_LOCK_KEYS = [
@@ -386,7 +401,7 @@ export const VIEW_TEMPLATE_LOCK_GROUP_KEYS: Readonly<Record<ViewTemplateLockKey,
   detail_level: ["detailLevel", "scale", "symbolScale", "showLineCodes", "offsetStackedRuns", "stackedRunSpacingMm", "stackedRunCallout", "cutPattern", "cutFill", "embeddedBeyond", "graphicStyleSetId", "graphicsProfile"],
   visual_style: ["visualStyle", "surfaceColors", "showHiddenLines", "hiddenLineCategories", "atmosphere", "siteImagery"],
   discipline: ["discipline", "browserGroup", "showReferenceDisciplines"],
-  annotations: ["hideDeviceMarks", "typeMarkFallback", "showClearanceOutlines", "showClearanceLabels", "gridHeads", "gridHeadOffsetsMm"],
+  annotations: ["hideDeviceMarks", "partMarkFilter", "typeMarkFallback", "hideUnplacedMarks", "showClearanceOutlines", "showClearanceLabels", "gridHeads", "gridHeadOffsetsMm"],
   pack_props: [],
 };
 
@@ -456,7 +471,9 @@ const KERNEL_VIEW_KEYS = [
   "showClearanceOutlines",
   "showClearanceLabels",
   "hideDeviceMarks",
+  "partMarkFilter",
   "typeMarkFallback",
+  "hideUnplacedMarks",
   "gridHeads",
   "hiddenDraftingCategories",
   "references",
@@ -750,6 +767,8 @@ export interface ViewProps extends ViewGraphicsHints {
   readonly showClearanceLabels?: boolean;
   /** Plans: hide automatic per-instance marks on repetitive devices (outlets, switches, luminaires) while keeping equipment & manual tags visible. Absent: off. */
   readonly hideDeviceMarks?: boolean;
+  /** Plans: which parts print an automatic mark, by discipline, category or both. The parts still draw, and placed tags stay. Absent: every part. */
+  readonly partMarkFilter?: PartMarkFilter;
   /** Plans: false leaves a part with no mark of its own unmarked. Absent or true: it prints its type mark. Marks of its own and placed tags print either way. */
   readonly typeMarkFallback?: boolean;
   /**
@@ -787,6 +806,8 @@ export interface ViewProps extends ViewGraphicsHints {
    * A floor plan also shows a listed discipline's framing above its cut, which it otherwise leaves out (`planCutLeavesOut`).
    */
   readonly showReferenceDisciplines?: readonly string[];
+  /** Plans: hide section and elevation reference marks whose views are not placed on any sheet. Absent: false (show all eligible marks). */
+  readonly hideUnplacedMarks?: boolean;
   /** Per-plan paper offsets keyed by grid ID. Positive is right looking from start to end. */
   readonly gridHeadOffsetsMm?: Readonly<Record<string, number>>;
   /** Plans: where a run's own labels print in this view when not where the drawing puts them, by run ID. The run stays put. */
@@ -1041,6 +1062,9 @@ export interface Viewport {
   readonly deleted?: boolean;
 }
 
+/** Maximum number of elements a single text note may list in `aboutElementIds`. */
+export const MAX_NOTE_ABOUT_ELEMENTS = 50;
+
 export type DrawingShape = "text" | "line" | "rect" | "cloud" | "dimension" | "tag" | "arc" | "circle" | "polyline" | "spline" | "region" | "component" | "repeat" | "batt" | "callout" | "figure" | "field_block" | "markup";
 
 /**
@@ -1095,6 +1119,8 @@ export interface DrawingItem {
   readonly textSize?: number;
   /** Rich text: a wrapping box of styled paragraphs (`annotation/rich-text`). Its point is the box's top-left. */
   readonly note?: RichTextNote;
+  /** Elements a text note speaks for (shape `"text"` only, up to `MAX_NOTE_ABOUT_ELEMENTS`). Draws nothing; lint warns if any is deleted. */
+  readonly aboutElementIds?: readonly string[];
   /** Figures (a live chart or a picture) on a sheet: points are the frame's top-left and bottom-right, paper mm. */
   readonly figure?: SheetFigureSpec;
   /** Field blocks on a sheet (`blocks/`): live text read from the model; the point is the box's top-left, paper mm. `textSize` and `note.box.width` style it. */

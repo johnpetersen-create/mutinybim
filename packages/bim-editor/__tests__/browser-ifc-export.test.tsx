@@ -241,13 +241,15 @@ describe('IFC file worker', () => {
 describe('IfcExportDialog on a host that writes in the browser', () => {
   function dialog(readSavedModel: () => ModelState | null) {
     const host = createLocalEditorHost({ authorityUrl: AUTHORITY, ifcExport: createBrowserIfcExport({ byName: 'Sam' }) })
-    return render(
+    const bound = () => (
       <EditorHostProvider host={host}>
         <TooltipProvider>
           <IfcExportDialog projectId="p" modelId="ifc-browser" pendingEdits={0} readSavedModel={readSavedModel} projectName="Clinic" onClose={jest.fn()} />
         </TooltipProvider>
-      </EditorHostProvider>,
+      </EditorHostProvider>
     )
+    const { rerender } = render(bound())
+    return () => rerender(bound())
   }
 
   it('opens and closes Export IFC through the drawing request and sends the saved project details', async () => {
@@ -301,6 +303,43 @@ describe('IfcExportDialog on a host that writes in the browser', () => {
     clicked.mockRestore()
   })
 
+  it('blocks an export when the selected view is removed and lets the user choose a new scope', async () => {
+    let model = savedModel()
+    const refresh = dialog(() => model)
+    await screen.findByText('No IFC exports yet')
+    fireEvent.keyDown(screen.getByTestId('ifc-export-scope'), { key: 'ArrowDown' })
+    fireEvent.click(await screen.findByRole('option', { name: 'One view' }))
+    expect(await screen.findByTestId('ifc-export-view')).toHaveTextContent('Level 1 Plan')
+    model = run(model, { type: 'delete_view', viewId: 'v-plan' })
+    refresh()
+    expect(screen.getByTestId('ifc-export-start')).toBeDisabled()
+    fireEvent.keyDown(screen.getByTestId('ifc-export-scope'), { key: 'ArrowDown' })
+    fireEvent.click(await screen.findByRole('option', { name: 'Whole model' }))
+    expect(screen.getByTestId('ifc-export-start')).toBeEnabled()
+  })
+
+  it('drops a deleted storey from the picker and requires an explicit replacement', async () => {
+    let model = run(savedModel(), { type: 'create_level', levelId: 'L2', name: 'Level 2', elevationMm: 3000 })
+    const refresh = dialog(() => model)
+    await screen.findByText('No IFC exports yet')
+    fireEvent.keyDown(screen.getByTestId('ifc-export-scope'), { key: 'ArrowDown' })
+    fireEvent.click(await screen.findByRole('option', { name: 'One level' }))
+    expect(await screen.findByTestId('ifc-export-level')).toHaveTextContent('Level 1')
+    const level = model.elements.L1
+    if (level?.kind !== 'level') throw new Error('Expected Level 1')
+    const removed = { ...level, deleted: true }
+    model = { ...model, elements: { ...model.elements, L1: removed }, revision: (model.revision + 1) as Revision }
+    refresh()
+    expect(screen.getByTestId('ifc-export-start')).toBeDisabled()
+    expect(screen.getByTestId('ifc-export-level')).toHaveTextContent('Choose a level')
+    fireEvent.keyDown(screen.getByTestId('ifc-export-level'), { key: 'ArrowDown' })
+    const replacement = await screen.findByRole('option', { name: 'Level 2' })
+    expect(screen.queryByRole('option', { name: 'Level 1' })).not.toBeInTheDocument()
+    fireEvent.click(replacement)
+    expect(screen.getByTestId('ifc-export-level')).toHaveTextContent('Level 2')
+    expect(screen.getByTestId('ifc-export-start')).toBeEnabled()
+  })
+
   it('offers only the reviewed download and drops evicted files without reopening the dialog', async () => {
     let model = savedModel()
     dialog(() => model)
@@ -337,6 +376,44 @@ describe('IfcExportDialog on a host that writes in the browser', () => {
       { note: noBody, count: 1, ids: ['imp.boulder'] },
       { note: 'Material layers of 2 walls: not written', count: 1, ids: [] },
     ])
+  })
+
+  it('writes a single level or model view when scope is passed to startFromModel (#2382)', async () => {
+    const port = createBrowserIfcExport({ byName: 'Sam', now: () => new Date('2026-12-29T12:00:00Z') })
+    const emptyModel = savedModel()
+    const level = Object.values(emptyModel.elements).find((el) => el.kind === 'level')!
+    const planView = Object.values(emptyModel.elements).find((el) => el.kind === 'view' && el.viewType === 'floor_plan')!
+
+    // Empty level refuses cleanly in words.
+    const emptyOut = ifcExportViewSchema.parse(await (await port.startFromModel!({
+      projectId: 'p', modelId: emptyModel.modelId, model: emptyModel, project: { name: 'Clinic', number: '24-01' },
+      scope: { kind: 'level', levelId: level.id },
+    })).json())
+    expect(emptyOut.status).toBe('failed')
+    expect(emptyOut.error).toMatch(/no exportable elements for IFC/)
+
+    const model = run(emptyModel, {
+      type: 'create_element', kind: 'wall', elementId: 'w-1', levelId: level.id,
+      placement: { kind: 'line', start: { x: 0, y: 0 }, end: { x: 5000, y: 0 } },
+      size: { thicknessMm: 200, heightMm: 3000 },
+    })
+
+    const levelOut = ifcExportViewSchema.parse(await (await port.startFromModel!({
+      projectId: 'p', modelId: model.modelId, model, project: { name: 'Clinic', number: '24-01' },
+      scope: { kind: 'level', levelId: level.id },
+    })).json())
+    expect(levelOut.status).toBe('ready')
+    expect(levelOut.file?.name).toBe('24-01-Clinic-Level-1.ifc')
+    expect(levelOut.counts?.storeys).toBe(1)
+    expect(levelOut.counts?.elements).toBe(1)
+
+    const viewOut = ifcExportViewSchema.parse(await (await port.startFromModel!({
+      projectId: 'p', modelId: model.modelId, model, project: { name: 'Clinic', number: '24-01' },
+      scope: { kind: 'view', viewId: planView.id },
+    })).json())
+    expect(viewOut.status).toBe('ready')
+    expect(viewOut.file?.name).toBe('24-01-Clinic-Level-1-Plan.ifc')
+    expect(viewOut.counts?.elements).toBe(1)
   })
 
   it('says so, and writes nothing, while the saved model is not loaded', async () => {

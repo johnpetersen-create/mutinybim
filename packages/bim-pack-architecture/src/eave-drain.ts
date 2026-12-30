@@ -6,7 +6,7 @@ import {
   type PartTypeDefinition, type PipeMaterial, type RunSize, type Vec2,
 } from "@permitzip/bim-kernel";
 import { measure, measureIn, type Measure } from "@permitzip/bim-units";
-import { asRoof, roofFacets } from "./kinds";
+import { asRoof, lowEdgeOffsetMm, roofFacets } from "./kinds";
 
 export interface EaveDrainSpec {
   readonly id: string;
@@ -114,7 +114,7 @@ function selectedEave(model: ModelState, spec: EaveDrainSpec) {
   if (station < 0 || station > length || distance(point, projected) > JOIN) {
     throw new Error("The outlet is off the selected eave. Place it on that edge between its two ends.");
   }
-  return { roof, a, b, axis, inward, station, length, projected };
+  return { roof, facet, a, b, axis, inward, station, length, projected };
 }
 
 /** A straight drop only. Never let the router bridge a mismatch with an unrequested transition. */
@@ -162,7 +162,7 @@ function terminationOf(model: ModelState, spec: EaveDrainSpec, levelId: string, 
 
 /** Preview the same native edits in the script and the synthetic Showcase seed. */
 export function planEaveDrain(model: ModelState, spec: EaveDrainSpec): { batch: EditBatchCommand; result: EaveDrainResult } {
-  const { roof, a, b, axis, inward, station, length, projected } = selectedEave(model, spec);
+  const { roof, facet, a, b, axis, inward, station, length, projected } = selectedEave(model, spec);
   const width = mm(spec.gutter?.width, "gutter width"), depth = mm(spec.gutter?.depth, "gutter depth");
   const t = mm(spec.gutter?.thickness, "gutter wall thickness"), diameter = mm(spec.pipe?.nominal, "pipe nominal diameter");
   if (t <= 0 || depth <= t || diameter <= 0 || width <= diameter + 2 * t || Math.min(station, length - station) <= diameter / 2 + t) {
@@ -176,7 +176,7 @@ export function planEaveDrain(model: ModelState, spec: EaveDrainSpec): { batch: 
   }
   const size: RunSize = { shape: "pipe", nominalMm: diameter, material: spec.pipe.material };
   const position = sub(projected, scale(inward, width / 2));
-  const offsetMm = roof.baseOffsetMm + roof.thicknessMm - depth;
+  const offsetMm = lowEdgeOffsetMm(roof, facet) + roof.thicknessMm - depth;
   const end = terminationOf(model, spec, roof.levelId, position, offsetMm, size);
   const outlet = { elementId: gutterId, port: "out" } as const;
   const batch: EditBatchCommand = { type: "batch_edits", commands: [

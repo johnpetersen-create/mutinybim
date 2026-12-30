@@ -739,6 +739,7 @@ const UNORGANIZED_KINDS: ReadonlySet<string> = new Set([
   "view",
   "view_template",
   "sheet",
+  "sheet_set",
   "viewport",
   "drawing_item",
   "tag",

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /** The three-phase system profiles supported by the stock 600 V switches. */
-export const DISCONNECT_VOLTAGES = [480, 208] as const;
+export const DISCONNECT_VOLTAGES = [480, 208, 400] as const;
 
 /** Switch frame ratings, in increasing size within each family. The fuse is
  * a separate project setting and never changes the frame rating. */

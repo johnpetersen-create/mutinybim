@@ -55,7 +55,7 @@ export function drawingReason(ctx: BuildingModelRibbonContext, tool: DrawingTool
   if (tool === 'dimension') return 'Dimensions measure a view. Open a plan, section or detail view, or double-click one on the sheet.'
   if (tool === 'tag') return 'Tags label the model. Open a plan or a section, or double-click one on the sheet.'
   if (tool === 'keynote') return 'Keynotes go on elements in a view. Open a plan or a section, or double-click one on the sheet.'
-  if (tool === 'markup') return 'Marker sketches review markups directly on sheets. Open a sheet (or exit in-place view editing) to redline it.'
+  if (tool === 'markup') return 'Marker sketches review markups directly on sheets and 2D views (plans, sections, elevations, and details). Open one (or exit in-place viewport editing) to redline it.'
   return 'A 3D view or schedule takes no annotation. Draw on the sheet, or in a plan, section or detail view.'
 }
 
@@ -291,7 +291,7 @@ export function annotateTab(ctx: BuildingModelRibbonContext, leading: RibbonGrou
           'markup',
           'Marker',
           PenTool,
-          'Sketch freehand felt-tip redlines or highlighter strokes directly on the sheet for an agent to inspect (non-printing by default)',
+          'Sketch freehand felt-tip redlines or highlighter strokes directly on a sheet or 2D model view for an agent to inspect (non-printing by default)',
           ['markup', 'redline', 'pen', 'marker', 'highlighter', 'sketch', 'review', 'stylus'],
           'M',
         ),

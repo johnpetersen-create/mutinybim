@@ -77,7 +77,7 @@ function currentEmergencyMode(model: ModelState, part: PartInstance): EmergencyM
   const mode = part.values.emergency_mode ?? typeVals?.emergency_mode
   if (mode === 'unswitched' || mode === 'switched') return mode
   const packEm = part.values['electrical.emergency_mode'] ?? typeVals?.['electrical.emergency_mode']
-  if (packEm === 'battery_pack' || packEm === 'generator_circuit' || packEm === 'inverter') return 'unswitched'
+  if (packEm === 'battery_pack' || packEm === 'generator_circuit' || packEm === 'inverter' || packEm === 'self_powered') return 'unswitched'
   if (mode === 'none' || packEm === 'none') return 'none'
   const egress = part.values['electrical.egress_fixture'] ?? typeVals?.['electrical.egress_fixture']
   if (egress === true) return 'unswitched'

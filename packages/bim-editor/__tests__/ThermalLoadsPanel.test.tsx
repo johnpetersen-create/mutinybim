@@ -198,6 +198,14 @@ function makePerimeterWalls(prefix: string, x0: number, y0: number, w: number, d
 describe('room supply airflow', () => {
   const room = () => makeRectangularSpace('sp-101', '101', 'OPEN OFFICE', 0, 0, 6096, 6096)
 
+  it('uses the winter indoor air for the heating flow in the preview', () => {
+    const model = modelWith(LEVEL_1, RICHMOND_SITE, room(), ...makePerimeterWalls('walls', 0, 0, 6096, 6096))
+    const basis = computeThermalPanelSnapshot(model, 'winter-99.6').spaces[0]!.preview.airflowBasis!
+    expect(basis.roomHeatingW).toBeGreaterThan(0)
+    // At 70 °F, 30% RH and 165 ft the dry-air density is about 1.184 kg/m³.
+    expect(basis.roomHeatingW / (basis.heatingM3PerS * 1006 * 18.9)).toBeCloseTo(1.184, 3)
+  })
+
   it("comes from the room's own load, with the outdoor air's load left on the coil", () => {
     const loads = computeThermalPanelSnapshot(modelWith(LEVEL_1, RICHMOND_SITE, { ...room(), occupants: 10 }), 'summer-0.4-rtu').spaces[0]!.preview
     // Dividing the whole coil load, outdoor air included, gives too much air.
