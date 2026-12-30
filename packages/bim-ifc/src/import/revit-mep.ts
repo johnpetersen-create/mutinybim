@@ -1,4 +1,4 @@
-import { inchesOfDn, nominalPipeInches, pipeMaterialWordKey, type ImportGroup, type ParamValue } from "@permitzip/bim-kernel";
+import { inchesOfDn, nominalPipeInches, pipeMaterialWordKey, type ImportGroup, type ImportProduct, type ParamValue } from "@permitzip/bim-kernel";
 
 /**
  * What Revit writes on each pipe, duct and fitting in its own property sets, read where the IFC objects for it are
@@ -53,6 +53,65 @@ export function revitSystemOf(own: readonly Property[], inherited: readonly Prop
   return { name: name ?? classification, classification };
 }
 
+/** A product's "System Type" as Revit writes it, its own before its type's; null when it has none, or two that disagree. */
+export function revitSystemTypeOf(own: readonly Property[], inherited: readonly Property[]): string | null {
+  const word = systemWord(own, "System Type");
+  return (word === undefined ? systemWord(inherited, "System Type") : word) ?? null;
+}
+
+/** A product whose own Revit properties name its system and that system's kind. */
+export interface RevitSystemPiece {
+  readonly sourceId: string;
+  readonly system: { readonly name: string; readonly classification: string };
+  /** `revitSystemTypeOf` */
+  readonly systemType: string | null;
+  /** Whether it is a pipe or duct, rather than something on one. */
+  readonly run: boolean;
+}
+
+/**
+ * Revit can class a fitting or valve otherwise than the pipes of its own system: a "Domestic Cold Water" elbow in a
+ * system whose pipes all say "Domestic Hot Water". The pipes or ducts decide. A piece moves to their system when its
+ * system name and system type are both theirs and they all state one classification, unless it joins a run of the
+ * system it would leave. Answers the classification each moved piece's system has, by the piece's `sourceId`.
+ */
+function systemsOfRuns(pieces: readonly RevitSystemPiece[], products: readonly ImportProduct[]): ReadonlyMap<string, string> {
+  const nameAndType = (piece: RevitSystemPiece) => piece.systemType === null ? null : JSON.stringify([piece.system.name, piece.systemType]);
+  const runs = new Map<string, string>();
+  /** What the runs of each name and type say they carry; null when they disagree. */
+  const stated = new Map<string, string | null>();
+  for (const piece of pieces) {
+    if (!piece.run) continue;
+    runs.set(piece.sourceId, revitSystemKey(piece.system));
+    const at = nameAndType(piece);
+    if (at === null) continue;
+    const said = stated.get(at);
+    stated.set(at, said === undefined || said === piece.system.classification ? piece.system.classification : null);
+  }
+  const moves = new Map<string, string>();
+  const leaving = new Map<string, string>();
+  for (const piece of pieces) {
+    const at = nameAndType(piece);
+    const to = at === null ? null : stated.get(at) ?? null;
+    if (to === null || to === piece.system.classification || runs.has(piece.sourceId)) continue;
+    moves.set(piece.sourceId, to);
+    leaving.set(piece.sourceId, revitSystemKey(piece.system));
+  }
+  if (moves.size === 0) return moves;
+  const ownerOf = new Map(products.flatMap((p) => p.ports.map((port) => [port.id, p.sourceId] as const)));
+  const keepIfJoined = (piece: string, run: string) => {
+    if (leaving.has(piece) && leaving.get(piece) === runs.get(run)) moves.delete(piece);
+  };
+  for (const p of products) for (const port of p.ports) for (const far of port.connectedTo) {
+    const other = ownerOf.get(far);
+    if (other === undefined) continue;
+    // The file can state a join from either side.
+    keepIfJoined(p.sourceId, other);
+    keepIfJoined(other, p.sourceId);
+  }
+  return moves;
+}
+
 /** The made-up group's id: not an IFC GlobalId (a space can't be in one), so it never stands for one on export. */
 export function revitSystemKey(system: { readonly name: string; readonly classification: string }): string {
   return `revit system: ${system.classification} / ${system.name}`;
@@ -61,6 +120,27 @@ export function revitSystemKey(system: { readonly name: string; readonly classif
 /** A group for a system the file has no object for, made from what its members' Revit properties name. */
 export function revitSystemGroup(system: { readonly name: string; readonly classification: string }, memberIds: readonly string[]): ImportGroup {
   return { sourceId: revitSystemKey(system), entity: "IfcDistributionSystem", name: system.name, predefinedType: null, objectType: system.classification, memberIds, madeFrom: REVIT_SYSTEM_WORDS };
+}
+
+/** The groups for the systems the pieces' own properties name. A piece `systemsOfRuns` moves is put in its new group in `products`. */
+export function settleRevitSystems(pieces: readonly RevitSystemPiece[], products: ImportProduct[]): ImportGroup[] {
+  const moves = systemsOfRuns(pieces, products);
+  const made = new Map<string, { readonly system: RevitSystemPiece["system"]; readonly members: string[] }>();
+  const rekeyed = new Map<string, { readonly from: string; readonly to: string }>();
+  for (const { sourceId, system: own } of pieces) {
+    const classification = moves.get(sourceId);
+    const system = classification === undefined ? own : { name: own.name, classification };
+    const key = revitSystemKey(system);
+    if (system !== own) rekeyed.set(sourceId, { from: revitSystemKey(own), to: key });
+    const group = made.get(key) ?? { system, members: [] };
+    group.members.push(sourceId);
+    made.set(key, group);
+  }
+  for (const [i, p] of products.entries()) {
+    const change = rekeyed.get(p.sourceId);
+    if (change) products[i] = { ...p, groupIds: p.groupIds.map((id) => id === change.from ? change.to : id) };
+  }
+  return [...made.values()].map(({ system, members }) => revitSystemGroup(system, members));
 }
 
 /**

@@ -21,7 +21,7 @@ import { refs, str } from "./step-values";
 import { classificationRefsByObject } from "./classification-refs";
 import { isLayerMaterial, readMaterialLayers } from "./material-layers";
 import { readOneMaterial } from "./material-style";
-import { revitNominalMm, revitPipeMaterialOf, revitSystemGroup, revitSystemKey, revitSystemOf, statedRunLengthMm } from "./revit-mep";
+import { revitNominalMm, revitPipeMaterialOf, revitSystemKey, revitSystemOf, revitSystemTypeOf, settleRevitSystems, statedRunLengthMm, type RevitSystemPiece } from "./revit-mep";
 
 /** Read as "its shape is …": a faced box whose stated length names none of its edges, or more than one. */
 const FACED_BOX_UNREAD = "a box of flat faces, and the file states no length that is one of its edges alone, so which way it runs is unknown";
@@ -1655,8 +1655,8 @@ export function readIfcStepSource(file: StepFile, opts: IfcReadOptions): ImportS
   };
 
   const products: ImportProduct[] = [];
-  /** Systems the file has no object for, made from what their pieces' own properties name, by `revitSystemKey`. */
-  const madeSystems = new Map<string, { readonly system: { readonly name: string; readonly classification: string }; readonly members: string[] }>();
+  /** The products in a system the file has no object for, by what their own properties name. */
+  const systemPieces: RevitSystemPiece[] = [];
   const unreadable: ImportSource["unreadable"][number][] = [];
   const unreadableObjects: ImportUnreadableObject[] | undefined = opts.collectObjectEvidence ? [] : undefined;
   const checkedIds = opts.collectObjectEvidence ? new Set<string>() : undefined;
@@ -1903,12 +1903,6 @@ export function readIfcStepSource(file: StepFile, opts: IfcReadOptions): ImportS
     const typeRunValues = type ? readValues(refs(type.args[5])) : [];
     const system = (groupsOf.get(e.id) ?? []).some((g) => systemGroups.has(g)) ? null : revitSystemOf(ownRunValues, typeRunValues);
     const madeSystem = system === "conflict" || system?.classification === null ? null : system;
-    if (madeSystem) {
-      const key = revitSystemKey(madeSystem);
-      const made = madeSystems.get(key) ?? { system: madeSystem, members: [] };
-      made.members.push(sourceId);
-      madeSystems.set(key, made);
-    }
     const enumAttributes = entity === "IfcDoor" || entity === "IfcWindow" ? openingEnum(entity, e, type, legacy) : undefined;
     // Let the normal field mapping consume the visual evidence. An authored choice, including false, wins.
     const op = enumAttributes?.OperationType?.value;
@@ -1943,6 +1937,7 @@ export function readIfcStepSource(file: StepFile, opts: IfcReadOptions): ImportS
     const partClass = exactPart?.get("Class"), category = exactPart?.get("Category"), connectorCount = exactPart?.get("ConnectorCount");
     // A straight piece's stated length: it says which way a piece drawn as a box runs.
     const run = pipe || entity === "IfcDuctSegment" || general.includes("IfcDuctSegment") || general.includes("IfcFlowSegment");
+    if (madeSystem) systemPieces.push({ sourceId, system: madeSystem, systemType: revitSystemTypeOf(ownRunValues, typeRunValues), run });
     const stated = run ? statedRunLengthMm(ownRunValues, typeRunValues, lengthMetres) : undefined;
     if (stated === null) shape.unread ??= "a run with conflicting lengths in the file";
     const runLength = stated ?? undefined;
@@ -2114,7 +2109,7 @@ export function readIfcStepSource(file: StepFile, opts: IfcReadOptions): ImportS
     if (layer && drawnByWhole(id)) products[index] = { ...layer, physical: false };
   }
   for (const [entity, count] of shapeless) unreadable.push({ entity, count, reason: noShape });
-  for (const { system, members } of madeSystems.values()) groups.push(revitSystemGroup(system, members));
+  for (const group of settleRevitSystems(systemPieces, products)) groups.push(group);
   return { id: opts.sourceId, label: opts.label, disciplines: opts.disciplines, storeys, groups, products, unreadable,
     ...(unreadableObjects ? { unreadableObjects } : {}), ...(duplicateSourceIds ? { duplicateSourceIds: [...duplicateSourceIds] } : {}) };
 }
