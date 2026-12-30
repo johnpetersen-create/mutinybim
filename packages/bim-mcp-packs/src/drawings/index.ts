@@ -12,6 +12,7 @@ export {
   type BlockSnapshotsFor,
   type DrawingSetFiles,
   type DrawingSetFilesFor,
+  type DrawingSetRecordSetHost,
   type DrawingSetToolsHost,
   type FiledInProject,
   type IssueApprovalCheck,

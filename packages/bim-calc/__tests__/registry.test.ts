@@ -187,8 +187,9 @@ describe("the catalogue", () => {
       "plumbing.water_meter",
       // Round 14: Structural is first-party.
       "struct.arm_stress",
-      // ASCE 7-22 equivalent lateral force base shear (#2318).
+      // ASCE 7-22 equivalent lateral force base shear & wind MWFRS (#2318).
       "struct.asce7_seismic_base_shear",
+      "struct.asce7_wind_mwfrs_directional",
       "struct.cfs_bearing",
       "struct.cfs_bracing",
       "struct.cfs_built_up_column",
@@ -203,6 +204,7 @@ describe("the catalogue", () => {
       "struct.cfs_strap_wall",
       "struct.cfs_track",
       "struct.cfs_uplift",
+      "struct.diaphragm_shear",
       // Geotechnical bearing capacity and settlement (#2318).
       "struct.geo_bearing_capacity_general",
       "struct.geo_consolidation_settlement",
@@ -222,6 +224,7 @@ describe("the catalogue", () => {
       "struct.prestressed_member",
       "struct.rafter_ties",
       "struct.rc_column",
+      "struct.shear_wall_unit_shear",
       "struct.simple_beam",
       "struct.spread_footing",
       "struct.w_beam_design",

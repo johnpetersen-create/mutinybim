@@ -520,8 +520,16 @@ interface LensLight {
   readonly whiteness: number;
 }
 
+/** What is drawn for one lamp's glowing face, and whether the lamp is off. */
+interface LampFace {
+  readonly elementId?: string;
+  readonly drawn: THREE.Object3D;
+  readonly off: boolean;
+}
+
 /** The faces of the lamps. One that is off has a face too, over a body that may glow by itself. */
-function buildDiffuserMeshes(root: THREE.Group, active: readonly ActiveEmitterItem[], dull?: DullLamps): readonly THREE.MeshBasicMaterial[] {
+function buildDiffuserMeshes(root: THREE.Group, active: readonly ActiveEmitterItem[], dull?: DullLamps): { readonly lenses: readonly THREE.MeshBasicMaterial[]; readonly drawn: readonly LampFace[] } {
+  const drawn: LampFace[] = [];
   const roundGeo = new THREE.CircleGeometry(0.5, 20);
   const rectGeo = new THREE.PlaneGeometry(1, 1);
   const diffuserMatCache = new Map<string, THREE.MeshBasicMaterial>();
@@ -576,6 +584,7 @@ function buildDiffuserMeshes(root: THREE.Group, active: readonly ActiveEmitterIt
       signGroup.add(back);
 
       root.add(signGroup);
+      drawn.push({ elementId: em.elementId, drawn: signGroup, off: off !== undefined });
       continue;
     }
 
@@ -589,8 +598,9 @@ function buildDiffuserMeshes(root: THREE.Group, active: readonly ActiveEmitterIt
     diffuser.renderOrder = 2;
     diffuser.userData.nonPickable = true;
     root.add(diffuser);
+    drawn.push({ elementId: em.elementId, drawn: diffuser, off: off !== undefined });
   }
-  return [...diffuserMatCache.values()];
+  return { lenses: [...diffuserMatCache.values()], drawn };
 }
 
 const IES_COOKIE_CACHE = new Map<string, THREE.DataTexture>();
@@ -797,11 +807,12 @@ export class SceneLightingController {
   private spotShown: (PrecomputedSpotCandidate | null)[] = [];
   private bounceShown: (PrecomputedSpotCandidate | null)[] = [];
   private lenses: readonly THREE.MeshBasicMaterial[] = [];
+  private faces: readonly LampFace[] = [];
   /** Plain grey, as light or dark as the room. It is kept while the lamps are drawn anew, so no switch makes three.js compile it again. */
   private readonly dullLens = new THREE.MeshStandardMaterial({ color: 0xb8bbbf, roughness: 0.9, metalness: 0, side: THREE.DoubleSide, userData: { kept: true } });
   /** The same over a piece that glows, a hair nearer than the piece it lies on. */
   private readonly dullPiece = Object.assign(this.dullLens.clone(), { polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4 });
-  /** What is drawn dull over each element, in a group of its own. */
+  /** What is drawn dull over each element whose lamps are off, in a group of its own. */
   private covers: { readonly group: THREE.Group; readonly ids: readonly string[] } | null = null;
   private lampLevels = new Float32Array(FLICKER_GROUPS).fill(1);
   /** The settings the scene is lit by now. */
@@ -865,6 +876,8 @@ export class SceneLightingController {
     private readonly dayBackground: THREE.Color,
     /** The pieces of an element that glow by themselves, to draw over it in `material` while it is off. Each call makes its own shapes, since they are disposed of here. */
     private readonly glowOf: (elementId: string, material: THREE.Material) => readonly THREE.Object3D[] = () => [],
+    /** Whether the view leaves an element out. It then has no glowing face either, and goes on lighting the room. */
+    private readonly leavesOut: (elementId: string) => boolean = () => false,
   ) {
     this.standInLight.name = "environment-stand-in";
     this.standInLight.visible = false;
@@ -1362,6 +1375,7 @@ export class SceneLightingController {
     this.spotShown = [];
     this.bounceShown = [];
     this.lenses = [];
+    this.faces = [];
     this.covers = null;
     this.unlightRoom();
     this.lastCamPos.set(Infinity, Infinity, Infinity);
@@ -1387,7 +1401,10 @@ export class SceneLightingController {
     const shining = new Set(active.map(({ emitter }) => emitter.id));
     const off = all.active.filter(({ emitter }) => !shining.has(emitter.id));
     const covered = this.coverGlow(group, active, off);
-    this.lenses = buildDiffuserMeshes(group, active, { items: off.filter(({ emitter }) => !covered.has(emitter.elementId ?? "")), material: this.dullLens });
+    const built = buildDiffuserMeshes(group, active, { items: off.filter(({ emitter }) => !covered.has(emitter.elementId ?? "")), material: this.dullLens });
+    this.lenses = built.lenses;
+    this.faces = built.drawn;
+    this.showFaces(covered);
 
     const poolMood: "day" | "evening" | "night" = cfg.mood === "day" && cfg.emitterFactor >= 0.85 ? "evening" : cfg.mood;
     // The pool holds the same lights however many are switched off, dark ones at no intensity: a different
@@ -1466,25 +1483,34 @@ export class SceneLightingController {
   private coverGlow(group: THREE.Group, active: readonly ActiveEmitterItem[], off: readonly ActiveEmitterItem[]): ReadonlySet<string> {
     // One that still shines, on its battery or as a sign, is left as it is.
     const shining = new Set(active.map(({ emitter }) => emitter.elementId));
+    const ids = [...new Set(off.flatMap(({ emitter: { elementId } }) => (elementId === undefined || shining.has(elementId) ? [] : [elementId])))];
+    if (ids.length === 0) return new Set();
+    this.covers = { group: new THREE.Group(), ids };
+    group.add(this.covers.group);
+    return this.drawCovers();
+  }
+
+  private drawCovers(): ReadonlySet<string> {
     const covered = new Set<string>();
-    const covers = new THREE.Group();
-    for (const id of new Set(off.map(({ emitter }) => emitter.elementId))) {
-      const pieces = id === undefined || shining.has(id) ? [] : this.glowOf(id, this.dullPiece);
-      if (id === undefined || pieces.length === 0) continue;
+    for (const id of this.covers?.ids ?? []) {
+      const pieces = this.glowOf(id, this.dullPiece);
+      if (pieces.length === 0) continue;
       covered.add(id);
-      covers.add(...pieces);
+      for (const piece of pieces) piece.visible = !this.leavesOut(id);
+      this.covers?.group.add(...pieces);
     }
-    if (covered.size > 0) group.add(covers);
-    this.covers = covered.size > 0 ? { group: covers, ids: [...covered] } : null;
     return covered;
   }
 
-  /** The model was drawn again: draw what covers the lamps that are off as they are now. */
-  coverAgain(): void {
-    if (!this.covers) return;
-    const { group, ids } = this.covers;
-    clearEmitterGroup(group);
-    for (const id of ids) group.add(...this.glowOf(id, this.dullPiece));
+  /** Show the faces of the lamps the view doesn't leave out. One that is off needs none where its glowing pieces are covered. */
+  private showFaces(covered: ReadonlySet<string>): void {
+    for (const { elementId, drawn, off } of this.faces) drawn.visible = elementId === undefined || !(this.leavesOut(elementId) || (off && covered.has(elementId)));
+  }
+
+  /** The model was drawn again: show the lamps' faces, and what covers those that are off, as the view has them now. */
+  modelDrawn(): void {
+    if (this.covers) clearEmitterGroup(this.covers.group);
+    this.showFaces(this.drawCovers());
   }
 
   /** What shines with some lights switched off or without power; null when every light is on. */

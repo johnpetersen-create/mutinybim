@@ -19,6 +19,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
+import { rolePolicy } from "./organization-permissions";
 import type { Fetch } from "./oauth";
 
 export interface MigrateOptions {
@@ -353,6 +354,12 @@ export async function migrateSqliteToSupabase(options: MigrateOptions): Promise<
       members.map((r) => ({
         ...r, user_id: remap(userIdMap, r.user_id), added_by: remap(userIdMap, r.added_by),
       })),
+    );
+    counts.organization_role_settings = await upsertBatch(
+      "organization_role_settings", "team_id",
+      readTable(sqlite, "organization_role_settings")
+        .filter((r) => !skippedTeamIds.has(String(r.team_id)))
+        .map((r) => ({ ...r, policy: rolePolicy.parse(JSON.parse(String(r.policy))) })),
     );
     counts.organization_permissions = await upsertBatch(
       "organization_permissions", "team_id,user_id,permission",

@@ -316,6 +316,7 @@ export * from "./use/usable";
 export * from "./play/face";
 export { sentOf, type Decided } from "./play/named";
 export { neverSeen } from "./play/values";
+export { isUnseen } from "./play/answer-record";
 export { playDisplayContext } from "./play/shown";
 export { GuestViewUnavailable } from "./play/shown";
 export { PLAY_MODEL_ID, makePlayCopy, playCopy, playStartView, updatePlayCopy, type PlayChange, type PlayCopy, type PlayLeftOut } from "./play/copy";
@@ -541,7 +542,7 @@ export {
 export {
   type SectionFrame3d, type SectionedStation, type SectionedSolidMesh, type AlignmentProfileStation,
   correspondingSectionProfiles, interpolateSectionProfile, triangulateProfileLoops, closedTriangleMeshVolumeM3,
-  computeTriangleMeshVolumeM3, signedTriangleMeshVolumeM3, tessellateSectionedSolid, sweepSectionAlongAlignment,
+  computeTriangleMeshVolumeM3, signedTriangleMeshVolumeM3, signedClosedTriangleMeshVolumeM3, tessellateSectionedSolid, sweepSectionAlongAlignment,
 } from "./math/sectioned-solid";
 export * from "./drawing/reviewed-title-block";
 export * from "./drawing/audience-issue";

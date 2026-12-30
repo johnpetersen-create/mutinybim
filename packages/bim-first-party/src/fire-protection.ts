@@ -8,15 +8,36 @@
  * Wet systems can list minimum demand at each declared outlet from saved
  * type data and reciprocal links. This does not solve system hydraulics.
  */
-import { FORM_SCHEDULE_POINT, DISCIPLINE_POINT, LINKED_PLAN_DISPLAY_POINT, SERVICES_REGISTRY_FEATURE, SERVICE_LINE_CODE_POINT, SERVICE_POINT, type DisciplineDef, type DisciplineGroup, type LinkedPlanDisplayRow, type ServiceLineCodeDef, type ServiceRow } from "@permitzip/bim-kernel";
+import { FORM_SCHEDULE_POINT, DISCIPLINE_POINT, LINKED_PLAN_DISPLAY_POINT, SERVICES_REGISTRY_FEATURE, SERVICE_LINE_CODE_POINT, SERVICE_POINT, IFC_SYSTEM, importedClassesNamed, type DisciplineDef, type DisciplineGroup, type ImportedClass, type LinkedPlanDisplayRow, type ServiceLineCodeDef, type ServiceRow } from "@permitzip/bim-kernel";
 import { FP_MINIMUM } from "./fp-minimum";
 import { FP_PIN, FP_PREPARE_SUPPLY, FP_PREPARE_TEE, FP_SCHEDULE } from "./fp-schedule";
 import { FIRE_PROTECTION_MANIFEST, PACK_READ_POINT, contribute, definePack, type Pack } from "@permitzip/bim-kernel/packs";
 
 const MEP: DisciplineGroup = { id: "mep", label: "MEP" };
 
+/** The IFC classes fire protection draws, its children's with it. */
+const FIRE_PROTECTION_CLASSES: readonly ImportedClass[] = [
+  ...importedClassesNamed("IfcFireSuppressionTerminal", "IfcAlarm"),
+  { entity: "IfcLiquidTerminal", except: ["LOADINGARM"] },
+  { entity: "IfcSensor", only: ["FIRESENSOR", "HEATSENSOR", "SMOKESENSOR"] },
+  { entity: "IfcUnitaryControlElement", only: ["ALARMPANEL", "GASDETECTIONPANEL"] },
+  // A sprinkler pipe or a fire pump, when the file doesn't name its system or names one nobody here knows.
+  ...["IfcPipeFitting", "IfcTank", "IfcFlowMovingDevice", "IfcFlowStorageDevice", "IfcActuator", "IfcController"].map((entity): ImportedClass => ({ entity, unknownSystem: true })),
+  { entity: "IfcPipeSegment", except: ["CULVERT", "GUTTER"], unknownSystem: true },
+  { entity: "IfcValve", except: ["DRAWOFFCOCK", "FAUCET", "FLUSHING", "GASCOCK", "GASTAP"], unknownSystem: true },
+  { entity: "IfcPump", except: ["SUMPPUMP"], unknownSystem: true },
+  { entity: "IfcFilter", except: ["AIRPARTICLEFILTER", "ODORFILTER"], unknownSystem: true },
+  { entity: "IfcFlowMeter", except: ["ENERGYMETER", "GASMETER"], unknownSystem: true },
+  { entity: "IfcFlowInstrument", except: ["AMMETER", "FREQUENCYMETER", "PHASEANGLEMETER", "POWERFACTORMETER", "VOLTMETER", "VOLTMETER_PEAK", "VOLTMETER_RMS"], unknownSystem: true },
+  { entity: "IfcSensor", except: ["FIRESENSOR", "HEATSENSOR", "SMOKESENSOR"], unknownSystem: true },
+  // The systems of a file that are its work.
+  { entity: IFC_SYSTEM, only: ["FIREPROTECTION", "SIGNAL"] },
+  // The classes older files use for any service: the object's type or system says whose (`ifcObjectDisciplines`).
+  ...importedClassesNamed("IfcFlowSegment", "IfcFlowFitting", "IfcFlowTerminal", "IfcFlowController", "IfcDistributionElement", "IfcDistributionFlowElement"),
+];
+
 export const FIRE_PROTECTION_DISCIPLINES: readonly DisciplineDef[] = [
-  { id: "fire_protection", label: "Fire protection", group: MEP, display: { colour: "#dc2626" }, defaultResponsibleRole: "Fire protection engineer of record", ifc: { systemType: "FIREPROTECTION" }, sheetPrefixes: ["FP"] },
+  { id: "fire_protection", label: "Fire protection", group: MEP, display: { colour: "#dc2626" }, defaultResponsibleRole: "Fire protection engineer of record", ifc: { systemType: "FIREPROTECTION" }, sheetPrefixes: ["FP"], importedClasses: FIRE_PROTECTION_CLASSES },
   { id: "fire_alarm", label: "Fire alarm", parent: "fire_protection", group: MEP, display: { colour: "#ea580c" }, defaultResponsibleRole: "Fire alarm engineer of record", ifc: { systemType: "FIREPROTECTION", name: "Fire alarm" } },
   { id: "fire_sprinkler", label: "Fire sprinkler", parent: "fire_protection", group: MEP, display: { colour: "#b91c1c" }, defaultResponsibleRole: "Fire sprinkler engineer of record", ifc: { systemType: "FIREPROTECTION", name: "Fire sprinkler" } },
 ];

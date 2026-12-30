@@ -31,7 +31,7 @@ async function run(turns: Turn[], outcome: Record<string, unknown>) {
 it("distinguishes a saved model still rendering files from a pending approval", async () => {
   const rendered = await run([preview, apply, { text: "Model saved." }], { status: "pending", waiting_for: "rendering" });
   expect(rendered.applies).toEqual([expect.objectContaining({ landed: true, status: "pending" })]);
-  expect(rendered.message).toContain("File rendering is still pending");
+  expect(rendered.message).toContain("File rendering or the check of what landed is still pending");
   const waiting = await run([preview, apply, { text: "Waiting for approval." }], { status: "pending", waiting_for: "approval" });
   expect(waiting.applies[0]?.landed).toBe(false);
   expect(waiting.message).toContain("unconfirmed");
@@ -70,4 +70,11 @@ it("corrects an unsupported model claim without losing the confirmed library sav
   expect(result.message).toContain("no model apply was made");
   expect(result.message).toContain("Firm library: 1 of 1 requests confirmed in full");
   expect(result.message).not.toContain("Level 2");
+});
+
+it("counts a pending answer as saved only when the save is confirmed", async () => {
+  const checking = await run([preview, apply, { text: "Model saved." }], { status: "pending", waiting_for: "after_save", save_confirmed: true, revision: 2 });
+  expect(checking.applies).toEqual([expect.objectContaining({ landed: true, status: "pending", revision: 2 })]);
+  const saving = await run([preview, apply, { text: "Still saving." }], { status: "pending", waiting_for: "saving" });
+  expect(saving.applies[0]?.landed).toBe(false);
 });

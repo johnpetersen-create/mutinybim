@@ -16579,7 +16579,7 @@ export default defineScript({
 
 ## Publish or withdraw a showcase release
 
-Inspect hosted releases as the model owner. Save a private walk with an optional drawing set, publish an embed with separate homepage and company portfolio choices, or unpublish it.
+Inspect hosted releases as the model owner. Save a private walk with an optional drawing set, set a cover image from a saved render, publish an embed with separate homepage and company portfolio choices, or unpublish it.
 
 Run it: `npm run example -- showcase-release`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/showcase-release.ts`](../../packages/bim-script/examples/showcase-release.ts).
 
@@ -16589,7 +16589,10 @@ Run it: `npm run example -- showcase-release`, or paste it to an assistant conne
 // Save with a fresh requestId for each new snapshot. Reuse it only for retries.
 // Give publish the private release id from status. Give withdraw that id and
 // the public link UUID. After withdrawal read status again for the new id.
-// Preview never publishes. Inspect the destinations and drawings before applying.
+// For cover, use id, coverVersion and link from status (leave link blank for a
+// private release). Pick a PNG id from covers at this release revision, or use
+// source auto to regenerate the preview. A public cover changes immediately
+// on approval. Preview never publishes. Review images and drawings first.
 import { defineScript, rendering } from "@permitzip/bim-script";
 
 export default defineScript({
@@ -16602,6 +16605,7 @@ export default defineScript({
       choices: [
         { value: "status", label: "Inspect releases" },
         { value: "save", label: "Save a private snapshot" },
+        { value: "cover", label: "Change the cover image" },
         { value: "publish", label: "Make the snapshot public" },
         { value: "withdraw", label: "Disable the public link and listings" },
       ],
@@ -16611,21 +16615,35 @@ export default defineScript({
     description: { type: "text", label: "Public description", default: "", maxLength: 400 },
     organization: { type: "text", label: "Company UUID (optional)", default: "", maxLength: 36 },
     slug: { type: "text", label: "Portfolio project slug (optional)", default: "", maxLength: 120 },
-    file: { type: "text", label: "Saved PDF id at this revision (optional)", default: "", maxLength: 200 },
+    file: { type: "text", label: "PDF id for save or PNG id for cover", default: "", maxLength: 200 },
+    coverVersion: { type: "text", label: "Current cover version from status", default: "", maxLength: 36 },
+    source: {
+      type: "choice", label: "Cover source", default: "render",
+      choices: [
+        { value: "render", label: "Saved PNG render or view" },
+        { value: "auto", label: "Automatic model preview" },
+      ],
+    },
     id: { type: "text", label: "Private release UUID", default: "", maxLength: 36 },
     link: { type: "text", label: "Current public link UUID", default: "", maxLength: 36 },
     listed: { type: "boolean", label: "List on the Mutiny BIM homepage", default: false },
     portfolio: { type: "boolean", label: "List in the company's public portfolio", default: false },
-    consent: { type: "boolean", label: "I have permission to make this release public", default: false },
+    consent: { type: "boolean", label: "I have permission to share this release or cover publicly", default: false },
   },
-  run(ctx, { step, requestId, title, description, organization, slug, file, id, link, listed, portfolio, consent }) {
+  run(ctx, { step, requestId, title, description, organization, slug, file, coverVersion, source, id, link, listed, portfolio, consent }) {
     if (step === "save") {
       rendering.showcaseRelease(ctx, {
         action: "save", requestId, title, description, slug,
         ...(organization ? { organization } : {}), ...(file ? { file } : {}),
       });
+    } else if (step === "cover") {
+      if (link && !consent) throw new Error("Confirm permission to change the public cover first.");
+      rendering.showcaseRelease(ctx, {
+        action: "cover", id, link: link || null, coverVersion, source: source === "auto" ? "auto" : "render",
+        ...(file ? { file } : {}), ...(consent ? { consent: true } : {}),
+      });
     } else if (step === "publish") {
-      if (!consent) throw new Error("Confirm permission to publish this walk and any drawings first.");
+      if (!consent) throw new Error("Confirm permission to publish this walk, cover and any drawings first.");
       rendering.showcaseRelease(ctx, { action: "publish", id, listed, portfolio, consent });
     } else if (step === "withdraw") {
       rendering.showcaseRelease(ctx, { action: "withdraw", id, link });
@@ -35986,11 +36004,29 @@ export default defineScript({
     const circuits = ctx.read<{ command: unknown }>("electrical.circuit_template_plan", { template: "Tenant space", units: [{ panel: "LP-1", rooms: ["101", "102"] }] });
     ctx.editSteps(circuits.command);
 
+    // Record the project's electrical code when the model has none, so schedules and reads without an explicit edition follow it.
+    if (ctx.decisions.query({ subjectId: "model", key: "code_of_record.electrical" }).length === 0) {
+      ctx.decisions.record({
+        subject: { kind: "model" },
+        key: "code_of_record.electrical",
+        value: `NEC ${NEC}`,
+        edition: NEC,
+        inputs: [{ key: "instrument", value: "NEC" }],
+        reasoning: "Example: the electrical code this project is designed to",
+        publicNote: `Example electrical code of record: NEC ${NEC}`,
+        decidedBy: "Example engineer",
+      });
+    }
+
     // The same panel, three sets of rules. Nothing is saved by a read.
-    const standard = ctx.read<Loads>("electrical.loads", { panel: "LP-1", nec_edition: NEC });
+    const standard = ctx.read<Loads>("electrical.loads", { panel: "LP-1" });
     const derived = ctx.read<Loads>("electrical.loads", { panel: "LP-1", nec_edition: NEC, profile: LAB_BENCHES });
     const floorAreaM2 = 40 * 20 * 0.092903;
     const byArea = ctx.read<Loads>("electrical.loads", { panel: "LP-1", nec_edition: NEC, profile: BY_AREA, facts: { floor_area: floorAreaM2 } });
+
+    // A schedule with no `rules` follows the model's recorded code; a schedule with `rules` pins that edition and notes any mismatch.
+    documents.formSchedule(ctx, { kind: "panel", element: panel.id, name: "Panel LP-1: follows project code" });
+    documents.formSchedule(ctx, { kind: "panel", element: panel.id, name: "Panel LP-1: pinned to NEC 2020", rules: "nec-2020" });
 
     // Keep the derived profile with the project. The record's name is the profile's id; the edition is the code
     // whose conductor and device tables go with it. Saving it again changes every schedule that names it.
@@ -50212,6 +50248,155 @@ export default defineScript({
 });
 ```
 
+## Wind MWFRS directional pressures, diaphragm shear, and shear wall unit shear
+
+Runs struct.asce7_wind_mwfrs_directional (ASCE 7-22 Ch. 27 velocity pressures qz/qh and ±GCpi design wind pressures), struct.diaphragm_shear (end reaction, unit shear, midspan moment, chord force), and struct.shear_wall_unit_shear (wall-line unit shear, overturning, dead-load counter-moment, hold-down tension) with ctx.calc, then places all three as live blocks on a new sheet (Showcase S-702, S-703).
+
+Run it: `npm run example -- lateral-wind-diaphragm-shearwall`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/lateral-wind-diaphragm-shearwall.ts`](../../packages/bim-script/examples/lateral-wind-diaphragm-shearwall.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Lateral wind, diaphragm, and shear wall calculations (#2318) with `ctx.calc`,
+ * plus live calculation blocks on a new sheet:
+ *   1. `struct.asce7_wind_mwfrs_directional` (ASCE 7-22 Ch. 27 directional pressures)
+ *   2. `struct.diaphragm_shear` (simple-span diaphragm unit shear and chord force)
+ *   3. `struct.shear_wall_unit_shear` (segmented shear wall unit shear and hold-down tension)
+ *
+ * Every site wind speed, code coefficient, dead-load factor, and capacity goes
+ * in with its source (`{ value, source }`). Missing optional inputs produce
+ * `null` with a "Not checked" warning, never a silent zero.
+ *
+ * Run it: `npm run example -- lateral-wind-diaphragm-shearwall`.
+ */
+import { defineScript, documents, units } from "@permitzip/bim-script";
+
+const SITE = "Synthetic site value (use the project's hazard report)";
+const site = (value: number) => ({ value, source: SITE });
+const table = (value: number, where: string) => ({ value, source: `${where} (example value)` });
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: { sheet: { type: "text", label: "Number of the new sheet", default: "S-792", maxLength: 20 } },
+  run(ctx, params) {
+    ctx.label("Lateral wind, diaphragm and shear wall calcs");
+    ctx.note({ publicNote: "Run ASCE 7-22 Ch. 27 wind MWFRS directional pressures, diaphragm shear, and shear wall unit shear for a synthetic building and place live blocks on a new sheet." });
+
+    const windSurfaces = [
+      { name: "Windward wall", kind: "windward_wall", z_ft: 30, kz: table(0.7, "ASCE 7-22 Table 26.10-1, Exp. B at 30 ft"), cp: table(0.8, "ASCE 7-22 Fig. 27.3-1, windward wall") },
+      { name: "Leeward wall", kind: "leeward_wall", cp: table(-0.5, "ASCE 7-22 Fig. 27.3-1, leeward wall") },
+      { name: "Side wall", kind: "side_wall", cp: table(-0.7, "ASCE 7-22 Fig. 27.3-1, side wall") },
+      { name: "Roof", kind: "roof", cp: table(-0.9, "ASCE 7-22 Fig. 27.3-1, flat roof 0 to h/2") },
+    ];
+    const windInputs = {
+      v_mph: site(115),
+      kd: table(0.85, "ASCE 7-22 Table 26.6-1, Buildings MWFRS"),
+      kzt: table(1.0, "ASCE 7-22 §26.8.2, flat terrain"),
+      ke: table(1.0, "ASCE 7-22 Table 26.9-1, sea level"),
+      kh: table(0.7, "ASCE 7-22 Table 26.10-1, Exp. B at h = 30 ft"),
+      g: table(0.85, "ASCE 7-22 §26.11.1, rigid structure"),
+      gcpi: table(0.18, "ASCE 7-22 Table 26.13-1, enclosed"),
+      surfaces: windSurfaces,
+    };
+    const windRes = ctx.calc({ calc: "struct.asce7_wind_mwfrs_directional", inputs: windInputs });
+    if (!windRes.ok) throw new Error(windRes.reason);
+    const readVal = (run: typeof windRes.run, key: string) => run.values.find((v) => v.key === key)?.value ?? null;
+
+    ctx.report("Wind MWFRS directional (ASCE 7-22 Ch. 27)", {
+      qh_psf: readVal(windRes.run, "qh"),
+      internal_pressure_psf: readVal(windRes.run, "internal_pressure"),
+      max_positive_psf: readVal(windRes.run, "max_positive_pressure"),
+      max_suction_psf: readVal(windRes.run, "max_suction_pressure"),
+      governing_surface: readVal(windRes.run, "governing_surface"),
+    });
+
+    const diagInputs = {
+      w_plf: 400,
+      span_ft: 60,
+      depth_ft: 30,
+      v_cap_plf: table(500, "AWC SDPWS Table 4.2A, blocked diaphragm"),
+      load_basis: "ASD" as const,
+    };
+    const diagRes = ctx.calc({ calc: "struct.diaphragm_shear", inputs: diagInputs });
+    if (!diagRes.ok) throw new Error(diagRes.reason);
+    ctx.report("Diaphragm shear", {
+      end_reaction_kip: readVal(diagRes.run, "end_reaction"),
+      unit_shear_plf: readVal(diagRes.run, "unit_shear"),
+      max_moment_kip_ft: readVal(diagRes.run, "max_moment"),
+      chord_force_kip: readVal(diagRes.run, "chord_force"),
+      shear_utilization: readVal(diagRes.run, "shear_utilization"),
+      chord_utilization: readVal(diagRes.run, "chord_utilization"),
+      warnings: diagRes.run.issues.filter((i) => i.severity === "warning").map((i) => i.message),
+    });
+
+    const swSegments = [
+      { id: "SW-1", length_ft: 8, height_ft: 10, dead_load_plf: 500 },
+      { id: "SW-2", length_ft: 16, height_ft: 10, dead_load_plf: 500 },
+    ];
+    const swInputs = {
+      story_shear_kip: 12,
+      dead_load_factor: table(0.6, "ASCE 7-22 §2.4.1, 0.6D + 0.6W"),
+      unit_shear_cap_plf: table(600, "AWC SDPWS Table 4.3A, WSP shear wall"),
+      hold_down_cap_kip: table(5.0, "Hold-down catalog allowable tension"),
+      load_basis: "ASD" as const,
+      segments: swSegments,
+    };
+    const swRes = ctx.calc({ calc: "struct.shear_wall_unit_shear", inputs: swInputs });
+    if (!swRes.ok) throw new Error(swRes.reason);
+    ctx.report("Shear wall unit shear", {
+      total_length_ft: readVal(swRes.run, "total_length"),
+      unit_shear_plf: readVal(swRes.run, "unit_shear"),
+      max_hold_down_tension_kip: readVal(swRes.run, "max_hold_down_tension"),
+      governing_segment: readVal(swRes.run, "governing_segment"),
+      max_shear_utilization: readVal(swRes.run, "max_shear_utilization"),
+      max_hold_down_utilization: readVal(swRes.run, "max_hold_down_utilization"),
+    });
+
+    // Place live blocks on a new sheet.
+    const sheet = documents.sheet(ctx, { number: params.sheet, name: "LATERAL WIND, DIAPHRAGM & SHEAR WALL" });
+    documents.placeCalcBlock(ctx, sheet, "struct.asce7_wind_mwfrs_directional", { x: units.mm(20), y: units.mm(20) }, {
+      title: "WIND MWFRS PRESSURES (SYNTHETIC)",
+      textSize: units.mm(1.6),
+      options: {
+        mark: "Synthetic 30 ft building",
+        v_mph: windInputs.v_mph.value, v_mph_source: windInputs.v_mph.source,
+        kd: windInputs.kd.value, kd_source: windInputs.kd.source,
+        kzt: windInputs.kzt.value, kzt_source: windInputs.kzt.source,
+        ke: windInputs.ke.value, ke_source: windInputs.ke.source,
+        kh: windInputs.kh.value, kh_source: windInputs.kh.source,
+        g: windInputs.g.value, g_source: windInputs.g.source,
+        gcpi: windInputs.gcpi.value, gcpi_source: windInputs.gcpi.source,
+        ...Object.fromEntries(windSurfaces.map((s, idx) => [`surface_${idx + 1}`, JSON.stringify(s)])),
+      },
+    });
+    documents.placeCalcBlock(ctx, sheet, "struct.diaphragm_shear", { x: units.mm(20), y: units.mm(155) }, {
+      title: "DIAPHRAGM SHEAR (SYNTHETIC)",
+      textSize: units.mm(1.6),
+      options: {
+        mark: "Synthetic 60x30 ft diaphragm",
+        w_plf: diagInputs.w_plf, span_ft: diagInputs.span_ft, depth_ft: diagInputs.depth_ft,
+        v_cap_plf: diagInputs.v_cap_plf.value, v_cap_plf_source: diagInputs.v_cap_plf.source,
+        load_basis: diagInputs.load_basis,
+      },
+    });
+    documents.placeCalcBlock(ctx, sheet, "struct.shear_wall_unit_shear", { x: units.mm(195), y: units.mm(155) }, {
+      title: "SHEAR WALL UNIT SHEAR (SYNTHETIC)",
+      textSize: units.mm(1.6),
+      options: {
+        mark: "Synthetic Grid Line A",
+        story_shear_kip: swInputs.story_shear_kip,
+        dead_load_factor: swInputs.dead_load_factor.value, dead_load_factor_source: swInputs.dead_load_factor.source,
+        unit_shear_cap_plf: swInputs.unit_shear_cap_plf.value, unit_shear_cap_plf_source: swInputs.unit_shear_cap_plf.source,
+        hold_down_cap_kip: swInputs.hold_down_cap_kip.value, hold_down_cap_kip_source: swInputs.hold_down_cap_kip.source,
+        load_basis: swInputs.load_basis,
+        ...Object.fromEntries(swSegments.map((s, idx) => [`segment_${idx + 1}`, JSON.stringify(s)])),
+      },
+    });
+  },
+});
+```
+
 ## Geotechnical bearing capacity, consolidation and immediate settlement
 
 Read-only: runs struct.geo_bearing_capacity_general (Vesic/Meyerhof with water table adjustment), struct.geo_consolidation_settlement (1D Terzaghi primary consolidation across layered OC/NC clay) and struct.geo_immediate_settlement (elastic half-space settlement) via ctx.calc on synthetic soil inputs carrying explicit sources, and shows null + 'Not checked' warnings when optional demand/allowable inputs are omitted.
@@ -61582,6 +61767,61 @@ export default defineScript({
     ctx.report("Printed 3D views", { whole, cut, floor, roof, ceiling, underFloor, underHole });
     ctx.note({ publicNote: "Two printed 3D views of a two-storey building whose floor, roof and ceiling print as solids." });
     ctx.label("Printed 3D floors, roof and ceiling");
+  },
+});
+```
+
+## See whose work each linked object is
+
+Lists every object of the linked IFC files under the disciplines it belongs to, counted by discipline, then the plumbing ones by name with what the file said of them: class, type's class, subtype and systems. An object the file doesn't tell of is listed under every discipline. Showcase G-964 tabulates a small services file read this way. Makes no edits; with no linked IFC it says so.
+
+Run it: `npm run example -- linked-objects-by-trade`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/linked-objects-by-trade.ts`](../../packages/bim-script/examples/linked-objects-by-trade.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Run with npm run example -- linked-objects-by-trade
+ *
+ * Whose work is each object of a linked IFC file?
+ *
+ * A file rarely says so outright. MutinyBIM reads it from the object's IFC
+ * class, its type's class (an older file calls a light only a "flow terminal",
+ * and its type a light fixture), its subtype and the systems it is in. An
+ * object can be several disciplines' work: a floor is the architect's and the
+ * structural engineer's. One the file doesn't tell of is everyone's, so asking
+ * for a discipline never hides an object nobody could place.
+ *
+ * The script counts the linked objects of each discipline, then lists the
+ * plumbing ones with what the file said of them. Showcase sheet G-964 shows a
+ * small services file read this way. With no linked IFC it says so and stops.
+ */
+import { defineScript } from "@permitzip/bim-script";
+
+const DISCIPLINE = "plumbing";
+
+export default defineScript({
+  kind: "layout",
+  reads: { linked: true },
+  parameters: {},
+  run(ctx) {
+    const linked = ctx.model.linkedElements();
+    if (linked.length === 0) {
+      ctx.report("Linked objects by discipline", "No linked IFC is loaded. Link a file and run it again.");
+      return;
+    }
+    // An object of two disciplines is counted under both; "all" is what the file doesn't tell of.
+    const counts: Record<string, number> = {};
+    for (const object of linked) for (const id of object.disciplines) counts[id] = (counts[id] ?? 0) + 1;
+    ctx.report("Linked objects by discipline", counts);
+
+    ctx.report(`Linked objects for ${DISCIPLINE}`, ctx.model.linkedElements({ discipline: DISCIPLINE }).map((object) => ({
+      name: object.name,
+      ifcClass: object.ifcClass,
+      typeClass: object.typeClass ?? null,
+      predefinedType: object.predefinedType ?? null,
+      systems: object.systems ?? [],
+      disciplines: object.disciplines,
+    })));
   },
 });
 ```

@@ -3,7 +3,7 @@ import { branchWireSettingsCommand, branchWireSettingsSchema, readBranchWireSett
 import { branchWireForVoltageDrop } from "./circuiting/branch-wire";
 import { electricalLinkDesign } from "./catalog/feeder-types";
 import { deviceSupplyLink, SUPPLY_FROM_HOST_KEY } from "./connections/host-supply";
-import { DEMAND_FACT_NAME, DEMAND_PROFILE_LIMITS, DemandProfileError, NEC_EDITIONS, NEC_LIGHTING_OCCUPANCIES, PERMITZIP_DESIGN_CRITERIA, necCite, necDwellingOptionalProfile, necEdition, noTablesForCode, notTheRecordedCode, resolveNecEdition, type LightingOccupancy, type StoredDemandProfile, type NecEdition } from "@permitzip/bim-calc";
+import { DEMAND_FACT_NAME, DEMAND_PROFILE_LIMITS, DemandProfileError, NEC_EDITIONS, NEC_LIGHTING_OCCUPANCIES, PERMITZIP_DESIGN_CRITERIA, necCite, necDwellingOptionalProfile, necDwellingStandardProfile, necEdition, noTablesForCode, notTheRecordedCode, resolveNecEdition, type LightingOccupancy, type StoredDemandProfile, type NecEdition } from "@permitzip/bim-calc";
 import { CONDUIT_TYPES, QUANTITIES, QUANTITY_KEYS, bagSummary, connectionTypeSummary, connectionTypes, elementsOfKind, linkAdapterId, linkServing, serviceLinkName, type ElementId, type ModelState } from "@permitzip/bim-kernel";
 import type { PackReadScope } from "@permitzip/bim-kernel/packs";
 import { circuitTemplateOf, circuitTemplates } from "./catalog/circuit-templates";
@@ -66,10 +66,10 @@ const noPanel = (elements: Elements, key: string) => ({ refused: `No panel "${ke
 const edition = z.enum(NEC_EDITIONS).optional().describe("NEC edition for demand factors; absent: model code_of_record.electrical, else jurisdiction adoption, else connected load only. Without a verified NEC basis, the default is connected loads. A reasoned panel profile is shown as an advisory comparison.");
 
 const occupancy = z.enum(NEC_LIGHTING_OCCUPANCIES as [LightingOccupancy, ...LightingOccupancy[]]).optional().describe("Occupancy for the general lighting demand table; absent: all other occupancies (100%).");
-const method = z.enum(NEC_DEMAND_METHODS).optional().describe("standard (default): Article 220 Part III by load class. dwelling_optional: the optional method for one dwelling unit (not compared with the code book; every result says so).");
+const method = z.enum(NEC_DEMAND_METHODS).optional().describe("standard (default): Article 220 Part III by load class. dwelling_standard: Article 220 Part III dwelling method (220.52-220.55; unverified, every result says so). dwelling_optional: optional method for one dwelling unit (220.82; unverified, every result says so).");
 
 const profile = z.union([z.string().min(1).max(80), z.record(z.string(), z.unknown())]).optional().describe("A demand profile to calculate under instead of a registered method: the name of one saved in the model (a demand_profile catalog record), or the profile itself: a whole profile (schema 2: loadUnit VA, lines, citations), or one derived from a registered profile ({ id, label, version, base: \"nec-2023\", overrides: [{ line, rule, reason }] }). Checked before use; refused in words when it can't be evaluated. See bim_script_reference({ topic: \"demand profiles\" }).");
-const facts = z.record(z.string().regex(DEMAND_FACT_NAME).max(DEMAND_PROFILE_LIMITS.key), z.number().nonnegative()).optional().describe("Facts about the node that the profile declares, each in the profile's unit for it: { floor_area: 250, small_appliance_circuits: 3 }. Only with a profile, or with method dwelling_optional.");
+const facts = z.record(z.string().regex(DEMAND_FACT_NAME).max(DEMAND_PROFILE_LIMITS.key), z.number().nonnegative()).optional().describe("Facts about the node that the profile declares, each in the profile's unit for it: { floor_area: 250, small_appliance_circuits: 3 }. Only with a profile, or with method dwelling_standard or dwelling_optional.");
 
 /** Which rule set of the resolved edition a read runs under: a registered one by occupancy and method, or a profile given with the read. */
 export interface ElectricalDemandChoice {
@@ -99,7 +99,8 @@ function rulesForChoice(model: Pick<ModelState, "elements">, nec: NecEdition, ch
     return electricalRulesForProfile(nec, entry.profile, { ...given, ...(entry.facts ? { savedFacts: entry.facts } : {}), project: saved.filter((e) => e !== entry).map((e) => e.profile) });
   }
   if (!given.facts) return necRulesFor(nec, choice);
-  if (choice.method !== "dwelling_optional") throw new DemandProfileError("The standard method reads no facts. Use method \"dwelling_optional\", or give a profile that declares the facts it reads.");
+  if (choice.method === "dwelling_standard") return profileElectricalRules(nec, necDwellingStandardProfile(nec), given);
+  if (choice.method !== "dwelling_optional") throw new DemandProfileError("The standard method reads no facts. Use method \"dwelling_standard\" or \"dwelling_optional\", or give a profile that declares the facts it reads.");
   return profileElectricalRules(nec, necDwellingOptionalProfile(nec), given);
 }
 

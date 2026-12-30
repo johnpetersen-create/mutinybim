@@ -1,7 +1,7 @@
 export { ifcOccurrenceKind, isLinkedSpace, linkedIfcKind, linkedServiceKind, summarizeLinkedModels, type IfcOccurrence, type LinkedModelSummary, type LinkedServiceKind } from "./linked-models";
 export { SURFACE_FACE_POINT, SURFACE_FACE_ROLES, KERNEL_SURFACE_FACE_ROWS, elementLevel, faceExtent, faceHoldsUp, surfaceFaceKinds, surfaceFaceRow, surfaceFaceRowProblems, type FacePair, type SurfaceFaceRole, type SurfaceFaceRow } from "./faces";
 export { linkedFacesUsable, linkedTopAt } from "./linked-roofs";
-export { linkedBodyBounds, highestRoofAt, highestRoofTopAt, structureAboveAt, surfacesAt, type HighestRoof, type LinkedStraightBody, type LinkedSurfaceElement, type LinkedSurfaceSource, type RoofTopAt, type StructureAbove, type SurfaceAt, type SurfaceOrigin, type SurfaceRole, type SurfacesAtResult, type SurfacesTarget } from "./surfaces-at";
+export { linkedBodyBounds, highestRoofAt, highestRoofTopAt, structureAboveAt, surfacesAt, type HighestRoof, type LinkedStraightBody, type LinkedSurfaceElement, type LinkedSurfaceSource, type LinkedSystem, type RoofTopAt, type StructureAbove, type SurfaceAt, type SurfaceOrigin, type SurfaceRole, type SurfacesAtResult, type SurfacesTarget } from "./surfaces-at";
 export { structureUndersideFlat, wallHeadMaterial, wallHeadStations, type WallHeadStation } from "./wall-head-gap";
 export {
   extractLinkedOpenings,

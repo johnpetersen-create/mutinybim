@@ -72,6 +72,15 @@ export function linkedBodyBounds({ box, straight }: Pick<LinkedSurfaceElement, "
   ];
 }
 
+/** A system of a linked file, as the file states it. */
+export interface LinkedSystem {
+  readonly name?: string;
+  /** Its `IfcDistributionSystem` predefined type. NOTDEFINED and USERDEFINED say nothing and are left out. */
+  readonly predefinedType?: string;
+  /** The author's or exporter's own word for its kind. */
+  readonly objectType?: string;
+}
+
 /** A linked model's element as the host indexes it (bim-lint `LinkedElement` fits as is). */
 export interface LinkedSurfaceElement {
   readonly globalId: string;
@@ -97,6 +106,14 @@ export interface LinkedSurfaceElement {
   readonly number?: string;
   /** The occurrence's type as the file names it (an IfcWallType's Name). */
   readonly typeName?: string;
+  /** Its type's class (`IFCPUMPTYPE`), where that isn't only its own class again. */
+  readonly typeClass?: string;
+  /** Its predefined type, its own or else its type's. NOTDEFINED and USERDEFINED say nothing and are left out. */
+  readonly predefinedType?: string;
+  /** The systems the file puts it in, as the file calls them. */
+  readonly systems?: readonly LinkedSystem[];
+  /** The systems Revit's own properties put it in, for when `systems` don't tell. */
+  readonly revitSystems?: readonly LinkedSystem[];
   /** IsExternal from the element's common property set (its own, else its type's). */
   readonly isExternal?: boolean;
   /** ThermalTransmittance as the file states it, W/(m²·K), the unit IFC gives the measure. */

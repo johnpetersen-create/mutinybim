@@ -139,7 +139,7 @@ test("the hosted index passes the script slice's limits, and nothing unlisted cr
   const source = await sourceOf(today);
   const parsed = modelSliceSchema.shape.linkedSources.parse([source]);
   expect(parsed).toEqual([source]);
-  const allowed = new Set(["globalId", "name", "ifcClass", "kind", "box", "trianglesMm", "footprint", "footprintSource", "footprintHoles", "number", "typeName", "storey", "isExternal", "uValueWPerM2K", "shgc", "hostGlobalId", "occupancyType", "occupants"]);
+  const allowed = new Set(["globalId", "name", "ifcClass", "kind", "box", "trianglesMm", "footprint", "footprintSource", "footprintHoles", "number", "typeName", "storey", "isExternal", "uValueWPerM2K", "shgc", "hostGlobalId", "occupancyType", "occupants", "typeClass", "predefinedType", "systems", "revitSystems"]);
   for (const element of source.elements) for (const key of Object.keys(element)) expect(allowed.has(key)).toBe(true);
   // The fixture's other property (LoadBearing) and set names never reach a script.
   expect(JSON.stringify(source)).not.toMatch(/LoadBearing|Pset_|Reference/);

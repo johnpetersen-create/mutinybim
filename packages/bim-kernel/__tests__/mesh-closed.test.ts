@@ -7,7 +7,7 @@
  * Fails on the previous code, which went by corner numbers: every beam or column with its own outline, and every
  * class body made of several, was an open sheet.
  */
-import { beamSectionMesh, columnSectionPlan, uprightSectionMesh, type Beam, type Column } from "../src";
+import { closedTriangleMeshVolumeM3, signedClosedTriangleMeshVolumeM3, beamSectionMesh, columnSectionPlan, uprightSectionMesh, type Beam, type Column } from "../src";
 import { meshEdges, meshIsClosed, type WorldMesh } from "../src/drawing/mesh-projection";
 import { planProjector, projectSolidFaces } from "../src/drawing/projection";
 import { elementSolid } from "../src/drawing/solids";
@@ -97,4 +97,19 @@ describe("a mesh with an inside", () => {
       expect(faces.every((f) => f.poly.every((q) => Math.abs(q.near - 1200) < 1e-6))).toBe(true);
     }
   });
+});
+
+it("checks opposite mesh edges including subdivided seams only when requested", () => {
+  // The origin-to-X edge is split at 500 mm on one face of a 1 m tetrahedron.
+  const points = [0, 0, 0, 1000, 0, 0, 0, 1000, 0, 0, 0, 1000, 500, 0, 0];
+  const split = [0, 2, 4, 4, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3];
+  const whole = [0, 2, 1, ...split.slice(6)];
+  expect(closedTriangleMeshVolumeM3(points, whole)).toBeCloseTo(1 / 6);
+  expect(closedTriangleMeshVolumeM3(points, split)).toBeUndefined();
+  expect(signedClosedTriangleMeshVolumeM3(points, split, true)).toBeCloseTo(1 / 6);
+  expect(signedClosedTriangleMeshVolumeM3(points, [...split].reverse(), true)).toBeCloseTo(-1 / 6);
+  expect(signedClosedTriangleMeshVolumeM3(points, split.slice(3), true)).toBeUndefined();
+  expect(signedClosedTriangleMeshVolumeM3(points, [...split, 0, 2, 4], true)).toBeUndefined();
+  points[13] = 0.01;
+  expect(signedClosedTriangleMeshVolumeM3(points, split, true)).toBeUndefined();
 });

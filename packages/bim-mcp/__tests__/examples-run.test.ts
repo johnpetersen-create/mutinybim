@@ -3318,6 +3318,21 @@ export default defineScript({
     expect(svg).toContain("SETS CS");
   }, 120_000);
 
+  it("lateral-wind-diaphragm-shearwall runs wind MWFRS, diaphragm shear and shear wall calcs and places live blocks", async () => {
+    const result = await run("lateral-wind-diaphragm-shearwall");
+    expect(result.report).toEqual([
+      { label: "Wind MWFRS directional (ASCE 7-22 Ch. 27)", value: { qh_psf: 23.7, internal_pressure_psf: 3.63, max_positive_psf: 17.32, max_suction_psf: -19.04, governing_surface: "Roof (+GCpi)" } },
+      { label: "Diaphragm shear", value: { end_reaction_kip: 12, unit_shear_plf: 400, max_moment_kip_ft: 180, chord_force_kip: 6, shear_utilization: 0.8, chord_utilization: null, warnings: [expect.stringMatching(/^Not checked: Chord capacity/)] } },
+      { label: "Shear wall unit shear", value: { total_length_ft: 24, unit_shear_plf: 500, max_hold_down_tension_kip: 3.8, governing_segment: "SW-1", max_shear_utilization: 0.833, max_hold_down_utilization: 0.76 } },
+    ]);
+    const sheet = ofKind(result.model, "sheet").find((s) => field<string>(s, "number") === "S-792");
+    expect(sheet).toBeDefined();
+    const svg = sceneToSvg(buildSheetSceneFor(result.model, sheet!.id, { projectName: "Example" })).replace(/\u00a0/g, " ");
+    expect(svg.toUpperCase()).toContain("-19.04 (+GCPI)");
+    expect(svg).toContain("0.800");
+    expect(svg).toContain("3.80");
+  }, 120_000);
+
   it("geotech-bearing-settlement runs read-only and returns hand-verified bearing capacity and settlement values", async () => {
     const result = await run("geotech-bearing-settlement");
     expect(result.steps).toBe(0);

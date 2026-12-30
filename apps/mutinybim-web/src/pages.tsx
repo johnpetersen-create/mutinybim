@@ -2177,8 +2177,51 @@ export function messagePage(config: WebConfig, user: UserRow | null, title: stri
   );
 }
 
+function ShowcaseCover({ item, url, covers }: { item: Release; url: string; covers: readonly ModelFile[] }) {
+  const renders = covers.filter(f => f.revision === item.revision);
+  return <section aria-label={`Showcase cover for ${item.title}`} data-cover={`${url}/${item.id}/cover`}
+    data-version={item.coverVersion ?? "original"} data-link={item.link ?? "private"}
+    className="grid items-start gap-4 border-y border-(--mutiny-border) py-4 md:grid-cols-2">
+    <div>
+      <figure data-current="">
+        {item.hasPoster && <img src={`/showcase-preview/${item.id}/poster`} alt={`Saved cover for ${item.title}`}
+          loading="lazy" className="aspect-video w-full rounded-(--mutiny-radius) bg-(--mutiny-canvas) object-contain" />}
+        <figcaption className="mt-1 text-xs text-(--mutiny-muted)">
+          {item.customCover ? "Custom cover" : item.hasPoster ? "Automatic cover" : "No cover yet"}
+        </figcaption>
+      </figure>
+      <div data-preview="" className="[&>*]:aspect-video [&>*]:w-full [&>*]:rounded-(--mutiny-radius) [&>*]:bg-(--mutiny-canvas) [&>*]:object-contain" />
+      <p role="status" className="mt-1 text-sm data-[error]:text-(--mutiny-danger)" />
+    </div>
+    <div className="flex min-w-0 flex-col gap-3">
+      <Field>
+        <Label htmlFor={`image-${item.id}`}>Showcase cover</Label>
+        <Input id={`image-${item.id}`} type="file" accept="image/jpeg,image/png,image/webp" />
+        <FieldHint>JPG, PNG or WebP up to 20 MB. Check the 16:9 crop before saving.</FieldHint>
+      </Field>
+      {renders.length > 0 && <Field>
+        <Label htmlFor={`render-${item.id}`}>Or use a render from revision {item.revision}</Label>
+        <NativeSelect id={`render-${item.id}`} defaultValue="">
+          <option value="">Choose a render</option>
+          {renders.map(f => <option key={f.id} value={f.id}>{f.name} · {f.created_at}</option>)}
+        </NativeSelect>
+      </Field>}
+      {item.link
+        ? <strong>This release is public. Saving changes the cover everywhere immediately. Only share images you have permission to publish.</strong>
+        : <FieldHint>Save your cover before publishing. It stays private until you make this release public.</FieldHint>}
+      <div className="flex flex-wrap gap-2">
+        <Button type="button" data-save="" disabled>{item.link ? "Save public cover" : "Save cover"}</Button>
+        <Button type="button" data-cancel="" variant="ghost" hidden>Cancel</Button>
+        {(item.customCover || !item.hasPoster) && <Button type="button" data-auto="" variant="outline">
+          {item.customCover ? "Restore automatic cover" : "Generate automatic cover"}
+        </Button>}
+      </div>
+    </div>
+  </section>;
+}
+
 export function releasesPage(config: WebConfig, user: UserRow, model: ModelRow, revision: number,
-  files: readonly ModelFile[], groups: Directory["groups"], items: readonly Release[]): string {
+  files: readonly ModelFile[], groups: Directory["groups"], items: readonly Release[], covers: readonly ModelFile[] = []): string {
   const url = `/models/${model.id}/releases`;
   return page(<>
     <PageTitle lede="Later edits stay private. Withdraw a link to stop new visits. Anyone with a public link can keep a copy.">
@@ -2224,6 +2267,7 @@ export function releasesPage(config: WebConfig, user: UserRow, model: ModelRow, 
           <CardDescription>{item.link ? "Public link" : "Private snapshot"}{item.listed ? " · Mutiny showcase" : ""}{item.portfolio ? " · Company portfolio" : ""}</CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-3">
+          <ShowcaseCover item={item} url={url} covers={covers} />
           {item.company && <strong>{item.company} {item.slug}</strong>}
           <p>{item.description}</p>
           <p>{item.fileName ? "PDF included · " + item.fileName : "No drawings"}</p>
@@ -2239,7 +2283,7 @@ export function releasesPage(config: WebConfig, user: UserRow, model: ModelRow, 
             </> : <>
               <label><input type="checkbox" name="listed" value="yes" /> List on the Mutiny BIM homepage</label>
               {item.organization && <label><input type="checkbox" name="portfolio" value="yes" /> List in the public {item.company} portfolio feed</label>}
-              <label><input type="checkbox" name="consent" value="yes" required /> I have permission to share this walk and any attached PDF with everyone.</label>
+              <label><input type="checkbox" name="consent" value="yes" required /> I have permission to share this walk, its cover and any attached PDF with everyone.</label>
               <Button type="submit" name="action" value="publish">Make public and get embed code</Button>
               <Button type="submit" name="action" value="discard" variant="ghost" formNoValidate>Delete private snapshot</Button>
             </>}
@@ -2248,5 +2292,6 @@ export function releasesPage(config: WebConfig, user: UserRow, model: ModelRow, 
       </Card>;
     })}
     <a href={`/models/${model.id}/share`}>Back to sharing</a>
-  </>, { title: "Showcase releases", user: frameUser(user), quote: config.quote, flash: null });
+  </>, { title: "Showcase releases", user: frameUser(user), quote: config.quote, flash: null,
+    scripts: items.length ? ["/static/showcase-cover.js"] : [] });
 }

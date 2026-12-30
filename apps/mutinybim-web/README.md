@@ -614,18 +614,34 @@ email you can create an organization and paste up to 30 email addresses at
 once. People join from My models using the invited, confirmed email address.
 They have seven days to accept. With email off, tell them to check My models.
 
-Open **Permissions** next to a member to delegate any combination of these tasks.
+In **Roles and permissions**, everyone can compare the four roles. A confirmed
+owner can change the checkboxes and save for current and future members.
+Each organization has its own settings. The owner always has full access.
 
-- **Invite people** includes viewing pending addresses and cancelling invitations.
-  Losing this permission cancels outstanding invitations sent by that person.
-- **Remove ordinary members** applies only to members without delegated powers.
-  Selecting just this permission and invitations gives the existing manager role.
-- **Manage delegated model shares** applies only to the shares described below.
+| Permission | Admin by default | Manager by default | Member by default |
+| --- | --- | --- | --- |
+| Invite people and cancel invitations | Yes | Yes | No |
+| Remove members | Yes | Yes | No |
+| Manage delegated model shares | Yes | No | No |
+| Publish showcases for the organization | No | Yes | No |
 
-The organization owner can also choose **Make admin**. Admins have all three
-powers and may assign individual permissions or remove non-admin members.
-Only the owner can appoint, demote or remove an admin. Returning an admin to
-ordinary membership clears all permissions. Leaving clears delegated rights.
+Only the owner appoints, demotes or removes admins. Owners and admins manage
+other role assignments and the organization library. With removal enabled,
+admins can remove non-admins. Others with removal can remove ordinary members
+without extra permissions. Losing invitation rights cancels pending invitations
+sent by that person.
+
+Open **Permissions** beside a name to assign a role. Applying a role clears
+individual extras. Members can have extra invitation, removal and delegated
+sharing permissions. Extras survive role policy edits. Giving someone both
+invitation and removal access here never makes them a manager.
+
+The publish checkbox covers models the person owns and shares with this
+organization. It does not publish anything by itself. Turning it off hides
+existing releases, including direct embeds. Re-enabling it can restore them.
+Withdraw a release to retire its link permanently. Until the first policy
+save, an existing manager who also holds admin rights keeps publishing.
+Check the admin publishing box before saving to retain it for admins.
 
 In **New model**, leave **Only me** selected for a personal model, or select
 an organization and its access level. On an existing model, use **Share** to
@@ -636,21 +652,22 @@ Leaving removes only the access you got that way. Models you shared with the
 organization remain shared until you stop sharing them.
 
 To let someone else adjust an existing organization share, the model owner
-chooses **Share → Delegate sharing** for that organization. Its owner, admins
-and sharing delegates can then use **Organizations → Delegated model shares**
+chooses **Share → Delegate sharing** for that organization. Its owner and people with
+permission to manage delegated shares can then use **Organizations → Delegated model shares**
 to allow editing, limit everyone to viewing, or stop the share. These controls
 apply to current and future members. **Revoke delegation** keeps current model
 access in place. Stopping the share, leaving the organization as model owner,
 or transferring the model ends the delegation. Private models stay private.
 
-See the [owner’s permission controls](docs/organization-permissions-light.png)
-and [a delegate’s sharing controls](docs/organization-delegation-dark.png).
+See the [owner’s role settings](docs/organization-roles-light.png),
+[an admin’s view](docs/organization-roles-dark.png) and
+[a delegate’s sharing controls](docs/organization-delegation-dark.png).
 
-Each organization uses one team roster. For Supabase, apply
-`20261229000000_organizations.sql` and then
-`20261229220000_organization_permissions.sql` before updating the web server. SQLite
-upgrades on startup. Run `db/tests/organizations.sql` on a disposable
-PostgreSQL database after the migrations.
+Each organization uses one team roster. Apply Supabase migrations in order
+through `20261231010000_organization_role_settings.sql`. Replace all web
+readers before saving a policy. Older readers ignore custom publishing rules.
+SQLite upgrades on startup. Run `db/tests/organizations.sql` and
+`db/tests/organization-role-settings.sql` on a disposable PostgreSQL database.
 
 Run the access matrix with `npm test -- --runInBand --runTestsByPath apps/mutinybim-web/__tests__/team-access.test.ts`.
 To exercise the same cases on a migrated disposable PostgREST stack, set
@@ -1944,8 +1961,37 @@ Use **My models → Share → Manage releases** as the confirmed owner. Save a p
 
 Use `rendering.showcaseSnapshot(ctx)` with `reads: { all: true }` to inspect the private guest projection and missing assets in a script. The example `showcase-snapshot` reports counts. The host rebuilds from the saved revision and accepts no scene bytes from a script. Choose a starting room with `rendering.walkthroughPreset(ctx, { id: "guest-start", roomId })`.
 
-For the connected assistant workflow, use [showcase-release](../../docs/CONNECT-AN-AGENT.md#publish-a-read-only-walkthrough-from-hosted-main). The owner can inspect status and approve saving, publishing or withdrawing one release at a time through the hosted script API.
+In **Manage releases**, find the saved release and select a JPG, PNG or WebP
+(up to 20 MB) under **Showcase cover**. A screenshot from Walk works too.
+Or select a saved PNG render or exported view from the same Main revision.
+Review the 16:9 crop before saving. Uploads send only the visible 960 × 540
+pixels, without the source file or its metadata. Keep private details out of
+the picture. A private cover stays private. **Save public cover** changes
+the image at the existing link and in the selected galleries on their next
+load, without replacing the walk or drawings.
 
-An unlisted public link works for anyone who has it. Copy the iframe into an HTTPS page. The Mutiny gallery and the organization portfolio are separate opt-ins. Company credit requires a current owner or manager of a shared organization. A portfolio site can fetch `/api/showcases?organization=<organization UUID>` without credentials and optionally pass a project slug in `slug`. The general gallery uses `/api/showcases`. Both return at most 24 releases, newest first. Build links from the app origin and `/showcase/<id>`. Check authority by organization ID, never by name. Withdrawal retires the URL, including its PDF and shape routes. It cannot recall downloaded copies.
+Use **Generate automatic cover** for an older release without a picture.
+**Restore automatic cover** removes a custom image and attempts to render
+the pinned guest model again. If the scene cannot be rendered the release
+will have no image. After changing a private cover, refresh the release ID
+before publishing. An earlier approval no longer applies to the new picture.
+
+For the connected assistant workflow, use [showcase-release](../../docs/CONNECT-AN-AGENT.md#publish-a-read-only-walkthrough-from-hosted-main). The owner can inspect status and approve saving, changing a cover, publishing or withdrawing one release at a time through the hosted script API.
+
+For a gallery, load one active walkthrough in a lazy iframe. Switch its
+source when a visitor picks another project. When a feed row includes
+`hasPoster: true`, use `/showcase/<id>/poster` for the thumbnail. The viewer
+also shows that image while the 3D model loads. Use the URL directly so the
+server can recheck publication on each request. Avoid image caches and proxies
+that would keep a withdrawn preview online.
+
+New private snapshots can include a 720 × 450 PNG rendered from geometry
+in the saved guest copy. This never reads the latest editor thumbnail.
+The image counts toward snapshot storage and follows the same public link
+and organization checks as the walk. Legacy releases, unsupported scenes
+and snapshots that exceed the rendering budget can omit the image. Their
+walkthroughs still work. There is no need to grant access to the source model.
+
+An unlisted public link works for anyone who has it. Copy the iframe into an HTTPS page. The Mutiny gallery and the organization portfolio are separate opt-ins. Company credit requires a current member with showcase publishing permission and a model share to that organization. A portfolio site can fetch `/api/showcases?organization=<organization UUID>` without credentials and optionally pass a project slug in `slug`. The general gallery uses `/api/showcases`. Both return at most 24 releases, newest first. Build links from the app origin and `/showcase/<id>`. Check authority by organization ID, never by name. Withdrawal retires the URL, including its PDF and shape routes. It cannot recall downloaded copies.
 
 Back up `showcases.sqlite` on the same persistent volume as the single web authority. It holds immutable compressed guest scenes and their shape bytes. The chosen PDF remains in the existing file store, pinned by file ID, revision and content hash. The limits are 32 snapshots and 256 MiB per owner, 64 MiB per walk with shapes, 96 MiB of raw scene JSON and 1 GiB of snapshot payload per installation. Replicated hosts need shared release storage before enabling these routes.

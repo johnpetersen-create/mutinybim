@@ -34,6 +34,7 @@ import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { WebSocketServer } from "ws";
 import { asRevision, branchModelId, buildSheetScene, buildSheetSceneFor, definitionTypes, demoSheetDefinition, documentIndex, elementValues, exampleRooftopUnit, executeCommand, isBranchId, isPartialApplySelection, parseBranchModelId, PICTURE_LIMITS, type Command, type DrawingItem, type ModelState, type RunSegment } from "@permitzip/bim-kernel";
+import { ROOT_LINEAGE_ID } from "@permitzip/bim-kernel/lineages";
 import { missingAddOnsPolicy } from "@permitzip/bim-kernel/packs";
 import { createDemoModel, createPlacedDemoModel } from "@permitzip/bim-pack-mechanical/seed";
 import { captureSnapshot, issueFromSnapshot, renderSheetPdf } from "@permitzip/bim-sheets";
@@ -744,7 +745,23 @@ async function main() {
   // Keep the standalone project's saved sets across starts, separate from other checkouts' demos.
   const drawingSetsDir = process.env.BIM_DEV_DRAWING_SETS_DIR ?? path.join(tmpdir(), "mutinybim-drawing-sets", createHash("sha256").update(root).digest("hex").slice(0, 16));
   const drawingSets = editor && !externalAuthority
-    ? (await import("./drawing-sets")).localDrawingSets(drawingSetsDir, mainModelId, (id) => models.open(id))
+    ? (await import("./drawing-sets")).localDrawingSets(
+        drawingSetsDir,
+        mainModelId,
+        (id) => models.open(id),
+        async (modelId) => {
+          const parsed = parseBranchModelId(modelId);
+          const lineageId = parsed ? parsed.branchId : ROOT_LINEAGE_ID;
+          const rows = await models.registry.rows(mainModelId);
+          const row = rows.find((r) => r.lineage.id === lineageId);
+          const versions = await models.registry.versions(modelId);
+          return {
+            lineageRole: row?.lineage.role ?? null,
+            lineageName: row?.lineage.name ?? null,
+            savedVersions: versions.map((v) => ({ name: v.name, revision: v.revision })),
+          };
+        },
+      )
     : null;
   // Linked IFC files and their 3D conversions, kept in one folder per checkout (BIM_DEV_LINKED_DIR to choose it).
   const linkedDir = process.env.BIM_DEV_LINKED_DIR ?? path.join(tmpdir(), "mutinybim-linked-models", createHash("sha256").update(root).digest("hex").slice(0, 16));

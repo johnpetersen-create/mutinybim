@@ -386,6 +386,15 @@ drag its grips to re-wrap), **Tag**, **Keynote**, **Callout**, **Tag all**,
   sheets** to restyle the title under every view on every sheet. The scale line under it follows, and
   **Arrange views** leaves room for a larger title.
 
+### Reading crowded grids in section
+
+In a section or elevation, follow each slanted leader from its bubble
+to the vertical grid line. That line marks the grid's true location.
+The four close grids on [Showcase sheet S-530](images/section-grid-heads.png)
+show how the bubbles spread apart while grids 41 and 42 stay straight.
+If the bubbles cannot all fit in one row, widen the crop or choose a
+larger drawing scale.
+
 ## Sheets
 
 Make a sheet with **Sheets › New sheet** or **+ › New sheet**, then drag

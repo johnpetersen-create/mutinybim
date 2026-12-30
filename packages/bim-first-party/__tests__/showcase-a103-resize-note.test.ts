@@ -1,7 +1,7 @@
 /** @jest-environment node */
 // SPDX-License-Identifier: Apache-2.0
 /**
- * The D102 resize note and the fire rating note on Showcase sheet A-103 print in
+ * The D102 resize, room identity and fire rating notes on Showcase sheet A-103 print in
  * clear space: off every view and schedule frame, and off everything else the
  * sheet prints.
  *
@@ -37,6 +37,7 @@ const showcase = createShowcaseDemoModel("showcase-a103-resize-note");
 
 it.each([
   ["note-a103-resize", "imperial"], ["note-a103-resize", "metric"],
+  ["note-a103-room-identity", "imperial"], ["note-a103-room-identity", "metric"],
   ["note-a103-rating-durations", "imperial"], ["note-a103-rating-durations", "metric"],
 ] as const)("%s is clear of everything else on A-103 in %s", (noteId, units) => {
   const model = showcaseInUnits(showcase, units);

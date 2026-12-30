@@ -70,7 +70,7 @@ function Workspace({ desk, port }: { desk: DeskProps; port: PullRequestPort }) {
   const sequence = useRef(0)
   const top = useRef<HTMLDivElement>(null)
   const pull = result?.pull
-  const request = useCallback(async (action: PullRequestAction, beforeRead?: () => Promise<void>, branchId?: string) => {
+  const request = useCallback(async (action: PullRequestAction, beforeRead?: () => Promise<void>, branchId?: string, reviewed?: PullRequestResult['pull']) => {
     const turn = ++sequence.current
     setBusy(true)
     setError('')
@@ -87,10 +87,16 @@ function Workspace({ desk, port }: { desk: DeskProps; port: PullRequestPort }) {
         if (existing) next = await port.request({ action: 'pullGet', id: existing.id })
       }
       if (sequence.current !== turn) return false
-      // A write returns the durable proposal. Refresh its live projection
-      // before displaying it, without retrying an already committed write.
+      // The review response includes the freshly authorized decision and checks.
+      // Reuse only immutable commit summaries for the same branch revisions.
+      // Other writes can advance the live comparison and need a fresh projection.
       let reconnecting = false
-      if (!read && next.pull && port.live) {
+      const prior = reviewed
+      if (action.action === 'pullReview' && port.live && prior?.commits && next.pull && !next.pull.outdated &&
+        prior.id === next.pull.id && prior.branchId === next.pull.branchId && prior.baseRevision === next.pull.baseRevision &&
+        prior.branchHead === next.pull.branchHead && prior.targetId === next.pull.targetId && prior.mainHead === next.pull.mainHead) {
+        next = { ...next, pull: { ...next.pull, commits: prior.commits, ...(prior.earlierCommits ? { earlierCommits: true } : {}) } }
+      } else if (!read && next.pull && port.live) {
         try {
           next = await port.request({ action: 'pullGet', id: next.pull.id, live: true })
         } catch (error) {
@@ -167,7 +173,7 @@ function Workspace({ desk, port }: { desk: DeskProps; port: PullRequestPort }) {
   }, [polling, port, pull?.id])
   const list = () => void request({ action: 'pullList' })
   const open = (id: string) => void request({ action: 'pullGet', id })
-  const save = (action: PullRequestAction) => request(action)
+  const save = (action: PullRequestAction) => request(action, undefined, undefined, pull)
   const merge = () => {
     if (!pull?.canMerge || !desk.connected || desk.saving) return
     if (port.land) {

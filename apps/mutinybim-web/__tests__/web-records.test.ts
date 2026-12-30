@@ -1,6 +1,6 @@
 /** @jest-environment node */
 // SPDX-License-Identifier: Apache-2.0
-import { mkdtemp, access, rm } from "node:fs/promises";
+import { mkdtemp, access, mkdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -20,6 +20,38 @@ const config = (dataDir: string): WebConfig => ({
 });
 beforeEach(async () => { root = await mkdtemp(path.join(os.tmpdir(), "web-records-")); });
 afterEach(async () => { await app?.close(); app = undefined; await rm(root, { recursive: true, force: true }); });
+
+test.each([true, false])("public editor files do not query the account store (verified session adapter %s)", async verified => {
+  jest.replaceProperty(process, "env", { ...process.env, MUTINYBIM_WEB_BUILD: undefined, MUTINYBIM_OPT_IN_ADDONS: undefined });
+  const out = path.join(root, "editor-build");
+  await mkdir(path.join(out, "chunks"), { recursive: true });
+  await writeFile(path.join(out, "report.json"), JSON.stringify({ builtAt: new Date().toISOString(), inputs: [] }));
+  await writeFile(path.join(out, "build.json"), "{}");
+  await writeFile(path.join(out, "app.js"), "export {}");
+  await writeFile(path.join(out, "styles.css"), "body {}");
+  await writeFile(path.join(out, "chunks/study-ABC12345.js"), "export const study = 1");
+  app = createApp(config(root), verified ? { editor: true, withVerifiedSession: (_session, action) => action() } : { editor: true });
+  await app.listen();
+  const address = app.server.address();
+  if (!address || typeof address === "string") throw new Error("Missing listener");
+  const base = `http://127.0.0.1:${address.port}`;
+  const session = jest.spyOn(app.db, "session"), user = jest.spyOn(app.db, "userBySession");
+  const cookie = "mutinybim_session=expired";
+  const get = (file: string, headers: Record<string, string> = {}) => fetch(base + file, { headers: { cookie, ...headers } });
+  const js = await get("/dist/app.js");
+  expect(await js.text()).toBe("export {}");
+  expect(js.headers.get("cache-control")).toBe("private, no-cache");
+  expect((await get("/dist/app.js", { "if-none-match": js.headers.get("etag")! })).status).toBe(304);
+  expect(await (await get("/dist/chunks/study-ABC12345.js")).text()).toBe("export const study = 1");
+  expect(await (await get("/dist/styles.css")).text()).toBe("body {}");
+  expect((await get("/assets/bim-ui/mutiny-icon.svg")).headers.get("content-type")).toContain("image/svg+xml");
+  expect(session).not.toHaveBeenCalled();
+  expect(user).not.toHaveBeenCalled();
+  // A normalized URL outside the public directory must take the regular route.
+  expect((await get("/dist/../api/projects/private/building-model")).status).toBe(401);
+  expect(user).toHaveBeenCalledTimes(1);
+  expect(session).toHaveBeenCalledTimes(verified ? 1 : 0);
+});
 
 test("an explicit records store is shared with storage and owns account requests and cleanup", async () => {
   const settings = config(path.join(root, "app"));

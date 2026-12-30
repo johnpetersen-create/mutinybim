@@ -8,6 +8,7 @@ import {
   sheetReferenceMatches,
   verifyRecordSet,
   type MlDsa87PublicKey,
+  type P384PublicKey,
   type RecordSetCheck,
   type RecordSetDraft,
   type RecordSetManifest,
@@ -97,15 +98,27 @@ export function recordSetCheck(ctx: ScriptContext, input: RecordSetCheckInput): 
 }
 
 export interface RecordSetVerifyInput {
-  /** The public keys to trust, each bound to one person. Omitted or empty: the signature reads unverifiable. */
+  /** The ML-DSA-87 public keys to trust, each bound to one person. Omitted or empty: the signature reads unverifiable. */
   readonly trustedKeys?: readonly MlDsa87PublicKey[];
+  /** Trusted interim P-384 public keys, used when verifying an `es384` envelope paired with an `ml-dsa-87` counter-signature. */
+  readonly trustedInterimKeys?: readonly P384PublicKey[];
+  /** Trusted ML-DSA-87 counter-signing public keys (defaults to `trustedKeys` when omitted). */
+  readonly trustedCounterSignKeys?: readonly MlDsa87PublicKey[];
 }
+
+const VERIFY_KEYS = new Set(["trustedKeys", "trustedInterimKeys", "trustedCounterSignKeys"]);
 
 /** `documents.verifyRecordSet`: signed, unsigned, broken (with the pages that changed) or unverifiable. Needs no model. */
 export async function verifyRecordSetRead(manifest: unknown, pdfDigests: unknown, envelope: unknown, options: RecordSetVerifyInput = {}): Promise<RecordSetCheck> {
-  if (options === null || typeof options !== "object") throw new ScriptRunError("documents.verifyRecordSet: options must be an object ({ trustedKeys }).");
-  const unknown = Object.keys(options).filter((k) => k !== "trustedKeys");
-  if (unknown.length > 0) throw new ScriptRunError(`documents.verifyRecordSet: ${unknown.join(", ")} isn't an option; use trustedKeys.`);
+  if (options === null || typeof options !== "object") throw new ScriptRunError("documents.verifyRecordSet: options must be an object ({ trustedKeys, trustedInterimKeys, trustedCounterSignKeys }).");
+  const unknown = Object.keys(options).filter((k) => !VERIFY_KEYS.has(k));
+  if (unknown.length > 0) throw new ScriptRunError(`documents.verifyRecordSet: ${unknown.join(", ")} isn't an option; use trustedKeys, trustedInterimKeys or trustedCounterSignKeys.`);
   if (options.trustedKeys !== undefined && !Array.isArray(options.trustedKeys)) throw new ScriptRunError("documents.verifyRecordSet: trustedKeys must be a list of { subject, keyId, publicKey }.");
-  return verifyRecordSet(manifest, pdfDigests, envelope ?? null, { ...(options.trustedKeys ? { trustedKeys: options.trustedKeys } : {}) });
+  if (options.trustedInterimKeys !== undefined && !Array.isArray(options.trustedInterimKeys)) throw new ScriptRunError("documents.verifyRecordSet: trustedInterimKeys must be a list of { subject, keyId, publicKey }.");
+  if (options.trustedCounterSignKeys !== undefined && !Array.isArray(options.trustedCounterSignKeys)) throw new ScriptRunError("documents.verifyRecordSet: trustedCounterSignKeys must be a list of { subject, keyId, publicKey }.");
+  return verifyRecordSet(manifest, pdfDigests, envelope ?? null, {
+    ...(options.trustedKeys ? { trustedKeys: options.trustedKeys } : {}),
+    ...(options.trustedInterimKeys ? { trustedInterimKeys: options.trustedInterimKeys } : {}),
+    ...(options.trustedCounterSignKeys ? { trustedCounterSignKeys: options.trustedCounterSignKeys } : {}),
+  });
 }

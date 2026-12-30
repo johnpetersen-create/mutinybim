@@ -66,8 +66,25 @@ async function setUp(db: ReturnType<typeof openDb>, store: ModelStore) {
     mainHead: (await main.sequencer.head()).revision,
   });
   const records = () => (book as unknown as { read: () => MergeRecords }).read();
-  return { main, submit, branchFrom, send, create, records };
+  return { main, submit, branchFrom, send, create, records, book };
 }
+
+test("a cold approval computes one live comparison, even when its conflict details were evicted", async () => {
+  await inWorkshop(async ({ submit, branchFrom, create, send, book }) => {
+    const { branch, served } = await branchFrom("Option A");
+    await submit(served, { type: "create_level", levelId: "lobby", name: "Lobby", elevationMm: 3400 });
+    const { pull } = await create(branch.branchId, served);
+    if (!pull) throw new Error("Missing pull request");
+    // Eviction must neither skip the authoritative comparison nor run it twice.
+    book["mergeDetails"].clear();
+    const sides = jest.spyOn(book["sessions"].get(branch.modelId)!, "sides");
+    const action = { action: "pullReview", id: pull.id, version: pull.version, decision: "approved" } as const;
+    const result = await send(action);
+    expect(sides).toHaveBeenCalledTimes(1);
+    expect(result.pull?.reviewers.find(r => r.id === result.viewerId)?.state).toBe("approved");
+    await expect(send(action)).rejects.toMatchObject({ status: 409 });
+  });
+}, 60_000);
 
 test("a branch across many long level names opens, reopens and keeps its full suggested scope", async () => {
   await inWorkshop(async ({ main, submit, branchFrom, send, create, records }) => {

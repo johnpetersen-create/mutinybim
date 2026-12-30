@@ -410,6 +410,16 @@ function toWorld(frame: SectionFrame3d, p: Vec2, shift?: Vec3Mm): Vec3Mm {
  * This linear pass does not detect self-intersections.
  */
 export function closedTriangleMeshVolumeM3(positionsMm: ArrayLike<number>, indices: ArrayLike<number>): number | undefined {
+  const signed = signedClosedTriangleMeshVolumeM3(positionsMm, indices);
+  return signed === undefined ? undefined : Math.abs(signed);
+}
+
+/** A closed shell's signed volume, so importers can distinguish inward winding.
+ * Optionally accept a seam where opposing faces subdivide a straight edge differently.
+ * Never trust a file's closed flag or bridge a gap between nearby endpoints. */
+export function signedClosedTriangleMeshVolumeM3(
+  positionsMm: ArrayLike<number>, indices: ArrayLike<number>, splitSeams = false,
+): number | undefined {
   if (positionsMm.length % 3 || indices.length < 12 || indices.length % 3) return undefined;
   const points = new Map<string, number>();
   const ids: number[] = [];
@@ -439,9 +449,48 @@ export function closedTriangleMeshVolumeM3(positionsMm: ArrayLike<number>, indic
     if (a === undefined || b === undefined || c === undefined) return undefined;
     if (!addEdge(a, b) || !addEdge(b, c) || !addEdge(c, a)) return undefined;
   }
-  for (const balance of edges.values()) if (balance !== 0) return undefined;
-  const volume = Math.abs(signedVolumeOfCheckedTriangles(positionsMm, indices));
-  return Number.isFinite(volume) && volume > 0 ? volume : undefined;
+  const seams: [number, number][] = [];
+  for (const [key, direction] of edges) {
+    if (!direction) continue;
+    // Bound the optional repair pass on malformed, highly fragmented surfaces.
+    if (!splitSeams || seams.length >= 1024) return undefined;
+    const mid = key.indexOf(":");
+    const a = Number(key.slice(0, mid)), b = Number(key.slice(mid + 1));
+    seams.push(direction === 1 ? [a, b] : [b, a]);
+    edges.delete(key);
+  }
+  if (seams.length) {
+    const corners = new Map<number, number>();
+    for (const [a, b] of seams) {
+      corners.set(a, -1);
+      corners.set(b, -1);
+    }
+    ids.forEach((id, i) => { if (corners.has(id)) corners.set(id, 3 * i); });
+    const at = (i: number) => geometryAt(positionsMm, i);
+    for (const [a, b] of seams) {
+      const i = corners.get(a), j = corners.get(b);
+      if (i === undefined || j === undefined || i < 0 || j < 0) return undefined;
+      const x = at(i), y = at(i + 1), z = at(i + 2);
+      const dx = at(j) - x, dy = at(j + 1) - y, dz = at(j + 2) - z;
+      const length2 = dx * dx + dy * dy + dz * dz;
+      const splits: { id: number; t: number }[] = [];
+      for (const [id, p] of corners) {
+        if (id === a || id === b) continue;
+        const px = at(p) - x, py = at(p + 1) - y, pz = at(p + 2) - z;
+        const t = (dx * px + dy * py + dz * pz) / length2;
+        if (t > 0 && t < 1 && Math.hypot(px - dx * t, py - dy * t, pz - dz * t) <= 1e-6) splits.push({ id, t });
+      }
+      let prev = a;
+      for (const { id } of splits.sort((u, v) => u.t - v.t)) {
+        if (!addEdge(prev, id)) return undefined;
+        prev = id;
+      }
+      if (!addEdge(prev, b)) return undefined;
+    }
+    for (const balance of edges.values()) if (balance !== 0) return undefined;
+  }
+  const volume = signedVolumeOfCheckedTriangles(positionsMm, indices);
+  return Number.isFinite(volume) && volume !== 0 ? volume : undefined;
 }
 
 /** Absolute volume in cubic metres for an already closed triangle mesh (world mm). */
