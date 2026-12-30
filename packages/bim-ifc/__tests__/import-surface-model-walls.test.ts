@@ -246,27 +246,44 @@ describe("a brep wall of six faces whose two long faces have very many corners",
       [[0, y0, top(0)], [l, y0, top(l)], [l, y1, top(l)], [0, y1, top(0)]],
     ];
   }
-  const timed = (faces: P3[][]) => {
+  const planned = (faces: P3[][]) => {
     const f = IfcText.start();
     f.storey("Level 1", 0);
     f.product("Level 1", "IFCWALL", "Many", [0, 0, 0], f.body([brep(f, faces)], "Body", "Brep"), ".STANDARD.", { axis: [1, 0, 0] });
     const text = f.text();
-    const t0 = Date.now();
-    const plan = importIfc(text, opts);
-    return { plan, ms: Date.now() - t0 };
+    return () => importIfc(text, opts);
+  };
+  /**
+   * The plan for 12,000 corners, and how many times longer it takes than for 3,000: about 4 when time grows with the
+   * corners, about 16 when every corner is checked against every edge. The least processor time of three tries each, in
+   * turn, so neither the machine's speed nor what else it runs decides.
+   */
+  const grown = (top: (x: number) => number) => {
+    const few = planned(manyCorners(3000, top)), many = planned(manyCorners(12_000, top));
+    const spent = (run: () => unknown): number => {
+      const start = process.cpuUsage();
+      run();
+      const { user, system } = process.cpuUsage(start);
+      return user + system;
+    };
+    let [least, most] = [Infinity, Infinity];
+    for (let i = 0; i < 3; i++) {
+      least = Math.min(least, spent(few));
+      most = Math.min(most, spent(many));
+    }
+    return { plan: many(), times: most / least };
   };
 
   it("a straight sloping top split into 12,000 corners on each long face converts, in time that grows with the corners", () => {
-    const { plan, ms } = timed(manyCorners(12_000, (x) => 3000 - x / 20));
+    const { plan, times } = grown((x) => 3000 - x / 20);
     expect(classOf(plan, "arch.wall")).toMatchObject({ converted: 1, linked: [] });
     expect(profile(wallsOf(plan)[0])).toEqual([[0, 0, 3000], [6000, 0, 2700]]);
-    // Checking every corner against every edge took most of a minute here; looked up along the wall it is a moment.
-    expect(ms).toBeLessThan(5000);
+    expect(times).toBeLessThan(9);
   });
 
   it("a curved top over 12,000 corners under a flat top face doesn't close, and stays linked as quickly", () => {
-    const { plan, ms } = timed(manyCorners(12_000, (x) => 3000 - 300 * Math.sin((Math.PI * x) / 6000)));
+    const { plan, times } = grown((x) => 3000 - 300 * Math.sin((Math.PI * x) / 6000));
     expect(classOf(plan, "arch.wall")).toMatchObject({ converted: 0, linked: [{ reason: "its shape is a mesh", count: 1 }] });
-    expect(ms).toBeLessThan(5000);
+    expect(times).toBeLessThan(9);
   });
 });
