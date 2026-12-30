@@ -7,7 +7,7 @@
  *
  * Fails before the change: every such elbow stayed linked.
  */
-import { landImport, validateModel, type ModelState, type RunFitting, type RunSegment } from "@permitzip/bim-kernel";
+import { keptSetsCurrent, keptSetsOf, landImport, validateModel, type ModelState, type RunFitting, type RunSegment } from "@permitzip/bim-kernel";
 import { exportIfc, exportIfcOntoBase, importIfc } from "../src";
 import { bytesOfText, textOfBytes } from "../src/step-patch";
 import { hostModel, type IfcText } from "./i9-fixtures";
@@ -362,6 +362,48 @@ describe("a drain at its least slope, joined to such an elbow", () => {
     expect(upper).toBeUndefined();
     expect(lower?.links.start?.elementId).toBe(fitting.id);
     expect(fitting.ports.map((q) => q.link?.elementId)).toEqual([undefined, lower?.id]);
+  });
+});
+
+describe("what the file measured on it", () => {
+  const QTO = "Qto_DuctFittingBaseQuantities";
+  /** Its length and weight as quantities, a length among its properties, and a property that is no size. */
+  const measured = (e: Elbow = {}): string => {
+    const t = start();
+    const [at, r]: [P3, number] = [[1000, 0, 3000], 100];
+    const a = duct(t, "A", [0, 0, 3000], [850, 0, 3000], r);
+    const b = duct(t, "B", [1000, 150, 3000], [1000, 1000, 3000], r);
+    const f = elbow(t, at, e);
+    join(t, a.ports[1]!, f.ports[0]!);
+    join(t, f.ports[1]!, b.ports[0]!);
+    const length = t.add("IFCQUANTITYLENGTH", "'Length',$,$,235.619449,$");
+    const weight = t.add("IFCQUANTITYWEIGHT", "'GrossWeight',$,$,4.25,$");
+    const set = t.add("IFCELEMENTQUANTITY", `${t.guid()},$,'${QTO}',$,$,(#${length},#${weight})`);
+    t.add("IFCRELDEFINESBYPROPERTIES", `${t.guid()},$,$,$,(#${f.id}),#${set}`);
+    const size = t.add("IFCPROPERTYSINGLEVALUE", "'Centreline',$,IFCPOSITIVELENGTHMEASURE(235.619449),$");
+    const mark = t.add("IFCPROPERTYSINGLEVALUE", "'Reference',$,IFCLABEL('Bend 7'),$");
+    const props = t.add("IFCPROPERTYSET", `${t.guid()},$,'Tracking',$,(#${size},#${mark})`);
+    t.add("IFCRELDEFINESBYPROPERTIES", `${t.guid()},$,$,$,(#${f.id}),#${props}`);
+    return t.text();
+  };
+
+  it.each<[string, Elbow]>([
+    ["drawn at its ducts' width", {}],
+    ["drawn a little narrower than them", swept({ r: 99.6 })],
+    ["drawn with a wall", { body: (t) => [arc(t, { profile: hollow(t, 2) })] }],
+  ])("stays readable but no longer counts, and isn't written as its own: %s", (_, e) => {
+    const text = measured(e);
+    const { model } = importInto(hostModel(), text);
+    const [bend] = Object.values(model.elements).filter((x): x is RunFitting => x.kind === "run_fitting");
+    if (!bend) throw new Error("the elbow did not land");
+    expect(keptSetsOf(bend, model.elements).map((s) => s.name)).toEqual(expect.arrayContaining([QTO, "Tracking"]));
+    expect(keptSetsCurrent(bend, model.elements)).toBe(false);
+    const out = exportIfc({ model, project: { id: "test", name: "Elbow" }, timeStamp: "2026-12-29T00:00:00" }).text;
+    expect(out).not.toContain(QTO);
+    expect(out).not.toContain("'Centreline'");
+    expect(out).toContain("'Bend 7'");
+    // Onto its own file nothing changed, so the file keeps its own.
+    expect(textOfBytes(exportIfcOntoBase({ model, base: bytesOfText(text) }).bytes)).toBe(text);
   });
 });
 

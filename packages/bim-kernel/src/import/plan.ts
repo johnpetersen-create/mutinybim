@@ -892,6 +892,9 @@ export function planInScope(given: ImportSource, opts: PlanImportOptions, asDraw
         for (const run of staged.runs.values()) replace(run);
         for (const { id, movedMm } of staged.levelled) recordLevelled(levelled, id, movedMm);
         for (const [id, point] of proposal.points) acceptedPoints.set(id, point);
+        // One read from its drawn arc comes in at its runs' size and without the arc's bend radius or wall, so what
+        // the file measured on it (its length, area, weight) is of another shape: kept as history.
+        if (product.geometry.roundArc) changedBodies.add(own.id);
         if (staged.origins.length > 0) {
           // A run extended into a fitting no longer has its source quantities.
           // Keep the original sets readable, just as for a reviewed body change.
