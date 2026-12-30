@@ -458,9 +458,14 @@ export class HostedMerges {
     return targetId === undefined && !pinnedSibling ? undefined : { kind: "requested", targetId, ...(pinnedSibling ? { sibling: true } : {}) };
   }
 
-  private async stillEditable(branchId: string, userId: string, scopes?: Scopes, review?: Pick<Review, "targetId" | "siblingTarget">) {
-    const member = await this.db.accessTo(userId, this.modelId);
-    return !!member && member.access !== "view" && (await this.scope(branchId, userId, false, scopes, this.recordedTarget(review)))?.editable;
+  private async stillEditable(branchId: string, userId: string, scopes?: Scopes, review?: Pick<Review, "targetId" | "siblingTarget">, listEditors?: ReadonlySet<string>) {
+    if (listEditors) {
+      if (!listEditors.has(userId)) return false;
+    } else {
+      const member = await this.db.accessTo(userId, this.modelId);
+      if (!member || member.access === "view") return false;
+    }
+    return (await this.scope(branchId, userId, false, scopes, this.recordedTarget(review)))?.editable;
   }
 
   private async preview(branchId: string, snapshot: ApprovalSnapshot, targetId?: string | null, targetBaseRevision?: number): Promise<Preview> {
@@ -1064,10 +1069,10 @@ export class HostedMerges {
       (await this.models.headFor(this.modelId, target))?.revision === p.mainHead;
   }
 
-  private async eligibleReviewers(branchId: string, ids: Iterable<string>, owner: string, scopes: Scopes, targetSelection?: Parameters<HostedMerges["scope"]>[4]) {
+  private async eligibleReviewers(branchId: string, ids: Iterable<string>, owner: string, scopes: Scopes, targetSelection?: Parameters<HostedMerges["scope"]>[4], listEditors?: ReadonlySet<string>) {
     const eligible = [];
     for (const id of ids) {
-      const member = id === owner || (await this.db.accessTo(id, this.modelId))?.access === "edit";
+      const member = id === owner || (listEditors ? listEditors.has(id) : (await this.db.accessTo(id, this.modelId))?.access === "edit");
       if (member && await this.scope(branchId, id, false, scopes, targetSelection)) eligible.push(id);
     }
     return eligible;
@@ -1084,12 +1089,12 @@ export class HostedMerges {
 
   /** Always recompute reviewer eligibility, including after the submit has
    * waited behind other writes. A named reviewer cannot grant model access. */
-  private async protection(r: Review, owner: string, targetId: string | null, scopes: Scopes) {
+  private async protection(r: Review, owner: string, targetId: string | null, scopes: Scopes, listEditors?: ReadonlySet<string>) {
     const rule = pullRuleFor(this.read().protection, targetId);
     const required = [...new Set([...rule.reviewerIds, ...(r.pull?.reviewerIds ?? [])])];
     const reviewers = [...new Set([...required, ...r.decisions
       .filter(d => d.approver_id !== owner || rule.minimumApprovals > 0).map(d => d.approver_id)])];
-    const eligible = await this.eligibleReviewers(r.preview.branchId, reviewers, owner, scopes, this.recordedTarget(r));
+    const eligible = await this.eligibleReviewers(r.preview.branchId, reviewers, owner, scopes, this.recordedTarget(r), listEditors);
     return evaluateBranchProtection({
       reviewerIds: reviewers, requiredReviewerIds: required, eligibleReviewerIds: eligible,
       proposerId: r.proposedBy, minimumApprovals: rule.minimumApprovals,
@@ -1111,11 +1116,14 @@ export class HostedMerges {
     const stored = this.read();
     const scopes = await this.models.mergeScopes(this.modelId);
     const candidates = new Map<string, PullPerson>([[owner, { id: owner, name: ownerLabel }]]);
-    if (!by.agent) {
+    if (!by.agent || (request.action === "pullList" && stored.reviews.length)) {
       for (const row of await this.db.modelEditors(this.modelId)) {
         candidates.set(row.id, { id: row.id, name: row.display_name });
       }
     }
+    // One snapshot of direct and team edit grants for these summaries only.
+    // Each copy still checks lineage rights. Details and writes re-read access.
+    const listEditors = request.action === "pullList" ? new Set(candidates.keys()) : undefined;
     candidates.set(viewerId, by.author);
     const visibleRule = (id: string) => id === "main" || scopes(id, viewerId)?.rights.get(id)?.has("read");
     const allRules = stored.protection ?? { version: 0, branches: {}, defaults: pullRuleFor(undefined, null) };
@@ -1173,9 +1181,15 @@ export class HostedMerges {
       }
       return { ...result, candidates: visible, pull };
     };
-    const personFor = async (id: string): Promise<PullPerson> => candidates.get(id) ??
-      { id, name: (await this.db.userById(id))?.display_name ?? "Former editor" };
-    const view = async (r: Review, detail: boolean): Promise<PullRequestView | null> => {
+    const formerEditors = new Map<string, PullPerson>();
+    const personFor = async (id: string): Promise<PullPerson> => {
+      const known = candidates.get(id) ?? formerEditors.get(id);
+      if (known) return known;
+      const former = { id, name: (await this.db.userById(id))?.display_name ?? "Former editor" };
+      formerEditors.set(id, former);
+      return former;
+    };
+    const view = async (r: Review, detail: boolean, includeConflicts = detail): Promise<PullRequestView | null> => {
       const p = r.preview;
       const scope = await this.scope(p.branchId, viewerId, true, scopes, this.recordedTarget(r));
       if (!scope) return null;
@@ -1210,8 +1224,8 @@ export class HostedMerges {
         if (!rule.reviewerIds.includes(owner) && !pull.reviewerIds.includes(owner) && reviewers[0]?.state !== "approved") {
           blockers.push("The model owner must approve the changes.");
         }
-        if (!await this.stillEditable(p.branchId, r.proposedBy, scopes, r)) blockers.push("The author no longer has edit access.");
-        blockers.push(...(await this.protection(r, owner, scope.targetId, scopes)).blockers);
+        if (!await this.stillEditable(p.branchId, r.proposedBy, scopes, r, listEditors)) blockers.push("The author no longer has edit access.");
+        blockers.push(...(await this.protection(r, owner, scope.targetId, scopes, listEditors)).blockers);
       }
       const canReview = !by.agent && status === "open" && fresh &&
         (viewerId === owner || (!authored && (ids.has(viewerId) || rule.minimumApprovals > 0)));
@@ -1225,7 +1239,7 @@ export class HostedMerges {
         requestedReviewerIds: [...pull.reviewerIds], reviewers, checks: pull.checks && !detail ? { ...pull.checks, top: [] } : pull.checks,
         threads: detail ? pull.threads : pull.threads.map(t => ({ ...t, comments: [] })),
         events: detail ? pull.events : [], blockers, canManage, canReview,
-        ...(detail && active ? await this.leftOpen(p, !!fresh, owner, scope.targetId, r.targetBaseRevision) : {}),
+        ...(includeConflicts && active ? await this.leftOpen(p, !!fresh, owner, scope.targetId, r.targetBaseRevision) : {}),
         ...(active && !fresh ? { outdated: true } : {}),
         mergePolicy: { allowOwnerMerge: rule.allowOwnerMerge === true, hasMergeAdmins: !!rule.mergeAdminIds?.length },
         canMerge: !by.agent && hasPullMergeRole(rule, viewerId, r.proposedBy, owner) &&
@@ -1279,7 +1293,9 @@ export class HostedMerges {
     } else {
       const r = stored.reviews.find(row => (row.pull?.id ?? row.id) === request.id);
       if (!r) throw unavailable();
-      const current = await view(r, true);
+      // A review decision recomputes the comparison before signing, including
+      // after a restart. Only the response needs its detailed conflict rows.
+      const current = await view(r, true, request.action !== "pullReview");
       if (!current) throw unavailable();
       if (request.action === "pullGet") {
         let row = current;

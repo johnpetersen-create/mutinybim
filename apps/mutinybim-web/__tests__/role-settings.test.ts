@@ -53,7 +53,7 @@ test("only the owner can set role permissions, and the change cancels invitation
     expect(await change("alex", { action: "assignRole", ...bea, role: "admin", policy })).toBe(false);
     expect(await change("alex", { action: "remove", ...bea })).toBe(false);
     expect(await change("alex", { action: "assignRole", ...bea, role: "manager", policy })).toBe(true);
-    const [manager] = (await read("bea")).groups;
+    const manager = (await read("bea")).groups[0]!;
     expect(can(manager, "share")).toBe(true);
     expect(can(manager, "invite")).toBe(false);
     expect(can(manager, "publish")).toBe(false);
@@ -64,14 +64,14 @@ test("individual grants never silently assign a publishing role and an explicit 
   const { db, change, read, bea } = await studio();
   try {
     expect(await change("alex", { action: "permissions", ...bea, rights: ["invite", "remove"], policy: null })).toBe(true);
-    const [member] = (await read("bea")).groups;
+    const member = (await read("bea")).groups[0]!;
     expect(roleOf(member)).toBe("member");
     expect(can(member, "invite")).toBe(true);
     expect(can(member, "publish")).toBe(false);
     const assign = { action: "assignRole", ...bea, role: "admin", policy: null } as const;
     expect(await change("owner", assign)).toBe(false);
     expect(await change("owner", { ...assign, previous: "member:invite,remove" })).toBe(true);
-    expect((await read("bea")).groups[0].rights).toEqual(["admin"]);
+    expect((await read("bea")).groups[0]!.rights).toEqual(["admin"]);
   } finally { await db.close(); }
 });
 
@@ -81,7 +81,7 @@ test("unchecking publish removes a shared model from both catalogs and stops the
   try {
     const model = "m-studio";
     await db.createModel({ id: model, ownerId: "alex", name: "Workshop" });
-    const group = async () => (await read("alex", model)).groups[0];
+    const group = async () => (await read("alex", model)).groups[0]!;
     expect(await change("owner", { action: "roles", team, previous: null, policy })).toBe(true);
     expect(canRepresent(await group())).toBe(false);
     expect(await change("alex", { action: "share", model, team, grant: "view", previous: null })).toBe(true);

@@ -5,6 +5,7 @@
  * the same ones the editor uses; the theme arrives as `--mutiny-*`
  * variables from `themeStyleSheet`, light, dark or the computer's setting.
  */
+import { AsyncLocalStorage } from "node:async_hooks";
 import type { ComponentProps, ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Alert, AlertDescription, AlertTitle, Badge, Button, cn, Menu, MenuItem, MenuPanel, MenuTrigger, MutinyWordmark, themeStyleSheet, type MutinyColorScheme } from "@permitzip/bim-ui";
@@ -22,13 +23,17 @@ export interface FrameUser {
   readonly waitingApprovals: readonly WaitingApproval[];
 }
 
-let waitingApprovals: (userId: string) => readonly WaitingApproval[] = () => [];
-/** The app tells the frame how to find what is waiting for a person's answer. */
-export function setWaitingApprovals(find: (userId: string) => readonly WaitingApproval[]): void {
-  waitingApprovals = find;
+// Only show notices checked on this request. In particular a detail page can
+// skip loading the entire inbox without picking up another request's snapshot.
+const notices = new AsyncLocalStorage<Map<string, readonly WaitingApproval[]>>();
+export function withApprovalNotices<T>(run: () => T): T {
+  return notices.run(new Map(), run);
+}
+export function setWaitingApprovals(userId: string, items: readonly WaitingApproval[]): void {
+  notices.getStore()?.set(userId, items);
 }
 export function waitingApprovalsOf(userId: string): readonly WaitingApproval[] {
-  return waitingApprovals(userId);
+  return notices.getStore()?.get(userId) ?? [];
 }
 
 export type Flash = { readonly kind: "ok" | "error"; readonly text: string } | null;
@@ -186,7 +191,7 @@ export const REVIEW_PAGE_WORDS = "Approve or decline it on the review page, afte
 function WaitingNotices({ waiting, listed }: { waiting: readonly WaitingApproval[]; listed: boolean }) {
   const more = waiting.length - NOTICES_SHOWN;
   return (
-    <section aria-label="Waiting for your approval" className="contents" data-approvals-shown={waiting.map((w) => w.id).join(",")} data-testid="approval-notices">
+    <section aria-label="Waiting for your approval" className="contents" data-testid="approval-notices">
       {listed
         ? null
         : waiting.slice(0, NOTICES_SHOWN).map((w) => (
@@ -210,9 +215,6 @@ function WaitingNotices({ waiting, listed }: { waiting: readonly WaitingApproval
           And {more} more waiting on <a href="/approvals">Approvals</a>.
         </NoticeRow>
       ) : null}
-      <NoticeRow tone="ask" role="status" hidden data-approvals-new="" title="A new change is waiting for your approval.">
-        <a href="/approvals">Review it on Approvals</a>
-      </NoticeRow>
       <NoticeRow tone="error" role="alert" hidden data-approvals-problem="">
         <span className="text-(--mutiny-danger)">This page couldn&apos;t check for new approval requests. Reload it to see what is waiting.</span>
       </NoticeRow>

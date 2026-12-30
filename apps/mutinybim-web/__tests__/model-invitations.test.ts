@@ -966,9 +966,9 @@ describe("organization membership and model access", () => {
     const org = async (cookie: string, data: Record<string, string> | URLSearchParams) =>
       (await post("/organizations", data, cookie)).status;
     expect(await org(owner, { action: "create", name: "Workshop Studio" })).toBe(303);
-    const team = (await db.organizations.read(ownerId)).groups[0].id;
+    const team = (await db.organizations.read(ownerId)).groups[0]!.id;
     expect(await org(owner, { action: "invite", team, emails: "member@example.test" })).toBe(303);
-    expect(await org(peer, { action: "accept", id: (await db.organizations.read(person)).inbox[0].id })).toBe(303);
+    expect(await org(peer, { action: "accept", id: (await db.organizations.read(person)).inbox[0]!.id })).toBe(303);
     const roles = new URLSearchParams({ action: "roles", team, previous: "null", admin: "publish" });
     roles.append("admin", "share");
     roles.append("includedRole", "admin");

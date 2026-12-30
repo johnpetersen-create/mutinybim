@@ -4646,7 +4646,7 @@ function buildShowcase(modelId: string): ModelState {
         ],
       }],
     },
-    { type: "place_viewport", viewportId: "vp-sched-doors", sheetId: "sheet-a103", viewId: "view-sched-doors", center: { x: 225, y: 410 } },
+    { type: "place_viewport", viewportId: "vp-sched-doors", sheetId: "sheet-a103", viewId: "view-sched-doors", center: { x: 225, y: 400 } },
     {
       type: "create_text_note", itemId: "note-a103-resize", ownerId: "sheet-a103",
       at: { x: 125, y: 578 }, width: 215, textSize: 2.5,

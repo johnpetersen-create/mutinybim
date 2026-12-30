@@ -44,6 +44,19 @@ test("a pin uses the inverse transform of only its checked plan panel", () => {
   expect(typeof readReviewFeedback(item, form("0", "641", "160"))).toBe("string");
 });
 
+test("a PostgREST poll selects only waiting rows for the current user", async () => {
+  const calls: URL[] = [];
+  const store = openSupabaseStore({ url: "https://synthetic.example.test", secretKey: "synthetic", fetchImpl: async input => {
+    calls.push(new URL(String(input)));
+    return Response.json([]);
+  } });
+  await store.assistantApprovalsOf(person, "waiting");
+  await store.assistantApprovalsOf(person);
+  expect(calls[0]!.searchParams.get("user_id")).toBe(`eq.${person}`);
+  expect(calls[0]!.searchParams.get("state")).toBe("eq.waiting");
+  expect(calls[1]!.searchParams.has("state")).toBe(false);
+});
+
 test("the PostgREST adapter updates only the owner's row at its expected state", async () => {
   const calls: { url: URL; method: string | undefined; body: unknown; prefer: string | null }[] = [];
   const store = openSupabaseStore({ url: "https://synthetic.example.test", secretKey: "synthetic", fetchImpl: async (input, init) => {

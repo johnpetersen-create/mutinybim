@@ -85,7 +85,7 @@ import { NotePublication } from "./note-publication";
 import { openSupabaseStore } from "./db-supabase";
 import { createThermalWorkerFetch } from "./thermal-fetch";
 import { messagesNamed, startRequest } from "./loop-delay";
-import { esc, formatWhen, setWaitingApprovals, type Flash } from "./ui";
+import { esc, formatWhen, setWaitingApprovals, withApprovalNotices, type Flash } from "./ui";
 import { DEFAULT_STARTER, type ModelStore, isStarterKind, previewOfStarter, TEMPLATE_START } from "./models";
 import { summarize } from "./model-summary";
 import { ModelsBusy } from "./open-models";
@@ -622,7 +622,6 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
   approvals.setAnswered((item, saved) => void models.openHub?.(item.modelId).then((hub) => hub?.approvalAnswered(item.id, saved))
     .catch((err: unknown) => console.error("[mutinybim-web] the meeting couldn't be told of an answer", { id: item.id, err })));
   const notePublication = new NotePublication(db, models);
-  setWaitingApprovals((userId) => approvals.cachedWaiting(userId));
   const linkedHosts = createLinkedHosts({ config, db, keys: options.linkKeys !== undefined ? options.linkKeys : readLinkKeys(), ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}) });
   const assistantAuth: AssistantAuthOptions = { origin: config.origin, families: TOOL_FAMILIES, db, ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}), ...(options.resolveHost ? { resolveHost: options.resolveHost } : {}) };
 
@@ -1364,8 +1363,7 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
     res.end(found.bytes);
   }
 
-  async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    const url = new URL(req.url ?? "/", config.origin);
+  async function handle(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
     const { pathname } = url;
     const method = req.method ?? "GET";
     // Public reads never inspect an account cookie, even when the visitor has one.
@@ -1430,8 +1428,13 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
       });
     }
     const user = await sessionUser(req);
-    if (user && !pathname.startsWith("/dist/") && !pathname.startsWith("/assets/") && !pathname.startsWith("/static/")) {
-      await approvals.waiting(user.id);
+    const editorPage = pathname.match(/^\/m\/([a-z0-9-]+)\/?$/);
+    const approvalRoute = pathname.match(/^\/approvals\/([0-9a-fA-F-]{36})$/);
+    // Only server-rendered pages with waiting notices need the list. The approvals
+    // page populates those notices from the same rows it shows below.
+    if (user && !editorPage && !approvalRoute && !pathname.startsWith("/api/") && pathname !== "/approvals" &&
+        !pathname.startsWith("/dist/") && !pathname.startsWith("/assets/") && !pathname.startsWith("/static/")) {
+      setWaitingApprovals(user.id, await approvals.waiting(user.id));
     }
 
     // The tool server and its sign-in addresses take requests from assistants (other origins, bearer tokens, no cookies).
@@ -2146,7 +2149,6 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
 
     // A review refresh must never mistake a login redirect or an ordinary
     // editor page for confirmation of an existing decision.
-    const editorPage = pathname.match(/^\/m\/([a-z0-9-]+)\/?$/);
     const expectedVersion = editorPage && method === "GET" ? req.headers["x-approval-version"] : undefined;
     if (expectedVersion !== undefined) {
       if (!user) return json(res, 401, { current: false });
@@ -3315,7 +3317,8 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
       };
     };
     if (user && pathname === "/approvals" && method === "GET") {
-      const pending = await approvals.of(user.id);
+      const { pending, waiting } = await approvals.forPage(user.id);
+      setWaitingApprovals(user.id, waiting);
       if (!options.approvalProvider) return html(res, 200, approvalsPage(config, user, pending));
       try {
         const login = await checkpointSession();
@@ -3341,7 +3344,6 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
         return html(res, 503, messagePage(config, user, "Approvals unavailable", "Your project checkpoints could not be read. Reload this page to try again.", { href: "/approvals", label: "Reload approvals" }), { "cache-control": "no-store" });
       }
     }
-    const approvalRoute = pathname.match(/^\/approvals\/([0-9a-fA-F-]{36})$/);
     if (user && approvalRoute?.[1]) {
       const id = approvalRoute[1];
       const hidden = "That approval request isn't yours, or you no longer have access to review it. Nothing changed.";
@@ -3399,8 +3401,11 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
         const review = pending.kind === "retry" ? approvalPlanEvidence(pending.landing) : undefined;
         if (needsReviewAccess(pending) && !await canReviewPlan(user.id, pending.modelId)) return notFound();
         if (review) {
-          if (!await models.headFor(baseModelOf(pending.modelId), pending.modelId)) return notFound();
-          standing = await planStanding(review, pending.modelId);
+          const base = baseModelOf(pending.modelId);
+          const head = await models.headFor(base, pending.modelId);
+          if (!head) return notFound();
+          standing = await approvalStanding(review, pending.modelId, head,
+            async (revision) => await models.changesSinceOn?.(base, pending.modelId, revision) ?? null);
         }
         const outdated = outdatedWords(standing);
         if (!form) return html(res, 200, approvalPage(config, user, pending, mode, standing), headers);
@@ -3909,18 +3914,23 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
   }
 
   async function requestWithSession(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    if (!options.withVerifiedSession) return handle(req, res);
-    // Let the assistant router claim its own requests before touching any browser account.
     const url = new URL(req.url ?? "/", config.origin);
+    // These files are public. Let the same static server handle cache and path
+    // checks without looking up a signed-in viewer for every imported chunk.
+    if (editor && req.method === "GET" && (url.pathname.startsWith("/dist/") || url.pathname.startsWith("/assets/bim-ui/"))) {
+      if (await editor.handle(req, res, url)) return;
+    }
+    if (!options.withVerifiedSession) return handle(req, res, url);
+    // Let the assistant router claim its own requests before touching any browser account.
     if (await options.withVerifiedSession(null, () => assistantTools.handle(req, res, url))) return;
     const token = sessionToken(req);
     const session = token ? await db.session(digest(token)) : null;
-    return options.withVerifiedSession(session ? { id: session.id, userId: session.user.id } : null, () => handle(req, res));
+    return options.withVerifiedSession(session ? { id: session.id, userId: session.user.id } : null, () => handle(req, res, url));
   }
   const server = createServer((req, res) => {
     if (closing) { res.destroy(); return; }
     const answered = startRequest(req);
-    track(requestWithSession(req, res).finally(answered).catch(async (err: unknown) => {
+    track(withApprovalNotices(() => requestWithSession(req, res)).finally(answered).catch(async (err: unknown) => {
       if (err instanceof ModelsBusy) err = new Refusal(503, err.message);
       if (err instanceof Refusal || err instanceof ReleaseRefusal) {
         const user = await sessionUser(req).catch(() => null);
