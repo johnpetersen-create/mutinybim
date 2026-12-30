@@ -44,7 +44,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`checks.doorClearance`](#checksdoorclearance): Door clearance coordination for beams, pipes, ducts, fittings, accessories, parts and floor-standing components.
 - [`checks.configureRules`](#checksconfigurerules): Stage a change to the check (lint) rule settings kept in the model: turn a rule off or on (enabled), set its severity (error, warning, info) and set its declared parameters, for the project (default) or the firm ({ layer: "firm" }).
 - [`checks.whichChanged`](#checkswhichchanged): Which group of elements changed a result.
-- [`checks.clashReport`](#checksclashreport): For electrical symbol review, run electrical-plan-symbols to flag wall receptacles drawn like floor boxes, boxed disconnects and overlapping downlight symbols.
+- [`checks.clashReport`](#checksclashreport): types: ['structural_parts'] compares structural parts (tendons, tie rods, cages, plates) and native reinforcing bars with each other, and parts with beams, columns and footings.
 - [`checks.clearanceEvidence`](#checksclearanceevidence): Why a soft clash passed or failed: the numbers behind one pair, read the way clash-soft reads it.
 - [`checks.partInventory`](#checkspartinventory): Compare exact quantities by mark or typeId against placed parts at the end of the active phase.
 - [`checks.openEnds`](#checksopenends): Unified inventory of open duct/pipe run ends and unconnected placed-part connectors (duct, pipe, electrical), omitting ports marked `open_as_designed` / `capped` / `future` or hooded intakes unless `includeIntentional: true`.
@@ -55,6 +55,10 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`checks.historyGraph`](#checkshistorygraph): Build a deterministic Git-style branch, commit and saved-version DAG (`lanes`, `nodes`, `edges` including fork and full/partial merge curves, ahead/behind counts) from Main and branch commits.
 - [`checks.collapseHistoryRows`](#checkscollapsehistoryrows): Collapse consecutive repetitive micro-commits on the same lane and actor into expandable groups while preserving branch tips, tags, fork points, and merge endpoints.
 - [`checks.compareRegisters`](#checkscompareregisters): Join two registers of the same documents (the model's schedule rows and a second reading of the sheets) by a key column such as a door mark or equipment tag, and sort every key into agree, differ (each differing cell) and only in one register.
+- [`checks.saveOperation`](#checkssaveoperation): Save an ordered 3D straight-line move sequence on a placed part (such as replacing a fan, pulling a coil, bringing in a transformer, or installing an assembly).
+- [`checks.checkOperations`](#checkscheckoperations): Check saved operations against the current model using exact continuous 3D swept-volume collision tests along every straight move segment (catching obstacles halfway along a step even when both endpoints are clear).
+- [`checks.listOperations`](#checkslistoperations): List every saved 3D move operation stored on placed parts in the model, or filter to one partId.
+- [`checks.removeOperation`](#checksremoveoperation): Remove a saved operation by its operationId from a placed part.
 - [`checks.orphanRuns`](#checksorphanruns): Segments and fittings that reach no equipment: by default no part joined to a run of `system`, directly (run_segment.links) or through a fitting port (run_fitting.ports[].link).
 - [`checks.groupedClashReport`](#checksgroupedclashreport): Read-only lint findings on the script's native working model, grouped by rule and level.
 - [`checks.findingLedger`](#checksfindingledger): The finding ledger for some elements, read-only (#2261): each finding about them (clashes checked near them, the model's own sources such as blocking open questions and requirements, and every decision on file that names them), where it stands on this copy (`open`, `accepted_known`, `waived`, `deferred_to_stage`, `override`, `earlier_version` for a decision on an older check version, `lapsed`), who decided, when and why, a `retracted` field when the latest decision took an earlier one back (the finding reads open again), and the questions and determinations it links to: an RFI its decision's reason cites by number or id (whole word), one linked by a typed link to `{ kind: "finding", id }`, and a determination linked to a cited question. `found` is true when a source reported it this run, false when its source was read and didn't, null when its source wasn't read. `sources` picks source ids (`"lint_rule"` is the clash check; an unknown id is refused); `open: true` keeps only those still needing someone.
@@ -455,13 +459,13 @@ export default defineScript({
 
 ## checks.loadedHandover
 
-Check declared holder intervals and capacities in newtons. The whole load needs a capable holder throughout the time domain. Adjacent holders need positive overlap. The check never sums weak supports and cannot certify actual transfer or equipment ratings. Pass { witness } to replay a receipt against the current declaration.
+Check declared holder intervals and capacities in newtons. The whole load needs a capable holder throughout the time domain. Adjacent holders need positive overlap. The check never sums weak supports and cannot certify actual transfer or equipment ratings. When feeding derived structural reactions into `loadN`, pass producer-side outward bounds from `structural.simpleBeamReactionBounds(...).startReactionN` or `.endReactionN` so straddling bounds report `not_proven` without relaxing capacity comparison. Pass { witness } to replay a receipt against the current declaration.
 
 ```ts
 loadedHandover(input: LoadHandoverInput, replay?: { witness: unknown }): Promise<{ witness: unknown; check: LoadedHandoverCheck }>
 ```
 
-Topics: loaded handover, support overlap, crate, capacity, checks.loadedHandover, G-456
+Topics: loaded handover, support overlap, crate, capacity, reaction bounds, loadN, checks.loadedHandover, G-456
 
 <details><summary>Example script</summary>
 
@@ -1051,14 +1055,14 @@ What is inside or behind a wall, a floor or a ceiling before anyone cuts or core
 servicesIn(ctx: ScriptContext, spec: ServicesInSpec): ServicesInResult
 ```
 
-Topics: hidden services, what is inside the wall, behind the wall, before cutting, before coring, cut a wall, core drill, wall opening, planned opening, pipes in wall, ducts in wall, conduit in wall, live cable, circuit, panel, depth from face, services in zone, zone read, penetration, chase wall, what is in the floor, core the slab, slab opening, floor opening, above the ceiling, ceiling access panel, plenum, services in floor, services above ceiling
+Topics: hidden services, what is inside the wall, behind the wall, before cutting, before coring, cut a wall, core drill, wall opening, planned opening, pipes in wall, ducts in wall, conduit in wall, live cable, circuit, panel, depth from face, services in zone, zone read, penetration, chase wall, what is in the floor, core the slab, slab opening, floor opening, above the ceiling, ceiling access panel, plenum, services in floor, services above ceiling, pipe cap clearance, duct cap clearance, holes for pipe caps
 
 <details><summary>Example script</summary>
 
 ```ts
 /**
  * Before cutting a wall: what is inside it. An 8 in. wall with a cold water
- * pipe through it, a 3/4 in. conduit and a receptacle on panel circuit LP-1-3 in
+ * pipe and tee through it, a 3/4 in. conduit and a receptacle on panel circuit LP-1-3 in
  * it, and a supply duct running 3 in. off its north face. The script plans a
  * 12 in. square opening where a new duct should pass and lists what that
  * opening would cut, then reads the whole wall from its north face.
@@ -1082,10 +1086,16 @@ export default defineScript({
     const level = building.level(ctx, { name: "Level 1", elevation: ft(0) });
     const wall = building.wall(ctx, { level, from: p(0, 0), to: p(20, 0), thickness: inch(8), height: ft(10) });
 
-    routes.along(ctx, {
+    const main = routes.along(ctx, {
       level, domain: "pipe", size: routes.pipe(inch(1), "copper"), height: ft(4), insulation: null,
       system: { id: "services-in-dcw", kind: "domestic_cold_water", name: "Domestic cold water" },
       points: [p(5, -3), p(5, 3)],
+    });
+    // The wall contains the tee's body even though its branch port sits on the main's axis.
+    routes.branch(ctx, {
+      level, domain: "pipe", trunk: main.segment(1), size: routes.pipe(inch(0.5), "copper"), insulation: null,
+      system: { id: "services-in-dcw", kind: "domestic_cold_water" },
+      points: [p(5, 0), p(2, 0)],
     });
     const conduit = routes.along(ctx, {
       level, domain: "conduit", size: routes.conduit(inch(0.75), "emt"), height: ft(4.5),
@@ -2242,13 +2252,13 @@ export default defineScript({
 
 ## checks.clashReport
 
-For electrical symbol review, run electrical-plan-symbols to flag wall receptacles drawn like floor boxes, boxed disconnects and overlapping downlight symbols. For wall GFCIs check the project dot or label and retain protection. Verify against the source legend. types: ['hard'] also reads ceilings: ceiling-no-opening warns of a part (a ladder, a cabinet) that passes through a ceiling with no opening that fits it, and ceiling-riser-opening lists a pipe or duct riser as info, with the place and the smallest opening. Devices made for a ceiling, structure, hangers, what runs inside a wall and anything up to cover_up_to_in (6) wide are left alone. See ceiling-crossings. Preview clash changes with compare: true and reads: { all: true }, or pass clashes: { compare: true } to bim_run_script. Choose scope: 'touched' for a move. Read coverage with every total: whole_model: false means the check looked at only part of the model (limited_by says what limited it, looked_at what it covered), so a 0 there does not clear the model. A clash that was there before the script, away from what it edited, is not in a 'touched' report. For the whole model use scope: 'all' (the default) without ids, a level or idPrefix, with reads: { all: true }. See clashes-near-ids. changes counts introduced, retained and resolved findings against the script input regardless of the detail limit. changes.findings lists compact rows in introduced, resolved, retained order up to maxFindings. Pass changes.next_offset as offset for the next page of changes, even if the edited model has no more findings. Summary returns counts only. The ordinary findings describe the edited model. If a named rule or one with findings cannot run on the other model, the report explains why it omits changes. See type-edit-touches-instances on Showcase G-911. Use onlyRules: ['no-host'] to check air terminals and any part whose type's hosting is "ceiling" (sensors, lights) against modeled ceilings, including slopes and openings: it finds one with no ceiling, slab or roof at its height, or one above the ceiling. not_checked counts the lights and electrical devices whose type has no hosting, and the air terminals with none whose one connector faces sideways, like a sidewall grille's: set hosting to "wall_face" on those. A rule named in onlyRules that can't run on this model (no-host with no ceilings, for one) is listed in not_run with why, so a 0 there is not a pass; without onlyRules the report doesn't list the rules that couldn't run. See native-ceiling-hosts. Use types: ['ceiling'] to measure ducts against ceilings, soffits and steps: over a duct's whole length and width, along a slope and round openings, each ceiling once at its worst place, with how far and the height that clears it. A duct wholly above a ceiling is no finding. See duct-under-sloped-ceiling. Use types: ['duplicates'] for slabs or same-category parts sharing over 90% of the smaller footprint at overlapping heights. It also flags matching straight walls on the same line and level that overlap for more than 90% of the shorter length, excluding attached, profiled or cut walls and walls with openings. It includes same-service straight pipes within 2 degrees and 150 mm for at least 100 mm. Script previews include a duplicates report for touched parts, slabs, walls and pipes. Use types: ['nearby_family'] to list same-level family members under 1 m apart. Review each candidate; nothing is deleted. Use onlyRules: ['equipment-air-clearance-missing'] to find standing equipment that takes in outdoor air or rejects heat and declares no clearance there, which the clearance check can't see. See equipment-air-clearance. Use onlyRules: ['duct-tap-overhang'] to find a takeoff rim wider than its host as in duct-tap-fit. This checks transverse fit only. Services are checked against structural footing bodies (pad thickness defaults to 18 in., other footings need a stated thickness). Review hard overlaps of native floors and structural components with linked slab bounds in section. Linked bounds cannot prove an opening or a physical clash. Structured clash and clearance report with severity/rule totals, linked-model coverage (include_linked, linked_models, and finding linked refs; includeLinked: false disables linked IFC checks), and configurable verbosity (detail: 'summary' | 'compact' | 'full'). maxFindings defaults to 20 and is held to 1000 (total and by_rule still count every finding that passes the filters, and filtered_by names the filters). To read the rest, pass the report's next_offset as offset until there is none; the order stays the same while the report's revision does, so start again if it changes between calls. idPrefix keeps the findings that name an element whose id starts with it, and ids with involving: true the ones that name those elements. The clashes option of bim_run_script takes the same as offset, id_prefix, ids and involving, 100 findings a call. See clash-pages. Each finding names its elements as elementIds on every detail level (compact findings also keep the same list as elements, for older scripts); full findings add at (coordinates in feet) and fix. ctx.report keeps about 16 KB per run, so a long list passed straight to ctx.report is cut: report counts (detail: 'summary'), or walk report.findings in the script and report what matters. Use types: ['junctions'] and detail: 'full' for stair arrivals, wall junctions and explicit column head contacts with marker coordinates in feet. The architecture.stair_arrival warning names the stair and slab. The architecture.continuous_surface_split info asks whether a shared seam between matching native elements was intentional (example seam-review). Use reads.all to include cuts and junctions. The check covers uncut convex flat or shed roofs up to 64 corners and straight, level, fixed-height walls. It needs a resolved material.layer_set matching the thickness. The minimum edge in plan or shared wall height is 300 mm (min_seam_mm). Explicit attachments at the seam, hosted elements, unsupported metadata and incomplete script slices can leave pairs unchecked. It offers no fix. For bim_run_script previews request clashes: { types: ['junctions'], detail: 'full' } (scope defaults to 'touched'; read-only runs support scope 'all' or 'level'). A part type edit touches every placed part of that type, so a touched report checks them too (example type-edit-touches-instances). Unbound stairs emit no warning. Use checks.stairArrival for positive evidence. For column head contacts, level (clashes.level in a preview) uses the column's saved work partition. If a column assigned to Level 1 gets a different base level, its findings still appear on Level 1. Measurements use the column's actual placement. Use types: ['structure'] to check structure against structure (the Structural add-on): struct.member_clash reports beams, columns and walls whose solids overlap deeper than the tolerance away from a joint, and a beam rising above the top of a slab it crosses (it also runs under 'hard'), between members that stand at the same time (an existing wall demolished in the phase that builds the new framing is not a clash); seats, framed ends, a beam over a column's top, a column on a beam and a slab over its beams are joints and stay quiet. A beam or column through an opening nothing fills in a wall (a beam pocket cut with building.wallOpening) meets no wall; one that clips the pocket's rim still clashes and says the pocket is too small or off-centre (example beam-pocket-check). struct.bearing_length measures each precast beam end's seat (and that of a beam that states no material, unless unstated_material is 'skip'; never a timber or cast-in-place one) against the larger of clear span/180 and 3 in. (ACI 318-19 16.2.6.2), the support under its bottom face within seat_gap_in for a pad, and a non-steel end that stops short of the column the load path counts (both errors). A steel end is not a seat unless its struct.end_condition_start or _end value is 'seated' (or check_steel is on): struct.steel_connectivity runs its analytical centerline to a column, girder or wall at the same height, allowing the end to stop connection_tolerance_in (default 2) short of the face; it reports a near miss (error), rival supports and a conflicting material (warnings). Say struct.start_support or struct.end_support (a support id, the one the gravity load path reads), 'free', or struct.separation_group when geometry isn't enough; it judges no restraint, capacity or connection design (example steel-connectivity-check). struct.beam_end_unsupported warns of an end without verified support (it may be a cantilever: say 'free' in struct.end_condition_start or _end, accept that warning, or turn the rule off with checks.configureRules({ rules: { 'struct.beam_end_unsupported': { enabled: false } } })). Include part and part_type in reads.kinds. The warning can name a nearby structural part. To also inspect specific generic frame pieces without reclassifying them or changing clash roles, use ruleParams: { 'struct.beam_end_unsupported': { candidate_part_ids: [id] } } with placed instance IDs. Verify the connection and load path separately. Proximity cannot establish bearing or capacity. Set min_bearing_in, span_ratio, unstated_material, seat_gap_in, end_zone_in or check_steel on struct.bearing_length, and connection_tolerance_in on struct.steel_connectivity, with checks.configureRules. Bring beam, column, wall, slab and opening in reads.kinds. onlyRules runs the named rules and no others (see checks.clashes and checks.rules): checks.clashReport(ctx, { onlyRules: ['trap-arm-length', 'wet-vent-order'], scope: 'all' }) is a plumbing venting check with counts by rule. From bim_run_script, clashes: { only_rules: [...] } does the same. types: ["connectors"] lists every open run end and free part connector as a connector-open-end warning (the same ends checks.openEnds counts), so it never says 0 while ends are open. types: ["junctions"] adds not_checked when walls in scope have no named top/base attachment or end join: a 0 there is not a pass. Severity and scope have fixed values: minSeverity (min_severity in bim_run_script's clashes option) is "error", "warning" or "info", the lowest severity kept, and "hard" is a clash type (types: ["hard"]), not a severity; scope is "touched" (what the script edited, the one to use for 'changed'), "level" or "all". A value it doesn't take is refused with the values it takes and the nearest one meant.
+types: ['structural_parts'] compares structural parts (tendons, tie rods, cages, plates) and native reinforcing bars with each other, and parts with beams, columns and footings. No other type does, and it runs only when named. A part in the host it names (equipment.castIn) is left alone while it stays inside. not_checked counts bars, which can't name their concrete, and bridge tendons, which have no solid it can read. Walls and slabs are not compared. See structural-part-clashes and Showcase S-544. For electrical symbol review, run electrical-plan-symbols to flag wall receptacles drawn like floor boxes, boxed disconnects and overlapping downlight symbols. For wall GFCIs check the project dot or label and retain protection. Verify against the source legend. types: ['hard'] also reads ceilings: ceiling-no-opening warns of a part (a ladder, a cabinet) that passes through a ceiling with no opening that fits it, and ceiling-riser-opening lists a pipe or duct riser as info, with the place and the smallest opening. Devices made for a ceiling, structure, hangers, what runs inside a wall and anything up to cover_up_to_in (6) wide are left alone. See ceiling-crossings. Preview clash changes with compare: true and reads: { all: true }, or pass clashes: { compare: true } to bim_run_script. Choose scope: 'touched' for a move. Read coverage with every total: whole_model: false means the check looked at only part of the model (limited_by says what limited it, looked_at what it covered), so a 0 there does not clear the model. A clash that was there before the script, away from what it edited, is not in a 'touched' report. For the whole model use scope: 'all' (the default) without ids, a level or idPrefix, with reads: { all: true }. See clashes-near-ids. changes counts introduced, retained and resolved findings against the script input regardless of the detail limit. changes.findings lists compact rows in introduced, resolved, retained order up to maxFindings. Pass changes.next_offset as offset for the next page of changes, even if the edited model has no more findings. Summary returns counts only. The ordinary findings describe the edited model. If a named rule or one with findings cannot run on the other model, the report explains why it omits changes. See type-edit-touches-instances on Showcase G-911. Use onlyRules: ['no-host'] to check air terminals and any part whose type's hosting is "ceiling" (sensors, lights) against modeled ceilings, including slopes and openings: it finds one with no ceiling, slab or roof at its height, or one above the ceiling. not_checked counts the lights and electrical devices whose type has no hosting, and the air terminals with none whose one connector faces sideways, like a sidewall grille's: set hosting to "wall_face" on those. A rule named in onlyRules that can't run on this model (no-host with no ceilings, for one) is listed in not_run with why, so a 0 there is not a pass; without onlyRules the report doesn't list the rules that couldn't run. See native-ceiling-hosts. Use types: ['ceiling'] to measure ducts against ceilings, soffits and steps: over a duct's whole length and width, along a slope and round openings, each ceiling once at its worst place, with how far and the height that clears it. A duct wholly above a ceiling is no finding. See duct-under-sloped-ceiling. Use types: ['duplicates'] for slabs or same-category parts sharing over 90% of the smaller footprint at overlapping heights. It also flags matching straight walls on the same line and level that overlap for more than 90% of the shorter length, excluding attached, profiled or cut walls and walls with openings. It includes same-service straight pipes within 2 degrees and 150 mm for at least 100 mm. Script previews include a duplicates report for touched parts, slabs, walls and pipes. Use types: ['nearby_family'] to list same-level family members under 1 m apart. Review each candidate; nothing is deleted. Use onlyRules: ['equipment-air-clearance-missing'] to find standing equipment that takes in outdoor air or rejects heat and declares no clearance there, which the clearance check can't see. See equipment-air-clearance. Use onlyRules: ['duct-tap-overhang'] to find a takeoff rim wider than its host as in duct-tap-fit. This checks transverse fit only. Services are checked against structural footing bodies (pad thickness defaults to 18 in., other footings need a stated thickness). Review hard overlaps of native floors and structural components with linked slab bounds in section. Linked bounds cannot prove an opening or a physical clash. Structured clash and clearance report with severity/rule totals, linked-model coverage (include_linked, linked_models, and finding linked refs; includeLinked: false disables linked IFC checks), and configurable verbosity (detail: 'summary' | 'compact' | 'full'). maxFindings defaults to 20 and is held to 1000 (total and by_rule still count every finding that passes the filters, and filtered_by names the filters). To read the rest, pass the report's next_offset as offset until there is none; the order stays the same while the report's revision does, so start again if it changes between calls. idPrefix keeps the findings that name an element whose id starts with it, and ids with involving: true the ones that name those elements. The clashes option of bim_run_script takes the same as offset, id_prefix, ids and involving, 100 findings a call. See clash-pages. Each finding names its elements as elementIds on every detail level (compact findings also keep the same list as elements, for older scripts); full findings add at (coordinates in feet) and fix. ctx.report keeps about 16 KB per run, so a long list passed straight to ctx.report is cut: report counts (detail: 'summary'), or walk report.findings in the script and report what matters. Use types: ['junctions'] and detail: 'full' for stair arrivals, wall junctions and explicit column head contacts with marker coordinates in feet. The architecture.stair_arrival warning names the stair and slab. The architecture.continuous_surface_split info asks whether a shared seam between matching native elements was intentional (example seam-review). Use reads.all to include cuts and junctions. The check covers uncut convex flat or shed roofs up to 64 corners and straight, level, fixed-height walls. It needs a resolved material.layer_set matching the thickness. The minimum edge in plan or shared wall height is 300 mm (min_seam_mm). Explicit attachments at the seam, hosted elements, unsupported metadata and incomplete script slices can leave pairs unchecked. It offers no fix. For bim_run_script previews request clashes: { types: ['junctions'], detail: 'full' } (scope defaults to 'touched'; read-only runs support scope 'all' or 'level'). A part type edit touches every placed part of that type, so a touched report checks them too (example type-edit-touches-instances). Unbound stairs emit no warning. Use checks.stairArrival for positive evidence. For column head contacts, level (clashes.level in a preview) uses the column's saved work partition. If a column assigned to Level 1 gets a different base level, its findings still appear on Level 1. Measurements use the column's actual placement. Use types: ['structure'] to check structure against structure (the Structural add-on): struct.member_clash reports beams, columns and walls whose solids overlap deeper than the tolerance away from a joint, and a beam rising above the top of a slab it crosses (it also runs under 'hard'), between members that stand at the same time (an existing wall demolished in the phase that builds the new framing is not a clash); seats, framed ends, a beam over a column's top, a column on a beam and a slab over its beams are joints and stay quiet. A beam or column through an opening nothing fills in a wall (a beam pocket cut with building.wallOpening) meets no wall; one that clips the pocket's rim still clashes and says the pocket is too small or off-centre (example beam-pocket-check). struct.bearing_length measures each precast beam end's seat (and that of a beam that states no material, unless unstated_material is 'skip'; never a timber or cast-in-place one) against the larger of clear span/180 and 3 in. (ACI 318-19 16.2.6.2), the support under its bottom face within seat_gap_in for a pad, and a non-steel end that stops short of the column the load path counts (both errors). A steel end is not a seat unless its struct.end_condition_start or _end value is 'seated' (or check_steel is on): struct.steel_connectivity runs its analytical centerline to a column, girder or wall at the same height, allowing the end to stop connection_tolerance_in (default 2) short of the face; it reports a near miss (error), rival supports and a conflicting material (warnings). Say struct.start_support or struct.end_support (a support id, the one the gravity load path reads), 'free', or struct.separation_group when geometry isn't enough; it judges no restraint, capacity or connection design (example steel-connectivity-check). struct.beam_end_unsupported warns of an end without verified support (it may be a cantilever: say 'free' in struct.end_condition_start or _end, accept that warning, or turn the rule off with checks.configureRules({ rules: { 'struct.beam_end_unsupported': { enabled: false } } })). Include part and part_type in reads.kinds. The warning can name a nearby structural part. To also inspect specific generic frame pieces without reclassifying them or changing clash roles, use ruleParams: { 'struct.beam_end_unsupported': { candidate_part_ids: [id] } } with placed instance IDs. Verify the connection and load path separately. Proximity cannot establish bearing or capacity. Set min_bearing_in, span_ratio, unstated_material, seat_gap_in, end_zone_in or check_steel on struct.bearing_length, and connection_tolerance_in on struct.steel_connectivity, with checks.configureRules. Bring beam, column, wall, slab and opening in reads.kinds. onlyRules runs the named rules and no others (see checks.clashes and checks.rules): checks.clashReport(ctx, { onlyRules: ['trap-arm-length', 'wet-vent-order'], scope: 'all' }) is a plumbing venting check with counts by rule. From bim_run_script, clashes: { only_rules: [...] } does the same. types: ["connectors"] lists every open run end and free part connector as a connector-open-end warning (the same ends checks.openEnds counts), so it never says 0 while ends are open. types: ["junctions"] adds not_checked when walls in scope have no named top/base attachment or end join: a 0 there is not a pass. Severity and scope have fixed values: minSeverity (min_severity in bim_run_script's clashes option) is "error", "warning" or "info", the lowest severity kept, and "hard" is a clash type (types: ["hard"]), not a severity; scope is "touched" (what the script edited, the one to use for 'changed'), "level" or "all". A value it doesn't take is refused with the values it takes and the nearest one meant.
 
 ```ts
 clashReport(ctx: ScriptContext, spec?: ClashCheckSpec & { compare?: boolean; detail?: "summary" | "compact" | "full"; offset?: number }): ClashReport
 ```
 
-Topics: duplicate walls, overlapping walls, duplicate footprint, ceiling-no-opening, ceiling-riser-opening, part through ceiling, ceiling opening size, ladder through ceiling, ceiling penetration, duct-ceiling-clearance, duct through ceiling, sloped ceiling clearance, next page of findings, more than 100 findings, offset, next_offset, id prefix, no-host, device above the ceiling, sensor without a ceiling, light without a ceiling, hosting, diffuser without a ceiling, air terminal host, duct-tap-overhang, takeoff overhang, tap rim, equipment-air-clearance-missing, missing clearance, equipment screen, condenser clearance, clash, clash report, duplicate footprint, coincident elements, duplicate pipe, nearby family, not checked, not_checked, open end, connector-open-end, connectors, linked ifc, linked clash, ifc clash, coordination, bim_run_script, clearance, summary, wall junction, vertical roof clearance, wall base, wall top, slab underside, slab attachment, onlyRules, named rules, venting check, code check, min_severity, minSeverity, severity, clash scope, clash coverage, whole model clash check, zero clashes, existing clash, scope changed, touched, type edit, placed parts, structure, structural clash, member clash, beam through column, precast, bearing length, seat, double tee, ledge, unsupported beam end, beam end on nothing, cantilever, struct.member_clash, struct.bearing_length, struct.beam_end_unsupported, beam pocket
+Topics: structural part clash, rebar clash, tendon clash, post-tensioning, tie rod clash, structural_parts, duplicate walls, overlapping walls, duplicate footprint, ceiling-no-opening, ceiling-riser-opening, part through ceiling, ceiling opening size, ladder through ceiling, ceiling penetration, duct-ceiling-clearance, duct through ceiling, sloped ceiling clearance, next page of findings, more than 100 findings, offset, next_offset, id prefix, no-host, device above the ceiling, sensor without a ceiling, light without a ceiling, hosting, diffuser without a ceiling, air terminal host, duct-tap-overhang, takeoff overhang, tap rim, equipment-air-clearance-missing, missing clearance, equipment screen, condenser clearance, clash, clash report, duplicate footprint, coincident elements, duplicate pipe, nearby family, not checked, not_checked, open end, connector-open-end, connectors, linked ifc, linked clash, ifc clash, coordination, bim_run_script, clearance, summary, wall junction, vertical roof clearance, wall base, wall top, slab underside, slab attachment, onlyRules, named rules, venting check, code check, min_severity, minSeverity, severity, clash scope, clash coverage, whole model clash check, zero clashes, existing clash, scope changed, touched, type edit, placed parts, structure, structural clash, member clash, beam through column, precast, bearing length, seat, double tee, ledge, unsupported beam end, beam end on nothing, cantilever, struct.member_clash, struct.bearing_length, struct.beam_end_unsupported, beam pocket
 
 <details><summary>Example script</summary>
 
@@ -2635,6 +2645,127 @@ export default defineScript({
     const sheet = [{ mark: "D1", rating: "45 min" }, { mark: "D2", rating: "45 min" }, { mark: "D4", rating: "NR" }];
     const r = checks.compareRegisters(ctx, { a: { name: "model", rows: model }, b: { name: "door schedule", rows: sheet }, key: "mark" });
     ctx.report("crosswalk", { summary: r.summary, differences: r.differences, onlyInModel: r.onlyA, onlyOnSheet: r.onlyB });
+  },
+});
+```
+
+</details>
+
+## checks.saveOperation
+
+Save an ordered 3D straight-line move sequence on a placed part (such as replacing a fan, pulling a coil, bringing in a transformer, or installing an assembly). Stores payload dimensions (or derives them from the subject), ordered 3D steps, elements temporarily removed per step (hatches, covers, panels), and an optional destination element or point. Later model edits automatically recheck the continuous swept volume via the saved-operation-blocked lint rule.
+
+```ts
+saveOperation(ctx: ScriptContext, spec: SaveOperationSpec): SavedOperationSummary
+```
+
+Topics: save operation, saved operation, equipment removal, replacement sequence, fan replacement, pull coil, transformer route, maintenance access, removal path, swept move, hatch, blocked operation
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["part", "part_type", "level"] },
+  parameters: {},
+  run(ctx) {
+    const part = ctx.model.ofKind("part")[0];
+    if (!part) { ctx.report("saved operation", "No placed parts in this model yet."); return; }
+    const saved = checks.saveOperation(ctx, {
+      partId: part.id,
+      name: "Replace service assembly",
+      payload: { length: units.mm(500), width: units.mm(500), height: units.mm(400) },
+      steps: [
+        { label: "Pull straight out", delta: [units.mm(1200), units.mm(0), units.mm(0)] },
+        { label: "Slide sideways", delta: [units.mm(0), units.mm(2400), units.mm(0)] },
+        { label: "Lower to floor", delta: [units.mm(0), units.mm(0), units.mm(-1400)] },
+      ],
+    });
+    ctx.report("saved operation", saved);
+  },
+});
+```
+
+</details>
+
+## checks.checkOperations
+
+Check saved operations against the current model using exact continuous 3D swept-volume collision tests along every straight move segment (catching obstacles halfway along a step even when both endpoints are clear). Reports status ('clear', 'blocked', or 'unchecked'), blocked step number, blocking elements, contact travel range, and missing or unavailable geometry. Requires reads: { all: true } for a complete clear verdict.
+
+```ts
+checkOperations(ctx: ScriptContext, spec?: CheckOperationsSpec): SavedOperationsReport
+```
+
+Topics: check saved operations, check operation, saved operation, blocked step, swept volume, equipment removal, removal clearance, recheck operation, unchecked geometry
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    const report = checks.checkOperations(ctx);
+    ctx.report("saved operations", { summary: report.summary, operations: report.operations.map((o) => ({ name: o.operationName, status: o.status, blockedStep: o.blockedStepNumber, blockers: o.blockers.map((b) => b.name) })) });
+  },
+});
+```
+
+</details>
+
+## checks.listOperations
+
+List every saved 3D move operation stored on placed parts in the model, or filter to one partId. Returns each operation's id, name, payload, ordered steps, per-step removed element ids, and destination.
+
+```ts
+listOperations(ctx: ScriptContext, partId?: string): readonly SavedOperationEntry[]
+```
+
+Topics: list saved operations, list operations, saved operation, equipment removal, removal sequences
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["part"] },
+  parameters: {},
+  run(ctx) {
+    const ops = checks.listOperations(ctx);
+    ctx.report("saved operations", ops.map((e) => ({ partId: e.partId, name: e.operation.name, steps: e.operation.steps.length })));
+  },
+});
+```
+
+</details>
+
+## checks.removeOperation
+
+Remove a saved operation by its operationId from a placed part. Emits a remove_saved_operation edit command.
+
+```ts
+removeOperation(ctx: ScriptContext, partId: string, operationId: string): void
+```
+
+Topics: remove saved operation, delete saved operation, saved operation, clear operation
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["part"] },
+  parameters: {},
+  run(ctx) {
+    const entry = checks.listOperations(ctx)[0];
+    if (!entry) { ctx.report("removed operation", "No saved operations in this model yet."); return; }
+    checks.removeOperation(ctx, entry.partId, entry.operation.id);
+    ctx.label("Remove saved operation");
   },
 });
 ```

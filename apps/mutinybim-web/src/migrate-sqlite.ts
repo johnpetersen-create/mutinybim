@@ -310,6 +310,29 @@ export async function migrateSqliteToSupabase(options: MigrateOptions): Promise<
         })),
     );
 
+    // Recipient-specific issued sheet grants keep their token digests and linked source revisions.
+    counts.issued_sheet_shares = await upsertBatch(
+      "issued_sheet_shares",
+      "id",
+      readTable(sqlite, "issued_sheet_shares")
+        .filter((r) => !skippedModelIds.has(String(r.model_id)) && !isSkippedUser(r.granted_by))
+        .map((r) => {
+          let linked: unknown = [];
+          if (typeof r.linked_source_revisions === "string") {
+            try { linked = JSON.parse(r.linked_source_revisions) as unknown; }
+            catch { linked = []; }
+          } else if (Array.isArray(r.linked_source_revisions)) {
+            linked = r.linked_source_revisions;
+          }
+          return {
+            ...r,
+            linked_source_revisions: linked,
+            granted_by: remap(userIdMap, r.granted_by),
+            revoked_by: r.revoked_by === null || r.revoked_by === undefined ? null : remapOrNullIfSkipped(r.revoked_by),
+          };
+        }),
+    );
+
     const teamsToInsert: Row[] = [];
     for (const r of readTable(sqlite, "teams")) {
       if (isSkippedUser(r.owner_id) || isSkippedUser(r.created_by)) {

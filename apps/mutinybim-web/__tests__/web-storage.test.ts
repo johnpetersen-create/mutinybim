@@ -361,6 +361,18 @@ test("a retained template still opens on a limited host with room for new models
   expect(await app!.db.modelsOf(owner.id)).toHaveLength(1);
 });
 
+test.each([true, false])("the hosted editor advertises saved version sharing only with a summary reader (available: %s)", async available => {
+  const { base, cookie, modelId } = await start(config(root), context => {
+    const local = createLocalWebStorage(context);
+    const models: WebModels = local.models;
+    if (!available) models.savedVersionSummary = undefined;
+    return local;
+  }, true);
+  const page = await fetch(base + "/m/" + modelId, { headers: { cookie } });
+  expect(page.status).toBe(200);
+  expect((await page.text()).includes('"canShareSavedVersions":' + available)).toBe(true);
+});
+
 test.each(["mainReviewMarker", "setMainReviewMarker", "savedVersions"])("without %s a host still checks the account and never offers a partial marker", async missing => {
   const settings = config(root);
   const { base, cookie, modelId } = await start(settings, context => {

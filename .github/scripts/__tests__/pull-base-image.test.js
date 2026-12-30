@@ -113,7 +113,7 @@ describe("downloading the base image", () => {
 
   it("uses the workflow helper and the selected Dockerfile even when the target helper only sets BASE_IMAGE_ARGS", () => {
     const release = fs.readFileSync(path.join(REPO, ".github/workflows/release.yml"), "utf8");
-    const image = release.split("\n  image:")[1].split("\n  tag:")[0];
+    const image = release.split("\n  image:")[1].split("\n  headless-image:")[0];
     const [before, build] = image.split("uses: docker/build-push-action");
     const step = before.match(/id: base\s+run: bash (\S+) (\S+)/);
     expect(step).toBeTruthy();
@@ -123,12 +123,18 @@ describe("downloading the base image", () => {
     expect(before).toContain("ref: ${{ needs.version.outputs.sha }}\n          path: source");
     expect(build).toContain("context: source\n          file: source/services/bim-authority/Dockerfile");
     expect(build).toContain("build-contexts: ${{ steps.base.outputs.contexts }}");
+
+    const headless = release.split("\n  headless-image:")[1].split("\n  tag:")[0];
+    expect(headless).toContain("ref: ${{ github.workflow_sha }}");
+    expect(headless).toContain("run: bash .github/scripts/pull-base-image.sh source/packages/bim-cli/Dockerfile");
+    expect(headless).toContain("context: source\n          file: source/packages/bim-cli/Dockerfile");
+    expect(headless).toContain("build-contexts: ${{ steps.base.outputs.contexts }}");
   });
 
   it("covers every Dockerfile ci.yml builds, right before its only build", () => {
     const ci = fs.readFileSync(path.join(REPO, ".github/workflows/ci.yml"), "utf8");
     const builds = [...ci.matchAll(/docker build .*-f (\S+)/g)].map((m) => m[1]);
-    expect(builds).toHaveLength(2);
+    expect(builds).toHaveLength(3);
     for (const file of builds) {
       expect(ci).toMatch(new RegExp(`- name: "Docker build: download the base image"\\n +run: .*pull-base-image\\.sh ${file}\\n +- name: Docker build \\(not pushed\\)\\n +run: .* -- docker build \\$BASE_IMAGE_ARGS .*-f ${file} `));
       const from = fs.readFileSync(path.join(REPO, file), "utf8").match(/^FROM .*/gm);

@@ -532,7 +532,7 @@ export class WalkUse {
     const held = this.parts?.holding?.() ?? null;
     if (this.wrist?.step(dt, this.camera, this.hands, held === null && this.ready === undefined)) this.changed = true;
     this.hands.keep(held ?? this.wrist?.holding() ?? NOTHING, this.camera);
-    if (this.hands.step(this.camera, dt, moving)) this.changed = true;
+    if (this.hands.step(this.camera, dt, moving) && (this.hands.isShown() || this.wrist?.text !== null)) this.changed = true;
     const { changed } = this;
     this.changed = false;
     return changed;
@@ -569,8 +569,8 @@ export class WalkUse {
     if (visible) this.wrist?.show(this.camera, this.hands);
     else this.wrist?.hide();
     // Skinning the two resting gloves alone submits over 60,000 triangles. Keep all
-    // interactions and the wrist readout, even when a walk drops that decoration.
-    this.hands.group.visible = visible && (!skipRestingHands || this.hands.busy() || this.wrist?.group.visible === true);
+    // interactions and the wrist readout, even when a walk drops that decoration or hides hands.
+    this.hands.group.visible = visible && this.hands.isShown() && (!skipRestingHands || this.hands.busy() || this.wrist?.group.visible === true);
   }
 
   dispose() {

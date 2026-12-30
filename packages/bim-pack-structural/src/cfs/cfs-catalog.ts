@@ -21,6 +21,19 @@ export const cfsDimensionsSchema = z.strictObject({ webIn: inches.optional(), fl
  */
 const checked = z.strictObject({ how: z.enum(["document", "measured"]), record: words, on: z.iso.date() });
 
+/** Gross properties, and one effective one, as a maker's own table prints them. Whatever it gives: one is enough. */
+const printed = z.number().finite().positive().max(10_000).optional();
+export const cfsPublishedSchema = z.strictObject({
+  areaIn2: printed, weightLbPerFt: printed, ixIn4: printed, sxIn3: printed, rxIn: printed, iyIn4: printed, ryIn: printed, jIn4: printed, cwIn6: printed,
+  /** Centroid to shear center, as a length. */
+  xoIn: printed,
+  /** Effective section modulus at the product's yield strength, solid web. */
+  sxeIn3: printed,
+  /** The edition of S100 the table says it was worked to. Gross properties don't depend on it; an effective one does. */
+  edition: z.enum(["S100-07", "S100-12", "S100-16", "S100-24", "not_stated"]),
+  source: words,
+}).refine((p) => Object.values(p).some((v) => typeof v === "number"), "gives no property");
+
 export const cfsProductSchema = z.strictObject({
   designation: z.string().trim().toUpperCase().min(6).max(20),
   maker: words,
@@ -34,6 +47,8 @@ export const cfsProductSchema = z.strictObject({
   dimensions: cfsDimensionsSchema.optional(),
   fuKsi: z.number().finite().min(30).max(100).optional(),
   checked: checked.optional(),
+  /** What its maker prints for it. Compared with what its sizes give; never used in a check. */
+  published: cfsPublishedSchema.optional(),
   /** This is the product to be bought: its geometry and strength are what is drawn, checked and weighed. */
   selected: z.boolean().default(false),
 }).refine((p) => !p.checked || p.status === "verified", "says it was checked, and is unverified");

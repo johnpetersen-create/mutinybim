@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { Command } from "@permitzip/bim-kernel";
-import { MEASURED_ENERGY_SHEET_ID, measuredEnergyBlockOptions, type MeasuredSeries } from "@permitzip/bim-pack-thermal";
+import { ENERGY_PERFORMANCE_SHEET, MEASURED_ENERGY_SHEET_ID, measuredEnergyBlockOptions, type MeasuredSeries } from "@permitzip/bim-pack-thermal";
 
 /**
  * M-330: measured against predicted energy, month by month (#2297). Two
@@ -58,6 +58,10 @@ export function showcaseMeasuredEnergySheet(): readonly Command[] {
         { runs: [{ text: "The estimate counts heating and water heating as natural gas, so GM-1 is compared with that part." }] },
         { runs: [{ text: "Run it: thermal.compareMeasured(ctx, { predicted, measured }) compares an energy run's own monthly results; documents.placeMeasuredEnergy puts a meter on a sheet. The measured-energy example runs both." }] },
       ],
+    },
+    {
+      type: "add_field_block", itemId: "calc-m330-performance", sheetId: MEASURED_ENERGY_SHEET, at: { x: 19, y: 151 }, textSize: 1.45,
+      block: { template: "Energy performance", title: "ENERGY PERFORMANCE", calc: { template: ENERGY_PERFORMANCE_SHEET.id }, graphics: { maxWidthMm: 74 } },
     },
     {
       type: "add_field_block", itemId: MEASURED_ELECTRICITY_BLOCK, sheetId: MEASURED_ENERGY_SHEET, at: { x: 99, y: 20 }, textSize: 1.3,

@@ -471,6 +471,8 @@ export interface DraftNoteSpec {
   readonly mask?: boolean;
   readonly textStyleId?: string;
   readonly leaders?: readonly DraftLeaderSpec[];
+  /** Element IDs this note speaks for (up to 50). Draws nothing; lint warns if any named element is deleted. */
+  readonly about?: readonly string[];
   readonly id?: string;
 }
 
@@ -497,6 +499,8 @@ export interface DraftEditNoteSpec {
   readonly underline?: boolean;
   /** Turn the paper-white background mask on or off; absent keeps it. */
   readonly mask?: boolean;
+  /** Replace the element IDs this note speaks for (up to 50), or pass `[]` / `null` to clear. Absent keeps the existing list. */
+  readonly about?: readonly string[] | null;
 }
 
 export interface CalloutStackEntry {
@@ -925,12 +929,12 @@ const BATT_OPTIONS = knownOptionKeys<DraftBattSpec>({ ...ITEM_STYLE, view: true,
 const BREAK_LINE_OPTIONS = knownOptionKeys<DraftBreakLineSpec>({ ...ITEM_STYLE, view: true, from: true, to: true, maskSide: true, maskDepth: true, id: true });
 const NOTE_OPTIONS = knownOptionKeys<DraftNoteSpec>({
   view: true, at: true, text: true, paragraphs: true, width: true, textHeight: true, align: true, bold: true, italic: true, underline: true,
-  mask: true, textStyleId: true, leaders: true, id: true,
+  mask: true, textStyleId: true, leaders: true, about: true, id: true,
 });
 const LEADER_OPTIONS = knownOptionKeys<DraftLeaderSpec>({ to: true, elbow: true, arrow: true, route: true });
 const EDIT_NOTE_OPTIONS = knownOptionKeys<DraftEditNoteSpec>({
   note: true, text: true, paragraphs: true, replace: true, append: true, insertAt: true, removeParagraphs: true, textHeight: true,
-  align: true, bold: true, italic: true, underline: true, mask: true,
+  align: true, bold: true, italic: true, underline: true, mask: true, about: true,
 });
 const DETAIL_TITLE_OPTIONS = knownOptionKeys<DraftDetailTitleSpec>({
   view: true, at: true, title: true, subtitle: true, width: true, ruleLength: true, textHeight: true, underline: true, id: true,
@@ -1551,6 +1555,7 @@ export const drafting = {
       ...(mask ? { mask: true } : {}),
       ...(spec.textStyleId ? { textStyleId: spec.textStyleId } : {}),
       ...(leaders && leaders.length > 0 ? { leaders } : {}),
+      ...(spec.about && spec.about.length > 0 ? { aboutElementIds: [...spec.about] } : {}),
     });
     return itemId;
   },
@@ -1612,6 +1617,7 @@ export const drafting = {
       ...(appendParagraphs ? { appendParagraphs } : {}),
       ...(spec.textHeight ? { textSize: mm(spec.textHeight, "editNote.textHeight") } : {}),
       ...(spec.mask !== undefined ? { mask: spec.mask } : {}),
+      ...(spec.about !== undefined ? { aboutElementIds: spec.about === null ? null : [...spec.about] } : {}),
     });
   },
 

@@ -73,8 +73,8 @@ interface Props {
   readonly onSeparationLine?: () => void
   /** Select model elements (a room's wall, a room that opened); absent: rows only select spaces. */
   readonly onSelectElements?: (ids: readonly ElementId[]) => void
-  /** Undo the last edit (offered on a room that opened). */
-  readonly onUndo?: () => void
+  /** Undo for the edit of yours that opened this room. Undefined: it wasn't yours, so none is offered. */
+  readonly undoOpened?: (spaceId: ElementId) => (() => void) | undefined
   /** Allocated vs actual per space from the loads layer, when it is mounted. */
   readonly loads?: SpaceLoadsReader
   /** "Propose rooms from this drawing" (use-spaces-tool). Absent: the action isn't offered. */
@@ -107,7 +107,7 @@ function loadText(row: SpaceRow): string | null {
 const SPACE_ROW_PX = 45
 
 export function SpacesPanel(props: Props) {
-  const { model, error, onRetry, levelId, levelName, canEdit, blockedReason, submit, drawing, onDrawSpace, onRedrawSpace, onStopDrawing, onAddUnderlay, onCalibrate, onSelectSpace, onRoomFromWalls, onSeparationLine, onSelectElements, onUndo, loads, propose, fireAreas, onClose } = props
+  const { model, error, onRetry, levelId, levelName, canEdit, blockedReason, submit, drawing, onDrawSpace, onRedrawSpace, onStopDrawing, onAddUnderlay, onCalibrate, onSelectSpace, onRoomFromWalls, onSeparationLine, onSelectElements, undoOpened, loads, propose, fireAreas, onClose } = props
   const [detailFor, setDetailFor] = useState<ElementId | null>(null)
   const rows = useMemo(() => (model ? spaceRows(model, loads) : []), [model, loads])
   const windowRows = useWindowedRows(rows.length, SPACE_ROW_PX)
@@ -313,7 +313,7 @@ export function SpacesPanel(props: Props) {
       {fireAreas ? <FireAreasReview fire={fireAreas} editReason={editReason} levelName={levelName} /> : null}
       {editReason ? <p className="text-xs text-muted-foreground">{editReason}</p> : null}
 
-      <OpenRoomsAlert model={model} onSelect={onSelectElements} onUndo={onUndo} />
+      <OpenRoomsAlert model={model} onSelect={onSelectElements} undoOpened={undoOpened} />
 
       {notice ? (
         <Alert variant={notice.tone === 'error' ? 'destructive' : 'default'} data-testid="spaces-notice">

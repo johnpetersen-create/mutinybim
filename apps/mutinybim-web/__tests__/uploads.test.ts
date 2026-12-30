@@ -3,15 +3,46 @@
 import { createServer } from "node:http";
 import { valueOrThrow } from "@permitzip/bim-object-store/result";
 import { openBucket } from "../src/s3-object-store";
-import { byteRange, uploadInput } from "../src/uploads";
+import { byteRange, canReadUpload, isValidPlainText, MAX_BRIEF_BYTES, uploadInput } from "../src/uploads";
 
 test("file categories come from the name and limits are exact", () => {
   for (const [name, category] of [["a.PDF", "drawing"], ["a.webm", "media"], ["a.glb", "asset"], ["a.IFC", "ifc"]]) {
-    expect(uploadInput.parse({ name, size: 150 * 1024 ** 2, category: "free", user: "another" })).toEqual({ name, size: 150 * 1024 ** 2, category });
+    expect(uploadInput.parse({ name, size: 150 * 1024 ** 2, category: "free", user: "another", role: "owner" }))
+      .toEqual({ name, size: 150 * 1024 ** 2, category, audience: "all" });
   }
-  for (const [name, size] of [["a.ifc", 150 * 1024 ** 2 + 1], ["a.pdf", 0], ["a.html", 1], ["../a.png", 1], ["a.mp4", 1.5]]) {
-    expect(uploadInput.safeParse({ name, size }).success).toBe(false);
+  expect(uploadInput.parse({ name: "brief.txt", size: 1400, audience: "editors", role: "edit" }))
+    .toEqual({ name: "brief.txt", size: 1400, category: "brief", audience: "editors" });
+  expect(uploadInput.parse({ name: "NOTES.TXT", size: MAX_BRIEF_BYTES }))
+    .toEqual({ name: "NOTES.TXT", size: MAX_BRIEF_BYTES, category: "brief", audience: "all" });
+  for (const [name, size, audience] of [
+    ["a.ifc", 150 * 1024 ** 2 + 1, "all"],
+    ["brief.txt", MAX_BRIEF_BYTES + 1, "editors"],
+    ["brief.txt", 1400, "viewer"],
+    ["a.pdf", 0, "all"],
+    ["a.html", 1, "all"],
+    ["../a.png", 1, "all"],
+    ["a.mp4", 1.5, "all"],
+  ] as const) {
+    expect(uploadInput.safeParse({ name, size, audience }).success).toBe(false);
   }
+});
+
+test("plain-text brief validation requires valid UTF-8 without binary control bytes", () => {
+  expect(isValidPlainText(new TextEncoder().encode("Scope brief\n\t- Floor 1: 4.8 m\r\nCafé — 100%\n"))).toBe(true);
+  expect(isValidPlainText(new Uint8Array(0))).toBe(false);
+  expect(isValidPlainText(new Uint8Array([0x41, 0x00, 0x42]))).toBe(false);
+  expect(isValidPlainText(new Uint8Array([0x41, 0x07, 0x42]))).toBe(false);
+  expect(isValidPlainText(new Uint8Array([0x80, 0xff, 0xfe]))).toBe(false);
+  expect(isValidPlainText(new Uint8Array(MAX_BRIEF_BYTES + 1).fill(0x61))).toBe(false);
+});
+
+test("shared audience check enforces owner/editor visibility for restricted uploads", () => {
+  expect(canReadUpload("all", "owner")).toBe(true);
+  expect(canReadUpload("all", "edit")).toBe(true);
+  expect(canReadUpload("all", "view")).toBe(true);
+  expect(canReadUpload("editors", "owner")).toBe(true);
+  expect(canReadUpload("editors", "edit")).toBe(true);
+  expect(canReadUpload("editors", "view")).toBe(false);
 });
 
 test("single byte ranges clamp end offsets and reject impossible or multipart slices", () => {

@@ -35,10 +35,6 @@ export function sharedKind(kind: string): string {
  */
 export function shareElementKind(el: BimElement): void {
   if (typeof el.kind !== "string") return;
-  const kind = sharedKind(el.kind);
-  try {
-    (el as { kind: string }).kind = kind;
-  } catch (err) {
-    if (!Object.isFrozen(el)) throw err;
-  }
+  // Reflect.set answers false where an assignment would throw: a model of frozen elements would throw once for each.
+  if (!Reflect.set(el, "kind", sharedKind(el.kind)) && !Object.isFrozen(el)) throw new TypeError(`Cannot share the kind of element ${el.id}`);
 }

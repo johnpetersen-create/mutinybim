@@ -2,7 +2,7 @@
 // Sanitary details that need real fitting rules: a 45° wye branch, a short
 // stub, a trunk resized while its branch fitting slides clear of the elbow,
 // and back-to-back lavatories sharing one riser through a double sanitary tee.
-import { building, checks, defineScript, equipment, routes, units } from "@permitzip/bim-script";
+import { building, checks, defineScript, equipment, plumbing, routes, units } from "@permitzip/bim-script";
 
 export default defineScript({
   kind: "layout",
@@ -40,7 +40,7 @@ export default defineScript({
     // 3. A square branch 450 mm short of the trunk's elbow. At 6" the elbow and the branch fitting are both
     //    longer and would overlap: slideHosted moves the fitting the least it needs, and its branch follows.
     //    Without it the edit is refused, naming the fitting, the direction and the distance.
-    routes.branch(ctx, { ...base, id: "demo-dwv-branch", trunk: trunk.segment(1), size: pvc(2), points: [pt(2550, 0), pt(2550, 1500), pt(1000, 1500)] });
+    const branch = routes.branch(ctx, { ...base, id: "demo-dwv-branch", trunk: trunk.segment(1), size: pvc(2), points: [pt(2550, 0), pt(2550, 1500), pt(1000, 1500)] });
     routes.resize(ctx, { id: "demo-dwv-resize", segments: [trunk.segment(1), trunk.segment(2)], size: pvc(6), slideHosted: slide_hosted });
 
     // 4. Back-to-back lavatories (#1176). Their drains reach a 2" riser in the wall from opposite sides at the
@@ -60,18 +60,26 @@ export default defineScript({
     const east = lav("demo-dwv-lav-e", 610, -20, 0, "DR-L1");
     const west = lav("demo-dwv-lav-w", -610, 20, 180, "DR-L2");
     const arm = { ...base, size: pvc(1.25), height: units.ft(-1), trunk: riser.segment(1), points: [pt(R.x, R.y)] };
-    routes.branch(ctx, { ...arm, id: "demo-dwv-arm-e", to: routes.atConnector(east.id, "w") });
-    routes.branch(ctx, { ...arm, id: "demo-dwv-arm-w", to: routes.atConnector(west.id, "w"), fittings: { drain_branch_hv: { family: long_turn ? "dwv.double_fixture_fitting" : "dwv.double_sanitary_tee" } } });
+    // One vertical-inlet trap at each tailpiece. The arm reaches the stack directly.
+    const trap = { family: "dwv.fixture_p_trap", params: { seal_mm: 63.5 } };
+    routes.branch(ctx, { ...arm, id: "demo-dwv-arm-e", fittings: { drain_turn_vh: trap }, to: routes.atConnector(east.id, "w") });
+    routes.branch(ctx, { ...arm, id: "demo-dwv-arm-w", to: routes.atConnector(west.id, "w"), fittings: { drain_turn_vh: trap, drain_branch_hv: { family: long_turn ? "dwv.double_fixture_fitting" : "dwv.double_sanitary_tee" } } });
     // One fitting on the riser, with an opening (branch, branch_2) on each side; the venting rules see both lavatories on it.
     const double = routes.hostedOn(ctx, riser.segment(1)).find((f) => f.double) ?? null;
     const venting = checks.clashReport(ctx, { onlyRules: ["trap-arm-length", "common-vent"], scope: "touched", detail: "compact", maxFindings: 20 });
     ctx.report("Back-to-back lavatories", { fitting: double, venting_findings: venting.total, messages: (venting.findings ?? []).map((f) => f.message) });
 
-    // Bridge two existing ends at 1 in 48. The gap is 2400 mm and the downstream end is 50 mm lower.
+    // Join fixed ends through a bend. At 1 in 48 the two legs fall 10 mm and 40 mm.
     const drain = { ...base, size: pvc(2), slope: { rise: units.in(0.25), per: units.ft(1) } };
-    const high = routes.along(ctx, { ...drain, height: units.mm(1010), points: [pt(0, 4000), pt(480, 4000)] });
-    const low = routes.along(ctx, { ...drain, height: units.mm(950), points: [pt(2880, 4000), pt(3360, 4000)] });
-    routes.along(ctx, { ...drain, from: routes.atRunEnd(high.segment(1), "end"), to: routes.atRunEnd(low.segment(1), "start"), points: [] });
+    const high = routes.along(ctx, { ...drain, height: units.mm(1010), points: [pt(480, 3040), pt(480, 3520)] });
+    const low = routes.along(ctx, { ...drain, height: units.mm(950), points: [pt(2400, 4000), pt(2880, 4000)] });
+    const join = routes.along(ctx, { ...drain, from: routes.atRunEnd(high.segment(1), "end"), to: routes.atRunEnd(low.segment(1), "start"), points: [pt(480, 4000)] });
+
+    // Each horizontal 90° bend needs access on its own drain. Check the final layout with the project's rules.
+    plumbing.placeAccessory(ctx, { segment: trunk.segment(2), at: units.mm(760), kind: "cleanout_wye" });
+    plumbing.placeAccessory(ctx, { segment: branch.segment(2), at: units.mm(500), kind: "cleanout_wye" });
+    plumbing.placeAccessory(ctx, { segment: join.segment(2), at: units.mm(760), kind: "cleanout_wye" });
+    ctx.report("Drain cleanout review", checks.clashReport(ctx, { onlyRules: ["cleanout-required-missing"], scope: "touched", detail: "compact" }));
 
     ctx.note({ publicNote: "Demonstrate a 45 degree wye, a short pipe stub, a trunk resize that slides its branch fitting, and back-to-back lavatories on a double sanitary tee, on a synthetic sanitary system." });
     ctx.label("Sanitary fitting rules: wye, short stub, resize with slide, double sanitary tee");

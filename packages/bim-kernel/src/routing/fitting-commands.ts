@@ -18,7 +18,7 @@ import { branchClearance, runLabel } from "./validate";
 import { executePipeCommand, pipeCommandSchemas } from "./pipe/commands";
 import { pipeDesignSchema, serviceOf } from "./pipe/design";
 import { jointIssue, pipeFittingLabel, pipeParams } from "./pipe/families";
-import { shortestStraightMm } from "./pipe/geometry";
+import { shortestStraightMm, trappedTurnIssue } from "./pipe/geometry";
 import { runInsulationSchema, runSizingCriteriaSchema } from "./run-insulation";
 import { requireRunHeights, runHeightSchema } from "./run-height";
 import { DUCT_MATERIALS, FITTING_SLOTS, ROUTING_PIPE_HEADINGS_FEATURE, type CoefficientTable, type FittingChoice, type FittingSlot, type MepSystem, type RunFitting, type RunPoint, type RunPort, type RunSegment, type RunSize, type SystemDesign } from "./types";
@@ -156,7 +156,7 @@ function swapFitting(model: ModelState, cmd: Extract<FittingCommand, { type: "sw
   const system = systemOf(working, f);
   const sizes = f.fittingType === "accessory" && main ? [main] : f.ports.map((p) => p.size);
   const baseFit = { fittingType: f.fittingType, domain: f.domain, sizes, systemKind: system.systemKind, ...(f.angleDeg !== undefined ? { angleDeg: f.angleDeg } : {}), ...(main ? { main } : {}) };
-  const why = familyMismatch(family, baseFit);
+  const why = familyMismatch(family, baseFit) ?? trappedTurnIssue(f, family);
   if (why) refuse("profile_incompatible", `The ${name} can't be a ${family.name}: ${why}`, [f.id]);
   const bad = paramIssue(family, cmd.params);
   if (bad) refuse("invalid_value", `${family.name}: ${bad}`, [f.id]);

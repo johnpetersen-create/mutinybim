@@ -133,6 +133,8 @@ const CHECKS: readonly (readonly [string, string])[] = [
   ["StructuralSimpleBeamInput", "Same<Parameters<typeof K.structural.simpleBeamFromCriteria>[1], R.StructuralSimpleBeamFromCriteriaInput>"],
   // The nested calculation uses the same public RunResult as ctx.calc.
   ["StructuralSimpleBeamResult", 'Same<Omit<K.StructuralSimpleBeamFromCriteriaResult, "calculation">, Omit<R.StructuralSimpleBeamFromCriteriaResult, "calculation">>'],
+  ["SimpleBeamReactionBoundsInput", "Same<Parameters<typeof K.structural.simpleBeamReactionBounds>[0], R.SimpleBeamReactionBoundsInput>"],
+  ["SimpleBeamReactionBoundsResult", "Same<ReturnType<typeof K.structural.simpleBeamReactionBounds>, R.SimpleBeamReactionBoundsResult>"],
   // What a script draws and moves a character with.
   ["PartAvatarSpec", "Same<K.PartAvatarSpec, NonNullable<Parameters<R.PartBuilder[\"avatar\"]>[0]>>"],
   ["PartSkinSpec", "Same<K.PartSkinSpec, Parameters<R.PartBuilder[\"skin\"]>[0]>"],

@@ -117,6 +117,19 @@ describe("an opening right through a wall with a door in it", () => {
     expect(element(m.head, "d")).toMatchObject({ hostId: "w", offset: 3000 });
   });
 
+  it("keeps a recessed door whole even when a through opening can combine and run past the wall head", () => {
+    const m = wall();
+    m.ok(recess());
+    const was = canonicalJson(m.head);
+    const cut = pocket(LONG, 1000, 2000);
+    const values = { ...cut.values, "opening.past_top": true, "opening.combine": "sleeves" };
+    expect(m.refused({ ...cut, values })).toMatch(/would cut away the wall that holds door D/);
+    expect(canonicalJson(m.head)).toBe(was);
+    m.ok({ ...cut, values: { ...values, "opening.sill_mm": 2400 } });
+    expect(element(m.head, "d")).toMatchObject({ hostId: "w", offset: 3000 });
+    expect(recessProblems(m.head.elements, wallOf(m.head))).toEqual([]);
+  });
+
   it("lands the full height of the wall beside the door, as it did", () => {
     wall().ok(pocket(1000, HIGH, 0, 1000));
   });

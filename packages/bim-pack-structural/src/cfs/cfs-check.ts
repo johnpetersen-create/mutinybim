@@ -34,7 +34,7 @@ export class CheckList {
   strength(key: string, label: string, unit: "lbf" | "lbf.ft", demand: number, s: CfsStrength, count = 1): number | null {
     const scale = (unit === "lbf" ? 1000 : 1000 / 12) * count;
     if (!s.ok) {
-      this.checks.push({ key, label, status: "unsupported", demand: demand * scale, capacity: null, unit, ratio: null, clause: s.clause, how: s.reason });
+      this.checks.push({ key, label, status: s.open ? "not_checked" : "unsupported", demand: demand * scale, capacity: null, unit, ratio: null, clause: s.clause, how: s.reason });
       return null;
     }
     const capacity = availableStrength(s, this.method);

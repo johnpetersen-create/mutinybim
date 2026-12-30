@@ -791,7 +791,7 @@ function placeGhosts(
       const uphill = ax.z < 0 ? "start" : "end";
       if (!tooShort && Math.abs(ax.z) > 1e-4 && Math.abs(ax.z) < 0.99 && (seg.links[uphill] || seg.branches.length > 0)) {
         const plan = insertPartOnRun(model, { runId: seg.id, atMm, partDefinitionId: type.typeId, partType: type.definition });
-        if (isPackRefusal(plan) ? plan.uphillSpoolTooShort : !planRuns(model, seg, plan)) {
+        if (isPackRefusal(plan) ? plan.uphillSpoolTooShort : !planRuns(model, seg, type.typeId, plan)) {
           // The uphill spool is too short to stay put (a fixture or a branch holds that end): leave it more room,
           // a step at a time, until the insert goes in as planned.
           const headIsUphill = uphill === (r.piece.reversed ? "end" : "start");
@@ -801,7 +801,7 @@ function placeGhosts(
             tooShort = withRoom.hi < withRoom.lo;
             if (tooShort) break;
             const again = insertPartOnRun(model, { runId: seg.id, atMm, partDefinitionId: type.typeId, partType: type.definition });
-            if (!isPackRefusal(again) && planRuns(model, seg, again)) break;
+            if (!isPackRefusal(again) && planRuns(model, seg, type.typeId, again)) break;
           }
         }
       }
@@ -858,7 +858,7 @@ function placeGhosts(
  * pipe's own neighbourhood, a few joints each way with the levels, systems and part types they name, so the cost
  * doesn't grow with the model. Unknown (a partial model): yes.
  */
-function planRuns(model: Pick<ModelState, "elements" | "settings">, seg: RunSegment, plan: readonly Command[]): boolean {
+function planRuns(model: Pick<ModelState, "elements" | "settings">, seg: RunSegment, typeId: string, plan: readonly Command[]): boolean {
   if (!("connections" in model) || !("revision" in model)) return true;
   const full = model as ModelState;
   const near: Record<string, BimElement> = {};
@@ -870,6 +870,9 @@ function planRuns(model: Pick<ModelState, "elements" | "settings">, seg: RunSegm
     if ((el.kind === "run_segment" || el.kind === "run_fitting") && el.systemId) take(el.systemId);
   };
   for (const level of elementsOfKind(full.elements, "level")) take(level.id);
+  // A pinned cleanout type is referenced by id in the plan, even if its
+  // only instance is on another drain outside this neighbourhood.
+  take(typeId);
   const seen = new Set<string>([seg.id]);
   let ring = [seg.id as string];
   for (let hop = 0; hop < 8 && ring.length > 0; hop += 1) {

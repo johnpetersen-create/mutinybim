@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { SYSTEM_KINDS, inchSizeText, inheritedDuctDesign, segmentsKeepingStoredFlow, sizeLabel, type ModelState } from "@permitzip/bim-kernel";
+import { ductPerformance } from "./pressure";
+import { insulationIssue, runSizeSchema, type RunSize, SYSTEM_KINDS, inchSizeText, inheritedDuctDesign, segmentsKeepingStoredFlow, sizeLabel, type ModelState } from "@permitzip/bim-kernel";
 import { ductSizingBasis, sizingCriteriaFor, suggestDuctSize } from "./duct-sizing";
 import type { MechanicalPackRead } from "../agent-tools";
 
@@ -18,6 +19,7 @@ import type { MechanicalPackRead } from "../agent-tools";
  */
 
 const INPUT = z.object({
+  compare_size: runSizeSchema.optional().describe("Compare this exact size with the drawn segment at its carried flow."),
   element_id: z.string().min(1).max(200).optional().describe("A routed duct segment."),
   cfm: z.number().positive().max(200_000).optional().describe("Air to carry; absent: what the segment carries."),
   shape: z.enum(["rect", "round"]).optional(),
@@ -57,6 +59,33 @@ function ductSizeRead(model: ModelState, input: unknown) {
     design, ownDesign ? "system" : "same_kind_system", a.cfm === undefined ? "carried" : "given",
   );
   const criteria = { frictionInPer100Ft: a.friction_in_per_100ft ?? base.frictionInPer100Ft, maxVelocityFpm: a.max_velocity_fpm ?? base.maxVelocityFpm, maxAspectRatio: a.max_aspect_ratio ?? base.maxAspectRatio };
+  if (a.compare_size) {
+    if (!seg || !system || system.id !== seg.systemId || Object.keys(input ?? {}).some((k) => k !== "element_id" && k !== "compare_size")) {
+      return { refused: "Compare with element_id and compare_size only. Read the system and its carried flow." };
+    }
+    // Pressure on a flex connection uses the flex surface even on a sheet-metal system.
+    const air = seg.flex ? { ...ownDesign, material: "flexible" as const } : ownDesign;
+    const check = (size: RunSize) => {
+      if (size.shape !== "rect" && size.shape !== "round") return { refused: "Compare round or rectangular ducts only." };
+      const issue = insulation && insulationIssue(size, insulation);
+      if (issue) return { refused: issue };
+      const perf = ductPerformance(cfm, size, insulation, air);
+      if (!perf) return { refused: "No clear airway for that duct size." };
+      const margin = {
+        velocityFpm: criteria.maxVelocityFpm - perf.velocityFpm,
+        frictionInPer100Ft: criteria.frictionInPer100Ft - perf.frictionInPer100Ft,
+        aspectRatio: size.shape === "rect" ? criteria.maxAspectRatio - Math.max(size.width, size.height) / Math.min(size.width, size.height) : null,
+      };
+      return { size, ...perf, margin, withinCriteria: Object.values(margin).every((m) => m === null || m >= -1e-9) };
+    };
+    const drawn = check(seg.size);
+    if ("refused" in drawn) return drawn;
+    const alternative = check(a.compare_size);
+    if ("refused" in alternative) return alternative;
+    const surface = seg.flex ? " with flexible duct roughness" : "";
+    const method = `Velocity = CFM / clear area in ft². Darcy-Weisbach (${air?.frictionMethod ?? "colebrook"}) for straight duct${surface}. Check fit and fan pressure separately.`;
+    return { segmentId: seg.id, systemId: system.id, cfm, criteria, basis: seg.flex ? { ...basis, material: "segment" } : basis, method, drawn, alternative };
+  }
   const shape = a.shape ?? (seg?.size.shape === "round" ? "round" : "rect");
   const holdHeightMm = a.height_mm ?? (seg?.size.shape === "rect" && shape === "rect" ? seg.size.height : undefined);
   const s = suggestDuctSize({ cfm, shape, criteria, ...(insulation ? { insulation } : {}), ...(design ? { design } : {}), ...(holdHeightMm !== undefined ? { holdHeightMm } : {}) });

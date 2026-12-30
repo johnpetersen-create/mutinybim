@@ -268,6 +268,17 @@ describe("glowing surfaces", () => {
     expect(sha256(out)).toBe(sha256(whole));
   });
 
+  it("scale direct and bounced radiance per frame without changing the shared scene", () => {
+    const scene = buildTraceScene(closedRoom({ glow: GLOW }), { shared: true });
+    const settings = { ...SETTINGS, width: 12, height: 8, samples: 8 };
+    const full = traceFrame(scene, IN_ROOM, DARK, settings);
+    expect(Math.max(...full)).toBeGreaterThan(0);
+    for (const emitterDimmer of [0.5, 2, 0, 1]) {
+      const lighting = { ...DARK, emitterDimmer };
+      expect(traceFrame(scene, IN_ROOM, lighting, settings)).toEqual(full.map(x => x * emitterDimmer));
+    }
+  });
+
   it("give a floor under a glowing ceiling its albedo times the glow, whether a bounce or a light sample finds it", () => {
     // A black 6 × 6 m ceiling 1 m up glows at radiance 1 over a 0.7 grey floor. From the floor's middle the
     // ceiling's view factor is 4 × (1/π)(3/√10)·atan(3/√10) = 0.917, so the floor's radiance is 0.7 × 0.917.
@@ -326,6 +337,8 @@ describe("glowing surfaces", () => {
     const seen = traceFrame(scene, up, DARK, { width: 4, height: 4, samples: 4, bounces: 0, seed: 1 });
     // The panel faces down at the camera; bounces 0 leaves only its own light.
     for (let i = 0; i < seen.length; i += 3) expect([seen[i], seen[i + 1], seen[i + 2]]).toEqual([2, 1, 0.5]);
+    const dimmed = { ...DARK, emitterDimmer: 0.5 };
+    expect(traceFrame(scene, up, dimmed, { width: 4, height: 4, samples: 4, bounces: 0, seed: 1 })).toEqual(seen.map(v => v / 2));
   });
 
   it("leave a scene with nothing glowing exactly as it rendered before glowing surfaces lit anything", () => {

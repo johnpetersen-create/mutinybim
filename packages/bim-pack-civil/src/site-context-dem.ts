@@ -1,11 +1,14 @@
 import {
   buildSiteImageryDrapeFromGeoBounds,
   demSurfaceProperties,
+  demTilesSurfaceProperties,
   ingestDemGridToLocalPoints,
+  ingestDemTilesToLocalPoints,
   ingestSiteMassingGeoJson,
   isSiteContextPreviewOnly,
   type DemElevationGrid,
   type IngestDemGridOptions,
+  type IngestDemTilesOptions,
   type IngestMassingGeoJsonOptions,
   type SiteContextProviderBundle,
   type SiteGeoOrigin,
@@ -26,6 +29,12 @@ export interface IngestDemToGradingSurfaceOptions extends IngestDemGridOptions {
   readonly role?: SurfaceRole;
 }
 
+export interface IngestDemTilesToGradingSurfaceOptions extends IngestDemTilesOptions {
+  readonly id?: string;
+  readonly name?: string;
+  readonly role?: SurfaceRole;
+}
+
 /** Build a first-class `civil.grading_surface` TIN directly from a WGS84 DEM elevation grid. */
 export function ingestDemGridToGradingSurface(
   grid: DemElevationGrid,
@@ -35,6 +44,29 @@ export function ingestDemGridToGradingSurface(
   const sampled = ingestDemGridToLocalPoints(grid, origin, opts);
   if (sampled.points.length < 3) return null;
   const { name, sourceNotice } = demSurfaceProperties(grid, opts?.name);
+  const surface = buildConstrainedTin({
+    id: opts?.id ?? "dem-existing-ground",
+    name,
+    role: opts?.role ?? "existing",
+    points: sampled.points.map((p) => ({
+      id: p.id,
+      xMm: p.xMm,
+      yMm: p.yMm,
+      elevationMm: p.elevationMm,
+    })),
+  });
+  return sourceNotice ? { ...surface, sourceNotice } : surface;
+}
+
+/** Build a single `civil.grading_surface` TIN from multiple adjacent or overlapping WGS84 DEM tiles. */
+export function ingestDemTilesToGradingSurface(
+  tiles: readonly DemElevationGrid[],
+  origin: SiteGeoOrigin,
+  opts?: IngestDemTilesToGradingSurfaceOptions,
+): GradingSurface | null {
+  const sampled = ingestDemTilesToLocalPoints(tiles, origin, opts);
+  if (sampled.points.length < 3) return null;
+  const { name, sourceNotice } = demTilesSurfaceProperties(tiles, opts?.name);
   const surface = buildConstrainedTin({
     id: opts?.id ?? "dem-existing-ground",
     name,

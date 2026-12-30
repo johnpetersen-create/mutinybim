@@ -17,7 +17,7 @@ import { checkCutsheet } from './pdf-cutsheet'
 import { CutsheetPage } from './CutsheetPage'
 import { selectionLabel } from './question-rows'
 
-type Drawing = { id: string; name: string }
+type Drawing = { id: string; name: string; audience?: 'all' | 'editors' }
 type Source = Drawing & { pin?: string; page: number }
 
 export function PdfCutsheets({ close, ...props }: CutsheetProps & { close: () => void }) {
@@ -121,7 +121,7 @@ export function PdfCutsheets({ close, ...props }: CutsheetProps & { close: () =>
           {error && <p role="alert" className="text-destructive">{error}</p>}
           {drawings?.length === 0 && <p className="text-muted-foreground">No model PDFs yet.</p>}
           {drawings?.map(file => <Button key={file.id} variant="ghost" className="justify-start" disabled={uploading}
-            onClick={() => openSource({ ...file, page: 1 })}><span className="truncate">{file.name}</span></Button>)}
+            onClick={() => openSource({ ...file, page: 1 })}><span className="truncate">{file.audience === 'editors' ? `${file.name} (Owner & editors only)` : file.name}</span></Button>)}
         </aside>
         {source
           ? <CutsheetDocument key={source.request} source={source} linked={linked} {...props} />
@@ -170,6 +170,7 @@ function CutsheetDocument({ source, linked, ...props }: CutsheetProps & { source
       <span>Page {page} of {pages}</span>
       <Button variant="outline" size="sm" disabled={page >= pages} onClick={() => setPage(page + 1)}>Next</Button>
     </div>
+    {source.audience === 'editors' && <p className="mb-2 text-xs text-muted-foreground">This PDF is restricted to owner and editors only. Copying text from it into a shared markup note reveals that text to all model readers.</p>}
     <CutsheetPage key={page} {...props} pdf={doc.pdf} page={page} digest={doc.digest} assetRef={source.id} marks={marks} />
   </section>
 }

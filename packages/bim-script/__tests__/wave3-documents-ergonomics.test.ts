@@ -21,7 +21,7 @@ import {
 } from "@permitzip/bim-kernel";
 import { layoutWaterRiser } from "../../bim-pack-plumbing/src/diagrams/water-riser-layout";
 import { SERVER_FEATURES } from "@permitzip/bim-sync";
-import { building, defineScript, documents, routes, runScript, sliceModel, units } from "../src";
+import { building, defineScript, documents, equipment, parts, routes, runScript, sliceModel, units } from "../src";
 
 function baseModel(): ModelState {
   return {
@@ -84,6 +84,45 @@ describe("Wave 3 documents ergonomics: sheets, tagStyles, live diagram hints, an
         totals: documents.scheduleRows(ctx, sum).totals, omitted: documents.scheduleRows(ctx, none).totals };
     });
     expect(result).toEqual({ areaRule: "sum", nameRule: null, totals: { area: 40 }, omitted: {} });
+  });
+
+  it("totals built-in airflow in shorthand just like an explicit air device column", async () => {
+    const result = await execReport(baseModel(), ctx => {
+      for (const [i, airflow] of [95, 145, 60].entries()) {
+        equipment.place(ctx, { level: "L1", type: "builtin:supply-diffuser-12@1", mark: "SD-" + i,
+          at: { x: units.ft(4 + i * 8), y: units.ft(8) }, height: units.ft(8), values: { airflow } });
+      }
+      const base = { classes: ["mep.air_terminal"], totals: true,
+        filters: [{ path: "mark", op: "in" as const, value: ["SD-0", "SD-1"] }] };
+      const shorthand = documents.schedule(ctx, { ...base, name: "Devices", columns: ["mark", "cfm"] });
+      const explicit = documents.schedule(ctx, { ...base, name: "Explicit", columns: ["mark", { id: "cfm", kind: "field", path: "cfm", total: true }] });
+      const off = documents.schedule(ctx, { ...base, name: "No total", columns: ["cfm"], totals: false });
+      const mixed = documents.schedule(ctx, { name: "Mixed", classes: ["mep.air_terminal", "mep.duct"], columns: ["cfm"], totals: true });
+      const ducts = documents.schedule(ctx, { name: "Ducts", classes: ["mep.duct"], columns: ["cfm", "velocity_fpm"], totals: true });
+      const rows = documents.scheduleRows(ctx, shorthand, { units: "display", limit: 1 });
+      return { count: rows.totalRows, totals: rows.totals, display: rows.displayTotals,
+        omitted: [off, mixed, ducts].map(id => documents.scheduleRows(ctx, id).totals),
+        expected: documents.scheduleRows(ctx, explicit, { units: "display" }).totals };
+    });
+    expect(result.count).toBe(2);
+    expect(result.expected.cfm).toBeCloseTo(240);
+    expect(result.totals).toEqual(result.expected);
+    expect(result.display).toEqual({ cfm: "240 CFM" });
+    expect(result.omitted).toEqual([{}, {}, {}]);
+  });
+
+  it("leaves a declared text parameter with the same name as a built-in quantity alone", async () => {
+    const rows = await execReport(baseModel(), ctx => {
+      const grille = parts.part("Grille", { type: "Small", category: "air_terminal" });
+      grille.box({ length: units.in(8), width: units.in(8), height: units.in(2) });
+      grille.param("cfm", { kind: "text", label: "Catalogue reference", value: "A" });
+      ctx.edit({ type: "save_part_types", types: [{ typeId: "example.grille", definition: grille.build() }] });
+      equipment.place(ctx, { level: "L1", type: "example.grille", mark: "G", at: { x: units.ft(3), y: units.ft(6) }, height: units.ft(9) });
+      const id = documents.schedule(ctx, { name: "References", classes: ["mep.air_terminal"], columns: ["cfm"], totals: true });
+      return documents.scheduleRows(ctx, id);
+    });
+    expect(rows.columns[0]).toMatchObject({ id: "cfm", valueType: "text" });
+    expect(rows.totals).toEqual({});
   });
 
   it("inspectSheet and sheets normalize sheet.props and viewportCount", async () => {

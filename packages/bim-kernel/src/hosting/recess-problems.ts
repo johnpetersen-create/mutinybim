@@ -266,7 +266,8 @@ function wallsReached(before: Elements, after: Elements, changedIds: readonly st
  * `changedIds` takes the removed ones too. Costs one read per changed record when no wall has a cut.
  */
 export function recessNotes(before: ModelState, after: ModelState, changedIds: readonly string[]): readonly string[] {
-  const notes: string[] = [];
+  // What was lost comes first, so a long list never pushes it out behind better news.
+  const lost: string[] = [], overlapping: string[] = [], back: string[] = [];
   for (const wall of wallsReached(before.elements, after.elements, changedIds).values()) {
     const old = before.elements[wall.id];
     const now = wallCutsOf(after.elements, wall);
@@ -276,19 +277,19 @@ export function recessNotes(before: ModelState, after: ModelState, changedIds: r
     const name = lineNameOf(wall);
     for (const u of now.unfit) {
       if (u.id === null || uncutBefore.has(u.id)) continue;
-      notes.push(`Recess ${u.id} in ${name} ${cutBefore.has(u.id) ? "is no longer" : "isn't"} cut, because ${WHY[u.reason]}; it is kept, and comes back if it fits again`);
+      lost.push(`Recess ${u.id} in ${name} ${cutBefore.has(u.id) ? "is no longer" : "isn't"} cut, because ${WHY[u.reason]}; it is kept, and comes back if it fits again`);
     }
     for (const r of now.recesses) {
       const prior = cutBefore.get(r.id);
       const partly = cutOff(wall, r);
-      if (uncutBefore.has(r.id)) notes.push(`Recess ${r.id} in ${name} is cut again${partly ? ", but only part of it, because it runs past the edge of the wall" : ""}`);
-      else if (partly && !(prior && old?.kind === "wall" && cutOff(old, prior))) notes.push(`Recess ${r.id} in ${name} ${prior ? "now runs" : "runs"} past the edge of the wall, so only part of it is cut`);
+      if (uncutBefore.has(r.id)) (partly ? lost : back).push(`Recess ${r.id} in ${name} is cut again${partly ? ", but only part of it, because it runs past the edge of the wall" : ""}`);
+      else if (partly && !(prior && old?.kind === "wall" && cutOff(old, prior))) lost.push(`Recess ${r.id} in ${name} ${prior ? "now runs" : "runs"} past the edge of the wall, so only part of it is cut`);
     }
     const pairs = overlappingRecesses(wall, now);
     if (pairs.size) {
       const prior = old?.kind === "wall" ? overlappingRecesses(old, was) : null;
       for (const [key, { ids: [first, second] }] of pairs) {
-        if (!prior?.has(key)) notes.push(`Recess ${first} in ${name} now overlaps recess ${second} on the same face`);
+        if (!prior?.has(key)) overlapping.push(`Recess ${first} in ${name} now overlaps recess ${second} on the same face`);
       }
     }
     const overlaps = openingOverlaps(after.elements, wall, now);
@@ -296,9 +297,10 @@ export function recessNotes(before: ModelState, after: ModelState, changedIds: r
     const earlier = old?.kind === "wall" ? openingOverlaps(before.elements, old, was) : null;
     for (const [key, { recess, openingId }] of overlaps) {
       const o = after.elements[openingId];
-      if (!earlier?.has(key)) notes.push(`Recess ${recess.id} in ${name} now overlaps ${o?.kind === "opening" ? openingNameOf(o) : openingId}`);
+      if (!earlier?.has(key)) overlapping.push(`Recess ${recess.id} in ${name} now overlaps ${o?.kind === "opening" ? openingNameOf(o) : openingId}`);
     }
   }
+  const notes = [...lost, ...overlapping, ...back];
   const more = notes.length - NAMED_MAX;
   return more > 0 ? [...notes.slice(0, NAMED_MAX), `${more} more ${more === 1 ? "change" : "changes"} to recesses; run the model checks to see which don't fit`] : notes;
 }

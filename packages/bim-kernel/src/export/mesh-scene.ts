@@ -2,7 +2,7 @@ import { asCeiling } from "../ceilings/read";
 import { rectangularBeamPrism, rolledBeamMesh } from "../elements/beam-prism";
 import { beamSectionMesh, columnSectionHolePlan, columnSectionPlan, uprightSectionMesh } from "../elements/member-section";
 import { BUILDING_ROLE } from "../drawing/solids";
-import { componentBaseMm, storedComponentHeightMm } from "../elements/component-box";
+import { componentBaseMm, flatFinishSkin, storedComponentHeightMm } from "../elements/component-box";
 import { perp, srgbToLinear, sub, tiltedZ, unit, type Tilt } from "../geometry";
 import { hostSolidBlocks } from "../hosting/voids";
 import { classSolidsOf, hasClassSolids, type ClassSolidPart } from "../kinds/class-solids-point";
@@ -33,9 +33,9 @@ import { activeClassRegistry } from "../registry";
 import { tessellateSweptDisk } from "../math/swept-disk";
 import type { KindSolidShape } from "../registry/kind-row-faces";
 import { faceOpeningMesh } from "../routing/fittings/face-openings";
-import { cutsStraightEnd, drawsLibraryBody, fittingBody, loftRim, segmentRings, straightPiece, widthAxisFor, type Ring } from "../routing/fittings/geometry";
+import { cutsStraightEnd, drawsLibraryBody, fittingBody, joinsOvalSaddle, loftRim, segmentRings, straightPiece, widthAxisFor, type Ring } from "../routing/fittings/geometry";
 import { flexRings } from "../routing/flex";
-import { len3, p3, scale3, sub3, unit3 } from "../routing/geometry";
+import { add3, dot3, flatOvalSection, len3, p3, scale3, sub3, unit3 } from "../routing/geometry";
 import { drawnWidth } from "../routing/pipe/geometry";
 import { sizeHeight } from "../routing/rules";
 import { isFaceConnection } from "../routing/topology";
@@ -485,6 +485,19 @@ function sizeRing(center: RunPoint, along: RunPoint, size: RunSize): Ring {
   return { center, a: scale3(wAxis, w / 2), b: scale3(hAxis, (size.shape === "rect" || size.shape === "oval" ? sizeHeight(size) : w) / 2), shape };
 }
 
+/** A coped lip slides along the tube axis. Neither that displacement nor
+ * the length of a flat side should tilt its shading normal. */
+function loftNormal(r: Ring, point: RunPoint): RunPoint {
+  const radial = sub3(point, r.center);
+  if (r.shape !== "oval") return unit3(radial);
+  const { wide, halfStraight } = flatOvalSection(len3(r.a), len3(r.b));
+  const major = unit3(wide ? r.a : r.b);
+  const minor = unit3(wide ? r.b : r.a);
+  const d = dot3(radial, major);
+  const end = d - Math.max(-halfStraight, Math.min(halfStraight, d));
+  return unit3(add3(scale3(major, end), scale3(minor, dot3(radial, minor))));
+}
+
 function appendLoft(builder: MeshBuilder, r0: Ring, r1: Ring, radialSegments: number, cap0: boolean, cap1: boolean): void {
   const p0 = loftRim(r0, r1, radialSegments);
   const p1 = loftRim(r1, r0, radialSegments);
@@ -511,8 +524,8 @@ function appendLoft(builder: MeshBuilder, r0: Ring, r1: Ring, radialSegments: nu
     for (let i = 0; i < n; i++) {
       const q0 = ring0[i] as RunPoint;
       const q1 = ring1[i] as RunPoint;
-      const n0 = unit3(sub3(q0, r0.center));
-      const n1 = unit3(sub3(q1, r1.center));
+      const n0 = loftNormal(r0, q0);
+      const n1 = loftNormal(r1, q1);
       const a = builder.addVertex(q0.x, q0.y, q0.z, n0.x, n0.y, n0.z);
       if (i === 0) first = a;
       builder.addVertex(q1.x, q1.y, q1.z, n1.x, n1.y, n1.z);
@@ -960,6 +973,7 @@ const NON_GEOMETRIC_KERNEL_KINDS: ReadonlySet<string> = new Set([
   "view",
   "view_template",
   "sheet",
+  "sheet_set",
   "tag",
   "dimension",
   "viewport",
@@ -1107,7 +1121,7 @@ function appendElementGeometry(
         }
         return "handled";
       }
-      const cut = el.branches.length && faceOpeningMesh(model.elements, el, { radialSegments, floorMm: z });
+      const cut = faceOpeningMesh(model.elements, el, { radialSegments, floorMm: z });
       if (cut) {
         appendTriMeshWithCreaseNormals(builder, Float64Array.from(cut.positions), cut.indices, creaseAngleDeg);
         return "handled";
@@ -1127,7 +1141,8 @@ function appendElementGeometry(
       const rings = el.size.shape === "rect" || el.size.shape === "oval" || el.size.shape === "round" ? segmentRings(model.elements, el) : null;
       const end0 = rings ? { ...rings.start, center: s } : sizeRing(s, along, el.size);
       const end1 = rings ? { ...rings.end, center: e } : sizeRing(e, along, el.size);
-      appendLoft(builder, end0, end1, radialSegments, true, true);
+      appendLoft(builder, end0, end1, radialSegments,
+        !joinsOvalSaddle(model.elements, el, "start"), !joinsOvalSaddle(model.elements, el, "end"));
       return "handled";
     }
     case "run_fitting": {
@@ -1149,7 +1164,9 @@ function appendElementGeometry(
             const r0 = rings[i];
             const r1 = rings[i + 1];
             if (r0 && r1) {
-              appendLoft(builder, r0, r1, radialSegments, i === 0, i + 2 === rings.length);
+              // The matching host aperture is open at a coped oval collar.
+              const openMouth = r0.shape === "oval" && r0.saddle !== undefined;
+              appendLoft(builder, r0, r1, radialSegments, i === 0 && !openMouth, i + 2 === rings.length && !openMouth);
               wrote = true;
             }
           }
@@ -1178,6 +1195,11 @@ function appendElementGeometry(
       return "handled";
     }
     case "component": {
+      const skin = flatFinishSkin(el, floorMm);
+      if (skin) {
+        appendPrism(builder, skin.outline, skin.holes, skin.z0, skin.z1);
+        return "handled";
+      }
       // A furniture or casework height of its own, from its base; else 900 from the floor, as always.
       const height = storedComponentHeightMm(el) ?? 900;
       const baseMm = floorMm + componentBaseMm(el);

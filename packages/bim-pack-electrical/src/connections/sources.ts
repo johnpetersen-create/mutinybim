@@ -1,6 +1,7 @@
 import { elementsOfKind, linkServing, occupiedPositions, type BimElement, type ModelState, type PartInstance, type SourceCandidate, type SourceCandidates, type SourceEndRef, type SourceRefusal } from "@permitzip/bim-kernel";
 import { bestBalancedGroup, membersVa } from "./balance";
 import { isCircuitableLoad, slotChoices } from "./panel";
+import { supplyStandardOf } from "../catalog/supply-standard";
 import { distributionOf, electricalConnectorIds, electricalConnectorOf, electricalName, loadRefusal, voltageSystemLabel } from "./systems";
 
 type Elements = Readonly<Record<string, BimElement>>;
@@ -37,7 +38,7 @@ export function electricalSourcesFor(model: Pick<ModelState, "elements">, end: S
     const d = distributionOf(elements, panel);
     if (!d || d.port !== "bus" || d.spaces === null) continue;
     const label = d.name;
-    const why = loadRefusal(who, demand, label, d.system);
+    const why = loadRefusal(who, demand, label, d.system, supplyStandardOf(elements));
     if (why) {
       refused.push({ sourceId: panel.id, label, reason: why });
       continue;

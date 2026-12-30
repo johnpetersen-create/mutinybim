@@ -24,7 +24,7 @@ import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import type { AssistantClientRow, AssistantTokenAuthMethod, Db, UserRow } from "./db";
-import { digest, randomToken } from "./secrets";
+import { assistantTokenDigest, digest, randomToken } from "./secrets";
 import { cliGrant } from "./cli-grant";
 
 /** Default scope: use your models through an assistant (what you can do is still your access to each model). */
@@ -198,7 +198,7 @@ export async function registerClient(db: Db, body: unknown): Promise<OAuthAnswer
   const clientId = `mbc_${randomUUID()}`;
   const clientName = cleanName(meta.client_name, "An assistant");
   const secret = method === "none" ? null : randomToken("mbs_");
-  await db.saveAssistantClient({ clientId, clientName, redirectUris: uris, kind: "registered", tokenAuthMethod: method, secretHash: secret ? digest(secret) : null });
+  await db.saveAssistantClient({ clientId, clientName, redirectUris: uris, kind: "registered", tokenAuthMethod: method, secretHash: secret ? assistantTokenDigest(secret) : null });
   console.log("[mutinybim-web] an assistant registered", { clientId, clientName, tokenAuthMethod: method });
   return {
     status: 201,
@@ -414,7 +414,7 @@ export async function checkAuthorize(params: URLSearchParams, options: Assistant
 /** After the person said yes: a one-time code, and the address that hands it to the assistant. */
 export async function approveAuthorize(request: AuthorizeRequest, user: UserRow, options: AssistantAuthOptions): Promise<string> {
   const code = randomToken("mbcode_");
-  await options.db.saveAssistantCode(digest(code), { client_id: request.client.client_id, user_id: user.id, redirect_uri: request.redirectUri, code_challenge: request.codeChallenge, resource: request.resource, scope: request.scope }, new Date(Date.now() + CODE_MINUTES * 60_000));
+  await options.db.saveAssistantCode(assistantTokenDigest(code), { client_id: request.client.client_id, user_id: user.id, redirect_uri: request.redirectUri, code_challenge: request.codeChallenge, resource: request.resource, scope: request.scope }, new Date(Date.now() + CODE_MINUTES * 60_000));
   console.log("[mutinybim-web] an assistant was let in", { userId: user.id, clientId: request.client.client_id });
   const url = new URL(request.redirectUri);
   url.searchParams.set("code", code);
@@ -436,8 +436,9 @@ function tokenBody(tokens: { access: string; refresh: string }, scope: string): 
 }
 
 function sameSecret(secret: string, storedHash: string): boolean {
-  const a = Buffer.from(digest(secret), "hex");
-  const b = Buffer.from(storedHash, "hex");
+  const computed = storedHash.startsWith("s512:") ? assistantTokenDigest(secret) : digest(secret);
+  const a = Buffer.from(computed, "utf8");
+  const b = Buffer.from(storedHash, "utf8");
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
@@ -491,7 +492,7 @@ export async function exchangeToken(form: URLSearchParams, options: AssistantAut
   const { clientId } = caller;
   if (grantType === "authorization_code") {
     const code = form.get("code") ?? "";
-    const found = code ? await options.db.takeAssistantCode(digest(code)) : null;
+    const found = code ? ((await options.db.takeAssistantCode(assistantTokenDigest(code))) ?? (await options.db.takeAssistantCode(digest(code)))) : null;
     if (!found || found.client_id !== clientId) return oauthError(400, "invalid_grant", "That sign-in code is unknown, used or expired. Sign in again.");
     if ((form.get("redirect_uri") ?? found.redirect_uri) !== found.redirect_uri) return oauthError(400, "invalid_grant", "The redirect_uri doesn't match the sign-in.");
     const verifier = form.get("code_verifier") ?? "";
@@ -507,9 +508,9 @@ export async function exchangeToken(form: URLSearchParams, options: AssistantAut
       clientName: client?.client_name ?? "An assistant",
       resource: found.resource,
       scope: found.scope,
-      accessHash: digest(tokens.access),
+      accessHash: assistantTokenDigest(tokens.access),
       accessExpiresAt: tokens.accessExpiresAt,
-      refreshHash: digest(tokens.refresh),
+      refreshHash: assistantTokenDigest(tokens.refresh),
       refreshExpiresAt: tokens.refreshExpiresAt,
     });
     return { status: 200, body: tokenBody(tokens, found.scope) };
@@ -517,7 +518,11 @@ export async function exchangeToken(form: URLSearchParams, options: AssistantAut
   if (grantType === "refresh_token") {
     const refresh = form.get("refresh_token") ?? "";
     const tokens = issueTokens();
-    const rotated = refresh ? await options.db.rotateAssistantRefresh(digest(refresh), clientId, { accessHash: digest(tokens.access), accessExpiresAt: tokens.accessExpiresAt, refreshHash: digest(tokens.refresh), refreshExpiresAt: tokens.refreshExpiresAt }) : null;
+    const nextHashes = { accessHash: assistantTokenDigest(tokens.access), accessExpiresAt: tokens.accessExpiresAt, refreshHash: assistantTokenDigest(tokens.refresh), refreshExpiresAt: tokens.refreshExpiresAt };
+    const rotated = refresh
+      ? ((await options.db.rotateAssistantRefresh(assistantTokenDigest(refresh), clientId, nextHashes))
+        ?? (await options.db.rotateAssistantRefresh(digest(refresh), clientId, nextHashes)))
+      : null;
     if (rotated && "reused" in rotated) {
       console.warn("[mutinybim-web] a refresh token was used twice; the assistant's access was ended", { clientId });
       return oauthError(400, "invalid_grant", "That refresh token was already used, so this sign-in was ended. Sign in again.");
@@ -534,18 +539,20 @@ export interface AssistantGrant {
   readonly clientName: string;
   readonly scope: string;
   readonly cli: ReturnType<typeof cliGrant>;
+  readonly accessExpiresAt: string;
 }
 
 /** The person and grant behind a tool request's bearer token, when the token is valid for this tool server. */
 export async function verifyAccessToken(authorization: string | undefined, options: AssistantAuthOptions): Promise<AssistantGrant | null> {
   const match = /^Bearer ([A-Za-z0-9_-]{20,200})$/.exec(authorization ?? "");
   if (!match?.[1]) return null;
-  const found = await options.db.assistantGrantByAccess(digest(match[1]));
+  const found = (await options.db.assistantGrantByAccess(assistantTokenDigest(match[1])))
+    ?? (await options.db.assistantGrantByAccess(digest(match[1])));
   if (!found) return null;
   // Audience: a token issued for any of this app's tool addresses (one server, several tool lists).
   if (canonicalResource(options.origin, options.families, found.grant.resource) !== found.grant.resource) return null;
   const { scope } = found.grant;
   const cli = cliGrant(scope);
   if (scope !== MCP_SCOPE && !cli) return null;
-  return { cli, scope, user: found.user, grantId: found.grant.id, clientName: found.grant.client_name };
+  return { cli, scope, user: found.user, grantId: found.grant.id, clientName: found.grant.client_name, accessExpiresAt: found.grant.access_expires_at };
 }

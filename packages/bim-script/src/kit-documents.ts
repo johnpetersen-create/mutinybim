@@ -164,6 +164,7 @@ import {
   boundSnapshots,
   ruleCitationLabel,
   perpendicularTagMove,
+  planTagRetarget,
   tagFieldNames,
   tagStylePreset,
   tagStylePresets,
@@ -245,6 +246,7 @@ import {
   type ScheduleFilter,
   type ScheduleSort,
   type Sheet,
+  type SheetSet,
   type SheetTableBorder,
   type SheetTableDivider,
   type SheetTableGraphics,
@@ -330,6 +332,7 @@ import {
   scheduleProfile,
   scheduleV1ToV2,
   ScheduleDefinitionError,
+  storedScheduleQuantityField,
   scheduleAggregation,
   storedScheduleFields,
   stageScheduleCsvFill,
@@ -361,7 +364,8 @@ export type { PhaseBlocker, PhaseDeliverable, PhaseFreezeReceipt, PhaseHandoffRe
   PhaseReadinessReport, PhaseReadinessRow, PhaseWaiverWindow, ReadinessPhase } from "@permitzip/bim-kernel";
 import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import { technicalRoomFitSchedule, type TechnicalRoomFitSpec } from "@permitzip/bim-kernel";
-import { MAX_REFERENCE_HIDDEN_ELEMENTS, linkedGlobalIdSchema, referenceDisplaySchema, referenceSurfaceOf, withHiddenLinkedElements, withReferenceDisplay, type ReferenceDisplay } from "@permitzip/bim-kernel";
+import { LINE_WEIGHTS, MAX_REFERENCE_HIDDEN_ELEMENTS, REFERENCE_DISPLAY_PRESETS, linkedGlobalIdSchema, referenceDisplaySchema, referencePresetDisplay, referenceSurfaceOf, withHiddenLinkedElements, withPens, withReferenceDisplay, type LineWeight, type ReferenceDisplay, type ReferenceDisplayPreset } from "@permitzip/bim-kernel";
+import { referenceRegionScaleText } from "@permitzip/bim-kernel";
 import { assertKnownOptions, knownOptionKeys, nearestOf } from "./option-keys";
 import { SHEET_NAME_MAX_CHARS, SHEET_NUMBER_MAX_CHARS, STATIC_TABLE_COLUMN_MAX_MM, STATIC_TABLE_COLUMN_MIN_MM, VIEW_NAME_MAX_CHARS, parseContentDigest, sheetPrintHash, sheetProof as kernelSheetProof, sheetTitleBlock, tagAudit as kernelTagAudit, type TagAuditResult, setProof as kernelSetProof, type SetProofFinding, type SetProofKind, type SetProofSheet, sheetIndexCheck as kernelSheetIndexCheck, type SheetIndexCheckResult, type SheetIndexEntry, titleBlocksInUse as kernelTitleBlocksInUse, type TitleBlockUse, type SheetProofFinding, type SheetProofKind, type SheetProofResult } from "@permitzip/bim-kernel";
 export type { SheetProofFinding, SheetProofKind, SheetProofResult, SheetProofView } from "@permitzip/bim-kernel";
@@ -385,7 +389,7 @@ export interface TechnicalRoomFitInput extends Omit<TechnicalRoomFitSpec, "varia
   readonly variants: readonly { readonly name: string; readonly regionId: string; readonly removal?: TechnicalRoomRemovalSpec }[];
 }
 import { ScriptRunError, type ScriptContext } from "./context";
-import { editElementValues, MAX_SCRIPT_PDF_SHEETS, RENDER_ONE_SIZE, type ScriptExportRequest, type ScriptRenderRequest, type ScriptSiteZone } from "./output";
+import { editElementValues, MAX_SCRIPT_PDF_SHEETS, pngExportOptionsOf, RENDER_ONE_SIZE, type ScriptExportRequest, type ScriptRenderRequest, type ScriptSiteZone } from "./output";
 import {
   formatStandardNoteSet,
   listStandardNoteSets,
@@ -416,6 +420,7 @@ export type { ConflictRow, ConflictSource, ConflictSpec, ConflictTable } from ".
 import { openingReviewSchedule, planOpeningReview, type OpeningReviewSchedule, type OpeningReviewSpec } from "./opening-review";
 import { type IssuedAgainRow, ScriptReadError, sliceAsModel, sliceHoldsAll, type ModelSlice } from "./slice";
 import { underlayControlReview, type UnderlayControlReview, type UnderlayControlReviewSpec } from "./underlay-controls";
+import { asMeasure, planOpeningFromCad, type OpeningFromCadResult, type OpeningFromCadSpec } from "./underlay-opening";
 import { readDrawingSchedule, type ReadDrawingScheduleSpec, type DrawingScheduleRead } from "./underlay-schedule";
 export type { ReadDrawingScheduleSpec, DrawingScheduleRead } from "./underlay-schedule";
 import { readDrawingTags, type ReadDrawingTagsSpec, type DrawingTagRead } from "./underlay-reads";
@@ -469,6 +474,20 @@ export type {
   TitleBlockSlot,
 };
 
+/** One named region of a linked PDF page at its own scale (`documents.referenceRegions`). */
+export interface ReferenceRegionReading {
+  readonly id: string;
+  readonly name: string;
+  /** The region on the page, in page units with y up. */
+  readonly rect: { readonly min: { readonly x: number; readonly y: number }; readonly max: { readonly x: number; readonly y: number } };
+  /** Model mm per page unit inside the region. Pass it as `expectedMmPerUnit` to measure inside it. */
+  readonly mmPerUnit: number;
+  /** The drawing scale on paper it works out to, such as "1:20". */
+  readonly scale: string;
+  /** The known distance it was calibrated from, in millimetres. */
+  readonly distanceMm: number;
+}
+
 /** One reference measurement as stored on its linked PDF page (`documents.referenceMeasurement`). */
 export interface ReferenceMeasurementReading {
   readonly id: string;
@@ -486,6 +505,8 @@ export interface ReferenceMeasurementReading {
   readonly deductions: number;
   readonly review: "pending" | "accepted" | "omitted";
   readonly reviewNote: string | null;
+  /** The named region of the page it was measured in, at that region's own scale. Null when the page's scale applied. */
+  readonly region: { readonly id: string; readonly name: string; readonly mmPerUnit: number } | null;
 }
 
 /** A schedule of one v1 category (the older list format). */
@@ -1709,6 +1730,9 @@ export interface TagAuditSpec {
   readonly maxRows?: number;
 }
 
+const REFERENCE_REGION_OPTIONS = knownOptionKeys<Omit<Extract<Command, { type: "calibrate_reference_region" }>, "type">>({
+  underlayId: true, regionId: true, name: true, expectedDigest: true, pageSize: true, rect: true, a: true, b: true, distanceMm: true,
+});
 const TAG_AUDIT_OPTIONS = knownOptionKeys<TagAuditSpec>({ schedule: true, sheets: true, maxRows: true });
 
 /** `documents.tagAudit`'s answer. Every count lists the element ids behind it. */
@@ -1846,6 +1870,8 @@ export interface PlanViewSpec {
    * It also brings back beams, columns and trusses above the plan's cut, which another discipline's plan leaves out.
    */
   readonly showReferenceDisciplines?: readonly string[];
+  /** Plans: hide section and elevation reference marks whose views are not placed on any sheet. Default false. */
+  readonly hideUnplacedMarks?: boolean;
   /** Multiplier for annotative paper-space symbols and `minPaperMm` floors in this plan (0.5–3.0). Absent: 1. */
   readonly symbolScale?: number;
   /** Categories the view hides. */
@@ -1958,6 +1984,10 @@ export interface ViewChanges {
   readonly stackedRunSpacingMm?: number;
   readonly stackedRunCallout?: boolean;
   readonly showReferenceDisciplines?: readonly string[];
+  /** Plans: hide section and elevation reference marks whose views are not placed on any sheet. Default false. */
+  readonly hideUnplacedMarks?: boolean;
+  /** Sections and elevations: discipline ids of plans on which this view's mark prints (`["architecture"]`, `["all"]`, `[]` to hide on every plan, or `null` to reset to all matching-level plans). */
+  readonly showInDisciplines?: readonly string[] | null;
   /** Multiplier for annotative paper-space symbols and `minPaperMm` floors in this plan (0.5–3.0). */
   readonly symbolScale?: number;
   readonly hide?: ViewProps["hiddenCategories"];
@@ -2023,7 +2053,7 @@ const VIEW_CHANGE_OPTIONS = knownOptionKeys<ViewChanges>({
   gridHeadOffsets: true,
   viewTemplate: true, discipline: true, scale: true, cutHeight: true, viewTop: true, viewTopRef: true, browserGroup: true, sortOrder: true,
   viewBottom: true, viewDepth: true, showFloorUnderlay: true, cutFill: true, embeddedBeyond: true, siteImagery: true, detailLevel: true, visualStyle: true, surfaceColors: true, showLineCodes: true,
-  offsetStackedRuns: true, stackedRunSpacingMm: true, stackedRunCallout: true, showReferenceDisciplines: true, symbolScale: true, hide: true,
+  offsetStackedRuns: true, stackedRunSpacingMm: true, stackedRunCallout: true, showReferenceDisciplines: true, hideUnplacedMarks: true, showInDisciplines: true, symbolScale: true, hide: true,
   hideElements: true, halftoneElements: true, hatchedElements: true, showClearanceOutlines: true, showClearanceLabels: true, hideDeviceMarks: true, partMarkFilter: true, typeMarkFallback: true, hideDrafting: true, categoryOverrides: true, cropPolygon: true,
   diagramHints: true, locked: true, references: true,
 });
@@ -2176,7 +2206,7 @@ export interface VerticalViewSpec {
   readonly referencingView?: string;
   /** Limit the mark to referencingView, for example on a comparison sheet. */
   readonly markOnSourceOnly?: boolean;
-  /** Disciplines whose plans print this section/elevation callout marker (e.g. `["architecture"]`; absent or `["all"]`: every plan). */
+  /** Disciplines whose plans print this section/elevation callout marker (e.g. `["architecture"]`; absent or `["all"]`: every plan; `[]`: none). */
   readonly showInDisciplines?: readonly string[];
   readonly hide?: ViewProps["hiddenCategories"];
   /** Per-category or per-service overrides in this section/elevation (e.g. `{ pipe: { detailLevel: "fine" } }`). */
@@ -2363,6 +2393,8 @@ export interface ViewTemplateSpec {
   readonly stackedRunSpacingMm?: number;
   readonly stackedRunCallout?: boolean;
   readonly showReferenceDisciplines?: readonly string[];
+  /** Plans: hide section and elevation reference marks whose views are not placed on any sheet. Default false. */
+  readonly hideUnplacedMarks?: boolean;
   readonly symbolScale?: number;
   readonly hide?: ViewProps["hiddenCategories"];
   readonly showClearanceOutlines?: boolean;
@@ -2392,6 +2424,74 @@ function viewTemplateIn(model: ModelState, ref: string): ViewTemplateElement {
   throw new ScriptRunError(`View template "${ref}" does not exist.`);
 }
 
+export interface SheetSetSpec {
+  /** Optional explicit sheet set element id (deterministic `ctx.id("sset")` used when omitted). */
+  readonly id?: string;
+  /** Unique display name of the sheet set (case-insensitive, e.g. `"Permit Set"`). */
+  readonly name: string;
+  /** Ordered sheet references (saved sheet IDs or sheet numbers, e.g. `["A-101", "M-101"]`); each sheet appears at most once. */
+  readonly sheets: readonly string[];
+  /** Optional short description of what the set is for (e.g. `"Permit set"`, `"Bid set"`); `null` clears it on update. */
+  readonly purpose?: string | null;
+}
+
+export interface UpdateSheetSetSpec {
+  /** New display name for the sheet set. */
+  readonly name?: string;
+  /** Replacement ordered list of sheet IDs or numbers (replaces membership and print order). */
+  readonly sheets?: readonly string[];
+  /** What the set is for, or `null` to clear it. */
+  readonly purpose?: string | null;
+}
+
+export interface SheetSetMemberSummary {
+  readonly id: string;
+  readonly number: string | null;
+  readonly title: string | null;
+}
+
+export interface SheetSetSummary {
+  readonly id: string;
+  readonly name: string;
+  readonly purpose: string | null;
+  /** Stable sheet element IDs in exact authored print order. */
+  readonly sheetIds: readonly string[];
+  /** Member sheets in exact authored print order. */
+  readonly sheets: readonly SheetSetMemberSummary[];
+}
+
+const SHEET_SET_OPTIONS = knownOptionKeys<SheetSetSpec>({
+  id: true, name: true, sheets: true, purpose: true,
+});
+
+const UPDATE_SHEET_SET_OPTIONS = knownOptionKeys<UpdateSheetSetSpec>({
+  name: true, sheets: true, purpose: true,
+});
+
+function sheetSetIn(model: ModelState, ref: string): SheetSet {
+  const byId = model.elements[ref];
+  if (byId && byId.kind === "sheet_set" && !byId.deleted) return byId;
+  const lower = ref.trim().toLowerCase();
+  const byName = elementsOfKind(model.elements, "sheet_set").find(
+    (s) => !s.deleted && s.name.trim().toLowerCase() === lower,
+  );
+  if (byName) return byName;
+  throw new ScriptRunError(`Sheet set "${ref}" does not exist.`);
+}
+
+function resolveSheetSetMembers(ctx: ScriptContext, model: ModelState, refs: readonly string[]): string[] {
+  if (!isReadonlyArray(refs)) throw new ScriptRunError("Sheet set sheets must be a list of sheet IDs or numbers.");
+  const seen = new Set<string>();
+  const sheetIds: string[] = [];
+  for (const ref of refs) {
+    const sheet = resolveSheetElement(ctx, model, typeof ref === "string" ? ref : "", " Use a sheet ID or number.", false);
+    if (seen.has(sheet.id)) throw new ScriptRunError(`Sheet ${sheet.number} (${sheet.id}) is listed more than once in the sheet set.`);
+    seen.add(sheet.id);
+    sheetIds.push(sheet.id);
+  }
+  return sheetIds;
+}
+
 function toTemplateProps(spec: Omit<ViewTemplateSpec, "id" | "name" | "description" | "viewTypes" | "locks" | "sourceLibraryId">): ViewProps {
   return {
     ...(spec.packProps ?? {}),
@@ -2418,6 +2518,7 @@ function toTemplateProps(spec: Omit<ViewTemplateSpec, "id" | "name" | "descripti
     ...(spec.stackedRunSpacingMm !== undefined ? { stackedRunSpacingMm: spec.stackedRunSpacingMm } : {}),
     ...(spec.stackedRunCallout !== undefined ? { stackedRunCallout: spec.stackedRunCallout } : {}),
     ...(spec.showReferenceDisciplines !== undefined ? { showReferenceDisciplines: [...spec.showReferenceDisciplines] } : {}),
+    ...(spec.hideUnplacedMarks !== undefined ? { hideUnplacedMarks: spec.hideUnplacedMarks } : {}),
     ...(spec.symbolScale !== undefined ? { symbolScale: spec.symbolScale } : {}),
     ...(spec.hide !== undefined ? { hiddenCategories: spec.hide } : {}),
     ...(spec.showClearanceOutlines !== undefined ? { showClearanceOutlines: spec.showClearanceOutlines } : {}),
@@ -2433,7 +2534,7 @@ function toTemplateProps(spec: Omit<ViewTemplateSpec, "id" | "name" | "descripti
 const PLAN_VIEW_KEYS = {
   level: true, name: true, discipline: true, scale: true, cutHeight: true, viewTop: true, viewTopRef: true, browserGroup: true, sortOrder: true,
   viewBottom: true, viewDepth: true, detailLevel: true, visualStyle: true, surfaceColors: true, showLineCodes: true, offsetStackedRuns: true,
-  stackedRunSpacingMm: true, stackedRunCallout: true, showReferenceDisciplines: true, symbolScale: true, hide: true, hideElements: true,
+  stackedRunSpacingMm: true, stackedRunCallout: true, showReferenceDisciplines: true, hideUnplacedMarks: true, symbolScale: true, hide: true, hideElements: true,
   showClearanceOutlines: true, showClearanceLabels: true, hideDeviceMarks: true, partMarkFilter: true, typeMarkFallback: true, hideDrafting: true, categoryOverrides: true, crop: true, cropPolygon: true, viewTemplate: true,
   id: true,
 } as const;
@@ -2469,7 +2570,7 @@ const VIEW_TEMPLATE_OPTIONS = knownOptionKeys<ViewTemplateSpec>({
   id: true, name: true, description: true, viewTypes: true, locks: true, discipline: true, browserGroup: true, scale: true, cutHeight: true,
   viewTop: true, viewTopRef: true, viewBottom: true, viewDepth: true, showFloorUnderlay: true, detailLevel: true, visualStyle: true,
   surfaceColors: true, showHiddenLines: true, hiddenLineCategories: true, cutPattern: true, cutFill: true, embeddedBeyond: true, lineWeights: true,
-  showLineCodes: true, offsetStackedRuns: true, stackedRunSpacingMm: true, stackedRunCallout: true, showReferenceDisciplines: true,
+  showLineCodes: true, offsetStackedRuns: true, stackedRunSpacingMm: true, stackedRunCallout: true, showReferenceDisciplines: true, hideUnplacedMarks: true,
   symbolScale: true, hide: true, showClearanceOutlines: true, showClearanceLabels: true, hideDeviceMarks: true, partMarkFilter: true, typeMarkFallback: true, hideDrafting: true, categoryOverrides: true, packProps: true,
   sourceLibraryId: true,
 });
@@ -2527,6 +2628,7 @@ function view(ctx: ScriptContext, viewType: CreateView["viewType"], spec: Ceilin
     ...(spec.stackedRunSpacingMm !== undefined ? { stackedRunSpacingMm: spec.stackedRunSpacingMm } : {}),
     ...(spec.stackedRunCallout !== undefined ? { stackedRunCallout: spec.stackedRunCallout } : {}),
     ...(spec.showReferenceDisciplines ? { showReferenceDisciplines: [...spec.showReferenceDisciplines] } : {}),
+    ...(spec.hideUnplacedMarks !== undefined ? { hideUnplacedMarks: spec.hideUnplacedMarks } : {}),
     ...(spec.symbolScale !== undefined ? { symbolScale: spec.symbolScale } : {}),
     ...(spec.hide ? { hiddenCategories: spec.hide } : {}),
     ...(spec.hideDrafting ? { hideDrafting: [...spec.hideDrafting] } : {}),
@@ -2589,6 +2691,110 @@ function verticalView(ctx: ScriptContext, viewType: "section" | "elevation", spe
   };
   ctx.edit({ type: "create_view", viewId, name: spec.name, viewType, ...(crop ? { crop } : {}), props });
   return viewId;
+}
+
+/** Named linked-model display presets for `documents.setLinkedDisplay`. `"architectural_halftone"` aliases `"background_halftone"` (halftone with thin muted cut/beyond pens). */
+export type LinkedDisplayPresetName = ReferenceDisplayPreset | "architectural_halftone";
+
+export interface SetLinkedDisplaySpec {
+  /** View id or name, or a list of views to configure (plans, sections, elevations, 3D views). */
+  readonly views: string | readonly string[];
+  /** Linked model placement id/modelId, list of ids, or `"all"` (every linked model attached to the run or already referenced by each view). Default `"all"`. */
+  readonly links?: string | readonly string[] | "all";
+  /** Preset name (`"background_halftone"`, `"architectural_halftone"`, `"halftone"`, `"underlay"`, `"transparent"`, `"normal"`, `"hidden"`). */
+  readonly preset: LinkedDisplayPresetName;
+  /** Optional cut-line pen override (`"thin" | "medium" | "wide" | "heavy"`). */
+  readonly cutPen?: LineWeight;
+  /** Optional beyond/projection-line pen override (`"thin" | "medium" | "wide" | "heavy"`). */
+  readonly beyondPen?: LineWeight;
+  /** Optional 3D transparency percentage override (0–90). */
+  readonly transparencyPct?: number;
+  /** Optional per-IFC-category visibility/halftone overrides (e.g. `{ IFCCOVERING: { visible: false } }`). */
+  readonly categories?: ReferenceDisplay["categories"];
+}
+
+export interface SetLinkedDisplayResult {
+  readonly preset: ReferenceDisplayPreset;
+  readonly views: readonly { readonly viewId: string; readonly viewName: string; readonly links: readonly string[] }[];
+  readonly updatedCount: number;
+}
+
+const SET_LINKED_DISPLAY_OPTIONS = knownOptionKeys<SetLinkedDisplaySpec>({
+  views: true, links: true, preset: true, cutPen: true, beyondPen: true, transparencyPct: true, categories: true,
+});
+
+function setLinkedDisplayImpl(ctx: ScriptContext, spec: SetLinkedDisplaySpec): SetLinkedDisplayResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new ScriptRunError('documents.setLinkedDisplay needs { views, preset, links? }, e.g. { views: "L1 Power", preset: "background_halftone" }.');
+  }
+  assertKnownOptions(spec, SET_LINKED_DISPLAY_OPTIONS, "documents.setLinkedDisplay");
+  const normalizedPreset: ReferenceDisplayPreset | undefined =
+    spec.preset === "architectural_halftone"
+      ? "background_halftone"
+      : (REFERENCE_DISPLAY_PRESETS as readonly string[]).includes(spec.preset)
+        ? (spec.preset as ReferenceDisplayPreset)
+        : undefined;
+  if (!normalizedPreset) {
+    throw new ScriptRunError(`documents.setLinkedDisplay: unknown preset "${String(spec.preset)}". Use one of ${[...REFERENCE_DISPLAY_PRESETS, "architectural_halftone"].join(", ")}.`);
+  }
+  if (spec.cutPen !== undefined && !(LINE_WEIGHTS as readonly string[]).includes(spec.cutPen)) {
+    throw new ScriptRunError(`documents.setLinkedDisplay: cutPen must be one of ${LINE_WEIGHTS.join(", ")}.`);
+  }
+  if (spec.beyondPen !== undefined && !(LINE_WEIGHTS as readonly string[]).includes(spec.beyondPen)) {
+    throw new ScriptRunError(`documents.setLinkedDisplay: beyondPen must be one of ${LINE_WEIGHTS.join(", ")}.`);
+  }
+  const viewRefs = typeof spec.views === "string" ? [spec.views] : [...spec.views];
+  if (viewRefs.length === 0) throw new ScriptRunError("documents.setLinkedDisplay needs at least one view id or name.");
+
+  const sources = sliceOf(ctx)?.linkedSources ?? [];
+  const attachedLinks = [...new Set(sources.map((s) => s.linkId ?? s.modelId))];
+  const linksArg = spec.links ?? "all";
+  const explicitLinks = linksArg === "all"
+    ? null
+    : (typeof linksArg === "string" ? [linksArg] : [...linksArg]).map((l) => linkedDisplayTarget(ctx, "documents.setLinkedDisplay", l).linkId);
+  if (explicitLinks && explicitLinks.length === 0) {
+    throw new ScriptRunError('documents.setLinkedDisplay: pass at least one link id or "all".');
+  }
+
+  const basePreset = referencePresetDisplay(normalizedPreset);
+  const viewsOut: { readonly viewId: string; readonly viewName: string; readonly links: readonly string[] }[] = [];
+  let updatedCount = 0;
+
+  for (const viewRef of viewRefs) {
+    const view = onWorking(ctx, "documents.setLinkedDisplay", (m) => viewIn(m, viewRef, "view"));
+    if (!LINKED_DISPLAY_VIEW_TYPES.has(view.viewType)) {
+      throw new ScriptRunError(`documents.setLinkedDisplay: "${view.name}" is a ${view.viewType.replace(/_/g, " ")} view; linked models draw only in plans, sections, elevations and 3D views.`);
+    }
+    const existingRefs = view.props?.references ?? {};
+    const targetLinks = explicitLinks ?? [...new Set([...attachedLinks, ...Object.keys(existingRefs)])];
+    if (targetLinks.length === 0) {
+      throw new ScriptRunError(`documents.setLinkedDisplay: no linked models found for "${view.name}". Set reads.linked: true or pass explicit link ids in \`links\`.`);
+    }
+    let nextRefs: Readonly<Record<string, ReferenceDisplay>> = existingRefs;
+    for (const linkId of targetLinks) {
+      const merged = withPens(basePreset, existingRefs[linkId]);
+      const candidate: ReferenceDisplay = {
+        ...merged,
+        ...(spec.cutPen !== undefined ? { cutPen: spec.cutPen } : {}),
+        ...(spec.beyondPen !== undefined ? { beyondPen: spec.beyondPen } : {}),
+        ...(spec.transparencyPct !== undefined ? { transparencyPct: spec.transparencyPct } : {}),
+        ...(spec.categories !== undefined ? { categories: spec.categories } : {}),
+      };
+      const parsed = referenceDisplaySchema.safeParse(candidate);
+      if (!parsed.success) {
+        const issue = parsed.error.issues[0];
+        throw new ScriptRunError(`documents.setLinkedDisplay: invalid display for "${linkId}": ${issue?.message ?? "invalid"}.`);
+      }
+      nextRefs = withReferenceDisplay(nextRefs, linkId, parsed.data as ReferenceDisplay);
+    }
+    if (canonicalJson(nextRefs) !== canonicalJson(existingRefs)) {
+      ctx.edit({ type: "set_view_properties", viewId: view.id, props: { references: nextRefs } });
+      updatedCount += 1;
+    }
+    viewsOut.push({ viewId: view.id, viewName: view.name, links: targetLinks });
+  }
+
+  return { preset: normalizedPreset, views: viewsOut, updatedCount };
 }
 
 /** Views a linked model draws in: plans, sections, elevations and 3D views. */
@@ -2733,6 +2939,9 @@ const EXPORT_MODEL_OPTIONS = knownOptionKeys<ExportModelSpec>({
   upAxis: true, version: true, mode: true, points: true, columns: true, zip: true, questions: true, findings: true, metrics: true, recordEvidenceIds: true, schema: true, include4d: true, zones: true, options: true,
 });
 const BCF_TOPIC_OPTIONS = knownOptionKeys<Pick<ExportModelSpec, "questions">>({ questions: true });
+const CAD_OPENING_OPTIONS = knownOptionKeys<OpeningFromCadSpec>({
+  underlay: true, line: true, wall: true, openingLayers: true, height: true, sill: true, tolerance: true, id: true, mark: true,
+});
 const BCF_IMPORT_PREVIEW_OPTIONS = knownOptionKeys<Pick<BcfImportScriptOptions, "projectId">>({ projectId: true });
 const BCF_IMPORT_APPLY_OPTIONS = knownOptionKeys<BcfImportScriptOptions>({ projectId: true, topics: true });
 const SITE_SUMMARY_SHEET_OPTIONS = knownOptionKeys<SiteSummarySheetSpec>({ number: true, name: true, id: true, parcelId: true, sources: true, proForma: true, showAmounts: true });
@@ -2757,9 +2966,8 @@ function fieldTotalRule(field: ReturnType<ReturnType<typeof fieldProviderRegistr
   return rule === "none" ? undefined : rule;
 }
 
-function classDefinition(spec: ClassScheduleSpec, title: string): ScheduleDefinitionV2 {
+function classDefinition(spec: ClassScheduleSpec, model: ModelState): ScheduleDefinitionV2 {
   const registry = fieldProviderRegistry();
-  const adds = (path: string) => spec.classes.some((c) => fieldTotalRule(registry.field(c, path)) !== undefined);
   const known = (path: string) => spec.classes.some((c) => registry.field(c, path) !== undefined || registry.describePath(c, path).ok);
   const used = new Set<string>();
   const columns = spec.columns.map((c): ScheduleColumnDef => {
@@ -2767,11 +2975,15 @@ function classDefinition(spec: ClassScheduleSpec, title: string): ScheduleDefini
     let id = columnId(c);
     for (let n = 2; used.has(id); n++) id = `${columnId(c)}_${n}`;
     used.add(id);
-    return { id, kind: known(c) ? "field" : "parameter", path: c, ...(spec.totals && adds(c) ? { total: true } : {}) };
+    const field = known(c);
+    const total = spec.totals && (field
+      ? spec.classes.some((cls) => fieldTotalRule(registry.field(cls, c)) !== undefined)
+      : fieldTotalRule(storedScheduleQuantityField(registry, model.elements, spec.classes, c)) !== undefined);
+    return { id, kind: field ? "field" : "parameter", path: c, ...(total ? { total: true } : {}) };
   });
   const levels = spec.levels?.filter((l) => l.trim().length > 0) ?? [];
   const raw = {
-    name: title,
+    name: spec.name,
     source: { kind: "classes" as const, classes: [...spec.classes], includeSubclasses: spec.includeSubclasses ?? true, ...(levels.length > 0 ? { scope: { levels } } : {}) },
     columns,
     filters: [...(spec.filters ?? [])],
@@ -3001,6 +3213,31 @@ export function scheduledElementIds(model: ModelState, schedule: string): readon
   if (view.viewType !== "schedule") throw new ScriptRunError(`${view.name} is a ${view.viewType.replace("_", " ")}, not a schedule.`);
   const rows = openRows(model, storedDefinition(view), view.id).rows();
   return rows.rowElementIds?.flat() ?? rows.elementIds;
+}
+
+/** A schedule view's identity, columns and SI-unit rows, using the same read-slice checks as `documents.scheduleRows`. */
+export function readScheduleTable(
+  ctx: ScriptContext,
+  schedule: string,
+  helper: string,
+): {
+  readonly viewId: string;
+  readonly viewName: string;
+  readonly columns: ScheduleRows["columns"];
+  readonly rows: ScheduleRows["rows"];
+} {
+  return onWorking(ctx, helper, (model) => {
+    const view = viewIn(model, schedule, "schedule view");
+    if (view.viewType !== "schedule") throw new ScriptRunError(`${helper}: ${view.name} is a ${view.viewType.replace("_", " ")}, not a schedule.`);
+    const def = storedDefinition(view);
+    const session = openRows(model, def, view.id, sliceOf(ctx));
+    const page = session.window(0, 2000);
+    if (page.window && page.window.totalRows > page.rowCount) {
+      throw new ScriptRunError(`${helper}: this schedule has ${page.window.totalRows} rows. Filter it to 2000 rows or fewer before comparing the brief.`);
+    }
+    const out = rowsOut(view.name, page, session, def, model.settings?.unitSystem, "si");
+    return { viewId: view.id, viewName: view.name, columns: out.columns, rows: out.rows };
+  });
 }
 
 /** True when the script read only part of the model, so a value elements already store can be missing from it. */
@@ -3347,6 +3584,10 @@ export interface ViewSettingsReport {
   readonly offsetStackedRuns: boolean;
   readonly stackedRunSpacingMm: number;
   readonly stackedRunCallout: boolean;
+  /** Plans: whether section and elevation marks of views not placed on any sheet are hidden. */
+  readonly hideUnplacedMarks: boolean;
+  /** Sections and elevations: discipline ids whose plans show this view's mark, or null when unrestricted. */
+  readonly showInDisciplines: readonly string[] | null;
   readonly hiddenCategories: readonly ViewCategory[];
   readonly hiddenElementIds: readonly string[];
   /** Elements this view draws halftone by id (`setView`'s `halftoneElements`). */
@@ -3372,10 +3613,10 @@ export interface BcfFindingLike {
 }
 
 export interface ExportModelSpec {
-  /** Registered export format id: `"glb"` (glTF 2.0 binary, default), `"obj"` (Wavefront OBJ), `"stl"` (Binary STL), `"ifc"` (IFC 4.3, the whole model or selected elements; `metadata.skipped` lists what it left out and why), `"dwg"` (DWG), `"dxf"` (DXF), `"pdf"` (sheet review), `"csv"` (one schedule's rows, with `scope: { view }`), or `"<pack>.<name>"`. */
+  /** Registered export format id: `"glb"` (glTF 2.0 binary, default), `"obj"` (Wavefront OBJ), `"stl"` (Binary STL), `"ifc"` (IFC 4.3, the whole model or selected elements; `metadata.skipped` lists what it left out and why), `"dwg"` (DWG), `"dxf"` (DXF), `"pdf"` (single sheet, ordered sheet set, or single view review PDF), `"png"` (saved sheet or view PNG), `"csv"` (one schedule's rows, with `scope: { view }`), or `"<pack>.<name>"`. */
   readonly format?: string;
-  /** What to export: `"model"` (default), `{ level: "<id or name>" }`, `{ elements: ["<id, type, or mark>", ...] }`, `{ view: "<id or name>" }` (DWG/DXF at full size in model space), or `{ sheet: "<id or number>" }` (DWG/DXF as a layout with a viewport to scale for each view, or a review PDF), or an ordered list of sheet ids or numbers in `{ sheets }` (one review PDF). */
-  readonly scope?: "model" | { readonly level: string } | { readonly elements: readonly string[] } | { readonly view: string } | { readonly sheet: string } | { readonly sheets: readonly string[] };
+  /** What to export: `"model"` (default), `{ level: "<id or name>" }`, `{ elements: ["<id, type, or mark>", ...] }`, `{ view: "<id or name>" }` (DWG/DXF at full size in model space, review PDF, saved PNG, or schedule CSV), `{ sheet: "<id or number>" }` (DWG/DXF as a layout with a viewport to scale for each view, review PDF, or saved PNG), an ordered list of sheet ids or numbers in `{ sheets }` (one review PDF), or a saved native sheet set by id or name in `{ sheetSet }` (one review PDF in saved order). */
+  readonly scope?: "model" | { readonly level: string } | { readonly elements: readonly string[] } | { readonly view: string } | { readonly sheet: string } | { readonly sheets: readonly string[] } | { readonly sheetSet: string };
   /** Human-readable label shown in the tool response. */
   readonly label?: string;
   /** Optional download file name (extension appended if omitted). */
@@ -3627,6 +3868,26 @@ function requireConflictQuestions(ctx: ScriptContext): void {
   }
 }
 
+export interface RetargetTagsSpec {
+  /** The element or elements being replaced, still in the model. */
+  readonly from: string | readonly string[];
+  /** The element that replaces them. */
+  readonly to: string;
+  /** Only these tags. Absent: every tag on `from`. */
+  readonly tags?: readonly string[];
+}
+const RETARGET_TAGS_OPTIONS = knownOptionKeys<RetargetTagsSpec>({ from: true, to: true, tags: true });
+
+/** A tag `documents.retargetTags` moved, with the lines it printed before and prints now. */
+export interface RetargetedTagReport {
+  readonly tagId: string;
+  readonly viewId: string;
+  readonly view: string;
+  readonly from: string;
+  readonly printed: readonly string[];
+  readonly prints: readonly string[];
+}
+
 export const documents = {
   /** The Files page's next issue per sheet. Null when the host does not supply issued sets. */
   issuedAgain(ctx: ScriptContext): readonly IssuedAgainRow[] | null {
@@ -3757,7 +4018,8 @@ export const documents = {
    * overlap, a schedule's frame taking in its group and grand totals and footer notes). `note_overhang` flags sheet notes,
    * notes inside fitting detail frames, keynote lists, tables and blocks printing across the border or into the title strip. `faces_unordered` is a shaded 3D view with too many
    * surfaces passing through each other to put in order, so some may print over nearer ones. `labelsOnly` skips these
-   * layout checks.
+   * layout checks. Both modes report one `collision` per solid horizontal sheet line crossing at least 1 mm
+   * of a printed word in a schedule. The finding names the line and schedule so the line can be moved or shortened.
    * `printHash` names the sheet's native drawing as it prints now (not the model revision, nor linked backgrounds).
    * Read-only; needs `reads: { all: true }`. `sheet` is a sheet id, number or title.
    */
@@ -4036,6 +4298,29 @@ export const documents = {
   designMetricsChange: designMetricsChangeOf,
   /** Creates a live design metrics schedule (area by use and level, floors left out, counts; never cost). Returns its view id. */
   designMetricsSchedule,
+  /**
+   * Names a rectangle of a calibrated, pinned PDF page that is drawn at its own scale (a 1:20 detail on a 1:100 plan),
+   * from two points inside it and the real distance between them. A measurement wholly inside the region then uses its
+   * scale (pass the region's `mmPerUnit` as `expectedMmPerUnit`); one that crosses its edge is refused. The same
+   * `regionId` again recalibrates it, and measurements taken in it go stale. Returns the region id.
+   */
+  calibrateReferenceRegion(ctx: ScriptContext, input: Omit<Extract<Command, { type: "calibrate_reference_region" }>, "type" | "regionId"> & { readonly regionId?: string }): string {
+    assertKnownOptions(input, REFERENCE_REGION_OPTIONS, "documents.calibrateReferenceRegion");
+    const regionId = input.regionId ?? ctx.id("region");
+    ctx.edit({ ...input, type: "calibrate_reference_region", regionId });
+    return regionId;
+  },
+  /** The named regions of a linked PDF page, each with its own scale in model mm per page unit. Empty when it has none. */
+  referenceRegions(ctx: ScriptContext, underlayId: string): readonly ReferenceRegionReading[] {
+    return onWorking(ctx, "documents.referenceRegions", (model) => {
+      const page = model.elements[underlayId];
+      if (!isLiveElement(page) || page.kind !== "drawing_underlay") throw new ScriptRunError(`documents.referenceRegions: "${underlayId}" is no linked drawing this script read. Add its id to reads.ids.`);
+      return (page.referenceRegions ?? []).map((r) => ({
+        id: r.id, name: r.name, rect: { min: { ...r.rect.min }, max: { ...r.rect.max } }, mmPerUnit: r.mmPerUnit,
+        scale: referenceRegionScaleText(r.mmPerUnit), distanceMm: r.distanceMm,
+      }));
+    });
+  },
   /** Records source geometry from a calibrated, pinned PDF. It stays pending until reviewed. */
   recordReferenceMeasurement(ctx: ScriptContext, input: Omit<Extract<Command, { type: "record_reference_measurement" }>, "type" | "measurementId"> & { readonly measurementId?: string }): string {
     const measurementId = input.measurementId ?? ctx.id("measurement");
@@ -4055,6 +4340,7 @@ export const documents = {
         outlines: row.kind === "area" ? 1 + (row.otherOutlines?.length ?? 0) : 0,
         deductions: row.deductions?.length ?? 0,
         review: row.review, reviewNote: row.reviewNote ?? null,
+        region: row.region ? { id: row.region.id, name: row.region.name, mmPerUnit: row.region.mmPerUnit } : null,
       };
     });
   },
@@ -4708,6 +4994,22 @@ export const documents = {
     assertKnownOptions(changes, VIEW_CHANGE_OPTIONS, "documents.setView");
     if (changes.level !== undefined && changes.level !== null) throw new ScriptRunError("documents.setView: use level: null to clear a section or elevation filter. Use markerLevelId to place its marker on one floor.");
     const linked = changes.references === undefined ? undefined : viewReferencesPatch(ctx, viewId, changes.references);
+    const showInDisciplines = changes.showInDisciplines;
+    const sectionUpdate =
+      showInDisciplines === undefined
+        ? undefined
+        : onWorking(ctx, "documents.setView", (m) => {
+            const v = viewIn(m, viewId, "view");
+            const cut = v.props?.section;
+            if ((v.viewType !== "section" && v.viewType !== "elevation") || !cut) {
+              throw new ScriptRunError("documents.setView: showInDisciplines applies only to section and elevation views (on a plan, use showReferenceDisciplines).");
+            }
+            if (showInDisciplines === null) {
+              const { showInDisciplines: _drop, ...rest } = cut;
+              return rest;
+            }
+            return { ...cut, showInDisciplines: [...showInDisciplines] };
+          });
     const cropPolygon =
       changes.cropPolygon === undefined ? undefined : changes.cropPolygon === null ? null : planPolyMm(changes.cropPolygon, "Crop polygon");
     const { viewTemplate } = changes;
@@ -4745,6 +5047,8 @@ export const documents = {
           gridHeadOffsetsMm: Object.fromEntries(Object.entries(changes.gridHeadOffsets).map(([id, value]) => [id, mm(value, "Grid head paper offset")])),
         } : {}),
         ...(changes.showReferenceDisciplines !== undefined ? { showReferenceDisciplines: [...changes.showReferenceDisciplines] } : {}),
+        ...(changes.hideUnplacedMarks !== undefined ? { hideUnplacedMarks: changes.hideUnplacedMarks } : {}),
+        ...(sectionUpdate !== undefined ? { section: sectionUpdate } : {}),
         ...(changes.symbolScale !== undefined ? { symbolScale: changes.symbolScale } : {}),
         ...(changes.hide !== undefined ? { hiddenCategories: changes.hide } : {}),
         ...(changes.hideElements !== undefined ? { hiddenElementIds: [...changes.hideElements] } : {}),
@@ -4775,6 +5079,14 @@ export const documents = {
    */
   hideLinkedElements(ctx: ScriptContext, viewRef: string, spec: { readonly link: string; readonly globalIds: readonly string[] }): readonly string[] {
     return setLinkedElementsHidden(ctx, "documents.hideLinkedElements", viewRef, spec?.link, spec?.globalIds, true);
+  },
+  /**
+   * Applies a linked IFC background display preset (such as `"background_halftone"` / `"architectural_halftone"`,
+   * `"halftone"`, `"underlay"`, `"transparent"`, `"normal"`, or `"hidden"`) to one or more views across linked models,
+   * setting halftone tone and muted thin cut/beyond wall line weights in one call.
+   */
+  setLinkedDisplay(ctx: ScriptContext, spec: SetLinkedDisplaySpec): SetLinkedDisplayResult {
+    return setLinkedDisplayImpl(ctx, spec);
   },
   /** Shows linked elements a view hides one by one again (omit `globalIds` to show every one). Returns the GlobalIds the view still hides for that link. */
   showLinkedElements(ctx: ScriptContext, viewRef: string, spec: { readonly link: string; readonly globalIds?: readonly string[] }): readonly string[] {
@@ -4922,6 +5234,86 @@ export const documents = {
     const viewTemplateId = onWorking(ctx, "documents.deleteViewTemplate", (m) => viewTemplateIn(m, templateRef).id);
     ctx.edit({ type: "delete_view_template", viewTemplateId });
   },
+  /** Creates or updates a saved, named, ordered sheet set (`kind: "sheet_set"`), returning its id. Source sheets are referenced by stable ID in authored print order and are never deleted when a set changes or is removed. */
+  sheetSet(ctx: ScriptContext, spec: SheetSetSpec): string {
+    assertKnownOptions(spec, SHEET_SET_OPTIONS, "documents.sheetSet");
+    const { existing, sheetIds } = onWorking(ctx, "documents.sheetSet", (m) => {
+      let match: SheetSet | null = null;
+      if (spec.id) {
+        const byId = m.elements[spec.id];
+        if (byId && byId.kind === "sheet_set" && !byId.deleted) match = byId;
+      }
+      if (!match) {
+        const lower = spec.name.trim().toLowerCase();
+        match = elementsOfKind(m.elements, "sheet_set").find(
+          (s) => !s.deleted && s.name.trim().toLowerCase() === lower,
+        ) ?? null;
+      }
+      return { existing: match, sheetIds: resolveSheetSetMembers(ctx, m, spec.sheets) };
+    });
+    if (existing) {
+      ctx.edit({
+        type: "update_sheet_set",
+        setId: existing.id,
+        name: spec.name,
+        sheetIds,
+        ...(spec.purpose !== undefined ? { purpose: spec.purpose } : {}),
+      });
+      return existing.id;
+    }
+    const setId = spec.id ?? ctx.id("sset");
+    ctx.edit({
+      type: "create_sheet_set",
+      setId,
+      name: spec.name,
+      sheetIds,
+      ...(spec.purpose !== undefined && spec.purpose !== null ? { purpose: spec.purpose } : {}),
+    });
+    return setId;
+  },
+  /** Renames, reorders, updates members, or edits the purpose of an existing saved sheet set (by id or name), returning its id. */
+  updateSheetSet(ctx: ScriptContext, setRef: string, spec: UpdateSheetSetSpec): string {
+    assertKnownOptions(spec, UPDATE_SHEET_SET_OPTIONS, "documents.updateSheetSet");
+    const { setId, sheetIds } = onWorking(ctx, "documents.updateSheetSet", (m) => {
+      const existing = sheetSetIn(m, setRef);
+      return {
+        setId: existing.id,
+        sheetIds: spec.sheets !== undefined ? resolveSheetSetMembers(ctx, m, spec.sheets) : undefined,
+      };
+    });
+    ctx.edit({
+      type: "update_sheet_set",
+      setId,
+      ...(spec.name !== undefined ? { name: spec.name } : {}),
+      ...(sheetIds !== undefined ? { sheetIds } : {}),
+      ...(spec.purpose !== undefined ? { purpose: spec.purpose } : {}),
+    });
+    return setId;
+  },
+  /** Lists all saved sheet sets in the model with their stable ordered sheet IDs and resolved sheet numbers and titles. */
+  sheetSets(ctx: ScriptContext): readonly SheetSetSummary[] {
+    return onWorking(ctx, "documents.sheetSets", (m) =>
+      elementsOfKind(m.elements, "sheet_set")
+        .filter((s) => !s.deleted)
+        .sort((a, b) => a.name.localeCompare(b.name))
+        .map((s) => ({
+          id: s.id,
+          name: s.name,
+          purpose: s.purpose ?? null,
+          sheetIds: [...s.sheetIds],
+          sheets: s.sheetIds.map((id) => {
+            const el = m.elements[id];
+            const sheet = el?.kind === "sheet" && !el.deleted ? el : undefined;
+            return { id, number: sheet?.number ?? null, title: sheet?.title ?? null };
+          }),
+        })),
+    );
+  },
+  /** Deletes a saved sheet set (by id or name). Source sheets in the set are untouched. */
+  deleteSheetSet(ctx: ScriptContext, setRef: string): void {
+    const setId = onWorking(ctx, "documents.deleteSheetSet", (m) => sheetSetIn(m, setRef).id);
+    ctx.edit({ type: "delete_sheet_set", setId });
+  },
   /** Inspects a view's effective settings (resolved through any bound `view_template`, including view range in mm, locked groups, browser group/sortOrder, and overrides). */
   viewSettings(ctx: ScriptContext, viewRef: string): ViewSettingsReport {
     return onWorking(ctx, "documents.viewSettings", (m) => {
@@ -4962,6 +5354,8 @@ export const documents = {
         offsetStackedRuns: v.viewType === "ceiling_plan" ? props.offsetStackedRuns === true : props.offsetStackedRuns !== false,
         stackedRunSpacingMm: props.stackedRunSpacingMm ?? 1.6,
         stackedRunCallout: props.stackedRunCallout === true,
+        hideUnplacedMarks: props.hideUnplacedMarks === true,
+        showInDisciplines: props.section?.showInDisciplines !== undefined ? [...props.section.showInDisciplines] : null,
         hiddenCategories: props.hiddenCategories ?? [],
         hiddenElementIds: props.hiddenElementIds ?? [],
         halftoneElementIds: props.halftoneElementIds ?? [],
@@ -5198,7 +5592,7 @@ export const documents = {
     const viewId = spec.id ?? ctx.id("schedule");
     const definition =
       "template" in spec || "classes" in spec
-        ? onWorking(ctx, "documents.schedule", () => "template" in spec ? templateDefinition(spec) : classDefinition(spec, spec.name))
+        ? onWorking(ctx, "documents.schedule", (model) => "template" in spec ? templateDefinition(spec) : classDefinition(spec, model))
         : (() => {
             const v1Cols = spec.columns.map((entry, idx) => {
               if (typeof entry === "string") return { field: entry };
@@ -7020,6 +7414,27 @@ export const documents = {
     }
     return ids.length;
   },
+  /**
+   * Keeps the tags on something you replace: points every tag on `from`, in every view, at `to`, and leaves the rest
+   * of each tag as it is (view, place, style, words set by hand, leader). Do it after drawing the replacement and
+   * before deleting the old element, because a deleted element's tags go with it. A leader dot placed along a run
+   * lands at the nearest place on the new one. Name the replacement: nothing is matched up for you. All or none:
+   * it refuses a replacement of another kind, or one that a tag's own view doesn't show. `tags` moves only those.
+   */
+  retargetTags(ctx: ScriptContext, spec: RetargetTagsSpec): readonly RetargetedTagReport[] {
+    if (!spec || typeof spec !== "object" || Array.isArray(spec)) throw new ScriptRunError("documents.retargetTags takes { from, to, tags? }.");
+    assertKnownOptions(spec, RETARGET_TAGS_OPTIONS, "documents.retargetTags");
+    const { from: source, to, tags } = spec;
+    const from = typeof source === "string" ? [source] : source;
+    const idGiven = (value: unknown) => typeof value === "string" && value.trim().length > 0;
+    if (!Array.isArray(from) || from.length === 0 || !from.every(idGiven)) throw new ScriptRunError("documents.retargetTags needs the element being replaced in `from`.");
+    if (!idGiven(to)) throw new ScriptRunError("documents.retargetTags needs a replacement element id in `to`.");
+    if (tags !== undefined && (!Array.isArray(tags) || !tags.every(idGiven))) throw new ScriptRunError("documents.retargetTags takes a list of tag ids in `tags`. Leave it out to move all tags.");
+    const plan = onCompleteWorking(ctx, "documents.retargetTags", (m) => planTagRetarget(m, { from, to, ...(tags !== undefined ? { tagIds: tags } : {}) }), "documents.retargetTags moves the tags in every view, so it needs reads: { all: true }.");
+    if ("refusal" in plan) throw new ScriptRunError(`documents.retargetTags: ${plan.refusal}`);
+    for (const { id, tag } of plan.tags) ctx.edit({ type: "update_drawing_item", itemId: id, tag });
+    return plan.tags.map(({ id, ownerId, viewName, fromId, printed, prints }) => ({ tagId: id, viewId: ownerId, view: viewName, from: fromId, printed, prints }));
+  },
   /** With perpendicular, move the head onto a rectangular part's face normal and draw a single straight leader. */
   moveTag(ctx: ScriptContext, tagId: string, at: { readonly x: Measure; readonly y: Measure }, opts?: { readonly leader?: boolean; readonly perpendicular?: boolean }): void {
     const nx = mm(at.x, "Tag x");
@@ -7809,7 +8224,7 @@ export const documents = {
       };
     });
   },
-  /** Queues a sheet PNG image to be rasterized by the host and attached to `bim_run_script`'s answer (with review markups included by default). */
+  /** Queues a sheet PNG image to be rasterized by the host and attached to `bim_run_script`'s answer (with review markups included by default). Set `save: true` to also persist the PNG to the model's Files page (default false: transient preview only). */
   renderSheet(
     ctx: ScriptContext,
     sheetRef: string,
@@ -7829,8 +8244,15 @@ export const documents = {
       readonly maxPx?: number;
       /** Pixels wanted on the longest side, instead of `dpi` (up to 400 dpi). */
       readonly longEdgePx?: number;
+      /** Save the rendered PNG to the model or copy's Files page and return an authenticated download link (default false: transient preview only). */
+      readonly save?: boolean;
+      /** Optional file name when `save: true` (e.g. `"M-101-review.png"`). */
+      readonly fileName?: string;
     } = {},
   ): ScriptRenderRequest {
+    if (opts.fileName !== undefined && opts.save !== true) {
+      throw new ScriptRunError("documents.renderSheet: fileName requires save: true.");
+    }
     const req = onWorking(ctx, "documents.renderSheet", (model): ScriptRenderRequest => {
       const sheet = resolveSheetElement(ctx, model, sheetRef);
       return {
@@ -7847,12 +8269,22 @@ export const documents = {
       };
     });
     ctx.render(req);
+    if (opts.save === true) {
+      ctx.export({
+        target: "png",
+        scope: { kind: "sheet", sheetId: req.targetId },
+        label: req.label,
+        ...(opts.fileName?.trim() ? { fileName: opts.fileName.trim() } : {}),
+        image: pngExportOptionsOf(req),
+      });
+    }
     return req;
   },
   /**
    * Queues a view PNG image to be rasterized by the host and attached to `bim_run_script`'s answer.
    * `regionMm` is in PAPER mm of the view's printed frame (not model mm). A saved 3D view prints
    * from its camera, clipped to its 3D crop box, with linked models as halftone context.
+   * Set `save: true` to also persist the PNG to the model's Files page (default false: transient preview only).
    */
   renderView(
     ctx: ScriptContext,
@@ -7865,6 +8297,12 @@ export const documents = {
       readonly around?: readonly string[];
       readonly padding?: Measure;
       readonly highlightIds?: readonly string[];
+      /** Draw review markups owned by this view on top of the rendered view (default false). */
+      readonly includeMarkups?: boolean;
+      /** Include resolved markups when `includeMarkups` is true (default false). */
+      readonly includeResolvedMarkups?: boolean;
+      /** Render view linework monochrome so coloured markups stand out (default false). */
+      readonly monochromeSheet?: boolean;
       /** Saved 3D views: draw linked models (the architect's IFC) as halftone context. Default true. */
       readonly linkedModels?: boolean;
       /** Dots per paper inch (default 150). */
@@ -7873,8 +8311,15 @@ export const documents = {
       readonly maxPx?: number;
       /** Pixels wanted on the longest side, instead of `dpi` (up to 400 dpi). */
       readonly longEdgePx?: number;
+      /** Save the rendered PNG to the model or copy's Files page and return an authenticated download link (default false: transient preview only). */
+      readonly save?: boolean;
+      /** Optional file name when `save: true` (e.g. `"Level-1-Plan.png"`). */
+      readonly fileName?: string;
     } = {},
   ): ScriptRenderRequest {
+    if (opts.fileName !== undefined && opts.save !== true) {
+      throw new ScriptRunError("documents.renderView: fileName requires save: true.");
+    }
     const crops = [opts.regionMm, opts.modelRegion, opts.around].filter((c) => c !== undefined).length;
     if (crops > 1) throw new ScriptRunError("documents.renderView takes one crop: regionMm (paper millimetres), modelRegion (model coordinates) or around (element ids).");
     if (opts.around !== undefined && (!Array.isArray(opts.around) || opts.around.length === 0)) throw new ScriptRunError("documents.renderView around is a list of element ids.");
@@ -7900,26 +8345,42 @@ export const documents = {
         ...(opts.modelRegion ? { modelRegionMm: renderBox(opts.modelRegion, "modelRegion", true) } : {}),
         ...(opts.around ? { aroundIds: [...opts.around], ...(opts.padding ? { aroundPadMm: mm(opts.padding, "padding") } : {}) } : {}),
         ...(opts.highlightIds && opts.highlightIds.length > 0 ? { highlightIds: [...opts.highlightIds] } : {}),
+        ...(opts.includeMarkups ? { includeMarkups: true } : {}),
+        ...(opts.includeResolvedMarkups ? { includeResolvedMarkups: true } : {}),
+        ...(opts.monochromeSheet ? { monochromeSheet: true } : {}),
         ...(opts.linkedModels === false ? { linkedModels: false } : {}),
         ...renderSize(opts),
       };
     });
     ctx.render(req);
+    if (opts.save === true) {
+      ctx.export({
+        target: "png",
+        scope: { kind: "view", viewId: req.targetId },
+        label: req.label,
+        ...(opts.fileName?.trim() ? { fileName: opts.fileName.trim() } : {}),
+        image: pngExportOptionsOf(req),
+      });
+    }
     return req;
   },
   /**
    * Queues a 3D mesh, BIM, CAD or sheet export (`glb`, `obj`, `stl`, `ifc`, `dwg`,
    * `dxf`, `pdf`, or an add-on export target) to be written by the host and returned
    * with a download URL or file path in `bim_run_script`'s answer.
-   * IFC writes the whole model, or only chosen rooms, ceilings, slabs, walls (with the doors, windows and openings cut in them), parts,
-   * run segments and fittings with `scope: { elements }`.
+   * IFC writes the whole model, one level (`scope: { level }`), one model view (`scope: { view }`),
+   * or chosen rooms, ceilings, slabs, walls (with the doors, windows and openings cut in them),
+   * parts, run segments and fittings with `scope: { elements }`.
    */
   exportModel(ctx: ScriptContext, spec: ExportModelSpec = {}): ScriptExportRequest {
     assertKnownOptions(spec, EXPORT_MODEL_OPTIONS, "documents.exportModel");
     const target = (spec.format ?? "glb").trim().toLowerCase();
     if (!target) throw new ScriptRunError('documents.exportModel requires a non-empty format such as "glb", "obj", "stl", "ifc", "dwg", or "dxf".');
-    if (target === "pdf" && (!spec.scope || spec.scope === "model" || (!("sheet" in spec.scope) && !("sheets" in spec.scope)))) {
-      throw new ScriptRunError('PDF requires scope: { sheet: "M-101" } or scope: { sheets: ["M-101", "A-101"] }.');
+    if (target === "pdf" && (!spec.scope || spec.scope === "model" || (!("sheet" in spec.scope) && !("sheets" in spec.scope) && !("sheetSet" in spec.scope) && !("view" in spec.scope)))) {
+      throw new ScriptRunError('PDF requires scope: { sheet: "M-101" }, scope: { sheets: ["M-101", "A-101"] }, scope: { sheetSet: "Permit Set" }, or scope: { view: "Floor Plan - Level 1" }.');
+    }
+    if (target === "png" && (!spec.scope || spec.scope === "model" || (!("sheet" in spec.scope) && !("view" in spec.scope)))) {
+      throw new ScriptRunError('PNG requires scope: { sheet: "M-101" } or scope: { view: "Floor Plan - Level 1" }.');
     }
     const isPointFile = target === "layout-points-csv";
     if (isPointFile && spec.points === undefined) throw new ScriptRunError('A layout point file needs its points: documents.exportModel(ctx, { format: "layout-points-csv", points: documents.layoutPoints(ctx, { level, include }) }).');
@@ -7972,6 +8433,24 @@ export const documents = {
         if (isScheduleCsv) scheduleCsvOfView(model, v, sliceOf(ctx));
         scope = { kind: "view", viewId: v.id };
         defaultLabel = `${v.name} (${target.toUpperCase()})`;
+      } else if ("sheetSet" in rawScope) {
+        if (target !== "pdf") throw new ScriptRunError("A sheet set requires PDF format.");
+        const set = sheetSetIn(model, rawScope.sheetSet);
+        if (set.sheetIds.length === 0) {
+          throw new ScriptRunError(`Sheet set "${set.name}" has no sheets to export.`);
+        }
+        if (set.sheetIds.length > MAX_SCRIPT_PDF_SHEETS) {
+          throw new ScriptRunError(`Choose 1 to ${MAX_SCRIPT_PDF_SHEETS} sheets for a PDF set.`);
+        }
+        const sheetIds = set.sheetIds.map((sheetId) => {
+          const el = model.elements[sheetId];
+          if (!el || el.kind !== "sheet" || el.deleted) {
+            throw new ScriptRunError(`Sheet set "${set.name}" lists sheet ${sheetId}, which no longer exists.`);
+          }
+          return el.id;
+        });
+        scope = { kind: "sheets", sheetIds };
+        defaultLabel = `${set.name} (PDF)`;
       } else if ("sheets" in rawScope) {
         if (target !== "pdf") throw new ScriptRunError("A sheet set requires PDF format.");
         if (!isReadonlyArray(rawScope.sheets) || !rawScope.sheets.length || rawScope.sheets.length > MAX_SCRIPT_PDF_SHEETS) {
@@ -8449,6 +8928,25 @@ export const documents = {
     const slice = sliceOf(ctx);
     if (!slice) throw new ScriptRunError("Read the saved opening, host wall, level and both underlays before checking revision impacts.");
     return reviewUnderlayOpeningImpacts(sliceAsModel(slice), beforeId, afterId, opts.openingIds, mm(opts.grid, "Comparison grid"));
+  },
+  /**
+   * Places one unfilled opening in a wall from one line of a linked DXF or DWG. Give the line by its two ends in
+   * drawing units, exactly as the drawing has them, and name the opening layers: the line must be a stored line on
+   * one of them, not part of an arc or polyline. Both ends, mapped through the drawing's saved scale and placement,
+   * must lie on the wall's centreline within `tolerance` (default 5 mm); the line gives the width and centre, `height`
+   * and `sill` the rest. Otherwise it returns `not_placed` with the reason and stages nothing. The opening keeps the
+   * drawing, layer and line ends in its values, and the usual preview and approval apply.
+   */
+  openingFromCad(ctx: ScriptContext, spec: OpeningFromCadSpec): OpeningFromCadResult {
+    assertKnownOptions(spec, CAD_OPENING_OPTIONS, "documents.openingFromCad");
+    const id = spec.id ?? ctx.id("cad-opening");
+    const planned = onWorking(ctx, "documents.openingFromCad", (model) => {
+      try { return planOpeningFromCad(model, spec, id); }
+      catch (error) { throw new ScriptRunError(error instanceof Error ? error.message : String(error)); }
+    });
+    if (!planned.ok) return { status: "not_placed", reason: planned.reason };
+    ctx.edit(planned.command);
+    return { status: "staged", openingId: id, wall: planned.command.hostId, layer: planned.layer, along: asMeasure(planned.alongMm), width: asMeasure(planned.widthMm) };
   },
   /** Checks points on a saved underlay against exact native site benchmarks, without editing the model. */
   reviewUnderlayControls(ctx: ScriptContext, spec: UnderlayControlReviewSpec): UnderlayControlReview {

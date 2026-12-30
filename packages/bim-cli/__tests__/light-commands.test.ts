@@ -37,6 +37,8 @@ it.each([
   { args: ["version"], exit: 2, stderr: /^There is no command "version"\.\n\nusage: mutiny/ },
   { args: ["examples"], exit: 0, stdout: /small-office/ },
   { args: ["template", "help"], exit: 0, stdout: /^mutiny template/ },
+  { args: ["mcp", "help"], exit: 0, stdout: /^usage: mutiny mcp/ },
+  { args: ["mcp", "--help"], exit: 0, stdout: /^usage: mutiny mcp/ },
   { args: ["variants", "help"], exit: 0, stdout: /^mutiny variants pin/ },
   { args: ["intake", "help"], exit: 0, stdout: /^mutiny intake/ },
   { args: ["schedule", "gantt"], exit: 1, stderr: /^Usage: mutiny schedule gantt/ },

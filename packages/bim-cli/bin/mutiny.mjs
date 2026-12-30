@@ -13,7 +13,8 @@ const repoRoot = fileURLToPath(new URL("../../..", import.meta.url));
 const argv = process.argv.slice(2);
 const { runMutiny } = await loadCli();
 // The add-on tool families are on the `mutiny mcp` server but off unless --packs names them, as in mutinybim-mcp.
-const packs = process.argv[2] === "mcp" ? await import(new URL("../../bim-mcp-packs/src/local.ts", import.meta.url).href).catch(() => null) : null;
+const mcpHelp = argv[0] === "mcp" && (argv[1] === "help" || argv[1] === "--help" || argv[1] === "-h");
+const packs = argv[0] === "mcp" && !mcpHelp ? await import(new URL("../../bim-mcp-packs/src/local.ts", import.meta.url).href).catch(() => null) : null;
 const packsFor = packs?.localToolPacks ? (host, dir) => [packs.localToolPacks(host, dir)] : undefined;
 
 const controller = new AbortController();
@@ -92,6 +93,12 @@ const io = {
     new Promise((resolve) => {
       process.once("SIGINT", resolve);
       process.once("SIGTERM", resolve);
+      // In stdio MCP mode (`docker run -i ... mutiny mcp` or an agent child process),
+      // closing stdin ends the session so the server flushes and exits cleanly.
+      if (argv[0] === "mcp" && !argv.includes("--http")) {
+        process.stdin.once("end", resolve);
+        process.stdin.once("close", resolve);
+      }
     }),
   // `mutiny agent` reads its endpoint file path and keys from here, never from argv.
   env: process.env,

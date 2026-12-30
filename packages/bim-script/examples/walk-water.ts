@@ -6,6 +6,7 @@ import { building, defineScript, equipment, parts, units, use } from "@permitzip
 export default defineScript({
   kind: "layout", reads: { all: true }, parameters: {},
   run(ctx) {
+    ctx.note({ publicNote: "Place a demonstration tap on a separate floor to check the stream, splash and automatic shutoff in Walk." });
     const mm = units.mm;
     const b = parts.part("Tap demonstrator", { type: "Timed", category: "generic" });
     b.box({ length: mm(400), width: mm(350), height: mm(40) }, { base: mm(760) });

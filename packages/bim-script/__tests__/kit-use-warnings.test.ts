@@ -39,10 +39,9 @@ describe("kit-use-warnings", () => {
   });
 
   it("says why a command that exists can't be in a script, not that there is no such command", () => {
-    const found = kitUseWarnings(script("defineScript", '  ctx.edit({ type: "insert_library_view", viewId: "v" });\n  ctx.edit({ type: "create_sheet_set", name: "Permit" });'));
+    const found = kitUseWarnings(script("defineScript", '  ctx.edit({ type: "insert_library_view", viewId: "v" });'));
     expect(found.map((w) => w.message)).toEqual([
       expect.stringMatching(/isn't built yet, so a script can't make one\. Make a view with documents\.detailView/),
-      expect.stringMatching(/Sheet sets aren't built yet, so a script can't make one/),
     ]);
   });
 

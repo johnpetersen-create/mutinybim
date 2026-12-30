@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { isTyping } from "./walk-keys";
+import { onWalkFocusLost } from "./walk";
 import type { WallProposal, WallTouch } from "./walk-wrist";
 
 /** What + and − add to a wall or take off it (mm). */
@@ -67,12 +68,13 @@ function outward(camera: THREE.Camera, { x, y }: WallTouch["out"], across: numbe
  * edit. The model is never touched from here.
  */
 export class WallPull {
+  private stopWatching?: () => void;
   private pull: Pull | null = null;
 
   constructor(private readonly host: WallPullHost, private readonly editor: WallEditor) {
     window.addEventListener("keydown", this.key, true);
     window.addEventListener("mouseup", this.up, true);
-    window.addEventListener("blur", this.lost);
+    this.stopWatching = onWalkFocusLost(window, this.lost);
     document.addEventListener("pointerlockchange", this.lock);
     host.canvas.addEventListener("mousedown", this.down);
   }
@@ -185,7 +187,7 @@ export class WallPull {
     else this.host.propose(null);
     window.removeEventListener("keydown", this.key, true);
     window.removeEventListener("mouseup", this.up, true);
-    window.removeEventListener("blur", this.lost);
+    this.stopWatching?.();
     document.removeEventListener("pointerlockchange", this.lock);
     this.host.canvas.removeEventListener("mousedown", this.down);
   }

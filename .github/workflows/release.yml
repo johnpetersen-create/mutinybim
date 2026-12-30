@@ -14,7 +14,8 @@ name: Release
 # release's version.
 #
 # Publishing the @permitzip/bim-* packages and the model server to GitHub
-# Packages, and the model server image to ghcr.io/permitzip/mutinybim-authority,
+# Packages, the model server image to ghcr.io/permitzip/mutinybim-authority,
+# and the headless CLI + MCP image to ghcr.io/permitzip/mutinybim-headless
 # runs only when the repository variable MUTINYBIM_PUBLISH is "true"
 # (Settings → Secrets and variables → Actions → Variables). The only
 # credential is this workflow's own token (packages: write, scoped to this
@@ -74,7 +75,7 @@ jobs:
         run: |
           if [ "$RELEASE" = "true" ]; then
             echo "### Release v$VERSION from \`${SHA:0:12}\`" >> "$GITHUB_STEP_SUMMARY"
-            if [ "$PUBLISH" = "true" ]; then echo "Packages and the model server image publish." >> "$GITHUB_STEP_SUMMARY"; else echo "Tag and GitHub Release only: MUTINYBIM_PUBLISH is not \"true\", so nothing is published." >> "$GITHUB_STEP_SUMMARY"; fi
+            if [ "$PUBLISH" = "true" ]; then echo "Packages, the model server image, and the headless image publish." >> "$GITHUB_STEP_SUMMARY"; else echo "Tag and GitHub Release only: MUTINYBIM_PUBLISH is not \"true\", so nothing is published." >> "$GITHUB_STEP_SUMMARY"; fi
           else
             echo "### No release: \`${SHA:0:12}\` is already tagged." >> "$GITHUB_STEP_SUMMARY"
           fi
@@ -173,9 +174,84 @@ jobs:
           subject-digest: ${{ steps.build.outputs.digest }}
           push-to-registry: true
 
+  headless-image:
+    name: Headless image
+    needs: version
+    if: ${{ needs.version.outputs.release == 'true' && needs.version.outputs.publish == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      # The selected commit may predate the helper's build-contexts output.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          sparse-checkout: .github/scripts/pull-base-image.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.version.outputs.sha }}
+          path: source
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: source/.nvmrc
+          package-manager-cache: false
+      - name: Install host SDK for the MCP stdio smoke check
+        working-directory: source
+        run: npm ci --no-audit --no-fund
+      - name: Download the headless base image
+        id: base
+        run: bash .github/scripts/pull-base-image.sh source/packages/bim-cli/Dockerfile
+      - name: Build the headless image locally for verification
+        uses: docker/build-push-action@v7
+        with:
+          context: source
+          file: source/packages/bim-cli/Dockerfile
+          build-contexts: ${{ steps.base.outputs.contexts }}
+          load: true
+          push: false
+          build-args: MUTINYBIM_COMMIT=${{ needs.version.outputs.sha }}
+          tags: mutinybim-headless:verify
+      - name: Verify the headless image (examples, Showcase check & example, MCP stdio)
+        working-directory: source
+        run: node packages/bim-cli/scripts/smoke-headless-image.mjs mutinybim-headless:verify
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: build
+        uses: docker/build-push-action@v7
+        with:
+          context: source
+          file: source/packages/bim-cli/Dockerfile
+          build-contexts: ${{ steps.base.outputs.contexts }}
+          push: true
+          build-args: MUTINYBIM_COMMIT=${{ needs.version.outputs.sha }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/permitzip/mutinybim
+            org.opencontainers.image.licenses=Apache-2.0
+            org.opencontainers.image.version=v${{ needs.version.outputs.version }}
+          tags: |
+            ghcr.io/permitzip/mutinybim-headless:v${{ needs.version.outputs.version }}
+            ghcr.io/permitzip/mutinybim-headless:sha-${{ needs.version.outputs.sha }}
+      - name: Attest the headless image
+        if: ${{ !github.event.repository.private }}
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-name: ghcr.io/permitzip/mutinybim-headless
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+
   tag:
     name: Tag and GitHub Release
-    needs: [version, packages, image]
+    needs: [version, packages, image, headless-image]
     # After publishing when it runs; a skipped publish still tags. A failed publish tags nothing, so the next run retries this version.
     if: ${{ always() && needs.version.outputs.release == 'true' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     runs-on: ubuntu-latest

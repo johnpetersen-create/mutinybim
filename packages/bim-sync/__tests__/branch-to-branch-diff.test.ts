@@ -5,7 +5,12 @@ import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
 import { compareModelSnapshots, parseBranchModelId, type BimElement } from "@permitzip/bim-kernel";
 import { InMemoryBranchHost } from "@permitzip/bim-sync";
 import { seedShowcaseCopies } from "../../bim-devserver/src/showcase-copies";
-import { attach, avery, expectAnswer, settle } from "./support/b8-branch-host";
+import { attach, avery, expectAnswer, type Attached } from "./support/b8-branch-host";
+
+/** A copy this large is followed by a pause before the next one goes out, so a set number of turns isn't enough. */
+async function arrived({ client }: Attached): Promise<void> {
+  for (const until = performance.now() + 5000; !client.confirmedModel() && performance.now() < until;) await new Promise((resolve) => setTimeout(resolve, 5));
+}
 
 describe("branch-to-branch visual diff over BranchService (Main vs copy and copy A vs copy B)", () => {
   // Build the full campus once as the suite fixture. The timed operation
@@ -22,7 +27,7 @@ describe("branch-to-branch visual diff over BranchService (Main vs copy and copy
 
     // 1. From Main, compare Main -> MEP option branch
     const onMain = attach(host.main.hub, avery, "main-diff", { modelId: "branch-diff-test" });
-    await settle();
+    await arrived(onMain);
     const mainChanged = expectAnswer(
       await onMain.client.request({ type: "changed_between", from: { branchId: mepBranchId, revision: "head" }, to: "head" }),
       "changed_between_result",
@@ -45,7 +50,7 @@ describe("branch-to-branch visual diff over BranchService (Main vs copy and copy
     // 2. From MEP option branch, compare directly against sibling GC busway branch
     const mepServed = (await host.open(mepCopy.modelId))!;
     const onMep = attach(mepServed.hub, avery, "mep-diff", { modelId: mepCopy.modelId });
-    await settle();
+    await arrived(onMep);
     const siblingChanged = expectAnswer(
       await onMep.client.request({ type: "changed_between", from: { branchId: gcBranchId, revision: "head" }, to: "head" }),
       "changed_between_result",

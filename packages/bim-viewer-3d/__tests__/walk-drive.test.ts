@@ -436,6 +436,18 @@ describe("driving a part while walking", () => {
     expect(where().min.z).toBeGreaterThan(-8);
   });
 
+  it.each(["consumed", "composing"])("leaves the forks alone for a %s key press", reason => {
+    const { tick, use, where } = yard();
+    use();
+    const event = Object.assign(new Event("keydown", { cancelable: true }), { code: "KeyR", isComposing: reason === "composing" });
+    if (reason === "consumed") event.preventDefault();
+    window.dispatchEvent(event);
+    tick(1.2);
+    expect(where().max.y).toBeCloseTo(1);
+    tick(1.2, "R");
+    expect(where().max.y).toBeGreaterThan(1);
+  });
+
   it("leaves the forks alone while someone at the wheel types", () => {
     const { tick, use, where } = yard();
     use();

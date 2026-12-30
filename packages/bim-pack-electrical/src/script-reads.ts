@@ -286,13 +286,14 @@ function feederFromReport(model: ModelState, nec: NecEdition, panelId: string, r
   const per = vaPerAmp(info.supply);
   const continuousA = report.demand.continuousVa / per;
   const noncontinuousA = Math.max(0, report.demand.demandVa - report.demand.continuousVa) / per;
-  const sized = proposeFeederType(nec, PERMITZIP_DESIGN_CRITERIA, { system: info.supply, continuousA, noncontinuousA, ...(options.lengthFt ? { lengthFt: options.lengthFt } : {}), ...(options.material ? { material: options.material } : {}), ...(options.conduit ? { conduit: options.conduit } : {}) });
+  const sized = proposeFeederType(nec, PERMITZIP_DESIGN_CRITERIA, { system: info.supply, report, continuousA, noncontinuousA, ...(options.lengthFt ? { lengthFt: options.lengthFt } : {}), ...(options.material ? { material: options.material } : {}), ...(options.conduit ? { conduit: options.conduit } : {}) });
   if (!sized.entry) return { for: info.name, refused: sized.refusal };
   // Report the actual circuit result, without repeating its continuous
   // factor here or treating a rounded device rating as the load.
   const { demandVa, continuousVa, sizingVa, notes } = report.demand;
   const loadBasis = { demandVa, continuousVa, sizingVa, feederSizingVa: sized.run.detail.requiredA * per, notes, ...(report.demand.areaBasis ? { areaBasis: report.demand.areaBasis } : {}) };
   const issues = sized.run.issues.map((i) => i.message);
+  if (sized.phaseNote) issues.push(sized.phaseNote);
   const smaller = installed?.breakerA != null && sized.entry.ratingA < installed.breakerA;
   if (smaller) issues.unshift(`The proposed ${sized.entry.ratingA} A feeder is smaller than the ${installed.breakerA} A breaker installed on ${installed.link}${installed.conductors ? ` (${installed.conductors})` : ""}. Keep the installed feeder unless the load is verified complete and the smaller size is intended.`);
   return {

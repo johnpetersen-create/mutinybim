@@ -7,7 +7,7 @@
  * reason, never drawn without it. Made-up files only.
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { executeCommand, landImport, landImportChunk, importRefusals, measureElement, planIfcImport, validateModel, wallCutsOf, withUpgradePolicy, WALLS_CUTS_FEATURE, type ModelState, type Wall } from "@permitzip/bim-kernel";
+import { executeCommand, landImport, landImportChunk, importRefusals, hostSolidBlocks, measureElement, planIfcImport, signedPolygonArea, validateModel, wallCutsOf, withUpgradePolicy, WALLS_CUTS_FEATURE, type ModelState, type Wall } from "@permitzip/bim-kernel";
 import { readIfcSource } from "../src";
 import { IfcText, hostModel } from "./i9-fixtures";
 
@@ -103,6 +103,27 @@ describe("a part-way opening comes in as a recess", () => {
     expect(shapes(wall)).toEqual([{ face: "left", fromMm: 2000, toMm: 2150, bottomMm: 2400, topMm: 2550, depthMm: 150 }]);
     expect(notes.filter((n) => n.includes("came in without"))).toEqual([]);
     expect(notes).toContain("1 opening that stops part way through a wall came in as a recess");
+  });
+
+  it.each(["IFC4", "IFC2X3"] as const)("keeps a pipe hole wholly inside a recess and removes their shared volume once (%s)", (schema) => {
+    const pocket = { from: 1000, to: 1060, bottom: 1000, top: 1060, y0: 60, y1: 100, guid: "0ZZ".padStart(22, "0") };
+    const pipe = { from: 1015, to: 1045, bottom: 1015, top: 1045, y0: -150, y1: 150, guid: "1ZZ".padStart(22, "0") };
+    for (const cuts of [[pocket, pipe], [pipe, pocket]]) {
+      const { model, wall, notes, linked } = imported(wallFile(cuts, { schema }));
+      expect(linked).toEqual([]);
+      expect(notes.filter((n) => n.includes("came in without"))).toEqual([]);
+      expect(notes).toContain("1 opening that stops part way through a wall came in as a recess");
+      expect(wall?.cuts).toEqual([{ id: pocket.guid, kind: "recess", face: "left", fromMm: 1000, toMm: 1060, bottomMm: 1000, topMm: 1060, depthMm: 40 }]);
+      if (!wall) throw new Error("Missing imported wall");
+      expect(Object.values(model.elements).filter((e) => e.kind === "opening" && e.hostId === wall.id)).toMatchObject([
+        { openingType: "opening", offset: 1030, width: 30, height: 30, values: { "opening.sill_mm": 1015 } },
+      ]);
+      const expected = L * T * H - 60 * 60 * 40 - 30 * 30 * (T - 40);
+      const solid = hostSolidBlocks(model.elements, wall, H)?.reduce((sum, b) => sum + Math.abs(signedPolygonArea(b.outline)) * (b.z1 - b.z0), 0);
+      expect(solid).toBeCloseTo(expected, 1);
+      expect(volume(model, wall)).toBeCloseTo(expected, 1);
+      expect(validateModel(model)).toEqual([]);
+    }
   });
 
   it("clipped to the wall, and running to an end of it wherever that end goes", () => {
@@ -280,7 +301,7 @@ describe("a small cut that can't be held is left out with a note, and the wall c
     ["two back to back with 4 between them", [{ from: 1000, to: 1080, bottom: 1000, top: 1100, y0: 2, y1: 100 }, { from: 1000, to: 1080, bottom: 1000, top: 1100, y0: -100, y1: -2 }], {}, 2, 0],
     ["two that overlap on one face", [{ ...small, from: 1000, to: 1060, y0: 60, y1: 100 }, { ...small, from: 1030, to: 1090, y0: 50, y1: 100 }], {}, 2, 0],
     ["in a curtain wall", [{ ...small, from: 1000, to: 1060, y0: 60, y1: 100 }], { more: curtain }, 1, 0],
-    ["with a pipe hole through its back", [{ ...small, from: 1000, to: 1060, y0: 60, y1: 100 }, { from: 1015, to: 1045, bottom: 1015, top: 1045, y0: -150, y1: 150 }], {}, 1, 0],
+    ["with a pipe hole crossing its side", [{ ...small, from: 1000, to: 1060, y0: 60, y1: 100 }, { from: 1045, to: 1075, bottom: 1015, top: 1045, y0: -150, y1: 150 }], {}, 1, 0],
     ["65 of them", Array.from({ length: 65 }, (_, i) => ({ ...small, from: 50 + i * 80, to: 100 + i * 80, y0: 60, y1: 100 })), {}, 65, 0],
     ["beside a large niche that is held", [NICHE, { ...small, from: 3515, to: 3575, y0: 60, y1: 100 }], { door: { at: 4000, width: 900 } }, 1, 1],
   ])("%s", (_what, cuts, extra, left, held) => {

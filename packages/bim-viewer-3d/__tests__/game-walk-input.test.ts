@@ -76,6 +76,20 @@ describe("laptop controls in grounded Walk", () => {
     expect(lens).not.toHaveBeenCalled();
   });
 
+  it("releases movement even if a newly focused control takes the keyup", () => {
+    const field = document.body.appendChild(document.createElement("input"));
+    try {
+      field.addEventListener("keyup", event => event.stopPropagation());
+      window.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyW" }));
+      expect(walk.steering().throttle).toBe(1);
+      field.focus();
+      field.dispatchEvent(new KeyboardEvent("keyup", { code: "KeyW", bubbles: true }));
+      expect(walk.steering().throttle).toBe(0);
+      field.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyW", bubbles: true }));
+      expect(walk.steering().throttle).toBe(0);
+    } finally { field.remove(); }
+  });
+
   it("recognizes a Chromium wheel notch by its legacy delta", () => {
     const event = new WheelEvent("wheel", { deltaY: -100 });
     Object.defineProperty(event, "wheelDeltaY", { value: 120 });
@@ -90,6 +104,18 @@ describe("laptop controls in grounded Walk", () => {
     wheel({ deltaY: 3, deltaMode: 1 });
     expect(speed.mock.calls).toEqual([[1], [-1]]);
     expect(camera.fov).toBeLessThan(60);
+  });
+
+  it("drops held input on page hide even when there was no window blur", () => {
+    const hidden = jest.spyOn(document, "hidden", "get").mockReturnValue(false);
+    try {
+      window.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyW" }));
+      document.dispatchEvent(new Event("visibilitychange"));
+      expect(walk.steering().throttle).toBe(1);
+      hidden.mockReturnValue(true);
+      document.dispatchEvent(new Event("visibilitychange"));
+      expect(walk.isSteering()).toBe(false);
+    } finally { hidden.mockRestore(); }
   });
 
   it("free look works without clicking and skips the first movement after reentry", () => {
@@ -118,6 +144,19 @@ describe("laptop controls in grounded Walk", () => {
     } finally {
       canvas.remove();
     }
+  });
+
+  it("keeps a primary drag through a secondary release and stops on primary release", () => {
+    canvas.dispatchEvent(new MouseEvent("mousedown", { button: 0 }));
+    document.dispatchEvent(new MouseEvent("mouseup", { button: 2, buttons: 1 }));
+    document.dispatchEvent(new MouseEvent("mousemove", { clientX: 40, buttons: 1 }));
+    walk.step(1 / 60);
+    expect(camera.rotation.y).toBeLessThan(0);
+    const yaw = camera.rotation.y;
+    document.dispatchEvent(new MouseEvent("mouseup", { button: 0 }));
+    document.dispatchEvent(new MouseEvent("mousemove", { clientX: 80 }));
+    walk.step(1 / 60);
+    expect(camera.rotation.y).toBe(yaw);
   });
 
   it("dragging looks without capturing the pointer, then a click requests free look", () => {
@@ -215,7 +254,7 @@ describe("looking with the arrow keys", () => {
     expect(walk.steering()).toEqual({ throttle: 1, steer: 1, brake: false });
   }));
 
-  it.each(["dialog", "grid", "listbox", "tree", "slider"])("leaves the arrow keys to a focused %s", role => walked(walk => {
+  it.each(["dialog", "grid", "listbox", "tree", "slider", "toolbar", "spinbutton", "treegrid"])("leaves the arrow keys to a focused %s", role => walked(walk => {
     const panel = document.body.appendChild(document.createElement("div"));
     panel.setAttribute("role", role);
     const button = panel.appendChild(document.createElement("button"));

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { FramingOpeningInput } from "../wood-framing/wall-framing-members";
 import { sectionFor, selectedProduct } from "./cfs-catalog";
+import { productSource } from "./cfs-product-check";
 import { checkCfsMember, type CfsCheck, type CfsEnd, type CfsMemberParsed, type CfsMemberResult } from "./cfs-member";
 import { framingEdition, underEdition, type CfsEditions } from "./cfs-edition";
 import { cfsGross } from "./cfs-section";
@@ -150,7 +151,7 @@ export function designCfsWall(
   }
 
   const s240 = framingEdition(size.editions);
-  const strength = (designation: string) => { const p = selectedProduct(s.products, designation); return { fyKsi: p?.fyKsi ?? d.fyKsi, fuKsi: p?.fuKsi ?? d.fuKsi, ...(p?.dimensions ? { dimensions: { ...p.dimensions, source: p.source } } : {}), materialSource: p ? `${p.maker}${p.productId ? ` ${p.productId}` : ""}, ${p.source}`.slice(0, 200) : d.materialSource }; };
+  const strength = (designation: string) => { const p = selectedProduct(s.products, designation); return { fyKsi: p?.fyKsi ?? d.fyKsi, fuKsi: p?.fuKsi ?? d.fuKsi, ...(p?.dimensions ? { dimensions: { ...p.dimensions, source: p.source } } : {}), materialSource: p ? productSource(p) : d.materialSource }; };
   const rows: CfsDesignRow[] = [];
   const row = (target: string, designation: string, keys: readonly string[], unbracedMm: number | null, input: Omit<CfsMemberParsed, "designation" | "fyKsi" | "fuKsi" | "materialSource" | "dimensions"> | string): void => {
     const base = { target, designation, members: keys, unbracedMm };
@@ -182,7 +183,7 @@ export function designCfsWall(
     return { ...(end ? { end } : {}), ...(slip ? { top: slip } : {}) };
   };
   const slipOpen = l.slipGapMm > 0 && !slip ? "State the slip track's yield strength (trackFyKsi): its leg bends under the stud's reaction." : null;
-  const common = { ...(s240 === "2020" ? { edition: s240 } : {}), method: d.method, combination: d.combination, loadSource: d.loadSource, flangeBraced: false, axialLb: 0, uniformPlf: 0, momentLbFt: 0, count: 1 as const };
+  const common = { ...(s240 === "2020" ? { edition: s240 } : {}), ...(d.directStrength ? { directStrength: d.directStrength } : {}), method: d.method, combination: d.combination, loadSource: d.loadSource, flangeBraced: false, axialLb: 0, uniformPlf: 0, momentLbFt: 0, count: 1 as const };
   const service = (psf: number | undefined, tributaryMm: number) => (psf !== undefined && d.spanOver ? { service: { uniformPlf: (psf * tributaryMm) / FT, spanOver: d.spanOver, source: d.loadSource } } : {});
 
   // Bracing: what each counted piece must hold, against what the engineer states it can.

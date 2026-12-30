@@ -46,6 +46,26 @@ it("sprints about three times as fast as a walk, and gets there quickly without 
   } finally { walk.stop(); }
 });
 
+it("keeps sprinting until both Shift keys are up, and forgets both on blur", () => {
+  const { walk, run } = rig();
+  try {
+    press("KeyW");
+    press("ShiftLeft");
+    press("ShiftRight");
+    release("ShiftLeft");
+    run(1);
+    expect(run(0.2)).toBeCloseTo(sprintSpeedMps, 1);
+    release("ShiftRight");
+    run(0.5);
+    expect(run(0.2)).toBeCloseTo(walkSpeedMps, 1);
+    press("ShiftRight");
+    window.dispatchEvent(new Event("blur"));
+    press("KeyW");
+    run(0.5);
+    expect(run(0.2)).toBeCloseTo(walkSpeedMps, 1);
+  } finally { walk.stop(); }
+});
+
 it("opens the view for a sprint without touching the chosen field of view, and puts it back exactly", () => {
   const { camera, walk, run } = rig();
   camera.fov = 47;
@@ -69,6 +89,20 @@ it("opens the view for a sprint without touching the chosen field of view, and p
     expect(camera.projectionMatrix.equals(chosen)).toBe(false);
   } finally { walk.stop(); }
   expect(camera.projectionMatrix.equals(chosen)).toBe(true);
+});
+
+it("restores the original projection at the instant a sprinting walker teleports", () => {
+  const { camera, walk, run } = rig();
+  try {
+    const original = camera.projectionMatrix.clone();
+    press("KeyW");
+    press("ShiftLeft");
+    run(1);
+    expect(camera.zoom).toBeLessThan(1);
+    walk.standAt({ x: 4, y: 0, z: 3 }, null);
+    expect(camera.projectionMatrix.equals(original)).toBe(true);
+    expect(walk.isSteering()).toBe(false);
+  } finally { walk.stop(); }
 });
 
 it("keeps the view as it is when running into a wall, or when the person asked for less motion", () => {

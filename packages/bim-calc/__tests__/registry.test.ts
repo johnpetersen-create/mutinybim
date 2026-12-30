@@ -194,6 +194,7 @@ describe("the catalogue", () => {
       "struct.cfs_header",
       "struct.cfs_member",
       "struct.cfs_prescriptive",
+      "struct.cfs_section",
       "struct.cfs_select",
       "struct.cfs_shear_wall",
       "struct.cfs_spans",

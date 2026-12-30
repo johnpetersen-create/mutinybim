@@ -53,7 +53,9 @@ import {
   buildSiteImageryDrapeFromGeoBounds,
   buildSiteImageryDrapeFromProjectedBounds,
   demSurfaceProperties,
+  demTilesSurfaceProperties,
   ingestDemGridToLocalPoints,
+  ingestDemTilesToLocalPoints,
   prepareSiteMassingImport,
   mergeSiteMassing,
   normalizeSiteMassing,
@@ -106,6 +108,7 @@ import {
   type View3dCamera,
   type WalkProfile,
   type WalkCourse,
+  walkMapAt,
   walkCourseSchema,
   walkProfileSchema,
   type ViewAtmosphere,
@@ -139,10 +142,10 @@ import {
   type RenderLightInput,
   type RenderStillJob,
 } from "./render-job";
-import { editElementValues } from "./output";
+import { editElementValues, showcaseRequestSchema, type ShowcaseRequest } from "./output";
 import { levelOf } from "./levels";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
-import { mayBeScriptContext, onCompleteWorking, onWorking, onWorkingIfAny, sliceOf } from "./working";
+import { mayBeScriptContext, onCompleteWorking, onWorking, onWorkingIfAny, recordShowcase, sliceOf } from "./working";
 
 /**
  * `rendering`: script-first realistic rendering, PBR materials, visual asset
@@ -648,9 +651,27 @@ function prepareShowcase(ctx: ScriptContext) {
   });
 }
 
+function showcaseRelease(ctx: ScriptContext, request: ShowcaseRequest): void {
+  const result = showcaseRequestSchema.safeParse(request);
+  if (!result.success) {
+    const problems = result.error.issues.map(issue => `${issue.path.join(".") || "request"} — ${issue.message}`);
+    throw new ScriptRunError(`rendering.showcaseRelease needs a valid request. ${problems.join(". ")}`);
+  }
+  recordShowcase(ctx, result.data);
+}
+
+function walkMap(ctx: ScriptContext, elevation: Measure) {
+  const feetMm = mm(elevation, "rendering.walkMap elevation");
+  return onCompleteWorking(ctx, "rendering.walkMap", ({ elements }) => walkMapAt(elements, feetMm));
+}
+
 export interface RenderingKit {
+  /** The same plan Walk shows at this elevation. Requires reads: { all: true }. */
+  walkMap(elevation: Measure): ReturnType<typeof walkMap>;
   /** Build a private snapshot for inspection. No host permissions are changed. */
   showcaseSnapshot(): ReturnType<typeof prepareShowcase>;
+  /** Ask the authenticated host for status or propose a single release change. */
+  showcaseRelease(request: ShowcaseRequest): void;
   /** Lists registered `kernel.material` entries including full PBR & texture metadata. */
   materials(filter?: MaterialFilter): readonly RenderingMaterialInfo[];
   /** Looks up one registered material by id or case-insensitive name/alias (or `null`). */
@@ -720,8 +741,8 @@ export interface RenderingKit {
   setMaterialUv(elementIds: string | readonly string[], uv: MaterialUvInput | null): void;
   /** Ingest a WGS84 GeoJSON `FeatureCollection` of surrounding building footprints into `site.visualContext.surroundingMassing` anchored to the site's georeference. */
   importSiteBuildingsGeoJson(geojson: unknown, opts?: ImportSiteBuildingsGeoJsonOptions): { readonly count: number; readonly ids: readonly string[] };
-  /** Convert a georeferenced WGS84 DEM elevation grid into a native `civil.grading_surface` TIN via `civil.build_grading_surface`. */
-  importSiteDemGrid(demGrid: DemElevationGrid, opts?: ImportSiteDemGridOptions): { readonly surfaceId: string; readonly pointCount: number };
+  /** Convert one or more georeferenced WGS84 DEM elevation grids/tiles into a native `civil.grading_surface` TIN via `civil.build_grading_surface`. */
+  importSiteDemGrid(demGrid: DemElevationGrid | readonly DemElevationGrid[], opts?: ImportSiteDemGridOptions): { readonly surfaceId: string; readonly pointCount: number };
   /** Anchor a georeferenced aerial/ortho image URI + WGS84 bounding box to `site.visualContext.imageryDrape`. */
   setSiteImageryGeoBounds(spec: SiteImageryGeoBoundsSpec): SiteImageryDrape;
   /** Place or update a projected 3D surface decal (signage, artwork, striping, pavement marking) on `site.visualContext.decals`. */
@@ -749,8 +770,10 @@ export interface ImportSiteBuildingsGeoJsonOptions {
   readonly floorHeight?: Measure;
   /** Exclude footprints whose centroid is within this radius of the project origin. */
   readonly excludeRadius?: Measure;
-  /** Maximum footprints retained, nearest-first (default 250). */
+  /** Maximum footprints retained, nearest-first (default 250, up to 2000). */
   readonly maxFootprints?: number;
+  /** Simplify distant footprints by distance from site origin (default true when importing > 256 buildings). */
+  readonly lod?: boolean;
   /** Optional default material id for ingested massing blocks. */
   readonly defaultMaterialId?: string;
   /** Replace existing `surroundingMassing` instead of merging (default `false`). */
@@ -768,6 +791,8 @@ export interface ImportSiteDemGridOptions {
   readonly role?: "existing" | "proposed";
   /** Maximum samples per axis for untagged grids (default 24). Tagged grids keep every sample. */
   readonly maxGridDim?: number;
+  /** Maximum deduplicated elevation points when stitching multiple DEM tiles (default and max 4096). */
+  readonly maxTotalPoints?: number;
 }
 
 export interface SiteImageryGeoBoundsSpec extends SiteImageryCreditSpec {
@@ -2757,6 +2782,7 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
       ...(opts?.floorHeight ? { floorHeightMm: measureIn(opts.floorHeight, "mm") } : {}),
       ...(opts?.excludeRadius ? { excludeRadiusMm: measureIn(opts.excludeRadius, "mm") } : {}),
       ...(opts?.maxFootprints !== undefined ? { maxFootprints: opts.maxFootprints } : {}),
+      ...(opts?.lod !== undefined ? { lod: opts.lod } : {}),
       ...(opts?.defaultMaterialId ? { defaultMaterialId: opts.defaultMaterialId } : {}),
     });
     const existing = onWorking(
@@ -2776,21 +2802,30 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
   }
 
   function importSiteDemGrid(
-    demGrid: DemElevationGrid,
+    demGrid: DemElevationGrid | readonly DemElevationGrid[],
     opts?: ImportSiteDemGridOptions,
   ): { readonly surfaceId: string; readonly pointCount: number } {
     const origin = resolveGeoOrigin(opts?.origin, "rendering.importSiteDemGrid");
-    const sampled = ingestDemGridToLocalPoints(demGrid, origin, {
-      ...(opts?.maxGridDim !== undefined ? { maxGridDim: opts.maxGridDim } : {}),
-    });
+    const isTileArray = isReadonlyArray(demGrid);
+    const sampled = isTileArray
+      ? ingestDemTilesToLocalPoints(demGrid, origin, {
+          ...(opts?.maxGridDim !== undefined ? { maxGridDim: opts.maxGridDim } : {}),
+          ...(opts?.maxTotalPoints !== undefined ? { maxTotalPoints: opts.maxTotalPoints } : {}),
+        })
+      : ingestDemGridToLocalPoints(demGrid, origin, {
+          ...(opts?.maxGridDim !== undefined ? { maxGridDim: opts.maxGridDim } : {}),
+        });
     if (sampled.points.length < 3) {
       throw new ScriptRunError("rendering.importSiteDemGrid: DEM grid must produce at least 3 valid elevation points.");
     }
+    const surfaceProps = isTileArray
+      ? demTilesSurfaceProperties(demGrid, opts?.name)
+      : demSurfaceProperties(demGrid, opts?.name);
     const surfaceId = opts?.id ?? "dem-existing-ground";
     ctx.edit({
       type: "civil.build_grading_surface",
       id: surfaceId,
-      ...demSurfaceProperties(demGrid, opts?.name),
+      ...surfaceProps,
       role: opts?.role ?? "existing",
       featureLineIds: [],
       spotPoints: sampled.points.map((p) => ({
@@ -2940,7 +2975,9 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
     attachVisualAsset,
     realisticView,
     walkthroughPreset,
+    walkMap: (elevation) => walkMap(ctx, elevation),
     showcaseSnapshot: () => prepareShowcase(ctx),
+    showcaseRelease: (request) => showcaseRelease(ctx, request),
     exportGlbSummary,
     visualAssets,
     visualAsset,
@@ -2965,7 +3002,9 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
 }
 
 export interface RenderingNamespace {
+  walkMap(ctx: ScriptContext, elevation: Measure): ReturnType<typeof walkMap>;
   showcaseSnapshot(ctx: ScriptContext): ReturnType<typeof prepareShowcase>;
+  showcaseRelease(ctx: ScriptContext, request: ShowcaseRequest): void;
   (ctx: ScriptContext): RenderingKit;
   materials(ctx: ScriptContext, filter?: MaterialFilter): readonly RenderingMaterialInfo[];
   material(ctx: ScriptContext, id: string): RenderingMaterialInfo | null;
@@ -2998,7 +3037,7 @@ export interface RenderingNamespace {
   flythroughs(ctx: ScriptContext): readonly SavedFlythroughInfo[];
   setMaterialUv(ctx: ScriptContext, elementIds: string | readonly string[], uv: MaterialUvInput | null): void;
   importSiteBuildingsGeoJson(ctx: ScriptContext, geojson: unknown, opts?: ImportSiteBuildingsGeoJsonOptions): { readonly count: number; readonly ids: readonly string[] };
-  importSiteDemGrid(ctx: ScriptContext, demGrid: DemElevationGrid, opts?: ImportSiteDemGridOptions): { readonly surfaceId: string; readonly pointCount: number };
+  importSiteDemGrid(ctx: ScriptContext, demGrid: DemElevationGrid | readonly DemElevationGrid[], opts?: ImportSiteDemGridOptions): { readonly surfaceId: string; readonly pointCount: number };
   setSiteImageryGeoBounds(ctx: ScriptContext, spec: SiteImageryGeoBoundsSpec): SiteImageryDrape;
   addSurfaceDecal(ctx: ScriptContext, spec: SurfaceDecalInput): SurfaceDecal;
   removeSurfaceDecal(ctx: ScriptContext, decalId: string): boolean;
@@ -3016,7 +3055,9 @@ export const rendering: RenderingNamespace = Object.assign((ctx: ScriptContext) 
   if (!mayBeScriptContext(ctx)) throw new ScriptRunError("rendering(ctx): the first argument must be the script context (ctx) your script's run was given. Pass ctx first: rendering(ctx).");
   return createRenderingKit(ctx);
 }, {
+  walkMap,
   showcaseSnapshot(ctx: ScriptContext) { return prepareShowcase(ctx); },
+  showcaseRelease,
   materials(ctx: ScriptContext, filter?: MaterialFilter): readonly RenderingMaterialInfo[] {
     return createRenderingKit(ctx).materials(filter);
   },
@@ -3110,7 +3151,7 @@ export const rendering: RenderingNamespace = Object.assign((ctx: ScriptContext) 
   },
   importSiteDemGrid(
     ctx: ScriptContext,
-    demGrid: DemElevationGrid,
+    demGrid: DemElevationGrid | readonly DemElevationGrid[],
     opts?: ImportSiteDemGridOptions,
   ): { readonly surfaceId: string; readonly pointCount: number } {
     return createRenderingKit(ctx).importSiteDemGrid(demGrid, opts);

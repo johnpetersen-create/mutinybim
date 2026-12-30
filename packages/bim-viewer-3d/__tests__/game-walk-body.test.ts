@@ -92,6 +92,52 @@ it("neither jumps nor flies where the view says not", () => {
   });
 });
 
+it("drops flight input when switching to a grounded view", () => {
+  const grounded = gameWalkConfig({ abilities: { fly: false } });
+  walkWith(undefined, ({ walk, tap, run }) => {
+    tap();
+    tap(100);
+    press("KeyE");
+    run(0.3);
+    expect(walk.isSteering()).toBe(true);
+    walk.setBody(grounded);
+    expect(walk.isSteering()).toBe(false);
+    release("KeyE");
+    run(1);
+    expect(walk.standingAt()?.y).toBeCloseTo(0);
+  });
+});
+
+it("does not pair taps across a view that forbids flight", () => {
+  walkWith(undefined, ({ walk, tap, run }) => {
+    tap();
+    walk.setBody(gameWalkConfig({ abilities: { fly: false } }));
+    walk.setBody();
+    tap(100);
+    run(2);
+    expect(walk.standingAt()?.y).toBeCloseTo(0);
+  });
+});
+
+it("does not arm flight with a tap made while flight is unavailable", () => {
+  walkWith({ abilities: { fly: false } }, ({ walk, tap, run }) => {
+    tap();
+    run(0.1);
+    walk.setBody();
+    tap(100);
+    run(2);
+    expect(walk.standingAt()).not.toBeNull();
+    expect(walk.standingAt()?.y).toBeCloseTo(0);
+    tap();
+    tap(100);
+    press("KeyE");
+    try {
+      expect(run(0.6)).toBeGreaterThan(1);
+      expect(walk.standingAt()).toBeNull();
+    } finally { release("KeyE"); }
+  });
+});
+
 it("still climbs with a body of its own, unless the view says not", () => {
   const low = { eyeHeightMm: 1200, bandsMm: [50, 450, 1100], maxStepMm: 13 };
   const top = (profile: WalkProfile) => {

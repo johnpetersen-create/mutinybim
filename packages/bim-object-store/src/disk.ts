@@ -26,7 +26,7 @@
  * A folder exists while something is in it on a bucket, but a disk store
  * keeps an emptied folder, and lists it, until `deletePrefix` removes it.
  */
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { constants, createWriteStream } from "node:fs";
 import { link as hardLink, lstat, mkdir, open, readdir, rename, rm, unlink, writeFile, type FileHandle } from "node:fs/promises";
 import path from "node:path";
@@ -43,7 +43,33 @@ import { concat, discard } from "./streams";
 
 /** How a write in progress is named, beside its target. No key segment may start with it. */
 const PARTIAL = ".partial";
+/** Reserved folder under the store root for valid keys whose literal path exceeds OS limits (e.g. macOS PATH_MAX = 1024). */
+const OVERFLOW_DIR = `${PARTIAL}-overflow`;
 const BACKEND = "disk";
+/** Safe per-segment UTF-8 byte ceiling across POSIX/APFS/ext4/NTFS. */
+const MAX_SEGMENT_BYTES = 255;
+/** Safe full-path UTF-8 byte ceiling per platform (leaving margin below macOS PATH_MAX = 1024, Windows MAX_PATH = 260, Linux PATH_MAX = 4096). */
+const DEFAULT_MAX_PATH_BYTES = process.platform === "darwin" ? 1000 : process.platform === "win32" ? 240 : 4000;
+/** Length of a staged partial file name (`/.partial-<uuid>`). */
+const STAGED_PROBE_NAME = `${PARTIAL}-${"0".repeat(36)}`;
+
+function keyHash(key: string): string {
+  return createHash("sha256").update(key, "utf8").digest("hex");
+}
+
+function usesOverflow(base: string, key: ObjectKey, maxPathBytes: number): boolean {
+  const segments = key.split("/");
+  if (segments.some((segment) => Buffer.byteLength(segment, "utf8") > MAX_SEGMENT_BYTES)) return true;
+  const literal = path.join(base, ...segments);
+  const stagedProbe = path.join(path.dirname(literal), STAGED_PROBE_NAME);
+  return Buffer.byteLength(literal, "utf8") > maxPathBytes || Buffer.byteLength(stagedProbe, "utf8") > maxPathBytes;
+}
+
+function physicalFileOf(base: string, key: ObjectKey, maxPathBytes = DEFAULT_MAX_PATH_BYTES): string {
+  return usesOverflow(base, key, maxPathBytes)
+    ? path.join(base, OVERFLOW_DIR, `${keyHash(key)}.bin`)
+    : path.join(base, ...key.split("/"));
+}
 /**
  * Opens for reading without following a link at the last step, and without
  * waiting on a named pipe (where the platform has the flags; a regular file
@@ -85,7 +111,7 @@ function diskKey(key: string): Result<ObjectKey, InvalidObjectKey> {
  */
 export function diskFileUrl(root: string, key: string): Result<string, InvalidObjectKey> {
   const parsed = diskKey(key);
-  return parsed.ok ? ok(pathToFileURL(path.join(path.resolve(root), ...parsed.value.split("/"))).href) : parsed;
+  return parsed.ok ? ok(pathToFileURL(physicalFileOf(path.resolve(root), parsed.value)).href) : parsed;
 }
 
 /** How a disk store reaches the filesystem, where a caller needs to choose. */
@@ -94,6 +120,8 @@ export interface DiskObjectStoreOptions {
   readonly rejectNonFileReads?: boolean;
   /** Makes the hard link a write-once put moves its file into place with (default: `fs.promises.link`). Tests pass one that fails, to take the path for filesystems without hard links. */
   readonly link?: (existingPath: string, newPath: string) => Promise<void>;
+  /** Full physical path byte threshold above which valid keys spill into the internal overflow folder (defaults to platform limit). */
+  readonly maxPathBytes?: number;
 }
 
 /** What is at a path, without following a link. */
@@ -157,7 +185,13 @@ async function readUpTo(rawKey: string, handle: FileHandle, sizeBytes: number, m
 export function diskObjectStore(root: string, options: DiskObjectStoreOptions = {}): ObjectStore {
   const base = path.resolve(root);
   const link = options.link ?? hardLink;
-  const fileOf = (key: ObjectKey) => path.join(base, ...key.split("/"));
+  const maxPathBytes = options.maxPathBytes ?? DEFAULT_MAX_PATH_BYTES;
+  const overflowDir = path.join(base, OVERFLOW_DIR);
+  const literalOf = (key: ObjectKey) => path.join(base, ...key.split("/"));
+  const isOverflow = (key: ObjectKey) => usesOverflow(base, key, maxPathBytes);
+  const overflowBinOf = (key: ObjectKey) => path.join(overflowDir, `${keyHash(key)}.bin`);
+  const overflowKeyOf = (key: ObjectKey) => path.join(overflowDir, `${keyHash(key)}.key`);
+  const fileOf = (key: ObjectKey) => (isOverflow(key) ? overflowBinOf(key) : literalOf(key));
   const infoOf = (key: string, info: { size: number; mtime: Date }): ObjectInfo => ({ key, sizeBytes: info.size, modifiedAt: info.mtime.toISOString() });
 
   // Keep normal object-store semantics by default. A fallback reader needs to distinguish an
@@ -177,22 +211,89 @@ export function diskObjectStore(root: string, options: DiskObjectStoreOptions = 
 
   /** Refuse links inside the root. On Windows a file used as a parent can
    * look like a missing child (ENOENT), so inspect the parent itself. */
-  async function pathError(operation: ObjectStoreOperation, key: ObjectKey) {
+  async function pathError(operation: ObjectStoreOperation, key: ObjectKey | "") {
     let at = base;
-    const segments = key.split("/");
+    const segments = key === "" ? [] : key.split("/");
     for (const [i, segment] of segments.entries()) {
+      if (Buffer.byteLength(segment, "utf8") > MAX_SEGMENT_BYTES) break;
       at = path.join(at, segment);
+      if (Buffer.byteLength(at, "utf8") > maxPathBytes) break;
       try {
         const info = await lstat(at);
         if (info.isSymbolicLink()) return throughLink(operation, key);
-        if (options.rejectNonFileReads && (operation === "head" || operation === "get") &&
-            i < segments.length - 1 && !info.isDirectory()) return nonFileError(operation, key);
+        if (i < segments.length - 1 && !info.isDirectory()) {
+          if (operation === "put") return failed("put", key, Object.assign(new Error("file in the way"), { code: "EEXIST" }));
+          if (options.rejectNonFileReads && (operation === "head" || operation === "get")) return nonFileError(operation, key);
+        }
       } catch (error) {
-        if (isMissing(error)) return null;
+        if (isMissing(error) || errorCode(error) === "ENAMETOOLONG") break;
         throw error;
       }
     }
+    try {
+      const ovInfo = await lstat(overflowDir);
+      if (ovInfo.isSymbolicLink()) return throughLink(operation, key);
+    } catch (error) {
+      if (!isMissing(error)) throw error;
+    }
     return null;
+  }
+
+  /** Read live overflow entries (`*.key` whose matching `*.bin` is a regular file). Returns empty when overflowDir doesn't exist. */
+  async function readOverflowEntries(): Promise<Array<{ readonly key: string; readonly hash: string; readonly binPath: string; readonly keyPath: string }>> {
+    let dirEntries;
+    try {
+      dirEntries = await readdir(overflowDir, { withFileTypes: true });
+    } catch (error) {
+      if (isMissing(error)) return [];
+      throw error;
+    }
+    const out: Array<{ readonly key: string; readonly hash: string; readonly binPath: string; readonly keyPath: string }> = [];
+    for (const entry of dirEntries) {
+      if (!entry.isFile() || !entry.name.endsWith(".key")) continue;
+      const hash = entry.name.slice(0, -4);
+      const keyPath = path.join(overflowDir, entry.name);
+      const binPath = path.join(overflowDir, `${hash}.bin`);
+      try {
+        const binInfo = await lstat(binPath);
+        if (!binInfo.isFile()) continue;
+        const metadata = await openFile(keyPath);
+        if (!metadata) continue;
+        try {
+          const storedKey = await metadata.handle.readFile("utf8");
+          // A misplaced sidecar must never relabel an object for listing or prefix deletion.
+          const parsed = diskKey(storedKey);
+          if (!parsed.ok || keyHash(parsed.value) !== hash || !isOverflow(parsed.value)) continue;
+          out.push({ key: storedKey, hash, binPath, keyPath });
+        } finally {
+          await metadata.handle.close();
+        }
+      } catch (error) {
+        if (!isMissing(error)) throw error;
+      }
+    }
+    return out;
+  }
+
+  async function overflowConflict(folder: ObjectKey) {
+    const prefix = `${folder}/`;
+    for (const entry of await readOverflowEntries()) {
+      if (entry.key.startsWith(prefix)) return folderInTheWay(folder);
+      if (folder.startsWith(`${entry.key}/`)) return failed("put", folder, Object.assign(new Error("file in the way"), { code: "EEXIST" }));
+    }
+    return null;
+  }
+
+  async function writeOverflowKey(key: ObjectKey): Promise<void> {
+    const keyPath = overflowKeyOf(key);
+    if ((await kindAt(keyPath)) === "file") return;
+    const stagedKey = path.join(overflowDir, `${PARTIAL}-k-${randomUUID()}`);
+    try {
+      await writeFile(stagedKey, key, { encoding: "utf8", flag: "wx" });
+      await rename(stagedKey, keyPath);
+    } finally {
+      await rm(stagedKey, { force: true }).catch(() => undefined);
+    }
   }
 
   /** Publish `staged` at `target` unless something is there: "placed", or what was found there. */
@@ -249,7 +350,8 @@ export function diskObjectStore(root: string, options: DiskObjectStoreOptions = 
         await discard(body);
         return key;
       }
-      const target = fileOf(key.value);
+      const overflow = isOverflow(key.value);
+      const target = overflow ? overflowBinOf(key.value) : literalOf(key.value);
       let staged: string | undefined;
       try {
         const error = await pathError("put", key.value);
@@ -262,11 +364,17 @@ export function diskObjectStore(root: string, options: DiskObjectStoreOptions = 
           await discard(body);
           return answerFor(rawKey, there);
         }
+        const conflict = await overflowConflict(key.value);
+        if (conflict) {
+          await discard(body);
+          return conflict;
+        }
         await mkdir(path.dirname(target), { recursive: true });
         staged = path.join(path.dirname(target), `${PARTIAL}-${randomUUID()}`);
         if (body instanceof Uint8Array) await writeFile(staged, body, { flag: "wx" });
         // SAFETY: Node's web ReadableStream and the DOM lib's are the same runtime class; TypeScript sees two declarations.
         else await pipeline(Readable.fromWeb(body as NodeReadableStream<Uint8Array>), createWriteStream(staged, { flags: "wx" }));
+        if (overflow) await writeOverflowKey(key.value);
         if (!putOptions?.ifAbsent) {
           await rename(staged, target);
           return ok({ existed: false });
@@ -324,25 +432,64 @@ export function diskObjectStore(root: string, options: DiskObjectStoreOptions = 
         if (!parsed.ok) return parsed;
         folder = parsed.value;
       }
-      const dir = folder === null ? base : fileOf(folder);
+      const dir = folder === null ? base : literalOf(folder);
       const prefix = folder === null ? "" : `${folder}/`;
+      const canReadLiteralDir =
+        folder === null ||
+        (!folder.split("/").some((segment) => Buffer.byteLength(segment, "utf8") > MAX_SEGMENT_BYTES) &&
+          Buffer.byteLength(dir, "utf8") <= maxPathBytes);
       try {
-        const error = folder !== null && await pathError("list", folder);
+        const error = await pathError("list", folder ?? "");
         if (error) return error;
         const entries: FolderEntry[] = [];
+        const seenObjects = new Set<string>();
+        const seenFolders = new Set<string>();
+        const overflowObjectPaths = new Map<string, string>();
         // Links and anything else that is neither a file nor a folder are left out.
-        for (const entry of await readdir(dir, { withFileTypes: true })) {
-          // The whole key, not just the name: a file the store couldn't open again isn't listed.
-          if (entry.name.startsWith(PARTIAL) || !isObjectKey(`${prefix}${entry.name}`)) continue;
-          if (entry.isFile()) entries.push({ kind: "object", name: entry.name });
-          else if (entry.isDirectory()) entries.push({ kind: "folder", name: entry.name });
+        if (canReadLiteralDir) {
+          try {
+            for (const entry of await readdir(dir, { withFileTypes: true })) {
+              // The whole key, not just the name: a file the store couldn't open again isn't listed.
+              if (entry.name.startsWith(PARTIAL) || !isObjectKey(`${prefix}${entry.name}`)) continue;
+              if (entry.isFile()) {
+                entries.push({ kind: "object", name: entry.name });
+                seenObjects.add(entry.name);
+              } else if (entry.isDirectory()) {
+                entries.push({ kind: "folder", name: entry.name });
+                seenFolders.add(entry.name);
+              }
+            }
+          } catch (error) {
+            if (!isMissing(error) && errorCode(error) !== "ENAMETOOLONG") throw error;
+          }
+        }
+        for (const item of await readOverflowEntries()) {
+          if (!isObjectKey(item.key)) continue;
+          if (prefix !== "" && !item.key.startsWith(prefix)) continue;
+          const rest = item.key.slice(prefix.length);
+          if (rest.length === 0) continue;
+          const slash = rest.indexOf("/");
+          if (slash === -1) {
+            if (!seenObjects.has(rest)) {
+              entries.push({ kind: "object", name: rest });
+              seenObjects.add(rest);
+              overflowObjectPaths.set(rest, item.binPath);
+            }
+          } else {
+            const sub = rest.slice(0, slash);
+            if (!seenFolders.has(sub)) {
+              entries.push({ kind: "folder", name: sub });
+              seenFolders.add(sub);
+            }
+          }
         }
         const page = pageOf(entries, listOptions);
         const objects: ListedObject[] = [];
         for (const entry of page.entries) {
           if (entry.kind !== "object") continue;
           try {
-            const info = await lstat(path.join(dir, entry.name));
+            const full = overflowObjectPaths.get(entry.name) ?? path.join(dir, entry.name);
+            const info = await lstat(full);
             if (info.isFile()) objects.push({ ...infoOf(`${prefix}${entry.name}`, info), name: entry.name });
           } catch (error) {
             if (!isMissing(error)) throw error;
@@ -357,11 +504,13 @@ export function diskObjectStore(root: string, options: DiskObjectStoreOptions = 
     async delete(rawKey) {
       const key = diskKey(rawKey);
       if (!key.ok) return key;
-      const file = fileOf(key.value);
+      const overflow = isOverflow(key.value);
+      const file = overflow ? overflowBinOf(key.value) : literalOf(key.value);
       try {
         const error = await pathError("delete", key.value);
         if (error) return error;
         if ((await kindAt(file)) === "file") await unlink(file);
+        if (overflow) await rm(overflowKeyOf(key.value), { force: true });
         return ok(undefined);
       } catch (error) {
         return isMissing(error) ? ok(undefined) : failed("delete", rawKey, error);
@@ -371,12 +520,21 @@ export function diskObjectStore(root: string, options: DiskObjectStoreOptions = 
     async deletePrefix(rawFolder) {
       const folder = diskKey(rawFolder);
       if (!folder.ok) return folder;
-      const dir = fileOf(folder.value);
+      const dir = literalOf(folder.value);
+      const canTouchLiteralDir =
+        !folder.value.split("/").some((segment) => Buffer.byteLength(segment, "utf8") > MAX_SEGMENT_BYTES) &&
+        Buffer.byteLength(dir, "utf8") <= maxPathBytes;
       try {
         const error = await pathError("deletePrefix", folder.value);
         if (error) return error;
         // Only what is under the folder: a file named like it is a different key.
-        if ((await kindAt(dir)) === "folder") await rm(dir, { recursive: true, force: true });
+        if (canTouchLiteralDir && (await kindAt(dir)) === "folder") await rm(dir, { recursive: true, force: true });
+        const prefix = `${folder.value}/`;
+        for (const item of await readOverflowEntries()) {
+          if (!item.key.startsWith(prefix)) continue;
+          await rm(item.binPath, { force: true });
+          await rm(item.keyPath, { force: true });
+        }
         return ok(undefined);
       } catch (error) {
         return failed("deletePrefix", rawFolder, error);

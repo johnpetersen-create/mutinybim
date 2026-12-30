@@ -314,25 +314,34 @@ export function integratePhotometricLumens(web: IesPhotometricWeb): {
   readonly downwardLumens: number;
   readonly upwardLumens: number;
 } {
-  // Uniform spherical Riemann quadrature: 180 vertical steps (1°), 72 horizontal steps (5°) -> <0.1% error, <0.2ms
-  const vSteps = 180;
-  const hSteps = web.symmetry === "axial" ? 1 : 72;
-  const dTheta = Math.PI / vSteps;
-  const dPhi = (2 * Math.PI) / hSteps;
+  // Midpoint quadrature on the same LM-63 axes as sampleCandelaDirection.
+  // For A/B the horizontal angle is latitude (theta - 90°) and the
+  // vertical angle is longitude over the front hemisphere (-90° to 90°).
+  // Rotating the axes preserves dΩ = sin(theta) dTheta dPhi.
+  const signed = web.photometricType !== 1;
+  const polarSteps = 180;
+  // A single A/B plane removes variation in latitude. Its vertical
+  // angles still span the full longitude of the front hemisphere.
+  const azimuthSteps = !signed && web.symmetry === "axial" ? 1 : 72;
+  const dTheta = Math.PI / polarSteps;
+  const spanDeg = signed ? 180 : 360;
+  const dPhi = (signed ? Math.PI : 2 * Math.PI) / azimuthSteps;
   let down = 0;
   let up = 0;
-  for (let vi = 0; vi < vSteps; vi++) {
+  for (let vi = 0; vi < polarSteps; vi++) {
     const thetaMidRad = (vi + 0.5) * dTheta;
     const thetaMidDeg = thetaMidRad * RAD;
     const sinT = Math.sin(thetaMidRad);
     const zoneFactor = sinT * dTheta * dPhi;
     let ringSum = 0;
-    for (let hi = 0; hi < hSteps; hi++) {
-      const phiDeg = ((hi + 0.5) * 360) / hSteps;
-      ringSum += sampleCandela(web, thetaMidDeg, phiDeg);
+    for (let hi = 0; hi < azimuthSteps; hi++) {
+      const phiDeg = ((hi + 0.5) * spanDeg) / azimuthSteps;
+      ringSum += signed
+        ? sampleCandela(web, phiDeg - 90, thetaMidDeg - 90)
+        : sampleCandela(web, thetaMidDeg, phiDeg);
     }
     const zoneLumens = ringSum * zoneFactor;
-    if (thetaMidDeg <= 90) down += zoneLumens;
+    if (signed || thetaMidDeg <= 90) down += zoneLumens;
     else up += zoneLumens;
   }
   return { totalLumens: down + up, downwardLumens: down, upwardLumens: up };

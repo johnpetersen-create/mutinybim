@@ -293,7 +293,7 @@ describe("paintings as textures", () => {
   });
 
   /** Stands in for the browser's decoder, and counts the pictures unpacked and not yet closed. */
-  function decoder() {
+  function decoder(release?: Promise<void>) {
     const sizes: (readonly [number, number] | null)[] = [];
     const now = { open: 0, most: 0, closed: 0 };
     Object.defineProperty(globalThis, "createImageBitmap", {
@@ -302,6 +302,7 @@ describe("paintings as textures", () => {
         sizes.push(how.resizeWidth === undefined || how.resizeHeight === undefined ? null : [how.resizeWidth, how.resizeHeight]);
         now.most = Math.max(now.most, ++now.open);
         await settle();
+        if (release) await release;
         return { close: () => { now.open--; now.closed++; } };
       },
     });
@@ -330,7 +331,10 @@ describe("paintings as textures", () => {
   });
 
   it("reads few pictures at a time, unpacks each no larger than it is drawn, and holds none once it is on the sheet", async () => {
-    const { sizes, now } = decoder();
+    // The four reads can finish at different times. Keep the first bitmaps open
+    // until every slot has reached the decoder, regardless of digest speed.
+    const release = Promise.withResolvers<void>();
+    const { sizes, now } = decoder(release.promise);
     const reading = { open: 0, most: 0 };
     const files = Array.from({ length: 24 }, (_, i) => { const file = bytes.slice(); file[31] = i; new DataView(file.buffer).setUint32(16, 4096); new DataView(file.buffer).setUint32(20, 4096); return file; });
     const paintings = new PaintTextures(async ({ fileId }) => {
@@ -343,6 +347,12 @@ describe("paintings as textures", () => {
     for (let i = 0; i < 12; i++) {
       const mark = (n: number, side: number) => ({ kind: "picture" as const, picture: { fileId: String(n), contentHash: sha384Digest(files[n] ?? bytes) }, x: 0, y: 0, width: side, height: side });
       build(paintings, { ...flag, textures: { paint: { color: { ...square, marks: [mark(i * 2, 40), mark(i * 2 + 1, 8000)] } } } });
+    }
+    try {
+      await until(() => now.open >= 4);
+      expect(now.open).toBe(4);
+    } finally {
+      release.resolve();
     }
     await until(() => now.closed >= 24);
     expect(now).toEqual({ open: 0, most: 4, closed: 24 });

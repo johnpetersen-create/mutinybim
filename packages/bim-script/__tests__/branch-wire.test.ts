@@ -31,7 +31,7 @@ test("the branch-wire example applies and a later script cannot save an undersiz
   model = applyEdits(model, output);
   const branch = Object.values(model.elements).find(el => el.kind === "service_link" && el.role === "branch");
   if (branch?.kind !== "service_link") throw new Error("Missing branch");
-  expect(electricalLinkDesign(branch)).toMatchObject({ ratingA: 20, conductors: { material: "cu", phaseSize: "10", groundSize: "10" } });
+  expect(electricalLinkDesign(branch)).toMatchObject({ ratingA: 20, conductors: { material: "cu", phaseSize: "10", neutralSize: "10", groundSize: "10" } });
   const edit = defineScript({
     kind: "layout", reads: { kinds: ["part", "part_type", "service_link"] }, parameters: {},
     run(ctx) { electrical.setBranchWire(ctx, { linkId: branch.id, phaseSize: "14", necEdition: "2020" }); },

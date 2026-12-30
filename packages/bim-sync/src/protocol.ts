@@ -121,6 +121,58 @@ const walkInsideSchema = z.object({
 }).refine(({ dx, dy, dz }) => Math.abs(Math.hypot(dx, dy, dz) - 1) < 0.01, "The way they look is one long");
 export type WalkInside = z.infer<typeof walkInsideSchema>;
 
+/** Clients and servers that share live 3D camera poses via presence (`activity.kind === "camera"`). */
+export const CAMERA_POSE_PRESENCE_FEATURE = "presence:camera_pose";
+/** Server-side coalescing tick for 3D camera pose broadcasts (10 Hz). */
+export const CAMERA_POSE_FLUSH_MS = 100;
+/** Default expiry for a shared 3D camera pose so disconnected or closed laptops don't leave ghosts (30 s). */
+export const CAMERA_POSE_TTL_MS = 30_000;
+/** Client-side keepalive cadence while a collaborator's 3D camera is still (15 s). */
+export const CAMERA_POSE_HEARTBEAT_MS = 15_000;
+/** Client-side rate limit when a collaborator's 3D camera is still (1 Hz). */
+export const CAMERA_POSE_STILL_MS = 1_000;
+/** Minimum camera position/target movement (world mm) before emitting a new pose. */
+export const CAMERA_POSE_MOVE_DEADBAND_MM = 1;
+/** Minimum viewing-direction change (degrees) before emitting a new pose. */
+export const CAMERA_POSE_ANGLE_DEADBAND_DEG = 0.5;
+
+const cameraVec3Schema = z.object({
+  x: z.number().finite().min(-1e8).max(1e8),
+  y: z.number().finite().min(-1e8).max(1e8),
+  z: z.number().finite().min(-1e8).max(1e8),
+});
+
+/** Optional agent-side intent carried alongside a shared 3D camera pose. */
+const cameraIntentSchema = z.object({
+  phase: z.string().trim().min(1).max(40),
+  summary: z.string().trim().min(1).max(200),
+});
+
+/**
+ * A collaborator's live 3D camera pose (world mm, BCF-aligned eye/target/up/fov/clipping),
+ * optionally carrying active level and agent intent/pending targets.
+ */
+export const cameraPresenceActivitySchema = z.object({
+  kind: z.literal("camera"),
+  position: cameraVec3Schema,
+  target: cameraVec3Schema,
+  fov: z.number().finite().min(5).max(150),
+  up: cameraVec3Schema.optional(),
+  level: z.string().trim().min(1).max(80).optional(),
+  near: z.number().finite().positive().max(1e8).optional(),
+  far: z.number().finite().positive().max(1e9).optional(),
+  ttlMs: z.number().int().min(1000).max(120_000).optional(),
+  intent: cameraIntentSchema.optional(),
+  pendingTargets: z.array(z.string().min(1).max(200)).max(64).readonly().optional(),
+}).refine(
+  (c) => Math.hypot(c.target.x - c.position.x, c.target.y - c.position.y, c.target.z - c.position.z) > 1e-6,
+  "Camera position and target must be distinct.",
+).refine(
+  (c) => c.near === undefined || c.far === undefined || c.far > c.near,
+  "Camera far plane must exceed near plane.",
+);
+export type CameraPresenceActivity = z.infer<typeof cameraPresenceActivitySchema>;
+
 /** Ephemeral activity: never persisted, never a model edit. */
 export const presenceSchema = z.object({
   actor: actorSchema,
@@ -163,6 +215,8 @@ export const presenceSchema = z.object({
     z.object({ kind: z.literal("working"), note: z.string().max(200) }),
     /** A soft lock: others see who is editing the note and can't start editing it (see note-locks). */
     z.object({ kind: z.literal("editing_note"), itemId: z.string().min(1).max(200), ownerId: z.string().min(1).max(200), ttlMs: z.number().int().min(1000).max(120000) }),
+    /** Live 3D camera pose for collaborative 3D sessions (gated by `presence:camera_pose`). */
+    cameraPresenceActivitySchema,
   ]),
 });
 export type Presence = z.infer<typeof presenceSchema>;
@@ -248,6 +302,8 @@ export const sessionReportSchema = z.object({
   }),
 });
 export type SessionReport = z.infer<typeof sessionReportSchema>;
+
+export type WelcomeMessage = Extract<ServerMessage, { type: "welcome" }>;
 
 /**
  * Server messages are produced by our own trusted code, so they are typed

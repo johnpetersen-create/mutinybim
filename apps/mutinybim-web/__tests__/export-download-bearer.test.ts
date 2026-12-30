@@ -30,7 +30,7 @@ import { createApp, type App } from "../src/app";
 import { HOSTED_PROJECT_ID } from "../src/assistant-tools";
 import type { WebConfig } from "../src/config";
 import { localScripts } from "../src/script-sandbox";
-import { digest } from "../src/secrets";
+import { assistantTokenDigest } from "../src/secrets";
 
 const REPO_ROOT = path.resolve(__dirname, "../../..");
 const REDIRECT = "https://assistant.example/oauth/callback";
@@ -224,7 +224,7 @@ test("a Main export's download takes the exporting token and refuses other peopl
   const accounts = new DatabaseSync(path.join(dataDir, "accounts.sqlite"));
   try {
     const changed = accounts.prepare("UPDATE assistant_grants SET access_expires_at = ? WHERE access_hash = ?")
-      .run(new Date(Date.now() - 1_000).toISOString(), digest(expiring));
+      .run(new Date(Date.now() - 1_000).toISOString(), assistantTokenDigest(expiring));
     expect(changed.changes).toBe(1);
   } finally { accounts.close(); }
   expect((await bearer(file.download_url, expiring)).status).toBe(401);

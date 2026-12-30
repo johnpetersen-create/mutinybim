@@ -1,4 +1,5 @@
 /** @jest-environment node */
+import { MAX_SITE_MASSING } from "../src/site";
 import {
   ingestSiteMassingGeoJson,
   isFetchedSiteMassingId,
@@ -57,16 +58,17 @@ describe("site massing identity", () => {
     expect(isSiteContextPreviewOnly({ provider: 123 })).toBe(true);
   });
 
-  it("counts new slots after merging, with room for replacements at the 256-building limit", () => {
-    const saved = Array.from({ length: 250 }, (_, i) => one(`existing${i}`));
+  it("counts new slots after merging, with room for replacements at the MAX_SITE_MASSING limit", () => {
+    const baseCount = MAX_SITE_MASSING - 6;
+    const saved = Array.from({ length: baseCount }, (_, i) => one(`existing${i}`));
     const incoming = Array.from({ length: 7 }, (_, i) => one(`new${i}`));
     const updated = { ...saved[0]!, heightMm: 17_000 };
     const full = mergeSiteMassing(saved, [updated, ...incoming.slice(0, 6)]);
     expect(full).toEqual([updated, ...saved.slice(1), ...incoming.slice(0, 6)]);
     expect(mergeSiteMassing(full, [saved[0]!])).toEqual([...saved, ...incoming.slice(0, 6)]);
-    expect(() => mergeSiteMassing(saved, [updated, ...incoming])).toThrow(/256.*6 new footprints/);
-    expect(() => mergeSiteMassing(full, [incoming[6]!])).toThrow(/256.*0 new footprints/);
-    expect(saved).toHaveLength(250);
+    expect(() => mergeSiteMassing(saved, [updated, ...incoming])).toThrow(new RegExp(`${MAX_SITE_MASSING}.*6 new footprints`));
+    expect(() => mergeSiteMassing(full, [incoming[6]!])).toThrow(new RegExp(`${MAX_SITE_MASSING}.*0 new footprints`));
+    expect(saved).toHaveLength(baseCount);
     expect(saved[0]!.heightMm).toBe(9000);
   });
 

@@ -99,7 +99,7 @@ describe("building.sweep with a section of up to 128 corners", () => {
       const older = await run(torus(section), OLDER_SERVER);
       expect(canonicalJson(sent(now.out))).toBe(canonicalJson(sent(older.out)));
       expect(canonicalJson(now.model.elements.torus)).toBe(canonicalJson(older.model.elements.torus));
-      // The text is the section's corners at 0.1 mm, out of the loop (x mirrored), as it always was.
+      // The text is the section's corners at 0.001 mm, out of the loop (x mirrored), as it always was.
       const mm = trimProfileSection(shape).map((p) => ({ x: -p.x, y: p.y }));
       expect((sent(now.out)[0] as { values: Record<string, string> }).values[SWEEP_SECTION_KEY]).toBe(encodeSweepPoints(mm));
     }
@@ -118,7 +118,7 @@ describe("the kernel holds architecture.sweep_section to its declared length", (
   const padded = (text: string, length: number) => text + " ".repeat(length - text.length);
 
   it("declares a length that holds 128 corners as far from the path as a corner may be", () => {
-    const widest: Vec2[] = Array.from({ length: SWEEP_SECTION_MAX_CORNERS + 1 }, () => ({ x: -19_999.9, y: -19_999.9 }));
+    const widest: Vec2[] = Array.from({ length: SWEEP_SECTION_MAX_CORNERS + 1 }, () => ({ x: -19_999.999, y: -19_999.999 }));
     expect(encodeSweepPoints(widest)).toHaveLength(SWEEP_SECTION_MAX_LENGTH);
     expect(SWEEP_KIND_ROW.create?.values).toEqual({ [SWEEP_SECTION_KEY]: { maxLength: SWEEP_SECTION_MAX_LENGTH } });
   });

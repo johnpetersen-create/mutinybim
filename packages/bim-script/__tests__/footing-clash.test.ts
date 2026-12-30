@@ -44,6 +44,78 @@ it("finds services inside structural components and respects their offset, turn 
   if (result.kind !== "edits") return;
   const report = result.report?.find(r => r.label === "hard")?.value as ClashReport;
   expect(report.findings?.map(f => [...f.elementIds].sort()).sort()).toEqual([["inside-s1", "turned"], ["pad", "through-s1"]]);
+  expect(report.not_checked).toEqual([
+    expect.objectContaining({
+      type: "hard",
+      rule: "clash-hard",
+      count: 1,
+      elementIds: ["unknown"],
+    }),
+  ]);
+});
+
+it("notes assumed 18 in. depth on unstated pad footing clashes and in not_checked for deeper clearances", async () => {
+  installFirstPartyAddOns();
+  const model: ModelState = {
+    modelId: "assumed-pad-check", revision: asRevision(1), connections: [], settings: DEFAULT_SETTINGS,
+    elements: { L1: { id: "L1", kind: "level", name: "Level 1", elevationMm: 3000, authoredRev: {}, version: 1 } as unknown as BimElement },
+  };
+  const script = defineScript({
+    kind: "layout", reads: { all: true }, parameters: {},
+    run(ctx) {
+      const { mm } = units;
+      const level = "L1";
+      const xy = (x: number, y: number) => ({ x: mm(x), y: mm(y) });
+      // Pad with NO stated thickness falls back to 18 in. (457.2 mm) below level.
+      building.footing(ctx, { id: "unstated-pad", level, at: xy(1500, 0), width: mm(1000), depth: mm(1000) });
+      // Pad WITH stated thickness does not get an assumed-depth caveat.
+      building.footing(ctx, { id: "stated-pad", level, at: xy(5000, 0), width: mm(1000), depth: mm(1000), thickness: mm(457.2) });
+      // Duct through assumed depth (-200 mm) hits unstated-pad.
+      routes.along(ctx, {
+        id: "hit", level, domain: "duct", size: routes.round(mm(100)), height: mm(-200),
+        system: { id: "sa", kind: "supply_air", name: "Supply" }, points: [xy(500, 0), xy(2500, 0)],
+      });
+      // Pipe 20 in. (-508 mm) below clears the assumed 18 in. depth of unstated-pad-2.
+      building.footing(ctx, { id: "unstated-pad-deep", level, at: xy(9000, 0), width: mm(1000), depth: mm(1000) });
+      routes.along(ctx, {
+        id: "deep-pipe", level, domain: "pipe", size: routes.pipe(units.in(2), "copper"), height: mm(-560),
+        system: { id: "dcw", kind: "domestic_cold_water", name: "Water" }, points: [xy(8000, 0), xy(10000, 0)],
+      });
+      ctx.report("all", checks.clashReport(ctx, { types: ["hard"], scope: "all", includeLinked: false }));
+      ctx.report("deep", checks.clashReport(ctx, { types: ["hard"], scope: "all", ids: ["unstated-pad-deep"], involving: true, includeLinked: false }));
+      ctx.report("stated", checks.clashReport(ctx, { types: ["hard"], scope: "all", ids: ["stated-pad"], involving: true, includeLinked: false }));
+    },
+  });
+  const slice = sliceModel(model, script.manifest.reads, [], serverProtocol().features);
+  const result = await runScript(script, { slice, values: {}, scriptHash: "assumed-pad" });
+  expect(result.kind).toBe("edits");
+  if (result.kind !== "edits") return;
+  const all = result.report?.find(r => r.label === "all")?.value as ClashReport;
+  expect(all.findings).toHaveLength(1);
+  expect([...(all.findings?.[0]?.elementIds ?? [])].sort()).toEqual(["hit-s1", "unstated-pad"]);
+  expect(all.findings?.[0]?.message).toMatch(/depth assumed at 18 in\.; no thickness stated/);
+  expect(all.not_checked).toEqual([
+    expect.objectContaining({
+      type: "hard",
+      rule: "clash-hard",
+      count: 2,
+      elementIds: ["unstated-pad", "unstated-pad-deep"],
+      message: expect.stringMatching(/depth assumed at 18 in\.; no thickness stated/),
+    }),
+  ]);
+  const deep = result.report?.find(r => r.label === "deep")?.value as ClashReport;
+  expect(deep.total).toBe(0);
+  expect(deep.not_checked).toEqual([
+    expect.objectContaining({
+      type: "hard",
+      rule: "clash-hard",
+      count: 1,
+      elementIds: ["unstated-pad-deep"],
+    }),
+  ]);
+  const stated = result.report?.find(r => r.label === "stated")?.value as ClashReport;
+  expect(stated.total).toBe(0);
+  expect(stated.not_checked).toBeUndefined();
 });
 
 it("reviews pad and floor overlap with linked slab bounds, excluding flush bearing and disabled links", async () => {

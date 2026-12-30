@@ -464,6 +464,16 @@ export class WalkHands {
     this.body.wear(colors ? avatarLook(colors) : gloveLook(this.actorId === undefined ? undefined : walkerAccent(this.actorId)));
   }
 
+  /** Whether the first-person hand mesh is shown. Interactions still run while hidden. */
+  isShown(): boolean {
+    return this.body.isShown();
+  }
+
+  /** Show or hide only the first-person hand mesh. */
+  setShown(shown: boolean): void {
+    this.body.setShown(shown);
+  }
+
   /** Take hold of something, with the hand on its free side or else the nearer one. The other hand lets go. */
   take(hold: HandHold, camera: THREE.Camera): void {
     this.look(camera);

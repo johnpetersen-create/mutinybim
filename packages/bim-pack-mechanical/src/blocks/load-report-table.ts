@@ -96,7 +96,7 @@ function summaryLines(model: BlockTableModel, report: LoadCalculationReport): st
   const temp = (f: number): string => (metric ? `${fixed(convert(f, "degF", "degC"), 1)} °C` : `${fixed(f, 0)} °F`);
   const tons = (btuh: number): string => fixed(convert(convert(btuh, "Btu/h", "W"), "W", capacity.unit), 2);
   const lines = [
-    `${report.scopeLabel} | Value | Unit | Basis`,
+    `${cell(report.scopeLabel)} | Value | Unit | Basis`,
     `Rooms | ${building.roomCount} | — | ${area.text(building.floorAreaFt2)} ${area.symbol} of floor`,
     `Cooling, room peaks added up | ${load.text(building.roomOnly.coolingBtuh)} | ${load.symbol} | Excludes outdoor air and fan heat. Rooms can peak at different times`,
     `Heating, rooms only | ${load.text(building.roomOnly.heatingBtuh)} | ${load.symbol} | Excludes outdoor air`,
@@ -185,7 +185,7 @@ function roomLines(model: BlockTableModel, report: LoadCalculationReport, page: 
     lines.push(["ROOM PEAKS ADDED UP", "", "", area.text(b.floorAreaFt2), load.text(b.roomOnly.sensibleBtuh), load.text(b.roomOnly.latentBtuh), load.text(b.roomOnly.coolingBtuh), load.text(b.roomOnly.heatingBtuh), air.text(b.supplyCfm), "", air.text(b.outdoorAirCfm)].join(" | "));
   }
   lines.push(
-    pageLine(from + 1, from + shown.length, report.rooms.length, "rooms", page, pages),
+    pages === 1 ? `${cell(report.scopeLabel)}.` : `${cell(report.scopeLabel)}. ${pageLine(from + 1, from + shown.length, report.rooms.length, "rooms", page, pages)}`,
     "Room loads exclude outdoor air and fan heat. Each room peaks independently. Check direct air delivery separately. The last column gives the minimum outdoor airflow.",
   );
   return lines;

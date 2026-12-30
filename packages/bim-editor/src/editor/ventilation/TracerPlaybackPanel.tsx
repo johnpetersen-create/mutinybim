@@ -6,6 +6,7 @@ import { elementsOfKind, fineLengthText, isLiveElement, unitSystemOf, type Model
 import { readTracerPlayback, TRACER_BANDS } from '@permitzip/bim-pack-thermal'
 import { Button } from '../../ui/button'
 import type { RailSectionProps } from '../contributions/types'
+import { playbackForView } from './thermal-rail'
 import { TracerVolume } from './TracerVolume'
 
 import { Input } from '../../ui/input'
@@ -44,7 +45,31 @@ export function TracerPlaybackPanel({ model, ...viewer }: Props) {
 
 type Series = Exclude<ReturnType<typeof readTracerPlayback>, string>
 
-function Player({ model, series, scalarViewer, onOpenModel3d }: Props & { series: Series }) {
+/** Open only the requested run. Never substitute a different case if it is removed or stale. */
+export function TracerPlaybackRail({ model, error, viewRequest, scalarViewer, onOpenModel3d, onClose }: RailSectionProps) {
+  const item = viewRequest && model?.elements[viewRequest.viewId]
+  const view = item?.kind === 'view' && playbackForView(item) ? item : null
+  const series = useMemo(() => model && view ? readTracerPlayback(model, view) : null, [model, view])
+  return <section aria-label="3D CFD playback" className="grid max-h-[55vh] min-w-0 grid-cols-1 gap-2 overflow-y-auto overscroll-contain text-xs [overflow-wrap:anywhere] [&>*]:min-w-0">
+    <div className="flex items-center justify-between gap-2">
+      <strong>3D CFD playback</strong>
+      <Button type="button" size="sm" variant="ghost" onClick={onClose}>Close</Button>
+    </div>
+    {view && <strong>{view.name}</strong>}
+    {error || !model || !view || !series || typeof series === 'string'
+      ? <p role="status">{error || (!model ? 'Loading model…' : typeof series === 'string' ? series : 'This 3D tracer run is no longer available.')}</p>
+      : !scalarViewer
+        ? <Button type="button" size="sm" variant="outline" onClick={onOpenModel3d}>Return to 3D model</Button>
+        : <>
+          <p>{series.passages ? 'Tracer in passages and the surrounding volume' : 'Tracer concentration in the volume'} · {series.playback.frames.at(-1)?.seconds} s recorded</p>
+          <Player direct key={JSON.stringify([model.modelId, model.revision, view.id, viewRequest?.nonce, series.runId, series.ranAt])}
+            model={model} series={series} scalarViewer={scalarViewer} />
+          <p>Relative tracer concentration only. These samples cannot establish safe exposure.</p>
+        </>}
+  </section>
+}
+
+function Player({ model, series, scalarViewer, onOpenModel3d, direct = false }: Props & { series: Series; direct?: boolean }) {
   const { frames, stopSeconds } = series.playback
   // Rapid startup and widely spaced late samples can share one recording.
   // A fixed frame cadence is explicit and leaves the displayed solver time intact.
@@ -54,7 +79,7 @@ function Player({ model, series, scalarViewer, onOpenModel3d }: Props & { series
   const frame = frames[index]
   const [show, setShow] = useState(false)
   const volume = series.playback.volume
-  const visible = show && scalarViewer && volume
+  const visible = (direct || show) && scalarViewer && volume
   if (!frame) return null
   const { dxMm: dx, dyMm: dy, sourceColumn, sourceRow } = series
   const width = dx * (frame.rows[0]?.length ?? 0), height = dy * frame.rows.length
@@ -71,7 +96,7 @@ function Player({ model, series, scalarViewer, onOpenModel3d }: Props & { series
     <Input type="range" min={0} max={last} step={1} value={index} aria-label="Tracer frame" aria-valuetext={`${frame.seconds} seconds`}
       onChange={e => { setPlaying(false); seek(Number(e.target.value)) }} />
     <div className="grid grid-cols-[auto_auto_1fr] items-center gap-1">
-      <Button type="button" size="sm" onClick={() => { if (index === last) seek(0); setPlaying(!playing) }}>{playing ? 'Pause' : 'Play'}</Button>
+      <Button type="button" autoFocus={direct} size="sm" onClick={() => { if (index === last) seek(0); setPlaying(!playing) }}>{playing ? 'Pause' : 'Play'}</Button>
       <Button type="button" size="sm" variant="outline" onClick={() => { setPlaying(false); seek(0) }}>Stop</Button>
       <Select value={stepped ? 'step' : String(rate)} onValueChange={v => {
         if (stepped !== (v === 'step')) seek(index)
@@ -83,12 +108,13 @@ function Player({ model, series, scalarViewer, onOpenModel3d }: Props & { series
       </Select>
       <span className="col-span-3 text-xs tabular-nums">Frame {index + 1} / {frames.length} · Print at {stopSeconds + 60 * series.minutesAfterStop} s</span>
     </div>
-    {volume && (scalarViewer || onOpenModel3d) &&
+    {!direct && volume && (scalarViewer || onOpenModel3d) &&
       <Button type="button" size="sm" variant="outline" aria-pressed={!!visible} onClick={() => {
         if (!scalarViewer) onOpenModel3d?.()
         setShow(!visible)
       }}>{visible ? 'Show plan slice' : 'Show tracer in 3D'}</Button>}
     {visible && scalarViewer ? <TracerVolume volume={visible} passages={series.passages} index={index} active={elapsed < 0}
+      frames={frames} autoFrame={direct} onSeek={i => { setPlaying(false); seek(i) }}
       viewer={scalarViewer} source={series.source} outlets={series.playback.outlets ?? []} /> : <>
       {series.playback.outlets && <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs tabular-nums">
         <span>Out through each outlet · cumulative % of full release</span>

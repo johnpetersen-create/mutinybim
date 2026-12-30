@@ -1,3 +1,5 @@
+import { roundVec } from "../geometry";
+import { areaOf } from "../placement/geometric-math";
 import { fineLengthText, metricStockSizeText, type UnitSystem } from "../display-units";
 import type { Component, ComponentCategory, KNOWN_COMPONENT_CATEGORIES } from "../types";
 
@@ -79,10 +81,29 @@ export function componentBaseMm(el: Pick<Component, "category" | "placement"> & 
   return p?.kind === "point" && Number.isFinite(p.offsetMm) ? p.offsetMm : 0;
 }
 
+/**
+ * Flat finish areas describe the finished face in level coordinates. The
+ * display skin hangs below it. Its depth is a graphics convention only.
+ * Point samples and other placement conventions keep their old readers.
+ */
+export function flatFinishSkin(el: Component, floorMm: number) {
+  const p = el.placement;
+  if (el.category !== "floor_finish" || p?.kind !== "area" || p.vertical !== "top" || p.slope
+    || p.outline.length < 3 || !Number.isFinite(p.offsetMm)) return null;
+  // An older point move could leave a stale area behind at the previous location.
+  const center = areaOf(p).centroid;
+  const anchor = center && roundVec(center);
+  if (!anchor || anchor.x !== el.position.x || anchor.y !== el.position.y) return null;
+  const z1 = floorMm + p.offsetMm;
+  return { outline: p.outline, holes: p.holes ?? [], z0: z1 - BOXES.floor_finish.heightMm, z1 };
+}
+
 /** The component box's world elevations in mm, measured from its own level, not the level being reviewed. */
 export function componentBoxSpanMm(el: Component, levelElevationMm: number): { bottomMm: number; topMm: number } | null {
   const height = componentHeightMm(el);
   if (height === null || !Number.isFinite(levelElevationMm)) return null;
+  const skin = flatFinishSkin(el, levelElevationMm);
+  if (skin) return { bottomMm: skin.z0, topMm: skin.z1 };
   const bottomMm = levelElevationMm + componentBaseMm(el);
   return { bottomMm, topMm: bottomMm + height };
 }

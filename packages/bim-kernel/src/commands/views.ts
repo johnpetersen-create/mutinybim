@@ -19,7 +19,7 @@ import { parseLinkedElementKey } from "../reference-geometry/index-geometry";
 import { ANNOTATION_LINKED_ANCHORS_FEATURE } from "../reference-geometry/linked-anchors";
 import { GRAPHIC_STYLES_FEATURE, TAGS_MASK_LEADER_FEATURE } from "../organization/model";
 import { DRAFTING_GRAPHICS_PROFILE_FEATURE, graphicsProfileById, graphicsProfiles, newViewGraphicsProfile } from "../drawing/graphics-profile";
-import { DIMENSION_FIXED_UNITS_FEATURE, DIMENSION_TEXT_FEATURE, LEADER_ROUTING_FEATURE, NOTE_LEADER_REFS_FEATURE, PLACEMENT_ANCHORS_FEATURE } from "../contract-features";
+import { DIMENSION_FIXED_UNITS_FEATURE, DIMENSION_TEXT_FEATURE, LEADER_ROUTING_FEATURE, NOTE_ABOUT_ELEMENTS_FEATURE, NOTE_LEADER_REFS_FEATURE, PLACEMENT_ANCHORS_FEATURE } from "../contract-features";
 import { DIAGRAM_FAULT_CURRENT_FEATURE, DIAGRAM_FILTERS_FEATURE, DIAGRAM_LINK_LOADS_FEATURE, DIAGRAM_PIPING_HINTS_FEATURE, DIAGRAM_SCHEMATIC_HINTS_FEATURE } from "../diagrams/definition";
 import { newViewGraphicsHints, viewGraphicsHintsRefusal, viewGraphicsRowByKey, type ViewGraphicsHints } from "../layout/view-graphics-point";
 import { SCHEDULE_LIST_FILTER_OPS, SCHEDULE_VALUE_FILTER_OPS, normalizeScheduleDefinitionV2, staticScheduleSourceSchema } from "../schedules/definition";
@@ -60,6 +60,7 @@ import {
   VIEW_EMBEDDED_BEYOND_FEATURE,
   VIEW_PART_MARK_FILTER_FEATURE,
   VIEW_TYPE_MARK_FALLBACK_FEATURE,
+  VIEW_HIDE_UNPLACED_MARKS_FEATURE,
   VIEW_RUN_LABEL_MOVES_FEATURE,
   VIEW_GRID_HEADS_FEATURE,
   VIEW_MARKER_LEVEL_FEATURE,
@@ -74,6 +75,7 @@ import {
   VIEW_TEMPLATE_LOCK_GROUP_KEYS,
   VIEW_TEMPLATE_LOCK_KEYS,
   VIEW_TEMPLATES_FEATURE,
+  DOCUMENTS_SHEET_SETS_FEATURE,
   VIEW_TOP_REFS,
   VIEWPORT_NORTH_ARROW_OFFSET_FEATURE,
   VIEWPORT_TITLE_FEATURE,
@@ -113,6 +115,7 @@ import {
   type ModelState,
   type Partition,
   type Sheet,
+  type SheetSet,
   type Vec2,
   type ViewElement,
 } from "../types";
@@ -122,7 +125,7 @@ import { viewRotationDeg } from "../drawing/north";
 import { normalizeWorkingAngleDeg } from "../work-frame";
 import { noteLabel, richTextNoteSchema, type NoteLeader } from "../annotation/rich-text";
 import { detachNoteReferences, leadersOf, noteHasRefs, resolveReference } from "../annotation/anchor-resolution";
-import { NOTE_FIELDS, checkLeaderRouting, executeTextNoteCommand, isTextNoteCommand, noteFieldValue, textNoteCommandSchemas } from "../annotation/text-note-commands";
+import { NOTE_ABOUT_UNREAD, NOTE_FIELDS, aboutElementIdsSchema, checkLeaderRouting, executeTextNoteCommand, isTextNoteCommand, normalizeAboutElementIds, noteFieldValue, textNoteCommandSchemas } from "../annotation/text-note-commands";
 import { DOCUMENT_FIELDS, documentFieldValue, isDocument, propValue } from "../document-fields";
 import { ANCHORS, angularDimensionProblem, canFollowAnchor, BOX_EDGE_ANCHORS, dimensionPoints, dimensionPointRange, dimSpecNeedsTextPeers, dimSpecSchema, dimTextMovesProblem, tagSpecNeedsMaskLeaderPeers, tagSpecSchema, tagStyleCategoryOf, type AnchorRef, type DimSpec, type TagSpec } from "../annotation/annotations";
 import { DRAFTING_COMPONENT_OPTIONS_FEATURE, componentFormOf, componentOptionProblems } from "../annotation/component-forms";
@@ -432,7 +435,7 @@ const MAX_CATEGORY_OVERRIDES = 500;
 const siteImagerySchema = z.object({ show: z.boolean(), opacityPct: z.number().finite().min(10).max(100).optional(), halftone: z.boolean().optional() }).strict();
 
 /** How a plan prints its grid heads: automatic jogging on or off, and heads placed by hand (paper mm from the grid line, within the sheet's reach). */
-const partMarkFilterSchema = z.object({ disciplines: z.array(disciplineSchema).min(1).max(20).optional(), categories: z.array(categoryIdSchema).min(1).max(40).optional() })
+const partMarkFilterSchema = z.strictObject({ disciplines: z.array(disciplineSchema).min(1).max(20).optional(), categories: z.array(categoryIdSchema).min(1).max(40).optional() })
   .refine((f) => f.disciplines !== undefined || f.categories !== undefined, "Give disciplines, categories or both. To mark every part, clear the filter");
 const gridHeadsSchema = z
   .object({
@@ -480,6 +483,7 @@ const viewPropsPatchObject = z
     /** null: mark every part again. */
     partMarkFilter: partMarkFilterSchema.nullable(),
     typeMarkFallback: z.boolean(),
+    hideUnplacedMarks: z.boolean(),
     /** Grid head jogging and hand-placed heads; `null` returns to automatic jogging. Offsets are paper mm from the grid line. */
     gridHeads: gridHeadsSchema.nullable(),
     hiddenDraftingCategories: z.array(z.enum(DRAFTING_CATEGORIES)).max(DRAFTING_CATEGORIES.length),
@@ -602,6 +606,7 @@ const CUT_FILL_UNREAD = "Cut fills by material can't be saved yet: the model ser
 
 const PART_MARK_FILTER_UNREAD = "A part mark filter can't be saved on a view yet: the model server, or another page open on this model, is an older version. Try again once it is updated.";
 const TYPE_MARK_FALLBACK_UNREAD = "Turning off the type mark fallback can't be saved on a view yet: the model server, or another page open on this model, is an older version. Try again once it is updated.";
+const HIDE_UNPLACED_MARKS_UNREAD = "Hiding unplaced section and elevation marks can't be saved on a view yet: the model server, or another page open on this model, is an older version. Try again once it is updated.";
 const RUN_LABEL_MOVES_UNREAD = "A moved run label can't be saved yet: the model server, or another page open on this model, is an older version. Try again once it is updated.";
 const EMBEDDED_BEYOND_UNREAD = "Embedded parts past the cut can't be saved on a view yet: the model server, or another page open on this model, is an older version. Try again once it is updated.";
 
@@ -640,8 +645,18 @@ export function documentRestoreRefusal(restored: BimElement, current: BimElement
       return "Region fill colours can't be saved yet. The model server or another open page is an older version. Leave the colour off or update it first.";
     }
   }
+  if (restored.kind === "drawing_item" && !restored.deleted && restored.aboutElementIds?.length && !peersReadStoredFeature(NOTE_ABOUT_ELEMENTS_FEATURE)) {
+    const previous = current?.kind === "drawing_item" && !current.deleted ? current.aboutElementIds : undefined;
+    if (canonicalJson(restored.aboutElementIds) !== canonicalJson(previous ?? [])) {
+      return NOTE_ABOUT_UNREAD;
+    }
+  }
   if (restored.kind === "sheet" && !restored.deleted && restored.props) {
     return titleBlockSettingsRefusal(restored.props, current?.kind === "sheet" && !current.deleted ? current.props : undefined);
+  }
+  if (restored.kind === "sheet_set" && !restored.deleted && !peersReadStoredFeature(DOCUMENTS_SHEET_SETS_FEATURE)) {
+    const unchanged = current?.kind === "sheet_set" && !current.deleted && canonicalJson({ name: current.name, sheetIds: current.sheetIds, purpose: current.purpose ?? null }) === canonicalJson({ name: restored.name, sheetIds: restored.sheetIds, purpose: restored.purpose ?? null });
+    if (!unchanged) return SHEET_SETS_UNREAD;
   }
   if ((restored.kind !== "view" && restored.kind !== "view_template") || restored.deleted) return null;
   const existing = current?.kind === restored.kind && !current.deleted ? current.props : undefined;
@@ -699,6 +714,7 @@ export function documentRestoreRefusal(restored: BimElement, current: BimElement
   if (restored.props?.cutFill !== undefined && restored.props.cutFill !== existing?.cutFill && !peersReadStoredFeature(VIEW_CUT_FILL_FEATURE)) return CUT_FILL_UNREAD;
   if (restored.props?.partMarkFilter !== undefined && canonicalJson(restored.props.partMarkFilter) !== canonicalJson(existing?.partMarkFilter ?? null) && !peersReadStoredFeature(VIEW_PART_MARK_FILTER_FEATURE)) return PART_MARK_FILTER_UNREAD;
   if (restored.props?.typeMarkFallback !== undefined && restored.props.typeMarkFallback !== existing?.typeMarkFallback && !peersReadStoredFeature(VIEW_TYPE_MARK_FALLBACK_FEATURE)) return TYPE_MARK_FALLBACK_UNREAD;
+  if (restored.props?.hideUnplacedMarks !== undefined && restored.props.hideUnplacedMarks !== existing?.hideUnplacedMarks && !peersReadStoredFeature(VIEW_HIDE_UNPLACED_MARKS_FEATURE)) return HIDE_UNPLACED_MARKS_UNREAD;
   if (restored.props?.runLabelMoves !== undefined && !peersReadStoredFeature(VIEW_RUN_LABEL_MOVES_FEATURE) && canonicalJson(existing?.runLabelMoves ?? null) !== canonicalJson(restored.props.runLabelMoves)) return RUN_LABEL_MOVES_UNREAD;
   if (restored.props?.embeddedBeyond !== undefined && restored.props.embeddedBeyond !== existing?.embeddedBeyond && !peersReadStoredFeature(VIEW_EMBEDDED_BEYOND_FEATURE)) return EMBEDDED_BEYOND_UNREAD;
   if (restored.props?.surfaceColors !== undefined && restored.props.surfaceColors !== existing?.surfaceColors && !peersReadStoredFeature(VIEW_SURFACE_COLORS_FEATURE)) return SURFACE_COLORS_UNREAD;
@@ -736,6 +752,7 @@ function checkViewGraphicsPatch(viewType: ViewElement["viewType"], patch: Readon
   if (patch?.cutFill !== undefined && !peerReads(VIEW_CUT_FILL_FEATURE)) fail(CUT_FILL_UNREAD, [viewId]);
   if (patch?.partMarkFilter != null && !peerReads(VIEW_PART_MARK_FILTER_FEATURE)) fail(PART_MARK_FILTER_UNREAD, [viewId]);
   if (patch?.typeMarkFallback !== undefined && !peerReads(VIEW_TYPE_MARK_FALLBACK_FEATURE)) fail(TYPE_MARK_FALLBACK_UNREAD, [viewId]);
+  if (patch?.hideUnplacedMarks !== undefined && !peerReads(VIEW_HIDE_UNPLACED_MARKS_FEATURE)) fail(HIDE_UNPLACED_MARKS_UNREAD, [viewId]);
   if (patch?.runLabelMoves !== undefined && !peerReads(VIEW_RUN_LABEL_MOVES_FEATURE)) fail(RUN_LABEL_MOVES_UNREAD, [viewId]);
   if (patch?.embeddedBeyond !== undefined && !peerReads(VIEW_EMBEDDED_BEYOND_FEATURE)) fail(EMBEDDED_BEYOND_UNREAD, [viewId]);
   if (patch?.surfaceColors !== undefined && !peerReads(VIEW_SURFACE_COLORS_FEATURE)) fail(SURFACE_COLORS_UNREAD, [viewId]);
@@ -797,6 +814,13 @@ const documentRecord = z.discriminatedUnion("kind", [
     viewIds: z.array(id).max(500),
     props: z.object({ titleBlock: z.enum(TITLE_BLOCK_TYPES).optional(), titleBlockRow: titleBlockRowSchema.optional(), showAlignmentGuides: z.boolean().optional(), fields: fields.optional(), revisions: revisionsSchema.optional(), discipline: z.string().min(1).max(64).optional(), group: z.string().min(1).max(80).optional(), sortOrder: z.number().finite().optional() }).optional(),
   }),
+  z.object({
+    ...base,
+    kind: z.literal("sheet_set"),
+    name: z.string().trim().min(1).max(200),
+    sheetIds: z.array(id).max(2000).refine((ids) => new Set(ids).size === ids.length, "A sheet is in a set at most once"),
+    purpose: z.string().trim().min(1).max(120).optional(),
+  }),
   z.object({ ...base, kind: z.literal("viewport"), sheetId: id, viewId: id, center: vec2, size: vec2, scale, northArrow: z.boolean().optional(), northArrowOffsetMm: vec2.optional(), titleOffsetMm: vec2.optional(), titleRuleMm: z.number().finite().min(20).max(600).optional(), title: z.enum(VIEWPORT_TITLES).optional() }),
   z.object({
     ...base,
@@ -808,6 +832,7 @@ const documentRecord = z.discriminatedUnion("kind", [
     lengthLabel: lengthLabelSchema.optional(),
     textSize: z.number().positive().max(50).optional(),
     note: richTextNoteSchema.optional(),
+    aboutElementIds: aboutElementIdsSchema.optional(),
     dim: dimSpecSchema.optional(),
     tag: tagSpecSchema.optional(),
     callout: calloutSpecSchema.optional(),
@@ -834,9 +859,9 @@ type MissingField = { [K in DocumentRecord["kind"]]: Exclude<keyof Extract<BimEl
 const exhaustive: MissingField extends never ? true : MissingField = true;
 void exhaustive;
 
-/** A view, view template, sheet, viewport or drawing item as `restore_document_elements` takes it back (null for any other kind). */
+/** A view, view template, sheet, sheet set, viewport or drawing item as `restore_document_elements` takes it back (null for any other kind). */
 export function toDocumentRecord(el: BimElement): DocumentRecord | null {
-  if (el.kind !== "view" && el.kind !== "view_template" && el.kind !== "sheet" && el.kind !== "viewport" && el.kind !== "drawing_item") return null;
+  if (el.kind !== "view" && el.kind !== "view_template" && el.kind !== "sheet" && el.kind !== "sheet_set" && el.kind !== "viewport" && el.kind !== "drawing_item") return null;
   const parsed = documentRecord.safeParse(JSON.parse(canonicalJson(el)));
   return parsed.success ? parsed.data : null;
 }
@@ -989,6 +1014,8 @@ export const viewCommandSchemas = [
     pinned: z.boolean().optional(),
     /** Figures (shape "figure", sheets only): a live chart or a picture in the frame the two points span. */
     figure: sheetFigureSchema.optional(),
+    /** Elements a text note speaks for (shape "text" only, up to 50). Draws nothing; lint warns if any is deleted. */
+    aboutElementIds: aboutElementIdsSchema.optional(),
   }),
   z.object({
     type: z.literal("update_drawing_item"),
@@ -1018,6 +1045,8 @@ export const viewCommandSchemas = [
     pinned: z.boolean().optional(),
     /** Replace a figure's chart or picture. */
     figure: sheetFigureSchema.optional(),
+    /** Replace the elements a text note speaks for (shape "text" only, up to 50), or null / [] to clear the list. */
+    aboutElementIds: aboutElementIdsSchema.nullable().optional(),
   }),
   z.object({
     type: z.literal("copy_drawing_items"),
@@ -1063,17 +1092,22 @@ export function isViewCommand(command: { readonly type: string }): command is Vi
 
 // ── Document index ───────────────────────────────────────────────────────────
 
-/** Live (not deleted) views, view templates, sheets and what is placed on each, for one element record. */
+/** Live (not deleted) views, view templates, sheets, sheet sets and what is placed on each, for one element record. */
 export interface DocumentIndex {
   readonly views: readonly ViewElement[];
   readonly viewTemplates: readonly ViewTemplateElement[];
   readonly sheets: readonly Sheet[];
+  readonly sheetSets: readonly SheetSet[];
+  /** Live sheet sets containing a given sheet id, for O(1) delete cleanup and integrity checks. */
+  readonly sheetSetsBySheet: ReadonlyMap<string, readonly SheetSet[]>;
   readonly viewportsBySheet: ReadonlyMap<string, readonly Viewport[]>;
   /** Every live placement of a view, in element order. `viewPlacement` is the one of a view that has only one. */
   readonly placementsByView: ReadonlyMap<string, readonly Viewport[]>;
   readonly itemsByOwner: ReadonlyMap<string, readonly DrawingItem[]>;
   /** Tag annotations (`shape === "tag"`) indexed by their target `tag.elementId`, for O(1) delete cleanup. */
   readonly tagsByElement: ReadonlyMap<string, readonly DrawingItem[]>;
+  /** Notes are readers, not owned tags: deleting a target leaves its notes in place. */
+  readonly noteIdsByElement: ReadonlyMap<string, ReadonlySet<string>>;
   /** Non-printing review markups (`shape === "markup"`) grouped by sheet id, separate from CAD drawing items. */
   readonly markupsBySheet: ReadonlyMap<string, readonly DrawingItem[]>;
 }
@@ -1091,10 +1125,13 @@ export function documentIndex(model: Pick<ModelState, "elements" | "connections"
   const views: ViewElement[] = [];
   const viewTemplates: ViewTemplateElement[] = [];
   const sheets: Sheet[] = [];
+  const sheetSets: SheetSet[] = [];
+  const sheetSetsBySheet = new Map<string, SheetSet[]>();
   const viewportsBySheet = new Map<string, Viewport[]>();
   const placementsByView = new Map<string, Viewport[]>();
   const itemsByOwner = new Map<string, DrawingItem[]>();
   const tagsByElement = new Map<string, DrawingItem[]>();
+  const noteIdsByElement = new Map<string, Set<string>>();
   const markupsBySheet = new Map<string, DrawingItem[]>();
   for (const el of partitionMembers(model, (p) => p.zone === DOCUMENT_ZONE)) {
     switch (el.kind) {
@@ -1107,6 +1144,12 @@ export function documentIndex(model: Pick<ModelState, "elements" | "connections"
       case "sheet":
         if (!el.deleted) sheets.push(el);
         break;
+      case "sheet_set":
+        if (!el.deleted) {
+          sheetSets.push(el);
+          for (const sheetId of el.sheetIds) pushTo(sheetSetsBySheet, sheetId, el);
+        }
+        break;
       case "viewport":
         if (el.deleted) break;
         pushTo(viewportsBySheet, el.sheetId, el);
@@ -1118,6 +1161,11 @@ export function documentIndex(model: Pick<ModelState, "elements" | "connections"
           else {
             pushTo(itemsByOwner, el.ownerId, el);
             if (el.shape === "tag" && el.tag?.elementId) pushTo(tagsByElement, el.tag.elementId, el);
+            if (el.shape === "text" && el.aboutElementIds) for (const target of el.aboutElementIds) {
+              const notes = noteIdsByElement.get(target) ?? new Set<string>();
+              notes.add(el.id);
+              noteIdsByElement.set(target, notes);
+            }
           }
         }
         break;
@@ -1125,7 +1173,7 @@ export function documentIndex(model: Pick<ModelState, "elements" | "connections"
         break;
     }
   }
-  const built: DocumentIndex = { views, viewTemplates, sheets, viewportsBySheet, placementsByView, itemsByOwner, tagsByElement, markupsBySheet };
+  const built: DocumentIndex = { views, viewTemplates, sheets, sheetSets, sheetSetsBySheet, viewportsBySheet, placementsByView, itemsByOwner, tagsByElement, noteIdsByElement, markupsBySheet };
   indexes.set(model.elements, built);
   return built;
 }
@@ -1221,10 +1269,13 @@ function shareDocumentIndex(from: Readonly<Record<string, BimElement>>, to: Pick
   let views = prev.views;
   let viewTemplates = prev.viewTemplates;
   let sheets = prev.sheets;
+  let sheetSets = prev.sheetSets;
+  const sheetSetsBySheet = new Map(prev.sheetSetsBySheet);
   const viewportsBySheet = new Map(prev.viewportsBySheet);
   const placementsByView = new Map(prev.placementsByView);
   const itemsByOwner = new Map(prev.itemsByOwner);
   const tagsByElement = new Map(prev.tagsByElement);
+  const noteIdsByElement = new Map(prev.noteIdsByElement);
   const markupsBySheet = new Map(prev.markupsBySheet);
   for (const elementId of changedIds) {
     const before = from[elementId];
@@ -1270,6 +1321,37 @@ function shareDocumentIndex(from: Readonly<Record<string, BimElement>>, to: Pick
       }
       continue;
     }
+    if (after?.kind === "sheet_set" || before?.kind === "sheet_set") {
+      const b = before?.kind === "sheet_set" ? before : undefined;
+      const a = after?.kind === "sheet_set" ? after : undefined;
+      if (beforeLive && afterLive && a) {
+        const next = replaced(sheetSets, a);
+        if (!next) return;
+        sheetSets = next;
+      } else if (beforeLive) sheetSets = withoutId(sheetSets, elementId);
+      else if (afterLive && a) {
+        if (before) return;
+        sheetSets = [...sheetSets, a];
+      }
+      const oldMembers = beforeLive && b ? b.sheetIds : [];
+      const newMembers = afterLive && a ? a.sheetIds : [];
+      const affectedSheets = new Set<string>([...oldMembers, ...newMembers]);
+      for (const sheetId of affectedSheets) {
+        const list = sheetSetsBySheet.get(sheetId) ?? [];
+        const inNew = afterLive && a ? newMembers.includes(sheetId as ElementId) : false;
+        const inOld = beforeLive && b ? oldMembers.includes(sheetId as ElementId) : false;
+        if (inOld && inNew && a) {
+          const next = replaced(list, a);
+          if (!next) return;
+          sheetSetsBySheet.set(sheetId, next);
+        } else if (inOld) {
+          setOrDrop(sheetSetsBySheet, sheetId, withoutId(list, elementId));
+        } else if (inNew && a) {
+          sheetSetsBySheet.set(sheetId, [...list, a]);
+        }
+      }
+      continue;
+    }
     if (after?.kind === "viewport" || before?.kind === "viewport") {
       const b = before?.kind === "viewport" ? before : undefined;
       const a = after?.kind === "viewport" ? after : undefined;
@@ -1311,6 +1393,17 @@ function shareDocumentIndex(from: Readonly<Record<string, BimElement>>, to: Pick
       if (b) return;
       bucket.set(ownerId, [...list, a]);
     }
+    const oldTargets = beforeLive && b?.shape === "text" ? b.aboutElementIds : undefined;
+    const newTargets = afterLive && a?.shape === "text" ? a.aboutElementIds : undefined;
+    if (oldTargets !== newTargets) {
+      for (const target of oldTargets ?? []) {
+        const notes = new Set(noteIdsByElement.get(target));
+        notes.delete(elementId);
+        if (notes.size) noteIdsByElement.set(target, notes);
+        else noteIdsByElement.delete(target);
+      }
+      for (const target of newTargets ?? []) noteIdsByElement.set(target, new Set(noteIdsByElement.get(target)).add(elementId));
+    }
     const bTarget = beforeLive && b?.shape === "tag" ? b.tag?.elementId : undefined;
     const aTarget = afterLive && a?.shape === "tag" ? a.tag?.elementId : undefined;
     if (bTarget && bTarget !== aTarget) setOrDrop(tagsByElement, bTarget, withoutId(tagsByElement.get(bTarget) ?? [], elementId));
@@ -1325,7 +1418,7 @@ function shareDocumentIndex(from: Readonly<Record<string, BimElement>>, to: Pick
       }
     }
   }
-  indexes.set(to.elements, { views, viewTemplates, sheets, viewportsBySheet, placementsByView, itemsByOwner, tagsByElement, markupsBySheet });
+  indexes.set(to.elements, { views, viewTemplates, sheets, sheetSets, sheetSetsBySheet, viewportsBySheet, placementsByView, itemsByOwner, tagsByElement, noteIdsByElement, markupsBySheet });
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -1368,7 +1461,7 @@ function mustBeNew(model: ModelState, elementId: string): void {
 
 const label = (v: ViewElement): string => `View "${v.name}"`;
 
-function documentPartition(level: string | undefined, discipline: Partition["discipline"] | undefined): Partition {
+export function documentPartition(level: string | undefined, discipline: Partition["discipline"] | undefined): Partition {
   return { level: level ?? PROJECT_DOCUMENT_LEVEL, zone: DOCUMENT_ZONE, discipline: discipline ?? DEFAULT_PARTITION.discipline };
 }
 
@@ -2350,10 +2443,15 @@ function checkFollowedNoteWrites(working: Readonly<Record<string, BimElement>>, 
   if (decidingUndo()) return;
   const refsRead = peerReads(NOTE_LEADER_REFS_FEATURE);
   const routesRead = peerReads(LEADER_ROUTING_FEATURE);
-  if (refsRead && routesRead) return;
+  const aboutRead = peerReads(NOTE_ABOUT_ELEMENTS_FEATURE);
+  if (refsRead && routesRead && aboutRead) return;
   for (const id of touched) {
     const el = working[id];
-    if (el?.kind !== "drawing_item" || el.deleted || !el.note) continue;
+    if (el?.kind !== "drawing_item" || el.deleted) continue;
+    if (!aboutRead && el.aboutElementIds && el.aboutElementIds.length > 0) {
+      fail(NOTE_ABOUT_UNREAD, [id]);
+    }
+    if (!el.note) continue;
     if (!refsRead && noteHasRefs(el.note)) {
       fail("This note's leader follows a drawing item or element, and an open copy or the model server is an older version that would drop what the leader follows when it saves the note. Detach the leader on purpose (detach_drawing_item_references) or edit the note once every copy is updated.", [id]);
     }
@@ -2654,6 +2752,11 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
           write({ ...vp, deleted: true });
           authored.push({ elementId: vp.id, field: F.deleted, value: "true" });
         }
+        for (const item of docs().markupsBySheet.get(view.id) ?? []) {
+          reader.find(item.id);
+          write({ ...item, deleted: true });
+          authored.push({ elementId: item.id, field: F.deleted, value: "true" });
+        }
         unplace(view.id);
         write({ ...view, deleted: true });
         authored.push({ elementId: view.id, field: F.deleted, value: "true" });
@@ -2709,7 +2812,15 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
           cropMin = roundVec(command.crop.min);
           cropMax = roundVec(command.crop.max);
           authored.push({ elementId: view.id, field: F.crop, value: canonicalJson({ min: cropMin, max: cropMax }) });
-        } else if ((view.viewType === "section" || view.viewType === "elevation") && command.props.section) {
+        } else if (
+          (view.viewType === "section" || view.viewType === "elevation") &&
+          command.props.section &&
+          (!view.props?.section ||
+            view.props.section.start.x !== command.props.section.start.x ||
+            view.props.section.start.y !== command.props.section.start.y ||
+            view.props.section.end.x !== command.props.section.end.x ||
+            view.props.section.end.y !== command.props.section.end.y)
+        ) {
           // A moved cut line re-crops along its new length and keeps its heights.
           cropMin = { x: 0, y: view.cropMin.y };
           cropMax = { x: round(distance(command.props.section.start, command.props.section.end)), y: view.cropMax.y };
@@ -2948,6 +3059,12 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
           reader.find(item.id);
           write({ ...item, deleted: true });
         }
+        for (const set of docs().sheetSetsBySheet.get(sheet.id) ?? []) {
+          reader.find(set.id);
+          const nextSheetIds = set.sheetIds.filter((memberId) => memberId !== sheet.id);
+          write({ ...set, sheetIds: nextSheetIds });
+          authored.push({ elementId: set.id, field: F.sheetIds, value: canonicalJson(nextSheetIds) });
+        }
         write({ ...sheet, viewIds: [], deleted: true });
         authored.push({ elementId: sheet.id, field: F.deleted, value: "true" });
         break;
@@ -3158,6 +3275,7 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
         if (command.lengthLabel && (command.shape !== "text" || command.text !== lengthLabelText(command.lengthLabel))) fail("A measured note needs its matching caption.", [command.itemId]);
         if (command.dim && command.shape !== "dimension") fail("Only a dimension takes a dimension spec.", [command.itemId]);
         if (command.tag && command.shape !== "tag") fail("Only a tag takes a tag spec.", [command.itemId]);
+        if (command.aboutElementIds !== undefined && command.shape !== "text") fail("Only a text note can name the elements it is about.", [command.itemId]);
         if (command.shape === "figure" && (!onSheet || !command.figure)) fail(onSheet ? "A figure needs its chart or picture." : "Charts and pictures go on a sheet.", [command.ownerId], onSheet ? "invalid_value" : "wrong_kind");
         if (command.figure && command.shape !== "figure") fail("Only a figure takes a chart or picture.", [command.itemId]);
         if (figureNeedsInlineImages(command.figure) && !peerReads(SHEET_INLINE_IMAGES_FEATURE)) fail(INLINE_IMAGES_OLD_PEER, [command.itemId]);
@@ -3174,6 +3292,7 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
         checkTagStored(command.itemId, command.tag);
         checkDimStored(command.itemId, command.dim);
         refuseUngatedCallouts(command.itemId, command.category);
+        const aboutElementIds = normalizeAboutElementIds(reader, command.aboutElementIds, command.itemId);
         write({
           ...NEW_META,
           id: asElementId(command.itemId),
@@ -3184,6 +3303,7 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
           ...(command.text ? { text: command.text } : {}),
           ...(command.lengthLabel ? { lengthLabel: command.lengthLabel } : {}),
           ...(command.textSize ? { textSize: command.textSize } : {}),
+          ...(aboutElementIds.length > 0 ? { aboutElementIds } : {}),
           ...(command.dim ? { dim: command.dim } : {}),
           ...(command.tag ? { tag: command.tag } : {}),
           ...(command.callout ? { callout: command.callout } : {}),
@@ -3202,6 +3322,7 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
         if (item.note && wantsTextChange) fail("This note has formatting. Change its text with edit_text_note.", [item.id]);
         if (command.dim && item.shape !== "dimension") fail("Only a dimension takes a dimension spec.", [item.id]);
         if (command.tag && item.shape !== "tag") fail("Only a tag takes a tag spec.", [item.id]);
+        if (command.aboutElementIds !== undefined && item.shape !== "text") fail("Only a text note can name the elements it is about.", [item.id]);
         if (command.figure && item.shape !== "figure") fail("Only a figure takes a chart or picture.", [item.id]);
         if (figureNeedsInlineImages(command.figure) && !peerReads(SHEET_INLINE_IMAGES_FEATURE)) fail(INLINE_IMAGES_OLD_PEER, [item.id]);
         if (wantsTextChange && item.shape === "field_block") fail("A live block's words come from its template. Change them with edit_field_block.", [item.id]);
@@ -3237,13 +3358,16 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
         checkTagStored(item.id, command.tag);
         checkDimStored(item.id, command.dim);
         refuseUngatedCallouts(item.id, command.category);
+        const nextAbout = command.aboutElementIds !== undefined ? normalizeAboutElementIds(reader, command.aboutElementIds, item.id) : item.aboutElementIds;
         const { detailGroup: _group, ...kept } = item;
         const { pinned: _pin, ...base } = command.detailGroup === null ? kept : item;
         checkGraphicStyleRef(reader.model, item.shape, command.styleRef, item.styleRef, item.id);
+        const { aboutElementIds: _oldAbout, ...baseForMerge } = command.pinned === false ? base : command.detailGroup === null ? kept : item;
         const mergedWithRef: DrawingItem = {
-          ...(command.pinned === false ? base : command.detailGroup === null ? kept : item),
+          ...baseForMerge,
           points,
           ...(text ? { text } : {}),
+          ...(nextAbout && nextAbout.length > 0 ? { aboutElementIds: nextAbout } : {}),
           ...(dim ? { dim } : {}),
           ...(tag ? { tag } : {}),
           ...(callout ? { callout } : {}),
@@ -3266,6 +3390,7 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
         if (command.tag) authored.push({ elementId: item.id, field: F.tag, value: canonicalJson(command.tag) });
         if (command.callout) authored.push({ elementId: item.id, field: F.callout, value: canonicalJson(command.callout) });
         if (command.figure) authored.push({ elementId: item.id, field: F.figure, value: canonicalJson(command.figure) });
+        if (command.aboutElementIds !== undefined) authored.push({ elementId: item.id, field: F.aboutElementIds, value: canonicalJson(merged.aboutElementIds ?? []) });
         break;
       }
       case "copy_drawing_items": {
@@ -3363,8 +3488,8 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
         for (const entry of command.items) {
           const current = reader.find(asElementId(entry.elementId));
           if (!current) fail("Nothing to undo: that element is gone.", [entry.elementId], "element_not_found");
-          if (current.kind !== "view" && current.kind !== "view_template" && current.kind !== "sheet" && current.kind !== "viewport" && current.kind !== "drawing_item") {
-            fail(`Undo here only restores views, sheets and drawing content, not a ${current.kind}.`, [entry.elementId], "wrong_kind");
+          if (current.kind !== "view" && current.kind !== "view_template" && current.kind !== "sheet" && current.kind !== "sheet_set" && current.kind !== "viewport" && current.kind !== "drawing_item") {
+            fail(`Undo here only restores views, sheets, sheet sets and drawing content, not a ${current.kind}.`, [entry.elementId], "wrong_kind");
           }
           if (current.version !== entry.expectedVersion) {
             return { ok: false, error: { code: "conflict", message: `${describe(current)} changed since your edit; undoing would overwrite that work.`, elementIds: [current.id] } };
@@ -3405,6 +3530,8 @@ function describe(el: BimElement): string {
       return `View template "${el.name}"`;
     case "sheet":
       return `Sheet ${el.number}`;
+    case "sheet_set":
+      return `Sheet set "${el.name}"`;
     case "viewport":
       return "That viewport";
     case "drawing_item":
@@ -3426,6 +3553,8 @@ function restoreRecord(before: DocumentRecord, current: BimElement): BimElement 
       return restored;
     case "sheet":
       return { ...restored, viewIds: restored.viewIds.map(asElementId) };
+    case "sheet_set":
+      return { ...restored, sheetIds: restored.sheetIds.map(asElementId) };
     case "viewport":
       return { ...restored, sheetId: asElementId(restored.sheetId), viewId: asElementId(restored.viewId) };
     case "drawing_item":
@@ -3484,10 +3613,74 @@ export function placementRefusal(base: ModelState, after: Pick<ModelState, "elem
   return null;
 }
 
-/** Cross-element rules after the change: where views are placed; viewports and drawing items on live owners. Reads only what changed plus the head's index. */
+/**
+ * Why these sheet sets can't stand together: each member appears at most once,
+ * every member must be a live sheet, live set names are unique (case-insensitive),
+ * and no deleted/removed sheet may remain listed in a live sheet set.
+ * Commands, document restore and collaborative undo all ask.
+ */
+export function sheetSetRefusal(
+  base: ModelState,
+  after: Pick<ModelState, "elements">,
+  touched: readonly ElementId[],
+): { readonly message: string; readonly ids: readonly ElementId[]; readonly code?: "invalid_value" | "already_exists" | "in_use" } | null {
+  if (!touched.some((id) => after.elements[id]?.kind === "sheet_set" || base.elements[id]?.kind === "sheet" || after.elements[id]?.kind === "sheet")) {
+    return null;
+  }
+  const beforeDocs = documentIndex(base);
+  const touchedSet = new Set<string>(touched);
+  const seenNames = new Map<string, SheetSet>();
+  for (const existing of beforeDocs.sheetSets) {
+    if (touchedSet.has(existing.id)) continue;
+    const afterExisting = after.elements[existing.id];
+    if (afterExisting?.kind === "sheet_set" && !afterExisting.deleted) {
+      seenNames.set(afterExisting.name.trim().toLowerCase(), afterExisting);
+    }
+  }
+  for (const elementId of touched) {
+    const afterEl = after.elements[elementId];
+    if (afterEl?.kind === "sheet_set" && !afterEl.deleted) {
+      const seen = new Set<string>();
+      for (const memberId of afterEl.sheetIds) {
+        if (seen.has(memberId)) {
+          return { message: "A sheet is in a set at most once.", ids: [afterEl.id, memberId] };
+        }
+        seen.add(memberId);
+        const sheet = after.elements[memberId];
+        if (!sheet || sheet.kind !== "sheet" || sheet.deleted) {
+          return { message: `Sheet set "${afterEl.name}" lists sheet ${memberId}, which no longer exists.`, ids: [afterEl.id, memberId] };
+        }
+      }
+      const key = afterEl.name.trim().toLowerCase();
+      const clash = seenNames.get(key);
+      if (clash && clash.id !== afterEl.id) {
+        return { message: `A sheet set named "${clash.name}" already exists. Pick another name.`, ids: [afterEl.id, clash.id], code: "already_exists" };
+      }
+      seenNames.set(key, afterEl);
+    }
+    const beforeEl = base.elements[elementId];
+    if (beforeEl?.kind === "sheet" && !beforeEl.deleted && (!afterEl || (afterEl.kind === "sheet" && afterEl.deleted))) {
+      for (const referencing of beforeDocs.sheetSetsBySheet.get(elementId) ?? []) {
+        const afterSet = after.elements[referencing.id];
+        if (afterSet?.kind === "sheet_set" && !afterSet.deleted && afterSet.sheetIds.includes(elementId)) {
+          return {
+            message: `Sheet ${beforeEl.number} is still listed in sheet set "${afterSet.name}". Remove it from the set first.`,
+            ids: [elementId, afterSet.id],
+            code: "in_use",
+          };
+        }
+      }
+    }
+  }
+  return null;
+}
+
+/** Cross-element rules after the change: where views are placed; viewports, drawing items and sheet sets on live owners/sheets. Reads only what changed plus the head's index. */
 function documentIssue(base: ModelState, after: ModelState, touched: readonly ElementId[]): ExecuteResult | null {
   const placement = placementRefusal(base, after, touched);
   if (placement) return refusal(placement.message, placement.ids, "in_use");
+  const sets = sheetSetRefusal(base, after, touched);
+  if (sets) return refusal(sets.message, sets.ids, sets.code ?? "invalid_value");
   for (const elementId of touched) {
     const el = after.elements[elementId];
     if (!el || ("deleted" in el && el.deleted)) continue;
@@ -3510,9 +3703,10 @@ function documentIssue(base: ModelState, after: ModelState, touched: readonly El
   return null;
 }
 
-function refusal(message: string, ids: readonly ElementId[], code: "invalid_value" | "in_use" = "invalid_value"): ExecuteResult {
+function refusal(message: string, ids: readonly ElementId[], code: "invalid_value" | "already_exists" | "in_use" = "invalid_value"): ExecuteResult {
   return { ok: false, error: { code, message, elementIds: ids } };
 }
 
+const SHEET_SETS_UNREAD = "Sheet sets can't be saved yet: the model server this model is open on is an older version. Try again once it is updated.";
 const HALFTONE_IDS_UNREAD = "Greying individual elements in a view can't be saved yet: the model server this model is open on is an older version. Try again once it is updated.";
 const HATCHED_IDS_UNREAD = "Hatching individual elements in a view can't be saved yet: the model server this model is open on is an older version. Try again once it is updated.";

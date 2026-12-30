@@ -12,6 +12,7 @@ import { readRoomLight } from "./room-shader";
 
 export const DEFAULT_CSM_CASCADES = 3;
 export const DEFAULT_CSM_MAX_FAR_M = 120;
+export const SITE_SCALE_CSM_MAX_FAR_M = 2_000;
 export const MIN_CSM_TEXTURES = 14;
 
 export interface CsmConfigOptions {
@@ -21,6 +22,10 @@ export interface CsmConfigOptions {
   readonly quality: "draft" | "standard" | "high";
   readonly isPerspective: boolean;
   readonly maxTextures?: number;
+  /** When true, widens CSM shadow reach for kilometre-scale sites while keeping building models unchanged. */
+  readonly siteScale?: boolean;
+  /** Scene/site-context radius in metres used to scale shadow reach when `siteScale` is true. */
+  readonly siteRadiusM?: number;
 }
 
 export interface ResolvedCsmConfig {
@@ -40,6 +45,8 @@ export interface SunCsmSyncOptions {
   readonly maxFarM: number;
   readonly shadowMapSize: number;
   readonly enabled: boolean;
+  /** When true, raises the CSM far-distance cap and light margin for kilometre-scale sites. */
+  readonly siteScale?: boolean;
   /**
    * Directional lights the cascades stand in for (the scene's single sun).
    * Three's CSM shader reads `CSM_cascades[i]` for every shadow-casting
@@ -88,9 +95,10 @@ function clampCascades(value: number | undefined, maxTextures: number): number {
   return clamped;
 }
 
-function clampMaxFarM(value: number | undefined): number {
+function clampMaxFarM(value: number | undefined, siteScale = false): number {
+  const cap = siteScale ? SITE_SCALE_CSM_MAX_FAR_M : MAX_MAX_FAR_M;
   const raw = value !== undefined && Number.isFinite(value) ? value : DEFAULT_CSM_MAX_FAR_M;
-  return Math.max(MIN_MAX_FAR_M, Math.min(MAX_MAX_FAR_M, raw));
+  return Math.max(MIN_MAX_FAR_M, Math.min(cap, raw));
 }
 
 /**
@@ -110,7 +118,13 @@ export function resolveCsmConfig(opts: CsmConfigOptions): ResolvedCsmConfig {
     maxTextures >= MIN_CSM_TEXTURES;
 
   const cascades = clampCascades(opts.cascades, maxTextures);
-  const maxFarM = clampMaxFarM(opts.maxFarM);
+  const siteScale = opts.siteScale === true;
+  let requestedFarM = opts.maxFarM;
+  if (siteScale && opts.siteRadiusM !== undefined && Number.isFinite(opts.siteRadiusM) && opts.siteRadiusM > 0) {
+    const adaptiveSiteFar = Math.min(SITE_SCALE_CSM_MAX_FAR_M, Math.max(MAX_MAX_FAR_M, Math.round(opts.siteRadiusM * 0.5)));
+    requestedFarM = Math.max(requestedFarM ?? DEFAULT_CSM_MAX_FAR_M, adaptiveSiteFar);
+  }
+  const maxFarM = clampMaxFarM(requestedFarM, siteScale);
   const shadowMapSize = opts.quality === "high" ? 2048 : 1024;
 
   return {
@@ -137,6 +151,8 @@ export class SunCsmController {
   private camera: THREE.PerspectiveCamera | null = null;
   private cascades = 0;
   private maxFarM = DEFAULT_CSM_MAX_FAR_M;
+  private siteScale = false;
+  private lightFarM = 400;
   private shadowMapSize = 1024;
   private patchedMaterials = new WeakSet<THREE.Material>();
   private lastCamAspect = Number.NaN;
@@ -205,6 +221,8 @@ export class SunCsmController {
     this.scene = null;
     this.camera = null;
     this.cascades = 0;
+    this.siteScale = false;
+    this.lightFarM = 400;
     this.lastCamAspect = Number.NaN;
     this.lastCamFov = Number.NaN;
     this.lastCamNear = Number.NaN;
@@ -263,7 +281,9 @@ export class SunCsmController {
       MIN_CASCADES,
       Math.min(MAX_CASCADES, Math.round(Number.isFinite(opts.cascades) ? opts.cascades : DEFAULT_CSM_CASCADES)),
     );
-    const maxFarM = clampMaxFarM(opts.maxFarM);
+    const siteScale = opts.siteScale === true;
+    const maxFarM = clampMaxFarM(opts.maxFarM, siteScale);
+    const desiredLightFarM = Math.max(400, maxFarM * 3);
     const shadowMapSize = Math.max(
       256,
       Math.min(4096, Math.round(Number.isFinite(opts.shadowMapSize) ? opts.shadowMapSize : 1024)),
@@ -275,7 +295,9 @@ export class SunCsmController {
       this.csm === null ||
       this.scene !== opts.scene ||
       this.cascades !== cascades ||
-      this.shadowMapSize !== shadowMapSize;
+      this.shadowMapSize !== shadowMapSize ||
+      this.siteScale !== siteScale ||
+      desiredLightFarM > this.lightFarM;
 
     if (needsRebuild) {
       this.teardownCsm();
@@ -291,8 +313,8 @@ export class SunCsmController {
           lightDirection: lightDir.clone(),
           lightIntensity: Number.isFinite(opts.sunIntensity) ? Math.max(0, opts.sunIntensity) : 0,
           lightNear: 1,
-          lightFar: Math.max(400, maxFarM * 3),
-          lightMargin: Math.max(50, Math.min(200, maxFarM)),
+          lightFar: desiredLightFarM,
+          lightMargin: Math.max(50, Math.min(siteScale ? 600 : 200, maxFarM)),
         });
         csm.fade = true;
         const nearest = csm.lights[0]?.shadow;
@@ -307,6 +329,8 @@ export class SunCsmController {
         this.camera = opts.camera;
         this.cascades = cascades;
         this.maxFarM = maxFarM;
+        this.siteScale = siteScale;
+        this.lightFarM = desiredLightFarM;
         this.shadowMapSize = shadowMapSize;
         this.replacedLights = replacesLights;
         this.suppressReplacedLights();

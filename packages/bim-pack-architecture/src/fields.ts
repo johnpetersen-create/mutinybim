@@ -5,7 +5,7 @@ import { ARCHITECTURE_CLASSES } from "./classes";
 import { isPocketDoor, resolveDoorHanding, resolveDoorOperation, resolveDoorSide } from "./graphics";
 import { asRailing, railingCompliance, railingSpec } from "./railing";
 import { asSweep, sweepLengthMm, sweepSectionSize } from "./sweep";
-import { FIRE_RESISTANCE_RATING, writtenFireRating } from "./ratings";
+import { scheduleFireRatingText } from "./ratings";
 import { valueOf } from "./values";
 
 /**
@@ -90,13 +90,7 @@ export const ARCHITECTURE_FIELD_PROVIDER: FieldProvider = {
       writer: locked("Set the fire rating on the type or in Properties."),
       group: "Ratings",
       deps: READS_TYPE,
-      read: (el, ctx) => {
-        // Typed text that doesn't read as a rating prints as typed, marked, so it can't pass for a door with none.
-        const written = writtenFireRating(ctx.elements, el, "schedule");
-        if (written === null) return null;
-        if ("raw" in written) return `${written.raw} (not read)`;
-        return FIRE_RESISTANCE_RATING.format?.(written.hours) ?? `${written.hours} h`;
-      },
+      read: (el, ctx) => scheduleFireRatingText(ctx.elements, el),
     },
     { path: COMPONENT_CATEGORY_FIELD, label: "Category", classes: ["arch.component"], valueType: "text", writer: locked("Place it again as another category to change this."), group: "Identity", read: (el) => (el.kind === "component" ? textOrNull(el.category) : null) },
     {

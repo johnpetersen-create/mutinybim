@@ -653,3 +653,27 @@ it('preserves all 441 live samples and the source in the native editor command',
     spotPoints: expect.arrayContaining([expect.objectContaining({ id: 'dem-r20-c20', elevationMm: 440000 })]),
   })
 })
+
+it('shows the adaptive DEM grid dimensions and sample spacing in the preview badge', async () => {
+  const siteContextPort: EditorSiteContextPort = {
+    fetchContext: jest.fn(async () => makeJsonAnswer({
+      provider: 'copernicus-glo30',
+      previewOnly: false,
+      demCoverage: { dimension: 21, spacingM: 30, requested: 441, attempted: 441, received: 441, batches: 1, status: 'complete' },
+      demGrid: {
+        ...MOCK_DEM_GRID,
+        cols: 21,
+        rows: 21,
+        elevationsM: Array(441).fill(120),
+        demSource: { kind: 'live', provider: 'Copernicus GLO-30', resolutionM: 30, spacingM: 30, surface: 'DSM', notice: 'Fixture credit' },
+      },
+      attribution: 'Existing ground (approx.): Copernicus GLO-30, ≈30 m DSM, sampled every 30.0 m.',
+    })),
+  }
+  render(<SiteContextImportDialog siteContextPort={siteContextPort} onApply={jest.fn()} />)
+  openSiteContextDialog()
+  fireEvent.click(screen.getByTestId('site-context-fetch-btn'))
+  const preview = await screen.findByTestId('site-context-preview')
+  expect(within(preview).getByTestId('site-context-preview-dem')).toHaveTextContent('DEM 21×21 · 30.0 m')
+  expect(screen.getByTestId('site-context-apply')).toBeEnabled()
+})

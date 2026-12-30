@@ -27,8 +27,8 @@ export const CLEANOUT_SYSTEMS: readonly string[] = [CLEANOUT_SANITARY_SYSTEM, CL
 const SANITARY = { id: CLEANOUT_SANITARY_SYSTEM, kind: "sanitary" as const, name: "Sanitary (cleanouts)" };
 const VENT = { id: CLEANOUT_VENT_SYSTEM, kind: "vent" as const, name: "Vent (cleanouts)" };
 const pvc = (inches: number) => ({ shape: "pipe" as const, nominalMm: inches * IN, material: "pvc" as const });
-/** The drains run 2 ft below Level 1. */
-const DRAIN_MM = Math.round(-2 * FT);
+/** Keep the tub outlet within 24 inches of the weir, including the bore below centre line. */
+const DRAIN_MM = Math.round(-22 * IN);
 
 /** A built-in bathtub: its 1-1/2" waste and overflow drop through the floor to a trap under it, concealed in the floor. */
 const BATHTUB: PartTypeDefinition = {
@@ -85,7 +85,7 @@ export function showcaseCleanoutRuns(model: ModelState): readonly Command[] {
     { type: "route_run", idPrefix: "p112-lav-vent", levelId: "L1", domain: "pipe", size: pvc(1.5), elevationMm: roof, system: VENT, from: { kind: "part", partId: CLEANOUT_LAV, connectorId: "v" }, points: [up({ x: pt(-8, -4).x, y: pt(-8, -4).y - 315 + 50 })] },
     // The tub, its drain 2 ft east, then 7 ft south into the building drain.
     { type: "place_part", partId: CLEANOUT_TUB, typeId: SHOWCASE_BATHTUB_TYPE.id, partType: BATHTUB, levelId: "L1", position: pt(5, -3), offsetMm: 0, rotationDeg: 0, mark: "BT-P112" },
-    { type: "route_run", idPrefix: "p112-bt-drain", levelId: "L1", domain: "pipe", size: pvc(1.5), elevationMm: DRAIN_MM, system: SANITARY, from: { kind: "part", partId: CLEANOUT_TUB, connectorId: "w" }, points: [pt(5, -3), pt(7, -3), pt(7, -10)], to: { kind: "run_branch", segmentId: "p112-bd-s3" } },
+    { type: "route_run", idPrefix: "p112-bt-drain", fittings: { drain_turn_vh: { family: "dwv.fixture_p_trap" } }, levelId: "L1", domain: "pipe", size: pvc(1.5), elevationMm: DRAIN_MM, system: SANITARY, from: { kind: "part", partId: CLEANOUT_TUB, connectorId: "w" }, points: [pt(5, -3), pt(7, -3), pt(7, -10)], to: { kind: "run_branch", segmentId: "p112-bd-s3" } },
   ];
 }
 

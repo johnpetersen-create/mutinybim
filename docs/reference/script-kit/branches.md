@@ -14,6 +14,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`branches.create`](#branchescreate): Requests creating a new hosted branch.
 - [`branches.checkout`](#branchescheckout): Requests switching this connection onto an existing open branch (by branch id or exact name), or `"main"` to return to Main.
 - [`branches.proposeMerge`](#branchesproposemerge): Request a merge proposal for the whole current hosted branch.
+- [`branches.approveMerge`](#branchesapprovemerge): Requests an approval-gated hosted branch merge into Main (or the branch's parent branch).
 - [`branches.rebaseFromMain`](#branchesrebasefrommain): Requests pulling/rebasing Main's latest changes into the current open hosted branch using field-level three-way merge.
 - [`branches.mergeInto`](#branchesmergeinto): Requests merging one hosted branch into another.
 - [`branches.setApprovals`](#branchessetapprovals): A model manager sets this rule on Main with human approval. `each_step` (default) asks for every step.
@@ -254,6 +255,38 @@ export default defineScript({
   run(ctx) {
     branches.proposeMerge(ctx, { summary: "Ready for review" });
     ctx.label("Propose merge for review");
+  },
+});
+```
+
+</details>
+
+## branches.approveMerge
+
+Requests an approval-gated hosted branch merge into Main (or the branch's parent branch). Pass optional `branch` (branch id, composite `<model>~<branch id>`, or exact name; defaults to the current branch; never `"main"`), optional `proposalId` to pin an existing open proposal or pull request, and optional `note` recorded on the approval and merge history. Preview (`bim_run_script`) computes the live three-way merge comparison, automated checks, conflicts, and project approval/protection policy without mutating Main, the branch, or any review record; conflicts, missing changes, stale proposals, unauthorized/view-only actors, and unmet branch protection blockers are refused at preview with `nothing_changed: true`. Execution (`bim_apply_output`) ALWAYS asks a person for explicit approval (never bypassed by `branches.setApprovals({ approvals: "none" })` or `--approve auto`) and runs through the host's authorized merge handler, re-verifying actor identity, merge permissions, branch protection policy, clean conflict state, and exact pinned source/target revisions before recording the approving engineer's decision and landing the merge onto Main (or target parent) and marking the branch merged. Run in its own script without model edits.
+
+```ts
+approveMerge(ctx: ScriptContext, spec?: BranchApproveMergeSpec): void
+```
+
+Topics: approve merge, approval-gated merge, pull request, hosted branch, approval, land merge
+
+Search phrases: approveMerge, branches.approveMerge, approve merge, approve and merge branch, approve branch merge, execute branch merge, land branch into main, branch merge execution, approval-gated merge, approve pull request and merge, merge approved branch, complete branch merge
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    branches.approveMerge(ctx, {
+      branch: "Design Option B",
+      note: "Reviewed and approved for Main",
+    });
+    ctx.label("Approve and merge Design Option B into Main");
   },
 });
 ```

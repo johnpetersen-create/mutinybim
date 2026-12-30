@@ -9,6 +9,15 @@ description: Use when designing, modeling, routing or coordinating a building in
 process. Use native, editable elements and relationships. Verify the result
 by reading back the model. A line over a gap does not connect two ports.
 
+**Check native features first for every element.** Search
+`bim_script_reference` and the active packs before choosing a representation.
+Use the supported model object or live view when available. For symbol keys,
+use `documents.placeLegend` or `documents.updateLegend`. Use live schedules for
+model data and sheet indexes, and linked tags and keynotes for callouts.
+Verify the links in the preview and after saving. If no feature covers the
+need, explain the gap and what a fallback would lose before using it. Keep
+source excerpts identified separately from model data.
+
 **Keep the model branch current.** Run the [branch checkpoint](references/branch-checkpoint/README.md)
 at the start of work, after upstream changes and at each coherent milestone.
 Compare the base revision with the actual parent head. Refresh the branch
@@ -31,6 +40,11 @@ service lines, native drops, shared takeoffs, wall alignment, supports and
 equipment views at print scale. Preserve evidence and unresolved items with
 the design. Reuse the checks across projects. Get dimensions, clearances,
 scope and exceptions from the current job.
+
+**Review refrigerant line lengths** before comparing a route with an
+equipment limit and after rerouting it. Follow the [line length checks](references/line-lengths.md)
+for each circuit. Trace the actual connections, account for each bend and
+keep installed measurements separate from design estimates.
 
 **Check a suspected gap.** Confirm the intended behavior and installed version.
 Check permissions, view settings, model data and the available commands and

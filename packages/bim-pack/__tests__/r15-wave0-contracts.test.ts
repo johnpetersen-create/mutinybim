@@ -116,10 +116,12 @@ describe("r15 wave 0 contracts", () => {
     expect(plan.sources).toEqual(raw.from.map((source) => ({ source, refused: `There is no ${source.elementId} in the model`, missing: [source.elementId] })));
   });
 
-  it("sheet set commands parse and refuse until D15 builds them", () => {
-    expect(refusal({ type: "create_sheet_set", setId: "set-1", name: "Permit set", sheetIds: ["s1", "s2"], purpose: "Permit" })).toBe("Sheet sets aren't built yet");
-    expect(refusal({ type: "update_sheet_set", setId: "set-1", sheetIds: ["s2", "s1"], purpose: null })).toBe(SHEET_SETS_NOT_BUILT);
-    expect(refusal({ type: "delete_sheet_set", setId: "set-1" })).toBe(SHEET_SETS_NOT_BUILT);
+  it("sheet set commands parse and execute cleanly when peers advertise documents:sheet_sets", () => {
+    expect(SHEET_SETS_NOT_BUILT).toBe("Sheet sets aren't built yet");
+    // Without the peer feature, writes refuse in words rather than returning the legacy not-built stub.
+    expect(refusal({ type: "create_sheet_set", setId: "set-1", name: "Permit set", sheetIds: ["s1", "s2"], purpose: "Permit" })).toMatch(/older version/);
+    expect(refusal({ type: "update_sheet_set", setId: "set-1", sheetIds: ["s2", "s1"], purpose: null })).toMatch(/older version/);
+    expect(refusal({ type: "delete_sheet_set", setId: "set-1" })).toMatch(/no longer exists/);
     const twice = commandSchema.safeParse({ type: "create_sheet_set", setId: "set-2", name: "Bid", sheetIds: ["s1", "s1"] });
     expect(twice.success ? "parsed" : twice.error.issues.map((i) => i.message).join("; ")).toMatch(/A sheet is in a set at most once/);
   });
@@ -217,7 +219,10 @@ describe("r15 wave 0 contracts", () => {
     // The Architecture follow-ups built wall tops tied to a level (create, placement, level moves): both peers advertise it.
     expect(SERVER_FEATURES).toContain(WALLS_TOP_CONSTRAINT_FEATURE);
     expect(CLIENT_FEATURES).toContain(WALLS_TOP_CONSTRAINT_FEATURE);
-    for (const feature of declared.filter((f) => f !== ROUTING_CONNECT_INTO_FEATURE && f !== GEOMETRY_SOLID_PROGRAM_2_FEATURE && f !== SCHEDULES_EDIT_STEPS_FEATURE && f !== WALLS_TOP_CONSTRAINT_FEATURE)) {
+    // Native sheet sets (create, update, delete, document index, script kit, PDF export): both peers advertise it.
+    expect(SERVER_FEATURES).toContain(DOCUMENTS_SHEET_SETS_FEATURE);
+    expect(CLIENT_FEATURES).toContain(DOCUMENTS_SHEET_SETS_FEATURE);
+    for (const feature of declared.filter((f) => f !== ROUTING_CONNECT_INTO_FEATURE && f !== GEOMETRY_SOLID_PROGRAM_2_FEATURE && f !== SCHEDULES_EDIT_STEPS_FEATURE && f !== WALLS_TOP_CONSTRAINT_FEATURE && f !== DOCUMENTS_SHEET_SETS_FEATURE)) {
       expect(SERVER_FEATURES).not.toContain(feature);
       expect(CLIENT_FEATURES).not.toContain(feature);
     }

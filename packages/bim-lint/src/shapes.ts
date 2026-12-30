@@ -5,9 +5,12 @@ import {
   beamSectionPieces,
   rolledBeamLoft,
   columnSectionPieces,
+  classMissingBodyOf,
   classSolidsOf,
   clipPolygonToConvex,
   columnVerticalSpan,
+  modelLevels,
+  normalizeLevelName,
   elementViewCategory,
   fittingBody,
   measuredTapDepth,
@@ -117,6 +120,8 @@ export interface ElementShape {
   readonly role: BodyRole;
   /** Set when the element's height is assumed (a level name with no level element): it is only compared with others on that level name. */
   readonly layer?: string;
+  /** Plain-words basis when a class body provider substituted an assumed dimension (e.g. default depth). */
+  readonly assumed?: string;
   readonly box: Aabb;
   /** Built lazily; may throw for a part whose geometry doesn't resolve (callers report it). */
   readonly pieces: () => readonly Convex[];
@@ -1111,12 +1116,27 @@ export function isSweptElbow(el: RunFitting): boolean {
   return el.fittingType === "elbow" && !!el.family && el.ports.every(port => len3(sub3(el.position, port.position)) < 1);
 }
 
+/** A tee or wye may store every branch port at its center. Zero-length
+ * legs miss the whole fitting, including hubs wider than the host. */
+function isCenteredBranch(el: RunFitting): boolean {
+  return (el.fittingType === "tee" || el.fittingType === "wye") &&
+    el.ports.every(port => len3(sub3(el.position, port.position)) < 1);
+}
+
+/** The closing plate of a measured cap is separate from its run end. */
+function isCenteredCap(el: RunFitting): boolean {
+  return el.fittingType === "cap" && el.ports.every(port => len3(sub3(el.position, port.position)) < 1);
+}
+
 /** A hosted accessory can have a real body without an open port. A round
  * collar's saddle also extends past its connection point. Check both on
  * their authored rings and trim any adjoining leg at that same body. */
 export function usesFittingRings(el: RunFitting): boolean {
-  return isSweptElbow(el) || measuredTapDepth(el) !== null ||
-    (el.family !== undefined && (el.ports.length === 0 || (el.fittingType === TAP_FITTING && el.ports[0]?.size.shape === "round")));
+  // Like the viewer, keep the full adjoining run when there is no authored
+  // family. A system default alone does not give a legacy tee a visible hub.
+  return isSweptElbow(el) || isCenteredCap(el) || measuredTapDepth(el) !== null ||
+    (el.family !== undefined && (el.ports.length === 0 || (!!el.host && isCenteredBranch(el)) ||
+      (el.fittingType === TAP_FITTING && el.ports[0]?.size.shape === "round")));
 }
 
 /**
@@ -1199,6 +1219,8 @@ export function elementShape(elements: Elements, el: BimElement, levelElevationB
       const ports = el.ports.map((port) => ({ at: { x: port.position.x, y: port.position.y, z: port.position.z + z }, own: port.position, size: clashSize(port.size, el.insulation) }));
       // A bend's port legs can have zero length. A measured tap collar extends
       // out from the trunk face, while its port leg points back into the trunk.
+      // A cap can project past its only port even when the port sits at the
+      // center. Its kernel body closes the run without shortening the pipe.
       if (usesFittingRings(el)) {
         const tubes = el.insulation?.kind === "wrap" ? insulationEnvelope({ elements }, el) : fittingBody(elements, el).tubes;
         if (tubes.some(t => t.rings.length > 1)) {
@@ -1217,7 +1239,9 @@ export function elementShape(elements: Elements, el: BimElement, levelElevationB
           };
         }
       }
-      if (ports.length === 0) return null;
+      // A fitting with neither body rings nor measurable legs is unreadable.
+      // Returning an empty shape would also omit it from servicesIn.notChecked.
+      if (ports.length === 0 || isCenteredBranch(el) || isCenteredCap(el)) return null;
       let box: Aabb | null = null;
       for (const port of ports) {
         const leg = sub3(center, port.at);
@@ -1329,9 +1353,11 @@ export function elementShape(elements: Elements, el: BimElement, levelElevationB
       const { floorMm, layer } = placedFloor(elements, el, levelElevationByName);
       const parts = classSolidsOf(el, { elements, floorMm }, activeClassRegistry(), "check");
       if (!parts?.length) return null;
-      const pieces = classSolidConvexes(parts.filter(p => p.shape.category === "structure"));
+      const structural = parts.filter(p => p.shape.category === "structure");
+      const pieces = classSolidConvexes(structural);
       if (!pieces.length) return null;
-      return { role: "structure", ...(layer === null ? {} : { layer }), box: aabbOfPoints(pieces.flatMap(p => p.points)), pieces: () => pieces };
+      const assumed = structural.find((p) => p.assumed)?.assumed;
+      return { role: "structure", ...(layer === null ? {} : { layer }), ...(assumed ? { assumed } : {}), box: aabbOfPoints(pieces.flatMap(p => p.points)), pieces: () => pieces };
     }
     case "column": {
       const named = levelElevationByName(el.partition?.level ?? "");
@@ -1517,4 +1543,33 @@ export function elementName(elements: Elements, el: BimElement, units?: UnitSyst
 
 export function isPart(el: BimElement | undefined): el is PartInstance {
   return el?.kind === "part";
+}
+
+const levelElevationMaps = new WeakMap<Elements, ReadonlyMap<string, number>>();
+
+function levelLookupFor(elements: Elements): (name: string) => number | null {
+  let map = levelElevationMaps.get(elements);
+  if (!map) {
+    const built = new Map<string, number>();
+    for (const l of modelLevels({ elements })) {
+      built.set(l.name, l.elevationMm);
+      built.set(`~${normalizeLevelName(l.name)}`, l.elevationMm);
+    }
+    levelElevationMaps.set(elements, built);
+    map = built;
+  }
+  const m = map;
+  return (name: string) => m.get(name) ?? m.get(`~${normalizeLevelName(name)}`) ?? null;
+}
+
+/** Plain-words reason why a structural component has no clash body because a required dimension is unstated; null otherwise. */
+export function componentMissingClassBody(elements: Elements, el: BimElement): string | null {
+  if (el.kind !== "component") return null;
+  return classMissingBodyOf(el, elements, activeClassRegistry());
+}
+
+/** Plain-words assumed-dimension basis when a structural component's clash body used a default dimension; null otherwise. */
+export function componentAssumedBody(elements: Elements, el: BimElement): string | null {
+  if (el.kind !== "component") return null;
+  return elementShape(elements, el, levelLookupFor(elements))?.assumed ?? null;
 }

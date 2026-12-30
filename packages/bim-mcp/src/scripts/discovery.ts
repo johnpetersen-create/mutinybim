@@ -8,10 +8,10 @@ export const scriptExport = "export default defineScript({kind,reads,parameters,
 export const discoveryGuide = {
   module: `import { defineScript } from "@permitzip/bim-script";\n${scriptExport}`,
   rules: SCRIPT_RULES.rules,
-  discover: `Up to 16 reads in ${DISCOVERY_CAPS.wallMs / 1000} s and ${DISCOVERY_CAPS.memoryMb} MB of V8 old space. Use plain arrays, no binary buffers. For add-ons pass target_add_ons:[id]. Repeat with offset=next_offset (6000 chars/page). Mixed rows use {key,value} or {key,json_part}.`,
-  kit: "kit.list returns up to 32 names. kit.signature and kit.example may return null. Use names from kit.examples. Open recipes with kit.topic(name).",
+  discover: `Max 16 reads in ${DISCOVERY_CAPS.wallMs / 1000} s and ${DISCOVERY_CAPS.memoryMb} MB of V8 old space. Use plain arrays, no binary buffers. For add-ons pass target_add_ons:[id]. Page with offset=next_offset (6000 chars/page). Mixed rows use {key,value} or {key,json_part}.`,
+  kit: "kit.list gives up to 32 names. kit.signature and kit.example can be null. Use kit.examples names and kit.topic(name) for recipes.",
   sample: "kit => kit.recipes.map(r => [r.task, r.name])",
-  workflow: "Copy the closest example. Check, preview and apply only with approval. Change only what was asked. Use system-wide setters or ctx.note only if requested.",
+  workflow: "Adapt an example. Check, preview, get approval, then apply. Stay in scope. Use system-wide setters or ctx.note only if requested.",
 };
 
 // Preserve declaration order and duplicates, merging overlapping context.

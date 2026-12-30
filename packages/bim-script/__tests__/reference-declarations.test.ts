@@ -8,6 +8,8 @@ import { runInNewContext } from "node:vm";
 import { API, ModuleKind, ScriptTarget } from "@typescript/native/sync";
 import { kitExampleSource } from "../src/example-source";
 import { DEFAULT_SETTINGS, PART_HOSTING_MODES, type BimElement, type ModelState, type Revision } from "@permitzip/bim-kernel";
+import { bindModelPacks, installedFirstPartyPacks, modelPackSet, PackSet, unbindModelPacks } from "@permitzip/bim-kernel/packs";
+import { OHDOOR_PACK } from "../../bim-pack-ohdoor/src/pack";
 import * as kit from "@permitzip/bim-script";
 // Hosts load the IFC writer onto the kernel's export point; ifc.exportReport's example reads it.
 import "@permitzip/bim-ifc";
@@ -73,6 +75,22 @@ describe("kit reference declarations and examples", () => {
     expect(dynamic("vendor.device")).toEqual([]);
     expect(() => dynamic("wall")).toThrow(kit.ScriptReadError);
   });
+
+  it("declares shared FF&E tags and procurement totals alongside the row status", () => {
+    const files = new Map<string, string>([
+      ["/kit/bim-script.d.ts", kitDeclarations()],
+      ["/ex/ffe-vendor.ts", `
+        import { building, type ScriptContext, type FfeSourceStatus } from "@permitzip/bim-script";
+        declare const ctx: ScriptContext;
+        const schedule = building.ffeSchedule(ctx, { current: [{ source: "Quote", revision: "B" }] });
+        const items: number | undefined = schedule.sharedTags[0]?.items;
+        const stale: number = schedule.procurement.stale;
+        const missingLead: number = schedule.procurement.missing.leadTime;
+        const status: FfeSourceStatus | undefined = schedule.rows[0]?.procurement.sourceStatus;
+      `],
+    ]);
+    expect(typeCheck(files)).toEqual([]);
+  }, 120_000);
 
   it("declares bid comparison by phase with either a package definition or a previous split", () => {
     const files = new Map<string, string>([
@@ -297,17 +315,27 @@ describe("kit reference declarations and examples", () => {
     const api = new API();
     for (const e of [...KIT_ENTRIES, ...KIT_RECIPES]) {
       if (NEEDS_MODEL_CONTENT.has(e.name) || ("needsModelContent" in e && e.needsModelContent)) continue;
+      // The overhead door entry is a runnable example for a host that selected the add-on.
+      // Only this model gets its extra classes, during both recording and replay.
+      const packs = e.name === "building.overheadDoor" ? PackSet.create([...installedFirstPartyPacks(), OHDOOR_PACK]) : undefined;
+      const model = packs ? { ...m, modelId: "kit-ref-guard-overhead-door" } : m;
+      if (packs) bindModelPacks(model.modelId, packs);
       try {
         const slot: { default?: kit.ScriptDefinition } = {};
         runInNewContext(scriptAsPlainCode(api, e.example), { __kit: kit, __exports: slot }, { filename: "script.ts" });
         const definition = slot.default;
         if (!definition) throw new Error("no default export");
         const output = await kit.runScript(definition, {
-          slice: kit.sliceModel(m, definition.manifest.reads, [], features),
+          slice: kit.sliceModel(model, definition.manifest.reads, [], features),
+          ...(packs ? { packs } : {}),
           values: kit.resolveValues(definition.manifest),
           scriptHash: "sha256:ref-guard",
         });
-        const check = kit.checkScriptOutput(m, output, { features, pictures: false });
+        const check = kit.checkScriptOutput(model, output, { features, pictures: false });
+        if (packs) {
+          expect(output.kind).toBe("edits");
+          expect(kit.sliceModel(m, definition.manifest.reads, [], features).addOns?.map((a) => a.id)).not.toContain(OHDOOR_PACK.manifest.id);
+        }
         if (!check.ok) {
           failures.push({
             name: e.name,
@@ -322,6 +350,11 @@ describe("kit reference declarations and examples", () => {
         }
       } catch (err) {
         failures.push({ name: e.name, error: err instanceof Error ? err.message : String(err) });
+      } finally {
+        if (packs) {
+          unbindModelPacks(model.modelId);
+          expect(modelPackSet(model.modelId)).toBeNull();
+        }
       }
     }
     api.close();

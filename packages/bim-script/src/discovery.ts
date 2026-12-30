@@ -20,7 +20,7 @@ export const SCRIPT_RULES = {
     parts: "parts.part+ctx.parts.define->equipment.place",
     reads: "spaces:walls, routes:segments/fittings/systems",
     provenance: "strictProvenance; blocking_decisions: ctx.decisions.supersede",
-    native_first: "documents.diagram/schedule/formSchedule/placeLegend, cost.takeoff",
+    native_first: "Search native first. Use documents.diagram/schedule/formSchedule/placeLegend, cost.takeoff. Explain gaps before fallback.",
     see_values: "ctx.report:50/16KB; await",
     units: "Kit:units.*; ctx.edit:mm",
   },

@@ -104,8 +104,17 @@ describe("Showcase P-109: pipes and fixtures in front of doors", () => {
     })]);
   });
 
+  it("reports A-1175's panel left in the new door as a real obstruction", () => {
+    expect(on("a1175-door")).toEqual([expect.objectContaining({
+      rule: DOOR_CLEARANCE_RULE, severity: "warning", elementIds: ["a1175-door", "a1175-e2"],
+      message: expect.stringContaining('Door A1175-D1: "E-2" is in its leaf swing and landing below the head'),
+    })]);
+    expect(on("a1175-e1")).toEqual([]);
+    expect(on("a1175-e3")).toEqual([]);
+  });
+
   it("reports nothing else on the Showcase beyond the known obstructions", () => {
-    const others = found.filter((f) => !/P109-/.test(f.message) && !involvesWall(f)).map((f) => [...f.elementIds].sort().join(" + "));
+    const others = found.filter((f) => !/P109-/.test(f.message) && !f.elementIds.includes("a1175-door") && !involvesWall(f)).map((f) => [...f.elementIds].sort().join(" + "));
     const known = KNOWN.map((pair) => [...pair].sort().join(" + "));
     expect(others.filter((pair) => !known.includes(pair))).toEqual([]);
     // Wall-mounted items allowed as protruding objects (a dimmer beside D201) and a wall light above 80 in. are not among them.

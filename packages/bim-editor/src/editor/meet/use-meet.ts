@@ -105,6 +105,14 @@ export function useMeet({ session, asker, branch, online, denied, walking, goWal
     setFollowing(null)
   }, [])
 
+  // Someone can leave the meeting but keep walking in the same model.
+  const lostFollow = useSyncExternalStore(
+    useCallback((listen) => following ? room?.subscribe(listen) ?? (() => undefined) : () => undefined, [room, following]),
+    () => following !== null && !room?.snapshot()?.people.some(p => p.id === following),
+    () => false,
+  )
+  useEffect(() => { if (lostFollow) stopFollowing() }, [lostFollow, stopFollowing])
+
   /** Go to someone, or see what they see. Needs both of us walking, and their position, which arrives within a second. */
   const arrive = useCallback(() => {
     const { session: at } = latest.current
@@ -112,6 +120,8 @@ export function useMeet({ session, asker, branch, online, denied, walking, goWal
     const state = roomRef.current?.snapshot()
     if (!next || !at || !state || !sharing.current) return
     target.current = null
+    // Walk can finish opening after the person we meant to visit has gone.
+    if (!state.people.some(p => p.id === next.id)) return
     if (next.kind === 'come') {
       // Everyone counts the same list, so everyone gets their own spot round this person.
       const place = state.people.filter((p) => p.id !== next.id).findIndex((p) => p.id === state.you) + 1
@@ -180,7 +190,12 @@ export function useMeet({ session, asker, branch, online, denied, walking, goWal
     if (!session) return
     const stop = session.watchMeeting((message) => {
       if (message.type === 'meeting_status') setPeople(message.people)
-      else roomRef.current?.receive(message.event)
+      else {
+        const { event } = message
+        // Leaving the meeting keeps the model connection. Rejoining can reuse the same id.
+        if (event.kind === 'gone' && event.id === target.current?.id) target.current = null
+        roomRef.current?.receive(event)
+      }
     })
     return () => {
       stop()

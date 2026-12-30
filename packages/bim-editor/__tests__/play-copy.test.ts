@@ -120,6 +120,21 @@ test("a guest gets the same bodies without generated meshes or files they can't 
   expect(full.size).toBeGreaterThan(500);
 });
 
+test("a guest sees the folded duct without arbitrary display metadata", () => {
+  const duct = model.elements["m216-duct-2-s1"];
+  if (duct?.kind !== "run_segment") throw new Error("Missing M-216 oval segment");
+  const copied = (pitch: string | number) => {
+    const changed = { ...duct, values: { ...duct.values, "kernel.spiral_pitch_mm": pitch, "kernel.spiral_note": "private remark" } };
+    const guest = playCopy({ ...model, elements: { [duct.id]: changed } }).model.elements[duct.id];
+    if (guest?.kind !== "run_segment") throw new Error("Missing guest segment");
+    return guest.values;
+  };
+  expect(copied(112)?.["kernel.spiral_pitch_mm"]).toBe(112);
+  expect(copied(112)?.["kernel.spiral_note"]).toBeUndefined();
+  expect(copied("private remark")?.["kernel.spiral_pitch_mm"]).toBeUndefined();
+  expect(copied(-1)?.["kernel.spiral_rise_mm"]).toBeUndefined();
+});
+
 test("a guest sees a recessed door at its measured offset without exposing arbitrary values", () => {
   const door = model.elements["a208-door-3"];
   if (door?.kind !== "opening") throw new Error("Missing recessed door on A-208");

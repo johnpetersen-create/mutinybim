@@ -1,0 +1,208 @@
+# SPDX-License-Identifier: Apache-2.0
+"""One isolated EnergyPlus 26.1 run. Host-owned epJSON only. No project writes."""
+import copy
+import itertools
+import json
+import math
+import sys
+import tempfile
+from pathlib import Path
+
+COEFFICIENT = "Interior Surface Convection Heat Transfer Coefficient"
+SKIN = "Surface Inside Face "
+PATCHES = ("xMin", "xMax", "yMin", "yMax", "zMin", "zMax")
+
+
+def require(test, message):
+    if not test:
+        raise ValueError(message)
+
+
+def box(model):
+    """Identify complete, opaque, world-coordinate rectangular faces without guessing from names."""
+    zones = model["Zone"]
+    rules, = model["GlobalGeometryRules"].values()
+    require(len(zones) == 1 and rules["coordinate_system"].lower() == "world"
+            and rules["vertex_entry_direction"].lower() == "counterclockwise",
+            "Select one zone with world coordinates and outward winding.")
+    zone, = zones
+    require(zones[zone].get("multiplier", 1) == 1, "Resolve zone multipliers first.")
+    surfaces = model["BuildingSurface:Detailed"]
+    require(len(surfaces) == 6, "Supply all six box faces.")
+    points = {name: [tuple(v[f"vertex_{a}_coordinate"] for a in "xyz") for v in face["vertices"]]
+              for name, face in surfaces.items()}
+    bounds = [sorted({p[i] for vertices in points.values() for p in vertices}) for i in range(3)]
+    require(all(len(b) == 2 and all(math.isfinite(x) for x in b) for b in bounds),
+            "Expected an axis-aligned room.")
+    sizes = [hi-lo for lo, hi in bounds]
+    mapped = {}
+    for name, vertices in points.items():
+        face = surfaces[name]
+        require(face["zone_name"].upper() == zone.upper() and len(vertices) == 4,
+                "Check surface zone and vertices.")
+        for k, patch in enumerate(PATCHES):
+            axis, side = divmod(k, 2)
+            corners = [b if i != axis else [b[side]] for i, b in enumerate(bounds)]
+            if set(vertices) != set(itertools.product(*corners)):
+                continue
+            a, b, c, _ = vertices
+            j, l = (axis+1) % 3, (axis+2) % 3
+            normal = (b[j]-a[j])*(c[l]-b[l]) - (b[l]-a[l])*(c[j]-b[j])
+            require(normal*(2*side-1) > 0 and all(
+                sum(x != y for x, y in zip(u, v)) == 1
+                for u, v in zip(vertices, vertices[1:]+vertices[:1])), "Check surface winding.")
+            mapped[patch] = {"id": name, "areaM2": sizes[j]*sizes[l]}
+    require(set(mapped) == set(PATCHES), "Missing or duplicate box face.")
+    return zone, sizes, mapped
+
+
+def prepare(source, start, loads):
+    # Only accept the passive thermal subset. Never let a case load plugins,
+    # file schedules, external interfaces or a second owner of convection.
+    allowed = {"Version", "Building", "Timestep", "SimulationControl", "Site:Location",
+               "SizingPeriod:DesignDay", "RunPeriod", "GlobalGeometryRules", "Zone",
+               "BuildingSurface:Detailed", "Material", "Material:NoMass", "Construction",
+               "HeatBalanceAlgorithm", "SurfaceConvectionAlgorithm:Inside",
+               "SurfaceConvectionAlgorithm:Outside", "ScheduleTypeLimits", "Schedule:Constant",
+               "Schedule:Compact", "People", "Lights", "ElectricEquipment", "OtherEquipment"}
+    require(not set(source)-allowed, "Supply an isolated passive zone without other controls or openings.")
+    require(all(not name.lower().startswith("mbx_") for group in source.values() for name in group),
+            "Reserved exchange name.")
+    require(type(start) is int and 0 <= start < 1440 and 1 <= len(loads) <= 48, "Check interval limits.")
+    model = copy.deepcopy(source)
+    zone, sizes, mapped = box(model)
+    for row in loads:
+        if row is not None:
+            require(set(row) == set(PATCHES) and all(type(q) in (float, int) and math.isfinite(q)
+                    and abs(q) <= 1e6 for q in row.values()), "Expected six finite wall-to-air rates in W.")
+    for patch, face in mapped.items():
+        sid = "mbx_"+patch
+        for key in (sid, sid+"_air"):
+            model.setdefault("Schedule:Constant", {})[key] = {"hourly_value": 0}
+        model.setdefault("SurfaceProperty:HeatBalanceSourceTerm", {})[sid] = {
+            "surface_name": face["id"], "inside_face_heat_source_term_schedule_name": sid}
+        # The signed schedule multiplies a 1 W, all-convective, fuel-free load.
+        model.setdefault("OtherEquipment", {})[sid] = {
+            "zone_or_zonelist_or_space_or_spacelist_name": zone, "schedule_name": sid+"_air",
+            "design_level": 1, "fuel_type": "None", "fraction_latent": 0,
+            "fraction_radiant": 0, "fraction_lost": 0}
+    return model, zone, sizes, mapped
+
+
+def replay(source, start, loads, weather=None):
+    """Replay the entire accepted prefix, then one candidate, in a fresh process."""
+    model, zone, sizes, mapped = prepare(source, start, loads)
+    from pyenergyplus.api import EnergyPlusAPI
+    api = EnergyPlusAPI()
+    state = api.state_manager.new_state()
+    runtime, exchange = api.runtime, api.exchange
+    runtime.set_console_output_status(state, False)
+    variables = {"air": ("Zone Mean Air Temperature", zone),
+                 "internal": ("Zone Total Internal Convective Heating Rate", zone)}
+    actuators = {}
+    for patch, face in mapped.items():
+        name, sid = face["id"], "mbx_"+patch
+        for key, var in [("t", "Temperature"), ("h", "Convection Heat Transfer Coefficient"),
+                         ("native", "Convection Heat Gain Rate"), ("wall", "Heat Source Gain Rate per Area")]:
+            variables[patch+key] = (SKIN+var, name)
+        variables[patch+"air"] = ("Other Equipment Convective Heating Rate", sid)
+        actuators[patch] = ("Surface", COEFFICIENT, name)
+        for key in (sid, sid+"_air"):
+            actuators[key] = ("Schedule:Constant", "Schedule Value", key)
+    for args in variables.values():
+        exchange.request_variable(state, *args)
+    handles, output, errors = {}, [], []
+    index = 0
+    pending = False
+    initial = None
+
+    def read(key):
+        v = exchange.get_variable_value(state, handles[key])
+        require(math.isfinite(v), "Invalid EnergyPlus reading.")
+        return v
+
+    def begin():
+        nonlocal pending, initial
+        require(not pending, "Repeated zone start.")
+        pending = True
+        if not handles:
+            for group, lookup in [(variables, exchange.get_variable_handle),
+                                  (actuators, exchange.get_actuator_handle)]:
+                for key, args in group.items():
+                    handles[key] = lookup(state, *args)
+                    require(handles[key] >= 0, "Missing exchange handle for "+key)
+        if index < start:
+            return
+        initial = read("air")+273.15
+        row = loads[index-start]
+        for patch, face in mapped.items():
+            sid = "mbx_"+patch
+            if row is None:
+                for key in (patch, sid, sid+"_air"):
+                    exchange.reset_actuator(state, handles[key])
+                continue
+            q = row[patch]
+            for key, value in [(patch, 0), (sid, -q/face["areaM2"]), (sid+"_air", q)]:
+                exchange.set_actuator_value(state, handles[key], value)
+
+    def finish():
+        nonlocal index, pending
+        require(pending, "Missing zone start.")
+        pending = False
+        index += 1
+        if index <= start:
+            return
+        row = loads[index-start-1]
+        faces = {}
+        for patch, face in mapped.items():
+            wall = read(patch+"wall")*face["areaM2"]
+            air = read(patch+"air")
+            native = read(patch+"native")
+            h = read(patch+"h")
+            if row is not None:
+                require(max(abs(h), abs(native), abs(air-row[patch]), abs(wall+row[patch])) < 1e-6,
+                        f"Unconfirmed convection replacement on {patch}: {h}, {native}, {air}, {wall}.")
+            faces[patch] = {**face, "temperatureK": read(patch+"t")+273.15, "nativeToAirW": -native,
+                            "coefficient": h, "toSolidW": wall, "toAirW": air}
+        output.append({"index": index-1, "durationS": exchange.zone_time_step(state)*3600,
+                       "environment": exchange.current_environment_num(state),
+                       "initialK": initial, "airK": read("air")+273.15, "faces": faces,
+                       "internalW": read("internal")-sum(f["toAirW"] for f in faces.values())})
+        if len(output) == len(loads):
+            runtime.stop_simulation(state)
+
+    def protect(fn):
+        # Exceptions crossing ctypes callbacks are otherwise silently discarded.
+        def callback(_):
+            if errors or exchange.warmup_flag(state):
+                return
+            try:
+                require(exchange.api_data_fully_ready(state), "API unavailable.")
+                fn()
+                require(not exchange.api_error_flag(state), "EnergyPlus data exchange error.")
+            except Exception as error:
+                errors.append(error)
+                runtime.stop_simulation(state)
+        return callback
+
+    runtime.callback_begin_zone_timestep_before_init_heat_balance(state, protect(begin))
+    runtime.callback_end_zone_timestep_after_zone_reporting(state, protect(finish))
+    try:
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder)/"room.epJSON"
+            path.write_text(json.dumps(model, allow_nan=False))
+            options = ["-w", str(weather), "-a"] if weather else ["-D"]
+            status = runtime.run_energyplus(state, ["-d", folder, *options, str(path)])
+            if errors:
+                raise errors[0]
+            require(status == 0 and len(output) == len(loads), "EnergyPlus did not complete all intervals.")
+            require(len({v["environment"] for v in output}) == 1, "Do not cross environment boundaries.")
+            return {"zone": zone, "dimensionsM": sizes, "steps": output}
+    finally:
+        api.state_manager.delete_state(state)
+
+
+if __name__ == "__main__":
+    request = json.load(sys.stdin)
+    result = replay(request["model"], request["start"], request["loads"], *sys.argv[1:])
+    print(json.dumps(result, allow_nan=False))

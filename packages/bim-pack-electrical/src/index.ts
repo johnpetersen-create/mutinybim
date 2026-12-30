@@ -19,7 +19,7 @@ export * from "./design-limits";
 export * from "./measure";
 export * from "./agent-tools";
 export * from "./script-reads";
-export { LOAD_SCENARIO_KINDS, LOAD_SCENARIO_LIMITS, LOAD_SCENARIO_NOTES, loadScenarios, type LoadScenario, type LoadScenarioAnswer, type LoadScenarioRow } from "./load-scenarios";
+export { LOAD_SCENARIO_KINDS, LOAD_SCENARIO_LIMITS, LOAD_SCENARIO_NOTES, loadScenarios, type LoadScenario, type LoadScenarioAnswer, type LoadScenarioPhaseTotal, type LoadScenarioRow } from "./load-scenarios";
 export { LOAD_SCENARIO_SHEET, LOAD_SCENARIO_SHEET_ID, loadScenarioBlockOptions, loadScenarioSheetSpec, scenariosFromBlockOptions } from "./load-scenarios-sheet";
 export * from "./annotation/electrical-symbols";
 export * from "./annotation/circuit-graphics";
@@ -104,4 +104,5 @@ export { ELECTRICAL_MATERIAL, ELECTRICAL_MATERIALS } from "./materials";
 export { ELECTRICAL_EFFECTS } from "./connections/effects";
 // #2348: a read-only electrical load basis for a handoff (what the parts say, what a pinned source says, what is missing).
 export * from "./load-basis";
+export * from "./utility-boundary";
 export * from "./circuiting/wire-settings";

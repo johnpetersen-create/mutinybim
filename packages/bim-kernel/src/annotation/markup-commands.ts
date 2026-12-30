@@ -19,6 +19,8 @@ import {
   MARKUP_STATUSES,
   MARKUP_TOOLS,
   SHEET_MARKUPS_FEATURE,
+  VIEW_MARKUPS_FEATURE,
+  isMarkupViewType,
   markupRevisionSpecSchema,
   sheetMarkupSpecSchema,
   type SheetMarkupSpec,
@@ -99,7 +101,17 @@ export function isSheetMarkupCommand(command: { readonly type: string }): comman
   return TYPES.has(command.type);
 }
 
-function checkPeerSupport(elementIds: readonly string[]): void {
+function checkPeerSupport(elementIds: readonly string[], isView = false): void {
+  if (isView) {
+    if (!peerReads(VIEW_MARKUPS_FEATURE)) {
+      refuse(
+        "invalid_value",
+        "View markups can't be saved yet: the model server this model is open on is an older version that doesn't store model-view markups. Try again once the server is updated",
+        elementIds.map(asElementId),
+      );
+    }
+    return;
+  }
   if (!peerReads(SHEET_MARKUPS_FEATURE)) {
     refuse(
       "invalid_value",
@@ -130,7 +142,6 @@ export function executeSheetMarkupCommand(model: ModelState, command: SheetMarku
   return executeDocumentEdit(model, ({ reader, write, authored }) => {
     switch (command.type) {
       case "add_sheet_markup": {
-        checkPeerSupport([command.itemId]);
         const itemId = asElementId(command.itemId);
         const existing = model.elements[itemId];
         if (existing) {
@@ -142,12 +153,14 @@ export function executeSheetMarkupCommand(model: ModelState, command: SheetMarku
             [itemId],
           );
         }
-        const sheet = reader.find(asElementId(command.sheetId));
-        if (!sheet || ("deleted" in sheet && sheet.deleted)) refuse("element_not_found", "The sheet you're marking up no longer exists.", [asElementId(command.sheetId)]);
-        if (sheet.kind !== "sheet") refuse("wrong_kind", "Review markups go on sheets. Open a sheet to mark it up.", [sheet.id]);
-        const paper = sheetPaperSize(sheet);
+        const owner = reader.find(asElementId(command.sheetId));
+        if (!owner || ("deleted" in owner && owner.deleted)) refuse("element_not_found", "The sheet or view you're marking up no longer exists.", [asElementId(command.sheetId)]);
+        const onSheet = owner.kind === "sheet";
+        const onView = owner.kind === "view" && isMarkupViewType(owner.viewType);
+        if (!onSheet && !onView) refuse("wrong_kind", "Review markups go on sheets or 2D views (plans, sections, elevations, and details).", [owner.id]);
+        checkPeerSupport([command.itemId], onView);
         const points = command.points.map(roundVec);
-        checkSheetPoints(points, paper, command.itemId, unitSystemOf(model));
+        if (onSheet) checkSheetPoints(points, sheetPaperSize(owner), command.itemId, unitSystemOf(model));
         const rawSpec = command.markup ?? {};
         const parsed = sheetMarkupSpecSchema.parse({
           tool: rawSpec.tool ?? "marker",
@@ -174,11 +187,11 @@ export function executeSheetMarkupCommand(model: ModelState, command: SheetMarku
           authoredRev: {},
           id: itemId,
           kind: "drawing_item",
-          ownerId: sheet.id,
+          ownerId: owner.id,
           shape: "markup",
           points,
           markup: parsed,
-          ...(sheet.partition ? { partition: sheet.partition } : {}),
+          ...(owner.partition ? { partition: owner.partition } : {}),
         };
         write(item);
         authored.push({ elementId: itemId, field: DOCUMENT_FIELDS.markup, value: canonicalJson(parsed) });
@@ -186,12 +199,14 @@ export function executeSheetMarkupCommand(model: ModelState, command: SheetMarku
         return;
       }
       case "update_sheet_markup": {
-        checkPeerSupport([command.itemId]);
         const item = liveMarkup(reader, command.itemId);
-        const sheet = reader.find(item.ownerId);
-        if (!sheet || sheet.kind !== "sheet" || sheet.deleted) refuse("element_not_found", "That markup's sheet no longer exists.", [item.id, item.ownerId]);
+        const owner = reader.find(item.ownerId);
+        const onSheet = owner?.kind === "sheet" && !owner.deleted;
+        const onView = owner?.kind === "view" && !owner.deleted && isMarkupViewType(owner.viewType);
+        if (!owner || (!onSheet && !onView)) refuse("element_not_found", "That markup's sheet or view no longer exists.", [item.id, item.ownerId]);
+        checkPeerSupport([command.itemId], onView);
         const points = command.points ? command.points.map(roundVec) : item.points;
-        if (command.points) checkSheetPoints(points, sheetPaperSize(sheet), item.id, unitSystemOf(model));
+        if (command.points && onSheet) checkSheetPoints(points, sheetPaperSize(owner), item.id, unitSystemOf(model));
         const cur = item.markup as SheetMarkupSpec;
         const nextSpec: SheetMarkupSpec = {
           tool: command.tool ?? cur.tool,
@@ -237,12 +252,14 @@ export function executeSheetMarkupCommand(model: ModelState, command: SheetMarku
         if (!checked.success || (checked.data.statuses === undefined && "statuses" in plain)) {
           refuse("invalid_value", "Use statuses to clear selected markup statuses, or omit the filter to clear the sheet.");
         }
-        checkPeerSupport([checked.data.sheetId]);
-        const sheet = reader.find(asElementId(checked.data.sheetId));
-        if (!sheet || ("deleted" in sheet && sheet.deleted)) refuse("element_not_found", "The sheet no longer exists.", [asElementId(checked.data.sheetId)]);
-        if (sheet.kind !== "sheet") refuse("wrong_kind", "Only sheets hold review markups.", [sheet.id]);
+        const owner = reader.find(asElementId(checked.data.sheetId));
+        if (!owner || ("deleted" in owner && owner.deleted)) refuse("element_not_found", "The sheet or view no longer exists.", [asElementId(checked.data.sheetId)]);
+        const onSheet = owner.kind === "sheet";
+        const onView = owner.kind === "view" && isMarkupViewType(owner.viewType);
+        if (!onSheet && !onView) refuse("wrong_kind", "Only sheets and 2D views hold review markups.", [owner.id]);
+        checkPeerSupport([checked.data.sheetId], onView);
         const allowed = checked.data.statuses ? new Set(checked.data.statuses) : null;
-        const markups = documentIndex(model).markupsBySheet.get(sheet.id) ?? [];
+        const markups = documentIndex(model).markupsBySheet.get(owner.id) ?? [];
         for (const item of markups) {
           if (item.deleted || item.shape !== "markup" || !item.markup) continue;
           if (allowed && !allowed.has(item.markup.status)) continue;

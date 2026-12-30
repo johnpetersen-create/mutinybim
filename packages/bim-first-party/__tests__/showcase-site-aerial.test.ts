@@ -5,6 +5,9 @@
  * site, drapes in 3D (the site record) and prints as a halftone underlay with
  * its credit line under the site context plan, in the SVG and in the PDF.
  */
+import { MeshCache } from "@permitzip/bim-geometry";
+import { setPartMeshProvider } from "@permitzip/bim-kernel";
+import { nodeManifoldEngine } from "../../bim-geometry/testing/node-manifold";
 import { PDFDocument, PDFName, PDFDict, PDFRawStream } from "pdf-lib";
 import { buildSheetSceneFor, sceneToSvg, type SiteElement } from "@permitzip/bim-kernel";
 // eslint-disable-next-line @typescript-eslint/no-restricted-imports -- test-only PDF verification of the Showcase sheet scene
@@ -49,8 +52,14 @@ describe("Showcase C-001 site aerial", () => {
     expect((scene.images ?? []).some((im) => im.uri === SHOWCASE_SITE_AERIAL_URI)).toBe(false);
   });
 
+  beforeAll(async () => {
+    setPartMeshProvider(new MeshCache(await nodeManifoldEngine()));
+  });
+  afterAll(() => setPartMeshProvider(null));
+
   it("prints the aerial into the PDF", async () => {
     const scene = buildSheetSceneFor(model, "sheet-c001", { projectName: "Showcase" });
+    expect(scene.missingPlanParts ?? []).toEqual([]);
     const pdf = await renderSheetPdfWith(scene, { title: "C-001", modelRevision: model.revision, snapshotSha256: "0".repeat(64), renderer: "test" }, null, nodeNoteFonts());
     const doc = await PDFDocument.load(pdf.bytes);
     const xobjects = doc.getPage(0).node.Resources()?.lookup(PDFName.of("XObject"), PDFDict);

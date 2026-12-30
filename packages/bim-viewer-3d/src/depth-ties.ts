@@ -141,7 +141,10 @@ export function drawOnFace(lines: THREE.LineSegments<THREE.BufferGeometry, THREE
     shader.uniforms.linePull = pull;
     shader.vertexShader = shader.vertexShader
       .replace("void main() {", "uniform float linePull;\nvoid main() {")
-      .replace("#include <project_vertex>", "#include <project_vertex>\n\tgl_Position.z -= linePull * gl_Position.w;");
+      .replace(
+        "#include <project_vertex>",
+        "#include <project_vertex>\n#ifdef USE_REVERSED_DEPTH_BUFFER\n\tgl_Position.z += linePull * gl_Position.w;\n#else\n\tgl_Position.z -= linePull * gl_Position.w;\n#endif",
+      );
   };
   material.customProgramCacheKey = () => `${key}:on-face`;
   lines.onBeforeRender = (renderer, _scene, camera) => {

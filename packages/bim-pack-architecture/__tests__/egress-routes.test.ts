@@ -256,6 +256,24 @@ describe("egressRoutes", () => {
       expect(read(m, { linked: [moved] }).linkedNearIds).toEqual(["linked:link-a:wall"]);
     });
 
+    it("checks the fitted round body beyond the facets at the last door", () => {
+      // D9 is at (12000, 2550). The mesh stops 460 mm away, the fitted surface 456 mm away.
+      const riser = (x: number) => body("pipe", x - 96, x + 96, G, G + 2100, {
+        kind: "pipe", ifcClass: "IfcPipeSegment", box: [x - 96, 2454, G, x + 96, 2646, G + 2100],
+        hull: [x - 96, 2522, x - 28, 2454, x + 28, 2454, x + 96, 2522, x + 96, 2578, x + 28, 2646, x - 28, 2646, x - 96, 2578],
+        straight: { from: [x, 2550, G], to: [x, 2550, G + 2100], shape: "round", widthMm: 200, heightMm: 200 },
+      });
+      expect(last(read(model(), { linked: [source([riser(12_556)])] }))).toMatchObject({ status: "unknown", linkedNear: ["linked:link-a:pipe"] });
+      expect(last(read(model(), { linked: [source([riser(12_560)])] }))).toMatchObject({ status: "continuous", linkedNear: [] });
+      // The square corner of the bounding box is closer than the circle.
+      // At dx = dy = 400 the fitted clearance is 465.7 mm, above 457.5 mm.
+      const shifted = riser(12_400);
+      const diagonal = { ...shifted, box: [12_304, 2854, G, 12_496, 3046, G + 2100] as const,
+        hull: shifted.hull?.map((v, i) => i % 2 === 1 ? v + 400 : v) ?? [],
+        straight: { from: [12_400, 2950, G], to: [12_400, 2950, G + 2100], shape: "round", widthMm: 200, heightMm: 200 } as const };
+      expect(last(read(model(), { linked: [source([diagonal])] }))).toMatchObject({ status: "continuous", linkedNear: [] });
+    });
+
     it("says a way isn't known where a linked model wasn't read", () => {
       const r = read(model(), { linkedUnread: ["Structure", "Structure"] });
       expect(r).toMatchObject({ linkedUnread: ["Structure"], routes: [{ status: "unknown", lengthMm: null }] });

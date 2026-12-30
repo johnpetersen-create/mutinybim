@@ -49,17 +49,21 @@ export function encodeTracerRuns(values: readonly number[]): string {
   return result;
 }
 
-function expand(encoded: string, dest: Uint8Array, max: number) {
-  if (encoded.length % 2 || encoded.length > dest.length * 2) return false;
+function visitRuns(encoded: string, count: number, max: number, visit: (band: number, start: number, end: number) => void) {
+  if (encoded.length % 2 || encoded.length > count * 2) return false;
   let offset = 0;
   for (let i = 0; i < encoded.length; i += 2) {
     const hi = alphabet.indexOf(encoded.charAt(i)), lo = alphabet.indexOf(encoded.charAt(i + 1));
     const end = offset + ((hi & 7) * 64 + lo + 1);
-    if (hi < 0 || lo < 0 || hi >> 3 > max || end > dest.length) return false;
-    dest.fill(hi >> 3, offset, end);
+    if (hi < 0 || lo < 0 || hi >> 3 > max || end > count) return false;
+    visit(hi >> 3, offset, end);
     offset = end;
   }
-  return offset === dest.length;
+  return offset === count;
+}
+
+function expand(encoded: string, dest: Uint8Array, max: number) {
+  return visitRuns(encoded, dest.length, max, (band, start, end) => dest.fill(band, start, end));
 }
 
 function size(v: TracerVolumeInput) {
@@ -191,4 +195,32 @@ export function tracerPassageCells(p: TracerPassagesInput, frame: number, minimu
     const code = codes[i++] ?? 0;
     return { ...c, band: code >= minimum && (!route || r.label === route) ? code : 0 };
   }));
+}
+
+/** Index validated samples once for the playback controls. A single run can cross
+ * several passage boundaries. Never build a second copy of the 3D field. */
+export function tracerFramePeaks(v: TracerVolumeInput, p?: TracerPassagesInput) {
+  let air = 0;
+  if (!visitRuns(v.mask, size(v), 1, (band, start, end) => { if (band) air += end - start; })) throw Error("Invalid air mask.");
+  const routes = p?.routes ?? [];
+  const count = routes.reduce((sum, r) => sum + r.cells.length, 0);
+  return v.frames.map((frame, i) => {
+    let volume = 0;
+    if (!visitRuns(frame, air, 7, band => { volume = Math.max(volume, band); })) throw Error("Invalid volume frame.");
+    const peaks = routes.map(r => ({ label: r.label, band: 0 }));
+    if (p) {
+      let j = 0, boundary = routes[0]?.cells.length ?? 0;
+      const sample = p.frames[i];
+      if (!sample || !visitRuns(sample.bands, count, 7, (band, start, end) => {
+        while (start < end) {
+          const peak = peaks[j];
+          if (!peak) throw Error("Invalid passage route.");
+          peak.band = Math.max(peak.band, band);
+          start = boundary;
+          if (boundary <= end) boundary += routes[++j]?.cells.length ?? 0;
+        }
+      })) throw Error("Invalid passage samples.");
+    }
+    return { volume, routes: peaks };
+  });
 }

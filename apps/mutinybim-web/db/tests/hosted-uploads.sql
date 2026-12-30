@@ -82,3 +82,59 @@ BEGIN
   IF public.web_upload_usage(u)->>'used' <> '0' THEN RAISE EXCEPTION 'personal release'; END IF;
 END $test$;
 ROLLBACK;
+
+BEGIN;
+SET LOCAL ROLE service_role;
+DO $test$
+DECLARE
+  brief_id uuid := gen_random_uuid();
+  too_big uuid := gen_random_uuid();
+  pdf_id uuid := gen_random_uuid();
+  u text := 'brief-owner';
+  ed text := 'brief-editor';
+  vw text := 'brief-viewer';
+  m text := 'brief-model';
+BEGIN
+  IF has_function_privilege('anon','public.web_set_upload_audience(uuid,text,text,text)','EXECUTE')
+    OR has_function_privilege('authenticated','public.web_set_upload_audience(uuid,text,text,text)','EXECUTE') THEN
+    RAISE EXCEPTION 'audience rpc exposed';
+  END IF;
+  INSERT INTO public.users(id,email,display_name) VALUES
+    (u,'brief-owner@example.test','Owner'),
+    (ed,'brief-editor@example.test','Editor'),
+    (vw,'brief-viewer@example.test','Viewer');
+  INSERT INTO public.models(id,owner_id,name) VALUES (m,u,'Brief model');
+  INSERT INTO public.model_shares(model_id,user_id,role,invited_by,created_at) VALUES
+    (m,ed,'edit',u,now()),
+    (m,vw,'view',u,now());
+  IF public.web_reserve_upload(too_big,u,m,'included','huge.txt','brief',1048577,NULL,'editors') <> 'denied' THEN
+    RAISE EXCEPTION 'oversized brief accepted';
+  END IF;
+  IF public.web_reserve_upload(brief_id,ed,m,'included','brief.txt','brief',1400,NULL,'editors') <> 'reserved' THEN
+    RAISE EXCEPTION 'editor brief reserve failed';
+  END IF;
+  IF NOT public.web_commit_upload(brief_id,ed,'included',1400,NULL) THEN
+    RAISE EXCEPTION 'editor brief commit failed';
+  END IF;
+  IF (SELECT audience FROM public.storage_uploads WHERE id=brief_id) <> 'editors' THEN
+    RAISE EXCEPTION 'brief audience not stored';
+  END IF;
+  IF public.web_reserve_upload(pdf_id,u,m,'included','plan.pdf','drawing',2048,NULL) <> 'reserved'
+    OR NOT public.web_commit_upload(pdf_id,u,'included',2048,NULL) THEN
+    RAISE EXCEPTION 'default audience pdf failed';
+  END IF;
+  IF (SELECT audience FROM public.storage_uploads WHERE id=pdf_id) <> 'all' THEN
+    RAISE EXCEPTION 'default audience should be all';
+  END IF;
+  IF public.web_set_upload_audience(brief_id,vw,m,'all') <> 'denied' THEN
+    RAISE EXCEPTION 'viewer changed audience';
+  END IF;
+  IF public.web_set_upload_audience(brief_id,ed,m,'all') <> 'updated'
+    OR (SELECT audience FROM public.storage_uploads WHERE id=brief_id) <> 'all' THEN
+    RAISE EXCEPTION 'editor audience update failed';
+  END IF;
+  IF public.web_set_upload_audience(gen_random_uuid(),u,m,'editors') <> 'missing' THEN
+    RAISE EXCEPTION 'missing file should return missing';
+  END IF;
+END $test$;
+ROLLBACK;

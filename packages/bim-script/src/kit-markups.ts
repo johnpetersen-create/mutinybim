@@ -7,6 +7,7 @@ import {
   buildSheetBaseScene,
   copyPlainData,
   documentIndex,
+  isMarkupViewType,
   layoutMarkupLabels,
   markupBounds,
   orphanedMarkups,
@@ -27,11 +28,12 @@ import {
   type ModelState,
   type Sheet,
   type Vec2,
+  type ViewElement,
 } from "@permitzip/bim-kernel";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { renderSize } from "./kit-documents";
-import { MAX_MARKUP_CROP_IDS, MAX_SCRIPT_RENDERS, type ScriptRenderRequest } from "./output";
+import { MAX_MARKUP_CROP_IDS, MAX_SCRIPT_RENDERS, pngExportOptionsOf, type ScriptExportRequest, type ScriptRenderRequest } from "./output";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import { resolveSheetElement } from "./sheet-reference";
 import { ScriptReadError, sliceHoldsAll } from "./slice";
@@ -78,6 +80,51 @@ function toPaperMm(p: PaperPointInput): Vec2 {
 
 function resolveSheet(ctx: ScriptContext, model: ModelState, ref: string): Sheet {
   return resolveSheetElement(ctx, model, ref, ' Pass a sheet id or sheet number (like "M-101").');
+}
+
+function resolveMarkupView(model: ModelState, ref: string): ViewElement {
+  const trimmed = ref.trim();
+  const direct = model.elements[trimmed];
+  let view = direct && direct.kind === "view" && !direct.deleted ? direct : undefined;
+  if (!view) {
+    const lower = trimmed.toLowerCase();
+    for (const v of documentIndex(model).views) {
+      if (!v.deleted && v.name.toLowerCase() === lower) {
+        view = v;
+        break;
+      }
+    }
+  }
+  if (!view) throw new ScriptRunError(`View "${ref}" was not found. Pass a view id or view name (like "Level 1 Floor Plan").`);
+  if (!isMarkupViewType(view.viewType)) {
+    throw new ScriptRunError(`View "${view.name}" (${view.viewType}) does not support 2D review markups. Use a floor plan, ceiling plan, section, elevation, or detail view.`);
+  }
+  return view;
+}
+
+function modelBoundsMmOf(items: readonly DrawingItem[]): { readonly min: Vec2; readonly max: Vec2 } | null {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const item of items) {
+    for (const p of item.points) {
+      if (p.x < minX) minX = p.x;
+      if (p.y < minY) minY = p.y;
+      if (p.x > maxX) maxX = p.x;
+      if (p.y > maxY) maxY = p.y;
+    }
+  }
+  if (!Number.isFinite(minX)) return null;
+  return { min: { x: Math.round(minX), y: Math.round(minY) }, max: { x: Math.round(maxX), y: Math.round(maxY) } };
+}
+
+function toBoundsFt(boundsMm: { readonly min: Vec2; readonly max: Vec2 } | null): { readonly min: { readonly xFt: number; readonly yFt: number }; readonly max: { readonly xFt: number; readonly yFt: number } } | null {
+  if (!boundsMm) return null;
+  return {
+    min: { xFt: r2(boundsMm.min.x / MM_PER_FT), yFt: r2(boundsMm.min.y / MM_PER_FT) },
+    max: { xFt: r2(boundsMm.max.x / MM_PER_FT), yFt: r2(boundsMm.max.y / MM_PER_FT) },
+  };
 }
 
 function sheetMarkupsOf(model: ModelState, sheetId: string, status: MarkupStatus | "all" = "all"): readonly DrawingItem[] {
@@ -209,6 +256,121 @@ export interface MarkedSheetSummary {
   readonly viewports: readonly { readonly viewportId: string; readonly viewId: string; readonly viewName: string; readonly scale: number }[];
 }
 
+export interface MarkedViewSummary {
+  readonly viewId: string;
+  readonly name: string;
+  readonly viewType: ViewElement["viewType"];
+  readonly level?: string;
+  readonly scale: number;
+  readonly openCount: number;
+  readonly addressedCount: number;
+  readonly resolvedCount: number;
+  readonly totalCount: number;
+  readonly markupIds: readonly string[];
+  readonly modelBoundsFt: { readonly min: { readonly xFt: number; readonly yFt: number }; readonly max: { readonly xFt: number; readonly yFt: number } } | null;
+}
+
+export interface ViewMarkupSummary {
+  readonly id: string;
+  readonly viewId: string;
+  readonly viewName: string;
+  readonly viewType: ViewElement["viewType"];
+  readonly level?: string;
+  readonly scale: number;
+  readonly tool: MarkupTool;
+  readonly color: string;
+  readonly widthMm: number;
+  readonly status: MarkupStatus;
+  readonly smartShape?: MarkupSmartShape;
+  readonly author?: string;
+  readonly createdAt?: string;
+  readonly addressedNote?: string;
+  readonly addressedColor?: string;
+  readonly note?: string;
+  readonly markupKind?: MarkupKind;
+  readonly revision?: MarkupRevisionSpec;
+  readonly revisionStatus?: MarkupRevisionStatus;
+  readonly pointCount: number;
+  readonly modelBoundsFt: { readonly min: { readonly xFt: number; readonly yFt: number }; readonly max: { readonly xFt: number; readonly yFt: number } } | null;
+  readonly modelPointsFt: readonly { readonly xFt: number; readonly yFt: number }[];
+}
+
+export interface AddViewMarkupSpec {
+  readonly id?: string;
+  /** Model-space coordinates in the view's drawing plane: plain numbers in mm, or `units.*` Measures. */
+  readonly points: readonly PaperPointInput[];
+  readonly tool?: MarkupTool;
+  readonly color?: string;
+  readonly widthMm?: number;
+  readonly opacity?: number;
+  readonly smartShape?: MarkupSmartShape;
+  readonly status?: MarkupStatus;
+  readonly author?: string;
+  readonly note?: string;
+  readonly markupKind?: MarkupKind;
+  readonly revision?: MarkupRevisionSpec;
+  readonly revisionStatus?: MarkupRevisionStatus;
+}
+
+export interface RenderViewMarkupOptions {
+  readonly label?: string;
+  /** Zoom/crop tightly around these specific markup ids on the view. */
+  readonly focusMarkupIds?: readonly string[];
+  /** Zoom/crop tightly around all markups on this view with this status ("open" | "addressed" | "resolved" | "all"). */
+  readonly focusStatus?: MarkupStatus | "all";
+  /** Padding around auto-focused markups in model coordinates (default 1500 mm / ~5 ft). */
+  readonly padModelMm?: number;
+  /** Draw view review markups on top of the view (default true). */
+  readonly includeMarkups?: boolean;
+  /** Include resolved markups. Defaults to true only when focusing by status "resolved" or "all". */
+  readonly includeResolvedMarkups?: boolean;
+  /** Render view linework monochrome so red/purple/yellow marker ink pops clearly (default true). */
+  readonly monochromeSheet?: boolean;
+  readonly highlightIds?: readonly string[];
+  readonly dpi?: number;
+  readonly maxPx?: number;
+  readonly longEdgePx?: number;
+  /** Save the rendered PNG to the model or copy's Files page and return an authenticated download link (default false: transient preview only). */
+  readonly save?: boolean;
+  /** Optional file name when `save: true`. */
+  readonly fileName?: string;
+}
+
+const VIEWS_WITH_MARKUPS_OPTIONS = knownOptionKeys<{ readonly status?: MarkupStatus | "all" }>({ status: true });
+const LIST_VIEW_MARKUPS_OPTIONS = knownOptionKeys<{ readonly status?: MarkupStatus | "all"; readonly includeModelPoints?: boolean }>({ status: true, includeModelPoints: true });
+
+const ADD_VIEW_MARKUP_OPTIONS = knownOptionKeys<AddViewMarkupSpec>({
+  id: true,
+  points: true,
+  tool: true,
+  color: true,
+  widthMm: true,
+  opacity: true,
+  smartShape: true,
+  status: true,
+  author: true,
+  note: true,
+  markupKind: true,
+  revision: true,
+  revisionStatus: true,
+});
+
+const RENDER_VIEW_MARKUP_OPTIONS = knownOptionKeys<RenderViewMarkupOptions>({
+  label: true,
+  focusMarkupIds: true,
+  focusStatus: true,
+  padModelMm: true,
+  includeMarkups: true,
+  includeResolvedMarkups: true,
+  monochromeSheet: true,
+  highlightIds: true,
+  dpi: true,
+  maxPx: true,
+  longEdgePx: true,
+  save: true,
+  fileName: true,
+});
+
 export interface RenderSheetMarkupOptions {
   /** Custom label shown next to the returned image. */
   readonly label?: string;
@@ -236,6 +398,10 @@ export interface RenderSheetMarkupOptions {
   readonly maxPx?: number;
   /** Pixels wanted on the longest side, instead of `dpi` (up to 400 dpi). */
   readonly longEdgePx?: number;
+  /** Save the rendered PNG to the model or copy's Files page and return an authenticated download link (default false: transient preview only). */
+  readonly save?: boolean;
+  /** Optional file name when `save: true`. */
+  readonly fileName?: string;
 }
 
 /** The size asked for, or this kit's own dpi and ceiling where a target long edge isn't given. */
@@ -256,6 +422,8 @@ export interface RenderAllMarkedSheetsOptions {
   readonly maxPx?: number;
   /** Pixels wanted on each picture's longest side, instead of `dpi` (up to 400 dpi). */
   readonly longEdgePx?: number;
+  /** Save each rendered PNG to the model or copy's Files page (default false: transient previews only). */
+  readonly save?: boolean;
 }
 
 export interface AddSheetMarkupSpec {
@@ -626,8 +794,11 @@ export const markups = {
     });
   },
 
-  /** Queues a sheet PNG image (with markups overlaid in vivid colour) so `bim_run_script` returns the picture directly to the agent. */
+  /** Queues a sheet PNG image (with markups overlaid in vivid colour) so `bim_run_script` returns the picture directly to the agent. Set `save: true` to also persist the PNG to the model's Files page (default false). */
   renderSheet(ctx: ScriptContext, sheetRef: string, opts: RenderSheetMarkupOptions = {}): ScriptRenderRequest {
+    if (opts.fileName !== undefined && opts.save !== true) {
+      throw new ScriptRunError("markups.renderSheet: fileName requires save: true.");
+    }
     let crop: ((model: ModelState) => ScriptRenderRequest["regionMm"]) | undefined;
     const req = onWorking(ctx, "markups.renderSheet", (model): ScriptRenderRequest => {
       const sheet = resolveSheet(ctx, model, sheetRef);
@@ -684,7 +855,14 @@ export const markups = {
         ...markupSize(opts, regionMm ? 220 : 150),
       };
     });
-    queueWorkingRender(ctx, req, crop);
+    const savedExport: ScriptExportRequest | undefined = opts.save === true ? {
+      target: "png",
+      scope: { kind: "sheet", sheetId: req.targetId },
+      label: req.label,
+      ...(opts.fileName?.trim() ? { fileName: opts.fileName.trim() } : {}),
+      image: pngExportOptionsOf(req),
+    } : undefined;
+    queueWorkingRender(ctx, req, crop, savedExport);
     return req;
   },
 
@@ -693,6 +871,8 @@ export const markups = {
     ctx: ScriptContext,
     opts: RenderAllMarkedSheetsOptions = {},
   ): { readonly sheets: readonly MarkedSheetSummary[]; readonly queuedRenders: readonly ScriptRenderRequest[] } {
+    const { save } = opts;
+    if (save !== undefined && typeof save !== "boolean") throw new ScriptRunError("markups.renderAllMarkedSheets: save must be true or false.");
     const status = opts.status ?? "open";
     const remaining = MAX_SCRIPT_RENDERS - queuedRenderCount(ctx);
     const requested = opts.maxImages ?? remaining;
@@ -714,6 +894,7 @@ export const markups = {
           markups.renderSheet(ctx, sheet.sheetId, {
             includeResolvedMarkups,
             monochromeSheet: opts.monochromeSheet ?? true,
+            ...(save === true ? { save: true } : {}),
             ...markupSize(opts, 150),
           }),
         );
@@ -726,6 +907,7 @@ export const markups = {
             focusStatus: status,
             padMm: opts.padMm ?? 45,
             monochromeSheet: opts.monochromeSheet ?? true,
+            ...(save === true ? { save: true } : {}),
             ...markupSize(opts, 220),
           }),
         );
@@ -995,6 +1177,189 @@ export const markups = {
     ctx.edit({
       type: "clear_sheet_markups",
       sheetId,
+      ...(status === undefined ? {} : { statuses: [status] }),
+    });
+  },
+
+  /** Lists every 2D model view (floor plan, ceiling plan, section, elevation, detail) that has review markups matching `status` (default "open"). */
+  viewsWithMarkups(ctx: ScriptContext, opts: { readonly status?: MarkupStatus | "all" } = {}): readonly MarkedViewSummary[] {
+    assertKnownOptions(opts, VIEWS_WITH_MARKUPS_OPTIONS, "markups.viewsWithMarkups");
+    const slice = sliceOf(ctx);
+    if (slice && !sliceHoldsAll(slice, "view")) {
+      throw new ScriptReadError('markups.viewsWithMarkups needs all views. Add "view" to reads.kinds and run the script again.');
+    }
+    const status = opts.status ?? "open";
+    return onWorking(ctx, "markups.viewsWithMarkups", (model) => {
+      const idx = documentIndex(model);
+      const out: MarkedViewSummary[] = [];
+      for (const view of idx.views) {
+        if (view.deleted || !isMarkupViewType(view.viewType)) continue;
+        const all = idx.markupsBySheet.get(view.id) ?? [];
+        if (all.length === 0) continue;
+        let openCount = 0;
+        let addressedCount = 0;
+        let resolvedCount = 0;
+        for (const item of all) {
+          const st = item.markup?.status ?? "open";
+          if (st === "open") openCount++;
+          else if (st === "addressed") addressedCount++;
+          else resolvedCount++;
+        }
+        const matched = status === "all" ? all : all.filter((item) => (item.markup?.status ?? "open") === status);
+        if (matched.length === 0) continue;
+        out.push({
+          viewId: view.id,
+          name: view.name,
+          viewType: view.viewType,
+          ...(view.props?.level ? { level: view.props.level } : {}),
+          scale: view.props?.scale ?? 48,
+          openCount,
+          addressedCount,
+          resolvedCount,
+          totalCount: all.length,
+          markupIds: matched.map((m) => m.id),
+          modelBoundsFt: toBoundsFt(modelBoundsMmOf(matched)),
+        });
+      }
+      return out;
+    });
+  },
+
+  /** Lists review markups on one 2D model view (by view id or view name), with model-space coordinates (ft). */
+  listView(ctx: ScriptContext, viewRef: string, opts: { readonly status?: MarkupStatus | "all"; readonly includeModelPoints?: boolean } = {}): readonly ViewMarkupSummary[] {
+    assertKnownOptions(opts, LIST_VIEW_MARKUPS_OPTIONS, "markups.listView");
+    const status = opts.status ?? "all";
+    return onWorking(ctx, "markups.listView", (model) => {
+      const view = resolveMarkupView(model, viewRef);
+      const items = sheetMarkupsOf(model, view.id, status);
+      return items.map((item): ViewMarkupSummary => {
+        const spec = item.markup;
+        const pts = opts.includeModelPoints === true ? item.points : samplePoints(item.points, 16);
+        return {
+          id: item.id,
+          viewId: view.id,
+          viewName: view.name,
+          viewType: view.viewType,
+          ...(view.props?.level ? { level: view.props.level } : {}),
+          scale: view.props?.scale ?? 48,
+          tool: spec?.tool ?? "marker",
+          color: spec?.color ?? DEFAULT_MARKER_COLOR,
+          widthMm: spec?.widthMm ?? DEFAULT_MARKER_WIDTH_MM,
+          status: spec?.status ?? "open",
+          ...(spec?.smartShape ? { smartShape: spec.smartShape } : {}),
+          ...(spec?.author ? { author: spec.author } : {}),
+          ...(spec?.createdAt ? { createdAt: spec.createdAt } : {}),
+          ...(spec?.addressedNote ? { addressedNote: spec.addressedNote } : {}),
+          ...(spec?.addressedColor ? { addressedColor: spec.addressedColor } : {}),
+          ...(spec?.note ? { note: spec.note } : {}),
+          ...(spec?.markupKind ? { markupKind: spec.markupKind } : {}),
+          ...(spec?.revision ? { revision: spec.revision } : {}),
+          ...(spec?.revisionStatus ? { revisionStatus: spec.revisionStatus } : {}),
+          pointCount: item.points.length,
+          modelBoundsFt: toBoundsFt(modelBoundsMmOf([item])),
+          modelPointsFt: pts.map((p) => ({ xFt: r2(p.x / MM_PER_FT), yFt: r2(p.y / MM_PER_FT) })),
+        };
+      });
+    });
+  },
+
+  /** Adds a review markup stroke (marker or highlighter) in model-space coordinates on a 2D model view (`viewRef` by id or name). */
+  addOnView(ctx: ScriptContext, viewRef: string, spec: AddViewMarkupSpec): string {
+    assertKnownOptions(spec, ADD_VIEW_MARKUP_OPTIONS, "markups.addOnView");
+    const viewId = onWorking(ctx, "markups.addOnView", (model) => resolveMarkupView(model, viewRef).id);
+    const itemId = spec.id ?? ctx.id("markup");
+    const markupSpec = {
+      ...(spec.tool ? { tool: spec.tool } : {}),
+      ...(spec.color ? { color: spec.color } : {}),
+      ...(spec.widthMm !== undefined ? { widthMm: spec.widthMm } : {}),
+      ...(spec.opacity !== undefined ? { opacity: spec.opacity } : {}),
+      ...(spec.smartShape ? { smartShape: spec.smartShape } : {}),
+      ...(spec.status ? { status: spec.status } : {}),
+      ...(spec.author ? { author: spec.author } : {}),
+      ...(spec.note ? { note: spec.note } : {}),
+      ...(spec.markupKind ? { markupKind: spec.markupKind } : {}),
+      ...(spec.revision ? { revision: spec.revision } : {}),
+      ...(spec.revisionStatus ? { revisionStatus: spec.revisionStatus } : {}),
+    };
+    ctx.edit({
+      type: "add_sheet_markup",
+      itemId,
+      sheetId: viewId,
+      points: spec.points.map(toPaperMm),
+      ...(Object.keys(markupSpec).length > 0 ? { markup: markupSpec } : {}),
+    });
+    return itemId;
+  },
+
+  /** Queues a 2D model-view PNG image (with its review markups overlaid in vivid colour) so `bim_run_script` returns the picture directly to the agent. Set `save: true` to also persist the PNG to the model's Files page (default false). */
+  renderView(ctx: ScriptContext, viewRef: string, opts: RenderViewMarkupOptions = {}): ScriptRenderRequest {
+    assertKnownOptions(opts, RENDER_VIEW_MARKUP_OPTIONS, "markups.renderView");
+    if (opts.fileName !== undefined && opts.save !== true) {
+      throw new ScriptRunError("markups.renderView: fileName requires save: true.");
+    }
+    const req = onWorking(ctx, "markups.renderView", (model): ScriptRenderRequest => {
+      const view = resolveMarkupView(model, viewRef);
+      const includeResolved = opts.includeResolvedMarkups ??
+        (!opts.focusMarkupIds?.length && (opts.focusStatus === "resolved" || opts.focusStatus === "all"));
+      let modelRegionMm: ScriptRenderRequest["modelRegionMm"];
+      if (opts.focusMarkupIds?.length || opts.focusStatus) {
+        const all = documentIndex(model).markupsBySheet.get(view.id) ?? [];
+        const focusIds = opts.focusMarkupIds?.length ? new Set(opts.focusMarkupIds) : null;
+        const matched = focusIds
+          ? all.filter((m) => focusIds.has(m.id))
+          : sheetMarkupsOf(model, view.id, opts.focusStatus);
+        const box = modelBoundsMmOf(matched);
+        if (box) {
+          const pad = Math.max(200, opts.padModelMm ?? 1500);
+          modelRegionMm = {
+            min: { x: Math.round(box.min.x - pad), y: Math.round(box.min.y - pad) },
+            max: { x: Math.round(box.max.x + pad), y: Math.round(box.max.y + pad) },
+          };
+        }
+      }
+      const label =
+        opts.label ??
+        (modelRegionMm ? `View ${view.name} — markup close-up` : `View ${view.name} — with markups`);
+      return {
+        kind: "view",
+        targetId: view.id,
+        label,
+        ...(modelRegionMm ? { modelRegionMm } : {}),
+        includeMarkups: opts.includeMarkups ?? true,
+        ...(includeResolved ? { includeResolvedMarkups: true } : {}),
+        monochromeSheet: opts.monochromeSheet ?? true,
+        ...(opts.highlightIds && opts.highlightIds.length > 0 ? { highlightIds: [...opts.highlightIds] } : {}),
+        ...markupSize(opts, modelRegionMm ? 220 : 150),
+      };
+    });
+    const savedExport: ScriptExportRequest | undefined = opts.save === true ? {
+      target: "png",
+      scope: { kind: "view", viewId: req.targetId },
+      label: req.label,
+      ...(opts.fileName?.trim() ? { fileName: opts.fileName.trim() } : {}),
+      image: pngExportOptionsOf(req),
+    } : undefined;
+    queueWorkingRender(ctx, req, undefined, savedExport);
+    return req;
+  },
+
+  /** Deletes review markups on a 2D model view (`viewRef`), optionally only those matching `status` ("open" | "addressed" | "resolved"). */
+  clearView(ctx: ScriptContext, viewRef: string, opts: ClearOptions = {}): void {
+    if (!opts || typeof opts !== "object" || Array.isArray(opts)) {
+      throw new ScriptRunError("markups.clearView expects an options object. Omit it to clear every markup on the view.");
+    }
+    const filter = copyPlainData(opts, () => {
+      throw new ScriptRunError("markups.clearView expects a plain options record. Omit it to clear every markup on the view.");
+    });
+    assertKnownOptions(filter, CLEAR_OPTIONS, "markups.clearView");
+    const status = filter.status;
+    if (status !== undefined && !MARKUP_STATUSES.includes(status)) {
+      throw new ScriptRunError(`markups.clearView expects status to be one of ${MARKUP_STATUSES.join(", ")}. Omit it to clear every markup on the view.`);
+    }
+    const viewId = onWorking(ctx, "markups.clearView", (model) => resolveMarkupView(model, viewRef).id);
+    ctx.edit({
+      type: "clear_sheet_markups",
+      sheetId: viewId,
       ...(status === undefined ? {} : { statuses: [status] }),
     });
   },

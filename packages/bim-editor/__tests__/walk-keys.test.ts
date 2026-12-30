@@ -73,6 +73,13 @@ describe('the arrow keys in the 3D view', () => {
     expect(nudgeKeyAction(key('PageUp'), { walking: true, selected: true, nudging: false })).toBe('hold')
   })
 
+  it.each(['toolbar', 'spinbutton', 'treegrid'])('stay with a child of a %s', role => {
+    const control = document.createElement('div')
+    control.setAttribute('role', role)
+    expect(arrowsBelongTo(control.appendChild(document.createElement('span')))).toBe(true)
+    expect(arrowsBelongTo(document.createElement('button'))).toBe(false)
+  })
+
   it('stay with a list, slider or dialog that has the focus', () => {
     document.body.innerHTML = '<div role="listbox"><i id="in"></i></div><button id="out"></button>'
     expect(arrowsBelongTo(document.getElementById('in'))).toBe(true)

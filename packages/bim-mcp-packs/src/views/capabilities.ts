@@ -5,8 +5,23 @@ import type { SheetImageSource } from "@permitzip/bim-sheets";
 import type { Extra } from "../runtime";
 import type { ResolveSheetTitle } from "./sheet-title";
 
-/** Where a printed PDF goes; returns a short-lived download link. */
-export type StoreSheetPdf = (extra: Extra, projectId: string, path: string, bytes: Uint8Array) => Promise<{ readonly downloadUrl: string; readonly expiresInSeconds: number }>;
+/** Source metadata passed at write time so hosted stores attach the file to the exact model or copy. */
+export interface StoredDrawingMeta {
+  readonly modelId: string;
+  readonly revision: number;
+  readonly label: string;
+  readonly fileName: string;
+  readonly target: "pdf" | "view_pdf" | "sheet_png" | "view_png";
+}
+
+/** Where a printed PDF goes; returns a short-lived or authenticated download link. */
+export type StoreSheetPdf = (
+  extra: Extra,
+  projectId: string,
+  path: string,
+  bytes: Uint8Array,
+  meta?: StoredDrawingMeta,
+) => Promise<{ readonly downloadUrl: string; readonly expiresInSeconds: number }>;
 
 /** The firm's own classes layered over the built-in ones, as the caller may read them. */
 export interface FirmClasses {

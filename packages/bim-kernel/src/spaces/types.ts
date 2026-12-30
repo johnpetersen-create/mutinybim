@@ -249,6 +249,37 @@ export interface ReferenceMeasurement {
   readonly quantity: import("@permitzip/bim-units").Measure;
   readonly review: ReferenceMeasurementReview;
   readonly reviewNote?: string;
+  /** Set when every point sat inside a named region of the page: the region and the scale it was measured at. */
+  readonly region?: ReferenceRegionPin;
+}
+
+/** A rectangle on a page, in page units with y up. */
+export interface PageRect {
+  readonly min: Vec2;
+  readonly max: Vec2;
+}
+
+/**
+ * A named part of a reference PDF page drawn at its own scale, such as a 1:20 detail on a 1:100 plan
+ * (`spaces:reference-regions`). A measurement wholly inside it uses its scale, not the page's.
+ */
+export interface ReferenceRegion {
+  readonly id: string;
+  readonly name: string;
+  readonly rect: PageRect;
+  /** Model mm per page unit inside the region, from two picked points and a typed distance. */
+  readonly mmPerUnit: number;
+  readonly a: Vec2;
+  readonly b: Vec2;
+  readonly distanceMm: number;
+}
+
+/** What a measurement keeps of the region it was taken in, to tell when the region changed. */
+export interface ReferenceRegionPin {
+  readonly id: string;
+  readonly name: string;
+  readonly rect: PageRect;
+  readonly mmPerUnit: number;
 }
 
 export interface UnderlayCalibration {
@@ -361,6 +392,8 @@ export interface DrawingUnderlay extends SpatialElementBase {
   readonly hidden?: boolean;
   /** Preserved across a source or calibration change to show what was measured before. */
   readonly referenceMeasurements?: readonly ReferenceMeasurement[];
+  /** Named parts of the page drawn at their own scale (`spaces:reference-regions`). They never overlap or touch. */
+  readonly referenceRegions?: readonly ReferenceRegion[];
   /**
    * 3D plane host (`underlays:cad_3d_placement`): horizontal level, vertical reference
    * plane, section/elevation view plane, or explicit 3D plane. Absent: horizontal on `levelId`.

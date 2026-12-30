@@ -28,7 +28,7 @@ import { ELECTRICAL_CONTROL_ZONE_PARAM_KEYS } from "../controls/values";
 
 export const PHOTOMETRIC_PROFILE_CATALOG_TYPE = "photometric_profile" as const;
 
-export const EMERGENCY_MODES = ["none", "battery_pack", "generator_circuit", "inverter"] as const;
+export const EMERGENCY_MODES = ["none", "battery_pack", "generator_circuit", "inverter", "self_powered"] as const;
 export type EmergencyMode = (typeof EMERGENCY_MODES)[number];
 
 /**
@@ -377,7 +377,7 @@ export function emergencyModeOnEnable(
   onMissing?: (id: string) => never,
 ): string | null {
   const v = part.values[PHOTOMETRIC_PARAM_KEYS.emergencyMode];
-  if (v === "generator_circuit" || v === "inverter" || v === "battery_pack") return v;
+  if (v === "generator_circuit" || v === "inverter" || v === "battery_pack" || v === "self_powered") return v;
   if (elements) hasLightingInverterSupply(elements, part, onMissing);
   return null;
 }
@@ -621,7 +621,7 @@ export function resolveLuminairePhotometrics(
   const tiltDeg = readNum(part, def, PHOTOMETRIC_PARAM_KEYS.tiltDeg) ?? 0;
 
   // Emergency mode resolution:
-  // 1. Explicit electrical.emergency_mode power source ("battery_pack" | "generator_circuit" | "inverter")
+  // 1. Explicit electrical.emergency_mode power source ("battery_pack" | "generator_circuit" | "inverter" | "self_powered")
   // 2. Any explicit emergency indicator set on the fixture: control-wiring `emergency_mode` ("unswitched" | "switched"),
   //    `emergency: true`, or `electrical.egress_fixture: true` — so toggling emergency in PartInspector or Controls
   //    ALWAYS activates emergency lighting even if `electrical.emergency_mode` still held a prior `"none"` default.
@@ -636,7 +636,7 @@ export function resolveLuminairePhotometrics(
   const onInverter = hasLightingInverterSupply(model.elements, part);
 
   let emergencyMode: EmergencyMode = "none";
-  if (packEmModeRaw === "battery_pack" || packEmModeRaw === "generator_circuit" || packEmModeRaw === "inverter") {
+  if (packEmModeRaw === "battery_pack" || packEmModeRaw === "generator_circuit" || packEmModeRaw === "inverter" || packEmModeRaw === "self_powered") {
     emergencyMode = packEmModeRaw;
   } else if (ctrlEmModeRaw === "unswitched" || ctrlEmModeRaw === "switched" || legacyEmFlag === true || egressFlag === true) {
     emergencyMode = onInverter ? "inverter" : onEmCircuit ? "generator_circuit" : "battery_pack";
@@ -671,7 +671,7 @@ export function resolveLuminairePhotometrics(
       emergencyScale = normalLumens > 0 ? emLumens / normalLumens : 0;
     } else if (emBallast !== undefined && emBallast >= 0 && emBallast <= 1) {
       emergencyScale = emBallast;
-    } else if (emergencyMode === "generator_circuit" || emergencyMode === "inverter") {
+    } else if (emergencyMode === "generator_circuit" || emergencyMode === "inverter" || emergencyMode === "self_powered") {
       emergencyScale = 1.0;
     } else if (profileId === "exit_combo_wall_pack") {
       // Dedicated exit/emergency combo unit outputs 100% of its rated emergency head lumens on battery

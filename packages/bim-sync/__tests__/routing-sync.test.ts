@@ -263,6 +263,8 @@ describe("grade-sensitive drag across reconnect", () => {
       await f.connect(false, true, canWrite);
       expect(f.reads).toEqual([commandDigest(shorten)]);
       expect(f.client.saveState()).toMatchObject({ pending: 1, unconfirmed: true });
+      // A withheld grip can still be saved later, so undo has to wait for it.
+      expect(f.client.unfoundSaves()).toEqual(canWrite ? [] : [key]);
       expect(f.saved).toEqual([]);
       f.disconnect();
       await f.connect(true, true);

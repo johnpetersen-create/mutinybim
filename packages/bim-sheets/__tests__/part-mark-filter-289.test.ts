@@ -119,6 +119,15 @@ it("comes from a view template that locks annotations", async () => {
   expect(await printed(m)).toEqual(["FD-1"]);
 });
 
+it("rejects a misspelled filter key even when the other criterion is valid", () => {
+  const parse = (partMarkFilter: unknown) => commandSchema.safeParse({ type: "set_view_properties", viewId: "plan", props: { partMarkFilter } });
+  const disciplines = ["plumbing"];
+  const categories = ["equipment"];
+  expect(parse({ disciplines, categories }).success).toBe(true);
+  expect(parse({ discipline: disciplines, categories }).success).toBe(false);
+  expect(parse({ disciplines, category: categories }).success).toBe(false);
+});
+
 it("refuses a filter that names nothing, and one an older server can't store", () => {
   expect(commandSchema.safeParse({ type: "set_view_properties", viewId: "plan", props: { partMarkFilter: {} } }).success).toBe(false);
   const old = plan(sheet(), { type: "set_view_properties", viewId: "plan", props: { partMarkFilter: { disciplines: ["plumbing"] } } } as Command, false);

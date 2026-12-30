@@ -1,5 +1,7 @@
 /** @jest-environment node */
-import { withUpgradePolicy } from "@permitzip/bim-kernel";
+import { CLASS_CLEARANCES_POINT, CLASS_POINT, withUpgradePolicy } from "@permitzip/bim-kernel";
+import { PACK_CONTRACT_VERSION, PackSet, contribute, definePack, withPackSet } from "@permitzip/bim-kernel/packs";
+import { ARCHITECTURE_PACK } from "@permitzip/bim-pack-architecture";
 import { ALL_RULES, elementShape, lintEdit } from "../src";
 import { measurePair, prismConvex } from "../src/geometry/convex";
 import { config, engineFor, FT, linkedBuilding, Model, SUPPLY } from "./fixtures";
@@ -200,3 +202,56 @@ it("refiles a door after a host-only thickness edit before a distant duct moves"
   expect(move(1300).resolved).toContain(cold[0]!.id);
   expect(findings(m)).toEqual([]);
 }));
+
+it("enforces CLASS_CLEARANCES_POINT zones for an independent add-on in both full and incremental lint", () => {
+  const SECOND_ADDON = definePack(
+    { id: "zz", name: "Access panels (test)", version: "0.1.0", kernel: `^${PACK_CONTRACT_VERSION}`, description: "Synthetic second consumer for clearance-intrusion." },
+    [
+      contribute(CLASS_POINT, [{ id: "zz.access_panel", label: "Access panel", parent: "arch.door", discipline: "architecture" }]),
+      contribute(CLASS_CLEARANCES_POINT, [{
+        classId: "zz.access_panel",
+        label: "Access panel service swing",
+        clearances: (_model, el) => el.kind !== "opening" ? [] : [{
+          id: "service-zone",
+          name: "Service swing",
+          purpose: "working_space",
+          cite: "Generic planning default",
+          corners: rectangle(4200, 100, 1600, 1400) as [typeof p, typeof p, typeof p, typeof p],
+          bottomMm: 0,
+          topMm: 2400,
+        }],
+      }]),
+    ],
+  );
+  const p = { x: 0, y: 0 };
+  withPackSet(PackSet.create([ARCHITECTURE_PACK, SECOND_ADDON]), () => withUpgradePolicy(() => true, () => {
+    const m = new Model();
+    m.ok({ type: "create_element", elementId: "wall", kind: "wall", levelId: "lvl-1",
+      placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 10000, y: 0 } }, size: { thicknessMm: 200, heightMm: 4000 } });
+    m.ok({ type: "create_hosted", kind: "opening", openingType: "door", elementId: "panel", hostId: "wall",
+      mark: "AP-1", s: 5000, side: 1, size: { widthMm: 1200, heightMm: 1200 } });
+    m.ok({ type: "set_element_class", elementIds: ["panel"], classId: "zz.access_panel" });
+    m.duct("air", SUPPLY, [[4500 / FT, 2500 / FT], [5500 / FT, 2500 / FT]], 1200 / FT, { shape: "rect", width: 200, height: 200 });
+
+    const engine = engineFor(m.head);
+    expect(engine.check({ config: cfg }).filter(f => f.rule === "clearance-intrusion")).toEqual([]);
+
+    const beforeIn = m.head;
+    const movedIn = m.ok({ type: "move_elements", ids: ["air-s1"], delta: { x: 0, y: -1500 } });
+    const deltaIn = lintEdit(engine, { before: beforeIn, after: m.head, changedIds: movedIn, options: { config: cfg }, budgetMs: 5000 });
+    expect(deltaIn.new).toContainEqual(expect.objectContaining({ rule: "clearance-intrusion", ids: ["air-s1", "panel"] }));
+
+    const full = engineFor(m.head).check({ config: cfg }).filter(f => f.rule === "clearance-intrusion");
+    expect(full).toEqual([expect.objectContaining({
+      subject: "service-zone",
+      severity: "error",
+      elementIds: ["air-s1", "panel"],
+      message: expect.stringContaining("Generic planning default"),
+    })]);
+
+    const beforeOut = m.head;
+    const movedOut = m.ok({ type: "move_elements", ids: ["air-s1"], delta: { x: 0, y: 1500 } });
+    const deltaOut = lintEdit(engine, { before: beforeOut, after: m.head, changedIds: movedOut, options: { config: cfg }, budgetMs: 5000 });
+    expect(deltaOut.resolved).toContain(full[0]!.id);
+  }));
+});
