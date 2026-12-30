@@ -16,7 +16,7 @@ import {
   type MlDsa87PublicKey,
   type SignatureEnvelope,
 } from "../authorship";
-import { documentIndex, sheetReferenceMatches } from "../commands/views";
+import { ambiguousSheetReferenceMessage, documentIndex, duplicatePrintedSheetNumberMessage, sheetReferenceMatches } from "../commands/views";
 import { sheetFieldBlocks } from "../blocks/render";
 import { DEFAULT_SETTINGS, asElementId, asRevision, type ElementId, type ModelState, type Sheet } from "../types";
 import { setOrder } from "./set-order";
@@ -152,7 +152,11 @@ export function recordSetPlanWithHash(sheetPrintHash: SheetHash, model: ModelSta
     const seen = new Set<string>();
     for (const ref of options.sheets) {
       const matches = sheetReferenceMatches(model, ref);
-      const sheet = matches.length === 1 ? matches[0] : undefined;
+      if (matches.length > 1) {
+        problems.push(ambiguousSheetReferenceMessage(ref, matches));
+        continue;
+      }
+      const sheet = matches[0];
       if (!sheet) {
         missing.push(ref);
         continue;
@@ -166,6 +170,8 @@ export function recordSetPlanWithHash(sheetPrintHash: SheetHash, model: ModelSta
     }
     if (missing.length > 0) problems.push(`No single sheet ${missing.map((m) => `"${m}"`).join(", ")}. List views and sheets first.`);
   }
+  const dup = duplicatePrintedSheetNumberMessage(chosen);
+  if (dup) problems.push(dup);
   if (chosen.length > RECORD_SET_MAX_SHEETS) problems.push(`A record set holds at most ${RECORD_SET_MAX_SHEETS} sheets; this one has ${chosen.length}.`);
 
   const sheets: RecordSetSheet[] = [];

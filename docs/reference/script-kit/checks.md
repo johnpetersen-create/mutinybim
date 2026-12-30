@@ -27,6 +27,11 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`checks.gutterCoverage`](#checksguttercoverage): Check gutter gaps on one saved roof eave before staging edits.
 - [`checks.openSpaceBoundaries`](#checksopenspaceboundaries): Ask whether two adjacent rooms or spaces share an intentional split.
 - [`checks.floorFinishCoverage`](#checksfloorfinishcoverage): Find gaps in a floor finish before staging edits.
+- [`checks.validateFloorFinishCoverage`](#checksvalidatefloorfinishcoverage): Validate floor-finish coverage on the script's proposed final geometry (after staged ctx.edit calls), evaluating the union of the selected finish pieces in the relevant phase rather than individual edit steps.
+- [`checks.configureFloorFinishCoverage`](#checksconfigurefloorfinishcoverage): Opt a confirmed room, closed space, or finish zone into server-side floor-finish coverage validation (upsert_surface_coverage_target).
+- [`checks.removeFloorFinishCoverage`](#checksremovefloorfinishcoverage): Remove an opted-in server-side floor-finish coverage target by targetId (delete_surface_coverage_target).
+- [`checks.confirmFloorFinishExclusion`](#checksconfirmfloorfinishexclusion): Attach an explicit exclusion or uncovered-strip confirmation bound to the confirmationDigest returned by checks.validateFloorFinishCoverage onto the script's emitted edit batch.
+- [`checks.floorFinishCoverageTargets`](#checksfloorfinishcoveragetargets): List all opted-in floor-finish coverage targets configured on the model (target room/zone, phaseId, finishIds, permanent exclusions, and tolerance).
 - [`checks.servicesIn`](#checksservicesin): What is inside or behind a wall, a floor or a ceiling before anyone cuts or cores it.
 - [`checks.insulationPenetration`](#checksinsulationpenetration): Check one selected insulation proxy against one solid of any material.
 - [`checks.insulationFit`](#checksinsulationfit): Check a selected insulation and lining pair over a convex plan outline on the insulation top or underside.
@@ -1001,13 +1006,253 @@ export default defineScript({
 
 ## checks.floorFinishCoverage
 
-Find gaps in a floor finish before staging edits. Give target { roomId } for a saved room or closed space, or { zone: { levelId, outline, offset? } } for an open plan. List only known finish pieces from one phase in finishIds. Supports flat arch.slab finish slabs and floor_finish components with a saved top area on the same level and plane. The zone offset defaults to zero above its level. No slab selection, phase filtering or box fallback. Supply implicitly closed PlanPoint rings for the zone and optional exclusions such as a stair opening. The check preserves saved holes, counts overlaps once, and reports disjoint uncovered polygons and areas. Pass if total uncovered area is within tolerance (default 1 mm² for numerical noise), fail otherwise. The area tolerance never changes the floor plane. Missing reads, slopes, hosted cuts or invalid geometry return not_verified with a reason. Read the IDs, all levels and registered cutter kinds. Limit 64 finish IDs, 64 exclusions, 512 corners in total, 2048 sweep lines and 128 gap pieces.
+Find gaps in a floor finish before staging edits. Give target { roomId } for a saved room or closed space, or { zone: { levelId, outline, offset? } } for an open plan. List only known finish pieces in finishIds and optionally supply phaseId to check standing work in that phase. Supports flat arch.slab finish slabs and floor_finish components with a saved top area on the same level and plane. The zone offset defaults to zero above its level. No slab selection or box fallback. Supply implicitly closed PlanPoint rings for the zone and optional exclusions such as a stair opening. The check preserves saved holes, counts overlaps once, and reports disjoint uncovered polygons and areas. Pass if total uncovered area is within tolerance (default 1 mm² for numerical noise), fail otherwise. The area tolerance never changes the floor plane. Missing reads, slopes, hosted cuts or invalid geometry return not_verified with a reason. Read the IDs, all levels and registered cutter kinds. Limit 64 finish IDs, 64 exclusions, 512 corners in total, 2048 sweep lines and 128 gap pieces.
 
 ```ts
 floorFinishCoverage(ctx: ScriptContext, spec: FloorFinishCoverageSpec): FloorFinishCoverage
 ```
 
 Topics: floor finish coverage, flooring gaps, finish zone, uncovered area, room finish, stair opening, exclusions, missing flooring, floor_finish
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Run with npm run example -- floor-finish-coverage --showcase
+ * Showcase A-101 has a saved limestone paver apron on Level 1. Its southern
+ * edge is at -1676 mm. Check a 3 m by 1 m strip specified independently.
+ * On an empty model the finish is missing, so the result is not_verified.
+ */
+import { checks, defineScript, units } from "@permitzip/bim-script";
+
+const point = (x: number, y: number) => ({ x: units.mm(x), y: units.mm(y) });
+const strip = (south: number, north: number) => [
+  point(6000, south), point(9000, south), point(9000, north), point(6000, north),
+];
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, ids: ["slab-l1-apron"] },
+  parameters: {},
+  run(ctx) {
+    const check = (south: number, exclusions: ReturnType<typeof strip>[] = []) =>
+      checks.floorFinishCoverage(ctx, {
+        target: { zone: { levelId: "L1", outline: strip(south, south + 1000) } },
+        finishIds: ["slab-l1-apron"],
+        exclusions,
+        tolerance: units.of("area", 1, "mm2"),
+      });
+    ctx.report("Inside the pavers", check(-1676)); // pass
+    ctx.report("100 mm past the south edge", check(-1776)); // fail, 0.30 m² uncovered
+    ctx.report("With a planned border", check(-1776, [strip(-1776, -1676)])); // pass
+  },
+});
+```
+
+</details>
+
+## checks.validateFloorFinishCoverage
+
+Validate floor-finish coverage on the script's proposed final geometry (after staged ctx.edit calls), evaluating the union of the selected finish pieces in the relevant phase rather than individual edit steps. Supply an explicit confirmed target ({ roomId } or { zone }) or a configured targetId; omitting both returns status "needs_target" instead of inferring a target from fixtures or passing. Returns pass, fail, not_verified, or needs_target, with expectedArea, coveredArea, uncoveredArea, disjoint gap regions for plan highlighting, and a deterministic confirmationDigest bound to the exact target, phase, exclusions, and proposed final finish union.
+
+```ts
+validateFloorFinishCoverage(ctx: ScriptContext, spec: FloorFinishCoverageValidationSpec): FloorFinishCoverageValidation
+```
+
+Topics: validate floor finish coverage, preview floor finish coverage, floor finish guard, proposed finish geometry, uncovered strip, confirmation digest, finish union, floor_finish, phase coverage, needs target
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Run with npm run example -- floor-finish-coverage --showcase
+ * Showcase A-101 has a saved limestone paver apron on Level 1. Its southern
+ * edge is at -1676 mm. Check a 3 m by 1 m strip specified independently.
+ * On an empty model the finish is missing, so the result is not_verified.
+ */
+import { checks, defineScript, units } from "@permitzip/bim-script";
+
+const point = (x: number, y: number) => ({ x: units.mm(x), y: units.mm(y) });
+const strip = (south: number, north: number) => [
+  point(6000, south), point(9000, south), point(9000, north), point(6000, north),
+];
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, ids: ["slab-l1-apron"] },
+  parameters: {},
+  run(ctx) {
+    const check = (south: number, exclusions: ReturnType<typeof strip>[] = []) =>
+      checks.floorFinishCoverage(ctx, {
+        target: { zone: { levelId: "L1", outline: strip(south, south + 1000) } },
+        finishIds: ["slab-l1-apron"],
+        exclusions,
+        tolerance: units.of("area", 1, "mm2"),
+      });
+    ctx.report("Inside the pavers", check(-1676)); // pass
+    ctx.report("100 mm past the south edge", check(-1776)); // fail, 0.30 m² uncovered
+    ctx.report("With a planned border", check(-1776, [strip(-1776, -1676)])); // pass
+  },
+});
+```
+
+</details>
+
+## checks.configureFloorFinishCoverage
+
+Opt a confirmed room, closed space, or finish zone into server-side floor-finish coverage validation (upsert_surface_coverage_target). Once saved, edits touching that target or its finishIds are revalidated server-side against the current revision on apply even if preview was skipped, blocking unapproved gaps while leaving unrelated edits and models without configured targets unchanged. Defaults phaseId to the model's active phase.
+
+```ts
+configureFloorFinishCoverage(ctx: ScriptContext, spec: FloorFinishCoverageTargetSpec): { readonly targetId: string; readonly phaseId: string; readonly finishIds: readonly string[] }
+```
+
+Topics: configure floor finish coverage, opt in coverage guard, upsert_surface_coverage_target, floor finish guard, confirmed finish target, server-side coverage validation, floor_finish
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Run with npm run example -- floor-finish-coverage --showcase
+ * Showcase A-101 has a saved limestone paver apron on Level 1. Its southern
+ * edge is at -1676 mm. Check a 3 m by 1 m strip specified independently.
+ * On an empty model the finish is missing, so the result is not_verified.
+ */
+import { checks, defineScript, units } from "@permitzip/bim-script";
+
+const point = (x: number, y: number) => ({ x: units.mm(x), y: units.mm(y) });
+const strip = (south: number, north: number) => [
+  point(6000, south), point(9000, south), point(9000, north), point(6000, north),
+];
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, ids: ["slab-l1-apron"] },
+  parameters: {},
+  run(ctx) {
+    const check = (south: number, exclusions: ReturnType<typeof strip>[] = []) =>
+      checks.floorFinishCoverage(ctx, {
+        target: { zone: { levelId: "L1", outline: strip(south, south + 1000) } },
+        finishIds: ["slab-l1-apron"],
+        exclusions,
+        tolerance: units.of("area", 1, "mm2"),
+      });
+    ctx.report("Inside the pavers", check(-1676)); // pass
+    ctx.report("100 mm past the south edge", check(-1776)); // fail, 0.30 m² uncovered
+    ctx.report("With a planned border", check(-1776, [strip(-1776, -1676)])); // pass
+  },
+});
+```
+
+</details>
+
+## checks.removeFloorFinishCoverage
+
+Remove an opted-in server-side floor-finish coverage target by targetId (delete_surface_coverage_target). Undo restores the target.
+
+```ts
+removeFloorFinishCoverage(ctx: ScriptContext, targetId: string): { readonly targetId: string }
+```
+
+Topics: remove floor finish coverage, delete_surface_coverage_target, opt out coverage guard, floor finish guard
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Run with npm run example -- floor-finish-coverage --showcase
+ * Showcase A-101 has a saved limestone paver apron on Level 1. Its southern
+ * edge is at -1676 mm. Check a 3 m by 1 m strip specified independently.
+ * On an empty model the finish is missing, so the result is not_verified.
+ */
+import { checks, defineScript, units } from "@permitzip/bim-script";
+
+const point = (x: number, y: number) => ({ x: units.mm(x), y: units.mm(y) });
+const strip = (south: number, north: number) => [
+  point(6000, south), point(9000, south), point(9000, north), point(6000, north),
+];
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, ids: ["slab-l1-apron"] },
+  parameters: {},
+  run(ctx) {
+    const check = (south: number, exclusions: ReturnType<typeof strip>[] = []) =>
+      checks.floorFinishCoverage(ctx, {
+        target: { zone: { levelId: "L1", outline: strip(south, south + 1000) } },
+        finishIds: ["slab-l1-apron"],
+        exclusions,
+        tolerance: units.of("area", 1, "mm2"),
+      });
+    ctx.report("Inside the pavers", check(-1676)); // pass
+    ctx.report("100 mm past the south edge", check(-1776)); // fail, 0.30 m² uncovered
+    ctx.report("With a planned border", check(-1776, [strip(-1776, -1676)])); // pass
+  },
+});
+```
+
+</details>
+
+## checks.confirmFloorFinishExclusion
+
+Attach an explicit exclusion or uncovered-strip confirmation bound to the confirmationDigest returned by checks.validateFloorFinishCoverage onto the script's emitted edit batch. Supply explicit exclusion polygons (covering the gap; optional persistExclusions: true saves them onto the target) or a non-empty reason. Any change to the target or proposed finish geometry invalidates the prior digest server-side.
+
+```ts
+confirmFloorFinishExclusion(ctx: ScriptContext, spec: FloorFinishExclusionConfirmationSpec): { readonly targetId: string; readonly digest: string }
+```
+
+Topics: confirm floor finish exclusion, intentional exclusion, coverage confirmation, confirmation digest, excluded strip, floor finish guard, floor_finish
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Run with npm run example -- floor-finish-coverage --showcase
+ * Showcase A-101 has a saved limestone paver apron on Level 1. Its southern
+ * edge is at -1676 mm. Check a 3 m by 1 m strip specified independently.
+ * On an empty model the finish is missing, so the result is not_verified.
+ */
+import { checks, defineScript, units } from "@permitzip/bim-script";
+
+const point = (x: number, y: number) => ({ x: units.mm(x), y: units.mm(y) });
+const strip = (south: number, north: number) => [
+  point(6000, south), point(9000, south), point(9000, north), point(6000, north),
+];
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, ids: ["slab-l1-apron"] },
+  parameters: {},
+  run(ctx) {
+    const check = (south: number, exclusions: ReturnType<typeof strip>[] = []) =>
+      checks.floorFinishCoverage(ctx, {
+        target: { zone: { levelId: "L1", outline: strip(south, south + 1000) } },
+        finishIds: ["slab-l1-apron"],
+        exclusions,
+        tolerance: units.of("area", 1, "mm2"),
+      });
+    ctx.report("Inside the pavers", check(-1676)); // pass
+    ctx.report("100 mm past the south edge", check(-1776)); // fail, 0.30 m² uncovered
+    ctx.report("With a planned border", check(-1776, [strip(-1776, -1676)])); // pass
+  },
+});
+```
+
+</details>
+
+## checks.floorFinishCoverageTargets
+
+List all opted-in floor-finish coverage targets configured on the model (target room/zone, phaseId, finishIds, permanent exclusions, and tolerance).
+
+```ts
+floorFinishCoverageTargets(ctx: ScriptContext): readonly ConfiguredFloorFinishCoverageTarget[]
+```
+
+Topics: list floor finish coverage targets, configured coverage targets, floor finish guard, floor_finish
 
 <details><summary>Example script</summary>
 

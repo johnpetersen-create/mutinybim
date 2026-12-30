@@ -9,6 +9,7 @@ import { zoningEnvelope, type CivilZoningEnvelope, type CivilZoningEnvelopeSpec 
 import { PLANT_LIST_OPTIONS, type CivilPlantList, type CivilPlantListSpec } from "./civil-plant-list";
 import { SLOPE_TIE_IN_OPTIONS, type CivilSlopeTieIn, type CivilSlopeTieInSpec, type SlopeTieIn } from "./civil-slope-tie-in";
 import { plantingLayout, type CivilPlantingLayout, type CivilPlantingLayoutSpec } from "./civil-planting";
+import { mulchFor, plantingAlong, type CivilMulch, type CivilMulchSpec, type CivilPlantingAlong, type CivilPlantingAlongSpec } from "./civil-planting-path";
 import { documents } from "./kit-documents";
 import { routes } from "./kit-routes";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
@@ -2666,6 +2667,24 @@ export const civil = {
       plantTypes: new Set(PLANT_SPECIES.map((s) => SITE_PART_TYPE[s])),
       plant: (plant, height) => placePlant(ctx, "civil.plantingLayout", plant, height),
     });
+  },
+
+  /**
+   * Plants beside a path at a set spacing, on one side or both, standing on the level or on a surface such as the ground.
+   * By default it only returns the places; `create: true` plants them. A place with no ground under it, in an exclusion,
+   * or where a bend brings the path or the last plant too close, is reported and left empty. Run it again and nothing is
+   * planted twice. If someone has moved one of its plants, or the path or ground has changed under them, it refuses.
+   */
+  plantingAlong(ctx: ScriptContext, spec: CivilPlantingAlongSpec): CivilPlantingAlong {
+    return plantingAlong(ctx, spec, {
+      typeId: (plant) => plantDefinition("civil.plantingAlong", plant).type,
+      plantTypes: new Set(PLANT_SPECIES.map((s) => SITE_PART_TYPE[s])),
+      plant: (plant, height) => placePlant(ctx, "civil.plantingAlong", plant, height),
+    });
+  },
+  /** How much mulch beds take at the depth you give: plan area, less a slab's holes, times depth. Changes nothing. */
+  mulch(ctx: ScriptContext, spec: CivilMulchSpec): CivilMulch {
+    return mulchFor(ctx, spec);
   },
 
   /** Places a built-in amenity: a sling chaise lounge, a 9 ft market umbrella (`open: false` furls it), a 10 ft freestanding cabana, or a round fire pit inside a curved bench (open toward −Y; its fire glows). */

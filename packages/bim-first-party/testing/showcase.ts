@@ -1,5 +1,5 @@
 import { copyOfShowcase } from "@permitzip/bim-first-party/seed";
-import { commandSchema, executeCommand, withUpgradePolicy, type ModelState } from "@permitzip/bim-kernel";
+import { buildSheetSceneFor, commandSchema, executeCommand, UNDERLAY_VECTORS_KIND, underlayVectorsIdOf, withUpgradePolicy, type ModelState } from "@permitzip/bim-kernel";
 
 /** Construct the full campus once per suite, in a hook rather than inside a
  * test's timeout. Each call is a detached copy (copyOfShowcase), so every host
@@ -22,7 +22,16 @@ export function cutTo(model: ModelState, ids: readonly string[]): ModelState {
       if (Object.hasOwn(model.elements, value)) kept.add(value);
     } else if (value && typeof value === "object") Object.values(value).forEach(keepNamed);
   };
-  for (const id of kept) keepNamed(model.elements[id]); // a Set's loop also visits what it gains
+  // A Set's loop also visits what it gains. Linked drawing keys are derived
+  // from digests, so the id itself never appears in the drawing's fields.
+  for (const id of kept) {
+    const el = model.elements[id];
+    if (el?.kind === "drawing_underlay") {
+      const vectorsId = underlayVectorsIdOf(el);
+      if (vectorsId) kept.add(vectorsId);
+    }
+    if (String(el?.kind) !== UNDERLAY_VECTORS_KIND) keepNamed(el);
+  }
   return {
     ...model,
     elements: Object.fromEntries(Object.entries(model.elements).filter(([id]) => kept.has(id))),
@@ -41,4 +50,12 @@ export function guestStudy(modelId: string, groupId: string, ...alsoShow: string
   })));
   if (!result.ok) throw new Error(result.error.message);
   return result.model;
+}
+
+/** The schedules and notes on a sheet that run over one another. The sheet proof compares their words, not their frames, and a frame drawn over a title hides it. */
+export function blocksOver(model: ModelState, sheetId: string): string[] {
+  const boxes = Object.entries(buildSheetSceneFor(model, sheetId, { projectName: "Showcase" }).itemBounds ?? {});
+  return boxes.flatMap(([a, p], i) => boxes.slice(i + 1).flatMap(([b, q]) => (
+    Math.min(p.x + p.w, q.x + q.w) - Math.max(p.x, q.x) > 0.1 && Math.min(p.y + p.h, q.y + q.h) - Math.max(p.y, q.y) > 0.1 ? [`${a} and ${b}`] : []
+  )));
 }

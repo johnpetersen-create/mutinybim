@@ -12,7 +12,7 @@
  * for a discipline never hides an object nobody could place.
  *
  * The script counts the linked objects of each discipline, then lists the
- * plumbing ones with what the file said of them. Showcase sheet G-949 shows a
+ * plumbing ones with what the file said of them. Showcase sheet G-964 shows a
  * small services file read this way. With no linked IFC it says so and stops.
  */
 import { defineScript } from "@permitzip/bim-script";

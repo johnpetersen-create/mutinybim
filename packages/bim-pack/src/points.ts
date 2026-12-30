@@ -56,7 +56,7 @@ import { EXPORT_TARGET_POINT, IMPORT_SOURCE_POINT, exportTargetRowProblems, impo
 import { UNIT_KIND_POINT, unitKindRowProblems } from "@permitzip/bim-units/kinds";
 import { LOAD_SECTION_POINT, loadSectionRowProblems } from "@permitzip/bim-kernel";
 import { CATALOG_ENTRY_POINT, DIAGRAM_LAYOUT_POINT, FITTING_FAMILY_POINT, VIEW_GRAPHICS_POINT, catalogEntryRowProblems, diagramLayoutRowProblems, fittingFamilyRowProblems, viewGraphicsRowProblems } from "@permitzip/bim-kernel";
-import { GRAPHICS_PROFILE_POINT, graphicsProfileRowProblems } from "@permitzip/bim-kernel";
+import { GRAPHICS_PROFILE_POINT, GRAPHIC_STYLE_PRESET_POINT, graphicStylePresetRowProblems, graphicsProfileRowProblems } from "@permitzip/bim-kernel";
 import { RATING_KIND_POINT, ROUTE_CONSTRAINT_POINT, ratingKindRowProblems, routeConstraintRowProblems } from "@permitzip/bim-kernel/rated-routes";
 import { CALC_SHEET_POINT, calcSheetRowProblems } from "@permitzip/bim-kernel/calc-sheets";
 import { CLASS_PLAN_GRAPHICS_POINT, PART_BEHAVIOR_POINT, classPlanGraphicsRowProblems, partBehaviorRowProblems } from "@permitzip/bim-kernel";
@@ -67,7 +67,7 @@ import { CLASS_CLEARANCES_POINT, classClearancesRowProblems } from "@permitzip/b
 import { ELEMENT_COMPLETION_POINT, STARTER_ELEMENT_TYPE_POINT, elementCompletionRowProblems, starterElementTypeRowProblems } from "@permitzip/bim-kernel";
 import { LINKED_PLAN_DISPLAY_POINT, linkedPlanDisplayRowProblems } from "@permitzip/bim-kernel";
 import { LINKED_REFERENCE_POINT, linkedReferenceRowProblems } from "@permitzip/bim-kernel";
-import { SURFACE_FACE_POINT, surfaceFaceRowProblems, MATERIAL_POINT, materialRowProblems, MATERIAL_LAYER_SET_POINT, materialLayerSetRowProblems, VISUAL_ASSET_POINT, visualAssetRowProblems, PART_VISUAL_POINT, partVisualRowProblems, DETAIL_ASSEMBLY_POINT, COMPONENT_FORM_POINT, componentFormRowProblems, WALK_WORD_POINT, walkWordRowProblems, USABLE_SOURCE_POINT, usableSourceRowProblems, PLAY_VALUES_POINT, playValuesRowProblems, LAMP_SOURCE_POINT, lampSourceRowProblems, EFFECT_SOURCE_POINT, effectSourceRowProblems } from "@permitzip/bim-kernel";
+import { SURFACE_COVERAGE_SLAB_CLASS_POINT, SURFACE_FACE_POINT, surfaceFaceRowProblems, MATERIAL_POINT, materialRowProblems, MATERIAL_LAYER_SET_POINT, materialLayerSetRowProblems, VISUAL_ASSET_POINT, visualAssetRowProblems, PART_VISUAL_POINT, partVisualRowProblems, DETAIL_ASSEMBLY_POINT, COMPONENT_FORM_POINT, componentFormRowProblems, WALK_WORD_POINT, walkWordRowProblems, USABLE_SOURCE_POINT, usableSourceRowProblems, PLAY_VALUES_POINT, playValuesRowProblems, LAMP_SOURCE_POINT, lampSourceRowProblems, EFFECT_SOURCE_POINT, effectSourceRowProblems } from "@permitzip/bim-kernel";
 import { BOUNDING_ELEMENT_POINT, CONNECTION_FIELD_POINT, CONNECTOR_FACE_POINT, DATUM_POINT, GRAVITY_OUTFALL_POINT, HOST_VOID_POINT, IFC_RELATION_POINT, LINE_JOIN_POINT, boundingElementRowProblems, connectionFieldRowProblems, connectorFaceRowProblems, datumRowProblems, gravityOutfallRowProblems, hostVoidRowProblems, ifcRelationRowProblems, lineJoinRowProblems } from "@permitzip/bim-kernel";
 import { DESIGN_LIMIT_DEFAULT_POINT, DESIGN_LIMIT_MEASURE_POINT, designLimitMeasureProblems, designLimitProblems } from "@permitzip/bim-kernel/policy";
 import { INTAKE_COLUMN_POINT, intakeColumnRowProblems } from "@permitzip/bim-kernel/intake";
@@ -418,6 +418,7 @@ export const KNOWN_POINTS: readonly KnownPoint[] = [
   known(DIAGRAM_LAYOUT_POINT, (items) => diagramLayoutRowProblems(items), null),
   known(VIEW_GRAPHICS_POINT, (items) => viewGraphicsRowProblems(items), null),
   known(GRAPHICS_PROFILE_POINT, (items) => graphicsProfileRowProblems(items), null),
+  known(GRAPHIC_STYLE_PRESET_POINT, (items) => graphicStylePresetRowProblems(items), null),
   known(RATING_KIND_POINT, (items) => ratingKindRowProblems(items), null),
   known(ROUTE_CONSTRAINT_POINT, (items) => routeConstraintRowProblems(items), null),
   known(PART_BEHAVIOR_POINT, (items) => partBehaviorRowProblems(items), null),
@@ -455,6 +456,10 @@ export const KNOWN_POINTS: readonly KnownPoint[] = [
   known(LINKED_REFERENCE_POINT, (items) => linkedReferenceRowProblems(items), null),
   // Wall tops and bases bound to surfaces: the faces a kind offers (slab, ceiling, an add-on's roof).
   known(SURFACE_FACE_POINT, (items) => surfaceFaceRowProblems(items), null),
+  // Plan surface coverage checks: slab classes accepted as finish pieces (`kernel.surface_coverage_slab_class` v1).
+  known(SURFACE_COVERAGE_SLAB_CLASS_POINT, (items) => items.flatMap((row, i) => (
+    typeof row.classId === "string" && row.classId.trim().length > 0 ? [] : [`surface coverage slab class row ${i} must provide a non-empty classId`]
+  )), null),
   // Shared materials (`kernel.material` v1): 2D cut/surface poché and 3D appearance.
   known(MATERIAL_POINT, (items) => materialRowProblems(items), null),
   // Shared multi-layer assemblies (`kernel.material_layer_set` v1): 3D per-face finishes, thermal R/U-value, 2D cuts, takeoff.

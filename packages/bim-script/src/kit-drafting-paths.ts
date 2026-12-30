@@ -1,4 +1,4 @@
-import { elementsOfKind, lengthLabelText, paperTextWidth, unitSystemOf, type LengthLabel, type ModelState } from "@permitzip/bim-kernel";
+import { elementsOfKind, graphicsProfileOf, type GraphicsElevationMark, graphicStylePresets, layoutNote, lengthLabelText, paperTextWidth, unitSystemOf, type LengthLabel, type ModelState, type NoteRun } from "@permitzip/bim-kernel";
 import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import type { DraftArcSpec, DraftCircleSpec, DraftGroupSpec, DraftLineSpec, DraftNoteSpec, DraftPoint, DraftRegionSpec, DraftStyleSpec } from "./kit-drafting";
@@ -115,16 +115,22 @@ export interface DraftElevationMarkerSpec extends Appearance {
   readonly elevation?: Measure;
   /** Or a model level, by id or name: its elevation is read from the model. */
   readonly level?: string;
+  /** Words in place of an elevation this drawing doesn't set, for example "REF. CIVIL" or "REF. ARCH". */
+  readonly valueText?: string;
   /** Text before the elevation (`T.O. CONC.`, `F.F.`). No wording is supplied. */
   readonly label?: string;
-  readonly glyph: "triangle" | "target";
+  /**
+   * Required without a graphics profile. On a profiled view leave it, `size` and `textHeight` out: the marker is the
+   * profile's datum (a quartered circle at the far end of the level line). Stating one overrides the profile.
+   */
+  readonly glyph?: "triangle" | "target";
   readonly side?: "left" | "right";
-  /** A reference line from `at` toward `side`, in the view's model length. */
+  /** A reference line from `at` toward `side`, in the view's model length. On a profiled view, how far out the symbol stands. */
   readonly lineLength?: Measure;
   /** The glyph's size on the sheet. */
-  readonly size: Measure;
+  readonly size?: Measure;
   /** Text height on the sheet. */
-  readonly textHeight: Measure;
+  readonly textHeight?: Measure;
   readonly group?: string;
   readonly id?: string;
 }
@@ -141,7 +147,7 @@ const REPEAT_KEYS = knownOptionKeys<DraftRepeatSpec>({ count: true, spacing: tru
 const DISTRIBUTE_KEYS = knownOptionKeys<DraftDistributeSpec>({ ...ITEM_KEYS, path: true, diameter: true, sides: true, count: true, spacing: true, align: true });
 const BELOW_KEYS = knownOptionKeys<DraftRegionBelowSpec>({ ...ITEM_KEYS, path: true, depth: true, hatch: true, fillColour: true, boundary: true });
 const MARKER_KEYS = knownOptionKeys<DraftElevationMarkerSpec>({
-  ...ITEM_KEYS, at: true, elevation: true, level: true, label: true, glyph: true, side: true, lineLength: true, size: true, textHeight: true,
+  ...ITEM_KEYS, at: true, elevation: true, level: true, valueText: true, label: true, glyph: true, side: true, lineLength: true, size: true, textHeight: true,
 });
 
 export interface DraftPlaced {
@@ -312,54 +318,83 @@ function levelElevation(model: ModelState, ref: string, caller: string): number 
  */
 export function elevationMarker(d: DraftingEmit, ctx: ScriptContext, spec: DraftElevationMarkerSpec, caller = "drafting.elevationMarker"): DraftPlaced {
   assertKnownOptions(spec, MARKER_KEYS, caller);
-  if ((spec.elevation === undefined) === (spec.level === undefined)) throw new ScriptRunError(`${caller}: state the elevation (elevation: units.ft(…)) or name a level (level: "Level 1"), not both and not neither. It is never read from the marker's position.`);
-  if (spec.glyph !== "triangle" && spec.glyph !== "target") throw new ScriptRunError(`${caller}: glyph is "triangle" or "target".`);
+  if ([spec.elevation, spec.level, spec.valueText].filter((v) => v !== undefined).length !== 1) throw new ScriptRunError(`${caller}: give one of elevation (units.ft(…)), level ("Level 1") or valueText ("REF. CIVIL"), not both and not neither. It is never read from the marker's position.`);
+  const words = spec.valueText?.trim();
+  if (words === "") throw new ScriptRunError(`${caller}: valueText is empty.`);
+  if (spec.glyph !== undefined && spec.glyph !== "triangle" && spec.glyph !== "target") throw new ScriptRunError(`${caller}: glyph is "triangle" or "target".`);
   const side = spec.side ?? "right";
   if (side !== "left" && side !== "right") throw new ScriptRunError(`${caller}: side is "left" or "right".`);
   const at = pointMm(spec.at, `${caller} at`);
-  const { scale, system } = onWorking(ctx, caller, (model) => {
+  const { scale, system, mark } = onWorking(ctx, caller, (model) => {
     const owner = resolveDrawingOwner(ctx, model, spec.view, "exact");
-    return { scale: owner.kind === "view" ? (owner.props?.scale ?? 16) : 1, system: unitSystemOf(model) };
+    return { scale: owner.kind === "view" ? (owner.props?.scale ?? 16) : 1, system: unitSystemOf(model), mark: owner.kind === "view" ? graphicsProfileOf(model, owner)?.elevationMark : undefined };
   });
-  const elevationMm = spec.elevation !== undefined ? toMm(spec.elevation, `${caller} elevation`) : onWorking(ctx, caller, (model) => levelElevation(model, spec.level as string, caller));
+  const profiled = mark !== undefined;
+  if (!profiled && (spec.glyph === undefined || spec.size === undefined || spec.textHeight === undefined)) throw new ScriptRunError(`${caller}: give glyph, size and textHeight. Only a view with a graphics profile supplies them.`);
+  const elevationMm = words !== undefined ? 0 : spec.elevation !== undefined ? toMm(spec.elevation, `${caller} elevation`) : onWorking(ctx, caller, (model) => levelElevation(model, spec.level as string, caller));
   const dir = side === "right" ? 1 : -1;
-  const sizePaper = toMm(spec.size, `${caller} size`);
-  const textPaper = toMm(spec.textHeight, `${caller} textHeight`);
+  const sizePaper = spec.size ? toMm(spec.size, `${caller} size`) : (mark as GraphicsElevationMark).diameterMm;
+  const textPaper = spec.textHeight ? toMm(spec.textHeight, `${caller} textHeight`) : (mark as GraphicsElevationMark).textMm;
   if (!(sizePaper > 0 && textPaper > 0)) throw new ScriptRunError(`${caller}: size and textHeight must be more than zero.`);
   const s = sizePaper * scale;
   const group = spec.group ?? ctx.id("elev");
   const base = spec.id ?? group;
-  const look = appearance(spec);
+  // On a profiled view the marker is annotation linework, unless the author said how to draw it.
+  const annotation = profiled && spec.style === undefined && spec.lineStyle === undefined && spec.weight === undefined
+    ? graphicStylePresets().find((p) => p.lineRole === "annotation")?.id
+    : undefined;
+  const look = { ...appearance(spec), ...(annotation ? { style: annotation } : {}) };
   const items: string[] = [];
-  if (spec.lineLength) {
-    const length = toMm(spec.lineLength, `${caller} lineLength`);
-    if (!(length > 0)) throw new ScriptRunError(`${caller}: lineLength must be more than zero.`);
-    items.push(d.line(ctx, { view: spec.view, from: pt(at), to: pt({ x: at.x + dir * length, y: at.y }), ...look, group, id: `${base}-ref` }));
-  }
-  if (spec.glyph === "target") {
-    items.push(d.circle(ctx, { view: spec.view, center: pt(at), radius: mm(s / 2), ...look, group, id: `${base}-ring` }));
-    const quarter = (a0: number, a1: number): V2[] => [at, ...Array.from({ length: 9 }, (_, k) => { const a = ((a0 + ((a1 - a0) * k) / 8) * Math.PI) / 180; return { x: at.x + (s / 2) * Math.cos(a), y: at.y + (s / 2) * Math.sin(a) }; })];
-    for (const [k, [a0, a1]] of ([[0, 90], [180, 270]] as const).entries()) items.push(d.region(ctx, { view: spec.view, points: quarter(a0, a1).map(pt), hatch: "solid", grey: 0, boundary: false, group, id: `${base}-q${k}` }));
-    items.push(d.line(ctx, { view: spec.view, from: pt({ x: at.x - s * 0.7, y: at.y }), to: pt({ x: at.x + s * 0.7, y: at.y }), ...look, group, id: `${base}-h` }));
-    items.push(d.line(ctx, { view: spec.view, from: pt({ x: at.x, y: at.y - s * 0.7 }), to: pt({ x: at.x, y: at.y + s * 0.7 }), ...look, group, id: `${base}-v` }));
-  } else {
-    const tri: V2[] = [at, { x: at.x - s * 0.5, y: at.y + s * 0.87 }, { x: at.x + s * 0.5, y: at.y + s * 0.87 }, at];
-    for (let i = 0; i < 3; i++) items.push(d.line(ctx, { view: spec.view, from: pt(tri[i] as V2), to: pt(tri[i + 1] as V2), ...look, group, id: `${base}-tri${i}` }));
-    items.push(d.line(ctx, { view: spec.view, from: pt({ x: at.x - s * 0.9, y: at.y }), to: pt({ x: at.x + s * 0.9, y: at.y }), ...look, group, id: `${base}-tick` }));
-  }
   const lengthLabel: LengthLabel = {
     kind: "length", units: system, mm: Math.abs(elevationMm),
-    prefix: `${spec.label ? `${spec.label} ` : ""}EL. ${elevationMm < 0 ? "-" : ""}`, suffix: "",
+    // On a profiled view the description has its own line, over the level line.
+    prefix: profiled ? (elevationMm < 0 ? "-" : "") : `${spec.label ? `${spec.label} ` : ""}EL. ${elevationMm < 0 ? "-" : ""}`, suffix: "",
   };
-  const text = lengthLabelText(lengthLabel);
-  const other = lengthLabelText(lengthLabel, system === "metric" ? "imperial" : "metric");
-  const noteWidth = Math.max(paperTextWidth(text, textPaper), paperTextWidth(other, textPaper), 12);
+  // Words stand as typed: no prefix, and nothing for the project's units to convert.
+  const text = words === undefined ? lengthLabelText(lengthLabel) : !profiled && spec.label ? `${spec.label} ${words}` : words;
+  const other = words === undefined ? lengthLabelText(lengthLabel, system === "metric" ? "imperial" : "metric") : text;
+  const description = profiled ? spec.label : undefined;
+  const noteWidth = Math.max(paperTextWidth(text, textPaper), paperTextWidth(other, textPaper), description ? paperTextWidth(description, textPaper) : 0, 12);
   const gap = s * 0.9 + textPaper * scale * 0.6;
-  const left = side === "right" ? at.x + gap : at.x - gap - noteWidth * scale;
-  const noteId = d.note(ctx, {
-    view: spec.view, at: pt({ x: left, y: at.y + textPaper * scale * 0.9 }), width: mm(noteWidth), textHeight: mm(textPaper),
-    paragraphs: [{ runs: [{ text, lengthLabel }], align: side === "right" ? "left" : "right" }],
+  const length = spec.lineLength ? toMm(spec.lineLength, `${caller} lineLength`) : undefined;
+  if (length !== undefined && !(length > 0)) throw new ScriptRunError(`${caller}: lineLength must be more than zero.`);
+  // A profiled datum's words end short of its symbol, at the far end of the line, which runs under all of them.
+  const widest = Math.max(paperTextWidth(text, textPaper), description ? paperTextWidth(description, textPaper) : 0);
+  const symbol = mark ? { x: at.x + dir * Math.max(length ?? 0, (mark.clearanceMm + widest + mark.textGapMm + 1) * scale + s / 2), y: at.y } : at;
+  const glyph = spec.glyph ?? "target";
+  if (mark) items.push(d.line(ctx, { view: spec.view, from: pt({ x: at.x + dir * mark.clearanceMm * scale, y: at.y }), to: pt({ x: symbol.x - (glyph === "target" ? (dir * s) / 2 : 0), y: at.y }), ...look, group, id: `${base}-ref` }));
+  else if (length !== undefined) items.push(d.line(ctx, { view: spec.view, from: pt(at), to: pt({ x: at.x + dir * length, y: at.y }), ...look, group, id: `${base}-ref` }));
+  if (glyph === "target") {
+    const c = symbol;
+    items.push(d.circle(ctx, { view: spec.view, center: pt(c), radius: mm(s / 2), ...look, group, id: `${base}-ring` }));
+    const quarter = (a0: number, a1: number): V2[] => [c, ...Array.from({ length: 9 }, (_, k) => { const a = ((a0 + ((a1 - a0) * k) / 8) * Math.PI) / 180; return { x: c.x + (s / 2) * Math.cos(a), y: c.y + (s / 2) * Math.sin(a) }; })];
+    for (const [k, [a0, a1]] of ([[0, 90], [180, 270]] as const).entries()) items.push(d.region(ctx, { view: spec.view, points: quarter(a0, a1).map(pt), hatch: "solid", grey: 0, boundary: false, group, id: `${base}-q${k}` }));
+    if (!mark) {
+      items.push(d.line(ctx, { view: spec.view, from: pt({ x: at.x - s * 0.7, y: at.y }), to: pt({ x: at.x + s * 0.7, y: at.y }), ...look, group, id: `${base}-h` }));
+      items.push(d.line(ctx, { view: spec.view, from: pt({ x: at.x, y: at.y - s * 0.7 }), to: pt({ x: at.x, y: at.y + s * 0.7 }), ...look, group, id: `${base}-v` }));
+    }
+  } else {
+    const c = symbol;
+    const tri: V2[] = [c, { x: c.x - s * 0.5, y: c.y + s * 0.87 }, { x: c.x + s * 0.5, y: c.y + s * 0.87 }, c];
+    for (let i = 0; i < 3; i++) items.push(d.line(ctx, { view: spec.view, from: pt(tri[i] as V2), to: pt(tri[i + 1] as V2), ...look, group, id: `${base}-tri${i}` }));
+    if (!mark) items.push(d.line(ctx, { view: spec.view, from: pt({ x: at.x - s * 0.9, y: at.y }), to: pt({ x: at.x + s * 0.9, y: at.y }), ...look, group, id: `${base}-tick` }));
+  }
+  // Where the words end (right-facing) or start (left-facing).
+  const edge = mark ? symbol.x - dir * (s / 2 + mark.textGapMm * scale) : at.x + dir * gap;
+  const left = (side === "right") === !mark ? edge : edge - noteWidth * scale;
+  const align = (side === "right") === !mark ? "left" as const : "right" as const;
+  const write = (run: NoteRun, top: number): string => d.note(ctx, {
+    view: spec.view, at: pt({ x: left, y: top }), width: mm(noteWidth), textHeight: mm(textPaper), paragraphs: [{ runs: [run], align }],
+    // A profiled marker's words sit against its level line, which an opaque background would paint over.
+    ...(profiled ? { mask: false } : {}),
   });
+  if (description) {
+    const above = layoutNote([{ runs: [{ text: description }] }], { width: noteWidth, height: null, size: textPaper }).height;
+    const descriptionId = write({ text: description }, at.y + (above + (mark as GraphicsElevationMark).lineGapMm - textPaper * 0.3) * scale);
+    d.group(ctx, { view: spec.view, items: [descriptionId], group });
+    items.push(descriptionId);
+  }
+  const noteId = write(words === undefined ? { text, lengthLabel } : { text }, at.y + (mark ? -(mark.lineGapMm - textPaper * 0.1) : textPaper * 0.9) * scale);
   d.group(ctx, { view: spec.view, items: [noteId], group });
   items.push(noteId);
   return { group, items };

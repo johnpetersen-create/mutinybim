@@ -34,7 +34,7 @@ async function fullyServingHub(): Promise<SyncHub> {
   const registry = new InMemoryBranchRegistry();
   const branches: Required<BranchServiceOptions> = {
     modelId: model.modelId, registry, history: storeHistory(store), main: storeHistory(store), branch: null, rebaseReparents: true,
-    head: () => sequencer.head(), mainHead: () => sequencer.head(), historyOfBranch: unused, rebase: unused, mergeInto: { line: unused, decided: unused, land: unused },
+    head: () => sequencer.head(), mainHead: () => sequencer.head(), historyOfBranch: unused, rebase: unused, mergeInto: { line: unused, decided: unused, land: unused }, reopenReview: unused,
   };
   const lineages: Required<LineageServiceOptions> = {
     baseModelId: model.modelId, lineageId: "main", store: registry, acts: new InMemoryLineageActs(), line: unused, lander: unused, upgradePolicy: unused, now: unused,

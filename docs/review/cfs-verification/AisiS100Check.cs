@@ -47,6 +47,8 @@ foreach (var row in file.RootElement.GetProperty("sections").EnumerateObject())
         {
             Web(name, b, m => G.AvailableCSectionWebCripplingStrengthPn(t, fy, 90, R, b, h, on, at, m));
             if (name.EndsWith("one-flange")) Web("built-up " + name, b, m => G.AvailableBuiltUpSectionWebCripplingStrengthPn(t, fy, R, b, h, on, at, m));
+            // Table G5-1 gives loads on both flanges only for flanges that aren't fastened to the support.
+            else Web("built-up " + name, b, m => G.AvailableBuiltUpSectionWebCripplingStrengthPn(t, fy, R, b, h, G.SupportAndFlangeConditions.UnfastenedStiffenedOrPartiallyStiffenedFlanges, at, m));
         }
         Web("loose end-one-flange", b, m => G.AvailableCSectionWebCripplingStrengthPn(t, fy, 90, R, b, h, G.SupportAndFlangeConditions.UnfastenedStiffenedOrPartiallyStiffenedFlanges, G.LoadCases.OneFlangeLoadingOrReactionEnd, m));
     }

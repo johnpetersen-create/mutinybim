@@ -2,7 +2,7 @@
 /** @jest-environment node */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { SERVER_FEATURES } from "@permitzip/bim-sync";
-import { defineScript, routes, runScript, sliceModel, structural, units, type SliceModelOptions } from "../src";
+import { checks, defineScript, routes, runScript, sliceModel, structural, units, type SliceModelOptions } from "../src";
 import { twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
 
 installFirstPartyAddOns();
@@ -55,4 +55,32 @@ it.each([
 
 it("still finds the clear conduit when the remote column is the whole link", async () => {
   expect(await checkRoutes({ linkedSources: [source] })).toMatchObject({ status: "found", count: 1 });
+});
+
+it("reports incomplete linked coverage even when there are no clashes", async () => {
+  const script = defineScript({
+    kind: "layout", reads: { all: true, linked: true }, parameters: {},
+    run(ctx) {
+      for (const includeLinked of [true, false]) {
+        const report = checks.clashReport(ctx, { types: ["hard"], scope: "all", detail: "summary", includeLinked });
+        expect(report.total).toBe(0);
+        ctx.report(String(includeLinked), report.warning ?? "");
+      }
+      for (const includeLinked of [false, true, true]) {
+        expect(checks.clashes(ctx, { types: ["hard"], scope: "all", includeLinked })).toEqual([]);
+      }
+    },
+  });
+  const model = twoLevels().head;
+  const warnings = async (options: SliceModelOptions) => {
+    const slice = sliceModel(model, script.manifest.reads, [], SERVER_FEATURES, {}, options);
+    const result = await runScript(script, { slice, values: {}, scriptHash: "linked-summary" });
+    return result.report?.map(item => item.value);
+  };
+  expect(await warnings({ linkedSources: [source] })).toEqual(["", ""]);
+  const incomplete = expect.stringMatching(/incomplete/i);
+  expect(await warnings({ linkedSources: [{ ...source, partlyRead: true }] })).toEqual([incomplete, "", incomplete]);
+  expect(await warnings({ linkedIncomplete: true })).toEqual([incomplete, "", incomplete]);
+  const missing = expect.stringMatching(/Missing shell/);
+  expect(await warnings({ linkedUnread: ["Missing shell"] })).toEqual([missing, "", missing]);
 });

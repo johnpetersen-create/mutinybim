@@ -18,6 +18,7 @@ import { projectAssetRecordRefs } from "../materials/record-refs";
 import { networkOf } from "../network";
 import { addonSetupId, setupIdsNeeded, turnsOnSetup } from "../organization/setup";
 import { meshFileIdsOf } from "../part-model/mesh-file";
+import { underlayVectorsIdOf } from "../spaces/underlay-vectors";
 import { linksOf } from "../routing/geometry";
 import { routingNeighbours } from "../routing/validate";
 import { isLiveElement } from "../store";
@@ -136,6 +137,10 @@ export function mergeReferencedIds(el: BimElement): ElementId[] {
   if (el.partition?.level) out.add(asElementId(el.partition.level));
   for (const id of projectAssetRecordRefs(el)) out.add(id);
   if (el.kind === "part_type") for (const id of meshFileIdsOf(el.definition)) out.add(id);
+  if (el.kind === "drawing_underlay") {
+    const vecId = underlayVectorsIdOf(el);
+    if (vecId) out.add(vecId);
+  }
   out.delete(el.id);
   return [...out];
 }

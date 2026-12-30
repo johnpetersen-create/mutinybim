@@ -1,0 +1,55 @@
+// SPDX-License-Identifier: Apache-2.0
+import assert from "node:assert/strict";
+import test from "node:test";
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { currentCase, localStudy, terminalReview } from "./room-review.mjs";
+
+function fixture(t) {
+  const dir = mkdtempSync(join(tmpdir(),"room-review-test-"));
+  t.after(() => rmSync(dir,{recursive:true,force:true}));
+  const file = join(dir,"current.json");
+  const plan = join(dir,"request.json");
+  const data = {
+    model:{modelId:"alpha",revision:4,settings:{},elements:{room:{id:"room",kind:"space"}},connections:[]},
+    source:{modelId:"alpha",revision:4,spaceId:"room",caseId:"summer",zone:"Study"},
+    epJSON:{Zone:{Study:{}}},
+  };
+  const save = () => writeFileSync(file,JSON.stringify(data));
+  save();
+  return {file,plan,data,save};
+}
+
+test("read the host's current binding again and refuse a changed model or zone",t => {
+  const {file,data,save} = fixture(t);
+  assert.equal(currentCase(file).caseId,"summer");
+  for (const changes of [{modelId:"beta"},{spaceId:"other"},{revision:5},{zone:"East"}]) {
+    const original = data.source;
+    data.source = {...original,...changes};
+    save();
+    assert.throws(() => currentCase(file));
+    data.source = original;
+  }
+  data.epJSON.Zone.other = {};
+  save();
+  assert.throws(() => currentCase(file));
+});
+
+test("reject missing, damaged, linked or oversized exports and script approval fields",async t => {
+  const {file,plan} = fixture(t);
+  await assert.rejects(localStudy(plan,file));
+  writeFileSync(plan,JSON.stringify({approved:true,weather:"case.epw"}));
+  await assert.rejects(localStudy(plan,file));
+  writeFileSync(plan," ".repeat(16_385));
+  await assert.rejects(localStudy(plan,file));
+  writeFileSync(file,"{");
+  assert.throws(() => currentCase(file));
+  const link = file+".link";
+  symlinkSync(plan,link);
+  assert.throws(() => currentCase(link));
+});
+
+test("a pipeline cannot approve a local study",{skip:!!process.stdin.isTTY},async () => {
+  await assert.rejects(terminalReview({},new AbortController().signal),/terminal/);
+});

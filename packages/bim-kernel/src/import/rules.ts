@@ -82,6 +82,8 @@ import { FOOT_CUTS, MESH_GEOMETRY, OUTLINE_WITH_HOLES, TOP_CUTS, UNCLASSED_OPTIO
 const fail = (reason: string): ImportRuleResult => ({ ok: false, reason });
 
 const nameOf = (p: ImportProduct): string => p.name?.trim() || p.tag?.trim() || p.sourceId;
+/** What a type with no name is called here. IFC wants a name on every type, and the exporter writes this one too. */
+const UNNAMED_TYPE = "Unnamed type";
 const typeNameOf = (p: ImportProduct, fallback: string): string => (p.typeName?.trim() || p.objectType?.trim() || fallback).slice(0, 200);
 /** To 0.1 mm; a rounded-away negative reads 0, never -0. */
 const round = (n: number): number => Math.round(n * 10) / 10 + 0;
@@ -1216,12 +1218,13 @@ function convertLine(p: ImportProduct, ctx: ImportRuleContext, level: Level): Im
   // Pushed straight up, a beam is its plan footprint (a flat strip) when that is longer than the push: it lies along it.
   const along = straightSweep(p.geometry);
   const sweep = along && Math.abs(along.end.z - along.start.z) > 1 ? (lyingSweep(p.geometry) ?? along) : along;
-  // A four-corner polygon can also be a real section in its own right.
-  // Keep its frame when the file supplies the member axis and class,
-  // even when the class has no catalogue entry for a rectangular bar.
+  // A four-corner polygon can also be a real section in its own right (a spandrel or rectangular
+  // precast beam, or a classed bar): keep its frame through beamOutline when it is a catalogue
+  // profile or when the file supplies the member axis and class.
+  const arbitraryProfile = !p.geometry.extrusions[0]?.rectangle && !p.geometry.extrusions[0]?.circle;
   const explicit = sweep?.upright && p.statedClassId && p.lineFace && !p.catalogueProfile &&
-    !p.geometry.extrusions[0]?.rectangle && Math.abs(sweep.end.z - sweep.start.z) <= 0.01;
-  const own = !sweep || explicit ? beamOutline(p) : null;
+    arbitraryProfile && Math.abs(sweep.end.z - sweep.start.z) <= 0.01;
+  const own = !sweep || explicit || (p.catalogueProfile && arbitraryProfile) ? beamOutline(p) : null;
   if (!own && !sweep && p.geometry.unread) return fail(`its shape is ${p.geometry.unread}`);
   if (own && "reason" in own) return fail(own.reason);
   if (p.catalogueProfile && !own) return fail(CATALOGUE_MISMATCH);
@@ -1239,8 +1242,9 @@ function convertLine(p: ImportProduct, ctx: ImportRuleContext, level: Level): Im
       ...(p.catalogueProfile ? {} : { sectionOutline: own.outline, ...(own.hole ? { sectionHole: own.hole } : {}) }),
       placement: { kind: "line", levelId: level.id, start: own.start, end: own.end, startOffsetMm: offset, endOffsetMm: offset, lateral: "center", vertical: face },
     };
-    if (p.catalogueProfile && !matchesCatalogueOutline(record, own.outline)) return fail(CATALOGUE_MISMATCH);
-    return landLevelBeam(p, ctx, level, own.depthMm, withNamedSectionChecked(record));
+    const classed = beamWithFileClass(p, ctx, record);
+    if (p.catalogueProfile && !matchesCatalogueOutline(classed, own.outline)) return fail(CATALOGUE_MISMATCH);
+    return landLevelBeam(p, ctx, level, own.depthMm, withNamedSectionChecked(classed));
   }
   if (incompleteMemberSection(p) || (!sweep && p.geometry.extrusions.length === 1)) return fail("its section isn't a solid rectangle or circle");
   if (!sweep) return fail("it isn't one straight piece with a constant section");
@@ -2815,8 +2819,8 @@ function pieceCorners(found: Exclude<ReturnType<typeof solidFromPiece>, string>)
   })));
 }
 
-/** Framing a generic model doesn't lay down: steel comes in as its own beams, columns and members. */
-const FRAMING = /^Ifc(Beam|Column|Member)(StandardCase)?$/i;
+/** Framing a generic model doesn't lay down: a beam or a column comes in as its own record. A member has none here. */
+const FRAMING = /^Ifc(Beam|Column)(StandardCase)?$/i;
 
 /**
  * A seat for an exact upright prism or cylinder read from its shape (`prismFromEvidence`): at the middle of the bottom
@@ -3307,7 +3311,10 @@ const part: ImportRuleDef = {
       return fail("a generic model cannot preserve its classification on export");
     }
     const centre = unclassed ? { x: 0, y: 0, z: size.z / 2 } : { x: length((seat.box.min.x + seat.box.max.x) / 2), y: length((seat.box.min.y + seat.box.max.y) / 2), z: length((seat.box.min.z + seat.box.max.z) / 2) };
-    const typeName = typeNameOf(p, nameOf(p));
+    // Its file gives it a type but no name for it: called that, never after whichever product came first, whose own name
+    // tells it apart from the file's other unnamed types (`familyName` below).
+    const unnamed = unclassed && p.typeId !== null && !p.typeName?.trim();
+    const typeName = unnamed ? UNNAMED_TYPE : typeNameOf(p, nameOf(p));
     // No class is homed on it: it keeps what the file says it is on its type, and its material where this model has it.
     const said = p.predefinedType && !/^(NOTDEFINED|USERDEFINED)?$/i.test(p.predefinedType) ? p.predefinedType.toUpperCase().slice(0, 80) : null;
     const kept = unclassed && p.partExportClass ? { entity: p.entity, exportClass: p.partExportClass, ...(said ? { predefinedType: said } : {}) } : null;
@@ -3321,7 +3328,7 @@ const part: ImportRuleDef = {
     const typeOf = (source: string, suffix: string) => (): PartTypeElement => {
       const definition: PartTypeDefinition = {
         // A type name may give only a rating. Preserve the family for class recognition.
-        familyName: p.typeFamily?.trim().slice(0, 200) || typeName,
+        familyName: p.typeFamily?.trim().slice(0, 200) || (unnamed ? nameOf(p).slice(0, 200) : typeName),
         typeName,
         category,
         typeParams: [...parameters.typeParams],

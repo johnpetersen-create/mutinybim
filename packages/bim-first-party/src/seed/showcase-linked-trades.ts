@@ -2,12 +2,12 @@
 import { disciplineLabel, linkedObjectDisciplines, systemsOfLinked, type Command, type LinkedSurfaceSource } from "@permitzip/bim-kernel";
 
 /**
- * G-949: whose work each object of a linked IFC is, as `ctx.model.linkedElements()` tells a script. The file is
+ * G-964: whose work each object of a linked IFC is, as `ctx.model.linkedElements()` tells a script. The file is
  * `scripts/bim/services.ifc`, linked where it puts itself. A linked file is not part of the model, so the sheet carries
  * the index the reader gives; `ifc-linked-owners.test.ts` in the hosted app reads the file and fails when they disagree.
  */
-const SHEET = "sheet-g949-linked-trades";
-const VIEW = "view-g949-linked-trades";
+const SHEET = "sheet-g964-linked-trades";
+const VIEW = "view-g964-linked-trades";
 
 /** The host's index of `scripts/bim/services.ifc`. */
 export const LINKED_SERVICES_SHOWCASE_SOURCE: LinkedSurfaceSource = {
@@ -53,7 +53,7 @@ export function showcaseLinkedTradeRows(source: LinkedSurfaceSource = LINKED_SER
   });
 }
 
-/** Sheet G-949: whose work each linked object is. */
+/** Sheet G-964: whose work each linked object is. */
 export function showcaseLinkedTradesSheet(): Command[] {
   const name = "Linked objects: whose work each one is";
   return [
@@ -77,14 +77,14 @@ export function showcaseLinkedTradesSheet(): Command[] {
         },
       },
     },
-    { type: "create_sheet", sheetId: SHEET, number: "G-949", name: "LINKED OBJECTS BY DISCIPLINE", discipline: "general", group: "General", sortOrder: 949, titleBlock: "ansi_b_mutinybim" },
+    { type: "create_sheet", sheetId: SHEET, number: "G-964", name: "LINKED OBJECTS BY DISCIPLINE", discipline: "general", group: "General", sortOrder: 964, titleBlock: "ansi_b_mutinybim" },
     {
-      type: "create_text_note", itemId: "note-g949-linked-trades", ownerId: SHEET, at: { x: 19, y: 21 }, width: 320, textSize: 2.5,
+      type: "create_text_note", itemId: "note-g964-linked-trades", ownerId: SHEET, at: { x: 19, y: 21 }, width: 320, textSize: 2.5,
       paragraphs: [
         { runs: [{ text: "WHOSE WORK EACH OBJECT OF A LINKED IFC (SERVICES.IFC) IS, READ FROM THE FILE.", bold: true }] },
         { runs: [{ text: "A script reads this with ctx.model.linkedElements(): disciplines on each object, and linkedElements({ discipline: \"plumbing\" }) for one discipline's objects. It goes by the object's IFC class, its type's class, its subtype and the systems it is in. A pipe in a cold water system is plumbing; a pipe in no system may be plumbing, mechanical or fire protection. The heating pipe's system is only in the properties Revit writes." }] },
       ],
     },
-    { type: "place_viewport", viewportId: "vp-g949-linked-trades", sheetId: SHEET, viewId: VIEW, center: { x: 181, y: 130 }, title: "none" },
+    { type: "place_viewport", viewportId: "vp-g964-linked-trades", sheetId: SHEET, viewId: VIEW, center: { x: 181, y: 130 }, title: "none" },
   ];
 }

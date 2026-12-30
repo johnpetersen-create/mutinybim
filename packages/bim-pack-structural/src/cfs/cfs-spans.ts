@@ -4,14 +4,17 @@ import { CheckList, type CfsCheck } from "./cfs-check";
 import { directBending, directInertia } from "./cfs-direct-strength";
 import { cfsHoleSchema, cfsMemberSchema, shapeOf } from "./cfs-member";
 import { keptByInputs } from "./cfs-kept";
-import { cfsFlats, type CfsShape } from "./cfs-section";
-import { CFS_E, serviceInertia, strongAxisBending, webCrippling, webShear, type CfsMaterial } from "./cfs-strength";
+import type { CfsShape } from "./cfs-section";
+import { CFS_E, cripplingCase, NEAR_WEBS, serviceInertia, strongAxisBending, webCrippling, webShear, type CfsMaterial, type CfsStrength } from "./cfs-strength";
+import { cfsStiffenerSchema, stiffenedBearing, type CfsStiffener } from "./cfs-stiffener";
 import { addBeams, most, solveBeams, type BeamPoint, type BeamResult } from "./plane-frame";
 
 /**
  * A joist, girt, stud or header that runs over more than two supports, or past
  * one: moments both ways, shear, the web at every support, moment with each of
- * them, uplift, and deflection.
+ * them, uplift, and deflection. The web is checked under each load that lands
+ * at a place on the flange too, and as pressed from both sides where that load
+ * is near a support.
  *
  * Reactions and moments come from a beam of one stiffness on rigid supports.
  * A live load is placed on every combination of spans, so the worst pattern is
@@ -20,7 +23,8 @@ import { addBeams, most, solveBeams, type BeamPoint, type BeamResult } from "./p
 
 const plus = z.number().finite().positive();
 const words = z.string().trim().min(3).max(300);
-const load = { steadyPlf: z.number().finite(), patternPlf: z.number().finite().nonnegative().default(0), points: z.array(z.strictObject({ atFt: z.number().finite().nonnegative(), loadLb: z.number().finite() })).max(20).default([]) };
+const place = { atFt: z.number().finite().nonnegative(), loadLb: z.number().finite() };
+const load = { steadyPlf: z.number().finite(), patternPlf: z.number().finite().nonnegative().default(0) };
 const member = cfsMemberSchema.shape;
 
 export const cfsSpansSchema = z.strictObject({
@@ -33,8 +37,17 @@ export const cfsSpansSchema = z.strictObject({
   bearingIn: z.union([plus, z.array(plus)]),
   /** Down is positive: load that is always there, load that may sit on any spans, and loads at a place from the left end. */
   ...load,
+  points: z.array(z.strictObject({
+    ...place,
+    /** How long the load bears on the flange, along the member, or "web" where it comes in through a connection to the web. */
+    bearingIn: z.union([plus, z.literal("web")]).optional(),
+    /** Clear from the nearest web hole to that bearing. */
+    holeClearIn: z.number().finite().nonnegative().optional(),
+  })).max(20).default([]),
+  /** Stiffeners fastened to the web, each where it is: at a support, counted from 1, or under a load at a place. */
+  stiffeners: z.array(cfsStiffenerSchema.extend({ support: z.number().int().min(1).max(8).optional(), atFt: z.number().finite().nonnegative().optional() }).refine((x) => (x.support === undefined) !== (x.atFt === undefined), "stands at a support or at a place, one of the two")).max(28).optional(),
   combination: words, loadSource: words,
-  service: z.strictObject({ ...load, spanOver: z.number().finite().min(60).max(1200), source: words }).optional(),
+  service: z.strictObject({ ...load, points: z.array(z.strictObject(place)).max(20).default([]), spanOver: z.number().finite().min(60).max(1200), source: words }).optional(),
   /** Between braces of the top flange and of the bottom one, or "held" where something holds that flange all along. */
   braces: z.strictObject({ topIn: z.union([plus, z.literal("held")]), bottomIn: z.union([plus, z.literal("held")]), source: words }),
   /** Whether the free end of an overhang is held against moving sideways and twisting. */
@@ -59,9 +72,12 @@ export interface CfsSpansResult {
   readonly patterns: number;
 }
 
-export interface CfsPointLoad { readonly atFt: number; readonly loadLb: number }
+/** `bearingIn`: along the flange, or "web" through a connection, or "deck" spread by the deck it stands on. */
+export interface CfsPointLoad { readonly atFt: number; readonly loadLb: number; readonly bearingIn?: number | "web" | "deck" | undefined; readonly holeClearIn?: number | undefined }
 export interface CfsStripLoad { readonly fromFt: number; readonly toFt: number; readonly steadyPlf: number; readonly patternPlf: number }
 export type CfsSpansParsed = z.output<typeof cfsSpansSchema>;
+/** The same for a framing system, whose loads can also come spread through the deck. */
+export type CfsBeamInput = Omit<CfsSpansParsed, "points"> & { readonly points: readonly CfsPointLoad[] };
 /**
  * The same beam as a floor or roof lays it: on one span or more, with loads that arrive at a place from the members
  * hung on it (a live part, that may be there or not), and with ends that hang in a connector, whose web bears on nothing.
@@ -76,6 +92,8 @@ export interface CfsFramedBeam {
   readonly upliftElsewhere?: boolean;
   /** Per support: true where a connector takes the reaction out of the web, so its crippling is not a check of this member. */
   readonly hung?: readonly boolean[];
+  /** One stiffener that stands at every support the member bears on and under every load on its flange. */
+  readonly stiffener?: CfsStiffener | undefined;
 }
 
 export function checkCfsSpans(i: CfsSpansParsed): CfsSpansResult | { refused: string } {
@@ -92,6 +110,18 @@ function gather(points: readonly BeamPoint[]): BeamPoint[] {
 }
 
 export interface CfsPlacedLoad { readonly steadyPlf: number; readonly patternPlf: number; readonly points: readonly CfsPointLoad[]; readonly patternPoints?: readonly CfsPointLoad[] | undefined; readonly strips?: readonly CfsStripLoad[] | undefined }
+
+/** Loads that press on the top flange at one place, most of them at once: kips on one member, how long they bear, and the hole nearest. */
+interface Pressed { readonly at: number; readonly load: number; readonly bearing: number | undefined; readonly holeClear: number | undefined }
+function pressing(points: readonly CfsPointLoad[], live: readonly CfsPointLoad[], count: number): Pressed[] {
+  const on = [...points, ...live].filter((p) => p.loadLb > 0 && p.bearingIn !== "web" && p.bearingIn !== "deck");
+  const least = (list: readonly (number | undefined)[]) => (list.some((x) => x === undefined) ? undefined : Math.min(...list.flatMap((x) => (x === undefined ? [] : [x]))));
+  const places = [...new Set(on.map((p) => Math.round(p.atFt * 1200)))].sort((a, b) => a - b);
+  return places.map((key) => {
+    const here = on.filter((p) => Math.round(p.atFt * 1200) === key);
+    return { at: key / 100, load: here.reduce((sum, p) => sum + p.loadLb, 0) / 1000 / count, bearing: least(here.map((p) => (typeof p.bearingIn === "number" ? p.bearingIn : undefined))), holeClear: least(here.map((p) => p.holeClearIn)) };
+  });
+}
 
 /** What is always on the beam, then each loaded span's live load by itself: they add up to every placing, for the beam is linear. */
 function separately(breaks: readonly number[], supports: readonly number[], l: CfsPlacedLoad, ei: number, count: number, per?: number): { readonly always: BeamResult; readonly spans: readonly BeamResult[] } | null {
@@ -133,9 +163,9 @@ function reactionsOf(breaks: readonly number[], supports: readonly number[], l: 
 }
 
 /** Every input of the check is in `i` and `framed`: its section, steel, holes, braces, loads, method and design method. */
-export const checkCfsBeam = (i: CfsSpansParsed, framed: CfsFramedBeam = {}): CfsSpansResult | { refused: string } => keptBeam(i, framed);
+export const checkCfsBeam = (i: CfsBeamInput, framed: CfsFramedBeam = {}): CfsSpansResult | { refused: string } => keptBeam(i, framed);
 const keptBeam = keptByInputs(beamOf);
-function beamOf(i: CfsSpansParsed, framed: CfsFramedBeam): CfsSpansResult | { refused: string } {
+function beamOf(i: CfsBeamInput, framed: CfsFramedBeam): CfsSpansResult | { refused: string } {
   const parsed = shapeOf(i);
   if (!parsed.ok) return { refused: parsed.reason };
   const { shape } = parsed;
@@ -185,7 +215,18 @@ function beamOf(i: CfsSpansParsed, framed: CfsFramedBeam): CfsSpansResult | { re
     list.sum("bending_shear", "Bending with shear", most(stations, (s) => Math.hypot(s.moment / mao, s.shear / va)), 1, "H2", "the worst place over every placing of the load");
   }
 
-  const flat = cfsFlats(shape).web;
+  const pressed = pressing(i.points, framed.patternPoints ?? [], count);
+  /** Where a stiffener stands, inches from the left end. One under a load straight over a support serves both. */
+  const stands = (k: { readonly support?: number | undefined; readonly atFt?: number | undefined }) => (k.support === undefined ? (k.atFt ?? 0) * 12 : supports[k.support - 1] ?? NaN);
+  const stiffenerAt = (x: number): CfsStiffener | undefined => (i.stiffeners ?? []).find((k) => Math.abs(stands(k) - x) < 0.5) ?? framed.stiffener;
+  const astray = (i.stiffeners ?? []).find((k) => ![...supports, ...pressed.map((p) => p.at)].some((x) => Math.abs(stands(k) - x) < 0.5));
+  if (astray) return { refused: `A stiffener stands ${astray.support !== undefined ? `at support ${astray.support}, and there are ${supports.length}` : `at ${astray.atFt} ft, where no load lands on the flange`}.` };
+  /** Moment and web crippling of the same placing, H3. A web with a stiffener that counts is not the bare web that rule is for. */
+  const withMoment = (key: string, label: string, web: CfsStrength, sum: number, how: string) => {
+    if (!web.ok || !local.ok || web.clause.startsWith("F5") || !(sum > 0)) return;
+    list.sum(key, label, sum, i.method === "ASD" ? 1.33 / 1.7 : 1.33 * 0.9, "H3", how);
+  };
+  const near = (clear: number) => `a load across from it is ${Math.max(0, clear).toFixed(1)} in clear, under ${NEAR_WEBS} webs`;
   const reactions = supports.map((x, n) => {
     const each = runs.map((r) => r.reactions[n] ?? 0);
     return { atFt: x / 12, mostLb: Math.max(...each) * 1000 * count, leastLb: Math.min(...each) * 1000 * count };
@@ -196,19 +237,41 @@ function beamOf(i: CfsSpansParsed, framed: CfsFramedBeam): CfsSpansResult | { re
     const P = Math.max(0, ...runs.map((r) => r.reactions[n] ?? 0));
     if (P > 0 && !framed.hung?.[n]) {
       // An end within 1.5 of the flat web counts as an end, whatever hangs past it (G5).
-      const interior = Math.min(x, end - x) - N / 2 > 1.5 * flat;
-      const web = webCrippling(shape, m, N, interior ? "interior-one-flange" : "end-one-flange", hole ? { hole, ...(interior ? { holeClearIn: hole.supportClearIn } : {}) } : {});
+      const across = pressed.length ? Math.min(...pressed.map((p) => Math.abs(p.at - x) - (N + (p.bearing ?? 0)) / 2)) : undefined;
+      const at = cripplingCase(shape, { endIn: Math.min(x, end - x) - N / 2, oppositeIn: across });
+      const interior = at === "interior-one-flange";
+      const bare = webCrippling(shape, m, N, at, hole ? { hole, ...(interior ? { holeClearIn: hole.supportClearIn } : {}) } : {});
+      const told: CfsStrength = bare.ok && across !== undefined && at.endsWith("two-flange") ? { ...bare, notes: [...bare.notes, near(across)] } : bare;
+      const stiff = stiffenerAt(x);
+      const web = stiff ? stiffenedBearing(shape, m, N, at, stiff, told, i.method) : told;
       list.strength(`support_${n + 1}`, `Reaction on the web, ${name}`, "lbf", P, web, count);
-      if (web.ok && local.ok) {
-        const sum = Math.max(...runs.map((r) => { const M = Math.max(0, -(r.atSupports[n]?.moment ?? 0)); return M > 0 ? (0.91 * Math.max(0, r.reactions[n] ?? 0)) / web.nominal + M / local.nominal : 0; }));
-        const limit = i.method === "ASD" ? 1.33 / 1.7 : 1.33 * 0.9;
-        if (sum > 0) list.sum(`support_${n + 1}_bending`, `Bending with web crippling, ${name}`, sum, limit, "H3", "the moment and reaction of the same placing of the load");
-      }
+      if (web.ok && local.ok) withMoment(`support_${n + 1}_bending`, `Bending with web crippling, ${name}`, web, Math.max(...runs.map((r) => { const M = Math.max(0, -(r.atSupports[n]?.moment ?? 0)); return M > 0 ? (0.91 * Math.max(0, r.reactions[n] ?? 0)) / web.nominal + M / local.nominal : 0; })), "the moment and reaction of the same placing of the load");
     }
     const up = Math.max(0, ...runs.map((r) => -(r.reactions[n] ?? 0))) * 1000 * count;
     if (up > 0.5 && !framed.upliftElsewhere) {
       if (i.holdDown) list.sum(`support_${n + 1}_uplift`, `Uplift, ${name}`, up, i.holdDown.availableLb, "J4", `as stated by ${i.holdDown.source}`, "lbf");
       else list.open(`support_${n + 1}_uplift`, `Uplift, ${name}`, "The member pulls up here. State what holds it down.", "J4", up);
+    }
+  });
+
+  pressed.forEach((p, n) => {
+    const key = `load_${n + 1}`;
+    const name = `load at ${(p.at / 12).toFixed(1)} ft`;
+    const label = `Load on the web, ${name}`;
+    if (p.bearing === undefined) return list.open(key, label, 'State how long it bears on the flange (bearingIn on the load), or "web" where it comes in through a connection to the web.', "G5", p.load * 1000 * count);
+    const N = p.bearing;
+    // A support that hangs in a connector presses on no flange.
+    const clears = supports.flatMap((x, k) => (framed.hung?.[k] || !runs.some((r) => (r.reactions[k] ?? 0) > 0) ? [] : [Math.abs(p.at - x) - (N + (bearing[k] ?? 0)) / 2]));
+    const across = clears.length ? Math.min(...clears) : undefined;
+    const at = cripplingCase(shape, { endIn: Math.min(p.at, end - p.at) - N / 2, oppositeIn: across });
+    const bare: CfsStrength = hole && at === "interior-one-flange" && p.holeClear === undefined ? { ok: false, open: true, clause: "G6", reason: "State how far the nearest hole is from this load (holeClearIn on the load)." } : webCrippling(shape, m, N, at, hole ? { hole, ...(p.holeClear === undefined ? {} : { holeClearIn: p.holeClear }) } : {});
+    const told: CfsStrength = bare.ok && across !== undefined && at.endsWith("two-flange") ? { ...bare, notes: [...bare.notes, near(across)] } : bare;
+    const stiff = stiffenerAt(p.at);
+    const web = stiff ? stiffenedBearing(shape, m, N, at, stiff, told, i.method) : told;
+    list.strength(key, label, "lbf", p.load, web, count);
+    if (web.ok && local.ok) {
+      const M = most(stations.filter((s) => Math.abs(s.x - p.at) < 0.02), (s) => Math.abs(s.moment));
+      withMoment(`${key}_bending`, `Bending with web crippling, ${name}`, web, M > 0 ? (0.91 * p.load) / web.nominal + M / local.nominal : 0, "all of the load, with the largest moment there under any placing");
     }
   });
 

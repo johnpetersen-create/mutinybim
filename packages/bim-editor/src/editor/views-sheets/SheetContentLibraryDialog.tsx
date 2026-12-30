@@ -252,8 +252,8 @@ function contentBoxes(model: ModelState, sheet: Sheet): Map<string, SheetItemBox
     const y = Math.min(...ys)
     boxes.set(item.id, { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y })
   }
-  const titleLook = viewTitleLook(model)
   for (const { viewport, view } of sheetViewports(model, sheet)) {
+    const titleLook = viewTitleLook(model, view)
     const frame = frameForViewport(model, viewport, view)
     const left = frame.center.x - frame.size.x / 2
     const top = frame.center.y - frame.size.y / 2

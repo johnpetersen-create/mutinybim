@@ -6,7 +6,7 @@
  * the Showcase so the sheet and the script kit cannot drift apart.
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { buildSheetSceneFor, executeCommand, quantityHandoff, sceneToSvg, sheetProof, withUpgradePolicy, type ModelState, REFERENCE_AREA_DEDUCTIONS_FEATURE, REFERENCE_MEASUREMENTS_FEATURE, type DrawingUnderlay } from "@permitzip/bim-kernel";
+import { buildSheetSceneFor, executeCommand, quantityHandoff, sceneToSvg, sheetProof, resolveUnderlayVectors, UNDERLAYS_VECTOR_RECORDS_FEATURE, withUpgradePolicy, type ModelState, REFERENCE_AREA_DEDUCTIONS_FEATURE, REFERENCE_MEASUREMENTS_FEATURE, type DrawingUnderlay } from "@permitzip/bim-kernel";
 import {
   showcaseInUnits, REFERENCE_AREA_DIGEST, REFERENCE_AREA_MEASUREMENT, REFERENCE_AREA_SHEET, REFERENCE_AREA_TABLE, REFERENCE_AREA_UNDERLAY,
 } from "@permitzip/bim-first-party/seed";
@@ -19,6 +19,8 @@ const showcase = withShowcaseFixture();
 
 function print(model: ModelState) {
   const sheet = cutTo(model, [REFERENCE_AREA_SHEET, REFERENCE_AREA_TABLE, REFERENCE_AREA_UNDERLAY, "vp-g929-reference-page", "note-g929-reference-area"]);
+  const page = sheet.elements[REFERENCE_AREA_UNDERLAY] as DrawingUnderlay;
+  expect(resolveUnderlayVectors(sheet.elements, page)).toMatchObject({ status: "ready", source: "record" });
   const scene = buildSheetSceneFor(sheet, REFERENCE_AREA_SHEET, { projectName: "MutinyBIM Showcase" });
   expect(sheetProof(sheet, REFERENCE_AREA_SHEET).findings).toEqual([]);
   return sceneToSvg(scene).replace(/\u00a0/g, " ");
@@ -73,7 +75,7 @@ it("reprints the current review on G-929 without re-seeding the page", () => {
 
 it("the example records the same area as one pending measurement", async () => {
   const model = showcase();
-  const out = await runScript(example, { slice: sliceModel(model, example.manifest.reads, [], [REFERENCE_MEASUREMENTS_FEATURE, REFERENCE_AREA_DEDUCTIONS_FEATURE]), values: {}, scriptHash: "sha256:g929" });
+  const out = await runScript(example, { slice: sliceModel(model, example.manifest.reads, [], [REFERENCE_MEASUREMENTS_FEATURE, REFERENCE_AREA_DEDUCTIONS_FEATURE, UNDERLAYS_VECTOR_RECORDS_FEATURE]), values: {}, scriptHash: "sha256:g929" });
   if (out.kind !== "edits") throw new Error("expected edits");
   expect(out.report?.[0]?.value).toEqual({ outlines: 2, deductions: 1, grossM2: 200, deductedM2: 6, netM2: 194, review: "pending" });
   const sent = JSON.stringify(out.batches);
@@ -82,12 +84,12 @@ it("the example records the same area as one pending measurement", async () => {
 });
 
 it("marks the accepted row stale when the page is rescaled", () => {
-  const unlocked = executeCommand(showcase(), { type: "edit_underlay", underlayId: REFERENCE_AREA_UNDERLAY, locked: false });
+  const unlocked = withUpgradePolicy(feature => feature === UNDERLAYS_VECTOR_RECORDS_FEATURE, () => executeCommand(showcase(), { type: "edit_underlay", underlayId: REFERENCE_AREA_UNDERLAY, locked: false }));
   if (!unlocked.ok) throw new Error(unlocked.error.message);
-  const rescaled = executeCommand(unlocked.model, {
+  const rescaled = withUpgradePolicy(feature => feature === UNDERLAYS_VECTOR_RECORDS_FEATURE, () => executeCommand(unlocked.model, {
     type: "calibrate_underlay", underlayId: REFERENCE_AREA_UNDERLAY,
     calibration: { method: "two_points", a: { x: 20, y: 8 }, b: { x: 120, y: 8 }, distanceMm: 12_000 },
-  });
+  }));
   if (!rescaled.ok) throw new Error(rescaled.error.message);
   const handed = quantityHandoff(rescaled.model, { observedDigests: new Map([[REFERENCE_AREA_UNDERLAY, REFERENCE_AREA_DIGEST]]) })
     .pdfMeasurements.find((r) => r.id === REFERENCE_AREA_MEASUREMENT);

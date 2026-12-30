@@ -4,7 +4,7 @@ import { EditorHostProvider } from '../src/host'
 import { createLocalEditorHost } from '../src/host/local'
 import { useSpacesTool } from '../src/editor/spaces/use-spaces-tool'
 import { act, renderHook, waitFor } from '@testing-library/react'
-import { asElementId, asRevision, DEFAULT_SETTINGS, type DrawingUnderlay, type ModelState } from '@permitzip/bim-kernel'
+import { asElementId, asRevision, DEFAULT_SETTINGS, underlayVectorsRecord, type DrawingUnderlay, type ModelState } from '@permitzip/bim-kernel'
 import { drawingLineworkFrom, useUnderlayPageFrom } from '../src/editor/spaces/use-underlays'
 import { lineworkSnapSegments, traceHitRect, traceSourceCorners, traceableUnderlays } from '../src/editor/spaces/trace-geometry'
 import { proposeRooms } from '../src/editor/spaces/propose-rooms'
@@ -37,6 +37,31 @@ test.each(['dwg', 'dxf', 'pdf'] as const)('embedded %s supplies visible lines fo
   expect(proposeRooms(model, levelId, drawing, lines)).toMatchObject({ kind: 'review', proposals: [expect.anything()] })
   expect(port.pageInfo).not.toHaveBeenCalled()
   expect(port.linework).not.toHaveBeenCalled()
+})
+
+test('record-backed vectors resolve for snapping/tracing and missing vector records report an error instead of falling back', async () => {
+  if (!plan.vectors) throw new Error('Expected plan vectors')
+  const vecRecord = underlayVectorsRecord(plan.vectors)
+  const { vectors: _inline, ...rest } = plan
+  const recordDrawing: DrawingUnderlay = { ...rest, vectorsDigest: vecRecord.digest }
+  const elements = { [recordDrawing.id]: recordDrawing, [vecRecord.id]: vecRecord }
+  const port = { candidates: jest.fn(), pageInfo: jest.fn(), linework: jest.fn() }
+
+  const { result } = renderHook(() => useUnderlayPageFrom(port, 'test', recordDrawing, elements))
+  expect(result.current.page).toBeNull()
+  expect(result.current.linework).toHaveLength(4)
+  expect(traceSourceCorners(recordDrawing, undefined, elements)).toEqual([
+    { x: 0, y: 0 }, { x: 4000, y: 0 }, { x: 4000, y: 4000 }, { x: 0, y: 4000 },
+  ])
+  expect(await drawingLineworkFrom(port, 'test', recordDrawing, elements)).toHaveLength(4)
+  expect(port.pageInfo).not.toHaveBeenCalled()
+
+  // Missing vector record reports an error in words and never calls the raster host API
+  const missingElements = { [recordDrawing.id]: recordDrawing }
+  const { result: missing } = renderHook(() => useUnderlayPageFrom(port, 'test', recordDrawing, missingElements))
+  expect(missing.current.page?.state).toBe('error')
+  await expect(drawingLineworkFrom(port, 'test', recordDrawing, missingElements)).rejects.toThrow(/missing vector linework/i)
+  expect(port.pageInfo).not.toHaveBeenCalled()
 })
 
 test('Draw space reaches signed, rotated vector bounds past the print crop without a host page', () => {

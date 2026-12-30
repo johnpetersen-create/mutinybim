@@ -170,8 +170,10 @@ describe("drafting.distribute, drafting.regionBelow and drafting.elevationMarker
   });
   const marker = (ctx: ScriptContext, view: string, extra: Record<string, unknown>) => drafting.elevationMarker(ctx, { view, at: p(0, 0), glyph: "triangle", size: units.in(0.1875), textHeight: units.in(0.09375), ...extra } as never);
   const noteText = (m: ModelState) => itemsIn(m).filter((i) => i.note).map((i) => JSON.stringify(i.note));
+  // The plain one-line marker. A structural detail takes a graphics profile, which sets the words over and under the line (structural-vocabulary.test.ts).
+  const plainBuild = (body: (ctx: ScriptContext, view: string) => void) => build(body, empty(), 24, "mechanical");
   it("states the elevation given, wherever the marker is, with only the wording the caller gave", async () => {
-    const m = await build((ctx, view) => {
+    const m = await plainBuild((ctx, view) => {
       marker(ctx, view, { elevation: units.ft(100), label: "T.O. CONC.", lineLength: units.in(40), id: "a" });
       drafting.elevationMarker(ctx, { view, at: p(0, 200), glyph: "target", elevation: units.ft(100), label: "T.O. CONC.", size: units.in(0.1875), textHeight: units.in(0.09375), id: "b" });
       marker(ctx, view, { elevation: units.ft(-2), id: "c" });
@@ -182,7 +184,7 @@ describe("drafting.distribute, drafting.regionBelow and drafting.elevationMarker
     expect(texts.some((t) => t.includes('"EL. -2\'-0')) || texts.some((t) => t.includes("EL. -2'-0"))).toBe(true);
   });
   it("reads a model level when it is named, and needs exactly one source", async () => {
-    const m = await build((ctx, view) => void marker(ctx, view, { level: "Level 1", label: "F.F." }));
+    const m = await plainBuild((ctx, view) => void marker(ctx, view, { level: "Level 1", label: "F.F." }));
     expect(noteText(m).join("")).toContain("F.F. EL. 10'-0");
     const msg = /not both and not neither/;
     expect(await refused((ctx, view) => void marker(ctx, view, {}))).toMatch(msg);
@@ -190,7 +192,7 @@ describe("drafting.distribute, drafting.regionBelow and drafting.elevationMarker
     expect(await refused((ctx, view) => void marker(ctx, view, { level: "Nope" }))).toMatch(/no level "Nope"/);
   });
   it("keeps measured callouts and elevations live while typed sizes stay literal", async () => {
-    const m = await build((ctx, view) => {
+    const m = await plainBuild((ctx, view) => {
       marker(ctx, view, { label: "GRADE", elevation: units.ft(-2) });
       drafting.calloutStack(ctx, {
         view, side: "left", x: units.in(48), topY: units.in(72),

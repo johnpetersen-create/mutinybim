@@ -18,7 +18,7 @@ The choices behind [the steel verification](../review/cfs-verification/README.md
 | CFS-P1-14 | Proposed | Test against saved results from outside programs | Rejected: running them in CI | New inputs need the saved results made again | A program's method changes | #144 |
 | CFS-P1-15 | Proposed | Use AISIS100.cs for buckling, web crippling and screw shear only | Its shear and pull-out follow Supplement 3; its pull-over factor differs from the standard's text | Those three have no outside number | It gains editions | #144 |
 | CFS-P1-16 | Proposed | Leave S100-16 with S3-22 out | IBC 2024 references S2-20 | Newer tools will differ on shear and screws | A jurisdiction adopts it | #147 |
-| CFS-P1-17 | Unresolved | S240-15's limits on track flange, track yield, screw size and slip track end distance are written down, not enforced | Rejected for now: refusing a detail that doesn't state them, which changes today's results | A detail outside the tested range can pass | The owner decides | #144, #271 |
+| CFS-P1-17 | Replaced by CFS-P4-08, 2026-12-30 | S240's limits on track flange, track yield, screw size and slip track end distance | They were written down and not enforced | A stated detail outside the range is now refused. One that isn't stated is named in the note | - | #144, #271 |
 | CFS-P1-18 | Replaced by CFS-P2-16, 2026-12-29 | Keep refusing S400-20 | Rejected: letting 2015 results stand in. S400-20 asks for at least 13 to 18% more force on a strap wall's chords and hold-downs where the strap governs | [Worked out here](../review/cfs-verification/EDITIONS.md) | S400-20 is built | #147, #270 |
 
 ## Phase 2, step 1: editions tracked, no 2020 strength
@@ -64,7 +64,7 @@ The owner approved the scope as one change on 2026-12-29. The readings inside it
 | CFS-P2-25 | Unresolved. Follows CFS-P1-05 | What the short-column difference means for the chords of a braced wall | Chords are short between braces and carry the wall's overturning, which is where the closed form reads high: up to 81% on the worst section at 4 ft. The caution is on single studs only, and **a chord is usually a pair, so it gets none**. Rejected here: a caution fitted to pairs, or stored buckling values, which are later work | A chord braced at 5 ft or less and near its limit should be compared with a finite strip value. S400-20 raises a strap wall's chord force, and lowers a sheathed one's, against the same strength | CFS-P1-05 is decided, or pairs are compared | #144, #268 |
 | CFS-P2-26 | Approved 2026-12-29, done | Two studs with their end in track say how they are put together (`pair`). Back to back beside an opening, they are also held to the track punching through, S240 B3.2.5.1(c), in both editions: the lesser of Eq. -1 and Eq. -3, over 2.10 or times 0.75 whichever governs | Both editions have the same item and the same table of limits. It covers curtain wall jambs back to back, screwed to both legs of track as thick as the studs with a 1-1/4 in leg. Anything else back to back beside an opening is refused. Two studs that don't say are not checked, unless S100 G5 is lower however they are put together. Two studs in thinner track are refused under 2015 too: no item covers them. Rejected: taking every pair as a jamb, which would lower results the clause doesn't reach, and assuming it isn't one | Two 600S162-54 in 65 ksi track go from 1,734 to 1,507 lb. **In 45 ksi track they go to 1,043, 40% lower.** Saved results of two studs in track that don't say `pair` turn from a number to not checked. [What moves](../review/cfs-verification/EDITIONS.md#two-studs-back-to-back-at-a-jamb) | A published example differs | #271 |
 | CFS-P2-27 | Approved 2026-12-29, done | One stud's end takes the lower of two rules by the available strength of the method in use, ASD or LRFD, in both editions: S240 B3.2.5.1 against S100 G5 past 200 lb, and a slip track's leg against the stud's web, B3.2.5.2 | The program picked by ASD for both. The rules' ASD and LRFD factors aren't in the same proportion, so the lower one can differ. Rejected: taking the lower nominal strength, which is neither method's answer | **LRFD only, and only down.** In track, by up to 7.5%: 68 mil studs over 200 lb beside an opening, a model's king studs among them, and by 0.5% in 33 mil track away from one. In a slip track, by up to 3.6%, 43 and 54 mil studs. [What moves](../review/cfs-verification/EDITIONS.md#lrfd-ends-of-one-stud). An acceptance made before this stays current, because its inputs are the same. A wall now over its strength says so | A published example differs | #271 |
-| CFS-P2-28 | Unresolved | A member in tension picks between gross yielding and net rupture, S100 D2 and D3, by ASD, also for LRFD | Found while looking for more of CFS-P2-27. It isn't in S240, so that approval doesn't reach it | LRFD reads at most 0.2% high, only where net rupture is 1.198 to 1.2 times gross yield. ASD is right. No other place in the steel checks picks by one method for both | The owner approves comparing in the method used | #271 |
+| CFS-P2-28 | Fixed upstream, [permitzip/mutinybim#4038](https://github.com/permitzip/mutinybim/pull/4038) | A member in tension picks between gross yielding and net rupture, S100 D2 and D3, in the method used | It used to pick by ASD for LRFD too | LRFD had read at most 0.2% high, only where net rupture is 1.198 to 1.2 times gross yield. ASD never changed. [matrix.csv](../review/cfs-verification/matrix.csv) holds a case in that range by both | - | #271 |
 
 ## The Direct Strength Method
 
@@ -116,6 +116,100 @@ What the verification left for later. The owner asked for it on 2026-12-30 as ph
 | CFS-PERF-08 | Built. Proposed | Everything is in the steel framing's own folder. The kernel, wood, masonry and concrete are as they were | Rejected: a store in the kernel for every trade, before a second trade has asked | Wood framing still lays out every set after an edit | Wood or masonry wants it: `cfs-kept.ts` has no steel in its asking | #267 |
 | CFS-PERF-09 | Built. Proposed | No time limit is tested, and no budget was raised or added | A shared machine's times vary by a third. The tests count what is worked out again, which doesn't vary | A slower layout wouldn't fail a test. The benchmark would show it | A steady machine is available | #267 |
 
+## Member and connection checks
+
+2026-12-30. Owner: the repository's owner. The owner asked for the work; how each
+item was settled is proposed. [What there is and isn't](../review/cfs-verification/CAPABILITIES.md)
+lists every check with its clause, factors and tests. The numbers were worked out a
+second time by the same agent in `connections.py`; web crippling of pairs was also
+run in AISIS100.cs.
+
+**CFS-P4-02 is approved, by the owner, on 2026-12-30.** It lowers the strength of a
+header where a cripple stud stands beside a jack. CFS-P4-11 is settled for those
+headers as the owner asked. CFS-P4-03 is approved provisionally. The rest are proposed.
+
+| ID | Status | Decision | Why, and what was rejected | Consequence and limits | Reopen when | Issue |
+| --- | --- | --- | --- | --- | --- | --- |
+| CFS-P4-01 | Built. Proposed | A brace counts from its stated strength, connection, anchorage and, for a column, stiffness. S100 C2.2.1 and C2.3, S240 B2.6, B3.4.1 and B4.5 give what each has to hold | A drawn strap had been enough to shorten an unbraced length. Rejected: closing every floor and roof that has no brace strengths, which would reopen every accepted one | `struct.cfs_bracing` leaves anything not stated open. A floor or roof lists the force its braces must hold as a finding, and checks it once `bracing.holds` is given. Pairs get no force from C2.2.1, which is for a single C off its shear center | The owner wants floors and roofs left open until it is stated | #144 |
+| CFS-P4-02 | **Approved 2026-12-30, done. Changes results** | A bearing with a load on the other flange less than 1.5 webs from it is S100 G5's case of loads on both flanges. In a wall's header, that is a cripple stud beside a jack. The lower strength stays where the bearings and the loads meet that, and nowhere else | G5 defines the case by the clear distance between bearings on opposite flanges, with nothing about headers. S240's box header rule sends web crippling to S100 for a single web, and its own increase is for a load away from the ends. Rejected: keeping the one-flange case, which S100 doesn't allow at that distance, and moving the cripples, which is the engineer's | [Where it applies](#where-cfs-p4-02-applies), with its limits. The end of two 800S162-54 on one jack, by ASD: box 1,337 to 894 lb, back to back 3,279 to 894 lb where CFS-P4-03 lets it be worked out. In a survey of 300 made-up walls with box headers, 150 of 600 header rows go from ok to over, and 72 walls from open to over. How often a real wall would isn't known. S-631's went from 0.72 to 1.07 over its wider opening, so that sheet's headers are now 800S162-68, and so are two of the script examples', for the same reason | A test of headers beside a jack, or a reading by the committee | #144 |
+| CFS-P4-03 | **Approved provisionally 2026-12-30, done. Changes results** | A back-to-back header with fastened flanges, pressed from both sides beside a jack, is checked as two single webs by S100 Table G5-2. Only where someone states what shows that each web takes half of the load and of the reaction, and that both flanges of both sections are fastened (`webShare`). Otherwise the web and its bending with crippling stay open | S100 Table G5-1 gives a pair in this case only for loose flanges. **Rejected: using that row for fastened ones**, which gave 1,682 lb. The reason once written here, that fastening never weakens a web, isn't so: in Table G5-2 the fastened end of a single 800S162-54 on 1-5/8 in holds 0.78 kip, and the loose one 0.86. Also rejected: taking half to each web unasked, since the model can't show it | [The example](#a-back-to-back-header-pressed-from-both-sides). Bending with crippling there is by H3(a), the single web's rule. A load 1.5 webs away or more is unchanged, by the pair's own rows. Hole over the jack: refused, S100 G6. **Provisional until there is independent evidence**: no test or published example of this header was found | A test, a published example, or S100 gives the case | #144 |
+| CFS-P4-04 | Built. Proposed | Bearing stiffeners by S100 F5.1 and F5.2 and S240 B2.5.1. The best rule that covers it counts, never less than the bare web | Rejected: F5.3, which takes tests. H3's bending with web crippling is left off where a stiffener counts, since it is for a bare web | Outside a rule's range the stiffener isn't counted and the result says why | A stiffener outside the range is wanted | #144 |
+| CFS-P4-05 | Built. Proposed | A load at one place on a span has its web checked under it, and with bending there | Only the supports were. How it bears is stated as `bearingIn`; left out, the check stays open. Rejected: assuming a width | A floor's girders get it for stated points. Loads a deck spreads aren't checked for it | - | #144 |
+| CFS-P4-06 | Built. Proposed | Tension with bending both ways, S100 H1.1 | The clause covers it and both strengths were there | Was reported as unsupported | - | #144 |
+| CFS-P4-07 | Built. Proposed | Light framing's screw spacing, S240 B1.5.1.3, only when asked for (`spacingRule`). A strap's own yielding and rupture beside its screws, S100 D2 and J6.2 | S100's 3 diameters stay the rule. Rejected: 80% on every close joint, which is not for connections outside light framing | The screw, the sheets and the strap are three answers. Block shear isn't covered | - | #148 |
+| CFS-P4-08 | Built. Proposed. Replaces CFS-P1-17 | A stud end in track is refused outside the range S240's tables were tested in: track leg, track yield and screw size, and slip track's screws and end distance | The limits are the same in 2015 and 2020. What isn't stated is named in the note. Rejected: refusing what isn't stated, which would reopen every wall | A 2-1/2 in track leg passed under 2015 and doesn't now. No wall of the 300 in the survey changed for it. Items (d) and (e), a stud not screwed to both legs, are in | The owner wants unstated details left open | #144, #271 |
+| CFS-P4-09 | Proposed | Leave out L-shaped headers, welds, bolts, shear stiffeners, F5.3 and sheathing on one face of a curtain wall | Each has its own test range, and nothing in the model draws one. They take a stated strength where one applies, and are refused elsewhere | Named in [the list](../review/cfs-verification/CAPABILITIES.md#missing-and-why) | Someone needs one | #127, #148 |
+| CFS-P4-10 | Built. Proposed | What a connector stands on names the calculation this program has for that concrete, masonry or wood, and takes its ratio, combination and source | Rejected: running it unasked. Edge distances, reinforcement and grouping aren't in the framing | Open until given. A ratio over 1 fails the connector | An anchor in the model carries enough to run it | #148 |
+| CFS-P4-11 | **Settled 2026-12-30 for CFS-P4-02, as the owner asked.** Otherwise unresolved | An accepted wall whose header reads lower by CFS-P4-02 goes out of date, and says why: `choice-corrected`. [Which walls, and how to find them](#accepted-walls-that-cfs-p4-02-reaches) | An acceptance is tied to the design's inputs, not to the program's version. For these headers the inputs now include the case they fall in, so no other acceptance moves. Rejected: marking every wall at each release, which would teach people to click through it | Accepting the wall again clears it. Checked with acceptances recorded by the version before this one: 12 of 12 affected walls went out of date, and 12 of 12 others didn't. Any other correction still leaves an acceptance "current": the drawing prints the new result beside it, and one that fails reads OVER STRENGTH | The owner chooses to tie acceptances to a calculation version | #144 |
+
+### Where CFS-P4-02 applies
+
+| Condition | What the program does |
+| --- | --- |
+| Distance | Clear, along the header, from the near edge of the closest cripple to the inside edge of the jacks. Less than 1.5 flat webs is both flanges. At 1.5 or more it is one flange, as before. For an 800S162-54 the flat web is 7.72 in, so the line is 11.58 in |
+| Where they bear | The jacks from the header's end to the opening's edge, on the bottom flange. Each cripple on the top flange, as wide as the stud's flange. Both are read from the wall, so moving the opening works it out again. The spread of load through the track isn't counted, which leaves the distance as long as it can be |
+| Direction | Load down through the cripples and up from the jacks. A header with no load along it isn't in this case, and nor is uplift, which pulls it off its jacks |
+| Header | Two lipped C-sections, as a box, back to back or checked one by one, with flanges fastened above and below and no hole over the jack. For a box from 43 mil and 5-1/2 in deep, fastened is also the lower of the table's two answers. Where the flanges aren't fastened, a 33 mil box up to 6 in deep, or one 3-1/2 or 3-5/8 in deep, can hold up to 14% less than shown |
+| Not told | `struct.cfs_header` and `struct.cfs_member` by themselves know no wall. With no `clearIn` they take the load as farther, and say so |
+| Not looked at | A header with no cripples takes its load as even along it. Joists that land on the track right over such a header, near a jack, aren't put in this case. State them with `struct.cfs_header` and `clearIn` |
+
+### A back-to-back header pressed from both sides
+
+Two 800S162-54, 50 ksi, on one jack (1-5/8 in), with a cripple under 11.58 in clear of it:
+
+| | ASD, lb | LRFD, lb |
+| --- | --- | --- |
+| One web by Table G5-2, end, both flanges, fastened: 0.7825 kip nominal | 0.7825 / 1.75 = 447 | 0.7825 x 0.85 = 665 |
+| **Two of them, each taking half. What the program gives** | **894** | **1,330** |
+| Rejected: Table G5-1's row for loose flanges, two webs | 1,682 | 2,523 |
+| For comparison, the cripple 11.58 in or more away: Table G5-1, one flange | 3,279 | 4,919 |
+
+What the program can't settle:
+
+- How the load divides. It has to come from the detail: the jacks and the cripples centered
+  on the two webs, and track that bears on both. The program records what is stated and
+  its source, and doesn't check it.
+- Whether two webs joined back to back hold more than two apart. 894 lb leaves out any
+  help they give each other, so it may be low by a wide margin. That isn't known.
+- The evidence that would settle it is somebody else's: a test of such a header, or a
+  published example. The numbers here were worked out twice by the same agent, which
+  checks the arithmetic and not the choice.
+
+**In the Showcase (2026-12-30).** S-631's north and east walls have the same back-to-back
+header, two 800S162-68, with a cripple 2 to 3 in clear of each jack. The north wall states
+the split and its source: the end holds 1,555 lb by ASD and 2,313 lb by LRFD against 961 lb.
+The east wall states nothing, and its header stays open with the reason printed. Any steel
+wall's schedule now prints this for its assembled headers, or for the headers alone with
+the block's option `part: headers`.
+
+Tried through the local model server, each time read back from a fresh connection: the
+north wall was accepted. Taking `webShare` out made the acceptance out of date and opened
+the header, and so did a change to LRFD. Putting the same words back made it current again.
+Stating the split on the east wall closed its header at 1,555 lb. A test adds that another
+source alone makes the acceptance out of date. The inputs are synthetic, so this shows how
+the program behaves and is no evidence for the strength.
+
+### Accepted walls that CFS-P4-02 reaches
+
+A steel wall is reached if it was accepted before 2026-12-30, has a load along a
+header, and has a cripple less than 1.5 webs clear of a jack at that opening. Its
+new number may still pass.
+
+- The wall reads as accepted for something out of date, its sheet prints ACCEPTED
+  BEFORE A HEADER STRENGTH WAS CORRECTED: CHECK IT AGAIN, and the finding names
+  the openings. The model checks show it as a warning.
+- Check those headers again with the new strength. A back-to-back one stays open until
+  `webShare` is stated (CFS-P4-03). Change what fails, then accept the
+  wall again. Nothing accepts it by itself.
+- To list them in a model, run a script that reads `structural.steelWalls(ctx)` and
+  keeps those with a `choice-corrected` finding.
+- No wall in the Showcase or the seeds was accepted. The examples accept theirs as they
+  run. Models kept elsewhere were not looked at: each says so when it is next opened
+  in this version.
+- A sheet already issued, a PDF or a saved copy does not change. Look at those
+  separately.
+- An acceptance recorded as "despite" something open goes out of date the same way.
+
 ## What is left for someone other than the author
 
 Issue #144 stays open. Nothing above has been compared with a number made by anyone else, except where [the results](../review/cfs-verification/README.md#results) say so. What would settle each, with the clause read, the inputs, the working and the reader's own number:
@@ -132,6 +226,11 @@ Issue #144 stays open. Nothing above has been compared with a number made by any
 | A pair of chord studs braced at 4 to 5 ft, by finite strip | CFS-P2-25 |
 | Two studs back to back: J, Cw and a column braced against twist only at its ends | CFS-SEC-05 |
 | A product's printed table, from its maker's own document, against its sizes | CFS-SEC-07 |
+| Which web crippling case a box header is beside a jack, and its number | CFS-P4-02 |
+| A back-to-back header there, with fastened flanges: what it holds, and how its two webs share the load | CFS-P4-03 |
+| The force on a joist's braces from an uneven load, and a braced column's stiffness | CFS-P4-01 |
+| A girder's web with a thin and a thick stiffener, by ASD and by LRFD | CFS-P4-04 |
+| A joist's clip angle at a rim track | CFS-P4-04 |
 
 ## What each later step has to run
 

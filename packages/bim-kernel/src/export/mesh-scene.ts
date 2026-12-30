@@ -1,5 +1,6 @@
 import { asCeiling } from "../ceilings/read";
 import { rectangularBeamPrism, rolledBeamMesh } from "../elements/beam-prism";
+import { columnSolidBlocks } from "../elements/column-prism";
 import { beamSectionMesh, columnSectionHolePlan, columnSectionPlan, uprightSectionMesh } from "../elements/member-section";
 import { BUILDING_ROLE } from "../drawing/solids";
 import { componentBaseMm, flatFinishSkin, storedComponentHeightMm } from "../elements/component-box";
@@ -1089,14 +1090,9 @@ function appendElementGeometry(
         appendKindSolidShape(builder, { form: "mesh", ...own, category: "structure", role: BUILDING_ROLE }, radialSegments, creaseAngleDeg);
         return "handled";
       }
-      const hx = el.size.x / 2;
-      const hy = el.size.y / 2;
-      const c = el.position;
-      const rad = el.placement?.kind === "point" && el.placement.rotationDeg ? (el.placement.rotationDeg * Math.PI) / 180 : 0;
-      const cos = Math.cos(rad);
-      const sin = Math.sin(rad);
-      const rot = (dx: number, dy: number): Vec2 => ({ x: c.x + dx * cos - dy * sin, y: c.y + dx * sin + dy * cos });
-      appendPrism(builder, [rot(-hx, -hy), rot(hx, -hy), rot(hx, hy), rot(-hx, hy)], [], span.baseZMm, span.topZMm);
+      for (const b of columnSolidBlocks(model.elements, el, floorMm, DEFAULT_WALL_HEIGHT_MM)) {
+        appendPrism(builder, b.outline, [], b.z0, b.z1, b.tilt0, b.tilt1);
+      }
       return "handled";
     }
     case "beam": {

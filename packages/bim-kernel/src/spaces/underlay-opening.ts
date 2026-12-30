@@ -9,6 +9,7 @@ import { hostLineOf, OPENING_SILL_KEY } from "../hosting/rows";
 import type { ModelState } from "../types";
 import { isCalibrated, underlayHostLevelId } from "./space-geometry";
 import { resolveUnderlayFrame, underlayPointToModel3d } from "./underlay-plane";
+import { resolveUnderlayVectors } from "./underlay-vectors";
 
 /** Values an opening placed from a drawing line keeps, so a person can find the line it came from. */
 export const CAD_OPENING_UNDERLAY_KEY = "opening.cad_underlay";
@@ -47,7 +48,10 @@ export function planUnderlayOpening(model: ModelState, spec: UnderlayOpeningSpec
   const underlay = model.elements[spec.underlayId];
   if (!isLiveElement(underlay) || underlay.kind !== "drawing_underlay") throw new Error(`"${spec.underlayId}" is not a linked drawing this script read. Add "drawing_underlay" to reads.kinds and pass an id from documents.underlays.`);
   if (underlay.source.format !== "dxf" && underlay.source.format !== "dwg") throw new Error(`"${spec.underlayId}" is a ${underlay.source.format.toUpperCase()}, not a CAD drawing. Openings are placed from a linked DXF or DWG line.`);
-  if (!underlay.vectors || !isCalibrated(underlay)) throw new Error(`"${spec.underlayId}" has no calibrated stored linework. Set its scale first.`);
+  const resolved = resolveUnderlayVectors(model.elements, underlay);
+  if (resolved.status === "missing") throw new Error(resolved.reason);
+  if (resolved.status === "none" || !isCalibrated(underlay)) throw new Error(`"${spec.underlayId}" has no calibrated stored linework. Set its scale first.`);
+  const vectors = resolved.vectors;
   const levelId = underlayHostLevelId(underlay);
   if (!levelId) throw new Error(`"${spec.underlayId}" is not on a level plan.`);
   const level = model.elements[levelId];
@@ -64,16 +68,16 @@ export function planUnderlayOpening(model: ModelState, spec: UnderlayOpeningSpec
   const from = { x: a.x, y: a.y }, to = { x: b.x, y: b.y };
   if (![from.x, from.y, to.x, to.y].every(Number.isFinite)) throw new Error("Give both line ends as finite drawing coordinates.");
 
-  const layers = underlay.vectors.layers;
+  const layers = vectors.layers;
   const layerName = (index: number) => layers[index]?.name ?? "0";
   const isOpeningLayer = (index: number) => named.has(layerName(index).toUpperCase());
-  const matches = underlay.vectors.segments.filter(([ax, ay, bx, by]) =>
+  const matches = vectors.segments.filter(([ax, ay, bx, by]) =>
     (sameEnd(ax, ay, from) && sameEnd(bx, by, to)) || (sameEnd(ax, ay, to) && sameEnd(bx, by, from)));
   if (!matches.length) return { ok: false, reason: "The drawing has no stored line with those two ends. Copy the ends exactly from the drawing." };
   const chosen = matches.find(([, , , , layer]) => isOpeningLayer(layer));
   if (!chosen) return { ok: false, reason: `The line is on layer ${layerName(matches[0]?.[4] ?? 0)}, which is not one of the named opening layers.` };
   // A stored arc or polyline is a chain of lines; only a lone straight line places an opening.
-  const joined = underlay.vectors.segments.some((segment) => segment !== chosen && isOpeningLayer(segment[4])
+  const joined = vectors.segments.some((segment) => segment !== chosen && isOpeningLayer(segment[4])
     && [from, to].some((end) => sameEnd(segment[0], segment[1], end) || sameEnd(segment[2], segment[3], end)));
   if (joined) return { ok: false, reason: "The line continues into another line on an opening layer, as an arc or polyline does. Only a single straight line places an opening." };
 

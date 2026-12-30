@@ -44,6 +44,8 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`civil.plant`](#civilplant): Places a built-in planting part: royal, sabal (cabbage), foxtail or Medjool date palm (trunkHeight, frondLength), clipped hedge (length, width, plantHeight), clumping ornamental grass or tropical broadleaf shrub (plantHeight).
 - [`civil.plantList`](#civilplantlist): Counts the plants placed in the model by key, botanical and common name, size and container, with the ids of the plants behind each count and the beds they stand in.
 - [`civil.plantingLayout`](#civilplantinglayout): Fills one planting bed (a zone whose purpose is civil.landscape_bed, or a slab such as civil.groundcover) with one plant, or a mix of several, at the spacing, edge setback and square or triangular pattern you give, clear of the bed's holes and any exclusions. scatter: { distance, seed } moves each plant off the grid by up to that distance (at most a quarter of the spacing), the same way every time for one seed, with the same places and setback; neighbours are then at least the spacing less twice the distance apart.
+- [`civil.plantingAlong`](#civilplantingalong): Plants beside a path, on its left, right or both sides, at the spacing and offset you give: one plant, or a mix by weight. ground is "level", or { surface } to stand each plant on that surface.
+- [`civil.mulch`](#civilmulch): How much mulch beds take at the depth you give: each bed's plan area, less a slab's holes, times the depth, with a total and an optional extra.
 - [`civil.groundcover`](#civilgroundcover): A groundcover planting as an area fill: a civil.site_surface of civil.groundcover, depth thick (default 6 in.) on the level.
 - [`civil.amenity`](#civilamenity): Places a built-in amenity: sling chaise lounge, 9 ft market umbrella (open: false furls it), 10 ft freestanding cabana, or round fire pit in a curved bench (its fire glows at dusk).
 - [`civil.scaleFigure`](#civilscalefigure): Places a scale figure: standing adult 1750 mm tall, or seated with hips on an 18 in. seat (on a bench or chair).
@@ -1296,6 +1298,128 @@ export default defineScript({
     const planted = civil.plantingLayout(ctx, { ...layout, create: true });
     const again = civil.plantingLayout(ctx, { ...layout, create: true });
     ctx.report("Planted", { placed: planted.created.length, placedByASecondRun: again.created.length, open: again.open });
+  },
+});
+```
+
+</details>
+
+## civil.plantingAlong
+
+Plants beside a path, on its left, right or both sides, at the spacing and offset you give: one plant, or a mix by weight. ground is "level", or { surface } to stand each plant on that surface. By default it only returns the places; create: true plants them, with plant schedule values. Each place says why it is empty: excluded, near_path or crowded (a bend), taken by another plant, or no_ground. Whatever length is left over is shared between the ends, so the path walked the other way with its sides swapped gives the same places. The same name always gives the same ids: a second run plants nothing twice. outOfPlace lists this row's plants that are no longer on a place of it, because someone moved them or the path, ground or spacing changed; create refuses while there are any, so nobody's edit is overwritten. Needs reads: { all: true }.
+
+```ts
+plantingAlong(ctx: ScriptContext, spec: CivilPlantingAlongSpec): CivilPlantingAlong
+```
+
+Topics: civil, landscape, path planting, plants along a path, row of plants, street trees, hedge row, walkway planting, plant on slope, terrain, planting mix, moved plants, C-142
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Run with npm run example -- planting-along
+ * Plants a row on each side of a bent path, on ground that slopes, then works out the mulch for a bed beside it.
+ * The spacing, offsets, mix and depth are the script's own. Nothing here knows which plants suit a site.
+ */
+import { building, civil, defineScript, units, type CivilPlantingAlongSpec } from "@permitzip/bim-script";
+
+const { ft, in: inch } = units;
+const at = (x: number, y: number) => ({ x: ft(x), y: ft(y) });
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Plant both sides of a sample path on sloping ground, and measure the mulch for one bed." });
+    const level = building.level(ctx, { name: "Path planting level", elevation: ft(0), buildingStory: false });
+    // Ground that rises 4 ft from west to east. It stops at x = 90 ft, short of the path's end.
+    const spots = [[-10, -30, 0], [90, -30, 4], [90, 50, 4], [-10, 50, 0]].map(([x = 0, y = 0, z = 0], i) =>
+      civil.spotElevation(ctx, { id: ctx.id(`spot-${i}`), role: "grade", basis: "design", level, x: ft(x), y: ft(y), elevation: ft(z) }));
+    const ground = civil.buildGradingSurface(ctx, { name: "Path ground", role: "proposed", level, featureLineIds: [], spotElevationIds: spots });
+
+    const row: CivilPlantingAlongSpec = {
+      name: "path-row", level, path: [at(0, 0), at(60, 0), at(100, 30)], side: "both", offset: ft(5), spacing: ft(10), endSetback: ft(5), ground: { surface: ground },
+      mix: [
+        { plant: { species: "ornamental_grass", plantHeight: ft(3), mark: "PG" }, weight: 2 },
+        { plant: { species: "tropical_shrub", plantHeight: ft(4), mark: "PS" }, weight: 1 },
+      ],
+      // A bench stands here.
+      exclusions: [[at(22, -8), at(30, -8), at(30, -2), at(22, -2)]],
+    };
+    const preview = civil.plantingAlong(ctx, row);
+    ctx.report("Places left empty", preview.places.filter((p) => p.status !== "open").map((p) => `${p.id}: ${p.status}`));
+    const planted = civil.plantingAlong(ctx, { ...row, create: true });
+    const again = civil.plantingAlong(ctx, { ...row, create: true });
+    ctx.report("Planted", { placed: planted.created.length, mix: planted.mix?.map((m) => `${m.count} ${m.plant}`), placedByASecondRun: again.created.length });
+
+    const bed = civil.groundcover(ctx, { level, id: ctx.id("bed"), species: "Mulch", points: [at(0, 10), at(20, 10), at(20, 19), at(0, 19)] });
+    const mulch = civil.mulch(ctx, { beds: [bed], depth: inch(3), extra: 0.1 });
+    ctx.report("Mulch", { cubicYards: Number((mulch.volumeM3 / 0.764554857984).toFixed(2)), toOrder: Number((mulch.withExtraM3 / 0.764554857984).toFixed(2)) });
+    ctx.label("Path planted on both sides");
+  },
+});
+```
+
+</details>
+
+## civil.mulch
+
+How much mulch beds take at the depth you give: each bed's plan area, less a slab's holes, times the depth, with a total and an optional extra. Beds are landscape bed zones or slabs such as civil.groundcover. Overlapping beds are counted twice; nothing is taken off for plants or added for a slope or settling. Changes nothing. Needs reads: { all: true }.
+
+```ts
+mulch(ctx: ScriptContext, spec: CivilMulchSpec): CivilMulch
+```
+
+Topics: mulch, mulch volume, cubic yards, bark, landscape quantity, bed depth, topsoil, C-142
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Run with npm run example -- planting-along
+ * Plants a row on each side of a bent path, on ground that slopes, then works out the mulch for a bed beside it.
+ * The spacing, offsets, mix and depth are the script's own. Nothing here knows which plants suit a site.
+ */
+import { building, civil, defineScript, units, type CivilPlantingAlongSpec } from "@permitzip/bim-script";
+
+const { ft, in: inch } = units;
+const at = (x: number, y: number) => ({ x: ft(x), y: ft(y) });
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Plant both sides of a sample path on sloping ground, and measure the mulch for one bed." });
+    const level = building.level(ctx, { name: "Path planting level", elevation: ft(0), buildingStory: false });
+    // Ground that rises 4 ft from west to east. It stops at x = 90 ft, short of the path's end.
+    const spots = [[-10, -30, 0], [90, -30, 4], [90, 50, 4], [-10, 50, 0]].map(([x = 0, y = 0, z = 0], i) =>
+      civil.spotElevation(ctx, { id: ctx.id(`spot-${i}`), role: "grade", basis: "design", level, x: ft(x), y: ft(y), elevation: ft(z) }));
+    const ground = civil.buildGradingSurface(ctx, { name: "Path ground", role: "proposed", level, featureLineIds: [], spotElevationIds: spots });
+
+    const row: CivilPlantingAlongSpec = {
+      name: "path-row", level, path: [at(0, 0), at(60, 0), at(100, 30)], side: "both", offset: ft(5), spacing: ft(10), endSetback: ft(5), ground: { surface: ground },
+      mix: [
+        { plant: { species: "ornamental_grass", plantHeight: ft(3), mark: "PG" }, weight: 2 },
+        { plant: { species: "tropical_shrub", plantHeight: ft(4), mark: "PS" }, weight: 1 },
+      ],
+      // A bench stands here.
+      exclusions: [[at(22, -8), at(30, -8), at(30, -2), at(22, -2)]],
+    };
+    const preview = civil.plantingAlong(ctx, row);
+    ctx.report("Places left empty", preview.places.filter((p) => p.status !== "open").map((p) => `${p.id}: ${p.status}`));
+    const planted = civil.plantingAlong(ctx, { ...row, create: true });
+    const again = civil.plantingAlong(ctx, { ...row, create: true });
+    ctx.report("Planted", { placed: planted.created.length, mix: planted.mix?.map((m) => `${m.count} ${m.plant}`), placedByASecondRun: again.created.length });
+
+    const bed = civil.groundcover(ctx, { level, id: ctx.id("bed"), species: "Mulch", points: [at(0, 10), at(20, 10), at(20, 19), at(0, 19)] });
+    const mulch = civil.mulch(ctx, { beds: [bed], depth: inch(3), extra: 0.1 });
+    ctx.report("Mulch", { cubicYards: Number((mulch.volumeM3 / 0.764554857984).toFixed(2)), toOrder: Number((mulch.withExtraM3 / 0.764554857984).toFixed(2)) });
+    ctx.label("Path planted on both sides");
   },
 });
 ```

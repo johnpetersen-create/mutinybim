@@ -212,6 +212,22 @@ describe("bim-script branches kit (#672)", () => {
     });
   });
 
+  it("emits an exact-id reopen and refuses Main, display names and composite ids", async () => {
+    const reopen = (target: string) => runScript(
+      defineScript({ kind: "layout", reads: {}, parameters: {}, run: ctx => branches.reopen(ctx, { target }) }),
+      { slice: sliceModel(baseModel(5), {}, [], [], {}, { branch: null, branches: KNOWN_BRANCHES }), values: {}, scriptHash: "sha256:branch-reopen" },
+    );
+    const result = await reopen(" br-opt-a ");
+    expect(parseScriptOutput(result)).toEqual({
+      kind: "branch_action", label: 'Reopen branch "br-opt-a"', branchAction: { action: "reopen", target: "br-opt-a" },
+    });
+    for (const target of ["MAIN", "other~br-opt-a", "Option A"]) {
+      await expect(reopen(target)).rejects.toThrow(/closed branch id/i);
+      expect(() => parseScriptOutput({ ...result, branchAction: { action: "reopen", target } })).toThrow();
+    }
+    expect(searchReference("reopen branch", 3).map(h => h.name)).toContain("branches.reopen");
+  });
+
   describe("branches.close (#1244)", () => {
     const slice = () => sliceModel(baseModel(5), {}, [], [], {}, { branch: null, branches: KNOWN_BRANCHES });
     const closeScript = (spec: Parameters<typeof branches.close>[1]) =>
@@ -290,8 +306,32 @@ describe("bim-script branches kit (#672)", () => {
     await runBad((ctx) => branches.checkout(ctx, { target: "" }));
     await runBad((ctx) => branches.checkout(ctx, { target: "bad\tbranch" }));
     await runBad((ctx) => branches.proposeMerge(ctx, { summary: "   " }));
+    await runBad((ctx) => branches.proposeMerge(ctx, { target: "   " }));
+    await runBad((ctx) => branches.proposeMerge(ctx, { target: "bad\nname" }));
     await runBad((ctx) => branches.rebaseFromMain(ctx, { summary: "   " }));
     await runBad((ctx) => branches.rebaseFromMain(ctx, { summary: "bad\nline" }));
+  });
+
+  it("supports an explicit sibling destination target on branches.proposeMerge (#1436)", async () => {
+    const script = defineScript({
+      kind: "layout",
+      reads: {},
+      parameters: {},
+      run(ctx) {
+        branches.proposeMerge(ctx, { target: "  Option B  ", summary: "Sync Option A into Option B" });
+      },
+    });
+    const out = await runScript(script, {
+      slice: sliceModel(baseModel(5), {}, [], [], {}, { branch: KNOWN_BRANCHES[0], branches: KNOWN_BRANCHES }),
+      values: {},
+      scriptHash: "sha256:propose-sibling",
+    });
+    expect(out).toMatchObject({
+      kind: "branch_action",
+      branchAction: { action: "propose_merge", target: "Option B", summary: "Sync Option A into Option B" },
+    });
+    expect(parseScriptOutput(out)).toEqual(out);
+    expect(checkScriptOutput(baseModel(5), out)).toMatchObject({ kind: "branch_action", ok: true, problems: [] });
   });
 
   it("enforces mutual exclusion between branch actions and model edits, and allows at most one branch action per script", async () => {

@@ -125,7 +125,7 @@ Edit the shared catalog record by mark. Feeder schedules read the type, count it
 1. Read ctx.read("electrical.catalog", { kind: "feeder_types" }) for the available marks. Read the original service_catalog entry before changing it.
 2. Use ctx.edit with save_catalog_entry and type "feeder_type" to add a mark or update its entry. Preserve conduitBelowGrade and basis on unrelated edits.
 3. For a two- or three-pole phase-only set, specify conductors.neutralCount = 0 and omit neutralSize. Blank alone stays unverified. A link conductor override replaces the entire set. See phase-only-fill and electrical.conduitReview for phaseOnlyLinkIds.
-4. Use documents.formSchedule with kind "feeder" for a new schedule. On a placed schedule, Edit template can show {description} as remarks.
+4. Use documents.formSchedule with kind "feeder" for a new schedule. On a placed schedule, Edit template can show {description} as remarks and {conductors_bracketed} for editable groups such as 2 sets of [4#250, #2 G].
 
 Uses: `ctx.read`, `ctx.edit`, `documents.formSchedule`
 
@@ -170,6 +170,19 @@ Sanitary or storm piping that falls along its run, pumped discharge lifted to an
 1. One route script: routes.along with slope { rise, per } (absent: 1/4 in. per ft up to 3 in., 1/8 above; a 3 in. drain may be given 1/8 under IPC Table 704.1; vents and site drains stay level); routes.slope grades pipe already drawn; pass pumped: true (or start from a pump discharge connector) to lift discharge into an overhead gravity main without slope checks; routes.connectInto for many fixtures or pumps at once.
 
 Uses: `routes.along`, `routes.connectInto`, `routes.pipe`
+
+## Join unequal drains
+
+Task: pipe routing
+
+A drain can grow on its way down, never shrink (IPC 704.2). A 1½ in. drain joins a 3 in. one as it is. A 3 in. drain joins a 1½ in. pipe only after that pipe is made 3 in. from the join down.
+
+1. Work out which way it falls first: the end that feeds the other is upstream.
+2. Smaller into larger: routes.along with `to: { kind: "run_branch", segmentId }` into the side of the larger pipe, or go straight on down from the end of a drop at the larger size; the router places the reducer and then the bend. Leave the height it asks for.
+3. Larger into smaller: routes.resize the smaller pipe from just above the join down (`from`), then route into the resized piece the same way. Resize every piece below it too, or the next reducer is refused.
+4. The refusal "can't get smaller in the direction of flow" is the rule, not a routing limit. Vents and pressure pipe don't have it.
+
+Uses: `routes.resize`, `routes.along`
 
 ## Grade a vent header back to its stack
 
@@ -469,7 +482,7 @@ Uses: `building.footing`, `documents.schedule`, `documents.scheduleRows`
 
 Task: part on its side
 
-Lay a part on its side (mount: "on_side"). A part type's extrusion (an outline pushed up: every prism brought in from IFC, and many catalogue parts) then lies along the part's x, its outline the cross-section, from the part's point back along x for the extrusion's height. The 3D view, sections, elevations, picking, clash, mesh export and IFC export keep that shape; plan, tags, travel and quantities read its box, which is its plan rectangle. A prism lying level in an IFC file comes in this way, every face checked; a tilted or slanted one, a cylinder lying down, and a beam, column or member lying down stay linked with the reason.
+Lay a part on its side (mount: "on_side"). A part type's extrusion (an outline pushed up: every prism brought in from IFC, and many catalogue parts) then lies along the part's x, its outline the cross-section, from the part's point back along x for the extrusion's height. The 3D view, sections, elevations, picking, clash, mesh export and IFC export keep that shape; plan, tags, travel and quantities read its box, which is its plan rectangle. A prism lying level in an IFC file comes in this way, every face checked, and so does a level member (a rafter or mullion that isn't a plain box); a tilted or slanted one, a cylinder lying down, and a beam or column its own record can't hold stay linked with the reason.
 
 1. ctx.edit({ type: "save_part_types" }) with a definition whose geometry is one { kind: "extrusion", profile, z, height }: on its side, the profile's x is the height above the part's base and its y is across.
 2. equipment.place with mount: "on_side" (and rotationDeg to turn it in plan). The clearance zones of its type turn with it (example turned-part-clearance).
@@ -953,11 +966,12 @@ Create, switch, and propose merges for hosted model branches in dedicated script
 5. When an authorized engineer is ready to approve and land a hosted branch into Main (or its parent), call `branches.approveMerge(ctx, { branch, note })` in its own script: preview checks conflicts, policy blockers, and pinned revisions without changing Main, and `bim_apply_output` always asks a person for explicit approval before executing through the host's authorized merge handler.
 6. For trades that integrate before Main, start each trade's branch from a shared branch with `branches.create(ctx, { name, from })` and bring each into it with `branches.mergeInto(ctx, { source, target })`. The branch approval rule applies. mergeInto never targets Main, which only changes through `branches.proposeMerge` or `branches.approveMerge`.
 7. Leave a message for the agent on another branch by asking on your own: `documents.addQuestion` with `askOf` set to that branch's name. `bim_model_summary` tells each branch what is waiting for it; read it with `branches.questions(ctx)` and answer with `documents.replyQuestion`.
-8. When a branch is finished or abandoned, close it in its own script with `branches.close(ctx, { target, reason })`. A person approves the close; the branch keeps its history and becomes read-only (never deleted).
-9. To take back one of your own saved results on the branch, run `branches.undo(ctx)` (or `{ revision }`) alone in a script with `reads: { undo: true }`: it previews the restore and lands as one undo step after approval; elements keep their original ids.
-10. To throw away the branch's changes to particular elements (even after a rebase folded revisions together), run `branches.discardChanges(ctx, { ids, reason })` alone in a script: they go back to the parent’s version at the branch base (Main or a parent branch), original ids and connections included, in one approved step.
+8. To recover work, run branches.list(ctx) on Main. Pass the closed branch id to branches.reopen(ctx, { target }) in its own script. Reopening retains the original history. Review the differences before proposing a merge.
+9. When a branch is finished or abandoned, close it in its own script with `branches.close(ctx, { target, reason })`. A person approves the close; the branch keeps its history and becomes read-only (never deleted).
+10. To take back one of your own saved results on the branch, run `branches.undo(ctx)` (or `{ revision }`) alone in a script with `reads: { undo: true }`: it previews the restore and lands as one undo step after approval; elements keep their original ids.
+11. To throw away the branch's changes to particular elements (even after a rebase folded revisions together), run `branches.discardChanges(ctx, { ids, reason })` alone in a script: they go back to the parent’s version at the branch base (Main or a parent branch), original ids and connections included, in one approved step.
 
-Uses: `branches.current`, `branches.list`, `branches.questions`, `documents.addQuestion`, `documents.replyQuestion`, `branches.create`, `branches.checkout`, `branches.rebase`, `branches.rebaseFromMain`, `branches.mergeInto`, `branches.proposeMerge`, `branches.approveMerge`, `branches.close`, `branches.ownRevisions`, `branches.undo`, `branches.discardChanges`, `branches.setApprovals`, `branches.approvals`
+Uses: `branches.current`, `branches.list`, `branches.questions`, `documents.addQuestion`, `documents.replyQuestion`, `branches.create`, `branches.checkout`, `branches.rebase`, `branches.rebaseFromMain`, `branches.mergeInto`, `branches.proposeMerge`, `branches.approveMerge`, `branches.close`, `branches.reopen`, `branches.ownRevisions`, `branches.undo`, `branches.discardChanges`, `branches.setApprovals`, `branches.approvals`
 
 ## Path of travel past furniture
 

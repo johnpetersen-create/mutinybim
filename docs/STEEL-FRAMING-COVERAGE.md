@@ -7,6 +7,8 @@ Not supported. Every decision here is the implementing agent's and is
 **proposed** until the owner approves it. No engineer has approved this work.
 [Calculations worked out apart from the program](review/cfs-verification/README.md)
 says what was compared with what, and what was not.
+[Every member and connection check](review/cfs-verification/CAPABILITIES.md) lists
+each one with its clause, factors, limits and tests.
 
 The code is in `packages/bim-pack-structural/src/cfs`. Tests named below are in
 that package's `__tests__`, and `showcase-*` ones in `bim-first-party`.
@@ -26,10 +28,12 @@ that package's `__tests__`, and `showcase-*` ones in `bim-first-party`.
 | --- | --- | --- | --- |
 | Section properties | `struct.cfs_section`, `structural.steelSection`: C, track, Z, hat, angle, strip, any path of flats and bends, open or closed with one cell, and two C-sections joined; `cfs-thin-wall` | Complete | One sheet of one thickness, gross, without holes. No strength of a Z, hat or angle. Branched shapes and tubes with fins are not taken |
 | Compression, bending, shear, web crippling, punchouts, deflection | `struct.cfs_member`; `cfs-strength`, `cfs-verification` | Complete | Lipped C-sections by the Effective Width Method |
-| Bending both ways with compression | `cfs-weak-axis.ts`; `cfs-systems` | Complete | With tension it is reported as unsupported |
+| Bending both ways with compression or tension | `cfs-weak-axis.ts`; `cfs-systems`, `cfs-connection-checks` | Complete | - |
+| Bearing on a web | `struct.cfs_bearing`, and in spans, headers and floors; `cfs-connection-checks`, S-635 | Complete | All four cases by how far the load across is, one web or two. Stiffeners by S100 F5.1 and F5.2 and S240 B2.5.1. A hole between two loads isn't covered. A header by itself is taken as clear of the load across unless it says |
+| Braces | `struct.cfs_bracing`, and `bracing.holds` on floors and roofs; `cfs-connection-checks`, S-635 | Partial | Strength, connection, stiffness, gathering and anchorage, each against what is stated. A floor or roof that states none lists the force and is not left open for it. Single C-sections; no pairs and no Z |
 | Twist | S100 H4 with bending; a second-order analysis with compression and bending both ways (`twist.combined`); `cfs-twist-combined` | Complete | S100 H4 has no rule for the second. It is a rational analysis under A1.2(c), with that clause's lower strength. Pinned, single sections, steady load |
 | Continuous spans and overhangs | `struct.cfs_spans`; `cfs-beam-solver` | Complete | Prismatic, rigid supports |
-| Built-up columns, box and back-to-back headers, girders | `struct.cfs_built_up_column`, `struct.cfs_header`, `pairTies`; `cfs-systems`, `cfs-built-up-pairs`, `cfs-deck-extras` | Complete | Bending is the sum of two sections. Joint action is counted in columns only, by S100 I1.2 with its fastener rules. Lips to lips, a pair is not taken as a column. Column results from before version 1.2.0 can read high ([what to check again](review/cfs-verification/README.md#what-to-check-again)) |
+| Built-up columns, box and back-to-back headers, girders | `struct.cfs_built_up_column`, `struct.cfs_header`, `pairTies`; `cfs-systems`, `cfs-built-up-pairs`, `cfs-deck-extras`, S-631 | Complete | Bending is the sum of two sections. Joint action is counted in columns only, by S100 I1.2 with its fastener rules. Lips to lips, a pair is not taken as a column. Column results from before version 1.2.0 can read high ([what to check again](review/cfs-verification/README.md#what-to-check-again)) |
 | Vibration | Movement under a point load, or a frequency, against a stated limit; `cfs-deck-extras` | Partial | Bare joist, with no help from the deck. No acceptance level is built in |
 
 ## Walls
@@ -60,15 +64,16 @@ that package's `__tests__`, and `showcase-*` ones in `bim-first-party`.
 
 | Capability | What there is, and its tests | Status | Limits |
 | --- | --- | --- | --- |
-| Screws | Shear, pull-out, pull-over, tear-out, spacing and combinations; `structural.steelScrews`; `cfs-strength`, `cfs-connector` | Complete | The screw's own strength is stated. Equal sheets are outside the tested pull-over combination |
-| Clips, hangers, straps, bridging, hold-downs, anchors | `struct.cfs_connector`, and `connections` on floors and roofs; `cfs-connector`, S-635 | Complete | A strength counts only inside its document's limits. The concrete, masonry or wood under it is named as a check to make |
+| Screws | Shear, pull-out, pull-over, tear-out, spacing, combinations and the strap itself; `structural.steelScrews`; `cfs-strength`, `cfs-connector`, `cfs-connection-checks` | Complete | The screw's own strength is stated. No block shear. Equal sheets are outside the tested pull-over combination |
+| Clips, hangers, straps, bridging, hold-downs, anchors | `struct.cfs_connector`, and `connections` on floors and roofs; `cfs-connector`, S-635 | Complete | A strength counts only inside its document's limits. The concrete, masonry or wood under it stays open until the result of its own calculation is given; the result names which one |
+| Studs in track and slip track | S240 B3.2.5; `cfs-2020`, `cfs-connection-checks` | Complete | Refused outside the tested track leg, yield and screws. What isn't stated is named, not refused |
 | The shared connector catalog | None | Not supported | A connector is typed in where it is used, not picked from a catalog |
 
 ## Model, drawings and exchange
 
 | Capability | What there is, and its tests | Status | Limits |
 | --- | --- | --- | --- |
-| Stable parts, saving, staleness, acceptance | `cfs-wall-acceptance`, `cfs-recompute` | Complete | A change to geometry, loads, products or edition makes an acceptance stale |
+| Stable parts, saving, staleness, acceptance | `cfs-wall-acceptance`, `cfs-recompute`, `cfs-wall-systems` | Complete | A change to geometry, loads, products or edition makes an acceptance stale. So does the corrected header strength, on the walls it reaches only (`choice-corrected`). Other corrections to the program don't |
 | Wood and steel on one host | `wall-material.ts`; `showcase-steel-framing-s631` | Complete | The second set is refused |
 | Plans, sections, 3D, schedules, cut lists, screws, waste | S-631, S-634 to S-638, S-640 and S-656 | Complete | No shop drawings and no machine files. A valley plate's and the deck's own screws are not counted |
 | Services | Punchouts in studs and floor joists, and passages, are read with services; `cfs-wall-model`, `cfs-deck-punchouts`, S-635 | Complete | A pipe that is not at a punchout is reported. Rafters, headers, trimmers and girders are taken without holes. No hole is cut or reinforced for a service |

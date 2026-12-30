@@ -1,5 +1,7 @@
-import { asElementId, checkImportedObject, fittingInsulationShell, readonlyElementValues, hostedOpenings, hostVoidsOf, keptFlowWarning, keptProperty, keptQuantitiesHold, keptSetsOf, meshFileBodies, meshFileBodyOf, meshFileInfoOf, importLevelSource, roomBody, type BimElement, type IfcKeptSet, type IfcKeptValue, type ImportDecision, type MeshFileBounds } from "@permitzip/bim-kernel";
-import { ExportTargetError, exportReportOf, exportTargets, type ExportClassCoverage, type ExportSkippedKind } from "@permitzip/bim-kernel/formats";
+import { asElementId, checkImportedObject, fittingInsulationShell, readonlyElementValues, hostedOpenings, hostVoidsOf, keptFlowWarning, keptProperty, keptQuantitiesHold, keptSetsOf, meshFileBodies, meshFileBodyOf, meshFileInfoOf, importLevelSource, roomBody, type BimElement, type IfcKeptSet, type IfcKeptValue, type ImportDecision, type MeshFileBounds, type ModelState } from "@permitzip/bim-kernel";
+import { ExportTargetError, exportReportOf, exportTargets, projectModelForExport, type ExportClassCoverage, type ExportSkippedKind } from "@permitzip/bim-kernel/formats";
+import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
+import { prepareIdsCheck, readIfcForIds, type IdsFindingReason, type IdsIfcFile, type IdsRule } from "@permitzip/bim-ifc/ids-check";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { globalIdOf, readFlex, readRunFittings, type IfcFlexRead, type IfcRunFittingsRead } from "./ifc-reads";
 import { ScriptReadError, sliceHoldsAll } from "./slice";
@@ -262,9 +264,139 @@ export interface IfcImportChecksRead {
   readonly checks: readonly IfcImportCheck[];
 }
 
+/** One applicable element that failed an IDS requirement, as `ifc.checkIds` reads it. */
+export interface IfcIdsFailure {
+  /** Its GlobalId in the exported file. */
+  readonly globalId: string;
+  /** The model element the export wrote under that GlobalId, or null when the export names none. */
+  readonly elementId: string | null;
+  /** `missing-name`, `different-name`, `missing-property`, `different-data-type` or `different-value`. */
+  readonly reason: IdsFindingReason;
+}
+
+/** One IDS specification's result, as `ifc.checkIds` reads it. */
+export interface IfcIdsSpecRead {
+  readonly name: string;
+  readonly identifier: string | null;
+  readonly status: "pass" | "fail";
+  /** The one requirement it checked: a literal `Name`, or one literal text property in a named set. */
+  readonly rule: IdsRule;
+  /** Applicable elements in the file, how many passed, and the first 100 that failed (`failedCount` counts them all). */
+  readonly applicable: number;
+  readonly passed: number;
+  readonly failedCount: number;
+  readonly failed: readonly IfcIdsFailure[];
+}
+
+/** What `ifc.checkIds` found: a pass, a fail, or not checked and why. Never a pass on anything it could not read. */
+export interface IfcIdsCheckRead {
+  readonly status: "pass" | "fail" | "not_checked";
+  /** What was checked: the bytes an IFC export of the whole model would write, as the script has the model now. */
+  readonly against: "export";
+  /** The file's schema, when it was read. */
+  readonly ifcSchema: string | null;
+  /** Why it is not checked, or why it fails with no applicable element. Null otherwise. */
+  readonly reason: string | null;
+  /** Empty when not checked. */
+  readonly specs: readonly IfcIdsSpecRead[];
+}
+
+/** Options for `ifc.checkIds`. */
+export interface IfcCheckIdsOptions {
+  /** What to check. Only `"export"` (the default): the file an IFC export would write. */
+  readonly against?: "export";
+}
+
+const CHECK_IDS_KEYS = knownOptionKeys<IfcCheckIdsOptions>({ against: true });
+const IDS_FAILURES_LISTED = 100;
+/** The file is the writer's own, made here, so it may be larger than a handed-over file; the Showcase writes about 43 MB. */
+const IDS_EXPORT_MAX_BYTES = 256 * 1024 * 1024;
+
+/**
+ * Keep only the latest export for each script, even when its undo history retains earlier model revisions. A script that checks several IDS
+ * documents without editing in between writes and reads the file once; an edit makes a new model, so a new file.
+ */
+const IDS_EXPORTS = new WeakMap<ScriptContext, { readonly model: ModelState; readonly projectId: string; readonly file: IdsIfcFile | { readonly status: "not-checked"; readonly code: string; readonly reason: string }; readonly elementOfGuid: ReadonlyMap<string, string> }>();
+
 const IMPORT_READ_KEYS = knownOptionKeys<IfcImportFileReads>({ entity: true, storeyId: true, systemId: true, slabBottomMm: true, slabThicknessMm: true });
 
 export const ifc = {
+  /**
+   * Check the IFC file an export of the whole model would write against a buildingSMART IDS 1.0 document, given as
+   * its XML text (a script can't open files). It runs the same writer as documents.exportModel(ctx, { format: "ifc" })
+   * on the model as this script has it now, reads the file back and checks it. Writes no file and makes no edit.
+   * Needs reads: { all: true }. This first step checks one specification with required IFCDOOR applicability and one
+   * requirement: a literal Name, or one literal text property (IFCLABEL, IFCIDENTIFIER or IFCTEXT) in a named set.
+   * Any other IDS, and any value it can't pin down, is `not_checked` with the reason, never a pass. The file is written
+   * once and reused for further checks until the script edits the model.
+   */
+  checkIds(ctx: ScriptContext, ids: string, options: IfcCheckIdsOptions = {}): IfcIdsCheckRead {
+    if (typeof ids !== "string" || !ids.trim()) throw new ScriptRunError("ifc.checkIds needs the IDS document's XML text: ifc.checkIds(ctx, idsXml).");
+    assertKnownOptions(options, CHECK_IDS_KEYS, "ifc.checkIds");
+    if (options.against !== undefined && options.against !== "export") throw new ScriptRunError('ifc.checkIds checks the IFC export only: leave out against, or set it to "export".');
+    const notChecked = (reason: string, ifcSchema: string | null = null): IfcIdsCheckRead => ({ status: "not_checked", against: "export", ifcSchema, reason, specs: [] });
+    return onCompleteWorking(ctx, "ifc.checkIds", (model) => {
+      const slice = sliceOf(ctx);
+      if (slice?.exportMeshLimit) return notChecked("The model's imported meshes exceed this script runner's memory allowance for an export. Export the file from the host and check it there.");
+      const input = {
+        model,
+        project: { id: slice?.exportProjectId ?? (model.modelId || "model"), name: model.modelId || "Building Model" },
+        // The writer never reads a clock, and no GlobalId depends on the stamp.
+        timeStamp: "1970-01-01T00:00:00.000Z",
+        scope: { kind: "model" as const },
+      };
+      // An IDS this step can't read is answered before anything is written.
+      const rule = prepareIdsCheck(ids, { findingsLimit: IDS_FAILURES_LISTED });
+      if ("status" in rule) return notChecked(`${rule.reason} (${rule.code})`);
+      const cached = IDS_EXPORTS.get(ctx);
+      let read = cached?.model === model && cached.projectId === input.project.id ? cached : undefined;
+      if (!read) {
+        let written: { readonly bytes: Uint8Array; readonly globalIds: Readonly<Record<string, unknown>> };
+        try {
+          // A withheld surface file would change the file; the report refuses that in words.
+          if (slice?.exportUnavailableSurfaces?.length) exportReportOf("ifc", input, slice.exportUnavailableSurfaces);
+          written = withModelStatePacks(model, () => {
+            const writer = exportTargets().find((d) => d.id === "ifc");
+            if (!writer) throw new ExportTargetError("This host has no IFC writer, so there is no file to check.");
+            // The same outside-reader projection the host's export applies.
+            const projected = projectModelForExport(model);
+            const out: { readonly bytes: Uint8Array; readonly report?: unknown } = writer.write(projected === model ? input : { ...input, model: projected });
+            const report = out.report;
+            const guids = report && typeof report === "object" && "globalIds" in report && report.globalIds && typeof report.globalIds === "object" ? report.globalIds as Readonly<Record<string, unknown>> : {};
+            return { bytes: out.bytes, globalIds: guids };
+          });
+        } catch (err) {
+          if (err instanceof ExportTargetError) return notChecked(err.message);
+          throw err;
+        }
+        const elementOfGuid = new Map<string, string>();
+        for (const [elementId, guid] of Object.entries(written.globalIds)) if (typeof guid === "string") elementOfGuid.set(guid, elementId);
+        read = { model, projectId: input.project.id, file: readIfcForIds(written.bytes, { maxIfcBytes: IDS_EXPORT_MAX_BYTES }), elementOfGuid };
+        IDS_EXPORTS.set(ctx, read);
+      }
+      const { file, elementOfGuid } = read;
+      if ("status" in file) return notChecked(`${file.reason} (${file.code})`);
+      const result = rule.check(file);
+      if (result.status === "not-checked") return notChecked(`${result.reason} (${result.code})`);
+      return {
+        status: result.status,
+        against: "export",
+        ifcSchema: result.ifcSchema,
+        reason: result.reason === "no-required-objects" ? "The IDS requires at least one applicable element and the file has none." : null,
+        specs: [{
+          name: result.rule.name,
+          identifier: result.rule.identifier ?? null,
+          status: result.status,
+          rule: result.rule,
+          applicable: result.checked,
+          passed: result.passed,
+          failedCount: result.failed,
+          failed: result.findings.map((f) => ({ globalId: f.globalId, elementId: elementOfGuid.get(f.globalId) ?? null, reason: f.reason })),
+        }],
+      };
+    }, "ifc.checkIds checks the file an IFC export of the whole model writes: set reads: { all: true } and run the script again.");
+  },
+
   /**
    * What an IFC export of the whole model would write: its schema, counts, entities by name, what it leaves out and
    * why, which IFC classes carry their own property and quantity sets, which elements it approximates and how, and

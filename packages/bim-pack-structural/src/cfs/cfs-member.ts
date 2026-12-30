@@ -8,7 +8,7 @@ import { canRoll, cfsProductSchema, cfsRollFormerSchema, evidenceOf, type CfsRol
 import { productSource, publishedConflict } from "./cfs-product-check";
 import { parseCfsDesignation, cfsGross, designationKey, type CfsShape } from "./cfs-section";
 import {
-  axialCompression, axialTension, CFS_E, endBearing, screwShear, screwTension, serviceInertia, shortColumnCaution, strongAxisBending, STUD_PAIRS, studEndInTrack, studInSlipTrack, webCrippling, webShear,
+  axialCompression, axialTension, CFS_E, endBearing, screwShear, screwTension, serviceInertia, shortColumnCaution, strongAxisBending, STUD_PAIRS, studEndInTrack, studInSlipTrack, webCrippling, clearSaid, pressesAcross, webShear,
   type CfsHole, type CfsMaterial, type CfsStrength,
 } from "./cfs-strength";
 
@@ -37,10 +37,16 @@ export const cfsEndSchema = z.discriminatedUnion("kind", [
     flangeIn: inches.optional(),
     /** Two studs only: how they are put together. Back to back beside an opening they can punch through the track. */
     pair: z.enum(STUD_PAIRS).optional(),
+    /** The track's yield strength, and the screws through its legs by number. The tested rule holds from 33 to 50 ksi and for no smaller screw than its table gives. */
+    fyKsi: inches.max(80).optional(), screwNo: z.number().int().min(4).max(14).optional(),
+    /** "one_flange": the stud is fastened to one of the track's legs, or to neither. */
+    fastened: z.enum(["both_flanges", "one_flange"]).optional(),
     /** Under an axial load: the largest gap allowed between the stud's cut end and the track's web, and where that is specified. */
     seat: z.strictObject({ gapIn: z.number().finite().nonnegative().max(0.5), source: words }).optional(),
   }),
-  z.strictObject({ kind: z.literal("slip_track"), thicknessIn: inches, fyKsi: inches.max(80), legIn: inches, gapIn: inches, studSpacingIn: inches }),
+  z.strictObject({ kind: z.literal("slip_track"), thicknessIn: inches, fyKsi: inches.max(80), legIn: inches, gapIn: inches, studSpacingIn: inches,
+    /** Screws by number, No. 10 or larger, and from the stud's web to where the track ends. */
+    screwNo: z.number().int().min(4).max(14).optional(), endClearIn: z.number().finite().nonnegative().optional() }),
   z.strictObject({ kind: z.literal("bearing"), lengthIn: inches }),
   z.strictObject({ kind: z.literal("connector"), source: words }),
 ]);
@@ -84,7 +90,13 @@ export const cfsMemberSchema = z.strictObject({
   /** A moment held along the member besides the uniform load's, such as an axial load off the centroid. */
   momentLbFt: z.number().finite().nonnegative().default(0),
   /** The largest load that arrives at one place on the flange, such as a cripple's on a header, and the length it bears over. Its bending is already in the uniform load. */
-  concentrated: z.strictObject({ loadLb: z.number().finite().positive(), lengthIn: inches }).optional(),
+  concentrated: z.strictObject({
+    loadLb: z.number().finite().positive(), lengthIn: inches,
+    /** Clear along the member from the nearest such load to the edge of an end bearing. Under 1.5 webs the two press on one piece of web. Left out, it is taken as farther. */
+    clearIn: z.number().finite().min(-60).optional(),
+    /** Clear from such a load to the nearest hole in the web. */
+    holeClearIn: z.number().finite().nonnegative().optional(),
+  }).optional(),
   /** How each end is held, or the bottom one where the top differs. */
   end: cfsEndSchema.optional(),
   top: cfsEndSchema.optional(),
@@ -269,11 +281,13 @@ function memberChecks(input: CfsMemberParsed): CfsMemberResult | { refused: stri
       ? { ok: false, clause: "D3", reason: "State the net area at the connection." }
       : axialTension(shape, m, input.netAreaIn2, method);
     const ta = add("tension", "Axial tension", "lbf", -axial, tension);
-    if (weak) checks.push({ key: "tension_bending", label: "Tension with bending both ways", status: "unsupported", demand: null, capacity: null, unit: "1", ratio: null, clause: "H1.1", how: "Not worked out here." });
-    else if (ta !== null && ma !== null) {
-      const yieldMoment = (g.sxIn3 * m.fyKsi) * (method === "ASD" ? 1 / 1.67 : 0.9);
-      const ratio = Math.max(moment / yieldMoment - axial / ta, moment / ma + axial / ta);
-      checks.push({ key: "tension_bending", label: "Tension with bending", status: ratio <= 1 ? "ok" : "over", demand: ratio, capacity: 1, unit: "1", ratio, clause: "H1.1", how: "the larger of the tension-side and compression-side sums" });
+    if (ta !== null && ma !== null && (!weak || weak.ma !== null)) {
+      const yields = m.fyKsi * (method === "ASD" ? 1 / 1.67 : 0.9);
+      const yieldMoment = g.sxIn3 * yields;
+      // The moment held along the member can turn either way, so the weaker edge in tension stands.
+      const across = weak && weak.ma !== null ? { pulled: weak.moment / (Math.min(...(["web", "tips"] as const).map((face) => weakSection(shape, 0, face).sTensionIn3)) * yields), pressed: weak.moment / weak.ma } : { pulled: 0, pressed: 0 };
+      const ratio = Math.max(moment / yieldMoment + across.pulled - axial / ta, moment / ma + across.pressed + axial / ta);
+      checks.push({ key: "tension_bending", label: weak ? "Tension with bending both ways" : "Tension with bending", status: ratio <= 1 ? "ok" : "over", demand: ratio, capacity: 1, unit: "1", ratio, clause: "H1.1", how: "the larger of the tension-side and compression-side sums" });
     }
   }
   if (axial === 0 && weak && weak.ma !== null && ma !== null) {
@@ -310,14 +324,20 @@ function memberChecks(input: CfsMemberParsed): CfsMemberResult | { refused: stri
     }
     checks.push({ key: "bending_shear", label: "Bending with shear", status: worst <= 1 ? "ok" : "over", demand: worst, capacity: 1, unit: "1", ratio: worst, clause: "H2", how: "the worst station along the span" });
   }
+  const crossed = pressesAcross(shape, input.concentrated?.clearIn);
   if (input.concentrated) {
-    const P = input.concentrated.loadLb / 1000 / count;
-    const web = webCrippling(shape, m, input.concentrated.lengthIn, "interior-one-flange");
-    add("concentrated", "Load at one place on the web", "lbf", P, web);
-    if (web.ok && bracedLocal.ok && moment > 0) {
-      const sum = (0.91 * P) / web.nominal + moment / bracedLocal.nominal;
+    const { loadLb, lengthIn, clearIn, holeClearIn } = input.concentrated;
+    const P = loadLb / 1000 / count;
+    const away: CfsStrength = hole && holeClearIn === undefined ? { ok: false, open: true, clause: "G6", reason: "State how far the nearest hole is from this load (concentrated.holeClearIn)." } : webCrippling(shape, m, lengthIn, "interior-one-flange", { ...(hole ? { hole } : {}), ...(holeClearIn === undefined ? {} : { holeClearIn }) });
+    const near = crossed ? webCrippling(shape, m, lengthIn, "end-two-flange", { hole }) : null;
+    add("concentrated", "Load at one place on the web", "lbf", P, clearSaid(near ?? away, clearIn, crossed));
+    if (away.ok && (!near || near.ok) && bracedLocal.ok && moment > 0) {
       const most = method === "ASD" ? 1.33 / 1.7 : 1.33 * 0.9;
-      checks.push({ key: "bending_crippling", label: "Bending with web crippling", status: sum <= most ? "ok" : "over", demand: sum, capacity: most, unit: "1", ratio: sum / most, clause: "H3", how: "the load taken at the place of largest moment" });
+      const mid = (0.91 * P) / away.nominal + moment / bracedLocal.nominal;
+      const x = Math.min(L / 2, (input.end?.kind === "bearing" ? input.end.lengthIn : 0) + Math.max(0, clearIn ?? 0) + lengthIn / 2);
+      const beside = near?.ok ? (0.91 * P) / near.nominal + ((w * x * (L - x)) / 2 + steady) / bracedLocal.nominal : 0;
+      const sum = Math.max(mid, beside);
+      checks.push({ key: "bending_crippling", label: "Bending with web crippling", status: sum <= most ? "ok" : "over", demand: sum, capacity: most, unit: "1", ratio: sum / most, clause: "H3", how: beside > mid ? "the load nearest an end, with the moment there" : "the load taken at the place of largest moment" });
     }
   }
   const ends: [string, string, CfsEnd | undefined][] = input.top ? [["end", "bottom end", input.end], ["top", "top end", input.top]] : [["end", "each end", input.end]];
@@ -330,7 +350,7 @@ function memberChecks(input: CfsMemberParsed): CfsMemberResult | { refused: stri
       else if (end.kind === "connector") { external.push(`${label}: ${end.source}`); open("", label, shear, "-", `The reaction leaves through a connector: ${end.source}. Check it there.`); }
       else if (end.kind === "track") add(key, label, "lbf", shear, studEndInTrack(shape, m, { ...end, studs: count }, end.place, Math.max(0, axial), hole, cfsEditionOf(input), method));
       else if (end.kind === "slip_track") add(key, label, "lbf", shear, studInSlipTrack(shape, m, end, Math.max(0, axial), method));
-      else add(key, label, "lbf", shear, webCrippling(shape, m, end.lengthIn, "end-one-flange", { hole }));
+      else add(key, label, "lbf", shear, clearSaid(webCrippling(shape, m, end.lengthIn, crossed ? "end-two-flange" : "end-one-flange", { hole }), input.concentrated?.clearIn, crossed));
     }
     if (axial !== 0) {
       const label = `Axial load through ${where.startsWith("each") ? where : `the ${where}`}`;
@@ -456,6 +476,14 @@ export const cfsScrewSchema = z.strictObject({
   edgeIn: inches.optional(),
   /** Center to the end the shear pushes each sheet's screws toward. Left out, `edgeIn`, which is no farther. */
   endIn: inches.optional(),
+  /** "framing": S240 B1.5.1.3, for the screws of light framing. It counts 80% of screws 2 to 3 diameters apart, and asks for 3 diameters toward the end the load pushes to. */
+  spacingRule: z.enum(["s100", "framing"]).default("s100"),
+  /** A flat strap or sheet pulled by the shear, as narrow as it gets at the screws: its yielding, and its rupture at the holes. */
+  strap: z.strictObject({
+    of: z.enum(["head", "far"]), widthIn: inches, across: z.number().int().positive().max(40),
+    /** The rupture path steps between rows: how many steps, and each one's length along the strap and across it. */
+    staggered: z.strictObject({ steps: z.number().int().positive().max(40), alongIn: inches, acrossIn: inches }).optional(),
+  }).optional(),
   loadSource: words,
   method: z.enum(["ASD", "LRFD"]),
 });
@@ -470,9 +498,17 @@ export interface CfsScrewResult extends CfsCheck {
   readonly passes: boolean;
 }
 
+/** S240 B1.5.1.3.2: the part of the screws that counts where they are 2 to 3 diameters apart. */
+const CLOSE_SCREWS = 0.8;
+
 /** A screwed joint, AISI S100-16 J4: shear, tearing out at the end, tension, the two together, spacing and edge distance. What has no input is named and left open. */
 export function checkCfsScrews(input: z.output<typeof cfsScrewSchema>): CfsScrewResult {
-  const { head, far, screw, count, method } = input;
+  const { head, far, screw, method } = input;
+  const d = screw.diameterIn;
+  const framing = input.spacingRule === "framing";
+  // Close screws in light framing count for less.
+  const close = framing && input.count > 1 && input.spacingIn !== undefined && input.spacingIn < 3 * d - 1e-9;
+  const count = close ? CLOSE_SCREWS * input.count : input.count;
   const joint: CfsCheck[] = [];
   const add = (key: string, label: string, demand: number, s: CfsStrength): CfsCheck => {
     const base = { key, label, unit: "lbf" as const, demand, clause: s.clause };
@@ -480,7 +516,7 @@ export function checkCfsScrews(input: z.output<typeof cfsScrewSchema>): CfsScrew
     if (!s.ok) c = { ...base, status: "unsupported", capacity: null, ratio: null, how: s.reason };
     else {
       const capacity = availableStrength(s, method) * 1000 * count;
-      c = { ...base, status: demand <= capacity ? "ok" : "over", capacity, ratio: demand / capacity, how: `${s.mode}, ${factorText(s, method)}, ${count} screws` };
+      c = { ...base, status: demand <= capacity ? "ok" : "over", capacity, ratio: demand / capacity, how: `${s.mode}, ${factorText(s, method)}, ${input.count} screws${close ? ", 80% of them counted" : ""}` };
     }
     joint.push(c);
     return c;
@@ -524,8 +560,20 @@ export function checkCfsScrews(input: z.output<typeof cfsScrewSchema>): CfsScrew
       ? { key, label, status: "not_checked", demand: null, capacity: least, unit: "in", ratio: null, clause, how: `State it: at least ${least.toFixed(2)} in.` }
       : { key, label, status: have >= least - 1e-9 ? "ok" : "over", demand: have, capacity: least, unit: "in", ratio: least / have, clause, how: `at least ${times} screw diameters` });
   };
-  if (count > 1) room("spacing", "Screw spacing", input.spacingIn, 3, "J4.1");
-  room("edge", "Edge distance", input.edgeIn, 1.5, "J4.2");
+  if (input.strap && input.shearLb > 0) {
+    const x = input.strap;
+    const steel = x.of === "head" ? head : far;
+    const P = input.shearLb;
+    const push = (key: string, label: string, s: CfsStrength) => { const capacity = s.ok ? availableStrength(s, method) * 1000 : null; joint.push(s.ok && capacity !== null ? { key, label, unit: "lbf", demand: P, clause: s.clause, capacity, status: P <= capacity ? "ok" : "over", ratio: P / capacity, how: `${s.mode}, ${factorText(s, method)}` } : { key, label, unit: "lbf", demand: P, clause: s.clause, capacity: null, status: s.ok || !s.open ? "unsupported" : "not_checked", ratio: null, how: s.ok ? "" : s.reason }); };
+    push("strap_yield", "Strap yielding across its width", steel.fyKsi === undefined ? { ok: false, open: true, clause: "D2", reason: "State the strap's Fy." } : { ok: true, nominal: x.widthIn * steel.thicknessIn * steel.fyKsi, safety: 1.67, phi: 0.9, mode: "yielding of the gross section", clause: "D2", notes: [] });
+    const g = x.staggered;
+    const net = steel.thicknessIn * (x.widthIn - x.across * d + (g ? (g.steps * g.alongIn ** 2) / (4 * g.acrossIn + 2 * d) : 0));
+    const lag = g ? 1 : Math.min(1, 0.9 + (0.1 * d * x.across) / x.widthIn);
+    push("strap_rupture", "Strap rupture at the screws", net > 0 ? { ok: true, nominal: lag * Math.min(net, x.widthIn * steel.thicknessIn) * steel.fuKsi, safety: 3, phi: 0.5, mode: `rupture, ${net.toFixed(4)} in2 net, shear lag ${lag.toFixed(3)}`, clause: "J6.2", notes: [] } : { ok: false, clause: "J6.2", reason: "The screws take up the whole width." });
+  }
+  if (input.count > 1) room("spacing", "Screw spacing", input.spacingIn, framing ? 2 : 3, framing ? "S240-15 B1.5.1.3.2" : "J4.1");
+  if (framing && input.shearLb > 0) room("end", "Distance to the end the load pushes to", end, 3, "S240-15 B1.5.1.3.1");
+  room("edge", "Edge distance", input.edgeIn, 1.5, framing ? "S240-15 B1.5.1.3.1" : "J4.2");
   const complete = joint.every((c) => c.status === "ok" || c.status === "over");
   return { ...shear, joint, complete, passes: complete && joint.every((c) => c.status === "ok") };
 }

@@ -190,7 +190,7 @@ describe("landing it", () => {
     const preview = await previewImport({ ...input, source: source() });
     expect(preview.status).toBe("done");
     expect(preview).toEqual(await previewImport({ ...input, source: unnamed }));
-    const { objectEvidence: _receipt, ...report } = (await land(await InMemoryBranchHost.start(main()))).result.report;
+    const { objectEvidence: _receipt, firstSave: _save, ...report } = (await land(await InMemoryBranchHost.start(main()))).result.report;
     expect(preview).toEqual({ status: "done", report });
   });
 

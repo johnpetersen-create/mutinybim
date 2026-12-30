@@ -27,7 +27,8 @@ type Pt = readonly [number, number];
 const line = (itemId: string, ownerId: string, a: Pt, b: Pt, weight: "wide" | "medium" | "thin" = "medium"): Command => ({
   type: "add_drawing_item", itemId, ownerId, shape: "line", points: [P(a[0], a[1]), P(b[0], b[1])], lineStyle: { weight },
 });
-const view = (viewId: string, name: string, discipline: string): Command => ({ type: "create_view", viewId, name, viewType: "detail", props: { scale: 10, discipline } });
+// Without the structural graphics profile: this sheet shows the composer every discipline gets (S-543 shows the profile's).
+const view = (viewId: string, name: string, discipline: string): Command => ({ type: "create_view", viewId, name, viewType: "detail", props: { scale: 10, discipline, ...(discipline === "structure" ? { graphicsProfile: null } : {}) } });
 const routed = (itemId: string, ownerId: string, at: Pt, text: string, target: string, anchor: "start" | "end" | "mid", to: Pt, width = 34): Command => ({
   type: "create_text_note", itemId, ownerId, at: P(at[0], at[1]), width, textSize: 2.381, mask: true,
   paragraphs: [{ runs: [{ text }] }],

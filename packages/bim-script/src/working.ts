@@ -1,4 +1,4 @@
-import { segmentsKeepingStoredFlow, withUpgradePolicy, type ModelState } from "@permitzip/bim-kernel";
+import { segmentsKeepingStoredFlow, withUpgradePolicy, type ModelState, type SurfaceCoverageConfirmation } from "@permitzip/bim-kernel";
 import { withPackSet, type PackSet } from "@permitzip/bim-kernel/packs";
 import type { ScriptContext } from "./context";
 import type { ShowcaseRequest, ScriptBranchAction, ScriptExportRequest, ScriptRenderRequest } from "./output";
@@ -25,6 +25,7 @@ interface Working {
   readonly queueAutoCrop?: (request: ScriptRenderRequest, crop: () => ScriptRenderRequest["regionMm"], savedExport?: ScriptExportRequest) => void;
   readonly recordShowcase?: (request: ShowcaseRequest) => void;
   readonly recordBranchAction?: (action: ScriptBranchAction) => void;
+  readonly recordCoverageConfirmation?: (confirmation: SurfaceCoverageConfirmation) => void;
   /**
    * Runs `read` on the working model with `ids` deleted (as the kernel deletes
    * them, dependents included), then puts the model back. While it runs, the
@@ -216,6 +217,13 @@ export function recordBranchAction(ctx: ScriptContext, helper: string, action: S
   const w = WORKING.get(ctx);
   if (!w || !w.recordBranchAction) throw new KitContextError(helper);
   w.recordBranchAction(action);
+}
+
+/** Records an explicit floor-finish coverage confirmation to attach to the emitted `batch_edits`. */
+export function recordCoverageConfirmation(ctx: ScriptContext, helper: string, confirmation: SurfaceCoverageConfirmation): void {
+  const w = WORKING.get(ctx);
+  if (!w || !w.recordCoverageConfirmation) throw new KitContextError(helper);
+  w.recordCoverageConfirmation(confirmation);
 }
 
 /** Runs `read` on the script's model without `ids` (checks.whichChanged); see `Working.withoutElements`. */

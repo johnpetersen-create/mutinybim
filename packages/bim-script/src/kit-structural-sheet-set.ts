@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 /** Lay out a structural drawing set in its reading order. */
-import { aabbOf, availableViewName, compareSheetNumbers, displayContextOf, documentIndex, elementsAabb, elementsOfKind, fitScale, gridArcOf, isLiveElement, isReadonlyArray, partitionOf, resolveLevelRef, resolveViewProps, sheetDrawingArea, sheetLayoutCommand, sheetReferenceKey, VIEW_TITLE_BAND_MM, viewElementDisplay } from "@permitzip/bim-kernel";
+import { aabbOf, availableViewName, compareSheetNumbers, displayContextOf, documentIndex, elementsAabb, elementsOfKind, fitScale, gridArcOf, isLiveElement, isReadonlyArray, partitionOf, resolveLevelRef, resolveViewProps, sheetDrawingArea, sheetLayoutCommand, sheetNumberingScopeOf, sheetReferenceKey, VIEW_TITLE_BAND_MM, viewElementDisplay } from "@permitzip/bim-kernel";
 import { planStructuralSheetSet, structuralElementIds, structureOnlyCategoryOverrides, structurePlanCategoryOverrides, type StructurePlanBackground, type StructuralSheetMaterial, type StructuralSheetPlanEntry } from "@permitzip/bim-pack-structural";
 import { measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
@@ -240,7 +240,8 @@ function sheetSet(ctx: ScriptContext, spec: StructuralSheetSetSpec = {}): Struct
       grids: new Set(grids.map((g) => g.id)),
       crop: framed ? { min: { x: framed.min.x - margin, y: framed.min.y - margin }, max: { x: framed.max.x + margin, y: framed.max.y + margin } } : null,
       views: new Set(docs.views.map((v) => sheetReferenceKey(v.name))),
-      existing: new Map(docs.sheets.map((s) => [sheetReferenceKey(s.number), s])),
+      // This generator creates unscoped sheets. Never reuse a different package's plan.
+      existing: new Map(docs.sheets.filter(s => sheetNumberingScopeOf(s) === null).map(s => [sheetReferenceKey(s.number), s])),
       used: new Set([...docs.viewportsBySheet.keys(), ...docs.itemsByOwner.keys()]),
       /** Only the intended structural plan can satisfy a repeat request. */
       plans: new Map(docs.sheets.map(sheet => [sheet.id, (docs.viewportsBySheet.get(sheet.id) ?? []).flatMap(v => {

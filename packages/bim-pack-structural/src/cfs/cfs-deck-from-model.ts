@@ -130,7 +130,7 @@ function compute(ask: Asked, el: BimElement, kind: CfsDeckKind, units: UnitSyste
   const findings: FramingFinding[] = problems.map((p, i) => error("bad-setting", `A stored steel framing setting can't be read: ${p}.`, { subject: String(i) }));
   const { hostId } = settings;
   const base = {
-    id: el.id, kind, hostId, settings, code, editions, members: [], trusses: [], openings: [], rows: [], items: [], coverage: [], orphans: [], supportLoads: [], engineering: "none" as const, unresolved: [`the ${kind} is not framed`],
+    id: el.id, kind, hostId, settings, code, editions, members: [], trusses: [], openings: [], rows: [], items: [], coverage: [], orphans: [], supportLoads: [], braceForces: [], engineering: "none" as const, unresolved: [`the ${kind} is not framed`],
     choice: "none" as const, despite: null, digest: "", rolling: [], duplicateOf: null, saved: settings.saved !== null,
   };
   const fail = (all: readonly FramingFinding[], more: readonly string[] = [], extra: Partial<CfsDeckRead> = {}): Worked => {
@@ -208,6 +208,7 @@ function compute(ask: Asked, el: BimElement, kind: CfsDeckKind, units: UnitSyste
   const open = designed.items.filter((i) => i.status === "open");
   if (d && open.length) findings.push({ code: "design-separate", severity: "warning", subject: "separately", message: `Not worked out here, and nobody says where it is: ${open.map((i) => i.label.toLowerCase()).join("; ")}.` });
   if (d && !d.bracing && members.some((m) => m.role === "strap" || m.role === "blocking")) findings.push({ code: "bridging-not-counted", severity: "info", message: "Bridging and blocking are drawn and brace nothing in the checks: what they hold, and how they are anchored, is not stated." });
+  for (const x of designed.braceForces) if (!x.checked) findings.push({ code: "brace-force", severity: "info", subject: x.at, message: `The braces every ${braceSpacing(x.spacingIn, units)} each have to hold ${Math.ceil(x.lb)} lb at each flange, the most at ${x.at}, and the forces add up along a line to where it is anchored. Whether they can is not stated (${x.of}.holds).` });
   const every = Math.min(...[d?.bracing?.topIn, d?.bracing?.bottomIn].filter((v) => typeof v === "number"));
   const long = members.filter((m) => m.role === "joist" || m.role === "tail_joist" || m.role === "rafter" || m.role === "jack_rafter");
   if (Number.isFinite(every) && long.length) {

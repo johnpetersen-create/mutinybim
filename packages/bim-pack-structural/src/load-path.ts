@@ -293,6 +293,40 @@ function planDistanceMm(c: FrameSupportColumn, at: Vec2): number | null {
   return distance <= c.radiusMm + BEARING_SLACK_MM ? distance : null;
 }
 
+/**
+ * Plan distance for eccentric column-face bearing (e.g. a spandrel hung on a
+ * column's face/corbel): null unless the beam has a solid face-bearing
+ * half-width, its end aligns longitudinally within the column's footprint, and
+ * its inner face reaches the column's outer face within `slackMm`.
+ */
+function columnFacePlanDistanceMm(c: FrameSupportColumn, beam: BeamBody, end: "start" | "end", slackMm = BEARING_SLACK_MM): number | null {
+  const halfWidth = beam.faceBearingHalfWidthMm;
+  if (halfWidth === null || !(halfWidth > 0)) return null;
+  const bLen = dist(beam.start, beam.end);
+  if (!(bLen > 0)) return null;
+  const [at, other] = end === "start" ? [beam.start, beam.end] : [beam.end, beam.start];
+  const run = { x: (other.x - at.x) / bLen, y: (other.y - at.y) / bLen };
+  const beamLeft = { x: -run.y, y: run.x };
+  const rad = (-c.rotationDeg * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const rot = (v: Vec2): Vec2 => ({ x: v.x * cos - v.y * sin, y: v.x * sin + v.y * cos });
+  const localAt = rot(sub(at, c.position));
+  const localRun = rot(run);
+  const localLeft = rot(beamLeft);
+  const hx = c.sizeMm.x / 2;
+  const hy = c.sizeMm.y / 2;
+  const sLocal = localAt.x * localRun.x + localAt.y * localRun.y;
+  const tLocal = Math.abs(localAt.x * localLeft.x + localAt.y * localLeft.y);
+  const colHalfAlong = hx * Math.abs(localRun.x) + hy * Math.abs(localRun.y);
+  const colHalfAcross = hx * Math.abs(localLeft.x) + hy * Math.abs(localLeft.y);
+  if (Math.abs(sLocal) > colHalfAlong + CONTACT_MM) return null;
+  if (tLocal > colHalfAcross + halfWidth + slackMm) return null;
+  const rectGap = Math.hypot(Math.max(0, Math.abs(localAt.x) - hx), Math.max(0, Math.abs(localAt.y) - hy));
+  if (rectGap > halfWidth + slackMm) return null;
+  return dist(c.position, at);
+}
+
 /** Whether a column starts too high to carry a beam end at `z`, however close its top is. */
 const startsTooHigh = (c: FrameSupportColumn, z: number): boolean => z - c.baseZMm < COLUMN_BASE_BELOW_MM - HEIGHT_ROUNDOFF_MM;
 
@@ -308,6 +342,88 @@ function columnBearingDistanceMm(c: FrameSupportColumn, dropMm: number | null, a
   if (startsTooHigh(c, z)) return null;
   const below = dropMm === null ? BEARING_HEIGHT_MM : dropMm + slackMm;
   return c.topZMm >= z - below ? planDistanceMm(c, at) : null;
+}
+
+/** Eccentric column-face bearing with the same base and top height rules as concentric column bearing. */
+function columnFaceBearingDistanceMm(c: FrameSupportColumn, beam: BeamBody, end: "start" | "end", slackMm = BEARING_SLACK_MM): number | null {
+  if (beam.dropMm === null) return null;
+  const z = end === "start" ? beam.startZMm : beam.endZMm;
+  if (startsTooHigh(c, z)) return null;
+  if (c.topZMm < z - (beam.dropMm + slackMm)) return null;
+  return columnFacePlanDistanceMm(c, beam, end, slackMm);
+}
+
+/** Minimum overlap along a carried beam onto a carrier's ledge to establish ledge bearing, mm. */
+const LEDGE_OVERLAP_MIN_MM = 1;
+
+interface LedgeSeat {
+  readonly stationMm: number;
+  readonly projectedMm: number;
+  readonly gapMm: number;
+}
+
+/**
+ * Where `beam`'s `end` bears on a side ledge of `carrier` (e.g. a double tee on an inverted-tee or
+ * L-beam ledge), or null. Requires positive overlap onto an actual ledge side, station within the
+ * carrier's span (`BEARING_SLACK_MM`), and underside matching the ledge top within `BEARING_SLACK_MM`.
+ */
+function ledgeSeat(carrier: BeamBody, beam: BeamBody, end: "start" | "end"): LedgeSeat | null {
+  if (carrier.ledges.length === 0 || carrier.dropMm === null || beam.dropMm === null) return null;
+  const cd = sub(carrier.end, carrier.start);
+  const cLen = Math.hypot(cd.x, cd.y);
+  const bLen = dist(beam.start, beam.end);
+  if (!(cLen > 0) || !(bLen > 0)) return null;
+
+  const [at, other, z, otherZ] = end === "start" ? [beam.start, beam.end, beam.startZMm, beam.endZMm] : [beam.end, beam.start, beam.endZMm, beam.startZMm];
+  const cu = { x: cd.x / cLen, y: cd.y / cLen };
+  const cLeft = { x: -cd.y / cLen, y: cd.x / cLen };
+  const run = { x: (other.x - at.x) / bLen, y: (other.y - at.y) / bLen };
+
+  const q = sub(at, carrier.start);
+  const startStation = q.x * cu.x + q.y * cu.y;
+  const signedLeft = q.x * cLeft.x + q.y * cLeft.y;
+  const along = run.x * cu.x + run.y * cu.y;
+  const across = run.x * cLeft.x + run.y * cLeft.y;
+
+  const lineAt = (s: number) => carrier.startZMm + (carrier.endZMm - carrier.startZMm) * (Math.min(cLen, Math.max(0, s)) / cLen);
+  const beamDrop = beam.dropMm;
+  const carrierDrop = carrier.dropMm;
+  const undersideAt = (d: number) => z + (otherZ - z) * (d / bLen) - beamDrop;
+
+  let best: LedgeSeat | null = null;
+  for (const ledge of carrier.ledges) {
+    // The beam end must lie on the ledge or inside the carrier's web, never past the ledge outer edge or off the far side.
+    const onLedgeOrWeb = ledge.side === 1
+      ? signedLeft >= -ledge.webHalfMm - HEIGHT_ROUNDOFF_MM && signedLeft <= ledge.maxMm + HEIGHT_ROUNDOFF_MM
+      : signedLeft >= ledge.minMm - HEIGHT_ROUNDOFF_MM && signedLeft <= ledge.webHalfMm + HEIGHT_ROUNDOFF_MM;
+    if (!onLedgeOrWeb) continue;
+
+    let dFrom = 0;
+    let dTo = bLen;
+    if (Math.abs(across) < 1e-6) {
+      if (signedLeft < ledge.minMm - HEIGHT_ROUNDOFF_MM || signedLeft > ledge.maxMm + HEIGHT_ROUNDOFF_MM) continue;
+      dTo = Math.min(bLen, BEARING_SLACK_MM);
+    } else {
+      const d0 = (ledge.minMm - signedLeft) / across;
+      const d1 = (ledge.maxMm - signedLeft) / across;
+      dFrom = Math.max(0, Math.min(d0, d1));
+      dTo = Math.min(bLen, Math.max(d0, d1));
+      if (dTo - dFrom <= LEDGE_OVERLAP_MIN_MM) continue;
+    }
+
+    const midD = (dFrom + dTo) / 2;
+    const projectedMm = startStation + along * midD;
+    if (projectedMm < -BEARING_SLACK_MM || projectedMm > cLen + BEARING_SLACK_MM) continue;
+    const stationMm = Math.min(cLen, Math.max(0, projectedMm));
+
+    const delta0 = undersideAt(dFrom) - (lineAt(startStation + along * dFrom) - carrierDrop + ledge.topAboveBottomMm);
+    const delta1 = undersideAt(dTo) - (lineAt(startStation + along * dTo) - carrierDrop + ledge.topAboveBottomMm);
+    const minDelta = Math.min(delta0, delta1);
+    if (minDelta < -BEARING_SLACK_MM || minDelta > BEARING_SLACK_MM) continue;
+    const gapMm = Math.abs(minDelta);
+    if (!best || gapMm < best.gapMm) best = { stationMm, projectedMm, gapMm };
+  }
+  return best;
 }
 
 /** Whether a column that bears nothing here stops close enough under the end to have been meant for it. */
@@ -564,7 +680,8 @@ export function beamEndColumnFit(model: StructureModel, beamId: string, end: "st
   const buckets = supportColumns(model);
   const at = end === "start" ? body.start : body.end;
   const z = end === "start" ? body.startZMm : body.endZMm;
-  const bearings = columnSupportCandidates(model, buckets, body, at, z);
+  const concentric = columnSupportCandidates(model, buckets, body, at, z);
+  const bearings = concentric.length > 0 ? concentric : columnFaceSupportCandidates(model, buckets, body, end);
   const beamsNear = beamBodiesNear(model.elements);
   const [sole] = bearings;
   const always = sole !== undefined && bearings.length === 1 && takesAlways(model, body, z, at, sole, beamsNear);
@@ -577,7 +694,7 @@ export function beamEndColumnFit(model: StructureModel, beamId: string, end: "st
     return { column: taker ?? nearest, fit: "bears", ...(columns.length > 1 && !taker ? { ambiguous: true } : {}), ...(always || reached?.steady ? { steady: true } : {}), ...(reached && bearings.length === 0 ? { through: reached.through } : {}) };
   }
   const levelId = elementPlacementOf(model.elements, el)?.placement?.levelId;
-  const missed = nearestColumn(buckets, at, (c) => (sameStructureAs(model, beamId, c.id) && (c.topLevelId === levelId || nearlyBears(c, body.dropMm, z)) ? planDistanceMm(c, at) : null));
+  const missed = nearestColumn(buckets, at, (c) => (sameStructureAs(model, beamId, c.id) && (c.topLevelId === levelId || nearlyBears(c, body.dropMm, z)) ? planDistanceMm(c, at) ?? columnFacePlanDistanceMm(c, body, end) : null));
   return missed && { column: missed, fit: startsTooHigh(missed, z) ? "too_high" : "too_low" };
 }
 
@@ -882,6 +999,17 @@ function columnSupportCandidates<C extends FrameSupportColumn>(model: StructureM
   return columns.near(at).filter((c) => columnBearingDistanceMm(c, beam.dropMm, at, z) !== null && sameStructureAs(model, beam.id, c.id));
 }
 
+function columnFaceSupportCandidates<C extends FrameSupportColumn>(model: StructureModel, columns: Buckets<C>, beam: BeamBody, end: "start" | "end"): C[] {
+  const at = end === "start" ? beam.start : beam.end;
+  return columns.near(at).filter((c) => columnFaceBearingDistanceMm(c, beam, end) !== null && sameStructureAs(model, beam.id, c.id));
+}
+
+function girderSupportOf(id: string, stationMm: number, projectedMm: number): MemberSupport {
+  const station = fromCanonical("length", stationMm / 1000);
+  const projectedStation = stationMm === projectedMm ? undefined : fromCanonical("length", projectedMm / 1000);
+  return { kind: "girder", id, station, ...(projectedStation === undefined ? {} : { projectedStation }) };
+}
+
 /** Keep gravity's plan station. Measure the single 3D gap to its actual
  * seat, including any distance beyond the girder's end after clamping. */
 function girderSeat(target: LinkedBeam, at: Vec2, z: number) {
@@ -982,6 +1110,11 @@ function beamSupportAt<C extends FrameSupportColumn>(
     if (!target) return { support: null, reason: `${beam.label}'s ${end} support ${explicitId} isn't a placed structural beam or girder` };
     if (target.id === beam.id) return { support: null, reason: `${beam.label} cannot support its own ${end}` };
     if (!sameStructureAs(model, beam.id, target.id)) return { support: null, reason: `${beam.label}'s ${end} girder ${target.label} is in another structure or phase` };
+    const ledge = ledgeSeat(target, beam, end);
+    if (ledge) {
+      if (directColumns.length > 0) return { support: null, reason: `${beam.label}'s ${end} names girder ${target.label} and also reaches column ${directColumns[0]?.label}; the support is ambiguous` };
+      return { support: girderSupportOf(target.id, ledge.stationMm, ledge.projectedMm), reason: null };
+    }
     if (target.levelId !== beam.levelId) return { support: null, reason: `${beam.label}'s ${end} girder ${target.label} is on a different level` };
     const { stationMm, projectedMm, gap, heightGap } = girderSeat(target, at, z);
     if (heightGap > toleranceMm) return { support: null, reason: `${beam.label}'s ${end} and girder ${target.label} differ in elevation by more than the model connector tolerance` };
@@ -989,16 +1122,31 @@ function beamSupportAt<C extends FrameSupportColumn>(
       return { support: null, reason: `${beam.label}'s ${end} does not meet the named girder ${target.label} within the model connector tolerance` };
     }
     if (directColumns.length > 0) return { support: null, reason: `${beam.label}'s ${end} names girder ${target.label} and also reaches column ${directColumns[0]?.label}; the support is ambiguous` };
-    const station = fromCanonical("length", stationMm / 1000);
-    const projectedStation = stationMm === projectedMm ? undefined : fromCanonical("length", projectedMm / 1000);
-    return {
-      support: { kind: "girder", id: target.id, station, ...(projectedStation === undefined ? {} : { projectedStation }) },
-      reason: null,
-    };
+    return { support: girderSupportOf(target.id, stationMm, projectedMm), reason: null };
   }
   const column = directColumns[0];
   if (directColumns.length === 1 && column) return { support: { kind: "column", id: column.id }, reason: openIn([column.id]) };
   if (shared) return { support: null, reason: `${beam.label}'s ${end} rests on a plate between different studs in different phases or separation groups, so its load isn't shared between them` };
+  const ledgeMatches = beamsNear(at).flatMap((target) => {
+    if (target.id === beam.id || target.ledges.length === 0 || !sameStructureAs(model, beam.id, target.id)) return [];
+    const seat = ledgeSeat(target, beam, end);
+    return seat ? [{ target, seat }] : [];
+  });
+  if (ledgeMatches.length > 1) {
+    return { support: null, reason: `${beam.label}'s ${end} is within bearing range of multiple ledger beams (${ledgeMatches.map((m) => m.target.label).join(", ")})` };
+  }
+  const [ledgeMatch] = ledgeMatches;
+  if (ledgeMatch) {
+    return { support: girderSupportOf(ledgeMatch.target.id, ledgeMatch.seat.stationMm, ledgeMatch.seat.projectedMm), reason: null };
+  }
+  const faceColumns = columnFaceSupportCandidates(model, columns, beam, end);
+  if (faceColumns.length > 1) {
+    return { support: null, reason: `${beam.label}'s ${end} is within bearing range of multiple columns (${faceColumns.map((c) => c.label).join(", ")})` };
+  }
+  const [faceColumn] = faceColumns;
+  if (faceColumn) {
+    return { support: { kind: "column", id: faceColumn.id }, reason: null };
+  }
   const beamCrossings = beamsNear(at)
     .filter((target) => target.id !== beam.id && target.levelId === beam.levelId && sameStructureAs(model, beam.id, target.id))
     .filter((target) => girderSeat(target, at, z).gap <= toleranceMm);

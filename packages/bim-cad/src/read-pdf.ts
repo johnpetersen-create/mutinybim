@@ -125,8 +125,8 @@ export function extractPdfVectorsFromOps(
 
   const segments: UnderlayVectorSegment[] = [];
   const texts: UnderlayVectorText[] = [];
-  let truncatedSegments = false;
-  let truncatedTexts = false;
+  let droppedSegments = 0;
+  let droppedTexts = 0;
 
   let ctm: Matrix6 = ID6;
   let strokeColor: string | null = null;
@@ -146,14 +146,14 @@ export function extractPdfVectorsFromOps(
   };
 
   const pushSeg = (ax: number, ay: number, bx: number, by: number, layerIdx: number) => {
-    if (segments.length >= maxSegments) {
-      truncatedSegments = true;
-      return;
-    }
     const a = apply6(ctm, ax, ay);
     const b = apply6(ctm, bx, by);
     if (!Number.isFinite(a.x + a.y + b.x + b.y)) return;
     if (Math.hypot(b.x - a.x, b.y - a.y) < 0.05) return;
+    if (segments.length >= maxSegments) {
+      droppedSegments++;
+      return;
+    }
     track(a.x, a.y);
     track(b.x, b.y);
     segments.push([r3(a.x), r3(a.y), r3(b.x), r3(b.y), layerIdx]);
@@ -358,14 +358,14 @@ export function extractPdfVectorsFromOps(
   }
 
   for (const item of textItems) {
-    if (texts.length >= maxTexts) {
-      truncatedTexts = true;
-      break;
-    }
     const str = (item.str ?? "").trim().slice(0, 200);
     if (!str) continue;
     const tf = item.transform;
     if (!tf || tf.length < 6) continue;
+    if (texts.length >= maxTexts) {
+      droppedTexts++;
+      continue;
+    }
     const x = Number(tf[4] ?? 0);
     const y = Number(tf[5] ?? 0);
     const h = Math.max(1, Number(item.height ?? Math.hypot(Number(tf[2] ?? 0), Number(tf[3] ?? 0))) || 8);
@@ -381,8 +381,8 @@ export function extractPdfVectorsFromOps(
     });
   }
 
-  if (truncatedSegments) warnings.push(`PDF page exceeded ${maxSegments.toLocaleString("en-US")} vector segments; remaining segments were truncated.`);
-  if (truncatedTexts) warnings.push(`PDF page exceeded ${maxTexts.toLocaleString("en-US")} text items; remaining text was truncated.`);
+  if (droppedSegments > 0) warnings.push(`PDF page exceeded ${maxSegments.toLocaleString("en-US")} vector segments; ${droppedSegments.toLocaleString("en-US")} remaining ${droppedSegments === 1 ? "segment was" : "segments were"} truncated.`);
+  if (droppedTexts > 0) warnings.push(`PDF page exceeded ${maxTexts.toLocaleString("en-US")} text items; ${droppedTexts.toLocaleString("en-US")} remaining ${droppedTexts === 1 ? "text item was" : "text items were"} truncated.`);
   if (segments.length === 0) warnings.push("No vector linework was found on this PDF page (it may be a raster scan).");
   else if (texts.length === 0 && opts.maxTexts !== 0) {
     warnings.push("Vector linework was extracted from this PDF page, but no usable text was found on it; room labels and other text were not imported.");
@@ -399,6 +399,8 @@ export function extractPdfVectorsFromOps(
       ...(texts.length > 0 ? { texts } : {}),
       bounds,
       sourceVersion: "PDF",
+      ...(droppedSegments > 0 ? { droppedSegments } : {}),
+      ...(droppedTexts > 0 ? { droppedTexts } : {}),
     },
     warnings,
   };

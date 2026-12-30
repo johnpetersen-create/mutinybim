@@ -9,6 +9,7 @@
 import { commandSchema, type ModelState, type ScheduleDefinitionV2, type ScheduleFilter } from "@permitzip/bim-kernel";
 import { openScheduleWithFallback } from "@permitzip/bim-kernel/schedules";
 import { createShowcaseDemoModel } from "../src/seed";
+import { WET_AREAS } from "../src/seed/showcase-wet-areas";
 import { SHOWCASE_STUDY_GROUPS } from "../src/seed/showcase-takeoff";
 import { TIMED_VEHICLE_PAIR_GROUP } from "../src/seed/showcase-timed-vehicle-pair";
 
@@ -44,11 +45,14 @@ describe("Showcase schedules that filter by a list of values", () => {
     expect(batches.flat()).toHaveLength(groups.size);
     expect(new Set(batches.flat())).toEqual(groups);
     expect(batches.flat()).toContain(TIMED_VEHICLE_PAIR_GROUP);
+    expect(batches.flat()).toContain(WET_AREAS.groupId);
     const rows = rowsOf(viewId, def);
     expect(rows.rowCount).toBeGreaterThan(0);
     const ids = rows.elementIds.flat();
     expect(ids).not.toContain("showcase-clock-a");
     expect(ids).not.toContain("showcase-clock-b");
+    const members = rows.rowElementIds?.flat() ?? ids;
+    expect(members.filter((id) => id.startsWith("a1183-"))).toEqual([]);
   });
 
   it.each(["view-sched-air"])("%s leaves the same rows out as one not_equals per group", (viewId) => {

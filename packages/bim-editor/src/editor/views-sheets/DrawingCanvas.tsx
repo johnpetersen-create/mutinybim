@@ -9,7 +9,7 @@ import type { SheetTitle } from '../../contracts/building-model/sheet-title'
 import { toast } from 'sonner'
 import { escapeLeavesField, leftFieldHint } from '../escape-step'
 import { CircleHelp, Scan, ChevronDown, Eye, EyeOff, KeyRound, Circle, Cloud, Minus, MousePointer2, MoveHorizontal, PaintBucket, PenTool, Printer, Puzzle, Rainbow, Repeat, Spline, Square, SquareDashed, TableProperties, Tag, Trash2, Type, Hexagon, Waves, Waypoints, ZoomIn, ZoomOut } from 'lucide-react'
-import { MAX_NOTE_ABOUT_ELEMENTS, noteHasRefs, noteIn2dView, geometryAt, gridArcOf, viewPlacement, DEFAULT_ANNOTATION_CROP_OFFSET_MM, DEFAULT_NOTE_SIZE_MM, ELEV_RADIUS_MM, HEAD_RADIUS_MM, NORTH_ARROW_RADIUS_MM, boxToPaper, paperToBox, LEADER_ARROWS, NOTE_LIMITS, DEFAULT_PLAN_SCALE, paperSizeText, unitSystemOf, type UnitSystem, calloutBoundaryPolygon, calloutHead, calloutLeaderAnchor, calloutSyncCommands, canonicalJson, drawDimension, elementsOfKind, elevationMarkCenter, enlargedPlanCommands, gridBubbleEndpoints, isMarkupViewType, layoutDraft, leaderPrimitives, leaderStart, noteAutoShoulderPaper, noteContentFingerprint, noteLabel, noteLeadersAfterMove, noteText, normalizeParagraphs, paragraphsForCommand, polygonBounds, projectMarkupToPaper, referencingSheet, resolveBlockTableScheduleView, resolveNote, sectionMarkEndpoints, tagLines,
+import { MAX_NOTE_ABOUT_ELEMENTS, noteHasRefs, noteIn2dView, geometryAt, gridArcOf, viewPlacement, DEFAULT_ANNOTATION_CROP_OFFSET_MM, DEFAULT_NOTE_SIZE_MM, ELEV_RADIUS_MM, HEAD_RADIUS_MM, NORTH_ARROW_RADIUS_MM, boxToPaper, paperToBox, LEADER_ARROWS, NOTE_LIMITS, DEFAULT_PLAN_SCALE, paperSizeText, unitSystemOf, type UnitSystem, calloutBoundaryPolygon, calloutHead, calloutLeaderAnchor, calloutSyncCommands, canonicalJson, drawDimension, elementsOfKind, elevationMarkCenter, enlargedPlanCommands, gridBubbleEndpoints, isMarkupViewType, layoutDraft, leaderPrimitives, leaderStart, noteAutoShoulderPaper, noteContentFingerprint, noteLabel, noteLeadersAfterMove, noteText, normalizeParagraphs, paragraphsForCommand, polygonBounds, projectMarkupToPaper, referencingSheet, resolveBlockTableScheduleView, resolveNote, sectionMarkEndpoints, tagLines, graphicsProfileOf,
   tagLinkedDetail,
   formatSeeDetailRef, withDrawingCapitals, drawingCaps, textBlockToSvg, viewportHasTitle, viewportNorthArrow, viewScaleText, viewTitleLook, viewportTitleLayout, viewportTitleShows, cropForWindow, detailItemBounds, documentIndex, orphanedMarkups, markupOwnerWarning, frameForViewport, modelToPaper, organizationOf, paperDeltaToModel, paperWorkingAngleDeg, paperToModel, planReferenceViews, rectangleLines, sceneToSvg, scaleLabel, sheetViewports, viewCrop, viewOnPaper, viewportOnPaper, LOAD_SUMMARY_TEMPLATE, asElementId, blockFieldChoices, cleanSheetTableGraphics, fieldBlockTemplateProblem, gridHeadKey, layoutGridHeads, visibleViewLevelElements, withGridHeadOffset, renderFieldBlock, type AutoPartMarkHit, type FieldBlockSpec, type DrawingItem, type DrawingShape, type ModelState, type NoteLeader, type NoteParagraph, type Primitive, type RunPoint, type TextBlock, type Rect, type Vec2, type ViewElement, type ViewOnPaper, type ViewProps, type ViewFrame, type Viewport, type ViewportTitle, type ViewBackgrounds, type ElementId, type TagSpec, scheduleViewColumns } from '@permitzip/bim-kernel'
 import { distributionEquipment } from '@permitzip/bim-pack-electrical'
@@ -693,6 +693,11 @@ export function DrawingCanvas({ target, drawingAliases, onTagAll, model, shapes,
   const snapTravel = (box: Rect, from: Vec2, to: Vec2): Vec2 => {
     const delta = snapSheetDelta(grid, box, { x: to.x - from.x, y: to.y - from.y }, snapReach)
     return { x: from.x + delta.x, y: from.y + delta.y }
+  }
+  const noteCorner = (point: Vec2, altKey: boolean): Vec2 => {
+    if (!grid || altKey) return point
+    const delta = snapSheetDelta(grid, { min: point, max: point }, { x: 0, y: 0 }, snapReach)
+    return { x: point.x + delta.x, y: point.y + delta.y }
   }
   /** Drawn items picked besides the selection (Shift+click), for modify operations on several. */
   const [alsoPicked, setAlsoPicked] = useState<readonly string[]>([])
@@ -1770,7 +1775,8 @@ export function DrawingCanvas({ target, drawingAliases, onTagAll, model, shapes,
     e.preventDefault()
     e.currentTarget.setPointerCapture(e.pointerId)
     if (tool === 'text') {
-      setDrag({ kind: 'note-new', a: at, b: at })
+      const start = noteCorner(at, e.altKey)
+      setDrag({ kind: 'note-new', a: start, b: start })
       return
     }
     if (tool === 'polygon' || tool === 'arc_radius' || tool === 'arc_tangent') return
@@ -1940,7 +1946,7 @@ export function DrawingCanvas({ target, drawingAliases, onTagAll, model, shapes,
         }
         break
       case 'note-new':
-        setDrag({ ...drag, b: at })
+        setDrag({ ...drag, b: noteCorner(at, e.altKey) })
         break
       case 'move': {
         const box = grid && !e.altKey && dragStarted(drag.from, at, pxPerMm) ? placed.find(p => p.viewport.id === drag.id)?.rect : null
@@ -2327,10 +2333,13 @@ export function DrawingCanvas({ target, drawingAliases, onTagAll, model, shapes,
   const review3D = reviewSheetId && reviewMarkup ? redlineReviewRequest(model, reviewSheetId, reviewMarkup) : null
   const selectedLock = selectedItem ? (locks.get(selectedItem.id) ?? null) : null
 
+  /** A structural graphics profile keeps a whole number and its fraction on one line, on screen as in print. */
+  const ownerView = model.elements[ownerId]
+  const keepMeasures = ownerView?.kind === 'view' && graphicsProfileOf(model, ownerView) !== null
   /** The open, resizing, or dragging note, laid out from the live position/box by the same engine that prints it. */
   const liveBlock = useMemo<TextBlock | null>(() => withDrawingCapitals(printCapitals, () => {
     if (noteEdit) {
-      const layout = layoutDraft(noteEdit.draft, { box: { width: noteEdit.width, height: noteEdit.height, rotation: noteEdit.rotation }, lineSpacing: noteEdit.lineSpacing }, noteEdit.size)
+      const layout = layoutDraft(noteEdit.draft, { box: { width: noteEdit.width, height: noteEdit.height, rotation: noteEdit.rotation }, lineSpacing: noteEdit.lineSpacing }, noteEdit.size, keepMeasures)
       return { itemId: noteEdit.itemId ?? 'new-note', origin: noteEdit.origin, rotation: noteEdit.rotation, layout }
     }
     if (drag?.kind === 'note-move') {
@@ -2350,7 +2359,7 @@ export function DrawingCanvas({ target, drawingAliases, onTagAll, model, shapes,
         itemId: drag.id,
         origin: f.origin,
         rotation: f.rotation,
-        layout: layoutDraft(resolved.note.paragraphs, { box: { width: f.width, height: f.height, rotation: f.rotation }, lineSpacing: resolved.note.lineSpacing }, resolved.size),
+        layout: layoutDraft(resolved.note.paragraphs, { box: { width: f.width, height: f.height, rotation: f.rotation }, lineSpacing: resolved.note.lineSpacing }, resolved.size, keepMeasures),
         ...(resolved.note.mask ? { mask: true } : {}),
       }
     }
@@ -2358,7 +2367,7 @@ export function DrawingCanvas({ target, drawingAliases, onTagAll, model, shapes,
       return blocks.get(drag.id) ?? null
     }
     return null
-  }), [printCapitals, noteEdit, drag, items, blocks])
+  }), [printCapitals, noteEdit, drag, items, blocks, keepMeasures])
 
   /** Live leader primitives (shoulder + diagonal + arrowhead) while moving/resizing a note or dragging its leader grips. */
   const liveNoteLeaderPrims = useMemo<Primitive[]>(() => {
@@ -5509,9 +5518,9 @@ function SectionMarkerLinks({
       readonly backLabel: string | null
       readonly northCenter: Vec2 | null
     }> = []
-    const titleLook = viewTitleLook(model)
     for (const { view, frame, viewport } of views) {
       if (!viewport || view.viewType === 'schedule') continue
+      const titleLook = viewTitleLook(model, view)
       const backRef = referencingSheet(model, view)
       const layout = viewportTitleLayout(frame, viewport, view.name, !!backRef, titleLook, viewScaleText(model, viewport, view))
       const srcView = backRef ? model.elements[backRef.sourceViewId] : undefined

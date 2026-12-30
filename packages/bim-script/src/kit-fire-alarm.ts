@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import { FIRE_ALARM_ADAPTER as ADAPTER, FIRE_ALARM_CIRCUIT_TYPES, isFireAlarmCircuit, panelOutputIssue } from "@permitzip/bim-pack-electrical";
 import type { ScriptContext } from "./context";
+import { readDetection, type DetectionResult, type DetectionSpec } from "./kit-detection";
 import { onWorking, ScriptBuildError } from "./working";
+
+export type { DetectionAnswerRow, DetectionDeviceRow, DetectionRequirementSpec, DetectionResult, DetectionSense, DetectionSpec } from "./kit-detection";
 
 /**
  * `fireAlarm`: fire-alarm circuits as the kernel's own logical service links.
@@ -75,5 +78,12 @@ export const fireAlarm = {
       throw new ScriptBuildError(`fireAlarm.addDevices: ${circuitId} is not a fire-alarm circuit.`);
     }
     ctx.edit({ type: "add_link_members", linkId: circuitId, members: devices.map((elementId) => ({ elementId })) });
+  },
+  /**
+   * Smoke and carbon monoxide devices by space. With `requirements`, compares each space with what you say it needs. No
+   * code rule is held: which spaces need a device, how many and how it is mounted come from you, with a source. Reads only.
+   */
+  detection(ctx: ScriptContext, spec: DetectionSpec = {}): DetectionResult {
+    return readDetection(ctx, spec);
   },
 };

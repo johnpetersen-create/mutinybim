@@ -17,7 +17,7 @@ async function run<T>(body: (ctx: ScriptContext) => T): Promise<T | undefined> {
 
 it("names the fields a list of sheets can show", async () => {
   const fields = await run((ctx) => documents.scheduleFields(ctx, "doc.sheet")[0]?.fields.map((f) => f.path));
-  expect(fields).toEqual(["discipline", "set_order", "number", "name", "revision", "revision_date", "revision_description"]);
+  expect(fields).toEqual(["discipline", "set_order", "number", "name", "numbering_scope", "revision", "revision_date", "revision_description"]);
 });
 
 it("lists the sheets in set order, and takes discipline as a column", async () => {

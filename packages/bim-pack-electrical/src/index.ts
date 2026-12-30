@@ -34,6 +34,7 @@ export * from "./calc/nec";
 export * from "./calc/modeled-fill";
 export * from "./calc/raceway-cost";
 export * from "./calc/plugins";
+export * from "./calc/transformer-candidates";
 export * from "./calc/service-size";
 export * from "./calc/size-circuit";
 export * from "./calc/working-space";

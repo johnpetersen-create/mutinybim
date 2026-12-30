@@ -40,6 +40,7 @@ import {
   ceilingThicknessMm,
   isOpenToStructure,
   ceilingSlope,
+  columnLocalBlocks,
   columnVerticalSpan,
   wallBaseAtMm,
   slabTop,
@@ -2254,7 +2255,11 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
         ? null
         : own
           ? geo.prism(own, 0, span.heightMm, hole ? [hole] : catalogue?.holes)
-          : el.size.x > 0 && el.size.y > 0 ? geo.box({ x: -el.size.x / 2, y: -el.size.y / 2, z: 0 }, { x: el.size.x / 2, y: el.size.y / 2, z: span.heightMm }) : null;
+          : el.size.x > 0 && el.size.y > 0
+            ? el.headCut
+              ? geo.blocks(columnLocalBlocks(el, span.heightMm))
+              : geo.box({ x: -el.size.x / 2, y: -el.size.y / 2, z: 0 }, { x: el.size.x / 2, y: el.size.y / 2, z: span.heightMm })
+            : null;
       const mark = stringField(el, "mark") ?? (typeof el.values?.mark === "string" && el.values.mark.trim() ? el.values.mark.trim() : null);
       const name = mark ?? catalogue?.name ?? (typeof el.values?.["struct.section"] === "string" ? el.values["struct.section"] : null) ?? el.material;
       product = writeElement(el, cls, name, mark, placement, body);
@@ -2292,14 +2297,20 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
         if (Number.isFinite(minZ) && Number.isFinite(maxZ) && maxZ - minZ > 1) depth = maxZ - minZ;
         if (Number.isFinite(minW) && Number.isFinite(maxW) && maxW - minW > 1) width = maxW - minW;
       }
-      // A class whose body is a mesh (a precast tee's or inverted tee's outline swept along the beam) writes that mesh, not the box around it.
-      const meshes = classParts && len > 1e-3 ? classParts.flatMap((part) => (part.shape.form === "mesh" ? [part.shape] : [])) : [];
+      // A class body carrying its constant cross-section profile (e.g. a precast beam without blockouts)
+      // writes an IfcExtrudedAreaSolid of that arbitrary closed profile along the beam's axis so it round-trips.
+      // A mesh part without a constant profile (e.g. a blocked-out beam) keeps the mesh so notches are preserved.
+      const ownOutline = memberSectionOutline(el);
+      const classProfile = classParts?.length === 1 && classParts[0]?.profile && classParts[0].profile.length >= 3
+        ? classParts[0].profile
+        : undefined;
+      const meshes = !ownOutline && !classProfile && classParts && len > 1e-3 ? classParts.flatMap((part) => (part.shape.form === "mesh" ? [part.shape] : [])) : [];
       // Its corners are in the storey's frame (plan x, y; z above the storey), so it is placed at the storey's origin.
       const meshBody = meshes.length > 0 && meshes.length === classParts?.length ? geo.meshes(meshes.map((m) => ({ positions: m.positionsMm, indices: m.indices })), false) : null;
-      // A stored outline or an explicit mesh is authoritative. Otherwise sweep the catalogue's actual
-      // profile, never the display body's outer rectangle or its exaggerated web and flange thicknesses.
+      // A stored outline or an explicit non-profiled mesh is authoritative. Otherwise sweep the class part's
+      // profile or the catalogue's actual profile, never the display body's outer rectangle or exaggerated plates.
       const catalogue = meshBody ? null : profile;
-      const stated = memberSectionOutline(el) ?? catalogue?.outline;
+      const stated = ownOutline ?? classProfile ?? catalogue?.outline;
       const plumb = (ring: readonly { readonly x: number; readonly y: number }[]) => (depthScale === 1 ? ring : ring.map((q) => ({ x: q.x, y: q.y * depthScale })));
       const stored = stated && plumb(stated);
       // Top at the beam's line, as the beam is drawn (beamSectionMesh), and the justification taken from the outline's own depth.

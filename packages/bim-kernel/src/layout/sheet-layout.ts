@@ -220,7 +220,7 @@ function titleReach(model: ModelState, sheet: Sheet, viewportId: string, scale: 
   const view = viewport?.kind === "viewport" ? model.elements[viewport.viewId] : undefined;
   if (viewport?.kind !== "viewport" || view?.kind !== "view" || view.viewType === "schedule" || !viewportHasTitle(viewport.title)) return {};
   // Keep the standard row spacing unless the style or a vertical offset changes it.
-  const standardBand = !viewTitleNeedsRoom(viewTitleLook(model)) && !viewport.titleOffsetMm?.y && !viewport.northArrowOffsetMm?.y;
+  const standardBand = !viewTitleNeedsRoom(viewTitleLook(model, view)) && !viewport.titleOffsetMm?.y && !viewport.northArrowOffsetMm?.y;
   const ink = viewTitleInk(model, { ...viewport, scale }, view, sheet.viewIds.indexOf(view.id) + 1, { center: { x: size.x / 2, y: size.y / 2 }, size });
   return {
     reach: {

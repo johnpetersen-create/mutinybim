@@ -5,6 +5,7 @@ import { seenCut } from "../section-cut";
 import type { BimElement, ElementId, Vec2, ViewElement } from "../types";
 import { isCalibrated, underlayHostLevelId } from "./space-geometry";
 import type { DrawingUnderlay, UnderlayCalibration, UnderlayPlacement, UnderlayVectorData } from "./types";
+import { underlayHasVectorSource, underlayVectorsOf } from "./underlay-vectors";
 
 /**
  * 3D plane placement, coordinate transforms, and view projection for linked
@@ -245,8 +246,8 @@ export function model3dToUnderlayPlane(frame: ResolvedUnderlayFrame, p: RunPoint
 }
 
 /** Visible layer indices for a vector underlay, honoring both `layer.visible === false` and `hiddenLayers`. */
-export function visibleUnderlayLayerSet(underlay: DrawingUnderlay): ReadonlySet<number> {
-  const vectors = underlay.vectors;
+export function visibleUnderlayLayerSet(underlay: DrawingUnderlay, elements?: Elements): ReadonlySet<number> {
+  const vectors = underlayVectorsOf(elements, underlay);
   const hidden = new Set((underlay.hiddenLayers ?? []).map((n) => n.toLowerCase()));
   const visible = new Set<number>();
   if (!vectors) return visible;
@@ -260,12 +261,13 @@ export function visibleUnderlayLayerSet(underlay: DrawingUnderlay): ReadonlySet<
 
 /** Resolve all visible 3D world segments and texts for a calibrated vector underlay. */
 export function underlayWorldGeometry(elements: Elements, underlay: DrawingUnderlay): WorldUnderlayGeometry | null {
-  if (underlay.hidden || !isCalibrated(underlay) || !underlay.vectors) return null;
+  if (underlay.hidden || !isCalibrated(underlay)) return null;
+  const vectors: UnderlayVectorData | null = underlayVectorsOf(elements, underlay);
+  if (!vectors) return null;
   const frame = resolveUnderlayFrame(elements, underlay);
   if (!frame) return null;
   const cal = underlay.calibration;
-  const vectors: UnderlayVectorData = underlay.vectors;
-  const visibleLayers = visibleUnderlayLayerSet(underlay);
+  const visibleLayers = visibleUnderlayLayerSet(underlay, elements);
   const segments: WorldUnderlaySegment[] = [];
   const texts: WorldUnderlayText[] = [];
 
@@ -330,7 +332,7 @@ export function underlayWorldGeometry(elements: Elements, underlay: DrawingUnder
  * (`plan`, `ceiling_plan`, `section`, or `elevation`).
  */
 export function underlayMatchesPlanView(elements: Elements, underlay: DrawingUnderlay, view: ViewElement, viewLevelId: ElementId | undefined, viewFloorMm: number, rangeLowMm: number, rangeHighMm: number): boolean {
-  if (underlay.hidden || !isCalibrated(underlay) || !underlay.vectors) return false;
+  if (underlay.hidden || !isCalibrated(underlay) || !underlayHasVectorSource(underlay)) return false;
   if (underlay.viewOnlyId !== undefined) return underlay.viewOnlyId === view.id;
   const frame = resolveUnderlayFrame(elements, underlay);
   if (!frame || frame.orientation !== "horizontal") return false;
@@ -356,7 +358,7 @@ export function underlayMatchesSectionView(
   direction: 1 | -1,
   depthMm: number,
 ): boolean {
-  if (underlay.hidden || !isCalibrated(underlay) || !underlay.vectors) return false;
+  if (underlay.hidden || !isCalibrated(underlay) || !underlayHasVectorSource(underlay)) return false;
   if (underlay.viewOnlyId !== undefined) return underlay.viewOnlyId === view.id;
   const frame = resolveUnderlayFrame(elements, underlay);
   if (!frame || frame.orientation !== "vertical") return false;

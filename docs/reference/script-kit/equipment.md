@@ -473,6 +473,8 @@ place(ctx: ScriptContext, spec: { level: string; type: string; definition?: Part
 
 Topics: material.id, primary material, fixture material, part discipline, equipment discipline, place by trade, generic part, inline definition, pull station, place equipment, rooftop unit, rtu, water heater, panel, fixture, device, wall mount, wall face, window trim, window surround, sill pan, facade trim, wall host, onWall, onLinkedWall, linked wall, snap to linked wall, onSlab, curb, stand, equipment stand, water heater stand, raised equipment, slab host, roof curb, stand on a roof, over an opening, receptacle, switch, connect equipment, library part, built-in part, panel mounting height, panelboard height, bottom of enclosure, dedicated space, NEC 110.26, values, has no parameter, wall cap, sidewall register, onPointComponent, onPart, onBeam, followXY, beam mount, beam mounted sensor, follow beam, move a beam with a device, mount on a part, part host, bollard, card reader, person, people, people by name, character, npc, human, figure
 
+Search phrases: place a toilet, place a water closet
+
 <details><summary>Example script</summary>
 
 ```ts

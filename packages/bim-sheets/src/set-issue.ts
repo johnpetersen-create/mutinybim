@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { NOTE_FONT_FACES, NOTE_FONT_FILES, buildSheetSceneFor, canonicalJson, documentIndex, readModelSnapshot, setOrder, sheetReferenceMatches, sheetViewports, type ModelState, type Sheet, type SheetDrawOptions, type SheetRevision, type ViewBackgrounds } from "@permitzip/bim-kernel";
+import { NOTE_FONT_FACES, NOTE_FONT_FILES, ambiguousSheetReferenceMessage, buildSheetSceneFor, canonicalJson, documentIndex, duplicatePrintedSheetNumberMessage, readModelSnapshot, setOrder, sheetExportFileStem, sheetNumberingScopeOf, sheetReferenceMatches, sheetViewports, type ModelState, type Sheet, type SheetDrawOptions, type SheetRevision, type ViewBackgrounds } from "@permitzip/bim-kernel";
 import { modelPrintOptions, renderSheetPdf, type DocumentUrlResolver, type NoteFontSource, type SheetImageSource } from "./pdf";
 import { mergeSheetPdfs, stampSheetCode, type RenderedSet } from "./set-pdf";
 import { sheetPrintNotes } from "./print-notes";
@@ -29,6 +29,33 @@ export function resolveSetSheets(model: ModelState, wanted: readonly string[] | 
   return { sheets: [...sheets], missing };
 }
 
+/**
+ * Resolve sheets for a set print/issue and surface ambiguous bare references and duplicate printed numbers separately
+ * so callers can return actionable refusals.
+ */
+export function resolveSetSheetsChecked(model: ModelState, wanted: readonly string[] | undefined): {
+  readonly sheets: Sheet[];
+  readonly missing: string[];
+  readonly ambiguous: readonly string[];
+  readonly duplicateNumber: string | null;
+} {
+  if (wanted === undefined) {
+    const sheets = setOrder(documentIndex(model).sheets);
+    return { sheets, missing: [], ambiguous: [], duplicateNumber: duplicatePrintedSheetNumberMessage(sheets) };
+  }
+  const sheets = new Set<Sheet>();
+  const missing: string[] = [];
+  const ambiguous: string[] = [];
+  for (const w of wanted) {
+    const matches = sheetReferenceMatches(model, w);
+    if (matches.length > 1) ambiguous.push(ambiguousSheetReferenceMessage(w, matches));
+    else if (matches.length === 1 && matches[0]) sheets.add(matches[0]);
+    else missing.push(w);
+  }
+  const list = [...sheets];
+  return { sheets: list, missing, ambiguous, duplicateNumber: duplicatePrintedSheetNumberMessage(list) };
+}
+
 export interface SetSheetEntry {
   readonly number: string;
   readonly title: string;
@@ -53,6 +80,7 @@ export interface RenderedSheetPdf {
   readonly sheetId: string;
   readonly number: string;
   readonly title: string;
+  readonly numberingScope?: string;
   readonly bytes: Uint8Array;
 }
 
@@ -88,10 +116,12 @@ export function setDrawOptions(opts: Pick<RenderSetOptions, "projectName" | "pro
   };
 }
 
-/** Render a set from a model state. Throws with a plain reason when a named sheet doesn't exist. */
+/** Render a set from a model state. Throws with a plain reason when a named sheet doesn't exist, is ambiguous, or shares a printed number with another member. */
 export async function renderDrawingSet(model: ModelState, opts: RenderSetOptions): Promise<RenderedDrawingSet> {
-  const { sheets, missing } = resolveSetSheets(model, opts.sheets);
+  const { sheets, missing, ambiguous, duplicateNumber } = resolveSetSheetsChecked(model, opts.sheets);
+  if (ambiguous.length > 0) throw new Error(ambiguous.join(" "));
   if (missing.length > 0) throw new Error(`No sheet ${missing.map((m) => `"${m}"`).join(", ")} in this model. List views and sheets first.`);
+  if (duplicateNumber) throw new Error(duplicateNumber);
   if (sheets.length === 0) throw new Error(opts.sheets === undefined ? "This model has no sheets to print yet." : EMPTY_SHEET_SELECTION);
   const pages = [];
   const references = new Map<string, Set<string>>();
@@ -105,12 +135,14 @@ export async function renderDrawingSet(model: ModelState, opts: RenderSetOptions
   };
   for (const sheet of sheets) {
     const scene = buildSheetSceneFor(model, sheet.id, setDrawOptions(opts));
-    const rendered = await renderSheetPdf(scene, { title: `${sheet.number} ${sheet.title}`, modelRevision: model.revision, snapshotSha256: opts.snapshotSha256, renderer: opts.renderer }, opts.noteFonts, opts.images ?? null, printOpts);
+    const scope = sheetNumberingScopeOf(sheet);
+    const pdfTitle = scope ? `${sheet.number} [${scope}] ${sheet.title}` : `${sheet.number} ${sheet.title}`;
+    const rendered = await renderSheetPdf(scene, { title: pdfTitle, modelRevision: model.revision, snapshotSha256: opts.snapshotSha256, renderer: opts.renderer }, opts.noteFonts, opts.images ?? null, printOpts);
     // V10: the sheet's Verify code is drawn into its own PDF before it joins the set.
     const code = opts.sheetCodes?.[String(sheet.id)];
     const bytes = code ? await stampSheetCode(rendered.bytes, code) : rendered.bytes;
     pages.push({ number: sheet.number, title: sheet.title, bytes });
-    sheetPdfs.push({ sheetId: String(sheet.id), number: sheet.number, title: sheet.title, bytes });
+    sheetPdfs.push({ sheetId: String(sheet.id), number: sheet.number, title: sheet.title, ...(scope ? { numberingScope: scope } : {}), bytes });
     printNotes.push(...sheetPrintNotes(model, sheet.id, sheet.number, rendered));
     const views: string[] = [];
     for (const { view } of sheetViewports(model, sheet)) {
@@ -187,7 +219,12 @@ const fileSafe = (text: string) => text.replace(/[^A-Za-z0-9._-]/g, "_").slice(0
 export function issuedSheetFiles(sheetPdfs: readonly RenderedSheetPdf[], issueId: string): IssuedSheetFile[] {
   return sheetPdfs.map((p) => {
     const digest = sha256(p.bytes);
-    return { sheetId: p.sheetId, number: p.number, title: p.title, name: `sheet-${fileSafe(p.number)}-${issueId.slice(0, 8)}-${digest.slice(0, 12)}.pdf`, bytes: p.bytes, sha256: digest };
+    const stem = sheetExportFileStem(
+      { id: p.sheetId as Sheet["id"], number: p.number, ...(p.numberingScope ? { props: { numberingScope: p.numberingScope } } : {}) },
+      undefined,
+      fileSafe,
+    );
+    return { sheetId: p.sheetId, number: p.number, title: p.title, name: `sheet-${fileSafe(stem)}-${issueId.slice(0, 8)}-${digest.slice(0, 12)}.pdf`, bytes: p.bytes, sha256: digest };
   });
 }
 

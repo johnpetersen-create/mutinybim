@@ -807,6 +807,8 @@ export interface IfcImportReport {
   readonly levelsAdded: readonly string[];
   /** The floor plans made with it, by name. Absent: none were asked for. */
   readonly floorPlans?: readonly string[];
+  /** The branch and the first revision a finished proposal saved: an `undo` of it with `wholeImport` takes the import back in one step. Older reports have none. */
+  readonly firstSave?: { readonly modelId: string; readonly revision: number };
   readonly classes: readonly ImportClassLine[];
   /** Joins between converted parts the file had and the model couldn't make, and other things to look at. */
   readonly notes: readonly string[];

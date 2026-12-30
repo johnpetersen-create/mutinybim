@@ -109,6 +109,10 @@ const SNOW: Partial<Design> = {
   cases: [{ id: "UNB", label: "unbalanced snow", planes: { f0: { steadyPsf: 12, patternPsf: 30, service: { patternPsf: 30 } }, f1: { steadyPsf: 12, patternPsf: 6, service: { patternPsf: 6 } } }, source: SYN }],
   placed: [{ id: "DRIFT", area: [GABLE(0, -12), GABLE(96, -12), GABLE(96, 300), GABLE(0, 300)], pattern: 15, service: { pattern: 15 }, taper: { from: GABLE(0, 0), to: GABLE(96, 0) }, cases: ["UNB"], source: SYN }],
 };
+/** The strap rows' force at each joist, and where a row of ten joists leaves the floor. */
+const HOLDS: NonNullable<NonNullable<Design["bracing"]>["holds"]> = { strengthLb: 900, connectionLb: 500, membersPerAnchor: 10, anchorLb: 1500, source: SYN };
+/** A piece of stud fastened to each girder web where it bears and under each joist, thick enough for S100 F5.1. */
+const STIFFENER: NonNullable<Design["stiffeners"]>[string] = { designation: "350S162-97", fyKsi: 50, lengthIn: 9.75, fasteners: 4, firstFastenerIn: 1.5, fullBearing: true, fitted: true, source: SYN };
 const STRAP = { widthIn: 1.5, mils: 43 } as const;
 const posts = (atIn: readonly number[]) => atIn.map((v) => v * IN);
 
@@ -123,7 +127,7 @@ const GIRT: Readonly<Record<string, string | number>> = { kind: "z", webIn: 8, f
 export const STEEL_DECK_SETTINGS: { readonly [K in keyof typeof STEEL_DECKS]: CfsFloorSettingsInput | CfsRoofSettingsInput } = {
   rect: { kind: "floor", hostId: STEEL_DECKS.rect.host,
     fasteners: { joints: { joist_beam: screws(8), tail_header: screws(8), header_trimmer: screws(12), girder_seat: screws(12), post_ends: screws(8) }, pairs: SCREW, bridging: screws(2), wastePercent: 5 },
-    design: { ...FLOOR, connections: { ...FLOOR.connections, tail_header: HANGER }, vibration: { deflection: { pointLb: 225, mostIn: 0.1 }, source: SYN } }, layout: {
+    design: { ...FLOOR, bracing: { topIn: "held", bottomIn: 84, source: SYN, holds: HOLDS }, stiffeners: { "G1-1": STIFFENER, "G1-2": STIFFENER, "G1-3": STIFFENER }, connections: { ...FLOOR.connections, tail_header: HANGER }, vibration: { deflection: { pointLb: 225, mostIn: 0.1 }, source: SYN } }, layout: {
     joist: "1000S162-54", rim: "1000T200-54", spacingMm: 16 * IN, directionDeg: 0, supports: [...STEEL_DECKS.rect.supports], headerPlies: 2, trimmerPlies: 2, blockingAtSupports: true, bridging: { ...STRAP, rowsMm: [84 * IN, 252 * IN] }, coating: "G60",
     punchouts: { widthIn: 1.5, lengthIn: 4, spacingIn: 24, firstIn: 24, endClearIn: 10, bearingClearIn: 24 },
     girders: [{ id: "G1", ...RECT(168, 96), size: "1000S250-97", plies: 2, postsMm: posts([2, 64, 128, 190]), post: "600S200-68", postPlies: 2, postBaseMm: 0 }],
@@ -293,7 +297,9 @@ export function showcaseSteelDeckSheets(): readonly Command[] {
       "3. JOISTS, TAILS, HEADERS, TRIMMERS, GIRDER AND POSTS ARE CHECKED BY AISI S100-16 FOR THE WORST ARRANGEMENT OF THE LIVE LOAD ON THE SPANS. LOADS PASS FROM TAILS TO HEADERS TO TRIMMERS, AND FROM JOISTS TO GIRDER TO POSTS.",
       "4. A CONNECTION PASSES ONLY AGAINST A STRENGTH STATED FOR IT WITH ITS SOURCE. NONE IS ASSUMED. THE TAIL JOISTS HANG ON A PRODUCT, WHOSE STRENGTH COUNTS ONLY ON THE STEEL, SCREWS AND EDGES ITS DOCUMENT COVERS.",
       "5. THE SCREWS BETWEEN THE HALVES OF A PAIR ARE CHECKED FROM THEIR STATED STRENGTH, AND EACH JOIST FOR ITS MOVEMENT UNDER 225 LB AGAINST A STATED LIMIT.",
-      "6. TRACK BENDING, THE DECK AND DIAPHRAGM, TWIST OF SINGLE MEMBERS AND WHAT STANDS UNDER THE WALLS ARE NOT WORKED OUT HERE. THE SCHEDULE SAYS WHERE EACH IS SETTLED.",
+      "6. EACH ROW OF STRAPS BRACES THE JOISTS ONLY BECAUSE ITS STRENGTH, ITS SCREWS AND WHERE THE ROW IS ANCHORED ARE STATED. EACH IS CHECKED AGAINST THE FORCE THE LOADS PUT IN IT.",
+      "7. THE GIRDER'S WEBS ARE CHECKED WHERE THEY BEAR AND UNDER EACH JOIST, WITH A PIECE OF STUD FASTENED TO THE WEB AT EACH. THE STIFFENERS ARE LISTED AND NOT DRAWN.",
+      "8. TRACK BENDING, THE DECK AND DIAPHRAGM, TWIST OF SINGLE MEMBERS AND WHAT STANDS UNDER THE WALLS ARE NOT WORKED OUT HERE. THE SCHEDULE SAYS WHERE EACH IS SETTLED.",
     ]),
 
     plan(l0, "Steel Floor Framing Plan, L-Shaped", "Level 2", ellBox, 64),

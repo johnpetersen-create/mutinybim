@@ -110,13 +110,13 @@ export function showcaseUtilityBoundaryTable(model: ModelState): readonly Comman
       },
     },
     {
-      type: "create_text_note", itemId: "note-g942-utility-boundary", ownerId: FIRE_EVIDENCE_SHEET, at: { x: 45, y: 452 }, width: 600,
+      type: "create_text_note", itemId: "note-g942-utility-boundary", ownerId: FIRE_EVIDENCE_SHEET, at: { x: 45, y: 410 }, width: 600,
       paragraphs: [
         { runs: [{ text: "UTILITY SERVICE: WHAT AN ELECTRICAL ENGINEER WOULD STILL ASK FOR", bold: true }] },
         { runs: [{ text: "The service point is the feeder connector of switchboard MDP, read from the model: 480 V, 3 poles. The service letter and the estimate are pinned to pages that are not linked, so neither is evidenced. No charge from the utility is supplied, and the fault current and metering inputs have no page yet." }] },
         { runs: [{ text: "Run the utility-boundary script example to get the same report. Nothing is edited." }] },
       ],
     },
-    { type: "place_viewport", viewportId: "vp-g942-utility-boundary", sheetId: FIRE_EVIDENCE_SHEET, viewId: UTILITY_BOUNDARY_TABLE, center: { x: 290, y: 535 }, title: "none" },
+    { type: "place_viewport", viewportId: "vp-g942-utility-boundary", sheetId: FIRE_EVIDENCE_SHEET, viewId: UTILITY_BOUNDARY_TABLE, center: { x: 290, y: 490 }, title: "none" },
   ] as Command[];
 }

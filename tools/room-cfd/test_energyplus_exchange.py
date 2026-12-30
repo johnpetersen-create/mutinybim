@@ -5,8 +5,10 @@ import subprocess
 import sys
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
-from energyplus_exchange import PATCHES, prepare
+from energyplus_exchange import PATCHES, prepare, replay
 
 
 def room(width=3, depth=3, height=2.5, occupants=1, steps=60):
@@ -54,6 +56,86 @@ class TestExchange(unittest.TestCase):
         with self.assertRaises(ValueError):
             prepare(model, 0, [None])
 
+    def test_nonfinite_area(self):
+        with self.assertRaisesRegex(ValueError, "area"):
+            prepare(room(width=1e200, depth=1e200), 0, [None])
+
+    def trial(self, *, stale=False, disabled=False, warmup_error=False):
+        # Mimic two metered zone intervals. The first uses +30 W on xMin.
+        # The second is a native control and must restore convection without residual loads.
+        api = Mock()
+        api.exchange.api_data_fully_ready.return_value = True
+        api.exchange.api_error_flag.return_value = False
+        api.exchange.warmup_flag.return_value = False
+        if warmup_error:
+            api.exchange.warmup_flag.side_effect = RuntimeError("bad warmup flag")
+        api.exchange.current_environment_num.return_value = 1
+        api.exchange.zone_time_step.return_value = 1 / 60
+        names = []
+
+        def handle(_, *parts):
+            names.append(parts)
+            return len(names)-1
+
+        api.exchange.get_variable_handle.side_effect = handle
+        api.exchange.get_actuator_handle.side_effect = handle
+        step = 0
+
+        def meter(_, key):
+            name, owner = names[key]
+            active = step == 0 or stale
+            if "Temperature" in name:
+                return 22
+            if "Coefficient" in name:
+                return 0 if step == 0 or disabled else 3
+            if "Heat Source Gain" in name:
+                return -4 if active and owner == "Panel 0" else 0
+            if name.startswith("Other Equipment"):
+                return 30 if active and owner == "mbx_xMin" else 0
+            if name.startswith("Zone Total Internal"):
+                return 90 if active else 60
+            return 0
+
+        def run(state, _):
+            nonlocal step
+            for step in range(2):
+                for callback in (api.runtime.callback_begin_zone_timestep_before_init_heat_balance,
+                                 api.runtime.callback_end_zone_timestep_after_zone_reporting):
+                    try:
+                        callback.call_args.args[1](state)
+                    except RuntimeError:
+                        # Like a ctypes callback, an escaped exception is not returned to the caller.
+                        return 1
+                    if api.runtime.stop_simulation.called:
+                        return 0
+            return 0
+
+        api.exchange.get_variable_value.side_effect = meter
+        api.runtime.run_energyplus.side_effect = run
+        row = dict.fromkeys(PATCHES, 0)
+        row["xMin"] = 30
+        with patch.dict(sys.modules, {"pyenergyplus.api": SimpleNamespace(EnergyPlusAPI=lambda: api)}):
+            result = replay(room(), 0, [row, None])
+        released = [names[call.args[1]][2] for call in api.exchange.reset_actuator.call_args_list
+                    if names[call.args[1]][0] == "Surface"]
+        self.assertCountEqual(released, [f"Panel {i}" for i in range(6)])
+        return result["steps"]
+
+    def test_native_confirmation(self):
+        first, native = self.trial()
+        self.assertEqual(first["internalW"], 60)
+        self.assertEqual(native["internalW"], 60)
+        with self.assertRaisesRegex(ValueError, "native convection"):
+            self.trial(stale=True)
+
+    def test_native_film(self):
+        with self.assertRaisesRegex(ValueError, "native convection"):
+            self.trial(disabled=True)
+
+    def test_warmup_callback_errors(self):
+        with self.assertRaisesRegex((RuntimeError, ValueError), "bad warmup flag"):
+            self.trial(warmup_error=True)
+
     @unittest.skipUnless(os.getenv("RUN_ENERGYPLUS"), "Set RUN_ENERGYPLUS with EnergyPlus 26.1 on PYTHONPATH")
     def test_actual_exchange(self):
         q = dict.fromkeys(PATCHES, 0)
@@ -77,3 +159,11 @@ class TestExchange(unittest.TestCase):
         self.assertEqual(baseline[0], first)
         self.assertGreater(hot["airK"], baseline[1]["airK"])
         self.assertLess(hot["faces"]["xMin"]["temperatureK"], baseline[1]["faces"]["xMin"]["temperatureK"])
+        restored = json.loads(subprocess.check_output(
+            [sys.executable, Path(__file__).with_name("energyplus_exchange.py")],
+            input=json.dumps({**data, "loads": [None, q, None]}), text=True, timeout=40))["steps"]
+        self.assertEqual(restored[:2], [first, hot])
+        for surface in restored[2]["faces"].values():
+            self.assertGreater(surface["coefficient"], 0)
+            self.assertAlmostEqual(surface["toSolidW"], 0)
+            self.assertAlmostEqual(surface["toAirW"], 0)

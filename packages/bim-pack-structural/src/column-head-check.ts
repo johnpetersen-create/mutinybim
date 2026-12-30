@@ -1,18 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
-  anchorOf, columnVerticalSpan, elementLevel, fineLengthText, hostedIds, isLiveElement, legacyFaceLevels, measureVerticalFaceContact,
-  surfaceFaceKinds, unitSystemOf, type Beam, type Column, type FaceContactWitness, type ModelState,
+  anchorOf, columnVerticalSpan, elementLevel, fineLengthText, hostedIds, isColumnHeadCut, isLiveElement, legacyFaceLevels, measureVerticalFaceContact,
+  surfaceFaceKinds, unitSystemOf, type Beam, type Column, type FaceContactWitness, type ModelState, type Vec2, type VerticalFaceContact,
 } from "@permitzip/bim-kernel";
 import { activePackSet, HOST_VOID_POINT, type RuleDef } from "@permitzip/bim-pack/runtime";
 import { qty, to } from "@permitzip/bim-units";
-import { acceptsUnderside, COLUMN_HEAD_CONTACT, readColumnHeadContact, type ColumnHeadContact } from "./column-head-contact";
+import {
+  acceptsLower, acceptsUnderside, COLUMN_HEAD_CONTACT, effectiveJointKind, effectiveLowerFace, readColumnHeadContact,
+  type ColumnHeadContact, type MemberJointKind, type MemberLowerFace, type MemberUpperFace,
+} from "./column-head-contact";
 import { steelSectionOf } from "./frame";
 
 type Model = Pick<ModelState, "elements">;
 
 /** The same inputs drive partial reads, scoped previews and indirect edits. */
 function inputs(model: Model, contact: ColumnHeadContact): Map<string, string> {
-  const ids = new Map([[contact.columnId, "column"], [contact.targetId, contact.targetKind]]);
+  const lowerKind = contact.lowerKind ?? "column";
+  const ids = new Map([[contact.columnId, lowerKind], [contact.targetId, contact.targetKind]]);
+  if (contact.connector?.partId && contact.connectorPartKind) {
+    ids.set(contact.connector.partId, contact.connectorPartKind);
+  }
   for (const id of [contact.columnId, contact.targetId]) {
     const member = model.elements[id];
     if (!isLiveElement(member)) continue;
@@ -37,7 +44,9 @@ function hasKnownSection(model: Model, member: Beam | Column): boolean {
     if (member.classId === undefined || member.classId === "struct.beam") return true;
     if (member.classId !== "struct.beam_steel") return false;
   } else {
-    if (member.classId === undefined || member.classId === "struct.column") return member.material === "concrete";
+    if (member.classId === undefined || member.classId === "struct.column") {
+      return member.material === "concrete" || member.material === "timber" || member.material === "wood";
+    }
     if (member.classId !== "struct.column_steel") return false;
   }
   return steelSectionOf(model.elements, member) !== null;
@@ -57,8 +66,205 @@ function hasKnownHead(model: Model, column: Column): boolean {
   return (column.height ?? 0) > 0 || (p.kind === "line" && p.endOffsetMm !== p.startOffsetMm);
 }
 
+export interface MemberJointFinding {
+  readonly issue: string;
+  readonly message: string;
+  readonly elementIds: readonly string[];
+  readonly point: Vec2;
+  readonly zMm: number;
+}
+
+export interface MemberJointVerification {
+  readonly ok: boolean;
+  readonly status: "ok" | "mismatch" | "missing" | "phase" | "unverifiable";
+  readonly jointId: string;
+  readonly lowerId: string;
+  readonly upperId: string;
+  readonly jointKind: MemberJointKind;
+  readonly lowerFace: MemberLowerFace;
+  readonly upperFace: MemberUpperFace;
+  readonly expectedClearanceMm: number;
+  readonly toleranceMm: number;
+  readonly connectorSpecification?: string;
+  readonly connectorPartId?: string;
+  readonly coverage: "full" | "partial" | "none" | null;
+  readonly contactAreaMm2: number | null;
+  readonly lowerAreaMm2: number | null;
+  readonly coverageRatio: number | null;
+  readonly minDistanceMm: number | null;
+  readonly maxDistanceMm: number | null;
+  readonly maxGapMm: number | null;
+  readonly maxOverlapMm: number | null;
+  readonly lowPoint: { readonly x: number; readonly y: number; readonly z: number } | null;
+  readonly highPoint: { readonly x: number; readonly y: number; readonly z: number } | null;
+  readonly uncoveredPoint: { readonly x: number; readonly y: number; readonly z: number } | null;
+  readonly findings: readonly MemberJointFinding[];
+}
+
+/**
+ * Shared verification engine used by both `COLUMN_HEAD_CONTACT_RULE` (Coordination)
+ * and `building.verifyMemberJoint` (script kit) so the two surfaces never disagree.
+ */
+export function verifyMemberJointRecord(
+  model: ModelState,
+  c: ColumnHeadContact,
+  defaultToleranceMm: number,
+  options?: {
+    readonly coexists?: (a: string, b: string) => boolean;
+    readonly fallbackFloorMm?: number;
+  },
+): MemberJointVerification {
+  const lowerKind = c.lowerKind ?? "column";
+  const jointKind = effectiveJointKind(c);
+  const lowerFace = effectiveLowerFace(c);
+  const upperFace: MemberUpperFace = c.upperFace ?? "underside";
+  const expected = c.clearanceMm ?? 0;
+  const tolerance = c.toleranceMm ?? defaultToleranceMm;
+
+  const rawLower = model.elements[c.columnId];
+  const target = model.elements[c.targetId];
+  const lower = isLiveElement(rawLower) && rawLower.kind === lowerKind && acceptsLower(rawLower.kind)
+    ? (rawLower as Column | Beam)
+    : null;
+
+  const baseElIds = c.connector?.partId ? [c.id, c.columnId, c.targetId, c.connector.partId] : [c.id, c.columnId, c.targetId];
+  const findings: MemberJointFinding[] = [];
+  const fallbackEl = lower ?? target;
+  const floor = options?.fallbackFloorMm ?? (fallbackEl ? elementLevel(model.elements, fallbackEl)?.elevationMm : undefined) ?? 0;
+
+  const pushFinding = (issue: string, message: string, witness?: Pick<FaceContactWitness, "point" | "elevation"> | null, ids: readonly string[] = baseElIds) => {
+    const fallbackPt = lower?.kind === "column" ? lower.position : lower ? anchorOf(lower) : target ? anchorOf(target) : { x: 0, y: 0 };
+    const point = witness?.point ?? fallbackPt ?? { x: 0, y: 0 };
+    const zMm = witness
+      ? to(witness.elevation, "mm")
+      : lower?.kind === "column" && hasKnownHead(model, lower)
+        ? columnVerticalSpan(model.elements, lower, floor).topZMm
+        : floor;
+    findings.push({ issue, message, elementIds: ids, point, zMm });
+  };
+
+  const finish = (
+    status: MemberJointVerification["status"],
+    result: VerticalFaceContact | null = null,
+  ): MemberJointVerification => {
+    const minDist = result?.low ? to(result.low.distance, "mm") : null;
+    const maxDist = result?.high ? to(result.high.distance, "mm") : null;
+    return {
+      ok: findings.length === 0,
+      status,
+      jointId: c.id,
+      lowerId: c.columnId,
+      upperId: c.targetId,
+      jointKind,
+      lowerFace,
+      upperFace,
+      expectedClearanceMm: expected,
+      toleranceMm: tolerance,
+      ...(c.connector?.specification ? { connectorSpecification: c.connector.specification } : {}),
+      ...(c.connector?.partId ? { connectorPartId: c.connector.partId } : {}),
+      coverage: result ? result.coverage : null,
+      contactAreaMm2: result ? result.contactAreaMm2 : null,
+      lowerAreaMm2: result ? result.lowerAreaMm2 : null,
+      coverageRatio: result ? result.coverageRatio : null,
+      minDistanceMm: minDist,
+      maxDistanceMm: maxDist,
+      maxGapMm: maxDist !== null ? Math.max(0, maxDist) : null,
+      maxOverlapMm: minDist !== null ? Math.max(0, -minDist) : null,
+      lowPoint: result?.low ? { x: result.low.point.x, y: result.low.point.y, z: to(result.low.elevation, "mm") } : null,
+      highPoint: result?.high ? { x: result.high.point.x, y: result.high.point.y, z: to(result.high.elevation, "mm") } : null,
+      uncoveredPoint: result?.uncoveredPoint ? { x: result.uncoveredPoint.point.x, y: result.uncoveredPoint.point.y, z: to(result.uncoveredPoint.elevation, "mm") } : null,
+      findings,
+    };
+  };
+
+  if (!lower || !isLiveElement(target) || target.kind !== c.targetKind) {
+    const missingLabel = lower ? "upper member" : lowerKind === "beam" ? "lower beam" : "column";
+    pushFinding("missing", `Cannot check this contact. Choose the missing ${missingLabel} again.`, null, [c.id, c.columnId, c.targetId]);
+    return finish("missing");
+  }
+
+  if (c.connector?.partId) {
+    const part = model.elements[c.connector.partId];
+    if (!isLiveElement(part)) {
+      pushFinding("missing", `Cannot verify connector joint. Referenced connector element "${c.connector.partId}" is missing.`);
+      return finish("missing");
+    }
+    if (options?.coexists && (!options.coexists(lower.id, part.id) || !options.coexists(target.id, part.id))) {
+      pushFinding("phase", `Cannot verify connector joint. Connector "${c.connector.partId}" does not stand together with both members in the modeled phases.`);
+      return finish("phase");
+    }
+  }
+
+  if (options?.coexists && !options.coexists(lower.id, target.id)) {
+    const lowerLabel = lower.kind === "beam" ? "lower member" : "column";
+    pushFinding("phase", `Cannot verify contact. The ${lowerLabel} and upper member never stand together in the modeled phases.`, null, [c.id, c.columnId, c.targetId]);
+    return finish("phase");
+  }
+
+  const length = (mm: number) => fineLengthText(mm, unitSystemOf(model));
+
+  // Verify explicit notch presence and dimensions before measuring seat contact.
+  if (lowerFace === "notch_seat" && lower.kind === "column") {
+    const cut = isColumnHeadCut(lower.headCut) ? lower.headCut : null;
+    if (!cut || cut.kind !== "notch") {
+      const specText = c.notch ? ` (${c.notch.side}, ${length(c.notch.widthMm)} wide × ${length(c.notch.depthMm)} deep)` : "";
+      pushFinding("notch", `Column ${lower.id} head is not notched yet for the declared notch joint${specText}. Preview and apply the notch cut or update the joint definition.`);
+      return finish("mismatch");
+    }
+    if (c.notch) {
+      if (cut.side !== c.notch.side) {
+        pushFinding("notch", `Column ${lower.id} is notched on side ${cut.side}, but the joint specifies side ${c.notch.side}.`);
+      } else if (Math.abs(cut.widthMm - c.notch.widthMm) > tolerance + 1e-6 || Math.abs(cut.depthMm - c.notch.depthMm) > tolerance + 1e-6) {
+        pushFinding(
+          "notch",
+          `Column ${lower.id} notch (${length(cut.widthMm)} × ${length(cut.depthMm)}) differs from the declared joint notch (${length(c.notch.widthMm)} × ${length(c.notch.depthMm)}, tolerance ${length(tolerance)}).`,
+        );
+      }
+    }
+  }
+
+  const kinds = cutters(c.targetKind);
+  const hasCut = kinds.length && hostedIds(model.elements, target.id).some(id => {
+    const cut = model.elements[id];
+    return isLiveElement(cut) && kinds.includes(cut.kind);
+  });
+  const lowerReady = lower.kind === "column" ? hasKnownHead(model, lower) && hasKnownSection(model, lower) : hasKnownSection(model, lower);
+  const ready = acceptsUnderside(target.kind) && !hasCut && lowerReady &&
+    (target.kind !== "beam" || hasKnownSection(model, target)) &&
+    [...inputs(model, c)].every(([id, kind]) => isLiveElement(model.elements[id]) && model.elements[id]?.kind === kind);
+  const result = ready ? measureVerticalFaceContact(model, lower, target, { lowerFace }) : null;
+  if (!result) {
+    pushFinding("unknown", lower.kind === "column"
+      ? "Cannot verify the column head. Check the levels, section, placement, underside outline and cuts."
+      : "Cannot verify the member joint. Check the levels, sections, placements, underside outline and cuts.");
+    return finish("unverifiable");
+  }
+
+  const requireFull = lowerFace !== "top";
+  if (requireFull && result.coverage !== "full") {
+    const faceLabel = lowerFace === "notch_seat" ? "notch seat" : "column head";
+    pushFinding("coverage", result.coverage === "none"
+      ? `The named underside does not cover the ${faceLabel}. Check their positions.`
+      : `The named underside covers only part of the ${faceLabel}. Check the uncovered area.`, result.uncoveredPoint);
+  } else if (!requireFull && result.coverage === "none") {
+    pushFinding("coverage", "The named upper underside does not overlap the lower member in plan. Check their positions.", result.uncoveredPoint);
+  }
+
+  const report = (w: FaceContactWitness, issue: string) => {
+    const actual = to(w.distance, "mm");
+    const faceSubject = lowerFace === "notch_seat" ? "Column notch seat" : lower.kind === "beam" ? "Lower member top" : "Column head";
+    const measured = actual < 0 ? `${faceSubject} extends ${length(-actual)} above the underside (vertical overlap)`
+      : `${faceSubject} has a vertical gap of ${length(actual)}`;
+    pushFinding(issue, `${measured}. Check the intended clearance of ${length(expected)} (tolerance ${length(tolerance)}).`, w);
+  };
+  if (result.low && to(result.low.distance, "mm") < expected - tolerance - 1e-6) report(result.low, "low");
+  if (result.high && to(result.high.distance, "mm") > expected + tolerance + 1e-6) report(result.high, "high");
+
+  return finish(findings.length === 0 ? "ok" : "mismatch", result);
+}
+
 export const COLUMN_HEAD_CONTACT_RULE: RuleDef = {
-  id: COLUMN_HEAD_CONTACT, version: 1, title: "A column head misses its intended underside",
+  id: COLUMN_HEAD_CONTACT, version: 1, title: "A column head or member joint misses its intended underside",
   pack: "struct", coordinationGroup: "junctions", severity: "warning", scope: "element", kinds: [COLUMN_HEAD_CONTACT],
   get reads() {
     const set = activePackSet();
@@ -95,58 +301,26 @@ export const COLUMN_HEAD_CONTACT_RULE: RuleDef = {
     const c = readColumnHeadContact(el);
     if (!c || !isLiveElement(el)) return;
     const model = ctx.model;
-    const post = model.elements[c.columnId], target = model.elements[c.targetId];
-    const column = isLiveElement(post) && post.kind === "column" ? post : null;
-    // The contact retains the column's storey even after the column is deleted.
-    const level = ctx.levelNameOf(column ?? el);
+    const lower = model.elements[c.columnId];
+    const liveLower = isLiveElement(lower) && acceptsLower(lower.kind) ? lower : null;
+    // The contact retains the lower member's storey even after it is deleted.
+    const level = ctx.levelNameOf(liveLower ?? el);
+    const floor = ctx.elevationOfLevel(level) ?? 0;
+    const defaultToleranceMm = to(qty("length", ctx.config.tolerance_in, "in"), "mm");
     const ft = (mm: number) => to(qty("length", mm, "mm"), "ft");
-    const emit = (issue: string, message: string, witness?: Pick<FaceContactWitness, "point" | "elevation"> | null) => {
-      const point = witness?.point ?? column?.position ?? (target && anchorOf(target));
-      const floor = ctx.elevationOfLevel(level) ?? 0;
-      const markerZ = witness ? to(witness.elevation, "mm") :
-        column && hasKnownHead(model, column) ? columnVerticalSpan(model.elements, column, floor).topZMm : floor;
-      ctx.emit({
-        rule: COLUMN_HEAD_CONTACT, severity: "warning", subject: `${c.id}/${issue}`,
-        elementIds: [c.id, c.columnId, c.targetId], message,
-        at: { level, x_ft: ft(point?.x ?? 0), y_ft: ft(point?.y ?? 0), z_ft: ft(markerZ) },
-      });
-    };
-    if (!column || !isLiveElement(target) || target.kind !== c.targetKind) {
-      emit("missing", `Cannot check this contact. Choose the missing ${column ? "upper member" : "column"} again.`);
-      return;
-    }
-    if (!ctx.coexists(column.id, target.id)) {
-      emit("phase", "Cannot verify contact. The column and upper member never stand together in the modeled phases.");
-      return;
-    }
-    const kinds = cutters(c.targetKind);
-    const hasCut = kinds.length && hostedIds(model.elements, target.id).some(id => {
-      const cut = model.elements[id];
-      return isLiveElement(cut) && kinds.includes(cut.kind);
+    const verification = verifyMemberJointRecord(model, c, defaultToleranceMm, {
+      coexists: (a, b) => ctx.coexists(a, b),
+      fallbackFloorMm: floor,
     });
-    const ready = acceptsUnderside(target.kind) && !hasCut && hasKnownHead(model, column) &&
-      hasKnownSection(model, column) && (target.kind !== "beam" || hasKnownSection(model, target)) &&
-      [...inputs(model, c)].every(([id, kind]) => isLiveElement(model.elements[id]) && model.elements[id]?.kind === kind);
-    const result = ready ? measureVerticalFaceContact(model, column, target) : null;
-    if (!result) {
-      emit("unknown", "Cannot verify the column head. Check the levels, section, placement, underside outline and cuts.");
-      return;
+    for (const f of verification.findings) {
+      ctx.emit({
+        rule: COLUMN_HEAD_CONTACT,
+        severity: "warning",
+        subject: `${c.id}/${f.issue}`,
+        elementIds: [...f.elementIds],
+        message: f.message,
+        at: { level, x_ft: ft(f.point.x), y_ft: ft(f.point.y), z_ft: ft(f.zMm) },
+      });
     }
-    if (result.coverage !== "full") {
-      emit("coverage", result.coverage === "none"
-        ? "The named underside does not cover the column head. Check their positions."
-        : "The named underside covers only part of the column head. Check the uncovered area.", result.uncoveredPoint);
-    }
-    const tolerance = to(qty("length", ctx.config.tolerance_in, "in"), "mm");
-    const expected = c.clearanceMm ?? 0;
-    const length = (mm: number) => fineLengthText(mm, unitSystemOf(model));
-    const report = (w: FaceContactWitness, issue: string) => {
-      const actual = to(w.distance, "mm");
-      const measured = actual < 0 ? `Column head extends ${length(-actual)} above the underside (vertical overlap)`
-        : `Column head has a vertical gap of ${length(actual)}`;
-      emit(issue, `${measured}. Check the intended clearance of ${length(expected)} (tolerance ${length(tolerance)}).`, w);
-    };
-    if (result.low && to(result.low.distance, "mm") < expected - tolerance - 1e-6) report(result.low, "low");
-    if (result.high && to(result.high.distance, "mm") > expected + tolerance + 1e-6) report(result.high, "high");
   },
 };

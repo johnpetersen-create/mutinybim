@@ -78,20 +78,27 @@ export function sheetDisciplineChoices(extraIds: readonly string[] = []): readon
  * `create_sheet` takes `string | undefined` (omit a blank). `set_sheet_properties` takes `null` to clear.
  */
 export function sheetCategoryCommandFields(
-  input: { readonly discipline: string | null; readonly group: string | null },
+  input: { readonly discipline: string | null; readonly group: string | null; readonly numberingScope?: string | null },
   mode: 'create',
-): { discipline?: string; group?: string }
+): { discipline?: string; group?: string; numberingScope?: string }
 export function sheetCategoryCommandFields(
-  input: { readonly discipline: string | null; readonly group: string | null },
+  input: { readonly discipline: string | null; readonly group: string | null; readonly numberingScope?: string | null },
   mode: 'edit',
-): { discipline: string | null; group: string | null }
+): { discipline: string | null; group: string | null; numberingScope?: string | null }
 export function sheetCategoryCommandFields(
-  input: { readonly discipline: string | null; readonly group: string | null },
+  input: { readonly discipline: string | null; readonly group: string | null; readonly numberingScope?: string | null },
   mode: 'create' | 'edit',
-): { discipline?: string | null; group?: string | null } {
-  if (mode === 'edit') return { discipline: input.discipline, group: input.group }
+): { discipline?: string | null; group?: string | null; numberingScope?: string | null } {
+  if (mode === 'edit') {
+    return {
+      discipline: input.discipline,
+      group: input.group,
+      ...(input.numberingScope !== undefined ? { numberingScope: input.numberingScope } : {}),
+    }
+  }
   return {
     ...(input.discipline ? { discipline: input.discipline } : {}),
     ...(input.group ? { group: input.group } : {}),
+    ...(input.numberingScope ? { numberingScope: input.numberingScope } : {}),
   }
 }

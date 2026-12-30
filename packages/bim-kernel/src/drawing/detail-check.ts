@@ -1,4 +1,5 @@
 import { unitSystemOf } from "../display-units";
+import { graphicsProfileOf } from "./graphics-profile";
 import { DEFAULT_DETAIL_SCALE, type DrawingItem } from "../documents";
 import { documentIndex } from "../commands/views";
 import { viewCrop } from "../crop";
@@ -246,7 +247,7 @@ export function checkDetailView(model: ModelState, viewId: string): DetailCheckR
     if (item.shape === "text") {
       noteCount += 1;
       if (noteReferenceProblems(model, view, item).length > 0) unresolvedNoteLeaders.push(item.id);
-      const drawn = noteDrawing(noteIn2dView(model, view, item), toPaper, undefined, unitSystemOf(model));
+      const drawn = noteDrawing(noteIn2dView(model, view, item), toPaper, undefined, unitSystemOf(model), undefined, undefined, graphicsProfileOf(model, view) !== null);
       if (drawn) {
         for (const [s, e] of drawn.leader) {
           leaderKeys.add(segKey(s, e));

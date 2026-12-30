@@ -72,14 +72,14 @@ function disambiguateMergedSubsetFonts(doc: PDFDocument, page: PDFPage, seenBase
   }
 }
 
-export async function mergeSheetPdfs(sheets: readonly SetPage[], meta: PdfMetadata): Promise<RenderedSet> {
+export async function mergeSheetPdfs(sheets: readonly SetPage[], meta: Omit<PdfMetadata, "snapshotSha256"> & { readonly snapshotSha256?: string }): Promise<RenderedSet> {
   if (sheets.length === 0) throw new Error("A drawing set needs at least one sheet.");
   const doc = await PDFDocument.create();
   doc.setTitle(meta.title);
   doc.setSubject(meta.subject ?? `Model revision ${meta.modelRevision}`);
   doc.setProducer(meta.renderer);
   doc.setCreator("MutinyBIM");
-  doc.setKeywords([`model-revision:${meta.modelRevision}`, `snapshot-sha256:${meta.snapshotSha256}`, `sheets:${sheets.map((s) => s.number).join(",")}`]);
+  doc.setKeywords([`model-revision:${meta.modelRevision}`, ...(meta.snapshotSha256 === undefined ? [] : [`snapshot-sha256:${meta.snapshotSha256}`]), `sheets:${sheets.map((s) => s.number).join(",")}`]);
   // Same fixed dates as a single sheet: one snapshot + renderer gives the same bytes.
   const epoch = new Date("2026-01-01T00:00:00.000Z");
   doc.setCreationDate(epoch);

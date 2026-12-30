@@ -112,7 +112,7 @@ function Decisions({ pull, save, desk, busy, merge, viewerId, canConfigure, port
       {status === 'open' && (canManage || pull.canMerge) && <ConfirmAction
         key={JSON.stringify([id, version, pull.proposalId, pull.targetId, pull.branchHead, pull.mainHead, pull.canMerge])}
         title={'Merge into ' + targetName + '?'}
-        description={'Apply approved changes from ' + branchName + ' at Rev ' + pull.branchHead + ' to ' + targetName + ' at Rev ' + pull.mainHead + '.'}
+        description={'Apply approved changes from ' + branchName + ' at Rev ' + pull.branchHead + ' to ' + targetName + ' at Rev ' + pull.mainHead + '.' + (pull.targetId !== null ? ' Main stays untouched.' : '')}
         confirmLabel="Confirm merge" onConfirm={merge}>
         <Button data-testid="pr-merge" disabled={busy || !desk.connected || !pull.canMerge || desk.saving || moved || (!port.land && (!onSource || !desk.onMergePullRequest))}>
           <GitMerge aria-hidden />Merge pull request</Button>

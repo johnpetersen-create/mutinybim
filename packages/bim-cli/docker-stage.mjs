@@ -94,6 +94,7 @@ export const HEADLESS_RUNTIME_DEPS = [
   "manifold-3d",
   "pdf-lib",
   "pdfjs-dist",
+  "saxes",
   "three",
   "tsx",
   "web-ifc",

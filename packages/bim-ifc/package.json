@@ -15,7 +15,11 @@
   "exports": {
     ".": "./src/index.ts",
     "./revit-mep": "./src/import/revit-mep.ts",
-    "./step-reader": "./src/step-reader.ts"
+    "./step-reader": "./src/step-reader.ts",
+    "./ids-check": "./src/ids-check.ts"
+  },
+  "dependencies": {
+    "saxes": "6.0.0"
   },
   "scripts": {
     "type-check": "tsc -p ../tsconfig.bim.json"

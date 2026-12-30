@@ -367,7 +367,7 @@ export const DOCUMENTS_SHEET_SETS_FEATURE = "documents:sheet_sets";
 
 /** Which parts a plan marks on its own (`ViewProps.partMarkFilter`). A list left out doesn't filter; given both, a part must be on each. */
 export interface PartMarkFilter {
-  /** Disciplines marked. A parent takes in its children (Fire protection its fire alarm), as the view's own discipline does. */
+  /** Disciplines marked. A parent takes in its children (Fire protection its fire alarm), as the view's own discipline does. An imported object filed under no discipline (`general`) counts under its IFC class's disciplines too, until it is given one: then only that one counts. One its file never identified counts only under `general`. */
   readonly disciplines?: readonly Discipline[];
   /** Categories marked: a view category (`equipment`, `air_terminal`) or an object class by its id. */
   readonly categories?: readonly string[];
@@ -926,6 +926,8 @@ export const VIEW_ANALYSIS_OVERLAY_FEATURE = "views:analysis_overlay";
 export const VIEWPORT_NORTH_ARROW_OFFSET_FEATURE = "documents:viewport_north_arrow_offset";
 /** Peers that store a viewport's title type (`Viewport.title`). */
 export const VIEWPORT_TITLE_FEATURE = "documents:viewport_title";
+/** Peers that store independent sheet numbering scopes (`SheetProps.numberingScope`) and allow matching printed numbers across distinct scopes. */
+export const DOCUMENTS_SHEET_NUMBERING_SCOPE_FEATURE = "documents:sheet_numbering_scope";
 
 /**
  * The title under a view on a sheet. A few whole titles, the way a Revit
@@ -1025,6 +1027,12 @@ export interface SheetProps {
   readonly discipline?: string;
   /** Optional custom folder/group label for browser grouping (e.g. `"General"`, `"Life Safety"`). */
   readonly group?: string;
+  /**
+   * Optional independent numbering namespace (e.g. a package or sub-project identifier).
+   * Sheets in different numbering scopes may share a printed `number` while keeping unique internal IDs.
+   * Absent: the default legacy unscoped namespace. Independent of display `group`.
+   */
+  readonly numberingScope?: string;
   /** Optional explicit order for reports and scripts. The browser and printed set always use sheet numbers. */
   readonly sortOrder?: number;
 }
@@ -1113,7 +1121,7 @@ export interface DrawingItem {
   /** Pinned: Move, Rotate, trims, splits and Delete refuse it until it is unpinned. */
   readonly pinned?: boolean;
   readonly text?: string;
-  /** For a generated caption, text remains the editable fallback for older readers. */
+  /** For a generated caption, text (or a detail spot’s textOverride) is the editable fallback for older readers. */
   readonly lengthLabel?: LengthLabel;
   /** Cap height, paper mm (a rich note's default run size). */
   readonly textSize?: number;

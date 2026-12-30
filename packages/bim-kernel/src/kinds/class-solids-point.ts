@@ -53,6 +53,10 @@ export interface ClassSolidPart {
   /** Plain-words basis when this provider substituted an assumed dimension (e.g. default thickness) for an unstated value.
    * Derived provider evidence only; not a document or storage field. */
   readonly assumed?: string;
+  /** Exact closed cross-section outline (mm, member coordinates: beam top at y=0, +x to the left looking along it)
+   * when this part's mesh is that constant profile swept straight along the member.
+   * Absent when the mesh varies along the member (e.g. notched or blocked out), so exporters keep the mesh. */
+  readonly profile?: readonly SectionPoint[];
 }
 
 /** Null defers to the kind. An empty array withholds an unverified body from checks. */

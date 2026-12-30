@@ -10,7 +10,7 @@ import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { buildSheetSceneFor, buildViewScene, commandSchema, executeCommand, playCopy, sheetProof, withUpgradePolicy, type BimElement, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
 import { CFS_WALL_CATEGORY, CFS_WALL_CLASS, cfsSolids, cfsWallOf, cfsWallValues, readCfsWallSettings, wallFramingOf, type CfsWallSettingsInput } from "@permitzip/bim-pack-structural";
-import { GUEST_STUDY, guestStudy } from "../testing/showcase";
+import { blocksOver, GUEST_STUDY, guestStudy } from "../testing/showcase";
 import { STEEL_FRAMING_GROUP, STEEL_FRAMING_IDS, STEEL_FRAMING_SHEET } from "../src/seed/showcase-steel-framing";
 
 const model = guestStudy("showcase-s631", STEEL_FRAMING_GROUP);
@@ -42,7 +42,7 @@ describe("Showcase S-631", () => {
     expect(new Set(r.coverage.map((c) => c.key)).size).toBe(r.members.length);
     // The south wall works out its uplift and its bracing. Passing members leave the others open while neither is settled.
     expect([r.engineering, r.unresolved.map((x) => x.split(":")[0])]).toEqual(["open", ["Strapped panel A", expect.stringMatching(/lateral/i)]]);
-    expect([steel(model, east).engineering, steel(model, east).unresolved.length]).toEqual(["open", 2]);
+    expect([steel(model, east).engineering, steel(model, east).unresolved.length]).toEqual(["open", 4]);
     expect(r.items.filter((i) => i.status === "worked_out")).toHaveLength(5);
     for (const t of ["Common studs", "End studs", "Bridging as bracing", "Header at S631-D1, as assembled", "Jacks at S631-D1", "Kings at S631-D1", "Header at S631-N1, as assembled", "Jacks at S631-N1", "Kings at S631-N1"]) expect(r.design.map((d) => d.target)).toContain(t);
     expect(lint(model).filter((f) => f.severity === "error").map((f) => f.message)).toEqual([]);
@@ -132,7 +132,7 @@ describe("Showcase S-631", () => {
 
   it("names a section its verified roll former can't make, and one nobody verified", () => {
     const machine = { machine: "TEST", kinds: ["stud" as const, "track" as const, "channel" as const], depthsIn: [1.5, 6] as [number, number], flangesIn: [0.5, 1.25, 1.625], lipIn: 0.5, mils: [54], maxFyKsi: 50, source: "TEST sheet", status: "verified" as const };
-    expect(steel(change(model, (s) => ({ ...s, rollFormer: machine }))).findings.filter((f) => f.code === "cannot-roll").map((f) => f.subject)).toEqual(["800S162-54"]);
+    expect(steel(change(model, (s) => ({ ...s, rollFormer: machine }))).findings.filter((f) => f.code === "cannot-roll").map((f) => f.subject)).toEqual(["800S162-68"]);
     expect(steel(change(model, (s) => ({ ...s, rollFormer: { ...machine, status: "unverified" } }))).findings.some((f) => f.code === "cannot-roll")).toBe(false);
   });
 
@@ -165,8 +165,50 @@ describe("Showcase S-631", () => {
     for (const said of ["THE SAME BY LRFD, ONE LOADED STUD", "G5, Table G5-2"]) expect(words).toContain(said);
   });
 
+  describe("back-to-back headers with a cripple close to a jack (S100 G5, CFS-P4-03)", () => {
+    const north = ids.steel[1];
+    type Header = NonNullable<NonNullable<CfsWallSettingsInput["systems"]>["header"]>;
+    const saying = (webShare: Header["webShare"], acceptedFor?: string, method: "ASD" | "LRFD" = "ASD") => steel(change(model, (s) => {
+      const { webShare: _was, ...header } = s.systems!.header!;
+      return { ...s, design: { ...s.design!, method, ...(acceptedFor ? { acceptedFor, acceptedDespite: "a test of the Showcase" } : {}) }, systems: { ...s.systems!, header: { ...header, ...(webShare ? { webShare } : {}) } } };
+    }, north), north);
+    const header = (r: ReturnType<typeof steel>) => r.design.find((d) => /^Header at/.test(d.target))!;
+    const end = (r: ReturnType<typeof steel>) => header(r).checks.find((c) => c.key === "end")!;
+    const source = steel(model, north).settings.systems!.header!.webShare!.source;
+    const half = (words: string) => ({ each: "half", flanges: "fastened", source: words }) as const;
+
+    it("works the header out where the split is said, by ASD and by LRFD, and leaves it open where it isn't", () => {
+      // One web of an 800S162-68 by hand, Table G5-2, end, both flanges, fastened: 7.5 t^2 Fy (1 - 0.08 sqrt(R/t)) (1 + 0.12 sqrt(N/t)) (1 - 0.048 sqrt(h/t)).
+      const [t, R, N] = [0.0713, 0.1069, 1.625], h = 8 - 2 * (t + R);
+      const web = 7.5 * t * t * 50 * (1 - 0.08 * Math.sqrt(R / t)) * (1 + 0.12 * Math.sqrt(N / t)) * (1 - 0.048 * Math.sqrt(h / t)) * 1000;
+      expect(header(steel(model, north)).status).toBe("ok");
+      expect(end(steel(model, north)).capacity! / ((2 * web) / 1.75)).toBeCloseTo(1, 3);
+      expect(end(saying(half(source), undefined, "LRFD")).capacity! / (2 * web * 0.85)).toBeCloseTo(1, 3);
+      expect(header(steel(model, east))).toMatchObject({ status: "not_checked", why: expect.stringMatching(/webShare/) as string });
+      expect(steel(model, east).items.filter((i) => i.status === "open").map((i) => i.label)).toContainEqual(expect.stringMatching(/king and jack connections/i));
+    });
+
+    it("makes an acceptance stale when the split is changed, taken out or given another source", () => {
+      const accepted = steel(model, north).digest;
+      expect([half(source), half("another detail"), undefined].map((w) => saying(w, accepted).choice)).toEqual(["current", "stale", "stale"]);
+      const open = saying(undefined);
+      expect(saying(half(source), open.digest).choice).toBe("stale");
+      expect(saying(undefined, accepted).findings.map((f) => f.code)).toContain("choice-stale");
+      // The other walls don't move.
+      expect(steel(change(model, (s) => ({ ...s, systems: { header: { ...s.systems!.header!, webShare: half("another detail") } } }), north), south).digest).toBe(steel(model).digest);
+    });
+
+    it("prints the split with its source, both strengths, and what is missing", () => {
+      // A cell's words can be split over lines, each its own text.
+      const drawn = JSON.stringify(withModelStatePacks(model, () => buildSheetSceneFor(model, STEEL_FRAMING_SHEET, { projectName: "Showcase" }))).toUpperCase();
+      const words = [...drawn.matchAll(/"TEXT":"([^"]*)"/g)].map((m) => m[1]).join(" ");
+      for (const said of ["ITS SPLIT SAID", "HALF TO EACH WEB", "JACK AND CRIPPLES CENTERED", "1555 LB", "2313 LB", "NOT STATED", "NOT CHECKED", "INCOMPLETE; THE WALL'S FRAMING IS NOT ACCEPTED", "STATE WHAT SHOWS EACH WEB TAKES HALF"]) expect(words).toContain(said);
+    });
+  });
+
   it("prints with nothing overlapping or cut off", () => {
     const proof = sheetProof(model, STEEL_FRAMING_SHEET, { projectName: "Showcase" });
     expect(proof.findings.map((f) => `${f.kind}: ${f.message}`)).toEqual([]);
+    expect(blocksOver(model, STEEL_FRAMING_SHEET)).toEqual([]);
   });
 });

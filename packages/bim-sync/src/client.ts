@@ -36,7 +36,7 @@ import { clientProtocol, peerHas, PROTOCOL_FEATURES, type Protocol } from "./pro
 import { commandDigest } from "./command-digest";
 import { decideWithUpgrades } from "./upgrade-policy";
 import { SCHEDULE_SERVER_TYPES, type ScheduleClientMessage, type ScheduleServerMessage } from "./schedules/protocol";
-import { BRANCH_SERVER_TYPES, BRANCHES_DISCARD_CHANGES_FEATURE, BRANCHES_MERGE_INTO_FEATURE, MERGE_SELECTION_FEATURE, BRANCHES_SESSIONS_FEATURE, HISTORY_REVISION_READS_FEATURE, HISTORY_UNDO_READS_FEATURE, type BranchClientMessage, type BranchServerMessage } from "./branches/protocol";
+import { BRANCH_SERVER_TYPES, BRANCHES_DISCARD_CHANGES_FEATURE, BRANCHES_REOPEN_FEATURE, BRANCHES_MERGE_INTO_FEATURE, MERGE_SELECTION_FEATURE, BRANCHES_SESSIONS_FEATURE, HISTORY_REVISION_READS_FEATURE, HISTORY_UNDO_READS_FEATURE, type BranchClientMessage, type BranchServerMessage } from "./branches/protocol";
 import { HISTORY_COVERAGE_READ_FEATURE } from "./branches/coverage";
 import { MERGE_FEATURE, type MergeClientMessage, type MergeServerMessage } from "./merge/messages";
 import { QUANTITY_DELTA_FEATURE, type QuantityDeltaRequest, type QuantityDeltaServerMessage } from "./delta/messages";
@@ -511,6 +511,11 @@ export class SyncClient implements SyncAdapter {
     return peerHas(this.serverProtocol, BRANCHES_MERGE_INTO_FEATURE);
   }
 
+  /** Main can restore a closed proposal under its original id. */
+  branchReopenAvailable(): boolean {
+    return peerHas(this.serverProtocol, BRANCHES_REOPEN_FEATURE);
+  }
+
   /** The server answers `state_at` and `changed_between` reads. */
   revisionReadsAvailable(): boolean {
     return peerHas(this.serverProtocol, HISTORY_REVISION_READS_FEATURE);
@@ -519,6 +524,11 @@ export class SyncClient implements SyncAdapter {
   /** The server answers `undo_history` (its welcome advertised `history:undo_reads`). */
   undoHistoryAvailable(): boolean {
     return peerHas(this.serverProtocol, HISTORY_UNDO_READS_FEATURE);
+  }
+
+  /** The server undoes a whole import as one revision (its welcome advertised `history:undo_import`). */
+  importUndoAvailable(): boolean {
+    return peerHas(this.serverProtocol, PROTOCOL_FEATURES.historyUndoImport);
   }
 
   /** The server answers `coverage_check` from its own history (its welcome advertised `history:coverage_read`). */
@@ -1067,6 +1077,18 @@ export class SyncClient implements SyncAdapter {
     this.history = [...this.history, ...added].sort((a, b) => a.revision - b.revision);
   }
 
+  /**
+   * Before an undo: read the history it is decided on (`undo_history`) when this client didn't see the change live.
+   * Null when ready, else why not. Rejects as `request` does.
+   */
+  async readUndoHistory(revision: number): Promise<string | null> {
+    if (this.committed(revision) || !this.undoHistoryAvailable()) return null;
+    const answer = await this.request({ type: "undo_history", revision });
+    if (answer.type !== "undo_history_result") return answer.type === "request_refused" ? answer.reason : "The model server's answer didn't match the question. Try again.";
+    this.rememberHistory(answer.changesets);
+    return null;
+  }
+
   private commandContext(): { history: readonly Changeset[]; actorId: string; branchBase?: BranchBase } {
     return { history: this.history, actorId: this.actor.id, ...(this.branchBase ? { branchBase: this.branchBase } : {}) };
   }
@@ -1204,6 +1226,9 @@ export class SyncClient implements SyncAdapter {
     if (refused) {
       console.error("[bim-sync] refused an edit the server would not read", { type: command.type, refused });
       return { ok: false, error: { code: "invalid_value", message: refused, elementIds: [] } };
+    }
+    if (command.type === "undo" && command.wholeImport && !this.importUndoAvailable()) {
+      return { ok: false, error: { code: "undo_refused", message: "This model server can't undo a whole import yet. Nothing was undone.", elementIds: [] } };
     }
     let needsLettering = false;
     let usesGrade = false;

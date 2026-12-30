@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { jsonBytes } from "./json-bytes";
 import { scriptPullCommentSchema, type ScriptPullComment } from "./pull-requests";
-import { type SiteZoneFeature, SITE_ZONE_KINDS, MAX_SITE_ZONE_FEATURES, MAX_SITE_ZONE_VERTICES, MAX_BCF_TOPICS, bcfFindingInputsSchema, type BcfFindingInput, MAX_METRICS, type MetricSet, MAX_EDIT_BATCH_STEPS, mergeResolutionInputSchema, mergeIncludeIdsSchema, mergeIntoResolutionsInputSchema, mergeResolutionsInputSchema, MAX_ELEMENT_IDS_PER_EDIT, INSERT_LIBRARY_VIEW_NOT_BUILT, type BranchBase, type Changeset, type Command, type CommandContext, commandIssueMessage, commandSchema, isEditBatchCommand, isServerOnlyCommand, localRuleElementId, partTypeDefinitionSchema, type EditBatchCommand, type ParamValue, type PartTypeDefinition } from "@permitzip/bim-kernel";
+import { type SiteZoneFeature, SITE_ZONE_KINDS, MAX_SITE_ZONE_FEATURES, MAX_SITE_ZONE_VERTICES, MAX_BCF_TOPICS, bcfFindingInputsSchema, type BcfFindingInput, MAX_METRICS, type MetricSet, MAX_EDIT_BATCH_STEPS, mergeResolutionInputSchema, mergeIncludeIdsSchema, mergeIntoResolutionsInputSchema, mergeResolutionsInputSchema, MAX_ELEMENT_IDS_PER_EDIT, INSERT_LIBRARY_VIEW_NOT_BUILT, type BranchBase, type Changeset, type Command, type CommandContext, commandIssueMessage, commandSchema, isEditBatchCommand, isServerOnlyCommand, localRuleElementId, partTypeDefinitionSchema, surfaceCoverageConfirmationSchema, type EditBatchCommand, type ParamValue, type PartTypeDefinition, type SurfaceCoverageConfirmation } from "@permitzip/bim-kernel";
 import { withPackSet, type PackSet } from "@permitzip/bim-kernel/packs";
 import { presentationRenderSchema, renderExportIssue, type PresentationRenderJob } from "./render-job";
 import { MAX_EXPORT_RECORD_EVIDENCE_IDS } from "@permitzip/bim-kernel/formats";
@@ -266,16 +266,17 @@ export interface ScriptBranchRebaseResolution {
 
 export type ScriptBranchMergeIntoResolution = ScriptBranchRebaseResolution | { readonly choose: "ours"; readonly elementIds: readonly string[] };
 
-/** A hosted branch lifecycle action requested by a script (`branches.create`, `branches.checkout`, `branches.proposeMerge`, `branches.approveMerge`, `branches.rebaseFromMain`, `branches.close`). */
+/** A hosted branch lifecycle action requested by a script (`branches.create`, `branches.checkout`, `branches.proposeMerge`, `branches.approveMerge`, `branches.rebaseFromMain`, `branches.close`, `branches.reopen`). */
 export type ScriptBranchAction =
   | ScriptPullComment
   /** `from` (#1339): the branch to start from (id or exact name), or "main"; absent: the thread's current branch (Main when on Main). */
   | { readonly action: "create"; readonly name: string; readonly fromRevision?: number; readonly from?: string }
   | { readonly action: "checkout"; readonly target: string }
-  | { readonly action: "propose_merge"; readonly summary?: string }
+  | { readonly action: "propose_merge"; readonly target?: string; readonly summary?: string }
   /** #850: approval-gated hosted branch merge execution into Main or the branch's parent. Always requires explicit human approval and respects project merge policy. */
   | { readonly action: "approve_merge"; readonly branch?: string; readonly proposalId?: string; readonly note?: string }
   | { readonly action: "rebase_from_main"; readonly summary?: string; readonly resolutions?: readonly ScriptBranchRebaseResolution[] }
+  | { readonly action: "reopen"; readonly target: string }
   /** Close a branch (by id, composite `<model>~<id>` or exact name): it keeps its history and becomes read-only. Never a delete. */
   | { readonly action: "close"; readonly target: string; readonly reason?: string }
   /** #1339: pull the parent's (or Main's) latest changes into the current branch. `onto` absent: the parent. */
@@ -568,7 +569,7 @@ export const scriptBranchActionSchema = z.discriminatedUnion("action", [
   scriptPullCommentSchema,
   z.object({ action: z.literal("create"), name: branchLabelText, fromRevision: z.number().int().min(0).optional(), from: branchLabelText.optional() }).strict(),
   z.object({ action: z.literal("checkout"), target: branchLabelText }).strict(),
-  z.object({ action: z.literal("propose_merge"), summary: branchSummaryText }).strict(),
+  z.object({ action: z.literal("propose_merge"), target: branchLabelText.optional(), summary: branchSummaryText }).strict(),
   z
     .object({
       action: z.literal("approve_merge"),
@@ -618,6 +619,12 @@ export const scriptBranchActionSchema = z.discriminatedUnion("action", [
     .strict(),
   z
     .object({
+      action: z.literal("reopen"),
+      target: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/).refine((v) => v.toLowerCase() !== "main", "Use a closed branch id from branches.list"),
+    })
+    .strict(),
+  z
+    .object({
       action: z.literal("close"),
       target: z
         .string()
@@ -648,7 +655,12 @@ export const scriptOutputSchema = z.discriminatedUnion("kind", [
     kind: z.literal("edits"),
     label: z.string().trim().min(1).max(160),
     steps: z.number().int().min(0),
-    batches: z.array(z.object({ type: z.literal("batch_edits"), label: z.string().trim().min(1).max(160), commands: z.array(z.record(z.string(), z.unknown())).min(1).max(MAX_EDIT_BATCH_STEPS) })).max(200),
+    batches: z.array(z.object({
+      type: z.literal("batch_edits"),
+      label: z.string().trim().min(1).max(160),
+      commands: z.array(z.record(z.string(), z.unknown())).min(1).max(MAX_EDIT_BATCH_STEPS),
+      coverageConfirmations: z.array(surfaceCoverageConfirmationSchema).max(64).optional(),
+    })).max(200),
     report: reportSchema,
     renders: rendersSchema,
     exports: exportsSchema,
@@ -704,11 +716,11 @@ export function notOffered(step: { readonly type: string }): string | null {
 }
 
 /** The kernel's bare `undo` a script's one-step undo batch lands as, or null for any other batch (#1335). */
-export function undoOfBatch(batch: { readonly commands: readonly { readonly type: string }[] }): { readonly type: "undo"; readonly revision: number } | null {
+export function undoOfBatch(batch: { readonly commands: readonly { readonly type: string }[] }): { readonly type: "undo"; readonly revision: number; readonly wholeImport?: true } | null {
   const [only] = batch.commands;
   if (batch.commands.length !== 1 || only?.type !== "undo") return null;
-  const revision = (only as { readonly revision?: unknown }).revision;
-  return typeof revision === "number" ? { type: "undo", revision } : null;
+  const { revision, wholeImport } = only as { readonly revision?: unknown; readonly wholeImport?: unknown };
+  return typeof revision === "number" ? { type: "undo", revision, ...(wholeImport === true ? { wholeImport } : {}) } : null;
 }
 
 /** The kernel's bare `discard_branch_changes` a script's one-step discard batch lands as, or null for any other batch (#1335). */
@@ -746,13 +758,14 @@ export function landingOf<C extends CommandContext>(batch: EditBatch, base: C, r
 }
 
 /** Steps as `batch_edits` of at most 500 (the kernel's limit), labelled "label (part i of n)" when there are several. */
-export function chunkEdits(label: string, steps: readonly EditStep[]): EditBatch[] {
+export function chunkEdits(label: string, steps: readonly EditStep[], coverageConfirmations?: readonly SurfaceCoverageConfirmation[]): EditBatch[] {
   const n = Math.ceil(steps.length / MAX_EDIT_BATCH_STEPS);
   const out: EditBatch[] = [];
+  const confPart = coverageConfirmations && coverageConfirmations.length > 0 ? { coverageConfirmations: [...coverageConfirmations] } : {};
   for (let i = 0; i < n; i++) {
     const commands = steps.slice(i * MAX_EDIT_BATCH_STEPS, (i + 1) * MAX_EDIT_BATCH_STEPS);
     const part = n > 1 ? ` (part ${i + 1} of ${n})` : "";
-    out.push({ type: "batch_edits", label: `${label.slice(0, 160 - part.length)}${part}`, commands });
+    out.push({ type: "batch_edits", label: `${label.slice(0, 160 - part.length)}${part}`, commands, ...(i === n - 1 ? confPart : {}) });
   }
   return out;
 }
@@ -829,7 +842,12 @@ function parseScriptOutputInScope(raw: unknown): ScriptOutput {
     if (!parsed.success) throw new ScriptOutputError(`Batch ${bi + 1} isn't a valid batch_edits: ${commandIssueMessage(parsed.error, b)}`);
     steps += b.commands.length;
     if (!isEditBatchCommand(parsed.data)) throw new ScriptOutputError(`Batch ${bi + 1} parsed as "${parsed.data.type}", not batch_edits.`);
-    return { type: "batch_edits", label: b.label, commands: parsed.data.commands };
+    return {
+      type: "batch_edits",
+      label: b.label,
+      commands: parsed.data.commands,
+      ...(parsed.data.coverageConfirmations ? { coverageConfirmations: parsed.data.coverageConfirmations } : {}),
+    };
   });
   if (steps !== out.steps) throw new ScriptOutputError(`The output says ${out.steps} steps but its batches hold ${steps}.`);
   return { kind: "edits", label: out.label, steps, batches, ...report, ...renders, ...exportsPart, ...analysesPart, ...decisionImpacts, ...detailImpacts, ...publicNote, ...actionPart, ...releasePart };

@@ -161,9 +161,9 @@ you’re in when the floor has room outlines.
   shows the direction of someone outside the map. An up or down arrow
   beside their initials means they’re on another floor.
 
-Press **H** to hide or restore the Walk controls and map.
+Press **H** to hide or restore the Walk controls. The map stays visible and keeps your zoom level.
 
-<img alt="Walk in Showcase with the current room highlighted and the heading arrow on the round map at lower right" src="images/walk-map.png" width="720">
+<img alt="Walk with the control panel hidden and the zoomed map still visible at lower right" src="images/walk-map-hidden-controls.png" width="720">
 
 [See the map below the meeting panel in a narrow window](images/walk-map-narrow.png)
 

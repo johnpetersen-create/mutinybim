@@ -6,6 +6,8 @@ import { cfsBuiltUpColumnSchema, cfsHeaderSchema, checkBuiltUpColumn, checkCfsHe
 import type { CfsCheck } from "./cfs-check";
 import { citeChecks, FROM_STATED_LOADS } from "../calc-basis";
 import { cautions, cite, editionValue } from "./cfs-cite";
+import { cfsBracingSchema, checkCfsBracing, type CfsBracingInput, type CfsBracingResult } from "./cfs-bracing";
+import { cfsBearingSchema, checkCfsBearing, type CfsBearingInput, type CfsBearingResult } from "./cfs-stiffener";
 import { cfsConnectorSchema, checkCfsConnector, type CfsConnectorInput, type CfsConnectorResult } from "./cfs-connector";
 import { cfsShearWallSchema, checkCfsShearWall, type CfsShearWallInput, type CfsShearWallResult } from "./cfs-shear-wall";
 import { cfsSpansSchema, checkCfsSpans, type CfsSpansInput, type CfsSpansResult } from "./cfs-spans";
@@ -45,7 +47,7 @@ const SPANS_EXAMPLE: CfsSpansInput = {
   braces: { topIn: "held", bottomIn: 48, source: "SAMPLE: sheathed floor, bottom flange blocked at 4 ft" }, freeEndHeld: true, service: { steadyPlf: 0, patternPlf: 53.3, spanOver: 480, source: "SAMPLE: L/480 live" },
 };
 export const CFS_SPANS_CALC = defineCalc({
-  id: "struct.cfs_spans", version: "1.1.0", domain: "struct", title: "Cold-formed steel over several supports (AISI S100-16)",
+  id: "struct.cfs_spans", version: "1.2.0", domain: "struct", title: "Cold-formed steel over several supports (AISI S100-16)",
   summary: "One lipped C-section joist, girt or stud over up to six spans with overhangs at either end: moments both ways, shear, the web at every support, each with the moment there, uplift at a support, and deflection. Live load is placed on every combination of spans. Rigid supports, one section throughout, and no moment redistribution.",
   codeFamily: null, needsModel: false, input: cfsSpansSchema, example: SPANS_EXAMPLE,
   run: (input: z.output<typeof cfsSpansSchema>) => report<CfsSpansResult>(checkCfsSpans(input), AID, (r): CalcValue[] => [
@@ -70,7 +72,7 @@ const HEADER_EXAMPLE: CfsHeaderInput = {
   service: { uniformPlf: 600, spanOver: 360, source: "SAMPLE" },
 };
 export const CFS_HEADER_CALC = defineCalc({
-  id: "struct.cfs_header", version: "1.1.0", domain: "struct", title: "Box or back-to-back steel header (AISI S240-15 or S240-20 B3.3)",
+  id: "struct.cfs_header", version: "1.2.0", domain: "struct", title: "Box or back-to-back steel header (AISI S240-15 or S240-20 B3.3)",
   summary: "Two C-sections assembled as a box or back to back, as the standard's figures show: bending without lateral buckling, shear, the webs under bearings and concentrated loads with the help B3.3.2 gives a box header's track, the fasteners that join the pair, and deflection. The rules are the same in both editions of S240; edition says which one is cited.",
   codeFamily: null, needsModel: false, input: cfsHeaderSchema, example: HEADER_EXAMPLE,
   run: (input: z.output<typeof cfsHeaderSchema>) => report<CfsHeader>(checkCfsHeader(input), AID, (r): CalcValue[] => [lb("end_reaction", "Load at each end", r.endReactionLb)]),
@@ -123,10 +125,37 @@ const CONNECTOR_EXAMPLE: CfsConnectorInput = {
   installed: { substrate: "steel", memberMils: 54, memberFuKsi: 65, supportMils: 68, memberScrews: { size: "No. 10", count: 4 }, supportScrews: { size: "No. 10", count: 4 }, edgeIn: 0.6, gapIn: 0.0625, source: "SAMPLE: detail 3/S-900" },
 };
 export const CFS_CONNECTOR_CALC = defineCalc({
-  id: "struct.cfs_connector", version: "1.0.0", domain: "struct", title: "Connector on cold-formed steel, by its document's strengths",
+  id: "struct.cfs_connector", version: "1.1.0", domain: "struct", title: "Connector on cold-formed steel, by its document's strengths",
   summary: "One clip, hanger, strap, bridging connector, hold-down or anchor. Its strengths are typed in with the document they come from and what that document gives them for: what it fastens to, thickness and strength of the steel, screws, edges, spacing, embedment and gap. Each limit is compared with what is built, and past any of them, or with no evidence, no strength is used. Loads two ways are added. No product or strength is supplied.",
   codeFamily: null, needsModel: false, input: cfsConnectorSchema, example: CONNECTOR_EXAMPLE,
   run: (input: z.output<typeof cfsConnectorSchema>) => report<CfsConnectorResult>(checkCfsConnector(input), AID, () => []),
 });
 
-export const CFS_SYSTEM_CALCS = [CFS_SPANS_CALC, CFS_BUILT_UP_COLUMN_CALC, CFS_HEADER_CALC, CFS_TRACK_CALC, CFS_UPLIFT_CALC, CFS_SHEAR_WALL_CALC, CFS_CONNECTOR_CALC] as const;
+const BRACING_EXAMPLE: CfsBracingInput = {
+  designation: "1000S200-68", method: "ASD", combination: "SAMPLE: D + L", loadSource: "SAMPLE: floor load on a girder with no deck on it", rule: "both_flanges", lengthFt: 16, bracesFt: [4, 8, 12], uniformPlf: 120, points: [{ atFt: 6, loadLb: 400 }],
+  brace: { kind: "SAMPLE: 800S162-43 blocking clipped at both ends", strengthLb: 900, connectionLb: 700, membersPerAnchor: 2, anchorLb: 800, holds: true, source: "SAMPLE: detail 7/S-900" },
+};
+export const CFS_BRACING_CALC = defineCalc({
+  id: "struct.cfs_bracing", version: "1.0.0", domain: "struct", title: "What a brace of a steel member has to hold (AISI S100-16 C2; S240-15 or S240-20 B2.6, B3.4.1, B4.5)",
+  summary: "The force at each flange of a lipped C-section at every brace along it, from its load off the shear center, loads at places, load across it and compression, with the stiffness compression asks for. Each is compared with the brace's own strength, its connection, its stiffness and the place a line of braces is anchored. Whatever is not stated is left open, because a piece that is only drawn braces nothing.",
+  codeFamily: null, needsModel: false, input: cfsBracingSchema, example: BRACING_EXAMPLE,
+  run: (input: z.output<typeof cfsBracingSchema>) => report<CfsBracingResult>(checkCfsBracing(input), AID, (r): CalcValue[] => [
+    lb("force", "Most a brace holds at a flange", r.forceLb), ...(r.gatheredLb === null ? [] : [lb("gathered", "Gathered at the anchorage", r.gatheredLb)]),
+    ...(r.stiffnessLbPerIn > 0 ? [<CalcValue>{ key: "stiffness", label: "Stiffness needed", value: Math.round(r.stiffnessLbPerIn), unit: "lbf/in", cite: cite("C2.3") }] : []),
+  ]),
+});
+
+const BEARING_EXAMPLE: CfsBearingInput = {
+  ...steel, designation: "1000S162-54", loadLb: 2600, bearingIn: 3.5, endIn: 0, oppositeIn: 0,
+  stiffener: { designation: "362S162-43", fyKsi: 33, lengthIn: 9.75, fasteners: 4, firstFastenerIn: 1.5, fullBearing: true, source: "SAMPLE: detail 8/S-900" },
+};
+export const CFS_BEARING_CALC = defineCalc({
+  id: "struct.cfs_bearing", version: "1.0.0", domain: "struct", title: "A steel member's web at one bearing, bare or stiffened (AISI S100-16 F5, G5; S240-15 or S240-20 B2.5.1)",
+  summary: "One bearing on a lipped C-section: which of the four web crippling cases it is, from how far it is from the member's end and from the nearest load across from it, and the bare web's strength. With a piece of stud or track fastened to the web, its strength with that stiffener, or a joist's end with a clip angle to its rim track. A stiffener no rule covers is said to be so and never counted.",
+  codeFamily: null, needsModel: false, input: cfsBearingSchema, example: BEARING_EXAMPLE,
+  run: (input: z.output<typeof cfsBearingSchema>) => report<CfsBearingResult>(checkCfsBearing(input), AID, (r): CalcValue[] => [
+    { key: "case", label: "Bearing case", value: r.at.replaceAll("-", " "), unit: null, cite: cite("G5") }, ...(r.bareLb === null ? [] : [<CalcValue>{ key: "bare", label: "Bare web, nominal", value: Math.round(r.bareLb), unit: "lbf", cite: cite("G5") }]),
+  ]),
+});
+
+export const CFS_SYSTEM_CALCS = [CFS_SPANS_CALC, CFS_BUILT_UP_COLUMN_CALC, CFS_HEADER_CALC, CFS_TRACK_CALC, CFS_UPLIFT_CALC, CFS_SHEAR_WALL_CALC, CFS_CONNECTOR_CALC, CFS_BRACING_CALC, CFS_BEARING_CALC] as const;
