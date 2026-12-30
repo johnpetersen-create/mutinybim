@@ -1,4 +1,4 @@
-import { SERVICES_REGISTRY_FEATURE, type ServiceLineCodeDef, type ServiceRow, type SystemNameWordsDef } from "@permitzip/bim-kernel";
+import { SERVICES_REGISTRY_FEATURE, type ServiceLineCodeDef, type ServiceRow } from "@permitzip/bim-kernel";
 
 /**
  * The Mechanical add-on's service rows (`SERVICE_POINT`, round 13 K13 step
@@ -69,11 +69,6 @@ export const MECHANICAL_SERVICE_ROWS: readonly ServiceRow[] = [
 ];
 
 /** Default repeating inline schematic codes for mechanical piping services. */
-/** "Refrigerantline", "Exhaustduct": files write these in one with what a pipe or duct carries. */
-export const MECHANICAL_SYSTEM_NAME_WORDS: readonly SystemNameWordsDef[] = [
-  { id: "mechanical.run_words", words: ["duct", "ductwork", "line", "main", "pipe", "pipework", "piping", "riser", "system"] },
-];
-
 export const MECHANICAL_SERVICE_LINE_CODES: readonly ServiceLineCodeDef[] = [
   { id: "mechanical.hydronic_supply", serviceId: "hydronic_supply", lineCode: "HWS" },
   { id: "mechanical.hydronic_return", serviceId: "hydronic_return", lineCode: "HWR" },

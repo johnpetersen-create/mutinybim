@@ -86,8 +86,8 @@ describe("a model that holds an import made before", () => {
     ["a return", RETURN, false, "domestic_hot_water", "domestic_hot_water_return"],
     ["a return in Revit's words", RETURN, true, "domestic_hot_water", "domestic_hot_water_return"],
     ["a dry system", { name: "Fire Protection Dry", type: "FIREPROTECTION" }, false, "fire_protection_wet", "fire_protection_dry"],
-    ["a storm system on the site", { name: "Site storm" }, false, "storm", "civil.storm"],
-    ["a storm system on the site in Revit's words", { name: "Site storm" }, true, "storm", "civil.storm"],
+    ["a storm system on the site", { name: "Storm (site)" }, false, "storm", "civil.storm"],
+    ["a storm system on the site in Revit's words", { name: "Storm (site)" }, true, "storm", "civil.storm"],
     ["\"Ventilation\"", VENTILATION, false, "vent", "other"],
     ["a kind of the author's own", { name: "X-7", objectType: "Special gases", type: "USERDEFINED" }, false, "hydronic_supply", "other"],
   ])("writes back to its file byte for byte with its record, and without it with keepOriginal: %s", (_, stated, words, before, after) => {
@@ -99,7 +99,7 @@ describe("a model that holds an import made before", () => {
       const { same, said } = writtenBack(older, text, keepOriginal);
       expect([same, said]).toEqual([true, expect.stringContaining(`reads it otherwise: mep system "${name}"`)]);
     }
-    expect(writtenBack(without, text, false)).toEqual({ same: false, said: expect.stringMatching(new RegExp(`^mep system "${name}" \\([^)]*\\)$`)) });
+    expect(writtenBack(without, text, false)).toEqual({ same: false, said: expect.stringMatching(/^mep system "[^"]*" \(imp\.v1\.[^"]*\)$/) });
     expect(writtenBack(without, text, true)).toEqual({ same: true, said: expect.stringContaining(`any edit to it isn't in the file: mep system "${name}"`) });
   });
 
@@ -214,7 +214,7 @@ describe("a model that holds an import made before", () => {
     expect(writtenBack(without, text, true)).toEqual({ same: true, said: expect.stringMatching(/any edit to them isn't in the file: .*mep system/) });
   });
 
-  it.each([["storm", "Site storm"], ["condensate", "Steam Condensate Return"]])("stops when level pipes that were refused as %s come in only now, in \"%s\", and join the elbow that was there", (before, name) => {
+  it.each([["storm", "Storm (site)"], ["condensate", "Steam Condensate Return"]])("stops when level pipes that were refused as %s come in only now, in \"%s\", and join the elbow that was there", (before, name) => {
     for (const words of [false, true]) {
       const text = withFittings(name, words);
       expect(pipesOf(importInto(hostModel(), text).model)).toBe(2);

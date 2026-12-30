@@ -66,7 +66,6 @@ describe("the Plumbing and gas add-on", () => {
         "kernel.serves_rule",
         "kernel.starter_connection_type",
         "kernel.system_label",
-        "kernel.system_name_words",
         "kernel.tag_style_preset",
         "lint.rule",
         // Round 12: calculation sheets, catalog rows (pipe types, plumbing settings), design limit defaults,

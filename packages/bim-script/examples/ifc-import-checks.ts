@@ -63,7 +63,7 @@ export default defineScript({
     ctx.report("Not kept as the file says", results.flatMap((r) => r.checks
       .filter((c) => c.status === "changed" || c.status === "not_carried")
       .map((c) => ({ element: r.elementId, field: c.field, status: c.status, file: c.file, landed: c.landed }))));
-    // What the import made of the system's name, which it reads by whole words.
+    // What the import made of the system's name.
     const system = ctx.model.find(RETURN_ID);
     if (system?.kind === "mep_system") ctx.report("What the pipe's system came in as", { name: system.name, kind: system.systemKind });
   },

@@ -26,7 +26,7 @@ it("lands the two walls, two slabs and the duct in its system", () => {
   expect(model.elements[IFC_IMPORT_CHECKS_IDS.duct]).toMatchObject({ kind: "run_segment", systemId: IFC_IMPORT_CHECKS_SYSTEM_ID });
 });
 
-it("reads the pipe's system name by whole words: a hot water return, not the supply", () => {
+it("reads the pipe's system as a hot water return, not the supply its name also says", () => {
   expect(model.elements[IFC_IMPORT_CHECKS_IDS.pipe]).toMatchObject({ kind: "run_segment", systemId: IFC_IMPORT_CHECKS_RETURN_SYSTEM_ID });
   expect(model.elements[IFC_IMPORT_CHECKS_RETURN_SYSTEM_ID]).toMatchObject({ kind: "mep_system", systemKind: "domestic_hot_water_return" });
   expect(JSON.stringify(Object.values(model.elements).filter((el) => JSON.stringify(el).includes("note-g934-ifc-import-checks")))).toContain("came in as: Domestic hot water return.");

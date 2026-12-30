@@ -15,7 +15,7 @@ import { activeServiceRegistry, importObjectCheckRows, landImport, lengthText, l
  * - F-CHK-2, a slab sunk 300 below Level 1: it keeps that offset, so its bottom and thickness are Preserved.
  * - D-CHK-1, a duct in one supply system: its system is Preserved.
  * - P-CHK-1, a copper pipe in "Domestic Hot Water Return": its system is Preserved, and it comes in as a hot water return.
- *   Whole words decide what a system's name says, and the longer name wins over "Domestic hot water".
+ *   The name also says "Domestic hot water"; the service whose label says that and more wins.
  *
  * The plan beside the checks is the floor plan the import makes for the file's own floor (`levelFloorPlans`): asked of the six
  * objects alone, because the Showcase's Level 1 has a floor plan and so gets no second one.
@@ -224,7 +224,7 @@ export function showcaseIfcImportChecksSheet(model: ModelState, rows: readonly I
         { runs: [{ text: "DID EACH OBJECT KEEP ITS IFC CLASS, STOREY AND SYSTEM ON IMPORT?", bold: true }] },
         { runs: [{ text: "For each sampled object, the import receipt compares the file's IFC entity with the landed class's registered entity, the storey of one explicit containment with the level used, the one directly assigned system with a run's system, and a plain flat slab's bottom and thickness." }] },
         { runs: [{ text: "Preserved: kept. Changed: another value. Unread: the file doesn't say it unambiguously (two storeys, two systems, a sloped or cut slab), so nothing is guessed from height or name. Not carried: a level matched to the storey only by name and height carries no storey GlobalId." }] },
-        { runs: [{ text: `What a system's name says is read by whole words, and the longer name wins. ${cameInAs(model, IFC_IMPORT_CHECKS_RETURN_SYSTEM_ID)}` }] },
+        { runs: [{ text: `Where a system's name says two services, the one whose label says the other's and more wins. ${cameInAs(model, IFC_IMPORT_CHECKS_RETURN_SYSTEM_ID)}` }] },
         { runs: [{ text: "The receipt samples up to 60 objects per outcome. It is not a whole-file fidelity check. Run ifc-import-checks to make the same comparison with ifc.importChecks(ctx, id, file)." }] },
         { runs: [{ text: "The plan is the one the import makes for the file's Level 1: every trade, with 3 m clear round the work. A floor that already has a floor plan gets no second one; documents.floorPlans(ctx) does the same in a script." }] },
       ],

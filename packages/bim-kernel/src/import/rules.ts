@@ -46,14 +46,12 @@ import { recessProblems } from "../hosting/recess-problems";
 import { RECESS_MIN_DEPTH_MM, RECESS_MIN_WALL_MM, WALL_CUTS_MAX, wallCutsOf } from "../hosting/wall-cuts";
 import { areaHolesProblem, areaRingsProblem } from "../placement/area-holes";
 import { elementClass } from "../categories/element";
-import { activePackSet } from "../packs/scope";
 import { KERNEL_LINK_IMPORT_RULES } from "./links";
 import { drawnWidth } from "../routing/pipe/geometry";
 import { importedPipeSize } from "./pipe-size";
 import { pipeMaterialRow } from "../routing/pipe/material-rows";
 import { pipeProductTable } from "../registry/pipe-product-point";
 import { groupOf, systemGroup } from "./system-group";
-import { systemWords } from "./system-words";
 import { importProfileBendRow, importProfileRow, profileAxis, profileBend, profileComponentFits, profileGroup, PROFILE_MATE_MM } from "./route-profile";
 import { instanceParameters, instanceValues, libraryParameters, readParameters, valuesLeftNote } from "./values";
 import { boxFromEvidence, matchesPartBox } from "./box-evidence";
@@ -1713,31 +1711,45 @@ function isRunDomain(v: unknown): v is RunDomain {
 
 type ServiceRow = ReturnType<typeof activeServiceRegistry>["rows"][number];
 
-/** Each registered service with the words of its label. */
-const labelledServices = () => activePackSet().memo("kernel.import#labelled-services", () => activeServiceRegistry().rows.map((row) => ({ row, label: systemWords(row.label) })));
+/** The longest label of one word that other words can hold by chance. */
+const SHORT_LABEL = 4;
+
+/**
+ * Whether a text says a service's label: every word of it, anywhere in the letters. A comma in the label is no part
+ * of a word, and a parenthesis is: "(site)" has to be written so. A label that is one short word has to be a word of
+ * the text or its plural, and so does the catch-all's; a capital can start one inside a longer word. The examples are
+ * in `import-system-names.test.ts` in bim-ifc.
+ */
+function saysLabel(text: string, row: ServiceRow): boolean {
+  const label = row.label.toLowerCase().split(/\s+/).map((word) => word.replace(/[,.;:]+$/, "")), [one = ""] = label;
+  if (label.length > 1 || (one.length > SHORT_LABEL && row.id !== UNKNOWN_SYSTEM_KIND)) return label.every((word) => text.toLowerCase().includes(word));
+  const words = text.replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2").replace(/(\p{Lu})(\p{Lu}\p{Ll}{2})/gu, "$1 $2").toLowerCase().split(/[^\p{L}\p{M}]+/u);
+  return words.includes(one) || words.includes(`${one}s`);
+}
 
 /**
  * The registered system kind a file group reads as: the one the file names, when this model has it; else the one
- * whose IFC home and words match it best (two kinds can share one IFC home). Of two that match alike, the longer
- * label: "Domestic Hot Water Return" also says "Domestic hot water". USERDEFINED says only that no IFC type fits, so
- * it matches none, and a group that says nothing else known is of the catch-all kind (`UNKNOWN_SYSTEM_KIND`).
- * `connector`: only among the kinds that connector carries.
+ * whose IFC home and words match it best (two kinds can share one IFC home). Of two that match alike it is the first,
+ * unless the other's label says the first's and more. A service's own IFC object type says more than a name.
+ * USERDEFINED says only that no IFC type fits, so it matches none, and a group that says nothing else known is of the
+ * catch-all kind (`UNKNOWN_SYSTEM_KIND`). `connector`: only among the kinds that connector carries.
  */
 function systemRowOf(group: ImportGroup, connector: string | null): ServiceRow | null {
-  const services = labelledServices().filter(({ row }) => row.asSystem && (connector === null || row.connector === connector));
-  const kind = (id: string | null | undefined): ServiceRow | undefined => services.find(({ row }) => row.id === id)?.row;
+  const text = `${group.name ?? ""} ${group.objectType ?? ""}`;
+  const rows = activeServiceRegistry().rows.filter((row) => row.asSystem && (connector === null || row.connector === connector));
+  const kind = (id: string | null | undefined): ServiceRow | undefined => rows.find((row) => row.id === id);
   const named = group.stated?.systemKind ? kind(group.stated.systemKind) : undefined;
   if (named) return named;
   const userDefined = group.predefinedType === "USERDEFINED";
-  const said = new Set(systemWords(`${group.name ?? ""} ${group.objectType ?? ""}`));
-  let best: { row: ServiceRow; score: number; words: number } | null = null;
-  for (const { row, label } of services) {
-    let score = 0;
+  let best: { row: ServiceRow; score: number; said: boolean } | null = null;
+  for (const row of rows) {
+    const said = saysLabel(text, row);
+    let score = said ? 3 : 0;
     if (group.predefinedType && !userDefined && row.ifc.predefinedType === group.predefinedType) score += 2;
-    if (group.objectType && row.ifc.objectType && row.ifc.objectType.toLowerCase() === group.objectType.toLowerCase()) score += 2;
-    const words = label.every((word) => said.has(word)) ? label.length : 0;
-    if (words > 0) score += 3;
-    if (score > 0 && (!best || score > best.score || (score === best.score && words > best.words))) best = { row, score, words };
+    if (group.objectType && row.ifc.objectType && row.ifc.objectType.toLowerCase() === group.objectType.toLowerCase()) score += 4;
+    if (score === 0) continue;
+    const saysMore = best !== null && score === best.score && said && best.said && saysLabel(row.label, best.row) && !saysLabel(best.row.label, row);
+    if (!best || score > best.score || saysMore) best = { row, score, said };
   }
   return best?.row ?? (userDefined ? kind(UNKNOWN_SYSTEM_KIND) : undefined) ?? null;
 }
