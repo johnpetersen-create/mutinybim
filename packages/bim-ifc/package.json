@@ -14,6 +14,7 @@
   "description": "MutinyBIM IFC 4.3 ADD2 export: kernel model to a neutral entity graph to STEP Part 21, reading the class, parameter, service and zone registries so anything a pack defines exports with no exporter change. Stable GlobalIds, pure TypeScript, deterministic. Must not import any host app's code.",
   "exports": {
     ".": "./src/index.ts",
+    "./revit-mep": "./src/import/revit-mep.ts",
     "./step-reader": "./src/step-reader.ts",
     "./ids-check": "./src/ids-check.ts"
   },

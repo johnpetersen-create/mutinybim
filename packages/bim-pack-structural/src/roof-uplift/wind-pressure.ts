@@ -20,6 +20,8 @@
  * internal pressure in a large open volume (26.13.1).
  */
 
+import { windVelocityPressurePsf } from "../wind-velocity";
+
 export type WindEdition = "2016" | "2022";
 export type WindExposure = "B" | "C" | "D";
 export type WindEnclosure = "enclosed" | "partially_enclosed" | "partially_open" | "open";
@@ -75,7 +77,7 @@ export function windUplift(edition: WindEdition, site: WindSite, method: WindMet
   if (method === "envelope" && h > site.leastWidthFt) return { refused: "the envelope method (Chapter 28) is for a building no taller than its least width" };
   if (coefficient > 0) return { refused: "an uplift coefficient is suction, so it is negative" };
   const kz = windKz(edition, site.exposure, h, method), ke = windKe(site.elevationFt);
-  const qKd = 0.00256 * kz * site.kzt * ke * WIND_KD * site.speedMph ** 2;
+  const qKd = windVelocityPressurePsf(site.speedMph, kz, site.kzt, ke) * WIND_KD;
   const gcpi = internal ? INTERNAL[site.enclosure] : 0;
   const worked = qKd * (gcpi - coefficient);
   const least = method === "components" && worked < LEAST_COMPONENT_PSF;

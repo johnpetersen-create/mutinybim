@@ -559,6 +559,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "dwv-fitting-rules", title: "DWV fitting rules",
     builds: "Routes a sloped 3 in. drain with a 45 degree wye branch and a 3 1/2 in. close-nipple stub, then resizes the trunk to 6 in. while its branch fitting slides clear of the elbow. Set slide_hosted off to read the refusal that names the fitting, the direction and the distance. Then joins two back-to-back lavatories to one 2 in. riser: the second routes.branch, opposite the first at the same height, makes the sanitary tee a double sanitary tee (or, with long_turn, the double fixture fitting); routes.hostedOn shows the one fitting with both openings, and the trap-arm-length and common-vent rules see both lavatories on it.",
     topics: ["sanitary", "drain", "DWV", "wye", "45 degree", "angleDeg", "trap arm", "short stub", "shortest straight piece", "resize", "resize_stretch", "slideHosted", "slide branch", "refusal", "back to back", "back-to-back fixtures", "double sanitary tee", "sanitary cross", "double fixture fitting", "double wye", "cross", "opposite branches", "same height", "riser", "common vent", "IPC 911", "IPC 706.3", "routes.hostedOn"] },
+  { name: "pumped-discharge-double-fitting", title: "Pumped discharge on a double fitting (IPC 706.3)",
+    builds: "Marks a clothes washer as pumped discharge with plumbing.setPumpedDischarge and connects it opposite a lavatory on one 2 in. sanitary stack. Default routes.branch picks a long-turn dwv.double_fixture_fitting instead of a short-pattern dwv.double_sanitary_tee. Set force_sanitary_tee true to see the common-vent IPC 706.3 finding, or prohibit_pumped false to configure venting.doubleSanitaryTeeProhibitPumped.",
+    topics: ["pumped discharge", "pumping action", "clothes washer", "dishwasher", "ejector", "sump", "condensate pump", "double sanitary tee", "double fixture fitting", "double wye", "back to back", "common vent", "IPC 706.3", "plumbing.setPumpedDischarge", "doubleSanitaryTeeProhibitPumped", "plumbing.configureCodeRules"] },
   { name: "dwv-material-transition", title: "DWV material transition",
     builds: "Routes a 2 in. PVC drain and changes its middle 800 mm to cast iron at the same size, with a no-hub transition coupling named for each end (routes.resize with transition: { family: \"dwv.transition_coupling\" }). Then resizes the whole drain to 3 in. with keepMaterial, so the PVC stays PVC and the cast iron stays cast iron. Set coupling off to read the refusal, which says a material change needs a transition fitting made for that pair. The router never picks a material-change fitting for you, and a coupling is made for one pair of materials at one size.",
     topics: ["material", "change material", "pipe material", "PVC", "cast iron", "ABS", "transition", "transition coupling", "no-hub", "shielded coupling", "adapter", "resize", "resize_stretch", "routes.resize", "sanitary", "DWV", "drain", "refusal", "joins different materials"] },
@@ -675,8 +678,8 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "site-vehicles", title: "Scissor lift, pickup and pallet jack to drive, and a dock leveler", builds: "A scissor lift whose driver rides the platform up with their hands on its controls and steps off onto a mezzanine, buttons that call it, a crew-cab pickup truck with a seat, a steering wheel, front wheels that steer and a tailgate, a hand pallet jack that is walked with, pumped up by its handle and lifts a loaded pallet, and a loading dock whose leveler rises, folds its lip out and settles on a truck. All of it stops short of people. Press W in 3D, walk up to the lift or the pickup and press E.", topics: ["vehicle", "drive", "pickup truck", "car", "steering wheel", "tailgate", "pallet jack", "hand truck", "pallet", "pump", "scissor lift", "aerial lift", "platform", "mezzanine", "dock leveler", "loading dock", "call button", "signal", "wheels", "steering", "hydraulic ram", "grips", "hands", "game", "walk", "play", "interactive parts", "joints", "closures", "loft", "pattern"] },
   { name: "work-big-machines", title: "Read how far four big machines go in the Showcase", fixture: "showcase", builds: "On Showcase sheet G-454, reads both ends of every control on a hangar door, a counterweight bridge, a gantry crane and a luffing jib crane, and works out where each end puts the machine. Then opens and shuts the door, raises and lowers the bridge and pulls the gantry crane's levers, as a person walking would. Changes nothing.", topics: ["machine", "hangar door", "bascule bridge", "drawbridge", "counterweight", "gantry crane", "stationary controls", "jib crane", "crane", "hoist", "winch", "rope", "sheave", "reach", "luffing", "slew", "lever", "interactive parts", "game", "walk", "use.play", "G-454"] },
   { name: "showcase-release", title: "Publish or withdraw a showcase release",
-    builds: "Inspect hosted releases as the model owner. Save a private walk with an optional drawing set, publish an embed with separate homepage and company portfolio choices, or unpublish it.",
-    topics: ["rendering.showcaseRelease", "public showcase", "release status", "publish", "unpublish", "withdraw", "embed", "portfolio", "snapshot"] },
+    builds: "Inspect hosted releases as the model owner. Save a private walk with an optional drawing set, set a cover image from a saved render, publish an embed with separate homepage and company portfolio choices, or unpublish it.",
+    topics: ["rendering.showcaseRelease", "showcase cover", "cover image", "public showcase", "release status", "publish", "unpublish", "withdraw", "embed", "portfolio", "snapshot"] },
   { name: "showcase-snapshot", title: "Prepare a showcase release", fixture: "showcase",
     builds: "Reports the arrival view, geometry count and omissions for a private walk snapshot. Publishing remains a separate owner choice.",
     topics: ["public showcase", "release", "walkthrough", "embed", "portfolio", "snapshot"] },
@@ -1412,8 +1415,8 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
     name: "rate-table-pricing",
     title: "Price with a pasted table of unit rates",
-    builds: "Reads an invented CSV table of unit rates into a private price list with cost.sourceFromTable: every unit checked against its measure, LF, CY and EA read through the script's own spellings, a blank rate and an unknown unit listed by row, the table pinned by its digest. Then prices the model with it and lists the codes it has no rate for. Writes nothing.",
-    topics: ["cost", "unit rates", "price list", "rate table", "CSV", "spreadsheet", "import", "estimate", "price book"],
+    builds: "Reads an invented CSV table of unit rates with optional breakdown columns into a private price list with cost.sourceFromTable: every unit checked against its measure, LF, SF, CY and EA read through the script's own spellings, a blank rate and an unknown unit listed by row, breakdown gaps reported, coverage checked against the model (unmatched model codes and unused table rows), and the table pinned by its digest. Then prices the model with it. Writes nothing.",
+    topics: ["cost", "unit rates", "price list", "rate table", "CSV", "spreadsheet", "import", "estimate", "price book", "breakdown", "breakdownGaps", "coverage", "unused rows"],
   },
   {
     name: "reconcile-check-report",
@@ -2991,6 +2994,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["structural calc", "seismic", "base shear", "equivalent lateral force", "elf", "asce 7", "cs", "period", "method 2", "lateral load", "calc block", "S-701"],
   },
   {
+    name: "lateral-wind-diaphragm-shearwall",
+    title: "Wind MWFRS directional pressures, diaphragm shear, and shear wall unit shear",
+    builds: "Runs struct.asce7_wind_mwfrs_directional (ASCE 7-22 Ch. 27 velocity pressures qz/qh and ±GCpi design wind pressures), struct.diaphragm_shear (end reaction, unit shear, midspan moment, chord force), and struct.shear_wall_unit_shear (wall-line unit shear, overturning, dead-load counter-moment, hold-down tension) with ctx.calc, then places all three as live blocks on a new sheet (Showcase S-702, S-703).",
+    topics: ["structural calc", "wind", "wind pressure", "wind mwfrs", "mwfrs", "directional procedure", "asce 7", "asce 7-22", "velocity pressure", "qz", "qh", "gcpi", "diaphragm", "diaphragm shear", "chord force", "shear wall", "shear wall unit shear", "unit shear", "hold-down", "hold down", "hold-down tension", "overturning", "lateral load", "calc block", "S-702", "S-703"],
+  },
+  {
     name: "geotech-bearing-settlement",
     title: "Geotechnical bearing capacity, consolidation and immediate settlement",
     builds: "Read-only: runs struct.geo_bearing_capacity_general (Vesic/Meyerhof with water table adjustment), struct.geo_consolidation_settlement (1D Terzaghi primary consolidation across layered OC/NC clay) and struct.geo_immediate_settlement (elastic half-space settlement) via ctx.calc on synthetic soil inputs carrying explicit sources, and shows null + 'Not checked' warnings when optional demand/allowable inputs are omitted.",
@@ -4064,6 +4073,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Printed 3D views of floors, roofs and ceilings",
     builds: "Draws a two-storey building with a Level 2 floor that overhangs the walls and has a stair hole and a pipe chase in line with it, a gable roof, a Level 1 ceiling and two partitions, then saves and renders two 3D views: from the south-west, and Level 2 cut 4 ft above its floor from above. The floor, roof and ceiling print as solids: their edges print and they hide what is behind them, so the partition under the floor is hidden and the one under the stair hole shows through it. The floor prints as one body, with no line between its two openings. The Level 2 walls run up to the roof and the south wall has a door and a window: each wall face prints as one, with no line over or under an opening or down from the ridge.",
     topics: ["3d view", "printed 3d view", "wall seam", "line above door", "gable wall", "hidden line", "hidden lines", "floor", "slab", "floor opening", "stair hole", "roof", "gable roof", "ceiling", "section box", "cut from above", "render view", "construction documents"],
+  },
+  {
+    name: "linked-objects-by-trade",
+    title: "See whose work each linked object is",
+    builds: "Lists every object of the linked IFC files under the disciplines it belongs to, counted by discipline, then the plumbing ones by name with what the file said of them: class, type's class, subtype and systems. An object the file doesn't tell of is listed under every discipline. Showcase G-964 tabulates a small services file read this way. Makes no edits; with no linked IFC it says so.",
+    topics: ["linked", "linked model", "ifc", "discipline", "trade", "whose work", "plumbing", "mechanical", "electrical", "fire protection", "IfcFlowTerminal", "IfcDistributionSystem", "predefined type", "coordination"],
   },
   {
     name: "hide-linked-elements",

@@ -2023,6 +2023,7 @@ describe("createShowcaseDemoModel", () => {
       "G-960",
       "G-962",
       "G-963",
+      "G-964",
       "G-965",
       "G-967",
       "G-970",
@@ -2255,6 +2256,8 @@ describe("createShowcaseDemoModel", () => {
       "S-658",
       "S-660",
       "S-701",
+      "S-702",
+      "S-703",
       sweepPrecisionSheet,
       doorHoleSheet,
       storefrontSheet,
@@ -2857,6 +2860,13 @@ describe("createShowcaseDemoModel", () => {
         // One table of the partitions' face area, waste and boards, plus the note: no drawn views.
         expect(scene.primitives.length).toBeGreaterThan(50);
         expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("REQUIRED AFTER WASTE");
+      } else if (sh.number === "G-964") {
+        // One table of whose work a linked file's objects are, plus the note: no drawn views.
+        expect(scene.primitives.length).toBeGreaterThan(50);
+        const text = sceneToSvg(scene).replace(/\u00a0/g, " ");
+        expect(text).toContain("WHOSE WORK");
+        expect(text).toContain("EVERY DISCIPLINE");
+        expect(sheetProof(model, sh.id).findings).toEqual([]);
       } else if (sh.number === "G-922") {
         // Two tables of a linked file's objects as a script on the local demo reads them (the second, roofs), plus the note: no drawn views.
         expect(scene.primitives.length).toBeGreaterThan(50);
@@ -3574,6 +3584,16 @@ describe("createShowcaseDemoModel", () => {
         const printed = sceneToSvg(scene).replace(/\u00a0/g, " ");
         for (const text of ["SEISMIC BASE SHEAR (SYNTHETIC CASE)", "SETS CS", "403.696", "METHOD 2, EQ. 12.8-4 SETS IT: CS =", "0.0672827"]) expect(printed).toContain(text);
         expect(scene.textBlocks?.some((block) => block.itemId === "note-s701-seismic-base-shear")).toBe(true);
+      } else if (sh.number === "S-702") {
+        expect(scene.primitives.length).toBeGreaterThan(100);
+        const printed = sceneToSvg(scene).replace(/\u00a0/g, " ");
+        for (const text of ["WIND MWFRS PRESSURES (SYNTHETIC CASE)", "23.699", "-19.04 (+GCPI)"]) expect(printed.toUpperCase()).toContain(text);
+        expect(scene.textBlocks?.some((block) => block.itemId === "note-s702-wind-mwfrs")).toBe(true);
+      } else if (sh.number === "S-703") {
+        expect(scene.primitives.length).toBeGreaterThan(100);
+        const printed = sceneToSvg(scene).replace(/\u00a0/g, " ");
+        for (const text of ["DIAPHRAGM SHEAR (SYNTHETIC CASE)", "SHEAR WALL UNIT SHEAR (SYNTHETIC CASE)", "0.800", "3.80"]) expect(printed.toUpperCase()).toContain(text);
+        expect(scene.textBlocks?.some((block) => block.itemId === "note-s703-diaphragm-shear-wall")).toBe(true);
       } else if (sh.number === "C-142") {
         const printed = sceneToSvg(scene).replace(/\u00a0/g, " ").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
         for (const label of ["PLANTS AT A SET SPACING", "LEFT EMPTY WHERE THE BEND", "1.33 cu yd"]) {
@@ -3750,8 +3770,8 @@ describe("createShowcaseDemoModel", () => {
       }
       if (sh.number === "G-953") {
         const plainSvg = svg.replace(/\u00a0/g, " ").replace(/&quot;/g, '"');
-        for (const text of ["PASTED UNIT RATES", "A PRICE LIST FROM A PASTED TABLE OF UNIT RATES", "8 rows read, 6 accepted, 2 rejected, 1 rate rounded", "rate is blank",
-          'unit "SY" isn\'t a bim-units code', "Coverage of the campus model:", "partial. Codes only", "05 12 00", "qto.volume", "23 64 26"]) expect(plainSvg).toContain(drawingCaps(text));
+        for (const text of ["PASTED UNIT RATES", "A PRICE LIST FROM A PASTED TABLE OF UNIT RATES", "9 rows read, 7 accepted, 2 rejected, 1 rate rounded to whole cents, 1 breakdown gap", "rate is blank",
+          'unit "SY" isn\'t a bim-units code', "unit rate exceeds breakdown parts", "Coverage of the campus model:", "6 of 9 coded groups matched, 1 unused table row", "05 12 00", "09 91 00", "qto.volume", "23 64 26"]) expect(plainSvg).toContain(drawingCaps(text));
         expect(plainSvg).not.toMatch(/\$\d/);
       }
       if (sh.number === "G-906") {

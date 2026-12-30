@@ -6,9 +6,10 @@
 // apply. Layer 6, beside bim-mcp. Adds no MCP tool.
 
 export {
-  agentApprovalGate, approvalQuestion, askPerson, checksGated, DECLINED, EXPORTS_ASK, NO_VERIFICATION, NOBODY_TO_ASK, UNKNOWN_SCRIPT,
+  agentApprovalGate, approvalQuestion, askPerson, checksGated, DECLINED, EXPORTS_ASK, formatAgentRunLine,
+  formatChecksAndPreviews, formatReadSummary, howAiGotHereLines, NO_VERIFICATION, NOBODY_TO_ASK, UNKNOWN_SCRIPT,
   verificationOf, type AgentApproval, type AgentDecision, type AgentScript, type ApplyRehearsal, type ApplyReview,
-  type ApplyVerification, type PersonAsker, type Rehearsal,
+  type ApplyVerification, type ApprovalTrail, type PersonAsker, type Rehearsal,
 } from "./approval";
 export {
   AGENT_TASK_CLASSES, agentSystemPrompt, CUT_OFF_CALLS, DIGEST_HEAD, overstatesSaves, PLAN_INSTRUCTION, runAgent, savedOutcome, shortenToolResults, toolData, toolResultText, trimContext, type AgentApply, type AgentEvent,
@@ -28,9 +29,15 @@ export {
 export { CHARS_PER_TOKEN, DEFAULT_PROMPT_GROWTH_RATIO, messagesChars, PromptWatch, type AgentPromptSize, type PromptGrowthAlert } from "./prompt-size";
 export { AGENT_RUN_META_KEY, agentRunFrom, agentRunOf, type AgentRun, type AgentRunCost, type AgentRunTokens } from "./provenance";
 export {
-  AGENT_RECORD_FORMAT, cleanForRecord, DEFAULT_RECORD_BYTES, RECORD_MAX_READS, RunRecorder, sha384Of, type AgentRecordEntry, type AgentRecordOptions,
-  type AgentRunRecord, type RecordedPreview, type RecordedScript,
+  AGENT_RECORD_FORMAT, cleanForRecord, DEFAULT_RECORD_BYTES, encodeRecordEntry, encodeRecordFinish, encodeRecordStart,
+  extractDeclaredReads, formatAgentRecord, openAppliesIn, parseAgentRecord, RECORD_MAX_READS, RunRecorder, sha384Of,
+  summarizeDeclaredReads, type AgentRecordEntry, type AgentRecordFinishLine, type AgentRecordOptions,
+  type AgentRecordStartLine, type AgentRunRecord, type ParsedAgentRecord, type RecordedPreview,
+  type RecordedReplyEntry, type RecordedReplyToolCall, type RecordedScript,
 } from "./run-record";
+export {
+  formatReplayReport, replayAgentRecord, type ReplayDiff, type ReplayOptions, type ReplayReport,
+} from "./replay";
 export { rehearseOnCopy, type BuildingModel, type CopyRehearsalOptions } from "./rehearsal";
 export { createAgentRunState, type AgentRunState } from "./state";
 export { AGENT_TOOLS, inProcessCoreTools, mcpClientTools, type AgentTools, type ToolAnswer } from "./tools";

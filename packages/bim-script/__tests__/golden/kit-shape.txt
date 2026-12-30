@@ -1090,6 +1090,7 @@ plumbing.reviewTrapArms :: reviewTrapArms(ctx: ScriptContext, spec?: TrapArmSpec
 plumbing.serviceDemand :: serviceDemand(ctx: ScriptContext, spec: ServiceDemandSpec): ServiceDemandReport
 plumbing.setFixtureUnits :: setFixtureUnits(ctx: ScriptContext, spec: FixtureUnitsSpec): void
 plumbing.setInsulationSchedule :: setInsulationSchedule(ctx: ScriptContext, spec: SetInsulationScheduleSpec): SetInsulationScheduleResult
+plumbing.setPumpedDischarge :: setPumpedDischarge(ctx: ScriptContext, partRef: string | PlacedPart, pumped?: boolean | null): { readonly partId: string; readonly pumpedDischarge: boolean | null }
 plumbing.setSystemDesign :: setSystemDesign(ctx: ScriptContext, systemRef: string, spec: PlumbingSystemDesignSpec): { readonly systemId: string }
 plumbing.sizeSystem :: sizeSystem(ctx: ScriptContext, spec: PlumbingSizeSystemSpec): PlumbingSizeSystemResult
 plumbing.waterReport :: waterReport(ctx: ScriptContext, systemRef: string, opts?: WaterReportOptions): WaterSystemReport

@@ -29,17 +29,24 @@ const { lockableCategories: LOCKABLE_CATEGORIES, maxMergeResolutions: MAX_MERGE_
 const EXTRA_PLUMBING_ENTRIES: readonly KitEntry[] = [
   {
     name: "plumbing.getCodeRules",
-    summary: "Return the active project/jurisdiction plumbing code rule thresholds (cleanouts, wet/circuit/island/stack venting, trap to vent distance by trap size (IPC Table 909.1), dry vent rise above the flood level rim, air admittance valve limits, water velocities & PRV, drainage slopes). The plumbing lint rules read these.",
-    topics: ["plumbing", "code", "rules", "ipc", "upc", "cleanout", "vent", "velocity", "slope", "settings", "jurisdiction", "trap arm", "trap to vent", "table 909.1", "wet vent", "dry vent", "air admittance valve", "aav"],
+    summary: "Return the active project/jurisdiction plumbing code rule thresholds (cleanouts, wet/circuit/island/stack venting, trap to vent distance by trap size (IPC Table 909.1), back-to-back water closets and pumped-discharge restrictions on short-pattern double sanitary tees (IPC 706.3: backToBackWcMinIn, doubleSanitaryTeeProhibitPumped), dry vent rise above the flood level rim, air admittance valve limits, water velocities & PRV, drainage slopes). The plumbing lint rules read these.",
+    topics: ["plumbing", "code", "rules", "ipc", "upc", "cleanout", "vent", "velocity", "slope", "settings", "jurisdiction", "trap arm", "trap to vent", "table 909.1", "wet vent", "dry vent", "air admittance valve", "aav", "double sanitary tee", "pumped discharge", "ipc 706.3", "doubleSanitaryTeeProhibitPumped"],
     signature: "getCodeRules(ctx: ScriptContext): PlumbingCodeRulesResolved",
     example: `import { defineScript, plumbing } from "@permitzip/bim-script";\nexport default defineScript({\n  kind: "layout",\n  reads: { levels: true },\n  parameters: {},\n  run(ctx) {\n    const rules = plumbing.getCodeRules(ctx);\n    ctx.report("Code rules", { codeBasis: rules.codeBasis, configured: rules.configured });\n  },\n});\n`,
   },
   {
     name: "plumbing.configureCodeRules",
-    summary: "Configure project/jurisdiction plumbing code rule overrides on the `plumbing_settings` catalog entry (non-IPC/UPC or firm standards). venting takes the limits the venting lint rules read: trapToVentMaxFtByTrapIn (IPC Table 909.1; replaces the table whole), trapArmMaxFallDiameters (909.2), backToBackWcMinIn (706.3 exception: back-to-back water closets on a double sanitary tee; 0 for none), fixtureOutletToTrapMaxIn (1002.1), wetVentMaxUpstreamFixtures (912.2.1), dryVentMinRiseAboveFloodRimIn (905.4 / 905.5), aavMinAboveDrainIn, aavStackMinAboveFloodRimIn, aavRequireSameFloor and aavRequireOpenAirVent (918), ventUpsizeOverFt (906.2).",
-    topics: ["plumbing", "code", "rules", "ipc", "upc", "cleanout", "vent", "wet", "circuit", "island", "stack", "velocity", "slope", "settings", "jurisdiction", "configure", "trap arm", "trap to vent", "table 909.1", "dry vent", "air admittance valve", "aav"],
+    summary: "Configure project/jurisdiction plumbing code rule overrides on the `plumbing_settings` catalog entry (non-IPC/UPC or firm standards). venting takes the limits the venting lint rules read: trapToVentMaxFtByTrapIn (IPC Table 909.1; replaces the table whole), trapArmMaxFallDiameters (909.2), backToBackWcMinIn (706.3 exception: back-to-back water closets on a double sanitary tee; 0 for none), doubleSanitaryTeeProhibitPumped (706.3: prohibit pumped-discharge fixtures, appliances or lifted runs on a short-pattern double sanitary tee; default true), fixtureOutletToTrapMaxIn (1002.1), wetVentMaxUpstreamFixtures (912.2.1), dryVentMinRiseAboveFloodRimIn (905.4 / 905.5), aavMinAboveDrainIn, aavStackMinAboveFloodRimIn, aavRequireSameFloor and aavRequireOpenAirVent (918), ventUpsizeOverFt (906.2).",
+    topics: ["plumbing", "code", "rules", "ipc", "upc", "cleanout", "vent", "wet", "circuit", "island", "stack", "velocity", "slope", "settings", "jurisdiction", "configure", "trap arm", "trap to vent", "table 909.1", "dry vent", "air admittance valve", "aav", "double sanitary tee", "pumped discharge", "ipc 706.3", "doubleSanitaryTeeProhibitPumped"],
     signature: "configureCodeRules(ctx: ScriptContext, spec: PlumbingCodeRulesSpec): PlumbingCodeRulesResolved",
     example: `import { defineScript, plumbing } from "@permitzip/bim-script";\nexport default defineScript({\n  kind: "layout",\n  reads: { levels: true },\n  parameters: {},\n  run(ctx) {\n    const rules = plumbing.configureCodeRules(ctx, { codeBasis: "UPC 2021", cleanouts: { maxSpacingFt: 100, maxDirectionChangeDeg: 135 }, water: { maxHotVelocityFps: 5 } });\n    ctx.report("Code rules", { codeBasis: rules.codeBasis, configured: rules.configured });\n  },\n});\n`,
+  },
+  {
+    name: "plumbing.setPumpedDischarge",
+    summary: "Mark whether a placed fixture, appliance or pump discharges by pumping action (`plumbing_gas.pumped_discharge`, IPC 706.3). Starter pumped parts (dishwasher `DW`, sump pump `SP`, sewage ejector, condensate pump) and lifted `flow.pumped` runs are treated as pumped by default; use this helper to mark any custom fixture (such as a clothes washer, laundry tray pump or commercial equipment) as `true`, override a starter to `false`, or pass `null` to clear the instance override back to the type/starter default. When either branch of a back-to-back sanitary tee receives pumped discharge, `routes.branch` picks `dwv.double_fixture_fitting` by default, and forcing a short-pattern `dwv.double_sanitary_tee` raises a `common-vent` finding citing IPC 706.3 (configurable via `plumbing.configureCodeRules` `venting.doubleSanitaryTeeProhibitPumped`).",
+    topics: ["plumbing", "pumped", "pumped discharge", "pumping action", "clothes washer", "dishwasher", "ejector", "sump", "condensate pump", "double sanitary tee", "double fixture fitting", "double wye", "common vent", "ipc 706.3", "drainage", "pumped_discharge", "plumbing_gas.pumped_discharge"],
+    signature: "setPumpedDischarge(ctx: ScriptContext, partRef: string | PlacedPart, pumped?: boolean | null): { readonly partId: string; readonly pumpedDischarge: boolean | null }",
+    example: kitExampleSource("pumped-discharge-double-fitting"),
   },
 ];
 
@@ -6221,16 +6228,23 @@ export interface DeliverableArtifact { readonly sourceId: string; readonly revis
 export interface DeliverableReceipt extends DeliverableScope { readonly artifact: DeliverableArtifact; readonly receiptRef: string; readonly sheetId?: string; readonly evidence?: DocumentEvidenceAnchor }
 export interface DeliverableReview extends DeliverableScope { readonly artifact: DeliverableArtifact; readonly reviewRef: string }
 export interface DeliverableEvidence { readonly receipts?: readonly DeliverableReceipt[]; readonly reviews?: readonly DeliverableReview[] }
-export interface IssuedDeliverableSheetManifest {
-  readonly kind: "drawing_set"; readonly issueId: string; readonly modelId: string; readonly modelRevision: number;
-  readonly sheetFiles?: readonly { readonly sheetId: string; readonly file: string; readonly sha256: string }[];
-}
+export type IssuedDeliverableSheetManifest =
+  | {
+      readonly kind: "drawing_set"; readonly issueId: string; readonly modelId: string; readonly modelRevision: number;
+      readonly sheetFiles?: readonly { readonly sheetId: string; readonly file: string; readonly sha256: string; readonly sha512?: string }[];
+    }
+  | RecordSetManifest;
 export interface DeliverableRow extends DeliverableScope {
   readonly label: string; readonly kind: DeliverableKind; readonly status: DeliverableStatus; readonly requiredStanding: DeliverableTarget;
   readonly requiredAction: "obtain" | "review" | "sign" | null;
   readonly sheet: { readonly id: string; readonly number: string } | null; readonly receipt?: DeliverableReceipt; readonly reviewRef?: string;
   readonly staleReviewRefs: readonly string[]; readonly waiver?: { readonly decisionRef: string; readonly reason: string };
-  readonly approval?: { readonly approvalRef: string; readonly signer: { readonly subject: string; readonly provider: string; readonly displayName?: string; readonly kind: string; readonly keyId?: string } };
+  readonly approval?: {
+    readonly approvalRef: string;
+    readonly signer: { readonly subject: string; readonly provider: string; readonly displayName?: string; readonly kind: string; readonly keyId?: string };
+    readonly alg?: string;
+    readonly manifestDigest?: string;
+  };
 }
 /** A person by account id. kind must be "person" for a reviewer or an answer. */
 export interface ReviewPersonRef { readonly provider: string; readonly subject: string; readonly kind: "person" | "agent" | (string & {}); readonly displayName?: string }
@@ -6273,12 +6287,23 @@ export interface DesignFactPin {
 /** Where a record set comes from (documents.recordSetPlan from): "as_built", or { version: "<saved version name>" }. */
 export type RecordSetSourceInput = "as_built" | { readonly version: string };
 export type RecordSetSource = { readonly kind: "as_built" } | { readonly kind: "version"; readonly name: string };
-/** documents.recordSetPlan options. sheets: ids or numbers in issue order; omitted takes every sheet, an empty list none (not ready). projectName is part of each page's fingerprint. */
-export interface RecordSetPlanOptions { readonly from: RecordSetSourceInput; readonly sheets?: readonly string[]; readonly projectName?: string }
+export interface RecordSetSourceProvenance {
+  readonly lineageRole?: string | null;
+  readonly lineageName?: string | null;
+  readonly savedVersions?: readonly { readonly name: string; readonly revision: number }[];
+  readonly modelRevision?: number;
+}
+export interface RecordSetSourceCheck {
+  readonly ok: boolean;
+  readonly status: "verified" | "unverified" | "not_as_built" | "version_not_found" | "version_mismatch";
+  readonly reason: string | null;
+}
+/** documents.recordSetPlan options. sheets: ids or numbers in issue order; omitted takes every sheet, an empty list none (not ready). projectName is part of each page's fingerprint. provenance checks that the copy is truly as_built or matches a saved version. */
+export interface RecordSetPlanOptions { readonly from: RecordSetSourceInput; readonly sheets?: readonly string[]; readonly projectName?: string; readonly provenance?: RecordSetSourceProvenance }
 /** One record set sheet. pageFingerprint: sha384 of what the sheet prints. */
 export interface RecordSetSheet { readonly sheetId: string; readonly number: string; readonly title: string; readonly revision: string | null; readonly pageFingerprint: string }
 /** missing: references that match no single sheet. problems: why it can't be issued, in words. ready: no problems and at least one sheet. */
-export interface RecordSetPlan { readonly source: RecordSetSource; readonly projectName: string; readonly modelRevision: number; readonly sheets: readonly RecordSetSheet[]; readonly missing: readonly string[]; readonly problems: readonly string[]; readonly ready: boolean }
+export interface RecordSetPlan { readonly source: RecordSetSource; readonly projectName: string; readonly modelRevision: number; readonly sheets: readonly RecordSetSheet[]; readonly missing: readonly string[]; readonly problems: readonly string[]; readonly ready: boolean; readonly sourceCheck?: RecordSetSourceCheck }
 /** A plan as a check table stores it. */
 export interface RecordSetDraft { readonly kind: "mutiny.record_set_draft"; readonly v: 1; readonly source: RecordSetSource; readonly projectName: string; readonly modelRevision: number; readonly sheets: readonly RecordSetSheet[] }
 /** An issued record set, as the host signed it. Each sheet's pdfDigest is sha512 (or sha384). */
@@ -6291,14 +6316,18 @@ export interface RecordSetManifest {
 export interface RecordSetCheckInput { readonly sheet: string; readonly record: RecordSetPlan | RecordSetDraft | RecordSetManifest; readonly signature?: unknown; readonly at?: { readonly x: number; readonly y: number }; readonly id?: string }
 /** A trusted ML-DSA-87 public key: whose it is, its key id (sha512 of the key) and its SPKI bytes as base64url. */
 export interface MlDsa87PublicKey { readonly subject: string; readonly displayName?: string; readonly keyId: string; readonly publicKey: string }
+/** A trusted interim P-384 public key: whose it is, its key id (sha512 of the key) and its SPKI bytes as base64url. Only accepted when paired with an ML-DSA-87 counter-signature. */
+export interface P384PublicKey { readonly subject: string; readonly displayName?: string; readonly keyId: string; readonly publicKey: string }
 /** documents.verifyRecordSet options. Omitted or empty trustedKeys: the signature reads unverifiable. */
-export interface RecordSetVerifyInput { readonly trustedKeys?: readonly MlDsa87PublicKey[] }
+export interface RecordSetVerifyInput { readonly trustedKeys?: readonly MlDsa87PublicKey[]; readonly trustedInterimKeys?: readonly P384PublicKey[]; readonly trustedCounterSignKeys?: readonly MlDsa87PublicKey[] }
 /** One page against the manifest. now: the digest given, null when none. not_comparable: malformed, or another algorithm than recorded. */
 export interface RecordSetPageCheck { readonly sheetId: string; readonly number: string; readonly recorded: string; readonly now: string | null; readonly status: "matches" | "changed" | "missing" | "not_comparable" }
 /** Broken wins over unverifiable, which wins over unsigned. changedPages: sheet numbers not matching. extraPages: sheet ids given but not held. */
 export interface RecordSetCheck {
   readonly status: "signed" | "unsigned" | "broken" | "unverifiable"; readonly alg: string | null;
+  readonly signingMode?: "ml-dsa-87" | "es384+ml-dsa-87" | null;
   readonly signer: { readonly subject: string; readonly displayName?: string } | null; readonly keyId: string | null; readonly signedAt: string | null;
+  readonly counterSignature?: { readonly alg: string; readonly signer: { readonly subject: string; readonly displayName?: string } | null; readonly keyId: string; readonly signedAt: string | null } | null;
   readonly manifestDigest: string | null; readonly pages: readonly RecordSetPageCheck[]; readonly changedPages: readonly string[]; readonly extraPages: readonly string[]; readonly reasons: readonly string[];
 }
 export interface DeliverableMatrix {
@@ -8121,6 +8150,14 @@ export interface LinkedModelElement {
   /** What the linked file states, when the host read it: a room's number, the type's name, IsExternal, ThermalTransmittance in W/(m²·K), solar heat gain 0 to 1, the wall an opening sits in, a room's occupancy. */
   readonly number?: string;
   readonly typeName?: string;
+  /** The disciplines it belongs to, by its class, its type's class, its subtype and its systems; ["all"] when the file doesn't tell. Equipment keeps its class's and gains its systems'. */
+  readonly disciplines: readonly string[];
+  /** Its type's class ("IFCPUMPTYPE"), when it isn't only its own class again. */
+  readonly typeClass?: string;
+  /** Its predefined type, its own or else its type's ("SPRINKLER"). */
+  readonly predefinedType?: string;
+  /** The systems the file puts it in, when each is of a kind this project knows. Left out otherwise: a pipe with systems and two disciplines is in both, one without may be either's, and so may one with only wiring. */
+  readonly systems?: readonly { readonly name?: string; readonly predefinedType?: string; readonly objectType?: string }[];
   readonly isExternal?: boolean;
   readonly uValueWPerM2K?: number;
   readonly shgc?: number;
@@ -8145,7 +8182,7 @@ export interface LinkedWallSnap {
 export interface LinkedWallsFilter { readonly cutZMm?: number; readonly levelId?: string; readonly elevationMm?: number; readonly toleranceMm?: number; readonly modelId?: string }
 export interface LinkedOpeningsFilter { readonly levelId?: string; readonly elevationMm?: number; readonly toleranceMm?: number; readonly kind?: LinkedOpeningKind; readonly modelId?: string }
 export interface LinkedSpacesFilter { readonly levelId?: string; readonly elevationMm?: number; readonly toleranceMm?: number; readonly modelId?: string }
-export interface LinkedElementsFilter { readonly ifcClass?: string; readonly kind?: string; readonly levelId?: string; readonly elevationMm?: number; readonly toleranceMm?: number; readonly modelId?: string }
+export interface LinkedElementsFilter { readonly ifcClass?: string; readonly discipline?: string; readonly kind?: string; readonly levelId?: string; readonly elevationMm?: number; readonly toleranceMm?: number; readonly modelId?: string }
 export interface LinkedWallSnapScriptOptions { readonly cutZMm?: number; readonly levelId?: string; readonly elevationMm?: number; readonly toleranceMm?: number; readonly maxDistanceMm?: number; readonly preferRoomSidePoint?: { readonly x: number; readonly y: number }; readonly modelId?: string }
 /** Common authored fields guaranteed by each kernel record kind, in any discipline. */
 type SliceElement<K extends string> =
@@ -13943,7 +13980,7 @@ export interface PlumbingCodeRulesSpec {
     readonly stackVentMaxStories?: number; readonly stackVentMaxDfu?: number;
     /** IPC Table 909.1: most developed length (ft) from trap weir to vent, by trap size in inches; replaces the table whole. */
     readonly trapToVentMaxFtByTrapIn?: Readonly<Record<string, number>>;
-    readonly trapArmMaxFallDiameters?: number; readonly backToBackWcMinIn?: number; readonly fixtureOutletToTrapMaxIn?: number; readonly wetVentMaxUpstreamFixtures?: number;
+    readonly trapArmMaxFallDiameters?: number; readonly backToBackWcMinIn?: number; readonly doubleSanitaryTeeProhibitPumped?: boolean; readonly fixtureOutletToTrapMaxIn?: number; readonly wetVentMaxUpstreamFixtures?: number;
     readonly dryVentMinRiseAboveFloodRimIn?: number; readonly aavMinAboveDrainIn?: number; readonly aavStackMinAboveFloodRimIn?: number;
     readonly aavRequireSameFloor?: boolean; readonly aavRequireOpenAirVent?: boolean; readonly ventUpsizeOverFt?: number;
   };
@@ -13971,7 +14008,7 @@ export interface PlumbingCodeRulesResolved {
     readonly islandVentProhibitWaterCloset: boolean; readonly islandVentRequireReturnVent: boolean; readonly islandVentRequireCleanout: boolean;
     readonly stackVentMaxStories: number | null; readonly stackVentMaxDfu: number | null;
     readonly trapToVentMaxFtByTrapIn: Readonly<Record<string, number>>;
-    readonly trapArmMaxFallDiameters: number; readonly backToBackWcMinIn: number; readonly fixtureOutletToTrapMaxIn: number; readonly wetVentMaxUpstreamFixtures: number;
+    readonly trapArmMaxFallDiameters: number; readonly backToBackWcMinIn: number; readonly doubleSanitaryTeeProhibitPumped: boolean; readonly fixtureOutletToTrapMaxIn: number; readonly wetVentMaxUpstreamFixtures: number;
     readonly dryVentMinRiseAboveFloodRimIn: number; readonly aavMinAboveDrainIn: number; readonly aavStackMinAboveFloodRimIn: number;
     readonly aavRequireSameFloor: boolean; readonly aavRequireOpenAirVent: boolean; readonly ventUpsizeOverFt: number;
   };
@@ -18077,10 +18114,20 @@ export interface CostSourceDef {
   rates(): readonly CostRate[];
 }
 export type ReaderCostSources = readonly CostSourceDef[];
-/** cost.sourceFromTable: the table's column names for each field. description and currency are optional. */
-export interface CostRateTableColumns { readonly code: string; readonly measure: string; readonly per: string; readonly rate: string; readonly description?: string; readonly currency?: string }
+/** cost.sourceFromTable: optional unit cost build-up column names (material, labor, equipment, subcontract, indirects %, markup %). */
+export interface CostRateTableBreakdownColumns {
+  readonly material?: string; readonly laborHours?: string; readonly laborRate?: string; readonly crew?: string;
+  readonly equipment?: string; readonly subcontract?: string; readonly indirectPct?: string; readonly markupPct?: string;
+}
+/** cost.sourceFromTable: the table's column names for each field. description, currency and breakdown are optional. */
+export interface CostRateTableColumns {
+  readonly code: string; readonly measure: string; readonly per: string; readonly rate: string;
+  readonly description?: string; readonly currency?: string; readonly breakdown?: CostRateTableBreakdownColumns;
+}
 /** What the code column holds: codes in one classification system, or one native selector's values. */
 export type CostRateTableTarget = { readonly system: string } | { readonly selector: "classId" | "groupKey" | "typeId" | "sizeGroup" | "systemKind" };
+/** Scope for checking table coverage against the model. */
+export interface CostRateTableCoverageSpec { readonly phaseId?: string }
 export interface CostRateTableSpec {
   readonly id: string; readonly party: CostParty; readonly basis: string; readonly basisLevel?: string;
   /** ISO 4217, like USD. Rates are read to its minor units. */
@@ -18095,20 +18142,42 @@ export interface CostRateTableSpec {
   readonly delimiter?: "comma" | "tab";
   /** A digest recorded earlier (sha384: or sha512: and lowercase hex). A table that doesn't match is refused. */
   readonly digest?: string;
+  /** Check how accepted rows cover the model's measured work (true or { phaseId }; needs reads: { all: true }). */
+  readonly coverage?: boolean | CostRateTableCoverageSpec;
 }
 /** A row left out, by its row number in the table (the header is row 1), and why. */
 export interface CostRateTableRejection { readonly row: number; readonly code: string; readonly why: string }
+/** A code or selector key the model measures that no accepted row covers. */
+export interface CostRateTableUnmatchedKey {
+  readonly key: string; readonly groupLabel: string; readonly measures: readonly string[];
+  readonly elementCount: number; readonly tableMeasures?: readonly string[];
+}
+/** An accepted table row that matched no measured work in the model. */
+export interface CostRateTableUnusedRow {
+  readonly row: number; readonly code: string; readonly measure: string; readonly per: string; readonly description?: string;
+}
+/** Summary of how accepted table rows cover the model's measured work (no money). */
+export interface CostRateTableCoverage {
+  readonly phaseId?: string; readonly modelKeys: number; readonly matchedModelKeys: number;
+  readonly unmatchedModelKeys: readonly CostRateTableUnmatchedKey[];
+  readonly unusedTableRows: readonly CostRateTableUnusedRow[];
+  readonly untargetedElementCount: number;
+}
 export interface CostRateTableReport {
   readonly rows: number; readonly accepted: number;
-  /** Accepted rates with more decimals than the currency's minor unit, rounded half away from zero. */
+  /** Accepted rates whose unit rate or breakdown money had more decimals than the currency's minor unit, rounded half away from zero. */
   readonly rounded: number;
   readonly delimiter: "comma" | "tab";
   /** sha384: of the table text, line endings made \n, a byte-order mark and trailing newlines removed. */
   readonly digest: string;
   readonly rejected: readonly CostRateTableRejection[];
-  /** Rows that repeat an earlier row's code, measure and rate exactly: left out, the earlier row prices. */
+  /** Rows that repeat an earlier row's code, measure, rate and breakdown exactly: left out, the earlier row prices. */
   readonly repeated: readonly { readonly row: number; readonly sameAs: number }[];
   readonly spellings: readonly { readonly from: string; readonly to: string; readonly rows: readonly number[] }[];
+  /** Present when accepted rows carry breakdowns that disagree with their unit rate (beyond 1 minor unit rounding). */
+  readonly breakdownGaps?: readonly RateBreakdownGap[];
+  /** Present when coverage is requested: unmatched model keys and unused table rows. */
+  readonly coverage?: CostRateTableCoverage;
 }
 export interface CostRateTableImport { readonly source: CostSourceDef; readonly report: CostRateTableReport }
 /** Which rooms cost.roomWallFinishes measures. Default: every room. */
@@ -21594,6 +21663,7 @@ export type ShowcaseRequest =
   | { action: "status" }
   | { action: "save"; requestId: string; title: string; description?: string; organization?: string; slug?: string; file?: string }
   | { action: "publish"; id: string; listed: boolean; portfolio: boolean; consent: true }
+  | { action: "cover"; id: string; link: string | null; coverVersion: string; source: "auto" | "render"; file?: string; consent?: true }
   | { action: "withdraw"; id: string; link: string };
 export type RenderingMaterialPattern = "solid" | "concrete" | "brick" | "wood" | "metal" | "glass" | "tile" | "gypsum" | "insulation" | "earth" | "stone" | "fabric" | "foliage" | "water";
 export interface RenderingMaterialTextureMaps {
@@ -22879,7 +22949,7 @@ export function referenceMarkdown(): string {
     "",
     "A namespace function takes the script context first, as its signature below says: `rendering.setSiteContext(ctx, spec)`, `building.wall(ctx, spec)`. The bound form `rendering(ctx).setSiteContext(spec)` takes ctx once, up front. A call that leaves ctx out is flagged by the check and stopped in the run.",
     "",
-    "To choose where guests with a link start walking, save an arrival camera with `rendering.walkthroughPreset(ctx, { id: 'guest-start', roomId })`. Use `rendering.showcaseSnapshot(ctx)` with `reads: { all: true }` to inspect a private snapshot. On hosted Main the owner can request status, save privately, publish or withdraw with `rendering.showcaseRelease(ctx, request)`. See the `showcase-release` example.",
+    "To choose where guests with a link start walking, save an arrival camera with `rendering.walkthroughPreset(ctx, { id: 'guest-start', roomId })`. Use `rendering.showcaseSnapshot(ctx)` with `reads: { all: true }` to inspect a private snapshot. On hosted Main the owner can request status, save privately, set a cover image, publish or withdraw with `rendering.showcaseRelease(ctx, request)`. See the `showcase-release` example.",
     "",
     "## Start here: whole example scripts",
     "",

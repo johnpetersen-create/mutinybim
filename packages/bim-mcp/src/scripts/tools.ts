@@ -161,7 +161,7 @@ import { LINKED_READS_BUSY } from "../linked-ifc/busy";
 import { readOrderedVariants } from "../ordered-variants";
 import { readCompareToBaseForScript } from "../compare-to-base";
 import { canStillReadLines, quotedLines, readBranchQuestions, SCRIPT_BRANCH_QUESTION_LIMITS } from "../branch-questions";
-import { abandonedRunSignal, applyApprovalHooks, applySaveKey, createApplyLedger, duringAnalyses, duringBranchChecks, markShowcase, pinApplyAccess, pinApplyLines, pinRunFreshness, refusedReplay, setApplyPhase, type ApplyAccess } from "./apply-ledger";
+import { abandonedRunSignal, applyApprovalHooks, noteApplySaved, applySaveKey, createApplyLedger, duringAnalyses, duringBranchChecks, markShowcase, pinApplyAccess, pinApplyLines, pinRunFreshness, refusedReplay, setApplyPhase, type ApplyAccess } from "./apply-ledger";
 import { APPROVAL_STAGE, noteScriptMs, stage, withStages } from "./stages";
 
 /** The script tools' host (kept under its first name for the hosts that already build one). */
@@ -3401,8 +3401,9 @@ function composeAfterSave(
 ): Parameters<ModelAccess["edit"]>[5] {
   const active = callbacks.filter((cb): cb is NonNullable<Parameters<ModelAccess["edit"]>[5]> => cb !== undefined);
   if (active.length === 0) return undefined;
-  if (active.length === 1) return active[0];
   return async (saved, readFile) => {
+    // The work below can outlast the answer. A pending answer then says the save is confirmed, and as which revision.
+    noteApplySaved(saved.revision);
     const merged: Record<string, unknown> = {};
     for (const cb of active) {
       Object.assign(merged, await cb(saved, readFile));
@@ -4933,7 +4934,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
       description:
         "After the person approves, pass apply_with.args unchanged. The server reruns the script to verify the preview, saves one undo step and exports that revision. " +
         "Success returns the revision and a fresh readback comparison. On revision_requested, revise and preview again. " +
-        "On pending, retry identical args to read the result. After a server restart, check the model first. " +
+        "On pending, retry identical args to read the result; save_confirmed: true means it is already saved. After a server restart, check the model first. " +
         "Outside clients must pass output and provenance and set approval to ask_every_time.",
       inputSchema: acceptingText({
         ...target,

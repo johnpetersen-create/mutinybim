@@ -942,7 +942,7 @@ export const ventLayoutRules: readonly RuleDef[] = [
   ventLayoutRule({ id: "vent-roof-review", version: 2, severity: "warning", fixTool: "bim_run_script", title: "Open vent pipe at or below the modeled or linked roof, or no roof over a declared vent terminal or only a linked roof's bounds (IPC 903, vent terminals). Check the intended outlet and roof geometry" }),
   ventLayoutRule({ id: "vent-header-sizing", version: 2, severity: "error", fixTool: "bim_resize_run", title: "Vent header smaller than the summed fixture units of its stacks and the longest developed length need (IPC 904.5 / Table 906.1)" }),
   ventLayoutRule({ id: "vent-header-review", severity: "warning", fixTool: "bim_run_script", title: "Vent header sizing needs review because the outlet path or table limit is uncertain (IPC 904.5 / Table 906.1)" }),
-  ventLayoutRule({ id: "common-vent", severity: "error", fixTool: "bim_run_script", title: "A short-pattern double sanitary tee may serve back-to-back water closets only if a project exception allows both horizontal developed lengths (IPC 706.3)" }),
+  ventLayoutRule({ id: "common-vent", severity: "error", fixTool: "bim_run_script", title: "A short-pattern double sanitary tee may not receive pumped discharge, and may serve back-to-back water closets only if a project exception allows both horizontal developed lengths (IPC 706.3)" }),
 ];
 
 // ------------------------------------------------------------------ rules

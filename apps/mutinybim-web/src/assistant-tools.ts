@@ -56,6 +56,7 @@ import type { AgentEditResult, AgentSocketFactory, WelcomeMessage } from "@permi
 import { agentActorId } from "@permitzip/bim-sync";
 import { requestedPlanReview, type RequestedPlanReview } from "./approval-feedback";
 import { buildScriptApprovalPlan } from "./approval-plan";
+import { SessionProvenanceTracker, withApprovalProvenance, type ApprovalProvenance } from "./approval-provenance";
 import { savedRevision } from "./approval-work";
 import { APPROVAL_KEEP_MS, APPROVAL_WAIT_MS, type ApprovalBook, type LandingOutcome, type PendingApproval } from "./assistant-approvals";
 import { withoutInternalNotesOnWire } from "./internal-note-wire";
@@ -632,7 +633,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
    * otherwise the approvals page (shown by the assistant as a link when it
    * can open links), waiting a little under a minute.
    */
-  async function askPerson(server: McpServer, extraValue: unknown, person: UserRow, clientName: string, spec: { readonly modelId: string; readonly modelName: string; readonly summary: string; readonly details: readonly string[]; readonly elicitationDetails?: readonly string[]; readonly kind: PendingApproval["kind"]; readonly key: string | null; readonly landing?: Landing | ForwardLanding | { format: "pull-picture/v1"; image: ReviewPicture }; readonly plan?: RequestedPlanReview; readonly includeDetailsInPrompt?: boolean; readonly browserOnly?: boolean; readonly waiting?: ApprovalIo["waiting"]; readonly answeredPending?: ApprovalIo["answeredPending"] }): Promise<{ readonly answer: "approved"; readonly item?: PendingApproval } | { readonly answer: "declined" } | { readonly answer: "waiting"; readonly item: PendingApproval; readonly outdated?: true; readonly saved?: true }> {
+  async function askPerson(server: McpServer, extraValue: unknown, person: UserRow, clientName: string, spec: { readonly modelId: string; readonly modelName: string; readonly summary: string; readonly details: readonly string[]; readonly elicitationDetails?: readonly string[]; readonly kind: PendingApproval["kind"]; readonly key: string | null; readonly landing?: Landing | ForwardLanding | { format: "pull-picture/v1"; image: ReviewPicture }; readonly plan?: RequestedPlanReview; readonly provenance?: ApprovalProvenance; readonly includeDetailsInPrompt?: boolean; readonly browserOnly?: boolean; readonly waiting?: ApprovalIo["waiting"]; readonly answeredPending?: ApprovalIo["answeredPending"] }): Promise<{ readonly answer: "approved"; readonly item?: PendingApproval } | { readonly answer: "declined" } | { readonly answer: "waiting"; readonly item: PendingApproval; readonly outdated?: true; readonly saved?: true }> {
     const extra = asExtra(extraValue);
     const elicitation = server.server.getClientCapabilities()?.elicitation;
     const canForm = Boolean(elicitation) && (Boolean(elicitation?.form) || !elicitation?.url);
@@ -656,7 +657,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
     const pending = spec.key ? await approvals.waitingRetry(person.id, spec.key) : null;
     const recipient = pending ? requestedPlanReview(pending.landing)?.recipientGrant : undefined;
     if (pending && recipient && recipient !== spec.plan?.recipientGrant) return { answer: "waiting", item: pending };
-    const item = pending ?? (await approvals.create({ userId: person.id, clientName, modelId: spec.modelId, modelName: spec.modelName, summary: spec.summary, details: spec.details, kind: spec.kind, key: spec.key, landing: spec.plan ?? spec.landing }));
+    const item = pending ?? (await approvals.create({ userId: person.id, clientName, modelId: spec.modelId, modelName: spec.modelName, summary: spec.summary, details: spec.details, kind: spec.kind, key: spec.key, landing: withApprovalProvenance(spec.plan ?? spec.landing, spec.provenance) }));
     const link = `${origin}/approvals/${item.id}`;
     spec.waiting?.({ url: link, message: `Waiting for ${person.display_name} to approve it at ${link}` });
     if (askInBox && spec.waiting) {
@@ -736,7 +737,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
     return { ...given, script: { source: kept.source, reads: "reads" in script && script.reads !== undefined ? script.reads : kept.reads } };
   }
 
-  function makeHost(person: UserRow, grant: AssistantGrant, runId: string, ownModelIds: readonly string[], server: () => McpServer): BimToolHost & { readonly caller: ResolveBimCaller; readonly runId: string; readonly person: string } {
+  function makeHost(person: UserRow, grant: AssistantGrant, runId: string, ownModelIds: readonly string[], server: () => McpServer, sessionProvenance?: SessionProvenanceTracker): BimToolHost & { readonly caller: ResolveBimCaller; readonly runId: string; readonly person: string } {
     const actorId = agentActorId(person.id, runId);
     const modelServer = personModelServer(person, actorId, ownModelIds);
     const activeBranches = createActiveBranchStore();
@@ -866,7 +867,8 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
         // A matching save or publication already exists. Reading it again
         // after a lost response needs no second approval and cannot mutate.
         if ((request.action === "save" && preview.id) || (request.action === "publish" && preview.link)) return preview;
-        const summary = request.action === "publish" ? "Make this walk and its included drawings public"
+        const summary = request.action === "cover" ? (request.link ? "Change a public showcase cover" : "Change a private snapshot cover")
+          : request.action === "publish" ? "Make this walk, cover and included drawings public"
           : request.action === "withdraw" ? "Disable the public walk, drawings, embed and listings"
           : "Save a private showcase snapshot";
         const reasons = [
@@ -879,6 +881,11 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
           "Anyone with the link can open or embed this release. Confirm you have permission to publish it.",
           `Mutiny BIM homepage: ${request.listed ? "Yes" : "No"} · Company portfolio: ${request.portfolio ? "Yes" : "No"}`,
           `Review the snapshot: ${preview.previewUrl}`,
+        );
+        if (request.action === "cover") reasons.unshift(
+          request.link ? "The new image will be public immediately at " + String(preview.url) : "The snapshot stays private.",
+          request.source === "render" ? `Use ${JSON.stringify(preview.renderName)}. Review the picture at ${preview.renderPreview}`
+            : "Restore the automatic view of the pinned model. If unavailable, remove the custom cover.",
         );
         if (request.action === "withdraw") reasons.unshift("Retire this link permanently: " + String(preview.url));
         const binding = digestSha512(canonicalJson({ grant: grant.grantId, modelId, revision, request, preview }));
@@ -960,6 +967,10 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
             ...(proposal.touchedIds ? { touchedIds: proposal.touchedIds } : {}),
           } } : {}),
           ...(proposal.pullComment && proposal.pullPicture ? { landing: { format: "pull-picture/v1" as const, image: proposal.pullPicture } } : {}),
+          ...(() => {
+            const prov = sessionProvenance?.snapshot(proposal.outputEvidence?.outputHash, extra, modelId);
+            return prov ? { provenance: prov } : {};
+          })(),
           includeDetailsInPrompt: Boolean(proposal.previewBinding), browserOnly: !!cli || proposal.pullComment,
           ...(io.waiting ? { waiting: io.waiting } : {}),
           ...(io.answeredPending ? { answeredPending: io.answeredPending } : {}),
@@ -1534,10 +1545,11 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
   async function newServer(person: UserRow, grant: AssistantGrant, family: string, runId: string, turnedOn: readonly string[], linkedWords = ""): Promise<McpServer> {
     let made: McpServer | null = null;
     const ownModelIds = (await db.modelsOf(person.id)).map((m) => m.id);
+    const sessionProvenance = new SessionProvenanceTracker();
     const host = makeHost(person, grant, runId, ownModelIds, () => {
       if (!made) throw new Error("the tool server isn't ready yet");
       return made;
-    });
+    }, sessionProvenance);
     const aroundTool = linkedRouter(person, grant, runId, () => {
       if (!made) throw new Error("the tool server isn't ready yet");
       return made;
@@ -1588,6 +1600,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
         };
         try {
           const result: unknown = await approvedInCall.run(approved, () => modelAccess?.(name, args, extra) ?? folders?.(name, args, extra) ?? upload?.(name, args, extra) ?? placement?.(name, args, extra) ?? linkIfc?.(name, args, extra) ?? (routed as (a: unknown, e: unknown) => unknown)(args, extra));
+          await sessionProvenance.observe(name, args, result);
           // Still running (bim_apply_output answered pending): what it approved is settled when it ends.
           if (isPendingAnswer(result) && typeof extra === "object" && extra !== null) {
             const already = endedFirst.get(extra);

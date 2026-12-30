@@ -44,6 +44,7 @@ const importedClassSchema = z.looseObject({
   entity: z.string().regex(/^ifc[a-z0-9]+$/i).transform(classKey),
   only: z.array(upper).optional(),
   except: z.array(upper).optional(),
+  unknownSystem: z.literal(true).optional(),
 });
 
 /**
@@ -186,10 +187,21 @@ const UNIDENTIFIED = "IFCBUILDINGELEMENTPROXY";
  * class that only says "an object". Empty for a class no discipline here names.
  */
 export function importedClassDisciplines(entity: string, subtype: string | null, set?: PackSet): readonly string[] {
-  const key = classKey(entity);
-  if (key === UNIDENTIFIED) return ["all"];
+  return classKey(entity) === UNIDENTIFIED ? ["all"] : disciplinesNaming(entity, subtype, false, set);
+}
+
+/** The disciplines whose own work wiring is: those that draw cables. */
+export const wiringDisciplines = (set?: PackSet): readonly string[] => importedClassDisciplines("IfcCableSegment", null, set);
+
+/** The disciplines an object of this class may also be when its system isn't known (`ImportedClass.unknownSystem`). */
+export function unknownSystemDisciplines(entity: string, subtype: string | null, set?: PackSet): readonly string[] {
+  return disciplinesNaming(entity, subtype, true, set);
+}
+
+function disciplinesNaming(entity: string, subtype: string | null, unknownSystem: boolean, set?: PackSet): readonly string[] {
   const own = subtype?.toUpperCase() ?? NO_SUBTYPE;
-  return (table(set).importedClasses.get(key) ?? []).filter(({ rule }) => (rule.only?.includes(own) ?? true) && !rule.except?.includes(own)).map(({ id }) => id);
+  return (table(set).importedClasses.get(classKey(entity)) ?? [])
+    .filter(({ rule }) => (rule.unknownSystem ?? false) === unknownSystem && (rule.only?.includes(own) ?? true) && !rule.except?.includes(own)).map(({ id }) => id);
 }
 
 /** The protocol feature a writer needs the peers to advertise before storing `id`; null for the six frozen ids. */

@@ -33,6 +33,8 @@ export interface MutinyIo {
   writeFile(path: string, bytes: Uint8Array): Promise<void>;
   /** Publish complete bytes at a new path only. False if a file already occupies it. */
   writeNewFile?(path: string, bytes: Uint8Array): Promise<boolean>;
+  /** Exclusively create a private record. Keep its handle until close and flush each entry. */
+  openRecordFile?(path: string): Promise<{ append(bytes: Uint8Array): Promise<void>; close(): Promise<void> } | null>;
   stdout(text: string): void;
   stderr(text: string): void;
   /** The repository the local script runner runs scripts from (its kit and loader). */
@@ -128,8 +130,11 @@ export const USAGE = `usage: mutiny <command> [options]   (add --json to any com
                                                 the core tool server over stdio (or --http): on <file> (saves changes back),
                                                 or on an in-memory starter model when no file is given; \`mutiny mcp --help\` for options
   agent "<task>" --model-server ws://host:port/sync --model <id> [--endpoint <ai-endpoint.json>] [--approve ask|checks]
-    [--max-steps n]                             an AI works on a running model through the core tools; keys come from
-                                                the environment variable the endpoint file names; ask: you approve each edit
+    [--max-steps n] [--record <file>]            an AI works on a running model through the core tools; --record appends
+                                                the run incrementally (pre-apply flushed, secrets removed)
+  agent show <file> [--json]                    display a recorded agent run (complete or partial/interrupted)
+  agent replay <file> --model-server ws://host:port/sync --model <id> [--approve ask|checks|never] [--record <out>]
+                                                replay recorded AI replies offline and report any tool answer diffs
   audience-preflight <request.json> [--receipt <digest> --out <new-local-dir>]
   title-block-review <original.pdf> --expect <review.json>
   conformance --profile pack|kit|interchange [--target <path>] [--only <name,name>]
@@ -732,7 +737,7 @@ export async function runModelCommand(argv: readonly string[], io: MutinyIo): Pr
       return 0;
     }
     if (command === "mcp") return await cmdMcp(io, rest);
-    if (command === "agent") await prepareModel();
+    if (command === "agent" && rest[0] !== "show") await prepareModel();
     if (command === "agent") {
       const { AgentRefusal, AgentUsageError, runAgentCommand } = await import("./agent-command");
       try {

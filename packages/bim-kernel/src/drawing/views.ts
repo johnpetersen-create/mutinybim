@@ -154,7 +154,7 @@ import { linkedContextSolids } from "./linked-3d";
 import { replacedGlobalIds } from "../import/replaced-links";
 import { importSourceOf } from "../import/source-of";
 import { drawViewGraphics } from "../layout/view-graphics-point";
-import { GRID_HEAD_STUB_MM, gridHeadKey, layoutGridHeads, type GridHeadLayout, type GridHeadInput } from "../annotation/grid-heads";
+import { GRID_HEAD_STUB_MM, gridHeadKey, layoutGridHeads, sectionGridHeadXs, type GridHeadLayout, type GridHeadInput } from "../annotation/grid-heads";
 import { drawCallout, drawElevationMark, drawSectionMark, GRID_BUBBLE_RADIUS_MM, gridBubbleEndpoints, planMarkTest, planReferenceClip, planReferenceViews, referencingSheet, viewTitleInk } from "../annotation/callouts";
 import { clipPolygonToConvex, clipPolygonToPieces, clipSegmentToPolygon, pointInPolygon } from "./polygon-clip";
 import { modelFills, proofViewports, withoutHiddenLines, type ProofViewports, type ProofViewport } from "./proof-viewports";
@@ -3934,24 +3934,37 @@ function drawSectionGridLines(model: ModelState, view: ViewElement, p: Painter, 
   const r = 3.8;
   const yBot = p.min.y + 1.5 * p.scale;
   const yTop = p.max.y - (r * 2 + 1.2) * p.scale;
+  const crossings = [];
   for (const g of grids) {
     if (hidden(model, view, g) || !shownAs(g).visible) continue;
     for (const u of sectionGridOffsets(g, cutStart, cutEnd, cutLen, p.min.x, p.max.x)) {
-      drawing(p, { elementId: g.id });
-      const pBot = p.toPaper({ x: u, y: yBot });
-      const pTop = p.toPaper({ x: u, y: yTop });
-      p.prims.push({ kind: "line", a: pBot, b: pTop, pen: "thin", tone: "halftone", dash: [6, 1.5, 1, 1.5] });
-      const c = { x: pTop.x, y: pTop.y - r };
-      const ring: Vec2[] = [];
-      for (let i = 0; i < 24; i++) {
-        const ang = (i / 24) * Math.PI * 2;
-        ring.push({ x: c.x + r * Math.cos(ang), y: c.y + r * Math.sin(ang) });
-      }
-      p.prims.push({ kind: "fill", points: ring, grey: 1 });
-      forEachRingEdge(ring, (a, b) => p.prims.push({ kind: "line", a, b, pen: "thin" }));
-      p.prims.push({ kind: "text", at: { x: c.x, y: c.y + 1.0 }, text: g.label, size: 2.6, anchor: "middle", bold: true });
+      const top = p.toPaper({ x: u, y: yTop });
+      crossings.push({ id: g.id, label: g.label, x: top.x, top, bottom: p.toPaper({ x: u, y: yBot }) });
     }
   }
+  const heads = sectionGridHeadXs(crossings, r, p.toPaper(p.min).x, p.toPaper(p.max).x);
+  crossings.forEach((g, i) => {
+    drawing(p, { elementId: g.id });
+    const x = heads[i] ?? g.x;
+    // Start all jogs at the same height to keep adjacent leaders from crossing.
+    const room = Math.max(0, g.bottom.y - g.top.y);
+    const jog = x === g.x ? 0 : Math.min(8, room / 2);
+    const shoulder = { x: g.x, y: g.top.y + jog };
+    p.prims.push({ kind: "line", a: g.bottom, b: shoulder, pen: "thin", tone: "halftone", dash: [6, 1.5, 1, 1.5] });
+    if (jog) {
+      const elbow = { x, y: g.top.y + Math.min(jog / 2, GRID_HEAD_STUB_MM) };
+      p.prims.push({ kind: "line", a: shoulder, b: elbow, pen: "thin" }, { kind: "line", a: elbow, b: { x, y: g.top.y }, pen: "thin" });
+    }
+    const c = { x, y: g.top.y - r };
+    const ring: Vec2[] = [];
+    for (let i = 0; i < 24; i++) {
+      const ang = (i / 24) * Math.PI * 2;
+      ring.push({ x: c.x + r * Math.cos(ang), y: c.y + r * Math.sin(ang) });
+    }
+    p.prims.push({ kind: "fill", points: ring, grey: 1 });
+    forEachRingEdge(ring, (a, b) => p.prims.push({ kind: "line", a, b, pen: "thin" }));
+    p.prims.push({ kind: "text", at: { x: c.x, y: c.y + 1.0 }, text: g.label, size: 2.6, anchor: "middle", bold: true });
+  });
   drawing(p);
 }
 

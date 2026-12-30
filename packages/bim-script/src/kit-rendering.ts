@@ -679,7 +679,7 @@ export interface RenderingKit {
   walkMap(elevation: Measure): ReturnType<typeof walkMap>;
   /** Build a private snapshot for inspection. No host permissions are changed. */
   showcaseSnapshot(): ReturnType<typeof prepareShowcase>;
-  /** Ask the authenticated host for status or propose a single release change. */
+  /** Ask the authenticated host for status or propose one release change, including a cover from a saved render. */
   showcaseRelease(request: ShowcaseRequest): void;
   /** Lists registered `kernel.material` entries including full PBR & texture metadata. */
   materials(filter?: MaterialFilter): readonly RenderingMaterialInfo[];

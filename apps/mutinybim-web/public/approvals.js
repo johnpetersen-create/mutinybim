@@ -1,10 +1,7 @@
 // Keeps the Approvals count, the tab title and the waiting notices current without a reload.
 const nav = document.querySelector("[data-approvals-nav]");
 const count = document.querySelector("[data-approvals-count]");
-const notices = document.querySelector("[data-approvals-shown]");
-const fresh = document.querySelector("[data-approvals-new]");
 const problem = document.querySelector("[data-approvals-problem]");
-const shown = new Set((notices?.getAttribute("data-approvals-shown") ?? "").split(",").filter(Boolean));
 const title = document.title.replace(/^\(\d+\) /, "");
 const EVERY_MS = 8000;
 let failures = 0;
@@ -29,7 +26,6 @@ function show(waiting) {
   }
   const more = document.querySelector("[data-approval-more]");
   if (more) more.hidden = ids.length <= document.querySelectorAll("[data-approval-notice]").length;
-  if (fresh) fresh.hidden = !ids.some((id) => !shown.has(id));
 }
 
 function failed(why) {

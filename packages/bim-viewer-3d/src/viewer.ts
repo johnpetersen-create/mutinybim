@@ -6068,50 +6068,61 @@ export class ModelViewer3D {
       this.walkDetail?.begin();
       this.releaseGameWalkMode = this.claimCameraMode("game-walk", () => this.finishGameWalk());
       this.gameWalkOn = true;
-      this.options.walkPeople?.begin();
-      this.stopHearingPeople = this.options.walkPeople?.onChange(() => {
-        this.dressWalker();
-        this.renderDirty = true;
-      });
-      // A walk brings lights of its own, and every lit shader is built for a number of lights.
-      this.shadersAhead?.expect();
-      this.controls.enabled = false;
-      this.gameWalk.setSpeedScale(this.walk.speedScale);
-      this.gameWalk.setUseKeyTaken(() => this.walkUse?.offersUse() ?? false);
-      this.gameWalk.setClimbable((hit, ray) => this.gameRun?.climbable(hit) ?? this.walkPlay.climbable(hit, ray));
-      if (!this.viewSetsEyes()) this.avatars.fitEyes(this.gameWalk);
-      this.gameWalk.start(
-        this.perspective,
-        this.renderer.domElement,
-        () => this.walkColliders(),
-        () => {
-          const rel = this.releaseGameWalkMode;
-          this.finishGameWalk();
-          rel?.();
-        },
-        (direction) => this.setWalkSpeed(Math.pow(10, Math.log10(this.walk.speedScale) + direction * WALK_SPEED_WHEEL_LOG_STEP)),
-        (fovDeg, settle) => {
-          this.setFovDeg(fovDeg, { settle });
-          this.renderDirty = true;
-        },
-        (active) => {
-          for (const listener of this.gameFlightListeners) listener(active);
-        },
-      );
-      this.walkBegan = this.gameWalk.pose();
-      this.syncRoomLamps();
-      this.lightingController?.setWalking(true);
-      this.syncExposure();
-      this.walkLighting?.start();
-      this.walkInside?.start();
-      this.behind.start(this.walkBody()?.startBehind);
-      this.renderDirty = true;
+      try {
+        this.beginGameWalk();
+      } catch (error) {
+        // A failed first ground probe can leave the camera claimed before
+        // keyboard listeners are bound. Release the same resources as on Esc.
+        this.releaseCameraMode();
+        throw error;
+      }
       for (const listener of this.gameWalkListeners) listener(true);
       return;
     }
     const rel = this.releaseGameWalkMode;
     this.finishGameWalk();
     rel?.();
+  }
+
+  private beginGameWalk(): void {
+    this.options.walkPeople?.begin();
+    this.stopHearingPeople = this.options.walkPeople?.onChange(() => {
+      this.dressWalker();
+      this.renderDirty = true;
+    });
+    // A walk brings lights of its own, and every lit shader is built for a number of lights.
+    this.shadersAhead?.expect();
+    this.controls.enabled = false;
+    this.gameWalk.setSpeedScale(this.walk.speedScale);
+    this.gameWalk.setUseKeyTaken(() => this.walkUse?.offersUse() ?? false);
+    this.gameWalk.setClimbable((hit, ray) => this.gameRun?.climbable(hit) ?? this.walkPlay.climbable(hit, ray));
+    if (!this.viewSetsEyes()) this.avatars.fitEyes(this.gameWalk);
+    this.gameWalk.start(
+      this.perspective,
+      this.renderer.domElement,
+      () => this.walkColliders(),
+      () => {
+        const rel = this.releaseGameWalkMode;
+        this.finishGameWalk();
+        rel?.();
+      },
+      (direction) => this.setWalkSpeed(Math.pow(10, Math.log10(this.walk.speedScale) + direction * WALK_SPEED_WHEEL_LOG_STEP)),
+      (fovDeg, settle) => {
+        this.setFovDeg(fovDeg, { settle });
+        this.renderDirty = true;
+      },
+      (active) => {
+        for (const listener of this.gameFlightListeners) listener(active);
+      },
+    );
+    this.walkBegan = this.gameWalk.pose();
+    this.syncRoomLamps();
+    this.lightingController?.setWalking(true);
+    this.syncExposure();
+    this.walkLighting?.start();
+    this.walkInside?.start();
+    this.behind.start(this.walkBody()?.startBehind);
+    this.renderDirty = true;
   }
 
   gameWalking(): boolean {

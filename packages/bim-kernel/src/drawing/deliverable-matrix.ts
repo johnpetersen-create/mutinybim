@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import { canonicalBytes, payloadDigest } from "../authorship/canonical";
+import { contentDigestOfSync } from "../authorship/content-digest";
 import type { AuthorRef } from "../authorship/types";
 import { CONTENT_DIGEST_RE, documentEvidenceOf, type DocumentEvidenceAnchor } from "../graph/document-evidence";
 import type { ModelState } from "../types";
+import { RECORD_SET_KIND, readRecordSetManifest, type RecordSetManifest } from "./record-set-format";
 
 export type DeliverableKind = "sheet" | "calculation" | "report" | "editable";
 export type DeliverableStatus = "missing" | "waived" | "received" | "reviewed" | "signed";
@@ -62,24 +64,50 @@ export interface DeliverableEvidence {
   readonly reviews?: readonly DeliverableReview[];
 }
 
-/** The read-only subset of the existing drawing-set issue manifest. */
-export interface IssuedDeliverableSheetManifest {
-  readonly kind: "drawing_set";
-  readonly issueId: string;
-  readonly modelId: string;
-  readonly modelRevision: number;
-  readonly sheetFiles?: readonly { readonly sheetId: string; readonly file: string; readonly sha256: string }[];
-}
+/** The read-only subset of an existing drawing-set issue manifest or an issued record-set manifest. */
+export type IssuedDeliverableSheetManifest =
+  | {
+      readonly kind: "drawing_set";
+      readonly issueId: string;
+      readonly modelId: string;
+      readonly modelRevision: number;
+      readonly sheetFiles?: readonly { readonly sheetId: string; readonly file: string; readonly sha256: string; readonly sha512?: string }[];
+    }
+  | RecordSetManifest;
 
 /**
- * Read the existing issued page's fingerprint. The caller supplies the retained
+ * Read the existing issued page's fingerprint (from either a drawing-set issue
+ * manifest or a record-set manifest). The caller supplies the retained
  * manifest and a digest measured from its file. An issue is not a signature.
  */
 export function issuedSheetDeliverableReceipt(
   scope: DeliverableScope,
   manifest: IssuedDeliverableSheetManifest,
-  file: { readonly modelId: string; readonly sheetId: string; readonly digest: string },
+  file: { readonly modelId: string; readonly sheetId: string; readonly digest: string; readonly sourceId?: string },
 ): DeliverableReceipt {
+  if (manifest.kind === RECORD_SET_KIND) {
+    const read = readRecordSetManifest(manifest);
+    if (!read.ok) throw new Error(read.reason);
+    const m = read.value;
+    if (m.modelId !== file.modelId || !Number.isSafeInteger(m.modelRevision) || m.modelRevision < 0) {
+      throw new Error("Choose an issued record set for this exact model.");
+    }
+    named(file.sheetId, "the exact sheet");
+    const rows = m.sheets.filter((row) => row.sheetId === file.sheetId);
+    const row = rows[0];
+    if (rows.length !== 1 || !row || !CONTENT_DIGEST_RE.test(row.pdfDigest) || row.pdfDigest.startsWith("sha256:") || row.pdfDigest !== file.digest) {
+      throw new Error("The file doesn't match one exact issued sheet in this record set manifest.");
+    }
+    const sourceId = file.sourceId ?? `${row.number}.pdf`;
+    named(sourceId, "the issued page's filename");
+    const manifestDigest = contentDigestOfSync(canonicalBytes(m), "sha512");
+    return {
+      ...scopeOf(scope),
+      receiptRef: manifestDigest,
+      sheetId: file.sheetId,
+      artifact: { sourceId, revision: row.revision ?? String(m.modelRevision), digest: file.digest },
+    };
+  }
   if (manifest.kind !== "drawing_set" || manifest.modelId !== file.modelId || !Number.isSafeInteger(manifest.modelRevision) || manifest.modelRevision < 0) {
     throw new Error("Choose an issued drawing set for this exact model.");
   }
@@ -87,7 +115,9 @@ export function issuedSheetDeliverableReceipt(
   named(file.sheetId, "the exact sheet");
   const rows = manifest.sheetFiles?.filter((row) => row.sheetId === file.sheetId) ?? [];
   const row = rows[0];
-  if (rows.length !== 1 || !row || !/^[a-f0-9]{64}$/.test(row.sha256) || `sha256:${row.sha256}` !== file.digest) {
+  const matchesSha256 = Boolean(row && /^[a-f0-9]{64}$/.test(row.sha256) && `sha256:${row.sha256}` === file.digest);
+  const matchesSha512 = Boolean(row?.sha512 && /^[a-f0-9]{128}$/.test(row.sha512) && `sha512:${row.sha512}` === file.digest);
+  if (rows.length !== 1 || !row || (!matchesSha256 && !matchesSha512)) {
     throw new Error("The file doesn't match one exact issued sheet in this manifest.");
   }
   named(row.file, "the issued page's filename");
@@ -105,6 +135,10 @@ export interface DeliverableApprovalBinding {
 export interface VerifiedDeliverableApproval extends DeliverableApprovalBinding {
   readonly approvalRef: string;
   readonly signer: AuthorRef;
+  /** Verified signature algorithm (e.g. "ml-dsa-87" or "es384+ml-dsa-87"), when resolved from a signed record set. */
+  readonly alg?: string;
+  /** `sha512:` digest of the signed record-set manifest, when resolved from a signed record set. */
+  readonly manifestDigest?: string;
 }
 
 /** A trusted host resolves existing, authorized sign-offs for an exact current artifact. A JSON input cannot provide this authority. */
@@ -121,7 +155,12 @@ export interface DeliverableRow extends DeliverableScope {
   readonly reviewRef?: string;
   readonly staleReviewRefs: readonly string[];
   readonly waiver?: { readonly decisionRef: string; readonly reason: string };
-  readonly approval?: { readonly approvalRef: string; readonly signer: AuthorRef };
+  readonly approval?: {
+    readonly approvalRef: string;
+    readonly signer: AuthorRef;
+    readonly alg?: string;
+    readonly manifestDigest?: string;
+  };
 }
 
 export interface DeliverableMatrix {
@@ -271,7 +310,16 @@ export function buildDeliverableMatrix(
     view.push({ ...scope, label, kind, status, requiredStanding, requiredAction: requiredAction(status, requiredStanding), sheet,
       ...(receipt ? { receipt } : {}), ...(review ? { reviewRef: review.reviewRef } : {}), ...(waiver ? { waiver } : {}),
       staleReviewRefs: scopedReviews.filter((item) => !matches(item)).map((item) => item.reviewRef),
-      ...(checked ? { approval: { approvalRef: checked.approvalRef, signer: checked.signer } } : {}) });
+      ...(checked
+        ? {
+            approval: {
+              approvalRef: checked.approvalRef,
+              signer: checked.signer,
+              ...(checked.alg ? { alg: checked.alg } : {}),
+              ...(checked.manifestDigest ? { manifestDigest: checked.manifestDigest } : {}),
+            },
+          }
+        : {}) });
   }
   const counts = { missing: 0, waived: 0, received: 0, reviewed: 0, signed: 0 };
   for (const row of view) counts[row.status] += 1;

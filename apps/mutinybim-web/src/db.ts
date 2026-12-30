@@ -567,7 +567,7 @@ export interface WebStore {
   /** Change an approval only if its state and any supplied prior outcome still match. */
   updateAssistantApproval(row: AssistantApprovalRow, expected: AssistantApprovalState, expectedOutcome?: string): Promise<boolean>;
   assistantApproval(id: string): Promise<AssistantApprovalRow | null>;
-  assistantApprovalsOf(userId: string): Promise<readonly AssistantApprovalRow[]>;
+  assistantApprovalsOf(userId: string, state?: AssistantApprovalState): Promise<readonly AssistantApprovalRow[]>;
   expireAssistantApprovals(cutoff: number, dropBefore: number, outcome: string): Promise<void>;
 
   saveKeptScript(input: { id: string; userId: string; body: unknown; expiresAt: number; keep: number }): Promise<void>;
@@ -1386,8 +1386,11 @@ export function openDb(file: string): WebStore {
     async assistantApproval(id) {
       return toApproval(db.prepare("SELECT * FROM assistant_approvals WHERE id = ?").get(id));
     },
-    async assistantApprovalsOf(userId) {
-      return db.prepare("SELECT * FROM assistant_approvals WHERE user_id = ? ORDER BY created_at DESC").all(userId).flatMap((r) => toApproval(r) ?? []);
+    async assistantApprovalsOf(userId, state) {
+      const rows = state
+        ? db.prepare("SELECT * FROM assistant_approvals WHERE user_id = ? AND state = ? ORDER BY created_at DESC").all(userId, state)
+        : db.prepare("SELECT * FROM assistant_approvals WHERE user_id = ? ORDER BY created_at DESC").all(userId);
+      return rows.flatMap((r) => toApproval(r) ?? []);
     },
     async expireAssistantApprovals(cutoff, dropBefore, outcome) {
       db.prepare("UPDATE assistant_approvals SET state = 'expired', outcome = ?, landing = NULL WHERE state = 'waiting' AND created_at < ?").run(outcome, cutoff);

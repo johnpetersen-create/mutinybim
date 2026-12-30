@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Camera, ChevronDown, Footprints, Home, LayoutTemplate, Scan } from 'lucide-react'
 import type { ModelViewer3D } from '@permitzip/bim-viewer-3d'
 import {
@@ -76,10 +76,15 @@ export function OrientationControls({ viewer, rightInset, canCreateViews, blocke
   const [fovDeg, setFovDeg] = useState(() => viewer.camera3dState()?.fovDeg ?? 45)
   /** Whether the walk holds: pressed while W A S D walk the camera (it also starts from the keyboard, so the viewer is the one to ask). */
   const [walking, setWalking] = useState(() => viewer.walking())
-  const [gameWalking, setGameWalking] = useState(() => viewer.gameWalking?.() ?? false)
+  // Like the Walk overlay, resample the actual viewer after subscribing.
+  // Entry can finish while the orientation toolbar is mounting.
+  const gameWalking = useSyncExternalStore(
+    useCallback((listen) => viewer.onGameWalkChange?.(listen) ?? (() => undefined), [viewer]),
+    () => viewer.gameWalking?.() ?? false,
+    () => false,
+  )
 
   useEffect(() => viewer.onWalkChange(setWalking), [viewer])
-  useEffect(() => viewer.onGameWalkChange?.(setGameWalking) ?? undefined, [viewer])
   const anyWalking = walking || gameWalking
 
   const follow = useCallback(() => {

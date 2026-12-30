@@ -41,7 +41,7 @@ const pull: PullRequestView = {
 }
 const result: PullRequestResult = { viewerId: reviewer.id, canConfigure: false, candidates: [author, reviewer], pulls: [pull] }
 
-function mount(reply: (action: PullRequestAction) => PullRequestResult, options: Partial<DeskProps> = {}, live = false, land?: () => Promise<void>) {
+function mount(reply: (action: PullRequestAction) => PullRequestResult | Promise<PullRequestResult>, options: Partial<DeskProps> = {}, live = false, land?: () => Promise<void>) {
   const local = createLocalEditorHost({ authorityUrl: 'ws://127.0.0.1:3095/sync' })
   const request = jest.fn(async (action: PullRequestAction) => reply(action))
   const host = { ...local, data: { ...local.data, pullRequests: { request, live, land } } }
@@ -54,6 +54,26 @@ function mount(reply: (action: PullRequestAction) => PullRequestResult, options:
 }
 const click = (id: string) => fireEvent.click(screen.getByTestId('pr-' + id))
 const fill = (id: string, value: string) => fireEvent.change(screen.getByTestId('pr-' + id), { target: { value } })
+
+it('shows a pending approval until the server confirms it and submits the review only once', async () => {
+  const approval = Promise.withResolvers<PullRequestResult>()
+  const request = mount(action => action.action === 'pullList' ? result :
+    action.action === 'pullReview' ? approval.promise : { ...result, pull: { ...pull, commits: [] } }, {}, true)
+  fireEvent.click(await screen.findByTestId('pr-row-4'))
+  const button = await screen.findByTestId('pr-approve')
+  fireEvent.click(button)
+  expect(await screen.findByText('Saving approval…')).toBeVisible()
+  expect(button).toBeDisabled()
+  fireEvent.click(button)
+  expect(request.mock.calls.filter(([a]) => a.action === 'pullReview')).toEqual([
+    [{ action: 'pullReview', id: pull.id, decision: 'approved', version: 7 }],
+  ])
+  approval.resolve({ ...result, pull: { ...pull, version: 8, reviewers: [{ ...reviewer, state: 'approved' }] } })
+  await waitFor(() => expect(screen.getByTestId('pr-approve')).toHaveTextContent('Approved'))
+  expect(screen.getByTestId('pr-approve')).toBeDisabled()
+  expect(screen.queryByText('Saving approval…')).toBeNull()
+  expect(request.mock.calls.map(([a]) => a.action)).toEqual(['pullList', 'pullGet', 'pullReview'])
+})
 
 it('filters by state and reviewer, replies with the current version and preserves a refused review note', async () => {
   const request = mount(action => {

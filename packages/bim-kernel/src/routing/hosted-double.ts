@@ -1,4 +1,6 @@
 import type { BimElement, PartInstance } from "../types";
+import type { DoubleChoiceBranch } from "../registry/fitting-family-point";
+import { PUMPED_SEGMENT_KEY } from "../connections/regimes/from-model";
 import { segmentWidthAxis } from "./fittings/geometry";
 import { fittingFamilies, fittingFamily, resolveParams, type FittingFamily } from "./fittings/library";
 import { pipeFittingLabel } from "./pipe/families";
@@ -85,16 +87,20 @@ export function doubleFamiliesOf(singleId: string): readonly FittingFamily[] {
 }
 
 /**
- * The part a branch ends on, walking out from `ref` (the branch's first piece)
- * along straight pieces and two-opening fittings (elbows, transitions); null
- * when it ends anywhere else, joins another run, or runs past `maxSteps`.
+ * What a branch carries at its far end, walking out from `ref` (the branch's
+ * first piece) along straight pieces and two-opening fittings (elbows,
+ * transitions): its terminating part and connector (null when it ends
+ * anywhere else, joins another run, or runs past `maxSteps`), and whether any
+ * segment walked along it is lifted (`flow.pumped: true`).
  */
-export function partAtBranchEnd(find: (id: string) => BimElement | undefined, ref: { readonly elementId: string; readonly port: string } | undefined, maxSteps = 64): PartInstance | null {
+export function branchEndInfo(find: (id: string) => BimElement | undefined, ref: { readonly elementId: string; readonly port: string } | undefined, maxSteps = 64): DoubleChoiceBranch {
   let at = ref;
+  let pumped = false;
   for (let i = 0; at && i < maxSteps; i++) {
     const el = find(at.elementId);
-    if (el?.kind === "part") return el;
+    if (el?.kind === "part") return { part: el, connectorId: at.port, pumped };
     if (el?.kind === "run_segment") {
+      if (el.values?.[PUMPED_SEGMENT_KEY] === true) pumped = true;
       at = at.port === "start" ? el.links.end : at.port === "end" ? el.links.start : undefined;
       continue;
     }
@@ -103,9 +109,18 @@ export function partAtBranchEnd(find: (id: string) => BimElement | undefined, re
       at = el.ports.find((p) => p.id !== port)?.link;
       continue;
     }
-    return null;
+    return { part: null, connectorId: null, pumped };
   }
-  return null;
+  return { part: null, connectorId: null, pumped };
+}
+
+/**
+ * The part a branch ends on, walking out from `ref` (the branch's first piece)
+ * along straight pieces and two-opening fittings (elbows, transitions); null
+ * when it ends anywhere else, joins another run, or runs past `maxSteps`.
+ */
+export function partAtBranchEnd(find: (id: string) => BimElement | undefined, ref: { readonly elementId: string; readonly port: string } | undefined, maxSteps = 64): PartInstance | null {
+  return branchEndInfo(find, ref, maxSteps).part;
 }
 
 /** The double of `singleId`: `preferred` when it is one, else the first in library order; null when none is made. */

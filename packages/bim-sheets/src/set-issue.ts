@@ -182,11 +182,12 @@ export interface SetIssueManifest {
   readonly issuedBy: string;
   readonly capturedAt: string;
   readonly renderedAt: string;
-  /** V10: each sheet's own file and its fingerprint; absent on sets issued before round 10. */
-  readonly sheetFiles?: ReadonlyArray<{ readonly sheetId: string; readonly number: string; readonly file: string; readonly sha256: string }>;
+  /** V10: each sheet's own file and its fingerprints (`sha256` for V10 Verify, `sha512` for record sets); absent on sets issued before round 10. */
+  readonly sheetFiles?: ReadonlyArray<{ readonly sheetId: string; readonly number: string; readonly file: string; readonly sha256: string; readonly sha512?: string }>;
 }
 
 const sha256 = (data: string | Uint8Array) => createHash("sha256").update(data).digest("hex");
+const sha512 = (data: string | Uint8Array) => createHash("sha512").update(data).digest("hex");
 
 export interface IssuedSetFiles {
   readonly snapshot: { readonly name: string; readonly text: string; readonly sha256: string };
@@ -211,6 +212,7 @@ export interface IssuedSheetFile {
   readonly name: string;
   readonly bytes: Uint8Array;
   readonly sha256: string;
+  readonly sha512: string;
 }
 
 const fileSafe = (text: string) => text.replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 60) || "sheet";
@@ -219,12 +221,13 @@ const fileSafe = (text: string) => text.replace(/[^A-Za-z0-9._-]/g, "_").slice(0
 export function issuedSheetFiles(sheetPdfs: readonly RenderedSheetPdf[], issueId: string): IssuedSheetFile[] {
   return sheetPdfs.map((p) => {
     const digest = sha256(p.bytes);
+    const digest512 = sha512(p.bytes);
     const stem = sheetExportFileStem(
       { id: p.sheetId as Sheet["id"], number: p.number, ...(p.numberingScope ? { props: { numberingScope: p.numberingScope } } : {}) },
       undefined,
       fileSafe,
     );
-    return { sheetId: p.sheetId, number: p.number, title: p.title, name: `sheet-${fileSafe(stem)}-${issueId.slice(0, 8)}-${digest.slice(0, 12)}.pdf`, bytes: p.bytes, sha256: digest };
+    return { sheetId: p.sheetId, number: p.number, title: p.title, name: `sheet-${fileSafe(stem)}-${issueId.slice(0, 8)}-${digest.slice(0, 12)}.pdf`, bytes: p.bytes, sha256: digest, sha512: digest512 };
   });
 }
 
@@ -275,7 +278,7 @@ export async function issueDrawingSet(
       issuedBy,
       capturedAt,
       renderedAt: new Date().toISOString(),
-      sheetFiles: sheetFiles.map((f) => ({ sheetId: f.sheetId, number: f.number, file: `sheets/${f.name}`, sha256: f.sha256 })),
+      sheetFiles: sheetFiles.map((f) => ({ sheetId: f.sheetId, number: f.number, file: `sheets/${f.name}`, sha256: f.sha256, sha512: f.sha512 })),
     },
     sheetFiles,
   };
