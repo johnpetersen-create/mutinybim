@@ -91,5 +91,8 @@ describe.each<[string, (p: ImportProduct) => ImportProduct]>([
     for (const links of ["loose", "gone"] as const) expect([at(670, 400, links), at(870, 400, links), at(890, 400, links)]).toEqual(["not-checked", "not-checked", "clear"]);
     // Other kinds of run bend wider, joined or not.
     expect([at(1_070, 100, "joined", { domain: "conduit" }), at(1_090, 100, "joined", { domain: "conduit" })]).toEqual(["not-checked", "clear"]);
+    // A size or insulation that can't be right says nothing about its reach.
+    for (const diameter of [0, -200, NaN]) expect([at(470, diameter, "joined"), at(60_000, diameter, "joined")]).toEqual(["not-checked", "not-checked"]);
+    expect(at(470, 400, "joined", { insulation: { kind: "wrap", thicknessMm: -5_000 } as RunFitting["insulation"] })).toBe("not-checked");
   });
 });

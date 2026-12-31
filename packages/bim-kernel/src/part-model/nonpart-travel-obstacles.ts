@@ -10,7 +10,7 @@ import { activeClassRegistry } from "../registry";
 import { fittingBody, fittingMesh } from "../routing/fittings/geometry";
 import { levelElevationOf } from "../routing/levels-across";
 import { sizeWidth, sizeHeight } from "../routing/rules";
-import { AIR_RUN_DOMAIN, type RunFitting } from "../routing/types";
+import { AIR_RUN_DOMAIN, runSizeSchema, type RunFitting } from "../routing/types";
 import { elementValues } from "../store";
 import type { BimElement, ModelState, Profile, Vec2 } from "../types";
 import type { TravelQuery } from "./travel-instances";
@@ -48,8 +48,10 @@ function planEnvelope(el: BimElement, elements: ModelState["elements"]): { point
 
 /** How far from its centre a fitting with no shape is taken to reach, in times its largest opening. Joined to runs in the
  * model, those fill its legs and one opening covers its bend. With a loose end it can reach farther: a usual air or pipe
- * elbow ends about 1.5 times its size away, half as wide again across. Other kinds bend much wider, about 6 to 8 times. */
+ * elbow ends about 1.5 times its size away, half as wide again across. Other kinds bend much wider, about 6 to 8 times.
+ * NaN when its size or insulation can't be right: a comparison with it is false, so such a fitting is never ruled out. */
 function shapelessReach(el: RunFitting, elements: ModelState["elements"]): number {
+  if (!((el.insulation?.thicknessMm ?? 0) >= 0) || !el.ports.every(p => runSizeSchema.safeParse(p.size).success)) return NaN;
   if (el.fittingType === "transition") return 1;
   if (el.domain !== AIR_RUN_DOMAIN && el.domain !== "pipe") return 10;
   return el.ports.every(p => p.link && elements[p.link.elementId]) ? 1 : 2;
