@@ -12,16 +12,19 @@
  * `quantitiesCurrent` says whether the kept quantities still describe the
  * wall: once it is edited or gets a new door, an IFC export leaves them out,
  * and the sizes in its property sets too. Renaming its level, or
- * changing its group, phase or construction stage, is no edit of it.
+ * changing its group, phase or construction stage, is no edit of it. Nor is
+ * coming in without a neighbour: the sheet's duct was joined to a piece too
+ * short to come in, and its quantities are still current.
  * On an empty model the wall isn't there, so the script reports that and stops. Makes no edits.
  */
 import { defineScript, ifc } from "@permitzip/bim-script";
 
 const WALL = "imp.showcase-ifc.2kEpT0dQX3x8vUa1Lr5wQe";
+const DUCT = "imp.showcase-left-out-joint.3lEfToUtDuCt0dQX3x8vUa";
 
 export default defineScript({
   kind: "layout",
-  reads: { ids: ["imp.showcase-ifc.2kEpT0dQX3x8vUa1Lr5wQe"] },
+  reads: { ids: ["imp.showcase-ifc.2kEpT0dQX3x8vUa1Lr5wQe", "imp.showcase-left-out-joint.3lEfToUtDuCt0dQX3x8vUa"] },
   parameters: {},
   run(ctx) {
     let kept;
@@ -37,5 +40,6 @@ export default defineScript({
     ctx.report("Transmission loss (a table)", ifc.keptValue(ctx, WALL, "Pset_FieldData", "TransmissionLoss"));
     ctx.report("Net side area", ifc.keptValue(ctx, WALL, "Qto_WallBaseQuantities", "NetSideArea"));
     ctx.report("Quantities still describe the wall", kept.quantitiesCurrent);
+    ctx.report("Quantities still describe the duct", ifc.keptSets(ctx, DUCT).quantitiesCurrent);
   },
 });

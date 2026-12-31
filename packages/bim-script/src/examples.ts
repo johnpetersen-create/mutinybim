@@ -4059,7 +4059,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
     name: "ifc-kept",
     title: "Read what an imported element kept from its IFC file",
-    builds: "Reads the imported partition on Showcase G-912: every property and quantity set its IFC file gave it (a list, a range, a choice, a table, a group and its base quantities, its type's sets merged under its own), one value by set and name, and whether its kept quantities still describe it. Makes no edits.",
+    builds: "Reads the imported partition on Showcase G-912: every property and quantity set its IFC file gave it (a list, a range, a choice, a table, a group and its base quantities, its type's sets merged under its own), one value by set and name, and whether its kept quantities still describe it. Also reads the imported duct beside it, which came in without the short piece it was joined to: its quantities are still current. Makes no edits.",
     fixture: "showcase",
     topics: ["ifc", "import", "imported", "property set", "pset", "quantity set", "qto", "IfcElementQuantity", "type properties", "kept data", "source data", "round trip"],
   },

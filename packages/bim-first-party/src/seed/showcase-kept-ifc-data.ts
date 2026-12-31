@@ -2,6 +2,7 @@
 import {
   ifcImportRecord,
   ifcImportSummaries,
+  keptQuantitiesHold,
   keptSetsOf,
   keptValueText,
   landImport,
@@ -14,6 +15,7 @@ import {
   type ImportProduct,
   type ModelState,
 } from "@permitzip/bim-kernel";
+import { LEFT_OUT_JOINT_DUCT_ID } from "./showcase-left-out-joint";
 
 /**
  * G-912: what an imported wall keeps from its IFC file. A partition west of the main building comes in through the
@@ -21,12 +23,14 @@ import {
  * property set and quantity set the file gives it, its type's merged under its own: single values, a list, a range,
  * a choice from an enumeration, a table and a group of properties, and its base quantities. The sheet's table is read
  * from the wall's kept sets, the same data `ifc.keptSets` gives a script. A small table under it says which file that
- * was, from the record the import left (`ifc.imports`).
+ * was, from the record the import left (`ifc.imports`). A third is about a duct whose neighbour in the file stays linked
+ * (`showcase-left-out-joint.ts`): its own quantities stay current.
  */
 const FT = 304.8;
 const SHEET = "sheet-g912-kept-ifc-data";
 const TABLE = "view-g912-kept-ifc-data";
 const FILE_TABLE = "view-g912-ifc-import";
+const DUCT_TABLE = "view-g912-left-out-joint";
 export const KEPT_IFC_DATA_SHOWCASE_SHEET = SHEET;
 /** The import's source key and the wall's GlobalId in the file: the wall lands as `imp.<key>.<GlobalId>`. */
 const SOURCE_KEY = "showcase-ifc";
@@ -172,6 +176,13 @@ export function showcaseKeptIfcDataSheet(model: ModelState): Command[] {
     { fact: "Storeys went on", value: from.storeys?.map((l) => l.levelName ?? (l.state === "gone" ? "A deleted level" : "Not known")).join(", ") ?? "Not known" },
     { fact: "Objects still here", value: String(from.objects) },
   ] : [];
+  const duct = model.elements[LEFT_OUT_JOINT_DUCT_ID];
+  const length = keptSetsOf(duct, model.elements).flatMap((set) => set.properties).find((p) => p.name === "Length");
+  const ductFacts = duct?.kind === "run_segment" && length ? [
+    { fact: "Length in the file", value: keptValueText(length.value) },
+    { fact: "Joined to the short piece", value: duct.links.end ? "Yes" : "No, left open" },
+    { fact: "Quantities still current", value: keptQuantitiesHold(duct, model.elements) ? "Yes" : "No" },
+  ] : [];
   return [
     {
       type: "create_view", viewId: FILE_TABLE, name: "Imported from", viewType: "schedule",
@@ -185,6 +196,21 @@ export function showcaseKeptIfcDataSheet(model: ModelState): Command[] {
           presentation: { kind: "list" },
           display: { textSizeMm: 2.2, emptyText: "—" },
           footerNotes: ["Read from the record the import left (ifc.imports in a script)."],
+        },
+      },
+    },
+    {
+      type: "create_view", viewId: DUCT_TABLE, name: "Imported duct beside a piece left linked", viewType: "schedule",
+      props: {
+        discipline: "mechanical",
+        scheduleV2: {
+          name: "Imported duct beside a piece left linked",
+          source: { kind: "static", columns: [{ key: "fact", label: "WHAT" }, { key: "value", label: "THE DUCT" }], rows: ductFacts },
+          columns: [{ id: "fact", kind: "field", path: "fact", heading: "WHAT" }, { id: "value", kind: "field", path: "value", heading: "THE DUCT" }],
+          filters: [], sort: [], groups: [], grandTotals: false, itemize: true,
+          presentation: { kind: "list" },
+          display: { textSizeMm: 2.2, emptyText: "—" },
+          footerNotes: ["The file joins this duct to a piece 50 mm long, too short to come in. Losing that joint is no edit of the duct."],
         },
       },
     },
@@ -213,5 +239,6 @@ export function showcaseKeptIfcDataSheet(model: ModelState): Command[] {
     },
     { type: "place_viewport", viewportId: "vp-g912-kept-ifc-data", sheetId: SHEET, viewId: TABLE, center: { x: 148, y: 120 }, title: "none" },
     { type: "place_viewport", viewportId: "vp-g912-ifc-import", sheetId: SHEET, viewId: FILE_TABLE, center: { x: 140, y: 210 }, title: "none" },
+    { type: "place_viewport", viewportId: "vp-g912-left-out-joint", sheetId: SHEET, viewId: DUCT_TABLE, center: { x: 262, y: 210 }, title: "none" },
   ];
 }

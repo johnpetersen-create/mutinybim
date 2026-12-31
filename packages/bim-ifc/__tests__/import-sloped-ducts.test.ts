@@ -132,6 +132,15 @@ describe("written back onto the original file", () => {
     const kept = settleDropped(Object.values(m.elements), refused).kept;
     return { ...m, elements: Object.fromEntries(kept.map((e): [string, BimElement] => [e.id, e])) };
   };
+  /** The same, by a version from before landing renewed the mark of what a refused record was joined to. */
+  const olderMarks = (m: ModelState): ModelState => {
+    const left = older(m);
+    return { ...left, elements: Object.fromEntries(Object.entries(left.elements).map(([id, e]): [string, BimElement] => {
+      const was = m.elements[id];
+      const mark = was && "provenance" in was ? was.provenance?.ifcSetsOf : undefined;
+      return [id, mark && "provenance" in e && e.provenance ? { ...e, provenance: { ...e.provenance, ifcSetsOf: mark } } as BimElement : e];
+    })) };
+  };
 
   it("is the same file when nothing changed, and only a moved table differs when that moved", () => {
     const text = bend();
@@ -156,8 +165,17 @@ describe("written back onto the original file", () => {
     expect(runs(old)).toHaveLength(2);
     expect(back(old, alone)).toBe(alone);
     const joined = bend();
-    const oldJoined = importInto(hostModel(), joined, "v1", undefined, {}, older).model;
+    const oldJoined = importInto(hostModel(), joined, "v1", undefined, {}, olderMarks).model;
     expect(runs(oldJoined)).toHaveLength(1);
     expect(() => back(oldJoined, joined)).toThrow(/can't be written onto the original file yet/);
+    // Its mark renewed as the other duct was left out, it isn't called edited: it reads differently now, and the option takes the file's version.
+    const renewed = importInto(hostModel(), joined, "v1", undefined, {}, older).model;
+    const [level] = runs(renewed);
+    if (!level) throw new Error("no level duct");
+    expect(() => back(renewed, joined)).toThrow(/either edited or read differently/);
+    const keepingTheFile = (m: ModelState) => textOfBytes(exportIfcOntoBase({ model: m, base: bytesOfText(joined), keepOriginal: true }).bytes);
+    expect(keepingTheFile(renewed)).toBe(joined);
+    // A real edit stops it all the same, with the option too.
+    expect(() => keepingTheFile(run(renewed, { type: "move_elements", ids: [level.id], delta: { x: 0, y: 200 } }))).toThrow(/can't be written onto the original file yet/);
   });
 });

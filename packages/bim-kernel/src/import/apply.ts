@@ -8,6 +8,7 @@ import { carryRevision } from "../revision-carry";
 import { hasKeptSets } from "./kept-sets";
 import type { BimElement, ElementId, ModelState } from "../types";
 import { landingRecord, restoreRunEnds } from "./extension-origins";
+import { withMarkRenewed } from "./renewed-marks";
 import { provenanceOf } from "./source-of";
 import { validateModel } from "../validate";
 import { isProjectAssetRecord } from "../materials/project";
@@ -463,5 +464,6 @@ export function settleDropped(records: readonly BimElement[], dropped: ReadonlyS
     if (next.length === kept.length) break;
     kept = next;
   }
-  return { kept: restoreRunEnds(records, kept, gone).map((r) => unjoined(r, gone)), needing };
+  const was = new Map(kept.map((r) => [r.id, r]));
+  return { kept: restoreRunEnds(records, kept, gone).map((r) => withMarkRenewed(was.get(r.id) ?? r, unjoined(r, gone), records)), needing };
 }

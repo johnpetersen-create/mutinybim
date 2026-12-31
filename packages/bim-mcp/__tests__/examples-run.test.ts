@@ -2812,6 +2812,7 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(report["Transmission loss (a table)"]).toMatchObject({ kind: "table", defining: [125, 500, 2000], defined: [36, 48, 56] });
     expect(report["Net side area"]).toEqual({ kind: "quantity", quantity: "area", value: 11.148, unit: "m2" });
     expect(report["Quantities still describe the wall"]).toBe(true);
+    expect(report["Quantities still describe the duct"]).toBe(true);
   }, 120_000);
 
   it("ifc-mesh reads the mesh files of the objects imported as triangles on Showcase G-921, without edits", async () => {

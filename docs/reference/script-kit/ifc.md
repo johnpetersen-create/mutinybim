@@ -283,7 +283,7 @@ export default defineScript({
 
 ## ifc.keptSets
 
-Every property set and quantity set an element kept from the IFC file it was imported from, as the file wrote them: single values, lists, ranges (bounded values), choices with their enumeration, tables, groups of properties (complex properties) and quantities with the unit the file settles, its type's sets merged under its own. An element drawn in this model has none. `quantitiesCurrent` is false once the element was edited after import, or had a door or window added to it or taken out: an IFC export then leaves out its kept quantity sets and the lengths, areas and volumes in its kept property sets (they described the shape it had), and keeps writing the rest. Renaming its level (`update_level`, `sync_levels`), or changing its group, its construction stage or the phases it is created and demolished in, is no edit of it; moving it to another level is. A pipe or duct's derived flow can change while `quantitiesCurrent` stays true. Check `flowWarning` before using a kept flow, velocity or pressure drop. It flags these values as source only when flow changed or the flow at import is unknown, and is null otherwise. The model's own fields still win in an export. Read-only.
+Every property set and quantity set an element kept from the IFC file it was imported from, as the file wrote them: single values, lists, ranges (bounded values), choices with their enumeration, tables, groups of properties (complex properties) and quantities with the unit the file settles, its type's sets merged under its own. An element drawn in this model has none. `quantitiesCurrent` is false once the element was edited after import, or had a door or window added to it or taken out: an IFC export then leaves out its kept quantity sets and the lengths, areas and volumes in its kept property sets (they described the shape it had), and keeps writing the rest. Renaming its level (`update_level`, `sync_levels`), or changing its group, its construction stage or the phases it is created and demolished in, is no edit of it; moving it to another level is. Nor is losing a joint at import because the piece it was joined to couldn't come in. A pipe or duct's derived flow can change while `quantitiesCurrent` stays true. Check `flowWarning` before using a kept flow, velocity or pressure drop. It flags these values as source only when flow changed or the flow at import is unknown, and is null otherwise. The model's own fields still win in an export. Read-only.
 
 ```ts
 keptSets(ctx: ScriptContext, elementId: string): IfcKeptSetsRead
@@ -310,16 +310,19 @@ Search phrases: what did the IFC file say about this wall, read the imported pro
  * `quantitiesCurrent` says whether the kept quantities still describe the
  * wall: once it is edited or gets a new door, an IFC export leaves them out,
  * and the sizes in its property sets too. Renaming its level, or
- * changing its group, phase or construction stage, is no edit of it.
+ * changing its group, phase or construction stage, is no edit of it. Nor is
+ * coming in without a neighbour: the sheet's duct was joined to a piece too
+ * short to come in, and its quantities are still current.
  * On an empty model the wall isn't there, so the script reports that and stops. Makes no edits.
  */
 import { defineScript, ifc } from "@permitzip/bim-script";
 
 const WALL = "imp.showcase-ifc.2kEpT0dQX3x8vUa1Lr5wQe";
+const DUCT = "imp.showcase-left-out-joint.3lEfToUtDuCt0dQX3x8vUa";
 
 export default defineScript({
   kind: "layout",
-  reads: { ids: ["imp.showcase-ifc.2kEpT0dQX3x8vUa1Lr5wQe"] },
+  reads: { ids: ["imp.showcase-ifc.2kEpT0dQX3x8vUa1Lr5wQe", "imp.showcase-left-out-joint.3lEfToUtDuCt0dQX3x8vUa"] },
   parameters: {},
   run(ctx) {
     let kept;
@@ -335,6 +338,7 @@ export default defineScript({
     ctx.report("Transmission loss (a table)", ifc.keptValue(ctx, WALL, "Pset_FieldData", "TransmissionLoss"));
     ctx.report("Net side area", ifc.keptValue(ctx, WALL, "Qto_WallBaseQuantities", "NetSideArea"));
     ctx.report("Quantities still describe the wall", kept.quantitiesCurrent);
+    ctx.report("Quantities still describe the duct", ifc.keptSets(ctx, DUCT).quantitiesCurrent);
   },
 });
 ```
@@ -370,16 +374,19 @@ Search phrases: fire rating from the IFC file, one imported IFC property, import
  * `quantitiesCurrent` says whether the kept quantities still describe the
  * wall: once it is edited or gets a new door, an IFC export leaves them out,
  * and the sizes in its property sets too. Renaming its level, or
- * changing its group, phase or construction stage, is no edit of it.
+ * changing its group, phase or construction stage, is no edit of it. Nor is
+ * coming in without a neighbour: the sheet's duct was joined to a piece too
+ * short to come in, and its quantities are still current.
  * On an empty model the wall isn't there, so the script reports that and stops. Makes no edits.
  */
 import { defineScript, ifc } from "@permitzip/bim-script";
 
 const WALL = "imp.showcase-ifc.2kEpT0dQX3x8vUa1Lr5wQe";
+const DUCT = "imp.showcase-left-out-joint.3lEfToUtDuCt0dQX3x8vUa";
 
 export default defineScript({
   kind: "layout",
-  reads: { ids: ["imp.showcase-ifc.2kEpT0dQX3x8vUa1Lr5wQe"] },
+  reads: { ids: ["imp.showcase-ifc.2kEpT0dQX3x8vUa1Lr5wQe", "imp.showcase-left-out-joint.3lEfToUtDuCt0dQX3x8vUa"] },
   parameters: {},
   run(ctx) {
     let kept;
@@ -395,6 +402,7 @@ export default defineScript({
     ctx.report("Transmission loss (a table)", ifc.keptValue(ctx, WALL, "Pset_FieldData", "TransmissionLoss"));
     ctx.report("Net side area", ifc.keptValue(ctx, WALL, "Qto_WallBaseQuantities", "NetSideArea"));
     ctx.report("Quantities still describe the wall", kept.quantitiesCurrent);
+    ctx.report("Quantities still describe the duct", ifc.keptSets(ctx, DUCT).quantitiesCurrent);
   },
 });
 ```

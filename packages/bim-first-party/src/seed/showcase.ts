@@ -413,6 +413,7 @@ import { showcaseDisciplineLabelsRoom, showcaseDisciplineLabelsSheet } from "./s
 import { showcaseSightlines } from "./showcase-sightlines";
 import { showcaseThermalShell, showcaseThermalShellSheet } from "./showcase-thermal-shell";
 import { showcaseKeptIfcDataSheet, showcaseKeptIfcWall } from "./showcase-kept-ifc-data";
+import { LEFT_OUT_JOINT_SYSTEM_ID, showcaseLeftOutJoint } from "./showcase-left-out-joint";
 import { showcaseIfcHoles, showcaseIfcHolesSheet } from "./showcase-ifc-holes";
 import { showcaseIfcRecordEvidenceSheet } from "./showcase-ifc-record-evidence";
 import { showcaseIfcWorkScheduleSheet } from "./showcase-ifc-work-schedule";
@@ -753,6 +754,8 @@ const STANDALONE_AIR_SYSTEMS = [
   ...ROOF_OPENINGS_SYSTEMS,
   // G-940's trial duct crossings.
   ...RISK_REPORT_SYSTEMS,
+  // G-912's imported duct.
+  LEFT_OUT_JOINT_SYSTEM_ID,
   // G-962's duct through a beam.
   FEEDBACK_LOG_SYSTEM,
   // G-465's two round return-air ducts near a beam and a supply duct.
@@ -11131,7 +11134,7 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseSightlines(m));
   // Sheet G-912: a partition brought in from an IFC file, landed as the importer lands it, keeping every property and
   // quantity set the file gave it; the sheet's table is read from the wall.
-  m = showcaseKeptIfcWall(m);
+  m = showcaseLeftOutJoint(showcaseKeptIfcWall(m));
   m = runCmds(m, showcaseKeptIfcDataSheet(m));
   // Sheet G-913: an architect's linked IFC as a script reads it: rooms by number and name on their own outline, and
   // walls, windows and doors with what the file states about the envelope.
