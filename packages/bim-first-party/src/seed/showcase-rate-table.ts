@@ -63,7 +63,7 @@ export function showcaseRateTableSheet(model: ModelState): Command[] {
         { runs: [{ text: "A PRICE LIST FROM A PASTED TABLE OF UNIT RATES   (FICTIONAL RATES)", bold: true }] },
         { runs: [{ text: "An estimator's table (code, item, measure, unit, rate, plus optional material/labor/equipment breakdown) read into a private price list. Every unit is checked against the measure it prices; LF, SF, CY and EA are read only through the caller's own spellings. A row it can't use is listed by row number and left out, never priced at zero." }] },
         { runs: [{ text: `${report.rows} rows read, ${report.accepted} accepted, ${report.rejected.length} rejected, ${report.rounded} rate rounded to whole cents, ${gaps.length} breakdown gap. Pinned as ${report.digest.slice(0, 23)}... Coverage of the campus model: ${priced.coverage.status} (${report.coverage?.matchedModelKeys ?? 0} of ${report.coverage?.modelKeys ?? 0} coded groups matched, ${unused.length} unused table row). Codes only; no amount is printed and nothing is stored in the model.` }] },
-        { runs: [{ text: "Run rate-table-pricing to pin this price and remove the 03 30 00 concrete rate. The audit names the missing code and withholds the change because the work is unchanged." }] },
+        { runs: [{ text: "Run rate-table-pricing to audit a missing concrete rate. For door D104 on A-103, load the construction-cost example JSON in Add estimate. Rates stay in your tab." }] },
       ],
     },
     {

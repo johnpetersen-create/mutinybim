@@ -8,11 +8,14 @@
  * the old tree (imports missing; `builtinCalcRegistry().run` answered
  * `No calc "mech.pressurization"`).
  */
-import type { Space } from "@permitzip/bim-kernel";
+import { asElementId, DEFAULT_SETTINGS, renderFieldBlock, type PartTypeDefinition, type Space } from "@permitzip/bim-kernel";
+import { DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
 import { spaceUseCatalog, spaceUsePressureTarget } from "@permitzip/bim-library";
 import { builtinCalcRegistry } from "@permitzip/bim-calc";
-import { makeupAirHeatCalc, netCfm, pressurizationCalc, pressurizationOf } from "../src";
-import { KITCHEN_EXHAUST_FAN, PressurizationBuilding, sampleGrill, withTargets } from "../../bim-kernel/__tests__/m1-fixtures";
+import { makeupAirHeatCalc, netCfm, pressurizationCalc, pressurizationOf, signedContributorCfm } from "../src";
+import { PRESSURIZATION_FIELDS } from "../src/fields/pressurization";
+import { balanceRules } from "../src/lint/balance";
+import { KITCHEN_EXHAUST_FAN, MAKEUP_AIR_UNIT, PressurizationBuilding, sampleGrill, withTargets } from "../../bim-kernel/__tests__/m1-fixtures";
 
 const catalog = spaceUseCatalog().catalog;
 const fromLibrary = (space: Space) => (space.use && space.use.libraryId === catalog.libraryId ? spaceUsePressureTarget(catalog, space.use.useId) : null);
@@ -124,5 +127,171 @@ describe("mech.pressurization", () => {
   it("needs a model", () => {
     const r = builtinCalcRegistry().run({ calc: "mech.pressurization", inputs: {} });
     expect(r.ok).toBe(false);
+  });
+});
+
+/**
+ * A heat-recovery unit moves two streams: outdoor air in and exhaust out. Each
+ * test here fails when a part counts for one stream only (730 in and 910 out
+ * read −910).
+ */
+describe("a unit with two air streams", () => {
+  type Duct = "outside_air" | "exhaust_air" | "supply_air" | "return_air";
+  const cfm = (name: string): PartTypeDefinition["instanceParams"][number] => ({ name, label: name, kind: "number", unit: "cfm" });
+  const duct = (systemKind: Duct, i: number): PartTypeDefinition["connectors"][number] => ({ id: systemKind, label: systemKind, domain: "duct", systemKind, position: [i * 300, 0, 0], direction: [0, 0, -1], shape: "round", diameter: 250 });
+  const unit = (params: readonly string[], ducts: readonly Duct[]): PartTypeDefinition => ({
+    ...KITCHEN_EXHAUST_FAN,
+    familyName: "Heat-recovery unit",
+    typeName: `${params.join(" ")} / ${ducts.join(" ")}`,
+    instanceParams: [...params.map(cfm), { name: "serves_zone", label: "Serves zone", kind: "text" }],
+    connectors: ducts.map(duct),
+  });
+  const HRU = unit(["outdoor_air_cfm", "exhaust_cfm"], ["outside_air", "exhaust_air", "supply_air"]);
+  const FAN = unit(["exhaust_cfm"], ["exhaust_air"]);
+  const INTAKE = unit(["outdoor_air_cfm"], ["return_air", "supply_air"]);
+  const one = (definition: PartTypeDefinition, values: Record<string, number | string>) => {
+    const b = new PressurizationBuilding();
+    b.place("hru", "hru-type", definition, "HRU-1", values);
+    return b;
+  };
+  const streams = (b: PressurizationBuilding) => pressurizationOf(b.head.elements).contributors.map((c) => [c.label, c.role, c.side, c.value === null ? null : Math.round(signedContributorCfm(c) ?? 0)]);
+  const net = (b: PressurizationBuilding) => netCfm(pressurizationOf(b.head.elements).building);
+
+  it("730 cfm in and 910 cfm out is −180, the same as two separate units moving that air", () => {
+    const both = one(HRU, { outdoor_air_cfm: 730, exhaust_cfm: 910 });
+    expect(streams(both)).toEqual([["HRU-1", "outdoor_air", "in", 730], ["HRU-1", "exhaust", "out", -910]]);
+    expect(net(both)).toBeCloseTo(-180);
+
+    const two = new PressurizationBuilding();
+    two.place("oa", "oa-type", INTAKE, "OA-1", { outdoor_air_cfm: 730 });
+    two.place("ef", "ef-type", FAN, "EF-1", { exhaust_cfm: 910 });
+    expect(net(two)).toBeCloseTo(-180);
+  });
+
+  it.each<readonly [string, readonly Duct[]]>([
+    ["no ducts drawn", []],
+    ["exhaust ducts only", ["exhaust_air"]],
+    ["return, outdoor, supply and exhaust ducts", ["return_air", "outside_air", "supply_air", "exhaust_air"]],
+  ])("counts both whatever is drawn: %s", (_, ducts) => {
+    expect(net(one(unit(["outdoor_air_cfm", "exhaust_cfm"], ducts), { outdoor_air_cfm: 730, exhaust_cfm: 910 }))).toBeCloseTo(-180);
+  });
+
+  it("counts an exhaust airflow stated on the unit's exhaust collars beside its outdoor air", () => {
+    const definition: PartTypeDefinition = { ...unit(["outdoor_air_cfm"], []), connectors: [{ ...duct("exhaust_air", 0), flow: 910 }] };
+    expect(streams(one(definition, { outdoor_air_cfm: 730 }))).toEqual([["HRU-1", "outdoor_air", "in", 730], ["HRU-1", "exhaust", "out", -910]]);
+  });
+
+  it("reads both physical streams even when neither has a parameter on the unit", () => {
+    const paired = unit([], ["outside_air", "supply_air", "return_air", "exhaust_air"]);
+    const withRatings = (intake?: number): PartTypeDefinition => ({
+      ...paired,
+      connectors: paired.connectors.map((c) => ({
+        ...c, flow: c.systemKind === "outside_air" ? intake : c.systemKind === "exhaust_air" ? 910 : 2000,
+      })),
+    });
+    expect(net(one(withRatings(730), {}))).toBeCloseTo(-180);
+    expect(net(one(withRatings(0), {}))).toBeCloseTo(-910);
+    expect(net(one(withRatings(), {}))).toBeNull();
+    const override = { ...withRatings(730), instanceParams: [cfm("outdoor_cfm"), cfm("exhaust_cfm")] };
+    expect(net(one(override, { outdoor_cfm: 0, exhaust_cfm: 150 }))).toBeCloseTo(-150);
+  });
+
+  it("reads the rated exhaust collar of a unit with all four ducts, and no other collar", () => {
+    const four = (flows: Partial<Record<Duct, number>>, ducts: readonly Duct[] = ["outside_air", "return_air", "supply_air", "exhaust_air"]): PartTypeDefinition => {
+      const definition = unit(["outdoor_air_cfm"], ducts);
+      return { ...definition, connectors: definition.connectors.map((c) => ({ ...c, ...(flows[c.systemKind as Duct] !== undefined ? { flow: flows[c.systemKind as Duct] } : {}) })) };
+    };
+    const rated = one(four({ exhaust_air: 910 }), { outdoor_air_cfm: 730 });
+    expect(streams(rated)).toEqual([["HRU-1", "outdoor_air", "in", 730], ["HRU-1", "exhaust", "out", -910]]);
+    expect(net(rated)).toBeCloseTo(-180);
+    // A rated 0 is an answer. A flow on the return or supply collar isn't exhaust, and doesn't say that none leaves at the exhaust collar.
+    expect(net(one(four({ exhaust_air: 0 }), { outdoor_air_cfm: 730 }))).toBeCloseTo(730);
+    const unrated = one(four({ return_air: 910, supply_air: 730 }), { outdoor_air_cfm: 730 });
+    expect(streams(unrated)).toEqual([["HRU-1", "outdoor_air", "in", 730], ["HRU-1", "exhaust", "out", null]]);
+    expect(net(unrated)).toBeNull();
+    expect(pressurizationOf(unrated.head.elements).building.text).toMatch(/don't say how much air leaves.*exhaust_cfm, 0 if none leaves/);
+    // With no exhaust collar there is one stream, and a typed 0 settles it.
+    expect(net(one(four({}, ["outside_air", "return_air", "supply_air"]), { outdoor_air_cfm: 730 }))).toBeCloseTo(730);
+    expect(net(one(unit(["outdoor_air_cfm", "exhaust_cfm"], ["outside_air", "return_air", "supply_air", "exhaust_air"]), { outdoor_air_cfm: 730, exhaust_cfm: 0 }))).toBeCloseTo(730);
+    // The same air in at one exhaust collar and out at the other counts once.
+    const both = four({ exhaust_air: 910 }, ["outside_air", "exhaust_air", "supply_air", "exhaust_air"]);
+    const collars = (more: (i: number) => Partial<PartTypeDefinition["connectors"][number]>) => one({ ...both, connectors: both.connectors.map((c, i) => ({ ...c, id: `${c.id}-${i}`, ...(c.systemKind === "exhaust_air" ? more(i) : {}) })) }, { outdoor_air_cfm: 730 });
+    const inFrom = 1, outTo = 3;
+    expect(net(collars((i) => ({ flowDirection: i === inFrom ? "in" : "out" })))).toBeCloseTo(-180);
+    // Rated only where the air comes in.
+    expect(net(collars((i) => ({ flowDirection: i === inFrom ? "in" : "out", ...(i === outTo ? { flow: undefined } : {}) })))).toBeCloseTo(-180);
+    // Two that leave add up: 730 − (500 + 410).
+    expect(net(collars((i) => ({ flowDirection: "out", flow: i === inFrom ? 500 : 410 })))).toBeCloseTo(-180);
+    // Two that don't say which way they flow could be one stream or two, rated or not, and one that leaves with no rating leaves a gap: no net, and it says what to give.
+    for (const open of [collars(() => ({})), collars((i) => (i === outTo ? { flow: undefined } : {})), collars((i) => ({ flowDirection: "out", ...(i === outTo ? { flow: undefined } : {}) }))]) {
+      expect(net(open)).toBeNull();
+      expect(pressurizationOf(open.head.elements).contributors.find((c) => c.role === "exhaust")?.missing).toMatch(/don't say how much air leaves.*exhaust_cfm/);
+    }
+    // A box with no outside air collar keeps a zone's share, whatever is rated on it.
+    expect(streams(one(four({ exhaust_air: 910 }, ["supply_air", "exhaust_air"]), { outdoor_air_cfm: 730 }))).toEqual([]);
+  });
+
+  it("gives no net when another exhaust collar doesn't say which way it flows", () => {
+    const rated = (more: Partial<PartTypeDefinition["connectors"][number]>): PartTypeDefinition => ({
+      ...unit(["outdoor_air_cfm"], []),
+      connectors: [duct("outside_air", 0), { ...duct("exhaust_air", 1), id: "ea-a", flow: 500, flowDirection: "out" }, { ...duct("exhaust_air", 2), id: "ea-b", ...more }],
+    });
+    expect(net(one(rated({}), { outdoor_air_cfm: 730 }))).toBeNull();
+    expect(net(one(rated({ flowDirection: "in" }), { outdoor_air_cfm: 730 }))).toBeCloseTo(230);
+  });
+  it("controls: one stated stream counts once, and a box with only a zone's share of outdoor air counts for nothing", () => {
+    expect(streams(one(FAN, { exhaust_cfm: 910 }))).toEqual([["HRU-1", "exhaust", "out", -910]]);
+    expect(streams(one(INTAKE, { outdoor_air_cfm: 730 }))).toEqual([["HRU-1", "outdoor_air", "in", 730]]);
+    expect(streams(one(unit(["outdoor_air_cfm"], ["supply_air"]), { outdoor_air_cfm: 730 }))).toEqual([]);
+  });
+
+  it("doesn't count a box's share of outdoor air because its exhaust is typed as 0", () => {
+    const box = unit(["outdoor_air_cfm", "exhaust_cfm"], ["supply_air"]);
+    expect(net(one(box, { outdoor_air_cfm: 730, exhaust_cfm: 0 }))).toBeCloseTo(0);
+    // With outdoor ducts of its own, or real exhaust, that air does come from outside.
+    expect(net(one(HRU, { outdoor_air_cfm: 730, exhaust_cfm: 0 }))).toBeCloseTo(730);
+    expect(net(one(box, { outdoor_air_cfm: 730, exhaust_cfm: 910 }))).toBeCloseTo(-180);
+  });
+
+  it("gives no net while either stream is blank, and names the blank one", () => {
+    const text = (values: Record<string, number>) => pressurizationOf(one(HRU, values).head.elements).building.text;
+    expect(text({ exhaust_cfm: 910 })).toBe("No net yet: HRU-1 has no outdoor airflow (outdoor_air_cfm). Type it in Properties.");
+    expect(text({ outdoor_air_cfm: 730 })).toBe("No net yet: HRU-1 has no exhaust airflow (exhaust_cfm). Type it in Properties.");
+  });
+
+  it("counts makeup air and exhaust on one unit, and its makeup air load once", () => {
+    const definition: PartTypeDefinition = { ...MAKEUP_AIR_UNIT, instanceParams: [...MAKEUP_AIR_UNIT.instanceParams, cfm("exhaust_cfm")] };
+    const b = one(definition, { makeup_air_cfm: 730, exhaust_cfm: 910, makeup_air_tempering: "untempered", tempering_from_temp: 40, tempering_to_temp: 70 });
+    expect(streams(b)).toEqual([["HRU-1", "makeup_air", "in", 730], ["HRU-1", "exhaust", "out", -910]]);
+    expect(pressurizationOf(b.head.elements).heat.map((h) => h.mark)).toEqual(["HRU-1"]);
+  });
+
+  it("the zone, calculation, sheet table and equipment field show both streams", () => {
+    const b = new PressurizationBuilding();
+    b.ok({ type: "create_zone", zoneId: "z", name: "Office", purpose: "thermal" });
+    b.place("hru", "hru-type", HRU, "HRU-1", { outdoor_air_cfm: 730, exhaust_cfm: 910, serves_zone: "Office" });
+    const zone = pressurizationOf(b.head.elements).zones[0];
+    expect(zone && netCfm(zone)).toBeCloseTo(-180);
+    const r = builtinCalcRegistry().run({ calc: "mech.pressurization", inputs: {}, model: b.head });
+    if (!r.ok) throw new Error(r.reason);
+    const value = (key: string) => r.run.values.find((v) => v.key === key)?.value;
+    expect([value("building_net_cfm"), value("building_exhaust_cfm"), value("building_outdoor_cfm")]).toEqual([-180, 910, 730]);
+    const table = renderFieldBlock({ ...b.head, settings: DEFAULT_SETTINGS }, { template: "", table: { kind: "pressurization", scope: { kind: "zone", zoneId: asElementId("z") } } });
+    expect(table.text.split("\n").slice(1, 3)).toEqual(["HRU-1 | Outdoor air | Office | +730", "HRU-1 | Exhaust | Office | −910"]);
+    const field = PRESSURIZATION_FIELDS.find((f) => f.path === "pressurization.role");
+    expect(field?.read?.(b.el("hru"), { elements: b.head.elements })).toBe("Outdoor air, exhaust");
+  });
+
+  it("the model checks name the unit once and every airflow it lacks", () => {
+    const findings = (values: Record<string, number>) => {
+      const e = new LintEngine(balanceRules);
+      e.build(one(HRU, values).head, []);
+      return e.check({ config: { ...DEFAULT_LINT_CONFIG, ruleset: "default" } });
+    };
+    expect(findings({ outdoor_air_cfm: 730, exhaust_cfm: 910 })).toMatchObject([
+      { rule: "building-pressure-off-target", elementIds: ["hru"], message: "Building is negative by 180 cfm (target positive): HRU-1 +730; HRU-1 −910" },
+    ]);
+    expect(findings({ exhaust_cfm: 910 })).toMatchObject([{ rule: "pressurization-airflow-missing", elementIds: ["hru"], fix: { hint: "set outdoor_air_cfm on HRU-1" } }]);
+    expect(findings({})).toMatchObject([{ rule: "pressurization-airflow-missing", elementIds: ["hru"], fix: { hint: "set outdoor_air_cfm and exhaust_cfm on HRU-1" } }]);
   });
 });

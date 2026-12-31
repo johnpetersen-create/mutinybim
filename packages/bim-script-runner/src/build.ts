@@ -54,15 +54,26 @@ function optInPlugin(carried: readonly OptInAddOn[], resolveDir: string): Plugin
 const LOOKUP_IMPORTS: ReadonlySet<string> = new Set(["@permitzip/bim-kernel/lookup", "@permitzip/bim-kernel/packs", "@permitzip/bim-script/lookup"]);
 
 /** Gives a lookup's program the catalog in place of the kernel, bim-calc and the library (`reference-source.ts`), and refuses any other way to load them. */
-export const prebuiltReferencePlugin: Plugin = {
-  name: "mutinybim-prebuilt-reference",
-  setup(b) {
-    b.onLoad({ filter: /[\\/]bim-script[\\/]src[\\/]reference-source\.ts$/ }, ({ path }) => ({ contents: 'export * from "./reference-source.prebuilt";', loader: "ts", resolveDir: dirname(path) }));
-    b.onResolve({ filter: /^@permitzip\// }, ({ path, importer }) => (LOOKUP_IMPORTS.has(path) ? undefined : {
-      errors: [{ text: `${importer} imports ${path}, which every script-reference lookup would then load. Read the value in packages/bim-script/src/reference-source.ts and carry it in lookup-catalog.ts.` }],
-    }));
-  },
-};
+export function makePrebuiltReferencePlugin(catalogJson?: string): Plugin {
+  return {
+    name: "mutinybim-prebuilt-reference",
+    setup(b) {
+      b.onLoad({ filter: /[\\/]bim-script[\\/]src[\\/]reference-source\.ts$/ }, ({ path }) => ({
+        contents: catalogJson === undefined
+          ? 'export * from "./reference-source.prebuilt";'
+          : `import { catalogSource, type LookupCatalog } from "./lookup-catalog";\nexport const PREBUILT_LOOKUP_CATALOG: LookupCatalog = JSON.parse(${JSON.stringify(catalogJson)});\nexport const REFERENCE_SOURCE = catalogSource(PREBUILT_LOOKUP_CATALOG);`,
+        loader: "ts",
+        resolveDir: dirname(path),
+      }));
+      b.onResolve({ filter: /^@permitzip\// }, ({ path, importer }) => (LOOKUP_IMPORTS.has(path) ? undefined : {
+        errors: [{ text: `${importer} imports ${path}, which every script-reference lookup would then load. Read the value in packages/bim-script/src/reference-source.ts and carry it in lookup-catalog.ts.` }],
+      }));
+    },
+  };
+}
+
+/** Gives a lookup's program the catalog in place of the kernel, bim-calc and the library (`reference-source.ts`), and refuses any other way to load them. */
+export const prebuiltReferencePlugin: Plugin = makePrebuiltReferencePlugin();
 
 type Common = Parameters<typeof build>[0];
 
@@ -306,7 +317,7 @@ export async function buildScriptRunner(outDir: string, repoRoot = process.cwd()
     writeFileSync(child + ".bundle", `//${scripts.length}\n${scripts}`);
     const catalog = (await ask(SCRIPT_RUNNER_CAPS.memoryMb, "--catalog")).toString("utf8").split("\n").findLast((line) => line.startsWith(CATALOG_LINE));
     if (!catalog) throw new Error("The script machine didn't write its lookup catalog.");
-    const lookups = await program(join(dirname(entries.child), "lookup-child.ts"), { plugins: [prebuiltReferencePlugin], define: { ...childCommon.define, LOOKUP_CATALOG: catalog.slice(CATALOG_LINE.length) } });
+    const lookups = await program(join(dirname(entries.child), "lookup-child.ts"), { plugins: [makePrebuiltReferencePlugin(catalog.slice(CATALOG_LINE.length))], define: childCommon.define });
     writeFileSync(child + ".bundle", `//${scripts.length}\n${scripts}${lookups}`);
     // Each with its own heap cap: on some Node versions the cap decides whether V8 takes the code.
     writeFileSync(child + ".cache", Buffer.concat([await ask(SCRIPT_RUNNER_CAPS.memoryMb, "--warm-cache"), await ask(LOOKUP_MEMORY_MB, "--warm-cache", "--discovery")]));

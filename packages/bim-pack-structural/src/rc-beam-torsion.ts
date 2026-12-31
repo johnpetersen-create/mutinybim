@@ -19,7 +19,8 @@ import { RC_BEAM_TORSION_REFERENCES } from "./rc-beam-torsion-references";
  *
  * Covers:
  * - Gross area Acp and outer perimeter pcp with automatic ACI 318-19 §9.2.4.4
- *   overhanging flange projection cap <= min(h - hf, 4*hf).
+ *   overhanging flange projection cap <= min(h - hf, 4*hf), and the flange left
+ *   out where it would lower Acp^2/pcp.
  * - Closed stirrup centerline geometry (x1, y1, Aoh, ph, Ao = 0.85*Aoh per §22.7.6.1.1).
  * - Material caps: sqrt(f'c) <= 100 psi (§22.7.2.1), fyt & fyl <= 60,000 psi
  *   (Table 20.2.2.4(a)), strut angle theta in [30°, 60°] (§22.7.6.1.2).
@@ -36,7 +37,7 @@ import { RC_BEAM_TORSION_REFERENCES } from "./rc-beam-torsion-references";
 export { RC_BEAM_TORSION_CALC_ID, RC_BEAM_TORSION_CALC_VERSION } from "./rc-beam-torsion-id";
 
 export const RC_BEAM_TORSION_INPUTS_NOTE =
-  "Inputs taken as given: concrete strength f'c, steel yield strengths fyt/fyl, section geometry, reinforcement, and factored shear/torsion demands Vu/Tu are supplied by the engineer. Four hand-worked synthetic reference cases are pinned to v1.0.0.";
+  "Inputs taken as given: concrete strength f'c, steel yield strengths fyt/fyl, section geometry, reinforcement, and factored shear/torsion demands Vu/Tu are supplied by the engineer. Four hand-worked synthetic reference cases are pinned to this version.";
 
 export const RC_BEAM_TORSION_SCOPE_NOTE =
   "Nonprestressed solid rectangular or flanged L/T-spandrel beam with Nu = 0 (closed stirrup cage enclosed within the beam web). Outside this check: hollow/box sections (§22.7.7.1(b)), axial tension/compression modifiers on Tth/Tcr/Vc, flexural tension steel combined with longitudinal torsion steel (add Al to flexural As separately per §9.5.4.3), bar anchorage/hook detailing (§9.7.6.3.2), and seismic Chapter 18 detailing.";
@@ -167,6 +168,7 @@ export interface RcBeamTorsionResult {
   readonly effective_flange_overhang_in: number;
   readonly flange_overhang_limit_in: number | null;
   readonly flange_overhang_capped: boolean;
+  readonly flange_neglected: boolean;
   readonly a_cp_in2: number;
   readonly p_cp_in: number;
   readonly x1_in: number;
@@ -234,7 +236,7 @@ export interface RcBeamTorsionResult {
   readonly material_source: string;
 }
 
-const CITE_OVERHANG = aci("9.2.4.4", "effective overhanging flange width <= min(h - hf, 4*hf) for monolithic beams");
+const CITE_OVERHANG = aci("9.2.4.4", "overhanging flange width for torsion <= min(h - hf, 4*hf), and flanges neglected where they lower Acp^2/pcp");
 const CITE_PHI = aci("Table 21.2.1", "strength reduction factor phi = 0.75 for shear and torsion");
 const CITE_SQRT_FC = aci("22.7.2.1", "sqrt(f'c) upper limit of 100 psi for torsion calculations");
 const CITE_FY_CAP = aci("Table 20.2.2.4(a)", "maximum design yield strength 60,000 psi for torsional reinforcement");
@@ -263,29 +265,46 @@ const CITE_GIVEN: CalcCitation = {
 
 const MAX_AL_PERIMETER_SPACING_IN = 12;
 
+/** Geometry for the §9.2.4.4 comparison and the downstream torsion check. */
+function torsionSection(i: RcBeamTorsionParsed) {
+  const { web_width_in: bw, total_depth_in: h, flange_width_in: width, flange_thickness_in: thickness } = i;
+  const hasFlange = width !== undefined && thickness !== undefined;
+  const flangeSides = hasFlange ? i.flange_sides : 0;
+  const hf = thickness ?? 0;
+  const flangeOverhangLimit = hasFlange ? Math.min(h - hf, 4 * hf) : null;
+  const cappedOverhang = Math.min(width ?? 0, flangeOverhangLimit ?? 0);
+  const section = (projection: number) => {
+    const aCp = bw * h + projection * hf;
+    const pCp = 2 * (bw + h + projection);
+    return { aCp, pCp, ratio: aCp * aCp / pCp };
+  };
+  const web = section(0);
+  const flanged = section(flangeSides * cappedOverhang);
+  // Compare the whole capped section, never a single side of a T. Retain ties
+  // including numerical roundoff at the equality boundary.
+  const flangeNeglected = hasFlange && web.ratio - flanged.ratio > 8 * Number.EPSILON * web.ratio;
+  return {
+    hasFlange, flangeSides, hf, flangeOverhangLimit, flangeNeglected,
+    effectiveFlangeOverhang: flangeNeglected ? 0 : cappedOverhang,
+    flangeOverhangCapped: hasFlange && !flangeNeglected && width > cappedOverhang + 1e-9,
+    web, flanged, governing: flangeNeglected ? web : flanged,
+  };
+}
+
 /** Pure ACI 318-19 §22.7 reinforced concrete beam combined torsion and shear solver. */
 export function evaluateRcBeamTorsion(i: RcBeamTorsionParsed): RcBeamTorsionResult {
+  return solveTorsion(i, torsionSection(i));
+}
+
+function solveTorsion(i: RcBeamTorsionParsed, section: ReturnType<typeof torsionSection>): RcBeamTorsionResult {
   const bw = i.web_width_in;
   const h = i.total_depth_in;
   const d = i.effective_depth_in;
   const cover = i.clear_cover_in;
   const ds = i.stirrup_bar_dia_in;
-
-  const hasFlange = i.flange_width_in !== undefined && i.flange_thickness_in !== undefined;
-  const flangeSides = hasFlange ? i.flange_sides : 0;
-  const hf = hasFlange ? (i.flange_thickness_in as number) : 0;
-  const flangeOverhangLimit = hasFlange ? Math.min(h - hf, 4 * hf) : null;
-  const effectiveFlangeOverhang = hasFlange ? Math.min(i.flange_width_in as number, flangeOverhangLimit as number) : 0;
-  const flangeOverhangCapped = hasFlange && (i.flange_width_in as number) > (flangeOverhangLimit as number) + 1e-9;
-
-  const sectionType: "rectangular" | "l_spandrel" | "t_beam" = !hasFlange
-    ? "rectangular"
-    : flangeSides === 1
-      ? "l_spandrel"
-      : "t_beam";
-
-  const aCp = bw * h + flangeSides * effectiveFlangeOverhang * hf;
-  const pCp = 2 * (bw + h) + 2 * flangeSides * effectiveFlangeOverhang;
+  const { hasFlange, flangeSides, hf, flangeOverhangLimit, flangeNeglected, effectiveFlangeOverhang, flangeOverhangCapped } = section;
+  const sectionType = !hasFlange ? "rectangular" : flangeSides === 1 ? "l_spandrel" : "t_beam";
+  const { aCp, pCp } = section.governing;
 
   const x1 = bw - 2 * (cover + ds / 2);
   const y1 = h - 2 * (cover + ds / 2);
@@ -439,6 +458,7 @@ export function evaluateRcBeamTorsion(i: RcBeamTorsionParsed): RcBeamTorsionResu
     effective_flange_overhang_in: effectiveFlangeOverhang,
     flange_overhang_limit_in: flangeOverhangLimit,
     flange_overhang_capped: flangeOverhangCapped,
+    flange_neglected: flangeNeglected,
     a_cp_in2: aCp,
     p_cp_in: pCp,
     x1_in: x1,
@@ -510,12 +530,14 @@ export function evaluateRcBeamTorsion(i: RcBeamTorsionParsed): RcBeamTorsionResu
 type Output = CalcOutput<RcBeamTorsionResult>;
 
 export function runRcBeamTorsion(i: RcBeamTorsionParsed): Output {
-  const r = evaluateRcBeamTorsion(i);
+  const section = torsionSection(i);
+  const r = solveTorsion(i, section);
 
   const values: CalcValueRow[] = [
     { key: "gross_area_acp", label: "Gross concrete area Acp", value: roundTo(r.a_cp_in2, 2), unit: "in2", cite: r.flange_sides > 0 ? [CITE_GIVEN, CITE_OVERHANG] : [CITE_GIVEN] },
     { key: "outer_perimeter_pcp", label: "Outer concrete perimeter pcp", value: roundTo(r.p_cp_in, 2), unit: "in", cite: r.flange_sides > 0 ? [CITE_GIVEN, CITE_OVERHANG] : [CITE_GIVEN] },
     { key: "effective_flange_overhang", label: "Effective flange overhang per side", value: roundTo(r.effective_flange_overhang_in, 2), unit: "in", cite: [CITE_OVERHANG] },
+    { key: "flange_neglected", label: "Flange left out of Acp and pcp", value: r.flange_neglected, unit: null, cite: [CITE_OVERHANG] },
     { key: "stirrup_width_x", label: "Closed stirrup centerline width x1", value: roundTo(r.x1_in, 3), unit: "in", cite: [CITE_TUBE] },
     { key: "stirrup_depth_y", label: "Closed stirrup centerline depth y1", value: roundTo(r.y1_in, 3), unit: "in", cite: [CITE_TUBE] },
     { key: "enclosed_area_aoh", label: "Area enclosed by stirrup centerline Aoh", value: roundTo(r.a_oh_in2, 2), unit: "in2", cite: [CITE_TUBE] },
@@ -555,8 +577,9 @@ export function runRcBeamTorsion(i: RcBeamTorsionParsed): Output {
     { key: "status", label: "Governing torsion & shear check status", value: r.status, unit: null, cite: [CITE_CRUSHING, CITE_TUBE, CITE_AL_MIN, CITE_SMAX_TORSION] },
   ];
 
-  const flangeDesc =
-    r.flange_sides > 0
+  const flangeDesc = r.flange_neglected
+    ? ` (flange ${r.flange_thickness_in} in thick left out: it would lower Acp^2/pcp)`
+    : r.flange_sides > 0
       ? ` + ${r.flange_sides} overhanging flange(s) of eff. projection ${roundTo(r.effective_flange_overhang_in, 2)} in x ${r.flange_thickness_in} in (limit ${roundTo(r.flange_overhang_limit_in ?? 0, 2)} in)`
       : " (rectangular)";
 
@@ -635,6 +658,18 @@ export function runRcBeamTorsion(i: RcBeamTorsionParsed): Output {
       cite: [CITE_NEGLECT, CITE_TTH],
     });
   }
+  if (r.flange_neglected) {
+    const withFlange = roundTo(section.flanged.ratio, 1);
+    const web = roundTo(section.web.ratio, 1);
+    const comparison = withFlange === web
+      ? `both values round to ${web} in3, but the flange lowers Acp^2/pcp before rounding`
+      : `with it, Acp^2/pcp would be ${withFlange} in3, below ${web} in3 for the web alone`;
+    issues.push({
+      severity: "info",
+      message: `Flange left out (ACI 318-19 9.2.4.4): ${comparison}. Torsion is checked on the web alone.`,
+      cite: [CITE_OVERHANG],
+    });
+  }
   if (r.flange_overhang_capped) {
     issues.push({
       severity: "info",
@@ -691,7 +726,7 @@ export const RC_BEAM_TORSION_CALC = defineCalc({
   domain: "struct",
   title: "ACI 318-19 RC beam combined torsion & shear",
   summary:
-    "Reinforced concrete rectangular and flanged L/T-spandrel beam combined torsion and shear per ACI 318-19 §22.7, §9.5.4, §9.6.4, §9.7.5, and §9.7.6.3: threshold torsion Tth, cracking torsion Tcr, compatibility vs equilibrium torsion redistribution, solid-section crushing interaction, thin-walled tube closed transverse stirrups (At/s + Av/(2s)), smax, and longitudinal torsional steel Al.",
+    "Reinforced concrete rectangular and flanged L/T-spandrel beam combined torsion and shear per ACI 318-19 §22.7, §9.5.4, §9.6.4, §9.7.5, and §9.7.6.3: §9.2.4.4 flanges (capped, or left out where they lower Acp^2/pcp), threshold torsion Tth, cracking torsion Tcr, compatibility vs equilibrium torsion redistribution, solid-section crushing interaction, thin-walled tube closed transverse stirrups (At/s + Av/(2s)), smax, and longitudinal torsional steel Al.",
   codeFamily: null,
   needsModel: false,
   input: rcBeamTorsionInputSchema,

@@ -6,11 +6,11 @@
  * can't frame the same floor, and a guest gets the drawn steel and no more.
  */
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
-import { commandSchema, executeCommand, lineJoinsOf, playCopy, sheetProof, signedPolygonArea, withUpgradePolicy, type BimElement, type Command, type ModelState } from "@permitzip/bim-kernel";
+import { buildSheetSceneFor, commandSchema, executeCommand, lineJoinsOf, playCopy, sheetProof, signedPolygonArea, withUpgradePolicy, type BimElement, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
-import { cfsDeckOf, cfsDeckValues, type CfsFloorSettingsInput } from "@permitzip/bim-pack-structural";
+import { cfsDeckOf, cfsDeckValues, cfsKeptSearch, compareCfsFraming, readCfsDeckSettings, type CfsFloorSettingsInput } from "@permitzip/bim-pack-structural";
 import { blocksOver, GUEST_STUDY, guestStudy } from "../testing/showcase";
-import { STEEL_DECKS, STEEL_DECKS_GROUP, STEEL_DECK_SETTINGS, STEEL_DECK_SHEETS, STEEL_TRUSSES } from "../src/seed/showcase-steel-decks";
+import { STEEL_DECK_CHOICES, STEEL_DECKS, STEEL_DECKS_GROUP, STEEL_DECK_SETTINGS, STEEL_DECK_SHEETS, STEEL_TRUSSES } from "../src/seed/showcase-steel-decks";
 
 const model = guestStudy("showcase-s635", STEEL_DECKS_GROUP);
 type Key = keyof typeof STEEL_DECKS;
@@ -81,6 +81,23 @@ describe("Showcase S-634 to S-638, S-640 and S-656", () => {
     expect(set({ bracing: { ...input.design!.bracing!, holds: { ...input.design!.bracing!.holds!, anchorLb: 1 } } }).engineering).toBe("over");
   });
 
+  it.each(["rect", "gable"] as const)("the choices kept on the %s are compared again from the model, and what it has is the lightest that passes", (key) => {
+    const was = readCfsDeckSettings(el(model, STEEL_DECKS[key].set)).settings;
+    const r = withModelStatePacks(model, () => compareCfsFraming(model.elements, el(model, STEEL_DECKS[key].set), cfsKeptSearch(el(model, STEEL_DECKS[key].set)).kept!.search, "imperial"));
+    if ("refused" in r) throw new Error(r.refused);
+    expect(r).toMatchObject({ outcome: "keep", stops: [], current: { standing: "feasible" } });
+    // Everything lighter was checked, and each says why it doesn't pass.
+    const lighter = r.candidates.filter((c) => c.amounts.weightLb! < r.current.amounts.weightLb! - 0.01);
+    expect(lighter.length).toBeGreaterThan(0);
+    for (const c of lighter) { expect(c.standing).not.toBe("feasible"); expect(c.reasons.length).toBeGreaterThan(0); }
+    // Comparing changed nothing.
+    expect(readCfsDeckSettings(el(model, STEEL_DECKS[key].set)).settings).toEqual(was);
+    const sheet = STEEL_DECK_SHEETS[key];
+    const drawn = JSON.stringify(withModelStatePacks(model, () => buildSheetSceneFor(model, sheet, { projectName: "Showcase" }))).toUpperCase();
+    const words = [...drawn.matchAll(/"TEXT":"([^"]*)"/g)].map((m) => m[1]).join(" ");
+    for (const said of ["AS FIRST DRAWN", "IN THE MODEL", "FAILS", STEEL_DECK_CHOICES[key]!.first![key === "rect" ? "joist" : "rafter"] as string]) expect(words).toContain(said);
+  });
+
   it("raises no error in the model check", () => {
     expect(lint(model).filter((f) => f.severity === "error").map((f) => `${f.rule}: ${f.message}`)).toEqual([]);
   });
@@ -122,7 +139,7 @@ describe("Showcase S-634 to S-638, S-640 and S-656", () => {
     expect(steel(m, "rect")).not.toEqual(steel(model, "rect"));
     for (const k of KEYS) expect(steel(guest, k)).toEqual(steel(m, k));
     const sets = JSON.stringify(KEYS.map((k) => el(guest, STEEL_DECKS[k].set)));
-    expect(sets).not.toMatch(/SECRET|Synthetic|fyKsi|fuKsi|Psf|availableLb|upliftLb|loadSource|G60|strengthLb|membersPerAnchor|stiffener|350S162-97/);
+    expect(sets).not.toMatch(/SECRET|Synthetic|fyKsi|fuKsi|Psf|availableLb|upliftLb|loadSource|G60|strengthLb|membersPerAnchor|stiffener|350S162-97|cfs_search|carries/);
     expect(JSON.stringify(guest)).not.toMatch(/SECRET/);
   });
 

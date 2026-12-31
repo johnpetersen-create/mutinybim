@@ -58,7 +58,7 @@ export { isSiteSlabName, mountingOf, type Mounting } from "./rules/packs/placeme
 export { voidBase } from "./geometry/wall-cuts";
 export { wallCrossing, isAccessoryOfOpening, solidInWallOpening, type MissedWallOpening, type WallOpeningMatch } from "./rules/packs/coordination";
 export { castInHost, inBoreOf, seatOf, type SeatedSleeve, type UnseatedSleeve } from "./cast-in";
-export { clashObstaclesNear, clashSize } from "./shapes";
+export { clashObstaclesNear, clashSize, obstacleBodyChanged } from "./shapes";
 export { fitInStudSpace, studOverrunWords, type StudOverrun, type StudSpaceFit } from "./stud-space";
 export { pointsInBand, pointsInHeightBand, measurePair, penetration, piecesTouch, closestVector, distance, loftConvex, prismConvex, boxConvex, growAabb, verticalSpan, type Aabb, type Convex, type P3, type PairMeasure } from "./geometry/convex";
 export { convexBoundary, plateSolid, plateSolids, type CutPlate, planarGap, type PlanarPlate, type PlanarGap } from "./geometry/planar-fit";

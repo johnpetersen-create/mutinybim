@@ -102,6 +102,8 @@ export interface Partition {
 export type NetworkService = "air" | "water" | "sprinkler" | "power" | (string & {});
 
 export interface ModelElementBase {
+  /** Accepted independent design comparisons, carried with the reviewed object through undo and partial merges. */
+  readonly reconciliation?: readonly { readonly source: string; readonly object: string; readonly revision: number; readonly incoming: string; readonly local: string }[];
   /** Attribution and usage notice supplied by the source of an imported element. */
   readonly sourceNotice?: string;
   readonly id: ElementId;
@@ -385,10 +387,11 @@ export interface ElementCore extends ClassifiedCore {
   readonly installStatus?: InstallStatusRecord;
 }
 
-/** One step of an element's installed status: the day (YYYY-MM-DD) and, when given, who recorded it. */
+/** One step of an element's installed status: the day (YYYY-MM-DD), optional recorder, and optional concise provenance note. */
 export interface InstallStepRecord {
   readonly on: string;
   readonly by?: string;
+  readonly note?: string;
 }
 
 /** An element's installed status: each step keeps its own day, so recording the inspection never erases the install. No record: not started. */
@@ -966,6 +969,8 @@ export interface ModelState {
    * saved or sent. Absent: the copy holds the whole model.
    */
   readonly storedFlows?: ReadonlySet<string>;
+  /** Working copy only. The host did not supply every element and connection, even if run flow inputs are complete. */
+  readonly partialRead?: true;
 }
 
 export interface ModelSettings {

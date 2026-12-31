@@ -120,7 +120,11 @@ person directly to that assistant, even if several have the same name.
 Only share the link when the person wants to change their settings.
 
 On **Connect** under **Assistants signed in**, find the connection by name
-and sign-in time. Check the actions under **Allow without asking** and save.
+and the six-character code at the end of the link. Check the actions under
+**Allow without asking**. **Save all changes** saves edits across cards in
+one transaction. A stale version rejects the entire save. If this happens,
+reload to see the current choices. Use **Apply a template** to review one
+set of permissions across several connections.
 For example, choose **Change covers** alone to let the assistant upload,
 replace or restore pictures without interrupting you. On a public showcase
 the new image is immediately visible. You can still review each publication.
@@ -143,6 +147,35 @@ preview. Apply a requested change with the exact returned `apply_with.args`
 without asking again. Leave its `approval` field unchanged. The server checks
 the current rule and access again at apply time. A rule cannot be set by
 a script, and changing it does not approve a request already waiting.
+
+#### Propose permissions from a connected assistant
+
+An agent can prepare a review with no model open. Read the exact action keys
+and example from `bim_script_reference({ search: "assistant permissions" })`.
+Check the script with `bim_check_output`, then send the following example to
+`bim_run_script`.
+
+```json
+{
+  "model_id": "account",
+  "script": { "key": "host.assistant-permissions", "version": "1" },
+  "values": { "actions": "cover", "scope": "choose", "mode": "add" }
+}
+```
+
+Give the person the returned `reviewUrl`. They can narrow the selection
+and approve once or decline. Only a signed-in review can change permissions.
+The link expires after 30 minutes, on restart or when a targeted connection
+or its choices change. Reread the reference to verify this connection.
+
+- Use comma-separated `actions` such as `cover,withdraw,unshare`, or use
+  `template` instead. The presets are `covers` (cover), `showcase` (save and
+  cover), and `cleanup` (withdraw and remove company view access).
+- `mode` defaults to `add`. Use `remove` to restore prompts. Both preserve
+  unrelated settings. Removing a permission does not withdraw a release.
+- `scope` defaults to `current` for this connection only. Use `choose` to
+  show eligible connections with this one selected, or `all` to preselect
+  every connection shown. New connections never inherit the rule.
 
 ### Create a hosted model and manage company access
 

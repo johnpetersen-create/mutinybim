@@ -6,6 +6,7 @@ import {
 import {
   AIR_ROLE_WORDS,
   netCfm,
+  onePerPart,
   pressurizationOf,
   pressurizationScopeZones,
   signedCfm,
@@ -24,6 +25,7 @@ import { to } from '@permitzip/bim-units'
 
 export type PressurizationVerdict = 'meets' | 'misses' | 'no_target' | 'incomplete' | 'nothing'
 
+/** One stream of air. A unit that moves air both in and out has two rows, told apart by `role`. */
 export interface PressurizationItemRow {
   readonly partId: ElementId
   readonly label: string
@@ -123,7 +125,7 @@ export function pressurizationView(elements: Readonly<Record<string, BimElement>
   return {
     rows,
     heat,
-    unassigned: showBuilding ? report.unassigned.map((c) => c.label) : [],
+    unassigned: showBuilding ? onePerPart(report.unassigned).map((c) => c.label) : [],
     tolerance: `Within ±${WHOLE.format(Math.round(to(report.tolerance, 'cfm')))} cfm counts as neutral.`,
     empty,
   }

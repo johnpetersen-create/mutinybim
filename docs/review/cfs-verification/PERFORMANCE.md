@@ -285,3 +285,40 @@ different beam: its load placings, its solves and its checks.
   (CFS-PERF-04).
 - An unrelated edit still asks every set whether anything it reads changed: about 0.02 to 0.06 ms
   a set.
+
+## Comparing framing
+
+`scripts/perf/mutinybim/cfs-options.ts`, 2026-12-30, on the same machine. One wall with a door, one
+floor and one gable roof, over the trade's common sections of the depth each has now, at 12, 16
+and 24 in, and three ridge sizes for the roof. One process for each, middle of five samples in ms, but the first
+comparison is one sample. No time limit is tested.
+
+| | Wall | Floor | Roof |
+| --- | --- | --- | --- |
+| Pieces | 31 | 21 | 42 |
+| Combinations made, checked in full | 12, 1 | 12, 6 | 45, 7 |
+| First comparison | 32 | 148 | 326 |
+| The same again | 0.2 | 0.2 | 0.3 |
+| After an unrelated edit | 15 | 68 | 234 |
+| After its own load changes | 13 | 126 | 264 |
+| Reading the framing itself, before any comparison | 2.9 | 21 | 25 |
+| Reading it after all of them | 1.5 | 15 | 23 |
+| Heap before and after, MB | 351.8, 352.7 | 353.0, 356.4 | 353.2, 357.0 |
+
+- The same comparison is kept only while nothing in the model has changed. After any edit it runs
+  again, and is faster for the sections and beams already worked out.
+- A comparison runs only when a script asks or its schedule prints. Reading, editing and drawing
+  the framing doesn't run one.
+- With every choice up to half as heavy again checked too, the wall took 41 ms for 4 and the floor 185 ms for 10.
+
+What framing itself costs, 5,000 members, before this and after it in turn, two runs each, the
+middle of three samples in ms:
+
+| | Walls | Floors | Roofs |
+| --- | --- | --- | --- |
+| First read, before | 221, 201 | 1,338, 1,012 | 965, 1,015 |
+| First read, after | 169, 189 | 1,068, 1,244 | 905, 944 |
+| After an unrelated edit, before | 8, 14 | 9, 12 | 8, 9 |
+| After an unrelated edit, after | 12, 12 | 8, 14 | 9, 10 |
+
+Nothing here is outside the spread between runs.

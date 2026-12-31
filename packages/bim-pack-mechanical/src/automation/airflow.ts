@@ -8,7 +8,7 @@ import {
 import { readHvacProductData } from "@permitzip/bim-pack-thermal";
 import { convert, to } from "@permitzip/bim-units";
 import { resolveAirTerminalFlow } from "../air-terminal-flow";
-import { partAirOf } from "../balance/pressurization";
+import { partAirStreamsOf } from "../balance/pressurization";
 import { returnOpensToPlenum } from "../units/unit-description";
 
 const cfm = (m3s: number | undefined) => m3s === undefined ? null : convert(m3s, "m3/s", "cfm");
@@ -368,8 +368,7 @@ export function exhaustByRoom(elements: ModelState["elements"]): DrawnExhaust {
     if (def.category !== "mechanical_equipment" || !exhausts(def, c => c.flowDirection === "in")) continue;
     const { outlets, connectedCfm } = exhaustPathOf(elements, part.id);
     const fan = part.mark || part.id;
-    const air = partAirOf(elements, part);
-    const rated = air?.role === "exhaust" ? air.cfm : null;
+    const rated = partAirStreamsOf(elements, part).find((s) => s.role === "exhaust")?.cfm ?? null;
     const byRoom = new Map<ElementId, typeof outlets>();
     if (outlets.length > 0) fans.add(part.id);
     for (const o of outlets) {

@@ -1,7 +1,7 @@
 import type { ConductorSet } from "@permitzip/bim-kernel";
 import { INVENTORY_LARGEST_COUNT } from "../connections/inventory";
 import { type AmpacityAnswer, type DemandInput, type DemandAreaBasis, type DemandLine, type DemandResult, type ElectricalRules, type MinimumConductors, NODE_DEMAND_FACTS_KEY, parseNodeDemandFacts } from "../connections/rules";
-import { NEC_EDITIONS, NEC_LIGHTING_OCCUPANCIES, DemandProfileError, ampsFromVa, assertDemandProfile, createDemandProfileRegistry, demandFormulaNeedsIndividualLoads, demandUnitOf, necDemandProfile, necDemandProfileId, continuousClassRule, evaluateDemandProfile, necDwellingOptionalProfile, necDwellingStandardProfile, necEdition, q, type DemandProfile, type DemandProfileRegistry, type DemandRule, type StoredDemandProfile, type NecEdition, type NecEditionYear, CONDUCTOR_SIZES, parseConductorSize, sizeLabel, type LightingOccupancy } from "@permitzip/bim-calc";
+import { NEC_EDITIONS, NEC_LIGHTING_OCCUPANCIES, DemandProfileError, ampsFromVa, assertDemandProfile, createDemandProfileRegistry, demandFormulaNeedsIndividualLoads, demandUnitOf, necDemandProfile, necDemandProfileId, continuousClassRule, evaluateDemandProfile, demandProfileUnreadFields, isDerivedDemandProfile, necDwellingOptionalProfile, necDwellingStandardProfile, necEdition, q, type DemandProfile, type DemandProfileRegistry, type DemandRule, type StoredDemandProfile, type NecEdition, type NecEditionYear, CONDUCTOR_SIZES, parseConductorSize, sizeLabel, type LightingOccupancy } from "@permitzip/bim-calc";
 import { demandLoad, type DemandInput as CalcDemandInput } from "./demand";
 import { motorFullLoad } from "./motor";
 import { conductorAmpacity, defaultTerminalTemp, egcFromTable, nextStandardRating, protection } from "./nec";
@@ -71,7 +71,22 @@ export function electricalDemandProfiles(edition: NecEdition | NecEditionYear, s
 export function electricalRulesForProfile(edition: NecEdition | NecEditionYear, stored: StoredDemandProfile, options: ProfileRulesOptions & ElectricalProfileSources = {}): ElectricalRules {
   const nec = typeof edition === "string" ? necEdition(edition) : edition;
   const registry = electricalDemandProfiles(nec, { ...(options.firm ? { firm: options.firm } : {}), project: [...(options.project ?? []), stored] });
-  return profileElectricalRules(nec, registry.resolve(stored.id), options);
+  const rules = profileElectricalRules(nec, registry.resolve(stored.id), options);
+  // Saved profiles still open with a field nothing reads. Every answer worked under one names it, a base's fields included.
+  const unread: string[] = [];
+  for (let at: StoredDemandProfile | undefined = stored; at; at = isDerivedDemandProfile(at) ? registry.entry(at.base)?.stored : undefined) {
+    const fields = demandProfileUnreadFields(at);
+    if (fields.length > 0) unread.push(unreadFieldsText(at.id, fields));
+  }
+  return unread.length > 0 ? { ...rules, unread: unread.join(" ") } : rules;
+}
+
+const UNREAD_NAMED = 8;
+
+/** The fields of a profile that no calculation reads, in one sentence. */
+export function unreadFieldsText(id: string, fields: readonly string[]): string {
+  const more = fields.length - UNREAD_NAMED;
+  return `The demand profile ${id} has ${fields.length === 1 ? "a field" : "fields"} the calculation doesn't read: ${fields.slice(0, UNREAD_NAMED).join(", ")}${more > 0 ? ` and ${more} more` : ""}. Check the spelling, or take ${fields.length === 1 ? "it" : "them"} out.`;
 }
 
 /** The demand methods a caller can ask for by name, beside the standard one. */

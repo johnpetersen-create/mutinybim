@@ -13,6 +13,38 @@ npx mutiny info office.json
 In a source checkout, run `node packages/bim-cli/bin/mutiny.mjs help`.
 Only run scripts you trust. Local scripts run with your user permissions.
 
+## Reconcile two independent local model files
+
+Use the same selection keys as the hosted `host.reconciliation` script. Start
+with two authorized Main snapshots in the same coordinate frame. The first
+command returns the saved revisions, candidate matches and dependencies.
+Inspect additional rows with numeric `offset` and `limit` in `--values`.
+
+```sh
+mutiny run host.reconciliation --model design.model.json --source-model survey.model.json --json
+```
+
+For example, when the report shows source revision 12 and destination revision
+5, keep the local level, adopt the matched slab, and defer the partition.
+Replace the example identifiers and revisions with the ones you reviewed.
+A target ID selects a specific match. Use `true` for the suggested match and
+`false` for an explicitly new object on an adopt decision.
+
+```sh
+selection='{"revision":12,"destination":5,"name":"Survey changes","keep.level-1":true,"adopt.deck":"local-floor","defer.partition":true}'
+mutiny run host.reconciliation --model design.model.json --source-model survey.model.json --values "$selection"
+mutiny run host.reconciliation --model design.model.json --source-model survey.model.json --values "$selection" --apply --out review.server.json
+```
+
+The named preview rehearses the branch in memory. Apply creates a new
+`InMemoryBranchHost` snapshot containing destination Main and its review branch.
+Restore that snapshot with a branch-capable model server. You can also inspect
+the file with `mutiny doctor review.server.json`. The two input files
+stay intact. Only the supplied destination head is available as branch history.
+The CLI refuses an existing output path. Single-model CLI credentials do not
+authorize a second hosted model. Use the account-authorized assistant for
+hosted reconciliation.
+
 ## Remote models
 
 Use `npx mutiny` for the installed command or the checkout command above. Login opens

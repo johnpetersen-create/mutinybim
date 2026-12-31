@@ -263,6 +263,7 @@ export type CompileEpJsonHvacMode = "ideal_loads" | "auto" | "detailed";
 
 export interface RoomExchangeSpec {
   readonly withTerminals?: boolean;
+  readonly withRadiation?: boolean;
   readonly spaceId: string;
   readonly caseId: string;
   readonly maxCellM: number;
@@ -282,7 +283,7 @@ export type RoomExchangePlan = { readonly refused: string } | {
 };
 
 const roomExchangeOptions = knownOptionKeys<RoomExchangeSpec>({
-  withTerminals: true,
+  withTerminals: true, withRadiation: true,
   spaceId: true, caseId: true, maxCellM: true, start: true, intervals: true, substeps: true,
 });
 
@@ -1027,10 +1028,13 @@ export const thermal = {
     });
   },
 
-  /** Prepare a read-only EnergyPlus and OpenFOAM two-way coupling request. Set withTerminals to request balanced supply, return or exhaust in the host case. Review occupied-zone air temperature and velocity sample locations with the operator before approving the mesh and solver run. */
+  /** Prepare a read-only EnergyPlus and OpenFOAM two-way coupling request. Set withTerminals to request balanced supply, return or exhaust in the host case. Review occupied-zone air temperature and velocity sample locations with the operator before approving the mesh and solver run. Set withRadiation for reviewed mean radiant and operative temperatures. */
   planRoomExchange(ctx: ScriptContext, spec: RoomExchangeSpec): RoomExchangePlan {
     assertKnownOptions(spec, roomExchangeOptions, "thermal.planRoomExchange");
-    const { spaceId, caseId, maxCellM, start, intervals, substeps, withTerminals } = spec;
+    const { spaceId, caseId, maxCellM, start, intervals, substeps, withTerminals, withRadiation } = spec;
+    if (withRadiation !== undefined && typeof withRadiation !== "boolean") {
+      return { refused: "Choose whether to request radiant and operative temperatures." };
+    }
     if (withTerminals !== undefined && typeof withTerminals !== "boolean") {
       return { refused: "Choose a sealed room or a host case with balanced terminals." };
     }
@@ -1050,14 +1054,16 @@ export const thermal = {
     const grid = roomExchangeGrid(dimensionsM, mesh.counts, 6);
     if ("refused" in grid) return grid;
     const { counts, cells } = grid;
-    return { status: "review", spec: { spaceId, caseId, maxCellM, start, intervals, substeps, ...(withTerminals && { withTerminals }) },
+    return { status: "review", spec: { spaceId, caseId, maxCellM, start, intervals, substeps, ...(withTerminals && { withTerminals }), ...(withRadiation && { withRadiation }) },
       revision: ctx.model.revision, originM, dimensionsM, counts, cells,
       review: ["Counts include six layers per wall. Compare four layers, six layers and twice the air steps.",
         "Match all six opaque faces and the zone clock to the selected thermal case.",
         withTerminals
           ? "Verify terminal IDs, locations, supply temperatures, balanced return and exhaust flows in the trusted case."
           : "Confirm a closed, passive room and uniform sensible gains. Exclude openings, HVAC and moisture.",
-        "Check the occupied-zone grid or seat locations with the operator. Samples report air temperature and velocity only.",
+        withRadiation
+          ? "Review grid or seat locations, six opaque face temperatures and clothing surface temperature. Exclude direct sun and obstructions."
+          : "Check the occupied-zone grid or seat locations with the operator. Samples report air temperature and velocity only.",
         "Review the host limits and case fingerprint before starting. Keep failed trials out of design results."],
     };
   },

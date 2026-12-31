@@ -5,6 +5,7 @@ import {
   isLiveElement,
   kindBodyBox,
   levelOf,
+  sightBodyOf,
   beamSectionPieces,
   rectangularBeamPrism,
   rolledBeamLoft,
@@ -98,7 +99,7 @@ import { areaConvexPieces, isConvexRing } from "./geometry/area-pieces";
 import { storedDuct, storedEquipment, storedMark } from "./stored-mechanical";
 import { PAST_SEAM_MM, recessedWallAsItIs, recessedWallPieces } from "./geometry/recessed-wall";
 import { profiledWallOutlines, profiledWallPieces } from "./geometry/wall-pieces";
-import { aabbOfPoints, boxConvex, growAabb, hullConvex, lessCut, loftConvex, p3, planarHull, prismConvex, type Aabb, type Convex, type ConvexCorners, type P3 } from "./geometry/convex";
+import { aabbOfPoints, boxConvex, growAabb, hullConvex, lessCut, loftConvex, p3, penetration, planarHull, prismConvex, type Aabb, type Convex, type ConvexCorners, type P3 } from "./geometry/convex";
 
 type Elements = ModelState["elements"];
 
@@ -1614,41 +1615,98 @@ export function componentMissingClassBody(elements: Elements, el: BimElement): s
   return classMissingBodyOf(el, elements, activeClassRegistry());
 }
 
+/** How far two bodies must share space to count as meeting, mm: a stair only rests on its floor. */
+const MEETS_MM = 1;
+
+interface ObstacleBody {
+  readonly box: Aabb;
+  readonly pieces: () => readonly Convex[];
+}
+
+/** A stair or a cabinet as it is drawn, or null when the model doesn't say enough to bound it. */
+function drawnObstacle(model: ModelState, el: BimElement): ObstacleBody | null {
+  const floor = levelOf(model.elements, el)?.elevationMm;
+  if (el.kind === "component") {
+    const outline = componentPlanOutline(el);
+    if (outline.length < 3) return null;
+    const span = floor === undefined ? null : componentBoxSpanMm(el, floor);
+    const box = aabbOfPoints(outline.map(({ x, y }) => p3(x, y, 0)));
+    return {
+      box: { min: { ...box.min, z: span?.bottomMm ?? -Infinity }, max: { ...box.max, z: span?.topMm ?? Infinity } },
+      pieces: () => span ? [prismConvex(outline, span.bottomMm, span.topMm)] : [],
+    };
+  }
+  const box = kindBodyBox(model.elements, el, floor ?? 0);
+  return box && {
+    box,
+    // Step by step, so what passes under a stair is not in it.
+    pieces: () => {
+      const body = sightBodyOf(model, el.id);
+      if (!body || body.triangles.length > 0) return [boxConvex(box)];
+      return body.prisms.map(({ outline, bottomAt, topAt }) => loftConvex(outline.map((q) => p3(q.x, q.y, bottomAt(q))), outline.map((q) => p3(q.x, q.y, topAt(q)))));
+    },
+  };
+}
+
+/** What a stair or a cabinet can run into: the element's clash solid, or its drawn body when it is a stair or a cabinet itself. */
+function obstacleSubject(model: ModelState, el: BimElement): ObstacleBody | null {
+  return elementShape(model.elements, el, levelLookupFor(model.elements), () => undefined)
+    ?? (withoutClashSolid(model.elements, el) ? drawnObstacle(model, el) : null);
+}
+
+/** Where an element's body is, to tell whether an edit moved or reshaped it. */
+function obstacleBodyKey(model: ModelState, el: BimElement): string {
+  const body = obstacleSubject(model, el);
+  if (!body) return "";
+  try {
+    return JSON.stringify([body.box, body.pieces().map((piece) => piece.points)]);
+  } catch {
+    return JSON.stringify(body.box); // not skipped: the clash rule reports a body it can't read
+  }
+}
+
+/** A record may be unchanged while its body follows a level or type edit. */
+export function obstacleBodyChanged(baseline: ModelState, candidate: ModelState, id: string): boolean {
+  const before = baseline.elements[id], after = candidate.elements[id];
+  return isLiveElement(after) && (!isLiveElement(before) || obstacleBodyKey(baseline, before) !== obstacleBodyKey(candidate, after));
+}
+
 /**
  * A scoped report must also name uncheckable obstacles in the path of a checked body.
- * Use display bounds solely to narrow the warning, never as a collision or clearance.
+ * Use drawn bodies solely to narrow the warning, never as a collision or clearance.
  * Keep separate query boxes for scattered edits and construct the index only on demand.
  */
 export function clashObstaclesNear(model: ModelState, ids: ReadonlySet<string>, radiusMm: number): (el: BimElement) => boolean {
   let grid: UniformGrid | undefined;
-  let count = 0;
+  const subjects: { readonly id: string; readonly body: ObstacleBody; pieces?: readonly Convex[] }[] = [];
+  const least = MEETS_MM - radiusMm;
+  const piecesOf = (subject: (typeof subjects)[number]): readonly Convex[] => {
+    if (subject.pieces) return subject.pieces;
+    try {
+      subject.pieces = subject.body.pieces();
+    } catch {
+      subject.pieces = [boxConvex(subject.body.box)]; // not skipped: its whole box stands for it
+    }
+    return subject.pieces;
+  };
   return (el) => {
     if (!grid) {
       grid = new UniformGrid();
-      const levels = levelLookupFor(model.elements);
       for (const id of ids) {
         const subject = model.elements[id];
-        if (!isLiveElement(subject)) continue;
-        const shape = elementShape(model.elements, subject, levels);
-        if (shape) grid.insert(count++, growAabb(shape.box, radiusMm));
+        const body = isLiveElement(subject) ? obstacleSubject(model, subject) : null;
+        if (body) grid.insert(subjects.push({ id, body }) - 1, growAabb(body.box, radiusMm));
       }
     }
-    if (!count) return false;
-    const floor = levelOf(model.elements, el)?.elevationMm;
-    if (el.kind === "component") {
-      const outline = componentPlanOutline(el);
-      if (outline.length < 3) return true;
-      const span = floor === undefined ? null : componentBoxSpanMm(el, floor);
-      const box = aabbOfPoints(outline.map(({ x, y }) => p3(x, y, 0)));
-      return grid.query({
-        min: { ...box.min, z: span?.bottomMm ?? -Infinity },
-        max: { ...box.max, z: span?.topMm ?? Infinity },
-      }).length > 0;
-    }
+    if (!subjects.some(({ id }) => id !== el.id)) return false;
     // An add-on may display its stair without providing any check solid. Unknown
     // display bounds cannot rule it out, so retain the warning in that case.
-    const body = kindBodyBox(model.elements, el, floor ?? 0);
-    return body === null || grid.query(body).length > 0;
+    const obstacle = drawnObstacle(model, el);
+    if (!obstacle) return true;
+    const near = grid.query(obstacle.box).flatMap((slot) => subjects[slot] ?? []).filter(({ id }) => id !== el.id);
+    if (near.length === 0) return false;
+    const own = obstacle.pieces();
+    return own.length === 0 || near.some((subject) => piecesOf(subject).some((a) => own.some((b) => penetration(a, b, "intersection", least) > least)));
   };
 }
 

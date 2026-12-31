@@ -212,10 +212,12 @@ export const photometricsNormalCalc = defineCalc({
     }
 
     const r = detail.reflectances;
+    const workplanes = [...new Set(detail.spaces.map((sp) => sp.workplaneHeightIn))].sort((x, y) => x - y);
+    const workplaneText = workplanes.length ? `workplane ${workplanes.map((height) => `${height}"`).join(" or ")} AFF${workplanes.length > 1 ? " by space" : ""}` : "no workplane";
     const steps: CalcStep[] = [
       {
         label: "Calculation setup",
-        detail: `Grid ${detail.gridSpacingFt} ft × ${detail.gridSpacingFt} ft, workplane ${detail.workplaneHeightIn}" AFF, inter-reflectance ${detail.interReflectance ? `ON (${Math.round(r.ceiling * 100)}/${Math.round(r.wall * 100)}/${Math.round(r.floor * 100)})` : "OFF"} — ${detail.spaces.length} space(s), ${detail.totalFixtures} luminaire(s), ${detail.gridPoints.length} grid point(s) in ${detail.elapsedMs} ms.`,
+        detail: `Grid ${detail.gridSpacingFt} ft × ${detail.gridSpacingFt} ft, ${workplaneText}, inter-reflectance ${detail.interReflectance ? `ON (${Math.round(r.ceiling * 100)}/${Math.round(r.wall * 100)}/${Math.round(r.floor * 100)})` : "OFF"} — ${detail.spaces.length} space(s), ${detail.totalFixtures} luminaire(s), ${detail.gridPoints.length} grid point(s) in ${detail.elapsedMs} ms.`,
         cite: [CITE_IES_LM63],
       },
       ...detail.spaces.map((sp) => ({

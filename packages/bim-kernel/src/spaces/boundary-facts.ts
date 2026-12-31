@@ -56,7 +56,10 @@ export interface BoundaryFact {
   /** mm, level to ceiling (ceiling record, else the space's ceiling height). */
   readonly heightMm: number;
   readonly otherSide: BoundarySide;
+  /** Each opening once per face of its wall, on the edge that holds its centre. */
   readonly openings: readonly BoundaryOpening[];
+  /** m². What openings take out of this edge's own stretch of wall. One that runs on past the edge's end takes out only its part here. */
+  readonly cutAreaM2: number;
   /** A separation line: bounds, never built, carries no wall area. */
   readonly virtual: boolean;
   /** Explicit authored boundary semantic override when present (`adiabatic`, `air_boundary`, `interior_virtual`, `exterior`). */
@@ -170,18 +173,47 @@ export function sideBeyondEdge(elements: Elements, space: Space, levelId: Elemen
   return first && sides.every((side) => side !== null) ? first : { kind: "outside" };
 }
 
-/** The voids hosted in `host` whose centre lies along this edge's stretch of it. */
-function openingsAlong(elements: Elements, host: BimElement, a: Vec2, b: Vec2, sideAt: (alongMm: number) => BoundarySide): BoundaryOpening[] {
+/** An opening met along an edge: how far its centre is from where the edge starts, and whether the edge runs the host's way (which face it is on). */
+interface MetOpening {
+  readonly opening: BoundaryOpening;
+  readonly fromStartMm: number;
+  readonly forward: boolean;
+}
+
+/** The area of an outline between two stations along its host, m². */
+function areaBetweenM2(profile: readonly Vec2[], lo: number, hi: number): number {
+  let sum = 0;
+  profile.forEach((p, i) => {
+    const q = profile[(i + 1) % profile.length] ?? p;
+    if (p.x === q.x) return;
+    const from = Math.min(hi, Math.max(lo, p.x));
+    const to = Math.min(hi, Math.max(lo, q.x));
+    const heightAt = (x: number): number => p.y + ((q.y - p.y) * (x - p.x)) / (q.x - p.x);
+    sum += ((heightAt(from) + heightAt(to)) / 2) * (to - from);
+  });
+  return Math.abs(sum) / 1e6;
+}
+
+interface EdgeOpenings {
+  readonly met: readonly MetOpening[];
+  readonly cutAreaM2: number;
+}
+const NO_OPENINGS: EdgeOpenings = { met: [], cutAreaM2: 0 };
+
+/** The voids hosted in `host` whose centre lies along this edge's stretch of it, and the area all its voids cut from that stretch. */
+function openingsAlong(elements: Elements, host: BimElement, a: Vec2, b: Vec2, sideAt: (alongMm: number) => BoundarySide): EdgeOpenings {
   const line = hostLineOf(host, elements);
-  if (!line) return [];
+  if (!line) return NO_OPENINGS;
   const len = Math.hypot(line.end.x - line.start.x, line.end.y - line.start.y);
-  if (len === 0) return [];
+  if (len === 0) return NO_OPENINGS;
   const ux = (line.end.x - line.start.x) / len;
   const uy = (line.end.y - line.start.y) / len;
   const along = (p: Vec2): number => (p.x - line.start.x) * ux + (p.y - line.start.y) * uy;
   const lo = Math.min(along(a), along(b));
   const hi = Math.max(along(a), along(b));
-  return hostVoidsOf(elements, host.id).flatMap((v) => {
+  const voids = hostVoidsOf(elements, host.id);
+  const cutAreaM2 = voids.reduce((sum, v) => sum + (elements[v.elementId] ? areaBetweenM2(v.profile, lo, hi) : 0), 0);
+  const met = voids.flatMap((v): MetOpening[] => {
     const xs = v.profile.map((p) => p.x);
     const centre = (Math.min(...xs) + Math.max(...xs)) / 2;
     if (centre < lo || centre > hi) return [];
@@ -190,8 +222,24 @@ function openingsAlong(elements: Elements, host: BimElement, a: Vec2, b: Vec2, s
     const type = "openingType" in el && typeof el.openingType === "string" ? el.openingType : null;
     const label = type ? `${type.charAt(0).toUpperCase()}${type.slice(1)}` : (hostVoidRow(el.kind)?.label ?? el.kind.replace(/_/g, " "));
     const typeId = typeIdOf(el);
-    return [{ elementId: el.id, label, ...(typeId ? { typeId } : {}), areaM2: voidAreaM2(v), role: v.role, otherSide: sideAt(Math.abs(centre - along(a))) }];
+    const fromStartMm = Math.abs(centre - along(a));
+    return [{ opening: { elementId: el.id, label, ...(typeId ? { typeId } : {}), areaM2: voidAreaM2(v), role: v.role, otherSide: sideAt(fromStartMm) }, fromStartMm, forward: along(b) > along(a) }];
   });
+  return { met, cutAreaM2 };
+}
+
+/**
+ * Each edge's openings, with one whose centre is exactly where two edges of the same face meet kept on the edge that
+ * starts there, so it is counted once. One the space meets on both faces of its wall stays on both.
+ */
+function eachOnce(edges: readonly (readonly MetOpening[])[]): BoundaryOpening[][] {
+  const face = (m: MetOpening): string => `${m.forward ? "+" : "-"}${m.opening.elementId}`;
+  const keeper = new Map<string, MetOpening>();
+  for (const m of edges.flat()) {
+    const kept = keeper.get(face(m));
+    if (!kept || m.fromStartMm < kept.fromStartMm) keeper.set(face(m), m);
+  }
+  return edges.map((met) => met.filter((m) => keeper.get(face(m)) === m).map((m) => m.opening));
 }
 
 function ratingsOf(elements: Elements, el: BimElement): Record<string, number> {
@@ -208,7 +256,8 @@ export function boundaryFactsIn(elements: Elements, space: Space): BoundaryFact[
   if (space.bounds.kind !== "bounded") return [];
   const { levelId, boundary } = space.bounds;
   const parsedOverrides = parseEdgeBoundaryOverrides(space);
-  return boundary.flatMap((ref, edgeIdx) => {
+  const met: EdgeOpenings[] = [];
+  const facts = boundary.flatMap((ref, edgeIdx) => {
     const el = elements[ref.elementId];
     if (!el) return [];
     const typeId = typeIdOf(el);
@@ -233,6 +282,7 @@ export function boundaryFactsIn(elements: Elements, space: Space): BoundaryFact[
       } else if (resolved.adjacency.kind === "surface") otherSide = { kind: "space", spaceId: resolved.adjacency.adjacentSpaceId };
       else otherSide = { kind: "outside" };
     }
+    met.push(virtual ? NO_OPENINGS : openingsAlong(elements, el, ref.start, ref.end, (s) => (override ? otherSide : sideBeyondEdge(elements, space, levelId, ref.start, ref.end, s))));
     return [
       {
         elementId: el.id,
@@ -241,13 +291,14 @@ export function boundaryFactsIn(elements: Elements, space: Space): BoundaryFact[
         lengthMm: Math.hypot(ref.end.x - ref.start.x, ref.end.y - ref.start.y),
         heightMm: space.ceilingHeightMm ?? numberField(el, "height") ?? 0,
         otherSide,
-        openings: virtual ? [] : openingsAlong(elements, el, ref.start, ref.end, (s) => (override ? otherSide : sideBeyondEdge(elements, space, levelId, ref.start, ref.end, s))),
         virtual,
         ...(override ? { boundaryOverride: override } : {}),
         ratings: virtual ? {} : ratingsOf(elements, el),
       },
     ];
   });
+  const openings = eachOnce(met.map((edge) => edge.met));
+  return facts.map((fact, i) => ({ ...fact, openings: openings[i] ?? [], cutAreaM2: met[i]?.cutAreaM2 ?? 0 }));
 }
 
 /** Every record the facts read: the bounding elements, their types and what they host. A change to any re-reads them. */

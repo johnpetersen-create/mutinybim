@@ -240,6 +240,7 @@ export function AgentProposalQueueDrawer({
     }
   }, [queue.proposals])
 
+  const nativeReview = readOnly && active?.id === 'native-reconciliation'
   if (!open) return null
 
   const focusChange = (row: ElementRecordDiff) => {
@@ -296,7 +297,7 @@ export function AgentProposalQueueDrawer({
       {sheetOverlay ? (overlayHost ? createPortal(sheetOverlay, overlayHost) : sheetOverlay) : null}
 
       <aside
-        aria-label={readOnly ? publicationPreview ? "Publication preview comparison" : "Published model comparison" : "Agent change review queue"}
+        aria-label={nativeReview ? 'Reconciliation' : readOnly ? publicationPreview ? "Publication preview comparison" : "Published model comparison" : "Agent change review queue"}
         data-testid="agent-proposal-queue-drawer"
         className={
           docked
@@ -307,7 +308,7 @@ export function AgentProposalQueueDrawer({
         <div className={docked ? 'flex items-center justify-between gap-2 border-b border-(--mutiny-border) pb-2' : 'flex items-center justify-between gap-2 border-b border-(--mutiny-border) px-3 py-2'}>
           <div className="flex min-w-0 items-center gap-1.5 text-sm font-medium">
             <Inbox className="size-4 shrink-0 text-(--mutiny-muted)" aria-hidden />
-            <span className="truncate">{readOnly ? publicationPreview ? 'Publication preview' : 'Published comparison' : docked ? 'Review queue' : 'Agent review queue'}</span>
+            <span className="truncate">{nativeReview ? 'Reconciliation' : readOnly ? publicationPreview ? 'Publication preview' : 'Published comparison' : docked ? 'Review queue' : 'Agent review queue'}</span>
             <Badge className="shrink-0 whitespace-nowrap" variant={queue.pendingCount > 0 ? 'default' : 'secondary'}>
               {readOnly ? 'Proposed' : <>{queue.pendingCount} pending</>}
             </Badge>
@@ -391,13 +392,13 @@ export function AgentProposalQueueDrawer({
                         ) : null}
                       </div>
                       <p className="text-(--mutiny-muted)">{active.summary}</p>
-                      {readOnly && <ul aria-label={publicationPreview ? "Selected changes" : "Published changes"} className="space-y-1.5 py-2">
+                      {readOnly && <ul aria-label={nativeReview || publicationPreview ? "Selected changes" : "Published changes"} className="space-y-1.5 py-2">
                         {diffRows.map(row => <li key={row.id} className="text-xs">
                           <strong>{row.label}</strong>{rationales?.[row.id] && <p className="text-(--mutiny-muted)">{rationales[row.id]}</p>}
                         </li>)}
                       </ul>}
                       <p className="text-[11px] text-(--mutiny-muted)">
-                        {readOnly ? publicationPreview ? 'Not yet published' : 'Published proposal' : <>Proposed by <strong className="font-medium text-(--mutiny-text)">{active.agent}</strong></>} at Rev {active.baseRevision}
+                        {nativeReview ? 'Destination' : readOnly ? publicationPreview ? 'Not yet published' : 'Published proposal' : <>Proposed by <strong className="font-medium text-(--mutiny-text)">{active.agent}</strong></>} at Rev {active.baseRevision}
                         {active.diffBasis === 'base' ? ` · showing original diff at Rev ${active.baseRevision} until updated` : active.rebaseStatus === 'rebased' ? ` · cleanly updated onto Rev ${active.currentRevision}` : ''}
                       </p>
                       {active.rebaseStatus === 'conflict' && active.conflicts && active.conflicts.length > 0 ? (

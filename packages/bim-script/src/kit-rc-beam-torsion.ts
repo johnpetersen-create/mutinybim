@@ -56,6 +56,7 @@ export interface RcBeamTorsionResult {
   readonly effective_flange_overhang_in: number;
   readonly flange_overhang_limit_in: number | null;
   readonly flange_overhang_capped: boolean;
+  readonly flange_neglected: boolean;
   readonly a_cp_in2: number;
   readonly p_cp_in: number;
   readonly x1_in: number;

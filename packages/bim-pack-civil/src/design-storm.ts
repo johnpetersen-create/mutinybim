@@ -87,6 +87,27 @@ export function rainfallDepthsFromIdf(curves: readonly Table2DColumn[], returnPe
   }));
 }
 
+/**
+ * Each depth's own average intensity, in/h by minutes, sorted. Refuses rain that gets harder with duration. Read
+ * log-log, what lies between two that pass doesn't either, so no time in between needs its own check.
+ */
+function intensitiesOf(depths: readonly RainfallDepth[]): readonly LookupPoint[] {
+  const known = depths
+    .map((d) => ({ x: d.durationMin, y: (to(d.depth, "in") * 60) / d.durationMin }))
+    .sort((a, b) => a.x - b.x);
+  known.forEach((p, i) => {
+    if (!(Number.isFinite(p.y) && p.y > 0)) fail(`the rainfall for ${p.x} minutes gives no usable intensity. Check its depth and its duration`);
+    const prev = known[i - 1];
+    if (prev && p.y > prev.y * (1 + 1e-9)) {
+      fail(
+        `the ${p.x}-minute depth is ${p.y.toFixed(2)} in/h, harder rain than the ${prev.y.toFixed(2)} in/h of the ${prev.x}-minute depth. ` +
+          "Average intensity can't rise with duration, so check both depths",
+      );
+    }
+  });
+  return known;
+}
+
 /** ln(depth) by ln(duration), sorted, after refusing depths no storm could have. */
 function logDepthCurve(depths: readonly RainfallDepth[]): readonly LookupPoint[] {
   if (depths.length === 0) fail("give the rainfall depth for at least one duration");
@@ -107,6 +128,73 @@ function logDepthCurve(depths: readonly RainfallDepth[]): readonly LookupPoint[]
   return sorted.map((d) => ({ x: Math.log(d.durationMin), y: Math.log(d.depth) }));
 }
 
+/** Average intensity of the worst `durationMin`, in in/h. Null outside the durations given. */
+export type SiteRainfall = (durationMin: number) => number | null;
+
+/**
+ * Intensity by duration from the site's own rainfall depths for one return
+ * period. The depth is read between two durations, log-log as in
+ * {@link alternatingBlockStorm}, and divided by the time. Reading intensity on a
+ * straight line instead gives more rain in 45 minutes than fell in the hour.
+ */
+export function siteRainfall(depths: readonly RainfallDepth[]): SiteRainfall {
+  const curve = logDepthCurve(depths);
+  const known = intensitiesOf(depths);
+  return (durationMin) => {
+    const own = known.find((p) => p.x === durationMin);
+    if (own) return own.y;
+    const hit = lookupTable1D(curve, Math.log(durationMin), { outOfRange: "null" });
+    return hit ? (to(fromCanonical("length", Math.exp(hit.value)), "in") * 60) / durationMin : null;
+  };
+}
+
+/** How far over its own depth a window may go: about the rounding in a published table, which kinks its curve a little. */
+const WINDOW_SLACK = 0.005;
+
+/**
+ * What each longer duration adds, laid around the hardest block: after it, then before it, by turns. Where a longer
+ * duration adds more than the one before it did, turns alone would put more rain in some window than its own duration
+ * has. That block goes on the other side, or, when neither side will do, every block follows the hardest one. That
+ * always holds, as average intensity never rises with duration.
+ */
+function blocksInOrder(totals: readonly number[]): number[] {
+  const added = totals.map((total, i) => Math.max(0, total - (totals[i - 1] ?? 0)));
+  /** Whether no window that starts with `next` and runs on into `rest` has more rain than its duration, but for `WINDOW_SLACK`. */
+  const holds = (next: number, rest: (i: number) => number, count: number): boolean => {
+    let sum = next;
+    for (let i = 0; i <= count; i++) {
+      if (sum > (totals[i] ?? 0) * (1 + WINDOW_SLACK)) return false;
+      if (i < count) sum += rest(i);
+    }
+    return true;
+  };
+  const early: number[] = [], late: number[] = [];
+  for (const [k, next] of added.entries()) {
+    // Outward in: `early` holds the blocks before the hardest one, the nearest first, and `late` starts with the hardest.
+    const fromEnd = (i: number) => (i < late.length ? late[late.length - 1 - i] : early[i - late.length]) ?? 0;
+    const fromStart = (i: number) => (i < early.length ? early[early.length - 1 - i] : late[i - early.length]) ?? 0;
+    const fits = (end: boolean) => k === 0 || holds(next, end ? fromEnd : fromStart, k);
+    // The shorter side next, so the storm comes back to the middle after a block that had to change sides.
+    const after = late.length - 1 <= early.length;
+    const end = fits(after) ? after : !after;
+    if (!fits(end)) return added;
+    (end ? late : early).push(next);
+  }
+  return [...early.reverse(), ...late];
+}
+
+/** Most rain in any `span` blocks, whole or not, with each block's rain falling evenly. Such a window starts or ends where a block does. */
+function wettestWindow(slots: readonly number[], span: number): number {
+  const whole = Math.floor(span), part = span - whole;
+  let sum = 0, most = 0;
+  for (let end = 0; end <= slots.length; end++) {
+    // `sum` is the `whole` blocks before `end`. The rest of the window is in the block on either side of them.
+    if (end >= whole) most = Math.max(most, sum + part * Math.max(slots[end] ?? 0, slots[end - whole - 1] ?? 0));
+    sum += (slots[end] ?? 0) - (slots[end - whole] ?? 0);
+  }
+  return most;
+}
+
 /** Alternating-block design storm whose blocks around the peak add up to the published depth for each duration. */
 export function alternatingBlockStorm(spec: DesignStormSpec): DesignStorm {
   const { durationMin } = spec;
@@ -117,6 +205,7 @@ export function alternatingBlockStorm(spec: DesignStormSpec): DesignStorm {
   if (count > MAX_STORM_BLOCKS) fail(`a ${durationMin}-minute storm in ${stepMin}-minute steps has more than ${MAX_STORM_BLOCKS} blocks. Use a longer step`);
 
   const curve = logDepthCurve(spec.depths);
+  intensitiesOf(spec.depths);
   const known = spec.depths.map((d) => d.durationMin);
   if (stepMin < Math.min(...known)) fail(`the shortest rainfall duration is ${Math.min(...known)} minutes, so a ${stepMin}-minute step has no published depth. Use a longer step or add shorter durations`);
   if (durationMin > Math.max(...known)) fail(`the longest rainfall duration is ${Math.max(...known)} minutes, so a ${durationMin}-minute storm has no published depth. Shorten the storm or add longer durations`);
@@ -126,14 +215,20 @@ export function alternatingBlockStorm(spec: DesignStormSpec): DesignStorm {
     return hit ? Math.exp(hit.value) : fail(`no rainfall depth for ${minutes} minutes`);
   };
 
-  const peak = Math.floor((count - 1) / 2);
-  const slots = new Array<number>(count);
-  let before = 0;
-  for (let k = 1; k <= count; k++) {
-    const total = depthAt(k * stepMin);
-    slots[peak + (k % 2 === 0 ? k / 2 : -(k - 1) / 2)] = Math.max(0, total - before);
-    before = total;
+  const totals = Array.from({ length: count }, (_, i) => depthAt((i + 1) * stepMin));
+  const slots = blocksInOrder(totals);
+  // A duration between two steps never set a block, so the storm can hold more rain in that time than its own depth.
+  for (const d of spec.depths) {
+    if (d.durationMin >= durationMin || d.durationMin % stepMin === 0) continue;
+    const most = wettestWindow(slots, d.durationMin / stepMin);
+    if (most > d.depth * (1 + WINDOW_SLACK)) {
+      fail(
+        `a storm in ${stepMin}-minute steps puts ${to(fromCanonical("length", most), "in").toFixed(3)} in of rain in its wettest ${d.durationMin} minutes, more than the ${to(d.depth, "in").toFixed(3)} in given for ${d.durationMin} minutes. ` +
+          `Use a step that divides ${d.durationMin} minutes, or check that depth`,
+      );
+    }
   }
+  const before = totals[count - 1] ?? 0;
   const blocks = slots.map((depth, i): DesignStormBlock => ({
     startMin: i * stepMin,
     endMin: (i + 1) * stepMin,

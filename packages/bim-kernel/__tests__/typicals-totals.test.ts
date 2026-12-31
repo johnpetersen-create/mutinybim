@@ -49,3 +49,8 @@ describe("typicals in totals", () => {
     expect(() => scaleTotals(t, 2.5)).toThrow(/whole number/);
   });
 });
+
+it("counts long marks exactly when laying out a typical", () => {
+  const copies = arrayCopies("g", "B-009007199254740992", 3, 3, { x: 500, y: 0 });
+  expect(copies.map((copy) => copy.id)).toEqual(["g:B-009007199254740993", "g:B-009007199254740994"]);
+});

@@ -27,7 +27,7 @@ interface Build {
 }
 
 /** Each opening's design wiring: the Openings set and the detailing that make design.cfg's constants. */
-const DESIGN: Readonly<Record<Exclude<ModelId, "STR-1" | "MAG-1">, { readonly set: Record<string, string>; readonly detailing: Fields }>> = {
+const DESIGN: Readonly<Record<Exclude<ModelId, "STR-1" | "MAG-1" | "ELR-2">, { readonly set: Record<string, string>; readonly detailing: Fields }>> = {
   // EU mortise (fail-secure), inside lever free, RX on the exit-request input, through an EPT.
   "MOR-1": { set: {}, detailing: { opening: "MOR-1" } },
   // EL mortise (fail-safe) on a stair door; the fire relay cuts the lock's final feed.

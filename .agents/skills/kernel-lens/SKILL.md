@@ -36,11 +36,15 @@ fix. A passing demo alone leaves the question open.
 3. Test a second trade or independent add-on. Show what it can reuse and
    what varies by configuration. Prefer a typed, versioned extension point
    for real variation. Keep trade names and demo shortcuts out of the kernel.
-4. Keep the script API first. UI and scripts must reach the same authorized
-   operation. Provide a composable kit function, searchable reference and
-   runnable example. Batch work in bounded scripts. Keep the default MCP
-   list at **ten tools or fewer**, including pack controls. Put detail in
-   on-demand reference instead of adding a tool for each feature.
+4. Require [headless API parity](../../../CONTRIBUTING.md#headless-api-parity).
+   Map each UI action and displayed result to an authorized script operation.
+   Trace both callers to the same source and calculation. Identify what
+   invalidates the result and how a fresh client reads it after an edit.
+   Flag any missing operation before approval. Provide a composable kit
+   function, searchable reference and runnable example. Batch work in bounded
+   scripts. Keep the default MCP list at **ten tools or fewer**, including
+   pack controls. Put detail in on-demand reference instead of adding a
+   tool for each feature.
 5. Follow an allowed, unrelated and revoked actor from discovery to storage
    and back. Check derived outputs, approvals, retry and reconnect.
    The host verifies identity and authority. A client assertion proves neither.

@@ -9,6 +9,7 @@ import { ROOM_EXCHANGE_CELL_LIMIT, roomExchangeGrid } from "../../packages/bim-p
 import { roomMesh } from "../../packages/bim-pack-mechanical/src/airflow/room-mesh.ts";
 import { extractRoomShell } from "../../packages/bim-pack-mechanical/src/airflow/room-shell.ts";
 import { checkLiveCase } from "./live-hvac.mjs";
+import { occupiedRadiation, reviewRadiation } from "./occupied-radiation.mjs";
 import { occupiedPoints } from "./occupied-sampling.mjs";
 import { faceLedger } from "./face-ledger.mjs";
 import { cavityBenchmark } from "./cavity.mjs";
@@ -22,7 +23,8 @@ const triple = z.array(z.number().finite()).length(3);
 const request = z.strictObject({
   status:z.literal("review"), revision:z.int().nonnegative(), originM:triple, dimensionsM:triple,
   counts:triple, cells:z.int().positive().max(ROOM_EXCHANGE_CELL_LIMIT), review:z.array(z.string().max(512)).max(12),
-  spec:z.strictObject({withTerminals:z.boolean().optional(),spaceId:id,caseId:id,maxCellM:z.number().positive().finite(),start:z.int().min(0).max(1439),
+  spec:z.strictObject({withTerminals:z.boolean().optional(),withRadiation:z.boolean().optional(),
+    spaceId:id,caseId:id,maxCellM:z.number().positive().finite(),start:z.int().min(0).max(1439),
     intervals:z.int().min(1).max(48),substeps:z.int().min(1).max(1000)}),
 });
 const protocol = {
@@ -34,7 +36,7 @@ const protocol = {
 };
 
 function snapshot(plan,current) {
-  const {model,spaceId,caseId,epJSON,terminals,liveHVAC,jets,occupied:selection,epw = null} = current();
+  const {model,spaceId,caseId,epJSON,terminals,liveHVAC,jets,occupied:selection,radiation:assumptions,epw = null} = current();
   const {spec} = plan;
   if (spaceId !== spec.spaceId || caseId !== spec.caseId || model.revision !== plan.revision ||
       !model.elements[spaceId] || !epJSON || Buffer.byteLength(JSON.stringify(epJSON)) > 2_000_000 ||
@@ -52,6 +54,7 @@ function snapshot(plan,current) {
   if (cells !== plan.cells || counts.some((n,i) => n !== plan.counts[i] ||
       dimensionsM[i] !== plan.dimensionsM[i] || originM[i] !== plan.originM[i])) throw Error("Rebuild the room plan.");
   const occupied = occupiedPoints(selection,dimensionsM);
+  const radiation = reviewRadiation(spec.withRadiation ?? false,assumptions);
   if ((spec.withTerminals ?? false) !== (terminals !== undefined)) throw Error("Terminal mode differs from the plan.");
   checkTerminals(terminals,mesh,jets,model);
   checkLiveCase(liveHVAC,terminals,jets);
@@ -61,7 +64,7 @@ function snapshot(plan,current) {
   }} : terminals === undefined ? {} : {terminals,protocol:{...protocol,version:2,
     scope:"Dry opaque room with balanced prescribed terminals, laminar air. Passive parent excludes terminal heat. Research only."}};
   const receipt = {modelId:model.modelId,revision:model.revision,spec,originM,dimensionsM,counts,cells,
-    protocol,epJSON,epw,occupied,...active,
+    protocol,epJSON,epw,occupied,...active,...(radiation && {radiation}),
     ...(jets && {jets,protocol:{...protocol,version:4,jetTolerance,
       budget:"Also run the 5,400-cell round jet for 1,400 iterations. "+protocol.budget,
       scope:"Prescribed dry-air jets, realizable k-epsilon. Check measured axial decay at the final endpoint on all three runs. Research only."}})};
@@ -128,16 +131,17 @@ async function verifyWindow(input,signal) {
     return {mode:"one-way",qualified:false,parent:refined.parent,diagnostics,reason:"Room sensitivity or mean air check failed."};
   }
   const ledger = faceLedger(runs,input.originM,input.dimensionsM,protocol);
-  return {...refined,ledger,qualified:true,scope:input.protocol.scope,diagnostics,layers:6,substeps:substeps*2};
+  const radiation = input.radiation && occupiedRadiation(refined,input);
+  return {...refined,ledger,...(radiation && {radiation}),qualified:true,scope:input.protocol.scope,diagnostics,layers:6,substeps:substeps*2};
 }
 
 async function run(receipt,signal) {
-  const {epJSON:model,epw,spec,dimensionsM,originM,occupied,terminals,liveHVAC,jets} = receipt;
+  const {epJSON:model,epw,spec,dimensionsM,originM,occupied,terminals,liveHVAC,jets,radiation} = receipt;
   const dir = await mkdtemp(join(tmpdir(),"mutiny-weather-"));
   try {
     const weather = epw === null ? undefined : join(dir,"case.epw");
     if (weather) await writeFile(weather,epw,{mode:0o600});
-    return await verifyWindow({model,weather,spec,dimensionsM,originM,occupied,terminals,liveHVAC,jets,protocol:receipt.protocol},signal);
+    return await verifyWindow({model,weather,spec,dimensionsM,originM,occupied,terminals,liveHVAC,jets,radiation,protocol:receipt.protocol},signal);
   } finally {
     await rm(dir,{recursive:true,force:true});
   }

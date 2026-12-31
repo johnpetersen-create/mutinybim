@@ -6,19 +6,21 @@
  * STR-1, MOR-1, STA-1 and CLS-1 stay under a few thousand states even at their largest timers. MAG-1 is bigger:
  * 35,184 states as designed (about 0.3 s on a laptop) and at most 79,104 at the largest timers the mapping passes, so
  * its first verdict for a set of constants can take longer than one edit's lint budget; the kernel then skips that
- * lint block (never the save), and the cached verdict answers the next call.
+ * lint block (never the save), and the cached verdict answers the next call. ELR-2 has 158 states as designed and at
+ * most 22,696.
  *
- * The rules always explore with the power transfer intact (AllowEPTBreak FALSE). What an open transfer conductor does
- * is fixed by the hardware, not by a setting: MOR-1 loses electrical entry and STA-1's stair side unlocks, while
- * egress survives. Those are cases TLC checked in formal/openings/ (ept-open on both, and MOR-1's
- * egress-with-ept-fault), with their graphs committed; they are not per-door findings.
+ * The rules always explore with the power transfer intact (AllowEPTBreak FALSE; ELR-2's InitialEPTBroken FALSE). What
+ * an open transfer conductor does is fixed by the hardware, not by a setting: MOR-1 and ELR-2 lose electrical entry
+ * and STA-1's stair side unlocks, while egress survives. Those are cases TLC checked in formal/openings/ (ept-open on
+ * all three, and MOR-1's egress-with-ept-fault), with their graphs committed; they are not per-door findings.
  */
 import { catalogEntryOf, elementTypeValue, type BimElement } from "@permitzip/bim-kernel";
 import { doorOf, doorOperation, HARDWARE_SET_TYPE, OPERATION_KEY, quoted, resolveSet, type HardwareSetEntry } from "bim-pack-openings";
-import { DEFAULT_TIMERS, DETAILING_DEFAULTS, DETAILING_SCHEMA, MAG1_DEFAULT_TIMERS, TIMER_FIELDS, type DetailingEntry } from "./detailing";
+import { DEFAULT_TIMERS, DETAILING_DEFAULTS, DETAILING_SCHEMA, ELR2_DEFAULT_TIMERS, MAG1_DEFAULT_TIMERS, TIMER_FIELDS, type DetailingEntry } from "./detailing";
 import { explore, StateBudgetExceeded, type State, type Violation } from "./explore";
 import { DETAILING_TYPE, type OpeningId } from "./ids";
 import { OPENING_MODELS, type ModelConstants } from "./models";
+import { ELR2_DESIGN } from "./models/elr2";
 import type { Str1Constants } from "./models/str1";
 
 type Elements = Readonly<Record<string, BimElement>>;
@@ -49,13 +51,14 @@ const OPENING_FIELDS: Readonly<Record<OpeningId, readonly OptionalField[]>> = {
   "STA-1": ["powerTransfer", "fireRelayCuts", ...PANEL_TIMER_FIELDS],
   "CLS-1": ["powerTransfer", "cardDuringLockdown", "lockdownAfterRestart", ...PANEL_TIMER_FIELDS],
   "MAG-1": ["fireRelayCuts", "pushButtonCuts", "sensorRelayMode", "strikeTimeTicks", "sensorHoldTicks", "pushButtonHoldTicks"],
+  "ELR-2": ["powerTransfer", "fireRelayCuts", "mechanicalDogging", "retractionTicks", ...PANEL_TIMER_FIELDS],
 };
 
 /**
  * The door operations each opening models. Every model is one swinging leaf that closes against a stop and is held
- * there by a strike, a mortise or an electromagnetic lock. A sliding, folding or double-acting leaf has no such stop,
- * so it is not checked (#877 review). A door with no operation draws as a single swing (Openings' convention) and is
- * read as one. SWING_FIXED_* is a swinging leaf beside a fixed panel.
+ * there by a strike, a mortise, an electromagnetic lock or an exit device. A sliding, folding or double-acting leaf has
+ * no such stop, so it is not checked (#877 review). A door with no operation draws as a single swing (Openings'
+ * convention) and is read as one. SWING_FIXED_* is a swinging leaf beside a fixed panel.
  */
 const SWING_LEAF: ReadonlySet<string> = new Set(["SINGLE_SWING_LEFT", "SINGLE_SWING_RIGHT", "SWING_FIXED_LEFT", "SWING_FIXED_RIGHT"]);
 const OPENING_OPERATIONS: Readonly<Record<OpeningId, ReadonlySet<string>>> = {
@@ -64,12 +67,13 @@ const OPENING_OPERATIONS: Readonly<Record<OpeningId, ReadonlySet<string>>> = {
   "STA-1": SWING_LEAF,
   "CLS-1": SWING_LEAF,
   "MAG-1": SWING_LEAF,
+  "ELR-2": SWING_LEAF,
 };
 
-const timersOf = (d: DetailingEntry) => ({
-  StrikeTime: d.strikeTimeTicks ?? DEFAULT_TIMERS.strikeTimeTicks,
-  EntryWindow: d.entryWindowTicks ?? DEFAULT_TIMERS.entryWindowTicks,
-  ExitUnlock: d.exitUnlockTicks ?? DEFAULT_TIMERS.exitUnlockTicks,
+const timersOf = (d: DetailingEntry, absent: Readonly<Record<(typeof PANEL_TIMER_FIELDS)[number], number>> = DEFAULT_TIMERS) => ({
+  StrikeTime: d.strikeTimeTicks ?? absent.strikeTimeTicks,
+  EntryWindow: d.entryWindowTicks ?? absent.entryWindowTicks,
+  ExitUnlock: d.exitUnlockTicks ?? absent.exitUnlockTicks,
 });
 
 /** A restraint released separately (a surface bolt, a second lock) is one more exit operation no model has (#877). */
@@ -96,7 +100,7 @@ export function str1ConstantsFor(set: HardwareSetEntry, detailing: DetailingEntr
 }
 
 /** A mortise opening's constants (MOR-1, STA-1, CLS-1), or why the set and detailing can't be read as it. */
-function mortiseConstantsFor(id: Exclude<OpeningId, "STR-1" | "MAG-1">, set: HardwareSetEntry, d: DetailingEntry): ModelConstants | string {
+function mortiseConstantsFor(id: Exclude<OpeningId, "STR-1" | "MAG-1" | "ELR-2">, set: HardwareSetEntry, d: DetailingEntry): ModelConstants | string {
   if (set.electrifiedLock === undefined || set.electrifiedLock === "none") return "the set has no electrified lock for the mortise";
   if (set.latching === "none") return "the set has no latch for the mortise to hold";
   if (set.closingDevice === "operator") return `a powered operator isn't part of ${id}`;
@@ -168,6 +172,36 @@ function mag1ConstantsFor(set: HardwareSetEntry, d: DetailingEntry): ModelConsta
   };
 }
 
+/**
+ * ELR-2's constants, or why the set and detailing can't be read as it: an exit device whose fail-secure electrified
+ * lock is its latch retraction, fed through a power transfer. The push bar is the exit, so the device's own switch only
+ * monitors. A lock that takes several operations beside the bar is ELR-2's ExtraDeadbolt.
+ */
+function elr2ConstantsFor(set: HardwareSetEntry, d: DetailingEntry): ModelConstants | string {
+  if (set.electrifiedLock === undefined || set.electrifiedLock === "none") return "the set has no electrified lock for the exit device's latch retraction";
+  if (set.electrifiedLock !== "fail_secure") return "ELR-2 models latch retraction that relatches with power off (fail-secure); the set's lock is fail-safe";
+  if (set.latching !== "panic_hardware" && set.latching !== "fire_exit_hardware") return "ELR-2 models an exit device; the set's latching isn't panic or fire exit hardware";
+  if (set.egressSide === "held_when_locked") return "ELR-2's push bar always retracts the latch; the set says its egress side is held";
+  if (set.closingDevice === "operator") return "a powered operator isn't part of ELR-2";
+  if (set.mechanicalLock === "one_operation") return "ELR-2 doesn't model the set's separate mechanical lock";
+  const sepElr = separateRestraint(set);
+  if (sepElr !== undefined) return `ELR-2 doesn't model the set's separately released restraint "${sepElr}"`;
+  if (d.exitSwitchInput !== "other_input") return "ELR-2 models the exit device's own switch on a monitoring input only";
+  if ((d.powerTransfer ?? DETAILING_DEFAULTS.powerTransfer) === "none") return "an exit device in the leaf needs a power transfer, and the detailing has none";
+  const fire = d.fireRelayCuts ?? DETAILING_DEFAULTS.fireRelayCuts;
+  if (fire === "main_supply_only") return "ELR-2 models one supply, so its fire relay can't cut the main supply only";
+  return {
+    ...timersOf(d, ELR2_DEFAULT_TIMERS),
+    RetractionTicks: d.retractionTicks ?? ELR2_DEFAULT_TIMERS.retractionTicks,
+    ServiceBound: ELR2_DESIGN.ServiceBound,
+    InitialEPTBroken: false,
+    FireBypass: fire === "controller_input",
+    MechanicalDogAllowed: (d.mechanicalDogging ?? DETAILING_DEFAULTS.mechanicalDogging) === "key_dogging",
+    WrongRexInput: d.outsidePlate === "exit_request_input",
+    ExtraDeadbolt: set.mechanicalLock === "several_operations" || set.mechanicalLock === "key_tool_or_knowledge",
+  };
+}
+
 /** The detailing's opening and its constants for a hardware set, or why the pair can't be read as that opening. */
 export function constantsFor(set: HardwareSetEntry, detailing: DetailingEntry): { readonly opening: OpeningId; readonly constants: ModelConstants } | string {
   const id = detailing.opening;
@@ -175,7 +209,11 @@ export function constantsFor(set: HardwareSetEntry, detailing: DetailingEntry): 
     if (detailing[f] !== undefined && !OPENING_FIELDS[id].includes(f)) return `the detailing's ${f} doesn't apply to ${id}`;
   }
   if (id !== "MAG-1" && detailing.exitSwitchInput === "lock_power") return `${id} models the inside switch on a controller input, not in the lock's power`;
-  const c = id === "STR-1" ? str1ConstantsFor(set, detailing) : id === "MAG-1" ? mag1ConstantsFor(set, detailing) : mortiseConstantsFor(id, set, detailing);
+  const c =
+    id === "STR-1" ? str1ConstantsFor(set, detailing)
+    : id === "MAG-1" ? mag1ConstantsFor(set, detailing)
+    : id === "ELR-2" ? elr2ConstantsFor(set, detailing)
+    : mortiseConstantsFor(id, set, detailing);
   return typeof c === "string" ? c : { opening: id, constants: { ...c } };
 }
 

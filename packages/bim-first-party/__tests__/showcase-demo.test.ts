@@ -1713,6 +1713,7 @@ describe("createShowcaseDemoModel", () => {
     const note = model.elements["note-e204-demand-profiles"];
     const noteText = JSON.stringify(note);
     expect(noteText).toContain("All four schedules read panel HP-1");
+    expect(noteText).toContain("A misspelled option or profile field is refused by name.");
     expect(scene.primitives.some((p) => p.kind === "text" && p.text.includes("Inventory only"))).toBe(true);
     expect(scene.primitives.some((p) => p.kind === "text" && p.text.includes("INVENTORY SUBTOTAL"))).toBe(true);
     expect(noteText).not.toContain("Both schedules");
@@ -1846,6 +1847,7 @@ describe("createShowcaseDemoModel", () => {
       "A-1171",
       "A-1172",
       "A-1173",
+      "A-1191",
       "A-1176",
       "A-1177",
       "A-1181",
@@ -1942,6 +1944,7 @@ describe("createShowcaseDemoModel", () => {
       "FP-601",
       "FP-602",
       "FP-604",
+      "FP-606",
       "FP-607",
       "FP-609",
       "FP-611",
@@ -2328,6 +2331,7 @@ describe("createShowcaseDemoModel", () => {
       "S-701",
       "S-702",
       "S-703",
+      "S-705",
       sweepPrecisionSheet,
       doorHoleSheet,
       storefrontSheet,
@@ -2375,6 +2379,11 @@ describe("createShowcaseDemoModel", () => {
       } else if (sh.number === "FP-602") {
         const plan = sceneToSvg(scene).replace(/\u00a0/g, " ");
         for (const label of ["FP602-A", "14.82", "FP602-B", "17.71", "35.418 gpm at 14.356 psi", "Tee losses omitted", "No supply or compliance assessment"])
+          expect(plan).toContain(drawingCaps(label));
+        expect(sheetProof(model, sh.id, { projectName: "Showcase" }).findings).toHaveLength(0);
+      } else if (sh.number === "FP-606") {
+        const plan = sceneToSvg(scene).replace(/\u00a0/g, " ");
+        for (const label of ["T606-A", "T606-B", "t606-valve", "t606-size-f1", "t606-size-f2", "t606-arm-f1", "Synthetic S1"])
           expect(plan).toContain(drawingCaps(label));
         expect(sheetProof(model, sh.id, { projectName: "Showcase" }).findings).toHaveLength(0);
       } else if (sh.number === "FP-607") {
@@ -3044,6 +3053,11 @@ describe("createShowcaseDemoModel", () => {
         // Six pieces of furniture and the live list, with a note.
         expect(scene.primitives.length).toBeGreaterThan(100);
         expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain(drawingCaps("The list has 4 of C-1"));
+      } else if (sh.number === "A-1191") {
+        const printed = scene.primitives.flatMap((p) => (p.kind === "text" ? [p.text] : []));
+        const count = (word: string) => printed.filter((t) => t === word).length;
+        expect(["CONFERENCE", "201", "CONFERENCE 201", "RESTROOM", "202", "RESTROOM 202"].map(count)).toEqual([2, 2, 1, 2, 2, 1]);
+        expect(sheetProof(model, sh.id).findings).toEqual([]);
       } else if (sh.number === "A-1160") {
         // One room, three marked points and the live count, with a note.
         expect(scene.primitives.length).toBeGreaterThan(100);
@@ -3747,6 +3761,12 @@ describe("createShowcaseDemoModel", () => {
         const printed = sceneToSvg(scene).replace(/\u00a0/g, " ");
         for (const text of ["DIAPHRAGM SHEAR (SYNTHETIC CASE)", "SHEAR WALL UNIT SHEAR (SYNTHETIC CASE)", "0.800", "3.80"]) expect(printed.toUpperCase()).toContain(text);
         expect(scene.textBlocks?.some((block) => block.itemId === "note-s703-diaphragm-shear-wall")).toBe(true);
+      } else if (sh.number === "S-705") {
+        // A live concrete beam torsion block with a thin flange, and its note (showcase-rc-beam-torsion.test.ts).
+        expect(scene.primitives.length).toBeGreaterThan(100);
+        const printed = sceneToSvg(scene).replace(/\u00a0/g, " ");
+        for (const text of ["CONCRETE BEAM TORSION (SYNTHETIC CASE)", "LEFT OUT"]) expect(printed.toUpperCase()).toContain(text);
+        expect(scene.textBlocks?.some((block) => block.itemId === "note-s705-torsion-flange")).toBe(true);
       } else if (sh.number === "C-142") {
         const printed = sceneToSvg(scene).replace(/\u00a0/g, " ").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
         for (const label of ["PLANTS AT A SET SPACING", "LEFT EMPTY WHERE THE BEND", "1.33 cu yd"]) {
@@ -4260,6 +4280,9 @@ describe("createShowcaseDemoModel", () => {
         expect(plainSvg.split("0.51 / 1.90 / 2.30 / 4.44 in")).toHaveLength(3);
         expect(plainSvg).toContain("24-hr P = 4.44 in");
         expect(plainSvg).toContain("OUTFALL RIPRAP APRON");
+        // Depths given in place of the built-in table change the flow, and the sheet says both are made up.
+        expect(plainSvg).toContain("10-YR FLOW AT OF-1: 0.55 cfs FROM THE BUILT-IN RAINFALL TABLE");
+        expect(plainSvg).toContain("0.64 cfs FROM GIVEN DEPTHS OF 0.60 in / 5 MIN, 0.95 in / 10 MIN, 2.20 in / 60 MIN (BOTH MADE UP)");
       }
       if (sh.number === "E-201") {
         expect(svg.replace(/\u00a0/g, " ")).toContain("AFC 42 KA");

@@ -12,7 +12,7 @@ export const groups = {
   "Models and company access": ["create", "view", "edit", "unshare", "removeEdit"],
   "Bookings": ["meetingLink", "meetingPreview", "revokeMeetingLink"],
 } as const;
-type Permission = (typeof groups)[keyof typeof groups][number];
+export type Permission = (typeof groups)[keyof typeof groups][number];
 const permission = z.enum(Object.values(groups).flat());
 export const labels: Record<Permission, string> = {
   cover: "Change covers, including uploaded images. Public covers go live immediately.",
@@ -55,7 +55,7 @@ export function requiredPermissions(request: ShowcaseRequest | ModelAccessReques
     case "withdraw": return [request.action];
   }
 }
-const selection = z.array(permission).max(permission.options.length);
+export const selection = z.array(permission).max(permission.options.length);
 export type Choices = { version: string; allowed: Permission[] };
 export type StandingPermission = (user: string, grant: string, actions: Permission[]) => string | undefined;
 
@@ -72,7 +72,12 @@ export function permissionReference(args: unknown, origin: string, user: string,
     action: key, description: labels[key], allowedWithoutAsking: Boolean(standing(user, grant, [key])),
   }));
   return { content: [{ type: "text", text: JSON.stringify({
-    settingsUrl: origin + "/connect#" + assistantAnchor(grant),
+    settingsUrl: origin + "/connect?assistant=" + assistantAnchor(grant) + "#" + assistantAnchor(grant),
+    proposal: {
+      tool: "bim_run_script", args: { model_id: "account", script: { key: "host.assistant-permissions", version: "1" },
+        values: { actions: "cover", mode: "add", scope: "current" } },
+      instructions: "Pass comma-separated action keys or use template instead of actions. Templates are covers (cover), showcase (save, cover), cleanup (withdraw, unshare). Choose add or remove and current, choose or all for existing connections. Return reviewUrl to the person. No apply tool can change permissions.",
+    },
     instructions: "Only the signed-in person can change these choices. Each combined request needs every relevant permission. Model and company rights still apply.",
     actions,
   }) }] };
@@ -113,17 +118,52 @@ export class AssistantPermissions {
   };
 
   save(user: string, grant: string, form: URLSearchParams) {
-    const previous = form.get("previous");
-    const parsed = selection.safeParse(form.getAll("allow"));
-    if (!parsed.success || new Set(parsed.data).size !== parsed.data.length || !previous) return false;
-    // A stale tab must never silently restore a permission that was revoked.
-    const version = randomUUID(), values = JSON.stringify(parsed.data);
-    const result = previous === "initial"
-      ? this.db.prepare("INSERT OR IGNORE INTO choices VALUES (?,?,?,?)").run(user, grant, version, values)
-      : this.db.prepare("UPDATE choices SET version=?, allowed=? WHERE user=? AND grant_id=? AND version=?")
-        .run(version, values, user, grant, previous);
-    return result.changes === 1;
+    return this.saveBatch(user, [{ grant, previous: form.get("previous"), allowed: form.getAll("allow") }]);
   }
+
+  // A stale tab must never silently restore revoked permissions. Check every
+  // version and commit the selected connections together, including removals.
+  saveBatch(user: string, changes: { grant: string; previous: string | null; allowed: string[] }[]) {
+    if (!changes.length || new Set(changes.map(c => c.grant)).size !== changes.length) return false;
+    const db = this.db;
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      for (const { grant, previous, allowed } of changes) {
+        const parsed = selection.safeParse(allowed);
+        const current = this.read(user, grant);
+        if (!parsed.success || new Set(allowed).size !== allowed.length || previous !== current.version) {
+          db.exec("ROLLBACK");
+          return false;
+        }
+        if (current.allowed.length === allowed.length && current.allowed.every(key => allowed.includes(key))) continue;
+        db.prepare(`INSERT INTO choices(user, grant_id, version, allowed) VALUES (?,?,?,?)
+          ON CONFLICT(user,grant_id) DO UPDATE SET version=excluded.version, allowed=excluded.allowed`)
+          .run(user, grant, randomUUID(), JSON.stringify(parsed.data));
+      }
+      db.exec("COMMIT");
+      return true;
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  saveForm(user: string, grants: readonly AssistantGrantRow[], form: URLSearchParams) {
+    const active = new Set(grants.filter(g => g.user_id === user && eligibleAssistant(g)).map(g => g.id));
+    const ids = new Set<string>();
+    for (const key of form.keys()) {
+      if (key === "focus") continue;
+      const parts = /^(previous|allow)\.(.+)$/.exec(key);
+      if (!parts?.[2] || !active.has(parts[2])) return false;
+      ids.add(parts[2]);
+    }
+    if (form.has("focus") && !ids.has(form.get("focus") ?? "")) return false;
+    return this.saveBatch(user, [...ids].map(grant => {
+      const versions = form.getAll("previous." + grant);
+      return { grant, previous: versions.length === 1 ? versions[0] ?? null : null, allowed: form.getAll("allow." + grant) };
+    }));
+  }
+
   forget(user: string, grant: string) {
     this.db.prepare("DELETE FROM choices WHERE user=? AND grant_id=?").run(user, grant);
   }

@@ -28,19 +28,27 @@ export function ratingHours(text: string): number | null {
 
 /** Keep provenance tied to the parameter whose value actually supplied the rating.
  * A numeric type rating wins over a different, text-only instance parameter. */
-export function fireResistanceOf(el: BimElement, elements: ModelState["elements"]): { hours: number; from: "instance" | "type" } | null {
+function fireRatingSource(el: BimElement, elements: Elements): { value: number | string; from: "instance" | "type" } | null {
   if (!isLiveElement(el)) return null;
   const liveType = "typeId" in el && typeof el.typeId === "string" && isLiveElement(elements[el.typeId]);
   const numeric = elementValueSource(elements, el, FIRE_RESISTANCE_KEY);
   if (numeric.from && (numeric.from === "instance" || liveType)
     && typeof numeric.value === "number" && Number.isFinite(numeric.value) && numeric.value > 0) {
-    return { hours: numeric.value, from: numeric.from };
+    return { value: numeric.value, from: numeric.from };
   }
   const text = elementValueSource(elements, el, DOOR_FIRE_RATING_KEY);
   if (!text.from || (text.from === "type" && !liveType) || typeof text.value !== "string") return null;
-  const hours = ratingHours(text.value);
-  return hours !== null && hours > 0 ? { hours, from: text.from } : null;
+  return text.value.trim() ? { value: text.value, from: text.from } : null;
 }
+
+export function fireResistanceOf(el: BimElement, elements: ModelState["elements"]): { hours: number; from: "instance" | "type" } | null {
+  const source = fireRatingSource(el, elements);
+  if (!source) return null;
+  const hours = typeof source.value === "number" ? source.value : ratingHours(source.value);
+  return hours !== null && hours > 0 ? { hours, from: source.from } : null;
+}
+
+const formatHours = (h: number) => (h < 1 ? `${Number((h * 60).toPrecision(15))}-minute` : `${h}-hour`);
 
 export const FIRE_RESISTANCE_RATING: RatingKindRow = {
   id: "fire_resistance",
@@ -51,7 +59,12 @@ export const FIRE_RESISTANCE_RATING: RatingKindRow = {
   read(el, elements) {
     return fireResistanceOf(el, elements)?.hours ?? null;
   },
-  format: (h) => (h < 1 ? `${Number((h * 60).toPrecision(15))}-minute` : `${h}-hour`),
+  format: formatHours,
+  sourceLabel(el, elements) {
+    const source = fireRatingSource(el, elements);
+    if (!source) return null;
+    return typeof source.value === "number" ? formatHours(source.value) : source.value.trim();
+  },
 };
 
 const NOT_RATED = /^(?:-|nr|n\/a|na|none|no|(?:un|non[- ]?|not )rated|0+(?:\.0+)?(?:\s*(?:min(?:utes?)?|h(?:rs?|ours?)?))?)$/i;

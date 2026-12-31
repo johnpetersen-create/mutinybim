@@ -94,6 +94,25 @@ test("review the exact host-selected probes and revoke when a seat moves",async 
   assert.deepEqual(await job.done,{status:"stale"});
 });
 
+test("only matching host and plan requests can review radiation, then recheck the assumptions",async () => {
+  const request = {...plan,spec:{...spec,withRadiation:true}};
+  const data = {...binding(),radiation:{clothingSurfaceK:306}};
+  const current = () => data;
+  assert.throws(() => reviewedExchange(request,{current:binding}),/radiation request/);
+  assert.throws(() => reviewedExchange(plan,{current}),/radiation request/);
+  assert.throws(() => reviewedExchange({...request,radiation:data.radiation},{current}));
+  let shown;
+  const job = reviewedExchange(request,{current,review:receipt => {
+    shown = receipt.radiation;
+    data.radiation.clothingSurfaceK++;
+    return receipt.fingerprint;
+  }});
+  assert.deepEqual(await job.done,{status:"stale"});
+  assert.equal(shown.clothingSurfaceK,306);
+  assert.match(shown.weighting,/12.1/);
+  assert.match(shown.enclosure,/grilles/);
+});
+
 test("completion access rechecks authorization even after a previous read",async () => {
   const data = binding();
   const job = reviewedExchange(plan,{current:() => data,review:() => "decline"});
@@ -133,7 +152,9 @@ test("reference cavity, occupied room and post-run revocation", {skip:process.en
   data.epJSON = JSON.parse(execFileSync("python3",["-B","-c",
     "from test_energyplus_exchange import room; import json; print(json.dumps(room()))"],
   {cwd:fileURLToPath(new URL(".",import.meta.url)),encoding:"utf8",timeout:10000}));
-  const job = reviewedExchange(plan,{current:() => data,review:r => r.fingerprint});
+  data.radiation = {clothingSurfaceK:306};
+  const request = {...plan,spec:{...spec,withRadiation:true}};
+  const job = reviewedExchange(request,{current:() => data,review:r => r.fingerprint});
   const {status,result,reason} = await job.done;
   assert.equal(status,"complete",reason);
   console.log(result.diagnostics ?? result.reason);
@@ -143,6 +164,11 @@ test("reference cavity, occupied room and post-run revocation", {skip:process.en
   assert.equal(result.ledger.intervals.length,spec.intervals);
   for (const [i,row] of result.ledger.intervals.entries()) {
     const {occupied} = result.steps[i].air;
+    const estimates = result.radiation.intervals[i];
+    assert.equal(estimates.stepId,row.stepId);
+    assert.equal(estimates.samples.length,36);
+    assert.ok(estimates.samples.every((s,j) => s.id === occupied[j].id &&
+      Number.isFinite(s.operativeC) && s.speedMps === occupied[j].speedMps));
     assert.equal(occupied.length,36);
     assert.deepEqual(occupied[0].positionM,[0.5,0.5,0.1]);
     assert.deepEqual(occupied[0].cell,[6,6,5]);

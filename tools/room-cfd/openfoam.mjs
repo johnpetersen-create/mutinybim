@@ -48,9 +48,10 @@ export function velocityCells(fieldText, cells) {
 
 // A truncated final iteration must not borrow residuals from an earlier one.
 function residualsAt(log, iterations) {
-  const times = [...log.matchAll(/^Time\s*=\s*([\d.eE+-]+)\s*s?\s*$/gm)];
+  const times = [...log.matchAll(/^Time[ \t]*=[ \t]*([^\r\n\u2028\u2029]*)$/gm)];
   const last = times.at(-1);
-  if (!last || Number(last[1]) !== iterations) throw Error("Missing final iteration.");
+  const value = last ? /^([\d.eE+-]+)(?:[ \t]*s)?[ \t]*$/.exec(last[1]) : null;
+  if (!value || Number(value[1]) !== iterations) throw Error("Missing final iteration.");
   const initial = {};
   for (const match of log.slice(last.index).matchAll(/Solving for (Ux|Uy|Uz|p), Initial residual = ([^,\r\n]+), Final residual = ([^,\r\n]+)/g)) {
     const values = match.slice(2).map(v => v.trim() ? Number(v) : NaN);

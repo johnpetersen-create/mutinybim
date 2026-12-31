@@ -2,8 +2,9 @@ import { defineExtensionPoint } from "../../packs/contract";
 import { activePackSet } from "../../packs/scope";
 import { firstPartyStoredOwner, isFirstPartyPackId } from "../../packs/first-party/manifests";
 import { packNotLoadedMessage } from "../../packs/set";
+import { unitSystemOf } from "../../display-units";
 import type { ModelState } from "../../types";
-import { empty, type EvaluatedForm } from "./support";
+import { completeModel, empty, type EvaluatedForm } from "./support";
 import type { FormScheduleDefinition, FormTemplate } from "./types";
 import type { ScheduleSource } from "../definition";
 
@@ -26,7 +27,9 @@ export type { EvaluatedForm, FormAlign, FormGrid } from "./support";
 export interface FormScheduleDef {
   /** The stored form kind (`FormScheduleDefinition.kind`). */
   readonly kind: string;
-  evaluate(model: Pick<ModelState, "elements">, def: FormScheduleDefinition): EvaluatedForm;
+  /** A connection-aware form must receive an entire snapshot. Never reuse an elements-only result. */
+  readonly requiresWholeModel?: true;
+  evaluate(model: Pick<ModelState, "elements"> & Partial<ModelState>, def: FormScheduleDefinition): EvaluatedForm;
   /** What a person calls it (the menus' words). Absent: the kind. */
   readonly label?: string;
   /** The built-in template a new one starts from (before a firm saves its own). Absent: the kind can't be made new. */
@@ -78,17 +81,23 @@ function missingFormPack(kind: string): string | null {
 }
 
 /** The form schedule as it prints at this model state (cached per pack set, model state and definition). */
-export function evaluateFormSchedule(model: Pick<ModelState, "elements">, def: FormScheduleDefinition): EvaluatedForm {
+export function evaluateFormSchedule(model: Pick<ModelState, "elements"> & Partial<ModelState>, def: FormScheduleDefinition): EvaluatedForm {
   const set = activePackSet();
-  const evaluated = set.memo("kernel.form_schedule#evaluated", () => new WeakMap<object, WeakMap<FormScheduleDefinition, EvaluatedForm>>());
-  let byDef = evaluated.get(model.elements);
+  const row = formDef(def.kind);
+  if (row?.requiresWholeModel) {
+    if (!completeModel(model)) return empty(def, def.template.title, "INCOMPLETE_SCOPE Complete model and connections required");
+  }
+  const evaluated = set.memo("kernel.form_schedule#evaluated:"+unitSystemOf(model), () => new WeakMap<object, WeakMap<FormScheduleDefinition, EvaluatedForm>>());
+  // Whole-model studies also depend on connections, settings and revision.
+  // A new immutable snapshot can still share the same elements.
+  const snapshot = row?.requiresWholeModel ? model : model.elements;
+  let byDef = evaluated.get(snapshot);
   if (!byDef) {
     byDef = new WeakMap();
-    evaluated.set(model.elements, byDef);
+    evaluated.set(snapshot, byDef);
   }
   const known = byDef.get(def);
   if (known) return known;
-  const row = formDef(def.kind);
   if (!row) console.error("[bim-kernel/schedules] no pack in this model's set evaluates this form kind; it prints empty", { kind: def.kind });
   const out = row ? row.evaluate(model, def) : empty(def, def.kind.replace(/_/g, " ").toUpperCase(), missingFormPack(def.kind) ?? `No add-on in this model evaluates ${def.kind} schedules`);
   byDef.set(def, out);

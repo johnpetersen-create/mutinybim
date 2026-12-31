@@ -59,18 +59,38 @@ export function namesCatalogueSection(field: string, name: string, values: Reado
 
 /** The nominal profile in member coordinates. Never pick a winner between conflicting add-ons. */
 export function catalogueSectionOf(el: Beam | Column, elements: Readonly<Record<string, BimElement>> = {}): (CatalogueProfile & { readonly name: string }) | null {
+  return resolveMemberSection(el, elements).profile;
+}
+
+/** Keep a missing or conflicting section name with its lookup. An envelope may still be drawn, but it has no measured area. */
+function resolveMemberSection(el: Beam | Column, elements: Readonly<Record<string, BimElement>>) {
+  let stated: string | null = null;
   let found: (CatalogueProfile & { readonly name: string }) | null = null;
   for (const catalogue of memberCatalogues()) {
     if (catalogue.kind !== el.kind) continue;
     // A plain beam can have an arbitrary drawing label. It only acquires a catalogue body from an
     // explicit field on the member or its type. Legacy labels belong to the catalogue's own class.
     const name = catalogueName(el, elements, catalogue.field, el.classId === catalogue.classId);
+    if (name && el.kind === "column" && (catalogue.classId === el.classId || el.material === "steel")) stated ??= name;
     const profile = name ? catalogue.lookup(name, (key) => elementTypeValue(elements, el, key)) : null;
     if (!profile) continue;
-    if (found) return null;
+    if (found) return { profile: null, unresolvedName: stated ?? found.name };
     found = { ...profile, name };
   }
-  return found;
+  return { profile: found, unresolvedName: found ? null : stated };
+}
+
+/** Net area of the drawn section. A published nominal area may include fillets the outline omits. */
+export function drawnSectionAreaMm2(profile: CatalogueProfile): number {
+  const voidArea = (profile.holes ?? []).reduce((sum, hole) => sum + sectionProperties(hole).areaMm2, 0);
+  return sectionProperties(profile.outline).areaMm2 - voidArea;
+}
+
+/** Distinguish a real rectangular column from a named profile with only an
+ * envelope. A member's own outline and a unique active profile both win.
+ * Plain steel columns may carry the catalogue field without its class. */
+export function columnSectionOf(el: Column, elements: Readonly<Record<string, BimElement>>) {
+  return el.sectionOutline ? { profile: null, unresolvedName: null } : resolveMemberSection(el, elements);
 }
 
 /**

@@ -57,7 +57,14 @@ type, lint, docs, test, boundary and performance thresholds.
    path. Apply only authorized changes. Reconnect with a fresh client and
    read independently. Check stale decisions, retries and revocation where
    relevant. A demo run cannot establish a human approval claim.
-5. Direct imports, mocks, a standalone script runner and a test-only server
+5. Verify [headless API parity](../../../CONTRIBUTING.md#headless-api-parity).
+   Start with the editor closed. Read back the authorized inputs and computed
+   outputs, including all pages. Change a source value and compare a fresh
+   read with the editor on the same account, branch and revision. For example,
+   change a quantity and check the new labor hours and ribbon total. Confirm
+   another account cannot read the private rates. Record separate results
+   for BIMScript, authenticated hosted MCP and CLI wherever supported.
+6. Direct imports, mocks, a standalone script runner and a test-only server
    cannot satisfy this gate. An unrelated example proves connectivity only.
    Missing discovery fails exposure. A missing prerequisite blocks the check.
    Leave the affected claim open.

@@ -17,7 +17,8 @@ const template: FormTemplate = {
   notes: [
     { mark: "1", text: "Gross area: every standing floor its outline measures, with or without a use." },
     { mark: "2", text: "A floor with no use counts in the total and by level, not by use. A floor with no area is named, not counted as zero." },
-    { mark: "3", text: "No cost here: cost assumptions stay in the reader's session and are never stored." },
+    { mark: "3", text: "Existing: the part of the gross area that was there before the job." },
+    { mark: "4", text: "No cost here: cost assumptions stay in the reader's session and are never stored." },
   ],
   body: { layout: "rows", columns: [
     { heading: "GROUP", value: "{group}", widthMm: 30, align: "left" },
@@ -50,11 +51,12 @@ export const DESIGN_METRICS_FORM: FormScheduleDef = {
     };
     const g = d.grossArea;
     row({ group: "Gross area", item: "Total", sf: sfText(g.total.value), m2: m2Text(g.total.value), count: String(g.floors) });
-    for (const u of g.byUse) row({ group: "By use", item: u.use, sf: sfText(u.area.value), m2: m2Text(u.area.value), count: String(u.floors) });
     const listed = (group: string, item: string, l: DesignMetricsListed, area: boolean): void => {
       if (l.count === 0) return;
       row({ group, item, sf: area ? sfText(l.area.value) : "-", m2: area ? m2Text(l.area.value) : "-", count: String(l.count), note: few(l.elementIds, l.count) }, l.elementIds);
     };
+    listed("Gross area", "Existing, in the total", g.existing, true);
+    for (const u of g.byUse) row({ group: "By use", item: u.use, sf: sfText(u.area.value), m2: m2Text(u.area.value), count: String(u.floors) });
     listed("By use", `No use (${d.occupancyKey})`, g.untagged, true);
     for (const l of g.byLevel) row({ group: "By level", item: l.level ?? (l.levelId ? `${l.levelId} (level gone)` : "On no level"), sf: sfText(l.area.value), m2: m2Text(l.area.value), count: String(l.floors) });
     listed("Left out", "No area from outline", d.notMeasured, false);

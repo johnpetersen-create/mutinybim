@@ -326,7 +326,7 @@ export interface CommandContext {
    */
   readonly mergeLanding?: MergeLanding;
   /** `import_elements` only: one chunk of a linked model's converted records, from the model server's own conversion (import/apply.ts). */
-  readonly importLanding?: { readonly records: readonly BimElement[] };
+  readonly importLanding?: { readonly records: readonly BimElement[] } | { readonly records?: never; readonly reconciliation: Pick<MergeLanding, "writes" | "add">; readonly revision: number };
   /** The files the deciding server has put beside the model for this edit, by digest (`part-model/brought-files.ts`). A client can't send them. */
   readonly storedFiles?: ReadonlyMap<string, StoredFileInfo>;
   /** Exact determination input read by the host after its human publication approval. */
@@ -475,12 +475,15 @@ function elementReferencesLevel(el: BimElement, levelIds: ReadonlySet<string>): 
   return false;
 }
 
-/** Everything held by a level, type or system: parts, runs, and any level-placed or level-tied elements. One pass over the model. */
-function membersOf(model: ModelState, ids: ReadonlySet<string>): ElementId[] {
+/**
+ * Everything held by a level, type or system: parts, runs, and any level-placed or level-tied elements. One pass over the model.
+ * `had` is the model that still has them, when `model` is one they were already taken out of.
+ */
+function membersOf(model: ModelState, ids: ReadonlySet<string>, had: ModelState = model): ElementId[] {
   const all = elementValues(model.elements);
   const levelIds = new Set<string>();
   for (const id of ids) {
-    if (model.elements[id]?.kind === "level") levelIds.add(id);
+    if (had.elements[id]?.kind === "level") levelIds.add(id);
   }
   const seen = new Set<ElementId>();
   for (const p of partsReferencing(model, ids)) seen.add(p.id);
@@ -1914,15 +1917,16 @@ function undo(model: ModelState, command: Extract<PartCommand, { type: "undo" }>
   if (holders.size > 0) {
     refuseLostMarkerLevel(model, holders, working);
     // Test the restored model: a part may stop using the type as part of this undo.
-    const users = membersOf({ ...model, elements: working }, holders);
+    const users = membersOf({ ...model, elements: working }, holders, model).filter((id) => isLiveElement(working[id]));
     if (users.length > 0) {
       const parts = users.filter((id) => model.elements[id]?.kind === "part").length;
-      const runs = users.length - parts;
-      const who = [parts > 0 ? plural(parts, "other part") : "", runs > 0 ? plural(runs, "run piece") : ""].filter(Boolean).join(" and ");
+      const runs = users.filter((id) => model.elements[id]?.kind.startsWith("run_")).length;
+      const others = users.length - parts - runs;
+      const who = [parts > 0 ? plural(parts, "other part") : "", runs > 0 ? plural(runs, "run piece") : "", others > 0 ? plural(others, "other element") : ""].filter(Boolean).join(" and ");
       refuse("undo_refused", `${who} now ${users.length === 1 ? "uses" : "use"} what this change added; undo would leave them without it`, users);
     }
   }
-  const organizationHolders = organizationUsers(model, removed);
+  const organizationHolders = organizationUsers(model, removed, working);
   if (organizationHolders.length > 0) {
     refuse("undo_refused", `${plural(organizationHolders.length, "element or view", "elements or views")} now use${organizationHolders.length === 1 ? "s" : ""} the group, phase or filter this change added; undo would leave them without it`, organizationHolders.slice(0, 50));
   }

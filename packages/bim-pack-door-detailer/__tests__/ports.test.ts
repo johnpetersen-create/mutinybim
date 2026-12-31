@@ -1,12 +1,13 @@
 /**
  * @jest-environment node
  *
- * The step 2 and step 3 ports (MOR-1, STA-1, CLS-1, MAG-1) on single steps the whole-graph tests can't name: what one
+ * The step 2 to step 4 ports (MOR-1, STA-1, CLS-1, MAG-1, ELR-2) on single steps the whole-graph tests can't name: what one
  * action does to the whole state, the ASSUMEs TLC enforces, MOR-1's supporting positive (an open power transfer loses
- * electrical entry while mechanical egress survives), and MAG-1's release paths and its repeated successors.
+ * electrical entry while mechanical egress survives), MAG-1's release paths and its repeated successors, and ELR-2's
+ * retraction stroke.
  * Synthetic generic openings only.
  */
-import { canonicalFromExploration, CLS1_DESIGN, cls1Spec, explore, MAG1_DESIGN, mag1Spec, MOR1_DESIGN, mor1Spec, MODEL_IDS, OPENING_MODELS, STA1_DESIGN, sta1Spec, type Mag1State, type Spec, type State } from "../src";
+import { canonicalFromExploration, CLS1_DESIGN, cls1Spec, ELR2_DESIGN, elr2Spec, explore, MAG1_DESIGN, mag1Spec, MOR1_DESIGN, mor1Spec, MODEL_IDS, OPENING_MODELS, STA1_DESIGN, sta1Spec, type Mag1State, type Spec, type State } from "../src";
 
 const run = <S extends State>(spec: Spec<S>, names: readonly string[]): S => {
   let s = spec.init[0]!;
@@ -218,5 +219,43 @@ describe("MAG-1: fail-safe mag lock with a PIR exit sensor, a timed exit button 
     const spec = mag1Spec({ ...MAG1_DESIGN, RexFailSafe: false });
     const lost = run(spec, ["SensorLoss"]);
     expect([released(lost, spec), holds(spec, lost, "SensorLossRelease"), released(run(design, ["SensorLoss"]))]).toEqual([false, false, true]);
+  });
+});
+
+describe("ELR-2: electric latch retraction through an EPT", () => {
+  const design = elr2Spec(ELR2_DESIGN);
+  const ticks = (n: number) => Array.from({ length: n }, () => "Tick");
+
+  it("a card starts the stroke at 0; it advances a step a tick up to RetractionTicks, then the latch is retracted until the grant ends", () => {
+    expect([0, 1, 2, 3].map((n) => run(design, ["Card", ...ticks(n)]).age)).toEqual([0, 1, 2, 2]);
+    // The grant is 8 ticks: with it over the coil drops and the latch springs back.
+    const after = run(design, ["Card", ...ticks(8)]);
+    expect([after.strikeLeft, after.age, after.awaiting]).toEqual([0, 0, false]);
+  });
+
+  it("losing power mid-stroke resets the stroke and drops the grant; a new card starts again from 0", () => {
+    const lost = run(design, ["Card", "Tick", "PowerLoss"]);
+    expect([lost.age, lost.strikeLeft, lost.awaiting]).toEqual([0, 0, false]);
+    expect([0, 1].map((n) => run(design, ["Card", "Tick", "PowerLoss", "PowerReturn", "Card", ...ticks(n)]).age)).toEqual([0, 1]);
+  });
+
+  it("the schedule holds the latch back with no card, and a fire alarm cancels it for good", () => {
+    const dogged = run(design, ["StartSchedule", ...ticks(5)]);
+    expect([dogged.scheduled, dogged.age, holds(design, dogged, "NoUnauthorizedRetraction")]).toEqual([true, 2, true]);
+    const cleared = run(design, ["StartSchedule", ...ticks(5), "FireOn", "FireOff"]);
+    expect([cleared.scheduled, cleared.age]).toEqual([false, 0]);
+  });
+
+  it("the push bar works in every reachable state, an open power transfer included", () => {
+    for (const broken of [false, true]) {
+      const x = explore(elr2Spec({ ...ELR2_DESIGN, InitialEPTBroken: broken }, { invariants: ["FreeEgress"], properties: [] }));
+      expect([broken, x.complete, x.violations]).toEqual([broken, true, []]);
+    }
+  });
+
+  it("NewStrokeStartsAtZero rejects a coil that comes on with a stroke already under way", () => {
+    const property = design.actionProperties.find((p) => p.name === "NewStrokeStartsAtZero")!;
+    const card = run(design, ["Card"]);
+    expect([property.holds(design.init[0]!, card), property.holds(design.init[0]!, { ...card, age: 1 })]).toEqual([true, false]);
   });
 });

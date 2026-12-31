@@ -3,7 +3,7 @@ import { valveLoss, transitionLoss, checkBodyLinks } from "./fp-fittings";
 import { evaluateFpSupply, fpSupplyCommand, supplyMarginCoverage, supplySchema } from "./fp-supply";
 import { z } from "zod";
 import { auditWet } from "./fp-evidence";
-import { contentDigestOfSync, parseContentDigest, utf8Bytes, copyPlainData, rederiveHosted, canonicalJson, commandSchema, isLiveElement, elementsOfKind, runEndOf, pipeDesignSchema, pipeDims, segmentLength3, portInfoIn, resolveConnectors, connectorRunFit, fittingFamily, familyMismatch, paramIssue, jointIssue, branchFitMessage, systemRules, type ModelState } from "@permitzip/bim-kernel";
+import { formScheduleSupport, contentDigestOfSync, parseContentDigest, utf8Bytes, copyPlainData, rederiveHosted, canonicalJson, commandSchema, isLiveElement, elementsOfKind, runEndOf, pipeDesignSchema, pipeDims, segmentLength3, portInfoIn, resolveConnectors, connectorRunFit, fittingFamily, familyMismatch, paramIssue, jointIssue, branchFitMessage, systemRules, type ModelState } from "@permitzip/bim-kernel";
 import type { PackReadDef } from "@permitzip/bim-kernel/packs";
 import { readFpDevices } from "./fp-devices";
 import { solveWet, type Edge, type Pipe } from "./fp-tree";
@@ -306,9 +306,7 @@ export function readTree(model: ModelState, systemId: string) {
 }
 
 function complete(model: ModelState, scope: Parameters<PackReadDef["run"]>[2]) {
-  if (!Array.isArray(model.connections) || model.storedFlows !== undefined ||
-      ("partialRead" in model && model.partialRead !== undefined) || ("areaOnly" in model && model.areaOnly) ||
-      (("reads" in model || "complete" in model) && !("complete" in model && model.complete === true))) return false;
+  if (!formScheduleSupport.completeModel(model)) return false;
   return scope?.complete === true && ["level","part","part_type","mep_system","run_segment","run_fitting","service_link","load_point"].every(k => scope.holdsAll(k));
 }
 

@@ -65,8 +65,8 @@ const expectedRows = [
   ["QA-unrated","run1-s1","sprinkler","Unknown","Unknown","Unrated"],
   [long,"run0-s1","sprinkler","5.60","7.00","14.82"],
 ];
-test("only the native minimum form is registered, with live typed linked rows and no system total", () => {
-  expect(formScheduleKinds().filter(k=>k.startsWith("fp_"))).toEqual(["fp_minimum_demand"]);
+test("the native minimum form remains registered alongside the study forms, with live typed linked rows and no system total", () => {
+  expect(formScheduleKinds().filter(k=>k.startsWith("fp_")).sort()).toEqual(["fp_balanced_study","fp_loss_detail","fp_minimum_demand"]);
   formScheduleSchema.parse(def);
   const rated=partTypeDefinitionSchema.parse(ratedType(base,"sprinkler",5.6,7));
   expect(rated.typeParams).toEqual(expect.arrayContaining([

@@ -173,6 +173,90 @@ by address and the person signs in; there is no key to paste.
   room, so more can be open while they work, up to 30. The next one is then
   told to wait. Signing an assistant out closes its sessions at once.
 
+### Link a private estimate to Construction cost
+
+A connected assistant can set the signed-in person's active book on Main or an
+editable branch. Open **Construction cost** on that same model and branch.
+It retrieves your rates on opening and watches for changes. The kernel
+recalculates the takeoff, labor and costs as quantities change. Neither
+switching branches nor sharing a model gives another person your rates.
+
+Use the existing script tools. Discover this workflow with
+`bim_script_reference({ topic: "private-estimate" })`. For example, in a client
+where `call` returns the parsed tool answer and `modelId` is the native model ID:
+
+```js
+const target = {
+  model_id: modelId, branch: "main", // or the branch ID from branches.list(ctx)
+  script: { key: "host.private-estimate", version: "1" },
+}
+await call("bim_check_output", target)
+const status = await call("bim_run_script", { ...target, values: { action: "status" } })
+if (status.status !== "reported") throw new Error("Check model and branch access")
+const book = {
+  name: "Door package", currency: "USD", effectiveDate: "2026-01-01",
+  rates: [{
+    typeId: "door-a", // replace with the model's actual type ID
+    measure: "qto.count", per: "ea", unitRate: { minor: 25000, currency: "USD" },
+    provenance: { ownedBy: { party: "local" }, source: "Example", date: "2026-01-01" },
+  }],
+}
+const values = { action: "set", expectedRevision: status.revision }
+JSON.stringify(book).match(/.{1,400}/gs).forEach((part, i) => { values["part" + i] = part })
+const preview = await call("bim_run_script", { ...target, values })
+```
+
+Review the preview and submit `preview.apply_with.args` unchanged to
+`bim_apply_output` for approval. On your own model an eligible development
+branch can follow the existing unattended rule. The preview then shows
+`lands_without_approval`. Main always asks. An owner cannot waive another
+account’s private estimate approval. Check status again from a fresh connection.
+It returns the new revision, active state and rate count only. Use the current
+revision on every replacement or removal. To clear, preview with
+`{ action: "clear", expectedRevision: status.revision }` and no parts.
+
+#### Read your saved rates and live totals without the editor
+
+Use the same authenticated hosted MCP connection and target. This example
+continues from the `target` and `call` above. A fresh connection works too.
+
+```js
+const read = values => call("bim_run_script", { ...target, values })
+const state = await read({ action: "status" })
+if (state.status !== "reported" || !state.active) throw new Error("Check the linked estimate")
+const expectedRevision = state.revision
+const live = await read({ action: "totals", expectedRevision })
+if (live.status !== "reported") throw new Error("Refresh the estimate status")
+const { summary, total, stages } = live.estimate
+// total.amount and the components use minor units of summary.currency.
+// Compare live.modelRevision to the saved revision shown in the editor.
+// Request this only if the client should receive private unit rates.
+const own = await read({ action: "rates", expectedRevision })
+if (own.status !== "reported") throw new Error("Refresh the estimate status")
+const bookToEdit = own.book
+```
+
+Call `totals` again after a model change. Each read prices the latest saved
+branch snapshot using the ribbon calculation. Check `summary.missing` and
+`summary.warnings` before quoting. `total.laborHours` is in hours. The stage
+rows include unassigned work. A cleared link returns `active: false` and
+a null estimate or book. Omit `expectedRevision` to read the current book,
+or supply it to refuse a concurrent replacement. Never log the book.
+
+These actions use the connected account and require edit access to that
+copy. Another editor sees their own book. A model-only CLI token and a
+standalone runner do not grant access to private account data. For a
+caller-supplied price source in BIMScript, use `cost.price` and
+`cost.constructionEstimate(ctx, priced)` without a hosted link.
+
+The hosted script accepts up to 128 KiB of private book JSON, split into at
+most 1,024 consecutive parts of up to 400 characters. Only submit rates your
+assistant and host are authorized to receive. Keep rates out of script source,
+shared model data, comments and version control. The preview expires after
+30 minutes or a server restart. A changed model head, stale estimate revision,
+revoked access or changed grant requires a new preview. Approved changes
+persist outside model undo history and have no effect on other branches.
+
 ### The sealed script box
 
 The scripts run by the open runner (`@permitzip/bim-script-runner`, the same

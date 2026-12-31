@@ -352,11 +352,15 @@ export function proposeLinksRead(model: ModelState) {
 }
 
 /** Built once: building a zod object schema costs about a hundred times what parsing with it does. */
-const READ_PANEL_ARGS = z.object(ELECTRICAL_TOOL_ARGS.bim_read_panel);
+const READ_PANEL_ARGS = z.strictObject(ELECTRICAL_TOOL_ARGS.bim_read_panel);
+
+export const electricalInputIssues = (error: z.ZodError) => ({ refused: `Those inputs don't fit: ${error.issues.map((i) => `${i.path.join(".") || "input"} ${i.message}`).join("; ")}` });
 
 /** bim_read_panel: one panel's slots, or the devices on no circuit yet. */
 export function readPanel(model: ModelState, input: unknown) {
-  const args = READ_PANEL_ARGS.parse(input);
+  const parsed = READ_PANEL_ARGS.safeParse(input);
+  if (!parsed.success) return electricalInputIssues(parsed.error);
+  const args = parsed.data;
   const els = model.elements;
   if (!args.panel) {
     const open = Object.values(els).flatMap((el) => (el.kind === "part" && isCircuitableLoad(els, el) && electricalConnections(els, el.id).every((c) => c.circuit === null) ? [{ id: el.id, name: memberName(els, el) }] : []));

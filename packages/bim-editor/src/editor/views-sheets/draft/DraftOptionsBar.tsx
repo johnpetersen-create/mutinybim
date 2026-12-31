@@ -338,10 +338,10 @@ export function DraftOptionsBar({
       )}
       {isCalloutTool && calloutMode && onCalloutMode && (
         <ToggleGroup type="single" size="sm" variant="outline" value={calloutMode} onValueChange={(v) => v && onCalloutMode(v === 'pline' ? 'pline' : 'rect')} aria-label="Callout shape" data-testid="callout-shape-mode">
-          <ToggleGroupItem value="rect" className="h-7 px-2 text-xs" title="Drag a rectangular enlarged callout (snaps to walls & grids)">
+          <ToggleGroupItem value="rect" className="h-7 px-2 text-xs" title="Drag a rectangular enlarged callout (snaps to walls & grids in a plan)">
             Rectangle
           </ToggleGroupItem>
-          <ToggleGroupItem value="pline" className="h-7 px-2 text-xs" title="Sketch a custom L-shape or P-line callout snapping to walls & grids">
+          <ToggleGroupItem value="pline" className="h-7 px-2 text-xs" title="Sketch a custom L-shape or P-line callout snapping to walls & grids in a plan">
             Sketch P-Line
           </ToggleGroupItem>
         </ToggleGroup>

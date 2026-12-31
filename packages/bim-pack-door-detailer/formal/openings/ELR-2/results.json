@@ -1,0 +1,747 @@
+{
+  "schema": "door-detailer-tlc-results/v1",
+  "opening": "ELR-2",
+  "tool": "2.19 of 08 August 2024 (rev: 5a47802)",
+  "jarSha256": "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88",
+  "jarUrl": "https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar",
+  "workers": 1,
+  "seed": 1,
+  "tickSeconds": 0.5,
+  "java": "openjdk version \"21.0.13.1\" 2026-11-17",
+  "node": "v22.23.4",
+  "command": "TLA2TOOLS=/abs/path/tla2tools.jar node scripts/check.mjs",
+  "moduleSha256": {
+    "CLS1Opening.tla": "6a54ea43d2bb1addf72e10bc6cc2085dcfa2d273c7b8e6e56dad8d073bfbb197",
+    "DLY1Opening.tla": "174996663e6b54deafc7b8a39fe7914ab7313da74af06f060ac77df317792dd5",
+    "DelayedEgress.tla": "62ea294d9c2da99c1cf57e40c8b77170188bfd3aa8cf6c58c5aa32c995a04016",
+    "ELR1Opening.tla": "e8b0b184f9b114d5bf59d80d53151df410a3c38d894cb4a8c4895e3ee72c4566",
+    "ELR2Opening.tla": "d90a076f03e539b09eb0c8ebfc18142ccdc5f9a75840674971a24f84808300e1",
+    "ElectrifiedMortise.tla": "ce158ae68a861de828d7fdfc8fb9b76da8a1c3e44089071c15728ab9d673b7df",
+    "ExitDeviceELR.tla": "457ac260682c271ff30169cfd338e1b8b917208d011a4ce9b5690de1e148c682",
+    "FireAlarmRelay.tla": "1af54cbbb981fb5808b2ebb22c775159021e01e710e4dc06afab1c229062faf9",
+    "LE1LibraryOpening.tla": "cf58df53f6bf9421e22acf018c80a67f4ddb3ff4689f691ec7f07b46dcc6b38f",
+    "LE1Opening.tla": "1996c3a44a6afe165c695a6b78f044a73adb3e81ef40e20c0a8a196590884dfb",
+    "LowEnergyOperator.tla": "c68350dc5bc9e21575119eee9b564f149553bea7f934e8422d4e4e95637c3383",
+    "MAG1Opening.tla": "93be19ad6cc47ce16256695a7b76dff7eb47d1c6f2c1b64955ae2d949251482b",
+    "MOR1Opening.tla": "2f69c02a6dec0cb72d3c2db9b7d964f58c19151d7667dcf1e99e35ad2c88619b",
+    "MagLock.tla": "c0e2a71515f8851b2f4df01918ae578411a60b1fc00fa730ff1d42dc65ddd847",
+    "Panel.tla": "39d5b41b4606456152b8d049472fa03f0b571b0c01a9b13c788cecafb78706a6",
+    "PowerTransfer.tla": "fbe51e30fa7ce8aac330fe07c364a98cab2d2886fba7c58a0e0ade7cac2ce2b9",
+    "RexSensor.tla": "62e46b76eef567dcb6619f435d09071d92bdb89ada90d5c277e51158f87b86bc",
+    "STA1Opening.tla": "e3b67f8688a31efc60556bb000fc770ae67d1cf4a59f73a17766cb199b5736c9",
+    "STR1Opening.tla": "0788fa2cf8a59fe8e18e38a29b296d62cd21baf2c786a3ae42f7c60d70330a6e",
+    "Sequencer.tla": "bb89720274c89d6fe22fb369de54367bbb6e74cfe2894f2e3ea41110cdfc94b5",
+    "Strike.tla": "fe33aa950a5ed85040d316b3cd9d04b24c4b74ab30028341f5598a8e852b9f6e",
+    "Supply.tla": "9d3769c92f58432014452f1285075b4cb658b64f2e735343856c59778c54cff5",
+    "TimedExitButton.tla": "eb3a532f1e719b0fcbbec92470c6c484a45021cd8459e7678399775fb71a4a78"
+  },
+  "casesSha256": "c13883795f3d0e4e3cdeeefc053ffaf30fef71b97e5720116c50ce3c90ebb38e",
+  "allExpectedResultsMatched": true,
+  "allGraphsAgree": true,
+  "cases": [
+    {
+      "id": "design",
+      "config": "design.cfg",
+      "configSha256": "8d35eb68d275c821f28dafdb6ad04dfc3ae6afe3d7869fbefcb59640248ea921",
+      "expected": {
+        "kind": "pass"
+      },
+      "actual": {
+        "kind": "pass"
+      },
+      "exit": 0,
+      "matched": true,
+      "generated": 1196,
+      "distinct": 158,
+      "depth": 13,
+      "traceStates": 0,
+      "trace": []
+    },
+    {
+      "id": "ept-open",
+      "config": "ept-open.cfg",
+      "configSha256": "863e369699ca3cbe8dc46171005175f72410728a2c0a9655eca0c22f370b2637",
+      "expected": {
+        "kind": "invariant",
+        "name": "RequestServedByBound",
+        "witnessStates": 6
+      },
+      "actual": {
+        "kind": "invariant",
+        "name": "RequestServedByBound"
+      },
+      "exit": 12,
+      "matched": true,
+      "generated": 276,
+      "distinct": 50,
+      "depth": 6,
+      "traceStates": 6,
+      "trace": [
+        {
+          "action": null,
+          "state": {
+            "cause": "none",
+            "exitReq": "none",
+            "dogged": false,
+            "manual": false,
+            "scheduled": false,
+            "strikeLeft": 0,
+            "elapsed": 0,
+            "power": true,
+            "awaiting": false,
+            "broken": true,
+            "fire": false,
+            "entryLeft": 0,
+            "age": 0
+          }
+        },
+        {
+          "action": "Card",
+          "state": {
+            "cause": "card",
+            "exitReq": "none",
+            "dogged": false,
+            "manual": false,
+            "scheduled": false,
+            "strikeLeft": 8,
+            "elapsed": 0,
+            "power": true,
+            "awaiting": true,
+            "broken": true,
+            "fire": false,
+            "entryLeft": 4,
+            "age": 0
+          }
+        },
+        {
+          "action": "Tick",
+          "state": {
+            "cause": "card",
+            "exitReq": "none",
+            "dogged": false,
+            "manual": false,
+            "scheduled": false,
+            "strikeLeft": 7,
+            "elapsed": 1,
+            "power": true,
+            "awaiting": true,
+            "broken": true,
+            "fire": false,
+            "entryLeft": 3,
+            "age": 0
+          }
+        },
+        {
+          "action": "Tick",
+          "state": {
+            "cause": "card",
+            "exitReq": "none",
+            "dogged": false,
+            "manual": false,
+            "scheduled": false,
+            "strikeLeft": 6,
+            "elapsed": 2,
+            "power": true,
+            "awaiting": true,
+            "broken": true,
+            "fire": false,
+            "entryLeft": 2,
+            "age": 0
+          }
+        },
+        {
+          "action": "Tick",
+          "state": {
+            "cause": "card",
+            "exitReq": "none",
+            "dogged": false,
+            "manual": false,
+            "scheduled": false,
+            "strikeLeft": 5,
+            "elapsed": 3,
+            "power": true,
+            "awaiting": true,
+            "broken": true,
+            "fire": false,
+            "entryLeft": 1,
+            "age": 0
+          }
+        },
+        {
+          "action": "Tick",
+          "state": {
+            "cause": "card",
+            "exitReq": "none",
+            "dogged": false,
+            "manual": false,
+            "scheduled": false,
+            "strikeLeft": 4,
+            "elapsed": 4,
+            "power": true,
+            "awaiting": true,
+            "broken": true,
+            "fire": false,
+            "entryLeft": 0,
+            "age": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "fire-bypass",
+      "config": "fire-bypass.cfg",
+      "configSha256": "7cc5f250d7d89c54a9c1237fd4b395eefc751986073146d56e3b1e6aaf821ea2",
+      "expected": {
+        "kind": "invariant",
+        "name": "FireRelatches",
+        "witnessStates": 5
+      },
+      "actual": {
+        "kind": "invariant",
+        "name": "FireRelatches"
+      },
+      "exit": 12,
+      "matched": true,
+      "generated": 189,
+      "distinct": 51,
+      "depth": 5,
+      "traceStates": 5,
+      "trace": [
+        {
+          "action": null,
+          "state": {
+            "cause": "none",
+            "exitReq": "none",
+            "dogged": false,
+            "manual": false,
+            "scheduled": false,
+            "strikeLeft": 0,
+            "elapsed": 0,
+            "power": true,
+            "awaiting": false,
+            "broken": false,
+            "fire": false,
+            "entryLeft": 0,
+            "age": 0
+          }
+        },
+        {
+          "action": "Card",
+          "state": {
+            "cause": "card",
+            "exitReq": "none",
+            "dogged": false,
+            "manual": false,
+            "scheduled": false,
+            "strikeLeft": 8,
+            "elapsed": 0,
+            "power": true,
+            "awaiting": true,
+            "broken": false,
+            "fire": false,
+            "entryLeft": 4,
+            "age": 0
+          }
+        },
+        {
+          "action": "FireOn",
+          "state": {
+            "cause": "card",
+            "exitReq": "none",
+            "dogged": false,
+            "manual": false,
+            "scheduled": false,
+            "strikeLeft": 8,
+            "elapsed": 0,
+            "power": true,
+            "awaiting": false,
+            "broken": false,
+            "fire": true,
+            "entryLeft": 4,
+            "age": 0
+          }
+        },
+        {
+          "action": "Tick",
+          "state": {
+            "cause": "card",
+            "exitReq": "none",
+            "dogged": false,
+            "manual": false,
+            "scheduled": false,
+            "strikeLeft": 7,
+            "elapsed": 0,
+            "power": true,
+            "awaiting": false,
+            "broken": false,
+            "fire": true,
+            "entryLeft": 3,
+            "age": 1
+          }
+        },
+        {
+          "action": "Tick",
+          "state": {
+            "cause": "card",
+            "exitReq": "none",
+            "dogged": false,
+            "manual": false,
+            "scheduled": false,
+            "strikeLeft": 6,
+            "elapsed": 0,
+            "power": true,
+            "awaiting": false,
+            "broken": false,
+            "fire": true,
+            "entryLeft": 2,
+            "age": 2
+          }
+        }
+      ]
+    },
+    {
+      "id": "mechanically-dogged",
+      "config": "mechanically-dogged.cfg",
+      "configSha256": "1176287c9647b88a9b859916470e8f006fa4716c0b93889c76c4bd6d87f1de95",
+      "expected": {
+        "kind": "invariant",
+        "name": "FireRelatches",
+        "witnessStates": 3
+      },
+      "actual": {
+        "kind": "invariant",
+        "name": "FireRelatches"
+      },
+      "exit": 12,
+      "matched": true,
+      "generated": 42,
+      "distinct": 22,
+      "depth": 3,
+      "traceStates": 3,
+      "trace": [
+        {
+          "action": null,
+          "state": {
+            "cause": "none",
+            "exitReq": "none",
+            "dogged": false,
+            "manual": false,
+            "scheduled": false,
+            "strikeLeft": 0,
+            "elapsed": 0,
+            "power": true,
+            "awaiting": false,
+            "broken": false,
+            "fire": false,
+            "entryLeft": 0,
+            "age": 0
+          }
+        },
+        {
+          "action": "Dog",
+          "state": {
+            "cause": "none",
+            "exitReq": "none",
+            "dogged": true,
+            "manual": false,
+            "scheduled": false,
+            "strikeLeft": 0,
+            "elapsed": 0,
+            "power": true,
+            "awaiting": false,
+            "broken": false,
+            "fire": false,
+            "entryLeft": 0,
+            "age": 0
+          }
+        },
+        {
+          "action": "FireOn",
+          "state": {
+            "cause": "none",
+            "exitReq": "none",
+            "dogged": true,
+            "manual": false,
+            "scheduled": false,
+            "strikeLeft": 0,
+            "elapsed": 0,
+            "power": true,
+            "awaiting": false,
+            "broken": false,
+            "fire": true,
+            "entryLeft": 0,
+            "age": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "outside-wired-to-rex",
+      "config": "outside-wired-to-rex.cfg",
+      "configSha256": "d11ceb4321e26f32fb1b0814277baac25d8fec74a3a2e5a02d93e5441c1e69fb",
+      "expected": {
+        "kind": "invariant",
+        "name": "NoUnauthorizedRetraction",
+        "witnessStates": 5
+      },
+      "actual": {
+        "kind": "invariant",
+        "name": "NoUnauthorizedRetraction"
+      },
+      "exit": 12,
+      "matched": true,
+      "generated": 455,
+      "distinct": 118,
+      "depth": 5,
+      "traceStates": 5,
+      "trace": [
+        {
+          "action": null,
+          "state": {
+            "cause": "none",
+            "exitReq": "none",
+            "dogged": false,
+            "manual": false,
+            "scheduled": false,
+            "strikeLeft": 0,
+            "elapsed": 0,
+            "power": true,
+            "awaiting": false,
+            "broken": false,
+            "fire": false,
+            "entryLeft": 0,
+            "age": 0
+          }
+        },
+        {
+          "action": "OutsideRequest",
+          "state": {
+            "cause": "none",
+            "exitReq": "outside",
+            "dogged": false,
+            "manual": false,
+            "scheduled": false,
+            "strikeLeft": 0,
+            "elapsed": 0,
+            "power": true,
+            "awaiting": false,
+            "broken": false,
+            "fire": false,
+            "entryLeft": 0,
+            "age": 0
+          }
+        },
+        {
+          "action": "Honour",
+          "state": {
+            "cause": "outside",
+            "exitReq": "none",
+            "dogged": false,
+            "manual": false,
+            "scheduled": false,
+            "strikeLeft": 8,
+            "elapsed": 0,
+            "power": true,
+            "awaiting": false,
+            "broken": false,
+            "fire": false,
+            "entryLeft": 0,
+            "age": 0
+          }
+        },
+        {
+          "action": "Tick",
+          "state": {
+            "cause": "outside",
+            "exitReq": "none",
+            "dogged": false,
+            "manual": false,
+            "scheduled": false,
+            "strikeLeft": 7,
+            "elapsed": 0,
+            "power": true,
+            "awaiting": false,
+            "broken": false,
+            "fire": false,
+            "entryLeft": 0,
+            "age": 1
+          }
+        },
+        {
+          "action": "Tick",
+          "state": {
+            "cause": "outside",
+            "exitReq": "none",
+            "dogged": false,
+            "manual": false,
+            "scheduled": false,
+            "strikeLeft": 6,
+            "elapsed": 0,
+            "power": true,
+            "awaiting": false,
+            "broken": false,
+            "fire": false,
+            "entryLeft": 0,
+            "age": 2
+          }
+        }
+      ]
+    },
+    {
+      "id": "retraction-exceeds-grant",
+      "config": "retraction-exceeds-grant.cfg",
+      "configSha256": "c423c5803fdffd0b823a6631b47a660b88f69a399ef7b7e3bf942435b6a38b2c",
+      "expected": {
+        "kind": "invariant",
+        "name": "RequestServedByBound",
+        "witnessStates": 6
+      },
+      "actual": {
+        "kind": "invariant",
+        "name": "RequestServedByBound"
+      },
+      "exit": 12,
+      "matched": true,
+      "generated": 342,
+      "distinct": 71,
+      "depth": 6,
+      "traceStates": 6,
+      "trace": [
+        {
+          "action": null,
+          "state": {
+            "cause": "none",
+            "exitReq": "none",
+            "dogged": false,
+            "manual": false,
+            "scheduled": false,
+            "strikeLeft": 0,
+            "elapsed": 0,
+            "power": true,
+            "awaiting": false,
+            "broken": false,
+            "fire": false,
+            "entryLeft": 0,
+            "age": 0
+          }
+        },
+        {
+          "action": "Card",
+          "state": {
+            "cause": "card",
+            "exitReq": "none",
+            "dogged": false,
+            "manual": false,
+            "scheduled": false,
+            "strikeLeft": 1,
+            "elapsed": 0,
+            "power": true,
+            "awaiting": true,
+            "broken": false,
+            "fire": false,
+            "entryLeft": 4,
+            "age": 0
+          }
+        },
+        {
+          "action": "Tick",
+          "state": {
+            "cause": "card",
+            "exitReq": "none",
+            "dogged": false,
+            "manual": false,
+            "scheduled": false,
+            "strikeLeft": 0,
+            "elapsed": 1,
+            "power": true,
+            "awaiting": true,
+            "broken": false,
+            "fire": false,
+            "entryLeft": 3,
+            "age": 0
+          }
+        },
+        {
+          "action": "Tick",
+          "state": {
+            "cause": "card",
+            "exitReq": "none",
+            "dogged": false,
+            "manual": false,
+            "scheduled": false,
+            "strikeLeft": 0,
+            "elapsed": 2,
+            "power": true,
+            "awaiting": true,
+            "broken": false,
+            "fire": false,
+            "entryLeft": 2,
+            "age": 0
+          }
+        },
+        {
+          "action": "Tick",
+          "state": {
+            "cause": "card",
+            "exitReq": "none",
+            "dogged": false,
+            "manual": false,
+            "scheduled": false,
+            "strikeLeft": 0,
+            "elapsed": 3,
+            "power": true,
+            "awaiting": true,
+            "broken": false,
+            "fire": false,
+            "entryLeft": 1,
+            "age": 0
+          }
+        },
+        {
+          "action": "Tick",
+          "state": {
+            "cause": "card",
+            "exitReq": "none",
+            "dogged": false,
+            "manual": false,
+            "scheduled": false,
+            "strikeLeft": 0,
+            "elapsed": 4,
+            "power": true,
+            "awaiting": true,
+            "broken": false,
+            "fire": false,
+            "entryLeft": 0,
+            "age": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "stroke-restart",
+      "config": "stroke-restart.cfg",
+      "configSha256": "b183d78b16ad76d7f573f4a3435e01d704852bb647c817e6f2a264a3ba269a46",
+      "expected": {
+        "kind": "pass"
+      },
+      "actual": {
+        "kind": "pass"
+      },
+      "exit": 0,
+      "matched": true,
+      "generated": 1196,
+      "distinct": 158,
+      "depth": 13,
+      "traceStates": 0,
+      "trace": []
+    }
+  ],
+  "graphs": [
+    {
+      "id": "design",
+      "file": "graph/design.graph.json",
+      "bytes": 17722,
+      "sha256": "d2b8cdfbc1732871f8b6c651a21bf1ecd3672d9e119934ca4759bce8f7268a85",
+      "graphConfigSha256": "279608d0fbca7c2080582268c60250a822129090fcf0f7ba63cc687a4e26b5c0",
+      "generated": 1196,
+      "states": 158,
+      "edges": 1195,
+      "occurrences": 1195,
+      "repeatedEdges": 0,
+      "repeatedSha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "depth": 13,
+      "agreesWithCases": true
+    },
+    {
+      "id": "ept-open",
+      "file": "graph/ept-open.graph.json",
+      "bytes": 9156,
+      "sha256": "dd81c6231a9115e6a5956ba8ea5e8c2581ad1ade465f3c5d597bd882de1e78bb",
+      "graphConfigSha256": "8893c7fc06db0b667895283cc4925d25eba38f700f2ec1d279d24a3c9cd72f12",
+      "generated": 627,
+      "states": 88,
+      "edges": 626,
+      "occurrences": 626,
+      "repeatedEdges": 0,
+      "repeatedSha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "depth": 12,
+      "agreesWithCases": true
+    },
+    {
+      "id": "fire-bypass",
+      "file": "graph/fire-bypass.graph.json",
+      "bytes": 15466,
+      "sha256": "ef6c5b6d8ecb2eaeb279443aca32ddb743b617dee2e0df34523f35859597e6cb",
+      "graphConfigSha256": "2cffc107edf7ce1c95deda01ba2d599df11ce811b5ba701136124cf67b81906e",
+      "generated": 1034,
+      "states": 146,
+      "edges": 1033,
+      "occurrences": 1033,
+      "repeatedEdges": 0,
+      "repeatedSha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "depth": 12,
+      "agreesWithCases": true
+    },
+    {
+      "id": "mechanically-dogged",
+      "file": "graph/mechanically-dogged.graph.json",
+      "bytes": 40435,
+      "sha256": "03c322952ec21a2a93c818340864f4d3c0a01db899d77b1673f497550702b882",
+      "graphConfigSha256": "efb6a28f2eeb1acb2ea3573fb46eeb389a21118cdb0e78b2fa4bb6d141546bae",
+      "generated": 2707,
+      "states": 316,
+      "edges": 2706,
+      "occurrences": 2706,
+      "repeatedEdges": 0,
+      "repeatedSha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "depth": 14,
+      "agreesWithCases": true
+    },
+    {
+      "id": "outside-wired-to-rex",
+      "file": "graph/outside-wired-to-rex.graph.json",
+      "bytes": 119302,
+      "sha256": "d3be5371ba880f5dfb9a4b717b3cfde1cb9c5dc431fa2e2693301033367fe44b",
+      "graphConfigSha256": "2446265bf94b83a641aea57306313204e81fb5b599f3d1a3ce4eeaeb1a5c32d4",
+      "generated": 7755,
+      "states": 900,
+      "edges": 7754,
+      "occurrences": 7754,
+      "repeatedEdges": 0,
+      "repeatedSha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "depth": 15,
+      "agreesWithCases": true
+    },
+    {
+      "id": "retraction-exceeds-grant",
+      "file": "graph/retraction-exceeds-grant.graph.json",
+      "bytes": 10737,
+      "sha256": "d42367e67148a7efea965f178ced43b3ddfa92375e11750514ff9ac01ddcd776",
+      "graphConfigSha256": "210d9496e20bcbae17e9952c7c45c16bce40c9435caa60c10f03fef93a04aa78",
+      "generated": 757,
+      "states": 100,
+      "edges": 756,
+      "occurrences": 756,
+      "repeatedEdges": 0,
+      "repeatedSha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "depth": 8,
+      "agreesWithCases": true
+    },
+    {
+      "id": "stroke-restart",
+      "file": "graph/stroke-restart.graph.json",
+      "bytes": 17722,
+      "sha256": "d2b8cdfbc1732871f8b6c651a21bf1ecd3672d9e119934ca4759bce8f7268a85",
+      "graphConfigSha256": "279608d0fbca7c2080582268c60250a822129090fcf0f7ba63cc687a4e26b5c0",
+      "generated": 1196,
+      "states": 158,
+      "edges": 1195,
+      "occurrences": 1195,
+      "repeatedEdges": 0,
+      "repeatedSha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "depth": 13,
+      "agreesWithCases": true
+    }
+  ],
+  "note": "A reproduced counterexample is a successful regression check, never a safe-design verdict. Design intent only."
+}

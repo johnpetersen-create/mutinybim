@@ -1,6 +1,6 @@
 import type { BimElement } from "@permitzip/bim-kernel";
 import { clip, feet, type RuleContext, type RuleDef } from "@permitzip/bim-lint";
-import { netCfm, pressurizationOf, signedCfm, signedContributorCfm, type PressurizationReport } from "../balance/pressurization";
+import { netCfm, onePerPart, pressurizationOf, signedCfm, signedContributorCfm, type PressurizationReport } from "../balance/pressurization";
 
 /**
  * Building pressurization (ROADMAP M1 on F9's balance; balance/pressurization.ts): exhaust out, makeup air and outdoor air in, per zone and for
@@ -48,7 +48,7 @@ export const balanceRules: readonly RuleDef[] = [
       if (!z || z.meetsTarget !== false || !z.target) return;
       const net = netCfm(z);
       if (net === null) return;
-      const members = report(ctx).contributors.filter((c) => c.zoneIds.includes(z.zoneId));
+      const members = onePerPart(report(ctx).contributors.filter((c) => c.zoneIds.includes(z.zoneId)));
       ctx.emit({
         rule: "zone-pressure-off-target",
         severity: "warning",
@@ -80,7 +80,7 @@ export const balanceRules: readonly RuleDef[] = [
       ctx.emit({
         rule: "building-pressure-off-target",
         severity: "warning",
-        elementIds: r.contributors.map((c) => c.partId),
+        elementIds: onePerPart(r.contributors).map((c) => c.partId),
         at: atPart(ctx, el),
         message: clip(`Building is ${word} (target ${b.target.target}): ${named}`),
         fix: { tool: "bim_set_parameters", hint: "raise makeup or outdoor air, or lower exhaust, until the building is slightly positive" },
@@ -96,15 +96,18 @@ export const balanceRules: readonly RuleDef[] = [
     scope: "element",
     kinds: ["part"],
     run: (ctx, el) => {
-      const c = report(ctx).contributors.find((x) => x.partId === el.id);
-      if (!c || c.value !== null) return;
+      const blank = report(ctx).contributors.filter((x) => x.partId === el.id && x.value === null);
+      const c = blank[0];
+      if (!c) return;
       ctx.emit({
         rule: "pressurization-airflow-missing",
         severity: "info",
         elementIds: [el.id],
         at: atPart(ctx, el),
-        message: clip(`${c.missing ?? `${c.label} has no airflow.`} Until then the building's pressurization can't be added up.`),
-        fix: { tool: "bim_set_parameters", hint: clip(`set ${c.via} on ${c.label}`, 120) },
+        message: clip(`${blank.map((x) => x.missing ?? `${x.label} has no airflow.`).join(" ")} Until then the building's pressurization can't be added up.`),
+        ...(!blank.some((x) => x.fromConnectors) ? {
+          fix: { tool: "bim_set_parameters", hint: clip(`set ${blank.map((x) => x.via).join(" and ")} on ${c.label}`, 120) },
+        } : {}),
       });
     },
   },

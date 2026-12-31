@@ -23,6 +23,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`cost.fromPricedDelta`](#costfrompriceddelta): Turn the change order lines cost.priceDelta priced into a digest-pinned PinnedCostReport (kind approved_budget or detail_estimate, as you say) for cost.checkReport and cost.reconcile.
 - [`cost.proForma`](#costproforma): A schematic development pro forma of the working model, one column per design phase (phaseCreated), 4D construction stage, building or the whole project: gross floor area by use from each floor's use tag (struct.occupancy, measured as cost.takeoff measures it), dwelling units (elements tagged development.unit_type) and parking stalls (development.parking_stalls or civil.stall_count) from the model when drawn, else from the inputs; then hard cost (per ft2/m2, per unit or per stall), soft cost, land, total development cost, gross potential rent, vacancy, EGI, opex, NOI, yield on cost, value at the cap rate, profit, margin and residual land value.
 - [`cost.cashFlow`](#costcashflow): Monthly development cash flow, optional construction loan, and unlevered / levered annualized IRR worked from the model's construction stage planned dates and one party's private pro forma, timing and loan assumptions.
+- [`cost.constructionEstimate`](#costconstructionestimate): Read the private installed amount, labor hours, materials, equipment, subcontract, indirects and markup by construction stage from cost.price.
 - [`cost.constructionSummary`](#costconstructionsummary): Group a priced takeoff by CSI division or UniFormat system for a construction cost discussion.
 - [`cost.constructionAllowances`](#costconstructionallowances): Extend private allowances by area or by one for lump sums.
 - [`cost.price`](#costprice): Price the working model's QTO quantities in-memory with one party's private CostSourceDef (supports Material, Crew Labor Hours, Equipment, Subcontract, Indirects & OH&P breakdowns).
@@ -1075,15 +1076,80 @@ export default defineScript({
 
 </details>
 
+## cost.constructionEstimate
+
+Read the private installed amount, labor hours, materials, equipment, subcontract, indirects and markup by construction stage from cost.price. Includes unresolved and unassigned work and the discussion summary. Money uses minor units. Read all elements to include stage dates. The hosted private-estimate script connects an active price book to the ribbon.
+
+```ts
+constructionEstimate(ctx: ScriptContext, priced: PricedTakeoff): ConstructionEstimate
+```
+
+Topics: cost of construction, 4D, 5D, labor hours, time and materials, construction stage
+
+Search phrases: construction estimate by stage, active estimate, live price, time and materials
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+// Supply private labor and material allowances in cents per square metre.
+import { cost, defineScript, documents } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {
+    labor: { type: "number", label: "Labor in cents per m²", default: 0, min: 0 },
+    material: { type: "number", label: "Materials in cents per m²", default: 0, min: 0 },
+  },
+  run(ctx, { labor, material }) {
+    // Synthetic data only. Save the object below as JSON for Add estimate → Load local price book.
+    // Never paste private files into a script sent to an agent or a server.
+    const sample = {
+      "name": "Sample door", "currency": "USD", "effectiveDate": "2026-01-01",
+      "rates": [{
+        "typeId": "type-door-studio", "measure": "qto.count", "per": "ea",
+        "unitRate": { "minor": 25000, "currency": "USD" },
+        "provenance": { "ownedBy": { "party": "local" }, "source": "Sample", "date": "2026-01-01" }
+      }]
+    };
+    const source = {
+      id: "demo", party: { kind: "estimator", id: "local", label: sample.name },
+      basis: "estimate", currency: sample.currency, effectiveDate: sample.effectiveDate,
+      visibility: { kind: "party_only" as const }, rates: () => sample.rates,
+    };
+    const priced = cost.price(ctx, source.id, source.party.id, { sources: [source] });
+    const estimate = cost.constructionEstimate(ctx, priced);
+    ctx.report("Sample door D104 on Showcase A-103", estimate.summary);
+    ctx.report("Private stage amounts and labor hours", estimate.stages);
+
+    // A separate allowance scenario. Never add it to the takeoff price.
+    const { grossArea, notMeasured } = documents.designMetrics(ctx);
+    const area = grossArea.total.value;
+    if (!area || notMeasured.count || !(labor + material)) {
+      ctx.report("Check scope and enter rates before pricing", { area, unmeasured: notMeasured.count });
+      return;
+    }
+    ctx.report("Preliminary allowances", cost.constructionAllowances("USD", area, [
+      { name: "Included work", labor, material, other: 0, unsplit: 0 },
+    ]));
+  },
+});
+```
+
+</details>
+
 ## cost.constructionSummary
 
-Group a priced takeoff by CSI division or UniFormat system for a construction cost discussion. Private codes roll up to Other work. Returns labor, material, other and unsplit minor units, missing groups and warnings. Private to the caller. Show only reviewed results in Meet.
+Group a priced takeoff by CSI division or UniFormat system for a construction cost discussion. Private codes roll up to Other work. Returns labor, material, other and unsplit minor units, missing groups and warnings. The construction-cost example prices a synthetic JSON book like the editor ribbon. Load private JSON directly in Add estimate to keep the file in your tab. Show only reviewed results in Meet.
 
 ```ts
 constructionSummary(priced: PricedTakeoff): ConstructionCostSummary
 ```
 
-Topics: cost of construction, trade breakdown, labor, materials, RFP, Meet
+Topics: cost of construction, trade breakdown, labor, materials, RFP, Meet, local price book, 5D ribbon
+
+Search phrases: local price book, private price book, construction cost ribbon, 5D ribbon, JSON price book, price by type, labor and materials, trade breakdown
 
 <details><summary>Example script</summary>
 
@@ -1144,6 +1210,27 @@ export default defineScript({
     material: { type: "number", label: "Materials in cents per m²", default: 0, min: 0 },
   },
   run(ctx, { labor, material }) {
+    // Synthetic data only. Save the object below as JSON for Add estimate → Load local price book.
+    // Never paste private files into a script sent to an agent or a server.
+    const sample = {
+      "name": "Sample door", "currency": "USD", "effectiveDate": "2026-01-01",
+      "rates": [{
+        "typeId": "type-door-studio", "measure": "qto.count", "per": "ea",
+        "unitRate": { "minor": 25000, "currency": "USD" },
+        "provenance": { "ownedBy": { "party": "local" }, "source": "Sample", "date": "2026-01-01" }
+      }]
+    };
+    const source = {
+      id: "demo", party: { kind: "estimator", id: "local", label: sample.name },
+      basis: "estimate", currency: sample.currency, effectiveDate: sample.effectiveDate,
+      visibility: { kind: "party_only" as const }, rates: () => sample.rates,
+    };
+    const priced = cost.price(ctx, source.id, source.party.id, { sources: [source] });
+    const estimate = cost.constructionEstimate(ctx, priced);
+    ctx.report("Sample door D104 on Showcase A-103", estimate.summary);
+    ctx.report("Private stage amounts and labor hours", estimate.stages);
+
+    // A separate allowance scenario. Never add it to the takeoff price.
     const { grossArea, notMeasured } = documents.designMetrics(ctx);
     const area = grossArea.total.value;
     if (!area || notMeasured.count || !(labor + material)) {

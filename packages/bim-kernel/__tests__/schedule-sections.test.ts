@@ -139,7 +139,7 @@ describe("a schedule split into sections", () => {
   it("shares one plan per snapshot without reusing it across read scopes", () => {
     const model = long();
     const original = plan(model);
-    const limited = { ...model, partialRead: true };
+    const limited: ModelState = { ...model, partialRead: true };
     expect(plan(model)).toBe(original);
     expect(plan(limited)).not.toBe(original);
     expect(plan(model)).toBe(original);

@@ -1,7 +1,8 @@
 /** @jest-environment node */
 // SPDX-License-Identifier: Apache-2.0
+import { serverProtocol } from "@permitzip/bim-sync";
 import { asRevision, DEFAULT_SETTINGS, executeCommand, withUpgradePolicy, type Command, type ModelState } from "@permitzip/bim-kernel";
-import { cost, defineScript, runScript, sliceModel, type CostRateTableImport, type PricedTakeoff, type ScriptContext } from "../src";
+import { cost, defineScript, runScript, schedule, sliceModel, type CostRateTableImport, type PricedTakeoff, type ScriptContext } from "../src";
 
 function buildModel(commands: readonly Command[]): ModelState {
   return withUpgradePolicy(() => true, () => {
@@ -56,10 +57,28 @@ const BASE_SPEC = {
 async function runWith(reads: { all?: boolean; levels?: boolean }, body: (ctx: ScriptContext) => unknown) {
   const model = sampleModel();
   const script = defineScript({ kind: "layout", reads, parameters: {}, run: (ctx) => void ctx.report("out", body(ctx) as never) });
-  return runScript(script, { slice: sliceModel(model, reads), values: {}, scriptHash: "kit-rate-table" });
+  return runScript(script, { slice: sliceModel(model, reads, [], [...serverProtocol().features]), values: {}, scriptHash: "kit-rate-table" });
 }
 
 describe("cost.sourceFromTable from a script", () => {
+  it("links staged quantities, time and materials from one working takeoff", async () => {
+    const output = await runWith({ all: true }, (ctx) => {
+      const { source } = cost.sourceFromTable(ctx, TABLE.replace("150.00", "140.00"), BASE_SPEC);
+      const estimate = () => cost.constructionEstimate(ctx, cost.price(ctx, source.id, "gc-1", { sources: [source] }));
+      const first = estimate();
+      schedule.addStage(ctx, { id: "shell", name: "Shell", elementIds: ["w1"], plannedStart: "2027-03-02", plannedFinish: "2027-03-04" });
+      return { first, revised: estimate() };
+    });
+    const result = output.report?.[0]?.value as Record<"first" | "revised", ReturnType<typeof cost.constructionEstimate>>;
+    expect(result.first.stages).toMatchObject([{ stageId: null, amount: 140000 }]);
+    expect(result.revised.stages).toMatchObject([{
+      stageId: "shell", name: "Shell", plannedStart: "2027-03-02", plannedFinish: "2027-03-04",
+      laborHours: 5, labor: 50000, material: 80000, equipment: 10000, amount: 140000,
+    }]);
+    expect(result.revised.total).toEqual(result.first.total);
+    expect(result.revised.summary).toEqual(result.first.summary);
+  });
+
   it("imports breakdown columns, reports coverage and breakdownGaps, and prices with breakdownTotals", async () => {
     const output = await runWith({ all: true }, (ctx) => {
       const imported = cost.sourceFromTable(ctx, TABLE, { ...BASE_SPEC, coverage: true });

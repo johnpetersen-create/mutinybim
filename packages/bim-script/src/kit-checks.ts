@@ -19,7 +19,7 @@ export type { DecisionReview } from "@permitzip/bim-lint";
 import { clashDelta, type ClashDelta } from "./merge-clash-comparison";
 import { layerThicknessRule } from "@permitzip/bim-pack-architecture";
 import {
-  clashObstaclesNear, ruleNoSolid, clashComparisonKey, componentAssumedBody, DUPLICATE_PIPE_RULE, STRUCTURAL_PART_RULE, NEARBY_FAMILY_RULE, prepareClashDecision,
+  clashObstaclesNear, obstacleBodyChanged, ruleNoSolid, clashComparisonKey, componentAssumedBody, DUPLICATE_PIPE_RULE, STRUCTURAL_PART_RULE, NEARBY_FAMILY_RULE, prepareClashDecision,
   evaluateWallSlabContact,
   type DecisionReview, type Steps, ALL_RULES, CHECK_RULE_STAGES, RULE_UNAVAILABLE_SUBJECT, findingId, finish, stepsWithin, findingOnLevel, LintEngine, lintStageProblem, ruleNotChecked, activeLintRules, ruleOverrideProblems, type LintStage, type RuleParamValue, type RuleSettingStagePatch, type StageSeverityFloors, effectiveLintConfig, effectiveRuleParams, evaluateRuleParamBasis, inspectLintRules, linkedIndexesFromSources, notCheckedWords, planRuleSettings, readLintConfig, RULESETS, constructabilityOptionsProblem, constructabilityReview, type ConstructabilityCategory, type ConstructabilityOptions, type ConstructabilityReview, type LintRuleBasisReport, type RuleParamBasisEntry, ruleSettingSources, rulesFor, rulesTurnedOff, type RuleDef, type RuleTurnedOff, type Finding, type LinkedRef, type RuleParamEntry, type RuleSettingPatch, type RuleSettingSource, type Ruleset, type Severity, type VerificationCoverageItem, type VerificationCoverageReport, type VerificationCoverageSummary, type VerificationPoint, type VerificationRuleCoverageCounts, type VerificationStatus,
   type WallSlabContactItem, type WallSlabContactReport, type WallSlabContactRequirement, type WallSlabContactSummary, type WallSlabContactUnsupportedSpan, type WallSlabContactWitness,
@@ -1348,7 +1348,7 @@ function askedElements(model: ModelState, options: RawClashReportOptions, touche
 }
 
 /** What the rules this check ran skipped, because the model doesn't say enough about it or it has no solid to measure. A rule that couldn't run skipped everything, so it lists nothing here. */
-function rulesNotChecked(model: ModelState, options: RawClashReportOptions, touchedIds: readonly string[], unavailable: readonly RuleNotRun[]): ClashNotChecked[] {
+function rulesNotChecked(model: ModelState, options: RawClashReportOptions, touchedIds: readonly string[], unavailable: readonly RuleNotRun[], input?: ModelSlice | ModelState): ClashNotChecked[] {
   const allowed = allowedRules(options.types);
   const asked = askedElements(model, options, touchedIds);
   const config = readLintConfig({ ruleset: options.ruleset ?? (options.onlyRules ? "issue" : "coordination"), ...(options.skipRules ? { disabled_rules: [...options.skipRules] } : {}) });
@@ -1356,12 +1356,21 @@ function rulesNotChecked(model: ModelState, options: RawClashReportOptions, touc
   // neighbourhood includes nearby pairs too, up to the same radius as the engine.
   const radius = options.scope === "touched" || options.involving ? 0 : config.scope_radius_ft * MM_PER_FT;
   const obstacles = askedElements(model, options, touchedIds, radius);
+  // A check of one level finds what its elements meet on another, so a stair that comes up through it counts too.
+  const throughLevel = options.level ? clashObstaclesNear(model, new Set(elementValues(model.elements).filter(asked).map((el) => el.id)), 0) : undefined;
+  // A level edit can move a body without editing its record. Use the
+  // same geometry comparison as the checkpoint. Explicit ids take priority.
+  const levelEdit = options.scope === "touched" && !options.ids?.length && !options.level
+    && touchedIds.some(id => model.elements[id]?.kind === "level");
+  const before = levelEdit && input ? ("format" in input ? sliceAsModel(input) : input) : undefined;
+  const obstacleAsked = (el: BimElement) => obstacles(el) || throughLevel?.(el) === true
+    || (!!before && obstacleBodyChanged(before, model, el.id));
   const reviews = requestedReviews(allowed, options.onlyRules);
   return rulesFor([...activeLintRules(), ...reviews], effectiveLintConfig(model, config)).flatMap((rule) => {
     if ((allowed && !allowed.has(rule.id)) || (options.onlyRules && !options.onlyRules.includes(rule.id))) return [];
     if (unavailable.some((r) => r.rule === rule.id)) return [];
     const type = typeOfRule(rule);
-    return [ruleNotChecked(rule, model, asked), ruleNoSolid(rule, model, obstacles)].flatMap((skipped) => skipped ? [{ ...(type ? { type } : {}), ...skipped }] : []);
+    return [ruleNotChecked(rule, model, asked), ruleNoSolid(rule, model, obstacleAsked)].flatMap((skipped) => skipped ? [{ ...(type ? { type } : {}), ...skipped }] : []);
   });
 }
 
@@ -1740,7 +1749,7 @@ function clashSummary(
   const notFound = givenIds?.filter((id) => !Object.hasOwn(model.elements, id) || !model.elements[id]) ?? [];
   const junctions = options.types?.includes("junctions") ? junctionsNotChecked(model, options, scoped) : null;
   const assumedBodies = assumedBodiesNotChecked(model, options, scoped, unavailable);
-  const notChecked = [...(junctions ? [junctions] : []), ...rulesNotChecked(model, options, scoped, unavailable), ...(assumedBodies ? [assumedBodies] : [])];
+  const notChecked = [...(junctions ? [junctions] : []), ...rulesNotChecked(model, options, scoped, unavailable, input), ...(assumedBodies ? [assumedBodies] : [])];
   const notRun = namedNotRun(options, unavailable);
   const ruleParamBasis = clashRuleParamBasis(model, options);
   const warnings = [failed, unreadLinksWords(unread), incompleteLinks, warning, namedScope, capped, reachCut, past, unmatched].filter(Boolean);

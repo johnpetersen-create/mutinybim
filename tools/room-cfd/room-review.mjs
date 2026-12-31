@@ -7,6 +7,7 @@ import { z } from "zod";
 import { liveHVACSchema } from "./live-hvac.mjs";
 import { jetSpec } from "./jet-profile.mjs";
 import { terminalSpec } from "./terminal-ports.mjs";
+import { radiationSpec } from "./occupied-radiation.mjs";
 import { occupiedSelection } from "./occupied-sampling.mjs";
 import { reviewedExchange } from "./reviewed-exchange.mjs";
 
@@ -21,6 +22,7 @@ const binding = z.strictObject({
   liveHVAC:liveHVACSchema.optional(),
   jets:jetSpec.optional(),
   occupied:occupiedSelection.optional(),
+  radiation:radiationSpec.optional(),
   epw:z.string().min(1).optional(),
 });
 
@@ -53,7 +55,8 @@ export function currentCase(file) {
       Object.keys(epJSON.Zone).length !== 1 || Object.keys(epJSON.Zone)[0] !== source.zone) {
     throw Error("The thermal export and current space do not match.");
   }
-  return {model,caseId:source.caseId,spaceId:source.spaceId,epJSON,epw,occupied:parsed.data.occupied,...(terminals && {terminals}),...(jets && {jets}),...(liveHVAC && {liveHVAC})};
+  return {model,caseId:source.caseId,spaceId:source.spaceId,epJSON,epw,occupied:parsed.data.occupied,
+    radiation:parsed.data.radiation,...(terminals && {terminals}),...(jets && {jets}),...(liveHVAC && {liveHVAC})};
 }
 
 // Encode all case text as data. Escape bidi controls as well as terminal controls.

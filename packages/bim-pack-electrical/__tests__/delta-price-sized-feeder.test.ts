@@ -9,10 +9,11 @@
  * Fails before the fix: the feeder's row is grouped `code:<system>:EL-2610|#1 CU`
  * and the delta pricer read the code as `EL-2610|#1 CU`, so the row had no price.
  */
-import { asElementId, priceQuantityDeltas, priceTakeoff, quantityDeltasBetween, type BimElement, type CostRate, type CostSourceDef } from "@permitzip/bim-kernel";
+import { asElementId, constructionEstimate, planInstallStatusFromChecklist, priceQuantityDeltas, priceTakeoff, quantityDeltasBetween, type BimElement, type CostRate, type CostSourceDef } from "@permitzip/bim-kernel";
 import { PackSet, withPackSet } from "@permitzip/bim-kernel/packs";
 import { ELECTRICAL_PACK } from "../src";
-import { modelOf } from "../../bim-kernel/__tests__/q7-fixtures";
+import { referenceDistribution } from "../../bim-kernel/__tests__/fixtures/electrical-building";
+import { commit, modelOf, tryCommit } from "../../bim-kernel/__tests__/q7-fixtures";
 
 const SYSTEM = "firm:cost_codes";
 const CODE = "EL-2610";
@@ -71,5 +72,36 @@ describe("delta-price-sized-feeder", () => {
       expect(priced.lines[0]).toMatchObject({ group: deltas[0]?.group, label: deltas[0]?.label, per: "ft" });
       expect(priced.lines[0]?.quantity).toBeCloseTo(400, 6);
     });
+  });
+});
+
+it("moves a feeder's measured cost and hours between stages without counting the circuit twice", () => {
+  const book = { ...BOOK, rates: () => [{ ...rate, classification: undefined, classId: "mep.service_link", sizeGroup: "#1 CU", breakdown: {
+    material: { minor: 400, currency: "USD" },
+    labor: { hoursPerUnit: 0.02, ratePerHour: { minor: 5000, currency: "USD" } },
+  } }] };
+  withPackSet(PackSet.create([ELECTRICAL_PACK]), () => {
+    const building = referenceDistribution();
+    building.ok({ type: "edit_service_link", linkId: "f-t1", electrical: {
+      lengthFt: 100, conductors: { sets: 1, phaseSize: "1", neutralSize: "1", groundSize: "6", material: "cu" },
+    } });
+    let model = building.head;
+    for (const id of ["early", "late"]) model = commit(model, { type: "add_construction_stage", stageId: id, name: id });
+    const estimate = () => constructionEstimate(model, priceTakeoff(model, book.id, book.party.id, { sources: [book] }));
+    const baseline = estimate();
+    expect(baseline.total).toMatchObject({ amount: 200000, laborHours: 8, material: 160000, labor: 40000 });
+    for (const stageId of ["early", "late", null]) {
+      model = commit(model, { type: "set_construction_stage", stageId, elementIds: ["f-t1"] });
+      const priced = estimate();
+      expect(priced.total).toEqual(baseline.total);
+      expect(priced.stages).toMatchObject([{ stageId, amount: 200000, laborHours: 8 }]);
+    }
+    const plan = planInstallStatusFromChecklist(model.elements,
+      { name: "Feeder check", filter: { classes: ["mep.service_link"] }, items: ["Inspected"] },
+      [{ elementId: "f-t1", checkId: "check_1", outcome: "pass" }],
+      { targetStatus: "installed", on: "2026-07-12" });
+    expect(plan.eligible).toEqual([]);
+    expect(plan.problems).toContainEqual(expect.objectContaining({ kind: "unsupported_element", elementId: "f-t1" }));
+    expect(tryCommit(model, { type: "set_install_status", elementIds: ["f-t1"], status: "installed", on: "2026-07-12" }).ok).toBe(false);
   });
 });

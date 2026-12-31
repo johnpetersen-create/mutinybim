@@ -8,6 +8,7 @@ import {
   designMetricsCarbon,
   elementValues,
   evaluateEmbodiedCarbonDelta,
+  existingPhaseReader,
   isLiveElement,
   kindRowOf,
   measureElement,
@@ -84,6 +85,8 @@ const MAX_KINDS = 20;
 
 const isRecord = (v: unknown): v is Readonly<Record<string, unknown>> => typeof v === "object" && v !== null && !Array.isArray(v);
 const isText = (v: unknown): v is string => typeof v === "string" && v.trim().length > 0;
+const ALL_EXISTING = "Every measured element was there before the job, so it adds no A1-A3 carbon";
+const existingTag = (n: number): string => (n > 0 ? `, ${n} existing left out` : "");
 const fixed = (v: number): number => Math.round(v * 1e6) / 1e6 + 0;
 
 function asModelState(model: Pick<ModelState, "elements" | "modelId" | "revision" | "settings">): ModelState {
@@ -305,7 +308,7 @@ function evaluateWithEmbodiedSource(
   const isDemolished = (raw: string | undefined): boolean =>
     typeof raw === "string" && raw !== "" && (org ??= organizationOf({ elements: fullModel.elements, connections: fullModel.connections })).phaseIndex.has(raw);
 
-  const candidates = kinds
+  const standing = kinds
     ? recordsOfKinds(fullModel.elements, kinds).filter((el) => isLiveElement(el) && !isDemolished(el.phaseDemolished))
     : elementValues(fullModel.elements).filter(
         (el) =>
@@ -316,13 +319,18 @@ function evaluateWithEmbodiedSource(
           measureElement(fullModel.elements, el) !== null,
       );
 
+  // What was there before the job is not made for it, so it adds no A1-A3 carbon (as `designMetricsCarbon` counts).
+  const isExisting = existingPhaseReader(fullModel.elements);
+  const candidates = standing.filter((el) => !isExisting(el.phaseCreated));
+  const existingCount = standing.length - candidates.length;
+
   const selectedIds = candidates.map((el) => el.id).sort();
   if (selectedIds.length === 0) {
     return {
       ...base,
       source: baseSource,
       state: "not_available",
-      reason: kinds ? `The model has no live ${kinds.join(" or ")} elements to compute embodied carbon.` : "The model has no measured physical elements to compute embodied carbon.",
+      reason: existingCount > 0 ? `${ALL_EXISTING}.` : kinds ? `The model has no live ${kinds.join(" or ")} elements to compute embodied carbon.` : "The model has no measured physical elements to compute embodied carbon.",
     };
   }
 
@@ -352,7 +360,7 @@ function evaluateWithEmbodiedSource(
     };
   }
 
-  const source = `${baseSource} (${selectedIds.length} elements, complete coverage)`;
+  const source = `${baseSource} (${selectedIds.length} elements, complete coverage${existingTag(existingCount)})`;
   if (metric === "total_kgco2e") {
     return {
       ...base,
@@ -456,7 +464,7 @@ export const EMBODIED_CARBON_METRIC_READ: MetricReadProviderDef = {
               .slice(0, 3)
               .map((u) => `${u.what}: ${u.reason}`)
               .join("; ")
-          : "no measured physical elements in the model";
+          : res.existingElementCount > 0 ? ALL_EXISTING : "no measured physical elements in the model";
       return {
         ...base,
         source: baseSource,
@@ -483,7 +491,7 @@ export const EMBODIED_CARBON_METRIC_READ: MetricReadProviderDef = {
       res.coverage === "complete"
         ? `${res.estimatedElementCount} elements, complete coverage`
         : `${res.estimatedElementCount} estimated, ${res.uncoveredElementCount} uncovered, partial coverage`;
-    const fullSource = `${baseSource} (${coverageTag})`;
+    const fullSource = `${baseSource} (${coverageTag}${existingTag(res.existingElementCount)})`;
 
     if (metric === "biogenic_kgco2e") {
       if (res.biogenicKgCo2e === null) {

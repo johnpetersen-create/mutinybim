@@ -7,6 +7,7 @@
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { elementsOfKind, ifcImportRecord, landImport, landImportChunk, planIfcImport, type BimElement, type ImportSource, type ModelState } from "@permitzip/bim-kernel";
+import * as renewedMarks from "../../bim-kernel/src/import/renewed-marks";
 import { exportIfcOntoBase, readIfcFile } from "../src";
 import { IfcBaseRefusal } from "../src/base-moves";
 import { bytesOfText, textOfBytes } from "../src/step-patch";
@@ -61,7 +62,10 @@ function importOf(source: ImportSource, record: boolean, older = false): ModelSt
     const host = hostModel();
     const planned = planIfcImport(source, { model: host, referenceId: "ref", sourceKey: "v1" }).records;
     const records = older ? planned.map(withoutSlopeAtImport) : planned;
+    // Landing left the mark it was planned with on what lost a joint.
+    const unrenewed = jest.spyOn(renewedMarks, "withMarkRenewed").mockImplementation((_planned, next) => next);
     const landed = landImport(host, records).model;
+    unrenewed.mockRestore();
     if (!record) return landed;
     const stored = landImportChunk(landed, [ifcImportRecord({ main: host, landed, source, referenceId: "ref", sourceKey: "v1", planned: records })!]);
     if (!stored.ok) throw new Error(stored.error.message);

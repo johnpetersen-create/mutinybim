@@ -109,6 +109,8 @@ export * from "./table-graphics";
 export * from "./keynote-block";
 import { loadPointPosition, loadPointsOnHost } from "../load-points/model";
 import { scheduleReadKinds } from "../schedules/rows";
+import { formScheduleRow } from "../schedules/forms/evaluate";
+import { completeModel } from "../schedules/forms/support";
 import { drawScheduleViewport, scheduleSectionOf } from "../schedules/sections";
 import { drawScheduleView } from "../schedules/view";
 import { defaultTagStyleFor, dimensionPoints, paperTextWidth, drawDimension, drawTag, tagColumns, tagHasLeader, tagItemBox, tagLines, type AnnotationDrawContext } from "../annotation/annotations";
@@ -123,7 +125,7 @@ import { PATTERN_DASH, categoryOf, drawDetailItem, hatchSegments, inkDrawingLine
 import { INSTALL_STATUS_HATCHES, installStatusClassMap } from "../construction/install-status-filter";
 import { isPlannedDate } from "../construction/stage-dates";
 import { isAnnotationShape, styledItemPlan, type StyledItemPlan } from "./graphic-style-items";
-import type { SheetRevision } from "../documents";
+import type { RoomLabelFormat, SheetRevision } from "../documents";
 import type { RunFitting, RunPoint } from "../routing/types";
 import { paddedLabelBox, PageExtent, resolvePartPlan } from "./part-outline";
 import { PartLabelIndex, autoPartMark, drawPartClearancesBatch, drawPartSymbol, drawRiseDropSymbol, drawRunFitting, drawRunSegment, drawsCentreline, isSingleLineRun, partPlanOutline, systemLine, type BatchedClearanceZone, type PartLabelBox, type RiseDropSymbolOptions, type TextDrawStyle, type UnresolvedPartMark } from "./runs";
@@ -1097,24 +1099,26 @@ function seedPartLabelObstacles(
   const near = nearWindow(model, p);
   const wallPad = 0.6 * frame.scale;
   const partPad = 0.45 * frame.scale;
-  const roomsVisible = categoryLook(view, "rooms").visible;
+  const roomsVisible = automaticSpaceLabelsShown(view);
   const seededSpaces = new Set<string>();
   const ceilingLabels = generatedTagsShown(view);
   const items = documentIndex(model).itemsByOwner.get(view.id) ?? [];
   const viewTags = items.filter((i) => i.tag && !i.deleted && i.points[0]);
   const taggedHere = new Set(viewTags.flatMap((i) => (i.tag ? [i.tag.elementId] : [])));
   const { page } = takenPartBoxes;
-  const seedSpace = (el: Extract<BimElement, { kind: "space" }>) => {
-    seededSpaces.add(el.id);
-    if (taggedHere.has(el.id) || leftOutOfDisciplineView(view, el, model.elements) || hidden(model, view, el) || !shownAs(el).visible) return;
-    const c = spaceLabelAnchorInView(model, view, el);
+  const seedLabel = (el: Extract<BimElement, { kind: "room" | "space" }>, c: Vec2 | null) => {
     if (!c || !inside(p, c)) return;
-    // One box per printed line: the name and the number stack.
-    for (const { text, at: modelAt, sizeMm } of spaceLabelLines(model, el, c, frame.scale, page.turnDeg)) {
+    // Reserve each line where it prints, including on rotated plans.
+    for (const { text, at: modelAt, sizeMm } of spaceLabelLines(model, el, c, frame.scale, page.turnDeg, view.props?.roomLabelFormat)) {
       const at = page.to(modelAt);
       const halfW = (paperTextWidth(text, sizeMm) / 2 + 0.5) * frame.scale;
       takenPartBoxes.add({ min: { x: at.x - halfW, y: at.y - 0.5 * frame.scale }, max: { x: at.x + halfW, y: at.y + (sizeMm + 0.5) * frame.scale }, words: true });
     }
+  };
+  const seedSpace = (el: Extract<BimElement, { kind: "space" }>) => {
+    seededSpaces.add(el.id);
+    if (taggedHere.has(el.id) || leftOutOfDisciplineView(view, el, model.elements) || hidden(model, view, el) || !shownAs(el).visible) return;
+    seedLabel(el, spaceLabelAnchorInView(model, view, el));
   };
   for (const el of candidates) {
     if (!near(el) || leftOutOfDisciplineView(view, el, model.elements)) continue;
@@ -1156,13 +1160,7 @@ function seedPartLabelObstacles(
       onPart?.(el, look);
     } else if (el.kind === "room" && roomsVisible) {
       if (!shownAs(el).visible || el.outline.length < 3) continue;
-      const rs = resolveTextStyle(model, "space_label");
-      const raw = `${el.name} ${el.number}`;
-      const label = rs ? (rs.uppercase ? drawingCaps(raw) : raw) : `${drawingCaps(el.name)} ${el.number}`;
-      const sizeMm = rs?.textSizeMm ?? 2.5;
-      const halfW = (label.length * sizeMm * 0.34 + 1.0) * frame.scale;
-      const halfH = (sizeMm * 0.72 + 0.8) * frame.scale;
-      takenPartBoxes.add({ ...around(page.to(centroidOf(el.outline)), halfW, halfH), words: true });
+      if (!taggedHere.has(el.id)) seedLabel(el, centroidOf(el.outline));
     } else if (el.kind === "space" && roomsVisible) {
       seedSpace(el);
     } else if (el.kind === "ceiling" && view.viewType === "ceiling_plan" && el.outline.length >= 3 && shownAs(el).visible) {
@@ -1172,7 +1170,7 @@ function seedPartLabelObstacles(
   }
   // A space belongs to every level by its partition ("*"), so the level's elements leave it out: take the
   // level's own spaces from the space index, as the plan does when it prints their names and numbers.
-  const level = roomsVisible && automaticSpaceLabelsShown(view) ? viewModelLevel(model, view.props?.level, view.props?.levelElevationMm) : null;
+  const level = roomsVisible ? viewModelLevel(model, view.props?.level, view.props?.levelElevationMm) : null;
   if (level) for (const space of spacesOnLevel(model.elements, level.id)) if (!seededSpaces.has(space.id) && near(space)) seedSpace(space);
   // The view's placed tags print too: an automatic mark keeps off them as it keeps off another mark. A terminal
   // tagged by auto-tag keeps its tag while the in-line part up its run keeps its automatic mark.
@@ -1787,7 +1785,7 @@ function drawPlan(
           const styleObj = rs
             ? { bold: rs.bold, italic: rs.italic, fontFamily: rs.fontFamily, mask: rs.mask ?? true, color: rs.color }
             : { mask: true };
-          for (const line of spaceLabelLines(model, el, centroidOf(el.outline), p.scale, p.page.turnDeg)) textIn(p, line.at, line.text, line.sizeMm, "middle", tone, styleObj);
+          for (const line of spaceLabelLines(model, el, centroidOf(el.outline), p.scale, p.page.turnDeg, view.props?.roomLabelFormat)) textIn(p, line.at, line.text, line.sizeMm, "middle", tone, styleObj);
         }
         break;
       }
@@ -2850,7 +2848,7 @@ function labelCoverIn(model: ModelState, view: ViewElement, listed?: PlanLists):
           const anchor = spaceLabelAnchorInView(model, view, space);
           if (!anchor) continue;
           names ??= new PartLabelIndex(paperScale, page.turnDeg);
-          for (const { text, at: modelAt, sizeMm } of spaceLabelLines(model, space, anchor, paperScale, page.turnDeg)) {
+          for (const { text, at: modelAt, sizeMm } of spaceLabelLines(model, space, anchor, paperScale, page.turnDeg, view.props?.roomLabelFormat)) {
             const at = page.to(modelAt);
             const halfW = (paperTextWidth(text, sizeMm) / 2) * paperScale;
             names.add({ min: { x: at.x - halfW, y: at.y }, max: { x: at.x + halfW, y: at.y + sizeMm * paperScale } });
@@ -2887,11 +2885,14 @@ function labelCoverIn(model: ModelState, view: ViewElement, listed?: PlanLists):
           boxes.push(around(centroidOf(z.corners), half.x, half.y));
         }
       }
-      const size = resolveTextStyle(model, "space_label")?.textSizeMm ?? 2.5;
       for (const el of rooms) {
-        const half = halfInModel(page, (paperTextWidth(drawingCaps(el.name), size) / 2 + 0.5) * paperScale, (size + 1.2) * paperScale);
-        const box = around(centroidOf(el.outline), half.x, half.y);
-        if (boxesMeet(box, room) && shows(el)) boxes.push(box);
+        if (tagged.has(el.id) || !shows(el)) continue;
+        for (const line of spaceLabelLines(model, el, centroidOf(el.outline), paperScale, page.turnDeg, view.props?.roomLabelFormat)) {
+          const half = halfInModel(page, (paperTextWidth(line.text, line.sizeMm) / 2 + 0.5) * paperScale, (line.sizeMm / 2 + 0.5) * paperScale);
+          const center = add(line.at, page.from({ x: 0, y: line.sizeMm * paperScale / 2 }));
+          const box = around(center, half.x, half.y);
+          if (boxesMeet(box, room)) boxes.push(box);
+        }
       }
       return boxes;
     },
@@ -2927,7 +2928,7 @@ function clearSpaceLabelAnchor(model: ModelState, view: ViewElement, space: Spac
   if (!center) return null;
   const paperScale = viewScale(view);
   const page = pageAxes(viewRotationDeg(siteOf(model), view));
-  const lines = spaceLabelLines(model, space, center, paperScale, page.turnDeg);
+  const lines = spaceLabelLines(model, space, center, paperScale, page.turnDeg, view.props?.roomLabelFormat);
   const [firstLine] = lines;
   if (!firstLine) return center;
   const size = firstLine.sizeMm;
@@ -3002,18 +3003,25 @@ function clearSpaceLabelAnchor(model: ModelState, view: ViewElement, space: Spac
   return visible ?? hiding ?? least?.at ?? squeezed.at;
 }
 
-/** Printed lines and model-space anchor points for a room's or space's default label, one under the other on a plan turned by `turnDeg`; shared by drawing and Print Proof. */
+/** What a format prints of a name and a number, a blank one left out. A format asking for one of them never prints the other in its place. */
+function roomLabelParts({ name, number }: { readonly name: string; readonly number: string }, format: RoomLabelFormat): readonly string[] {
+  const parts = [...(format === "number_only" ? [] : [name.trim()]), ...(format === "name_only" ? [] : [number.trim()])].filter((x) => x !== "");
+  return format === "one_line" && parts.length > 0 ? [parts.join(" ")] : parts;
+}
+
+/** Printed lines and model-space anchor points for a room's or space's default label, in the view's `format`, on a plan turned by `turnDeg`; shared by drawing and Print Proof. */
 export function spaceLabelLines(
   model: ModelState,
   space: { readonly name: string; readonly number: string },
   center: Vec2,
   scale: number,
   turnDeg = 0,
+  format: RoomLabelFormat = "two_lines",
 ): ReadonlyArray<{ readonly text: string; readonly at: Vec2; readonly sizeMm: number }> {
   const rs = resolveTextStyle(model, "space_label");
   const sz = rs?.textSizeMm ?? 2.5;
   const fmt = (s: string) => (rs ? (rs.uppercase ? drawingCaps(s) : s) : drawingCaps(s));
-  const lines = [space.name.trim(), space.number.trim()].filter((x) => x !== "").map(fmt);
+  const lines = roomLabelParts(space, format).map(fmt);
   const stepWorld = (sz + 1.2) * scale;
   const page = pageAxes(turnDeg);
   return lines.map((text, i) => ({ text, at: add(center, page.from({ x: 0, y: ((lines.length - 1) / 2 - i) * stepWorld })), sizeMm: sz }));
@@ -3031,7 +3039,7 @@ function drawSpaceLabels(model: ModelState, view: ViewElement, p: Painter, shown
     const anchor = spaceLabelAnchorInView(model, view, space);
     if (!anchor) continue;
     const rs = resolveTextStyle(model, "space_label");
-    const positioned = spaceLabelLines(model, space, anchor, p.scale, p.page.turnDeg);
+    const positioned = spaceLabelLines(model, space, anchor, p.scale, p.page.turnDeg, view.props?.roomLabelFormat);
     if (positioned.length === 0) continue;
     const spaceTone = planElementTone(model, view, space, look, shown.halftone);
     const styleObj = rs
@@ -5190,6 +5198,7 @@ interface SheetReads {
   readonly includeMarkups: boolean;
   /** Something on the sheet can read any record and doesn't say which. */
   readonly anything: boolean;
+  readonly wholeSnapshot: boolean;
   readonly owned: ReadonlySet<string>;
   readonly levels: ReadonlySet<string>;
   readonly levelIds: ReadonlySet<string>;
@@ -5257,6 +5266,7 @@ function sheetReads(model: ModelState, sheetId: string, includeMarkups: boolean)
   const schedules = new Set<string>();
   const sectionSheets = new Set<string>();
   let anything = false;
+  let wholeSnapshot = false;
   for (const { viewport, view } of sheetViewports(model, sheet)) {
     owned.add(viewport.id);
     owned.add(view.id);
@@ -5296,6 +5306,12 @@ function sheetReads(model: ModelState, sheetId: string, includeMarkups: boolean)
       continue;
     }
     if (view.viewType === "schedule") {
+      const layout = view.props?.scheduleV2?.presentation;
+      const formKind = view.props?.formSchedule?.kind ?? (layout?.kind === "form" ? layout.form?.kind ?? layout.template : undefined);
+      if (formKind && formScheduleRow(formKind)?.requiresWholeModel) {
+        anything = true;
+        wholeSnapshot = true;
+      }
       schedules.add(view.id);
       for (const section of index.placementsByView.get(view.id) ?? []) {
         owned.add(section.id);
@@ -5382,7 +5398,7 @@ function sheetReads(model: ModelState, sheetId: string, includeMarkups: boolean)
   }
   const levelIds = new Set<string>(modelLevels(model).filter((l) => levels.has(l.name)).map((l) => l.id));
   return {
-    includeMarkups, anything, owned, levels, levelIds, allLevels, allDisciplines, drawnPlanViews, offLevel, sheetList, cutMaterials, charts,
+    includeMarkups, anything, wholeSnapshot, owned, levels, levelIds, allLevels, allDisciplines, drawnPlanViews, offLevel, sheetList, cutMaterials, charts,
     newReads, calcReads, hosts: blockReads, kinds: readKinds, referenced, hostViews, plans, cuts, marks, couldName, schedules, sectionSheets,
   };
 }
@@ -5475,6 +5491,8 @@ interface SheetBaseCacheEntry {
   /** Which imported shapes were loaded when it was drawn: a file can arrive with no change to the model. */
   readonly importedBodies: string;
   readonly dependsOn: SheetRule;
+  /** A receipt can change even on a revision-only update. Do not retain the model. */
+  readonly wholeSnapshot: WeakSet<ModelState> | undefined;
   readonly scene: SheetScene;
 }
 
@@ -5515,6 +5533,7 @@ function connectionTouchesSheet(
   elements: Readonly<Record<string, BimElement>>,
   dependsOn: SheetRule,
 ): boolean {
+  if (!c?.a || !c.b) return true;
   return dependsOn(c.a.elementId, elements[c.a.elementId], elements) || dependsOn(c.b.elementId, elements[c.b.elementId], elements);
 }
 
@@ -5814,7 +5833,8 @@ function buildSheetBaseSceneInScope(
 ): SheetScene {
   const stored = model.elements[sheetId];
   if (!stored || stored.kind !== "sheet" || stored.deleted) throw new Error(`Sheet ${sheetId} does not exist`);
-  if (opts.traceSources) {
+  // A partial read must neither consume a complete scene nor poison its cache.
+  if (opts.traceSources || !completeModel(model)) {
     const traced = buildPrintableSheetSceneUncached(model, sheetId, { ...opts, includeMarkups: false });
     return { ...traced, ...(capitals ? { printCapitals: true } : {}), primitives: inkGreyTextOnFills(traced.primitives) };
   }
@@ -5829,6 +5849,7 @@ function buildSheetBaseSceneInScope(
       if (
         (!e.noHiddenLines || opts[withoutHiddenLines]) &&
         e.modelId === model.modelId &&
+        (!e.wholeSnapshot || e.wholeSnapshot.has(model)) &&
         !!e.scene.printCapitals === capitals &&
         e.projectName === opts.projectName &&
         e.projectNumber === opts.projectNumber &&
@@ -5855,6 +5876,7 @@ function buildSheetBaseSceneInScope(
   sheetBaseBuildCount += 1;
   const printable = buildPrintableSheetSceneUncached(model, sheetId, { ...opts, includeMarkups: false });
   const scene = { ...printable, ...(capitals ? { printCapitals: true } : {}), primitives: inkGreyTextOnFills(printable.primitives) };
+  const reads = sheetReads(model,sheetId,false);
   const entry: SheetBaseCacheEntry = {
     noHiddenLines: opts[withoutHiddenLines] === true,
     linked3dKey: sourceKey,
@@ -5870,7 +5892,8 @@ function buildSheetBaseSceneInScope(
     categories,
     packs,
     importedBodies,
-    dependsOn: sheetRule(model, sheetId, { includeMarkups: false }),
+    dependsOn: reads ? ruleFrom(reads) : NEVER,
+    wholeSnapshot: reads?.wholeSnapshot ? new WeakSet([model]) : undefined,
     scene,
   };
   if (!perSheet) {
@@ -6663,7 +6686,7 @@ function planLabelHits(model: ModelState, rawView: ViewElement, frame: ViewFrame
   const marksShown = !centersOnly && partMarksShown(view);
   const marked = partMarkedIn(model, view);
   const spacesShown = spaceLabelsShown(view) && categoryLook(view, "rooms").visible;
-  const needCandidates = runsLabeled || marksShown || !!centersOnly;
+  const needCandidates = runsLabeled || marksShown || !!centersOnly || (spacesShown && elementsOfKind(model.elements, "room").length > 0);
   if (!needCandidates && !spacesShown) return [];
   const ceilingView = view.viewType === "ceiling_plan";
   const taggedHere = new Set((documentIndex(model).itemsByOwner.get(view.id) ?? []).flatMap((i) => (i.tag && !i.deleted ? [i.tag.elementId] : [])));
@@ -6798,29 +6821,32 @@ function planLabelHits(model: ModelState, rawView: ViewElement, frame: ViewFrame
     });
   }
   // 3. Rooms, spaces, and ceilings.
+  const hitLabel = (space: Extract<BimElement, { kind: "room" | "space" }>, anchor: Vec2) => {
+    // Project each visible baseline separately, including in a rotated view.
+    const text: string[] = [];
+    let box: ReturnType<typeof baselineBox> | undefined;
+    for (const line of spaceLabelLines(model, space, anchor, p.scale, p.page.turnDeg, view.props?.roomLabelFormat)) {
+      if (!textFits(p, line.at, line.text, line.sizeMm, "middle")) continue;
+      text.push(line.text);
+      const bounds = baselineBox(toPaper(line.at), line.text, line.sizeMm, 0.7, 0.45);
+      if (!box) box = bounds;
+      else {
+        box.min.x = Math.min(box.min.x, bounds.min.x);
+        box.min.y = Math.min(box.min.y, bounds.min.y);
+        box.max.x = Math.max(box.max.x, bounds.max.x);
+        box.max.y = Math.max(box.max.y, bounds.max.y);
+      }
+    }
+    if (!box) return;
+    const at = toPaper(anchor);
+    hits.push({ partId: space.id, text: text.join(" "), at, box, partAt: at, template: "auto", allowLeader: false });
+  };
   if (level && spacesShown) {
     for (const space of spacesOnLevel(model.elements, level.id)) {
       if (taggedHere.has(space.id) || leftOutOfDisciplineView(view, space) || hidden(model, view, space) || !shownAs(space).visible) continue;
       const anchor = spaceLabelAnchorInView(model, view, space);
       if (!anchor) continue;
-      // Project each visible baseline separately, including in a rotated view.
-      const text: string[] = [];
-      let box: ReturnType<typeof baselineBox> | undefined;
-      for (const line of spaceLabelLines(model, space, anchor, p.scale, p.page.turnDeg)) {
-        if (!textFits(p, line.at, line.text, line.sizeMm, "middle")) continue;
-        text.push(line.text);
-        const bounds = baselineBox(toPaper(line.at), line.text, line.sizeMm, 0.7, 0.45);
-        if (!box) box = bounds;
-        else {
-          box.min.x = Math.min(box.min.x, bounds.min.x);
-          box.min.y = Math.min(box.min.y, bounds.min.y);
-          box.max.x = Math.max(box.max.x, bounds.max.x);
-          box.max.y = Math.max(box.max.y, bounds.max.y);
-        }
-      }
-      if (!box) continue;
-      const at = toPaper(anchor);
-      hits.push({ partId: space.id, text: text.join(" "), at, box, partAt: at, template: "auto", allowLeader: false });
+      hitLabel(space, anchor);
     }
   }
   for (const el of candidates) {
@@ -6828,10 +6854,7 @@ function planLabelHits(model: ModelState, rawView: ViewElement, frame: ViewFrame
     const look = elementLook(model, view, el);
     if (!look.visible || !shownAs(el).visible) continue;
     if (el.kind === "room") {
-      const rs = resolveTextStyle(model, "space_label");
-      const raw = `${el.name} ${el.number}`;
-      const text = rs ? (rs.uppercase ? drawingCaps(raw) : raw) : `${drawingCaps(el.name)} ${el.number}`;
-      pushHit(el.id, text, centroidOf(el.outline), rs?.textSizeMm ?? 2.5, "auto", false);
+      if (spacesShown && el.outline.length >= 3) hitLabel(el, centroidOf(el.outline));
     } else if (el.kind === "ceiling" && ceilingView && el.outline.length >= 3) {
       const mid = centroidOf(el.outline);
       pushHit(el.id, ceilingHeightText(el, unitSystemOf(model)), mid, 2.5, "mark", false);

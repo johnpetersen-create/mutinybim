@@ -1,5 +1,5 @@
 import { to } from "@permitzip/bim-units";
-import { AIR_ROLE_WORDS, pressureBalanceText, makeupLoadOnUnit, pressurizationOf, pressurizationScopeRows, signedCfm, type PressurizationContributor, type PressurizationReport, type PressurizationScope, type PressurizationSet, type ZonePressurization } from "../balance/pressurization";
+import { AIR_ROLE_WORDS, pressureBalanceText, makeupLoadOnUnit, onePerPart, pressurizationOf, pressurizationScopeRows, signedCfm, type PressurizationContributor, type PressurizationReport, type PressurizationScope, type PressurizationSet, type ZonePressurization } from "../balance/pressurization";
 import { SENSIBLE_HEAT_SOURCE } from "../balance/makeup-air";
 import { tableUnits, unitSystemOf, type BlockTableModel, type BimElement, type ElementId, type ModelState, type PressurizationTableSpec, type RenderedBlock } from "@permitzip/bim-kernel";
 
@@ -102,7 +102,7 @@ function dependencies(elements: Elements, scope: PressurizationScope, { zones, r
 export function renderPressurizationTable(model: BlockTableModel, spec: PressurizationTableSpec): RenderedBlock {
   const report = pressurizationOf(model.elements);
   const selection = pressurizationScopeRows(model.elements, report, spec.scope);
-  const unresolved = selection.rows.filter((c) => c.value === null).map((c) => c.label);
+  const unresolved = onePerPart(selection.rows.filter((c) => c.value === null)).map((c) => c.label);
   return { text: tableLines(report, selection, unitSystemOf(model) === "metric" ? METRIC : US).join("\n"), unresolved, dependsOn: dependencies(model.elements, spec.scope, selection) };
 }
 

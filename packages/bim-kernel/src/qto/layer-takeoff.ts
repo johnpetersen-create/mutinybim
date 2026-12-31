@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+import { existingPhaseReader } from "../cost/phase-work";
+import { organizationOf, phaseDemolishedOf } from "../organization/model";
 import { MATERIAL_LAYER_SET_KEY, isStudSpaceLayer, layerSetOf, layerFitForSet } from "../elements/material-layers";
 import { elementTypeValue } from "../elements/types";
 import { wallLayerVolumesM3 } from "../hosting/voids";
@@ -120,6 +122,26 @@ function bodyOf(elements: Elements, el: BimElement): Body | LayerNotMeasuredReas
  * Every element asked about is either in a line or in `notMeasured`.
  */
 export function layerTakeoff(elements: Elements, options: LayerTakeoffOptions = {}): LayerTakeoff {
+  return measureLayers(elements, options);
+}
+
+/** Measure only new material retained in the project. Count existing bodies even if their layer data is incomplete.
+ * Filter before measuring geometry, keeping the full element map for openings, materials and type lookups.
+ */
+export function newWorkLayerTakeoff(elements: Elements, options: LayerTakeoffOptions = {}): { readonly takeoff: LayerTakeoff; readonly existingElementCount: number } {
+  const org = organizationOf({ elements, connections: [] });
+  const existing = existingPhaseReader(elements);
+  let existingElementCount = 0;
+  const takeoff = measureLayers(elements, options, (el) => {
+    if (phaseDemolishedOf(org, el) !== null) return false;
+    if (!existing(el.phaseCreated)) return true;
+    existingElementCount += 1;
+    return false;
+  });
+  return { takeoff, existingElementCount };
+}
+
+function measureLayers(elements: Elements, options: LayerTakeoffOptions, include?: (el: BimElement) => boolean): LayerTakeoff {
   const functions = options.functions ? new Set<string>(options.functions) : null;
   const lines = new Map<string, Omit<LayerTakeoffLine, "elementIds"> & { readonly elementIds: Set<string> }>();
   const thicknessMismatch: LayerThicknessMismatch[] = [];
@@ -160,6 +182,7 @@ export function layerTakeoff(elements: Elements, options: LayerTakeoffOptions = 
   };
 
   const take = (el: BimElement): void => {
+    if (include && !include(el)) return;
     const body = bodyOf(elements, el);
     if (typeof body === "string") notMeasured.push({ elementId: el.id, reason: body });
     else add(body);

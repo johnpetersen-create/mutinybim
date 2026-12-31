@@ -1,9 +1,10 @@
+import { reconciliationCall, type ReconciliationCall, type ReconciliationRequest } from "./reconciliation";
 import type { ScriptContext } from "./context";
 import { z } from "zod";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import type { ScriptBranchMergeIntoResolution, ScriptBranchRebaseResolution } from "./output";
 import {
-  isReadonlyArray,
+  isReadonlyArray, asElementId, reconciliationCandidates, type BimElement,
   branchApprovalsOf,
   COORDINATION_ASSIGNMENT_ROLES,
   COORDINATION_ASSIGNMENT_STATUSES,
@@ -527,6 +528,23 @@ function validateMergeIntoResolutions(raw: BranchMergeIntoSpec["resolutions"]) {
 }
 
 export const branches = {
+  /** Prepare an authorized hosted comparison or branch preview. The script sandbox never opens another model. */
+  reconcileModel(_ctx: ScriptContext, modelId: string, request: ReconciliationRequest): ReconciliationCall {
+    return reconciliationCall(modelId, request);
+  },
+
+  /** Read-only correspondence on already disclosed objects. No second-model grants in the runner. */
+  reconcile(ctx: ScriptContext, incoming: readonly { readonly id: string; readonly kind: string }[]) {
+    const slice = workingSlice(ctx, "branches.reconcile");
+    if (!slice || !Array.isArray(incoming) || incoming.length > 2000)
+      throw new ScriptBuildError("Compare at most 2000 source objects with a declared destination slice.");
+    const checked = z.array(z.looseObject({ id: z.string().min(1), kind: z.string().min(1) })).safeParse(incoming);
+    if (!checked.success) throw new ScriptBuildError("Give each source object an id and kind.");
+    return reconciliationCandidates(Object.values(slice.elements), checked.data.map(el => ({
+      ...el, id: asElementId(el.id), version: 0, authoredRev: {},
+    } as BimElement)));
+  },
+
   /** Prepare the arguments for a separate hosted bim_run_script call. No account data enters the sandbox. */
   modelAccess(_ctx: ScriptContext, request: ModelAccessRequest, modelId = "new"): ModelAccessCall {
     const result = modelAccessRequestSchema.safeParse(request);

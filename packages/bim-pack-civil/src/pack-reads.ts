@@ -18,7 +18,7 @@ import { readFeatureLines, resolveFeatureLinePoints } from "./feature-lines";
 import { generateGradingAnnotations } from "./grading-annotations";
 import { civilElevationReferenceOf } from "./vertical-datum";
 import { evaluateGradingDiagnostics } from "./grading-checks";
-import { solveStormHydraulics } from "./hec22";
+import { solveStormHydraulics, type StormHydraulicsResult } from "./hec22";
 import { DEFAULT_IDF_CURVES, returnPeriodIssue } from "./hydrology";
 import { exportLandXmlPipeNetworks } from "./landxml-networks";
 import { solveStormNetwork, stormOptionsIn } from "./network";
@@ -350,11 +350,33 @@ export const CIVIL_SITE_DIAGNOSTICS_READ: PackReadDef = {
 };
 
 const stormHydraulicsInput = z.strictObject({
-  returnPeriodYr: z.number().positive().default(10),
+  returnPeriodYr: z.number().positive().optional(),
   useIdf: z.boolean().default(true),
   tailwaterElevFt: z.number().optional(),
   minFreeboardFt: z.number().optional(),
+  /** The site's own rainfall depths for `returnPeriodYr`, in place of the built-in table. */
+  depths: z.array(z.strictObject({ durationMin: z.number().positive(), depthIn: z.number().positive() })).min(1).optional(),
+}).superRefine(({ depths, returnPeriodYr, useIdf }, ctx) => {
+  if (!depths) return;
+  if (returnPeriodYr === undefined) ctx.addIssue({ code: "custom", path: ["returnPeriodYr"], message: "say which return period the rainfall depths are for, in years" });
+  if (!useIdf) ctx.addIssue({ code: "custom", path: ["useIdf"], message: "false uses the storm system's design intensity, so leave out the rainfall depths or useIdf" });
 });
+
+/** Which rain the answer rests on, in words. */
+function rainfallUsed(solved: StormHydraulicsResult) {
+  if (solved.rainfallDepths) {
+    return {
+      source: "site_depths",
+      note: `The ${solved.returnPeriodYr}-year rainfall depths given. Between two durations the depth is read on log scales for both depth and time (log-log), then divided by the time.`,
+      depths: solved.rainfallDepths.map((d) => ({ duration_min: d.durationMin, depth_in: round(to(d.depth, "in"), 4) })),
+    };
+  }
+  if (!solved.useIdf) return { source: "design_intensity", note: "The storm system's own design intensity, the same for every pipe." };
+  return {
+    source: "synthetic_table",
+    note: `The add-on's built-in ${solved.returnPeriodYr}-year rainfall, which is made up and not for this site. For permit work, give the site's own depths, such as NOAA Atlas 14.`,
+  };
+}
 
 export const CIVIL_STORM_HYDRAULICS_READ: PackReadDef = {
   id: "civil.storm_hydraulics",
@@ -362,19 +384,28 @@ export const CIVIL_STORM_HYDRAULICS_READ: PackReadDef = {
   run(model: ModelState, input: unknown) {
     const parsed = stormHydraulicsInput.safeParse(input ?? {});
     if (!parsed.success) return badInput(parsed.error);
-    const { returnPeriodYr, useIdf, tailwaterElevFt, minFreeboardFt } = parsed.data;
-    const uncovered = useIdf ? returnPeriodIssue(DEFAULT_IDF_CURVES, returnPeriodYr) : null;
+    const { returnPeriodYr = 10, useIdf, tailwaterElevFt, minFreeboardFt, depths } = parsed.data;
+    const uncovered = useIdf && !depths ? returnPeriodIssue(DEFAULT_IDF_CURVES, returnPeriodYr) : null;
     if (uncovered) return { refused: `${uncovered}. Give a return period it covers, or set useIdf to false to use the storm system's design intensity` };
-    const solved = solveStormHydraulics(model.elements, {
-      returnPeriodYr,
-      useIdf,
-      units: unitSystemOf(model),
-      ...(tailwaterElevFt !== undefined ? { tailwaterElevFt } : {}),
-      ...(minFreeboardFt !== undefined ? { minFreeboardFt } : {}),
-    });
+    let solved: StormHydraulicsResult;
+    try {
+      solved = solveStormHydraulics(model.elements, {
+        returnPeriodYr,
+        useIdf,
+        units: unitSystemOf(model),
+        ...(tailwaterElevFt !== undefined ? { tailwaterElevFt } : {}),
+        ...(minFreeboardFt !== undefined ? { minFreeboardFt } : {}),
+        ...(depths ? { rainfallDepths: depths.map((d) => ({ durationMin: d.durationMin, depth: qty("length", d.depthIn, "in") })) } : {}),
+      });
+    } catch (err) {
+      // Depths that no storm could have, or that miss a duration this network needs.
+      if (depths && err instanceof RangeError) return { refused: err.message.replace(/^\[[^\]]+\] /, "") };
+      throw err;
+    }
     return {
       return_period_yr: solved.returnPeriodYr,
       use_idf: solved.useIdf,
+      rainfall: rainfallUsed(solved),
       pipe_capacity: solved.pipeCapacity.map((r) => ({
         pipeId: r.pipeId,
         from: r.fromName,

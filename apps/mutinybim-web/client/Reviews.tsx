@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { branchModelId, type ModelState } from '@permitzip/bim-kernel'
-import type { PublishedModelReview } from '@permitzip/bim-editor/editor/proposals/published-comparison'
+import type { ModelComparisonReview } from '@permitzip/bim-editor/editor/proposals/published-comparison'
 import type { EditorRouter } from '@permitzip/bim-editor-host'
 import { BRANCH_PARAM, branchIdFromHref } from '@permitzip/bim-editor/contracts/building-model/branch-href'
 import { Badge, Button, Spinner } from '@permitzip/bim-ui'
@@ -12,7 +12,7 @@ import { parseReviewListRequest, type ReviewListRequest, parseModelReviews, pars
 
 export type ActiveCopy = { readonly branchId: string; readonly name: string } | null
 
-export interface ReviewComparisonSession { readonly review: PublishedModelReview; readonly close: () => void; readonly details: () => void; readonly detailsLabel?: string }
+export interface ReviewComparisonSession { readonly review: ModelComparisonReview; readonly close: () => void; readonly details: () => void; readonly detailsLabel?: string }
 
 interface Props {
   readonly dock?: HTMLElement | null

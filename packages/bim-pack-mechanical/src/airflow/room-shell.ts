@@ -6,7 +6,7 @@ import {
   asRevision,
   ceilingHeightAtPoint,
   ceilingPlanPieces,
-  ceilingRoleId,
+  ceilingCoverageKind,
   ceilingsAlong,
   clipConvexHalfPlane,
   clipPolygonToConvex,
@@ -15,7 +15,6 @@ import {
   extractSpaceAnalyticalBoundaries,
   isBuildingStoryLevel,
   isLiveElement,
-  isOpenToStructure,
   isUnfilledOpening,
   outlineAreaMm2,
   resolveSpaceVerticalBounds,
@@ -302,14 +301,6 @@ function boxOfPoints(pts: readonly PlanPoint[]): Box2 | null {
 
 function boxesOverlap(a: Box2, b: Box2): boolean {
   return a.minX <= b.maxX && b.minX <= a.maxX && a.minY <= b.maxY && b.minY <= a.maxY;
-}
-
-function effectiveCeilingKind(ceiling: Ceiling): "open_to_structure" | "cloud" | "soffit" | "solid" {
-  if (isOpenToStructure(ceiling)) return "open_to_structure";
-  const role = ceilingRoleId(ceiling);
-  if (role === "cloud") return "cloud";
-  if (role === "soffit") return "soffit";
-  return "solid";
 }
 
 function uncoveredAreaMm2(
@@ -772,7 +763,7 @@ function checkCeilingAgainstBounds(
   issues: RoomShellIssue[],
 ): boolean {
   const ids = uniqueElementIds([spaceId, ceiling.id]);
-  const kind = effectiveCeilingKind(ceiling);
+  const kind = ceilingCoverageKind(ceiling);
   if (kind === "open_to_structure") {
     if (governsHeight) {
       issues.push({
@@ -860,6 +851,19 @@ function checkCeilingAgainstBounds(
       message: `Ceiling ${ceiling.id} has ${fmt2(holeMm2 / 1e6)} m² of opening in space ${spaceId}; the room may remain open to the plenum above.`,
       elementIds: ids,
     });
+  }
+  // A soffit may set the height at the probe without sealing the room.
+  if (kind === "soffit") {
+    const floorMm2 = floorPieces.reduce((sum, piece) => sum + Math.abs(signedPolygonArea(piece)), 0);
+    if (holeMm2 <= MIN_CEILING_HOLE_WARN_MM2 && solidCoveredMm2 < floorMm2 * MIN_CEILING_COVERAGE_RATIO) {
+      issues.push({
+        code: "partial_ceiling_coverage",
+        severity: "warning",
+        message: `Soffit ${ceiling.id} sets the height but covers only ${fmt2(100 * solidCoveredMm2 / floorMm2)}% of space ${spaceId}. Check the room height beyond the soffit.`,
+        elementIds: ids,
+      });
+    }
+    return false;
   }
   return true;
 }
@@ -1272,9 +1276,14 @@ function openBoundedSpaceResult(elements: Elements, spaceId: ElementId): RoomShe
  */
 export function compileRoomShellFromBoundaries(
   elements: Elements,
-  boundaries: SpaceAnalyticalBoundaries,
+  input: SpaceAnalyticalBoundaries,
   opts?: AnalyticalBoundaryOptions,
 ): RoomShellResult {
+  // Keep the cached thermal projection intact for other readers.
+  const boundaries = input.surfaces.some(s => s.behindPartialCeilings) ? {
+    ...input,
+    surfaces: input.surfaces.map(s => s.behindPartialCeilings ? { ...s, ...s.behindPartialCeilings } : s),
+  } : input;
   const spaceId = boundaries.spaceId;
   const openResult = openBoundedSpaceResult(elements, spaceId);
   if (openResult) return openResult;

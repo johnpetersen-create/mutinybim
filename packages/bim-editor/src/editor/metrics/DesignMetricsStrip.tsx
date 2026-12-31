@@ -663,7 +663,7 @@ export function DesignMetricsPanel({
   readonly onClearBaseline?: () => void
 }) {
   const g = metrics?.grossArea
-  const notes = metrics ? [metrics.grossArea.untagged, metrics.notMeasured, metrics.demolished].filter((l) => l.count > 0) : []
+  const notes = metrics ? [metrics.grossArea.untagged, metrics.notMeasured, metrics.demolished, metrics.grossArea.existing].filter((l) => l.count > 0) : []
   const kinds = metrics ? Object.entries(metrics.counts.byKind).sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)) : []
   const resolvedBaseline: DesignMetricsBaselineInfo = baseline ?? {
     kind: baselineRevision != null ? 'session' : 'none',
@@ -871,6 +871,11 @@ function CarbonLine({ carbon }: { readonly carbon: DesignMetricsCarbon | { reado
             .filter(Boolean)
             .join(' · ')}{' '}
           (not netted into A1–A3)
+        </p>
+      )}
+      {carbon.existingElementCount > 0 && (
+        <p className="text-xs text-(--mutiny-muted)" data-testid="design-metrics-carbon-existing">
+          {carbon.existingElementCount.toLocaleString('en-US')} {carbon.existingElementCount === 1 ? 'element was' : 'elements were'} there before the job, not in this total.
         </p>
       )}
       {carbon.byMaterial.length > 0 && (

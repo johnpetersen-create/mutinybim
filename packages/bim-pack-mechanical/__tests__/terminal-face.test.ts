@@ -1,9 +1,16 @@
 /** @jest-environment node */
 // SPDX-License-Identifier: Apache-2.0
 
-import { asElementId, canonicalJson, type PartInstance, type Vec2 } from "@permitzip/bim-kernel";
+import {
+  asElementId, canonicalJson, extractModelAnalyticalBoundaries, extractSpaceAnalyticalBoundaries,
+  type PartInstance, type Vec2,
+} from "@permitzip/bim-kernel";
 import { DIFFUSER, K15Model } from "../../bim-kernel/__tests__/k15-fixtures";
-import { extractRoomShell, matchCeilingDiffuserFace, resolveAirTerminalFlow, type RoomShellResult } from "../src";
+import {
+  compileRoomShellFromBoundaries, extractRoomShell, matchCeilingDiffuserFace, resolveAirTerminalFlow,
+  type RoomShellResult,
+} from "../src";
+import { roomMeshRead } from "../src/airflow/room-mesh";
 
 const room = (left: number): Vec2[] => [
   { x: left, y: -3000 }, { x: left + 4000, y: -3000 },
@@ -35,24 +42,26 @@ const hole = [
   { x: 10500, y: -2600 }, { x: 11500, y: -2600 }, { x: 11500, y: -1500 }, { x: 10500, y: -1500 },
 ];
 
-function roofCase(kind: "empty" | "unstated" | "skylight" | "ceiling" | "cloud") {
+function roofCase(kind: "empty" | "unstated" | "skylight" | "ceiling" | "cloud" | "soffit", { automatic = false, skylight = false, stripMm = 0 } = {}) {
   const m = new K15Model();
   const levelId = "lvl-1";
   const outline = room(10000);
-  const height = kind === "ceiling" || kind === "cloud" ? 2700 : 3600;
+  const hasCeiling = kind === "ceiling" || kind === "cloud" || kind === "soffit";
+  const height = hasCeiling ? 2700 : 3600;
   m.ok({ type: "create_space", spaces: [
-    { spaceId: "west", levelId, number: "101", name: "West", outline, ceilingHeightMm: height },
+    { spaceId: "west", levelId, number: "101", name: "West", outline, ...(automatic ? {} : { ceilingHeightMm: height }) },
   ] });
   m.ok({ type: "create_element", kind: "architecture.roof", elementId: "roof", levelId,
     size: { thicknessMm: 200 }, placement: { kind: "area", outline, holes: [hole] },
     values: { "architecture.base_offset_mm": 3600, "thermal.r_value": 7 },
   });
-  if (kind === "ceiling" || kind === "cloud") {
+  if (hasCeiling) {
+    const panel = stripMm ? outline.map(p => ({ ...p, x: Math.max(p.x, 11500 - stripMm) })) : outline;
     m.ok({ type: "create_ceiling", ceilings: [
-      { ceilingId: "clg", levelId, outline, form: kind === "cloud" ? "cloud" : "flat", heightMm: height },
+      { ceilingId: "clg", levelId, outline: panel, form: kind === "ceiling" ? "flat" : kind, heightMm: height },
     ] });
   }
-  if (kind === "skylight") {
+  if (kind === "skylight" || skylight) {
     m.ok({ type: "place_part", partId: "sky", typeId: "sky-type", levelId,
       position: { x: 11000, y: -2050 }, offsetMm: 3500, rotationDeg: 0, mark: "SK-1",
       partType: {
@@ -66,7 +75,7 @@ function roofCase(kind: "empty" | "unstated" | "skylight" | "ceiling" | "cloud")
   }
   // The kernel counts a part centered in the opening as an unstated fill.
   // With just its edge over the cut, the opening stays empty or keeps its skylight.
-  m.place("sd", DIFFUSER, kind === "unstated" || kind === "ceiling" || kind === "cloud" ? 11000 : 11600, -2000, height, "SD");
+  m.place("sd", DIFFUSER, stripMm ? 11750 : kind === "unstated" || hasCeiling ? 11000 : 11600, -2000, height, "SD");
   m.place("clear", DIFFUSER, 13000, -2000, height, "SD-2");
   return { m, shell: extractRoomShell(m.head, "west") };
 }
@@ -265,16 +274,81 @@ describe("ceiling diffuser room ownership", () => {
     expect(matchCeilingDiffuserFace(m.head.elements, "sd", [shell]).status).toBe("matched");
   });
 
-  it("blocks a cloud ceiling under a roof opening while matching a clear neighbor", () => {
-    const { m, shell } = roofCase("cloud");
+  it.each(["cloud", "soffit"] as const)("keeps the opening above a %s in the air boundary even after a thermal read", kind => {
+    const { m } = roofCase(kind);
+    const thermal = extractModelAnalyticalBoundaries(m.head).bySpaceId.get(asElementId("west"));
+    expect(thermal?.surfaces.flatMap(s => s.roofedOpenings ?? [])).toContainEqual(
+      expect.objectContaining({ reason: "ceiling", elementId: "clg" }),
+    );
+    const shell = extractRoomShell(m.head, "west");
+    expect(compileRoomShellFromBoundaries(m.head.elements, thermal!)).toEqual(shell);
+    expect(extractSpaceAnalyticalBoundaries(m.head, asElementId("west"))).toBe(thermal);
     const top = shell.shell?.surfaces.find(s => s.category === "roof");
     expect(shell.usable).toBe(true);
     expect(shell.shell?.verticalBounds.solidCeilingIds).toBeUndefined();
-    expect(top?.roofedOpenings).toContainEqual(expect.objectContaining({ reason: "ceiling", elementId: "clg" }));
+    expect(top?.roofedOpenings).toEqual([expect.objectContaining({ reason: "empty", hostElementId: "roof", areaM2: 1.1 })]);
     expect(matchCeilingDiffuserFace(m.head.elements, "sd", [shell])).toMatchObject({
       status: "blocked", issue: { code: "obstructed_terminal_face", surfaceIds: [top?.id] },
     });
     expect(matchCeilingDiffuserFace(m.head.elements, "clear", [shell]).status).toBe("matched");
+  });
+
+  it.each(["cloud", "soffit"] as const)("blocks a diffuser under the 10%% of a skylight shaded by a %s", kind => {
+    // The plate starts at x=11445.2, inside the shaded strip [11400,11500] only.
+    const { m, shell } = roofCase(kind, { stripMm: 100, skylight: true });
+    const thermal = extractModelAnalyticalBoundaries(m.head).bySpaceId.get(asElementId("west"))!;
+    const roof = thermal.surfaces.find(s => s.category === "roof")!;
+    expect(roof.roofedOpenings).toBeUndefined();
+    expect(roof.subSurfaces[0]?.grossAreaM2).toBeCloseTo(0.99);
+    expect(shell.usable).toBe(true);
+    expect(matchCeilingDiffuserFace(m.head.elements, "sd", [shell])).toMatchObject({
+      status: "blocked", issue: { code: "obstructed_terminal_face", elementIds: ["sd", "west", "sky"] },
+    });
+    expect(shell.shell?.surfaces.flatMap(s => s.subSurfaces)[0]?.grossAreaM2).toBeCloseTo(1.1);
+    expect(compileRoomShellFromBoundaries(m.head.elements, thermal)).toEqual(shell);
+    expect(matchCeilingDiffuserFace(m.head.elements, "clear", [shell]).status).toBe("matched");
+    const empty = roofCase(kind, { stripMm: 150 });
+    expect(empty.shell.shell?.surfaces.flatMap(s => s.roofedOpenings ?? [])[0]?.areaM2).toBeCloseTo(1.1);
+  });
+
+  it("refuses non-finite geometry behind a cloud without changing the thermal surface", () => {
+    const { m } = roofCase("cloud", { skylight: true });
+    const thermal = extractModelAnalyticalBoundaries(m.head).bySpaceId.get(asElementId("west"))!;
+    const surfaces = thermal.surfaces.map(s => s.behindPartialCeilings
+      ? { ...s, behindPartialCeilings: { ...s.behindPartialCeilings, netAreaM2: NaN } } : s);
+    const result = compileRoomShellFromBoundaries(m.head.elements, { ...thermal, surfaces });
+    expect(result.usable).toBe(false);
+    expect(result.issues).toContainEqual(expect.objectContaining({ code: "non_finite_geometry" }));
+    expect(compileRoomShellFromBoundaries(m.head.elements, thermal).usable).toBe(true);
+  });
+
+  it("uses a soffit for automatic height without accepting it as a seal over a roof opening", () => {
+    const { m, shell } = roofCase("soffit", { automatic: true });
+    expect(shell.usable).toBe(true);
+    expect(shell.shell?.verticalBounds).toMatchObject({ source: "ceiling_surface", ceilingElementId: "clg", heightM: 2.7 });
+    expect(shell.shell?.verticalBounds.solidCeilingIds).toBeUndefined();
+    expect(shell.shell?.surfaces.flatMap(s => s.roofedOpenings ?? [])).toMatchObject([
+      { reason: "empty", hostElementId: "roof", areaM2: 1.1 },
+    ]);
+    expect(matchCeilingDiffuserFace(m.head.elements, "sd", [shell])).toMatchObject({
+      status: "blocked", issue: { code: "obstructed_terminal_face" },
+    });
+    expect(matchCeilingDiffuserFace(m.head.elements, "clear", [shell]).status).toBe("matched");
+  });
+
+  it.each(["cloud", "soffit"] as const)("meshes a filled skylight behind a %s and refuses an empty hole", kind => {
+    const automatic = kind === "soffit";
+    const spec = { spaceId: "west", maxCellM: 0.5, maxCells: 1000 };
+    const scope = { complete: true, holdsAll: () => true };
+    const { m, shell } = roofCase(kind, { automatic, skylight: true });
+    const thermal = extractModelAnalyticalBoundaries(m.head).bySpaceId.get(asElementId("west"))!;
+    expect(thermal.surfaces.flatMap(s => s.subSurfaces)).toHaveLength(0);
+    expect(compileRoomShellFromBoundaries(m.head.elements, thermal)).toEqual(shell);
+    expect(shell.shell?.surfaces.flatMap(s => s.subSurfaces)).toMatchObject([{ elementId: "sky", role: "fill" }]);
+    expect(roomMeshRead.run(m.head, spec, scope)).toMatchObject({ mesh: { counts: [8, 8, 6], cells: 384 } });
+    expect(roomMeshRead.run(roofCase(kind, { automatic }).m.head, spec, scope)).toMatchObject({
+      refused: expect.stringContaining("Unfilled opening roof in roof surface"),
+    });
   });
 
   it("matches a solid ceiling panel covering one roof hole when another hole on the same host is empty", () => {

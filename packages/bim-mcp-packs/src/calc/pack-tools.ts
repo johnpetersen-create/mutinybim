@@ -215,7 +215,11 @@ function registerOne(server: McpServer, caller: ResolveBimCaller | null, entry: 
   const ownSchema = z.object(own);
   const host = options.host ?? installedPacks();
   if (tool.target.kind === "read") {
-    server.registerTool(tool.name, { ...copy, inputSchema: { ...target, ...own } }, async (raw: Record<string, unknown>, extra: Extra) => {
+    // A raw Zod shape silently drops unknown fields before the pack sees them.
+    // Honor closed read schemas at the transport boundary, including the host's target keys.
+    const fields = { ...target, ...own };
+    const inputSchema = tool.input.additionalProperties === false ? z.strictObject(fields) : z.object(fields);
+    server.registerTool(tool.name, { ...copy, inputSchema }, async (raw: Record<string, unknown>, extra: Extra) => {
       const at = where().safeParse(raw);
       const input = ownSchema.safeParse(ownArgs(raw));
       if (!at.success) return argsIssue(tool.name, at.error.issues);

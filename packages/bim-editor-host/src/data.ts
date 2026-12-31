@@ -624,6 +624,11 @@ export interface EditorDataHost {
   readonly underlays?: EditorUnderlaysPort
   readonly routeDefaults?: EditorRouteDefaultsPort
   readonly costSource?: EditorCostSourcePort
+  /** Signed-in reader's private book on the open model. A 304 keeps the last checked revision.
+   * Every other successful read returns { revision, book }, with null for a removed book. */
+  readonly privateEstimate?: {
+    read(input: { readonly branch: string; readonly revision?: string; readonly signal: AbortSignal }): Promise<Response>
+  }
   readonly carbonSource?: EditorCarbonSourcePort
   readonly responsibilities?: EditorResponsibilitiesPort
   /** Optional collaboration on the same merge records as responsibilities. */

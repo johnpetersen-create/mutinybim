@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from 'react'
 import { CopyPlus, Trash2 } from 'lucide-react'
-import { quantityText, segmentAxisLengthMm, systemRules, unitSystemOf, runLabel, sizeLabel, type Command, type ModelState, type RunFitting, type RunSegment, type RunSize } from '@permitzip/bim-kernel'
+import { quantityText, segmentAxisLengthMm, systemRules, unitSystemOf, runLabel, sizeLabel, type Command, type ModelState, type RunFitting, type RunSegment, type RunSize, type UnitSystem } from '@permitzip/bim-kernel'
 import { PipeHydraulicsEngine, pipeCarriesLine } from '@permitzip/bim-pack-plumbing'
 import { Button } from '../ui/button'
 import { Field, FieldDescription, FieldGroup, FieldLabel } from '../ui/field'
@@ -10,7 +10,8 @@ import { Input } from '../ui/input'
 import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from '../ui/item'
 import { Separator } from '../ui/separator'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
-import { MM_PER_IN, feetInches } from './placement'
+import { feetInches } from './placement'
+import { pipeFieldText, readPipeMm, readSizeMm, runSizeUnit, sizeFieldText } from './run-size-text'
 import { RunPipeInsulation } from './plumbing/RunPipeInsulation'
 import { RunMoveForm, RunTopHeightForm } from './RunMoveForm'
 import { RunLoadPoints } from './plumbing/RunLoadPoints'
@@ -42,7 +43,7 @@ function connectedTo(model: ModelState, id: string | undefined): string {
   const el = model.elements[id]
   if (!el) return 'Connected'
   if (el.kind === 'part') return `Connected to ${el.mark || 'a part'}`
-  if (el.kind === 'run_segment' || el.kind === 'run_fitting') return `Connected to the ${runLabel(model.elements, el)}`
+  if (el.kind === 'run_segment' || el.kind === 'run_fitting') return `Connected to the ${runLabel(model.elements, el, unitSystemOf(model))}`
   return 'Connected'
 }
 
@@ -58,25 +59,25 @@ export function RunProperties({ element: el, model, canEdit, onResize, onDelete,
   if (el.kind === 'run_segment') {
     const len = segmentAxisLengthMm(el)
     const vertical = Math.hypot(el.end.x - el.start.x, el.end.y - el.start.y) < 0.01
-    rows.push(['Size', sizeLabel(el.size)], ['Length', units === 'metric' ? quantityText(model, 'length', len, 'mm') : feetInches(len)], [vertical ? 'From height' : 'Height', feetInches(el.start.z, units)])
+    rows.push(['Size', sizeLabel(el.size, units)], ['Length', units === 'metric' ? quantityText(model, 'length', len, 'mm') : feetInches(len)], [vertical ? 'From height' : 'Height', feetInches(el.start.z, units)])
     if (vertical) rows.push(['To height', feetInches(el.end.z, units)])
     rows.push(['Carries', carries ? carries.replace(/^Carries /, '') : rules?.flowUnit ? `${Math.round(el.flow * 100) / 100} ${rules.flowUnit}` : String(el.flow)])
     rows.push(['Start', connectedTo(model, el.links.start?.elementId)], ['End', connectedTo(model, el.links.end?.elementId)])
     if (el.branches.length > 0) rows.push(['Branches', String(el.branches.length)])
   } else {
     rows.push(['Height', feetInches(el.position.z, units)])
-    for (const p of el.ports) rows.push([`${p.id === 'branch' ? 'Branch' : `Opening ${p.id}`} (${sizeLabel(p.size)})`, connectedTo(model, p.link?.elementId)])
+    for (const p of el.ports) rows.push([`${p.id === 'branch' ? 'Branch' : `Opening ${p.id}`} (${sizeLabel(p.size, units)})`, connectedTo(model, p.link?.elementId)])
     if (el.host) rows.push(['Along the trunk', feetInches(el.host.s, units)])
   }
   const sectionProps: RunSectionProps = { model, element: el, canEdit, actorName, onCommand, onResize, ...(projectId ? { projectId } : {}) }
   return (
     <div className="flex min-w-0 flex-col gap-3" data-testid="run-properties">
       <div className="flex min-w-0 flex-col gap-0.5">
-        <span className="min-w-0 break-words whitespace-normal text-sm font-medium">{runLabel(model.elements, el).replace(/^./, (c) => c.toUpperCase())}</span>
+        <span className="min-w-0 break-words whitespace-normal text-sm font-medium">{runLabel(model.elements, el, units).replace(/^./, (c) => c.toUpperCase())}</span>
         {system?.kind === 'mep_system' && <span className="min-w-0 break-words whitespace-normal text-xs text-muted-foreground">{system.name}</span>}
       </div>
       {/* Surface Size control immediately at the top so engineers can resize pipes/ducts without scrolling past inline accessories. */}
-      {el.kind === 'run_segment' && <RunResizeForm key={`${el.id}:${el.version}`} segment={el} canEdit={canEdit} onResize={onResize} compact />}
+      {el.kind === 'run_segment' && <RunResizeForm key={`${el.id}:${el.version}:${units}`} units={units} segment={el} canEdit={canEdit} onResize={onResize} compact />}
       {onRouteLike && el.domain !== 'conduit' && (
         <Button size="sm" variant="outline" onClick={onRouteLike} disabled={!canEdit} title={canEdit ? 'Same size, insulation, system and height (A)' : "Live editing isn't connected, so nothing can be routed"} data-testid="route-like">
           <CopyPlus data-icon="inline-start" />
@@ -100,7 +101,7 @@ export function RunProperties({ element: el, model, canEdit, onResize, onDelete,
       {el.kind === 'run_fitting' && el.host && <FieldDescription>Drag it in the view to slide the branch along the trunk. The trunk stays one piece.</FieldDescription>}
       {el.kind === 'run_segment' && Math.hypot(el.end.x - el.start.x, el.end.y - el.start.y) < 0.01 && <RunTopHeightForm key={`top:${el.id}:${el.version}:${units}`} units={units} element={el} canEdit={canEdit} onCommand={onCommand} />}
       {(el.kind === 'run_segment' ? Math.hypot(el.end.x - el.start.x, el.end.y - el.start.y) >= 0.01 : !el.host && el.ports.length === 2) && (
-        <RunMoveForm key={`move:${el.id}:${el.version}`} element={el} canEdit={canEdit} onCommand={onCommand} />
+        <RunMoveForm key={`move:${el.id}:${el.version}:${units}`} units={units} element={el} canEdit={canEdit} onCommand={onCommand} />
       )}
       <RunSections props={sectionProps} own={[{ order: 30, node: <RunPipeInsulation key="insulation" element={el} model={model} canEdit={canEdit} onCommand={onCommand} /> }]} />
       <Separator />
@@ -129,33 +130,38 @@ function RunSections({ props, own, leading = false }: { readonly props: RunSecti
   return <>{[...own, ...added].sort((a, b) => a.order - b.order).map((s) => s.node)}</>
 }
 
-function inches(mm: number): string {
-  return String(Math.round((mm / MM_PER_IN) * 100) / 100)
-}
+const SIZE_WORDS = { in: 'in inches', mm: 'in millimetres', DN: 'as a DN, like 50' } as const
 
-function RunResizeForm({ segment, canEdit, onResize, compact = false }: { segment: RunSegment; canEdit: boolean; onResize: (segmentId: string, size: RunSize) => string | null; compact?: boolean }) {
+function RunResizeForm({ units, segment, canEdit, onResize, compact = false }: { units: UnitSystem; segment: RunSegment; canEdit: boolean; onResize: (segmentId: string, size: RunSize) => string | null; compact?: boolean }) {
   const size = segment.size
-  const [a, setA] = useState(size.shape === 'rect' || size.shape === 'oval' ? inches(size.width) : size.shape === 'round' ? inches(size.diameter) : size.shape === 'pipe' ? inches(size.nominalMm) : inches(size.tradeSizeMm))
-  const [b, setB] = useState(size.shape === 'rect' || size.shape === 'oval' ? inches(size.height) : '')
-  const [error, setError] = useState<string | null>(null)
   const twoDims = size.shape === 'rect' || size.shape === 'oval'
+  const unit = runSizeUnit(size.shape, units)
+  // Conduit goes by its inch trade size in both unit systems.
+  const fieldUnits = unit === 'in' ? 'imperial' : units
+  const text = (mm: number) => (size.shape === 'pipe' ? pipeFieldText(mm, units) : sizeFieldText(mm, fieldUnits))
+  const firstMm = twoDims ? size.width : size.shape === 'round' ? size.diameter : size.shape === 'pipe' ? size.nominalMm : size.tradeSizeMm
+  const secondMm = twoDims ? size.height : 0
+  const [a, setA] = useState(text(firstMm))
+  const [b, setB] = useState(twoDims ? text(secondMm) : '')
+  const [error, setError] = useState<string | null>(null)
+  // A field left as it was keeps the size it stands for: what it shows is rounded.
+  const read = (typed: string, wasMm: number) => (typed === text(wasMm) ? wasMm : size.shape === 'pipe' ? readPipeMm(typed, units) : readSizeMm(typed, fieldUnits))
   const submit = (e: React.FormEvent) => {
     e.preventDefault()
-    const x = Number(a)
-    const y = Number(b)
-    const mm = (v: number) => Math.round(v * MM_PER_IN * 1000) / 1000
-    if (!(x > 0) || (twoDims && !(y > 0))) {
-      setError(twoDims ? 'Enter a width and height in inches.' : 'Enter a size in inches.')
+    const x = read(a, firstMm)
+    const y = twoDims ? read(b, secondMm) : 0
+    if (x === null || y === null) {
+      setError(`Enter a ${twoDims ? 'width and height' : 'size'} ${SIZE_WORDS[unit]}.`)
       return
     }
     const next: RunSize =
       size.shape === 'rect' || size.shape === 'oval'
-        ? { shape: size.shape, width: mm(x), height: mm(y) }
+        ? { shape: size.shape, width: x, height: y }
         : size.shape === 'round'
-          ? { shape: 'round', diameter: mm(x) }
+          ? { shape: 'round', diameter: x }
           : size.shape === 'pipe'
-            ? { ...size, nominalMm: mm(x) }
-            : { shape: 'conduit', tradeSizeMm: mm(x), conduitType: size.conduitType }
+            ? { ...size, nominalMm: x }
+            : { shape: 'conduit', tradeSizeMm: x, conduitType: size.conduitType }
     setError(onResize(segment.id, next))
   }
   return (
@@ -163,12 +169,12 @@ function RunResizeForm({ segment, canEdit, onResize, compact = false }: { segmen
       {!compact && <Separator />}
       <FieldGroup className={twoDims ? 'grid grid-cols-2 gap-2' : 'flex flex-col gap-2'}>
         <Field>
-          <FieldLabel htmlFor="bm-run-a">{twoDims ? 'Width (in)' : size.shape === 'round' ? 'Diameter (in)' : 'Size (in)'}</FieldLabel>
+          <FieldLabel htmlFor="bm-run-a">{`${twoDims ? 'Width' : size.shape === 'round' ? 'Diameter' : 'Size'} (${unit})`}</FieldLabel>
           <Input id="bm-run-a" inputMode="decimal" value={a} onChange={(e) => setA(e.target.value)} disabled={!canEdit} />
         </Field>
         {twoDims && (
           <Field>
-            <FieldLabel htmlFor="bm-run-b">Height (in)</FieldLabel>
+            <FieldLabel htmlFor="bm-run-b">Height ({unit})</FieldLabel>
             <Input id="bm-run-b" inputMode="decimal" value={b} onChange={(e) => setB(e.target.value)} disabled={!canEdit} />
           </Field>
         )}

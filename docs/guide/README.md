@@ -13,7 +13,9 @@ For building, running or extending MutinyBIM, see the developer docs in
 | [Getting started](getting-started.md) | Making an account, My models, opening and sharing a model, Settings and Ask AI. |
 | [Use an organization library](organization-library.md) | Preview, publish and select private revisions of sheet layouts and part types. |
 | [A tour of the editor](editor-tour.md) | The Building Model editor: views, levels, placing, routing and sizing, spaces, schedules, notes, sheets, branches and versions. |
+| [Price the live model with a private book](local-price-book.md) | Link rates from a script, inspect labor and stages, or try a local file. |
 | [Distinguishing a ceiling assembly from an assumed outline](ceiling-assembly-vs-outline.md) | Separating what a named ceiling assembly specifies from an unverified plan outline so assumed area is never presented as measured. |
+| [Reconcile independent models](reconcile-models.md) | Compare a source revision, stage selected changes and review later updates. |
 | [Review a model pull request](review-a-pull-request.md) | Follow commits and comments, compare sheets and models, and check which revisions are ready for approval. |
 | [Connect Claude or another assistant](connect-claude.md) | Connecting Claude, ChatGPT and other assistants to your models, approvals, running an example script, and tool families. |
 | [Topsoil stripping and subgrade excavation without double-counting](topsoil-stripping-subgrade.md) | Chaining a 10 m × 10 m topsoil strip (`20 bank m³`) and subgrade cut (`50 bank m³`) to `70 bank m³`, preserving surface IDs, bank volume semantics, and checking `overlap_area_m2`. |

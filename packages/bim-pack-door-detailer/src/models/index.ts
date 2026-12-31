@@ -7,6 +7,7 @@ import type { Spec, State } from "../explore";
 import { OPENING_IDS, type OpeningId } from "../ids";
 import { checkCls1Constants, CLS1_DESIGN, CLS1_DESIGN_INVARIANTS, CLS1_DESIGN_PROPERTIES, CLS1_SWITCHES, CLS1_VARIABLES, cls1Spec, type Cls1Constants, type Cls1State } from "./cls1";
 import type { ModelOptions } from "./common";
+import { checkElr2Constants, ELR2_DESIGN, ELR2_DESIGN_INVARIANTS, ELR2_DESIGN_PROPERTIES, ELR2_SWITCHES, ELR2_VARIABLES, elr2Spec, type Elr2Constants, type Elr2State } from "./elr2";
 import { checkMag1Constants, MAG1_DESIGN, MAG1_DESIGN_INVARIANTS, MAG1_DESIGN_PROPERTIES, MAG1_SWITCHES, MAG1_VARIABLES, mag1Spec, type Mag1Constants, type Mag1State } from "./mag1";
 import { checkMor1Constants, MOR1_DESIGN, MOR1_DESIGN_INVARIANTS, MOR1_DESIGN_PROPERTIES, MOR1_SWITCHES, MOR1_VARIABLES, mor1Spec, type Mor1Constants, type Mor1State } from "./mor1";
 import { checkSta1Constants, STA1_DESIGN, STA1_DESIGN_INVARIANTS, STA1_DESIGN_PROPERTIES, STA1_SWITCHES, STA1_VARIABLES, sta1Spec, type Sta1Constants, type Sta1State } from "./sta1";
@@ -70,5 +71,11 @@ export const OPENING_MODELS: Readonly<Record<ModelId, OpeningModel>> = {
     id: "MAG-1", module: "MAG1Opening", variables: MAG1_VARIABLES, design: { ...MAG1_DESIGN }, switches: MAG1_SWITCHES,
     designInvariants: MAG1_DESIGN_INVARIANTS, designProperties: MAG1_DESIGN_PROPERTIES, spec: erase<Mag1Constants, Mag1State>(checkMag1Constants, mag1Spec),
     timerLimits: { GrantTicks: 4, RexTicks: 4, PushTicks: 60 }, maxStates: 100_000,
+  },
+  // 158 states as designed, and at most 22,696 at the largest timers. ServiceBound is a requirement, always design.cfg's.
+  "ELR-2": {
+    id: "ELR-2", module: "ELR2Opening", variables: ELR2_VARIABLES, design: { ...ELR2_DESIGN }, switches: ELR2_SWITCHES,
+    designInvariants: ELR2_DESIGN_INVARIANTS, designProperties: ELR2_DESIGN_PROPERTIES, spec: erase<Elr2Constants, Elr2State>(checkElr2Constants, elr2Spec),
+    timerLimits: { ...PANEL_TIMERS, RetractionTicks: 4, ServiceBound: ELR2_DESIGN.ServiceBound }, maxStates: 50_000,
   },
 };

@@ -1,0 +1,41 @@
+/** @jest-environment node */
+import { kitDeclarations, kitExample, reconciliationValuesSchema, referenceTopic, searchReference } from "../src";
+import { reconciliationCall } from "../src/reconciliation";
+import { typeCheck } from "./support/type-check";
+
+test("review choices round trip through scalar arguments, including a new object and dotted IDs", () => {
+  const request = {
+    source: "survey", name: "Select", revision: 0, destination: 4, limit: 1, offset: 3,
+    choices: [
+      { action: "adopt", id: "p.1", target: null },
+      { action: "adopt", id: "p.2", target: "ours" },
+      { action: "keep", id: "p.3" },
+      { action: "defer", id: "p.4" },
+    ],
+  } as const;
+  const { values } = reconciliationCall("studio", request);
+  expect(values).toMatchObject({ "adopt.p.1": false, "adopt.p.2": "ours", "keep.p.3": true, "defer.p.4": true });
+  expect(reconciliationValuesSchema.parse(values)).toEqual(request);
+  expect(() => reconciliationCall("survey", request)).toThrow(/distinct/);
+  expect(() => reconciliationCall("studio", { ...request, choices: [...request.choices, request.choices[0]] })).toThrow(/once/);
+});
+
+test("rejects unpinned writes, duplicate decisions, invalid actions, invalid pages and oversized selections", () => {
+  for (const item of [
+    { name: "Unpinned", destination: 0 }, { name: "Unpinned", revision: 0 }, { source: "other~option" },
+    { "adopt.a": "dest", "keep.a": true }, { "defer.b": "dest" }, { "adopt.": true }, { "keep.a": false },
+    { "delete.p": true }, { offset: -1 }, { limit: 51 }, { approved: true },
+    Object.fromEntries(Array.from({ length: 2001 }, (_, i) => ["adopt." + i, true])),
+  ]) expect(reconciliationValuesSchema.safeParse({ source: "survey", ...item }).success).toBe(false);
+});
+
+test("discovers and type-checks the headless review example", () => {
+  for (const query of ["host.reconciliation", "reconcile model revisions", "reconcile into a branch",
+    "stage reconciliation branch", "import changes into existing model", "adopt source changes",
+    "headless reconciliation", "keep adopt defer", "reconcile another model", "preview reconciliation branch"])
+    expect(searchReference(query, 3).map(h => h.name)).toContain("branches.reconcileModel");
+  expect(referenceTopic("host.reconciliation")).toMatchObject({ name: "branches.reconcileModel" });
+  const source = kitExample("reconcile-branch")?.source;
+  if (!source) throw new Error("Missing reconciliation example");
+  expect(typeCheck(new Map([["/kit/bim-script.d.ts", kitDeclarations()], ["/ex/reconcile-branch.ts", source]]))).toEqual([]);
+}, 120_000);

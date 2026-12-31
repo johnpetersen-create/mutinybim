@@ -1650,6 +1650,7 @@ export function sliceAsModel(slice: ModelSlice): ModelState {
     elements: slice.elements,
     connections: slice.connections,
     settings: slice.settings,
+    ...(slice.complete !== true || slice.areaOnly ? { partialRead: true as const } : {}),
     ...(runs.length > 0 ? { storedFlows: new Set<string>(runs.map((run) => run.id)) } : {}),
   };
 }

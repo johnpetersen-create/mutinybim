@@ -4,9 +4,10 @@
  * Showcase G-912: a partition that came in from an IFC file, converted to a native wall, keeps every property set and
  * quantity set the file gave it, and the sheet's table is read from them.
  */
-import { DEFAULT_PHASE_ID, executeCommand, ifcImportsOf, keptQuantitiesHold, keptSetsCurrent, keptSetsOf, validateModel, type ModelState } from "@permitzip/bim-kernel";
+import { DEFAULT_PHASE_ID, executeCommand, ifcImportsOf, keptQuantitiesHold, keptSetsCurrent, keptSetsOf, sheetProof, validateModel, type ModelState } from "@permitzip/bim-kernel";
 import { createShowcaseDemoModel } from "../src/seed";
 import { KEPT_IFC_DATA_SHOWCASE_SHEET, KEPT_IFC_DATA_WALL_ID } from "../src/seed/showcase-kept-ifc-data";
+import { LEFT_OUT_JOINT_DUCT_ID, LEFT_OUT_JOINT_SHORT_ID } from "../src/seed/showcase-left-out-joint";
 
 const model: ModelState = createShowcaseDemoModel("showcase-g912");
 
@@ -75,7 +76,21 @@ it("shows which file it was imported from, read from the record the import left"
   ]);
 });
 
+it("shows an imported duct whose short neighbour stays linked, its own quantities still current", () => {
+  const duct = model.elements[LEFT_OUT_JOINT_DUCT_ID];
+  expect(duct).toMatchObject({ kind: "run_segment", links: {} });
+  expect(model.elements[LEFT_OUT_JOINT_SHORT_ID]).toBeUndefined();
+  expect(duct && keptQuantitiesHold(duct, model.elements)).toBe(true);
+  const rows = Reflect.get(Reflect.get(Reflect.get(Reflect.get(model.elements["view-g912-left-out-joint"] ?? {}, "props") ?? {}, "scheduleV2") ?? {}, "source") ?? {}, "rows");
+  expect(rows).toEqual([
+    { fact: "Length in the file", value: "3000 mm" },
+    { fact: "Joined to the short piece", value: "No, left open" },
+    { fact: "Quantities still current", value: "Yes" },
+  ]);
+});
+
 it("leaves the model valid", () => {
-  const issues = validateModel(model).filter((i) => i.elementIds?.some((id) => id === KEPT_IFC_DATA_WALL_ID || id.includes("g912")));
+  const issues = validateModel(model).filter((i) => i.elementIds?.some((id) => id === KEPT_IFC_DATA_WALL_ID || id === LEFT_OUT_JOINT_DUCT_ID || id.includes("g912")));
   expect(issues).toEqual([]);
+  expect(sheetProof(model, KEPT_IFC_DATA_SHOWCASE_SHEET).findings).toEqual([]);
 });

@@ -16,7 +16,7 @@ import { designCfsDeck, type CfsDeckDesignRead } from "./cfs-deck-design";
 import { layTrusses } from "./cfs-deck-trusses";
 import type { RoofTrussFit } from "../truss-fit";
 import { cfsPieces, cfsPostPieces, cfsPlatePieces, deckStrip, unit, webSide, type CfsDeckMember, type CfsDeckRole, type CfsDeckSupport, type CfsPiece, type CfsSkew, type CfsWebHoles } from "./cfs-deck-members";
-import { cfsDeckIndex, cfsDeckKind, drawnDeckSection, readCfsDeckSettings, type CfsDeckKind, type CfsDeckSettings, type CfsFloorLayout } from "./cfs-deck-settings";
+import { cfsDeckIndex, cfsDeckKind, drawnDeckSection, readCfsDeckSettings, trialCfsDeckSettings, type CfsDeckKind, type CfsDeckSettings, type CfsFloorLayout, type CfsFloorSettingsInput, type CfsRoofSettingsInput } from "./cfs-deck-settings";
 import { savedDeckStatus } from "./cfs-deck-parts";
 import { studTrackMisfit, type CfsShape } from "./cfs-section";
 import { holeLimit } from "./cfs-strength";
@@ -122,10 +122,19 @@ export function cfsDeckDrawing(elements: Elements, el: BimElement): readonly Cfs
   return kept.layout(elements, el, (ask) => compute(ask, el, kind, undefined, undefined, "layout"))?.members ?? [];
 }
 
+/** The same set with other settings, worked out and not stored: to compare options. With "layout" it is laid out and not checked: never read that for strength. */
+export function cfsDeckTrial(elements: Elements, el: BimElement, settings: CfsFloorSettingsInput | CfsRoofSettingsInput, units?: UnitSystem, scope?: "layout"): CfsDeckRead | { readonly refused: string } {
+  const kind = cfsDeckKind(el);
+  if (kind !== settings.kind) return { refused: `${el.id} is not a steel ${settings.kind} framing set.` };
+  const trial = trialCfsDeckSettings(settings);
+  if ("refused" in trial) return trial;
+  return compute(new Asked(elements), el, kind, units, undefined, scope, trial).read ?? { refused: `${el.id} could not be read.` };
+}
+
 interface Worked { readonly read?: CfsDeckRead; readonly laid?: Laid }
 /** Reads the model only by asking, so that all of what it depends on is kept with it. */
-function compute(ask: Asked, el: BimElement, kind: CfsDeckKind, units: UnitSystem | undefined, had?: Laid, scope?: "layout"): Worked {
-  const { settings, problems } = readCfsDeckSettings(el);
+function compute(ask: Asked, el: BimElement, kind: CfsDeckKind, units: UnitSystem | undefined, had?: Laid, scope?: "layout", trial?: CfsDeckSettings): Worked {
+  const { settings, problems } = trial ? { settings: trial, problems: [] } : readCfsDeckSettings(el);
   const { code, editions, records, unavailable } = ask.of((m) => cfsCodes(m, false));
   const findings: FramingFinding[] = problems.map((p, i) => error("bad-setting", `A stored steel framing setting can't be read: ${p}.`, { subject: String(i) }));
   const { hostId } = settings;
@@ -187,13 +196,14 @@ function compute(ask: Asked, el: BimElement, kind: CfsDeckKind, units: UnitSyste
   if (twins.length > 1) findings.push({ code: "framed-twice", severity: "warning", message: `The ${kind} ${hostId} also has steel framing sets ${twins.slice(1).join(", ")}, which frame nothing. Delete them.` });
   const { members } = laid;
 
-  if (scope === "layout") return { laid };
+  if (scope === "layout") return trial ? { read: { ...base, members, findings, complete: isComplete(findings) && members.length > 0, signature: laid.signature, stale: false, dependsOn: [] } } : { laid };
   const parts = settings.saved ? ask.of((m) => savedDeckStatus(m, el, host, members), (x) => [x.changed, [...x.reads]]) : null;
   const stale = settings.saved !== null && (settings.saved.signature !== laid.signature || settings.saved.count !== members.length || !!parts?.changed);
   const mismatch = "Saved steel parts are missing or differ from the framing. Check the full model and framing inputs before saving again.";
   if (stale) findings.push({ code: "saved-stale", severity: "warning", message: mismatch });
 
-  const designed = designOf(el, laid, settings, code.ok ? null : code.reason, editions);
+  // What a trial comes to is never kept as the set's own.
+  const designed = trial ? designCfsDeck(settings, laid.members, laid.area, code.ok ? null : code.reason, framingEdition(editions)) : designOf(el, laid, settings, code.ok ? null : code.reason, editions);
   for (const key of designed.orphans) findings.push({ code: "orphan-member", severity: "warning", subject: key, message: `The steel design names member ${key}, which this ${kind} no longer has.` });
   const d = settings.design;
   const digest = inputDigest([laid.signature, { ...d, acceptedFor: undefined, acceptedDespite: undefined }, settings.products, code.ok ? code.record.edition : code.state, ...editionMarks(editions), ...unavailable]);

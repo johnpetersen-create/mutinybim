@@ -377,6 +377,38 @@ describe("site summary blocks", () => {
     expect(read.unfactoredMaterials).toContain("Gypsum (no density)");
   });
 
+  it("leaves what was there before the job, and what a phase demolishes, out of the carbon", () => {
+    let model: ModelState = { modelId: "existing-carbon", revision: 0 as Revision, elements: {}, connections: [], settings: DEFAULT_SETTINGS };
+    const run = (c: Record<string, unknown>) => {
+      const r = withUpgradePolicy(() => true, () => executeCommand(model, c as unknown as Command));
+      if (!r.ok) throw new Error(r.error.message);
+      model = r.model;
+    };
+    run({ type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 });
+    run({ type: "save_catalog_entry", entry: { type: "material", id: "project.conc", name: "Concrete", color: "#999999", densityKgPerM3: 2400 } });
+    run({ type: "save_catalog_entry", entry: { type: "material_layer_set", id: "project.ls", name: "Slab", layers: [{ materialId: "project.conc", thicknessMm: 200, function: "structure" }] } });
+    const slab = (id: string, x: number, values: Record<string, unknown>) => run({ type: "create_element", elementId: id, kind: "slab", levelId: "L1", placement: { kind: "area", outline: [{ x, y: 0 }, { x: x + 10_000, y: 0 }, { x: x + 10_000, y: 10_000 }, { x, y: 10_000 }] }, size: { thicknessMm: 200 }, values });
+    for (const [id, x] of [["new", 0], ["stays", 20_000], ["goes", 40_000]] as const) slab(id, x, { "material.layer_set": "project.ls" });
+    slab("old-unlayered", 60_000, {});
+    const read = () => evaluateSiteSummaryCarbon(model, { source: "Test EPD table", verified: true, factors: { "project.conc": { kgCO2ePerUnit: 0.15, declaredUnit: "kg" } } });
+    const carbon = (r: SiteSummaryCarbonRead) => block(siteSummary({ basis: BASIS, zoning: zoning(), carbon: r }).blocks, "carbon");
+    // Each slab: 100 m2 x 0.2 m x 2,400 kg/m3 x 0.15 = 7,200 kgCO2e.
+    expect(read().totalKgCO2e).toBeCloseTo(21_600, 6);
+    expect(read()).toMatchObject({ notMeasuredElementCount: 1 });
+    expect(read()).not.toHaveProperty("existingElementCount");
+    run({ type: "set_element_phases", ids: ["stays", "goes", "old-unlayered"], phaseCreated: "phase-existing" });
+    run({ type: "set_element_phases", ids: ["goes"], phaseDemolished: "phase-new" });
+    const r = read();
+    expect(r.totalKgCO2e).toBeCloseTo(7_200, 6);
+    expect(r).toMatchObject({ totalAreaM2: 100, notMeasuredElementCount: 0, existingElementCount: 2 });
+    expect(carbon(r)).toMatchObject({ state: "computed", notes: expect.arrayContaining(["2 layered elements were there before the job and add no carbon. Intensity is over all the gross floor area, existing included."]) });
+    // All of it there before: said in words, not as zero.
+    run({ type: "set_element_phases", ids: ["new"], phaseCreated: "phase-existing" });
+    const none = carbon(read());
+    expect(none).toMatchObject({ state: "not_estimated", rows: [{ value: "Not estimated" }] });
+    expect(none.notes[0]).toMatch(/^The job builds no layered wall, slab or roof: 3 layered elements were there before the job and add no carbon\./);
+  });
+
   it("refreshes summary notes in place, preserves unrelated user notes, and avoids deleted id tombstones", () => {
     const initial = siteSummary({ basis: BASIS, zoning: zoning(), proForma: proForma() });
     const created = siteSummaryNoteCommands(initial, "sheet-g011", "g011");

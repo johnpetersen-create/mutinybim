@@ -319,6 +319,7 @@ un("Back-to-back header's end pressed from both sides, flanges fastened: strengt
 un("Braces between back-to-back pairs; restraint by bridging against twist and moving at once", "cfs-bracing.ts", `${S100} C2.2.1`, "UNSUPPORTED", "The force rule is for a load off the shear center of a single C-section, CFS-P4-01");
 un("Transverse stiffeners for shear, and holes under a load on both flanges", "cfs-stiffener.ts, cfs-strength.ts", `${S100} G2.2, G4, G6`, "UNSUPPORTED", "Refused or not offered, CFS-P4-03 and -04");
 un("L-shaped headers", "-", "S240-15 and -20 B3.3.3 to B3.3.5", "UNSUPPORTED", "CFS-P4-09");
+un("Lighter framing: the search itself, on a building someone else has designed", "cfs-optimize.ts", "no equation of its own", "NOT VERIFIED", "Compared only with the same framing drawn from the start and with checking every choice, in cfs-optimize.test.ts. FRAMING-OPTIONS.md");
 const q = (x: string) => (/[",\n]/.test(x) ? `"${x.replace(/"/g, '""')}"` : x);
 writeFileSync(join(import.meta.dirname, "matrix.csv"), [cols, ...rows].map((r) => r.map(q).join(",")).join("\n") + "\n");
 const by: Record<string, number> = {}; rows.forEach((r) => (by[r[14]!] = (by[r[14]!] ?? 0) + 1)); console.log(rows.length, by);

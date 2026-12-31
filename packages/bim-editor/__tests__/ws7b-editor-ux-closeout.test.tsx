@@ -4,7 +4,9 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import {
   DEFAULT_SETTINGS,
   asElementId,
+  commandSchema,
   executeCommand,
+  MAX_ELEMENT_IDS_PER_EDIT,
   modelToPaperPoint,
   viewOnPaper,
   withUpgradePolicy,
@@ -934,6 +936,50 @@ describe('WS-7b Batch 3 (4): 3D right-click Pin / Lock & Unpin / Unlock', () => 
     expect(pinItem).toHaveTextContent('Pin / Lock')
     fireEvent.click(pinItem)
     expect(onPin).toHaveBeenCalledTimes(1)
+  })
+
+  test('unpinning clears whichever locks each element holds, and pinning leaves pinned elements alone, in one step each', () => {
+    const wall = (elementId: string, y: number): Command => ({ type: 'create_element', kind: 'wall', elementId, levelId: 'lvl-1', size: { thicknessMm: 200, heightMm: 3000 }, placement: { kind: 'line', start: { x: 0, y }, end: { x: 6000, y } } })
+    const base = [wall('free', 0), wall('own', 2000), wall('menu', 4000), wall('both', 6000)].reduce(run, modelWithLevel())
+    const issued = { state: 'issued', reason: 'Issued for permit' } as const
+    const locked = [
+      { type: 'lock_elements', elementIds: ['own', 'both'], ...issued },
+      { type: 'set_element_locks', ids: ['menu', 'both'], locked: true },
+    ].reduce((m, c) => run(m, c as Command), base)
+    const toggle = (m: ModelState, ids: string[]) => {
+      const { commands } = resolve3dPinCommands(m, ids)
+      expect(commands).toHaveLength(1)
+      return commands.reduce(run, m)
+    }
+    const pinned = (m: ModelState) => ['free', 'own', 'menu', 'both'].filter((id) => isElementPinnedInModel(m, id))
+
+    expect(pinned(toggle(locked, ['menu']))).toEqual(['own', 'both'])
+    expect(pinned(toggle(locked, ['both']))).toEqual(['own', 'menu'])
+    expect(pinned(toggle(locked, ['own', 'menu', 'both', 'gone']))).toEqual([])
+
+    const all = toggle(locked, ['free', 'own', 'menu', 'both'])
+    expect(pinned(all)).toEqual(['free', 'own', 'menu', 'both'])
+    expect(all.elements.own).toMatchObject({ locked: issued })
+    expect(all.elements.menu).not.toHaveProperty('locked')
+    expect(pinned(toggle(all, ['free', 'own', 'menu', 'both']))).toEqual([])
+    expect(resolve3dPinCommands(locked, ['gone']).commands).toEqual([])
+  })
+
+  test('a selection larger than one edit step takes is still pinned and unpinned in one step', () => {
+    const ids = Array.from({ length: MAX_ELEMENT_IDS_PER_EDIT + 1 }, (_, i) => `w-${i}`)
+    const wall = run(modelWithLevel(), { type: 'create_element', kind: 'wall', elementId: 'w-0', levelId: 'lvl-1', size: { thicknessMm: 200, heightMm: 3000 }, placement: { kind: 'line', start: { x: 0, y: 0 }, end: { x: 6000, y: 0 } } })
+    const free = { ...wall, elements: Object.fromEntries(ids.map((id) => [id, { ...wall.elements['w-0'], id }])) } as ModelState
+    const toggle = (m: ModelState) => {
+      const { commands } = resolve3dPinCommands(m, ids)
+      expect(commands).toHaveLength(1)
+      expect(commands.map((c) => commandSchema.safeParse(c).error)).toEqual([undefined])
+      return commands.reduce(run, m)
+    }
+    const pinned = (m: ModelState) => ids.filter((id) => isElementPinnedInModel(m, id)).length
+    const own = toggle(free)
+    expect(pinned(own)).toBe(ids.length)
+    const both = [ids.slice(0, MAX_ELEMENT_IDS_PER_EDIT), ids.slice(MAX_ELEMENT_IDS_PER_EDIT)].reduce((m, part) => run(m, { type: 'set_element_locks', ids: part, locked: true }), own)
+    expect(pinned(toggle(both))).toBe(0)
   })
 })
 

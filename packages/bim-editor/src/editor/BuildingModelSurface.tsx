@@ -206,7 +206,7 @@ const CropBox3dOverlay = dynamic(() => import('./views-sheets/CropBox3dOverlay')
 })
 import type { SaveLabel } from './PartProperties'
 import { LoadingLine } from './LoadingLine'
-import { DEFAULT_ROUTE, routeFittings, routeSize, systemKindsFor, type ExistingSystem, type RouteChoices } from './route-config'
+import { DEFAULT_ROUTE, routeFittings, routeHeightFt, routeSize, routeStartIn, systemKindsFor, type ExistingSystem, type RouteChoices } from './route-config'
 import { choicesWithDefaults } from './route-defaults'
 import { useRoofOff } from './use-roof-off'
 import { useVisualStyle } from './use-visual-style'
@@ -217,13 +217,13 @@ import { MM_PER_FT, describeElement, feetInches, newElementId } from './placemen
 import { routeChoicesForPartConnector, routeChoicesLike } from './route-like'
 import { isVerticalDirection, verticalStubElevationMm } from './plus-tee'
 import { templateHolds, templateKeepsCategory } from './views-sheets/template-lock'
-import { isElementPinnedInModel, resolve3dPinCommands } from './views-sheets/pin-commands'
+import { resolve3dPinCommands } from './views-sheets/pin-commands'
 import { ANGLE_SNAP_OPTIONS, angleSnapLabel, setAngleSnap, setSnapGridMm, useAngleSnap, useSnapGridMm } from './snap-grid'
 import { getSelectionLocks, setSelectionLocks } from './selection-locks'
 import { readLastOpenItem, readOpenTabs, writeLastOpenItem, writeOpenTabs } from './views-sheets/last-open-view'
 import { matchesGuide } from './proposals/review-guide-context'
 import { ReviewGuideTab, type ReviewGuide } from './proposals/ReviewGuide'
-import type { PublishedModelReview } from './proposals/published-comparison'
+import type { ModelComparisonReview } from './proposals/published-comparison'
 import type { RedlineReviewRequest } from './views-sheets/redline-review'
 import { routeSlope, slopeChoiceOf } from './route-slope'
 import type { ClickHandler, InheritPick } from './model-session'
@@ -379,7 +379,7 @@ interface Props {
   reviewGuide?: ReviewGuide | null
   branchReview?: import('./branches/VisualBranchDiff').BranchReview
   /** Host-owned watched publication; cleared immediately on access/context loss. */
-  publishedReview?: PublishedModelReview | null
+  publishedReview?: ModelComparisonReview | null
   onClosePublishedReview?: () => void
   onPublishedReviewDetails?: () => void
   publishedReviewDetailsLabel?: string
@@ -715,6 +715,7 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
     if (routeChoicesTouchedRef.current) return
     setRouteChoices((c) => rows.reduce((acc, r) => (r.effective ? choicesWithDefaults(acc, r.domain, r.effective) : acc), c))
   })
+  useEffect(() => setRouteChoices((c) => routeStartIn(c, unitSystem)), [unitSystem])
   /** Id a new system gets when the next route creates it (kept while you draw, so retries make one system). */
   const [newSystemId, setNewSystemId] = useState(() => newElementId('sys'))
   const [routePoints, setRoutePoints] = useState(0)
@@ -1250,7 +1251,7 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
     return () => viewer.setXrayOverlay(null)
   }, [viewer, live3dOpen, witness])
   const pendingInspection = useRef<SampledCameraPose | null>(null)
-  const [previewCanvas, setPreviewCanvas] = useState<{ review: PublishedModelReview; viewer: ModelViewer3D } | null>(null)
+  const [previewCanvas, setPreviewCanvas] = useState<{ review: ModelComparisonReview; viewer: ModelViewer3D } | null>(null)
   // Read before the canvas resizes under the drawing and the viewer re-fits the plan beneath it.
   useLayoutEffect(() => {
     if (viewer && showDrawing && shownCamera.current?.viewer === viewer) topDownPlan.current.coveredByDrawing(viewer, shownCamera.current.key)
@@ -2766,7 +2767,7 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
     () => (tool === 'route' ? systemRecords.flatMap((el) => (el.kind === 'mep_system' ? [{ id: el.id, name: el.name, kind: el.systemKind, domain: el.domain, ...(el.design ? { design: el.design } : {}) }] : [])) : []),
     [systemRecords, tool],
   )
-  const routeSizeOrReason = useMemo(() => routeSize(routeChoices), [routeChoices])
+  const routeSizeOrReason = useMemo(() => routeSize(routeChoices, unitSystem), [routeChoices, unitSystem])
   // In a saved view, new work goes on the view's own model level unless you pick another (a view opened on a sheet too).
   const sheetOpenedView = model && sheetModelView ? model.elements[sheetModelView] : undefined
   const levelView = openView ?? (sheetOpenedView?.kind === 'view' && !sheetOpenedView.deleted ? sheetOpenedView : null)
@@ -2965,10 +2966,10 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
       return
     }
     const slope = pick.slopeInPerFt !== undefined ? slopeChoiceOf(pick.slopeInPerFt) : ''
-    chooseRoute({ ...base, elevationFt: String(Math.round((pick.elevationMm / MM_PER_FT) * 10000) / 10000), ...(slope ? { slopeInPerFt: slope } : {}) })
+    chooseRoute({ ...base, elevationFt: String(Math.round((pick.elevationMm / MM_PER_FT) * 1e7) / 1e7), ...(slope ? { slopeInPerFt: slope } : {}) })
     setPlaceLevel(pick.levelId)
-    setToolHint(`Inherited from the ${pick.label}: ${feetInches(pick.elevationMm)}${pick.element ? ', its size and system' : ''}${slope ? ` and ${slope}" per ft` : ''}. Click where the route starts.`)
-  }, [routeChoices, chooseRoute])
+    setToolHint(`Inherited from the ${pick.label}: ${feetInches(pick.elevationMm, unitSystem)}${pick.element ? ', its size and system' : ''}${slope ? ` and ${slope}" per ft` : ''}. Click where the route starts.`)
+  }, [routeChoices, chooseRoute, unitSystem])
   useEffect(() => {
     applyInheritRef.current = applyInherit
   }, [applyInherit])
@@ -2999,7 +3000,7 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
   useEffect(() => {
     const session = sessionRef.current
     if (!session) return
-    const elevationFt = Number(routeChoices.elevationFt)
+    const elevationFt = routeHeightFt(routeChoices)
     if (tool !== 'route' || !activeLevel || typeof routeSizeOrReason === 'string' || !Number.isFinite(elevationFt)) {
       session.armRoute(null)
       return
@@ -3370,7 +3371,7 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
         if (key === 'shift') session?.setShiftHeld(true)
         if (key === ']' || key === '[') {
           e.preventDefault()
-          const ft = Number(routeChoices.elevationFt)
+          const ft = routeHeightFt(routeChoices)
           if (Number.isFinite(ft)) chooseRoute({ ...routeChoices, elevationFt: String(Math.round((ft + (key === ']' ? 1 : -1)) * 100) / 100) })
           return
         }
@@ -4445,7 +4446,7 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
             riseStyle: routeChoices.riseStyle,
             setRiseStyle: (style) => chooseRoute({ ...routeChoices, riseStyle: style }),
             rise: (ft) => {
-              const now = Number(routeChoices.elevationFt)
+              const now = routeHeightFt(routeChoices)
               if (Number.isFinite(now)) chooseRoute({ ...routeChoices, elevationFt: String(Math.round((now + ft) * 100) / 100) })
             },
             lock: axisLock,
@@ -4542,7 +4543,14 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
   })
   const headerStatus = (
     <div className="flex shrink-0 items-center gap-2">
-      <ConstructionCost key={authorityModelId ?? projectId} store={modelStore} projectId={projectId} room={walk.meet.room} />
+      <ConstructionCost
+        key={assistantScope}
+        store={modelStore}
+        projectId={projectId}
+        room={walk.meet.room}
+        branch={canEdit && !sessionChrome.viewOnly && socketLive && authorityModelId && model?.modelId === authorityModelId && !loadError && !problem &&
+          (onBranch?.branchId ?? null) === pageBranch ? pageBranch ?? parseBranchModelId(projectId)?.branchId ?? 'main' : null}
+      />
       <MeetButton meet={walk.meet} panelOpen={walk.panelOpen} onTogglePanel={walk.panelOpen ? walk.closePanel : walk.openPanel} />
       {/* Guests keep walking when a meeting ends, so the way to close their link stays in sight. */}
       {invite?.link && !walk.meet.room && <Button size="sm" variant="ghost" className="h-7 px-2 text-xs text-destructive" disabled={invite.busy} title="Guests can still walk in this building. This puts them out." onClick={invite.end}>End guest link</Button>}
@@ -4787,6 +4795,7 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
       tool === 'route'
         ? {
             choices: { ...routeChoices, system: routeSystem },
+            units: unitSystem,
             onChange: chooseRoute,
             systems,
             catalog: routeCatalog,
@@ -6214,7 +6223,7 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
               side="right"
               surface={PROPERTIES_SURFACE}
               title={
-                publishedReview ? (publishedReview.publicationPreview ? 'Publication preview' : 'Published comparison') : !redlineReview && (activeReview || reviewDrawer === 'branch_diff')
+                publishedReview ? ('native' in publishedReview.comparison ? 'Reconciliation' : publishedReview.publicationPreview ? 'Publication preview' : 'Published comparison') : !redlineReview && (activeReview || reviewDrawer === 'branch_diff')
                   ? activeReview ? 'Review changes' : 'Compare branches'
                   : !redlineReview && reviewDrawer === 'proposals' && proposalQueue.available
                     ? 'Agent review queue'
@@ -6658,7 +6667,7 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
                 hide3dRenderControls={!showDrawing && !planOpen}
                 userId={userId}
                 hasSelection={selectedIds.length > 0}
-                selectionLocked={model !== null && selectedIds.length > 0 && selectedIds.every((id) => isElementPinnedInModel(model, id))}
+                selectionLocked={selectionModel !== null && resolve3dPinCommands(selectionModel, selectedIds).pinned}
                 canEdit={canEdit}
                 lockedCategories={model ? organizationOf(model).lockedCategories : undefined}
                 onLockCategory={(category, locked) => {
@@ -6667,11 +6676,12 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
                   else toast.success(`${locked ? 'Locked' : 'Unlocked'} ${category.replace(/_/g, ' ')}.`)
                 }}
                 onTogglePin={() => {
-                  if (!model || selectedIds.length === 0) return
-                  const plan = resolve3dPinCommands(model, selectedIds)
+                  if (!selectionModel || selectedIds.length === 0) return
+                  const plan = resolve3dPinCommands(selectionModel, selectedIds)
                   const actionLabel = plan.nextLocked ? 'Pin selection' : 'Unpin selection'
                   for (const cmd of plan.commands) {
-                    submitWithUndo(cmd, actionLabel)
+                    const refusal = submitWithUndo(cmd, actionLabel)
+                    if (refusal) toast.error(refusal)
                   }
                 }}
               />
@@ -7459,7 +7469,7 @@ export function resolveCreateSimilarRoute(
           ? el.start.z
           : Math.round(((el.start.z + el.end.z) / 2) * 1000) / 1000
         : el.position.z
-  const elevationFt = String(Math.round((sourceElevationMm / MM_PER_FT) * 10000) / 10000)
+  const elevationFt = String(Math.round((sourceElevationMm / MM_PER_FT) * 1e7) / 1e7)
   return {
     choices: { ...base, elevationFt },
     levelId: el.levelId,

@@ -11,6 +11,7 @@ import { slabSlopeGradient } from "../placement/slab-top";
 import { readSlabEdgeThickenings } from "../placement/slab-edge-thickening";
 import { columnVerticalSpan } from "../placement/top-tie";
 import { columnBlocksVolumeMm3, columnSolidBlocks } from "../elements/column-prism";
+import { columnSectionOf, drawnSectionAreaMm2 } from "../elements/member-catalogue";
 import { memberSectionAreaMm2 } from "../elements/member-section";
 import { activeClassRegistry } from "../registry";
 import { segmentAxisLengthMm } from "../routing/geometry";
@@ -267,14 +268,16 @@ const COLUMN_RULE: MeasureRuleDef = {
     const span = columnVerticalSpan(elements, el, floorMm);
     const length = span.heightMm / MM_PER_M;
     const out: Record<string, number> = { "qto.count": 1, "qto.length": length };
-    // A column with its own section (an imported I or H) is that outline's area, not its box.
-    const ownArea = memberSectionAreaMm2(el);
-    if (ownArea !== null && span.heightMm > 0) {
-      out["qto.volume"] = (ownArea * span.heightMm) / (MM2_PER_M2 * MM_PER_M);
-    } else if (el.headCut && el.size.x > 0 && el.size.y > 0 && span.heightMm > 0) {
+    const { profile, unresolvedName } = columnSectionOf(el, elements);
+    const area = profile ? profile.areaMm2 ?? drawnSectionAreaMm2(profile) : memberSectionAreaMm2(el);
+    // A named profile with only an envelope still has a count, length and any explicit mass.
+    const rectangle = !unresolvedName && el.size.x > 0 && el.size.y > 0 && span.heightMm > 0;
+    if (area !== null && span.heightMm > 0) {
+      out["qto.volume"] = (area * span.heightMm) / (MM2_PER_M2 * MM_PER_M);
+    } else if (rectangle && el.headCut) {
       const volMm3 = columnBlocksVolumeMm3(columnSolidBlocks(elements, el, floorMm));
       if (volMm3 > 0) out["qto.volume"] = volMm3 / (MM2_PER_M2 * MM_PER_M);
-    } else if (el.size.x > 0 && el.size.y > 0 && span.heightMm > 0) {
+    } else if (rectangle) {
       out["qto.volume"] = (el.size.x * el.size.y * span.heightMm) / (MM2_PER_M2 * MM_PER_M);
     }
     withUnitMass(out, elements, el, 1);

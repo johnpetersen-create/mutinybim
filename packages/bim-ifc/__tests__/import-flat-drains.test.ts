@@ -15,6 +15,7 @@ import { landImportOnBranch } from "../../bim-sync/src/branches/import-land";
 import { InMemoryBranchHost } from "../../bim-sync/src/branches/in-memory";
 import { restoreRunEnds, type PlannedFitting } from "../../bim-kernel/src/import/extension-origins";
 import * as flatDrains from "../../bim-kernel/src/import/flat-drains";
+import * as renewedMarks from "../../bim-kernel/src/import/renewed-marks";
 import { bytesOfText, textOfBytes } from "../src/step-patch";
 import { exportIfc, exportIfcOntoBase, IfcBaseRefusal, readIfcSource } from "../src";
 import { hostModel, type IfcText } from "./i9-fixtures";
@@ -499,10 +500,12 @@ describe("writing it back", () => {
   /** An import from before flat drains came in. */
   const earlier = (text: string): ModelState => {
     const spy = jest.spyOn(flatDrains, "keepFlatDrains").mockReturnValue(null);
+    // Landing left the mark it was planned with on what lost a joint.
+    const unrenewed = jest.spyOn(renewedMarks, "withMarkRenewed").mockImplementation((_planned, next) => next);
     try {
       return importInto(hostModel(), text).model;
     } finally {
-      spy.mockRestore();
+      spy.mockRestore(); unrenewed.mockRestore();
     }
   };
   const bend = (fall: number) => (d: Drains) => {

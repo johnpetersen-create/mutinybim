@@ -200,7 +200,9 @@ export function sliceModel(model: ModelState, interest: Interest | undefined): M
     const c = model.connections[i];
     if (c && elements[c.a.elementId] && elements[c.b.elementId]) connections.push(c);
   }
-  return { ...model, elements, connections };
+  // An area subscription is partial even if every current record happens
+  // to match. Only a fresh, unrestricted snapshot restores full scope.
+  return { ...model, elements, connections, partialRead: true };
 }
 
 /**

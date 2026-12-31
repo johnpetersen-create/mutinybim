@@ -24,7 +24,7 @@ export function showcaseDesignMetricsSheet(): Command[] {
       type: "create_text_note", itemId: "note-g012-design-metrics", ownerId: SHEET, at: { x: 19, y: 21 }, width: 320, textSize: 2.5,
       paragraphs: [
         { runs: [{ text: "LIVE DESIGN METRICS: AREA BY USE AND LEVEL, AND COUNTS.", bold: true }] },
-        { runs: [{ text: "Read from the model each time it prints. In the editor, open Metrics at the foot of the 3D view: the strip shows the same figures and moves as you edit. A floor with no use counts in the total and by level, not by use; a floor with no area is named, never counted as zero. Cost is not printed here: bind your own rates or a price list in the strip or with documents.designMetrics; it stays in your session. The design-metrics example edits a floor and prints the change." }] },
+        { runs: [{ text: "Read from the model each time it prints. In the editor, open Metrics at the foot of the 3D view: the strip shows the same figures and moves as you edit. A floor with no use counts in the total and by level, not by use; a floor with no area is named, never counted as zero. A floor that was there before the job counts in the area and is listed as existing: rates per area and embodied carbon leave it out. Cost is not printed here: bind your own rates or a price list in the strip or with documents.designMetrics; it stays in your session. The design-metrics example edits a floor and prints the change." }] },
       ],
     },
     { type: "place_viewport", viewportId: "vp-g012-design-metrics", sheetId: SHEET, viewId: DESIGN_METRICS_SHOWCASE_VIEW, center: { x: 210, y: 150 }, title: "none" },
