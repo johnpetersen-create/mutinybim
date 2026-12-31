@@ -74,7 +74,7 @@ describe("inputs", () => {
 
   it("an unknown calc lists what exists", () => {
     const r = registry.run({ calc: "nec.arc_flash", inputs: {} });
-    expect(!r.ok && r.reason).toMatch(/^No calc "nec\.arc_flash"\. Available: civil\.design_storm, civil\.detention_routing, civil\.earthwork_balance, civil\.esc_quantities, civil\.fire_flow, civil\.hec22_hgl, civil\.inlet_capacity, civil\.landscape_compliance, civil\.manning_full_capacity, civil\.pressure_hydraulics, civil\.rational_runoff, civil\.sanitary_hydraulics, civil\.site_statistics, civil\.surface_cut_fill, civil\.swept_path, civil\.time_of_concentration, civil\.utility_demand, electrical\.photometrics_egress/);
+    expect(!r.ok && r.reason).toMatch(/^No calc "nec\.arc_flash"\. Available: civil\.bioretention_basin, civil\.design_storm, civil\.detention_routing, civil\.earthwork_balance, civil\.esc_quantities, civil\.fire_flow, civil\.hec22_hgl, civil\.inlet_capacity, civil\.landscape_compliance, civil\.manning_full_capacity, civil\.pressure_hydraulics, civil\.rational_runoff, civil\.sanitary_hydraulics, civil\.sheet_pile_wall, civil\.site_statistics, civil\.surface_cut_fill, civil\.swept_path, civil\.time_of_concentration, civil\.utility_demand, electrical\.photometrics_egress/);
   });
 
   it("model calcs refuse without a model", () => {
@@ -115,6 +115,7 @@ describe("the catalogue", () => {
 
   it("lists all first-party calcs with a version, a JSON schema and an example", () => {
     expect(list.map((c) => c.id)).toEqual([
+      "civil.bioretention_basin",
       "civil.design_storm",
       "civil.detention_routing",
       "civil.earthwork_balance",
@@ -127,6 +128,7 @@ describe("the catalogue", () => {
       "civil.pressure_hydraulics",
       "civil.rational_runoff",
       "civil.sanitary_hydraulics",
+      "civil.sheet_pile_wall",
       "civil.site_statistics",
       "civil.surface_cut_fill",
       "civil.swept_path",
@@ -136,6 +138,7 @@ describe("the catalogue", () => {
       "electrical.photometrics_normal",
       "electrical.photometrics_site",
       "mech.building_envelope_summary",
+      "mech.condensation_risk",
       "mech.dryer_exhaust_length",
       "mech.duct_acoustics",
       "mech.duct_friction",
@@ -148,6 +151,7 @@ describe("the catalogue", () => {
       "mech.indoor_air_quality",
       "mech.load_calculation_report",
       "mech.makeup_air_heat",
+      "mech.plate_heat_exchanger",
       "mech.pressurization",
       "mech.psychrometric_coil",
       "mech.psychrometric_erv",
@@ -170,6 +174,7 @@ describe("the catalogue", () => {
       "nec.voltage_drop",
       "nec.wireway_fill",
       "plumbing.building_sewer",
+      "plumbing.fire_hydraulics",
       "plumbing.gas_system",
       "plumbing.grease_interceptor",
       "plumbing.hunter_demand",
@@ -187,8 +192,9 @@ describe("the catalogue", () => {
       "plumbing.water_meter",
       // Round 14: Structural is first-party.
       "struct.arm_stress",
-      // ASCE 7-22 equivalent lateral force base shear, vertical distribution & wind MWFRS (#2318).
+      // ASCE 7-22 equivalent lateral force base shear, story drift/P-Delta, vertical distribution & wind MWFRS (#76, #2318).
       "struct.asce7_seismic_base_shear",
+      "struct.asce7_seismic_drift",
       "struct.asce7_seismic_vertical_distribution",
       "struct.asce7_wind_mwfrs_directional",
       "struct.cfs_bearing",
@@ -221,9 +227,11 @@ describe("the catalogue", () => {
       "struct.masonry_shear_wall_allowable",
       "struct.masonry_wall",
       "struct.masonry_wall_allowable",
+      "struct.nds_timber_column",
       "struct.pad_footing_assembly",
       "struct.prestressed_member",
       "struct.rafter_ties",
+      "struct.rc_beam",
       "struct.rc_column",
       // Modeled shear wall check fed from modeled walls (#2318).
       "struct.shear_wall_from_model",

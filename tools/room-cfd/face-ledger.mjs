@@ -63,10 +63,12 @@ export function faceLedger(runs,originM,dimensionsM,limits) {
     const wallInJ = sum(faces.map(f => Math.max(0,f.toAirJ)));
     const wallOutJ = sum(faces.map(f => Math.max(0,-f.toAirJ)));
     const storedJ = air.storageJ;
-    const unexplainedJ = gainsJ+wallInJ-wallOutJ-storedJ;
+    const terminalJ = air.ventilation?.netJ ?? 0;
+    if (!(Math.abs(terminalJ/durationS-(envelope.terminalW ?? 0))<=1e-6)) throw Error("Terminal heat readback differs.");
+    const unexplainedJ = gainsJ+terminalJ+wallInJ-wallOutJ-storedJ;
     energyCheck([gainsJ,wallInJ,wallOutJ,storedJ,unexplainedJ,air.residualJ]);
     if (Math.abs(unexplainedJ+air.residualJ)>1e-5) throw Error("Room storage accounting changed.");
-    return {stepId,startS:air.start,endS:air.end,gainsJ,wallInJ,wallOutJ,storedJ,unexplainedJ,faces};
+    return {stepId,startS:air.start,endS:air.end,gainsJ,...(air.ventilation && {terminalJ}),wallInJ,wallOutJ,storedJ,unexplainedJ,faces};
   });
   const review = intervals.flatMap(row => row.faces.filter(f => f.review).map(f => ({
     stepId:row.stepId,patch:f.patch,id:f.id,mesh:f.mesh.review,time:f.time.review,

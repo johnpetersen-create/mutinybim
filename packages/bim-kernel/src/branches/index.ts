@@ -14,6 +14,7 @@ export * from "./merge-reversal";
 export * from "./merge-locks";
 export * from "./merge-refs";
 export * from "./protection";
+export * from "./review-rules";
 export * from "./partial-apply";
 export * from "./since-landings";
 export * from "./received-through";

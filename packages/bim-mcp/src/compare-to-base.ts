@@ -1,6 +1,12 @@
 import { MAIN_LINE_ID, parseBranchModelId, type CompareToBaseReview } from "@permitzip/bim-kernel";
 import type { ScriptReads } from "@permitzip/bim-library";
-import { readCompareToBase, readCompareToBaseWithSnapshots, type CompareToBaseWithSnapshotsResult } from "@permitzip/bim-sync";
+import {
+  readCompareToBase,
+  readCompareToBaseWithSnapshots,
+  readOptionCopies,
+  type CompareToBaseWithSnapshotsResult,
+  type OptionCopiesReadResult,
+} from "@permitzip/bim-sync";
 import { baseModelOf, inTime, openLine, SCRIPT_BRANCH_WAIT_MS } from "./branch-reader";
 import type { ModelAccess } from "./host";
 
@@ -58,4 +64,31 @@ export async function readCompareToBaseWithSnapshotsForScript(
 ): Promise<CompareToBaseWithSnapshotsResult> {
   const endsAt = Date.now() + waitMs;
   return await readCompareToBaseWithSnapshots(branchReaderAdapter(host, extra, projectId, endsAt, true), { ...declared, modelId: baseModelOf(current) });
+}
+
+/**
+ * `reads.optionCopies` (#2262 Later Step 3): authorized read of child `option`
+ * lineage copies (`role: "option"` in `lineages/roles.ts`) forked from the
+ * current model's lineage at `baseRevision`, with private notes stripped fail-closed.
+ */
+export async function readOptionCopiesForScript(
+  host: Pick<ModelAccess, "withModel">,
+  extra: unknown,
+  projectId: string,
+  currentModelId: string,
+  baseRevision: number,
+  selector: NonNullable<ScriptReads["optionCopies"]>,
+  waitMs = SCRIPT_BRANCH_WAIT_MS,
+): Promise<OptionCopiesReadResult> {
+  const endsAt = Date.now() + waitMs;
+  const parsed = parseBranchModelId(currentModelId);
+  const baseModelId = parsed?.baseModelId ?? currentModelId;
+  const parentLineageId = parsed?.branchId ?? MAIN_LINE_ID;
+  return await readOptionCopies(branchReaderAdapter(host, extra, projectId, endsAt, true), {
+    baseModelId,
+    parentLineageId,
+    parentModelId: currentModelId,
+    baseRevision,
+    selector,
+  });
 }

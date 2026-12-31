@@ -130,3 +130,71 @@ test('a branch with nothing to merge still says what it deleted that Main has', 
   expect(screen.getByTestId('propose-merge-empty')).toHaveTextContent('This branch has nothing that would change Main.')
   expect(screen.queryByText(/doesn’t already have/)).toBeNull()
 })
+
+test('#1492 an open proposal dialog transitions cleanly when another editor merges the branch and offers Back to Main', async () => {
+  const local = createLocalEditorHost({ authorityUrl: 'ws://127.0.0.1:3095/sync' })
+  const proposal = { ...preview, id: 'p', status: 'open', proposedBy: 'other', proposedByLabel: 'Casey', createdAt: '2026-12-01T00:00:00Z',
+    parts: [{ discipline: part.discipline, uncovered: true, deltaDigest: part.deltaDigest, waiting: null, elementCount: 1, approvers: [] }] }
+  const host = { ...local, data: { ...local.data, responsibilities: { ...local.data.responsibilities!,
+    merges: async () => jsonAnswer({ ...ANSWER, proposals: [proposal] }),
+  } } }
+  const onOpenChange = jest.fn()
+  const onMain = jest.fn()
+  const requestPreview = jest.fn(async () => preview)
+  const requestApply = jest.fn()
+
+  const { rerender } = render(
+    <EditorHostProvider host={host}>
+      <ProposeMergeDialog open onOpenChange={onOpenChange} projectId="site" branchId="b" branchState="open" blockedReason={null}
+        requestPreview={requestPreview} requestApply={requestApply} onMain={onMain} />
+    </EditorHostProvider>,
+  )
+  expect(await screen.findByText('Every part is approved.')).toBeVisible()
+  expect(screen.getByTestId('propose-merge-merge')).toBeDisabled()
+
+  // Another editor merges the branch; the observer receives branch_state = merged
+  // and read-only access without ever showing "Wait for the branch to finish connecting."
+  rerender(
+    <EditorHostProvider host={host}>
+      <ProposeMergeDialog open onOpenChange={onOpenChange} projectId="site" branchId="b" branchState="merged"
+        blockedReason="Wait for the branch to finish connecting."
+        requestPreview={requestPreview} requestApply={requestApply} onMain={onMain} />
+    </EditorHostProvider>,
+  )
+
+  const ended = screen.getByTestId('propose-merge-ended')
+  expect(ended).toHaveTextContent('Merged into Main')
+  expect(ended).toHaveTextContent('This branch was merged into Main. Return to Main to view the updated model, or start a new branch to keep working.')
+  expect(screen.queryByText('Wait for the branch to finish connecting.')).toBeNull()
+  expect(screen.queryByTestId('propose-merge-merge')).toBeNull()
+  expect(screen.queryByTestId('propose-merge-propose')).toBeNull()
+  expect(requestPreview).toHaveBeenCalledTimes(1)
+
+  fireEvent.click(screen.getByTestId('propose-merge-back-to-main'))
+  expect(onOpenChange).toHaveBeenCalledWith(false)
+  expect(onMain).toHaveBeenCalledTimes(1)
+})
+
+test('#1492 an open proposal dialog shows closed guidance and target return action when a nested branch closes elsewhere', async () => {
+  const local = createLocalEditorHost({ authorityUrl: 'ws://127.0.0.1:3095/sync' })
+  const host = { ...local, data: { ...local.data, responsibilities: { ...local.data.responsibilities!,
+    merges: async () => jsonAnswer({ ...ANSWER, proposals: [] }),
+  } } }
+  const onMain = jest.fn()
+  const requestPreview = jest.fn(async () => preview)
+
+  render(
+    <EditorHostProvider host={host}>
+      <ProposeMergeDialog open onOpenChange={jest.fn()} projectId="site" branchId="b" branchState="closed" targetName="Mechanical"
+        blockedReason="This branch was closed. Start a new branch to keep working."
+        requestPreview={requestPreview} requestApply={jest.fn()} onMain={onMain} />
+    </EditorHostProvider>,
+  )
+
+  const ended = screen.getByTestId('propose-merge-ended')
+  expect(ended).toHaveTextContent('Branch closed')
+  expect(ended).toHaveTextContent('This branch was closed. Return to Mechanical or start a new branch to keep working.')
+  expect(requestPreview).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByTestId('propose-merge-back-to-main'))
+  expect(onMain).toHaveBeenCalledTimes(1)
+})

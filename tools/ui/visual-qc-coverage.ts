@@ -1,13 +1,19 @@
 /**
  * Read-only Visual QC coverage report CLI.
  *
- * Reads a saved QC run snapshot JSON, validates it at the boundary, computes
- * the `coverage` section beside `findings`, optionally writes `report.json`,
- * and prints the plain-text coverage summary. Makes zero model calls and
- * modifies no model state.
+ * Reads a saved QC run snapshot JSON (defaulting to the committed Showcase
+ * coverage fixture when invoked without a positional file path), validates it
+ * at the boundary with Zod, computes the `coverage` section beside `findings`,
+ * optionally writes `report.json`, and prints the plain-text coverage summary.
+ * Makes zero model calls and modifies no model state.
+ *
+ * Exit codes:
+ * - `0`: clean or low-coverage warning (0 findings and `--fail-on-unknown` not triggered)
+ * - `1`: findings present (or failed absence check), OR `--fail-on-unknown` triggered
+ * - `2`: invalid CLI usage, unreadable file, invalid JSON, or Zod schema error
  *
  * Usage:
- *   node --import tsx tools/ui/visual-qc-coverage.ts <snapshot.json> [--out <report.json>] [--json]
+ *   node --import tsx tools/ui/visual-qc-coverage.ts [snapshot.json] [--write-report <report.json>] [--json] [--fail-on-unknown]
  */
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
@@ -15,14 +21,24 @@ import { fileURLToPath } from 'node:url'
 import {
   buildVisualQcReport,
   formatVisualQcCoverageSummary,
+  hasUnknownCoverage,
+  hasVisualQcFindings,
   parseVisualQcSnapshot,
   type VisualQcReport,
 } from '@permitzip/bim-editor/editor/qc/visual-qc-coverage'
+
+const THIS_DIR = path.dirname(fileURLToPath(import.meta.url))
+
+export const DEFAULT_SHOWCASE_COVERAGE_FIXTURE = path.resolve(
+  THIS_DIR,
+  '../../packages/bim-editor/__tests__/fixtures/showcase-visual-qc-coverage.json',
+)
 
 export interface VisualQcCoverageCliOptions {
   readonly inputPath: string
   readonly outPath?: string
   readonly jsonOnly: boolean
+  readonly failOnUnknown: boolean
 }
 
 export interface VisualQcCoverageCliResult {
@@ -33,7 +49,7 @@ export interface VisualQcCoverageCliResult {
 }
 
 const USAGE =
-  'Usage: node --import tsx tools/ui/visual-qc-coverage.ts <snapshot.json> [--out <report.json>] [--json]'
+  'Usage: node --import tsx tools/ui/visual-qc-coverage.ts [snapshot.json] [--write-report <report.json> | --out <report.json>] [--json] [--fail-on-unknown]'
 
 export function parseVisualQcCoverageCliArgs(
   argv: readonly string[],
@@ -41,19 +57,28 @@ export function parseVisualQcCoverageCliArgs(
   let inputPath: string | undefined
   let outPath: string | undefined
   let jsonOnly = false
+  let failOnUnknown = false
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i]
     if (arg === undefined) continue
     if (arg === '--json') {
       jsonOnly = true
-    } else if (arg === '--out' || arg === '-o') {
+    } else if (arg === '--fail-on-unknown') {
+      failOnUnknown = true
+    } else if (arg === '--write-report' || arg === '--out' || arg === '-o') {
       const next = argv[i + 1]
       if (!next || next.startsWith('-')) {
         return { ok: false, error: `Missing file path after ${arg}.\n${USAGE}` }
       }
       outPath = next
       i += 1
+    } else if (arg.startsWith('--write-report=')) {
+      const value = arg.slice('--write-report='.length)
+      if (!value) {
+        return { ok: false, error: `Missing file path in ${arg}.\n${USAGE}` }
+      }
+      outPath = value
     } else if (arg.startsWith('--out=')) {
       const value = arg.slice('--out='.length)
       if (!value) {
@@ -71,16 +96,13 @@ export function parseVisualQcCoverageCliArgs(
     }
   }
 
-  if (!inputPath) {
-    return { ok: false, error: `Missing snapshot path.\n${USAGE}` }
-  }
-
   return {
     ok: true,
     options: {
-      inputPath,
+      inputPath: inputPath ?? DEFAULT_SHOWCASE_COVERAGE_FIXTURE,
       ...(outPath !== undefined ? { outPath } : {}),
       jsonOnly,
+      failOnUnknown,
     },
   }
 }
@@ -95,14 +117,14 @@ export async function runVisualQcCoverageCli(argv: readonly string[]): Promise<V
     }
   }
 
-  const { inputPath, outPath, jsonOnly } = parsedArgs.options
+  const { inputPath, outPath, jsonOnly, failOnUnknown } = parsedArgs.options
   let rawText: string
   try {
     rawText = await readFile(inputPath, 'utf8')
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
     return {
-      exitCode: 1,
+      exitCode: 2,
       stdout: '',
       stderr: `Could not read snapshot "${inputPath}": ${message}\n`,
     }
@@ -114,7 +136,7 @@ export async function runVisualQcCoverageCli(argv: readonly string[]): Promise<V
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
     return {
-      exitCode: 1,
+      exitCode: 2,
       stdout: '',
       stderr: `Snapshot "${inputPath}" is not valid JSON: ${message}\n`,
     }
@@ -123,7 +145,7 @@ export async function runVisualQcCoverageCli(argv: readonly string[]): Promise<V
   const validated = parseVisualQcSnapshot(parsedJson, inputPath)
   if (!validated.ok) {
     return {
-      exitCode: 1,
+      exitCode: 2,
       stdout: '',
       stderr: `${validated.error}\n`,
     }
@@ -138,8 +160,9 @@ export async function runVisualQcCoverageCli(argv: readonly string[]): Promise<V
   }
 
   const summaryText = `${formatVisualQcCoverageSummary(report)}\n`
+  const failed = hasVisualQcFindings(report) || (failOnUnknown && hasUnknownCoverage(report))
   return {
-    exitCode: 0,
+    exitCode: failed ? 1 : 0,
     stdout: jsonOnly ? serializedReport : summaryText,
     stderr: '',
     report,
@@ -159,6 +182,6 @@ if (isDirectRun) {
     .catch((err: unknown) => {
       const message = err instanceof Error ? err.message : String(err)
       process.stderr.write(`Visual QC coverage failed: ${message}\n`)
-      process.exitCode = 1
+      process.exitCode = 2
     })
 }

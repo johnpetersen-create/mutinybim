@@ -237,6 +237,38 @@ export interface UnderlaySource {
 export type ReferenceMeasurementKind = "count" | "length" | "area";
 export type ReferenceMeasurementReview = "pending" | "accepted" | "omitted";
 
+/** Identifies one reference measurement on one linked drawing underlay. */
+export interface ReferenceMeasurementRef {
+  readonly underlayId: ElementId;
+  readonly measurementId: string;
+}
+
+/** Explicit human choice for two overlapping reference measurements across different registered sheets. */
+export type ReferenceDuplicateChoice = "count_primary" | "exclude_duplicate" | "keep_both";
+
+/**
+ * Recorded human decision for an overlapping cross-sheet pair (`spaces:reference-duplicates`).
+ * Stored on the canonically first underlay (`a.underlayId`). Becomes stale when either sheet's
+ * source, registration, host plane, or measurement geometry changes from `basisDigest`.
+ */
+export interface ReferenceDuplicateDecision {
+  /** Canonical pair endpoints, sorted by `(underlayId, measurementId)`. */
+  readonly a: ReferenceMeasurementRef;
+  readonly b: ReferenceMeasurementRef;
+  readonly decision: ReferenceDuplicateChoice;
+  /** Measurement kept active when `decision` is `"count_primary"` or `"exclude_duplicate"`. */
+  readonly primary?: ReferenceMeasurementRef;
+  /** Measurement excluded from active handoff totals when `decision` is `"count_primary"` or `"exclude_duplicate"`. */
+  readonly excluded?: ReferenceMeasurementRef;
+  readonly reason: string;
+  /** Caller-supplied reviewer label (not a host-verified signature). */
+  readonly decidedBy?: string;
+  /** Optional reference or citation note. */
+  readonly citation?: string;
+  /** Deterministic sha256 fingerprint of both sheets' registration/frames/sources and both measurements' geometry. */
+  readonly basisDigest: string;
+}
+
 /** Separate evidence, not native model quantities. Page coordinates are points with y up. */
 export interface ReferenceMeasurement {
   readonly id: string;
@@ -413,6 +445,8 @@ export interface DrawingUnderlay extends SpatialElementBase {
   readonly referenceMeasurements?: readonly ReferenceMeasurement[];
   /** Named parts of the page drawn at their own scale (`spaces:reference-regions`). They never overlap or touch. */
   readonly referenceRegions?: readonly ReferenceRegion[];
+  /** Reviewed cross-sheet duplicate decisions whose canonically first underlay is this underlay (`spaces:reference-duplicates`). */
+  readonly referenceDuplicateDecisions?: readonly ReferenceDuplicateDecision[];
   /**
    * 3D plane host (`underlays:cad_3d_placement`): horizontal level, vertical reference
    * plane, section/elevation view plane, or explicit 3D plane. Absent: horizontal on `levelId`.

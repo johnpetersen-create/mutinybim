@@ -50,7 +50,7 @@ import { wholePlates, type UprightBlock } from "../placement/join-pieces";
 import type { BimElement, ElementId, ModelState, PartInstance, PartTypeElement, Vec2 } from "../types";
 import { firstCoarseFloat32Coordinate, UNIT_SCALE_FROM_MM } from "./mesh-coordinates";
 import { meshIdSample, type MeshExclusion, type MeshSceneFacts } from "./mesh-manifest";
-import type { ExportScope } from "./target-point";
+import type { ExportScope, ExportSkippedKind } from "./target-point";
 
 /**
  * High-detail 3D mesh scene extraction for model, level, element, and part-type
@@ -171,8 +171,16 @@ export interface ExportMeshScene {
   readonly centered: boolean;
 }
 
+export interface MeshSceneApproximation {
+  readonly elementId: string;
+  readonly kind: string;
+  readonly why: string;
+}
+
 export interface CollectedExportMeshScene extends ExportMeshScene {
   readonly facts: MeshSceneFacts;
+  readonly skippedKinds: readonly ExportSkippedKind[];
+  readonly approximated: readonly MeshSceneApproximation[];
 }
 
 const DEFAULT_WALL_HEIGHT_MM = 10 * 304.8;
@@ -830,6 +838,7 @@ function appendPartInstance(
   radialSegments: number,
   creaseAngleDeg: number,
   warn: (msg: string) => void,
+  approx: (elementId: string, kind: string, why: string) => void,
 ): void {
   if (el.planned !== undefined) return;
   const type = model.elements[el.typeId];
@@ -880,7 +889,9 @@ function appendPartInstance(
   }
 
   if (hasModeled && !partModelReady(type.definition)) {
-    warn(`${el.id}: the solid geometry engine is not loaded, so "${type.definition.typeName}" was exported from its simplified bounding geometry.`);
+    const why = `${el.id}: the solid geometry engine is not loaded, so "${type.definition.typeName}" was exported from its simplified bounding geometry.`;
+    warn(why);
+    approx(el.id, "placeholder_body", why);
   }
   appendResolvedPrimitives(builder, placedGeometry(type, el), radialSegments, toWorld);
 }
@@ -892,6 +903,7 @@ function appendPartTypeDefinition(
   radialSegments: number,
   creaseAngleDeg: number,
   warn: (msg: string) => void,
+  approx: (elementId: string, kind: string, why: string) => void,
 ): void {
   const toLocal = (lx: number, ly: number, lz: number): RunPoint => p3(lx, ly, lz);
   if (partModelReady(el.definition) && !fileShapesLoaded(el.definition.model?.features)) {
@@ -908,7 +920,9 @@ function appendPartTypeDefinition(
     return;
   }
   if (el.definition.model !== undefined && !partModelReady(el.definition)) {
-    warn(`${el.id}: the solid geometry engine is not loaded, so "${el.definition.typeName}" was exported from its simplified bounding geometry.`);
+    const why = `${el.id}: the solid geometry engine is not loaded, so "${el.definition.typeName}" was exported from its simplified bounding geometry.`;
+    warn(why);
+    approx(el.id, "placeholder_body", why);
   }
   appendResolvedPrimitives(builder, resolveGeometry(el.definition, el.definition.typeValues), radialSegments, toLocal);
 }
@@ -1000,6 +1014,14 @@ const NON_GEOMETRIC_KERNEL_KINDS: ReadonlySet<string> = new Set([
 
 type AppendOutcome = "handled" | "planned" | "bare_opening" | "non_geometric" | "no_provider";
 
+function nonGeometricReason(kind: string): string {
+  const nature = kindRowOf(kind)?.nature;
+  if (nature === "document") return "Document record (not a 3D mesh).";
+  if (nature === "record") return "Reference or governance record (not a 3D mesh).";
+  if (nature === "intent") return "Spatial or datum record (no physical 3D mesh).";
+  return "Non-geometric record (no 3D mesh body).";
+}
+
 function appendElementGeometry(
   builder: MeshBuilder,
   model: ModelState,
@@ -1008,6 +1030,7 @@ function appendElementGeometry(
   radialSegments: number,
   creaseAngleDeg: number,
   warn: (msg: string) => void,
+  approx: (elementId: string, kind: string, why: string) => void,
   explicitlySelected: boolean,
   standing?: PhaseStanding,
 ): AppendOutcome {
@@ -1016,7 +1039,7 @@ function appendElementGeometry(
   const floorMm = levelOf(model.elements, el)?.elevationMm ?? 0;
 
   if (el.kind === "part_type") {
-    appendPartTypeDefinition(builder, el, detail, radialSegments, creaseAngleDeg, warn);
+    appendPartTypeDefinition(builder, el, detail, radialSegments, creaseAngleDeg, warn, approx);
     return "handled";
   }
 
@@ -1044,7 +1067,7 @@ function appendElementGeometry(
 
   switch (el.kind) {
     case "part":
-      appendPartInstance(builder, model, el, detail, radialSegments, creaseAngleDeg, warn);
+      appendPartInstance(builder, model, el, detail, radialSegments, creaseAngleDeg, warn, approx);
       return "handled";
     case "wall": {
       const d = sub(el.end, el.start);
@@ -1171,11 +1194,16 @@ function appendElementGeometry(
         }
       }
       if (!wrote) {
+        let wroteLegs = false;
         for (const port of el.ports) {
           const p = lift(port.position, z);
           const along = sub3(center, p);
           if (len3(along) < 1) continue;
           appendLoft(builder, sizeRing(p, along, port.size), sizeRing(center, along, port.size), radialSegments, true, false);
+          wroteLegs = true;
+        }
+        if (wroteLegs) {
+          approx(el.id, "placeholder_body", `${el.id}: exported as port-to-center legs because no detailed body was available.`);
         }
       }
       return "handled";
@@ -1190,6 +1218,7 @@ function appendElementGeometry(
         y: at.point.y + r * Math.sin((i * Math.PI) / 4),
       }));
       appendPrism(builder, outline, [], z - r, z + r);
+      approx(el.id, "placeholder_body", `${el.id}: exported as a 120 mm marker prism representing a point record.`);
       return "handled";
     }
     case "component": {
@@ -1198,8 +1227,12 @@ function appendElementGeometry(
         appendPrism(builder, skin.outline, skin.holes, skin.z0, skin.z1);
         return "handled";
       }
-      // A furniture or casework height of its own, from its base; else 900 from the floor, as always.
-      const height = storedComponentHeightMm(el) ?? 900;
+      // A component height of its own, from its base; else 900 from the base plane.
+      const explicitHeight = storedComponentHeightMm(el);
+      const height = explicitHeight ?? 900;
+      if (explicitHeight === undefined) {
+        approx(el.id, "placeholder_body", `${el.id}: exported as a bounding box with default 900 mm height because no explicit height is stored.`);
+      }
       const baseMm = floorMm + componentBaseMm(el);
       const hx = el.size.x / 2;
       const hy = el.size.y / 2;
@@ -1293,6 +1326,24 @@ function extractExportSceneInScope(model: ModelState, scope: ExportScope, option
   const warn = (msg: string) => {
     warnings.push(msg);
   };
+  const approximatedList: MeshSceneApproximation[] = [];
+  const approximatedSeen = new Set<string>();
+  const approx = (elementId: string, kind: string, why: string) => {
+    const key = `${elementId}|${kind}`;
+    if (approximatedSeen.has(key)) return;
+    approximatedSeen.add(key);
+    approximatedList.push({ elementId, kind, why });
+  };
+  const skippedByKey = new Map<string, { kind: string; label: string; count: number; reason: string }>();
+  const recordSkip = (kind: string, reason: string, label?: string) => {
+    const key = `${kind}|${reason}`;
+    const existing = skippedByKey.get(key);
+    if (existing) {
+      existing.count += 1;
+    } else {
+      skippedByKey.set(key, { kind, label: label ?? kindRowOf(kind)?.label ?? kind, count: 1, reason });
+    }
+  };
 
   const excluded = new Map<MeshExclusion, ReturnType<typeof meshIdSample>>();
   const exclude = (reason: MeshExclusion, id: ElementId): void => {
@@ -1303,13 +1354,18 @@ function extractExportSceneInScope(model: ModelState, scope: ExportScope, option
     }
     sample.add(id);
   };
-  const selected = selectElementsForScope(model, scope, warn, (id) => exclude("missing", id));
+  const selected = selectElementsForScope(model, scope, warn, (id) => {
+    exclude("missing", id);
+    recordSkip("missing", "Element id was not found in the model.", "Missing element");
+  });
   const materialMap = new Map<string, number>();
   const materials: ExportMaterial[] = [];
 
   let omitsPaint = false;
+  let currentElementOmitsPaint = false;
   /** Types the 3D view shows with a detailed model, by id. The mesh has only their own geometry. */
   const detailedTypes = new Map<ElementId, PartTypeElement>();
+  const checkedDetailedTypes = new Set<ElementId>();
   const materialIndexesOf = (el: BimElement): ((ref: PieceRef) => number) => {
     let surfaceOf: ReturnType<typeof elementSurfaces> | undefined;
     return (ref) => {
@@ -1318,7 +1374,10 @@ function extractExportSceneInScope(model: ModelState, scope: ExportScope, option
       const materialId = ref.materialId && (isPartMaterialRef(ref.materialId) || materialIn(model.elements, ref.materialId)) ? ref.materialId : undefined;
       const surface = surfaceOf({ group: ref.group ?? elementSurfaceGroup(model, el) ?? "structure", ...(materialId ? { materialId } : {}) });
       const mat = surface.finish ?? (surface.materialId ? materialIn(model.elements, surface.materialId) : null);
-      if (mat?.textures?.paint?.color) omitsPaint = true;
+      if (mat?.textures?.paint?.color) {
+        omitsPaint = true;
+        currentElementOmitsPaint = true;
+      }
       const material = exportMaterialOf(model, el, surface, mat, options.physicalFinishes === true);
       // Material indices normally group by material. Preserve per-element course and grain overrides.
       const uv = material.scan?.uv;
@@ -1352,31 +1411,63 @@ function extractExportSceneInScope(model: ModelState, scope: ExportScope, option
     const oneFinish = (el.kind === "part" || el.kind === "part_type") && instanceMaterial(model, el) !== null;
     const split = options.separatePartMaterials === true && !oneFinish;
     const builder = new MeshBuilder(split);
-    const outcome = appendElementGeometry(builder, model, el, detail, radialSegments, creaseAngleDeg, warn, scope.kind === "elements", standing);
+    const pendingApprox: MeshSceneApproximation[] = [];
+    const collectApprox = (elementId: string, kind: string, why: string) => {
+      pendingApprox.push({ elementId, kind, why });
+    };
+    const outcome = appendElementGeometry(builder, model, el, detail, radialSegments, creaseAngleDeg, warn, collectApprox, scope.kind === "elements", standing);
+    currentElementOmitsPaint = false;
     const built = builder.build(materialIndexesOf(el));
     if (!built) {
       if (outcome === "planned") {
         skippedPlanned += 1;
         exclude("planned", el.id);
+        recordSkip(el.kind, "Planned record: not placed as built geometry yet.");
       } else if (outcome === "no_provider") {
         skippedNoProvider += 1;
         noProviderKindSet.add(el.kind);
         exclude("no-provider", el.id);
+        recordSkip(el.kind, "No 3D geometry provider is registered for this element kind.");
       } else if (outcome === "handled") {
         skippedNoGeometry += 1;
         exclude("no-geometry", el.id);
+        recordSkip(el.kind, "No 3D mesh geometry was produced for this record.");
+      } else if (outcome === "non_geometric") {
+        recordSkip(el.kind, nonGeometricReason(el.kind));
+        if (scope.kind === "elements") {
+          skippedNoGeometry += 1;
+          exclude("non-physical", el.id);
+        }
       } else if (scope.kind === "elements") {
         // An element the caller explicitly named produced no 3D mesh.
         skippedNoGeometry += 1;
-        exclude(outcome === "bare_opening" ? "void-only" : "non-physical", el.id);
+        exclude("void-only", el.id);
+        recordSkip(el.kind, "Void-only record: cuts its host geometry and has no standalone 3D mesh.");
       }
       continue;
+    }
+    for (const item of pendingApprox) approx(item.elementId, item.kind, item.why);
+    if (currentElementOmitsPaint) {
+      approx(el.id, "surface_artwork_omitted", `${el.id}: surface artwork is omitted from mesh exports.`);
     }
     included.add(el.id);
     if (el.kind === "part_type") typeDefinitions += 1;
     const type = el.kind === "part" ? model.elements[el.typeId] : el;
-    if (type?.kind === "part_type" && !detailedTypes.has(type.id) && partVisual(type.definition, el.kind === "part" ? el : { values: {} })) {
-      detailedTypes.set(type.id, type);
+    if (type?.kind === "part_type") {
+      const uprightForParam = Boolean(type.definition.visualAsset) || !(el.kind === "part" && el.mount === "on_side");
+      let hasDetailed = detailedTypes.has(type.id);
+      if (!hasDetailed && uprightForParam && !checkedDetailedTypes.has(type.id)) {
+        hasDetailed = Boolean(partVisual(type.definition, el.kind === "part" ? el : { values: {} }));
+        if (hasDetailed) detailedTypes.set(type.id, type);
+        else checkedDetailedTypes.add(type.id);
+      }
+      if (hasDetailed && uprightForParam) {
+        approx(
+          el.id,
+          "detailed_model_omitted",
+          `${el.id}: exported using its simpler shape; the detailed 3D model on "${elementDisplayName(model, type)}" is omitted from mesh exports.`,
+        );
+      }
     }
     for (let i = 0; i < built.positions.length; i += 3) {
       const x = built.positions[i] ?? 0;
@@ -1489,6 +1580,13 @@ function extractExportSceneInScope(model: ModelState, scope: ExportScope, option
     vertexCount += node.positions.length / 3;
   }
 
+  const skippedKinds: ExportSkippedKind[] = [...skippedByKey.values()].sort(
+    (a, b) => b.count - a.count || a.kind.localeCompare(b.kind) || a.reason.localeCompare(b.reason),
+  );
+  const approximated = [...approximatedList].sort(
+    (a, b) => a.elementId.localeCompare(b.elementId) || a.kind.localeCompare(b.kind),
+  );
+
   return {
     nodes: finalNodes,
     materials,
@@ -1498,6 +1596,8 @@ function extractExportSceneInScope(model: ModelState, scope: ExportScope, option
     triangleCount,
     vertexCount,
     centered: rebased,
+    skippedKinds,
+    approximated,
     facts: {
       detail,
       centered: rebased,

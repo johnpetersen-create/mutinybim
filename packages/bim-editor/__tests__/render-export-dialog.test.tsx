@@ -1,9 +1,11 @@
 /** @jest-environment jsdom */
-import { fireEvent, render, screen, within } from '@testing-library/react'
-import type { CameraPath } from '@permitzip/bim-kernel'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import type { CameraPath, FlythroughPresentationTheme } from '@permitzip/bim-kernel'
 import {
   RenderExportDialog,
+  type ApplyPresentationTemplateRequest,
   type RenderExportSavedViewItem,
+  type RenderExportStoryboardInfo,
   type RenderFlythroughRequest,
   type RenderStillRequest,
 } from '../src/editor/lighting/RenderExportDialog'
@@ -23,6 +25,7 @@ beforeAll(() => {
       disconnect() {}
     }
   }
+  HTMLCanvasElement.prototype.getContext = jest.fn(() => null) as unknown as typeof HTMLCanvasElement.prototype.getContext
 })
 
 function chooseOption(testId: string, option: RegExp) {
@@ -288,4 +291,177 @@ test('shared storage is opt-in per output, local downloads stay the default', ()
   fireEvent.click(screen.getByRole('switch', { name: /Save to model files/i }))
   fireEvent.click(screen.getByTestId('render-flythrough-export'))
   expect(video.mock.calls[0][0].saveToModel).toBe(true)
+})
+
+describe('Presentation templates, themes, aspect ratio and read-only mode', () => {
+  const SAVED_STORYBOARD_PATH: CameraPath = {
+    id: 'flythrough:v-tour',
+    name: 'Campus Tour',
+    fps: 30,
+    loop: false,
+    keyframes: SHOWCASE_ORBIT_PATH.keyframes,
+  }
+  const STORYBOARD_INFO: Readonly<Record<string, RenderExportStoryboardInfo>> = {
+    'flythrough:v-tour': {
+      viewId: 'v-tour',
+      durationSec: 12,
+      shots: [
+        { label: 'Exterior', caption: 'Exterior approach' },
+        { label: 'Entry', caption: 'Ground-floor entry' },
+      ],
+      titleCards: [{ title: 'Campus Tour', subtitle: 'Synthetic demo', atShot: 0, durationSec: 2.5 }],
+      presentationTheme: { preset: 'editorial_light' },
+    },
+  }
+
+  it('applies a presentation template, updates theme presets/tokens, and switches portrait/landscape aspect', () => {
+    const onApplyTemplate = jest.fn<CameraPath | void, [ApplyPresentationTemplateRequest]>()
+    const onUpdateTheme = jest.fn<void, [string, FlythroughPresentationTheme | null]>()
+    const onExport = jest.fn<void, [RenderFlythroughRequest]>()
+
+    render(
+      <RenderExportDialog
+        cameraPaths={[SAVED_STORYBOARD_PATH]}
+        storyboards={STORYBOARD_INFO}
+        availableRooms={[{ id: 'rm-1', name: 'Reception', levelName: 'Level 1' }]}
+        canEditStoryboards
+        onApplyPresentationTemplate={onApplyTemplate}
+        onUpdateStoryboardTheme={onUpdateTheme}
+        onExportFlythrough={onExport}
+      />,
+    )
+
+    openRenderDialog()
+    activateTab('render-tab-flythrough')
+
+    // Choose Plan to Room + Editorial Dark + Reception and apply template
+    chooseOption('render-template-select', /Plan to Room/i)
+    chooseOption('render-template-theme-select', /Editorial Dark/i)
+    chooseOption('render-template-room-select', /Reception/i)
+    fireEvent.click(screen.getByTestId('render-apply-template'))
+    expect(onApplyTemplate).toHaveBeenCalledWith({
+      template: 'plan_to_room',
+      themePreset: 'editorial_dark',
+      roomId: 'rm-1',
+    })
+
+    // Switch saved storyboard theme preset to Blueprint Minimal and back to Default (Classic)
+    chooseOption('render-theme-preset-select', /Blueprint Minimal/i)
+    expect(onUpdateTheme).toHaveBeenLastCalledWith('v-tour', { preset: 'blueprint_minimal' })
+
+    chooseOption('render-theme-preset-select', /Default \(Classic Paper\)/i)
+    expect(onUpdateTheme).toHaveBeenLastCalledWith('v-tour', null)
+
+    // Switch framing aspect to Portrait 9:16 and verify preview + export request carry portrait_9_16
+    chooseOption('render-flythrough-aspect-select', /Portrait 9:16/i)
+    expect(screen.getByTestId('render-overlay-preview')).toHaveAttribute('data-aspect', 'portrait_9_16')
+    fireEvent.click(screen.getByTestId('render-flythrough-export'))
+    expect(onExport).toHaveBeenCalledWith({
+      path: SAVED_STORYBOARD_PATH,
+      mode: 'auto',
+      aspect: 'portrait_9_16',
+    })
+  })
+
+  it('respects read-only sharing by disabling template/theme edits while keeping preview and export active', () => {
+    const onPreview = jest.fn<void, [CameraPath]>()
+    const onApplyTemplate = jest.fn()
+    const onUpdateTheme = jest.fn()
+
+    render(
+      <RenderExportDialog
+        cameraPaths={[SAVED_STORYBOARD_PATH]}
+        storyboards={STORYBOARD_INFO}
+        canEditStoryboards={false}
+        onApplyPresentationTemplate={onApplyTemplate}
+        onUpdateStoryboardTheme={onUpdateTheme}
+        onPreviewFlythrough={onPreview}
+      />,
+    )
+
+    openRenderDialog()
+    activateTab('render-tab-flythrough')
+
+    expect(screen.getByTestId('render-templates-readonly')).toHaveTextContent('Read-only')
+    expect(screen.getByTestId('render-apply-template')).toBeDisabled()
+    expect(screen.queryByTestId('render-theme-preset-select')).toBeNull()
+    expect(screen.getByTestId('render-theme-readonly')).toHaveTextContent('Editorial Light')
+
+    // Preview still works in read-only mode
+    fireEvent.click(screen.getByTestId('render-flythrough-preview'))
+    expect(onPreview).toHaveBeenCalledWith(SAVED_STORYBOARD_PATH)
+  })
+
+  it('configures and applies Drawing-to-Building (plan/section) and Design-Alternatives (before/after) templates', async () => {
+    const onApplyTemplate = jest.fn<CameraPath | void, [ApplyPresentationTemplateRequest]>()
+    const revealStoryboard: Readonly<Record<string, RenderExportStoryboardInfo>> = {
+      'flythrough:v-tour': {
+        viewId: 'v-tour',
+        durationSec: 18,
+        shots: [
+          { label: 'Plan drawing cut', caption: 'Clean plan cut', visualStyle: 'hidden_line', finishReveal: 0, hasCropBox: true },
+          {
+            label: 'Living — After',
+            caption: 'After — Study (Rev 15)',
+            stateBadge: { role: 'after', label: 'After — Study', stateRef: 'Rev 15', revision: 15, viewpointId: 'vp-1' },
+          },
+        ],
+        titleCards: [{ title: 'Campus Study', subtitle: 'Comparison', atShot: 0, durationSec: 2.5 }],
+        presentationTheme: { preset: 'blueprint_minimal' },
+      },
+    }
+
+    render(
+      <RenderExportDialog
+        savedViews={SAVED_VIEWS}
+        cameraPaths={[SAVED_STORYBOARD_PATH]}
+        storyboards={revealStoryboard}
+        currentRevision={12}
+        canEditStoryboards
+        onApplyPresentationTemplate={onApplyTemplate}
+      />,
+    )
+
+    openRenderDialog()
+    activateTab('render-tab-flythrough')
+
+    // Verify reveal & state badges show in storyboard shot list
+    const shotsList = screen.getByTestId('render-storyboard-shots')
+    expect(shotsList).toHaveTextContent('Finish 0%')
+    expect(shotsList).toHaveTextContent('Cut')
+    expect(shotsList).toHaveTextContent('after · Rev 15')
+
+    // Select Drawing to Building + Section Cut + Blueprint Minimal and apply
+    chooseOption('render-template-select', /Drawing to Building/i)
+    chooseOption('render-template-cut-mode-select', /Section Cut/i)
+    chooseOption('render-template-theme-select', /Blueprint Minimal/i)
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('render-apply-template'))
+    })
+    expect(onApplyTemplate).toHaveBeenLastCalledWith({
+      template: 'drawing_to_building',
+      themePreset: 'blueprint_minimal',
+      cutMode: 'section',
+    })
+
+    // Select Design Alternatives, customize Before/After + shared view, and apply
+    chooseOption('render-template-select', /Design Alternatives/i)
+    fireEvent.change(screen.getByTestId('render-comparison-before-label'), { target: { value: 'Before — Open Living' } })
+    fireEvent.change(screen.getByTestId('render-comparison-before-ref'), { target: { value: 'Main · Rev 11' } })
+    fireEvent.change(screen.getByTestId('render-comparison-after-label'), { target: { value: 'After — Home Office' } })
+    fireEvent.change(screen.getByTestId('render-comparison-after-ref'), { target: { value: 'opt-office · Rev 14' } })
+    chooseOption('render-comparison-viewpoint-select', /Entry Perspective/i)
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('render-apply-template'))
+    })
+    expect(onApplyTemplate).toHaveBeenLastCalledWith({
+      template: 'design_alternatives',
+      themePreset: 'blueprint_minimal',
+      comparison: {
+        before: { label: 'Before — Open Living', stateRef: 'Main · Rev 11' },
+        after: { label: 'After — Home Office', stateRef: 'opt-office · Rev 14' },
+        viewpointViewIds: ['v-1'],
+      },
+    })
+  })
 })

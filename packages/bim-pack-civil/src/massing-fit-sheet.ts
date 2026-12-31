@@ -25,6 +25,7 @@ export function massingFitSheetOptions(input: MassingFitInput): { readonly subje
   const { options } = siteYieldSheetOptions({
     parcelId: input.parcelId, display: input.display,
     ...(input.buildableZoneId !== undefined ? { buildableZoneId: input.buildableZoneId } : {}),
+    ...(input.envelope !== undefined ? { envelope: input.envelope } : {}),
     ...(input.controls !== undefined ? { controls: input.controls } : {}),
   });
   return {
@@ -40,6 +41,7 @@ export function massingFitInputFromSheet(subjectId: string, options: Readonly<Re
   return {
     parcelId, groupId: subjectId, display: y.display,
     ...(y.buildableZoneId !== undefined ? { buildableZoneId: y.buildableZoneId } : {}),
+    ...(y.envelope !== undefined ? { envelope: y.envelope } : {}),
     ...(Object.keys(y.controls).length > 0 ? { controls: y.controls } : {}),
     ...(options.targetGrossMm2 !== undefined ? { targetGrossMm2: options.targetGrossMm2 } : {}),
   };

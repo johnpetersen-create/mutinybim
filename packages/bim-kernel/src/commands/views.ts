@@ -59,6 +59,7 @@ import {
   VIEW_CUT_FILL_FEATURE,
   VIEW_EMBEDDED_BEYOND_FEATURE,
   VIEW_EQUIPMENT_BELOW_FEATURE,
+  VIEW_REFERENCE_LABELS_FEATURE,
   VIEW_PART_MARK_FILTER_FEATURE,
   VIEW_TYPE_MARK_FALLBACK_FEATURE,
   VIEW_HIDE_UNPLACED_MARKS_FEATURE,
@@ -93,7 +94,14 @@ import {
 import { CHART_SIZE_MM, VIEW_CHART_FEATURE, chartDefinitionSchema } from "../charts/definition";
 import { TITLE_BLOCK_BINDINGS_FEATURE, ALIGNMENT_GUIDES_FEATURE, TITLE_BLOCK_BORDERS_FEATURE, titleBlockNeedsInlineImages, titleBlockRowSchema } from "../drawing/title-block-definition";
 import { viewAtmosphereSchema } from "../view-atmosphere";
-import { VIEW_FLYTHROUGH_FEATURE, flythroughSchema } from "../flythrough";
+import {
+  VIEW_FLYTHROUGH_FEATURE,
+  VIEW_FLYTHROUGH_REVEAL_FEATURE,
+  VIEW_FLYTHROUGH_THEME_FEATURE,
+  flythroughHasRevealFields,
+  flythroughRevealSnapshot,
+  flythroughSchema,
+} from "../flythrough";
 import { VIEW_WALK_GAME_FEATURE, walkGameSchema } from "../walk/game";
 import { cropForWindow, effectiveCrop, fitCrop, rectCenter, viewCrop, viewWindow, windowPaperSize, type Rect } from "../crop";
 import { distance, round, roundVec } from "../geometry";
@@ -130,7 +138,7 @@ import { noteLabel, richTextNoteSchema, type NoteLeader } from "../annotation/ri
 import { detachNoteReferences, leadersOf, noteHasRefs, resolveReference } from "../annotation/anchor-resolution";
 import { NOTE_ABOUT_UNREAD, NOTE_ALIGN_GROUP_UNREAD, NOTE_FIELDS, aboutElementIdsSchema, alignGroupSchema, checkLeaderRouting, executeTextNoteCommand, isTextNoteCommand, normalizeAboutElementIds, normalizeAlignGroup, noteFieldValue, textNoteCommandSchemas } from "../annotation/text-note-commands";
 import { DOCUMENT_FIELDS, documentFieldValue, isDocument, propValue } from "../document-fields";
-import { ANCHORS, angularDimensionProblem, canFollowAnchor, BOX_EDGE_ANCHORS, dimensionPoints, dimensionPointRange, dimSpecNeedsTextPeers, dimSpecSchema, dimTextMovesProblem, tagSpecNeedsMaskLeaderPeers, tagSpecSchema, tagStyleCategoryOf, type AnchorRef, type DimSpec, type TagSpec } from "../annotation/annotations";
+import { ANCHORS, FREE_LEADER_END_FEATURE, angularDimensionProblem, canFollowAnchor, BOX_EDGE_ANCHORS, dimensionPoints, dimensionPointRange, dimSpecNeedsTextPeers, dimSpecSchema, dimTextMovesProblem, tagSpecNeedsMaskLeaderPeers, tagSpecSchema, tagStyleCategoryOf, type AnchorRef, type DimSpec, type TagSpec } from "../annotation/annotations";
 import { DRAFTING_COMPONENT_OPTIONS_FEATURE, componentFormOf, componentOptionProblems } from "../annotation/component-forms";
 import { DRAFTING_CAD_STANDARDS_FEATURE, DRAFTING_CALLOUTS_FEATURE, DRAFTING_LINE_COLOUR_FEATURE, DRAFTING_REGION_COLOUR_FEATURE, DRAFTING_CATEGORIES, battSpecSchema, componentPlacementSchema, detailComponent, detailPointRange, lineStyleSchema, regionFillNeedsCadStandards, regionFillSchema } from "../annotation/detailing";
 import { carryOrganization, organizationOf, viewOrganizationProblem } from "../organization/model";
@@ -440,6 +448,7 @@ const MAX_CATEGORY_OVERRIDES = 500;
 const siteImagerySchema = z.object({ show: z.boolean(), opacityPct: z.number().finite().min(10).max(100).optional(), halftone: z.boolean().optional() }).strict();
 
 /** How a plan prints its grid heads: automatic jogging on or off, and heads placed by hand (paper mm from the grid line, within the sheet's reach). */
+const referenceLabelsSchema = z.array(z.string().min(1).max(64)).max(20);
 const partMarkFilterSchema = z.strictObject({ disciplines: z.array(disciplineSchema).min(1).max(20).optional(), categories: z.array(categoryIdSchema).min(1).max(40).optional() })
   .refine((f) => f.disciplines !== undefined || f.categories !== undefined, "Give disciplines, categories or both. To mark every part, clear the filter");
 const gridHeadsSchema = z
@@ -514,6 +523,8 @@ const viewPropsPatchObject = z
       .record(id, z.object({ code: z.record(z.string().regex(/^(all|0|[1-9]\d{0,3})$/, 'a code\'s place from the run\'s start ("0"), or "all"'), z.number().finite().min(-500).max(500)).optional(), size: z.object({ x: z.number().finite().min(-500).max(500), y: z.number().finite().min(-500).max(500) }).strict().optional() }).strict())
       .refine((o) => Object.keys(o).length <= 512, "Move the labels of at most 512 runs in a view."),
     showReferenceDisciplines: z.array(z.string().min(1).max(64)).max(20),
+    /** null: back to the disciplines named in `showReferenceDisciplines`. */
+    referenceLabels: referenceLabelsSchema.nullable(),
     /** Plans: multiplier for annotative paper-space symbols and `minPaperMm` floors (0.5–3.0). */
     symbolScale: z.number().finite().min(0.5).max(3),
     visualStyle: z.enum(VISUAL_STYLES),
@@ -618,6 +629,7 @@ const TYPE_MARK_FALLBACK_UNREAD = "Turning off the type mark fallback can't be s
 const HIDE_UNPLACED_MARKS_UNREAD = "Hiding unplaced section and elevation marks can't be saved on a view yet: the model server, or another page open on this model, is an older version. Try again once it is updated.";
 const RUN_LABEL_MOVES_UNREAD = "A moved run label can't be saved yet: the model server, or another page open on this model, is an older version. Try again once it is updated.";
 const EQUIPMENT_BELOW_UNREAD = "Showing equipment below the bottom of a plan can't be saved yet: the model server, or another page open on this model, is an older version. Try again once it is updated.";
+const REFERENCE_LABELS_UNREAD = "Which disciplines' labels a plan prints can't be saved yet: the model server, or another page open on this model, is an older version. Try again once it is updated.";
 const EMBEDDED_BEYOND_UNREAD = "Embedded parts past the cut can't be saved on a view yet: the model server, or another page open on this model, is an older version. Try again once it is updated.";
 
 const SURFACE_COLORS_UNREAD = "Color or gray surfaces can't be saved yet: the model server, or another page open on this model, is an older version. Try again once it is updated.";
@@ -744,6 +756,7 @@ export function documentRestoreRefusal(restored: BimElement, current: BimElement
   if (restored.props?.hideUnplacedMarks !== undefined && restored.props.hideUnplacedMarks !== existing?.hideUnplacedMarks && !peersReadStoredFeature(VIEW_HIDE_UNPLACED_MARKS_FEATURE)) return HIDE_UNPLACED_MARKS_UNREAD;
   if (restored.props?.runLabelMoves !== undefined && !peersReadStoredFeature(VIEW_RUN_LABEL_MOVES_FEATURE) && canonicalJson(existing?.runLabelMoves ?? null) !== canonicalJson(restored.props.runLabelMoves)) return RUN_LABEL_MOVES_UNREAD;
   if (restored.props?.equipmentBelowBottom !== undefined && restored.props.equipmentBelowBottom !== existing?.equipmentBelowBottom && !peersReadStoredFeature(VIEW_EQUIPMENT_BELOW_FEATURE)) return EQUIPMENT_BELOW_UNREAD;
+  if (restored.props?.referenceLabels !== undefined && canonicalJson(restored.props.referenceLabels) !== canonicalJson(existing?.referenceLabels ?? null) && !peersReadStoredFeature(VIEW_REFERENCE_LABELS_FEATURE)) return REFERENCE_LABELS_UNREAD;
   if (restored.props?.embeddedBeyond !== undefined && restored.props.embeddedBeyond !== existing?.embeddedBeyond && !peersReadStoredFeature(VIEW_EMBEDDED_BEYOND_FEATURE)) return EMBEDDED_BEYOND_UNREAD;
   if (restored.props?.surfaceColors !== undefined && restored.props.surfaceColors !== existing?.surfaceColors && !peersReadStoredFeature(VIEW_SURFACE_COLORS_FEATURE)) return SURFACE_COLORS_UNREAD;
   if (restored.props?.graphicsProfile !== undefined && !peersReadStoredFeature(DRAFTING_GRAPHICS_PROFILE_FEATURE) && existing?.graphicsProfile !== restored.props.graphicsProfile) return GRAPHICS_PROFILE_UNREAD;
@@ -783,6 +796,7 @@ function checkViewGraphicsPatch(viewType: ViewElement["viewType"], patch: Readon
   if (patch?.hideUnplacedMarks !== undefined && !peerReads(VIEW_HIDE_UNPLACED_MARKS_FEATURE)) fail(HIDE_UNPLACED_MARKS_UNREAD, [viewId]);
   if (patch?.runLabelMoves !== undefined && !peerReads(VIEW_RUN_LABEL_MOVES_FEATURE)) fail(RUN_LABEL_MOVES_UNREAD, [viewId]);
   if (patch?.equipmentBelowBottom !== undefined && !peerReads(VIEW_EQUIPMENT_BELOW_FEATURE)) fail(EQUIPMENT_BELOW_UNREAD, [viewId]);
+  if (patch?.referenceLabels != null && !peerReads(VIEW_REFERENCE_LABELS_FEATURE)) fail(REFERENCE_LABELS_UNREAD, [viewId]);
   if (patch?.embeddedBeyond !== undefined && !peerReads(VIEW_EMBEDDED_BEYOND_FEATURE)) fail(EMBEDDED_BEYOND_UNREAD, [viewId]);
   if (patch?.surfaceColors !== undefined && !peerReads(VIEW_SURFACE_COLORS_FEATURE)) fail(SURFACE_COLORS_UNREAD, [viewId]);
   for (const [key, value] of Object.entries(patch ?? {})) {
@@ -823,7 +837,7 @@ const documentRecord = z.discriminatedUnion("kind", [
     viewType: z.enum(["floor_plan", "ceiling_plan", "section", "elevation", "three_d", "schedule", "detail", "profile", "chart"]),
     cropMin: vec2,
     cropMax: vec2,
-    props: viewPropsPatchObject.extend({ level: z.string().min(1).max(40), markerLevelId: id, partMarkFilter: partMarkFilterSchema, detailSource: detailSourceSchema, installStatusFilter: viewVisibilityFields.installStatusFilter, discipline: disciplineSchema, workingAngleDeg: z.number().finite().min(-45).max(45), viewBottomMm: z.number().finite().min(-30000).max(30000), viewTopMm: z.number().finite().min(-30000).max(60000), viewTopRef: z.enum(VIEW_TOP_REFS), browserGroup: z.string().trim().min(1).max(80), sortOrder: z.number().finite(), viewTemplateId: id.transform(asElementId), graphicStyleSetId: id, graphicsProfile: graphicsProfileIdSchema, cropPolygon: z.array(vec2).min(3).max(200).readonly(), linkedElementIds: z.array(id.transform(asElementId)).max(500).readonly(), linkedSystemIds: z.array(id.transform(asElementId)).max(200).readonly(), lastReviewedRevision: z.number().int().min(0), atmosphere: viewAtmosphereSchema, flythrough: flythroughSchema, siteImagery: siteImagerySchema, gridHeads: gridHeadsSchema, ...view3dPropsShape }).partial().optional(),
+    props: viewPropsPatchObject.extend({ level: z.string().min(1).max(40), markerLevelId: id, partMarkFilter: partMarkFilterSchema, referenceLabels: referenceLabelsSchema, detailSource: detailSourceSchema, installStatusFilter: viewVisibilityFields.installStatusFilter, discipline: disciplineSchema, workingAngleDeg: z.number().finite().min(-45).max(45), viewBottomMm: z.number().finite().min(-30000).max(30000), viewTopMm: z.number().finite().min(-30000).max(60000), viewTopRef: z.enum(VIEW_TOP_REFS), browserGroup: z.string().trim().min(1).max(80), sortOrder: z.number().finite(), viewTemplateId: id.transform(asElementId), graphicStyleSetId: id, graphicsProfile: graphicsProfileIdSchema, cropPolygon: z.array(vec2).min(3).max(200).readonly(), linkedElementIds: z.array(id.transform(asElementId)).max(500).readonly(), linkedSystemIds: z.array(id.transform(asElementId)).max(200).readonly(), lastReviewedRevision: z.number().int().min(0), atmosphere: viewAtmosphereSchema, flythrough: flythroughSchema, siteImagery: siteImagerySchema, gridHeads: gridHeadsSchema, ...view3dPropsShape }).partial().optional(),
   }),
   z.object({
     ...base,
@@ -832,7 +846,7 @@ const documentRecord = z.discriminatedUnion("kind", [
     description: z.string().max(400).optional(),
     viewTypes: z.array(z.enum(["floor_plan", "ceiling_plan", "section", "elevation", "three_d", "detail", "schedule", "profile", "chart"])).max(9).optional(),
     locks: z.array(z.enum(VIEW_TEMPLATE_LOCK_KEYS)).max(VIEW_TEMPLATE_LOCK_KEYS.length),
-    props: viewPropsPatchObject.extend({ level: z.string().min(1).max(40), markerLevelId: id, partMarkFilter: partMarkFilterSchema, detailSource: detailSourceSchema, installStatusFilter: viewVisibilityFields.installStatusFilter, discipline: disciplineSchema, workingAngleDeg: z.number().finite().min(-45).max(45), viewBottomMm: z.number().finite().min(-30000).max(30000), viewTopMm: z.number().finite().min(-30000).max(60000), viewTopRef: z.enum(VIEW_TOP_REFS), browserGroup: z.string().trim().min(1).max(80), sortOrder: z.number().finite(), graphicStyleSetId: id, graphicsProfile: graphicsProfileIdSchema, atmosphere: viewAtmosphereSchema, siteImagery: siteImagerySchema, gridHeads: gridHeadsSchema }).partial(),
+    props: viewPropsPatchObject.extend({ level: z.string().min(1).max(40), markerLevelId: id, partMarkFilter: partMarkFilterSchema, referenceLabels: referenceLabelsSchema, detailSource: detailSourceSchema, installStatusFilter: viewVisibilityFields.installStatusFilter, discipline: disciplineSchema, workingAngleDeg: z.number().finite().min(-45).max(45), viewBottomMm: z.number().finite().min(-30000).max(30000), viewTopMm: z.number().finite().min(-30000).max(60000), viewTopRef: z.enum(VIEW_TOP_REFS), browserGroup: z.string().trim().min(1).max(80), sortOrder: z.number().finite(), graphicStyleSetId: id, graphicsProfile: graphicsProfileIdSchema, atmosphere: viewAtmosphereSchema, siteImagery: siteImagerySchema, gridHeads: gridHeadsSchema }).partial(),
     sourceLibraryId: z.string().min(1).max(200).optional(),
   }),
   z.object({
@@ -1586,7 +1600,7 @@ function replacedScheduleKinds(current: ViewProps | undefined, patch: z.infer<ty
 
 /** Patch fields replace; `discipline: null` clears the discipline (everything prints in ink). `diagramHints` merges into `diagram.hints`. */
 function mergeProps(current: ViewProps | undefined, patch: z.infer<typeof viewPropsPatch>): ViewProps {
-  const { level, markerLevelId, gridHeads, discipline, workingAngleDeg, viewBottomMm, viewTopMm, viewTopRef, viewTemplateId, browserGroup, sortOrder, graphicStyleSetId, graphicsProfile, categoryOverrides, cropPolygon, runLabelMoves, hiddenElementIds, halftoneElementIds, hatchedElementIds, installStatusFilter, detailSource, linkedElementIds, linkedSystemIds, lastReviewedRevision, atmosphere, flythrough, walkGame, diagramHints, hiddenDrafting, hideDrafting, siteImagery, partMarkFilter, ...rest } = patch;
+  const { level, markerLevelId, gridHeads, discipline, workingAngleDeg, viewBottomMm, viewTopMm, viewTopRef, viewTemplateId, browserGroup, sortOrder, graphicStyleSetId, graphicsProfile, categoryOverrides, cropPolygon, runLabelMoves, hiddenElementIds, halftoneElementIds, hatchedElementIds, installStatusFilter, detailSource, linkedElementIds, linkedSystemIds, lastReviewedRevision, atmosphere, flythrough, walkGame, diagramHints, hiddenDrafting, hideDrafting, siteImagery, partMarkFilter, referenceLabels, ...rest } = patch;
   let merged: ViewProps = { ...current, ...rest };
   if (level !== undefined) {
     const { level: _old, ...without } = merged;
@@ -1733,7 +1747,7 @@ function mergeProps(current: ViewProps | undefined, patch: z.infer<typeof viewPr
     const { [key]: _replaced, ...without } = merged;
     merged = without;
   }
-  for (const [key, value] of [["viewBottomMm", viewBottomMm], ["viewTopMm", viewTopMm], ["viewTopRef", viewTopRef], ["viewTemplateId", viewTemplateId], ["browserGroup", browserGroup], ["sortOrder", sortOrder], ["graphicStyleSetId", graphicStyleSetId], ["graphicsProfile", graphicsProfile], ["partMarkFilter", partMarkFilter]] as const) {
+  for (const [key, value] of [["viewBottomMm", viewBottomMm], ["viewTopMm", viewTopMm], ["viewTopRef", viewTopRef], ["viewTemplateId", viewTemplateId], ["browserGroup", browserGroup], ["sortOrder", sortOrder], ["graphicStyleSetId", graphicStyleSetId], ["graphicsProfile", graphicsProfile], ["partMarkFilter", partMarkFilter], ["referenceLabels", referenceLabels]] as const) {
     if (value === undefined) continue;
     const { [key]: _old, ...without } = merged;
     merged = value === null ? without : { ...without, [key]: key === "viewTemplateId" ? asElementId(String(value)) : value };
@@ -1841,14 +1855,33 @@ function checkDiagramKindPatch(patch: z.infer<typeof viewPropsPatch> | undefined
 
 /**
  * A flythrough is written only on a 3D view and only when the peers read it
- * (`views:flythrough`); clearing one (null) is always allowed, and an edit
- * that leaves a stored flythrough alone is not refused.
+ * (`views:flythrough`, `views:flythrough-theme` when `presentationTheme` is
+ * set, and `views:flythrough-reveal` when shots carry reveal or comparison
+ * fields); clearing one (null) is always allowed, and an edit that leaves a
+ * stored flythrough alone is not refused.
  */
-function checkFlythroughPatch(viewType: ViewElement["viewType"] | "template", flythrough: unknown, viewId: string): void {
+function checkFlythroughPatch(
+  viewType: ViewElement["viewType"] | "template",
+  flythrough: unknown,
+  viewId: string,
+  existing?: { readonly presentationTheme?: unknown; readonly shots?: readonly Record<string, unknown>[] },
+): void {
   if (flythrough === undefined || flythrough === null) return;
   if (viewType === "template") fail("A view template can't carry a flythrough. Save the flythrough on a 3D view.", [viewId]);
   if (viewType !== "three_d") fail("Only 3D views can carry a flythrough.", [viewId]);
   if (!peerReads(VIEW_FLYTHROUGH_FEATURE)) fail("Flythroughs can't be saved yet: the model server this model is open on is an older version. Try again once it is updated.", [viewId]);
+  const nextTheme = typeof flythrough === "object" && "presentationTheme" in flythrough ? (flythrough as { presentationTheme?: unknown }).presentationTheme : undefined;
+  if (nextTheme !== undefined && canonicalJson(nextTheme) !== canonicalJson(existing?.presentationTheme ?? null) && !peerReads(VIEW_FLYTHROUGH_THEME_FEATURE)) {
+    fail("Presentation themes on flythroughs can't be saved yet: the model server this model is open on is an older version. Try again once it is updated.", [viewId]);
+  }
+  const nextObj = typeof flythrough === "object" ? (flythrough as { readonly shots?: readonly Record<string, unknown>[] }) : undefined;
+  if (
+    flythroughHasRevealFields(nextObj) &&
+    canonicalJson(flythroughRevealSnapshot(nextObj)) !== canonicalJson(flythroughRevealSnapshot(existing)) &&
+    !peerReads(VIEW_FLYTHROUGH_REVEAL_FEATURE)
+  ) {
+    fail("Storyboard reveal and state-comparison fields can't be saved yet: the model server this model is open on is an older version. Try again once it is updated.", [viewId]);
+  }
 }
 
 /** Undo is a writer too. Allow unrelated edits that preserve existing guide data. */
@@ -1969,6 +2002,8 @@ function checkProps(viewType: ViewElement["viewType"], props: ViewProps, viewId:
   }
   if (viewType !== "section" && viewType !== "elevation" && props.section) fail("Only section and elevation views have a cut line.", [viewId]);
   const isPlan = viewType === "floor_plan" || viewType === "ceiling_plan";
+  const offsets = props.diagram?.hints?.textOffsets;
+  if (offsets && !peerReads(FREE_LEADER_END_FEATURE) && Object.values(offsets).some(o => o.freeEnd)) refuseFreeEnd(viewId);
   if (props.diagram?.hints?.faultCurrent !== undefined && !peerReads(DIAGRAM_FAULT_CURRENT_FEATURE)) fail("Show fault current can't be saved yet: the model server this model is open on is an older version. Try again once the server is updated.", [viewId]);
   if (props.diagram?.hints?.showLinkLoads !== undefined && !peerReads(DIAGRAM_LINK_LOADS_FEATURE)) fail("Show link loads can't be saved yet: the model server this model is open on is an older version. Try again once the server is updated.", [viewId]);
   if (
@@ -2494,8 +2529,13 @@ function refuseUngatedCallouts(id: string, drafting: string | readonly string[] 
   }
 }
 
+function refuseFreeEnd(id: string): never {
+  fail("This session cannot save a free leader end yet. Reattach the end or update the server and connected editors.", [id]);
+}
+
 /** A tag's background, own leader choice or name-and-number words are stored only by peers that read them. */
 function checkTagStored(itemId: string, tag: TagSpec | undefined): void {
+  if (tag?.freeEnd && !peerReads(FREE_LEADER_END_FEATURE)) refuseFreeEnd(itemId);
   if (tag && tagSpecNeedsMaskLeaderPeers(tag) && !peerReads(TAGS_MASK_LEADER_FEATURE)) {
     fail("This tag's background, leader or room words can't be saved yet: the model server this model is open on is an older version. Try again once it is updated.", [itemId]);
   }
@@ -2904,7 +2944,7 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
       case "set_view_properties": {
         const view = live(reader, command.viewId, "view", "The view");
         checkMarkerLevel(reader, view.viewType, command.props, view.id);
-        checkFlythroughPatch(view.viewType, command.props.flythrough, view.id);
+        checkFlythroughPatch(view.viewType, command.props.flythrough, view.id, view.props?.flythrough);
         checkCategoryOverridesPatch(command.props, view.id);
         checkViewGraphicsPatch(view.viewType, command.props, view.id);
         checkColumnAlign(command.props.scheduleV2, view.props?.scheduleV2, view.id);
@@ -3668,7 +3708,7 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
           if (restored.kind === "view" && !restored.deleted && restored.props?.flythrough) {
             const existing = current.kind === "view" && !current.deleted ? current.props?.flythrough : undefined;
             if (!existing || restored.viewType !== "three_d" || canonicalJson(existing) !== canonicalJson(restored.props.flythrough)) {
-              checkFlythroughPatch(restored.viewType, restored.props.flythrough, restored.id);
+              checkFlythroughPatch(restored.viewType, restored.props.flythrough, restored.id, existing);
             }
           }
           if (restored.kind === "view_template") checkFlythroughPatch("template", (restored.props as ViewProps).flythrough, restored.id);

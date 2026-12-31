@@ -10,6 +10,7 @@ import {
   linkedDetailStaleness,
   normalizeLevelName,
   noteLabel,
+  partGeometryEpoch,
   planHasModelLinework,
   scheduleEmptyRow,
   sheetPaper,
@@ -39,6 +40,27 @@ import { firstOf, type RuleDef } from "../registry";
 const SAME_FLOOR_MM = 5;
 const VIEW_HEIGHT_MM = 4000;
 const MM_PER_FT = 304.8;
+
+const labelProofs = new WeakMap<ModelState, {
+  epoch: string;
+  sheets: Map<string, ReturnType<typeof sheetProof>>;
+}>();
+
+/** Share the proof across the two rules only while the renderer has the same bodies. */
+function labelProof(model: ModelState, sheetId: string, projectName: string): ReturnType<typeof sheetProof> {
+  const epoch = partGeometryEpoch();
+  let cache = labelProofs.get(model);
+  if (cache?.epoch !== epoch) {
+    cache = { epoch, sheets: new Map() };
+    labelProofs.set(model, cache);
+  }
+  const key = JSON.stringify([sheetId, projectName]);
+  const had = cache.sheets.get(key);
+  if (had) return had;
+  const proof = sheetProof(model, sheetId, { projectName, labelsOnly: true, labelHosts: true });
+  cache.sheets.set(key, proof);
+  return proof;
+}
 
 const noAt = (level = "") => ({ level, x_ft: 0, y_ft: 0, z_ft: 0 });
 
@@ -255,7 +277,7 @@ export const documentRules: readonly RuleDef[] = [
       if (el.kind !== "sheet" || el.deleted) return;
       let proof: ReturnType<typeof sheetProof>;
       try {
-        proof = sheetProof(ctx.model, el.id, { projectName: ctx.projectName ?? "", labelsOnly: true });
+        proof = labelProof(ctx.model, el.id, ctx.projectName ?? "");
       } catch (err) {
         console.error("[bim-lint] a sheet could not be proofed for label collisions", { sheetId: el.id, err });
         emitNotChecked(ctx, "labels-collide-on-sheet", el.id, `Sheet ${clip(el.number || el.id, 60)} not checked for label collisions`, err);
@@ -275,6 +297,37 @@ export const documentRules: readonly RuleDef[] = [
         at: noAt(),
         message: clip(`Sheet ${el.number}: ${proof.crowdedLabels} labels in ${hits.length} collisions (estimated text boxes)${dense.length > 0 ? `, ${dense.length} dense view${dense.length === 1 ? "" : "s"} (${dense.join(", ")})` : ""}; ${first.join("; ")}`),
         fix: { tool: "bim_run_script", hint: "move the tags apart, or place the view at a larger scale" },
+      });
+    },
+  },
+  {
+    id: "label-outside-room",
+    version: 1,
+    pack: "documents",
+    severity: "warning",
+    title: "A room label prints outside its own room, or the sheet couldn't be checked",
+    scope: "document",
+    kinds: ["sheet"],
+    run: (ctx, el) => {
+      if (el.kind !== "sheet" || el.deleted) return;
+      let proof: ReturnType<typeof sheetProof>;
+      try {
+        proof = labelProof(ctx.model, el.id, ctx.projectName ?? "");
+      } catch (err) {
+        console.error("[bim-lint] a sheet could not be proofed for labels outside their room", { sheetId: el.id, err });
+        emitNotChecked(ctx, "label-outside-room", el.id, `Sheet ${clip(el.number || el.id, 60)} not checked for labels outside their room`, err);
+        return;
+      }
+      const off = proof.findings.filter((f) => f.kind === "label_off_host");
+      if (off.length === 0) return;
+      const first = off.slice(0, 2).map((f) => `${f.message.replace(/^label of /, "").replace(/ prints outside its outline$/, "")} at ${Math.round(f.at.x)}, ${Math.round(f.at.y)} mm`);
+      ctx.emit({
+        rule: "label-outside-room",
+        severity: "warning",
+        ...firstOf([...new Set(off.flatMap((f) => f.ids))].filter((id) => id !== el.id), 11, [el.id]),
+        at: noAt(),
+        message: clip(`Sheet ${el.number}: ${off.length === 1 ? "1 label prints outside its room" : `${off.length} labels print outside their rooms`}; ${first.join("; ")}`),
+        fix: { tool: "bim_run_script", hint: `move the label into its room, or give it a leader back to the room${off.some((f) => f.message.endsWith("on a plan of another level")) ? ". Put a room on another level's label on that level's plan" : ""}` },
       });
     },
   },

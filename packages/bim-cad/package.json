@@ -13,7 +13,8 @@
   "type": "module",
   "description": "MutinyBIM CAD (DWG/DXF) and vector PDF reader/writer: parse binary DWG (AC1009–AC1032), DXF, and vector PDFs into scaled 2D/3D underlay geometry, and export deterministic DWG and DXF files from MutinyBIM models, levels, elements, views, and sheets via EXPORT_TARGET_POINT. Apache-2.0, zero copyleft dependencies.",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./export": "./src/export-cad.ts"
   },
   "scripts": {
     "type-check": "tsc -p ../tsconfig.bim.json"

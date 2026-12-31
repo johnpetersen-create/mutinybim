@@ -192,7 +192,7 @@ function RoleSettings({ group, confirmed, hybrid }: { group: Organization; confi
         ))}</tbody>
       </table>
     </div>
-    <p className={muted}>Only the owner can edit this table and appoint admins. Owners and admins can assign other roles, grant extra permissions and publish to the organization library. Individual grants stay in place when roles change here.</p>
+    <p className={muted}>Only the owner can edit this table and appoint admins. All members can add new library items. Owners and admins can update existing items, assign other roles and grant extra permissions. Individual grants stay in place when roles change here.</p>
     {hybrid && <NoticeRow>Some admins can also publish as managers. Saving these settings replaces that exception. Check “Publish” for admins to keep their showcases visible.</NoticeRow>}
   </>;
   if (!editable) return <div className={list}>{content}</div>;

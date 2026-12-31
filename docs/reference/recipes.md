@@ -506,15 +506,15 @@ Uses: `parts.pieceAlong`, `equipment.place`, `checks.clashes`
 
 Task: building type starter
 
-Build a repeated building type (a single-storey warehouse of bays with a dock door each and an office) from a rule table whose every default says where it came from, take the person's values over the rules, and report and stamp which one set each value written.
+Build a repeated building type (warehouse bay, housing unit, or classroom) from a rule table whose every default says where it came from, take the person's values over the rules, report and stamp which one set each value written, and check remaining unconfirmed rule-of-thumb values before issue.
 
 1. starters.rules([{ id, value, source, cite? }]): firm, code (with the citation building.spaceUses gives) or rule_of_thumb.
 2. starters.begin(ctx, { starter, rules, given }): given values by rule id win; a quantity parameter left at 0 maps to undefined, so the rule answers.
 3. Build with s.value(id) and record each written field with s.set(elementId, field, id). Give stable ids so the same values build the same model.
 4. s.finish() checks each value against the model, stamps each element (architecture.starter_trace) and returns the trace and each rule's use for ctx.report.
-5. Later: starters.read(ctx) (reads: { all: true }) says which traced values someone has changed since; a schedule view with formSchedule kind architecture.starter_trace prints the same live.
+5. Before issue: starters.read(ctx) (reads: { all: true }) says which traced values someone changed since, and starters.unconfirmedValues(ctx) lists every value still at rule_of_thumb/assumed; the opt-in starter-assumed-values lint rule and architecture.starter_trace schedule read the same stamps.
 
-Uses: `starters.rules`, `starters.begin`, `building.spaceUses`, `building.wall`, `building.door`, `building.column`, `building.spaceInWalls`, `starters.read`
+Uses: `starters.rules`, `starters.begin`, `building.spaceUses`, `building.wall`, `building.door`, `building.window`, `building.floor`, `building.ceiling`, `building.column`, `building.spaceInWalls`, `starters.read`, `starters.unconfirmedValues`
 
 ## Precast concrete framing and its concrete volume
 
@@ -608,6 +608,18 @@ Distribute seismic base shear V vertically across story levels with `struct.asce
 3. On a sheet: documents.placeCalcBlock(ctx, sheet, "struct.asce7_seismic_vertical_distribution", at, { options }) with flat sourced keys (<key> and <key>_source) and levels_json (or chunked levels_json_0, levels_json_1, ... when over 400 characters).
 
 Uses: `ctx.calc`, `ctx.calcs`, `documents.sheet`, `documents.placeCalcBlock`, `ctx.report`
+
+## Seismic story drift and P-Delta stability (ASCE 7-22 §12.8.6 & §12.8.7)
+
+Task: seismic story drift and P-Delta
+
+Check ASCE/SEI 7-22 §12.8.6 story drift (amplified deflection δ_x = C_d·δ_xe/I_e Eq. 12.8-15, Δ_x = δ_x - δ_(x-1), drift ratio Δ_x/h_sx), Table 12.12-1 allowable story drift Δ_a, and §12.8.7 P-Delta stability coefficient θ = P_x·Δ_x·I_e/(V_x·h_sx·C_d) (Eq. 12.8-16), θ_max = min(0.5/(β·C_d), 0.25) (Eq. 12.8-17), regime classification (`not_required` / `amplify` / `potentially_unstable`), and amplified drift check a_d = 1/(1-θ) via `structural.seismicDriftCheck` (`struct.asce7_seismic_drift`). Every code coefficient carries `{ value, source }`; omitted allowable_drift_ratio or P_x/V_x returns null / not_checked with explicit Not checked warnings.
+
+1. structural.seismicDriftCheck(ctx, spec) (or ctx.calc({ calc: "struct.asce7_seismic_drift", inputs })) with cd, ie, optional allowable_drift_ratio and beta (each as { value, source }), and ordered stories: [{ name, story_height_ft, elastic_displacement_in, gravity_load_px_kip?, story_shear_vx_kip? }].
+2. Inspect detail.stories (amplifiedDisplacementIn, driftIn, designDriftIn, driftUtilization, theta, pdeltaStatus, amplificationFactor, driftPass), detail.thetaMax, detail.governingPDeltaStatus, and detail.passes.
+3. On a sheet: const block = structural.seismicDriftBlock({ ...spec, mark }); documents.placeCalcBlock(ctx, sheet, block.template, at, { title: block.title, options: block.options }).
+
+Uses: `structural.seismicDriftCheck`, `structural.seismicDriftBlock`, `ctx.calc`, `documents.sheet`, `documents.placeCalcBlock`, `ctx.report`
 
 ## Concrete footings and columns (ACI 318-19)
 
@@ -1010,7 +1022,7 @@ Create, switch, and propose merges for hosted model branches in dedicated script
 12. To take back one of your own saved results on the branch, run `branches.undo(ctx)` (or `{ revision }`) alone in a script with `reads: { undo: true }`: it previews the restore and lands as one undo step after approval; elements keep their original ids.
 13. To throw away the branch's changes to particular elements (even after a rebase folded revisions together), run `branches.discardChanges(ctx, { ids, reason })` alone in a script: they go back to the parent’s version at the branch base (Main or a parent branch), original ids and connections included, in one approved step.
 
-Uses: `branches.current`, `branches.list`, `branches.questions`, `branches.coordination`, `branches.coordinationPolicy`, `branches.setCoordinationPolicy`, `branches.claimWork`, `branches.releaseWork`, `branches.dependOn`, `branches.removeDependency`, `branches.acknowledgeNotices`, `branches.proposeQuestionResolution`, `branches.confirmQuestionResolution`, `documents.addQuestion`, `documents.replyQuestion`, `branches.create`, `branches.checkout`, `branches.rebase`, `branches.rebaseFromMain`, `branches.mergeInto`, `branches.proposeMerge`, `branches.approveMerge`, `branches.reverseMerge`, `branches.close`, `branches.reopen`, `branches.ownRevisions`, `branches.undo`, `branches.discardChanges`, `branches.setApprovals`, `branches.approvals`
+Uses: `branches.current`, `branches.list`, `branches.questions`, `branches.coordination`, `branches.coordinationPolicy`, `branches.setCoordinationPolicy`, `branches.claimWork`, `branches.releaseWork`, `branches.dependOn`, `branches.removeDependency`, `branches.acknowledgeNotices`, `branches.proposeQuestionResolution`, `branches.confirmQuestionResolution`, `documents.addQuestion`, `documents.replyQuestion`, `branches.create`, `branches.checkout`, `branches.rebase`, `branches.rebaseFromMain`, `branches.mergeInto`, `branches.proposeMerge`, `branches.approveMerge`, `branches.reverseMerge`, `branches.close`, `branches.reopen`, `branches.ownRevisions`, `branches.undo`, `branches.discardChanges`, `branches.setApprovals`, `branches.approvals`, `branches.setReviewRules`, `branches.reviewRules`
 
 ## Path of travel past furniture
 

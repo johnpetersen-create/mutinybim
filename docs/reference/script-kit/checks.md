@@ -34,17 +34,19 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`checks.confirmFloorFinishExclusion`](#checksconfirmfloorfinishexclusion): Attach an explicit exclusion or uncovered-strip confirmation bound to the confirmationDigest returned by checks.validateFloorFinishCoverage onto the script's emitted edit batch.
 - [`checks.floorFinishCoverageTargets`](#checksfloorfinishcoveragetargets): List all opted-in floor-finish coverage targets configured on the model (target room/zone, phaseId, finishIds, permanent exclusions, and tolerance).
 - [`checks.servicesIn`](#checksservicesin): What is inside or behind a wall, a floor or a ceiling before anyone cuts or cores it.
+- [`checks.compareScannedServices`](#checkscomparescannedservices): Compare a linked point-cloud scan (#2272) against the modeled hidden services in a cut or core zone (#2281) to show services that are not where the model says.
 - [`checks.servicesInLayoutPoints`](#checksservicesinlayoutpoints): Convert the hidden services found by checks.servicesIn in a wall, wall opening, floor slab, floor opening, ceiling plenum or 3D box into field stakeout layout points with model coordinates and `#2277` survey site coordinates (northing, easting, elevation in the saved projected CRS unit), ready for documents.exportModel in "layout-points-csv", "layout-points-dxf" or "layout-points-landxml".
 - [`checks.insulationPenetration`](#checksinsulationpenetration): Check one selected insulation proxy against one solid of any material.
 - [`checks.insulationFit`](#checksinsulationfit): Check a selected insulation and lining pair over a convex plan outline on the insulation top or underside.
 - [`checks.stairArrival`](#checksstairarrival): Read a native stair by ID.
 - [`checks.stairContinuity`](#checksstaircontinuity): Check both the lower entry (first flight start at z0) and upper exit (last flight exit at z1, accounting for the intentional final rise) of a native straight, L-shape, or U-shape stair against their named horizontal slabs (including authored holes) or explicit exemptions.
+- [`checks.wallSlabContact`](#checkswallslabcontact): Check continuous wall-to-slab support/contact coverage across an explicit station span (`"full"` or `{ from, to }`) for one `(wall, slab)` target or a batch (`requirements`), distinguishing explicitly required contact (`intent: "contact_required"`, default) from ordinary elevation binding (`intent: "elevation_only"`, which reports `status: "not_required"` with informational overhang/opening measurements instead of false-positive failures).
 - [`checks.verificationCoverage`](#checksverificationcoverage): Enumerate per-connection verification coverage (`pass`, `fail`, `unknown`, `not_applicable`) before any finding or severity filtering, so zero findings never silently certifies an unmeasured, unbound, disabled, or unsupported connection.
 - [`checks.partialApplyPlan`](#checkspartialapplyplan): Keep some of a proposal's changes and drop the rest: runs the commands in memory on the working model, then checks the kept changes alone the way the editor's review queue does before applying them. missingDependencies names each kept change that needs a dropped one (a door in a new wall, a tag on a new part, joined pieces of run): keep both or drop both. ok is true only when the reduced change also passes the kernel's validation; same is true when every change is kept.
 - [`checks.blockingInputs`](#checksblockinginputs): Count, per missing input, how many of a run's results it holds back, and name the one to ask for first.
 - [`checks.buildingCode`](#checksbuildingcode): Building-code geometry checks on the whole model (IBC 2021 limits by default, each a typed rule parameter that checks.configureRules changes for the project or firm).
 - [`checks.fallHazards`](#checksfallhazards): A fall-hazard design review of slabs and roofs: walks every outer edge and opening edge, measures the drop to the surface below (the highest floor, roof deck or stair within reach outward, else grade), and finds what stands at the edge (walls, parapets, railings within band of it, stacked from the walking surface up).
-- [`checks.constructability`](#checksconstructability): The details that often turn into RFIs, read-only: the constructability rule set over the whole model, each finding counted once under a category and its level.
+- [`checks.constructability`](#checksconstructability): The details that often turn into RFIs, read-only: the constructability rule set over the whole model, each finding counted once under a category and its level, with an area-weighted risk view (`areaRisk`) reusing `checks.riskReport`'s room and level floor-area bucketing and density math (counts and densities side by side per 1,000 sf in imperial or per 100 m² in metric; `density: null` when floor area is unknown or zero; unlocated findings in an explicit `unlocated` bucket; no composite risk score).
 - [`checks.disciplinesInUse`](#checksdisciplinesinuse): Which disciplines the whole model draws: one row per discipline with at least one element (its id, its words from the discipline registry and the element count), in registry order.
 - [`checks.rules`](#checksrules): Use the water-straight-drop example to check for an elbow below a water main.
 - [`checks.inspectDecision`](#checksinspectdecision): Inspect a hard clash between two local solids on the complete working model (reads.all).
@@ -75,9 +77,9 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`checks.groupedClashReport`](#checksgroupedclashreport): Read-only lint findings on the script's native working model, grouped by rule and level.
 - [`checks.findingLedger`](#checksfindingledger): The finding ledger for some elements, read-only (#2261): each finding about them (clashes checked near them, the model's own sources such as blocking open questions and requirements, and every decision on file that names them), where it stands on this copy (`open`, `accepted_known`, `waived`, `deferred_to_stage`, `override`, `earlier_version` for a decision on an older check version, `lapsed`), who decided, when and why, a `retracted` field when the latest decision took an earlier one back (the finding reads open again), and the questions and determinations it links to: an RFI its decision's reason cites by number or id (whole word), one linked by a typed link to `{ kind: "finding", id }`, and a determination linked to a cited question. `found` is true when a source reported it this run, false when its source was read and didn't, null when its source wasn't read. `sources` picks source ids (`"lint_rule"` is the clash check; an unknown id is refused); `open: true` keeps only those still needing someone.
 - [`checks.feasibility`](#checksfeasibility): Evaluate inherited edit locks and cross-trade checkpoint feasibility for the script's edits against its unedited input snapshot (#886).
-- [`checks.riskReport`](#checksriskreport): Where the design is weakest, read-only: every finding from the chosen sources (`"clashes"`, `"ruleset:documents"` or another lint rule set, `"questions:open"`) put once in the room or space it is in, else its level (`bucket: "level"` for levels only), with counts by source and by category (rule id or question type), floor area, density per 1,000 sf (or per 100 m² in metric) and the elements named.
+- [`checks.riskReport`](#checksriskreport): Where the design is weakest, read-only: every finding from the chosen sources (`"clashes"`, `"ruleset:documents"`, `"ruleset:constructability"`, or another lint rule set, `"questions:open"`) put once in the room or space it is in, else its level (`bucket: "level"` for levels only), with counts by source and by category (rule id or question type), floor area, density per 1,000 sf (or per 100 m² in metric) and the elements named.
 - [`checks.riskTrend`](#checksrisktrend): How design risk moves across milestones or saved versions, read-only: compares ordered `RiskReport` snapshots using the exact same `checks.riskReport` bucketing engine.
-- [`checks.compareOptions`](#checkscompareoptions): Design options side by side, read-only: the model as it stands (`baseline`) and one to four `ScenarioOverlay` options on energy, quantities, first cost, embodied carbon and annual maintenance, all from one model revision (`basis.revision`, plus a sha384 per option).
+- [`checks.compareOptions`](#checkscompareoptions): Design options side by side, read-only: the model as it stands (`baseline`) and one to four alternatives—either `ScenarioOverlay` options (`options`), design options stored as `option` lineage copies (`optionCopies`, with `role: "option"` via `reads.optionCopies: true | [idOrName, ...]`), or a mix of both—evaluated on energy, quantities, first cost, embodied carbon and annual maintenance from one model revision (`basis.revision`, `basis.overlayDigests`, and `basis.optionCopyRevisions`).
 
 ## checks.sprinklered
 
@@ -1436,6 +1438,47 @@ export default defineScript({
 
 </details>
 
+## checks.compareScannedServices
+
+Compare a linked point-cloud scan (#2272) against the modeled hidden services in a cut or core zone (#2281) to show services that are not where the model says. Pass `{ zone, scan, tolerance?, searchRadius?, minPoints? }`: `zone` takes the same wall, opening, floor, ceiling, or box spec as `checks.servicesIn`; `scan` is a linked point-cloud id from `building.scanLinks`; `tolerance` (default 1 in. / 25.4 mm) sets how close scan points must lie to a modeled service body to confirm it; `searchRadius` (default 300 mm, must be >= tolerance) searches for shifted/relocated runs; `minPoints` (default 5) filters stray noise points. Each modeled service is classified honestly as `confirmed` (with `pointCount`, `meanDeviation`, `maxDeviation`, `offset`), `shifted` (with `shiftDistance`, `offset`, `scannedCenter`, and a warning that the scanned service is not where the model says), or `unverified` (when fewer than `minPoints` scan points reach it — never assuming a concealed service is absent). Remaining dense scan clusters inside the cut/core zone (excluding host wall, floor, and ceiling face planes) are reported in `unmodeled` as possible unmodeled services. Preserves `notChecked` and the field-safety note. Strictly read-only. Requires `reads: { all: true, pointClouds: true }`.
+
+```ts
+compareScannedServices(ctx: ScriptContext, spec: CompareScannedServicesSpec): CompareScannedServicesResult
+```
+
+Topics: compare scanned services, scan comparison, point cloud, hidden services, shifted pipe, shifted duct, relocated service, unmodeled service, unverified service, as-built scan, before cutting, before coring, services in scan, point cloud deviation, servicesIn
+
+Search phrases: compare point cloud scan against hidden services, services not where the model says, shifted pipe from point cloud, unmodeled service in scan
+
+<details><summary>Example script</summary>
+
+```ts
+import { building, checks, defineScript, units } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { all: true, pointClouds: true },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Compare a linked point-cloud scan against modeled hidden services in a cut zone." });
+    const [scan] = building.scanLinks(ctx);
+    if (!scan) {
+      ctx.report("Scan comparison", "No linked point cloud on this model.");
+      return;
+    }
+    const cmp = checks.compareScannedServices(ctx, {
+      zone: { wall: "w-l1-wet", face: "left", region: { from: units.ft(1), to: units.ft(9), bottom: units.ft(0), top: units.ft(8) } },
+      scan: scan.link,
+      tolerance: units.mm(25),
+      searchRadius: units.mm(300),
+      minPoints: 5,
+    });
+    ctx.report("Scan comparison", { counts: cmp.counts, services: cmp.services, unmodeled: cmp.unmodeled, note: cmp.note });
+  },
+});
+```
+
+</details>
+
 ## checks.servicesInLayoutPoints
 
 Convert the hidden services found by checks.servicesIn in a wall, wall opening, floor slab, floor opening, ceiling plenum or 3D box into field stakeout layout points with model coordinates and `#2277` survey site coordinates (northing, easting, elevation in the saved projected CRS unit), ready for documents.exportModel in "layout-points-csv", "layout-points-dxf" or "layout-points-landxml". Each point carries a unique, stable total-station name (honouring stored layout.point_name or part mark/id, optionally prefixed via prefix), a short code (pipe, duct, conduit, cable_tray, electrical_part, plumbing_part, hvac_part, fire_part, service, or cut_zone), crossing center coordinates (plus run entry -S and exit -E points when endpoints: true, and cut-zone center/bounds when includeZoneBounds: true), and full field metadata (elementId, trade, system, carries, size, depthFromFace, clearFromFace, inCut, linked, circuits). Refuses partial reads (needs reads: { all: true }), never guesses site coordinates without a saved survey basis (site: null + basisProblem, and exportModel refuses), preserves notChecked and skipped so unread services are never hidden, and carries the safety note that modeled circuits may be live and must be confirmed on site before cutting or coring. Read only.
@@ -1711,6 +1754,44 @@ export default defineScript({
       ctx.note({ publicNote: "Verified stair entry and exit landing continuity and verification coverage before and after a 50 mm upper gap." });
     }
     ctx.label("Verify stair entry and exit landing continuity with verification coverage");
+  },
+});
+```
+
+</details>
+
+## checks.wallSlabContact
+
+Check continuous wall-to-slab support/contact coverage across an explicit station span (`"full"` or `{ from, to }`) for one `(wall, slab)` target or a batch (`requirements`), distinguishing explicitly required contact (`intent: "contact_required"`, default) from ordinary elevation binding (`intent: "elevation_only"`, which reports `status: "not_required"` with informational overhang/opening measurements instead of false-positive failures). Evaluates slab outer edges (`beyond_edge`), authored slab openings (`over_opening`), and vertical clearance against `tolerance` (`vertical_gap`, default 1/2 in.) for either wall `"base"` or `"top"`. Returns exact unsupported intervals (`startMm`, `endMm`, `lengthMm`, `kind`, `maxGapMm`, display-unit `summary`), `requiredLengthMm`, `supportedLengthMm`, `unsupportedLengthMm`, `coverageRatio`, witnesses with coordinates/stations/gaps formatted in model display units, and fail-closed `status: "not_verified"` on missing elements/levels, sloped slabs, invalid rings, or hosted slab cutters. Strictly read-only. Declare `reads: { levels: true, kinds: ["wall", "slab"] }` (or `{ all: true }` when slab cutters are registered).
+
+```ts
+wallSlabContact(ctx: ScriptContext, spec: WallSlabContactSpec): WallSlabContactReport
+```
+
+Topics: wall slab contact, wall-slab contact, contact span, support span, wall overhang, beyond edge, over opening, vertical gap, elevation binding, elevation_only, contact_required, coverage ratio, unsupported span, bearing span, wall base support, slab opening, slab edge
+
+Search phrases: wall slab contact span, wall slab overhang gap, required contact span vs elevation binding, wall over slab opening
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["wall", "slab"] },
+  parameters: {},
+  run(ctx) {
+    const slab = building.floor(ctx, { level: "L1", points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(20), y: units.ft(0) }, { x: units.ft(20), y: units.ft(14) }, { x: units.ft(0), y: units.ft(14) }], thickness: units.in(8) });
+    const supported = building.wall(ctx, { level: "L1", from: { x: units.ft(2), y: units.ft(2) }, to: { x: units.ft(18), y: units.ft(2) }, thickness: units.in(6), height: units.ft(10), base: "slab below" });
+    const wing = building.wall(ctx, { level: "L1", from: { x: units.ft(2), y: units.ft(10) }, to: { x: units.ft(24), y: units.ft(10) }, thickness: units.in(6), height: units.ft(10) });
+    const report = checks.wallSlabContact(ctx, {
+      requirements: [
+        { wall: supported, slab, span: "full", intent: "contact_required" },
+        { wall: wing, slab, span: { from: units.ft(0), to: units.ft(18) }, intent: "contact_required" },
+        { wall: wing, slab, span: "full", intent: "elevation_only" },
+      ],
+    });
+    ctx.report("Wall-slab contact coverage", report);
   },
 });
 ```
@@ -2157,15 +2238,15 @@ export default defineScript({
 
 ## checks.constructability
 
-The details that often turn into RFIs, read-only: the constructability rule set over the whole model, each finding counted once under a category and its level. Categories, in order: gap at structure (wall-top-structure-gap, wall-junction-coverage, wall-junction-clearance, wall-top-slab-clearance, wall-floor-junction-clearance), through the shell (ceiling-through-roof), opening conflict (slab-opening-invalid), no service clearance (clearance-intrusion, dedicated-space-intrusion, saved-operation-blocked), blocked door (architecture.door_clearance, architecture.exterior_door_landing), unsupported (floating-equipment, no-host, unsupported-run for horizontal runs longer than max_unsupported_span_mm default 3048 mm / 10 ft with no declared supportedRunId via routes.setSupport, and ceiling-no-structure-above for ceiling-mounted or suspended parts with no slab, roof or structural member within max_reach_mm default 3658 mm / 12 ft above), open end (open-run-end) and fall hazard (architecture.fall_hazard). A rule joins the set by naming a category, so an add-on can add one; checks.rules(ctx, { ruleset: "constructability" }) lists the set and its parameters, and checks.configureRules tunes any constructability rule for the firm or project (enabled, severity, stage floors, requireAvailable, params such as max_unsupported_span_mm and max_reach_mm). Pass stage ("author" | "review" | "issue") to apply per-stage severity floors (raise-only). Returns total, byCategory (every category, zero included), byLevel, findings (rule, category, severity, optional severityFrom and setBy when tuned, elementIds, level, message, at in feet; category order then worst first; maxFindings 0 to 1000, default 200, while the counts cover every finding), rules (each ran, turned off or not run with why), turnedOff, notChecked (elements a rule skipped because the model doesn't say enough, and checks that failed) and unread (solids no rule could measure), so a zero is never a pass. levels (names or ids) keeps those levels, with zero rows, and counts the rest in outside; categories and minSeverity narrow the list and counts. An empty levels or categories list, an unknown level or category, an unknown stage and an unknown option are refused. Turn one finding into a question with documents.addQuestion(ctx, { text, elementIds: finding.elementIds }). Needs reads: { all: true }. Coordination and buildability findings, not a code check.
+The details that often turn into RFIs, read-only: the constructability rule set over the whole model, each finding counted once under a category and its level, with an area-weighted risk view (`areaRisk`) reusing `checks.riskReport`'s room and level floor-area bucketing and density math (counts and densities side by side per 1,000 sf in imperial or per 100 m² in metric; `density: null` when floor area is unknown or zero; unlocated findings in an explicit `unlocated` bucket; no composite risk score). Categories, in order: gap at structure (wall-top-structure-gap, wall-junction-coverage, wall-junction-clearance, wall-top-slab-clearance, wall-floor-junction-clearance), through the shell (ceiling-through-roof), opening conflict (slab-opening-invalid, and floor-opening-no-edge-framing for elevated floor/roof openings over min_opening_span_mm default 300 mm lacking beams, walls or structural framing within edge_tolerance_mm default 250 mm and vertical_reach_mm default 600 mm), no service clearance (clearance-intrusion, dedicated-space-intrusion, saved-operation-blocked), blocked door (architecture.door_clearance, architecture.exterior_door_landing), unsupported (floating-equipment, no-host, unsupported-run for horizontal runs longer than max_unsupported_span_mm default 3048 mm / 10 ft with no declared supportedRunId via routes.setSupport, and ceiling-no-structure-above for ceiling-mounted or suspended parts with no slab, roof or structural member within max_reach_mm default 3658 mm / 12 ft above), open end (open-run-end) and fall hazard (architecture.fall_hazard). A rule joins the set by naming a category, so an add-on can add one; checks.rules(ctx, { ruleset: "constructability" }) lists the set and its parameters, and checks.configureRules tunes any constructability rule for the firm or project (enabled, severity, stage floors, requireAvailable, params such as min_opening_span_mm, edge_tolerance_mm, vertical_reach_mm, max_unsupported_span_mm and max_reach_mm). Pass stage ("author" | "review" | "issue") to apply per-stage severity floors (raise-only), rooms (room or space ids) to filter to specific rooms, and units ("imperial" | "metric") to choose display units for areaRisk. Returns total, byCategory (every category, zero included), byLevel, areaRisk ({ units, areaUnit, densityPer, unitBasis, byLevel, byRoom, unlocated, locatedBy }), findings (rule, category, severity, optional severityFrom and setBy when tuned, elementIds, level, message, at in feet; category order then worst first; maxFindings 0 to 1000, default 200, while the counts cover every finding), rules (each ran, turned off or not run with why), turnedOff, notChecked (elements a rule skipped because the model doesn't say enough, and checks that failed) and unread (solids no rule could measure), so a zero is never a pass. levels (names or ids) and rooms keep those scopes, with zero rows, and count the rest in outside; categories and minSeverity narrow the list and counts. An empty levels, rooms or categories list, an unknown level, room, category, units or stage and an unknown option are refused. Turn one finding into a question with documents.addQuestion(ctx, { text, elementIds: finding.elementIds }). Needs reads: { all: true }. Coordination and buildability findings, not a code check.
 
 ```ts
 constructability(ctx: ScriptContext, spec?: ConstructabilitySpec): ConstructabilityReview
 ```
 
-Topics: constructability, buildability, rfi, rfis, request for information, rfi risk, likely rfis, wall top gap, wall head gap, gap at structure, ceiling through roof, slab opening, service clearance, door clearance, blocked door, unsupported equipment, unsupported run, unsupported-run, max_unsupported_span_mm, hanger spacing, no hanger, ceiling-no-structure-above, no structure above, max_reach_mm, suspended part, open duct end, open pipe end, fall hazard, architecture.fall_hazard, unguarded edge, constructability ruleset, tune constructability, rule set, findings by category, findings by level, coordination review, preconstruction review
+Topics: constructability, buildability, rfi, rfis, request for information, rfi risk, likely rfis, area weighted risk, constructability density, findings per 1000 sf, findings per 100 m2, constructability by room, wall top gap, wall head gap, gap at structure, ceiling through roof, slab opening, floor-opening-no-edge-framing, opening edge framing, unframed opening, slab opening framing, min_opening_span_mm, edge_tolerance_mm, vertical_reach_mm, service clearance, door clearance, blocked door, unsupported equipment, unsupported run, unsupported-run, max_unsupported_span_mm, hanger spacing, no hanger, ceiling-no-structure-above, no structure above, max_reach_mm, suspended part, open duct end, open pipe end, fall hazard, architecture.fall_hazard, unguarded edge, constructability ruleset, tune constructability, rule set, findings by category, findings by level, coordination review, preconstruction review
 
-Search phrases: what is likely to cause an RFI, details that often become RFIs, constructability review by category, unsupported run hanger spacing, ceiling part no structure above, fall hazard lint rule in constructability
+Search phrases: what is likely to cause an RFI, details that often become RFIs, constructability review by category, constructability area weighted risk density, constructability findings per 1000 sf by room, unsupported run hanger spacing, ceiling part no structure above, floor opening with no edge framing, fall hazard lint rule in constructability
 
 <details><summary>Example script</summary>
 
@@ -2216,6 +2297,12 @@ export default defineScript({
 
     const review = checks.constructability(ctx, { levels: [level], maxFindings: 20 });
     ctx.report("Constructability: counts", { total: review.total, byCategory: review.byCategory, byLevel: review.byLevel.map((r) => [r.level, r.total]), outside: review.outside });
+    ctx.report("Constructability: area-weighted density", {
+      unitBasis: review.areaRisk.unitBasis,
+      byLevel: review.areaRisk.byLevel.map((b) => ({ level: b.levelName, total: b.total, area: b.area, density: b.density })),
+      byRoom: review.areaRisk.byRoom.slice(0, 10).map((b) => ({ key: b.key, room: b.roomName ?? null, total: b.total, area: b.area, density: b.density })),
+      unlocated: review.areaRisk.unlocated.total,
+    });
     ctx.report("Constructability: findings", review.findings.map((f) => `${f.category} | ${f.rule} | ${f.elementIds.join(", ")} | ${f.message}`));
     // A zero is only as good as what ran: rules with nothing to check, and elements no rule could judge.
     ctx.report("Constructability: what it could not judge", {
@@ -2314,6 +2401,11 @@ Topics: lint, rules, rule list, lint rules, list rules, check rules, rule severi
 // the check takes the highest roof over the vent. Where only the linked roof's bounds were read, it asks
 // for a look by hand, and it says when linked models were not fully read.
 //
+// With no roof modeled there, a building level above the open end is enough for the same rule to report it.
+//
+// Set `capVent` and the vent ends in a cap: no air reaches the lavatory, nor the two fixtures its drain
+// wet vents, and `unvented-fixture-trap` reports that one vent as an error that names all three.
+//
 // `checks.rules` lists the rule ids; `onlyRules` runs those rules and no others, so the check
 // costs what the venting rules cost, on a model of any size.
 //
@@ -2330,8 +2422,9 @@ export default defineScript({
   parameters: {
     floorDrainArm: { type: "quantity", kind: "length", unit: "ft", label: "Floor drain to the wet-vented branch", default: ft(6), min: ft(2), max: ft(20) },
     ventTop: { type: "quantity", kind: "length", unit: "ft", label: "Top of the lavatory's vent above the floor", default: ft(12), min: ft(8), max: ft(14) },
+    capVent: { type: "boolean", label: "Cap the lavatory's vent (the check then reports it)", default: false },
   },
-  run(ctx, { floorDrainArm, ventTop }) {
+  run(ctx, { floorDrainArm, ventTop, capVent }) {
     const level = building.level(ctx, { name: "Level 1", elevation: ft(0) });
     // Well clear of the Showcase building, on its own systems.
     const X = 200000;
@@ -2355,7 +2448,7 @@ export default defineScript({
     // well over 6 in. above its rim (IPC 905.4), then across and up to an open end above the roof over it. No roof terminal is specified.
     building.roof(ctx, { id: "venting-check-roof", level, points: [at(2, -8), at(7, -8), at(7, -3), at(2, -3)], form: "flat", baseOffset: ft(10) });
     const riser = (yMm: number, height: number) => ({ x: units.mm(units.in_(at(4, -3).x, "mm") - 55), y: units.mm(units.in_(at(4, -3).y, "mm") + yMm), height: ft(height) });
-    routes.along(ctx, { id: "venting-check-lav-vent", level, domain: "pipe", size: routes.pipe(inch(1.5), "pvc"), system: vent, height: ft(7), from: routes.atConnector(lav.id, "v"), points: [riser(205, 7), riser(205 - 914, 7), riser(205 - 914, units.in_(ventTop, "ft"))] });
+    routes.along(ctx, { id: "venting-check-lav-vent", level, domain: "pipe", size: routes.pipe(inch(1.5), "pvc"), system: vent, height: ft(7), from: routes.atConnector(lav.id, "v"), capEnd: capVent, points: [riser(205, 7), riser(205 - 914, 7), riser(205 - 914, units.in_(ventTop, "ft"))] });
 
     // The venting rules by name, and what each one checks.
     const rules = checks.rules(ctx, { search: "IPC 9" }).filter((rule) => rule.pack === "systems" && rule.scope === "system");
@@ -2658,13 +2751,13 @@ export default defineScript({
 
 ## checks.configureRules
 
-Stage a change to the check (lint) rule settings kept in the model: turn a rule off or on (enabled), set its severity (error, warning, info), set per-stage severity floors (stages: { author?, review?, issue? }), require that a rule be able to run (requireAvailable: true emits an error finding with the unavailable reason instead of passing silently), set its declared parameters, and optionally record shared ValueBasis provenance per parameter (paramBasis) for the project (default) or the firm ({ layer: "firm" }). Works for every active rule including the constructability ruleset (e.g. unsupported-run max_unsupported_span_mm, ceiling-no-structure-above max_reach_mm, wall-top-structure-gap min_gap_in / max_gap_in). Stage floors are raise-only (info → warning → error, never lowering a finding's natural or configured severity) and apply when checks run with stage: "author" | "review" | "issue" (omitting stage preserves default behavior). A project can raise a firm's stage floor or add floors on stages the firm left unset, but lowering a stage floor below the firm's floor, disabling a rule with a firm stage floor or requireAvailable: true, or setting requireAvailable: false below firm true is refused in plain words when set. See stage-rule-settings. Layers merge firm, then project, then the session's own settings; the later one wins rule by rule and part by part (changing a parameter value without a new paramBasis drops lower-layer basis so provenance never goes stale). Pass null for a rule to remove that layer's setting, null for a stage/requireAvailable/parameter/paramBasis entry to fall back to the layer below, and replace: true to make these the layer's only settings. When evaluated rules carry paramBasis (stored or via checks.clashReport ruleParamBasis), checks.clashReport surfaces ruleBasis and basisSummary. It is one save_catalog_entry edit: nothing is saved until the person approves the bim_run_script preview with bim_apply_output, it is one undo, and a branch keeps its own until it merges. Only a model manager may change them: the model server refuses anyone else, an agent acting for an editor included, even after approval. Refuses a rule this model doesn't run, a parameter the rule doesn't declare, and an unknown ValueBasis rung or source kind. A stored 'on' undoes a lower layer's 'off'; it never adds a rule to a ruleset that leaves it out.
+Stage a change to the check (lint) rule settings kept in the model: turn a rule off or on (enabled), set its severity (error, warning, info), set per-stage severity floors (stages: { author?, review?, issue? }), require that a rule be able to run (requireAvailable: true emits an error finding with the unavailable reason instead of passing silently), set its declared parameters, and optionally record shared ValueBasis provenance per parameter (paramBasis) for the project (default) or the firm ({ layer: "firm" }). Works for every active rule including the constructability ruleset (e.g. floor-opening-no-edge-framing min_opening_span_mm / edge_tolerance_mm / vertical_reach_mm, unsupported-run max_unsupported_span_mm, ceiling-no-structure-above max_reach_mm, wall-top-structure-gap min_gap_in / max_gap_in). Stage floors are raise-only (info → warning → error, never lowering a finding's natural or configured severity) and apply when checks run with stage: "author" | "review" | "issue" (omitting stage preserves default behavior). A project can raise a firm's stage floor or add floors on stages the firm left unset, but lowering a stage floor below the firm's floor, disabling a rule with a firm stage floor or requireAvailable: true, or setting requireAvailable: false below firm true is refused in plain words when set. See stage-rule-settings. Layers merge firm, then project, then the session's own settings; the later one wins rule by rule and part by part (changing a parameter value without a new paramBasis drops lower-layer basis so provenance never goes stale). Pass null for a rule to remove that layer's setting, null for a stage/requireAvailable/parameter/paramBasis entry to fall back to the layer below, and replace: true to make these the layer's only settings. When evaluated rules carry paramBasis (stored or via checks.clashReport ruleParamBasis), checks.clashReport surfaces ruleBasis and basisSummary. It is one save_catalog_entry edit: nothing is saved until the person approves the bim_run_script preview with bim_apply_output, it is one undo, and a branch keeps its own until it merges. Only a model manager may change them: the model server refuses anyone else, an agent acting for an editor included, even after approval. Refuses a rule this model doesn't run, a parameter the rule doesn't declare, and an unknown ValueBasis rung or source kind. A stored 'on' undoes a lower layer's 'off'; it never adds a rule to a ruleset that leaves it out.
 
 ```ts
 configureRules(ctx: ScriptContext, spec: ConfigureRulesSpec): ConfigureRulesResult
 ```
 
-Topics: configure rules, lint settings, rule settings, rule severity, stage floors, stage rule settings, per-stage severity, author review issue, firm floor, cannot lower firm floor, requireAvailable, require available, disable rule, disable clash checks, turn off rule, enable rule, rule parameters, rule overrides, rule_overrides, lint_settings, project standard, firm standard, project lint, stored lint settings, change severity, tune constructability, constructability ruleset, unsupported-run, ceiling-no-structure-above, max_unsupported_span_mm, max_reach_mm
+Topics: configure rules, lint settings, rule settings, rule severity, stage floors, stage rule settings, per-stage severity, author review issue, firm floor, cannot lower firm floor, requireAvailable, require available, disable rule, disable clash checks, turn off rule, enable rule, rule parameters, rule overrides, rule_overrides, lint_settings, project standard, firm standard, project lint, stored lint settings, change severity, tune constructability, constructability ruleset, floor-opening-no-edge-framing, min_opening_span_mm, edge_tolerance_mm, vertical_reach_mm, unsupported-run, ceiling-no-structure-above, max_unsupported_span_mm, max_reach_mm
 
 Search phrases: firm floor per stage author review issue, project cannot lower firm rule floor, requireAvailable check rule unavailable
 
@@ -3578,7 +3671,7 @@ export default defineScript({
 
 ## checks.riskReport
 
-Where the design is weakest, read-only: every finding from the chosen sources (`"clashes"`, `"ruleset:documents"` or another lint rule set, `"questions:open"`) put once in the room or space it is in, else its level (`bucket: "level"` for levels only), with counts by source and by category (rule id or question type), floor area, density per 1,000 sf (or per 100 m² in metric) and the elements named. No score: buckets come most findings first and ranking is the reader's call. A finding is placed by its own point (a clash's location, a question's pin), else the first element it names that is in a room or on a level, else the level it names; one with none of these is `unlocated`. On a level but in no room has no area, so no density. `levels` and `rooms` keep only those (the rest is counted in `outside`); `clashes` passes options to each lint source (`level`, `ids`, `types`, `onlyRules`). Draw the result on a plan with `drafting.region` (see the design-risk-report example). Pass `changes` to see where recent changes landed beside the findings: what `cost.versionDelta` returns (the measured elements that changed between two saved versions), or `{ label, elementIds }`. Each bucket then has `changed` and `changedIds`, a bucket may hold changes and no findings, and `changes` counts the elements located, unlocated and removed since (`notRead` instead of removed on a partial read: use `reads.all` to tell a removed element from one the script didn't read; see the design-risk-changes example). Read levels, rooms or spaces, questions and what the clash check reads.
+Where the design is weakest, read-only: every finding from the chosen sources (`"clashes"`, `"ruleset:documents"`, `"ruleset:constructability"`, or another lint rule set, `"questions:open"`) put once in the room or space it is in, else its level (`bucket: "level"` for levels only), with counts by source and by category (rule id or question type), floor area, density per 1,000 sf (or per 100 m² in metric) and the elements named. No score: buckets come most findings first and ranking is the reader's call. A finding is placed by its own point (a clash's location, a question's pin), else the first element it names that is in a room or on a level, else the level it names; one with none of these is `unlocated`. On a level but in no room has no area, so no density. `levels` and `rooms` keep only those (the rest is counted in `outside`); `clashes` passes options to each lint source (`level`, `ids`, `types`, `onlyRules`). Draw the result on a plan with `drafting.region` (see the design-risk-report example). Pass `changes` to see where recent changes landed beside the findings: what `cost.versionDelta` returns (the measured elements that changed between two saved versions), or `{ label, elementIds }`. Each bucket then has `changed` and `changedIds`, a bucket may hold changes and no findings, and `changes` counts the elements located, unlocated and removed since (`notRead` instead of removed on a partial read: use `reads.all` to tell a removed element from one the script didn't read; see the design-risk-changes example). Read levels, rooms or spaces, questions and what the clash check reads.
 
 ```ts
 riskReport(ctx: ScriptContext, spec?: RiskReportSpec): RiskReport
@@ -3645,15 +3738,15 @@ export default defineScript({
 
 ## checks.compareOptions
 
-Design options side by side, read-only: the model as it stands (`baseline`) and one to four `ScenarioOverlay` options on energy, quantities, first cost, embodied carbon and annual maintenance, all from one model revision (`basis.revision`, plus a sha384 per option). Energy is `thermal.compareScenarios`, value for value (EUI, annual kWh, tariff cost, peaks, envelope UA); quantities are the quantity changes against the baseline; cost prices the baseline and each option's forked model with your own `CostSourceDef` (`cost: { source }`, never stored); embodied carbon applies your own attributed `carbon: { source }` factor set (never stored) across layered materials (`materialId` via layer areas, solid volumes, and `densityKgPerM3`) or QTO takeoff lines (`typeId` / `classId` / `classification` + `measure`), reporting `totalKgCo2e`, `totalTCo2e`, deltas, `coverage` (`complete` | `partial` | `unfactored`), `missingCount`, and `unfactored` items; maintenance reads handover fields (`expectedLifeYears` and `maintenance` tasks from `parts.setAssetCare`) and optional caller-supplied `maintenance: { currency, rates }` (never stored: `costPerOccurrenceMinor`, `annualCostMinor`, or `replacementCostMinor` annualized by modeled `expectedLifeYears`), reporting annual maintenance cost (or honest `schedule_only` task events and replacement cycles when only handover data is present), deltas and coverage gaps. A metric that can't run for a row is in `notCompared` with the reason, never a zero: missing book/factors/rates, missing density or `expectedLifeYears`, unreadable layer geometry, or an option that moves elements onto unpriced/unfactored/unrated types. Passing `carbon` or `maintenance` automatically includes that metric when `metrics` is omitted. `rankedBy` is per metric (`energy`, `cost`, `carbon`, `maintenance`), lowest first; there is no blended score. For comparing two room layout parameter sets alongside model options, see example `assistant-layout-compare`. Needs a complete read (`reads: { all: true }`).
+Design options side by side, read-only: the model as it stands (`baseline`) and one to four alternatives—either `ScenarioOverlay` options (`options`), design options stored as `option` lineage copies (`optionCopies`, with `role: "option"` via `reads.optionCopies: true | [idOrName, ...]`), or a mix of both—evaluated on energy, quantities, first cost, embodied carbon and annual maintenance from one model revision (`basis.revision`, `basis.overlayDigests`, and `basis.optionCopyRevisions`). Each row carries `sourceKind` (`"baseline" | "overlay" | "branch" | "option_copy"`) and `provenance` (`modelId`, `lineageId`, `lineageRole`, `parentModelId`, `baseRevision`, `headRevision`, `label`). Option copies are read through the caller's authorized host reader (private notes stripped fail-closed); missing, unauthorized, non-`option` role (e.g. `proposal` or `private_option`), wrong-parent, closed, or stale-base copies are refused fail-closed. Energy is `thermal.compareScenarios`, value for value (EUI, annual kWh, tariff cost, peaks, envelope UA); quantities are the quantity changes against the baseline; cost prices the baseline and each option's model with your own `CostSourceDef` (`cost: { source }`, never stored); embodied carbon applies your own attributed `carbon: { source }` factor set (never stored) across layered materials or QTO takeoff lines; maintenance reads handover fields (`expectedLifeYears` and `maintenance` tasks from `parts.setAssetCare`) and optional caller-supplied `maintenance: { currency, rates }` (never stored). A metric that can't run for a row is in `notCompared` with the reason, never a zero. Passing `carbon` or `maintenance` automatically includes that metric when `metrics` is omitted. `rankedBy` is per metric (`energy`, `cost`, `carbon`, `maintenance`), lowest first; there is no blended score. For comparing two room layout parameter sets alongside model options, see example `assistant-layout-compare`. Needs a complete read (`reads: { all: true }`, plus `optionCopies: true | [...]` when reading option copies).
 
 ```ts
 compareOptions(ctx: ScriptContext, spec: CompareOptionsSpec): DesignOptionComparison
 ```
 
-Topics: design options, compare options, compare two layouts, layout comparison, options side by side, alternatives, value engineering, energy vs cost, first cost, annual energy cost, EUI, triple glazing, heat pump, scenario overlay, not compared, embodied carbon, kgCO2e, tCO2e, carbon factors, EPD, A1-A3, maintenance, annual maintenance cost, handover maintenance, expected life, replacement reserve, service life, O&M, no blended score
+Topics: design options, compare options, option copies, option copy, lineage option copy, role option, reads.optionCopies, compare two layouts, layout comparison, options side by side, alternatives, value engineering, energy vs cost, first cost, annual energy cost, EUI, triple glazing, heat pump, scenario overlay, not compared, embodied carbon, kgCO2e, tCO2e, carbon factors, EPD, A1-A3, maintenance, annual maintenance cost, handover maintenance, expected life, replacement reserve, service life, O&M, no blended score
 
-Search phrases: compare two layouts, compare layout options, compare two design options side by side, compare layout parameter sets
+Search phrases: compare two layouts, compare layout options, compare two design options side by side, compare layout parameter sets, compare option copies, compare design option copies
 
 <details><summary>Example script</summary>
 

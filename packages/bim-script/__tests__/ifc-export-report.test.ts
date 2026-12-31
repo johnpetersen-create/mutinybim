@@ -15,9 +15,9 @@ import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
 import "@permitzip/bim-ifc";
 import { DEFAULT_SETTINGS, executeCommand, projectModelForAudience, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { exportTo } from "@permitzip/bim-kernel/formats";
-import { SERVER_FEATURES } from "@permitzip/bim-sync";
-import { building, defineScript, ifc, runScript, sliceModel, units, type IfcExportReportRead, type ScriptContext } from "../src";
-import { IFC_APPROXIMATION_KINDS, IFC_EXPORT_APPROXIMATED_SHOWCASE_TABLE, IFC_EXPORT_COVERAGE_CLASSES, IFC_EXPORT_COVERAGE_SHOWCASE_SHEET, IFC_EXPORT_COVERAGE_SHOWCASE_TABLE, coverageShare, showcaseIfcExportApproximatedRows, showcaseIfcExportCoverageRows } from "../../bim-first-party/src/seed/showcase-ifc-export-coverage";
+import { PROTOCOL_FEATURES, serverProtocol } from "@permitzip/bim-sync";
+import { building, defineScript, documents, ifc, runScript, schedule, sliceModel, units, type IfcExportReportRead, type ScriptContext } from "../src";
+import { IFC_APPROXIMATION_KINDS, IFC_EXPORT_APPROXIMATED_SHOWCASE_TABLE, IFC_EXPORT_COVERAGE_CLASSES, IFC_EXPORT_COVERAGE_SHOWCASE_SHEET, IFC_EXPORT_COVERAGE_SHOWCASE_TABLE, IFC_QTO_CHECK_CLASSES, coverageShare, showcaseIfcExportApproximatedRows, showcaseIfcExportCoverageRows } from "../../bim-first-party/src/seed/showcase-ifc-export-coverage";
 import { RECORDED_IFC_EXPORT_COVERAGE } from "../../bim-first-party/src/seed/showcase-ifc-export-coverage.recorded";
 
 installFirstPartyAddOns();
@@ -25,10 +25,12 @@ const { ft, in: inch } = units;
 const RECORDING = join(__dirname, "../../bim-first-party/src/seed/showcase-ifc-export-coverage.recorded.ts");
 const empty = (): ModelState => ({ modelId: "ifc-export-report", revision: 0 as Revision, elements: {}, connections: [], settings: DEFAULT_SETTINGS });
 
+const FEATURES = [...new Set([...Object.values(PROTOCOL_FEATURES), ...serverProtocol().features])];
+
 async function run(model: ModelState, body: (ctx: ScriptContext) => void, slice?: { complete?: boolean; areaOnly?: boolean }) {
   // A read-only script must say something, so each run reports once.
   const script = defineScript({ kind: "layout", reads: { all: true }, parameters: {}, run(ctx) { body(ctx); ctx.report("read", "done"); ctx.label("Read the IFC export report"); } });
-  const full = sliceModel(model, script.manifest.reads, [], SERVER_FEATURES, {}, slice?.areaOnly ? { areaOnly: true } : undefined);
+  const full = sliceModel(model, script.manifest.reads, [], FEATURES, {}, slice?.areaOnly ? { areaOnly: true } : undefined);
   // A slice that isn't the whole model carries no `complete` mark.
   const given = slice?.complete === false ? (Object.fromEntries(Object.entries(full).filter(([key]) => key !== "complete")) as typeof full) : full;
   return runScript(script, { slice: given, values: {}, scriptHash: "sha256:ifc-export-report" });
@@ -92,6 +94,50 @@ it("refuses a read that doesn't bring the whole model, and says what to read", a
   await expect(run(empty(), (ctx) => { ifc.exportReport(ctx); }, { areaOnly: true })).rejects.toThrow(/without a level or zone/);
 });
 
+it("supports include4d and schema: IFC4 options in ifc.exportReport and documents.exportModel (#2306)", async () => {
+  let report4x3: IfcExportReportRead | undefined;
+  let reportIfc4: IfcExportReportRead | undefined;
+  const out = await run(empty(), (ctx) => {
+    const level = building.level(ctx, { name: "Level 1", elevation: ft(0) });
+    const w = building.wall(ctx, { level, from: { x: ft(0), y: ft(0) }, to: { x: ft(20), y: ft(0) }, thickness: inch(8), height: ft(10) });
+    const s1 = schedule.addStage(ctx, {
+      id: "st-1",
+      name: "Walls",
+      order: 1,
+      plannedStart: "2027-01-04",
+      plannedFinish: "2027-01-20",
+      baselineStart: "2027-01-01",
+      baselineFinish: "2027-01-18",
+      percentComplete: 50,
+    });
+    schedule.assignElements(ctx, s1, [w]);
+    report4x3 = ifc.exportReport(ctx, { include4d: true });
+    reportIfc4 = ifc.exportReport(ctx, { schema: "IFC4", include4d: true });
+    documents.exportModel(ctx, { format: "ifc", schema: "IFC4", include4d: true, fileName: "rv-4d.ifc" });
+    documents.exportModel(ctx, { format: "ifc", scope: { elements: [w] }, include4d: true, fileName: "sel-4d.ifc" });
+  });
+  expect(report4x3?.schema).toBe("IFC4X3_ADD2");
+  expect(report4x3?.counts).toMatchObject({ workSchedules: 2, tasks: 2, baselineTasks: 1, taskAssignments: 1 });
+  expect(report4x3?.byEntity).toMatchObject({ IfcWorkSchedule: 2, IfcTask: 2, IfcRelAssignsToProcess: 1 });
+  expect(reportIfc4?.schema).toBe("IFC4");
+  expect(reportIfc4?.counts).toMatchObject({ workSchedules: 2, tasks: 2, baselineTasks: 1, taskAssignments: 1 });
+  expect(reportIfc4?.byEntity).toMatchObject({ IfcWorkSchedule: 2, IfcTask: 2, IfcRelAssignsToProcess: 1 });
+  if (out.kind !== "edits") throw new Error(`Expected edits output, got ${out.kind}`);
+  expect(out.exports).toHaveLength(2);
+  expect(out.exports?.[0]).toMatchObject({ target: "ifc", schema: "IFC4", include4d: true, fileName: "rv-4d.ifc" });
+  expect(out.exports?.[1]).toMatchObject({ target: "ifc", include4d: true, fileName: "sel-4d.ifc" });
+
+  // Non-IFC targets and IFC4 + elements/view scope still refuse include4d.
+  await expect(run(empty(), (ctx) => {
+    documents.exportModel(ctx, { format: "glb", include4d: true });
+  })).rejects.toThrow(/include4d/);
+  await expect(run(empty(), (ctx) => {
+    const level = building.level(ctx, { name: "Level 1", elevation: ft(0) });
+    const w = building.wall(ctx, { level, from: { x: ft(0), y: ft(0) }, to: { x: ft(20), y: ft(0) }, thickness: inch(8), height: ft(10) });
+    documents.exportModel(ctx, { format: "ifc", schema: "IFC4", scope: { elements: [w] }, include4d: true });
+  })).rejects.toThrow(/IFC4 requires the whole model or one level/);
+});
+
 test("G-932 shows the coverage ifc.exportReport reads on the Showcase, and the read agrees with an export", async () => {
   const model = createShowcaseDemoModel("showcase-demo");
   expect(model.elements[IFC_EXPORT_COVERAGE_SHOWCASE_SHEET]?.kind).toBe("sheet");
@@ -151,7 +197,14 @@ test("G-932 shows the coverage ifc.exportReport reads on the Showcase, and the r
   // The revision is where the recording was made; any Showcase edit moves it, so it isn't compared.
   expect(RECORDED_IFC_EXPORT_COVERAGE.revision).toBeGreaterThan(0);
   const view = model.elements[IFC_EXPORT_COVERAGE_SHOWCASE_TABLE] as { props?: { scheduleV2?: { source?: { rows?: unknown } } } } | undefined;
-  expect(view?.props?.scheduleV2?.source?.rows).toEqual(showcaseIfcExportCoverageRows());
+  const sheetRows = showcaseIfcExportCoverageRows();
+  expect(view?.props?.scheduleV2?.source?.rows).toEqual(sheetRows);
+  for (const ifcClass of IFC_QTO_CHECK_CLASSES) {
+    const cov = report.coverage[ifcClass];
+    const sheetRow = sheetRows.find((r) => r.ifcClass === ifcClass);
+    expect(cov).toBeDefined();
+    expect(sheetRow?.qtoCheck).toBe(cov && cov.withQuantitySet >= cov.elements ? "PASS" : "FAIL — missing Qto");
+  }
   const second = model.elements[IFC_EXPORT_APPROXIMATED_SHOWCASE_TABLE] as { props?: { scheduleV2?: { source?: { rows?: unknown } } } } | undefined;
   expect(second?.props?.scheduleV2?.source?.rows).toEqual(showcaseIfcExportApproximatedRows());
 }, 300_000);

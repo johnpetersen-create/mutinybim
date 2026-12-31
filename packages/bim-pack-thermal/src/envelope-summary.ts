@@ -38,6 +38,7 @@ import {
   DEFAULT_HEATING_SETPOINT_C,
   DEFAULT_HEATING_SIZING_FACTOR,
   DEFAULT_ROOF_R_SI,
+  DEFAULT_SITE_COORDINATES,
   DEFAULT_WINDOW_SHGC,
   DEFAULT_WINDOW_U_SI,
   EPJSON_VERSION,
@@ -373,7 +374,7 @@ export interface ThermalSimulationBasisSummary {
   readonly climateZoneSource: SiteClimateSource;
   /** Set when the zone wasn't stated, or the site's own weather station is far away or can't be placed: show it beside every limit and load. */
   readonly climateZoneWarning?: string;
-  /** True when `latitudeDeg`/`longitudeDeg` are placeholders because the site has no location. */
+  /** True when `latitudeDeg`/`longitudeDeg` are `DEFAULT_SITE_COORDINATES` because the site has no location. */
   readonly locationAssumed: boolean;
   /** The code basis and limits `compliance` was checked against. */
   readonly codeLimits: EnvelopeCodeLimitSet;
@@ -1565,8 +1566,8 @@ export function extractThermalEnvelopeAndAssumptions(
 
   const simulationBasis: ThermalSimulationBasisSummary = {
     siteLabel: site.location?.label ?? site.climate?.stationName ?? "Site Location",
-    latitudeDeg: roundN(site.location?.latitudeDeg ?? 37.54, 4),
-    longitudeDeg: roundN(site.location?.longitudeDeg ?? -77.43, 4),
+    latitudeDeg: roundN(site.location?.latitudeDeg ?? DEFAULT_SITE_COORDINATES.latitudeDeg, 4),
+    longitudeDeg: roundN(site.location?.longitudeDeg ?? DEFAULT_SITE_COORDINATES.longitudeDeg, 4),
     locationAssumed: !site.location,
     elevationFt: reportValue(((site.location?.elevationMm ?? 0) / 1000) * M_TO_FT, 0),
     barometricPressureKPa: reportValue(barometricPa / 1000, 2),

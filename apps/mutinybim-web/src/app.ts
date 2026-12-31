@@ -69,7 +69,7 @@ import {
 } from "@permitzip/bim-pack-thermal";
 import { previewPart } from "@permitzip/bim-script-runner";
 import { LocalScriptRunner } from "@permitzip/bim-script-runner/local";
-import { presenceSender, principalForAgentKey, readClientMessage, type ClientMessage, type HubConnection } from "@permitzip/bim-sync";
+import { presenceSender, principalForAgentKey, readClientMessage, type ClientMessage, type ConnectionPrincipal, type HubConnection } from "@permitzip/bim-sync";
 import { createEditorDemo, type EditorDemo } from "../../../packages/bim-editor/demo/server";
 import { PlanCutFailure } from "./ifc-plan-backgrounds";
 import { VIEW_ONLY_PROPOSE_REFUSAL, WebProposals, webProposalPreviewSchema, webProposalStartSchema, webProposalStopSchema, type WebLinkedReader } from "./ifc-proposals";
@@ -4204,7 +4204,8 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
     readonly modelId: string;
     readonly userId: string;
     readonly access: ModelAccess;
-    readonly canWrite: boolean;
+    canWrite: boolean;
+    principal: ConnectionPrincipal;
     readonly auth: ConnectionAuth;
     active: boolean;
     readonly endpoint: ModelEndpoint;
@@ -4296,13 +4297,37 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
     return rows.sort((a, b) => people(b) - people(a) || b.changed.localeCompare(a.changed));
   }
 
+  /**
+   * Reconcile a live branch connection against fresh copy admission.
+   * Keeps the socket open only when membership and read access still hold and either
+   * write rights are unchanged or the branch itself ended (merged/closed), downgrading
+   * the server principal to read-only in place so stale write rights never persist.
+   */
+  function reconcileCopyAdmission(entry: LiveModelConnection, copy: Awaited<ReturnType<WebModels["copyAdmission"]>>): boolean {
+    if (!entry.active || !copy) return false;
+    if (copy.canWrite === entry.canWrite) {
+      if (entry.hub.setPrincipal) {
+        entry.principal = { ...entry.principal, lineage: copy.lineage };
+        entry.hub.setPrincipal(entry.connectionId, entry.principal);
+      }
+      return true;
+    }
+    if (!copy.canWrite && entry.canWrite && copy.state !== "open" && entry.hub.setPrincipal) {
+      entry.canWrite = false;
+      entry.principal = { ...entry.principal, canWrite: false, lineage: copy.lineage };
+      entry.hub.setPrincipal(entry.connectionId, entry.principal);
+      return true;
+    }
+    return false;
+  }
+
   /** A copy grant changes only the live connections whose copy access changed. */
   async function refreshCopyAccess(modelId: string, userId: string): Promise<void> {
     await Promise.all([...(live.get(modelId) ?? [])].filter((entry) => entry.userId === userId && entry.modelId !== modelId)
       .map(async (entry) => {
         try {
           const next = await models.copyAdmission(modelId, entry.modelId, userId, entry.access !== "view");
-          if (next?.canWrite !== entry.canWrite) closeChanged(entry);
+          if (!reconcileCopyAdmission(entry, next)) closeChanged(entry);
         } catch (error) {
           closeChanged(entry);
           throw error;
@@ -4403,7 +4428,7 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
         if (binding.active && access?.access === binding.access) {
           if (binding.modelId === binding.base) return true;
           const copy = await models.copyAdmission(binding.base, binding.modelId, person.id, access.access !== "view");
-          if (binding.active && copy?.canWrite === binding.canWrite) return true;
+          if (reconcileCopyAdmission(binding, copy)) return true;
         }
       } catch (err) {
         closeChanged(binding);
@@ -4476,7 +4501,21 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
           if (!admitted) return deny("That branch was closed or no longer exists. Switch back to Main.");
           const hub = await models.hubFor(base, requested);
           if (!hub) return deny("That branch was closed or no longer exists. Switch back to Main.");
-          entry = { connectionId:conn.id, base, modelId: requested, userId: person.id, access: found.access, canWrite: admitted.canWrite, auth, active: true, endpoint, hub };
+          const verifiedNoteAccountId = requested === base && (resolvedActorId === person.id || parseAgentSubject(resolvedActorId)?.personSubject === person.id) ? person.id : undefined;
+          const principal: ConnectionPrincipal = {
+            actorId: resolvedActorId,
+            fileAccountId: person.id,
+            actorKind: resolvedActorKind,
+            displayName: person.display_name,
+            ...(canonicalActor ? { canonicalActor } : {}),
+            canWrite: admitted.canWrite,
+            canManage: found.access === "owner",
+            ...(found.access === "owner" ? {} : { privateNotesHidden: true }),
+            reportWriteAccess: true,
+            lineage: admitted.lineage,
+            ...(verifiedNoteAccountId ? { verifiedNoteAccountId } : {}),
+          };
+          entry = { base, modelId: requested, userId: person.id, access: found.access, canWrite: admitted.canWrite, connectionId: conn.id, principal, auth, active: true, endpoint, hub };
           const set = live.get(base) ?? new Set();
           set.add(entry);
           live.set(base, set);
@@ -4488,20 +4527,7 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
           }
           joined = hub;
           onJoined?.();
-          const verifiedNoteAccountId = requested === base && (resolvedActorId === person.id || parseAgentSubject(resolvedActorId)?.personSubject === person.id) ? person.id : undefined;
-          joined.join(conn, {
-            actorId: resolvedActorId,
-            fileAccountId: person.id,
-            actorKind: resolvedActorKind,
-            displayName: person.display_name,
-            ...(canonicalActor ? { canonicalActor } : {}),
-            canWrite: admitted.canWrite,
-            canManage: found.access === "owner",
-            ...(seesPrivateNotes() ? {} : { privateNotesHidden: true }),
-            reportWriteAccess: true,
-            lineage: admitted.lineage,
-            ...(verifiedNoteAccountId ? { verifiedNoteAccountId } : {}),
-          });
+          joined.join(conn, entry.principal);
         } else if (entry) {
           const message = readClientMessage(raw);
           if (message.ok && !routine(message.message) && !(await current(entry))) return;

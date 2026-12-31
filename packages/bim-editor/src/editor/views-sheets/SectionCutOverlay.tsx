@@ -163,6 +163,8 @@ export function SectionCutOverlay({ viewer, elevationMm, drawing, kind = 'sectio
         onPointerMove={onPointerMove}
         onPointerUp={endDrag}
         onPointerCancel={endDrag}
+        // With text selected, the browser would drag that text and cancel the grip.
+        onDragStart={(e) => e.preventDefault()}
         aria-label={drawing ? 'Drag a cut line for the section' : 'Section marks'}
         data-testid="section-overlay"
       >

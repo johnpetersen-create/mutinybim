@@ -244,6 +244,11 @@ export class AgentSession {
     return this.client.confirmedRevision();
   }
 
+  /** Whether this session may edit the connected copy (undefined when the server didn't report per-copy write access). */
+  canWrite(): boolean | undefined {
+    return this.client.canWrite();
+  }
+
   /** The branch this session is on (null: Main). Approve cards and tool answers name it. */
   branch(): BranchRef | null {
     return this.client.branch();

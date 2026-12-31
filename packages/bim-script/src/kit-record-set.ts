@@ -104,15 +104,17 @@ export interface RecordSetVerifyInput {
   readonly trustedInterimKeys?: readonly P384PublicKey[];
   /** Trusted ML-DSA-87 counter-signing public keys (defaults to `trustedKeys` when omitted). */
   readonly trustedCounterSignKeys?: readonly MlDsa87PublicKey[];
+  /** Optional metrics package or milestone series payload to check against `manifest.metricsReport` when attached. */
+  readonly metricsPayload?: unknown;
 }
 
-const VERIFY_KEYS = new Set(["trustedKeys", "trustedInterimKeys", "trustedCounterSignKeys"]);
+const VERIFY_KEYS = new Set(["trustedKeys", "trustedInterimKeys", "trustedCounterSignKeys", "metricsPayload"]);
 
 /** `documents.verifyRecordSet`: signed, unsigned, broken (with the pages that changed) or unverifiable. Needs no model. */
 export async function verifyRecordSetRead(manifest: unknown, pdfDigests: unknown, envelope: unknown, options: RecordSetVerifyInput = {}): Promise<RecordSetCheck> {
-  if (options === null || typeof options !== "object") throw new ScriptRunError("documents.verifyRecordSet: options must be an object ({ trustedKeys, trustedInterimKeys, trustedCounterSignKeys }).");
+  if (options === null || typeof options !== "object") throw new ScriptRunError("documents.verifyRecordSet: options must be an object ({ trustedKeys, trustedInterimKeys, trustedCounterSignKeys, metricsPayload }).");
   const unknown = Object.keys(options).filter((k) => !VERIFY_KEYS.has(k));
-  if (unknown.length > 0) throw new ScriptRunError(`documents.verifyRecordSet: ${unknown.join(", ")} isn't an option; use trustedKeys, trustedInterimKeys or trustedCounterSignKeys.`);
+  if (unknown.length > 0) throw new ScriptRunError(`documents.verifyRecordSet: ${unknown.join(", ")} isn't an option; use trustedKeys, trustedInterimKeys, trustedCounterSignKeys or metricsPayload.`);
   if (options.trustedKeys !== undefined && !Array.isArray(options.trustedKeys)) throw new ScriptRunError("documents.verifyRecordSet: trustedKeys must be a list of { subject, keyId, publicKey }.");
   if (options.trustedInterimKeys !== undefined && !Array.isArray(options.trustedInterimKeys)) throw new ScriptRunError("documents.verifyRecordSet: trustedInterimKeys must be a list of { subject, keyId, publicKey }.");
   if (options.trustedCounterSignKeys !== undefined && !Array.isArray(options.trustedCounterSignKeys)) throw new ScriptRunError("documents.verifyRecordSet: trustedCounterSignKeys must be a list of { subject, keyId, publicKey }.");
@@ -120,5 +122,6 @@ export async function verifyRecordSetRead(manifest: unknown, pdfDigests: unknown
     ...(options.trustedKeys ? { trustedKeys: options.trustedKeys } : {}),
     ...(options.trustedInterimKeys ? { trustedInterimKeys: options.trustedInterimKeys } : {}),
     ...(options.trustedCounterSignKeys ? { trustedCounterSignKeys: options.trustedCounterSignKeys } : {}),
+    ...(options.metricsPayload !== undefined ? { metricsPayload: options.metricsPayload } : {}),
   });
 }

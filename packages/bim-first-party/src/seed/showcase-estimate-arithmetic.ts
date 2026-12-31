@@ -131,6 +131,10 @@ function sawOf(finding: CostReportFinding): string {
       ? `equals all other rows in ${finding.category} (warning)`
       : `equals ${finding.matches.join(" + ")} (warning)`;
     case "subtotal_mismatch": return "printed subtotal is not the sum of its rows";
+    case "malformed_classification":
+    case "missing_classification":
+    case "mixed_classification_system":
+    case "unknown_classification_code": return finding.reason;
   }
 }
 

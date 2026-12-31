@@ -150,6 +150,7 @@ function emptyHeader(scope: LibraryScope): LibraryBundle {
     performanceCurves: [],
     operatingSchedules: [],
     demandProfiles: [],
+    starterRuleTables: [],
   };
 }
 

@@ -1,9 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
+import type { ReferenceDuplicateExclusionInfo, ReferenceDuplicateWarningInfo } from "../spaces/reference-duplicates";
 import { referenceMeasurementStatus } from "../spaces/reference-measurement";
 import type { DrawingUnderlay, ReferenceMeasurement } from "../spaces/types";
 
+export interface ReferenceRowDuplicateMeta {
+  readonly exclusion?: ReferenceDuplicateExclusionInfo;
+  readonly warnings?: readonly ReferenceDuplicateWarningInfo[];
+}
+
 /** Project a single piece of PDF evidence without running the whole model takeoff. */
-export function referenceHandoffRow(u: DrawingUnderlay, r: ReferenceMeasurement, observedDigest?: string) {
+export function referenceHandoffRow(
+  u: DrawingUnderlay,
+  r: ReferenceMeasurement,
+  observedDigest?: string,
+  duplicate?: ReferenceRowDuplicateMeta,
+) {
   return {
     underlayId: u.id as string,
     id: r.id,
@@ -32,5 +43,7 @@ export function referenceHandoffRow(u: DrawingUnderlay, r: ReferenceMeasurement,
     unit: r.kind === "count" ? "ea" as const : r.kind === "length" ? "m" as const : "m2" as const,
     status: referenceMeasurementStatus(u, r, observedDigest),
     ...(r.reviewNote ? { reviewNote: r.reviewNote } : {}),
+    ...(duplicate?.exclusion ? { duplicateExcluded: true as const, duplicateExclusion: duplicate.exclusion } : {}),
+    ...(duplicate?.warnings && duplicate.warnings.length > 0 ? { duplicateWarnings: duplicate.warnings } : {}),
   };
 }

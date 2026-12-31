@@ -13,6 +13,7 @@ import {
   type BranchApprovals,
   type BranchBase,
   type BranchRef,
+  type BranchReviewRules,
   type Changeset,
   type CoordinationAssignment,
   type CoordinationDependency,
@@ -359,6 +360,11 @@ export type BranchServerMessage =
        * `set_branch_approvals`). Only for people to read: every save reads the rule again. Absent when it couldn't be read, and from older servers.
        */
       readonly approvals?: BranchApprovals;
+      /**
+       * Independent rule on Main for which open development branches may submit and update reviews automatically (`set_branch_review_rules`, #4417).
+       * Only for people to read: every submission reads Main's rule again. Absent when it couldn't be read, and from older servers.
+       */
+      readonly reviewRules?: BranchReviewRules;
     }
   | { readonly type: "branch_saved"; readonly requestId: string; readonly branch: BranchRef }
   | {

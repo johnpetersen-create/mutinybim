@@ -22,6 +22,8 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`branches.mergeInto`](#branchesmergeinto): Requests merging one hosted branch into another.
 - [`branches.setApprovals`](#branchessetapprovals): A model manager sets this rule on Main with human approval. `each_step` (default) asks for every step.
 - [`branches.approvals`](#branchesapprovals): Read the owner’s rule on Main. `each_step` (default) requires approval. `none` enables unattended work on eligible development branches.
+- [`branches.setReviewRules`](#branchessetreviewrules): A model manager sets an independent rule on Main with human approval choosing which open development branches can submit and update merge reviews automatically by source branch name or glob pattern (`*` and `?`).
+- [`branches.reviewRules`](#branchesreviewrules): Read Main's independent branch review submission rule (`{ autoSubmitBranches }`).
 - [`branches.coordination`](#branchescoordination): Read the model-level cross-branch coordination record (stored outside branch revisions): active work assignments across readable branches, recorded dependencies and assumptions, structured change notices (with previous and new values, including deterministically inferred impacts), pending source-cited question resolution proposals, confirmed project decisions, and coordination permissions.
 - [`branches.coordinationPolicy`](#branchescoordinationpolicy): Read the project's cross-branch coordination permissions from Main: whether routine work claims (`assignments`), dependencies (`dependencies`), and source-cited question resolution proposals (`questionProposals`) proceed automatically (`"auto"`) or require approval (`"require_approval"`), and whether deterministic inferred change notices (`allowInferredNotices`) are enabled.
 - [`branches.setCoordinationPolicy`](#branchessetcoordinationpolicy): Main's owner (model manager) only: configure project-level cross-branch coordination permissions alongside `branches.setApprovals`.
@@ -311,7 +313,7 @@ export default defineScript({
 
 ## branches.proposeMerge
 
-Request a merge proposal for the whole current hosted branch. Accepts optional `summary` and optional `target` (another open sibling working branch from the same parent, by id or exact name; defaults to the branch's parent or Main). Filters such as `onlyIds` are refused. Check its parent before proposing. A nested branch targets its parent branch by default, a top-level branch targets Main, and naming an open sibling branch from the same parent pins that sibling as the destination while leaving Main untouched when landing on a working copy. Once a nested branch's parent has merged into Main, a parent-targeted branch targets Main (re-parent on merge), compared from where the branch started on that parent: the parent's work is already on Main, so only this branch's own edits are proposed and Main changing a field it changed is listed in `conflicts`. After some approved parts have merged, an open branch compares those records with what merged, so a later change or deletion is proposed and only a separate edit on the target conflicts. The same goes for work that reached the target through another branch: deleting it here proposes deleting it there. Where the history can't prove the target got a record from this branch, nothing is deleted and `proposal.not_deleted` lists it (`check_cut_short`: too many branches to follow). Read those before saying the target has everything. The preview submits nothing: on hosted MutinyBIM it shows the proposal the editor's Propose merge would save (`proposal`: target, both heads, parts, conflicts). Inspect `proposal.check_results` for the checked revision, scope, severity counts, completeness and top findings before applying. Missing or null means unavailable. The person approves every apply; the branch approval rule never covers it. The apply then saves that proposal for the person, naming the assistant, or refuses it as stale. For a stale open pull request, the author or owner can submit the latest revisions with the same operation. The same operation asks for the checks again when none of them ran (`complete: false`, and `ran: false` for each). The preview names the discussion (`proposal.refreshes`) and version (`proposal.pull_version`). A refresh keeps the title, body, reviewers and threads, and adds the summary to the activity log. If the discussion changes during approval, preview again. It needs edit access to the branch and its target. A proposal does not approve or apply changes. The saved `proposal.checks` in `branches.list` or `branches.current` may cover an older revision. For a hosted pull request, use `pullRequests.get` for current checks. These run on the source branch only. When available, checks.scope identifies the comparison revisions. Rebase before refreshing to include target changes. The target branch can require complete checks with no errors on the latest revision. On a model server that doesn't review merges (no approval provider), it is refused at the preview and no proposal is made. Run in its own script without model edits.
+Request a merge proposal for the whole current hosted branch. Accepts optional `summary`, optional `target` (another open sibling working branch from the same parent, by id or exact name; defaults to the branch's parent or Main), and optional `confirm: true` to force an explicit human confirmation prompt even when the branch matches Main's automatic review submission rule. Filters such as `onlyIds` are refused. Check its parent before proposing. A nested branch targets its parent branch by default, a top-level branch targets Main, and naming an open sibling branch from the same parent pins that sibling as the destination while leaving Main untouched when landing on a working copy. Once a nested branch's parent has merged into Main, a parent-targeted branch targets Main (re-parent on merge), compared from where the branch started on that parent: the parent's work is already on Main, so only this branch's own edits are proposed and Main changing a field it changed is listed in `conflicts`. After some approved parts have merged, an open branch compares those records with what merged, so a later change or deletion is proposed and only a separate edit on the target conflicts. The same goes for work that reached the target through another branch: deleting it here proposes deleting it there. Where the history can't prove the target got a record from this branch, nothing is deleted and `proposal.not_deleted` lists it (`check_cut_short`: too many branches to follow). Read those before saying the target has everything. The preview submits nothing: on hosted MutinyBIM it shows the proposal the editor's Propose merge would save (`proposal`: target, both heads, parts, conflicts). Inspect `proposal.check_results` for the checked revision, scope, severity counts, completeness and top findings before applying. Missing or null means unavailable. By default a person approves every apply; `branches.setApprovals` never covers it. When a manager configures Main's independent `branches.setReviewRules` and this verified open development branch matches `autoSubmitBranches` (with edit access to both branches and without `confirm: true` or `ask_first: true`), the submission or update lands without a separate confirmation while keeping the same discussion, expiring outdated decisions and refreshing checks — and never approving or landing the merge. For a stale open pull request, the author or owner can submit the latest revisions with the same operation. The same operation asks for the checks again when none of them ran (`complete: false`, and `ran: false` for each). The preview names the discussion (`proposal.refreshes`) and version (`proposal.pull_version`). A refresh keeps the title, body, reviewers and threads, and adds the summary to the activity log. If the discussion changes during approval, preview again. It needs edit access to the branch and its target. A proposal does not approve or apply changes. The saved `proposal.checks` in `branches.list` or `branches.current` may cover an older revision. For a hosted pull request, use `pullRequests.get` for current checks. These run on the source branch only. When available, checks.scope identifies the comparison revisions. Rebase before refreshing to include target changes. The target branch can require complete checks with no errors on the latest revision. On a model server that doesn't review merges (no approval provider), it is refused at the preview and no proposal is made. Run in its own script without model edits.
 
 ```ts
 proposeMerge(ctx: ScriptContext, spec?: BranchProposeMergeSpec): void
@@ -523,6 +525,64 @@ export default defineScript({
   parameters: {},
   run(ctx) {
     ctx.report("Branch approval rule", { approvals: branches.approvals(ctx) });
+  },
+});
+```
+
+</details>
+
+## branches.setReviewRules
+
+A model manager sets an independent rule on Main with human approval choosing which open development branches can submit and update merge reviews automatically by source branch name or glob pattern (`*` and `?`). Pass `{ autoSubmitBranches: ["agent/*", "Design Option A"] }` to allow matching branches, or `{ autoSubmitBranches: [] }` to restore asking every time (the default on unconfigured models). Completely independent of `branches.setApprovals` (unattended edits): neither implies the other. When a matching branch moves with later commits, its open review updates automatically — keeping the same discussion, expiring outdated approval decisions and refreshing checks — while preserving access checks on both branches, private-copy restrictions, explicit confirmation prompts (`confirm: true` or `ask_first: true`), and the separate human decision to approve or land a merge. Read Main's rule with `branches.reviewRules(ctx)`.
+
+```ts
+setReviewRules(ctx: ScriptContext, spec: BranchReviewRulesSpec): void
+```
+
+Topics: review rules, auto submit, auto update, pull request, merge proposal, pattern, owner, settings
+
+Search phrases: auto submit review, auto submit branch review, automatic review submission, update review automatically, branch review rules, branch review rule, set branch review rules, auto update pull request, auto update branch review, submit review without confirmation, branch pattern review submission, allow branches to submit reviews automatically
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    // On Main, as the model's owner: allow matching branches to submit and update reviews automatically.
+    branches.setReviewRules(ctx, { autoSubmitBranches: ["agent/*", "option-*"] });
+    ctx.label("Allow automatic review submissions for matching branches");
+  },
+});
+```
+
+</details>
+
+## branches.reviewRules
+
+Read Main's independent branch review submission rule (`{ autoSubmitBranches }`). Empty on unconfigured models (every review submission asks). Lists the source branch names or glob patterns (`*`, `?`) allowed to submit and update merge reviews automatically without a separate confirmation. A branch may hold an older copy of the rule; inspect Main for the live setting.
+
+```ts
+reviewRules(ctx: ScriptContext): BranchReviewRules
+```
+
+Topics: review rules, auto submit, pull request, settings
+
+Search phrases: read branch review rules, which branches auto submit reviews, check branch review rule, auto submit branches
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    ctx.report("Branch review submission rules", branches.reviewRules(ctx));
   },
 });
 ```

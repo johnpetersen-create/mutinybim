@@ -4,12 +4,13 @@
  * class, parameter, service or zone purpose a pack defines exports with no
  * change here. Must not import any host app's code.
  */
-export { BIM_IFC_VERSION, IFC_SCHEMA, exportIfc, exportIfc4Architecture, exportIfcSelection, ifcSelectionIdentityClash, skippedKinds, type IfcSelectionIdentityClash, type IfcExportCounts, type IfcExportOptions, type IfcExportReport, type IfcExportResult, type IfcSkippedKind, type IfcZoneHome } from "./export";
+export { BIM_IFC_VERSION, IFC_SCHEMA, exportIfc, exportIfc4Architecture, exportIfcSelection, ifcSelectionIdentityClash, reportIfc, reportIfc4Architecture, skippedKinds, type IfcSelectionIdentityClash, type IfcExportCounts, type IfcExportOptions, type IfcExportReport, type IfcExportResult, type IfcSkippedKind, type IfcZoneHome } from "./export";
 export { IFC4_ARCHITECTURE_SCHEMA, Ifc4ArchitectureRefusal } from "./schema-ifc4-architecture";
 export { type IfcFacilityExportSpec, type IfcFacilityKind, type IfcFacilityPartSpec, type IfcFacilityUsageType } from "./facility-tree";
 export { IFC_GUID_PATTERN, MUTINYBIM_IFC_NAMESPACE, derivedIfcGuid, ifcGuidToUuid, isIfcGuid, isUuid, projectNamespace, relationshipIfcGuid, sha1, uuidToIfcGuid, uuidV5 } from "./guid";
 export { PROXY, primaryClass, resolveIfcClass, type ResolvedIfcClass } from "./mapping";
 export { ParameterHomes, UNMAPPED_PARAMETER_SET, baselineParameterHomes, registryParameterHomes, type ParameterHome } from "./properties";
+export { MANUFACTURER_OCCURRENCE_PSET, MANUFACTURER_TYPE_PSET, SERVICE_LIFE_PSET, WARRANTY_PSET, formatIsoYearsDuration, parseIsoDurationYears } from "./warranty-pset";
 export { danglingReferences, decodeStepString, entityCounts, readStep, rootedEntities, type ReadEntity, type StepFile, type StepToken } from "./read";
 export { ifcEntityName, isInstantiableEntity, ownAttributes, predefinedTypes } from "./schema-ifc4x3";
 export { serializeStep, stepReal, stepString, StepGraph, type StepEntity, type StepHeader, type StepValue } from "./step";

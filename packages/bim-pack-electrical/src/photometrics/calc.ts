@@ -5,6 +5,7 @@ import {
   geometryAt,
   normalizeLevelName,
   outlineAreaMm2,
+  partBelongsOnSite,
   partHosting,
   planRings,
   pointInPolygon2D,
@@ -430,6 +431,8 @@ export interface PlacedLuminaire {
   readonly yMm: number;
   readonly zMm: number;
   readonly rotationDeg: number;
+  /** A site placement explicitly declared by the part or its type. */
+  readonly site?: boolean;
   readonly mountKind: "ceiling" | "wall" | "pendant" | "pole" | "bollard";
   readonly cosRot: number;
   readonly sinRot: number;
@@ -608,19 +611,17 @@ export function placedLuminaire(
   const rotRad = rotationDeg * DEG;
   const tiltRad = photo.tiltDeg * DEG;
   const label = `${def.familyName} ${def.typeName}`.toLowerCase();
-  const mounts = partHosting(part.typeId, def)?.mode;
-  const mountKind: "ceiling" | "wall" | "pendant" | "pole" | "bollard" =
-    mounts === "suspended"
-      ? "pendant"
-      : /\b(pole|area\s*light|site\s*light|parking\s*light|shoebox)\b/.test(label)
-        ? "pole"
-        : /\b(bollard)\b/.test(label)
-          ? "bollard"
-          : mounts === "wall_face" || /\b(wall|sconce|pack|exit)\b/.test(label)
-            ? "wall"
-            : /\b(pendant|suspended|linear)\b/.test(label)
-              ? "pendant"
-              : "ceiling";
+  const mounts = partHosting(part.typeId, def, part.mount)?.mode;
+  const wall = part.host?.kind === "wall_face" || part.host?.kind === "linked_wall_face" || mounts === "wall_face";
+  const site = partBelongsOnSite(part, def) || (part.values["electrical.exterior_luminaire"] ?? def.typeValues["electrical.exterior_luminaire"]) === true;
+  const mountKind: PlacedLuminaire["mountKind"] =
+    wall ? "wall"
+      : mounts === "suspended" ? "pendant"
+      : /\bbollard\b/.test(label) ? "bollard"
+      : (site && mounts === "floor") || /\b(pole|area\s*light|site\s*light|parking\s*light|shoebox)\b/.test(label) ? "pole"
+      : /\b(wall|sconce|pack|exit)\b/.test(label) ? "wall"
+      : /\b(pendant|suspended|linear)\b/.test(label) ? "pendant"
+      : "ceiling";
   return {
     id: part.id,
     mark: part.mark || part.id,
@@ -631,6 +632,7 @@ export function placedLuminaire(
     zMm: levelElevationMm + (part.offsetMm ?? 2700),
     rotationDeg,
     mountKind,
+    ...(site ? { site } : {}),
     cosRot: Math.cos(rotRad),
     sinRot: Math.sin(rotRad),
     cosTilt: Math.cos(tiltRad),

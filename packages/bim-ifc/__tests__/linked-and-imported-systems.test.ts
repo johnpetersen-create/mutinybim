@@ -22,12 +22,7 @@ const NAMES = [
   "Domestic Cold Water 1", "Domestic Hot Water Recirculation", "Fire Protection Wet", "Fire Protection Pre-Action", "Supply Air - AHU 2", "Return air plenum", "Event hall", "Other 3", "S-1",
 ];
 
-/**
- * Names the importer misreads: it looks for a service's label anywhere in the words, and these hold "vent" inside a longer one.
- * Once the importer reads whole words, the cases for these fail on purpose: take them out then. The linked answer is right either way.
- */
-const PART_OF_A_WORD = ["Ventilation", "Ventilation 1", "Event hall"];
-/** A system of the author's own naming. The importer takes it for the first service whose IFC type is also USERDEFINED. */
+/** A system of the author's own naming, which no service here matches. */
 const NO_SERVICE: LinkedSystem = { name: "X-7", objectType: "Special gases" };
 
 /** Runs the importer puts in its catch-all kind: it knows no trade for them, so there is none to hold the linked answer to. */
@@ -85,15 +80,9 @@ describe.each<[Domain]>([["pipe"], ["duct"]])("a %s in a system of a file", (dom
   });
 });
 
-it("a pipe in a system of a kind no service here has keeps every trade it may be when linked", () => {
-  const row = bothWays("pipe").find(({ stated }) => stated === NO_SERVICE);
-  expect(row).toMatchObject({ kind: "hydronic_supply", imported: ["mechanical"] });
-  expect([...(row?.linked ?? [])].sort()).toEqual(["fire_protection", "mechanical", "plumbing"]);
-});
-
-it.each(PART_OF_A_WORD)("a pipe in \"%s\", which the importer takes for a vent, keeps every trade it may be when linked", (name) => {
-  const row = bothWays("pipe").find(({ stated }) => stated.name === name);
-  expect(row).toMatchObject({ kind: "vent", imported: ["plumbing"] });
-  expect(statedSystemDisciplines({ name })).toMatchObject({ disciplines: [], known: false });
+it.each([NO_SERVICE, { name: "Ventilation" }, { name: "Ventilation 1" }, { name: "Event hall" }])("a pipe in a system no service here matches ($name) comes in as no known kind, and linked it may be every trade's", (stated) => {
+  const row = bothWays("pipe").find((each) => each.stated.name === stated.name && each.stated.objectType === stated.objectType);
+  expect(row).toMatchObject({ kind: UNKNOWN });
+  expect(statedSystemDisciplines(stated)).toMatchObject({ disciplines: [], known: false });
   expect([...(row?.linked ?? [])].sort()).toEqual(["fire_protection", "mechanical", "plumbing"]);
 });

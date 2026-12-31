@@ -45,6 +45,8 @@ export interface LintRunOptions {
   readonly partial?: boolean;
   /** A limited check can confirm deletion of a target it read or edited. */
   readonly readOrEdited?: (id: string) => boolean;
+  /** On a partial script read, whether every element of `kind` is loaded in scope. */
+  readonly holdsAllKinds?: (kind: string) => boolean;
   readonly config: LintConfig;
   /** What the host knows of linked models it didn't give `build`: it couldn't read them whole, or the caller left them out. */
   readonly linkedGap?: LinkedGap;
@@ -474,7 +476,7 @@ export class LintEngine {
       const unknown = [...only].filter((id) => !known.has(id)).sort();
       if (unknown.length > 0) throw new Error(`No lint rule is named ${unknown.map((id) => `"${id}"`).join(", ")}. Check the rule id.`);
     }
-    const on = rulesFor(this.rules, opts.config);
+    const on = rulesFor(this.rules, opts.config, only ?? undefined);
     const softened = new Set(on.map((r) => r.id).filter((id) => !only || only.has(id)));
     const selected = on.filter((r) => (r.softens ? softened.has(r.softens) || only?.has(r.id) : !only || only.has(r.id)));
     const rules: RuleDef[] = [];
@@ -492,7 +494,9 @@ export class LintEngine {
     const subjects = new Set<string>();
     const settling = rules.filter((r) => r.settles && r.scope === "element");
     const settlers = (obstacle: BimElement) => !subjects.has(obstacle.id) ? [] : settling.filter((r) => (!r.kinds || r.kinds.some((k) => k === obstacle.kind)) && (!r.pairsOnly || !scope.pairsFrom || scope.pairsFrom.includes(obstacle.id)));
-    const ctx: RuleContext = this.context(model, state, opts, rules, settlers, found, new Set(scope.all ? [] : scope.changed), scope.pairsFrom ? new Set(scope.pairsFrom) : null, scope.changedKinds);
+    // The systems whose rules this run calls, filled before the first of them runs.
+    const systems = new Set<string>();
+    const ctx: RuleContext = this.context(model, state, opts, rules, settlers, systems, found, new Set(scope.all ? [] : scope.changed), scope.pairsFrom ? new Set(scope.pairsFrom) : null, scope.changedKinds);
     for (const { rule: r, reason } of requiredUnavailable) {
       ctx.emit({
         rule: r.id,
@@ -620,7 +624,6 @@ export class LintEngine {
 
     // Systems with a run in scope (or every system).
     if (systemRules.length > 0) {
-      const systems = new Set<string>();
       for (const el of inScope.values()) {
         if (el.kind === "run_segment" || el.kind === "run_fitting") systems.add(el.systemId);
         if (el.kind === "mep_system") systems.add(el.id);
@@ -762,7 +765,7 @@ export class LintEngine {
         if (!rule.coverage) continue;
         if (only ? !only.has(rule.id) : !ruleInRuleset(rule, config.ruleset)) continue;
         const override = config.rule_overrides?.[rule.id];
-        const disabled = override?.enabled === false || (override?.enabled !== true && disabledSet.has(rule.id));
+        const disabled = override?.enabled === false || (override?.enabled !== true && (disabledSet.has(rule.id) || (Boolean(rule.offByDefault) && !only?.has(rule.id))));
         if (disabled) disabledRules.push(rule.id);
         const availReason = !disabled && rule.available ? rule.available(avail) : null;
         const params = Object.freeze(effectiveRuleParams(rule, override?.params));
@@ -974,7 +977,7 @@ export class LintEngine {
     return [...targets].sort();
   }
 
-  private context(model: ModelState, state: IndexState, opts: LintRunOptions, rules: readonly RuleDef[], settlers: (obstacle: BimElement) => readonly RuleDef[], found: Map<string, Finding>, changed: ReadonlySet<string>, pairsFrom: ReadonlySet<string> | null, changedKinds?: ReadonlySet<string>): RuleContext {
+  private context(model: ModelState, state: IndexState, opts: LintRunOptions, rules: readonly RuleDef[], settlers: (obstacle: BimElement) => readonly RuleDef[], systems: ReadonlySet<string>, found: Map<string, Finding>, changed: ReadonlySet<string>, pairsFrom: ReadonlySet<string> | null, changedKinds?: ReadonlySet<string>): RuleContext {
     const elements = model.elements;
     // The index doesn't change during a run, so each body's record is built once per run.
     const records = new Map<number, BodyRecord | undefined>();
@@ -1004,6 +1007,7 @@ export class LintEngine {
       config: opts.config,
       readIssue: opts.readIssue,
       mayBeUnread: opts.partial ? (id) => !opts.readOrEdited?.(id) : undefined,
+      ...(opts.holdsAllKinds ? { holdsAllKinds: opts.holdsAllKinds } : {}),
       partial: opts.partial,
       unreadBodies: state.unread,
       linked: this.linkedFor(opts.config),
@@ -1033,6 +1037,7 @@ export class LintEngine {
         return out;
       },
       systemMembers: (id) => state.systemMembers(id),
+      runsOnSystem: (ruleId, systemId) => systems.has(systemId) && rules.some((r) => r.id === ruleId && r.scope === "system"),
       measured: (a, b, far) => state.pair(a, b, far),
       remember: (a, b, far, m) => state.setPair(a, b, far, m),
       nativeCeilings: () => state.nativeCeilings(),

@@ -1,12 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
   metricSectionsProblem,
+  metricSetDigest,
   metricSetProblem,
   metricsPackage,
+  metricsPackageSeriesFromPackages,
+  metricsPackageSeriesIntact,
+  verifySignedMetricsPackage,
   type MaintenanceCostSource,
   type MetricSet,
   type MetricsPackage,
+  type MetricsPackageSeries,
   type MetricsSectionRequest,
+  type MetricsSeriesPackageEntry,
+  type MlDsa87PublicKey,
+  type P384PublicKey,
+  type SignedMetricsReportCheck,
 } from "@permitzip/bim-kernel";
 import {
   DESIGN_VALUE_METRICS_SECTION_ID,
@@ -17,15 +26,17 @@ import {
 } from "@permitzip/bim-pack-thermal";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
-import { onCompleteWorking } from "./working";
+import { onCompleteWorking, workingSlice } from "./working";
 
 /**
- * A metrics package for performance-based and integrated-delivery contracts
- * (#2298 / #2296): the agreed metric set (plus optional attached sections such
- * as a design value ledger) computed on the saved revision this script opened,
- * each value with its unit, source and state, and digests the parties can
- * compare. The same reads print on Showcase sheet G-997 and go into the
- * `metrics-json` export.
+ * A metrics package and milestone series for performance-based and
+ * integrated-delivery contracts (#2298 / #2296): the agreed metric set (plus
+ * optional attached sections such as a design value ledger) computed on one
+ * saved revision or across ordered saved versions, each value with its unit,
+ * source and state, consecutive deltas without gap-filling, and digests the
+ * parties can compare or sign formally through the #2294 ML-DSA-87 record-set
+ * flow. The same reads print on Showcase sheet G-997 and go into `metrics-json`
+ * and `metrics-series-json` exports.
  */
 
 /** Design value ledger options attached to a metrics package (`mech.design_value_ledger` section). */
@@ -104,4 +115,140 @@ export function metricsPackageRead(ctx: ScriptContext, spec: MetricsPackageSpec)
   }, `${helper} reads totals and counts across the whole model. Set reads: { all: true } and run the script again, so nothing reads as missing that the model holds.`);
 }
 
-export type { MetricDefinition, MetricReadId, MetricSet, MetricValue, MetricsPackage, MetricsPackageSection, MetricsSectionRequest } from "@permitzip/bim-kernel";
+export type MetricsSeriesMilestoneRef =
+  | string
+  | number
+  | { readonly label: string; readonly at: string | number };
+
+export interface MetricsSeriesSpec {
+  /**
+   * Direct package comparison mode: compare already-computed intact `MetricsPackage`s
+   * in order without requiring `reads.metricsSeries` history on the host.
+   */
+  readonly packages?: readonly MetricsSeriesPackageEntry[];
+  /**
+   * Optional assertion when reading a host-resolved series from `reads.metricsSeries`:
+   * verifies the returned series matches this metric set.
+   */
+  readonly set?: MetricSet;
+}
+
+const SERIES_OPTIONS = knownOptionKeys<MetricsSeriesSpec>({ packages: true, set: true });
+
+/**
+ * `documents.metricsSeries`: read an ordered milestone series of the agreed
+ * metric set with consecutive deltas (never gap-filled) and a canonical sha512
+ * digest. Either reads the host-resolved saved-version series declared in
+ * `reads.metricsSeries`, or assembles a series directly from intact
+ * `MetricsPackage`s passed in `spec.packages`.
+ */
+export function metricsSeriesRead(ctx: ScriptContext, spec?: MetricsSeriesSpec): MetricsPackageSeries {
+  const helper = "documents.metricsSeries";
+  if (spec !== undefined && (spec === null || typeof spec !== "object" || Array.isArray(spec))) {
+    throw new ScriptRunError(`${helper}(ctx, { packages? | set? }) takes an optional options object.`);
+  }
+  if (spec !== undefined) assertKnownOptions(spec, SERIES_OPTIONS, helper);
+  if (spec?.packages !== undefined) {
+    if (spec.set !== undefined) {
+      checkedMetricSet(helper, spec.set);
+    }
+    let series: MetricsPackageSeries;
+    try {
+      series = metricsPackageSeriesFromPackages(spec.packages);
+    } catch (err) {
+      throw new ScriptRunError(`${helper}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    if (spec.set !== undefined && series.set.digest !== metricSetDigest(spec.set)) {
+      throw new ScriptRunError(`${helper}: the packages use metric set "${series.set.id}", not "${spec.set.id}".`);
+    }
+    return series;
+  }
+  const slice = workingSlice(ctx, helper);
+  const declared = slice?.reads.metricsSeries;
+  if (!declared) {
+    throw new ScriptRunError(
+      `${helper}: declare reads: { metricsSeries: { set, milestones } } so the host resolves the saved versions before the script runs, or pass { packages } to compare existing packages directly.`,
+    );
+  }
+  const read = slice?.metricsSeries;
+  if (!read) {
+    throw new ScriptRunError(`${helper}: this host didn't read saved versions for metricsSeries. Run the script through a model server that keeps saved versions (the Versions panel).`);
+  }
+  if ("refused" in read) throw new ScriptRunError(`${helper}: ${read.refused}`);
+  if (!metricsPackageSeriesIntact(read)) {
+    throw new ScriptRunError(`${helper}: the host's metrics milestone series failed integrity verification.`);
+  }
+  if (spec?.set !== undefined) {
+    checkedMetricSet(helper, spec.set);
+    if (read.set.digest !== metricSetDigest(spec.set)) {
+      throw new ScriptRunError(`${helper}: reads.metricsSeries evaluated set "${read.set.id}", not "${spec.set.id}".`);
+    }
+  }
+  return read;
+}
+
+export interface SignedMetricsVerifyInput {
+  /** The ML-DSA-87 public keys to trust, each bound to one person. Omitted or empty: the signature reads unverifiable. */
+  readonly trustedKeys?: readonly MlDsa87PublicKey[];
+  /** Trusted interim P-384 public keys, used when verifying an `es384` envelope paired with an `ml-dsa-87` counter-signature. */
+  readonly trustedInterimKeys?: readonly P384PublicKey[];
+  /** Trusted ML-DSA-87 counter-signing public keys (defaults to `trustedKeys` when omitted). */
+  readonly trustedCounterSignKeys?: readonly MlDsa87PublicKey[];
+}
+
+const VERIFY_SIGNED_KEYS = new Set(["trustedKeys", "trustedInterimKeys", "trustedCounterSignKeys"]);
+
+/**
+ * `documents.verifySignedMetricsPackage`: verify a formally signed metrics
+ * package or milestone series against its `#2294` ML-DSA-87 (or interim
+ * `es384+ml-dsa-87`) report manifest and signature envelope. Scripts never
+ * hold private keys and never sign; only people sign on the host.
+ */
+export async function verifySignedMetricsPackageRead(
+  payload: unknown,
+  manifest: unknown,
+  envelope: unknown,
+  options: SignedMetricsVerifyInput = {},
+): Promise<SignedMetricsReportCheck> {
+  const helper = "documents.verifySignedMetricsPackage";
+  if (options === null || typeof options !== "object" || Array.isArray(options)) {
+    throw new ScriptRunError(`${helper}: options must be an object ({ trustedKeys, trustedInterimKeys, trustedCounterSignKeys }).`);
+  }
+  const unknown = Object.keys(options).filter((k) => !VERIFY_SIGNED_KEYS.has(k));
+  if (unknown.length > 0) {
+    throw new ScriptRunError(`${helper}: ${unknown.join(", ")} isn't an option; use trustedKeys, trustedInterimKeys or trustedCounterSignKeys.`);
+  }
+  if (options.trustedKeys !== undefined && !Array.isArray(options.trustedKeys)) {
+    throw new ScriptRunError(`${helper}: trustedKeys must be a list of { subject, keyId, publicKey }.`);
+  }
+  if (options.trustedInterimKeys !== undefined && !Array.isArray(options.trustedInterimKeys)) {
+    throw new ScriptRunError(`${helper}: trustedInterimKeys must be a list of { subject, keyId, publicKey }.`);
+  }
+  if (options.trustedCounterSignKeys !== undefined && !Array.isArray(options.trustedCounterSignKeys)) {
+    throw new ScriptRunError(`${helper}: trustedCounterSignKeys must be a list of { subject, keyId, publicKey }.`);
+  }
+  return verifySignedMetricsPackage(payload, manifest, envelope ?? null, {
+    ...(options.trustedKeys ? { trustedKeys: options.trustedKeys } : {}),
+    ...(options.trustedInterimKeys ? { trustedInterimKeys: options.trustedInterimKeys } : {}),
+    ...(options.trustedCounterSignKeys ? { trustedCounterSignKeys: options.trustedCounterSignKeys } : {}),
+  });
+}
+
+export type {
+  MetricDefinition,
+  MetricMilestoneDelta,
+  MetricReadId,
+  MetricSet,
+  MetricValue,
+  MetricsPackage,
+  MetricsPackageSection,
+  MetricsPackageSeries,
+  MetricsReportManifest,
+  MetricsReportPayload,
+  MetricsSectionRequest,
+  MetricsSeriesMilestone,
+  MetricsSeriesPackageEntry,
+  MetricsSeriesSnapshot,
+  MetricsSeriesStep,
+  SignedMetricsReportCheck,
+} from "@permitzip/bim-kernel";

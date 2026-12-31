@@ -15,9 +15,11 @@
  * - a framing plan (structure), which prints each beam's size.
  *
  * A discipline plan prints another discipline's members (beams, columns,
- * walls, slabs, footings) without their automatic labels. To show them, list
- * the discipline in `showReferenceDisciplines` (`["structure"]`, or `["all"]`)
- * or give the members a category override that sets their tone.
+ * walls, slabs, footings) without their automatic labels. To print them, set
+ * `referenceLabels` (`["structure"]`, or `["all"]` for every discipline).
+ * `showReferenceDisciplines: ["all"]` brings in the other trades' work above the
+ * cut and every section mark, and prints none of their labels. The coordination
+ * plan asks for the beam sizes back.
  *
  * Run it: paste it to an assistant connected to the MutinyBIM tool server
  * ("run this script"), or `npm run example -- discipline-plan-labels`.
@@ -57,6 +59,12 @@ export default defineScript({
     const mechanical = documents.planView(ctx, { level, name: "Level 2 - Mechanical", scale: 96, discipline: "mechanical", crop });
     // Framing plan: the structural engineer's own plan prints every size.
     const framing = documents.planView(ctx, { level, name: "Level 2 - Framing", scale: 96, discipline: "structure", crop });
+
+    // Every trade's work for reference, and none of its labels until they are asked for.
+    const coordination = documents.planView(ctx, { level, name: "Level 2 - Coordination", scale: 96, discipline: "mechanical", showReferenceDisciplines: ["all"], crop });
+    documents.setView(ctx, coordination, { referenceLabels: ["structure"] });
+    const { showReferenceDisciplines, referenceLabels } = documents.viewSettings(ctx, coordination);
+    ctx.report("Coordination plan", { showReferenceDisciplines, referenceLabels });
 
     const sheet = documents.sheet(ctx, { number: "E-901", name: "Electrical room plans" });
     documents.place(ctx, sheet, power, { x: units.mm(150), y: units.mm(200) });

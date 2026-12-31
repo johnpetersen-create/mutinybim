@@ -11,9 +11,10 @@
  */
 import { scriptDefaultExport } from "@permitzip/bim-library";
 import * as kit from "@permitzip/bim-script";
-// The IFC writer registers on the kernel's export point as it loads, so `ifc.exportReport` in a script reads the same
-// writer a host's export runs. It loads with the kit (before any request), not per run.
+// The IFC and CAD writers register on the kernel's export point as they load, so `ifc.exportReport` and
+// `documents.exportReport` in a script read the same writers a host's export runs. They load with the kit (before any request), not per run.
 import "@permitzip/bim-ifc";
+import "@permitzip/bim-cad/export";
 import { addImportedBodyFallback, isStoredFile, meshFileBodies, meshFileDigestsOf, readSkinFile, shapeFileDigestsIn, type SkinFile } from "@permitzip/bim-kernel";
 import { z } from "zod";
 import { stripTypeScriptTypes } from "node:module";

@@ -7,7 +7,7 @@ Data an imported IFC object kept when it became a native element: every property
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
 - [`ifc.checkIds`](#ifccheckids): Check the IFC file an export of the whole model writes against a buildingSMART IDS 1.0 document, given as its XML text (a script can't open files): `ifc.checkIds(ctx, idsXml)`.
-- [`ifc.exportReport`](#ifcexportreport): What an IFC export of the whole model would write, skip and say, from the writer itself, with no file: `schema` ("IFC4X3_ADD2"), `summary`, `counts` (the export answer's: elements, openings, storeys, spaces, propertySets, quantitySets…), `byEntity` ("IfcWall": 12), `skipped` (each kind left out, how many and why), `coverage` by IFC class (`elements`, and how many have a property set and a quantity set of their own, not their type's), `approximated` (each element the file would hold other than as the model has it, by id: `kind` "proxy" for IfcBuildingElementProxy, "predefined_type" for an adjusted predefined type, "placeholder_body" for a box, a flat body or a leg per port, "no_body", "mesh" for a modelled solid as triangles, or "without_recesses" for a wall written whole though the model cuts recesses into it, with `ifcClass` and the writer's `why`, decided as it writes each one), and the writer's `warnings` and `notes` unchanged.
+- [`ifc.exportReport`](#ifcexportreport): What an IFC export of the whole model would write, skip and say, from the writer itself, with no file: `schema` ("IFC4X3_ADD2" or "IFC4"), `summary`, `counts` (the export answer's: elements, openings, storeys, spaces, propertySets, quantitySets, plus workSchedules/tasks/milestones/nestedTasks/baselineTasks/taskSequences/taskAssignments when `include4d: true`), `byEntity` ("IfcWall": 12), `skipped` (each kind left out, how many and why), `coverage` by IFC class (`elements`, and how many have a property set and a quantity set of their own, not their type's), `approximated` (each element the file would hold other than as the model has it, by id: `kind` "proxy" for IfcBuildingElementProxy, "predefined_type" for an adjusted predefined type, "placeholder_body" for a box, a flat body or a leg per port, "no_body", "mesh" for a modelled solid as triangles, or "without_recesses" for a wall written whole though the model cuts recesses into it, with `ifcClass` and the writer's `why`, decided as it writes each one), and the writer's `warnings` and `notes` unchanged.
 - [`ifc.importChoices`](#ifcimportchoices): What the person chose at import where an imported element's IFC file was unclear: `pipe_material`, the product chosen for pipes whose file names a material this model doesn't know ("Plastic"; `fileMaterial` null when it named none), and `pipe_size`, a listed size reviewed for a pipe the file draws at its nominal size (`drawnMm` across in the file, `outsideMm` now).
 - [`ifc.keptSets`](#ifckeptsets): Every property set and quantity set an element kept from the IFC file it was imported from, as the file wrote them: single values, lists, ranges (bounded values), choices with their enumeration, tables, groups of properties (complex properties) and quantities with the unit the file settles, its type's sets merged under its own.
 - [`ifc.keptValue`](#ifckeptvalue): One property or quantity an imported element kept from its IFC file, by set and name (`ifc.keptValue(ctx, id, "Pset_WallCommon", "FireRating")`), as `ifc.keptSets` reads it: `{ kind: "single", value, measure, unit? }`, a list's `values`, a range's `lower`/`upper`/`setPoint`, a choice's `values` and `enumeration`, a table's `defining`/`defined`, a group's `properties`, or a quantity's `value` and `unit`.
@@ -28,15 +28,15 @@ Every example below is a complete script that passes the kit's checks; the kit's
 
 ## ifc.checkIds
 
-Check the IFC file an export of the whole model writes against a buildingSMART IDS 1.0 document, given as its XML text (a script can't open files): `ifc.checkIds(ctx, idsXml)`. It runs the same writer as documents.exportModel(ctx, { format: "ifc" }) on the model as the script has it now, its own edits included, reads the file back and checks it. Answers `status` pass, fail or not_checked; `specs` gives each specification's `applicable`, `passed`, `failedCount` and the first 100 `failed`, each with its `globalId`, the model `elementId` and a `reason`. Checks one IFC4X3_ADD2 specification with required rooted-entity applicability (e.g. `IFCDOOR`, `IFCWALL`, `IFCBUILDINGSTOREY`, with optional `predefinedType`, `classification`, `material`, or `partOf` filters) and one or more literal requirements: `Name` attribute, text property (`IFCLABEL`, `IFCIDENTIFIER` or `IFCTEXT`, occurrence first then type), `classification` (system and optional code, direct or type-inherited), `material` (optional material name/category across `IfcMaterial`, layer/profile/constituent sets and lists, direct or type-inherited), and `partOf` (`IFCRELAGGREGATES`, `IFCRELCONTAINEDINSPATIALSTRUCTURE`, `IFCRELNESTS`, `IFCRELASSIGNSTOGROUP`, `IFCRELVOIDSELEMENT`, `IFCRELFILLSELEMENT`, or any of them when `relation` is omitted), including `cardinality="prohibited"`. Any other IDS (more specifications, XSD restrictions, optional cardinality, unknown facets) and any value it can't pin down is not_checked with the reason, never a pass. Writes no file and makes no edit. Needs reads: { all: true }. Reuses the written export across checks until the script edits the model. Showcase sheet G-944 shows property, partOf, material, classification, and not-checked IDS results on its doors.
+Check the IFC file an export of the whole model writes against a buildingSMART IDS 1.0 document, given as its XML text (a script can't open files): `ifc.checkIds(ctx, idsXml)`. It runs the same writer as documents.exportModel(ctx, { format: "ifc" }) on the model as the script has it now, its own edits included, reads the file back and checks it. Answers `status` pass, fail or not_checked; `specs` gives each specification's `applicable`, `passed`, `failedCount` and the first 100 `failed`, each with its `globalId`, the model `elementId` and a `reason`. Checks one IFC4X3_ADD2 specification with rooted-entity applicability (with numeric `minOccurs`/`maxOccurs` cardinality, optional `predefinedType`, and optional `attribute`, `property`, `classification`, `material`, or `partOf` filters) and requirements (`Name` attribute, text property of `IFCLABEL`, `IFCIDENTIFIER` or `IFCTEXT` occurrence first then type, `classification` direct or type-inherited, `material` across `IfcMaterial`/layer/profile/constituent sets and lists direct or type-inherited, and `partOf` across `IFCRELAGGREGATES`, `IFCRELCONTAINEDINSPATIALSTRUCTURE`, `IFCRELNESTS`, `IFCRELASSIGNSTOGROUP`, `IFCRELVOIDSELEMENT`, `IFCRELFILLSELEMENT` or any when omitted) with `cardinality="required"`, `"optional"`, or `"prohibited"`. Value positions accept both `<simpleValue>` literals and XSD `<xs:restriction>` facets (`enumeration`, anchored `pattern`, `minInclusive`, `maxInclusive`, `minExclusive`, `maxExclusive`, `length`, `minLength`, `maxLength`). Any other IDS (more specifications, unsupported XSD facets such as `fractionDigits`/`totalDigits`/`whiteSpace`, unsafe/invalid regex patterns, unknown facets) and any value it can't pin down is not_checked with the reason, never a pass. Writes no file and makes no edit. Needs reads: { all: true }. Reuses the written export across checks until the script edits the model. Showcase sheet G-944 shows property, partOf, material, classification, XSD pattern, and not-checked IDS results on its doors.
 
 ```ts
 checkIds(ctx: ScriptContext, ids: string, options?: IfcCheckIdsOptions): IfcIdsCheckRead
 ```
 
-Topics: ifc, ids, IDS 1.0, information delivery specification, buildingSMART, export, check, validation, requirements, property set, pset, classification, Uniclass, material, partOf, IfcRelContainedInSpatialStructure, IfcRelAggregates, IfcRelAssignsToGroup, IfcRelNests, IfcDoor, IfcWall, attribute, Name, GlobalId, not_checked, G-944
+Topics: ifc, ids, IDS 1.0, information delivery specification, buildingSMART, export, check, validation, requirements, property set, pset, classification, Uniclass, material, partOf, IfcRelContainedInSpatialStructure, IfcRelAggregates, IfcRelAssignsToGroup, IfcRelNests, xs:restriction, enumeration, pattern, minOccurs, maxOccurs, IfcDoor, IfcWall, attribute, Name, GlobalId, not_checked, G-944
 
-Search phrases: check the model against an IDS file, check the IFC export against an IDS, buildingSMART IDS check in a script, information delivery specification check, does every door have the required property, check IDS classification facet on IFC, check IDS material facet on IFC, check IDS partOf spatial containment and group, client IDS requirements for the IFC, which doors fail the IDS, validate IFC against IDS 1.0
+Search phrases: check the model against an IDS file, check the IFC export against an IDS, buildingSMART IDS check in a script, information delivery specification check, does every door have the required property, check IDS classification facet on IFC, check IDS material facet on IFC, check IDS partOf spatial containment and group, check IDS xs:restriction pattern enumeration bounds, client IDS requirements for the IFC, which doors fail the IDS, validate IFC against IDS 1.0
 
 <details><summary>Example script</summary>
 
@@ -51,15 +51,17 @@ Search phrases: check the model against an IDS file, check the IFC export agains
  * script can't open files). It answers pass, fail or not checked, and names
  * each failing element by its GlobalId and by the model element it came from.
  *
- * It checks one IFC4X3_ADD2 specification with required rooted-entity
- * applicability and literal Name, text property, classification, material, or
- * partOf requirements. Unsupported rules (such as XSD pattern restrictions)
- * are "not_checked" with the reason, never a pass.
+ * It checks one IFC4X3_ADD2 specification with rooted-entity applicability
+ * (including numeric minOccurs/maxOccurs) and Name, text property,
+ * classification, material, or partOf facets using literal values or supported
+ * XSD restrictions (enumeration, anchored pattern, numeric bounds, length).
+ * Unsupported XSD facets (such as fractionDigits) are "not_checked" with the
+ * reason, never a pass.
  *
  * On a model with walls or openings the script checks the existing doors
  * without edits, using the checks printed on Showcase sheet G-944.
  * On an empty model it creates a sample level, wall and two doors and checks
- * property, Name, partOf, classification, and an unsupported pattern rule.
+ * property, Name, partOf, classification, xs:pattern, and an unsupported facet.
  * Run with npm run example -- ifc-check-ids or add --showcase to check G-944.
  */
 import { building, defineScript, ifc, units } from "@permitzip/bim-script";
@@ -109,6 +111,11 @@ const PATTERN_NAME = doorIds("Every door name matches a pattern", `
           <name><simpleValue>Name</simpleValue></name>
           <value><xs:restriction xmlns:xs="http://www.w3.org/2001/XMLSchema" base="xs:string"><xs:pattern value="D-[0-9]+"/></xs:restriction></value>
         </attribute>`);
+const UNSUPPORTED_FACET = doorIds("Unsupported XSD fractionDigits facet", `
+        <attribute>
+          <name><simpleValue>Name</simpleValue></name>
+          <value><xs:restriction xmlns:xs="http://www.w3.org/2001/XMLSchema" base="xs:decimal"><xs:fractionDigits value="2"/></xs:restriction></value>
+        </attribute>`);
 
 export default defineScript({
   kind: "layout",
@@ -128,8 +135,8 @@ export default defineScript({
 
     // Every document uses the same IFC export. No edits between checks.
     const checks = sample
-      ? [["New work", NEW_WORK], ["In storey", IN_STOREY], ["Named D-1", NAMED_D1], ["Classified", CLASSIFIED], ["Name pattern", PATTERN_NAME]] as const
-      : [["Opens toward +Y", ORIENTATION], ["Existing work", EXISTING], ["In storey", IN_STOREY], ["Has material", HAS_MATERIAL], ["Classified", CLASSIFIED], ["Name pattern", PATTERN_NAME]] as const;
+      ? [["New work", NEW_WORK], ["In storey", IN_STOREY], ["Named D-1", NAMED_D1], ["Classified", CLASSIFIED], ["Name pattern", PATTERN_NAME], ["Unsupported facet", UNSUPPORTED_FACET]] as const
+      : [["Opens toward +Y", ORIENTATION], ["Existing work", EXISTING], ["In storey", IN_STOREY], ["Has material", HAS_MATERIAL], ["Classified", CLASSIFIED], ["Name pattern", PATTERN_NAME], ["Unsupported facet", UNSUPPORTED_FACET]] as const;
     for (const [name, ids] of checks) {
       const result = ifc.checkIds(ctx, ids);
       const spec = result.specs[0];
@@ -146,15 +153,15 @@ export default defineScript({
 
 ## ifc.exportReport
 
-What an IFC export of the whole model would write, skip and say, from the writer itself, with no file: `schema` ("IFC4X3_ADD2"), `summary`, `counts` (the export answer's: elements, openings, storeys, spaces, propertySets, quantitySets…), `byEntity` ("IfcWall": 12), `skipped` (each kind left out, how many and why), `coverage` by IFC class (`elements`, and how many have a property set and a quantity set of their own, not their type's), `approximated` (each element the file would hold other than as the model has it, by id: `kind` "proxy" for IfcBuildingElementProxy, "predefined_type" for an adjusted predefined type, "placeholder_body" for a box, a flat body or a leg per port, "no_body", "mesh" for a modelled solid as triangles, or "without_recesses" for a wall written whole though the model cuts recesses into it, with `ifcClass` and the writer's `why`, decided as it writes each one), and the writer's `warnings` and `notes` unchanged. An export's answer carries the same schema, notes, coverage and approximated in exported_files[].metadata (approximated: the first 100 and approximated_total past that). It runs the same writer as documents.exportModel(ctx, { format: "ifc" }) on the model as the script has it now, its own edits included, and drops the bytes. Makes no edit. Needs reads: { all: true }; it walks the whole model like an export, so call it once. Showcase sheet G-932 shows the coverage table.
+What an IFC export of the whole model would write, skip and say, from the writer itself, with no file: `schema` ("IFC4X3_ADD2" or "IFC4"), `summary`, `counts` (the export answer's: elements, openings, storeys, spaces, propertySets, quantitySets, plus workSchedules/tasks/milestones/nestedTasks/baselineTasks/taskSequences/taskAssignments when `include4d: true`), `byEntity` ("IfcWall": 12), `skipped` (each kind left out, how many and why), `coverage` by IFC class (`elements`, and how many have a property set and a quantity set of their own, not their type's), `approximated` (each element the file would hold other than as the model has it, by id: `kind` "proxy" for IfcBuildingElementProxy, "predefined_type" for an adjusted predefined type, "placeholder_body" for a box, a flat body or a leg per port, "no_body", "mesh" for a modelled solid as triangles, or "without_recesses" for a wall written whole though the model cuts recesses into it, with `ifcClass` and the writer's `why`, decided as it writes each one), and the writer's `warnings` and `notes` unchanged. Pass `{ include4d: true }` to preflight 4D work schedules or `{ schema: "IFC4", include4d: true }` to preflight the bounded IFC4 Reference-View profile. An export's answer carries the same schema, notes, coverage and approximated in exported_files[].metadata (approximated: the first 100 and approximated_total past that). It runs the same writer as documents.exportModel(ctx, { format: "ifc" }) on the model as the script has it now, its own edits included, and drops the bytes. Makes no edit. Needs reads: { all: true }; it walks the whole model like an export, so call it once. Examples: ifc-export-report and ifc-qto-coverage-check. Showcase sheet G-932 shows the coverage table.
 
 ```ts
-exportReport(ctx: ScriptContext): IfcExportReportRead
+exportReport(ctx: ScriptContext, options?: IfcExportReportOptions): IfcExportReportRead
 ```
 
 Topics: ifc, export, export report, coverage, property set, quantity set, base quantities, qto, pset, IfcWall, IfcBuildingElementProxy, proxy, byEntity, skipped, warnings, schema, IFC4X3_ADD2, approximated, placeholder body, no body, mesh, predefined type, G-932
 
-Search phrases: what will the IFC export write, check the IFC export before exporting, which walls have no quantity set in IFC, IFC export coverage by class, will my walls export as IfcWall or proxies, IFC export report in a script, count IFC entities before export, base quantities missing from the IFC export, which elements does the IFC export approximate, which elements leave as proxies
+Search phrases: what will the IFC export write, check the IFC export before exporting, which walls have no quantity set in IFC, IFC export coverage by class, will my walls export as IfcWall or proxies, IFC export report in a script, count IFC entities before export, base quantities missing from the IFC export, fail when walls slabs beams or columns lack IFC quantity sets, which elements does the IFC export approximate, which elements leave as proxies
 
 <details><summary>Example script</summary>
 
@@ -772,9 +779,10 @@ Search phrases: did the import keep the IFC class, check the storey of an import
  * Run with npm run example -- ifc-import-checks --showcase
  *
  * Checks whether objects brought in from an IFC file kept what the file
- * says of them. Showcase sheet G-934 has five: a wall in one storey, an
+ * says of them. Showcase sheet G-934 has six: a wall in one storey, an
  * IFC2X3 IfcWallStandardCase the file puts in two storeys, a floor slab,
- * a slab sunk 300 mm below Level 1, and a supply duct in one system.
+ * a slab sunk 300 mm below Level 1, a supply duct in one system, and a pipe in
+ * "Domestic Hot Water Return", which comes in as a hot water return.
  *
  * `ifc.importChecks(ctx, id, file)` compares what you say the file states
  * (its IFC entity, the storey of one explicit containment, the one system
@@ -790,6 +798,8 @@ import { defineScript, ifc } from "@permitzip/bim-script";
 
 const STOREY = "0cHeCkStOrEyL1dQX3x8v1";
 const SYSTEM_GUID = "0cHeCkSuPpLyAiRdQX3x81";
+const RETURN_GUID = "0cHeCkHoTrEtUrNdQX3x82";
+const RETURN_ID = "imp.showcase-ifc-checks.0cHeCkHoTrEtUrNdQX3x82";
 // What the file says of each object, as its import report reads it. W-CHK-2 is in two storeys, so no storey is stated.
 const FILE = [
   { id: "imp.showcase-ifc-checks.0cHeCkWaLlOnE0dQX3x8v1", file: { entity: "IfcWall", storeyId: STOREY } },
@@ -797,6 +807,7 @@ const FILE = [
   { id: "imp.showcase-ifc-checks.0cHeCkFlOoRsLaB0dQX3x3", file: { entity: "IfcSlab", storeyId: STOREY, slabBottomMm: -200, slabThicknessMm: 200 } },
   { id: "imp.showcase-ifc-checks.0cHeCkSuNkEnSlAb0dQX34", file: { entity: "IfcSlab", storeyId: STOREY, slabBottomMm: -500, slabThicknessMm: 200 } },
   { id: "imp.showcase-ifc-checks.0cHeCkDuCtSuPpLy0dQX35", file: { entity: "IfcDuctSegment", storeyId: STOREY, systemId: SYSTEM_GUID } },
+  { id: "imp.showcase-ifc-checks.0cHeCkPiPeReTuRn0dQX36", file: { entity: "IfcPipeSegment", storeyId: STOREY, systemId: RETURN_GUID } },
 ];
 
 export default defineScript({
@@ -806,6 +817,7 @@ export default defineScript({
       "imp.showcase-ifc-checks.0cHeCkWaLlOnE0dQX3x8v1", "imp.showcase-ifc-checks.0cHeCkWaLlTwIcE0dQX3x2",
       "imp.showcase-ifc-checks.0cHeCkFlOoRsLaB0dQX3x3", "imp.showcase-ifc-checks.0cHeCkSuNkEnSlAb0dQX34",
       "imp.showcase-ifc-checks.0cHeCkDuCtSuPpLy0dQX35", "imp.showcase-ifc-checks.0cHeCkSuPpLyAiRdQX3x81",
+      "imp.showcase-ifc-checks.0cHeCkPiPeReTuRn0dQX36", "imp.showcase-ifc-checks.0cHeCkHoTrEtUrNdQX3x82",
     ],
     levels: true,
   },
@@ -827,6 +839,9 @@ export default defineScript({
     ctx.report("Not kept as the file says", results.flatMap((r) => r.checks
       .filter((c) => c.status === "changed" || c.status === "not_carried")
       .map((c) => ({ element: r.elementId, field: c.field, status: c.status, file: c.file, landed: c.landed }))));
+    // What the import made of the system's name.
+    const system = ctx.model.find(RETURN_ID);
+    if (system?.kind === "mep_system") ctx.report("What the pipe's system came in as", { name: system.name, kind: system.systemKind });
   },
 });
 ```

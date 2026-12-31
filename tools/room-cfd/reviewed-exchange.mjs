@@ -11,14 +11,14 @@ import { extractRoomShell } from "../../packages/bim-pack-mechanical/src/airflow
 import { faceLedger } from "./face-ledger.mjs";
 import { cavityBenchmark } from "./cavity.mjs";
 import { solveWindow } from "./coupled-window.mjs";
-import { patches } from "./thermal-foam.mjs";
+import { checkTerminals, patches } from "./thermal-foam.mjs";
 
 const id = z.string().min(1).max(256).refine(s => s === s.trim());
 const triple = z.array(z.number().finite()).length(3);
 const request = z.strictObject({
   status:z.literal("review"), revision:z.int().nonnegative(), originM:triple, dimensionsM:triple,
   counts:triple, cells:z.int().positive().max(ROOM_EXCHANGE_CELL_LIMIT), review:z.array(z.string().max(512)).max(12),
-  spec:z.strictObject({spaceId:id,caseId:id,maxCellM:z.number().positive().finite(),start:z.int().min(0).max(1439),
+  spec:z.strictObject({withTerminals:z.boolean().optional(),spaceId:id,caseId:id,maxCellM:z.number().positive().finite(),start:z.int().min(0).max(1439),
     intervals:z.int().min(1).max(48),substeps:z.int().min(1).max(1000)}),
 });
 const protocol = {
@@ -29,7 +29,7 @@ const protocol = {
 };
 
 function snapshot(plan,current) {
-  const {model,spaceId,caseId,epJSON,epw = null} = current();
+  const {model,spaceId,caseId,epJSON,terminals,epw = null} = current();
   const {spec} = plan;
   if (spaceId !== spec.spaceId || caseId !== spec.caseId || model.revision !== plan.revision ||
       !model.elements[spaceId] || !epJSON || Buffer.byteLength(JSON.stringify(epJSON)) > 2_000_000 ||
@@ -46,8 +46,12 @@ function snapshot(plan,current) {
   const {counts,cells} = grid;
   if (cells !== plan.cells || counts.some((n,i) => n !== plan.counts[i] ||
       dimensionsM[i] !== plan.dimensionsM[i] || originM[i] !== plan.originM[i])) throw Error("Rebuild the room plan.");
+  if ((spec.withTerminals ?? false) !== (terminals !== undefined)) throw Error("Terminal mode differs from the plan.");
+  checkTerminals(terminals,mesh);
+  const active = terminals === undefined ? {} : {terminals,protocol:{...protocol,version:2,
+    scope:"Dry opaque room with balanced prescribed terminals, laminar air. Passive parent excludes terminal heat. Research only."}};
   const receipt = {modelId:model.modelId,revision:model.revision,spec,originM,dimensionsM,counts,cells,
-    protocol,epJSON,epw};
+    protocol,epJSON,epw,...active};
   const fingerprint = computeAnalysisInputFingerprint(model,[asElementId(spaceId)],receipt);
   return structuredClone({...receipt,fingerprint});
 }
@@ -64,7 +68,12 @@ export function sensitivity(first,second) {
       faceDeltaJ[p] = b.air.energyJ[p]-a.air.energyJ[p];
       delta += Math.abs(faceDeltaJ[p]);
     }
-    return {stepId:b.stepId, faceDeltaJ, heatFraction:delta/Math.max(0.05*b.durationS,total),
+    const ventilation = b.air.ventilation;
+    if (!!a.air.ventilation !== !!ventilation) throw Error("Terminal configuration changed.");
+    const terminalFraction = ventilation ? Math.abs(ventilation.netJ-a.air.ventilation.netJ)/
+      Math.max(0.05*b.durationS,Math.abs(ventilation.netJ)) : 0;
+    if (!Number.isFinite(terminalFraction)) throw Error("Incomplete terminal comparison.");
+    return {stepId:b.stepId,...(ventilation && {terminalFraction}), faceDeltaJ, heatFraction:delta/Math.max(0.05*b.durationS,total),
       temperatureK:Math.max(Math.abs(b.air.meanK-a.air.meanK),Math.abs(b.envelope.airK-a.envelope.airK),
         ...patches.map(p => Math.abs(b.envelope.faces[p].temperatureK-a.envelope.faces[p].temperatureK)))};
   });
@@ -88,21 +97,21 @@ async function verifyWindow(input,signal) {
   const airDifferenceK = Math.max(...runs.flatMap(r => r.steps.map(s => Math.abs(s.air.meanK-s.envelope.airK))));
   const diagnostics = {reference,mesh,time,airDifferenceK};
   if (airDifferenceK > protocol.airDifferenceK ||
-      mesh.some(s => s.heatFraction > protocol.meshFraction || s.temperatureK > protocol.refinementK) ||
-      time.some(s => s.heatFraction > protocol.timeFraction || s.temperatureK > protocol.refinementK)) {
+      mesh.some(s => Math.max(s.heatFraction,s.terminalFraction ?? 0) > protocol.meshFraction || s.temperatureK > protocol.refinementK) ||
+      time.some(s => Math.max(s.heatFraction,s.terminalFraction ?? 0) > protocol.timeFraction || s.temperatureK > protocol.refinementK)) {
     return {mode:"one-way",qualified:false,parent:refined.parent,diagnostics,reason:"Room sensitivity or mean air check failed."};
   }
   const ledger = faceLedger(runs,input.originM,input.dimensionsM,protocol);
-  return {...refined,ledger,qualified:true,scope:protocol.scope,diagnostics,layers:6,substeps:substeps*2};
+  return {...refined,ledger,qualified:true,scope:input.protocol.scope,diagnostics,layers:6,substeps:substeps*2};
 }
 
 async function run(receipt,signal) {
-  const {epJSON:model,epw,spec,dimensionsM,originM} = receipt;
+  const {epJSON:model,epw,spec,dimensionsM,originM,terminals} = receipt;
   const dir = await mkdtemp(join(tmpdir(),"mutiny-weather-"));
   try {
     const weather = epw === null ? undefined : join(dir,"case.epw");
     if (weather) await writeFile(weather,epw,{mode:0o600});
-    return await verifyWindow({model,weather,spec,dimensionsM,originM},signal);
+    return await verifyWindow({model,weather,spec,dimensionsM,originM,terminals,protocol:receipt.protocol},signal);
   } finally {
     await rm(dir,{recursive:true,force:true});
   }

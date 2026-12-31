@@ -128,6 +128,13 @@ export function basisRung(id: string | null): BillBasis | null {
   return row ? { maturity: row.id, label: row.label } : null;
 }
 
+/** Read a type's stored, sourced lead time (never guessed). Null when absent or missing its source. */
+export function readLeadTime(values: PartTypeDefinition["typeValues"]): BillLeadTime | null {
+  const { weeks, source } = productValues(values);
+  if (weeks === null || source === null) return null;
+  return { weeks, source, basis: basisRung(text(values[LEAD_TIME_BASIS_PARAM])) };
+}
+
 /** Check a lead time before it is stored. Returns the reason it is refused, or null. */
 export function leadTimeInputProblem(input: LeadTimeInput): string | null {
   const problem = leadValueProblem(input.weeks, input.source);

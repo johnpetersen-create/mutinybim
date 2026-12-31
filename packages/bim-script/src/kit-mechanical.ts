@@ -81,6 +81,20 @@ import { resolveSheetElement } from "./sheet-reference";
 import { airLinkMembers, isAirSource } from "./link-members";
 import { onCompleteWorking, onWorking, requireWholeRuns, sliceOf, withWorkingEdits, withWorkingPreview } from "./working";
 import { dryerExhaustLength, type DryerExhaustSpec } from "./kit-dryer-exhaust";
+import {
+  condensationRisk,
+  condensationRiskBlock,
+  type CondensationRiskBlock,
+  type CondensationRiskBlockSpec,
+  type CondensationRiskSpec,
+} from "./kit-condensation-risk";
+import {
+  plateHeatExchanger,
+  plateHeatExchangerBlock,
+  type PlateHeatExchangerBlock,
+  type PlateHeatExchangerBlockSpec,
+  type PlateHeatExchangerSpec,
+} from "./kit-plate-heat-exchanger";
 import { runFlowReadIssue, ScriptReadError, sliceHoldsAll } from "./slice";
 import { dwellingVentilation, type DwellingVentilationSpec } from "./kit-dwelling-ventilation";
 import { ductAcoustics, roomCrosstalk, type DuctAcousticsResult, type DuctAcousticsSpec, type RoomCrosstalkResult, type RoomCrosstalkSpec } from "./kit-duct-acoustics";
@@ -2754,6 +2768,42 @@ export const mechanical = {
    */
   dryerExhaustLength(ctx: ScriptContext, spec: DryerExhaustSpec): RunResult {
     return dryerExhaustLength(ctx, spec);
+  },
+
+  /**
+   * ISO 13788 / ASHRAE Fundamentals Ch. 25 Glaser interstitial condensation,
+   * interior surface mold risk (`f_Rsi`, `φ_si >= 80%`), and dew-point profile
+   * across an ordered multi-layer wall or roof assembly. Edits nothing. Needs
+   * `mech.condensation_risk` in reads.calc.
+   */
+  condensationRisk(ctx: ScriptContext, spec: CondensationRiskSpec): RunResult {
+    return condensationRisk(ctx, spec);
+  },
+
+  /**
+   * Live Glaser condensation & dew-point profile calculation sheet block
+   * (`mech.condensation_risk`) ready to hand to `documents.placeCalcBlock`.
+   */
+  condensationRiskBlock(spec: CondensationRiskBlockSpec): CondensationRiskBlock {
+    return condensationRiskBlock(spec);
+  },
+
+  /**
+   * AHRI Standard 400 / ASHRAE HVAC Systems & Equipment Ch. 44 / ASHRAE 90.1
+   * §6.5.1.2 counterflow plate-and-frame liquid-to-liquid heat exchanger
+   * thermal and hydraulic sizing. Edits nothing. Put
+   * `mech.plate_heat_exchanger` in `reads.calc`.
+   */
+  plateHeatExchanger(ctx: ScriptContext, spec: PlateHeatExchangerSpec): RunResult {
+    return plateHeatExchanger(ctx, spec);
+  },
+
+  /**
+   * Live AHRI 400 plate-and-frame heat exchanger sizing calculation sheet block
+   * (`mech.plate_heat_exchanger`) ready to hand to `documents.placeCalcBlock`.
+   */
+  plateHeatExchangerBlock(spec: PlateHeatExchangerBlockSpec): PlateHeatExchangerBlock {
+    return plateHeatExchangerBlock(spec);
   },
 
   /**

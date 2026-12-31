@@ -1,9 +1,10 @@
 /** @jest-environment jsdom */
 import '@testing-library/jest-dom'
 import { fireEvent, render, screen } from '@testing-library/react'
-import { asRevision, DEFAULT_SETTINGS, executeCommand, branchApprovalsOf, type ModelState } from '@permitzip/bim-kernel'
+import { asRevision, DEFAULT_SETTINGS, executeCommand, branchApprovalsOf, branchReviewRulesOf, type BranchReviewRules, type ModelState } from '@permitzip/bim-kernel'
 import { PROTOCOL_FEATURES } from '@permitzip/bim-sync'
 import { BranchApprovalDialog } from '../src/editor/branches/BranchApprovalDialog'
+import { reviewRuleWords } from '../src/editor/branches/BranchPicker'
 import { ModelSession } from '../src/editor/model-session'
 import { SessionChromeStore } from '../src/editor/state/session-chrome-store'
 
@@ -104,4 +105,57 @@ it('uses the live owner grant for note visibility independently of a copy’s wr
     store.notify()
     expect(store.getSnapshot().privateNotesVisible).toBe(visible)
   }
+})
+
+it('configures independent automatic branch review submission rules on Main (#4417)', () => {
+  const { session, send } = connection()
+  const submit = jest.fn((rule: 'none' | 'each_step') => session.setBranchApprovals(main, rule))
+  const submitReviewRules = jest.fn((rules: BranchReviewRules) => session.setBranchReviewRules(main, rules))
+  const view = render(
+    <BranchApprovalDialog main={main} pending={false} submit={submit} submitReviewRules={submitReviewRules} onClose={jest.fn()} />,
+  )
+  expect(screen.getByText(/Saved review rule on Main · Rev 8 · confirmation required for every branch/)).toBeVisible()
+  const input = screen.getByLabelText('Automatic review submissions and updates')
+  expect(input).toHaveValue('')
+
+  // Invalid literal "main" shows validation error and keeps save disabled
+  fireEvent.change(input, { target: { value: 'main' } })
+  expect(screen.getByRole('alert')).toHaveTextContent(/Main cannot be matched/i)
+  const saveBtn = screen.getByRole('button', { name: 'Save automatic review rule' })
+  expect(saveBtn).toBeDisabled()
+
+  // Valid patterns submit set_branch_review_rules independently of branchApprovals
+  fireEvent.change(input, { target: { value: 'agent/*, Option ?' } })
+  expect(saveBtn).toBeEnabled()
+  fireEvent.click(saveBtn)
+  expect(submit).not.toHaveBeenCalled()
+  expect(send).toHaveBeenCalledTimes(1)
+  const cmd = send.mock.calls[0]![0]
+  expect(cmd).toMatchObject({
+    type: 'batch_edits',
+    expectedHeadRevision: 8,
+    commands: [{ type: 'set_branch_review_rules', expected: [], autoSubmitBranches: ['agent/*', 'Option ?'] }],
+  })
+  const res = executeCommand(main, cmd)
+  if (!res.ok) throw new Error(res.error.message)
+  expect(branchReviewRulesOf(res.model.settings)).toEqual({ autoSubmitBranches: ['agent/*', 'Option ?'] })
+  expect(branchApprovalsOf(res.model.settings)).toBe('each_step')
+
+  // Rerender with updated Main shows saved patterns and lets manager clear them
+  view.rerender(
+    <BranchApprovalDialog
+      main={{ ...res.model, revision: asRevision(9) }}
+      pending={false}
+      submit={submit}
+      submitReviewRules={submitReviewRules}
+      onClose={jest.fn()}
+    />,
+  )
+  expect(screen.getByText(/auto-submit: agent\/\*, Option \?/)).toBeVisible()
+
+  // BranchPicker summary helper reflects matching vs non-matching branches
+  const ready = { status: 'ready' as const, branches: [], reviewRules: { autoSubmitBranches: ['agent/*'] } }
+  expect(reviewRuleWords(ready, null)).toContain('agent/*')
+  expect(reviewRuleWords(ready, { modelId: 'm~b1', baseModelId: 'm', branchId: 'b1', name: 'agent/coord', state: 'open', baseRevision: 1, createdBy: 'u', createdAt: '2026-01-01T00:00:00Z' })).toContain('submit and update automatically')
+  expect(reviewRuleWords(ready, { modelId: 'm~b2', baseModelId: 'm', branchId: 'b2', name: 'Manual', state: 'open', baseRevision: 1, createdBy: 'u', createdAt: '2026-01-01T00:00:00Z' })).toBeNull()
 })

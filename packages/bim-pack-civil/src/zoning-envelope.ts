@@ -3,8 +3,10 @@ import { BASIS_NOT_RECORDED, basisInputOf, basisInputsOf, basisTable, basisWords
 import type { ModelState, PackReadDef, PackReadScope } from "@permitzip/bim-pack/runtime";
 import { z } from "zod";
 import { SITE_LAYOUT_CLASS, SITE_LAYOUT_PARAM } from "./site-layout";
-import { containsOutline, findBuildable, formatter } from "./site-yield-shared";
+import { containsOutline, EDGE_ROLES, findBuildable, formatter, type EdgeRole } from "./site-yield-shared";
 import { isZoneOfCivilClass, zoneOutlineOf } from "./site-zoning";
+
+export { EDGE_ROLES, type EdgeRole };
 
 /**
  * Zoning envelope (#2148, slices 1 & 2): the buildable footprint and 3D prism
@@ -31,9 +33,6 @@ import { isZoneOfCivilClass, zoneOutlineOf } from "./site-zoning";
  */
 
 export const ZONING_ENVELOPE_READ_ID = "civil.zoning_envelope";
-
-export const EDGE_ROLES = ["front", "side", "rear"] as const;
-export type EdgeRole = (typeof EDGE_ROLES)[number];
 
 const MM_PER_FT = 304.8;
 /** Corners and fits within a millimetre count as the same. */

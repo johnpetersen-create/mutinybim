@@ -5,8 +5,8 @@ import { RECORDED_IDS_CHECKS } from "./showcase-ids-check.recorded";
 /**
  * G-944 (#2146): the Showcase's IFC export checked against buildingSMART IDS 1.0 documents, as a read-only
  * script checks them with `ifc.checkIds(ctx, idsXml)`. The read runs the IFC writer, reads the file back and checks
- * property, partOf, material, and classification facets, while refusing an unsupported XSD pattern restriction as
- * NOT CHECKED rather than silently passing.
+ * property, partOf, material, classification, and XSD pattern restriction facets, while refusing an unsupported XSD
+ * facet (`fractionDigits`) as NOT CHECKED rather than silently passing.
  *
  * The rows come from that read on the Showcase, recorded in `showcase-ids-check.recorded.ts` by
  * `ifc-check-ids.test.ts` (bim-script). That test runs the read again and fails when its answer differs from the
@@ -71,6 +71,11 @@ export const SHOWCASE_IDS_CHECKS: readonly { readonly name: string; readonly req
     requirement: 'Name matches xs:pattern "D-[0-9]+"',
     ids: doorIds("Every door name matches a pattern", '<attribute><name><simpleValue>Name</simpleValue></name><value><xs:restriction xmlns:xs="http://www.w3.org/2001/XMLSchema" base="xs:string"><xs:pattern value="D-[0-9]+"/></xs:restriction></value></attribute>'),
   },
+  {
+    name: "Unsupported XSD fractionDigits facet",
+    requirement: 'Name matches xs:fractionDigits "2" (unsupported)',
+    ids: doorIds("Unsupported XSD fractionDigits facet", '<attribute><name><simpleValue>Name</simpleValue></name><value><xs:restriction xmlns:xs="http://www.w3.org/2001/XMLSchema" base="xs:decimal"><xs:fractionDigits value="2"/></xs:restriction></value></attribute>'),
+  },
 ];
 
 /** One row of the sheet's table, as the recorded read gives it. */
@@ -120,7 +125,7 @@ export function showcaseIdsCheckSheet(): Command[] {
       paragraphs: [
         { runs: [{ text: "CHECK THE IFC EXPORT AGAINST A CLIENT'S IDS FILE, FROM A SCRIPT.", bold: true }] },
         { runs: [{ text: "A read-only script calls ifc.checkIds(ctx, idsXml) with reads: { all: true }. It runs the same IFC writer as documents.exportModel(ctx, { format: \"ifc\" }), reads the file back and checks it against one buildingSMART IDS 1.0 document. Each failing element is named by its GlobalId and the model element it came from." }] },
-        { runs: [{ text: `Checks rooted IFC4X3_ADD2 entities against literal Name, text property, classification, material, and partOf requirements. Unsupported rules, such as XSD pattern restrictions below, are not checked and say why. ${from}` }] },
+        { runs: [{ text: `Checks rooted IFC4X3_ADD2 entities against Name, text property, classification, material, and partOf facets with literals or supported XSD restrictions (enumeration, pattern, bounds, length). Unsupported facets, such as xs:fractionDigits below, are not checked and say why. ${from}` }] },
         { runs: [{ text: "Example: ifc-check-ids. It leaves these doors unchanged. On a model without walls or openings it creates a sample level, wall and two doors." }] },
       ],
     },

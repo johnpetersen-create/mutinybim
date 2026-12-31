@@ -9,6 +9,7 @@ import { round } from "@permitzip/bim-calc";
 import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import { z } from "zod";
 import { enteredRoofArea, SQFT_PER_GPM_AT_1_IN_PER_HR } from "../calc/plumbing/vent-storm-sizing";
+import { lowestRimMm, scupperOpening, standingWater, type ScupperOpening, type StandingWater } from "./scupper-depth";
 
 /**
  * One roof's drains against the roof itself. Storm sizing takes each drain's
@@ -17,9 +18,12 @@ import { enteredRoofArea, SQFT_PER_GPM_AT_1_IN_PER_HR } from "../calc/plumbing/v
  * needs from the model: that there is one, that it has its own system, and
  * that it opens above the drain it stands in for.
  *
- * It sizes nothing and passes nothing. Drain and scupper capacity, the depth
- * of water the structure can hold and where the overflow lets go are listed
- * in `notChecked` every time.
+ * It also gives the depth and weight of water behind the scuppers with every
+ * drain blocked (scupper-depth.ts), or says why that is unknown.
+ *
+ * It sizes nothing and passes nothing. Drain capacity, the depth of water the
+ * structure can hold and where the overflow lets go are listed in
+ * `notChecked` every time.
  */
 
 const FT2_PER_M2 = 1 / 0.09290304;
@@ -39,12 +43,13 @@ const inputSchema = z.object({
   excludeOpenings: z.boolean().optional(),
   addedArea: z.object({ kind: z.literal("area"), value: z.number().finite().min(0) }).strict().optional(),
   rainfallInPerHr: z.number().finite().positive().max(50).optional(),
+  parapetHeight: z.object({ kind: z.literal("length"), value: z.number().finite().positive() }).strict().optional(),
 }).strict();
 
 export type RoofDrainRole = "primary" | "overflow" | "not_stated";
 export type RoofDrainageProblem =
   | "no_drain" | "no_overflow" | "not_on_roof" | "area_missing" | "area_from_type" | "area_short" | "area_over" | "overflow_area_short"
-  | "role_not_stated" | "not_piped" | "shared_system" | "inlet_unknown" | "overflow_too_low" | "above_low_point" | "no_rainfall";
+  | "role_not_stated" | "not_piped" | "shared_system" | "inlet_unknown" | "overflow_too_low" | "above_low_point" | "no_rainfall" | "over_parapet";
 
 export interface RoofDrainRow {
   readonly id: string;
@@ -82,6 +87,8 @@ export interface RoofDrainageReview {
   readonly overflowArea: Measure;
   readonly drains: readonly RoofDrainRow[];
   readonly overflows: readonly RoofOverflowRow[];
+  /** The water with every drain blocked, overflow drains too, and only the named scuppers running. */
+  readonly standingWater: StandingWater;
   readonly problems: readonly { readonly problem: RoofDrainageProblem; readonly elementIds: readonly string[]; readonly message: string }[];
   /** What this review never looks at. */
   readonly notChecked: readonly string[];
@@ -89,7 +96,9 @@ export interface RoofDrainageReview {
 
 const NOT_CHECKED = [
   "Drain capacity. Compare each drain's flow with its maker's rating.",
-  "Scupper capacity.",
+  "Scupper capacity beyond the depth given: debris, and the conductor head and leader behind it. Published tests of clear scuppers have measured deeper water than this formula gives.",
+  "Whether water can cross the roof to every scupper. The depth takes it as one level pool.",
+  "The other edges of the roof. Water can go over a lower one first, so it can stand less deep than this.",
   "The depth of water the roof structure can hold.",
   "Where the overflow discharges, and whether people would see it.",
   "Leader and storm drain sizes. Use plumbing.sizeSystem.",
@@ -165,8 +174,8 @@ function scupperAtPerimeter(opening: Opening, wall: BimElement, elements: ModelS
 /** Read one roof's drainage. `refused` says what the call got wrong; everything about the roof itself is in `problems`. */
 export function reviewRoofDrainage(model: ModelState, input: unknown, scope?: PackReadScope): RoofDrainageReview | { readonly refused: string } {
   const parsed = inputSchema.safeParse(input);
-  if (!parsed.success) return { refused: "Name the roof. drains and scuppers are lists of ids, excludeOpenings is true or false, addedArea is an area of zero or more, and rainfallInPerHr is a positive number of inches an hour." };
-  const { roof: roofId, addedArea, rainfallInPerHr } = parsed.data;
+  if (!parsed.success) return { refused: "Name the roof. drains and scuppers are lists of ids, excludeOpenings is true or false, addedArea is an area of zero or more, rainfallInPerHr is a positive number of inches an hour, and parapetHeight is a length above the roof's lowest point." };
+  const { roof: roofId, addedArea, rainfallInPerHr, parapetHeight } = parsed.data;
   if (scope && !["part", "part_type", "load_point", "run_segment", "run_fitting", "mep_system"].every((k) => scope.holdsAll(k)))
     return { refused: "This counts every drain on the roof, so read them all: add part, part_type, load_point, run_segment, run_fitting and mep_system to reads.kinds." };
   const { elements } = model;
@@ -262,6 +271,7 @@ export function reviewRoofDrainage(model: ModelState, input: unknown, scope?: Pa
       overflows.push({ id: d.el.id, mark: nameOf(d.el), kind: "drain", standsAtDrain: null, deepest: null });
     } else opensAt(d.el, "drain", d.topMm + dam);
   }
+  const openings: ScupperOpening[] = [];
   for (const scupperId of new Set(parsed.data.scuppers ?? [])) {
     const el = elements[scupperId];
     const host = el?.kind === "opening" ? elements[el.hostId] : undefined;
@@ -276,6 +286,8 @@ export function reviewRoofDrainage(model: ModelState, input: unknown, scope?: Pa
       continue;
     }
     opensAt(el, "scupper", inlet);
+    const rimMm = lowestRimMm(host, level.elevationMm, outline, (p) => row.faceAt(roof, elements, p)?.top, row.planarFacets?.(roof, elements, true) ?? []);
+    openings.push(scupperOpening(model, el, host, rimMm, level.elevationMm, localTop, nameOf(el), (part, key) => typeValue(elements, part, key)));
   }
   const scuppers = overflows.some((o) => o.kind === "scupper");
   if (overflows.length === 0) say("no_overflow", [roof], "No overflow drain or scupper was found on this roof. Where water could be trapped, IPC 2021 1108.1 asks for one or the other.");
@@ -293,6 +305,17 @@ export function reviewRoofDrainage(model: ModelState, input: unknown, scope?: Pa
   for (const d of read) if (d.above !== null && d.above > LOW_POINT_SLACK_MM && d.role !== "overflow") say("above_low_point", [d.el], `${nameOf(d.el)} sits ${lengthText(d.above, units)} above the lowest point of the roof plane it is in, so water stands below it.`);
   if (noRate && read.length > 0) say("no_rainfall", read.filter((d) => d.rate === null).map((d) => d.el), "No design rainfall is set, so no flow is given. Set it on the storm system from local weather data, or pass rainfallInPerHr.");
 
+  // ---- how deep it stands with every drain blocked
+  const rates = read.flatMap((d) => (d.rate === null ? [] : [d.rate]));
+  const rate = rainfallInPerHr ?? (rates.length > 0 ? Math.max(...rates) : null);
+  const { overParapet, ...water } = standingWater({
+    gpm: rate === null ? null : (total * FT2_PER_M2 * rate) / SQFT_PER_GPM_AT_1_IN_PER_HR, rainfallInPerHr: rate,
+    scuppers: openings, overflowDrains: overflow.length, lowMm: bottom === null || !Number.isFinite(bottom) ? null : bottom,
+    parapetMm: parapetHeight ? measureIn(parapetHeight, "mm") : null,
+    units,
+  });
+  if (overParapet !== null) say("over_parapet", openings, `The scuppers need ${lengthText(overParapet, units)} of water at the low point to take this rain, more than the parapet holds, so water goes over the parapet.`);
+
   return {
     roof: roofId,
     roofArea: m2(roofM2), openingArea: m2(openingM2), addedArea: m2(added), area: m2(total), primaryArea: m2(primaryM2), overflowArea: m2(overflowM2),
@@ -301,7 +324,7 @@ export function reviewRoofDrainage(model: ModelState, input: unknown, scope?: Pa
       flow: d.entered === null || d.rate === null ? null : measure("flow_liquid", round((d.entered.sqft * d.rate) / SQFT_PER_GPM_AT_1_IN_PER_HR, 2), "gpm"),
       systemId: d.systemId, rainfallInPerHr: d.rate, aboveLowPoint: d.above === null ? null : mm(round(d.above, 1)),
     })),
-    overflows, problems, notChecked: NOT_CHECKED,
+    overflows, standingWater: water, problems, notChecked: NOT_CHECKED,
   };
 }
 
@@ -324,6 +347,11 @@ export function roofDrainageReads(model: ModelState, review: RoofDrainageReview)
     out.add(id);
     const el = elements[id];
     if (el?.kind === "opening") out.add(el.hostId);
+  }
+  for (const { sizedBy } of review.standingWater.scuppers) {
+    out.add(sizedBy);
+    const el = elements[sizedBy];
+    if (el?.kind === "part") out.add(el.typeId);
   }
   return [...out].filter((id) => elements[id] !== undefined) as ElementId[];
 }

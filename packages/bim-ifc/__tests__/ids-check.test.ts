@@ -32,21 +32,28 @@ function makeStep(records: readonly string[]): string {
 function makeIds(opts: {
   readonly name?: string;
   readonly ifcVersion?: string;
+  readonly minOccurs?: string;
+  readonly maxOccurs?: string;
+  readonly omitOccurs?: boolean;
   readonly applicability: string;
-  readonly requirements: string;
+  readonly requirements?: string;
 }): string {
   const name = opts.name ?? "Test IDS specification";
   const version = opts.ifcVersion ?? "IFC4X3_ADD2";
+  const occursAttrs = opts.omitOccurs
+    ? ""
+    : `${opts.minOccurs !== undefined ? ` minOccurs="${opts.minOccurs}"` : ' minOccurs="1"'}${opts.maxOccurs !== undefined ? ` maxOccurs="${opts.maxOccurs}"` : ' maxOccurs="unbounded"'}`;
+  const reqXml = opts.requirements === undefined ? "" : `      <requirements>${opts.requirements}</requirements>`;
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',
     '<ids xmlns="http://standards.buildingsmart.org/IDS">',
     `  <info><title>${name}</title></info>`,
     "  <specifications>",
     `    <specification name="${name}" ifcVersion="${version}">`,
-    '      <applicability minOccurs="1" maxOccurs="unbounded">',
+    `      <applicability${occursAttrs}>`,
     `        ${opts.applicability}`,
     "      </applicability>",
-    `      <requirements>${opts.requirements}</requirements>`,
+    ...(reqXml ? [reqXml] : []),
     "    </specification>",
     "  </specifications>",
     "</ids>",
@@ -513,12 +520,17 @@ describe("Real MutinyBIM exportIfc round-trip with multi-facet IDS 1.0", () => {
 describe("OutsideProfile fail-closed rejections", () => {
   const step = makeStep([`#10=IFCWALL('${G.w1}',$,'W-1',$,$,$,$,$,.STANDARD.);`]);
 
-  it("refuses unsupported facets, relations, restrictions, cardinalities, URIs, and non-rooted entities", () => {
+  it("refuses unsupported facets, relations, unsupported XSD facets, cardinalities, URIs, and non-rooted entities", () => {
     const unsupportedCases = [
       // Non-rooted or unknown entity in applicability
       makeIds({ applicability: entityApp("IFCMATERIAL"), requirements: "<material/>" }),
       makeIds({ applicability: entityApp("IFCCARTESIANPOINT"), requirements: "<material/>" }),
       makeIds({ applicability: entityApp("IfcWall"), requirements: "<material/>" }),
+      // Non-rooted entity inside enumeration
+      makeIds({
+        applicability: '<entity><name><xs:restriction xmlns:xs="http://www.w3.org/2001/XMLSchema" base="xs:string"><xs:enumeration value="IFCMATERIAL"/></xs:restriction></name></entity>',
+        requirements: "<material/>",
+      }),
       // Unsupported facet in requirements
       makeIds({ applicability: entityApp("IFCWALL"), requirements: "<unknownFacet/>" }),
       // Classification missing required <system> in requirements
@@ -526,24 +538,411 @@ describe("OutsideProfile fail-closed rejections", () => {
       // Classification / material with uri attribute
       makeIds({ applicability: entityApp("IFCWALL"), requirements: '<classification uri="https://example.invalid/c"><system><simpleValue>Uniclass 2015</simpleValue></system></classification>' }),
       makeIds({ applicability: entityApp("IFCWALL"), requirements: '<material uri="https://example.invalid/m"/>' }),
-      // Optional cardinality on classification / material / partOf
-      makeIds({ applicability: entityApp("IFCWALL"), requirements: '<classification cardinality="optional"><system><simpleValue>Uniclass 2015</simpleValue></system></classification>' }),
-      makeIds({ applicability: entityApp("IFCWALL"), requirements: '<material cardinality="optional"/>' }),
-      makeIds({ applicability: entityApp("IFCWALL"), requirements: '<partOf cardinality="optional"><entity><name><simpleValue>IFCBUILDINGSTOREY</simpleValue></name></entity></partOf>' }),
+      // Invalid cardinality value
+      makeIds({ applicability: entityApp("IFCWALL"), requirements: '<classification cardinality="maybe"><system><simpleValue>Uniclass 2015</simpleValue></system></classification>' }),
       // Unsupported partOf relation
       makeIds({ applicability: entityApp("IFCWALL"), requirements: '<partOf relation="IFCRELCONNECTSELEMENTS"><entity><name><simpleValue>IFCWALL</simpleValue></name></entity></partOf>' }),
-      // XSD restriction inside classification/material value
+      // Unsupported XSD facets: fractionDigits, totalDigits, whiteSpace, empty restriction, unsupported base
       makeIds({
         applicability: entityApp("IFCWALL"),
-        requirements: '<material><value><xs:restriction xmlns:xs="http://www.w3.org/2001/XMLSchema" base="xs:string"><xs:pattern value="Concrete.*"/></xs:restriction></value></material>',
+        requirements: '<material><value><xs:restriction xmlns:xs="http://www.w3.org/2001/XMLSchema" base="xs:decimal"><xs:fractionDigits value="2"/></xs:restriction></value></material>',
       }),
-      // Empty requirements
+      makeIds({
+        applicability: entityApp("IFCWALL"),
+        requirements: '<material><value><xs:restriction xmlns:xs="http://www.w3.org/2001/XMLSchema" base="xs:decimal"><xs:totalDigits value="4"/></xs:restriction></value></material>',
+      }),
+      makeIds({
+        applicability: entityApp("IFCWALL"),
+        requirements: '<material><value><xs:restriction xmlns:xs="http://www.w3.org/2001/XMLSchema" base="xs:string"><xs:whiteSpace value="collapse"/></xs:restriction></value></material>',
+      }),
+      makeIds({
+        applicability: entityApp("IFCWALL"),
+        requirements: '<material><value><xs:restriction xmlns:xs="http://www.w3.org/2001/XMLSchema" base="xs:string"/></value></material>',
+      }),
+      makeIds({
+        applicability: entityApp("IFCWALL"),
+        requirements: '<material><value><xs:restriction xmlns:xs="http://www.w3.org/2001/XMLSchema" base="xs:date"><xs:enumeration value="2026-01-01"/></xs:restriction></value></material>',
+      }),
+      // Empty requirements when maxOccurs != 0
       makeIds({ applicability: entityApp("IFCWALL"), requirements: "" }),
       // IFC4-only specification (does not include IFC4X3_ADD2)
       makeIds({ ifcVersion: "IFC4", applicability: entityApp("IFCWALL"), requirements: "<material/>" }),
+      // Invalid minOccurs / maxOccurs
+      makeIds({ minOccurs: "-1", maxOccurs: "unbounded", applicability: entityApp("IFCWALL"), requirements: "<material/>" }),
+      makeIds({ minOccurs: "5", maxOccurs: "2", applicability: entityApp("IFCWALL"), requirements: "<material/>" }),
+      makeIds({ minOccurs: "unbounded", maxOccurs: "unbounded", applicability: entityApp("IFCWALL"), requirements: "<material/>" }),
     ];
     for (const badIds of unsupportedCases) {
       expect(checkIfcIds(step, badIds)).toMatchObject({ status: "not-checked", code: "unsupported-ids" });
     }
+  });
+
+  it("names the unsupported XSD facet clearly in the not-checked reason", () => {
+    const res = checkIfcIds(step, makeIds({
+      applicability: entityApp("IFCWALL"),
+      requirements: '<attribute><name><simpleValue>Name</simpleValue></name><value><xs:restriction xmlns:xs="http://www.w3.org/2001/XMLSchema" base="xs:decimal"><xs:fractionDigits value="2"/></xs:restriction></value></attribute>',
+    }));
+    expect(res).toMatchObject({ status: "not-checked", code: "unsupported-ids", reason: expect.stringContaining("fractionDigits") });
+  });
+});
+
+describe("IDS 1.0 XSD <xs:restriction> value matching", () => {
+  const XS = 'xmlns:xs="http://www.w3.org/2001/XMLSchema"';
+  const XSD = 'xmlns:xsd="http://www.w3.org/2001/XMLSchema"';
+
+  it("supports enumeration across string (case-sensitive), integer, decimal/double/float, and boolean, with xs:/xsd:/default XSD namespaces", () => {
+    const step = makeStep([
+      `#10=IFCWALL('${G.w1}',$,'W-A',$,$,$,$,$,.STANDARD.);`,
+      `#11=IFCWALL('${G.w2}',$,'W-b',$,$,$,$,$,.STANDARD.);`,
+      `#12=IFCWALL('${G.w3}',$,'W-C',$,$,$,$,$,.STANDARD.);`,
+      "#20=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('60'),$);",
+      "#21=IFCPROPERTYSINGLEVALUE('ThermalTransmittance',$,IFCTEXT('0.30000000000000004'),$);",
+      "#22=IFCPROPERTYSINGLEVALUE('IsExternal',$,IFCLABEL('1'),$);",
+      "#23=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('90'),$);",
+      "#24=IFCPROPERTYSINGLEVALUE('ThermalTransmittance',$,IFCTEXT('0.45'),$);",
+      "#25=IFCPROPERTYSINGLEVALUE('IsExternal',$,IFCLABEL('false'),$);",
+      `#30=IFCPROPERTYSET('${G.r1}',$,'Pset_WallCommon',$,(#20,#21,#22));`,
+      `#31=IFCPROPERTYSET('${G.r2}',$,'Pset_WallCommon',$,(#23,#24,#25));`,
+      `#40=IFCRELDEFINESBYPROPERTIES('${G.r3}',$,$,$,(#10),#30);`,
+      `#41=IFCRELDEFINESBYPROPERTIES('${G.r4}',$,$,$,(#11,#12),#31);`,
+    ]);
+    const file = readIfcForIds(step);
+    if ("status" in file) throw new Error(file.reason);
+
+    // String enumeration (case-sensitive: W-b fails W-B) using xs: prefix
+    expect(checkIdsOnIfc(file, makeIds({
+      applicability: entityApp("IFCWALL"),
+      requirements: `<attribute><name><simpleValue>Name</simpleValue></name><value><xs:restriction ${XS} base="xs:string"><xs:enumeration value="W-A"/><xs:enumeration value="W-B"/><xs:enumeration value="W-C"/></xs:restriction></value></attribute>`,
+    }))).toMatchObject({
+      status: "fail", checked: 3, passed: 2, failed: 1,
+      findings: [{ globalId: G.w2, reason: "different-name" }],
+    });
+
+    // Integer enumeration using xsd: prefix
+    expect(checkIdsOnIfc(file, makeIds({
+      applicability: entityApp("IFCWALL"),
+      requirements: `<property dataType="IFCLABEL"><propertySet><simpleValue>Pset_WallCommon</simpleValue></propertySet><baseName><simpleValue>FireRating</simpleValue></baseName><value><xsd:restriction ${XSD} base="xsd:integer"><xsd:enumeration value="60"/><xsd:enumeration value="90"/></xsd:restriction></value></property>`,
+    }))).toMatchObject({ status: "pass", checked: 3, passed: 3, failed: 0 });
+
+    // Double enumeration with default XSD namespace and 1e-6 float tolerance (0.30000000000000004 == 0.3)
+    expect(checkIdsOnIfc(file, makeIds({
+      applicability: entityApp("IFCWALL"),
+      requirements: '<property dataType="IFCTEXT"><propertySet><simpleValue>Pset_WallCommon</simpleValue></propertySet><baseName><simpleValue>ThermalTransmittance</simpleValue></baseName><value><restriction xmlns="http://www.w3.org/2001/XMLSchema" base="double"><enumeration value="0.3"/><enumeration value="0.45"/></restriction></value></property>',
+    }))).toMatchObject({ status: "pass", checked: 3, passed: 3, failed: 0 });
+
+    // Boolean enumeration ("1" matches "true", "false" does not)
+    expect(checkIdsOnIfc(file, makeIds({
+      applicability: entityApp("IFCWALL"),
+      requirements: `<property dataType="IFCLABEL"><propertySet><simpleValue>Pset_WallCommon</simpleValue></propertySet><baseName><simpleValue>IsExternal</simpleValue></baseName><value><xs:restriction ${XS} base="xs:boolean"><xs:enumeration value="true"/></xs:restriction></value></property>`,
+    }))).toMatchObject({
+      status: "fail", checked: 3, passed: 1, failed: 2,
+      findings: [{ globalId: G.w2, reason: "different-value" }, { globalId: G.w3, reason: "different-value" }],
+    });
+
+    // Enumeration in applicability (only checks W-A and W-C, skips W-b)
+    expect(checkIdsOnIfc(file, makeIds({
+      applicability: `${entityApp("IFCWALL")}<attribute><name><simpleValue>Name</simpleValue></name><value><xs:restriction ${XS} base="xs:string"><xs:enumeration value="W-A"/><xs:enumeration value="W-C"/></xs:restriction></value></attribute>`,
+      requirements: `<attribute><name><simpleValue>Name</simpleValue></name><value><xs:restriction ${XS} base="xs:string"><xs:pattern value="W-[AC]"/></xs:restriction></value></attribute>`,
+    }))).toMatchObject({ status: "pass", checked: 2, passed: 2, failed: 0 });
+  });
+
+  it("enforces implicitly anchored full-string xs:pattern and fails closed on unsafe or unsupported XSD patterns", () => {
+    const step = makeStep([
+      `#10=IFCDOOR('${G.d1}',$,'D-101',$,$,$,$,$,2100.,900.,.DOOR.,.SINGLE_SWING_LEFT.,$);`,
+      `#11=IFCDOOR('${G.d2}',$,'PREFIX-D-101-SUFFIX',$,$,$,$,$,2100.,900.,.DOOR.,.SINGLE_SWING_LEFT.,$);`,
+    ]);
+    const file = readIfcForIds(step);
+    if ("status" in file) throw new Error(file.reason);
+
+    // Partial substring MUST NOT pass — pattern is implicitly anchored ^(?:D-[0-9]+)$
+    expect(checkIdsOnIfc(file, makeIds({
+      applicability: entityApp("IFCDOOR"),
+      requirements: `<attribute><name><simpleValue>Name</simpleValue></name><value><xs:restriction ${XS} base="xs:string"><xs:pattern value="D-[0-9]+"/></xs:restriction></value></attribute>`,
+    }))).toMatchObject({
+      status: "fail", checked: 2, passed: 1, failed: 1,
+      findings: [{ globalId: G.d2, reason: "different-name" }],
+    });
+
+    // Multiple <xs:pattern> entries inside one restriction are OR'd per W3C XSD
+    expect(checkIdsOnIfc(file, makeIds({
+      applicability: entityApp("IFCDOOR"),
+      requirements: `<attribute><name><simpleValue>Name</simpleValue></name><value><xs:restriction ${XS} base="xs:string"><xs:pattern value="D-[0-9]+"/><xs:pattern value="PREFIX-D-[0-9]+-SUFFIX"/></xs:restriction></value></attribute>`,
+    }))).toMatchObject({ status: "pass", checked: 2, passed: 2, failed: 0 });
+
+    // XSD escaped hyphen `\-` outside character class works cleanly
+    expect(checkIdsOnIfc(file, makeIds({
+      applicability: `${entityApp("IFCDOOR")}<attribute><name><simpleValue>Name</simpleValue></name><value><simpleValue>D-101</simpleValue></value></attribute>`,
+      requirements: `<attribute><name><simpleValue>Name</simpleValue></name><value><xs:restriction ${XS} base="xs:string"><xs:pattern value="D\\-[0-9]{3}"/></xs:restriction></value></attribute>`,
+    }))).toMatchObject({ status: "pass", checked: 1, passed: 1 });
+
+    // Safe bounded repetition like Uniclass Ss(_[0-9]{2}){1,4} works cleanly
+    expect(checkIdsOnIfc(file, makeIds({
+      applicability: `${entityApp("IFCDOOR")}<attribute><name><simpleValue>Name</simpleValue></name><value><simpleValue>D-101</simpleValue></value></attribute>`,
+      requirements: `<attribute><name><simpleValue>Name</simpleValue></name><value><xs:restriction ${XS} base="xs:string"><xs:pattern value="D(-[0-9]{3}){1,2}"/></xs:restriction></value></attribute>`,
+    }))).toMatchObject({ status: "pass", checked: 1, passed: 1 });
+
+    // Unsafe ReDoS patterns & unsupported XSD regex features MUST fail closed to not-checked
+    const badPatterns = [
+      "(a+)+",
+      "(a*)*",
+      "(a+)*",
+      "(a?)+",
+      "([a-z]+)+",
+      "(a|a)+",
+      "(a|aa)+",
+      ".*.*",
+      "a{0,9999}",
+      "[a-z-[aeiou]]",
+      "\\i\\c*",
+      "\\p{IsBasicLatin}+",
+      "(?=D)D-[0-9]+",
+      "(D)\\1",
+      "[unclosed",
+      "D-[0-9]+?",
+    ];
+    for (const pat of badPatterns) {
+      const res = checkIdsOnIfc(file, makeIds({
+        applicability: entityApp("IFCDOOR"),
+        requirements: `<attribute><name><simpleValue>Name</simpleValue></name><value><xs:restriction ${XS} base="xs:string"><xs:pattern value="${pat}"/></xs:restriction></value></attribute>`,
+      }));
+      expect(res).toMatchObject({ status: "not-checked", code: "unsupported-ids" });
+    }
+  });
+
+  it("enforces numeric bounds (minInclusive, maxInclusive, minExclusive, maxExclusive), combined ranges, and fails non-numeric actual values", () => {
+    const step = makeStep([
+      `#10=IFCWALL('${G.w1}',$,'10',$,$,$,$,$,.STANDARD.);`,
+      `#11=IFCWALL('${G.w2}',$,'15.5',$,$,$,$,$,.STANDARD.);`,
+      `#12=IFCWALL('${G.w3}',$,'20',$,$,$,$,$,.STANDARD.);`,
+      `#13=IFCWALL('${G.d1}',$,'not-a-number',$,$,$,$,$,.STANDARD.);`,
+    ]);
+    const file = readIfcForIds(step);
+    if ("status" in file) throw new Error(file.reason);
+
+    // Inclusive range [10, 20]: 10, 15.5, 20 pass; non-numeric fails
+    expect(checkIdsOnIfc(file, makeIds({
+      applicability: entityApp("IFCWALL"),
+      requirements: `<attribute><name><simpleValue>Name</simpleValue></name><value><xs:restriction ${XS} base="xs:double"><xs:minInclusive value="10"/><xs:maxInclusive value="20"/></xs:restriction></value></attribute>`,
+    }))).toMatchObject({
+      status: "fail", checked: 4, passed: 3, failed: 1,
+      findings: [{ globalId: G.d1, reason: "different-name" }],
+    });
+
+    // Strict exclusive range (10, 20): boundary equality 10 and 20 FAIL, only 15.5 passes
+    expect(checkIdsOnIfc(file, makeIds({
+      applicability: entityApp("IFCWALL"),
+      requirements: `<attribute><name><simpleValue>Name</simpleValue></name><value><xs:restriction ${XS} base="xs:double"><xs:minExclusive value="10"/><xs:maxExclusive value="20"/></xs:restriction></value></attribute>`,
+    }))).toMatchObject({
+      status: "fail", checked: 4, passed: 1, failed: 3,
+      findings: [
+        { globalId: G.w1, reason: "different-name" },
+        { globalId: G.w3, reason: "different-name" },
+        { globalId: G.d1, reason: "different-name" },
+      ],
+    });
+
+    // Exact integer bounds on xs:integer: 10 and 20 pass [10, 20], 15.5 and 'not-a-number' fail
+    expect(checkIdsOnIfc(file, makeIds({
+      applicability: entityApp("IFCWALL"),
+      requirements: `<attribute><name><simpleValue>Name</simpleValue></name><value><xs:restriction ${XS} base="xs:integer"><xs:minInclusive value="10"/><xs:maxInclusive value="20"/></xs:restriction></value></attribute>`,
+    }))).toMatchObject({
+      status: "fail", checked: 4, passed: 2, failed: 2,
+      findings: [{ globalId: G.w2, reason: "different-name" }, { globalId: G.d1, reason: "different-name" }],
+    });
+
+    // Invalid numeric bounds in IDS XML (NaN, Infinity, non-numeric, float on integer, bound on string) fail closed
+    for (const badRestriction of [
+      `<xs:restriction ${XS} base="xs:double"><xs:minInclusive value="NaN"/></xs:restriction>`,
+      `<xs:restriction ${XS} base="xs:double"><xs:maxInclusive value="INF"/></xs:restriction>`,
+      `<xs:restriction ${XS} base="xs:double"><xs:minExclusive value="abc"/></xs:restriction>`,
+      `<xs:restriction ${XS} base="xs:integer"><xs:minInclusive value="1.5"/></xs:restriction>`,
+      `<xs:restriction ${XS} base="xs:string"><xs:minInclusive value="10"/></xs:restriction>`,
+    ]) {
+      expect(checkIdsOnIfc(file, makeIds({
+        applicability: entityApp("IFCWALL"),
+        requirements: `<attribute><name><simpleValue>Name</simpleValue></name><value>${badRestriction}</value></attribute>`,
+      }))).toMatchObject({ status: "not-checked", code: "unsupported-ids" });
+    }
+  });
+
+  it("enforces string length, minLength, maxLength and combined facets (AND across facet kinds, OR across enumeration)", () => {
+    const step = makeStep([
+      `#10=IFCWALL('${G.w1}',$,'W-01',$,$,$,$,$,.STANDARD.);`,
+      `#11=IFCWALL('${G.w2}',$,'W-1',$,$,$,$,$,.STANDARD.);`,
+      `#12=IFCWALL('${G.w3}',$,'W-00001',$,$,$,$,$,.STANDARD.);`,
+    ]);
+    const file = readIfcForIds(step);
+    if ("status" in file) throw new Error(file.reason);
+
+    // Exact length = 4 -> only W-01 passes
+    expect(checkIdsOnIfc(file, makeIds({
+      applicability: entityApp("IFCWALL"),
+      requirements: `<attribute><name><simpleValue>Name</simpleValue></name><value><xs:restriction ${XS} base="xs:string"><xs:length value="4"/></xs:restriction></value></attribute>`,
+    }))).toMatchObject({
+      status: "fail", checked: 3, passed: 1, failed: 2,
+      findings: [{ globalId: G.w2, reason: "different-name" }, { globalId: G.w3, reason: "different-name" }],
+    });
+
+    // Combined minLength=4 + maxLength=7 + pattern="W-[0-9]+" -> W-01 and W-00001 pass, W-1 fails minLength
+    expect(checkIdsOnIfc(file, makeIds({
+      applicability: entityApp("IFCWALL"),
+      requirements: `<attribute><name><simpleValue>Name</simpleValue></name><value><xs:restriction ${XS} base="xs:string"><xs:minLength value="4"/><xs:maxLength value="7"/><xs:pattern value="W-[0-9]+"/></xs:restriction></value></attribute>`,
+    }))).toMatchObject({
+      status: "fail", checked: 3, passed: 2, failed: 1,
+      findings: [{ globalId: G.w2, reason: "different-name" }],
+    });
+
+    // Invalid length facets fail closed
+    for (const bad of [
+      `<xs:restriction ${XS} base="xs:string"><xs:minLength value="-1"/></xs:restriction>`,
+      `<xs:restriction ${XS} base="xs:integer"><xs:length value="4"/></xs:restriction>`,
+    ]) {
+      expect(checkIdsOnIfc(file, makeIds({
+        applicability: entityApp("IFCWALL"),
+        requirements: `<attribute><name><simpleValue>Name</simpleValue></name><value>${bad}</value></attribute>`,
+      }))).toMatchObject({ status: "not-checked", code: "unsupported-ids" });
+    }
+  });
+
+  it("applies <xs:restriction> uniformly across entity, attribute, property, classification, material, partOf and all requirement cardinalities", () => {
+    const step = makeStep([
+      `#1=IFCBUILDING('${G.bldg}',$,'Building A',$,$,$,$,$,.ELEMENT.,$,$,$);`,
+      `#2=IFCBUILDINGSTOREY('${G.st1}',$,'Level 1',$,$,$,$,$,.ELEMENT.,0.);`,
+      `#3=IFCRELAGGREGATES('${G.r1}',$,$,$,#1,(#2));`,
+      `#10=IFCWALL('${G.w1}',$,'W-1',$,$,$,$,$,.STANDARD.);`,
+      `#11=IFCDOOR('${G.d1}',$,'D-1',$,$,$,$,$,2100.,900.,.DOOR.,.SINGLE_SWING_LEFT.,$);`,
+      `#12=IFCDOOR('${G.d2}',$,$,$,$,$,$,$,2100.,900.,.GATE.,.SINGLE_SWING_LEFT.,$);`,
+      `#15=IFCRELCONTAINEDINSPATIALSTRUCTURE('${G.r2}',$,$,$,(#10,#11),#2);`,
+      "#20=IFCPROPERTYSINGLEVALUE('FireCode',$,IFCLABEL('F60'),$);",
+      `#21=IFCPROPERTYSET('${G.r3}',$,'Pset_DoorCustom',$,(#20));`,
+      `#22=IFCRELDEFINESBYPROPERTIES('${G.r4}',$,$,$,(#11),#21);`,
+      "#30=IFCCLASSIFICATION($,'2015',$,'Uniclass 2015',$,$,$);",
+      "#31=IFCCLASSIFICATIONREFERENCE($,'Ss_25_30_20','Door systems',#30,$,$);",
+      `#32=IFCRELASSOCIATESCLASSIFICATION('${G.r5}',$,$,$,(#11),#31);`,
+      "#40=IFCMATERIAL('Oak Wood',$,'Timber');",
+      `#41=IFCRELASSOCIATESMATERIAL('${G.r6}',$,$,$,(#11),#40);`,
+    ]);
+    const file = readIfcForIds(step);
+    if ("status" in file) throw new Error(file.reason);
+
+    // 1. Entity name enumeration + predefinedType pattern
+    expect(checkIdsOnIfc(file, makeIds({
+      applicability: `<entity><name><xs:restriction ${XS} base="xs:string"><xs:enumeration value="IFCWALL"/><xs:enumeration value="IFCDOOR"/></xs:restriction></name><predefinedType><xs:restriction ${XS} base="xs:string"><xs:pattern value="(STANDARD|DOOR)"/></xs:restriction></predefinedType></entity>`,
+      requirements: `<attribute><name><xs:restriction ${XS} base="xs:string"><xs:enumeration value="Name"/></xs:restriction></name><value><xs:restriction ${XS} base="xs:string"><xs:pattern value="[WD]-[0-9]+"/></xs:restriction></value></attribute>`,
+    }))).toMatchObject({ status: "pass", checked: 2, passed: 2, failed: 0 });
+
+    // 2. Property propertySet pattern + baseName pattern + value pattern + optional cardinality (d2 has no Pset_Door*, passes!)
+    expect(checkIdsOnIfc(file, makeIds({
+      applicability: entityApp("IFCDOOR"),
+      requirements: `<property dataType="IFCLABEL" cardinality="optional"><propertySet><xs:restriction ${XS} base="xs:string"><xs:pattern value="Pset_Door.*"/></xs:restriction></propertySet><baseName><xs:restriction ${XS} base="xs:string"><xs:pattern value="Fire.*"/></xs:restriction></baseName><value><xs:restriction ${XS} base="xs:string"><xs:pattern value="F[0-9]+"/></xs:restriction></value></property>`,
+    }))).toMatchObject({ status: "pass", checked: 2, passed: 2, failed: 0 });
+
+    // 3. Prohibited attribute and prohibited property
+    expect(checkIdsOnIfc(file, makeIds({
+      applicability: entityApp("IFCDOOR"),
+      requirements: `<attribute cardinality="prohibited"><name><simpleValue>Name</simpleValue></name><value><xs:restriction ${XS} base="xs:string"><xs:pattern value="D-[0-9]+"/></xs:restriction></value></attribute>`,
+    }))).toMatchObject({
+      status: "fail", checked: 2, passed: 1, failed: 1,
+      findings: [{ globalId: G.d1, reason: "prohibited-name" }],
+    });
+    expect(checkIdsOnIfc(file, makeIds({
+      applicability: entityApp("IFCDOOR"),
+      requirements: `<property dataType="IFCLABEL" cardinality="prohibited"><propertySet><simpleValue>Pset_DoorCustom</simpleValue></propertySet><baseName><simpleValue>FireCode</simpleValue></baseName><value><xs:restriction ${XS} base="xs:string"><xs:enumeration value="F60"/></xs:restriction></value></property>`,
+    }))).toMatchObject({
+      status: "fail", checked: 2, passed: 1, failed: 1,
+      findings: [{ globalId: G.d1, reason: "prohibited-property" }],
+    });
+
+    // 4. Optional attribute: d2 has null Name -> passes; d1 has Name='D-1' matching pattern -> passes
+    expect(checkIdsOnIfc(file, makeIds({
+      applicability: entityApp("IFCDOOR"),
+      requirements: `<attribute cardinality="optional"><name><simpleValue>Name</simpleValue></name><value><xs:restriction ${XS} base="xs:string"><xs:pattern value="D-[0-9]+"/></xs:restriction></value></attribute>`,
+    }))).toMatchObject({ status: "pass", checked: 2, passed: 2, failed: 0 });
+
+    // 5. Classification system & value pattern, material pattern, partOf entity pattern (all with optional cardinality on d2)
+    expect(checkIdsOnIfc(file, makeIds({
+      applicability: entityApp("IFCDOOR"),
+      requirements: [
+        `<classification cardinality="optional"><system><xs:restriction ${XS} base="xs:string"><xs:pattern value="Uniclass.*"/></xs:restriction></system><value><xs:restriction ${XS} base="xs:string"><xs:pattern value="Ss(_[0-9]{2}){3}"/></xs:restriction></value></classification>`,
+        `<material cardinality="optional"><value><xs:restriction ${XS} base="xs:string"><xs:pattern value=".*Wood"/></xs:restriction></value></material>`,
+        `<partOf cardinality="optional" relation="IFCRELCONTAINEDINSPATIALSTRUCTURE"><entity><name><xs:restriction ${XS} base="xs:string"><xs:pattern value="IFCBUILDING.*"/></xs:restriction></name></entity></partOf>`,
+      ].join(""),
+    }))).toMatchObject({ status: "pass", checked: 2, passed: 2, failed: 0 });
+
+    // Attribute name restriction matching unsupported attribute (Description) fails closed
+    expect(checkIdsOnIfc(file, makeIds({
+      applicability: entityApp("IFCDOOR"),
+      requirements: `<attribute><name><xs:restriction ${XS} base="xs:string"><xs:enumeration value="Name"/><xs:enumeration value="Description"/></xs:restriction></name><value><simpleValue>D-1</simpleValue></value></attribute>`,
+    }))).toMatchObject({ status: "not-checked", code: "unsupported-ids" });
+  });
+});
+
+describe("IDS 1.0 specification minOccurs / maxOccurs cardinality", () => {
+  const step = makeStep([
+    `#10=IFCWALL('${G.w1}',$,'W-1',$,$,$,$,$,.STANDARD.);`,
+    `#11=IFCWALL('${G.w2}',$,'W-2',$,$,$,$,$,.STANDARD.);`,
+    `#12=IFCWALL('${G.w3}',$,'W-3',$,$,$,$,$,.STANDARD.);`,
+  ]);
+  const file = readIfcForIds(step);
+  if ("status" in file) throw new Error(file.reason);
+  const wallNameReq = '<attribute><name><simpleValue>Name</simpleValue></name><value><xs:restriction xmlns:xs="http://www.w3.org/2001/XMLSchema" base="xs:string"><xs:pattern value="W-[0-9]+"/></xs:restriction></value></attribute>';
+
+  it("passes optional minOccurs=0 when 0 entities match applicability, and fails required minOccurs=1", () => {
+    expect(checkIdsOnIfc(file, makeIds({
+      minOccurs: "0", maxOccurs: "unbounded",
+      applicability: entityApp("IFCDOOR"),
+      requirements: wallNameReq,
+    }))).toMatchObject({ status: "pass", checked: 0, passed: 0, failed: 0 });
+
+    expect(checkIdsOnIfc(file, makeIds({
+      minOccurs: "1", maxOccurs: "unbounded",
+      applicability: entityApp("IFCDOOR"),
+      requirements: wallNameReq,
+    }))).toMatchObject({ status: "fail", checked: 0, passed: 0, failed: 0, reason: "no-required-objects" });
+  });
+
+  it("enforces prohibited applicability minOccurs=0 maxOccurs=0 (with empty or omitted requirements)", () => {
+    // 0 doors -> pass
+    expect(checkIdsOnIfc(file, makeIds({
+      minOccurs: "0", maxOccurs: "0",
+      applicability: entityApp("IFCDOOR"),
+    }))).toMatchObject({ status: "pass", checked: 0, passed: 0, failed: 0, rule: { facet: "none", minOccurs: 0, maxOccurs: 0 } });
+
+    // 3 walls -> fail with prohibited-objects and 3 prohibited-object findings
+    expect(checkIdsOnIfc(file, makeIds({
+      minOccurs: "0", maxOccurs: "0",
+      applicability: entityApp("IFCWALL"),
+      requirements: "",
+    }))).toMatchObject({
+      status: "fail", checked: 3, passed: 0, failed: 3, reason: "prohibited-objects",
+      findings: [
+        { globalId: G.w1, reason: "prohibited-object" },
+        { globalId: G.w2, reason: "prohibited-object" },
+        { globalId: G.w3, reason: "prohibited-object" },
+      ],
+    });
+  });
+
+  it("enforces numeric minOccurs / maxOccurs ranges (too-few, in-range, too-many)", () => {
+    // 3 walls in [2, 5] -> pass
+    expect(checkIdsOnIfc(file, makeIds({
+      minOccurs: "2", maxOccurs: "5",
+      applicability: entityApp("IFCWALL"),
+      requirements: wallNameReq,
+    }))).toMatchObject({ status: "pass", checked: 3, passed: 3, failed: 0 });
+
+    // 3 walls with minOccurs=4 -> fail too-few-objects
+    expect(checkIdsOnIfc(file, makeIds({
+      minOccurs: "4", maxOccurs: "10",
+      applicability: entityApp("IFCWALL"),
+      requirements: wallNameReq,
+    }))).toMatchObject({ status: "fail", checked: 3, passed: 3, failed: 0, reason: "too-few-objects" });
+
+    // 3 walls with maxOccurs=2 -> fail too-many-objects
+    expect(checkIdsOnIfc(file, makeIds({
+      minOccurs: "1", maxOccurs: "2",
+      applicability: entityApp("IFCWALL"),
+      requirements: wallNameReq,
+    }))).toMatchObject({ status: "fail", checked: 3, passed: 3, failed: 0, reason: "too-many-objects" });
   });
 });

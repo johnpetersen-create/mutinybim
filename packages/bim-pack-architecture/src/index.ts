@@ -84,9 +84,10 @@ export { BUILDING_CODE_RULES, BUILDING_CODE_UNVERIFIED_RULE, reviewBuildingCode,
 export { lintScene, modelScene, spansAt, type CodeScene, type CodeSolid } from "./building-code-geometry";
 export { ARCHITECTURE_PACK, ARCHITECTURE_CONTRIBUTIONS, ARCHITECTURE_KIND_ROWS } from "./pack";
 export {
-  STARTER_FIELDS, STARTER_FIELD_NAMES, STARTER_ID_PATTERN, STARTER_RULE_SOURCES, STARTER_SAME_WITHIN_MM, STARTER_TRACE_FORM, STARTER_TRACE_KEY, STARTER_TRACE_VERSION,
-  encodeStarterStamp, extendStarterStamp, readStarterStamp, readStarterTrace, starterRuleProblems, starterValueBasis, starterValueText,
+  STARTER_ASSUMED_VALUES_RULE, STARTER_FIELDS, STARTER_FIELD_NAMES, STARTER_ID_PATTERN, STARTER_RULE_SOURCES, STARTER_SAME_WITHIN_MM, STARTER_TRACE_FORM, STARTER_TRACE_KEY, STARTER_TRACE_VERSION,
+  checkUnconfirmedStarterValues, encodeStarterStamp, extendStarterStamp, readStarterStamp, readStarterTrace, starterAssumedValuesRule, starterRuleProblems, starterValueBasis, starterValueText,
   type StarterField, type StarterRule, type StarterRuleSource, type StarterStamp, type StarterStampField, type StarterTraceEntry, type StarterTraceRead, type StarterTraceRow, type StarterTraceStatus, type StarterValueKind,
+  type UnconfirmedStarterValue, type UnconfirmedStarterValuesOptions, type UnconfirmedStarterValuesReport,
 } from "./building-starters";
 export {
   ARCHITECTURE_LINKED_PLAN_DISPLAY,

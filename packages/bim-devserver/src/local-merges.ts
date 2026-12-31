@@ -89,11 +89,16 @@ export class LocalMerges implements MergeApprovalSource {
       if (existing && existing.proposal.branch_head > b.branchHead) throw new Error("The branch has moved. Refresh this proposal.");
       if (!b.parts.length || b.parts.some(p => p.responsibilityIds.length)) throw new Error("Refresh the local merge preview.");
       const id = existing?.proposal.id ?? randomUUID();
+      const validDigests = new Set(b.parts.map(part => part.deltaDigest));
+      const destinationMoved = existing !== undefined && existing.proposal.main_head !== b.mainHead;
+      const decisions = (existing?.decisions ?? []).filter(d =>
+        validDigests.has(d.delta_digest) && (!destinationMoved || d.decision === "declined"),
+      );
       this.records.set(id, { proposal: {
         id, branch_id: b.branchId, branch_name: b.branchName, proposed_by: userId,
         base_revision: b.baseRevision, branch_head: b.branchHead, main_head: b.mainHead,
         parts: b.parts, conflicts: b.conflicts, status: "open", created_at: existing?.proposal.created_at ?? new Date().toISOString(),
-      }, decisions: existing?.decisions ?? [] });
+      }, decisions });
       return { id, refreshed: !!existing };
     }
     const record = this.records.get(request.proposalId);

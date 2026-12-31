@@ -12,6 +12,7 @@
  */
 import { draftElements, elementValues, freezeElements, isFrozenElements, recordsOfKinds } from "../store";
 import { asRevision, DEFAULT_BRANCH_APPROVALS, type BimElement, type ModelState } from "../types";
+import { DEFAULT_BRANCH_REVIEW_RULES } from "../branches/review-rules";
 import { filterPrivateNotesFor, KNOWN_RECORD_KINDS, type PartyPrivateNote } from "./record-bedrock";
 
 /** Who will read the projected model. Omit (or pass null) for an outside audience. */
@@ -91,8 +92,14 @@ export function independentFork(source: ModelState, modelId: string): ModelState
   for (const element of elementValues(source.elements)) {
     elements[element.id] = { ...filterPrivateNotesFor(element, null), version: 0, authoredRev: {} };
   }
-  // Permission for unattended branch edits belongs to the original model alone.
-  const settings: ModelState["settings"] = source.settings.branchApprovals === "none" ? { ...source.settings, branchApprovals: DEFAULT_BRANCH_APPROVALS } : source.settings;
+  // Permission for unattended branch edits or automatic review submissions belongs to the original model alone.
+  let settings: ModelState["settings"] = source.settings;
+  if (settings.branchApprovals === "none") {
+    settings = { ...settings, branchApprovals: DEFAULT_BRANCH_APPROVALS };
+  }
+  if ((settings.branchReviewRules?.autoSubmitBranches.length ?? 0) > 0) {
+    settings = { ...settings, branchReviewRules: DEFAULT_BRANCH_REVIEW_RULES };
+  }
   return { modelId, revision: asRevision(0), elements, connections: source.connections, settings };
 }
 

@@ -4,6 +4,9 @@ import { z } from "zod";
 import { SITE_LAYOUT_CLASS } from "./site-layout";
 import { isZoneOfCivilClass, zoneOutlineOf } from "./site-zoning";
 
+export const EDGE_ROLES = ["front", "side", "rear"] as const;
+export type EdgeRole = (typeof EDGE_ROLES)[number];
+
 const MM_PER_FT = 304.8;
 const MM2_PER_FT2 = MM_PER_FT * MM_PER_FT;
 const MM2_PER_M2 = 1e6;
@@ -28,6 +31,37 @@ export const zoningControlsSchema = z.strictObject({
   maxCoveragePct: valueOrNone(z.number().finite().gt(0).max(100)).optional(),
 });
 export type ZoningControlsInput = z.input<typeof zoningControlsSchema>;
+
+/** Derived parcel setbacks input: shared between `civil.site_yield_study` and `civil.massing_fit`. */
+export const envelopeSetbackSchema = z.union([
+  z.strictObject({ valueMm: z.number().finite().min(0).max(1e7), source, verified }),
+  z.strictObject({ fromParcel: z.literal(true), source: source.optional(), verified }),
+]);
+
+export const envelopeInputSchema = z.strictObject({
+  edges: z.array(z.enum(EDGE_ROLES)).max(500).readonly().optional(),
+  setbacks: z.strictObject({
+    front: envelopeSetbackSchema.optional(),
+    side: envelopeSetbackSchema.optional(),
+    rear: envelopeSetbackSchema.optional(),
+  }).optional(),
+});
+export type EnvelopeInput = z.input<typeof envelopeInputSchema>;
+
+/** Summarise derived setbacks by role for footprint source labels. */
+export function derivedSetbackSummary(
+  edges: readonly { readonly role: EdgeRole | null; readonly setbackMm: number | null }[],
+  fmt: ReturnType<typeof formatter>,
+): string {
+  const seen = new Map<EdgeRole, number>();
+  for (const e of edges) {
+    if (e.role && e.setbackMm !== null && !seen.has(e.role)) seen.set(e.role, e.setbackMm);
+  }
+  return EDGE_ROLES.flatMap((r) => {
+    const mm = seen.get(r);
+    return mm === undefined ? [] : [`${r} ${fmt.length(mm)}`];
+  }).join(", ");
+}
 
 export function containsOutline(boundary: readonly Vec2[], inner: readonly Vec2[]): boolean {
   return inner.every((point, i) => {

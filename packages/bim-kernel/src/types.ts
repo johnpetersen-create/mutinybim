@@ -2,6 +2,7 @@ import type { StraightSliderAttachment } from "./straight-slider";
 import type { SavedOperation } from "./saved-operations";
 import type { DrawingItem, SheetProps, ViewProps, ViewTemplateElement, ViewType, Viewport } from "./documents";
 import { readStoredPackPins, storedPackPin } from "./packs/pin";
+import { readBranchReviewRules, type BranchReviewRules } from "./branches/review-rules";
 
 /**
  * MutinyBIM domain model. All lengths are millimetres in plan coordinates
@@ -817,6 +818,28 @@ export interface ElementTypeElement extends ModelElementBase, ValuedCore {
   readonly size?: ElementTypeSize;
 }
 
+/** Recorded field test status for one commissioning checklist step (#2287). */
+export type CommissioningResultStatus = "pass" | "fail" | "not_tested";
+
+/** Allowed deviation from a design target: percentage of target magnitude, or absolute value (with optional unit). */
+export type CommissioningTolerance =
+  | { readonly percent: number }
+  | { readonly absolute: number; readonly unit?: string };
+
+/** Recorded commissioning test result for a single template step on a part (#2287). */
+export interface CommissioningStepResultRecord {
+  readonly status: CommissioningResultStatus;
+  readonly measured?: number;
+  readonly unit?: string;
+  readonly tolerance?: CommissioningTolerance;
+  readonly recordedBy?: string;
+  readonly recordedOn?: string;
+  readonly note?: string;
+}
+
+/** Recorded commissioning test results on a part, keyed by template id then step key (#2287). */
+export type CommissioningResultsRecord = Readonly<Record<string, Readonly<Record<string, CommissioningStepResultRecord>>>>;
+
 /** A placed instance of a part type, hosted to a level. */
 export interface PartInstance extends ModelElementBase, ClassifiedCore {
   readonly kind: "part";
@@ -824,6 +847,8 @@ export interface PartInstance extends ModelElementBase, ClassifiedCore {
   readonly straightSlider?: StraightSliderAttachment;
   /** Optional ordered 3D straight-line move sequences stored on this part. */
   readonly savedOperations?: readonly SavedOperation[];
+  /** Recorded commissioning test results per template and step (#2287). Not design values. Written only to peers advertising `commissioning:results`. */
+  readonly commissioningResults?: CommissioningResultsRecord;
   readonly typeId: ElementId;
   readonly levelId: ElementId;
   /** Insertion point in plan. Authored. */
@@ -985,6 +1010,13 @@ export interface ModelSettings {
    */
   readonly branchApprovals?: BranchApprovals;
   /**
+   * Independent rule on Main for which open development branches may submit
+   * and update merge reviews automatically by branch name or pattern
+   * (`branchReviewRulesOf`, #4417). Set on Main by a model manager with
+   * `set_branch_review_rules`. Absent: every submission asks.
+   */
+  readonly branchReviewRules?: BranchReviewRules;
+  /**
    * Project-level cross-branch coordination permissions (#2793). Read from Main
    * only, set on Main by a model manager (its owner) with `set_coordination_policy`.
    * Absent: routine coordination (`assignments`, `dependencies`, `questionProposals`)
@@ -1093,12 +1125,13 @@ export function readModelSettings(raw: unknown): ModelSettings {
     if (typeof v !== "number" || !Number.isFinite(v) || v < 0) throw new Error(`Model setting ${key} must be a number of mm, got ${JSON.stringify(v)}`);
     out[key] = v;
   }
-  const { packs: rawPacks, requirementsSources: rawRequirementsSources, strictProvenance: rawStrictProvenance, unitSystem: rawUnitSystem, branchApprovals: rawBranchApprovals, coordinationPolicy: rawCoordinationPolicy, ...others } = value as Record<string, unknown>;
+  const { packs: rawPacks, requirementsSources: rawRequirementsSources, strictProvenance: rawStrictProvenance, unitSystem: rawUnitSystem, branchApprovals: rawBranchApprovals, branchReviewRules: rawBranchReviewRules, coordinationPolicy: rawCoordinationPolicy, ...others } = value as Record<string, unknown>;
   const packs = readPackPins(rawPacks);
   const requirementsSources = readRequirementsSourcePins(rawRequirementsSources);
   const strictProvenance = typeof rawStrictProvenance === "boolean" ? rawStrictProvenance : undefined;
   const unitSystem = rawUnitSystem === "imperial" || rawUnitSystem === "metric" ? rawUnitSystem : undefined;
   const branchApprovals = rawBranchApprovals === "each_step" || rawBranchApprovals === "none" ? rawBranchApprovals : undefined;
+  const branchReviewRules = readBranchReviewRules(rawBranchReviewRules);
   const coordinationPolicy = readCoordinationPolicy(rawCoordinationPolicy);
   return {
     ...others,
@@ -1108,6 +1141,7 @@ export function readModelSettings(raw: unknown): ModelSettings {
     ...(strictProvenance !== undefined ? { strictProvenance } : {}),
     ...(unitSystem !== undefined ? { unitSystem } : {}),
     ...(branchApprovals !== undefined ? { branchApprovals } : {}),
+    ...(branchReviewRules !== undefined ? { branchReviewRules } : {}),
     ...(coordinationPolicy !== undefined ? { coordinationPolicy } : {}),
   };
 }

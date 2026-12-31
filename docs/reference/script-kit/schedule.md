@@ -6,11 +6,13 @@
 
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
-- [`schedule.assetRegister`](#scheduleassetregister): Asset register for handover: one row per placed part the filter takes (categories, families, spaces; omitted takes all, an empty list none) with its stable id, type, level, the space found by location, its systems (joined runs' systems, and for a panel, transformer, switchboard or device the power feeder chain read up its served-from circuit and feeders: 'Power: MDP-2,4,6 > T-1'), manufacturer, model, warranty end, expected life and maintenance tasks.
+- [`schedule.assetRegister`](#scheduleassetregister): Asset register for handover: one row per placed part the filter takes (categories, families, spaces, optional commissioningTemplates; omitted takes all, an empty list none) with its stable id, type, level, the space found by location, its systems (joined runs' systems, and for a panel, transformer, switchboard or device the power feeder chain read up its served-from circuit and feeders: 'Power: MDP-2,4,6 > T-1'), manufacturer, model, warranty end, expected life, maintenance tasks, and commissioning completion status (commissioningStatus: passed | failed | in_progress | not_tested).
 - [`schedule.assetHandover`](#scheduleassethandover): The asset register laid out as a handover workbook's sheets, for an owner's facilities team: Contents (rows per sheet and the register summary), then COBie-shaped Type (product, warranty length, expected life), Component (one row per placed asset: space, level, systems, warranty start and end, where each value came from), System (each run system and power supply chain with its assets), Job (maintenance tasks, frequency in months) and Gaps (each value the model doesn't hold, each part it can't read, each part not placed yet), plus an optional Procurement sheet when includeProcurement is enabled.
+- [`schedule.compareAssetRegisters`](#schedulecompareassetregisters): Compare an operations copy's asset register with an as-built baseline register (or any two schedule.assetRegister reads): pass { baseline, current } or omit current / pass current: "model" (with optional filter) to read the live model's register.
 - [`schedule.setInstallStatus`](#schedulesetinstallstatus): Record elements installed or inspected on a day (status, on YYYY-MM-DD, by: who recorded it), through the normal edit spine: synced, merged, in history, one undo step per 500 elements.
 - [`schedule.installStatus`](#scheduleinstallstatus): Each element's recorded installed status (not_started, installed, inspected) with each step's day and recorder, as of on (YYYY-MM-DD) when given: a step recorded after that day doesn't count.
 - [`schedule.progress`](#scheduleprogress): Progress against the 4D plan on a day (on, YYYY-MM-DD; never the clock): per construction stage the plan's state and share of its span, elements installed and inspected by then, % by count and by the stage's measured quantity (the takeoff's measure rules; null with mixed measures, see quantities), the stage's hand-entered percent beside it with disagreement when more than disagreeOver points apart (default 10; exactly that agrees), late elements (due done, not installed) and those recorded after the day. stages omitted reads all, empty none; unknown ids are refused.
+- [`schedule.progressVsBaseline`](#scheduleprogressvsbaseline): Compare installed-status progress on a day (on, YYYY-MM-DD; never the clock) alongside stage-assignment and planned-date drift since a baseline stage snapshot (baseline: from schedule.stageAt at a saved revision, or schedule.stageNow / StageAtSnapshot).
 - [`schedule.installStatusFilter`](#scheduleinstallstatusfilter): The installed-status view filter on a day (on, YYYY-MM-DD; never the clock): the classes the editor colours the live model by, and printed views with a saved `installStatusFilter` hatch by in monochrome, in legend order (inspected, installed, late, not_started, unreadable), each with its element ids.
 - [`schedule.installStatusKeyBlock`](#scheduleinstallstatuskeyblock): A live key for the installed-status filter on a sheet: pass template and options to documents.placeCalcBlock.
 - [`schedule.progressBlock`](#scheduleprogressblock): A live installed-progress block for a sheet: pass template and options to documents.placeCalcBlock.
@@ -29,10 +31,11 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`schedule.stageChanges`](#schedulestagechanges): Compare which construction stage elements were in between two saved revisions (from -> to), without restoring either version.
 - [`schedule.stageNow`](#schedulestagenow): The same rows as schedule.stageAt for the model as it stands: the stage each named element stores now, with the stage's name, order and planned dates from its record.
 - [`schedule.stageBlock`](#schedulestageblock): A live construction stage table for a sheet: pass template and options to documents.placeCalcBlock.
+- [`schedule.applyPdfGanttStages`](#scheduleapplypdfganttstages): Turn confirmed bands from documents.reviewPdfGantt into native 4D construction stages in one reviewable, single-undo batch using schedule.addStage and schedule.editStage.
 
 ## schedule.assetRegister
 
-Asset register for handover: one row per placed part the filter takes (categories, families, spaces; omitted takes all, an empty list none) with its stable id, type, level, the space found by location, its systems (joined runs' systems, and for a panel, transformer, switchboard or device the power feeder chain read up its served-from circuit and feeders: 'Power: MDP-2,4,6 > T-1'), manufacturer, model, warranty end, expected life and maintenance tasks. Each value has a basis: type, instance, inferred or missing. missing counts each field; summary says what share of rows lacks it; problems lists stored values it can't read, served-from links it can't read (gone, or not listing the part back) or chains that stop early, and parts whose type is gone. Opt-in includeProcurement (true or { longLeadOverWeeks, statusDate, atRiskWindowDays }) feeds each row and register summary from the bill of materials and long-lead timeline (selectionState, leadTimeWeeks, leadTimeSource, longLead, cutSheet, submittalCount, earliestNeedStage, needDate, orderByDate, floatDays, urgency). Nothing is guessed. Reads part, part_type, level, space, room, run_segment, run_fitting, mep_system and service_link (plus submittal and construction_stage when includeProcurement is enabled).
+Asset register for handover: one row per placed part the filter takes (categories, families, spaces, optional commissioningTemplates; omitted takes all, an empty list none) with its stable id, type, level, the space found by location, its systems (joined runs' systems, and for a panel, transformer, switchboard or device the power feeder chain read up its served-from circuit and feeders: 'Power: MDP-2,4,6 > T-1'), manufacturer, model, warranty end, expected life, maintenance tasks, and commissioning completion status (commissioningStatus: passed | failed | in_progress | not_tested). Each value has a basis: type, instance, inferred or missing. missing counts each field; summary says what share of rows lacks it; problems lists stored values it can't read, served-from links it can't read (gone, or not listing the part back) or chains that stop early, and parts whose type is gone. Opt-in includeProcurement (true or { longLeadOverWeeks, statusDate, atRiskWindowDays }) feeds each row and register summary from the bill of materials and long-lead timeline (selectionState, leadTimeWeeks, leadTimeSource, longLead, cutSheet, submittalCount, earliestNeedStage, needDate, orderByDate, floatDays, urgency). Nothing is guessed. Reads part, part_type, level, space, room, run_segment, run_fitting, mep_system and service_link (plus submittal and construction_stage when includeProcurement is enabled).
 
 ```ts
 assetRegister(ctx: ScriptContext, options?: AssetRegisterReadOptions): AssetRegister
@@ -268,6 +271,43 @@ export default defineScript({
     ctx.report("Handover workbook rows per sheet", handover.counts);
     const gaps = handover.sheets.find((s) => s.name === "Gaps");
     ctx.report("Handover gaps", gaps?.rows.map((row) => row.join(" | ")) ?? []);
+  },
+});
+```
+
+</details>
+
+## schedule.compareAssetRegisters
+
+Compare an operations copy's asset register with an as-built baseline register (or any two schedule.assetRegister reads): pass { baseline, current } or omit current / pass current: "model" (with optional filter) to read the live model's register. Classifies assets by stable elementId into added, removed, changed (field-by-field diff with before, after, beforeSource, afterSource across mark, type, level, space, system, manufacturer, model, warrantyStart, warrantyYears, warrantyEnd, expectedLifeYears, maintenance), rekeyed (unmatched removed+added pair sharing a unique non-empty mark, reported honestly when an element was replaced; ambiguous marks stay removed/added with a warning), and unchangedCount. Reports missing-field gap deltas (gaps.baselineMissing, gaps.currentMissing, gaps.delta, gaps.byField) so handover gap improvements or regressions show immediately, carries copy-role and revision provenance (as_built, operations, or unset) with expectRoles warnings and identical-snapshot warnings, and bounds lists with limit while keeping full counts. Strictly read-only.
+
+```ts
+compareAssetRegisters(ctx: ScriptContext, spec: CompareAssetRegistersSpec): AssetRegisterComparison
+```
+
+Topics: asset register, compare asset register, operations copy, operations, as built, as-built, handover, facilities, diff, asset changes, rekeyed, gaps, o&m, closeout
+
+Search phrases: compare asset registers, operations copy vs as-built, as-built vs operations asset register, asset register diff, compare operations and as-built asset register
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, schedule } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    const baseline = schedule.assetRegister(ctx);
+    const current = schedule.assetRegister(ctx);
+    const diff = schedule.compareAssetRegisters(ctx, {
+      baseline,
+      current,
+      baselineRole: "as_built",
+      currentRole: "operations",
+      expectRoles: { baseline: "as_built", current: "operations" },
+    });
+    ctx.report("Operations vs As-Built", { counts: diff.counts, gaps: diff.gaps.totalDelta, warnings: diff.warnings });
   },
 });
 ```
@@ -538,6 +578,43 @@ export default defineScript({
 
 </details>
 
+## schedule.progressVsBaseline
+
+Compare installed-status progress on a day (on, YYYY-MM-DD; never the clock) alongside stage-assignment and planned-date drift since a baseline stage snapshot (baseline: from schedule.stageAt at a saved revision, or schedule.stageNow / StageAtSnapshot). Reuses schedule.progress and compareStageAt so each stage reports baselineCount vs currentCount, reassignedIn, reassignedOut (with deferredIncomplete, movedLater, wasLateUnderBaselineStage), newlyStaged, unstaged, deferredIncompleteCount (elements in the stage at baseline that are not installed by on and were moved to another stage), and plannedDatesShift. Preserves the 40-element assessment cap in notAssessed, fails closed on unread history, and warns when baseline equals current revision or coverage is partial. Read-only; needs reads: { all: true }.
+
+```ts
+progressVsBaseline(ctx: ScriptContext, spec: ProgressVsBaselineSpec): ProgressVsBaselineResult
+```
+
+Topics: progress, installed, 4d, baseline, stage history, reassigned, restaged, re-staged, deferred, late, schedule drift, saved version, stageAt, plan vs actual
+
+Search phrases: install progress baseline, stage history in progress, progress vs baseline, reassigned elements late work, deferred incomplete stage progress, 4d plan shift installed status, stage drift install progress
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, schedule } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: {
+    all: true,
+  },
+  parameters: {},
+  run(ctx) {
+    const baseline = schedule.stageNow(ctx, ["w-1"]);
+    const report = schedule.progressVsBaseline(ctx, { on: "2027-01-31", baseline });
+    ctx.report("Progress vs baseline", {
+      totals: report.progress.totals,
+      drift: report.stageHistory.totals,
+      warnings: report.stageHistory.warnings,
+    });
+  },
+});
+```
+
+</details>
+
 ## schedule.installStatusFilter
 
 The installed-status view filter on a day (on, YYYY-MM-DD; never the clock): the classes the editor colours the live model by, and printed views with a saved `installStatusFilter` hatch by in monochrome, in legend order (inspected, installed, late, not_started, unreadable), each with its element ids. Save a filter on a view with `documents.setView(ctx, view, { installStatusFilter: { on, display?, other?, hatch? } })`. Only elements in a construction stage or with an installed record are classed; late: the stage's planned finish has passed by the day (finish day included) with no install counted. Needs reads: { all: true }.
@@ -802,13 +879,13 @@ export default defineScript({
 
 ## schedule.billOfMaterials
 
-Bill of materials by product type: one row per part type with placed parts, with its count, selectionState (selected, allowance, or generic), product (manufacturer model, "Allowance, not selected", or "Generic, not selected"), cut sheet, selection basis, linked submittals and the lead time stored with parts.setLeadTime. longLeadOver flags a type whose stored lead time, with its source, is over it. With runs ({} for every run, or { systemKinds }), runs bought by length (busway, cable tray, duct, pipe) are listed too in runs: one row per system — or per (system, size) when per-size products are stored with routes.setSystemProduct — with its centreline length by size and stored product. Nothing is guessed; reads part, part_type and submittal (and run_segment and mep_system with runs).
+Bill of materials by product type: one row per part type with placed parts, with its count, selectionState (selected, allowance, or generic), product (manufacturer model, "Allowance, not selected", or "Generic, not selected"), cut sheet, selection basis, linked submittals and the lead time stored with parts.setLeadTime. longLeadOver flags a type whose stored lead time, with its source, is over it. With runs ({} for every run, or { systemKinds }), runs bought by length (busway, cable tray, duct, pipe) are listed too in runs: one row per system — or per (system, size) when per-size products are stored with routes.setSystemProduct — with its centreline length by size and stored product. Nothing is guessed; reads part, part_type and submittal (and run_segment and mep_system with runs). Export as a three-sheet .xlsx workbook (Summary, Bill of Materials, Long-Lead Timeline) with documents.exportModel(ctx, { format: "bom-xlsx", options: { longLeadOverWeeks, families, includeRuns, runSystemKinds, statusDate } }).
 
 ```ts
 billOfMaterials(ctx: ScriptContext, options?: BillOfMaterialsReadOptions): BillOfMaterials
 ```
 
-Topics: bill of materials, bom, procurement, long lead, lead time, cut sheet, submittal, product type, count, quantities, busway, cable tray, by length, allowance, per size, selection state
+Topics: bill of materials, bom, bom-xlsx, xlsx, workbook, procurement, long lead, lead time, cut sheet, submittal, product type, count, quantities, busway, cable tray, by length, allowance, per size, selection state
 
 <details><summary>Example script</summary>
 
@@ -864,13 +941,13 @@ export default defineScript({
 
 ## schedule.longLeadTimeline
 
-Long-lead timeline: each long-lead part type — and, with runs ({} for every run, or { systemKinds }), each long-lead run system (busway, cable tray, duct, pipe) or (system, size) product — against the 4D construction stage that first needs it. needBy is the planned start of the earliest dated stage holding one of its parts or run segments; orderBy is needBy less the lead time in calendar weeks. Reports selectionState (selected, allowance, generic), quantity (count or centreline length), undated (no_stage or stage_undated), and with on (YYYY-MM-DD) daysToOrder and late; the clock is never read. Reads part, part_type, submittal and construction_stage (plus run_segment and mep_system with runs).
+Long-lead timeline: each long-lead part type — and, with runs ({} for every run, or { systemKinds }), each long-lead run system (busway, cable tray, duct, pipe) or (system, size) product — against the 4D construction stage that first needs it. needBy is the planned start of the earliest dated stage holding one of its parts or run segments; orderBy is needBy less the lead time in calendar weeks. Reports selectionState (selected, allowance, generic), quantity (count or centreline length), undated (no_stage or stage_undated), and with on (YYYY-MM-DD) daysToOrder and late; the clock is never read. Reads part, part_type, submittal and construction_stage (plus run_segment and mep_system with runs). Export as a three-sheet .xlsx workbook (Summary, Bill of Materials, Long-Lead Timeline) with documents.exportModel(ctx, { format: "bom-xlsx", options: { longLeadOverWeeks, families, includeRuns, runSystemKinds, statusDate } }).
 
 ```ts
 longLeadTimeline(ctx: ScriptContext, options: LongLeadTimelineReadOptions): LongLeadTimeline
 ```
 
-Topics: long lead, lead time, order by, need by, procurement, 4D, construction stage, timeline, bill of materials, schedule, busway, cable tray, runs, allowance, per size
+Topics: long lead, lead time, order by, need by, procurement, 4D, construction stage, timeline, bill of materials, bom-xlsx, xlsx, workbook, schedule, busway, cable tray, runs, allowance, per size
 
 <details><summary>Example script</summary>
 
@@ -1555,6 +1632,103 @@ export default defineScript({
     const sheet = documents.sheet(ctx, { number: "G-996", name: "CONSTRUCTION STAGE (LIVE)" });
     documents.placeCalcBlock(ctx, sheet, block.template, { x: units.mm(19), y: units.mm(40) }, { title: "CONSTRUCTION STAGE OF FOUR SITE ELEMENTS", options: block.options, textSize: units.mm(2.6) });
     ctx.label("Read saved construction stages and placed a live stage table on G-996");
+  },
+});
+```
+
+</details>
+
+## schedule.applyPdfGanttStages
+
+Turn confirmed bands from documents.reviewPdfGantt into native 4D construction stages in one reviewable, single-undo batch using schedule.addStage and schedule.editStage. Maps each confirmed band's half-open [start, endExclusive) dates to plannedStart and plannedFinish, matching the schedule's [plannedStart, plannedFinish) convention. Refuses pending or invalid bands by default (onUnconfirmed: "refuse") unless you explicitly pass onUnconfirmed: "skip". Supports stagePrefix, updateExisting, linkSequential (Finish-to-Start), phaseId and startOrder, and returns source PDF citations (file name, page and confirmed regions) for every staged band.
+
+```ts
+applyPdfGanttStages(ctx: ScriptContext, review: PdfGanttReview, options?: ApplyPdfGanttStagesOptions): ApplyPdfGanttStagesResult
+```
+
+Topics: pdf gantt stages, gantt to stages, pdf programme stages, construction stage, confirmed bands, 4d schedule
+
+Search phrases: turn pdf gantt into stages, create construction stages from pdf gantt, apply pdf gantt stages
+
+<details><summary>Example script</summary>
+
+```ts
+/**
+ * Suggest vector Gantt bars on a linked PDF page, apply dates a person confirmed on the page,
+ * review them, and turn the confirmed bands into 4D construction stages in one reviewable,
+ * single-undo batch (#2357).
+ *
+ * On Showcase, sheet G-949 links a synthetic vector programme page (`underlay-g949-programme`).
+ * Step 1: `documents.suggestPdfGanttBands` reads the vector bars — every endpoint stays `pending`.
+ * Step 2: A person confirms the dates on the page (Equipment delivery runs past the last printed
+ * week, so its end stays `pending`).
+ * Step 3: `documents.reviewPdfGantt` validates the person-confirmed dates against the linked page.
+ * Step 4: `schedule.applyPdfGanttStages` stages ONLY the confirmed bands as native construction
+ * stages (`g949-survey`, `g949-slab-pour`) via `schedule.addStage`/`schedule.editStage` with
+ * explicit `onUnconfirmed: "skip"` so the pending band is never silently staged.
+ */
+import { defineScript, documents, schedule } from "@permitzip/bim-script";
+
+const programme = "underlay-g949-programme";
+// Keep the stored digest of the PDF whose dates a person confirmed. Update both together after a reissue.
+const confirmedFile = `sha256:${"6d0a".repeat(16)}`;
+
+// Dates a person read on page 1 of the programme PDF; omitted endpoints remain pending.
+const confirmedDates: Readonly<Record<string, { readonly start?: string; readonly endExclusive?: string }>> = {
+  survey: { start: "2026-02-02", endExclusive: "2026-02-09" },
+  "slab-pour": { start: "2026-02-09", endExclusive: "2026-02-23" },
+  "equipment-delivery": { start: "2026-02-16" },
+};
+
+export default defineScript({
+  kind: "layout",
+  reads: { ids: ["underlay-g949-programme"], kinds: ["construction_stage"] },
+  parameters: {},
+  run(ctx) {
+    const suggested = documents.suggestPdfGanttBands(ctx, programme);
+    if (suggested.status !== "ready") {
+      ctx.report("PDF Gantt to stages", { status: suggested.status, note: suggested.reason });
+      return;
+    }
+    if (suggested.source.sourceDigest !== confirmedFile) {
+      ctx.report("PDF Gantt to stages", { note: "The linked PDF changed or has no stored digest. Confirm the dates on the current page before staging." });
+      return;
+    }
+
+    // Every suggested bar comes back with pending endpoints; attach only the dates the person confirmed.
+    const rows = suggested.bands.map((band) => {
+      const dates = confirmedDates[band.id];
+      return {
+        id: band.id,
+        label: band.label ?? band.id,
+        start: dates?.start ? { state: "confirmed" as const, locator: band.start.locator, date: dates.start } : band.start,
+        endExclusive: dates?.endExclusive ? { state: "confirmed" as const, locator: band.endExclusive.locator, date: dates.endExclusive } : band.endExclusive,
+      };
+    });
+
+    const review = documents.reviewPdfGantt(ctx, { source: { underlayId: programme }, rows });
+
+    // Stage only confirmed bands in one reviewable, single-undo batch (pending bands are skipped explicitly).
+    ctx.note({ publicNote: "Stage confirmed PDF Gantt bands from G-949 as 4D construction stages" });
+    const staged = schedule.applyPdfGanttStages(ctx, review, {
+      stagePrefix: "g949-",
+      onUnconfirmed: "skip",
+      linkSequential: true,
+      updateExisting: true,
+    });
+
+    ctx.report("Suggested vector bars", {
+      count: suggested.bands.length,
+      scope: suggested.scope,
+      bands: suggested.bands.map((b) => ({ id: b.id, label: b.label, rowBand: b.rowBand, geometry: b.geometry, bar: b.bar.region, startState: b.start.state, endState: b.endExclusive.state })),
+    });
+    ctx.report("Confirmed review", {
+      confirmed: review.confirmedCount,
+      pending: review.pendingCount,
+      invalid: review.invalidCount,
+      summary: review.summary,
+    });
+    ctx.report("Staged construction stages", staged);
   },
 });
 ```

@@ -21,7 +21,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`cost.convertCurrency`](#costconvertcurrency): Preserve an approved native amount beside a pinned currency view.
 - [`cost.fromPricedTakeoff`](#costfrompricedtakeoff): Bridge a live PricedTakeoff (computed in-memory by cost.price() from a party's private price book against the model's QTO quantities) into a canonical, digest-pinned detail_estimate PinnedCostReport ready for cost.reconcile().
 - [`cost.fromPricedDelta`](#costfrompriceddelta): Turn the change order lines cost.priceDelta priced into a digest-pinned PinnedCostReport (kind approved_budget or detail_estimate, as you say) for cost.checkReport and cost.reconcile.
-- [`cost.proForma`](#costproforma): A schematic development pro forma of the working model, one column per design phase (phaseCreated), 4D construction stage, building or the whole project: gross floor area by use from each floor's use tag (struct.occupancy, measured as cost.takeoff measures it), dwelling units (elements tagged development.unit_type) and parking stalls (development.parking_stalls or civil.stall_count) from the model when drawn, else from the inputs; then hard cost (per ft2/m2, per unit or per stall), soft cost, land, total development cost, gross potential rent, vacancy, EGI, opex, NOI, yield on cost, value at the cap rate, profit, margin and residual land value. `sources` says whether each count came from the model or an input; `warnings` names untagged or unmapped floors, zero areas, inputs in conflict with the model's counts, and opex, vacancy or soft cost nobody gave (the figures then include none; give 0 to mean none); `table` is a printable summary.
+- [`cost.proForma`](#costproforma): A schematic development pro forma of the working model, one column per design phase (phaseCreated), 4D construction stage, building or the whole project: gross floor area by use from each floor's use tag (struct.occupancy, measured as cost.takeoff measures it), dwelling units (elements tagged development.unit_type) and parking stalls (development.parking_stalls or civil.stall_count) from the model when drawn, else from the inputs; then hard cost (per ft2/m2, per unit or per stall), soft cost, land, total development cost, gross potential rent, vacancy, EGI, opex, NOI, yield on cost, value at the cap rate, profit, margin and residual land value.
 - [`cost.cashFlow`](#costcashflow): Monthly development cash flow, optional construction loan, and unlevered / levered annualized IRR worked from the model's construction stage planned dates and one party's private pro forma, timing and loan assumptions.
 - [`cost.constructionSummary`](#costconstructionsummary): Group a priced takeoff by CSI division or UniFormat system for a construction cost discussion.
 - [`cost.constructionAllowances`](#costconstructionallowances): Extend private allowances by area or by one for lump sums.
@@ -60,7 +60,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`cost.reviewFunding`](#costreviewfunding): Report declared classifications, exact estimate lines, bounded saved quantity contributors and spatial split candidates.
 - [`cost.reconcile`](#costreconcile): Compare exact approved budget and detailed estimate snapshots with the same scope and currency.
 - [`cost.sourceFromTable`](#costsourcefromtable): A private price list from a pasted table of unit rates: CSV or tab-separated text with a header row, pasted into the script (scripts read no files, and a text parameter holds at most 400 characters), and columns naming the table's code, measure (qto.length, qto.area, qto.count, ...), per (unit), rate and optional description, currency and breakdown ({ material, laborHours, laborRate, crew, equipment, subcontract, indirectPct, markupPct }). target says what the code column holds: { system } for classification codes, or { selector } for classId, groupKey, typeId, sizeGroup or systemKind.
-- [`cost.checkReport`](#costcheckreport): Check a supplied budget or estimate's own arithmetic before it is pinned.
+- [`cost.checkReport`](#costcheckreport): Check a supplied budget or estimate's own arithmetic and classification codes before it is pinned.
 - [`cost.reportDigest`](#costreportdigest): Pin a retained structured cost report's canonical JSON on the source side.
 
 ## cost.procurementPlanDigest
@@ -823,13 +823,13 @@ export default defineScript({
 
 ## cost.fromPricedDelta
 
-Turn the change order lines cost.priceDelta priced into a digest-pinned PinnedCostReport (kind approved_budget or detail_estimate, as you say) for cost.checkReport and cost.reconcile. Each row keeps its quantity in the rate's unit, the unit and the unit rate, so the arithmetic check sees quantity × rate; a credit (negative change) is marked deduction: true. Lines with no amount (noRate, unchanged, existing) are left out of the report and named in notPriced with the reason, never priced at $0, so a reconciliation shows them as missing. lineMap keys a priced line's label to { category, line } so it lines up with a contractor's quote; on a detail_estimate, lines mapped to the same key keep it and add up. Any other repeated line is numbered apart (#2, #3), past any line the change order already uses. Prices stay in the script; nothing is stored in the model.
+Turn the change order lines cost.priceDelta priced into a digest-pinned PinnedCostReport (kind approved_budget or detail_estimate, as you say) for cost.checkReport and cost.reconcile. Each row keeps its quantity in the rate's unit, the unit, the unit rate and its classification ({ system, code }) when priced from a classified rate or delta, so arithmetic and classification checks see them; a credit (negative change) is marked deduction: true. Lines with no amount (noRate, unchanged, existing) are left out of the report and named in notPriced with the reason, never priced at $0, so a reconciliation shows them as missing. lineMap keys a priced line's label to { category, line } so it lines up with a contractor's quote; on a detail_estimate, lines mapped to the same key keep it and add up. Any other repeated line is numbered apart (#2, #3), past any line the change order already uses. Prices stay in the script; nothing is stored in the model.
 
 ```ts
 fromPricedDelta(priced: PricedDelta, input: PricedDeltaReportInput): PricedDeltaReport
 ```
 
-Topics: cost, change order, quote, priceDelta, quantity delta, reconcile, checkReport, arithmetic, deduction, credit, 5d, G-906
+Topics: cost, change order, quote, priceDelta, quantity delta, reconcile, checkReport, arithmetic, classification, deduction, credit, 5d, G-906
 
 Search phrases: check a change order quote, reconcile a change order with our own pricing, change order arithmetic
 
@@ -912,7 +912,7 @@ export default defineScript({
 
 ## cost.proForma
 
-A schematic development pro forma of the working model, one column per design phase (phaseCreated), 4D construction stage, building or the whole project: gross floor area by use from each floor's use tag (struct.occupancy, measured as cost.takeoff measures it), dwelling units (elements tagged development.unit_type) and parking stalls (development.parking_stalls or civil.stall_count) from the model when drawn, else from the inputs; then hard cost (per ft2/m2, per unit or per stall), soft cost, land, total development cost, gross potential rent, vacancy, EGI, opex, NOI, yield on cost, value at the cap rate, profit, margin and residual land value. `sources` says whether each count came from the model or an input; `warnings` names untagged or unmapped floors, zero areas, inputs in conflict with the model's counts, and opex, vacancy or soft cost nobody gave (the figures then include none; give 0 to mean none); `table` is a printable summary. Pass groups: [groupId] to read only one massing or site instead of the whole model. The rents, costs, cap rate and land are the script's own and are never written to the model. Needs reads: { all: true }.
+A schematic development pro forma of the working model, one column per design phase (phaseCreated), 4D construction stage, building or the whole project: gross floor area by use from each floor's use tag (struct.occupancy, measured as cost.takeoff measures it), dwelling units (elements tagged development.unit_type) and parking stalls (development.parking_stalls or civil.stall_count) from the model when drawn, else from the inputs; then hard cost (per ft2/m2, per unit or per stall), soft cost, land, total development cost, gross potential rent, vacancy, EGI, opex, NOI, yield on cost, value at the cap rate, profit, margin and residual land value. Hard cost covers only what the job builds: floors, units and stalls in the Existing phase or an earlier one count toward area and rent, add no hard cost, and are named in `warnings` and totalled in `existing`. `sources` says whether each count came from the model or an input; `warnings` names untagged or unmapped floors, zero areas, inputs in conflict with the model's counts, and opex, vacancy or soft cost nobody gave (the figures then include none; give 0 to mean none); `table` is a printable summary. Pass groups: [groupId] to read only one massing or site instead of the whole model. The rents, costs, cap rate and land are the script's own and are never written to the model. Needs reads: { all: true }.
 
 ```ts
 proForma(ctx: ScriptContext, input: ProFormaInput): ProFormaReport
@@ -3442,13 +3442,13 @@ export default defineScript({
 
 ## cost.reconcile
 
-Compare exact approved budget and detailed estimate snapshots with the same scope and currency. Report missing lines, explicit rounding tolerance, material differences and exact source rows (plus optional verified document evidence anchors). With checkReport: true (or { budgetSubtotals, estimateSubtotals }), also check each report's own arithmetic as cost.checkReport does, with the same tolerance, and return it in reportChecks beside the standings; the standings are the same either way. No edits or rates.
+Compare exact approved budget and detailed estimate snapshots with the same scope and currency. Report missing lines, explicit rounding tolerance, material differences and exact source rows (plus optional verified document evidence anchors). With checkReport: true (or { budgetSubtotals, estimateSubtotals, classification }), also check each report's own arithmetic and classification codes as cost.checkReport does, with the same tolerance, and return reportChecks ({ status, budget, estimate, classificationMismatches }) beside the standings — surfacing matched budget vs estimate lines carrying different classification codes without altering standings. No edits or rates.
 
 ```ts
 reconcile(budget: PinnedCostReport, estimate: PinnedCostReport, options: CostReconcileOptions): CostReconciliation | CheckedCostReconciliation
 ```
 
-Topics: budget, estimate, cost reconciliation, rollup, rounding, pin, check estimate, arithmetic, checkReport, printed subtotal
+Topics: budget, estimate, cost reconciliation, rollup, rounding, pin, check estimate, arithmetic, checkReport, printed subtotal, classification, classification mismatch
 
 <details><summary>Example script</summary>
 
@@ -3590,13 +3590,15 @@ export default defineScript({
 
 ## cost.checkReport
 
-Check a supplied budget or estimate's own arithmetic before it is pinned. Lines may carry optional quantity, unit (a bim-units code) and unitRate, and deduction: true. Findings cite each source row: amount_mismatch (quantity × rate against the amount, beyond the tolerance), unit_missing, negative_not_deduction, possible_subtotal (a warning naming the rows it equals) and subtotal_mismatch (printed subtotals passed apart from the lines). Never changes, approves or fixes the report. To carry the same findings in a reconciliation, pass checkReport to cost.reconcile. For change order lines cost.priceDelta priced, use cost.fromPricedDelta first.
+Check a supplied budget or estimate's own arithmetic and classification codes before it is pinned. Lines may carry optional quantity, unit (a bim-units code), unitRate, deduction: true, and classification ({ system, code }). Findings cite each source row: amount_mismatch (quantity × rate against the amount, beyond the tolerance), unit_missing, negative_not_deduction, possible_subtotal (a warning naming the rows it equals), subtotal_mismatch (printed subtotals passed apart from the lines), malformed_classification, missing_classification (when classification: true or { required, expectedSystem, tables }), mixed_classification_system (across lines or against expectedSystem), and unknown_classification_code (against caller-supplied tables or loaded closed code lists). Never changes, approves or fixes the report. To carry the same findings and matched-line classificationMismatches in a reconciliation, pass checkReport to cost.reconcile. For change order lines cost.priceDelta priced, use cost.fromPricedDelta first.
 
 ```ts
-checkReport(report: CostReport, options: { readonly roundingTolerance: MoneyAmount; readonly subtotals?: readonly PrintedCostSubtotal[] }): CostReportCheck
+checkReport(report: CostReport, options: CostReportCheckOptions): CostReportCheck
 ```
 
-Topics: estimate, budget, bill of quantities, BOQ, arithmetic, quantity times rate, subtotal, deduction, negative line, check estimate, G-906
+Topics: estimate, budget, bill of quantities, BOQ, arithmetic, quantity times rate, subtotal, deduction, negative line, check estimate, classification, classification code, cost code, expectedSystem, unknown classification code, mixed classification system, missing classification, G-906
+
+Search phrases: check classification codes on cost report, validate cost report classification, missing classification code in estimate, mixed classification system
 
 <details><summary>Example script</summary>
 

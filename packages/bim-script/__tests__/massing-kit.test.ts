@@ -282,6 +282,20 @@ describe("massing options in the kit (#2290)", () => {
       });
     });
 
+    it("prices only what the job builds, and never shows an option that was already there as costing nothing", async () => {
+      await run((ctx) => {
+        const mixed = twoOptions(ctx);
+        const rates = priced({ retail: { hardCost: { amount: usd(210), per: "ft2" } }, residential: { hardCost: { amount: usd(200), per: "ft2" } } });
+        ctx.edit({ type: "set_element_phases", ids: [mixed.bands[0]!.slabIds[0]!], phaseCreated: "phase-existing" });
+        const [part] = civil.compareMassing(ctx, "lot", { options: ["mixed"], controls, proForma: rates }).rows;
+        expect(part!.cost!.hardCost.minor).toBe(6_000 * 200 * 100);
+        ctx.edit({ type: "set_element_phases", ids: [mixed.bands[1]!.slabIds[0]!], phaseCreated: "phase-existing" });
+        const [all] = civil.compareMassing(ctx, "lot", { options: ["mixed"], controls, proForma: rates }).rows;
+        expect(all!.cost).toBeNull();
+        expect(all!.notAvailable).toContainEqual({ column: "cost", reason: expect.stringContaining("there before the job") });
+      });
+    });
+
     it("leaves the units out, saying why, when some modelled dwellings could not be given a use", async () => {
       let cmp: ReturnType<typeof civil.compareMassing> | undefined;
       await run((ctx) => {

@@ -9,8 +9,12 @@
  */
 import {
   DEFAULT_SETTINGS,
+  ELEMENTS_CREATE_FEATURE,
   VIEW_FLYTHROUGH_FEATURE,
+  VIEW_FLYTHROUGH_REVEAL_FEATURE,
+  VIEW_FLYTHROUGH_THEME_FEATURE,
   asRevision,
+  canonicalJson,
   executeCommand,
   withUpgradePolicy,
   type ModelState,
@@ -18,8 +22,8 @@ import {
   type ViewElement,
 } from "@permitzip/bim-kernel";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { ScriptRunError, defineScript, runScript, sliceModel, units, type ScriptOutput } from "../src";
-import { rendering, type SavedFlythroughInfo } from "../src/kit-rendering";
+import { ScriptRunError, building, defineScript, runScript, sliceModel, units, type ScriptOutput } from "../src";
+import { rendering, type PresentationTemplateInfo, type SavedFlythroughInfo } from "../src/kit-rendering";
 
 const m = units.m;
 
@@ -160,5 +164,260 @@ describe("rendering.saveFlythrough", () => {
     const run = runScript(bad, { slice: sliceModel(emptyModel(), bad.manifest.reads, [], [VIEW_FLYTHROUGH_FEATURE]), values: {}, scriptHash: "sha256:fly-bad" });
     await expect(run).rejects.toThrow(message);
     if (_label !== "a misspelled option") await expect(run).rejects.toThrow(ScriptRunError);
+  });
+
+  it("saves and reads back presentationTheme and refuses when the server lacks views:flythrough-theme", async () => {
+    const themedSave = defineScript({
+      kind: "layout",
+      reads: { kinds: ["view"] },
+      parameters: {},
+      run(ctx) {
+        rendering.saveFlythrough(ctx, {
+          id: "fly-themed",
+          name: "Editorial Dark Tour",
+          presentationTheme: {
+            preset: "editorial_dark",
+            titlePlacement: "bottom_left",
+            captionPlacement: "bottom_left",
+            safeMarginRatio: 0.08,
+            reducedMotion: "prefer_cuts",
+          },
+          shots: [
+            { eye: [m(15), m(-15), m(8)], target: [m(0), m(0), m(2)], caption: "Exterior view" },
+            { eye: [m(3), m(-4), m(1.68)], target: [m(0), m(2), m(1.68)], travelSec: 4, caption: "Approach" },
+          ],
+          titleCards: [{ title: "Editorial Tour", subtitle: "Themed storyboard", durationSec: 2.5 }],
+        });
+      },
+    });
+
+    // Refused without views:flythrough-theme
+    await expect(
+      runScript(themedSave, {
+        slice: sliceModel(emptyModel(), themedSave.manifest.reads, [], [VIEW_FLYTHROUGH_FEATURE]),
+        values: {},
+        scriptHash: "sha256:fly-theme-old",
+      }),
+    ).rejects.toThrow(/Presentation themes on flythroughs can't be saved yet/);
+
+    // Accepted with both features and round-trips via rendering.flythroughs
+    const both = [VIEW_FLYTHROUGH_FEATURE, VIEW_FLYTHROUGH_THEME_FEATURE];
+    const out = await runScript(themedSave, {
+      slice: sliceModel(emptyModel(), themedSave.manifest.reads, [], both),
+      values: {},
+      scriptHash: "sha256:fly-theme-ok",
+    });
+    const model = applyOutput(emptyModel(), out);
+    const back = await runScript(read, {
+      slice: sliceModel(model, read.manifest.reads, [], both),
+      values: {},
+      scriptHash: "sha256:fly-theme-read",
+    });
+    const list = back.report?.find((r) => r.label === "flythroughs")?.value as SavedFlythroughInfo[];
+    expect(list).toHaveLength(1);
+    expect(list[0]!.presentationTheme).toEqual({
+      preset: "editorial_dark",
+      titlePlacement: "bottom_left",
+      captionPlacement: "bottom_left",
+      safeMarginRatio: 0.08,
+      reducedMotion: "prefer_cuts",
+    });
+  });
+
+  it("rendering.presentationTemplate generates Arrival & Plan-to-Room storyboards without modifying building elements", async () => {
+    const both = [ELEMENTS_CREATE_FEATURE, VIEW_FLYTHROUGH_FEATURE, VIEW_FLYTHROUGH_THEME_FEATURE];
+    const buildHouse = defineScript({
+      kind: "layout",
+      reads: { all: true },
+      parameters: {},
+      run(ctx) {
+        const lvl = building.level(ctx, { name: "Ground", elevation: m(0) });
+        const rect = [{ x: m(0), y: m(0) }, { x: m(10), y: m(0) }, { x: m(10), y: m(8) }, { x: m(0), y: m(8) }];
+        building.walls(ctx, { level: lvl, points: rect, closed: true, thickness: units.mm(250), height: m(3.2) });
+        building.room(ctx, { level: lvl, number: "101", name: "Living Room", outline: [{ x: m(0.25), y: m(0.25) }, { x: m(9.75), y: m(0.25) }, { x: m(9.75), y: m(7.75) }, { x: m(0.25), y: m(7.75) }] });
+      },
+    });
+    const houseOut = await runScript(buildHouse, { slice: sliceModel(emptyModel(), { all: true }, [], both), values: {}, scriptHash: "sha256:house" });
+    const house = applyOutput(emptyModel(), houseOut);
+    const nonViewBefore = canonicalJson(Object.values(house.elements).filter((e) => e.kind !== "view"));
+
+    // 1. Draft mode (save: false) produces zero edits
+    const draftScript = defineScript({
+      kind: "report",
+      reads: { all: true },
+      parameters: {},
+      run(ctx) {
+        const draft = rendering.presentationTemplate(ctx, {
+          template: "arrival",
+          title: "House Preview",
+          presentationTheme: { preset: "editorial_light" },
+          save: false,
+        });
+        ctx.report("draft", draft);
+      },
+    });
+    const draftOut = await runScript(draftScript, { slice: sliceModel(house, { all: true }, [], both), values: {}, scriptHash: "sha256:tpl-draft" });
+    expect(draftOut.kind === "edits" ? draftOut.batches : []).toHaveLength(0);
+    const draft = draftOut.report?.find((r) => r.label === "draft")?.value as PresentationTemplateInfo;
+    expect(draft.saved).toBe(false);
+    expect(draft.id).toBeUndefined();
+    expect(draft.shots).toHaveLength(3);
+
+    // 2. Save both templates without mutating native building elements
+    const applyTemplates = defineScript({
+      kind: "layout",
+      reads: { all: true },
+      parameters: {},
+      run(ctx) {
+        const arrival = rendering.presentationTemplate(ctx, {
+          id: "tpl-arrival",
+          template: "arrival",
+          title: "House Arrival",
+          presentationTheme: { preset: "editorial_dark" },
+        });
+        const plan = rendering.presentationTemplate(ctx, {
+          id: "tpl-plan",
+          template: "plan_to_room",
+          roomName: "Living Room",
+          presentationTheme: { preset: "blueprint_minimal" },
+        });
+        ctx.report("templates", { arrival, plan });
+      },
+    });
+    const tplOut = await runScript(applyTemplates, { slice: sliceModel(house, { all: true }, [], both), values: {}, scriptHash: "sha256:tpl-save" });
+    const after = applyOutput(house, tplOut);
+    const nonViewAfter = canonicalJson(Object.values(after.elements).filter((e) => e.kind !== "view"));
+    expect(nonViewAfter).toBe(nonViewBefore);
+
+    const vArrival = after.elements["tpl-arrival"] as ViewElement;
+    const vPlan = after.elements["tpl-plan"] as ViewElement;
+    expect(vArrival.props?.flythrough?.presentationTheme).toEqual({ preset: "editorial_dark" });
+    expect(vPlan.props?.flythrough?.presentationTheme).toEqual({ preset: "blueprint_minimal" });
+    expect(vPlan.props?.flythrough?.shots).toHaveLength(3);
+
+    // 3. Refuses partial slice
+    const partialScript = defineScript({
+      kind: "layout",
+      reads: { kinds: ["view"] },
+      parameters: {},
+      run(ctx) {
+        rendering.presentationTemplate(ctx, { template: "arrival" });
+      },
+    });
+    await expect(
+      runScript(partialScript, { slice: sliceModel(house, partialScript.manifest.reads, [], both), values: {}, scriptHash: "sha256:tpl-partial" }),
+    ).rejects.toThrow(/reads: \{ all: true \}/);
+  });
+
+  it("supports drawing_to_building and design_alternatives templates, reveal fields in saveFlythrough, and views:flythrough-reveal gating", async () => {
+    const allFeatures = [
+      ELEMENTS_CREATE_FEATURE,
+      VIEW_FLYTHROUGH_FEATURE,
+      VIEW_FLYTHROUGH_THEME_FEATURE,
+      VIEW_FLYTHROUGH_REVEAL_FEATURE,
+    ];
+    const buildHouse = defineScript({
+      kind: "layout",
+      reads: { all: true },
+      parameters: {},
+      run(ctx) {
+        const lvl = building.level(ctx, { name: "Ground", elevation: m(0) });
+        const rect = [{ x: m(0), y: m(0) }, { x: m(10), y: m(0) }, { x: m(10), y: m(8) }, { x: m(0), y: m(8) }];
+        building.walls(ctx, { level: lvl, points: rect, closed: true, thickness: units.mm(250), height: m(3.2) });
+        building.room(ctx, { level: lvl, number: "101", name: "Living Room", outline: [{ x: m(0.25), y: m(0.25) }, { x: m(9.75), y: m(0.25) }, { x: m(9.75), y: m(7.75) }, { x: m(0.25), y: m(7.75) }] });
+        rendering.realisticView(ctx, { id: "v-shared", name: "Living Perspective", eye: [m(1.5), m(1.5), m(1.68)], target: [m(8.5), m(6.5), m(1.6)] });
+      },
+    });
+    const houseOut = await runScript(buildHouse, { slice: sliceModel(emptyModel(), { all: true }, [], allFeatures), values: {}, scriptHash: "sha256:house-s2" });
+    const house = applyOutput(emptyModel(), houseOut);
+    const nonViewBefore = canonicalJson(Object.values(house.elements).filter((e) => e.kind !== "view"));
+
+    const applySlice2 = defineScript({
+      kind: "layout",
+      reads: { all: true },
+      parameters: {},
+      run(ctx) {
+        const reveal = rendering.presentationTemplate(ctx, {
+          id: "tpl-reveal",
+          template: "drawing_to_building",
+          cutMode: "section",
+          title: "Section Reveal",
+          presentationTheme: { preset: "blueprint_minimal" },
+        });
+        const alt = rendering.presentationTemplate(ctx, {
+          id: "tpl-alt",
+          template: "design_alternatives",
+          title: "Partition Study",
+          comparison: {
+            before: { label: "Before — Open", branchName: "Main", revision: 10 },
+            after: { label: "After — Study", branchName: "opt-study", revision: 12 },
+            viewpointViewIds: ["v-shared"],
+            changeSummary: "Acoustic partition",
+          },
+          presentationTheme: { preset: "editorial_light" },
+        });
+        ctx.report("slice2", { reveal, alt });
+      },
+    });
+
+    // Refused when server lacks views:flythrough-reveal
+    await expect(
+      runScript(applySlice2, {
+        slice: sliceModel(house, { all: true }, [], [ELEMENTS_CREATE_FEATURE, VIEW_FLYTHROUGH_FEATURE, VIEW_FLYTHROUGH_THEME_FEATURE]),
+        values: {},
+        scriptHash: "sha256:s2-old-server",
+      }),
+    ).rejects.toThrow(/reveal and state-comparison fields can't be saved yet/);
+
+    // Accepted with views:flythrough-reveal and mutates zero native building elements
+    const out = await runScript(applySlice2, { slice: sliceModel(house, { all: true }, [], allFeatures), values: {}, scriptHash: "sha256:s2-ok" });
+    const after = applyOutput(house, out);
+    expect(canonicalJson(Object.values(after.elements).filter((e) => e.kind !== "view"))).toBe(nonViewBefore);
+
+    // Read back via rendering.flythroughs
+    const back = await runScript(read, { slice: sliceModel(after, read.manifest.reads, [], allFeatures), values: {}, scriptHash: "sha256:s2-read" });
+    const list = back.report?.find((r) => r.label === "flythroughs")?.value as SavedFlythroughInfo[];
+    const revealInfo = list.find((f) => f.id === "tpl-reveal")!;
+    const altInfo = list.find((f) => f.id === "tpl-alt")!;
+    expect(revealInfo.shots).toHaveLength(4);
+    expect(revealInfo.shots[0]!.visualStyle).toBe("hidden_line");
+    expect(revealInfo.shots[0]!.cropBox3d).toBeDefined();
+    expect(revealInfo.shots[3]!.visualStyle).toBe("realistic");
+    expect(revealInfo.shots[3]!.finishReveal).toBe(1);
+    expect(altInfo.shots).toHaveLength(2);
+    expect(altInfo.shots[0]!.stateBadge).toMatchObject({ role: "before", label: "Before — Open", stateRef: "Main · Rev 10" });
+    expect(altInfo.shots[1]!.stateBadge).toMatchObject({ role: "after", label: "After — Study", stateRef: "opt-study · Rev 12" });
+    expect(altInfo.shots[0]!.eyeMm).toEqual(altInfo.shots[1]!.eyeMm);
+
+    // Refuses missing comparison metadata & unknown keys in comparison / stateBadge
+    const missingCmp = defineScript({
+      kind: "layout",
+      reads: { all: true },
+      parameters: {},
+      run(ctx) {
+        rendering.presentationTemplate(ctx, { template: "design_alternatives" });
+      },
+    });
+    await expect(
+      runScript(missingCmp, { slice: sliceModel(house, { all: true }, [], allFeatures), values: {}, scriptHash: "sha256:s2-missing-cmp" }),
+    ).rejects.toThrow(/comparison\.before and comparison\.after/i);
+
+    const badBadgeKey = defineScript({
+      kind: "layout",
+      reads: { kinds: ["view"] },
+      parameters: {},
+      run(ctx) {
+        rendering.saveFlythrough(ctx, {
+          name: "Bad Badge",
+          shots: [
+            { eye: [m(5), m(-5), m(2)], target: [m(0), m(0), m(1)], stateBadge: { role: "before", label: "A", stateRef: "Rev 1", bogus: true } as never },
+            { eye: [m(5), m(-5), m(2)], target: [m(0), m(0), m(1)], travelSec: 2 },
+          ],
+        });
+      },
+    });
+    await expect(
+      runScript(badBadgeKey, { slice: sliceModel(house, badBadgeKey.manifest.reads, [], allFeatures), values: {}, scriptHash: "sha256:s2-bad-badge" }),
+    ).rejects.toThrow(/Unknown .*"bogus"/);
   });
 });

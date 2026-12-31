@@ -80,7 +80,33 @@ export interface CompareDesignOptionsInput {
   readonly maintenanceNotGivenReason?: string;
 }
 
-/** One pre-built alternative `ModelState` compared against `baseModel` (e.g. from a saved option branch or applied overlay). */
+/** Where a compared option came from: baseline, in-memory ScenarioOverlay, saved option branch, or `option` lineage copy (`lineages/roles.ts`). */
+export type DesignOptionSourceKind = "baseline" | "overlay" | "branch" | "option_copy";
+
+/** Provenance & lineage metadata for a compared option row so branch, overlay, and `option`-copy rows stay distinguishable without ranking or picking a winner. */
+export interface DesignOptionSourceProvenance {
+  readonly sourceKind: DesignOptionSourceKind;
+  readonly modelId: string;
+  readonly lineageId?: string;
+  readonly lineageRole?: string;
+  readonly parentModelId?: string;
+  readonly parentLineageId?: string;
+  readonly baseRevision?: number;
+  readonly headRevision?: number;
+  readonly label?: string;
+}
+
+/** Basis provenance recorded per `option` lineage copy when comparing copies on one base revision. */
+export interface DesignOptionCopyBasis {
+  readonly modelId: string;
+  readonly lineageId: string;
+  readonly lineageRole: "option";
+  readonly parentModelId: string;
+  readonly baseRevision: number;
+  readonly headRevision: number;
+}
+
+/** One pre-built alternative `ModelState` compared against `baseModel` (e.g. from a saved option branch, `option` lineage copy, or applied overlay). */
 export interface DesignOptionModelAlternative {
   readonly id: string;
   readonly label: string;
@@ -88,6 +114,10 @@ export interface DesignOptionModelAlternative {
   readonly changedIds: readonly ElementId[];
   readonly skippedIds?: readonly string[];
   readonly digest?: string;
+  readonly sourceKind?: Exclude<DesignOptionSourceKind, "baseline">;
+  readonly provenance?: DesignOptionSourceProvenance;
+  /** Override per-alternative element add/remove pricing check (true for branches and option copies; false for ScenarioOverlays). */
+  readonly allowElementAddRemove?: boolean;
 }
 
 export interface CompareDesignOptionModelsInput {
@@ -139,9 +169,13 @@ export interface DesignOptionCost {
 }
 
 export interface DesignOptionRow {
-  /** `baseline`, or the option's scenario id. */
+  /** `baseline`, the option's scenario id, or the `option` copy's lineage id. */
   readonly option: string;
   readonly label: string;
+  /** Where this row came from (`baseline`, `overlay`, `branch`, or `option_copy`). */
+  readonly sourceKind?: DesignOptionSourceKind;
+  /** Lineage and model provenance for this row. */
+  readonly provenance?: DesignOptionSourceProvenance;
   /** Elements the option changes; none for the baseline. */
   readonly changedIds: readonly ElementId[];
   /** Ids the option names that aren't in the model: reported, never dropped. */
@@ -156,8 +190,13 @@ export interface DesignOptionRow {
 }
 
 export interface DesignOptionComparison {
-  /** One basis for every column: the model revision read, and each option's sha384 over its canonical overlay. */
-  readonly basis: { readonly modelId: string; readonly revision: number; readonly overlayDigests: Readonly<Record<string, string>> };
+  /** One basis for every column: the model revision read, each overlay's sha384, and any compared `option` copy's lineage/revision basis. */
+  readonly basis: {
+    readonly modelId: string;
+    readonly revision: number;
+    readonly overlayDigests: Readonly<Record<string, string>>;
+    readonly optionCopyRevisions?: Readonly<Record<string, DesignOptionCopyBasis>>;
+  };
   readonly metrics: readonly DesignOptionMetric[];
   readonly baseline: DesignOptionRow;
   readonly rows: readonly DesignOptionRow[];
@@ -275,13 +314,13 @@ function priceSide(model: ModelState, input: DesignOptionCostInput, ids: Readonl
 /** Price the chosen baseline and its alternatives with the same coverage checks for the ledger and option report. */
 export function priceDesignOptions(
   model: ModelState,
-  applied: readonly Pick<AppliedScenario, "scenario" | "after" | "afterElements" | "changedIds">[],
+  applied: readonly (Pick<AppliedScenario, "scenario" | "after" | "afterElements" | "changedIds"> & { readonly allowElementAddRemove?: boolean })[],
   book: DesignOptionCostInput | undefined,
   skip: (id: string, reason: string) => void,
   missingReason = COST_NOT_GIVEN,
   options?: { readonly allowElementAddRemove?: boolean },
 ): Map<string, DesignOptionCost> {
-  const allowAddRemove = options?.allowElementAddRemove === true;
+  const defaultAllowAddRemove = options?.allowElementAddRemove === true;
   const cost = new Map<string, DesignOptionCost>();
   const skipAll = (reason: string) => {
     skip(BASELINE_OPTION_ID, reason);
@@ -324,6 +363,7 @@ export function priceDesignOptions(
       }
       const before = base.scope ?? new Map<string, string>();
       const after = side.scope ?? new Map<string, string>();
+      const allowAddRemove = a.allowElementAddRemove ?? defaultAllowAddRemove;
       if (!allowAddRemove) {
         // A book priced by type or class can drop an element silently (no "no rate" line): count what each side prices.
         const moved = countsDiffer(baseCounts, pricedCounts(side.priced));
@@ -450,6 +490,7 @@ export function compareDesignOptionModels(
     after: a.model,
     afterElements: a.model.elements,
     changedIds: a.changedIds,
+    ...(a.allowElementAddRemove !== undefined ? { allowElementAddRemove: a.allowElementAddRemove } : {}),
   }));
   const cost = want.has("cost")
     ? priceDesignOptions(
@@ -477,18 +518,31 @@ export function compareDesignOptionModels(
     ? compareMaintenanceOptions(baseModel, appliedForMetrics, maintenanceInput, (id, reason) => skip(id, "maintenance", reason), warnings, input.maintenanceNotGivenReason)
     : new Map<string, DesignOptionMaintenance>();
 
-  const rowOf = (option: string, label: string, alt?: DesignOptionModelAlternative): DesignOptionRow => ({
-    option,
-    label,
-    changedIds: alt?.changedIds ?? [],
-    skippedIds: alt?.skippedIds ?? [],
-    ...(energy.has(option) ? { energy: energy.get(option) } : {}),
-    ...(want.has("quantities") ? { quantities: quantities.get(option) ?? [] } : {}),
-    ...(cost.has(option) ? { cost: cost.get(option) } : {}),
-    ...(carbon.has(option) ? { carbon: carbon.get(option) } : {}),
-    ...(maintenance.has(option) ? { maintenance: maintenance.get(option) } : {}),
-    notCompared: notCompared.get(option) ?? [],
-  });
+  const baselineProvenance: DesignOptionSourceProvenance = {
+    sourceKind: "baseline",
+    modelId: baseModel.modelId,
+    baseRevision: Number(baseModel.revision),
+    headRevision: Number(baseModel.revision),
+    label: "Baseline",
+  };
+  const rowOf = (option: string, label: string, alt?: DesignOptionModelAlternative): DesignOptionRow => {
+    const provenance = alt ? alt.provenance : baselineProvenance;
+    const sourceKind = alt ? (alt.sourceKind ?? alt.provenance?.sourceKind) : "baseline";
+    return {
+      option,
+      label,
+      ...(sourceKind !== undefined ? { sourceKind } : {}),
+      ...(provenance !== undefined ? { provenance } : {}),
+      changedIds: alt?.changedIds ?? [],
+      skippedIds: alt?.skippedIds ?? [],
+      ...(energy.has(option) ? { energy: energy.get(option) } : {}),
+      ...(want.has("quantities") ? { quantities: quantities.get(option) ?? [] } : {}),
+      ...(cost.has(option) ? { cost: cost.get(option) } : {}),
+      ...(carbon.has(option) ? { carbon: carbon.get(option) } : {}),
+      ...(maintenance.has(option) ? { maintenance: maintenance.get(option) } : {}),
+      notCompared: notCompared.get(option) ?? [],
+    };
+  };
   const baseline = rowOf(BASELINE_OPTION_ID, "Baseline");
   const rows = alternatives.map((a) => rowOf(a.id, a.label, a));
   const all = [baseline, ...rows];
@@ -506,11 +560,27 @@ export function compareDesignOptionModels(
     return m.annualReplacementCycles ?? undefined;
   };
 
+  const optionCopyBasisEntries = alternatives.flatMap((a): [string, DesignOptionCopyBasis][] => {
+    const p = a.provenance;
+    if (!p || p.sourceKind !== "option_copy" || !p.lineageId || !p.parentModelId || p.baseRevision === undefined || p.headRevision === undefined) {
+      return [];
+    }
+    return [[a.id, {
+      modelId: p.modelId,
+      lineageId: p.lineageId,
+      lineageRole: "option",
+      parentModelId: p.parentModelId,
+      baseRevision: p.baseRevision,
+      headRevision: p.headRevision,
+    }]];
+  });
+
   return {
     basis: {
       modelId: baseModel.modelId,
       revision: Number(baseModel.revision),
       overlayDigests: Object.fromEntries(alternatives.flatMap((a) => (a.digest ? [[a.id, a.digest]] : []))),
+      ...(optionCopyBasisEntries.length > 0 ? { optionCopyRevisions: Object.fromEntries(optionCopyBasisEntries) } : {}),
     },
     metrics,
     baseline,
@@ -542,6 +612,14 @@ export function compareDesignOptions(model: ModelState, input: CompareDesignOpti
       model: a.after,
       changedIds: a.changedIds,
       skippedIds: a.skippedIds,
+      sourceKind: "overlay",
+      provenance: {
+        sourceKind: "overlay",
+        modelId: model.modelId,
+        baseRevision: Number(model.revision),
+        label: a.scenario.label,
+      },
+      allowElementAddRemove: false,
       ...(overlay ? { digest: overlayDigest(overlay) } : {}),
     };
   });

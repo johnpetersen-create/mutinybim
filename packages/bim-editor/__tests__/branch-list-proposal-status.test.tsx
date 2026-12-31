@@ -446,3 +446,55 @@ test('opening the review desk does not start a duplicate header read and leaving
   setKey(0)
   await waitFor(() => expect(request).toHaveBeenCalledTimes(2))
 })
+
+test('#1492 observer on an open branch refreshes cleanly when merged elsewhere without listing errors and can return to Main', async () => {
+  const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {})
+  try {
+    let active: BranchRef = { ...PROPOSED }
+    let listed: BranchRef[] = [active, PLAIN]
+    let listCalls = 0
+    const channel: BranchChannel = {
+      branchesAvailable: () => true,
+      mergeIntoAvailable: () => false,
+      branch: () => active,
+      request: async () => {
+        listCalls += 1
+        return { type: 'branches', requestId: `r-${listCalls}`, branches: [...listed] }
+      },
+    }
+    const local = createLocalEditorHost({ authorityUrl: 'ws://127.0.0.1:3095/sync', userId: 'me' })
+    const host = { ...local, data: { ...local.data, responsibilities: { ...local.data.responsibilities!,
+      merges: async () => jsonAnswer({ modelId: 'demo', viewerId: 'me', powers: {}, proposals: [] }),
+    } } }
+    const onPersonChose = jest.fn()
+    const ui = (canEdit: boolean) => (
+      <EditorHostProvider host={host}>
+        <TooltipProvider>
+          <BranchHeader channel={channel} connected canEdit={canEdit} revision={11} versions={[]} projectId="demo" onPersonChose={onPersonChose} />
+        </TooltipProvider>
+      </EditorHostProvider>
+    )
+    const { rerender } = render(ui(true))
+    await waitFor(() => expect(listCalls).toBe(1))
+    expect(screen.getByRole('status')).toHaveTextContent('Main is not changed.')
+
+    // Another editor merges the branch: socket stays connected, branch transitions to merged,
+    // write access downgrades to view-only, and BranchHeader refreshes branch_list cleanly.
+    active = { ...PROPOSED, state: 'merged' }
+    listed = [active, PLAIN]
+    rerender(ui(false))
+
+    await waitFor(() => expect(listCalls).toBe(2))
+    const banner = screen.getByRole('status')
+    expect(banner).toHaveTextContent('This branch was merged. Start a new branch to keep working.')
+    expect(banner).not.toHaveTextContent('Main is not changed.')
+    expect(within(banner).queryByTestId('branch-update-from-main')).toBeNull()
+    expect(within(banner).queryByTestId('branch-propose-merge')).toBeNull()
+    expect(consoleError).not.toHaveBeenCalled()
+
+    fireEvent.click(within(banner).getByRole('button', { name: 'Back to Main' }))
+    expect(onPersonChose).toHaveBeenCalledWith(null)
+  } finally {
+    consoleError.mockRestore()
+  }
+})

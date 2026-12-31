@@ -1,0 +1,263 @@
+{
+  "schemaVersion": 1,
+  "url": "http://127.0.0.1:3497/m/showcase-demo",
+  "target": "showcase-demo",
+  "sheet": "M-101 MECHANICAL HVAC PLAN & SCHEDULES",
+  "capturedAt": "2026-12-31T12:30:00.000Z",
+  "expectedThemes": [
+    "light",
+    "dark"
+  ],
+  "expectedWidthsPx": [
+    1440,
+    1024
+  ],
+  "captures": [
+    {
+      "id": "showcase-light-1440x900",
+      "kind": "screenshot",
+      "hasScreenshot": true,
+      "theme": "light",
+      "viewportWidthPx": 1440,
+      "viewportHeightPx": 900,
+      "capturedAtMs": 1000,
+      "step": 1,
+      "regionIds": [
+        "ribbon",
+        "sheet",
+        "explorer",
+        "inspector"
+      ]
+    },
+    {
+      "id": "showcase-dark-1440x900",
+      "kind": "screenshot",
+      "hasScreenshot": true,
+      "theme": "dark",
+      "viewportWidthPx": 1440,
+      "viewportHeightPx": 900,
+      "capturedAtMs": 2000,
+      "step": 2,
+      "regionIds": [
+        "ribbon",
+        "sheet",
+        "explorer",
+        "inspector"
+      ]
+    },
+    {
+      "id": "showcase-light-1024x768",
+      "kind": "screenshot",
+      "hasScreenshot": true,
+      "theme": "light",
+      "viewportWidthPx": 1024,
+      "viewportHeightPx": 768,
+      "capturedAtMs": 3000,
+      "step": 3,
+      "regionIds": [
+        "ribbon",
+        "sheet",
+        "explorer",
+        "inspector"
+      ]
+    },
+    {
+      "id": "showcase-dark-1024x768",
+      "kind": "screenshot",
+      "hasScreenshot": true,
+      "theme": "dark",
+      "viewportWidthPx": 1024,
+      "viewportHeightPx": 768,
+      "capturedAtMs": 4000,
+      "step": 4,
+      "regionIds": [
+        "ribbon",
+        "sheet",
+        "explorer",
+        "inspector"
+      ]
+    }
+  ],
+  "regions": [
+    {
+      "id": "ribbon",
+      "label": "Ribbon",
+      "kind": "ribbon",
+      "captured": true,
+      "captureIds": [
+        "showcase-light-1440x900",
+        "showcase-dark-1440x900",
+        "showcase-light-1024x768",
+        "showcase-dark-1024x768"
+      ],
+      "capturedThemes": [
+        "light",
+        "dark"
+      ],
+      "capturedWidthsPx": [
+        1440,
+        1024
+      ],
+      "scroll": {
+        "label": "tool-tray",
+        "totalRows": 16,
+        "visibleRows": 14,
+        "scrollHeight": 56,
+        "clientHeight": 56,
+        "scrollWidth": 696,
+        "clientWidth": 696
+      },
+      "tree": {
+        "walked": true,
+        "truncated": false,
+        "nodeLimit": 2000,
+        "walkedNodeCount": 117,
+        "unwalkedSubtreeCount": 0
+      }
+    },
+    {
+      "id": "sheet",
+      "label": "Sheet canvas",
+      "kind": "sheet",
+      "captured": true,
+      "captureIds": [
+        "showcase-light-1440x900",
+        "showcase-dark-1440x900",
+        "showcase-light-1024x768",
+        "showcase-dark-1024x768"
+      ],
+      "capturedThemes": [
+        "light",
+        "dark"
+      ],
+      "capturedWidthsPx": [
+        1440,
+        1024
+      ],
+      "tree": {
+        "walked": true,
+        "truncated": true,
+        "nodeLimit": 2000,
+        "walkedNodeCount": 2000,
+        "unwalkedSubtreeCount": 3113
+      }
+    },
+    {
+      "id": "explorer",
+      "label": "Browser panel",
+      "kind": "panel",
+      "captured": true,
+      "captureIds": [
+        "showcase-light-1440x900",
+        "showcase-dark-1440x900",
+        "showcase-light-1024x768",
+        "showcase-dark-1024x768"
+      ],
+      "capturedThemes": [
+        "light",
+        "dark"
+      ],
+      "capturedWidthsPx": [
+        1440,
+        1024
+      ],
+      "scroll": {
+        "label": "Browser",
+        "totalRows": 305,
+        "visibleRows": 24,
+        "scrollHeight": 5009,
+        "clientHeight": 718,
+        "scrollWidth": 264,
+        "clientWidth": 264
+      },
+      "tree": {
+        "walked": true,
+        "truncated": false,
+        "nodeLimit": 2000,
+        "walkedNodeCount": 1777,
+        "unwalkedSubtreeCount": 0
+      }
+    },
+    {
+      "id": "inspector",
+      "label": "Properties panel",
+      "kind": "panel",
+      "captured": true,
+      "captureIds": [
+        "showcase-light-1440x900",
+        "showcase-dark-1440x900",
+        "showcase-light-1024x768",
+        "showcase-dark-1024x768"
+      ],
+      "capturedThemes": [
+        "light",
+        "dark"
+      ],
+      "capturedWidthsPx": [
+        1440,
+        1024
+      ],
+      "scroll": {
+        "label": "Properties",
+        "totalRows": 6,
+        "visibleRows": 6,
+        "scrollHeight": 662,
+        "clientHeight": 662,
+        "scrollWidth": 288,
+        "clientWidth": 288
+      },
+      "tree": {
+        "walked": true,
+        "truncated": false,
+        "nodeLimit": 2000,
+        "walkedNodeCount": 49,
+        "unwalkedSubtreeCount": 0
+      }
+    }
+  ],
+  "requestedChecks": [
+    {
+      "id": "contrast-light-1440",
+      "label": "contrast",
+      "kind": "visual",
+      "requiresScreenshot": true,
+      "theme": "light",
+      "viewportWidthPx": 1440
+    },
+    {
+      "id": "contrast-dark-1440",
+      "label": "contrast",
+      "kind": "visual",
+      "requiresScreenshot": true,
+      "theme": "dark",
+      "viewportWidthPx": 1440
+    },
+    {
+      "id": "contrast-light-1024",
+      "label": "contrast",
+      "kind": "visual",
+      "requiresScreenshot": true,
+      "theme": "light",
+      "viewportWidthPx": 1024
+    },
+    {
+      "id": "contrast-dark-1024",
+      "label": "contrast",
+      "kind": "visual",
+      "requiresScreenshot": true,
+      "theme": "dark",
+      "viewportWidthPx": 1024
+    },
+    {
+      "id": "unnamed-controls",
+      "label": "no unnamed controls",
+      "kind": "absence"
+    },
+    {
+      "id": "clipped-text",
+      "label": "no clipped text",
+      "kind": "absence"
+    }
+  ],
+  "findings": []
+}

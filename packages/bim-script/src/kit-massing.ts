@@ -6,7 +6,8 @@ import { ScriptRunError, type ScriptContext } from "./context";
 
 type CreateElement = Extract<Command, { type: "create_element" }>;
 import type { PlanPoint } from "./kit-building";
-import type { CivilYieldStudySpec } from "./kit-civil";
+import type { CivilEdgeRole, CivilSetbackControl } from "./civil-zoning-envelope";
+import type { CivilYieldEnvelopeSpec, CivilYieldStudySpec } from "./kit-civil";
 import { levelOf } from "./levels";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import { onCompleteWorking, onWorkingIfAny, withWorkingEdits } from "./working";
@@ -175,6 +176,8 @@ export interface MassingFitSpec {
   readonly group: string;
   readonly controls?: CivilYieldStudySpec["controls"];
   readonly buildableZone?: string;
+  /** Derive the buildable footprint from parcel setbacks (via `civil.zoningEnvelope`) instead of a drawn setback zone. Mutually exclusive with `buildableZone`. */
+  readonly envelope?: CivilYieldEnvelopeSpec;
   /** Default: the model's unit system. */
   readonly display?: "imperial" | "metric";
   readonly target?: Measure;
@@ -185,7 +188,9 @@ const BUILDING_OPTIONS = knownOptionKeys<MassingBuildingSpec>({ name: true, outl
 const BAND_OPTIONS = knownOptionKeys<MassingBandSpec>({ storeys: true, use: true, floorToFloor: true, inset: true, holes: true });
 const ENVELOPE_OPTIONS = knownOptionKeys<MassingEnvelopeSpec>({ parcel: true, controls: true, buildableZone: true, display: true });
 const CONTROL_OPTIONS = knownOptionKeys<NonNullable<CivilYieldStudySpec["controls"]>>({ maxHeight: true, maxFar: true, maxCoveragePct: true });
-const FIT_OPTIONS = knownOptionKeys<MassingFitSpec>({ group: true, controls: true, buildableZone: true, display: true, target: true });
+const DERIVED_ENVELOPE_OPTIONS = knownOptionKeys<CivilYieldEnvelopeSpec>({ edges: true, setbacks: true });
+const DERIVED_SETBACK_ROLES = knownOptionKeys<NonNullable<CivilYieldEnvelopeSpec["setbacks"]>>({ front: true, side: true, rear: true });
+const FIT_OPTIONS = knownOptionKeys<MassingFitSpec>({ group: true, controls: true, buildableZone: true, envelope: true, display: true, target: true });
 
 const MAX_STOREYS = 200;
 const MAX_BUILDINGS = 24;
@@ -252,6 +257,30 @@ function fitOut(raw: MassingFitRaw): MassingFit {
   };
 }
 
+/** Derived parcel setbacks in mm, matching `civil.yieldStudy`'s `envelope` input. */
+function derivedEnvelopeIn(envelope: CivilYieldEnvelopeSpec | undefined, fn: string) {
+  if (envelope === undefined) return undefined;
+  if (!envelope || typeof envelope !== "object" || Array.isArray(envelope)) {
+    throw new ScriptRunError(`${fn}: envelope must be { edges, setbacks }.`);
+  }
+  assertKnownOptions(envelope, DERIVED_ENVELOPE_OPTIONS, `${fn} envelope`);
+  if (envelope.setbacks) assertKnownOptions(envelope.setbacks, DERIVED_SETBACK_ROLES, `${fn} envelope.setbacks`);
+  const setbacks: Record<string, unknown> = {};
+  for (const [role, s] of Object.entries(envelope.setbacks ?? {}) as [CivilEdgeRole, CivilSetbackControl | undefined][]) {
+    if (s === undefined) continue;
+    if ("fromParcel" in s) {
+      setbacks[role] = s;
+      continue;
+    }
+    const { value, ...rest } = s;
+    setbacks[role] = { ...rest, valueMm: lengthMm(value, `envelope.setbacks.${role}.value`, fn) };
+  }
+  return {
+    ...(envelope.edges !== undefined ? { edges: envelope.edges } : {}),
+    ...(envelope.setbacks !== undefined ? { setbacks } : {}),
+  };
+}
+
 /** The `civil.massing_fit` read's input, as `civil.massingFit` sends it and a massing fit block stores it (mm, mm²). */
 export function massingFitReadInput(ctx: ScriptContext, parcelId: string, spec: MassingFitSpec, fn: string) {
   if (!spec || typeof spec !== "object") throw new ScriptRunError(`${fn} takes the parcel id, then { group, controls, … }.`);
@@ -259,11 +288,13 @@ export function massingFitReadInput(ctx: ScriptContext, parcelId: string, spec: 
   if (typeof parcelId !== "string" || parcelId.trim() === "") throw new ScriptRunError(`${fn}: name the parcel (a civil.parcel zone) by its id.`);
   if (typeof spec.group !== "string" || spec.group.trim() === "") throw new ScriptRunError(`${fn}: name the group that holds the option.`);
   const controls = controlsIn(spec.controls, fn);
+  const envelope = derivedEnvelopeIn(spec.envelope, fn);
   return {
     parcelId,
     groupId: spec.group,
     display: spec.display ?? onWorkingIfAny(ctx, unitSystemOf) ?? "imperial",
     ...(spec.buildableZone !== undefined ? { buildableZoneId: spec.buildableZone } : {}),
+    ...(envelope !== undefined ? { envelope } : {}),
     ...(controls !== undefined ? { controls } : {}),
     ...(spec.target !== undefined ? { targetGrossMm2: areaMm2(spec.target, "target", fn) } : {}),
   };
@@ -280,6 +311,8 @@ export interface CompareMassingSpec {
   readonly options: readonly string[];
   readonly controls?: CivilYieldStudySpec["controls"];
   readonly buildableZone?: string;
+  /** Derive the buildable footprint from parcel setbacks (via `civil.zoningEnvelope`) instead of a drawn setback zone. Mutually exclusive with `buildableZone`. */
+  readonly envelope?: CivilYieldEnvelopeSpec;
   /** Default: the model's unit system. */
   readonly display?: "imperial" | "metric";
   readonly target?: Measure;
@@ -327,13 +360,14 @@ export interface MassingComparison {
   readonly rows: readonly MassingComparisonRow[];
 }
 
-const COMPARISON_INPUT = { options: true, controls: true, buildableZone: true, display: true, target: true } as const;
+const COMPARISON_INPUT = { options: true, controls: true, buildableZone: true, envelope: true, display: true, target: true } as const;
 const COMPARISON_INPUT_KEYS = knownOptionKeys<Omit<CompareMassingSpec, "proForma">>(COMPARISON_INPUT);
 const COMPARE_OPTIONS = knownOptionKeys<CompareMassingSpec>({ ...COMPARISON_INPUT, proForma: true });
 const MAX_MASSING_OPTIONS = 6;
 const UNITS_NOT_GIVEN = "No units are read: a massing option is floor slabs, not dwellings. Pass proForma, and model units (development.unit_type) in the option, to count them.";
 const UNITS_NOT_MODELLED = "The option holds no modelled dwelling units (development.unit_type), so the model gives no unit count.";
 const COST_NOT_GIVEN = "No cost is read: pass proForma with your own assumptions to price each option with cost.proForma.";
+const COST_ALL_EXISTING = "Every floor in this option was there before the job (the Existing phase or an earlier one), so there is no construction to price. If the option is new work, move its floors to a later phase.";
 const COST_NO_AREA = "The pro forma found no floor area with a use it prices (proForma.uses) in this option.";
 const UNITS_PARTIAL = "Not every modelled dwelling unit in the option is counted, so the count would be short:";
 const costUnpriced = (uses: readonly string[]) =>
@@ -362,6 +396,7 @@ export function massingCompareReadInput(ctx: ScriptContext, parcelId: string, sp
     group: groups[0] ?? "",
     ...(spec.controls !== undefined ? { controls: spec.controls } : {}),
     ...(spec.buildableZone !== undefined ? { buildableZone: spec.buildableZone } : {}),
+    ...(spec.envelope !== undefined ? { envelope: spec.envelope } : {}),
     ...(spec.display !== undefined ? { display: spec.display } : {}),
     ...(spec.target !== undefined ? { target: spec.target } : {}),
   }, fn);
@@ -417,6 +452,7 @@ export function compareMassing(ctx: ScriptContext, parcelId: string, spec: Compa
         });
         const missing = report.sources.find((s) => s.source === "none" && s.use && needsCount(s.use, s.quantity));
         if (omitted) notAvailable.push({ column: "cost", reason: omitted.message });
+        else if (report.total.gsf.value > 0 && report.total.existing.gsf.value >= report.total.gsf.value) notAvailable.push({ column: "cost", reason: COST_ALL_EXISTING });
         else if (missing) notAvailable.push({ column: "cost", reason: `The hard cost for ${missing.use} needs a count of ${missing.quantity}.` });
         else if (measureIn(report.total.gsf, "mm2") <= 0) notAvailable.push({ column: "cost", reason: COST_NO_AREA });
         else if (unpriced.length > 0) notAvailable.push({ column: "cost", reason: costUnpriced(unpriced) });

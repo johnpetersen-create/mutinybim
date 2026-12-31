@@ -276,6 +276,35 @@ export type ScriptAnalysisRunner = (args: {
   readonly dryRun: boolean;
 }) => Promise<readonly ScriptAnalysisResult[]>;
 
+/** Input handed to a host's editor review queue when a `bim_run_script` preview is routed for visual review (#2267). */
+export interface EditorProposalQueueInput {
+  /** Deterministic id for idempotent re-previewing of the exact same model, base revision, and checked output. */
+  readonly id: string;
+  readonly modelId: string;
+  readonly baseRevision: number;
+  readonly title: string;
+  readonly summary: string;
+  readonly agent: string;
+  readonly commands: readonly Command[];
+  readonly publicNote?: string;
+}
+
+/** Result of routing a checked `bim_run_script` preview into the editor's proposal review queue (#2267). */
+export type EditorProposalQueueResult =
+  | {
+      readonly status: "queued";
+      readonly proposalId: string;
+      readonly reviewVersion: string;
+      readonly modelId: string;
+      readonly baseRevision: number;
+      readonly deduplicated: boolean;
+      readonly reviewUrl?: string;
+    }
+  | {
+      readonly status: "unavailable" | "refused" | "conflict" | "failed";
+      readonly reason: string;
+    };
+
 /** What the script tools need from a host. */
 export interface ScriptToolHost {
   /** Hosted release authority. Read or preview unless applying an exact kept request.
@@ -332,6 +361,13 @@ export interface ScriptToolHost {
   readonly exportFiles?: ScriptFileExporter;
   /** Optional host-side executor for `ctx.analyze` requests (e.g. `energyplus_native` thermal simulation + writeback). */
   readonly runAnalyses?: ScriptAnalysisRunner;
+  /**
+   * Optional bridge to an editor proposal review queue (#2267). When present
+   * and `bim_run_script` is called with `queue_in_editor: true`, a checked
+   * non-empty edits preview is staged for human visual review without mutating
+   * the model.
+   */
+  queueEditorProposal?(extra: unknown, input: EditorProposalQueueInput): Promise<EditorProposalQueueResult>;
   /** Reason this host cannot attach artifacts to the requested destination, before proposing an edit. */
   readonly exportDestinationIssue?: (args: { readonly project_id: string; readonly model_id?: string }) => string | undefined;
   /**

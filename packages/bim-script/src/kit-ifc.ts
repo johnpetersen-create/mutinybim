@@ -178,6 +178,19 @@ export interface IfcImportChoicesRead {
   readonly choices: readonly ImportDecision[];
 }
 
+/** Options for `ifc.exportReport(ctx, options?)`. */
+export interface IfcExportReportOptions {
+  /** IFC schema to check: `"IFC4X3_ADD2"` (default) or `"IFC4"` (bounded IFC4 architecture/MEP/terrain profile). */
+  readonly schema?: "IFC4" | "IFC4X3_ADD2";
+  /** Include construction stages as IFC work schedules (`IfcWorkSchedule`, `IfcTask`, `IfcTaskTime`, `IfcRelSequence`, `IfcRelAssignsToProcess`, `IfcRelNests`). */
+  readonly include4d?: boolean;
+}
+
+const IFC_EXPORT_REPORT_OPTIONS = knownOptionKeys<IfcExportReportOptions>({
+  schema: true,
+  include4d: true,
+});
+
 /** What an IFC export of the whole model would write, skip and say, as `ifc.exportReport` reads it from the writer itself. */
 export interface IfcExportReportRead {
   /** The model revision read (with this script's own edits so far). */
@@ -313,10 +326,11 @@ export interface IfcIdsFailure {
   /** The model element the export wrote under that GlobalId, or null when the export names none. */
   readonly elementId: string | null;
   /**
-   * Why the element failed: `missing-name`, `different-name`, `missing-property`, `different-data-type`,
-   * `different-value`, `missing-classification`, `different-classification-system`, `different-classification-value`,
-   * `prohibited-classification`, `missing-material`, `different-material`, `prohibited-material`, `not-part-of`,
-   * or `prohibited-part-of`.
+   * Why the element failed: `missing-name`, `different-name`, `prohibited-name`, `missing-property`,
+   * `different-data-type`, `different-value`, `prohibited-property`, `missing-classification`,
+   * `different-classification-system`, `different-classification-value`, `prohibited-classification`,
+   * `missing-material`, `different-material`, `prohibited-material`, `not-part-of`, `prohibited-part-of`,
+   * or `prohibited-object`.
    */
   readonly reason: IdsFindingReason;
 }
@@ -326,7 +340,7 @@ export interface IfcIdsSpecRead {
   readonly name: string;
   readonly identifier: string | null;
   readonly status: "pass" | "fail";
-  /** The specification's requirement(s): literal `Name`, text property, classification, material, `partOf`, or combined requirements. */
+  /** The specification's requirement(s): `Name`, text property, classification, material, `partOf`, combined requirements, or `none` (prohibited applicability). */
   readonly rule: IdsRule;
   /** Applicable elements in the file, how many passed, and the first 100 that failed (`failedCount` counts them all). */
   readonly applicable: number;
@@ -388,14 +402,14 @@ export const ifc = {
    * Check the IFC file an export of the whole model would write against a buildingSMART IDS 1.0 document, given as
    * its XML text (a script can't open files). It runs the same writer as documents.exportModel(ctx, { format: "ifc" })
    * on the model as this script has it now, reads the file back and checks it. Writes no file and makes no edit.
-   * Needs reads: { all: true }. Checks one IFC4X3_ADD2 specification with required rooted-entity applicability
-   * (plus optional predefinedType, classification, material, or partOf applicability filters) and one or more literal
-   * requirements: `Name` attribute, text property (`IFCLABEL`, `IFCIDENTIFIER` or `IFCTEXT`), `classification`
-   * (system and optional code, including type inheritance), `material` (direct or type-inherited across layers,
-   * profiles, constituents and lists), and `partOf` (`IFCRELAGGREGATES`, `IFCRELCONTAINEDINSPATIALSTRUCTURE`,
-   * `IFCRELNESTS`, `IFCRELASSIGNSTOGROUP`, `IFCRELVOIDSELEMENT`, `IFCRELFILLSELEMENT`, or any of them when omitted).
-   * Any other IDS, and any value it can't pin down, is `not_checked` with the reason, never a pass. The file is written
-   * once and reused for further checks until the script edits the model.
+   * Needs reads: { all: true }. Checks one IFC4X3_ADD2 specification with rooted-entity applicability (including
+   * numeric `minOccurs`/`maxOccurs` cardinality and optional `predefinedType`, `attribute`, `property`, `classification`,
+   * `material`, or `partOf` filters) and requirements (`Name` attribute, text property of `IFCLABEL`/`IFCIDENTIFIER`/`IFCTEXT`,
+   * `classification`, `material`, and `partOf`) with `required`, `optional`, or `prohibited` cardinality. Supports both
+   * `<simpleValue>` literals and XSD `<xs:restriction>` facets (`enumeration`, anchored `pattern`, `minInclusive`,
+   * `maxInclusive`, `minExclusive`, `maxExclusive`, `length`, `minLength`, `maxLength`). Unsupported XSD facets,
+   * unsafe/invalid patterns, and any value it can't pin down are `not_checked` with the reason, never a pass. The file
+   * is written once and reused for further checks until the script edits the model.
    */
   checkIds(ctx: ScriptContext, ids: string, options: IfcCheckIdsOptions = {}): IfcIdsCheckRead {
     if (typeof ids !== "string" || !ids.trim()) throw new ScriptRunError("ifc.checkIds needs the IDS document's XML text: ifc.checkIds(ctx, idsXml).");
@@ -445,11 +459,20 @@ export const ifc = {
       if ("status" in file) return notChecked(`${file.reason} (${file.code})`);
       const result = rule.check(file);
       if (result.status === "not-checked") return notChecked(`${result.reason} (${result.code})`);
+      const specReason = result.reason === "no-required-objects"
+        ? "The IDS requires at least one applicable element and the file has none."
+        : result.reason === "too-few-objects"
+          ? `The IDS requires at least ${result.rule.minOccurs} applicable elements and the file has ${result.checked}.`
+          : result.reason === "too-many-objects"
+            ? `The IDS allows at most ${result.rule.maxOccurs} applicable elements and the file has ${result.checked}.`
+            : result.reason === "prohibited-objects"
+              ? `The IDS prohibits applicable elements (maxOccurs=0) and the file has ${result.checked}.`
+              : null;
       return {
         status: result.status,
         against: "export",
         ifcSchema: result.ifcSchema,
-        reason: result.reason === "no-required-objects" ? "The IDS requires at least one applicable element and the file has none." : null,
+        reason: specReason,
         specs: [{
           name: result.rule.name,
           identifier: result.rule.identifier ?? null,
@@ -467,17 +490,29 @@ export const ifc = {
   /**
    * What an IFC export of the whole model would write: its schema, counts, entities by name, what it leaves out and
    * why, which IFC classes carry their own property and quantity sets, which elements it approximates and how, and
-   * the writer's warnings and notes. It runs
-   * the same writer as documents.exportModel(ctx, { format: "ifc" }) on the model as this script has it now (its own
-   * edits included), drops the file and keeps the report. Writes no file and makes no edit. Needs reads: { all: true }.
-   * It walks the whole model like an export does, so call it once and keep the result.
+   * the writer's warnings and notes. Pass `{ include4d: true }` to include 4D construction work schedules, and
+   * `{ schema: "IFC4" }` (optionally with `include4d: true`) to preflight the bounded IFC4 Reference-View profile.
+   * It runs the same writer as documents.exportModel(ctx, { format: "ifc" }) on the model as this script has it now
+   * (its own edits included), drops the file and keeps the report. Writes no file and makes no edit. Needs
+   * reads: { all: true }. It walks the whole model like an export does, so call it once and keep the result.
    */
-  exportReport(ctx: ScriptContext): IfcExportReportRead {
+  exportReport(ctx: ScriptContext, options?: IfcExportReportOptions): IfcExportReportRead {
+    if (options !== undefined) assertKnownOptions(options, IFC_EXPORT_REPORT_OPTIONS, "ifc.exportReport");
     return onCompleteWorking(ctx, "ifc.exportReport", (model) => {
+      const schema = options?.schema;
+      if (schema !== undefined && schema !== "IFC4" && schema !== "IFC4X3_ADD2") {
+        throw new ScriptRunError('ifc.exportReport: schema must be "IFC4" or "IFC4X3_ADD2".');
+      }
+      if (options?.include4d !== undefined && typeof options.include4d !== "boolean") {
+        throw new ScriptRunError("ifc.exportReport: include4d must be true or false.");
+      }
       const slice = sliceOf(ctx);
       if (slice?.exportMeshLimit) throw new ScriptRunError("The model's imported meshes exceed this script runner's memory allowance for an accurate report. Read the host's IFC export report instead.");
       const writer = exportTargets().find((d) => d.id === "ifc");
       if (!writer?.report) throw new ScriptRunError('ifc.exportReport: this host has no IFC writer that can report what it would write. documents.exportModel(ctx, { format: "ifc" }) still asks the host for the file.');
+      const exportOptions: Record<string, unknown> = {};
+      if (schema !== undefined) exportOptions.schema = schema;
+      if (options?.include4d === true) exportOptions.include4d = true;
       let row;
       try {
         row = exportReportOf("ifc", {
@@ -486,6 +521,7 @@ export const ifc = {
           // A report has no file, so no time stamp is written; writers never read a clock.
           timeStamp: "1970-01-01T00:00:00.000Z",
           scope: { kind: "model" },
+          ...(Object.keys(exportOptions).length > 0 ? { options: exportOptions } : {}),
         }, slice?.exportUnavailableSurfaces);
       } catch (err) {
         if (err instanceof ExportTargetError) throw new ScriptRunError(`ifc.exportReport: ${err.message}`);

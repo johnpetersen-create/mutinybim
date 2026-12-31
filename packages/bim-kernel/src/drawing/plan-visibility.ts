@@ -202,7 +202,7 @@ export function explainPlanVisibility(model: ModelState, viewId: string): PlanVi
       code: "overhead_framing_left_out",
       severity: "setting",
       message: `${n} framing member${n === 1 ? " stands" : "s stand"} wholly above this plan's ${length(planCutHeightMm(view))} cut, so the plan leaves ${n === 1 ? "it" : "them"} out. Plans of the framing's own discipline keep it.`,
-      fix: `To show it here, set showReferenceDisciplines to ${JSON.stringify(list)}. ${listed ? "That also prints the framing's sizes, and shows its discipline's section and elevation marks." : "The plan keeps its section and elevation marks, and also prints the labels of other disciplines' beams, columns, walls, slabs and footings."}`,
+      fix: `To show it here, set showReferenceDisciplines to ${JSON.stringify(list)}. ${listed ? "That also shows its discipline's section and elevation marks, and prints the framing's sizes unless referenceLabels is set." : "The plan keeps its section and elevation marks, and prints no more labels."}`,
     });
   }
   const covers = [...classesHiddenAboveCut().covers];

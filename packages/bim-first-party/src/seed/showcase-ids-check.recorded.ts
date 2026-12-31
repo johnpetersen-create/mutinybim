@@ -4,7 +4,7 @@ import type { IdsCheckRow } from "./showcase-ids-check";
 
 export const RECORDED_IDS_CHECKS: { readonly modelId: string; readonly revision: number; readonly schema: string; readonly rows: readonly IdsCheckRow[] } = {
   "modelId": "showcase-demo",
-  "revision": 10840,
+  "revision": 10844,
   "schema": "IFC4X3_ADD2",
   "rows": [
     {
@@ -45,9 +45,16 @@ export const RECORDED_IDS_CHECKS: { readonly modelId: string; readonly revision:
     {
       "ids": "Every door name matches a pattern",
       "requirement": "Name matches xs:pattern \"D-[0-9]+\"",
+      "status": "FAIL",
+      "doors": "1 of 73",
+      "result": "72 without it: different-name (D-RENO-B, D-RENO-C +70)"
+    },
+    {
+      "ids": "Unsupported XSD fractionDigits facet",
+      "requirement": "Name matches xs:fractionDigits \"2\" (unsupported)",
       "status": "NOT CHECKED",
       "doors": "—",
-      "result": "XSD pattern restriction (unsupported-ids)."
+      "result": "Unsupported XSD fractionDigits facet (unsupported-ids)."
     }
   ]
 };

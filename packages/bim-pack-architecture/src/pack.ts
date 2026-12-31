@@ -10,7 +10,7 @@
 import { ARCHITECTURE_MANIFEST, contribute, definePack, type ErasedContribution, type Pack } from "@permitzip/bim-kernel/packs";
 import { OPENING_KEEP_OUT } from "./opening-keep-out";
 import { LAYOUT_POINTS_FORM } from "./layout-points-form";
-import { STARTER_TRACE_FORM } from "./building-starters";
+import { STARTER_TRACE_FORM, starterAssumedValuesRule } from "./building-starters";
 import { CALC_SHEET_POINT } from "@permitzip/bim-kernel/calc-sheets";
 import { CONSTRUCTABILITY_SHEET } from "./constructability-sheet";
 import { CURTAIN_WALL_PANELS_SHEET } from "./curtain-wall-panel-sheet";
@@ -101,7 +101,7 @@ export const ARCHITECTURE_CONTRIBUTIONS: readonly ErasedContribution[] = [
   contribute(DERIVED_ZONE_RULE_POINT, [OPENING_KEEP_OUT]),
   contribute(OPENING_OBSTACLE_POINT, [DOOR_OPEN_OBSTACLE]),
   contribute(PART_TYPE_POINT, [...AVATAR_PART_TYPE_ROWS, OPEN_SHELF_CABINET_PART_TYPE_ROW]),
-  contribute(LINT_RULE_POINT, [stairArrivalRule, wallRatingRule, continuousSurfaceSplitRule, ...BUILDING_CODE_RULES, doorClearanceRule, exteriorDoorLandingRule, doorLandingSideRule, ...BARRIER_RULES, hollowMetalWallRule, openingRatingRule, fallHazardRule]),
+  contribute(LINT_RULE_POINT, [stairArrivalRule, wallRatingRule, continuousSurfaceSplitRule, ...BUILDING_CODE_RULES, doorClearanceRule, exteriorDoorLandingRule, doorLandingSideRule, ...BARRIER_RULES, hollowMetalWallRule, openingRatingRule, fallHazardRule, starterAssumedValuesRule]),
   contribute(CLASS_POINT, [...ARCHITECTURE_CLASSES, ...COUNTERTOP_CLASSES, ...BARRIER_CLASSES]),
   contribute(PARAMETER_SET_POINT, [ARCHITECTURE_PARAMETER_SET, BARRIER_PARAMETER_SET, FFE_PARAMETER_SET]),
   contribute(COMMAND_POINT, [STATE_BARRIERS_COMMAND]),

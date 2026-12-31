@@ -14,6 +14,15 @@ import { hostedAt } from "./kinds/hosted";
 import { asElementId, branchApprovalsOf, coordinationPolicyEquals, coordinationPolicyOf, coordinationPolicyWords, type BranchApprovals, type ModelState } from "./types";
 import { COORDINATION_POLICY_ON_MAIN_ONLY, coordinationPolicySchema } from "./branches/coordination";
 import { parseBranchModelId } from "./branches/types";
+import {
+  BRANCH_REVIEW_RULES_ON_MAIN_ONLY,
+  MAX_BRANCH_REVIEW_PATTERN_LENGTH,
+  MAX_BRANCH_REVIEW_PATTERNS,
+  branchReviewRulesOf,
+  branchReviewRulesWords,
+  normalizeBranchReviewPatterns,
+  sameBranchReviewRules,
+} from "./branches/review-rules";
 
 /** Why `set_branch_approvals` is refused on a branch: the rule belongs to Main and its owner. */
 export const BRANCH_APPROVALS_ON_MAIN_ONLY = "The branch approval rule is set on Main by the model's owner, not on a branch. Switch to Main to change it.";
@@ -68,6 +77,7 @@ import { ceilingCommandSchemas, executeCeilingCommand, isCeilingCommand } from "
 import { copyToLevelsCommandSchemas, executeCopyToLevelsCommand, isCopyToLevelsCommand } from "./commands/copy-to-levels";
 import { classificationCommandSchemas, executeClassificationCommand, isClassificationCommand } from "./classification/commands";
 import { constructionCommandSchemas, executeConstructionCommand, isConstructionCommand } from "./construction/commands";
+import { commissioningCommandSchemas, executeCommissioningCommand, isCommissioningCommand } from "./commissioning/commands";
 
 import { describeCommandIssue, strictCommands } from "./strict-commands";
 import { executeMountingPlaneCommand, isMountingPlaneCommand, mountingPlaneCommandSchemas } from "./mounting-plane";
@@ -115,6 +125,17 @@ const editStepOptions = strictCommands([
     type: z.literal("set_branch_approvals"),
     approvals: branchApprovalsSchema.describe("each_step: every agent result on a branch asks a person; none: allow unattended work on verified development branches"),
     expected: branchApprovalsSchema.describe("The rule in force now (each_step on a model that never set it)"),
+  }),
+  z.object({
+    type: z.literal("set_branch_review_rules"),
+    autoSubmitBranches: z
+      .array(z.string().trim().min(1).max(MAX_BRANCH_REVIEW_PATTERN_LENGTH))
+      .max(MAX_BRANCH_REVIEW_PATTERNS)
+      .describe("Source branch names or glob patterns (* and ?) allowed to submit and update merge reviews automatically; [] asks every time"),
+    expected: z
+      .array(z.string().trim().min(1).max(MAX_BRANCH_REVIEW_PATTERN_LENGTH))
+      .max(MAX_BRANCH_REVIEW_PATTERNS)
+      .describe("The autoSubmitBranches list in force now ([] on an unconfigured model)"),
   }),
   z.object({
     type: z.literal("set_coordination_policy"),
@@ -165,6 +186,7 @@ const editStepOptions = strictCommands([
   ...copyToLevelsCommandSchemas,
   ...classificationCommandSchemas,
   ...constructionCommandSchemas,
+  ...commissioningCommandSchemas,
   ...mountingPlaneCommandSchemas,
   ...flexCommandSchemas,
   ...connectIntoCommandSchemas,
@@ -591,7 +613,7 @@ function executeEditBatch(model: ModelState, command: EditBatchCommand, context:
 }
 
 function isPartCommand(command: Command): command is PartCommand {
-  if (isEditBatchCommand(command) || isBatchCommand(command) || isViewCommand(command) || isRoutingCommand(command) || isConnectCommand(command) || isTrimAlignCommand(command) || isPipeSizeCommand(command) || isFittingCommand(command) || isStretchCommand(command) || isOrganizationCommand(command) || isSiteCommand(command) || isPartModelCommand(command) || isLevelCommand(command) || isServiceLinkCommand(command) || isCatalogCommand(command) || isServiceBatchCommand(command) || isMountingPlaneCommand(command) || isFlexCommand(command) || isConnectIntoCommand(command) || isSheetSetCommand(command) || isReviewAssignmentCommand(command) || isDocumentStepCommand(command) || isSpatialCommand(command) || isSpaceCommand(command) || isBlockCommand(command) || isQuestionCommand(command) || isSubmittalCommand(command) || isGraphCommand(command) || isLifecycleCommand(command) || command.type === "record_finding_disposition" || command.type === "save_analysis_result" || isCeilingCommand(command) || isCopyToLevelsCommand(command) || isClassificationCommand(command) || isConstructionCommand(command) || isLoadPointCommand(command) || isSystemGraphicsCommand(command) || isProposeCommand(command) || !KERNEL_TYPES.has(command.type) || isArchitectureCommand(command) || isRoomCommand(command) || isElementCommand(command)) return false;
+  if (isEditBatchCommand(command) || isBatchCommand(command) || isViewCommand(command) || isRoutingCommand(command) || isConnectCommand(command) || isTrimAlignCommand(command) || isPipeSizeCommand(command) || isFittingCommand(command) || isStretchCommand(command) || isOrganizationCommand(command) || isSiteCommand(command) || isPartModelCommand(command) || isLevelCommand(command) || isServiceLinkCommand(command) || isCatalogCommand(command) || isServiceBatchCommand(command) || isMountingPlaneCommand(command) || isFlexCommand(command) || isConnectIntoCommand(command) || isSheetSetCommand(command) || isReviewAssignmentCommand(command) || isDocumentStepCommand(command) || isSpatialCommand(command) || isSpaceCommand(command) || isBlockCommand(command) || isQuestionCommand(command) || isSubmittalCommand(command) || isGraphCommand(command) || isLifecycleCommand(command) || command.type === "record_finding_disposition" || command.type === "save_analysis_result" || isCeilingCommand(command) || isCopyToLevelsCommand(command) || isClassificationCommand(command) || isConstructionCommand(command) || isCommissioningCommand(command) || isLoadPointCommand(command) || isSystemGraphicsCommand(command) || isProposeCommand(command) || !KERNEL_TYPES.has(command.type) || isArchitectureCommand(command) || isRoomCommand(command) || isElementCommand(command)) return false;
   switch (command.type) {
     case "slide_branch":
     case "resize_run":
@@ -690,6 +712,7 @@ function executeCommandInternal(
     command.type === "record_issued_artifact" ||
     command.type === "set_model_unit_system" ||
     command.type === "set_branch_approvals" ||
+    command.type === "set_branch_review_rules" ||
     command.type === "set_coordination_policy" ||
     command.type === "set_strict_provenance"
   ) {
@@ -745,6 +768,49 @@ function executeCommandInScope(model: ModelState, command: KernelCommand, contex
       changedIds: [], removedIds: [], addedConnections: [], removedConnections: [],
       readSet: {}, authored: [], intents: [], [directEdits]: [],
       summary: [`Branches now ${branchApprovalsWords(command.approvals)}`],
+    }));
+  }
+  if (command.type === "set_branch_review_rules") {
+    if (parseBranchModelId(model.modelId)) {
+      return { ok: false, error: { code: "forbidden", message: BRANCH_REVIEW_RULES_ON_MAIN_ONLY, elementIds: [] } };
+    }
+    const nextChecked = normalizeBranchReviewPatterns(command.autoSubmitBranches);
+    if (!nextChecked.ok) {
+      return { ok: false, error: { code: "invalid_value", message: nextChecked.message, elementIds: [] } };
+    }
+    const expectedChecked = normalizeBranchReviewPatterns(command.expected);
+    if (!expectedChecked.ok) {
+      return { ok: false, error: { code: "invalid_value", message: expectedChecked.message, elementIds: [] } };
+    }
+    const current = branchReviewRulesOf(model.settings);
+    const expectedRules = { autoSubmitBranches: expectedChecked.patterns };
+    const nextRules = { autoSubmitBranches: nextChecked.patterns };
+    if (!sameBranchReviewRules(current, expectedRules)) {
+      return {
+        ok: false,
+        error: {
+          code: "conflict",
+          message: "The branch review submission rule changed meanwhile. Read it again and choose again.",
+          elementIds: [],
+        },
+      };
+    }
+    if (sameBranchReviewRules(current, nextRules)) {
+      return {
+        ok: false,
+        error: {
+          code: "invalid_value",
+          message: `Branches already ${branchReviewRulesWords(current)}.`,
+          elementIds: [],
+        },
+      };
+    }
+    return guard(() => ({
+      ok: true as const,
+      model: { ...model, settings: { ...model.settings, branchReviewRules: nextRules } },
+      changedIds: [], removedIds: [], addedConnections: [], removedConnections: [],
+      readSet: {}, authored: [], intents: [], [directEdits]: [],
+      summary: [`Branch reviews now ${branchReviewRulesWords(nextRules)}`],
     }));
   }
   if (command.type === "set_coordination_policy") {
@@ -824,6 +890,7 @@ function executeCommandInScope(model: ModelState, command: KernelCommand, contex
   if (isCopyToLevelsCommand(command)) return executeCopyToLevelsCommand(model, command);
   if (isClassificationCommand(command)) return executeClassificationCommand(model, command);
   if (isConstructionCommand(command)) return executeConstructionCommand(model, command);
+  if (isCommissioningCommand(command)) return executeCommissioningCommand(model, command);
   if (isMountingPlaneCommand(command)) return guard(() => executeMountingPlaneCommand(model, command, executeCommand));
   if (isFlexCommand(command)) return guard(() => executeFlexCommand(model, command));
   if (isConnectIntoCommand(command)) return guard(() => executeConnectIntoCommand(model, command, executeCommand));

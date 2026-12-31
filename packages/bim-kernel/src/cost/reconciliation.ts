@@ -3,6 +3,7 @@ import { addMoney, isCurrencyCode, money, zeroMoney, type MoneyAmount } from "@p
 import { z } from "zod";
 import { canonicalBytes, payloadDigest } from "../authorship/canonical";
 import { documentEvidenceSchema, SHA256_DIGEST_RE, type DocumentEvidenceAnchor, type SourceDocumentPin } from "../graph/document-evidence";
+import type { ClassificationAssignment } from "../qto/types";
 import type { PricedTakeoff } from "./price";
 
 /** The same reporting perimeter on both inputs, not an inference from names or amounts. */
@@ -33,6 +34,8 @@ export interface CostReportLine {
   readonly unitRate?: MoneyAmount;
   /** Marks a row that is meant to be negative (a credit or deduction). */
   readonly deduction?: true;
+  /** Optional classification code carried by the row (canonical `{ system, code }` shape). `checkCostReport` validates it; reconciliation compares amounts as given. */
+  readonly classification?: ClassificationAssignment;
 }
 
 export interface CostReport {
@@ -86,11 +89,12 @@ export interface CostReconciliation {
 const identifier = z.string().min(1).max(240).refine((value) => value === value.trim() && !/\p{Cc}/u.test(value));
 const currency = z.string().refine(isCurrencyCode);
 const amountSchema = z.strictObject({ minor: z.number().int(), currency });
+const classificationSchema = z.strictObject({ system: z.string().max(240), code: z.string().max(240) });
 const reportSchema = z.strictObject({
   id: identifier, revision: identifier, kind: z.enum(["approved_budget", "detail_estimate"]),
   scope: z.strictObject({ projectId: identifier, scopeId: identifier, basis: identifier, currency }),
   lines: z.array(z.strictObject({ category: identifier, line: identifier, sourceLine: identifier, amount: amountSchema, objectIds: z.array(identifier).optional(), evidence: documentEvidenceSchema.optional(),
-    quantity: z.number().finite().optional(), unit: identifier.optional(), unitRate: amountSchema.optional(), deduction: z.literal(true).optional() })),
+    quantity: z.number().finite().optional(), unit: identifier.optional(), unitRate: amountSchema.optional(), deduction: z.literal(true).optional(), classification: classificationSchema.optional() })),
 });
 
 const keyOf = ({ category, line }: CostReportLine) => JSON.stringify([category, line]);
@@ -285,6 +289,7 @@ export function pricedTakeoffToCostReport(priced: PricedTakeoff, input: PricedTa
       amount: money(row.amount.minor, row.amount.currency),
       ...(objectIds && objectIds.length > 0 ? { objectIds: [...new Set(objectIds)].sort(byId) } : {}),
       ...(mapped?.evidence ? { evidence: mapped.evidence } : {}),
+      ...(row.system !== "native" ? { classification: { system: row.system, code: row.code } } : {}),
     };
   });
   const report: CostReport = {

@@ -1,9 +1,16 @@
 import {
   createFlythroughSampler,
   flythroughSoundtrackGain,
+  resolveFlythroughPresentationTheme,
   type Flythrough,
+  type FlythroughFontFamily,
   type FlythroughFrameSample,
+  type FlythroughPresentationTheme,
+  type FlythroughSamplerOptions,
   type FlythroughSoundtrack,
+  type FlythroughStateBadge,
+  type ResolvedFlythroughPresentationTheme,
+  type RgbColor,
 } from "@permitzip/bim-kernel";
 import {
   recordFlythroughTimeline,
@@ -36,6 +43,155 @@ const INK = "rgba(24, 24, 27, ";
 const RULE = "rgba(24, 24, 27, ";
 const FONT_STACK = '"Inter", "Helvetica Neue", Arial, sans-serif';
 
+const FONT_STACKS: Readonly<Record<FlythroughFontFamily, string>> = {
+  sans: '"Inter", "Helvetica Neue", Arial, sans-serif',
+  serif: 'Georgia, "Iowan Old Style", "Times New Roman", serif',
+  mono: '"JetBrains Mono", "SFMono-Regular", Menlo, Consolas, monospace',
+};
+
+function rgba(rgb: RgbColor, alpha: number): string {
+  return `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${alpha})`;
+}
+
+function finishRevealStageLabel(reveal: number): string {
+  if (reveal < 0.25) return "Drawing";
+  if (reveal < 0.75) return "3D Geometry";
+  return "Material Finishes";
+}
+
+function stateRoleTag(role: FlythroughStateBadge["role"]): string {
+  if (role === "before") return "BEFORE";
+  if (role === "after") return "AFTER";
+  return "STATE";
+}
+
+function drawTopRightStatusBadge(
+  ctx: CanvasRenderingContext2D,
+  opts: {
+    readonly tag: string;
+    readonly text: string;
+    readonly safeRect: { readonly x: number; readonly y: number; readonly width: number; readonly height: number };
+    readonly unit: number;
+    readonly fontStack: string;
+    readonly textScale: number;
+    readonly bgStyle: string;
+    readonly fgStyle: string;
+    readonly accentStyle: string;
+    readonly accentTextStyle: string;
+  },
+): void {
+  const { tag, text, safeRect, unit, fontStack, textScale, bgStyle, fgStyle, accentStyle, accentTextStyle } = opts;
+  const fontPx = Math.max(11, Math.round(24 * unit * textScale));
+  const tagFontPx = Math.max(10, Math.round(20 * unit * textScale));
+  const padX = Math.max(8, Math.round(18 * unit));
+  const padY = Math.max(6, Math.round(11 * unit));
+  const gap = Math.max(6, Math.round(12 * unit));
+  const tagPadX = Math.max(6, Math.round(12 * unit));
+
+  ctx.save();
+  ctx.font = `700 ${tagFontPx}px ${fontStack}`;
+  const tagW = Math.round(ctx.measureText(tag).width + tagPadX * 2);
+  ctx.font = `500 ${fontPx}px ${fontStack}`;
+  const maxTextW = Math.max(40, safeRect.width - tagW - padX * 2 - gap);
+  const labelLine = wrapLines(ctx, text, maxTextW, 1)[0] ?? "";
+  const labelW = Math.round(ctx.measureText(labelLine).width);
+  const boxW = Math.min(safeRect.width, tagW + gap + labelW + padX * 2);
+  const boxH = Math.max(fontPx, tagFontPx) + padY * 2;
+  const x = Math.max(safeRect.x, Math.round(safeRect.x + safeRect.width - boxW));
+  const y = safeRect.y;
+
+  ctx.fillStyle = bgStyle;
+  ctx.fillRect(x, y, boxW, boxH);
+  ctx.fillStyle = accentStyle;
+  ctx.fillRect(x, y, tagW, boxH);
+
+  ctx.textBaseline = "middle";
+  ctx.textAlign = "center";
+  ctx.font = `700 ${tagFontPx}px ${fontStack}`;
+  ctx.fillStyle = accentTextStyle;
+  ctx.fillText(tag, x + tagW / 2, y + boxH / 2);
+
+  ctx.textAlign = "left";
+  ctx.font = `500 ${fontPx}px ${fontStack}`;
+  ctx.fillStyle = fgStyle;
+  ctx.fillText(labelLine, x + tagW + gap, y + boxH / 2);
+  ctx.restore();
+}
+
+/** Optional overlay styling arguments shared by live preview and exported frames. */
+export interface FlythroughOverlayOptions {
+  /** Storyboard presentation theme. Omit to preserve classic paper-and-ink overlay styling. */
+  readonly theme?: FlythroughPresentationTheme;
+}
+
+/** Pure deterministic overlay safe-margin and typography metrics for one frame size and theme. */
+export interface FlythroughOverlayLayout {
+  readonly width: number;
+  readonly height: number;
+  readonly isPortrait: boolean;
+  readonly unit: number;
+  readonly safeRect: { readonly x: number; readonly y: number; readonly width: number; readonly height: number };
+  readonly fontStack: string;
+  readonly captionFontPx: number;
+  readonly titleFontPx: number;
+  readonly subtitleFontPx: number;
+  readonly captionMaxWidth: number;
+  readonly titleMaxWidth: number;
+  readonly captionMaxLines: number;
+  readonly titleMaxLines: number;
+  readonly subtitleMaxLines: number;
+  readonly padX: number;
+  readonly padY: number;
+  readonly accentBarWidth: number;
+  readonly theme: ResolvedFlythroughPresentationTheme;
+}
+
+/**
+ * Compute deterministic safe-margin and typography layout for a themed
+ * storyboard overlay at any landscape or portrait frame size.
+ */
+export function computeFlythroughOverlayLayout(
+  width: number,
+  height: number,
+  theme: FlythroughPresentationTheme,
+): FlythroughOverlayLayout {
+  const resolved = resolveFlythroughPresentationTheme(theme);
+  const safeW = Math.max(1, Math.round(width));
+  const safeH = Math.max(1, Math.round(height));
+  const isPortrait = safeH > safeW;
+  const unit = Math.max(0.25, Math.min(safeW, safeH) / 1080);
+  const marginX = Math.min(Math.floor(safeW * 0.25), Math.max(12, Math.round(safeW * resolved.safeMarginRatio)));
+  const marginY = Math.min(Math.floor(safeH * 0.25), Math.max(12, Math.round(safeH * resolved.safeMarginRatio)));
+  const innerW = Math.max(60, safeW - marginX * 2);
+  const innerH = Math.max(60, safeH - marginY * 2);
+  const padX = Math.round(32 * unit);
+  const padY = Math.round(18 * unit);
+  const captionFontPx = Math.max(12, Math.round((isPortrait ? 38 : 34) * unit * resolved.textScale));
+  const titleFontPx = Math.max(18, Math.round((isPortrait ? 70 : 76) * unit * resolved.textScale));
+  const subtitleFontPx = Math.max(12, Math.round((isPortrait ? 34 : 36) * unit * resolved.textScale));
+  const captionMaxWidth = Math.max(40, Math.min(innerW - padX * 2, isPortrait ? innerW - padX * 2 : Math.round(safeW * 0.72) - padX * 2));
+  return {
+    width: safeW,
+    height: safeH,
+    isPortrait,
+    unit,
+    safeRect: { x: marginX, y: marginY, width: innerW, height: innerH },
+    fontStack: FONT_STACKS[resolved.fontFamily],
+    captionFontPx,
+    titleFontPx,
+    subtitleFontPx,
+    captionMaxWidth,
+    titleMaxWidth: innerW,
+    captionMaxLines: isPortrait ? 3 : 2,
+    titleMaxLines: isPortrait ? 3 : 2,
+    subtitleMaxLines: isPortrait ? 2 : 1,
+    padX,
+    padY,
+    accentBarWidth: Math.max(2, Math.round(6 * unit)),
+    theme: resolved,
+  };
+}
+
 function wrapLines(ctx: CanvasRenderingContext2D, text: string, maxWidth: number, maxLines: number): string[] {
   const lines: string[] = [];
   let remaining = text.trim().replace(/\s+/g, " ");
@@ -65,9 +221,53 @@ function wrapLines(ctx: CanvasRenderingContext2D, text: string, maxWidth: number
   return lines;
 }
 
-/** Draw a frame's caption (lower-third band) and title card (full frame) over the rendered image. */
-export function drawFlythroughOverlay(ctx: CanvasRenderingContext2D, frame: FlythroughFrameSample, width: number, height: number): void {
+/** Draw a frame's caption and title card over the rendered image (used identically by live preview and export). */
+export function drawFlythroughOverlay(
+  ctx: CanvasRenderingContext2D,
+  frame: FlythroughFrameSample,
+  width: number,
+  height: number,
+  opts?: FlythroughOverlayOptions,
+): void {
+  if (opts?.theme) {
+    drawThemedFlythroughOverlay(ctx, frame, computeFlythroughOverlayLayout(width, height, opts.theme));
+    return;
+  }
   const unit = Math.max(0.25, Math.min(width, height) / 1080);
+  const titleOpaque = (frame.titleCard?.opacity ?? 0) >= 0.98;
+  if (!titleOpaque && (frame.stateBadge || frame.finishReveal !== undefined)) {
+    const marginX = Math.min(Math.floor(width * 0.25), Math.max(12, Math.round(width * 0.06)));
+    const marginY = Math.min(Math.floor(height * 0.25), Math.max(12, Math.round(height * 0.06)));
+    const safeRect = { x: marginX, y: marginY, width: Math.max(60, width - marginX * 2), height: Math.max(60, height - marginY * 2) };
+    if (frame.stateBadge) {
+      drawTopRightStatusBadge(ctx, {
+        tag: stateRoleTag(frame.stateBadge.role),
+        text: `${frame.stateBadge.label} · ${frame.stateBadge.stateRef}`,
+        safeRect,
+        unit,
+        fontStack: FONT_STACK,
+        textScale: 1,
+        bgStyle: `${PAPER}0.92)`,
+        fgStyle: `${INK}1)`,
+        accentStyle: frame.stateBadge.role === "after" ? "rgba(31, 95, 168, 0.95)" : `${RULE}0.9)`,
+        accentTextStyle: `${PAPER}1)`,
+      });
+    } else if (frame.finishReveal !== undefined) {
+      const pct = Math.round(Math.max(0, Math.min(1, frame.finishReveal)) * 100);
+      drawTopRightStatusBadge(ctx, {
+        tag: finishRevealStageLabel(frame.finishReveal).toUpperCase(),
+        text: `Finish ${pct}%`,
+        safeRect,
+        unit,
+        fontStack: FONT_STACK,
+        textScale: 1,
+        bgStyle: `${PAPER}0.92)`,
+        fgStyle: `${INK}1)`,
+        accentStyle: `${RULE}0.88)`,
+        accentTextStyle: `${PAPER}1)`,
+      });
+    }
+  }
   if (frame.caption && frame.caption.opacity > 0) {
     const o = frame.caption.opacity;
     const fontPx = Math.round(34 * unit);
@@ -116,6 +316,142 @@ export function drawFlythroughOverlay(ctx: CanvasRenderingContext2D, frame: Flyt
       ctx.font = `400 ${subPx}px ${FONT_STACK}`;
       ctx.fillStyle = `${INK}${0.78 * o})`;
       ctx.fillText(wrapLines(ctx, frame.titleCard.subtitle, width * 0.8, 1)[0] ?? "", width / 2, y + subPx * 0.9);
+    }
+    ctx.restore();
+  }
+}
+
+function drawThemedFlythroughOverlay(
+  ctx: CanvasRenderingContext2D,
+  frame: FlythroughFrameSample,
+  layout: FlythroughOverlayLayout,
+): void {
+  const { width, height, unit, safeRect, fontStack, theme } = layout;
+  const titleOpaque = (frame.titleCard?.opacity ?? 0) >= 0.98;
+
+  if (!titleOpaque && (frame.stateBadge || frame.finishReveal !== undefined)) {
+    const isAfter = frame.stateBadge?.role === "after";
+    const accentStyle = isAfter ? rgba(theme.accentRgb, 0.96) : rgba(theme.foregroundRgb, 0.9);
+    const accentTextStyle = rgba(theme.backgroundRgb, 1);
+    if (frame.stateBadge) {
+      drawTopRightStatusBadge(ctx, {
+        tag: stateRoleTag(frame.stateBadge.role),
+        text: `${frame.stateBadge.label} · ${frame.stateBadge.stateRef}`,
+        safeRect,
+        unit,
+        fontStack,
+        textScale: theme.textScale,
+        bgStyle: rgba(theme.backgroundRgb, 0.93),
+        fgStyle: rgba(theme.foregroundRgb, 1),
+        accentStyle,
+        accentTextStyle,
+      });
+    } else if (frame.finishReveal !== undefined) {
+      const pct = Math.round(Math.max(0, Math.min(1, frame.finishReveal)) * 100);
+      drawTopRightStatusBadge(ctx, {
+        tag: finishRevealStageLabel(frame.finishReveal).toUpperCase(),
+        text: `Finish ${pct}%`,
+        safeRect,
+        unit,
+        fontStack,
+        textScale: theme.textScale,
+        bgStyle: rgba(theme.backgroundRgb, 0.93),
+        fgStyle: rgba(theme.foregroundRgb, 1),
+        accentStyle: rgba(theme.accentRgb, 0.95),
+        accentTextStyle,
+      });
+    }
+  }
+
+  if (frame.caption && frame.caption.opacity > 0) {
+    const o = frame.caption.opacity;
+    const fontPx = layout.captionFontPx;
+    ctx.save();
+    ctx.font = `500 ${fontPx}px ${fontStack}`;
+    const lineH = Math.round(fontPx * 1.32);
+    const lines = wrapLines(ctx, frame.caption.text, layout.captionMaxWidth, layout.captionMaxLines);
+    const textW = lines.length > 0 ? Math.max(...lines.map((l) => ctx.measureText(l).width)) : 0;
+    const boxW = Math.min(safeRect.width, Math.round(textW + layout.padX * 2));
+    const boxH = Math.min(safeRect.height, lines.length * lineH + layout.padY * 2);
+    let x = safeRect.x;
+    let y = Math.round(safeRect.y + safeRect.height - boxH);
+    if (theme.captionPlacement === "bottom_center") {
+      x = Math.round(safeRect.x + (safeRect.width - boxW) / 2);
+    } else if (theme.captionPlacement === "top_left") {
+      x = safeRect.x;
+      y = safeRect.y;
+    }
+    ctx.fillStyle = rgba(theme.backgroundRgb, 0.93 * o);
+    ctx.fillRect(x, y, boxW, boxH);
+    ctx.fillStyle = rgba(theme.accentRgb, 0.95 * o);
+    ctx.fillRect(x, y, layout.accentBarWidth, boxH);
+    ctx.fillStyle = rgba(theme.foregroundRgb, o);
+    ctx.textBaseline = "top";
+    ctx.textAlign = "left";
+    lines.forEach((l, i) => ctx.fillText(l, x + layout.padX, y + layout.padY + i * lineH + (lineH - fontPx) / 2));
+    ctx.restore();
+  }
+
+  if (frame.titleCard && frame.titleCard.opacity > 0) {
+    const o = frame.titleCard.opacity;
+    const titlePx = layout.titleFontPx;
+    const subPx = layout.subtitleFontPx;
+    const titleLineH = Math.round(titlePx * 1.18);
+    const subLineH = Math.round(subPx * 1.35);
+    const ruleH = Math.max(2, Math.round(3 * unit));
+    const ruleW = Math.min(safeRect.width, Math.round(120 * unit));
+    const ruleGap = Math.round(22 * unit);
+
+    ctx.save();
+    ctx.fillStyle = rgba(theme.backgroundRgb, o);
+    ctx.fillRect(0, 0, width, height);
+
+    ctx.font = `600 ${titlePx}px ${fontStack}`;
+    const titleLines = wrapLines(ctx, frame.titleCard.title, layout.titleMaxWidth, layout.titleMaxLines);
+    ctx.font = `400 ${subPx}px ${fontStack}`;
+    const subLines = frame.titleCard.subtitle
+      ? wrapLines(ctx, frame.titleCard.subtitle, layout.titleMaxWidth, layout.subtitleMaxLines)
+      : [];
+
+    const totalH =
+      titleLines.length * titleLineH +
+      ruleGap +
+      ruleH +
+      (subLines.length > 0 ? ruleGap + subLines.length * subLineH : 0);
+
+    const centered = theme.titlePlacement === "center";
+    const anchorX = centered ? Math.round(safeRect.x + safeRect.width / 2) : safeRect.x;
+    let cursorY: number;
+    if (centered) {
+      cursorY = Math.max(safeRect.y, Math.round(safeRect.y + (safeRect.height - totalH) / 2));
+    } else if (theme.titlePlacement === "bottom_left") {
+      cursorY = Math.max(safeRect.y, Math.round(safeRect.y + safeRect.height - totalH));
+    } else {
+      cursorY = safeRect.y;
+    }
+
+    ctx.textAlign = centered ? "center" : "left";
+    ctx.textBaseline = "top";
+    ctx.font = `600 ${titlePx}px ${fontStack}`;
+    ctx.fillStyle = rgba(theme.foregroundRgb, o);
+    for (const line of titleLines) {
+      ctx.fillText(line, anchorX, cursorY);
+      cursorY += titleLineH;
+    }
+
+    cursorY += Math.round(ruleGap * 0.65);
+    const ruleX = centered ? Math.round(anchorX - ruleW / 2) : safeRect.x;
+    ctx.fillStyle = rgba(theme.accentRgb, 0.9 * o);
+    ctx.fillRect(ruleX, cursorY, ruleW, ruleH);
+    cursorY += ruleH + Math.round(ruleGap * 0.85);
+
+    if (subLines.length > 0) {
+      ctx.font = `400 ${subPx}px ${fontStack}`;
+      ctx.fillStyle = rgba(theme.foregroundRgb, 0.78 * o);
+      for (const line of subLines) {
+        ctx.fillText(line, anchorX, cursorY);
+        cursorY += subLineH;
+      }
     }
     ctx.restore();
   }
@@ -216,8 +552,11 @@ export interface FlythroughStoryboardResult extends FlythroughResult {
 }
 
 /** The storyboard's video timeline, ready for `recordFlythroughTimeline` or a live preview. */
-export function flythroughTimeline(flythrough: Flythrough): FlythroughTimeline<FlythroughFrameSample> {
-  const sampler = createFlythroughSampler(flythrough);
+export function flythroughTimeline(
+  flythrough: Flythrough,
+  opts?: FlythroughSamplerOptions,
+): FlythroughTimeline<FlythroughFrameSample> {
+  const sampler = createFlythroughSampler(flythrough, opts);
   return { durationSec: sampler.durationSec, fps: sampler.fps, sample: (t) => sampler.sample(t) };
 }
 
@@ -232,9 +571,10 @@ export async function recordFlythroughStoryboard(
   opts?: Omit<RecordFlythroughOptions<FlythroughFrameSample>, "drawOverlay" | "audioTracks" | "onRecordingStart"> & {
     readonly soundtrackBaseUrl?: string;
     readonly loadSoundtrack?: typeof loadFlythroughSoundtrack;
+    readonly reducedMotion?: boolean;
   },
 ): Promise<FlythroughStoryboardResult> {
-  const timeline = flythroughTimeline(flythrough);
+  const timeline = flythroughTimeline(flythrough, opts?.reducedMotion !== undefined ? { reducedMotion: opts.reducedMotion } : undefined);
   let soundtrack: FlythroughSoundtrackHandle | null = null;
   let soundtrackProblem: string | undefined;
   if (flythrough.soundtrack && opts?.mode !== "frames") {
@@ -246,10 +586,13 @@ export async function recordFlythroughStoryboard(
       soundtrackProblem = "Audio setup failed. The video was exported without sound.";
     }
   }
+  const overlayOpts: FlythroughOverlayOptions | undefined = flythrough.presentationTheme
+    ? { theme: flythrough.presentationTheme }
+    : undefined;
   try {
     const result = await recordFlythroughTimeline(host, timeline, {
       ...opts,
-      drawOverlay: drawFlythroughOverlay,
+      drawOverlay: (ctx, frame, width, height) => drawFlythroughOverlay(ctx, frame, width, height, overlayOpts),
       ...(soundtrack ? {
         audioTracks: soundtrack.tracks,
         onRecordingStart: () => {

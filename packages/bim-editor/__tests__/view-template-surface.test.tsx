@@ -148,6 +148,19 @@ test('a template that sets the light: Save to View says why it saves nothing', a
   expect(said()).toEqual([WHY])
 }, 120_000)
 
+test('Save to View says why nothing was saved, and says it saved only when it did', async () => {
+  const { submitted, said, pressRealistic } = await open(null)
+  const save = (refusal: string | null) => {
+    submitted.mockReturnValue(refusal)
+    mockToasts.mockClear()
+    fireEvent.click(screen.getByTestId('atmosphere-save-to-view'))
+    return said()
+  }
+  await pressRealistic()
+  expect(save('That image address is too long.')).toEqual(['That image address is too long.'])
+  expect(save(null)).toContain('Saved atmosphere to "Frame"')
+}, 120_000)
+
 test('with no template both save on the view, as before', async () => {
   const { style, submitted, menu, pressRealistic } = await open(null)
   await pressRealistic()

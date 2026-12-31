@@ -7,6 +7,7 @@ export * from "./render";
 export * from "./quantity-change";
 export * from "./checklist-rollup";
 export * from "./commissioning-checklist";
+export * from "./commissioning-summary";
 export * from "./install-progress";
 export * from "./install-status-key";
 export * from "./bid-packages";

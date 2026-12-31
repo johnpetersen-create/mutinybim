@@ -35,7 +35,7 @@ async function run(model: ModelState, body: (ctx: ScriptContext) => void, slice?
   return runScript(script, { slice: given, values: {}, scriptHash: "sha256:ifc-check-ids" });
 }
 
-const [opensToward, , inStorey, , classified, patternName] = SHOWCASE_IDS_CHECKS.map((c) => c.ids) as [string, string, string, string, string, string];
+const [opensToward, , inStorey, , classified, patternName, unsupportedFacet] = SHOWCASE_IDS_CHECKS.map((c) => c.ids) as [string, string, string, string, string, string, string];
 const named = (name: string) => opensToward
   .replace(/<requirements>.*<\/requirements>/s, `<requirements><attribute><name><simpleValue>Name</simpleValue></name><value><simpleValue>${name}</simpleValue></value></attribute></requirements>`);
 
@@ -53,6 +53,13 @@ it("checks the doors the script just drew, names the failing one by element, and
     reads.opens = ifc.checkIds(ctx, opensToward, { against: "export" });
     reads.inStorey = ifc.checkIds(ctx, inStorey);
     reads.classified = ifc.checkIds(ctx, classified);
+    reads.pattern = ifc.checkIds(ctx, patternName);
+    reads.enumDoors = ifc.checkIds(ctx, opensToward.replace(
+      /<requirements>.*<\/requirements>/s,
+      '<requirements><attribute><name><simpleValue>Name</simpleValue></name><value><xs:restriction xmlns:xs="http://www.w3.org/2001/XMLSchema" base="xs:string"><xs:enumeration value="D-1"/><xs:enumeration value="D-2"/><xs:minLength value="3"/></xs:restriction></value></attribute></requirements>',
+    ));
+    reads.rangeOk = ifc.checkIds(ctx, patternName.replace('minOccurs="1" maxOccurs="unbounded"', 'minOccurs="2" maxOccurs="3"'));
+    reads.tooMany = ifc.checkIds(ctx, patternName.replace('minOccurs="1" maxOccurs="unbounded"', 'minOccurs="1" maxOccurs="1"'));
     // An edit makes a new model, so a new file with the third door.
     doors.push(building.door(ctx, { wall, along: mm(3000), width: mm(914), height: mm(2134), mark: "D-3" }));
     reads.third = ifc.checkIds(ctx, opensToward);
@@ -70,6 +77,10 @@ it("checks the doors the script just drew, names the failing one by element, and
   expect(reads.opens).toMatchObject({ status: "pass", specs: [{ status: "pass", applicable: 2, passed: 2, failedCount: 0, failed: [] }] });
   expect(reads.inStorey).toMatchObject({ status: "pass", specs: [{ status: "pass", applicable: 2, passed: 2, failedCount: 0 }] });
   expect(reads.classified).toMatchObject({ status: "fail", specs: [{ status: "fail", applicable: 2, passed: 0, failedCount: 2, failed: [{ reason: "missing-classification" }, { reason: "missing-classification" }] }] });
+  expect(reads.pattern).toMatchObject({ status: "pass", specs: [{ status: "pass", applicable: 2, passed: 2, failedCount: 0 }] });
+  expect(reads.enumDoors).toMatchObject({ status: "pass", specs: [{ status: "pass", applicable: 2, passed: 2, failedCount: 0 }] });
+  expect(reads.rangeOk).toMatchObject({ status: "pass", specs: [{ status: "pass", applicable: 2, passed: 2, failedCount: 0 }] });
+  expect(reads.tooMany).toMatchObject({ status: "fail", reason: expect.stringMatching(/at most 1/), specs: [{ status: "fail", applicable: 2, passed: 2, failedCount: 0 }] });
   expect(reads.third).toMatchObject({ status: "pass", specs: [{ applicable: 3, passed: 3 }] });
 });
 
@@ -80,7 +91,7 @@ it("adds sample doors on an empty model then checks the existing doors without m
   });
   const sample = await preview();
   if (sample.kind !== "edits") throw new Error(sample.kind);
-  expect(sample.report?.map((entry) => entry.label)).toEqual(["New work", "In storey", "Named D-1", "Classified", "Name pattern"]);
+  expect(sample.report?.map((entry) => entry.label)).toEqual(["New work", "In storey", "Named D-1", "Classified", "Name pattern", "Unsupported facet"]);
   for (const command of sample.batches.flatMap((batch) => batch.commands)) {
     const result = withUpgradePolicy(() => true, () => executeCommand(model, command));
     if (!result.ok) throw new Error(result.error.message);
@@ -93,7 +104,8 @@ it("adds sample doors on an empty model then checks the existing doors without m
     { label: "In storey", value: { status: "pass", doors: 2 } },
     { label: "Has material", value: { doors: 2 } },
     { label: "Classified", value: { status: "fail", doors: 2 } },
-    { label: "Name pattern", value: { status: "not_checked" } },
+    { label: "Name pattern", value: { status: "pass", doors: 2 } },
+    { label: "Unsupported facet", value: { status: "not_checked" } },
   ] });
 });
 
@@ -103,11 +115,11 @@ it("never passes an IDS it can't read, and says why", async () => {
     const level = building.level(ctx, { name: "Level 1", elevation: mm(0) });
     const wall = building.wall(ctx, { level, from: { x: mm(0), y: mm(0) }, to: { x: mm(4000), y: mm(0) }, thickness: mm(150), height: mm(2700) });
     building.door(ctx, { wall, along: mm(2000), width: mm(914), height: mm(2134), mark: "D-1" });
-    reads.push(ifc.checkIds(ctx, patternName), ifc.checkIds(ctx, "<ids>not IDS</ids"), ifc.checkIds(ctx, opensToward.replace("IFCLABEL", "IFCREAL")));
+    reads.push(ifc.checkIds(ctx, unsupportedFacet), ifc.checkIds(ctx, "<ids>not IDS</ids"), ifc.checkIds(ctx, opensToward.replace("IFCLABEL", "IFCREAL")));
   });
   expect(reads.map((r) => r.status)).toEqual(["not_checked", "not_checked", "not_checked"]);
   expect(reads.every((r) => r.specs.length === 0)).toBe(true);
-  expect(reads[0]?.reason).toMatch(/unsupported-ids/);
+  expect(reads[0]?.reason).toMatch(/fractionDigits.*unsupported-ids/);
   expect(reads[1]?.reason).toMatch(/unreadable-ids|unsupported-ids/);
   expect(reads[2]?.reason).toMatch(/data types/);
 });
@@ -139,11 +151,12 @@ test("G-944 shows what ifc.checkIds reads on the Showcase, and the read agrees w
     if (direct.status === "not-checked") expect(reads[i]?.status).toBe("not_checked");
     else expect({ status: spec?.status, applicable: spec?.applicable, failed: spec?.failedCount }).toEqual({ status: direct.status, applicable: direct.checked, failed: direct.failed });
   });
-  // Includes passes (property + partOf), fails (property + classification), and a fail-closed not_checked (xs:pattern).
+  // Includes passes (property + partOf), fails (property + classification + xs:pattern), and a fail-closed not_checked (xs:fractionDigits).
   expect(reads[0]?.status).toBe("pass");
   expect(reads[1]?.status).toBe("fail");
   expect(reads[2]?.status).toBe("pass");
-  expect(reads[5]?.status).toBe("not_checked");
+  expect(reads[5]?.status).toBe("fail");
+  expect(reads[6]?.status).toBe("not_checked");
   expect(reads[1]?.specs[0]?.failed.every((f) => f.elementId !== null && model.elements[f.elementId]?.kind === "opening")).toBe(true);
 
   const rows: IdsCheckRow[] = SHOWCASE_IDS_CHECKS.map((c, i) => {
@@ -156,7 +169,7 @@ test("G-944 shows what ifc.checkIds reads on the Showcase, and the read agrees w
       requirement: c.requirement,
       status: r.status === "not_checked" ? "NOT CHECKED" : r.status.toUpperCase(),
       doors: spec ? `${spec.passed} of ${spec.applicable}` : "—",
-      result: r.status === "not_checked" ? "XSD pattern restriction (unsupported-ids)."
+      result: r.status === "not_checked" ? "Unsupported XSD fractionDigits facet (unsupported-ids)."
         : spec && spec.failedCount > 0 ? `${spec.failedCount} without it: ${[...new Set(spec.failed.map((f) => f.reason))].join(", ")} (${sample})` : "Every door has it.",
     };
   });

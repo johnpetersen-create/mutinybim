@@ -242,11 +242,17 @@ export type {
   CostLineComparison,
   CostRate,
   CostRateBreakdown,
+  CheckedCostReconciliation,
   CheckedCostSubtotal,
+  CostReconcileOptions,
+  CostReconcileReportCheck,
   CostReconciliation,
   CostReport,
   CostReportCheck,
   CostReportCheckOptions,
+  CostReportClassificationCheckOptions,
+  CostReportClassificationMismatch,
+  CostReportClassificationTable,
   CostReportFinding,
   CostReportFindingKind,
   CostReportLine,
@@ -376,6 +382,7 @@ export type {
   ProFormaColumn,
   ProFormaColumnBy,
   ProFormaCountInput,
+  ProFormaExisting,
   ProFormaFigures,
   ProFormaIncomeRate,
   ProFormaInput,
@@ -1372,8 +1379,9 @@ export const cost = {
    * A schematic development pro forma of the working model, per design phase, construction stage or building:
    * gross floor area by use from the floors' use tags (the takeoff's own floor areas), dwelling units and parking
    * stalls from the model when modelled (else from `input`), then hard and soft cost, land, total development cost,
-   * rent, vacancy, NOI, yield on cost, value at the cap rate, profit and residual land value. The assumptions are the
-   * script's own and are never written to the model; `sources` says where each count came from. Reads the whole model.
+   * rent, vacancy, NOI, yield on cost, value at the cap rate, profit and residual land value. What was there before the
+   * job counts toward area and rent and adds no hard cost (`existing`). The assumptions are the script's own and are
+   * never written to the model; `sources` says where each count came from. Reads the whole model.
    */
   proForma(ctx: ScriptContext, input: ProFormaInput): ProFormaReport {
     if (Array.isArray(ctx) || !input || typeof input !== "object") {
@@ -1474,21 +1482,23 @@ export const cost = {
   fromPricedTakeoff: pricedTakeoffToCostReport,
   /**
    * Turn the change order lines `cost.priceDelta` priced into a digest-pinned report for `cost.checkReport` and
-   * `cost.reconcile`, each row with its quantity, unit and unit rate. Credits are marked as deductions. Lines with no
-   * amount are left out of the report and named in `notPriced`, never priced at zero.
+   * `cost.reconcile`, each row with its quantity, unit, unit rate and classification code when present. Credits are
+   * marked as deductions. Lines with no amount are left out of the report and named in `notPriced`, never priced at zero.
    */
   fromPricedDelta: pricedDeltaToCostReport,
   /** Canonical SHA-256 digest for pinning a structured `CostReport`. */
   reportDigest: costReportDigest,
   /**
    * Reconcile an approved budget against a detailed estimate with exact line/category rollups. With `checkReport`,
-   * also check each report's own arithmetic (as `cost.checkReport` does, with the same tolerance) and carry the
-   * findings in `reportChecks` beside the standings. The standings are the same either way.
+   * also check each report's own arithmetic and classification codes (as `cost.checkReport` does, with the same
+   * tolerance) and surface matched-line `classificationMismatches` in `reportChecks` beside the standings. The
+   * standings are the same either way.
    */
   reconcile: reconcileCheckedCostReports,
   /**
-   * Check a supplied report's own arithmetic before it is pinned: quantity × unit rate against the amount,
-   * units, unmarked negative rows, rows that look like subtotals, and the sheet's printed subtotals. Reports only.
+   * Check a supplied report's own arithmetic and classification codes before it is pinned: quantity × unit rate
+   * against the amount, units, unmarked negative rows, rows that look like subtotals, the sheet's printed subtotals,
+   * and line classification well-formedness, presence, single-system consistency and table membership. Reports only.
    */
   checkReport(report: CostReport, options: CostReportCheckOptions): CostReportCheck {
     try {

@@ -359,7 +359,7 @@ function minSlope(nominalIn: number): number {
 
 export const sizeDrainCalc = defineCalc({
   id: "plumbing.size_drain",
-  version: "1.0.0",
+  version: "1.0.1",
   domain: "plumbing",
   title: "Drain sizing by drainage fixture units",
   summary: "DFU from Table 709.1 (or given), then the smallest building drain at its slope by Table 710.1(1), or horizontal branch / stack by Table 710.1(2), never under 3 in. when it serves a water closet (Table 710.1(1) note a; 704.2), with the Table 704.1 minimum slope for the size. Answers the size as a number (size_nominal_in) and as printed (size_in). Checks a drawn size.",
@@ -371,21 +371,28 @@ export const sizeDrainCalc = defineCalc({
     const ed = ipcOf(ctx.code);
     const issues: CalcIssue[] = [];
     const steps: CalcStep[] = [];
-    let dfu = input.dfu ?? 0;
-    if (input.fixtures) {
+    let total = input.dfu ?? null;
+    if (input.fixtures?.length) {
       let sum = 0;
+      let unrated = false;
       for (const f of input.fixtures) {
         const row = f.dfu === undefined ? findFixtureRow(TABLE_709_1, f.fixture) : null;
         const each = f.dfu ?? row?.dfu ?? null;
         if (each === null) {
           issues.push({ severity: "error", message: row ? `${row.fixture}: Table 709.1 gives no unit value (709.4: rate it by its flow); give dfu.` : `"${f.fixture}" is not a Table 709.1 fixture; give its dfu.`, cite: [ipcCite(ed, row ? "dfu_unlisted" : "dfu_fixtures")] });
+          unrated = true;
           continue;
         }
         sum += each * f.quantity;
         steps.push({ label: f.fixture, detail: `${f.quantity} × ${each} DFU`, cite: f.dfu === undefined ? [ipcCite(ed, "dfu_fixtures")] : [] });
       }
-      dfu = input.dfu ?? sum;
+      total ??= unrated ? null : sum;
+    } else if (total === null) {
+      issues.push({ severity: "error", message: "A drain is sized on the fixture units it carries: give dfu (the total) or fixtures.", cite: [ipcCite(ed, "dfu_fixtures")] });
     }
+    // Without the whole load there is no size to give, and no drawn size to pass.
+    if (total === null) return { values: [], steps, issues, detail: null };
+    const dfu = total;
     let size: number | null = null;
     let cite: Citation[] = [];
     let atSlope: number | null = null;
@@ -682,7 +689,7 @@ const heaterInput = z
 
 export const waterHeaterCalc = defineCalc({
   id: "plumbing.water_heater",
-  version: "1.0.0",
+  version: "1.0.1",
   domain: "plumbing",
   title: "Water heater capacity check",
   summary: "Hot water demand (gal/h, from fixtures × the firm's per-fixture gph × demand factor) against a tank heater's recovery at the rise, or peak hot gpm against a gas or electric tankless heater's flow at the rise. Reports required capacity and pass/fail; never names a product.",
@@ -695,26 +702,27 @@ export const waterHeaterCalc = defineCalc({
     const steps: CalcStep[] = [];
     const ashrae = methodCite("ASHRAE service water heating", "fixture demand method", "per-fixture gph by building type, demand factor (firm values)");
     const heat = methodCite("Heat balance", `gal/h = Btu/h × efficiency / (${LB_PER_GAL} lb/gal × rise °F); gpm = Btu/h × efficiency / (500 × rise °F)`);
-    let raw = input.demand_gph ?? 0;
-    if (input.fixtures && input.demand_gph === undefined) {
+    let raw = input.demand_gph ?? null;
+    if (input.fixtures?.length && raw === null) {
       raw = input.fixtures.reduce((s, f) => s + f.quantity * f.gph_each, 0);
       steps.push({ label: "Fixture demand", detail: input.fixtures.map((f) => `${f.quantity} × ${f.gph_each} (${f.label})`).join(" + ") + ` = ${round(raw, 1)} gal/h`, cite: [ashrae] });
     }
-    const demand = raw * input.demand_factor;
-    if (input.demand_factor !== 1) steps.push({ label: "Demand factor", detail: `${round(raw, 1)} × ${input.demand_factor} = ${round(demand, 1)} gal/h`, cite: [ashrae] });
+    const demand = raw === null ? null : raw * input.demand_factor;
+    if (raw !== null && demand !== null && input.demand_factor !== 1) steps.push({ label: "Demand factor", detail: `${round(raw, 1)} × ${input.demand_factor} = ${round(demand, 1)} gal/h`, cite: [ashrae] });
     const h = input.heater;
     const eff = h.efficiency ?? null;
-    const values: CalcValue[] = [{ key: "demand_gph", label: "Hot water demand", value: round(demand, 1), unit: "gph", cite: [ashrae] }];
+    const values: CalcValue[] = demand === null ? [] : [{ key: "demand_gph", label: "Hot water demand", value: round(demand, 1), unit: "gph", cite: [ashrae] }];
     let pass: boolean | null = null;
     if (h.kind === "tank") {
+      if (demand === null) issues.push({ severity: "error", message: "A tank heater is sized on hourly hot water demand: give demand_gph (the total) or fixtures.", cite: [ashrae] });
       let recovery = h.recovery_gph ?? null;
       if (recovery === null && h.input_btuh !== undefined && eff !== null) recovery = (h.input_btuh * eff) / (LB_PER_GAL * input.rise_f);
       if (recovery === null && h.input_kw !== undefined) recovery = (h.input_kw * 3412 * (eff ?? 0.98)) / (LB_PER_GAL * input.rise_f);
       if (recovery === null) issues.push({ severity: "error", message: "Give the tank's recovery at the rise, or its input and efficiency.", cite: [heat] });
       else {
-        pass = recovery >= demand - 1e-9;
+        if (demand !== null) pass = recovery >= demand - 1e-9;
         values.push({ key: "recovery_gph", label: `Recovery at ${input.rise_f} °F rise`, value: round(recovery, 1), unit: "gph", cite: h.recovery_gph !== undefined ? [methodCite("Heater data", "recovery at the rise", "as given")] : [heat] });
-        steps.push({ label: "Recovery", detail: `${round(recovery, 1)} gal/h at ${input.rise_f} °F rise${h.storage_gal !== undefined ? `, ${h.storage_gal} gal storage` : ""} vs ${round(demand, 1)} gal/h demand: ${pass ? "enough" : "short"}`, cite: [heat, ashrae] });
+        steps.push({ label: "Recovery", detail: `${round(recovery, 1)} gal/h at ${input.rise_f} °F rise${h.storage_gal !== undefined ? `, ${h.storage_gal} gal storage` : ""}${demand === null ? "" : ` vs ${round(demand, 1)} gal/h demand: ${pass ? "enough" : "short"}`}`, cite: [heat, ashrae] });
         if (h.input_btuh !== undefined && h.recovery_gph !== undefined) {
           const implied = (h.recovery_gph * LB_PER_GAL * input.rise_f) / h.input_btuh;
           steps.push({ label: "Implied efficiency", detail: `${h.recovery_gph} gal/h × ${LB_PER_GAL} × ${input.rise_f} °F / ${h.input_btuh} Btu/h = ${round(implied * 100, 1)}%`, cite: [heat] });

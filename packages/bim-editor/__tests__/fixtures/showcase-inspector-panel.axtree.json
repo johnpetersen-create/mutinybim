@@ -1,0 +1,7748 @@
+{
+  "screen": "showcase-inspector-panel",
+  "capturedFrom": "http://127.0.0.1:3491/m/showcase-demo?view=plan&select=rtu-1",
+  "truncated": false,
+  "nodes": [
+    {
+      "nodeId": "4848",
+      "ignored": false,
+      "role": {
+        "type": "internalRole",
+        "value": "RootWebArea"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "MutinyBIM editor (local demo)"
+      },
+      "childIds": [
+        "4849"
+      ]
+    },
+    {
+      "nodeId": "4849",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "4848",
+      "childIds": [
+        "4882"
+      ]
+    },
+    {
+      "nodeId": "4882",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "4849",
+      "childIds": [
+        "4883",
+        "5330"
+      ]
+    },
+    {
+      "nodeId": "4883",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "4882",
+      "childIds": [
+        "4886",
+        "4953"
+      ]
+    },
+    {
+      "nodeId": "5330",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "region"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Notifications alt+T"
+      },
+      "parentId": "4882"
+    },
+    {
+      "nodeId": "4886",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "banner"
+      },
+      "parentId": "4883",
+      "childIds": [
+        "4862",
+        "5400",
+        "5395",
+        "5410",
+        "5419",
+        "5396",
+        "5439",
+        "5447",
+        "5455",
+        "4864",
+        "4944"
+      ]
+    },
+    {
+      "nodeId": "4953",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "main"
+      },
+      "parentId": "4883",
+      "childIds": [
+        "4954",
+        "4869",
+        "5156",
+        "5181",
+        "5267"
+      ]
+    },
+    {
+      "nodeId": "4862",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "About MutinyBIM"
+      },
+      "properties": [
+        {
+          "name": "hasPopup",
+          "value": {
+            "type": "token",
+            "value": "dialog"
+          }
+        },
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "4886",
+      "childIds": [
+        "4888"
+      ]
+    },
+    {
+      "nodeId": "5400",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "4886"
+    },
+    {
+      "nodeId": "5395",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Branch: Main. Change branch"
+      },
+      "properties": [
+        {
+          "name": "hasPopup",
+          "value": {
+            "type": "token",
+            "value": "menu"
+          }
+        },
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "4886"
+    },
+    {
+      "nodeId": "5410",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Energy report"
+      },
+      "description": {
+        "type": "computedString",
+        "value": "Present energy report"
+      },
+      "parentId": "4886"
+    },
+    {
+      "nodeId": "5419",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "group"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Open sheets and views"
+      },
+      "parentId": "4886",
+      "childIds": [
+        "5422",
+        "6142",
+        "6147",
+        "6158"
+      ]
+    },
+    {
+      "nodeId": "5396",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Switch document: Top-down plan, 2 open"
+      },
+      "description": {
+        "type": "computedString",
+        "value": "Switch document"
+      },
+      "properties": [
+        {
+          "name": "hasPopup",
+          "value": {
+            "type": "token",
+            "value": "menu"
+          }
+        },
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "4886"
+    },
+    {
+      "nodeId": "5439",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Compare"
+      },
+      "description": {
+        "type": "computedString",
+        "value": "Compare"
+      },
+      "properties": [
+        {
+          "name": "pressed",
+          "value": {
+            "type": "tristate",
+            "value": "false"
+          }
+        }
+      ],
+      "parentId": "4886"
+    },
+    {
+      "nodeId": "5447",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Coordination 1 waiting"
+      },
+      "description": {
+        "type": "computedString",
+        "value": "Cross-branch coordination"
+      },
+      "properties": [
+        {
+          "name": "pressed",
+          "value": {
+            "type": "tristate",
+            "value": "false"
+          }
+        }
+      ],
+      "parentId": "4886"
+    },
+    {
+      "nodeId": "5455",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Review queue 4 waiting"
+      },
+      "description": {
+        "type": "computedString",
+        "value": "Review queue"
+      },
+      "properties": [
+        {
+          "name": "pressed",
+          "value": {
+            "type": "tristate",
+            "value": "false"
+          }
+        }
+      ],
+      "parentId": "4886"
+    },
+    {
+      "nodeId": "4864",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "4886",
+      "childIds": [
+        "4922",
+        "4865",
+        "5786",
+        "6365",
+        "4866",
+        "4933"
+      ]
+    },
+    {
+      "nodeId": "4944",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Focus"
+      },
+      "properties": [
+        {
+          "name": "pressed",
+          "value": {
+            "type": "tristate",
+            "value": "false"
+          }
+        }
+      ],
+      "parentId": "4886"
+    },
+    {
+      "nodeId": "4954",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "navigation"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Tool groups"
+      },
+      "parentId": "4953",
+      "childIds": [
+        "4867",
+        "4958",
+        "4964",
+        "5006",
+        "5016",
+        "5026",
+        "5033",
+        "5040",
+        "6182",
+        "6187",
+        "5048",
+        "5331",
+        "5064",
+        "4868",
+        "5082"
+      ]
+    },
+    {
+      "nodeId": "4869",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "complementary"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Browser"
+      },
+      "parentId": "4953",
+      "childIds": [
+        "5099",
+        "4859",
+        "5152"
+      ]
+    },
+    {
+      "nodeId": "5156",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "4953",
+      "childIds": [
+        "5157",
+        "5166",
+        "5168",
+        "6163",
+        "5169"
+      ]
+    },
+    {
+      "nodeId": "5181",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "toolbar"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Circuit tools"
+      },
+      "parentId": "4953",
+      "childIds": [
+        "5183",
+        "6321"
+      ]
+    },
+    {
+      "nodeId": "5267",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Show tool names"
+      },
+      "properties": [
+        {
+          "name": "pressed",
+          "value": {
+            "type": "tristate",
+            "value": "true"
+          }
+        }
+      ],
+      "parentId": "4953"
+    },
+    {
+      "nodeId": "4888",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "image"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "MutinyBIM"
+      },
+      "parentId": "4862"
+    },
+    {
+      "nodeId": "5422",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Model Top-down plan"
+      },
+      "parentId": "5419"
+    },
+    {
+      "nodeId": "6142",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Close Top-down plan"
+      },
+      "parentId": "5419"
+    },
+    {
+      "nodeId": "6147",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Sheet A-101"
+      },
+      "parentId": "5419"
+    },
+    {
+      "nodeId": "6158",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Close A-101 LEVEL 1 ARCHITECTURAL FLOOR PLAN"
+      },
+      "parentId": "5419"
+    },
+    {
+      "nodeId": "4922",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "heading"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Top-down plan"
+      },
+      "properties": [
+        {
+          "name": "level",
+          "value": {
+            "type": "integer",
+            "value": 1
+          }
+        }
+      ],
+      "parentId": "4864"
+    },
+    {
+      "nodeId": "4865",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Construction cost · Add estimate"
+      },
+      "description": {
+        "type": "computedString",
+        "value": "Construction cost · Add estimate"
+      },
+      "properties": [
+        {
+          "name": "hasPopup",
+          "value": {
+            "type": "token",
+            "value": "dialog"
+          }
+        },
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "4864"
+    },
+    {
+      "nodeId": "5786",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Meet"
+      },
+      "parentId": "4864"
+    },
+    {
+      "nodeId": "6365",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Loads: Water and drainage: 10 of 13 piped · Air: 1 of 8 ducted"
+      },
+      "description": {
+        "type": "computedString",
+        "value": "Water and drainage: 10 of 13 piped · Air: 1 of 8 ducted"
+      },
+      "properties": [
+        {
+          "name": "hasPopup",
+          "value": {
+            "type": "token",
+            "value": "dialog"
+          }
+        },
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "4864"
+    },
+    {
+      "nodeId": "4866",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Live editing: Connected. All changes saved. Show details"
+      },
+      "description": {
+        "type": "computedString",
+        "value": "Connected. All changes saved"
+      },
+      "properties": [
+        {
+          "name": "hasPopup",
+          "value": {
+            "type": "token",
+            "value": "dialog"
+          }
+        },
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "4864",
+      "childIds": [
+        "4926"
+      ]
+    },
+    {
+      "nodeId": "4933",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "4864",
+      "childIds": [
+        "4934"
+      ]
+    },
+    {
+      "nodeId": "4867",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Find a tool"
+      },
+      "description": {
+        "type": "computedString",
+        "value": "Find a tool (/)"
+      },
+      "properties": [
+        {
+          "name": "hasPopup",
+          "value": {
+            "type": "token",
+            "value": "dialog"
+          }
+        },
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "4954"
+    },
+    {
+      "nodeId": "4958",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "4954",
+      "childIds": [
+        "4880"
+      ]
+    },
+    {
+      "nodeId": "4964",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Model"
+      },
+      "properties": [
+        {
+          "name": "pressed",
+          "value": {
+            "type": "tristate",
+            "value": "false"
+          }
+        }
+      ],
+      "parentId": "4954"
+    },
+    {
+      "nodeId": "5006",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Annotate"
+      },
+      "properties": [
+        {
+          "name": "pressed",
+          "value": {
+            "type": "tristate",
+            "value": "false"
+          }
+        }
+      ],
+      "parentId": "4954"
+    },
+    {
+      "nodeId": "5016",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Modify"
+      },
+      "properties": [
+        {
+          "name": "pressed",
+          "value": {
+            "type": "tristate",
+            "value": "false"
+          }
+        }
+      ],
+      "parentId": "4954"
+    },
+    {
+      "nodeId": "5026",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Views"
+      },
+      "properties": [
+        {
+          "name": "pressed",
+          "value": {
+            "type": "tristate",
+            "value": "false"
+          }
+        }
+      ],
+      "parentId": "4954"
+    },
+    {
+      "nodeId": "5033",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Sheets"
+      },
+      "properties": [
+        {
+          "name": "pressed",
+          "value": {
+            "type": "tristate",
+            "value": "false"
+          }
+        }
+      ],
+      "parentId": "4954"
+    },
+    {
+      "nodeId": "5040",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Manage"
+      },
+      "properties": [
+        {
+          "name": "pressed",
+          "value": {
+            "type": "tristate",
+            "value": "false"
+          }
+        }
+      ],
+      "parentId": "4954"
+    },
+    {
+      "nodeId": "6182",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Part"
+      },
+      "properties": [
+        {
+          "name": "pressed",
+          "value": {
+            "type": "tristate",
+            "value": "false"
+          }
+        }
+      ],
+      "parentId": "4954"
+    },
+    {
+      "nodeId": "6187",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Circuit"
+      },
+      "properties": [
+        {
+          "name": "pressed",
+          "value": {
+            "type": "tristate",
+            "value": "true"
+          }
+        }
+      ],
+      "parentId": "4954"
+    },
+    {
+      "nodeId": "5048",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Library"
+      },
+      "description": {
+        "type": "computedString",
+        "value": "Parts, materials, layer assemblies and visual assets"
+      },
+      "properties": [
+        {
+          "name": "pressed",
+          "value": {
+            "type": "tristate",
+            "value": "false"
+          }
+        }
+      ],
+      "parentId": "4954"
+    },
+    {
+      "nodeId": "5331",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Trades"
+      },
+      "description": {
+        "type": "computedString",
+        "value": "Disciplines"
+      },
+      "properties": [
+        {
+          "name": "hasPopup",
+          "value": {
+            "type": "token",
+            "value": "menu"
+          }
+        },
+        {
+          "name": "pressed",
+          "value": {
+            "type": "tristate",
+            "value": "false"
+          }
+        },
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "4954"
+    },
+    {
+      "nodeId": "5064",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "group"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Quick access"
+      },
+      "parentId": "4954",
+      "childIds": [
+        "5065",
+        "5070"
+      ]
+    },
+    {
+      "nodeId": "4868",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Appearance"
+      },
+      "description": {
+        "type": "computedString",
+        "value": "Appearance"
+      },
+      "properties": [
+        {
+          "name": "hasPopup",
+          "value": {
+            "type": "token",
+            "value": "dialog"
+          }
+        },
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "4954"
+    },
+    {
+      "nodeId": "5082",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "View settings"
+      },
+      "description": {
+        "type": "computedString",
+        "value": "Group, phase, snapping and selection settings"
+      },
+      "properties": [
+        {
+          "name": "pressed",
+          "value": {
+            "type": "tristate",
+            "value": "false"
+          }
+        }
+      ],
+      "parentId": "4954"
+    },
+    {
+      "nodeId": "5099",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "tablist"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Browser sections"
+      },
+      "parentId": "4869",
+      "childIds": [
+        "4854",
+        "4855",
+        "4856"
+      ]
+    },
+    {
+      "nodeId": "4859",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "tabpanel"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Drawings"
+      },
+      "parentId": "4869",
+      "childIds": [
+        "4857",
+        "5332",
+        "4870"
+      ]
+    },
+    {
+      "nodeId": "5152",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "separator"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Resize Browser"
+      },
+      "value": {
+        "type": "number",
+        "value": 264
+      },
+      "properties": [
+        {
+          "name": "valuemin",
+          "value": {
+            "type": "number",
+            "value": 160
+          }
+        },
+        {
+          "name": "valuemax",
+          "value": {
+            "type": "number",
+            "value": 480
+          }
+        },
+        {
+          "name": "valuetext",
+          "value": {
+            "type": "string",
+            "value": ""
+          }
+        }
+      ],
+      "parentId": "4869",
+      "childIds": [
+        "5153",
+        "5154"
+      ]
+    },
+    {
+      "nodeId": "5157",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "application"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "3D model view. Drag to orbit; scroll or pinch to zoom toward the pointer, which then becomes the point the view orbits around. Click a spot to orbit around it; double-click empty space to go back to the middle of the model. Drag a branch takeoff to slide it, or a selection to move it."
+      },
+      "parentId": "5156"
+    },
+    {
+      "nodeId": "5166",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "5156"
+    },
+    {
+      "nodeId": "5168",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "5156"
+    },
+    {
+      "nodeId": "6163",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "complementary"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Properties"
+      },
+      "parentId": "5156",
+      "childIds": [
+        "6203",
+        "6162",
+        "6211",
+        "6317"
+      ]
+    },
+    {
+      "nodeId": "5169",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "5156",
+      "childIds": [
+        "5170"
+      ]
+    },
+    {
+      "nodeId": "5183",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "group"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Select"
+      },
+      "parentId": "5181",
+      "childIds": [
+        "5184",
+        "4872"
+      ]
+    },
+    {
+      "nodeId": "6321",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "group"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "RTU-1"
+      },
+      "parentId": "5181",
+      "childIds": [
+        "6322",
+        "6332",
+        "6342",
+        "6347",
+        "6169"
+      ]
+    },
+    {
+      "nodeId": "4926",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "status"
+      },
+      "parentId": "4866"
+    },
+    {
+      "nodeId": "4934",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Open in full screen"
+      },
+      "properties": [
+        {
+          "name": "pressed",
+          "value": {
+            "type": "tristate",
+            "value": "false"
+          }
+        }
+      ],
+      "parentId": "4933"
+    },
+    {
+      "nodeId": "4880",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Collapse Browser"
+      },
+      "properties": [
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": true
+          }
+        }
+      ],
+      "parentId": "4958"
+    },
+    {
+      "nodeId": "5065",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "5064",
+      "childIds": [
+        "5066"
+      ]
+    },
+    {
+      "nodeId": "5070",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "5064",
+      "childIds": [
+        "5071"
+      ]
+    },
+    {
+      "nodeId": "4854",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "tab"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Drawings"
+      },
+      "properties": [
+        {
+          "name": "selected",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": true
+          }
+        }
+      ],
+      "parentId": "5099"
+    },
+    {
+      "nodeId": "4855",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "tab"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Display"
+      },
+      "properties": [
+        {
+          "name": "selected",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "5099"
+    },
+    {
+      "nodeId": "4856",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "tab"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Project"
+      },
+      "properties": [
+        {
+          "name": "selected",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "5099"
+    },
+    {
+      "nodeId": "4857",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Views and sheets"
+      },
+      "properties": [
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": true
+          }
+        }
+      ],
+      "parentId": "4859"
+    },
+    {
+      "nodeId": "5332",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "New view or sheet"
+      },
+      "properties": [
+        {
+          "name": "hasPopup",
+          "value": {
+            "type": "token",
+            "value": "menu"
+          }
+        },
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "4859"
+    },
+    {
+      "nodeId": "4870",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "4859",
+      "childIds": [
+        "5344"
+      ]
+    },
+    {
+      "nodeId": "5153",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "5152"
+    },
+    {
+      "nodeId": "5154",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "5152"
+    },
+    {
+      "nodeId": "6203",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "heading"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Properties"
+      },
+      "properties": [
+        {
+          "name": "level",
+          "value": {
+            "type": "integer",
+            "value": 2
+          }
+        }
+      ],
+      "parentId": "6163"
+    },
+    {
+      "nodeId": "6162",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Collapse Properties"
+      },
+      "properties": [
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": true
+          }
+        }
+      ],
+      "parentId": "6163"
+    },
+    {
+      "nodeId": "6211",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "6163",
+      "childIds": [
+        "6215",
+        "6219",
+        "6372",
+        "6808",
+        "6813",
+        "6815",
+        "7480",
+        "7096",
+        "7101",
+        "7111",
+        "7274",
+        "7293",
+        "7954",
+        "7983",
+        "7990",
+        "8021",
+        "8025",
+        "7413",
+        "6226",
+        "7421",
+        "7448"
+      ]
+    },
+    {
+      "nodeId": "6317",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "separator"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Resize Properties"
+      },
+      "value": {
+        "type": "number",
+        "value": 288
+      },
+      "properties": [
+        {
+          "name": "valuemin",
+          "value": {
+            "type": "number",
+            "value": 160
+          }
+        },
+        {
+          "name": "valuemax",
+          "value": {
+            "type": "number",
+            "value": 480
+          }
+        },
+        {
+          "name": "valuetext",
+          "value": {
+            "type": "string",
+            "value": ""
+          }
+        }
+      ],
+      "parentId": "6163",
+      "childIds": [
+        "6318",
+        "6319"
+      ]
+    },
+    {
+      "nodeId": "5170",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Metrics"
+      },
+      "properties": [
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "5169"
+    },
+    {
+      "nodeId": "5184",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "radiogroup"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Select"
+      },
+      "properties": [
+        {
+          "name": "required",
+          "value": {
+            "type": "boolean",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "5183",
+      "childIds": [
+        "5185",
+        "5189"
+      ]
+    },
+    {
+      "nodeId": "4872",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Filter"
+      },
+      "properties": [
+        {
+          "name": "hasPopup",
+          "value": {
+            "type": "token",
+            "value": "menu"
+          }
+        },
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "5183"
+    },
+    {
+      "nodeId": "6322",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "6321",
+      "childIds": [
+        "6323"
+      ]
+    },
+    {
+      "nodeId": "6332",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "6321",
+      "childIds": [
+        "6333"
+      ]
+    },
+    {
+      "nodeId": "6342",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "6321",
+      "childIds": [
+        "6343"
+      ]
+    },
+    {
+      "nodeId": "6347",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "6321",
+      "childIds": [
+        "6348"
+      ]
+    },
+    {
+      "nodeId": "6169",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "More rtu-1 tools"
+      },
+      "properties": [
+        {
+          "name": "hasPopup",
+          "value": {
+            "type": "token",
+            "value": "menu"
+          }
+        },
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "6321"
+    },
+    {
+      "nodeId": "5066",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Undo"
+      },
+      "properties": [
+        {
+          "name": "disabled",
+          "value": {
+            "type": "boolean",
+            "value": true
+          }
+        }
+      ],
+      "parentId": "5065"
+    },
+    {
+      "nodeId": "5071",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Redo"
+      },
+      "properties": [
+        {
+          "name": "disabled",
+          "value": {
+            "type": "boolean",
+            "value": true
+          }
+        }
+      ],
+      "parentId": "5070"
+    },
+    {
+      "nodeId": "5344",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "region"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Views and sheets"
+      },
+      "parentId": "4870",
+      "childIds": [
+        "5346",
+        "5352",
+        "5798",
+        "5472",
+        "5811",
+        "5478",
+        "5479",
+        "5473",
+        "5491",
+        "5492"
+      ]
+    },
+    {
+      "nodeId": "6215",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Close properties"
+      },
+      "parentId": "6211"
+    },
+    {
+      "nodeId": "6219",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Ask assistant about selection"
+      },
+      "parentId": "6211"
+    },
+    {
+      "nodeId": "6372",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Show in schedule"
+      },
+      "properties": [
+        {
+          "name": "hasPopup",
+          "value": {
+            "type": "token",
+            "value": "menu"
+          }
+        },
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "6211"
+    },
+    {
+      "nodeId": "6808",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "heading"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "RTU-1 — Precedent YHK072 (6 ton, 460 V, 3Ø)"
+      },
+      "properties": [
+        {
+          "name": "level",
+          "value": {
+            "type": "integer",
+            "value": 3
+          }
+        }
+      ],
+      "parentId": "6211"
+    },
+    {
+      "nodeId": "6813",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "status"
+      },
+      "parentId": "6211"
+    },
+    {
+      "nodeId": "6815",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "form"
+      },
+      "parentId": "6211",
+      "childIds": [
+        "6816",
+        "6925",
+        "6950",
+        "6967",
+        "6994",
+        "7007",
+        "7019",
+        "7055",
+        "7070",
+        "7073"
+      ]
+    },
+    {
+      "nodeId": "7480",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "group"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Control points"
+      },
+      "parentId": "6211",
+      "childIds": [
+        "7481",
+        "7485",
+        "7498",
+        "7511",
+        "7524",
+        "7537",
+        "7550",
+        "7563",
+        "7576",
+        "7589",
+        "7602",
+        "7615",
+        "7628",
+        "7641",
+        "7654",
+        "7667",
+        "7680",
+        "7693",
+        "7706",
+        "7719",
+        "7732",
+        "7745",
+        "7758",
+        "7771",
+        "7784",
+        "7797",
+        "7810",
+        "7823",
+        "7836",
+        "7849",
+        "7862",
+        "7875",
+        "7888",
+        "7901",
+        "7914",
+        "7927",
+        "7940"
+      ]
+    },
+    {
+      "nodeId": "7096",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Edit type"
+      },
+      "parentId": "6211"
+    },
+    {
+      "nodeId": "7101",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "6211",
+      "childIds": [
+        "7102"
+      ]
+    },
+    {
+      "nodeId": "7111",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "list"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Type values"
+      },
+      "parentId": "6211",
+      "childIds": [
+        "7112",
+        "7120",
+        "7128",
+        "7136",
+        "7144",
+        "7152",
+        "7160",
+        "7168",
+        "7176",
+        "7184",
+        "7192",
+        "7200",
+        "7208",
+        "7216",
+        "7224",
+        "7232",
+        "7240",
+        "7248",
+        "7256",
+        "7264"
+      ]
+    },
+    {
+      "nodeId": "7274",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "group"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Stands on"
+      },
+      "parentId": "6211",
+      "childIds": [
+        "7275",
+        "7282",
+        "7288",
+        "7291"
+      ]
+    },
+    {
+      "nodeId": "7293",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "group"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Clearances"
+      },
+      "parentId": "6211",
+      "childIds": [
+        "7294",
+        "7296",
+        "7367"
+      ]
+    },
+    {
+      "nodeId": "7954",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "group"
+      },
+      "parentId": "6211",
+      "childIds": [
+        "7955",
+        "7963"
+      ]
+    },
+    {
+      "nodeId": "7983",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "group"
+      },
+      "parentId": "6211",
+      "childIds": [
+        "7984"
+      ]
+    },
+    {
+      "nodeId": "7990",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "group"
+      },
+      "parentId": "6211",
+      "childIds": [
+        "7992",
+        "8002",
+        "8006",
+        "8012",
+        "8015",
+        "8017"
+      ]
+    },
+    {
+      "nodeId": "8021",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Texture UV Mapping"
+      },
+      "properties": [
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "6211"
+    },
+    {
+      "nodeId": "8025",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "region"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Why is this here?"
+      },
+      "parentId": "6211",
+      "childIds": [
+        "8027",
+        "8029",
+        "8031",
+        "8033"
+      ]
+    },
+    {
+      "nodeId": "7413",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Delete…"
+      },
+      "parentId": "6211"
+    },
+    {
+      "nodeId": "6226",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "region"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Electrical"
+      },
+      "parentId": "6211",
+      "childIds": [
+        "6230",
+        "6252",
+        "6258",
+        "6165",
+        "6262",
+        "6277",
+        "6287",
+        "6297",
+        "6302"
+      ]
+    },
+    {
+      "nodeId": "7421",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "region"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Value basis"
+      },
+      "parentId": "6211",
+      "childIds": [
+        "7425",
+        "7427",
+        "7437",
+        "7446"
+      ]
+    },
+    {
+      "nodeId": "7448",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "group"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Group and phase"
+      },
+      "parentId": "6211",
+      "childIds": [
+        "7449",
+        "7452",
+        "7459",
+        "7466",
+        "7473"
+      ]
+    },
+    {
+      "nodeId": "6318",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "6317"
+    },
+    {
+      "nodeId": "6319",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "6317"
+    },
+    {
+      "nodeId": "5185",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "5184",
+      "childIds": [
+        "5186"
+      ]
+    },
+    {
+      "nodeId": "5189",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "5184",
+      "childIds": [
+        "5190"
+      ]
+    },
+    {
+      "nodeId": "6323",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Change circuit"
+      },
+      "parentId": "6322"
+    },
+    {
+      "nodeId": "6333",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Edit circuit"
+      },
+      "parentId": "6332"
+    },
+    {
+      "nodeId": "6343",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Edit controls"
+      },
+      "parentId": "6342"
+    },
+    {
+      "nodeId": "6348",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Feed panel"
+      },
+      "properties": [
+        {
+          "name": "disabled",
+          "value": {
+            "type": "boolean",
+            "value": true
+          }
+        }
+      ],
+      "parentId": "6347"
+    },
+    {
+      "nodeId": "5346",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "3D model"
+      },
+      "parentId": "5344"
+    },
+    {
+      "nodeId": "5352",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Top-down plan"
+      },
+      "parentId": "5344"
+    },
+    {
+      "nodeId": "5798",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "5344",
+      "childIds": [
+        "5802"
+      ]
+    },
+    {
+      "nodeId": "5472",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "VIEWS 1078"
+      },
+      "properties": [
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": true
+          }
+        }
+      ],
+      "parentId": "5344"
+    },
+    {
+      "nodeId": "5811",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Collapse all groups"
+      },
+      "parentId": "5344"
+    },
+    {
+      "nodeId": "5478",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Group and sort views, grouped by discipline, sorted by Name (A–Z)"
+      },
+      "properties": [
+        {
+          "name": "hasPopup",
+          "value": {
+            "type": "token",
+            "value": "menu"
+          }
+        },
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "5344"
+    },
+    {
+      "nodeId": "5479",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "5344",
+      "childIds": [
+        "5824",
+        "5835",
+        "5846",
+        "5857",
+        "5868",
+        "5879",
+        "5890",
+        "5901",
+        "5912",
+        "5923",
+        "5934"
+      ]
+    },
+    {
+      "nodeId": "5473",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "SHEETS 545"
+      },
+      "properties": [
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": true
+          }
+        }
+      ],
+      "parentId": "5344"
+    },
+    {
+      "nodeId": "5491",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Sort sheets, sorted by Number (A–Z)"
+      },
+      "properties": [
+        {
+          "name": "hasPopup",
+          "value": {
+            "type": "token",
+            "value": "menu"
+          }
+        },
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "5344"
+    },
+    {
+      "nodeId": "5492",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "5344",
+      "childIds": [
+        "5961",
+        "5972",
+        "5983",
+        "5994",
+        "6005",
+        "6016",
+        "6027",
+        "6038",
+        "6049",
+        "6060",
+        "6071",
+        "6082",
+        "6093",
+        "6103",
+        "6110"
+      ]
+    },
+    {
+      "nodeId": "6816",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "group"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "This part"
+      },
+      "parentId": "6815",
+      "childIds": [
+        "6817",
+        "6820",
+        "6825",
+        "6832"
+      ]
+    },
+    {
+      "nodeId": "6925",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "group"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Electrical"
+      },
+      "parentId": "6815",
+      "childIds": [
+        "6926",
+        "6929",
+        "6946"
+      ]
+    },
+    {
+      "nodeId": "6950",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "group"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Drainage"
+      },
+      "parentId": "6815",
+      "childIds": [
+        "6951",
+        "6954",
+        "6958"
+      ]
+    },
+    {
+      "nodeId": "6967",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "group"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Mechanical"
+      },
+      "parentId": "6815",
+      "childIds": [
+        "6968",
+        "6971",
+        "6976",
+        "6981",
+        "6985"
+      ]
+    },
+    {
+      "nodeId": "6994",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "group"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Structural"
+      },
+      "parentId": "6815",
+      "childIds": [
+        "6995",
+        "6998"
+      ]
+    },
+    {
+      "nodeId": "7007",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "group"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Ventilation"
+      },
+      "parentId": "6815",
+      "childIds": [
+        "7008",
+        "7011",
+        "7015"
+      ]
+    },
+    {
+      "nodeId": "7019",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "group"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Controls"
+      },
+      "parentId": "6815",
+      "childIds": [
+        "7020",
+        "7023",
+        "7027",
+        "7042"
+      ]
+    },
+    {
+      "nodeId": "7055",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "group"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Other"
+      },
+      "parentId": "6815",
+      "childIds": [
+        "7056",
+        "7059",
+        "7064"
+      ]
+    },
+    {
+      "nodeId": "7070",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "6815",
+      "childIds": [
+        "7071"
+      ]
+    },
+    {
+      "nodeId": "7073",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Rotate 90 degrees"
+      },
+      "parentId": "6815"
+    },
+    {
+      "nodeId": "7481",
+      "ignored": false,
+      "role": {
+        "type": "internalRole",
+        "value": "Legend"
+      },
+      "parentId": "7480"
+    },
+    {
+      "nodeId": "7485",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "CDIF · AV · Cooling differential Network AV:12 on DDC-1"
+      },
+      "properties": [
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "7480"
+    },
+    {
+      "nodeId": "7498",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "COFF-T · AV · Compressor minimum off Network AV:16 on DDC-1"
+      },
+      "properties": [
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "7480"
+    },
+    {
+      "nodeId": "7511",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "CON-T · AV · Compressor minimum run Network AV:15 on DDC-1"
+      },
+      "properties": [
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "7480"
+    },
+    {
+      "nodeId": "7524",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "CL2-T · AV · Cooling stage 2 delay Network AV:13 on DDC-1"
+      },
+      "properties": [
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "7480"
+    },
+    {
+      "nodeId": "7537",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "CL2-D · AV · Cooling stage 2 differential Network AV:14 on DDC-1"
+      },
+      "properties": [
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "7480"
+    },
+    {
+      "nodeId": "7550",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "CL1 · BO · DX cooling coil stage 1 Wired to DDC-1 BO2"
+      },
+      "properties": [
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "7480"
+    },
+    {
+      "nodeId": "7563",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "CL2 · BO · DX cooling coil stage 2 Wired to DDC-1 BO3"
+      },
+      "properties": [
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "7480"
+    },
+    {
+      "nodeId": "7576",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "ECON-T · AV · Free cooling before compressors Network AV:21 on DDC-1"
+      },
+      "properties": [
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "7480"
+    },
+    {
+      "nodeId": "7589",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "EF-T · AV · Exhaust proof alarm delay Network AV:23 on DDC-1"
+      },
+      "properties": [
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "7480"
+    },
+    {
+      "nodeId": "7602",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "HDIF · AV · Heating differential Network AV:10 on DDC-1"
+      },
+      "properties": [
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "7480"
+    },
+    {
+      "nodeId": "7615",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "HT-C · AO · Gas heat command Wired to DDC-1 AO2"
+      },
+      "properties": [
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "7480"
+    },
+    {
+      "nodeId": "7628",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "OAD-C · AO · Outdoor air damper command Wired to DDC-1 AO1"
+      },
+      "properties": [
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "7480"
+    },
+    {
+      "nodeId": "7641",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "OAD-P · AI · Outdoor air damper position Wired to DDC-1 AI4"
+      },
+      "properties": [
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "7480"
+    },
+    {
+      "nodeId": "7654",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "OA-CFM · AI · Outdoor airflow Wired to DDC-1 AI6"
+      },
+      "properties": [
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "7480"
+    },
+    {
+      "nodeId": "7667",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "OA-BAND · AV · Outdoor airflow band Network AV:17 on DDC-1"
+      },
+      "properties": [
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "7480"
+    },
+    {
+      "nodeId": "7680",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "OA-CO2 · AV · Outdoor airflow on CO2 Network AV:18 on DDC-1"
+      },
+      "properties": [
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "7480"
+    },
+    {
+      "nodeId": "7693",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "OAT · AI · Outdoor air temperature Wired to DDC-1 AI5"
+      },
+      "properties": [
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "7480"
+    },
+    {
+      "nodeId": "7706",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "CO2-REL · AV · CO2 release Network AV:20 on DDC-1"
+      },
+      "properties": [
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "7480"
+    },
+    {
+      "nodeId": "7719",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "CO2-SP · AV · CO2 setpoint Network AV:19 on DDC-1"
+      },
+      "properties": [
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "7480"
+    },
+    {
+      "nodeId": "7732",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "SAT-HI · AV · High supply air limit Network AV:24 on DDC-1"
+      },
+      "properties": [
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "7480"
+    },
+    {
+      "nodeId": "7745",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "SAT-LO · AV · Low supply air limit Network AV:22 on DDC-1"
+      },
+      "properties": [
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "7480"
+    },
+    {
+      "nodeId": "7758",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "SAT · AI · Supply air temperature Wired to DDC-1 AI1"
+      },
+      "properties": [
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "7480"
+    },
+    {
+      "nodeId": "7771",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "SF-P · BI · Supply fan proof Wired to DDC-1 BI1"
+      },
+      "properties": [
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "7480"
+    },
+    {
+      "nodeId": "7784",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "SFP-T · AV · Fan proof before heating or cooling Network AV:7 on DDC-1"
+      },
+      "properties": [
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "7480"
+    },
+    {
+      "nodeId": "7797",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "SF-C · BO · Supply fan start/stop Wired to DDC-1 BO1"
+      },
+      "properties": [
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "7480"
+    },
+    {
+      "nodeId": "7810",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "SFON-T · AV · Fan start alarm delay Network AV:8 on DDC-1"
+      },
+      "properties": [
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "7480"
+    },
+    {
+      "nodeId": "7823",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "SFOFF-T · AV · Fan stop alarm delay Network AV:9 on DDC-1"
+      },
+      "properties": [
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "7480"
+    },
+    {
+      "nodeId": "7836",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "CHG-T · AV · Delay between heating and cooling Network AV:11 on DDC-1"
+      },
+      "properties": [
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "7480"
+    },
+    {
+      "nodeId": "7849",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "CSP · AV · Occupied cooling setpoint Network AV:1 on DDC-1"
+      },
+      "properties": [
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "7480"
+    },
+    {
+      "nodeId": "7862",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "HSP · AV · Occupied heating setpoint Network AV:2 on DDC-1"
+      },
+      "properties": [
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "7480"
+    },
+    {
+      "nodeId": "7875",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "OCC · BV · Occupied mode Network BV:1 on DDC-1"
+      },
+      "properties": [
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "7480"
+    },
+    {
+      "nodeId": "7888",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "OVR-T · AV · Local override time Network AV:3 on DDC-1"
+      },
+      "properties": [
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "7480"
+    },
+    {
+      "nodeId": "7901",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "LEAD-T · AV · Longest early start Network AV:6 on DDC-1"
+      },
+      "properties": [
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "7480"
+    },
+    {
+      "nodeId": "7914",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "UCSP · AV · Unoccupied cooling setpoint Network AV:5 on DDC-1"
+      },
+      "properties": [
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "7480"
+    },
+    {
+      "nodeId": "7927",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "UHSP · AV · Unoccupied heating setpoint Network AV:4 on DDC-1"
+      },
+      "properties": [
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "7480"
+    },
+    {
+      "nodeId": "7940",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Add point"
+      },
+      "parentId": "7480"
+    },
+    {
+      "nodeId": "7102",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Edit this part"
+      },
+      "parentId": "7101"
+    },
+    {
+      "nodeId": "7112",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "listitem"
+      },
+      "properties": [
+        {
+          "name": "level",
+          "value": {
+            "type": "integer",
+            "value": 1
+          }
+        }
+      ],
+      "parentId": "7111",
+      "childIds": [
+        "7114",
+        "7118"
+      ]
+    },
+    {
+      "nodeId": "7120",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "listitem"
+      },
+      "properties": [
+        {
+          "name": "level",
+          "value": {
+            "type": "integer",
+            "value": 1
+          }
+        }
+      ],
+      "parentId": "7111",
+      "childIds": [
+        "7122",
+        "7126"
+      ]
+    },
+    {
+      "nodeId": "7128",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "listitem"
+      },
+      "properties": [
+        {
+          "name": "level",
+          "value": {
+            "type": "integer",
+            "value": 1
+          }
+        }
+      ],
+      "parentId": "7111",
+      "childIds": [
+        "7130",
+        "7134"
+      ]
+    },
+    {
+      "nodeId": "7136",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "listitem"
+      },
+      "properties": [
+        {
+          "name": "level",
+          "value": {
+            "type": "integer",
+            "value": 1
+          }
+        }
+      ],
+      "parentId": "7111",
+      "childIds": [
+        "7138",
+        "7142"
+      ]
+    },
+    {
+      "nodeId": "7144",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "listitem"
+      },
+      "properties": [
+        {
+          "name": "level",
+          "value": {
+            "type": "integer",
+            "value": 1
+          }
+        }
+      ],
+      "parentId": "7111",
+      "childIds": [
+        "7146",
+        "7150"
+      ]
+    },
+    {
+      "nodeId": "7152",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "listitem"
+      },
+      "properties": [
+        {
+          "name": "level",
+          "value": {
+            "type": "integer",
+            "value": 1
+          }
+        }
+      ],
+      "parentId": "7111",
+      "childIds": [
+        "7154",
+        "7158"
+      ]
+    },
+    {
+      "nodeId": "7160",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "listitem"
+      },
+      "properties": [
+        {
+          "name": "level",
+          "value": {
+            "type": "integer",
+            "value": 1
+          }
+        }
+      ],
+      "parentId": "7111",
+      "childIds": [
+        "7162",
+        "7166"
+      ]
+    },
+    {
+      "nodeId": "7168",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "listitem"
+      },
+      "properties": [
+        {
+          "name": "level",
+          "value": {
+            "type": "integer",
+            "value": 1
+          }
+        }
+      ],
+      "parentId": "7111",
+      "childIds": [
+        "7170",
+        "7174"
+      ]
+    },
+    {
+      "nodeId": "7176",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "listitem"
+      },
+      "properties": [
+        {
+          "name": "level",
+          "value": {
+            "type": "integer",
+            "value": 1
+          }
+        }
+      ],
+      "parentId": "7111",
+      "childIds": [
+        "7178",
+        "7182"
+      ]
+    },
+    {
+      "nodeId": "7184",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "listitem"
+      },
+      "properties": [
+        {
+          "name": "level",
+          "value": {
+            "type": "integer",
+            "value": 1
+          }
+        }
+      ],
+      "parentId": "7111",
+      "childIds": [
+        "7186",
+        "7190"
+      ]
+    },
+    {
+      "nodeId": "7192",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "listitem"
+      },
+      "properties": [
+        {
+          "name": "level",
+          "value": {
+            "type": "integer",
+            "value": 1
+          }
+        }
+      ],
+      "parentId": "7111",
+      "childIds": [
+        "7194",
+        "7198"
+      ]
+    },
+    {
+      "nodeId": "7200",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "listitem"
+      },
+      "properties": [
+        {
+          "name": "level",
+          "value": {
+            "type": "integer",
+            "value": 1
+          }
+        }
+      ],
+      "parentId": "7111",
+      "childIds": [
+        "7202",
+        "7206"
+      ]
+    },
+    {
+      "nodeId": "7208",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "listitem"
+      },
+      "properties": [
+        {
+          "name": "level",
+          "value": {
+            "type": "integer",
+            "value": 1
+          }
+        }
+      ],
+      "parentId": "7111",
+      "childIds": [
+        "7210",
+        "7214"
+      ]
+    },
+    {
+      "nodeId": "7216",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "listitem"
+      },
+      "properties": [
+        {
+          "name": "level",
+          "value": {
+            "type": "integer",
+            "value": 1
+          }
+        }
+      ],
+      "parentId": "7111",
+      "childIds": [
+        "7218",
+        "7222"
+      ]
+    },
+    {
+      "nodeId": "7224",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "listitem"
+      },
+      "properties": [
+        {
+          "name": "level",
+          "value": {
+            "type": "integer",
+            "value": 1
+          }
+        }
+      ],
+      "parentId": "7111",
+      "childIds": [
+        "7226",
+        "7230"
+      ]
+    },
+    {
+      "nodeId": "7232",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "listitem"
+      },
+      "properties": [
+        {
+          "name": "level",
+          "value": {
+            "type": "integer",
+            "value": 1
+          }
+        }
+      ],
+      "parentId": "7111",
+      "childIds": [
+        "7234",
+        "7238"
+      ]
+    },
+    {
+      "nodeId": "7240",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "listitem"
+      },
+      "properties": [
+        {
+          "name": "level",
+          "value": {
+            "type": "integer",
+            "value": 1
+          }
+        }
+      ],
+      "parentId": "7111",
+      "childIds": [
+        "7242",
+        "7246"
+      ]
+    },
+    {
+      "nodeId": "7248",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "listitem"
+      },
+      "properties": [
+        {
+          "name": "level",
+          "value": {
+            "type": "integer",
+            "value": 1
+          }
+        }
+      ],
+      "parentId": "7111",
+      "childIds": [
+        "7250",
+        "7254"
+      ]
+    },
+    {
+      "nodeId": "7256",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "listitem"
+      },
+      "properties": [
+        {
+          "name": "level",
+          "value": {
+            "type": "integer",
+            "value": 1
+          }
+        }
+      ],
+      "parentId": "7111",
+      "childIds": [
+        "7258",
+        "7262"
+      ]
+    },
+    {
+      "nodeId": "7264",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "listitem"
+      },
+      "properties": [
+        {
+          "name": "level",
+          "value": {
+            "type": "integer",
+            "value": 1
+          }
+        }
+      ],
+      "parentId": "7111",
+      "childIds": [
+        "7266",
+        "7270"
+      ]
+    },
+    {
+      "nodeId": "7275",
+      "ignored": false,
+      "role": {
+        "type": "internalRole",
+        "value": "Legend"
+      },
+      "parentId": "7274"
+    },
+    {
+      "nodeId": "7282",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "group"
+      },
+      "parentId": "7274",
+      "childIds": [
+        "7283",
+        "6394"
+      ]
+    },
+    {
+      "nodeId": "7288",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "7274",
+      "childIds": [
+        "7289"
+      ]
+    },
+    {
+      "nodeId": "7291",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Remove host"
+      },
+      "parentId": "7274"
+    },
+    {
+      "nodeId": "7294",
+      "ignored": false,
+      "role": {
+        "type": "internalRole",
+        "value": "Legend"
+      },
+      "parentId": "7293"
+    },
+    {
+      "nodeId": "7296",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "list"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Clearance zones"
+      },
+      "parentId": "7293",
+      "childIds": [
+        "7297",
+        "7311",
+        "7325",
+        "7339",
+        "7353"
+      ]
+    },
+    {
+      "nodeId": "7367",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "form"
+      },
+      "parentId": "7293",
+      "childIds": [
+        "7369",
+        "7374",
+        "7386",
+        "7388",
+        "7400",
+        "7409"
+      ]
+    },
+    {
+      "nodeId": "7955",
+      "ignored": false,
+      "role": {
+        "type": "internalRole",
+        "value": "LabelText"
+      },
+      "parentId": "7954"
+    },
+    {
+      "nodeId": "7963",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "7954",
+      "childIds": [
+        "7964"
+      ]
+    },
+    {
+      "nodeId": "7984",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Draw on it"
+      },
+      "parentId": "7983"
+    },
+    {
+      "nodeId": "7992",
+      "ignored": false,
+      "role": {
+        "type": "internalRole",
+        "value": "LabelText"
+      },
+      "parentId": "7990"
+    },
+    {
+      "nodeId": "8002",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "textbox"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Visual asset URL"
+      },
+      "properties": [
+        {
+          "name": "readonly",
+          "value": {
+            "type": "boolean",
+            "value": false
+          }
+        },
+        {
+          "name": "required",
+          "value": {
+            "type": "boolean",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "7990",
+      "childIds": [
+        "8003"
+      ]
+    },
+    {
+      "nodeId": "8006",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Choose .glb"
+      },
+      "parentId": "7990"
+    },
+    {
+      "nodeId": "8012",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "spinbutton"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Visual asset scale"
+      },
+      "properties": [
+        {
+          "name": "required",
+          "value": {
+            "type": "boolean",
+            "value": false
+          }
+        },
+        {
+          "name": "valuemin",
+          "value": {
+            "type": "number",
+            "value": 0.009999999776482582
+          }
+        },
+        {
+          "name": "valuemax",
+          "value": {
+            "type": "number",
+            "value": 1000
+          }
+        },
+        {
+          "name": "valuetext",
+          "value": {
+            "type": "string",
+            "value": ""
+          }
+        }
+      ],
+      "parentId": "7990",
+      "childIds": [
+        "8013"
+      ]
+    },
+    {
+      "nodeId": "8015",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Attach"
+      },
+      "properties": [
+        {
+          "name": "disabled",
+          "value": {
+            "type": "boolean",
+            "value": true
+          }
+        }
+      ],
+      "parentId": "7990"
+    },
+    {
+      "nodeId": "8017",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "paragraph"
+      },
+      "parentId": "7990"
+    },
+    {
+      "nodeId": "8027",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "heading"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Why is this here?"
+      },
+      "properties": [
+        {
+          "name": "level",
+          "value": {
+            "type": "integer",
+            "value": 4
+          }
+        }
+      ],
+      "parentId": "8025"
+    },
+    {
+      "nodeId": "8029",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "paragraph"
+      },
+      "parentId": "8025"
+    },
+    {
+      "nodeId": "8031",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "heading"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "What depends on this"
+      },
+      "properties": [
+        {
+          "name": "level",
+          "value": {
+            "type": "integer",
+            "value": 4
+          }
+        }
+      ],
+      "parentId": "8025"
+    },
+    {
+      "nodeId": "8033",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "paragraph"
+      },
+      "parentId": "8025"
+    },
+    {
+      "nodeId": "6230",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "list"
+      },
+      "parentId": "6226",
+      "childIds": [
+        "6231",
+        "6237",
+        "6244"
+      ]
+    },
+    {
+      "nodeId": "6252",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Remove disconnect"
+      },
+      "parentId": "6226"
+    },
+    {
+      "nodeId": "6258",
+      "ignored": false,
+      "role": {
+        "type": "internalRole",
+        "value": "LabelText"
+      },
+      "parentId": "6226"
+    },
+    {
+      "nodeId": "6165",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "textbox"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Disconnect note"
+      },
+      "value": {
+        "type": "string",
+        "value": "NEC 440.14 — served via wall-mounted SD-RTU-1 within sight on east parapet"
+      },
+      "properties": [
+        {
+          "name": "readonly",
+          "value": {
+            "type": "boolean",
+            "value": false
+          }
+        },
+        {
+          "name": "required",
+          "value": {
+            "type": "boolean",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "6226",
+      "childIds": [
+        "6260"
+      ]
+    },
+    {
+      "nodeId": "6262",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "group"
+      },
+      "parentId": "6226",
+      "childIds": [
+        "6263",
+        "6167",
+        "6270"
+      ]
+    },
+    {
+      "nodeId": "6277",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Change circuit"
+      },
+      "parentId": "6226"
+    },
+    {
+      "nodeId": "6287",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Edit circuit"
+      },
+      "parentId": "6226"
+    },
+    {
+      "nodeId": "6297",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "SD-RTU-1"
+      },
+      "parentId": "6226"
+    },
+    {
+      "nodeId": "6302",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Edit controls"
+      },
+      "parentId": "6226"
+    },
+    {
+      "nodeId": "7425",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "heading"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Value basis"
+      },
+      "properties": [
+        {
+          "name": "level",
+          "value": {
+            "type": "integer",
+            "value": 4
+          }
+        }
+      ],
+      "parentId": "7421"
+    },
+    {
+      "nodeId": "7427",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Add value"
+      },
+      "description": {
+        "type": "computedString",
+        "value": "Record basis for a value"
+      },
+      "parentId": "7421"
+    },
+    {
+      "nodeId": "7437",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Set whole-element basis"
+      },
+      "description": {
+        "type": "computedString",
+        "value": "Set whole-element basis"
+      },
+      "parentId": "7421"
+    },
+    {
+      "nodeId": "7446",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "paragraph"
+      },
+      "parentId": "7421"
+    },
+    {
+      "nodeId": "7449",
+      "ignored": false,
+      "role": {
+        "type": "internalRole",
+        "value": "Legend"
+      },
+      "parentId": "7448"
+    },
+    {
+      "nodeId": "7452",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "group"
+      },
+      "parentId": "7448",
+      "childIds": [
+        "7453",
+        "6404"
+      ]
+    },
+    {
+      "nodeId": "7459",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "group"
+      },
+      "parentId": "7448",
+      "childIds": [
+        "7460",
+        "6406"
+      ]
+    },
+    {
+      "nodeId": "7466",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "group"
+      },
+      "parentId": "7448",
+      "childIds": [
+        "7467",
+        "6408"
+      ]
+    },
+    {
+      "nodeId": "7473",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Demolish in New construction"
+      },
+      "parentId": "7448"
+    },
+    {
+      "nodeId": "5186",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "radio"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Select"
+      },
+      "properties": [
+        {
+          "name": "checked",
+          "value": {
+            "type": "tristate",
+            "value": "true"
+          }
+        }
+      ],
+      "parentId": "5185"
+    },
+    {
+      "nodeId": "5190",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "radio"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Box select"
+      },
+      "properties": [
+        {
+          "name": "checked",
+          "value": {
+            "type": "tristate",
+            "value": "false"
+          }
+        }
+      ],
+      "parentId": "5189"
+    },
+    {
+      "nodeId": "5802",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "searchbox"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Search views and sheets"
+      },
+      "parentId": "5798",
+      "childIds": [
+        "5803"
+      ]
+    },
+    {
+      "nodeId": "5824",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Architectural 357"
+      },
+      "properties": [
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "5479"
+    },
+    {
+      "nodeId": "5835",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Building Automation 19"
+      },
+      "properties": [
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "5479"
+    },
+    {
+      "nodeId": "5846",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Civil 61"
+      },
+      "properties": [
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "5479"
+    },
+    {
+      "nodeId": "5857",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Construction Progress 1"
+      },
+      "properties": [
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "5479"
+    },
+    {
+      "nodeId": "5868",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Coordination / All 30"
+      },
+      "properties": [
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "5479"
+    },
+    {
+      "nodeId": "5879",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Electrical 53"
+      },
+      "properties": [
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "5479"
+    },
+    {
+      "nodeId": "5890",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Fire protection 10"
+      },
+      "properties": [
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "5479"
+    },
+    {
+      "nodeId": "5901",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "General 50"
+      },
+      "properties": [
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "5479"
+    },
+    {
+      "nodeId": "5912",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Mechanical 134"
+      },
+      "properties": [
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "5479"
+    },
+    {
+      "nodeId": "5923",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Plumbing 95"
+      },
+      "properties": [
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "5479"
+    },
+    {
+      "nodeId": "5934",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Structural 268"
+      },
+      "properties": [
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "5479"
+    },
+    {
+      "nodeId": "5961",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Architectural 86"
+      },
+      "properties": [
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "5492"
+    },
+    {
+      "nodeId": "5972",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Building Automation 11"
+      },
+      "properties": [
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "5492"
+    },
+    {
+      "nodeId": "5983",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Civil 37"
+      },
+      "properties": [
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "5492"
+    },
+    {
+      "nodeId": "5994",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Coordination 92"
+      },
+      "properties": [
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "5492"
+    },
+    {
+      "nodeId": "6005",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Electrical 23"
+      },
+      "properties": [
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "5492"
+    },
+    {
+      "nodeId": "6016",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Fire protection 5"
+      },
+      "properties": [
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "5492"
+    },
+    {
+      "nodeId": "6027",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "General 68"
+      },
+      "properties": [
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "5492"
+    },
+    {
+      "nodeId": "6038",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "IFC 1"
+      },
+      "properties": [
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "5492"
+    },
+    {
+      "nodeId": "6049",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Mechanical 70"
+      },
+      "properties": [
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "5492"
+    },
+    {
+      "nodeId": "6060",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Plumbing 41"
+      },
+      "properties": [
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "5492"
+    },
+    {
+      "nodeId": "6071",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Presentation 2"
+      },
+      "properties": [
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "5492"
+    },
+    {
+      "nodeId": "6082",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Spool sheets 3"
+      },
+      "properties": [
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "5492"
+    },
+    {
+      "nodeId": "6093",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Structural 106"
+      },
+      "properties": [
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "5492"
+    },
+    {
+      "nodeId": "6103",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "5492",
+      "childIds": [
+        "6104"
+      ]
+    },
+    {
+      "nodeId": "6110",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "5492",
+      "childIds": [
+        "6111"
+      ]
+    },
+    {
+      "nodeId": "6817",
+      "ignored": false,
+      "role": {
+        "type": "internalRole",
+        "value": "Legend"
+      },
+      "parentId": "6816"
+    },
+    {
+      "nodeId": "6820",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "group"
+      },
+      "parentId": "6816",
+      "childIds": [
+        "6821",
+        "6373"
+      ]
+    },
+    {
+      "nodeId": "6825",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "group"
+      },
+      "parentId": "6816",
+      "childIds": [
+        "6826",
+        "6374"
+      ]
+    },
+    {
+      "nodeId": "6832",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "group"
+      },
+      "parentId": "6816",
+      "childIds": [
+        "6833",
+        "6375",
+        "6923"
+      ]
+    },
+    {
+      "nodeId": "6926",
+      "ignored": false,
+      "role": {
+        "type": "internalRole",
+        "value": "Legend"
+      },
+      "parentId": "6925"
+    },
+    {
+      "nodeId": "6929",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "group"
+      },
+      "parentId": "6925",
+      "childIds": [
+        "6930",
+        "6932",
+        "6934",
+        "6936"
+      ]
+    },
+    {
+      "nodeId": "6946",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "group"
+      },
+      "parentId": "6925",
+      "childIds": [
+        "6377",
+        "6948"
+      ]
+    },
+    {
+      "nodeId": "6951",
+      "ignored": false,
+      "role": {
+        "type": "internalRole",
+        "value": "Legend"
+      },
+      "parentId": "6950"
+    },
+    {
+      "nodeId": "6954",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "group"
+      },
+      "parentId": "6950",
+      "childIds": [
+        "6378",
+        "6956"
+      ]
+    },
+    {
+      "nodeId": "6958",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "6950",
+      "childIds": [
+        "6959"
+      ]
+    },
+    {
+      "nodeId": "6968",
+      "ignored": false,
+      "role": {
+        "type": "internalRole",
+        "value": "Legend"
+      },
+      "parentId": "6967"
+    },
+    {
+      "nodeId": "6971",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "group"
+      },
+      "parentId": "6967",
+      "childIds": [
+        "6972",
+        "6380"
+      ]
+    },
+    {
+      "nodeId": "6976",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "group"
+      },
+      "parentId": "6967",
+      "childIds": [
+        "6977",
+        "6381"
+      ]
+    },
+    {
+      "nodeId": "6981",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "group"
+      },
+      "parentId": "6967",
+      "childIds": [
+        "6982",
+        "6382"
+      ]
+    },
+    {
+      "nodeId": "6985",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "6967",
+      "childIds": [
+        "6986"
+      ]
+    },
+    {
+      "nodeId": "6995",
+      "ignored": false,
+      "role": {
+        "type": "internalRole",
+        "value": "Legend"
+      },
+      "parentId": "6994"
+    },
+    {
+      "nodeId": "6998",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "6994",
+      "childIds": [
+        "6999"
+      ]
+    },
+    {
+      "nodeId": "7008",
+      "ignored": false,
+      "role": {
+        "type": "internalRole",
+        "value": "Legend"
+      },
+      "parentId": "7007"
+    },
+    {
+      "nodeId": "7011",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "group"
+      },
+      "parentId": "7007",
+      "childIds": [
+        "7012",
+        "6385"
+      ]
+    },
+    {
+      "nodeId": "7015",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "group"
+      },
+      "parentId": "7007",
+      "childIds": [
+        "7016",
+        "6386"
+      ]
+    },
+    {
+      "nodeId": "7020",
+      "ignored": false,
+      "role": {
+        "type": "internalRole",
+        "value": "Legend"
+      },
+      "parentId": "7019"
+    },
+    {
+      "nodeId": "7023",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "group"
+      },
+      "parentId": "7019",
+      "childIds": [
+        "7024",
+        "6387"
+      ]
+    },
+    {
+      "nodeId": "7027",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "group"
+      },
+      "parentId": "7019",
+      "childIds": [
+        "7028",
+        "6388"
+      ]
+    },
+    {
+      "nodeId": "7042",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "group"
+      },
+      "parentId": "7019",
+      "childIds": [
+        "7043",
+        "6390"
+      ]
+    },
+    {
+      "nodeId": "7056",
+      "ignored": false,
+      "role": {
+        "type": "internalRole",
+        "value": "Legend"
+      },
+      "parentId": "7055"
+    },
+    {
+      "nodeId": "7059",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "group"
+      },
+      "parentId": "7055",
+      "childIds": [
+        "7060",
+        "6392"
+      ]
+    },
+    {
+      "nodeId": "7064",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "group"
+      },
+      "parentId": "7055",
+      "childIds": [
+        "7065",
+        "6393"
+      ]
+    },
+    {
+      "nodeId": "7071",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Save changes"
+      },
+      "properties": [
+        {
+          "name": "disabled",
+          "value": {
+            "type": "boolean",
+            "value": true
+          }
+        }
+      ],
+      "parentId": "7070"
+    },
+    {
+      "nodeId": "7114",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "paragraph"
+      },
+      "parentId": "7112"
+    },
+    {
+      "nodeId": "7118",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "7112"
+    },
+    {
+      "nodeId": "7122",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "paragraph"
+      },
+      "parentId": "7120"
+    },
+    {
+      "nodeId": "7126",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "7120"
+    },
+    {
+      "nodeId": "7130",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "paragraph"
+      },
+      "parentId": "7128"
+    },
+    {
+      "nodeId": "7134",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "7128"
+    },
+    {
+      "nodeId": "7138",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "paragraph"
+      },
+      "parentId": "7136"
+    },
+    {
+      "nodeId": "7142",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "7136"
+    },
+    {
+      "nodeId": "7146",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "paragraph"
+      },
+      "parentId": "7144"
+    },
+    {
+      "nodeId": "7150",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "7144"
+    },
+    {
+      "nodeId": "7154",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "paragraph"
+      },
+      "parentId": "7152"
+    },
+    {
+      "nodeId": "7158",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "7152"
+    },
+    {
+      "nodeId": "7162",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "paragraph"
+      },
+      "parentId": "7160"
+    },
+    {
+      "nodeId": "7166",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "7160"
+    },
+    {
+      "nodeId": "7170",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "paragraph"
+      },
+      "parentId": "7168"
+    },
+    {
+      "nodeId": "7174",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "7168"
+    },
+    {
+      "nodeId": "7178",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "paragraph"
+      },
+      "parentId": "7176"
+    },
+    {
+      "nodeId": "7182",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "7176"
+    },
+    {
+      "nodeId": "7186",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "paragraph"
+      },
+      "parentId": "7184"
+    },
+    {
+      "nodeId": "7190",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "7184"
+    },
+    {
+      "nodeId": "7194",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "paragraph"
+      },
+      "parentId": "7192"
+    },
+    {
+      "nodeId": "7198",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "7192"
+    },
+    {
+      "nodeId": "7202",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "paragraph"
+      },
+      "parentId": "7200"
+    },
+    {
+      "nodeId": "7206",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "7200"
+    },
+    {
+      "nodeId": "7210",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "paragraph"
+      },
+      "parentId": "7208"
+    },
+    {
+      "nodeId": "7214",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "7208"
+    },
+    {
+      "nodeId": "7218",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "paragraph"
+      },
+      "parentId": "7216"
+    },
+    {
+      "nodeId": "7222",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "7216"
+    },
+    {
+      "nodeId": "7226",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "paragraph"
+      },
+      "parentId": "7224"
+    },
+    {
+      "nodeId": "7230",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "7224"
+    },
+    {
+      "nodeId": "7234",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "paragraph"
+      },
+      "parentId": "7232"
+    },
+    {
+      "nodeId": "7238",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "7232"
+    },
+    {
+      "nodeId": "7242",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "paragraph"
+      },
+      "parentId": "7240"
+    },
+    {
+      "nodeId": "7246",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "7240"
+    },
+    {
+      "nodeId": "7250",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "paragraph"
+      },
+      "parentId": "7248"
+    },
+    {
+      "nodeId": "7254",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "7248"
+    },
+    {
+      "nodeId": "7258",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "paragraph"
+      },
+      "parentId": "7256"
+    },
+    {
+      "nodeId": "7262",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "7256"
+    },
+    {
+      "nodeId": "7266",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "paragraph"
+      },
+      "parentId": "7264"
+    },
+    {
+      "nodeId": "7270",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "7264"
+    },
+    {
+      "nodeId": "7283",
+      "ignored": false,
+      "role": {
+        "type": "internalRole",
+        "value": "LabelText"
+      },
+      "parentId": "7282"
+    },
+    {
+      "nodeId": "6394",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "textbox"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Curb or rail (in)"
+      },
+      "value": {
+        "type": "string",
+        "value": "0"
+      },
+      "properties": [
+        {
+          "name": "readonly",
+          "value": {
+            "type": "boolean",
+            "value": false
+          }
+        },
+        {
+          "name": "required",
+          "value": {
+            "type": "boolean",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "7282",
+      "childIds": [
+        "7285"
+      ]
+    },
+    {
+      "nodeId": "7289",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Sit on it"
+      },
+      "parentId": "7288"
+    },
+    {
+      "nodeId": "7297",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "listitem"
+      },
+      "properties": [
+        {
+          "name": "level",
+          "value": {
+            "type": "integer",
+            "value": 1
+          }
+        }
+      ],
+      "parentId": "7296",
+      "childIds": [
+        "7301",
+        "7309"
+      ]
+    },
+    {
+      "nodeId": "7311",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "listitem"
+      },
+      "properties": [
+        {
+          "name": "level",
+          "value": {
+            "type": "integer",
+            "value": 1
+          }
+        }
+      ],
+      "parentId": "7296",
+      "childIds": [
+        "7315",
+        "7323"
+      ]
+    },
+    {
+      "nodeId": "7325",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "listitem"
+      },
+      "properties": [
+        {
+          "name": "level",
+          "value": {
+            "type": "integer",
+            "value": 1
+          }
+        }
+      ],
+      "parentId": "7296",
+      "childIds": [
+        "7329",
+        "7337"
+      ]
+    },
+    {
+      "nodeId": "7339",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "listitem"
+      },
+      "properties": [
+        {
+          "name": "level",
+          "value": {
+            "type": "integer",
+            "value": 1
+          }
+        }
+      ],
+      "parentId": "7296",
+      "childIds": [
+        "7343",
+        "7351"
+      ]
+    },
+    {
+      "nodeId": "7353",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "listitem"
+      },
+      "properties": [
+        {
+          "name": "level",
+          "value": {
+            "type": "integer",
+            "value": 1
+          }
+        }
+      ],
+      "parentId": "7296",
+      "childIds": [
+        "7357",
+        "7365"
+      ]
+    },
+    {
+      "nodeId": "7369",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "group"
+      },
+      "parentId": "7367",
+      "childIds": [
+        "7370",
+        "6395"
+      ]
+    },
+    {
+      "nodeId": "7374",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "group"
+      },
+      "parentId": "7367",
+      "childIds": [
+        "7375",
+        "6396"
+      ]
+    },
+    {
+      "nodeId": "7386",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "paragraph"
+      },
+      "parentId": "7367"
+    },
+    {
+      "nodeId": "7388",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "group"
+      },
+      "parentId": "7367",
+      "childIds": [
+        "7389",
+        "6398"
+      ]
+    },
+    {
+      "nodeId": "7400",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "group"
+      },
+      "parentId": "7367",
+      "childIds": [
+        "7401",
+        "6400",
+        "7405"
+      ]
+    },
+    {
+      "nodeId": "7409",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "7367",
+      "childIds": [
+        "7410"
+      ]
+    },
+    {
+      "nodeId": "7964",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Select RTU-1 material"
+      },
+      "properties": [
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "7963"
+    },
+    {
+      "nodeId": "8003",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "8002"
+    },
+    {
+      "nodeId": "8013",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "8012"
+    },
+    {
+      "nodeId": "6231",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "listitem"
+      },
+      "properties": [
+        {
+          "name": "level",
+          "value": {
+            "type": "integer",
+            "value": 1
+          }
+        }
+      ],
+      "parentId": "6230",
+      "childIds": [
+        "6233"
+      ]
+    },
+    {
+      "nodeId": "6237",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "listitem"
+      },
+      "properties": [
+        {
+          "name": "level",
+          "value": {
+            "type": "integer",
+            "value": 1
+          }
+        }
+      ],
+      "parentId": "6230",
+      "childIds": [
+        "6239"
+      ]
+    },
+    {
+      "nodeId": "6244",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "listitem"
+      },
+      "properties": [
+        {
+          "name": "level",
+          "value": {
+            "type": "integer",
+            "value": 1
+          }
+        }
+      ],
+      "parentId": "6230",
+      "childIds": [
+        "6246"
+      ]
+    },
+    {
+      "nodeId": "6260",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "6165"
+    },
+    {
+      "nodeId": "6263",
+      "ignored": false,
+      "role": {
+        "type": "internalRole",
+        "value": "LabelText"
+      },
+      "parentId": "6262"
+    },
+    {
+      "nodeId": "6167",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "combobox"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Connection type"
+      },
+      "value": {
+        "type": "string",
+        "value": "None (the part's own values)"
+      },
+      "properties": [
+        {
+          "name": "hasPopup",
+          "value": {
+            "type": "token",
+            "value": "listbox"
+          }
+        },
+        {
+          "name": "required",
+          "value": {
+            "type": "boolean",
+            "value": false
+          }
+        },
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "6262",
+      "childIds": [
+        "6266"
+      ]
+    },
+    {
+      "nodeId": "6270",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Manage connection types"
+      },
+      "parentId": "6262"
+    },
+    {
+      "nodeId": "7453",
+      "ignored": false,
+      "role": {
+        "type": "internalRole",
+        "value": "LabelText"
+      },
+      "parentId": "7452"
+    },
+    {
+      "nodeId": "6404",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "combobox"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Group"
+      },
+      "value": {
+        "type": "string",
+        "value": "General"
+      },
+      "properties": [
+        {
+          "name": "hasPopup",
+          "value": {
+            "type": "token",
+            "value": "listbox"
+          }
+        },
+        {
+          "name": "required",
+          "value": {
+            "type": "boolean",
+            "value": false
+          }
+        },
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "7452",
+      "childIds": [
+        "7455"
+      ]
+    },
+    {
+      "nodeId": "7460",
+      "ignored": false,
+      "role": {
+        "type": "internalRole",
+        "value": "LabelText"
+      },
+      "parentId": "7459"
+    },
+    {
+      "nodeId": "6406",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "combobox"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Built in"
+      },
+      "value": {
+        "type": "string",
+        "value": "New construction"
+      },
+      "properties": [
+        {
+          "name": "hasPopup",
+          "value": {
+            "type": "token",
+            "value": "listbox"
+          }
+        },
+        {
+          "name": "required",
+          "value": {
+            "type": "boolean",
+            "value": false
+          }
+        },
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "7459",
+      "childIds": [
+        "7462"
+      ]
+    },
+    {
+      "nodeId": "7467",
+      "ignored": false,
+      "role": {
+        "type": "internalRole",
+        "value": "LabelText"
+      },
+      "parentId": "7466"
+    },
+    {
+      "nodeId": "6408",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "combobox"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Demolished in"
+      },
+      "value": {
+        "type": "string",
+        "value": "Not demolished"
+      },
+      "properties": [
+        {
+          "name": "hasPopup",
+          "value": {
+            "type": "token",
+            "value": "listbox"
+          }
+        },
+        {
+          "name": "required",
+          "value": {
+            "type": "boolean",
+            "value": false
+          }
+        },
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "7466",
+      "childIds": [
+        "7469"
+      ]
+    },
+    {
+      "nodeId": "5803",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "5802"
+    },
+    {
+      "nodeId": "6104",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Print set…"
+      },
+      "parentId": "6103"
+    },
+    {
+      "nodeId": "6111",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Issue set…"
+      },
+      "parentId": "6110"
+    },
+    {
+      "nodeId": "6821",
+      "ignored": false,
+      "role": {
+        "type": "internalRole",
+        "value": "LabelText"
+      },
+      "parentId": "6820"
+    },
+    {
+      "nodeId": "6373",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "textbox"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Mark"
+      },
+      "value": {
+        "type": "string",
+        "value": "RTU-1"
+      },
+      "properties": [
+        {
+          "name": "readonly",
+          "value": {
+            "type": "boolean",
+            "value": false
+          }
+        },
+        {
+          "name": "required",
+          "value": {
+            "type": "boolean",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "6820",
+      "childIds": [
+        "6823"
+      ]
+    },
+    {
+      "nodeId": "6826",
+      "ignored": false,
+      "role": {
+        "type": "internalRole",
+        "value": "LabelText"
+      },
+      "parentId": "6825"
+    },
+    {
+      "nodeId": "6374",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "textbox"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Height above level (ft)"
+      },
+      "value": {
+        "type": "string",
+        "value": "0"
+      },
+      "properties": [
+        {
+          "name": "readonly",
+          "value": {
+            "type": "boolean",
+            "value": false
+          }
+        },
+        {
+          "name": "required",
+          "value": {
+            "type": "boolean",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "6825",
+      "childIds": [
+        "6830"
+      ]
+    },
+    {
+      "nodeId": "6833",
+      "ignored": false,
+      "role": {
+        "type": "internalRole",
+        "value": "LabelText"
+      },
+      "parentId": "6832"
+    },
+    {
+      "nodeId": "6375",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "combobox"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Type"
+      },
+      "value": {
+        "type": "string",
+        "value": "Rooftop unit, packaged DX — Precedent YHK072 (6 ton, 460 V, 3Ø)"
+      },
+      "properties": [
+        {
+          "name": "hasPopup",
+          "value": {
+            "type": "token",
+            "value": "listbox"
+          }
+        },
+        {
+          "name": "required",
+          "value": {
+            "type": "boolean",
+            "value": false
+          }
+        },
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "6832",
+      "childIds": [
+        "6835"
+      ]
+    },
+    {
+      "nodeId": "6923",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "paragraph"
+      },
+      "parentId": "6832"
+    },
+    {
+      "nodeId": "6930",
+      "ignored": false,
+      "role": {
+        "type": "internalRole",
+        "value": "LabelText"
+      },
+      "parentId": "6929"
+    },
+    {
+      "nodeId": "6932",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "paragraph"
+      },
+      "parentId": "6929"
+    },
+    {
+      "nodeId": "6934",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "paragraph"
+      },
+      "parentId": "6929"
+    },
+    {
+      "nodeId": "6936",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "alert"
+      },
+      "parentId": "6929",
+      "childIds": [
+        "6944"
+      ]
+    },
+    {
+      "nodeId": "6377",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "checkbox"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Supplied by the part it hangs on"
+      },
+      "properties": [
+        {
+          "name": "checked",
+          "value": {
+            "type": "tristate",
+            "value": "false"
+          }
+        }
+      ],
+      "parentId": "6946"
+    },
+    {
+      "nodeId": "6948",
+      "ignored": false,
+      "role": {
+        "type": "internalRole",
+        "value": "LabelText"
+      },
+      "parentId": "6946"
+    },
+    {
+      "nodeId": "6378",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "checkbox"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Pumped discharge"
+      },
+      "properties": [
+        {
+          "name": "checked",
+          "value": {
+            "type": "tristate",
+            "value": "false"
+          }
+        }
+      ],
+      "parentId": "6954"
+    },
+    {
+      "nodeId": "6956",
+      "ignored": false,
+      "role": {
+        "type": "internalRole",
+        "value": "LabelText"
+      },
+      "parentId": "6954"
+    },
+    {
+      "nodeId": "6959",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "More drainage fields (2)"
+      },
+      "properties": [
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "6958"
+    },
+    {
+      "nodeId": "6972",
+      "ignored": false,
+      "role": {
+        "type": "internalRole",
+        "value": "LabelText"
+      },
+      "parentId": "6971"
+    },
+    {
+      "nodeId": "6380",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "textbox"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Air pressure drop (in_wc)"
+      },
+      "properties": [
+        {
+          "name": "readonly",
+          "value": {
+            "type": "boolean",
+            "value": false
+          }
+        },
+        {
+          "name": "required",
+          "value": {
+            "type": "boolean",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "6971",
+      "childIds": [
+        "6975"
+      ]
+    },
+    {
+      "nodeId": "6977",
+      "ignored": false,
+      "role": {
+        "type": "internalRole",
+        "value": "LabelText"
+      },
+      "parentId": "6976"
+    },
+    {
+      "nodeId": "6381",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "textbox"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Pressure drop rated at (cfm)"
+      },
+      "properties": [
+        {
+          "name": "readonly",
+          "value": {
+            "type": "boolean",
+            "value": false
+          }
+        },
+        {
+          "name": "required",
+          "value": {
+            "type": "boolean",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "6976",
+      "childIds": [
+        "6980"
+      ]
+    },
+    {
+      "nodeId": "6982",
+      "ignored": false,
+      "role": {
+        "type": "internalRole",
+        "value": "LabelText"
+      },
+      "parentId": "6981"
+    },
+    {
+      "nodeId": "6382",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "textbox"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Loss coefficient (C)"
+      },
+      "properties": [
+        {
+          "name": "readonly",
+          "value": {
+            "type": "boolean",
+            "value": false
+          }
+        },
+        {
+          "name": "required",
+          "value": {
+            "type": "boolean",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "6981",
+      "childIds": [
+        "6984"
+      ]
+    },
+    {
+      "nodeId": "6986",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "More mechanical fields (3)"
+      },
+      "properties": [
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "6985"
+    },
+    {
+      "nodeId": "6999",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "More structural fields (1)"
+      },
+      "properties": [
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "6998"
+    },
+    {
+      "nodeId": "7012",
+      "ignored": false,
+      "role": {
+        "type": "internalRole",
+        "value": "LabelText"
+      },
+      "parentId": "7011"
+    },
+    {
+      "nodeId": "6385",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "textbox"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Occupant diversity (D)"
+      },
+      "properties": [
+        {
+          "name": "readonly",
+          "value": {
+            "type": "boolean",
+            "value": false
+          }
+        },
+        {
+          "name": "required",
+          "value": {
+            "type": "boolean",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "7011",
+      "childIds": [
+        "7014"
+      ]
+    },
+    {
+      "nodeId": "7016",
+      "ignored": false,
+      "role": {
+        "type": "internalRole",
+        "value": "LabelText"
+      },
+      "parentId": "7015"
+    },
+    {
+      "nodeId": "6386",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "textbox"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Occupant diversity reason"
+      },
+      "properties": [
+        {
+          "name": "readonly",
+          "value": {
+            "type": "boolean",
+            "value": false
+          }
+        },
+        {
+          "name": "required",
+          "value": {
+            "type": "boolean",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "7015",
+      "childIds": [
+        "7018"
+      ]
+    },
+    {
+      "nodeId": "7024",
+      "ignored": false,
+      "role": {
+        "type": "internalRole",
+        "value": "LabelText"
+      },
+      "parentId": "7023"
+    },
+    {
+      "nodeId": "6387",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "textbox"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Switch leg / control zone"
+      },
+      "properties": [
+        {
+          "name": "readonly",
+          "value": {
+            "type": "boolean",
+            "value": false
+          }
+        },
+        {
+          "name": "required",
+          "value": {
+            "type": "boolean",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "7023",
+      "childIds": [
+        "7026"
+      ]
+    },
+    {
+      "nodeId": "7028",
+      "ignored": false,
+      "role": {
+        "type": "internalRole",
+        "value": "LabelText"
+      },
+      "parentId": "7027"
+    },
+    {
+      "nodeId": "6388",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "combobox"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Control wiring protocol"
+      },
+      "value": {
+        "type": "string",
+        "value": "Choose"
+      },
+      "properties": [
+        {
+          "name": "hasPopup",
+          "value": {
+            "type": "token",
+            "value": "listbox"
+          }
+        },
+        {
+          "name": "required",
+          "value": {
+            "type": "boolean",
+            "value": false
+          }
+        },
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "7027"
+    },
+    {
+      "nodeId": "7043",
+      "ignored": false,
+      "role": {
+        "type": "internalRole",
+        "value": "LabelText"
+      },
+      "parentId": "7042"
+    },
+    {
+      "nodeId": "6390",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "combobox"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Control emergency mode"
+      },
+      "value": {
+        "type": "string",
+        "value": "Choose"
+      },
+      "properties": [
+        {
+          "name": "hasPopup",
+          "value": {
+            "type": "token",
+            "value": "listbox"
+          }
+        },
+        {
+          "name": "required",
+          "value": {
+            "type": "boolean",
+            "value": false
+          }
+        },
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "7042"
+    },
+    {
+      "nodeId": "7060",
+      "ignored": false,
+      "role": {
+        "type": "internalRole",
+        "value": "LabelText"
+      },
+      "parentId": "7059"
+    },
+    {
+      "nodeId": "6392",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "textbox"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Serves"
+      },
+      "value": {
+        "type": "string",
+        "value": "102–105 and 201–203"
+      },
+      "properties": [
+        {
+          "name": "readonly",
+          "value": {
+            "type": "boolean",
+            "value": false
+          }
+        },
+        {
+          "name": "required",
+          "value": {
+            "type": "boolean",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "7059",
+      "childIds": [
+        "7062"
+      ]
+    },
+    {
+      "nodeId": "7065",
+      "ignored": false,
+      "role": {
+        "type": "internalRole",
+        "value": "LabelText"
+      },
+      "parentId": "7064"
+    },
+    {
+      "nodeId": "6393",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "textbox"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Location"
+      },
+      "value": {
+        "type": "string",
+        "value": "East Roof"
+      },
+      "properties": [
+        {
+          "name": "readonly",
+          "value": {
+            "type": "boolean",
+            "value": false
+          }
+        },
+        {
+          "name": "required",
+          "value": {
+            "type": "boolean",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "7064",
+      "childIds": [
+        "7067"
+      ]
+    },
+    {
+      "nodeId": "7285",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "6394"
+    },
+    {
+      "nodeId": "7301",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "paragraph"
+      },
+      "parentId": "7297"
+    },
+    {
+      "nodeId": "7309",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Change"
+      },
+      "parentId": "7297"
+    },
+    {
+      "nodeId": "7315",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "paragraph"
+      },
+      "parentId": "7311"
+    },
+    {
+      "nodeId": "7323",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Change"
+      },
+      "parentId": "7311"
+    },
+    {
+      "nodeId": "7329",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "paragraph"
+      },
+      "parentId": "7325"
+    },
+    {
+      "nodeId": "7337",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Change"
+      },
+      "parentId": "7325"
+    },
+    {
+      "nodeId": "7343",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "paragraph"
+      },
+      "parentId": "7339"
+    },
+    {
+      "nodeId": "7351",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Change"
+      },
+      "parentId": "7339"
+    },
+    {
+      "nodeId": "7357",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "paragraph"
+      },
+      "parentId": "7353"
+    },
+    {
+      "nodeId": "7365",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Change"
+      },
+      "parentId": "7353"
+    },
+    {
+      "nodeId": "7370",
+      "ignored": false,
+      "role": {
+        "type": "internalRole",
+        "value": "LabelText"
+      },
+      "parentId": "7369"
+    },
+    {
+      "nodeId": "6395",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "textbox"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Volts to ground"
+      },
+      "value": {
+        "type": "string",
+        "value": "120"
+      },
+      "properties": [
+        {
+          "name": "readonly",
+          "value": {
+            "type": "boolean",
+            "value": false
+          }
+        },
+        {
+          "name": "required",
+          "value": {
+            "type": "boolean",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "7369",
+      "childIds": [
+        "7372"
+      ]
+    },
+    {
+      "nodeId": "7375",
+      "ignored": false,
+      "role": {
+        "type": "internalRole",
+        "value": "LabelText"
+      },
+      "parentId": "7374"
+    },
+    {
+      "nodeId": "6396",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "combobox"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Condition"
+      },
+      "value": {
+        "type": "string",
+        "value": "1: nothing opposite"
+      },
+      "properties": [
+        {
+          "name": "hasPopup",
+          "value": {
+            "type": "token",
+            "value": "listbox"
+          }
+        },
+        {
+          "name": "required",
+          "value": {
+            "type": "boolean",
+            "value": false
+          }
+        },
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "7374",
+      "childIds": [
+        "7377"
+      ]
+    },
+    {
+      "nodeId": "7389",
+      "ignored": false,
+      "role": {
+        "type": "internalRole",
+        "value": "LabelText"
+      },
+      "parentId": "7388"
+    },
+    {
+      "nodeId": "6398",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "combobox"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "NEC edition"
+      },
+      "value": {
+        "type": "string",
+        "value": "NEC 2023"
+      },
+      "properties": [
+        {
+          "name": "hasPopup",
+          "value": {
+            "type": "token",
+            "value": "listbox"
+          }
+        },
+        {
+          "name": "required",
+          "value": {
+            "type": "boolean",
+            "value": false
+          }
+        },
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "7388",
+      "childIds": [
+        "7391"
+      ]
+    },
+    {
+      "nodeId": "7401",
+      "ignored": false,
+      "role": {
+        "type": "internalRole",
+        "value": "LabelText"
+      },
+      "parentId": "7400"
+    },
+    {
+      "nodeId": "6400",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "spinbutton"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Depth multiplier"
+      },
+      "value": {
+        "type": "number",
+        "value": 1
+      },
+      "properties": [
+        {
+          "name": "required",
+          "value": {
+            "type": "boolean",
+            "value": true
+          }
+        },
+        {
+          "name": "valuemin",
+          "value": {
+            "type": "number",
+            "value": 0
+          }
+        },
+        {
+          "name": "valuemax",
+          "value": {
+            "type": "number",
+            "value": 0
+          }
+        },
+        {
+          "name": "valuetext",
+          "value": {
+            "type": "string",
+            "value": "1"
+          }
+        }
+      ],
+      "parentId": "7400",
+      "childIds": [
+        "7403"
+      ]
+    },
+    {
+      "nodeId": "7405",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "paragraph"
+      },
+      "parentId": "7400"
+    },
+    {
+      "nodeId": "7410",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Set NEC 110.26 working space"
+      },
+      "parentId": "7409"
+    },
+    {
+      "nodeId": "6233",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "paragraph"
+      },
+      "parentId": "6231"
+    },
+    {
+      "nodeId": "6239",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "paragraph"
+      },
+      "parentId": "6237"
+    },
+    {
+      "nodeId": "6246",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "paragraph"
+      },
+      "parentId": "6244"
+    },
+    {
+      "nodeId": "6266",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "6167"
+    },
+    {
+      "nodeId": "7455",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "6404"
+    },
+    {
+      "nodeId": "7462",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "6406"
+    },
+    {
+      "nodeId": "7469",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "6408"
+    },
+    {
+      "nodeId": "6823",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "6373"
+    },
+    {
+      "nodeId": "6830",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "6374"
+    },
+    {
+      "nodeId": "6835",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "6375"
+    },
+    {
+      "nodeId": "6944",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Clear typed text"
+      },
+      "parentId": "6936"
+    },
+    {
+      "nodeId": "6975",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "6380"
+    },
+    {
+      "nodeId": "6980",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "6381"
+    },
+    {
+      "nodeId": "6984",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "6382"
+    },
+    {
+      "nodeId": "7014",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "6385"
+    },
+    {
+      "nodeId": "7018",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "6386"
+    },
+    {
+      "nodeId": "7026",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "6387"
+    },
+    {
+      "nodeId": "7062",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "6392"
+    },
+    {
+      "nodeId": "7067",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "6393"
+    },
+    {
+      "nodeId": "7372",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "6395"
+    },
+    {
+      "nodeId": "7377",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "6396"
+    },
+    {
+      "nodeId": "7391",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "6398"
+    },
+    {
+      "nodeId": "7403",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "6400"
+    }
+  ]
+}

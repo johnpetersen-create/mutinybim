@@ -113,6 +113,9 @@ export function isHomedPartParameter(homed: HomedPartParameter | null, p: Pick<P
   return homed !== null && homed.name === p.name && homed.label === p.label && homed.kind === p.kind && paramUnitBinding(parameterUnit(homed))?.unit === paramUnitBinding(parameterUnit(p))?.unit;
 }
 
+/** IFC text-backed scalar types supported on `IfcPropertySingleValue`. */
+export type TextMeasure = "IFCLABEL" | "IFCTEXT" | "IFCIDENTIFIER" | "IFCDATE" | "IFCDURATION";
+
 /** One value on its way to a property or quantity set. */
 export type PropertyInput =
   | {
@@ -124,7 +127,7 @@ export type PropertyInput =
       /** Written as an IfcPropertyBoundedValue with this value as its set point and no bounds, where the standard set defines a bounded value. */
       readonly bounded?: boolean;
     }
-  | { readonly kind: "text"; readonly name: string; readonly value: string }
+  | { readonly kind: "text"; readonly name: string; readonly value: string; readonly measure?: TextMeasure }
   | { readonly kind: "bool"; readonly name: string; readonly value: boolean }
   /** Written as an IfcPropertyEnumeratedValue: the values a standard set's enumeration names (`ConductorFunction`), as labels. */
   | { readonly kind: "enum"; readonly name: string; readonly values: readonly string[] };
@@ -231,6 +234,12 @@ function nominal(units: UnitSet, input: Exclude<PropertyInput, { readonly kind: 
     case "bool":
       return typed("IFCBOOLEAN", { bool: input.value });
     case "text":
+      if (input.measure === "IFCTEXT" || input.measure === "IFCDATE" || input.measure === "IFCDURATION") {
+        return typed(input.measure, str(input.value));
+      }
+      if (input.measure === "IFCIDENTIFIER") {
+        return input.value.length <= LABEL_MAX ? typed("IFCIDENTIFIER", str(input.value)) : typed("IFCTEXT", str(input.value));
+      }
       return input.value.length <= LABEL_MAX ? typed("IFCLABEL", str(input.value)) : typed("IFCTEXT", str(input.value));
   }
 }

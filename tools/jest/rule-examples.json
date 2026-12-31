@@ -116,10 +116,14 @@
   ],
   "packages/bim-lint/__tests__/constructability-ruleset.test.ts": [
     "ceiling-no-structure-above",
+    "floor-opening-no-edge-framing",
     "unsupported-run"
   ],
   "packages/bim-lint/__tests__/duplicate-footprint.test.ts": [
     "duplicate-footprint"
+  ],
+  "packages/bim-lint/__tests__/submittal-missing-2303.test.ts": [
+    "submittal-missing"
   ],
   "packages/bim-lint/__tests__/envelope-lint.test.ts": [
     "envelope-missing-space-height",
@@ -187,6 +191,9 @@
   "packages/bim-lint/__tests__/r4e-electrical-checks.test.ts": [
     "aic-below-available",
     "ocpd-ignitable-material"
+  ],
+  "packages/bim-lint/__tests__/label-outside-room.test.ts": [
+    "label-outside-room"
   ],
   "packages/bim-lint/__tests__/rules.test.ts": [
     "buried-equipment",
@@ -556,5 +563,8 @@
   ],
   "packages/bim-script/__tests__/serviceability-policy-context.test.ts": [
     "struct.beam_serviceability"
+  ],
+  "packages/bim-pack-architecture/__tests__/building-starters.test.ts": [
+    "starter-assumed-values"
   ]
 }

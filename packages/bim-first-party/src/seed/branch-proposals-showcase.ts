@@ -31,7 +31,7 @@ export function branchProposalsShowcaseCommands(): readonly Command[] {
       ownerId: sheetId,
       at: { x: 28, y: 26 },
       width: 300,
-      textSize: 3.9,
+      textSize: 3.55,
       paragraphs: [
         paragraph("BRANCH STATUS  /  SYNTHETIC AND NOT ISSUED", true),
         paragraph(""),
@@ -44,6 +44,7 @@ export function branchProposalsShowcaseCommands(): readonly Command[] {
         paragraph("6. On a model server without merge reviews, branches.proposeMerge is refused at the preview with the editor's advice: no proposal is claimed that no one could review. This demo server reviews merges."),
         paragraph("7. On hosted MutinyBIM a pull request stopped by merge conflicts names them. Its blocker lists the first element ids, and pullRequests.conflicts(ctx) (the model-pull-requests example, step \"conflicts\") reports each element with its kind and name and the conflicting fields. Fix them on the branch; its author or the owner then submits the latest revisions. G-708 step 4 shows the same conflict answer on this demo server."),
         paragraph("8. On hosted MutinyBIM with an IFC linked to Main, run documents.renderSheet on a plan sheet on Main and on an open proposal. Both pictures draw the same halftone underlay. A private copy leaves it out, and render_note says so."),
+        paragraph("9. Automatic review submissions (branch-review-rules example). Independent of unattended edits, a manager on Main can set source branch names or glob patterns with branches.setReviewRules so matching open development branches submit and update reviews automatically, keeping the same discussion, expiring outdated decisions and refreshing checks while approving or landing a merge stays separate."),
       ],
     },
   ];

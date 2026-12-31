@@ -65,6 +65,8 @@ export interface LocalHostOptions {
   readonly linkedSurfaces?: BimToolHost["linkedSurfaces"];
   /** Optional firm/project policy context provider for scripts (`ModelSlice.policy`). */
   readonly policyContext?: BimToolHost["policyContext"];
+  /** Optional bridge to an editor proposal review queue for `bim_run_script({ queue_in_editor: true })` (#2267). */
+  readonly queueEditorProposal?: BimToolHost["queueEditorProposal"];
   /** Figures scripts may place by name. The model server must bring their files (`InMemoryModelServerOptions.bringFiles`, or its own). */
   readonly figures?: OfferedFigures;
   /**
@@ -156,6 +158,11 @@ export function createLocalHost(options: LocalHostOptions): LocalHost {
     ...(options.readOnly ? { branchWriteRefusal: READ_ONLY_REFUSAL } : {}),
     ...(options.linkedSurfaces ? { linkedSurfaces: options.linkedSurfaces } : {}),
     ...(options.policyContext ? { policyContext: options.policyContext } : {}),
+    ...(options.readOnly
+      ? { queueEditorProposal: async () => ({ status: "refused" as const, reason: READ_ONLY_REFUSAL }) }
+      : options.queueEditorProposal
+        ? { queueEditorProposal: options.queueEditorProposal }
+        : {}),
     pointClouds: localPointClouds(options.pointClouds ?? demoPointCloudLinks(options.repoRoot)),
     dispose,
     ...(allowPrivateNotes

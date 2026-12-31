@@ -26,7 +26,9 @@ account in a private window and share the model with it to edit together.
 The sheet dialog offers [organization libraries](../../docs/guide/organization-library.md)
 to signed-in members. SQLite creates the tables on startup. For Supabase, apply
 `db/migrations/20261230160000_organization_library.sql` after the organization
-permissions migration and before deploying the web app. Only the server role
+permissions migration, then apply
+`db/migrations/20261231050000_organization_library_member_additions.sql`
+before deploying the web app to enable member additions. Only the server role
 can call the RPC. Include the database in private backups. Revisions hold the
 whole library item, including any inline pictures. Deleting an organization
 removes its library.
@@ -629,7 +631,7 @@ Each organization has its own settings. The owner always has full access.
 | Manage covers for published company showcases | No | No | No |
 
 Only the owner appoints, demotes or removes admins. Owners and admins manage
-other role assignments and the organization library. With removal enabled,
+other role assignments and can revise library items. All members can add new items. With removal enabled,
 admins can remove non-admins. Others with removal can remove ordinary members
 without extra permissions. Losing invitation rights cancels pending invitations
 sent by that person.

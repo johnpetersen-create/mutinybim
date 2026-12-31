@@ -158,7 +158,7 @@ export function textOffsetCommand(view: ViewElement, key: string, delta: { x: nu
   const nextDx = round(old.dx + delta.x)
   const nextDy = round(old.dy + delta.y)
   // Dragging back close to the default home clears custom offset & leader unless the user explicitly pinned `leader: true`.
-  if (old.leader !== true && Math.hypot(nextDx, nextDy) < 4) {
+  if (old.leader !== true && !old.freeEnd && Math.hypot(nextDx, nextDy) < 4) {
     if (!offsets[key]) return null
     delete offsets[key]
     return hintsCommand(view, { textOffsets: Object.keys(offsets).length > 0 ? offsets : undefined })
@@ -170,7 +170,7 @@ export function textOffsetCommand(view: ViewElement, key: string, delta: { x: nu
     dy: nextDy,
     ...(nextElbow ? { elbow: nextElbow } : {}),
   }
-  if (next.dx === 0 && next.dy === 0 && !next.elbow && !next.anchor && next.leader === undefined) delete offsets[key]
+  if (next.dx === 0 && next.dy === 0 && !next.elbow && !next.anchor && !next.freeEnd && next.leader === undefined) delete offsets[key]
   else offsets[key] = next
   return hintsCommand(view, { textOffsets: Object.keys(offsets).length > 0 ? offsets : undefined })
 }
@@ -191,31 +191,29 @@ export function textLeaderCommand(
     readonly leader?: boolean | null
     readonly elbow?: { readonly x: number; readonly y: number } | null
     readonly anchor?: { readonly x: number; readonly y: number } | null
+    readonly freeEnd?: { readonly x: number; readonly y: number } | null
   },
 ): Command | null {
   const offsets = { ...(view.props?.diagram?.hints?.textOffsets ?? {}) }
   const old = offsets[key] ?? { dx: 0, dy: 0 }
   const round = (v: number) => Math.round(v * 10) / 10
-  const next: { dx: number; dy: number; leader?: boolean; elbow?: { x: number; y: number }; anchor?: { x: number; y: number } } = {
-    dx: old.dx,
-    dy: old.dy,
-    ...(old.leader !== undefined ? { leader: old.leader } : {}),
-    ...(old.elbow ? { elbow: old.elbow } : {}),
-    ...(old.anchor ? { anchor: old.anchor } : {}),
-  }
+  const next: NonNullable<DiagramHints['textOffsets']>[string] = { ...old }
   if (patch.leader === null) delete next.leader
   else if (patch.leader !== undefined) {
     next.leader = patch.leader
     if (patch.leader === false) {
       delete next.elbow
       delete next.anchor
+      delete next.freeEnd
     }
   }
   if (patch.elbow === null) delete next.elbow
   else if (patch.elbow) next.elbow = { x: round(patch.elbow.x), y: round(patch.elbow.y) }
+  if (patch.freeEnd === null) delete next.freeEnd
+  else if (patch.freeEnd) next.freeEnd = { x: round(patch.freeEnd.x), y: round(patch.freeEnd.y) }
   if (patch.anchor === null) delete next.anchor
   else if (patch.anchor) next.anchor = { x: round(patch.anchor.x), y: round(patch.anchor.y) }
-  if (next.dx === 0 && next.dy === 0 && !next.elbow && !next.anchor && next.leader === undefined) delete offsets[key]
+  if (next.dx === 0 && next.dy === 0 && !next.elbow && !next.anchor && !next.freeEnd && next.leader === undefined) delete offsets[key]
   else offsets[key] = next
   return hintsCommand(view, { textOffsets: Object.keys(offsets).length > 0 ? offsets : undefined })
 }

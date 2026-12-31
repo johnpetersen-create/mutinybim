@@ -369,6 +369,8 @@ export function parseCadFile(bytes: Uint8Array, opts: ReadCadOptions = {}): Read
   let droppedTexts = 0;
   let skippedFillPaths = 0;
   let skippedStackedLabels = 0;
+  const tooDeepInserts = new Set<Insert>();
+  const blocklessInserts = new Set<Insert>();
 
   let minX = Infinity;
   let minY = Infinity;
@@ -637,6 +639,7 @@ export function parseCadFile(bytes: Uint8Array, opts: ReadCadOptions = {}): Read
       const block = ent.block;
       if (!block) {
         if (ent instanceof TableEntity) noteCoverage(ent, "table", "not-read");
+        else blocklessInserts.add(ent);
         return;
       }
       const before = segments2d.length + segments3d.length + texts.length;
@@ -672,6 +675,10 @@ export function parseCadFile(bytes: Uint8Array, opts: ReadCadOptions = {}): Read
       }
     } else if (ent instanceof TableEntity) {
       noteCoverage(ent, "table", "not-read");
+    } else if (ent instanceof Insert) {
+      if (!ent.block) blocklessInserts.add(ent);
+      // An empty block, such as an external drawing that wasn't opened, leaves nothing out.
+      else if (ent.block.entities.count > 0) tooDeepInserts.add(ent);
     }
   };
 
@@ -686,6 +693,8 @@ export function parseCadFile(bytes: Uint8Array, opts: ReadCadOptions = {}): Read
   }
   if (skippedFillPaths) warnings.push(`Skipped ${skippedFillPaths} solid fill ${skippedFillPaths === 1 ? "outline" : "outlines"}. Only closed polygons are supported. Check the source drawing.`);
   if (skippedStackedLabels) warnings.push(`Skipped ${skippedStackedLabels} ${skippedStackedLabels === 1 ? "label" : "labels"} with stacked text. Check fractions and tolerances in the source drawing.`);
+  if (tooDeepInserts.size) warnings.push(`Skipped ${tooDeepInserts.size} block ${tooDeepInserts.size === 1 ? "insert" : "inserts"} past the limit of 8 nested blocks, with everything inside. Check the source drawing for what is missing.`);
+  if (blocklessInserts.size) warnings.push(`Skipped ${blocklessInserts.size} block ${blocklessInserts.size === 1 ? "insert" : "inserts"} whose block could not be read. Check the source drawing for what is missing.`);
   if (droppedTexts > 0) {
     warnings.push(`CAD file exceeded ${maxTexts.toLocaleString("en-US")} text annotations; ${droppedTexts.toLocaleString("en-US")} remaining ${droppedTexts === 1 ? "text was" : "texts were"} truncated.`);
   }

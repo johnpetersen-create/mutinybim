@@ -123,6 +123,7 @@ const MIME_EXTENSIONS: Readonly<Record<string, string>> = {
   "image/vnd.dxf": ".dxf",
   "image/png": ".png",
   "application/zip": ".zip",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": ".xlsx",
 };
 
 function sanitizeFileName(raw: string, fallbackStem: string, mime: string): string {
@@ -380,6 +381,7 @@ export async function exportScriptRequests(
       ...(req.questions !== undefined ? { questions: req.questions } : {}),
       ...(req.findings !== undefined ? { findings: req.findings } : {}),
       ...(req.metrics !== undefined ? { metrics: req.metrics } : {}),
+      ...(req.metricsSeries !== undefined ? { series: req.metricsSeries } : {}),
       ...(req.metricSections !== undefined ? { sections: req.metricSections } : {}),
     },
   });

@@ -4,6 +4,7 @@ import {
   checklistForValidatedOptions, commissioningChecklistOptionsProblem, commissioningTargetText, commissioningProblem, storedCommissioningChecklistSchema,
   type CommissioningChecklist, type CommissioningTemplate,
 } from "../commissioning/checklist";
+import { commissioningMeasuredText, commissioningResultText } from "../commissioning/results";
 import type { PackRefusal } from "../packs/points";
 import type { ElementId, ModelState } from "../types";
 import type { CalcSheetBuildRequest, CalcSheetTemplateRow } from "./point";
@@ -87,6 +88,8 @@ export function commissioningChecklistSheetSpec(model: Pick<ModelState, "element
   const cx = checklistForValidatedOptions(model.elements, { templates: [input.template], ...(input.elements !== undefined ? { elements: input.elements } : {}) });
   const t = input.template;
   const c = cx.counts;
+  const rc = cx.resultCounts;
+  const hasResults = cx.rows.some((r) => r.result !== null);
   const notRead = [
     ...cx.problems.map((p) => [p.elementId, printable(p.message)]),
     ...cx.notPlaced.map((id) => [id, "not placed yet: not in the checklist"]),
@@ -97,25 +100,49 @@ export function commissioningChecklistSheetSpec(model: Pick<ModelState, "element
     const el = model.elements[id] as { readonly mark?: unknown } | undefined;
     return typeof el?.mark === "string" && el.mark.trim() !== "" ? el.mark.trim() : id;
   };
+  const conflicts = cx.rows.filter((r) => r.result?.passConflictsWithTolerance);
+  const resultSummary = hasResults
+    ? `; recorded: ${rc.passed} pass, ${rc.failed} fail, ${rc.notTested} not tested${rc.outOfTolerance > 0 ? `, ${rc.outOfTolerance} out of tolerance` : ""}${rc.passToleranceConflicts > 0 ? `, ${rc.passToleranceConflicts} pass/tolerance conflict${rc.passToleranceConflicts === 1 ? "" : "s"}` : ""}`
+    : "";
+  const checklistHeaders = hasResults
+    ? ["Equipment", "Step", "Design target", "Result / From"]
+    : ["Equipment", "Step", "Design target", "From"];
+  const checklistRows = cx.rows.length > 0
+    ? cx.rows.map((r) => [
+        name(r.mark, r.elementId),
+        printable(r.step.text),
+        commissioningTargetText(r),
+        hasResults && r.result ? printable(commissioningResultText(r.result)) : fromWords(r),
+      ])
+    : [["(none)", "No placed part matches the template.", "-", "-"]];
   return {
     template: COMMISSIONING_CHECKLIST_SHEET_ID,
     title: printable(`${t.label}: ${c.equipment} unit${c.equipment === 1 ? "" : "s"}, ${c.steps} step${c.steps === 1 ? "" : "s"}`),
-    inputs: [{ key: "steps", label: "Steps to check", unit: "1", bind: { from: "typed", value: c.steps }, basis: `${c.targetsRead} design targets read from the model, ${c.targetsMissing} missing, ${c.targetsUnconfirmed + c.targetsWithheld} not confirmed; ${c.skipped} step${c.skipped === 1 ? "" : "s"} dropped out` }],
+    inputs: [{ key: "steps", label: "Steps to check", unit: "1", bind: { from: "typed", value: c.steps }, basis: `${c.targetsRead} design targets read from the model, ${c.targetsMissing} missing, ${c.targetsUnconfirmed + c.targetsWithheld} not confirmed; ${c.skipped} step${c.skipped === 1 ? "" : "s"} dropped out${resultSummary}` }],
     lookups: [],
     steps: [],
     checks: [],
     citations: [
       { section: "Supplied template", note: `${printable(t.label)} (${t.id}), supplied with the block. Not any commissioning guideline's form.` },
-      { section: "Design targets, not results", note: "Each target is a value read from the model now. Results are recorded in the field; MISSING means the model holds no value to check against." },
+      { section: "Design targets and recorded results", note: "Each target is a value read live from the model. Recorded field measurements are compared against the current target and tolerance; MISSING means the model holds no value to check against." },
     ],
     sections: [
       {
         title: "Checklist",
-        headers: ["Equipment", "Step", "Design target", "From"],
-        rows: cx.rows.length > 0
-          ? cx.rows.map((r) => [name(r.mark, r.elementId), printable(r.step.text), commissioningTargetText(r), fromWords(r)])
-          : [["(none)", "No placed part matches the template.", "-", "-"]],
+        headers: checklistHeaders,
+        rows: checklistRows,
       },
+      ...(conflicts.length > 0 ? [{
+        title: "Tolerance conflicts",
+        headers: ["Equipment", "Step", "Target", "Measured", "Note"],
+        rows: conflicts.map((r) => [
+          name(r.mark, r.elementId),
+          printable(r.step.text),
+          commissioningTargetText(r),
+          commissioningMeasuredText(r.result),
+          printable(r.result?.comparisonNote ?? "recorded pass conflicts with out-of-tolerance measurement"),
+        ]),
+      }] : []),
       {
         title: "Steps that drop out",
         headers: ["Equipment", "Step", "Why"],

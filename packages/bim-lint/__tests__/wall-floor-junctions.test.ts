@@ -2,7 +2,7 @@
 /** @jest-environment node */
 import { asElementId, asRevision, lengthText, type ModelState, type SurfaceBinding, type Vec2 } from "@permitzip/bim-kernel";
 import { element, twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
-import { DEFAULT_LINT_CONFIG, LintEngine, lintEdit, type Finding } from "../src";
+import { DEFAULT_LINT_CONFIG, evaluateWallSlabContact, LintEngine, lintEdit, type Finding } from "../src";
 
 const FLOOR = "wall-floor-junction-clearance";
 const ROOF = "wall-junction-clearance";
@@ -260,5 +260,31 @@ describe("wall top clearance to an explicitly named overhead slab", () => {
     expect(restoredResult.new.filter(f => f.rule === TOP_SLAB)).toEqual([
       { rule: TOP_SLAB, ids: hit!.elementIds, sev: "warning", msg: hit!.message },
     ]);
+  });
+});
+
+describe("Issue #416: evaluateWallSlabContact lint evaluator", () => {
+  it("distinguishes explicit required contact spans from ordinary elevation bindings without false positives", () => {
+    const m = fixture({ outline: rectangle(-500, -500).map((p, i) => (i === 1 || i === 2 ? { x: 4500, y: p.y } : p)) });
+    const report = evaluateWallSlabContact(m.head, [
+      { wallId: "wall", slabId: "slab", span: "full", intent: "contact_required" },
+      { wallId: "wall", slabId: "slab", span: { startMm: 0, endMm: 4500 }, intent: "contact_required" },
+      { wallId: "wall", slabId: "slab", span: "full", intent: "elevation_only" },
+    ]);
+    expect(report.summary).toEqual({
+      total: 3, clear: 1, gap: 1, not_required: 1, not_verified: 0, complete: true, allClear: false,
+    });
+    expect(report.items[0]).toMatchObject({
+      status: "gap",
+      coverageRatio: 0.75,
+      unsupportedSpans: [{ kind: "beyond_edge", startMm: 4500, endMm: 6000, lengthMm: 1500, maxGapMm: 0 }],
+    });
+    expect(report.items[1]).toMatchObject({ status: "clear", coverageRatio: 1 });
+    expect(report.items[2]).toMatchObject({
+      status: "not_required",
+      intent: "elevation_only",
+      bindingKind: "named_elevation_binding",
+      coverageRatio: 0.75,
+    });
   });
 });

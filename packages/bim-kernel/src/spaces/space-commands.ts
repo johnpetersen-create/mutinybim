@@ -36,7 +36,7 @@ import { tableOccupants } from "./space-density";
 import { ALLOCATION_POLICY_LABELS } from "../requirements/policy";
 import { DEDICATED_SPACE_RULE, derivedZoneRule, resolveDerivedZone } from "./derived-zones";
 import { activePackSet } from "../packs/scope";
-import { ZONE_PURPOSE_POINT, type DrawingUnderlay, type OccupantsBasis, type ReferenceMeasurement, type Space, type SpaceBounds, type SpaceSeparator, type SpaceOrigin, type UnderlayCalibration, type UnderlayPlacement, type UnderlayVectorData, type Zone, type ZoneBounds, type ZonePurpose } from "./types";
+import { ZONE_PURPOSE_POINT, type DrawingUnderlay, type OccupantsBasis, type ReferenceDuplicateDecision, type ReferenceMeasurement, type ReferenceMeasurementRef, type Space, type SpaceBounds, type SpaceSeparator, type SpaceOrigin, type UnderlayCalibration, type UnderlayPlacement, type UnderlayVectorData, type Zone, type ZoneBounds, type ZonePurpose } from "./types";
 import "./boundaries/follow";
 import "./boundaries/open-findings";
 import { roomAt } from "./boundaries/room-at";
@@ -54,6 +54,14 @@ import { plannedForSpaces, plannedRoomGone, withPlannedSpace } from "../placemen
 import { isSpacesZone, KNOWN_ZONE_PURPOSES, withZoneSpaceIds, zoneBoundsOf, zoneBoundsWritable, zonePurposeWords, zoneSpaceIds, ZONE_BOUNDS_NOT_YET } from "./zone-bounds";
 import { calibrateReferenceRegionAxes, referenceRegionFor, referenceRegionScaleText, REFERENCE_REGION_MAX, REFERENCE_REGIONS_FEATURE, REFERENCE_STRETCHED_SCALE_FEATURE } from "./reference-measurement";
 import { measureReferenceArea, measureReferencePoints, referenceMeasurementStatus, REFERENCE_AREA_MAX_RINGS, REFERENCE_MEASUREMENT_MAX_POINTS, REFERENCE_MEASUREMENT_MAX_ROWS, REFERENCE_MEASUREMENTS_FEATURE, REFERENCE_AREA_DEDUCTIONS_FEATURE, REFERENCE_SOURCE_DIGEST } from "./reference-measurement";
+import {
+  canonicalReferencePair,
+  compareReferenceRefs,
+  detectReferenceMeasurementDuplicates,
+  REFERENCE_DUPLICATES_FEATURE,
+  REFERENCE_DUPLICATE_MAX_DECISIONS,
+  sameReferenceMeasurementRef,
+} from "./reference-duplicates";
 import { UNDERLAY_MAX_LAYERS, UNDERLAY_MAX_SEGMENTS, UNDERLAY_MAX_TEXTS, UNDERLAYS_CAD_3D_FEATURE } from "./underlay-plane";
 import { drawingKeySupersedesConflict, isValidIsoDate, supersedesLinkProblem, UNDERLAYS_REVISION_METADATA_FEATURE } from "./underlay-revisions";
 import { resolveUnderlayVectors, underlayHasVectorSource, underlayVectorsRecord, underlayVectorsRecordData, UNDERLAYS_VECTOR_RECORDS_FEATURE } from "./underlay-vectors";
@@ -419,6 +427,19 @@ export const spaceCommandSchemas = [
     type: z.literal("review_reference_measurement"), underlayId: id, measurementId: id,
     review: z.enum(["accepted", "omitted", "pending"]),
     observedDigest: sourceDigest.optional(), note: text(400).min(1),
+  }).strict(),
+  z.object({
+    /** Record or reopen a human decision for two overlapping reference measurements across different registered sheets. */
+    type: z.literal("decide_reference_duplicate"),
+    first: z.object({ underlayId: id, measurementId: id }).strict(),
+    second: z.object({ underlayId: id, measurementId: id }).strict(),
+    decision: z.enum(["count_primary", "exclude_duplicate", "keep_both", "reopen"]),
+    primary: z.object({ underlayId: id, measurementId: id }).strict().optional(),
+    excluded: z.object({ underlayId: id, measurementId: id }).strict().optional(),
+    reason: text(400).min(1),
+    decidedBy: text(120).min(1).optional(),
+    citation: text(200).min(1).optional(),
+    expectedBasisDigest: sourceDigest.optional(),
   }).strict(),
   z
     .object({
@@ -1814,6 +1835,142 @@ function reviewReferenceMeasurement(model: ModelState, c: Extract<SpaceDesignCom
   return done(e);
 }
 
+function decideReferenceDuplicate(model: ModelState, c: Extract<SpaceDesignCommand, { type: "decide_reference_duplicate" }>): ExecuteResult {
+  requireReferenceMeasurements();
+  if (!peerReadsServiceFeature(REFERENCE_DUPLICATES_FEATURE)) {
+    refuse("invalid_value", "This model server does not store cross-sheet duplicate decisions yet.");
+  }
+  const e = begin(model);
+  const rawFirst: ReferenceMeasurementRef = { underlayId: asElementId(c.first.underlayId), measurementId: c.first.measurementId };
+  const rawSecond: ReferenceMeasurementRef = { underlayId: asElementId(c.second.underlayId), measurementId: c.second.measurementId };
+  if (rawFirst.underlayId === rawSecond.underlayId) {
+    refuse("invalid_value", "Choose two measurements from different registered sheets.", [rawFirst.underlayId]);
+  }
+  const [a, b] = canonicalReferencePair(rawFirst, rawSecond);
+  const uA = current(e, a.underlayId, "drawing_underlay", "underlay");
+  const uB = current(e, b.underlayId, "drawing_underlay", "underlay");
+  requireVectorRecordsReadable(uA);
+  requireVectorRecordsReadable(uB);
+  const existingList = uA.referenceDuplicateDecisions ?? [];
+  const matchesPair = (d: ReferenceDuplicateDecision) =>
+    (sameReferenceMeasurementRef(d.a, a) && sameReferenceMeasurementRef(d.b, b)) ||
+    (sameReferenceMeasurementRef(d.a, b) && sameReferenceMeasurementRef(d.b, a));
+
+  if (c.decision === "reopen") {
+    if (c.primary !== undefined || c.excluded !== undefined) {
+      refuse("invalid_value", "Do not pass primary or excluded when reopening a duplicate decision.", [uA.id, uB.id]);
+    }
+    if (!existingList.some(matchesPair)) {
+      refuse("element_not_found", "There is no saved duplicate decision for this pair to reopen.", [uA.id, uB.id]);
+    }
+    const remaining = existingList.filter((d) => !matchesPair(d));
+    const { referenceDuplicateDecisions: _dropped, ...baseA } = uA;
+    put(e, remaining.length > 0 ? { ...baseA, referenceDuplicateDecisions: remaining } : baseA);
+    e.summary.push(`Reopened duplicate review for ${a.measurementId} and ${b.measurementId}. Model quantities didn't change`);
+    return done(e);
+  }
+
+  const rowA = uA.referenceMeasurements?.find((r) => r.id === a.measurementId);
+  if (!rowA) refuse("element_not_found", `Reference measurement "${a.measurementId}" is not on underlay "${uA.id}".`, [uA.id]);
+  const rowB = uB.referenceMeasurements?.find((r) => r.id === b.measurementId);
+  if (!rowB) refuse("element_not_found", `Reference measurement "${b.measurementId}" is not on underlay "${uB.id}".`, [uB.id]);
+
+  const toCanonicalSide = (ref: { readonly underlayId: string; readonly measurementId: string }): ReferenceMeasurementRef | null => {
+    const typed: ReferenceMeasurementRef = { underlayId: asElementId(ref.underlayId), measurementId: ref.measurementId };
+    if (sameReferenceMeasurementRef(typed, a)) return a;
+    if (sameReferenceMeasurementRef(typed, b)) return b;
+    return null;
+  };
+
+  let primary: ReferenceMeasurementRef | undefined;
+  let excluded: ReferenceMeasurementRef | undefined;
+  if (c.decision === "count_primary") {
+    if (!c.primary) refuse("invalid_value", 'Specify "primary" when decision is "count_primary".', [uA.id, uB.id]);
+    const p = toCanonicalSide(c.primary);
+    if (!p) refuse("invalid_value", '"primary" must be one of the two measurements in the pair.', [uA.id, uB.id]);
+    const other = sameReferenceMeasurementRef(p, a) ? b : a;
+    if (c.excluded) {
+      const ex = toCanonicalSide(c.excluded);
+      if (!ex || !sameReferenceMeasurementRef(ex, other)) {
+        refuse("invalid_value", '"excluded" must be the other measurement in the pair.', [uA.id, uB.id]);
+      }
+    }
+    primary = p;
+    excluded = other;
+  } else if (c.decision === "exclude_duplicate") {
+    if (!c.excluded) refuse("invalid_value", 'Specify "excluded" when decision is "exclude_duplicate".', [uA.id, uB.id]);
+    const ex = toCanonicalSide(c.excluded);
+    if (!ex) refuse("invalid_value", '"excluded" must be one of the two measurements in the pair.', [uA.id, uB.id]);
+    const other = sameReferenceMeasurementRef(ex, a) ? b : a;
+    if (c.primary) {
+      const p = toCanonicalSide(c.primary);
+      if (!p || !sameReferenceMeasurementRef(p, other)) {
+        refuse("invalid_value", '"primary" must be the other measurement in the pair.', [uA.id, uB.id]);
+      }
+    }
+    excluded = ex;
+    primary = other;
+  } else {
+    if (c.primary !== undefined || c.excluded !== undefined) {
+      refuse("invalid_value", 'Do not pass "primary" or "excluded" when decision is "keep_both".', [uA.id, uB.id]);
+    }
+  }
+
+  const report = detectReferenceMeasurementDuplicates(model.elements);
+  const pair = report.pairs.find(
+    (p) =>
+      p.first.underlayId === a.underlayId &&
+      p.first.measurementId === a.measurementId &&
+      p.second.underlayId === b.underlayId &&
+      p.second.measurementId === b.measurementId,
+  );
+  if (!pair) {
+    refuse(
+      "invalid_value",
+      "These two measurements do not currently overlap on registered coplanar sheets. Check that both sheets are calibrated on the same plane and neither measurement is stale, omitted, or inside an inset scale region.",
+      [uA.id, uB.id],
+    );
+  }
+  if (c.expectedBasisDigest !== undefined && c.expectedBasisDigest !== pair.basisDigest) {
+    refuse(
+      "invalid_value",
+      "The sheets' registration or measurement geometry changed since this overlap was reviewed. Refresh and decide on the current overlap.",
+      [uA.id, uB.id],
+    );
+  }
+
+  const nextDecision: ReferenceDuplicateDecision = {
+    a,
+    b,
+    decision: c.decision,
+    ...(primary ? { primary } : {}),
+    ...(excluded ? { excluded } : {}),
+    reason: c.reason,
+    ...(c.decidedBy ? { decidedBy: c.decidedBy } : {}),
+    ...(c.citation ? { citation: c.citation } : {}),
+    basisDigest: pair.basisDigest,
+  };
+  const prior = existingList.find(matchesPair);
+  if (prior && canonicalJson(prior) === canonicalJson(nextDecision)) {
+    refuse("invalid_value", "The duplicate decision hasn't changed", [uA.id, uB.id]);
+  }
+  if (!prior && existingList.length >= REFERENCE_DUPLICATE_MAX_DECISIONS) {
+    refuse("invalid_value", `This sheet already has the maximum of ${REFERENCE_DUPLICATE_MAX_DECISIONS} duplicate decisions.`, [uA.id]);
+  }
+  const updatedList = [...existingList.filter((d) => !matchesPair(d)), nextDecision].sort(
+    (x, y) => compareReferenceRefs(x.a, y.a) || compareReferenceRefs(x.b, y.b),
+  );
+  put(e, { ...uA, referenceDuplicateDecisions: updatedList });
+  if (c.decision === "keep_both") {
+    e.summary.push(`Kept both "${rowA.label}" and "${rowB.label}" as distinct measurements. Model quantities didn't change`);
+  } else {
+    const primaryLabel = sameReferenceMeasurementRef(primary, a) ? rowA.label : rowB.label;
+    const excludedLabel = sameReferenceMeasurementRef(excluded, a) ? rowA.label : rowB.label;
+    e.summary.push(`Kept "${primaryLabel}" and excluded duplicate "${excludedLabel}". Model quantities didn't change`);
+  }
+  return done(e);
+}
+
 // ---------------------------------------------------------------- ceilings from a stated height
 
 /** The id a ceiling made from a space's stated height gets (the space's nth outline after the first adds `:n`). */
@@ -1902,6 +2059,8 @@ export function executeSpaceDesignCommand(model: ModelState, command: SpaceDesig
         return recordReferenceMeasurement(model, command);
       case "review_reference_measurement":
         return reviewReferenceMeasurement(model, command);
+      case "decide_reference_duplicate":
+        return decideReferenceDuplicate(model, command);
       case "calibrate_reference_region":
         return calibrateReferenceRegion(model, command);
       case "make_ceiling_from_space_height":

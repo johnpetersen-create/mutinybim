@@ -4,6 +4,372 @@
 
 Copy and adapt a script to build, export or check a model.
 
+## Plate-and-frame liquid-to-liquid heat exchanger sizing (AHRI 400 / ASHRAE Ch. 44)
+
+Sizes a 500-ton waterside economizer (HX-1, 2.0 degF close approach) and a 1,200 MBH 30% propylene glycol snowmelt isolation heat exchanger (HX-2) using `mechanical.plateHeatExchanger`, records the thermal sizing basis in the Provenance Storybook, and places both live calculation blocks side-by-side onto sheet M-505 via `mechanical.plateHeatExchangerBlock` and `documents.placeCalcBlock`.
+
+Run it: `npm run example -- plate-heat-exchanger-sizing`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/plate-heat-exchanger-sizing.ts`](../../packages/bim-script/examples/plate-heat-exchanger-sizing.ts).
+
+```ts
+/**
+ * Plate-and-frame heat exchanger sizing (AHRI 400 / ASHRAE HVAC Systems &
+ * Equipment Ch. 44 / ASHRAE 90.1 §6.5.1.2): sizes both a 500-ton waterside
+ * economizer (HX-1, 2.0 °F close approach, open cooling tower condenser water
+ * vs closed chilled water) and a 1,200 MBH glycol snowmelt isolation heat
+ * exchanger (HX-2, 30% propylene glycol vs 180 °F HHW), records the thermal
+ * design basis in the Provenance Storybook, and places both live calculation
+ * sheet blocks side-by-side onto sheet M-505 with verified non-overlapping
+ * paper coordinates.
+ *
+ * Run: npm run example -- plate-heat-exchanger-sizing
+ */
+import { defineScript, documents, mechanical, units, type PlateHeatExchangerSpec } from "@permitzip/bim-script";
+
+const economizerSpec: PlateHeatExchangerSpec = {
+  application: "waterside_economizer",
+  mark: "HX-1",
+  basis: "500-ton waterside economizer per ASHRAE 90.1 §6.5.1.2 (2.0 degF approach, synthetic)",
+  dutyTons: 500,
+  hotFluid: "water",
+  hotEnteringTemp: units.of("temperature", 56, "degF"),
+  hotLeavingTemp: units.of("temperature", 44, "degF"),
+  coldFluid: "water",
+  coldEnteringTemp: units.of("temperature", 42, "degF"),
+  coldLeavingTemp: units.of("temperature", 54, "degF"),
+  hotFoulingRf: 0.0001,
+  coldFoulingRf: 0.00025,
+  surfaceMarginPct: 10,
+  effectiveAreaPerPlateSf: 6.0,
+};
+
+const glycolIsolationSpec: PlateHeatExchangerSpec = {
+  application: "hydronic_isolation",
+  mark: "HX-2",
+  basis: "1,200 MBH roof-loop snowmelt isolation HX with 30% propylene glycol (synthetic)",
+  dutyMbh: 1200,
+  hotFluid: "water",
+  hotEnteringTemp: units.of("temperature", 180, "degF"),
+  hotLeavingTemp: units.of("temperature", 150, "degF"),
+  coldFluid: "propylene_glycol",
+  coldGlycolPct: 30,
+  coldEnteringTemp: units.of("temperature", 110, "degF"),
+  coldLeavingTemp: units.of("temperature", 135, "degF"),
+  surfaceMarginPct: 10,
+  effectiveAreaPerPlateSf: 4.0,
+};
+
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["sheet", "drawing_item"], calc: ["mech.plate_heat_exchanger"] },
+  parameters: {
+    sheet: { type: "text", default: "M-505", label: "Sheet number" },
+  },
+  notes: {
+    publicNote:
+      "Size 500-ton waterside economizer (HX-1) and 1,200 MBH 30% propylene glycol isolation heat exchanger (HX-2) per AHRI 400 / ASHRAE Ch. 44 and place live calculation blocks on sheet M-505.",
+  },
+  run(ctx, params) {
+    ctx.label("Create AHRI 400 plate heat exchanger sizing sheet");
+    ctx.note({
+      publicNote:
+        "Evaluated HX-1 (500-ton waterside economizer, 2.0 degF approach) and HX-2 (1,200 MBH 30% propylene glycol isolation HX) per AHRI 400 / ASHRAE Ch. 44 and placed live calculation blocks on sheet M-505.",
+    });
+
+    const hx1Run = mechanical.plateHeatExchanger(ctx, economizerSpec);
+    const hx2Run = mechanical.plateHeatExchanger(ctx, glycolIsolationSpec);
+    if (!hx1Run.ok) throw new Error(`HX-1 calc failed: ${hx1Run.reason}`);
+    if (!hx2Run.ok) throw new Error(`HX-2 calc failed: ${hx2Run.reason}`);
+
+    ctx.decisions.record({
+      subject: { kind: "model" },
+      key: "plate_hx_thermal_basis",
+      value: "AHRI 400 / ASHRAE 90.1 §6.5.1.2 (2.0 degF economizer approach, +10% surface margin, <= 25 ft head loss)",
+      reasoning:
+        "Selected single-pass counterflow chevron plate-and-frame heat exchangers with AHRI 400 fouling allowances (0.00025 open condenser, 0.00010 closed hydronic), ASHRAE Ch. 31 glycol property derating on HX-2, and auto-sized Sch 40 nozzles <= 15 fps.",
+      publicNote: "Adopted AHRI 400 / ASHRAE Ch. 44 thermal and hydraulic sizing basis for HX-1 and HX-2.",
+      decidedBy: "mechanical_engineer",
+    });
+
+    const sheetNumber = String(params.sheet || "M-505");
+    const sheet = documents.sheet(ctx, {
+      number: sheetNumber,
+      name: "PLATE HEAT EXCHANGER SIZING (AHRI 400)",
+      discipline: "mechanical",
+    });
+
+    const hx1Block = mechanical.plateHeatExchangerBlock(economizerSpec);
+    const hx2Block = mechanical.plateHeatExchangerBlock(glycolIsolationSpec);
+
+    const hx1ItemId = documents.placeCalcBlock(ctx, sheet, hx1Block.template, { x: units.mm(25), y: units.mm(25) }, {
+      title: "HX-1 — 500-TON WATERSIDE ECONOMIZER (2.0 DEGF APPROACH)",
+      options: hx1Block.options,
+    });
+    const hx2ItemId = documents.placeCalcBlock(ctx, sheet, hx2Block.template, { x: units.mm(445), y: units.mm(25) }, {
+      title: "HX-2 — 1,200 MBH GLYCOL ISOLATION HX (30% PROPYLENE GLYCOL)",
+      options: hx2Block.options,
+    });
+
+    const layout = documents.inspectSheetLayout(ctx, sheet);
+    ctx.report("Plate heat exchanger sizing", {
+      sheetNumber,
+      hx1ItemId,
+      hx2ItemId,
+      hx1Values: Object.fromEntries(hx1Run.run.values.map((v) => [v.key, v.value])),
+      hx2Values: Object.fromEntries(hx2Run.run.values.map((v) => [v.key, v.value])),
+      layout: {
+        overlaps: layout.overlaps.length,
+        outOfBounds: layout.outOfBounds.length,
+        items: layout.items.length,
+      },
+    });
+  },
+});
+```
+
+## Cantilever and anchored sheet pile wall design (USACE EM 1110-2-2504)
+
+Designs a 12 ft cantilever retaining wall (SPW-1) in dry sand and an 18 ft anchored free-earth waterfront bulkhead (SPW-2) with 6 ft unbalanced water head using `civil.sheetPileWall`, records the geotechnical design basis in the Provenance Storybook, and places both live calculation blocks side-by-side onto sheet C-509 via `civil.sheetPileWallBlock` and `documents.placeCalcBlock`.
+
+Run it: `npm run example -- sheet-pile-wall-design`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/sheet-pile-wall-design.ts`](../../packages/bim-script/examples/sheet-pile-wall-design.ts).
+
+```ts
+/**
+ * Sheet pile wall design (USACE EM 1110-2-2504 / USS Steel Sheet Piling Design
+ * Manual): runs both a cantilever retaining wall (SPW-1) in dry medium-dense
+ * sand and an anchored free-earth waterfront bulkhead (SPW-2) with differential
+ * hydrostatic head, records the geotechnical design decision in the Provenance
+ * Storybook, and places both live calculation sheet blocks onto sheet C-509
+ * with verified non-overlapping paper coordinates.
+ *
+ * Run: npm run example -- sheet-pile-wall-design
+ */
+import { defineScript, civil, documents, units, type CivilSheetPileWallSpec } from "@permitzip/bim-script";
+
+const cantileverSpec: CivilSheetPileWallSpec = {
+  wallType: "cantilever",
+  retainedHeight: units.ft(12),
+  frictionAngleDeg: 32,
+  soilUnitWeightPcf: 120,
+  surchargePsf: 200,
+  passiveFs: 1.5,
+  embedmentIncreasePct: 30,
+  steelFyKsi: 50,
+  allowableStressFactor: 0.65,
+  mark: "SPW-1",
+  basis: "Geotechnical Report Borehole B-1 (dry medium-dense sand, synthetic)",
+};
+
+const anchoredSpec: CivilSheetPileWallSpec = {
+  wallType: "anchored_free_earth",
+  retainedHeight: units.ft(18),
+  anchorDepth: units.ft(4),
+  waterTableDepth: units.ft(5),
+  dredgeWaterDepth: units.ft(11),
+  frictionAngleDeg: 33,
+  soilUnitWeightPcf: 120,
+  saturatedUnitWeightPcf: 125,
+  surchargePsf: 250,
+  passiveFs: 1.5,
+  embedmentIncreasePct: 20,
+  steelFyKsi: 50,
+  allowableStressFactor: 0.65,
+  providedSection: "PZC26",
+  mark: "SPW-2",
+  basis: "Waterfront Bulkhead Geotechnical Basis (6 ft differential head, synthetic)",
+};
+
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["sheet", "drawing_item"], calc: ["civil.sheet_pile_wall"] },
+  parameters: {
+    sheet: { type: "text", default: "C-509", label: "Sheet number" },
+  },
+  notes: {
+    publicNote:
+      "Design cantilever (SPW-1) and anchored free-earth (SPW-2) steel sheet pile walls per USACE EM 1110-2-2504 and place live calculation blocks on sheet C-509.",
+  },
+  run(ctx, params) {
+    ctx.label("Create USACE EM 1110-2-2504 sheet pile wall calculation sheet");
+    ctx.note({
+      publicNote:
+        "Evaluated SPW-1 (12 ft cantilever wall) and SPW-2 (18 ft anchored free-earth bulkhead with 6 ft differential water head) per USACE EM 1110-2-2504 and placed live calculation blocks on sheet C-509.",
+    });
+
+    const spw1Run = civil.sheetPileWall(ctx, cantileverSpec);
+    const spw2Run = civil.sheetPileWall(ctx, anchoredSpec);
+    if (!spw1Run.ok) throw new Error(`SPW-1 calc failed: ${spw1Run.reason}`);
+    if (!spw2Run.ok) throw new Error(`SPW-2 calc failed: ${spw2Run.reason}`);
+
+    ctx.decisions.record({
+      subject: { kind: "model" },
+      key: "sheet_pile_design_basis",
+      value: "USACE EM 1110-2-2504 (FS_p = 1.5, Fb = 0.65 Fy, A572 Gr. 50)",
+      reasoning:
+        "Cantilever SPW-1 auto-selected lightest compliant PZC section with +30% embedment; anchored SPW-2 verified PZC26 under 6 ft unbalanced hydrostatic head with +20% embedment and 1.25T tie-rod design tension.",
+      publicNote: "Adopted USACE EM 1110-2-2504 factored passive and allowable bending stress basis for SPW-1 and SPW-2.",
+      decidedBy: "civil_engineer",
+    });
+
+    const sheetNumber = String(params.sheet || "C-509");
+    const sheet = documents.sheet(ctx, {
+      number: sheetNumber,
+      name: "SHEET PILE WALL DESIGN (USACE EM 1110-2-2504)",
+      discipline: "civil",
+    });
+
+    const spw1Block = civil.sheetPileWallBlock(cantileverSpec);
+    const spw2Block = civil.sheetPileWallBlock(anchoredSpec);
+
+    const spw1ItemId = documents.placeCalcBlock(ctx, sheet, spw1Block.template, { x: units.mm(25), y: units.mm(25) }, {
+      title: "SPW-1 — CANTILEVER SHEET PILE WALL (H = 12 FT)",
+      options: spw1Block.options,
+    });
+    const spw2ItemId = documents.placeCalcBlock(ctx, sheet, spw2Block.template, { x: units.mm(445), y: units.mm(25) }, {
+      title: "SPW-2 — ANCHORED FREE-EARTH BULKHEAD (H = 18 FT)",
+      options: spw2Block.options,
+    });
+
+    const layout = documents.inspectSheetLayout(ctx, sheet);
+    ctx.report("Sheet pile wall design", {
+      sheetNumber,
+      spw1ItemId,
+      spw2ItemId,
+      spw1Values: Object.fromEntries(spw1Run.run.values.map((v) => [v.key, v.value])),
+      spw2Values: Object.fromEntries(spw2Run.run.values.map((v) => [v.key, v.value])),
+      layout: {
+        overlaps: layout.overlaps.length,
+        outOfBounds: layout.outOfBounds.length,
+        items: layout.items.length,
+      },
+    });
+  },
+});
+```
+
+## Propose and stage cited schedule headings and legend from a vector PDF
+
+Links a synthetic vector PDF schedule and legend page, reads a deterministic proposal of schedule column headings and legend entries with exact PDF page citations via `documents.proposeCitedPdfHeadings`, and stages both native static tables onto sheet G-234 as one atomic reviewable edit via `documents.applyCitedPdfHeadings`.
+
+Run it: `npm run example -- cited-pdf-schedule-legend`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/cited-pdf-schedule-legend.ts`](../../packages/bim-script/examples/cited-pdf-schedule-legend.ts).
+
+```ts
+/**
+ * Propose schedule column headings and a symbol legend from a cited linked vector PDF page,
+ * review the proposal and source citations, then stage both the cited schedule table and
+ * cited legend table (and place them on a sheet) as one atomic reviewable edit.
+ */
+import { defineScript, building, documents, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["drawing_underlay", "sheet", "view"] },
+  parameters: {},
+  run(ctx) {
+    ctx.label("Propose and stage cited PDF schedule headings and legend");
+    ctx.note({
+      publicNote:
+        "Linked a synthetic vector PDF schedule and legend page, proposed cited schedule headings and legend entries, and staged both native static tables onto sheet G-234 as one atomic edit.",
+    });
+
+    const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    const pdf = documents.linkCad(ctx, {
+      id: "pdf-cited-m601",
+      name: "M-601-Schedules.pdf",
+      format: "pdf",
+      page: 2,
+      paperScale: "1:50",
+      host: { kind: "level", level },
+      vectors: {
+        layers: [{ name: "TEXT" }, { name: "GRID" }],
+        segments: [
+          // Schedule header bottom rule and vertical column dividers
+          { x1: 35, y1: 448, x2: 530, y2: 448, layer: "GRID" },
+          { x1: 110, y1: 448, x2: 110, y2: 486, layer: "GRID" },
+          { x1: 270, y1: 448, x2: 270, y2: 486, layer: "GRID" },
+          { x1: 390, y1: 448, x2: 390, y2: 486, layer: "GRID" },
+        ],
+        texts: [
+          // Schedule title + header band + sample body row
+          { x: 40, y: 500, text: "EQUIPMENT SCHEDULE", height: 12, layer: "TEXT" },
+          { x: 42, y: 468, text: "MARK", height: 9, layer: "TEXT" },
+          { x: 118, y: 468, text: "DESCRIPTION", height: 9, layer: "TEXT" },
+          { x: 278, y: 468, text: "CAPACITY", height: 9, layer: "TEXT" },
+          { x: 398, y: 468, text: "NOTES", height: 9, layer: "TEXT" },
+          { x: 42, y: 432, text: "EQ-1", height: 8, layer: "TEXT" },
+          { x: 118, y: 432, text: "Primary Unit", height: 8, layer: "TEXT" },
+          { x: 278, y: 432, text: "100", height: 8, layer: "TEXT" },
+          { x: 398, y: 432, text: "Roof mounted", height: 8, layer: "TEXT" },
+          // Legend block below the schedule
+          { x: 40, y: 260, text: "SYMBOL LEGEND", height: 11, layer: "TEXT" },
+          { x: 40, y: 238, text: "CODE", height: 8, layer: "TEXT" },
+          { x: 120, y: 238, text: "DESCRIPTION", height: 8, layer: "TEXT" },
+          { x: 40, y: 218, text: "SD", height: 8, layer: "TEXT" },
+          { x: 120, y: 218, text: "Supply Diffuser", height: 8, layer: "TEXT" },
+          { x: 40, y: 198, text: "RG", height: 8, layer: "TEXT" },
+          { x: 120, y: 198, text: "Return Grille", height: 8, layer: "TEXT" },
+          { x: 40, y: 178, text: "EF — Exhaust Fan", height: 8, layer: "TEXT" },
+        ],
+      },
+    });
+
+    const scheduleRegion = { minX: 35, minY: 420, maxX: 530, maxY: 515 };
+    const legendRegion = { minX: 35, minY: 165, maxX: 360, maxY: 275 };
+
+    // 1. Read-only proposal with exact page citations and coordinates.
+    const proposal = documents.proposeCitedPdfHeadings(ctx, {
+      underlayId: pdf,
+      scheduleRegion,
+      legendRegion,
+    });
+    if (proposal.status !== "proposed") {
+      ctx.report("Proposal unavailable", proposal);
+      return;
+    }
+
+    // 2. Stage both the cited schedule table and cited legend onto a sheet as one atomic edit.
+    const sheet = documents.sheet(ctx, {
+      id: "sheet-g234",
+      number: "G-234",
+      name: "CITED PDF SCHEDULE & LEGEND",
+      discipline: "general",
+    });
+
+    const staged = documents.applyCitedPdfHeadings(ctx, {
+      underlayId: pdf,
+      scheduleRegion,
+      legendRegion,
+      schedule: {
+        id: "sched-cited-m601",
+        name: "CITED EQUIPMENT SCHEDULE (P.2)",
+        graphics: { border: "box", headerFill: "light" },
+      },
+      legend: {
+        id: "legend-cited-m601",
+        name: "CITED SYMBOL LEGEND (P.2)",
+        includeCitationColumn: true,
+        graphics: { border: "box", headerFill: "light", zebraStripe: true },
+      },
+      sheet,
+      scheduleAt: { x: units.mm(240), y: units.mm(140) },
+      legendAt: { x: units.mm(240), y: units.mm(300) },
+    });
+
+    ctx.report("Cited PDF proposal", {
+      summary: proposal.summary,
+      citation: proposal.citation,
+      headings: proposal.schedule.headings.map((h) => ({ key: h.key, label: h.label, confidence: h.confidence })),
+      legendEntries: proposal.legend.entries.map((e) => ({ code: e.code, description: e.description })),
+      staged: {
+        scheduleViewId: staged.scheduleViewId,
+        legendViewId: staged.legendViewId,
+        scheduleHeadingCount: staged.scheduleHeadingCount,
+        legendEntryCount: staged.legendEntryCount,
+      },
+    });
+  },
+});
+```
+
 ## Firm and project rule settings per stage (author, review, issue)
 
 Sets firm stage severity floors (review: warning, issue: error) on labels-collide-on-sheet and requireAvailable: true on no-host, shows project attempts to lower a firm floor or clear requireAvailable refused in plain words, raises a project stage floor cleanly, and runs checks at review vs issue stage.
@@ -845,7 +1211,7 @@ export default defineScript({
 
 ## Review a coupled room study before running the solvers
 
-Prepare a read-only EnergyPlus and OpenFOAM two-way coupling request. Check the native box mesh and proposed interval budget. The trusted host must verify the thermal case and get approval before computing. No solver runs here.
+Prepare a read-only EnergyPlus and OpenFOAM two-way coupling request. Set withTerminals to request balanced supply, return or exhaust in the host case. The host verifies the mesh and needs human approval to run either solver.
 
 Run it: `npm run example -- room-exchange --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/room-exchange.ts`](../../packages/bim-script/examples/room-exchange.ts).
 
@@ -859,19 +1225,20 @@ export default defineScript({
   reads: { all: true },
   parameters: {
     spaceId: { type: "text", label: "Space ID", default: "sp-217" },
+    withTerminals: { type: "boolean", label: "Use the approved case's air terminals", default: false },
     caseId: { type: "text", label: "Host thermal case ID", default: "example-only" },
     maxCellM: { type: "number", label: "Maximum cell width (m)", default: 0.5 },
     start: { type: "number", label: "First zone interval (zero based)", default: 0 },
     intervals: { type: "number", label: "Intervals", default: 2 },
     substeps: { type: "number", label: "Air steps per interval", default: 600 },
   },
-  run(ctx, { spaceId, caseId, maxCellM, start, intervals, substeps }) {
+  run(ctx, { spaceId, caseId, maxCellM, start, intervals, substeps, withTerminals }) {
     if (!ctx.model.find(spaceId)) {
       ctx.report("Input", "Select a sealed rectangular space in the active model and supply its host thermal case ID.");
       return;
     }
     ctx.report("Review the exchange before running", thermal.planRoomExchange(ctx, {
-      spaceId, caseId, maxCellM, start, intervals, substeps,
+      spaceId, caseId, maxCellM, start, intervals, substeps, withTerminals,
     }));
   },
 });
@@ -8340,7 +8707,7 @@ export default defineScript({
 
 ## Plumbing venting check
 
-Lays out a lavatory with a dry vent, a water closet and a floor drain on a wet-vented 3 in. branch, then runs the plumbing venting rules by name (checks.rules, onlyRules) and reports trap to vent, wet vent, dry vent and air admittance valve findings with their IPC clauses.
+Lays out a lavatory with a dry vent, a water closet and a floor drain on a wet-vented 3 in. branch, then runs the plumbing venting rules by name (checks.rules, onlyRules) and reports trap to vent, wet vent, dry vent and air admittance valve findings with their IPC clauses. Set capVent to see a capped vent reported: no air reaches the three traps that rely on it.
 
 Run it: `npm run example -- plumbing-venting-check`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/plumbing-venting-check.ts`](../../packages/bim-script/examples/plumbing-venting-check.ts).
 
@@ -8356,6 +8723,11 @@ Run it: `npm run example -- plumbing-venting-check`, or paste it to an assistant
 // reports a vent pipe that ends open below the roof modeled over it. A linked model's roof counts too:
 // the check takes the highest roof over the vent. Where only the linked roof's bounds were read, it asks
 // for a look by hand, and it says when linked models were not fully read.
+//
+// With no roof modeled there, a building level above the open end is enough for the same rule to report it.
+//
+// Set `capVent` and the vent ends in a cap: no air reaches the lavatory, nor the two fixtures its drain
+// wet vents, and `unvented-fixture-trap` reports that one vent as an error that names all three.
 //
 // `checks.rules` lists the rule ids; `onlyRules` runs those rules and no others, so the check
 // costs what the venting rules cost, on a model of any size.
@@ -8373,8 +8745,9 @@ export default defineScript({
   parameters: {
     floorDrainArm: { type: "quantity", kind: "length", unit: "ft", label: "Floor drain to the wet-vented branch", default: ft(6), min: ft(2), max: ft(20) },
     ventTop: { type: "quantity", kind: "length", unit: "ft", label: "Top of the lavatory's vent above the floor", default: ft(12), min: ft(8), max: ft(14) },
+    capVent: { type: "boolean", label: "Cap the lavatory's vent (the check then reports it)", default: false },
   },
-  run(ctx, { floorDrainArm, ventTop }) {
+  run(ctx, { floorDrainArm, ventTop, capVent }) {
     const level = building.level(ctx, { name: "Level 1", elevation: ft(0) });
     // Well clear of the Showcase building, on its own systems.
     const X = 200000;
@@ -8398,7 +8771,7 @@ export default defineScript({
     // well over 6 in. above its rim (IPC 905.4), then across and up to an open end above the roof over it. No roof terminal is specified.
     building.roof(ctx, { id: "venting-check-roof", level, points: [at(2, -8), at(7, -8), at(7, -3), at(2, -3)], form: "flat", baseOffset: ft(10) });
     const riser = (yMm: number, height: number) => ({ x: units.mm(units.in_(at(4, -3).x, "mm") - 55), y: units.mm(units.in_(at(4, -3).y, "mm") + yMm), height: ft(height) });
-    routes.along(ctx, { id: "venting-check-lav-vent", level, domain: "pipe", size: routes.pipe(inch(1.5), "pvc"), system: vent, height: ft(7), from: routes.atConnector(lav.id, "v"), points: [riser(205, 7), riser(205 - 914, 7), riser(205 - 914, units.in_(ventTop, "ft"))] });
+    routes.along(ctx, { id: "venting-check-lav-vent", level, domain: "pipe", size: routes.pipe(inch(1.5), "pvc"), system: vent, height: ft(7), from: routes.atConnector(lav.id, "v"), capEnd: capVent, points: [riser(205, 7), riser(205 - 914, 7), riser(205 - 914, units.in_(ventTop, "ft"))] });
 
     // The venting rules by name, and what each one checks.
     const rules = checks.rules(ctx, { search: "IPC 9" }).filter((rule) => rule.pack === "systems" && rule.scope === "system");
@@ -8749,6 +9122,566 @@ export default defineScript({
     const done = s.finish();
     ctx.report("Rules", done.rules.map((r) => ({ rule: r.id, from: r.source, value: r.text, set: r.set, ...(r.overridden ? { overridden: true } : {}) })));
     ctx.report("Rule trace", done.trace.map((t) => ({ element: t.elementId, field: t.field, value: t.text, from: t.from, basis: t.basis.maturity })));
+  },
+});
+```
+
+## Housing unit starter with a rule trace
+
+Builds a repeatable 1-bedroom housing unit (entry foyer, living/kitchen, bedroom, and bath) with perimeter and partition walls, doors, exterior windows, floor slab, ceiling, and rooms traced from walls using building.spaceUses citations and a sourced rule table (firm, code, rule_of_thumb, or person-given overrides). Auto-clears existing geometry when run on a populated model. Stamps every traced field under architecture.starter_trace so starters.read, starters.unconfirmedValues, and the opt-in starter-assumed-values lint rule audit defaults before issue.
+
+Run it: `npm run example -- housing-unit-starter`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/housing-unit-starter.ts`](../../packages/bim-script/examples/housing-unit-starter.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * A housing unit starter: a repeatable one-bedroom apartment (entry foyer,
+ * living/kitchen, bedroom, and bath) built from a rule table and the values
+ * the person gives, with a trace of which one set each value it wrote.
+ *
+ * Each rule has an id, a value and a source: the firm's standard (`firm`), a
+ * code (`code`, with a citation from `building.spaceUses`) or a rule of thumb
+ * (`rule_of_thumb`). A value the person gives for a rule's id always wins over
+ * the rule; leave a quantity at 0 to use the rule. The firm values and rules of
+ * thumb below are illustrative demo values, not any firm's standard, and
+ * nothing here claims code compliance or professional design review.
+ *
+ * Every traced dimension and space use (wall lengths, heights and thicknesses,
+ * floor slab thickness, ceiling height, door and window sizes, entry space use)
+ * is recorded with `s.set`. `s.finish()` verifies each value against the model
+ * and stamps each element under `architecture.starter_trace`, so
+ * `starters.read`, `starters.unconfirmedValues`, the opt-in
+ * `starter-assumed-values` lint rule, and the live rule trace schedule read it
+ * back and track later edits.
+ *
+ * Ids are stable (`<prefix>-…`), so running twice with the same inputs on an
+ * empty model produces the same model. When run on an existing model such as
+ * Showcase with origin left at (0, 0), the unit places clear of existing
+ * geometry.
+ *
+ * Run it: paste it to an assistant connected to the MutinyBIM tool server
+ * ("run this script"), or `npm run example -- housing-unit-starter`.
+ */
+import { building, defineScript, starters, units } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const inch = units.in;
+type Length = ReturnType<typeof ft>;
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["wall", "space"] },
+  parameters: {
+    livingWidth: { type: "quantity", kind: "length", unit: "ft", label: "Living/entry bay width (0 uses the firm's rule)", min: 0, default: 0 },
+    bedroomWidth: { type: "quantity", kind: "length", unit: "ft", label: "Bedroom/bath bay width (0 uses the firm's rule)", min: 0, default: 0 },
+    livingDepth: { type: "quantity", kind: "length", unit: "ft", label: "Living/bedroom depth (0 uses the firm's rule)", min: 0, default: 0 },
+    entryDepth: { type: "quantity", kind: "length", unit: "ft", label: "Entry/bath band depth (0 uses the firm's rule)", min: 0, default: 0 },
+    ceilingHeight: { type: "quantity", kind: "length", unit: "ft", label: "Ceiling height (0 uses the firm's rule)", min: 0, default: 0 },
+    originX: { type: "quantity", kind: "length", unit: "ft", label: "Corner east (0 auto-clears existing geometry)", default: 0 },
+    originY: { type: "quantity", kind: "length", unit: "ft", label: "Corner north (0 auto-clears existing geometry)", default: 0 },
+    prefix: { type: "text", label: "Id prefix", maxLength: 40, default: "hu" },
+    rooms: { type: "boolean", label: "Trace living/kitchen, bedroom, bath, and entry rooms from walls", default: true },
+  },
+  run(ctx, p) {
+    ctx.label("Housing unit starter: repeatable 1-bedroom unit with walls, openings, floor, ceiling, rooms, and rule trace");
+    ctx.note({ publicNote: "Lay out a repeatable 1-bedroom housing unit from a sourced rule table with person overrides and stamp every traced field." });
+
+    const spaceUses = building.spaceUses(ctx);
+    const corridorUse = spaceUses.find((u) => u.id === "corridor");
+    const corridorCite = corridorUse?.ventilationCite ?? "IMC 2021 Table 403.3.1.1 (not verified)";
+    const dwellingUse = spaceUses.find((u) => u.id === "dwelling_unit");
+
+    const rules = starters.rules([
+      { id: "bedroom.width", value: ft(12), source: "firm", label: "Bedroom and bath bay width" },
+      { id: "living.width", value: ft(16), source: "firm", label: "Living/kitchen and entry bay width" },
+      { id: "living.depth", value: ft(16), source: "firm", label: "Living/kitchen and bedroom depth" },
+      { id: "entry.depth", value: ft(8), source: "firm", label: "Entry and bath band depth" },
+      { id: "unit.wall_height", value: ft(10), source: "firm", label: "Floor-to-deck wall height" },
+      { id: "unit.ceiling_height", value: ft(9), source: "firm", label: "Finished ceiling height" },
+      { id: "wall.thickness", value: inch(8), source: "firm", label: "Exterior and demising wall thickness" },
+      { id: "partition.thickness", value: inch(5), source: "rule_of_thumb", label: "Interior partition thickness" },
+      { id: "slab.thickness", value: inch(6), source: "rule_of_thumb", label: "Floor slab thickness" },
+      { id: "entry.door_width", value: ft(3), source: "firm", label: "Unit entry door width" },
+      { id: "entry.door_height", value: ft(7), source: "rule_of_thumb", label: "Unit entry door height" },
+      { id: "interior.door_width", value: inch(32), source: "rule_of_thumb", label: "Interior door width" },
+      { id: "interior.door_height", value: inch(80), source: "rule_of_thumb", label: "Interior door height" },
+      { id: "window.width", value: ft(4), source: "rule_of_thumb", label: "Exterior daylight window width" },
+      { id: "window.height", value: ft(5), source: "rule_of_thumb", label: "Exterior daylight window height" },
+      { id: "window.sill", value: ft(3), source: "rule_of_thumb", label: "Exterior window sill height" },
+      { id: "entry.use", value: "corridor", source: "code", cite: corridorCite, label: "Entry circulation use from building.spaceUses" },
+    ]);
+
+    const givenLength = (m: Length) => (m.value > 0 ? m : undefined);
+    const s = starters.begin(ctx, {
+      starter: "housing_unit",
+      rules,
+      given: {
+        "living.width": givenLength(p.livingWidth),
+        "bedroom.width": givenLength(p.bedroomWidth),
+        "living.depth": givenLength(p.livingDepth),
+        "entry.depth": givenLength(p.entryDepth),
+        "unit.ceiling_height": givenLength(p.ceilingHeight),
+      },
+    });
+
+    const len = (key: string) => s.value(key) as Length;
+    const mm = (key: string) => units.in_(len(key), "mm");
+    const hasExisting = ctx.model.ofKind("wall").length > 0 || ctx.model.ofKind("space").length > 0;
+    const autoClear = hasExisting && p.originX.value === 0 && p.originY.value === 0;
+    const x0 = units.in_(autoClear ? ft(-1600) : p.originX, "mm");
+    const y0 = units.in_(autoClear ? ft(-1600) : p.originY, "mm");
+    const at = (x: number, y: number) => ({ x: units.mm(x0 + x), y: units.mm(y0 + y) });
+    const id = (what: string) => `${p.prefix}-${what}`;
+    const tag = p.prefix.toUpperCase();
+
+    const wBed = mm("bedroom.width");
+    const wLiv = mm("living.width");
+    const dLiv = mm("living.depth");
+    const dEnt = mm("entry.depth");
+    const W = wBed + wLiv;
+    const D = dEnt + dLiv;
+
+    const minBedW = Math.max(mm("window.width") + 1200, units.in_(ft(8), "mm"));
+    if (wBed < minBedW) throw new Error(`Increase bedroomWidth to at least ${minBedW.toFixed(0)} mm to fit the bedroom window and bath.`);
+    const minLivW = Math.max(2 * mm("window.width") + 1800, mm("entry.door_width") + 1200, units.in_(ft(10), "mm"));
+    if (wLiv < minLivW) throw new Error(`Increase livingWidth to at least ${minLivW.toFixed(0)} mm to fit the living windows and entry door.`);
+    const minLivD = Math.max(mm("interior.door_width") + 1200, units.in_(ft(10), "mm"));
+    if (dLiv < minLivD) throw new Error(`Increase livingDepth to at least ${minLivD.toFixed(0)} mm to fit the bedroom and living rooms.`);
+    const minEntD = Math.max(mm("interior.door_width") + 900, units.in_(ft(6), "mm"));
+    if (dEnt < minEntD) throw new Error(`Increase entryDepth to at least ${minEntD.toFixed(0)} mm to fit the bath and entry doors.`);
+    const minWallH = Math.max(mm("unit.ceiling_height"), mm("entry.door_height"), mm("window.sill") + mm("window.height"));
+    if (mm("unit.wall_height") < minWallH) {
+      throw new Error(`unit.wall_height (${mm("unit.wall_height").toFixed(0)} mm) is lower than the ceiling or openings (${minWallH.toFixed(0)} mm). Lower ceilingHeight or raise the wall height rule.`);
+    }
+
+    const levels = ctx.model.levels();
+    const level = (levels.find((l) => l.name === "Level 1") ?? levels[0])?.id ?? building.level(ctx, { id: id("level-1"), name: "Level 1", elevation: ft(0) });
+
+    // Column/bay grids carrying the prefix so labels remain unique across models.
+    for (const [n, x] of [["1", 0], ["2", wBed], ["3", W]] as const) {
+      building.grid(ctx, { level, from: at(x, -1800), to: at(x, D + 1800), label: `${tag}-${n}`, id: id(`grid-${n}`) });
+    }
+    for (const [n, y] of [["A", 0], ["B", dEnt], ["C", D]] as const) {
+      building.grid(ctx, { level, from: at(-1800, y), to: at(W + 1800, y), label: `${tag}-${n}`, id: id(`grid-${n}`) });
+    }
+
+    // Floor slab covering the unit footprint.
+    const floorId = building.floor(ctx, {
+      level,
+      points: [at(0, 0), at(W, 0), at(W, D), at(0, D)],
+      thickness: len("slab.thickness"),
+      id: id("floor"),
+    });
+    s.set(floorId, "thickness", "slab.thickness");
+
+    const wall = (what: string, from: [number, number], to: [number, number], lengthId: string, thicknessId: string) => {
+      const wallId = building.wall(ctx, { level, from: at(...from), to: at(...to), height: len("unit.wall_height"), thickness: len(thicknessId), id: id(what) });
+      s.set(wallId, "length", lengthId);
+      s.set(wallId, "height", "unit.wall_height");
+      s.set(wallId, "thickness", thicknessId);
+      return wallId;
+    };
+
+    // Perimeter corridor, demising, and exterior daylight walls.
+    wall("corridor-wall-west", [0, 0], [wBed, 0], "bedroom.width", "wall.thickness");
+    const entryWall = wall("corridor-wall-east", [wBed, 0], [W, 0], "living.width", "wall.thickness");
+    const northLiving = wall("exterior-wall-east", [W, D], [wBed, D], "living.width", "wall.thickness");
+    const northBedroom = wall("exterior-wall-west", [wBed, D], [0, D], "bedroom.width", "wall.thickness");
+    wall("demising-wall-west-south", [0, dEnt], [0, 0], "entry.depth", "wall.thickness");
+    wall("demising-wall-west-north", [0, D], [0, dEnt], "living.depth", "wall.thickness");
+    wall("demising-wall-east-south", [W, 0], [W, dEnt], "entry.depth", "wall.thickness");
+    wall("demising-wall-east-north", [W, dEnt], [W, D], "living.depth", "wall.thickness");
+
+    // Interior partitions dividing Entry, Bath, Living/Kitchen, and Bedroom.
+    wall("partition-bath-north", [0, dEnt], [wBed, dEnt], "bedroom.width", "partition.thickness");
+    const entryToLiving = wall("partition-entry-north", [wBed, dEnt], [W, dEnt], "living.width", "partition.thickness");
+    const bathWall = wall("partition-bath-east", [wBed, 0], [wBed, dEnt], "entry.depth", "partition.thickness");
+    const bedroomWall = wall("partition-bedroom-east", [wBed, dEnt], [wBed, D], "living.depth", "partition.thickness");
+
+    // Doors: unit entry, living passage, bath, and bedroom.
+    const placeDoor = (what: string, host: string, alongMm: number, wKey: string, hKey: string, mark: string) => {
+      const doorId = building.door(ctx, { wall: host, along: units.mm(alongMm), width: len(wKey), height: len(hKey), mark, id: id(what) });
+      s.set(doorId, "width", wKey);
+      s.set(doorId, "height", hKey);
+      return doorId;
+    };
+    placeDoor("entry-door", entryWall, wLiv / 2 - mm("entry.door_width") / 2, "entry.door_width", "entry.door_height", `${tag}-D1`);
+    placeDoor("living-door", entryToLiving, wLiv / 2 - mm("interior.door_width") / 2, "interior.door_width", "interior.door_height", `${tag}-D2`);
+    placeDoor("bath-door", bathWall, dEnt / 2 - mm("interior.door_width") / 2, "interior.door_width", "interior.door_height", `${tag}-D3`);
+    placeDoor("bedroom-door", bedroomWall, dLiv / 2 - mm("interior.door_width") / 2, "interior.door_width", "interior.door_height", `${tag}-D4`);
+
+    // Exterior daylight windows on the north facade.
+    const placeWindow = (what: string, host: string, alongMm: number, mark: string) => {
+      const winId = building.window(ctx, {
+        wall: host,
+        along: units.mm(alongMm),
+        width: len("window.width"),
+        height: len("window.height"),
+        sill: len("window.sill"),
+        mark,
+        id: id(what),
+      });
+      s.set(winId, "width", "window.width");
+      s.set(winId, "height", "window.height");
+      return winId;
+    };
+    const winW = mm("window.width");
+    placeWindow("window-bedroom", northBedroom, wBed / 2 - winW / 2, `${tag}-W1`);
+    placeWindow("window-living-east", northLiving, wLiv / 3 - winW / 2, `${tag}-W2`);
+    placeWindow("window-living-west", northLiving, (2 * wLiv) / 3 - winW / 2, `${tag}-W3`);
+
+    // Unit ceiling at the traced finished ceiling height.
+    const ceilingId = building.ceiling(ctx, {
+      level,
+      outline: [at(0, 0), at(W, 0), at(W, D), at(0, D)],
+      height: len("unit.ceiling_height"),
+      id: id("ceiling"),
+    });
+    s.set(ceilingId, "height", "unit.ceiling_height");
+
+    // Rooms traced from walls.
+    if (p.rooms) {
+      const entryRoom = building.spaceInWalls(ctx, {
+        level,
+        inside: at(wBed + wLiv / 2, dEnt / 2),
+        number: `${tag}-101`,
+        name: "Entry",
+        use: s.value("entry.use") as string,
+        id: id("entry"),
+      });
+      s.set(entryRoom, "use", "entry.use");
+      building.spaceInWalls(ctx, {
+        level,
+        inside: at(wBed + wLiv / 2, dEnt + dLiv / 2),
+        number: `${tag}-102`,
+        name: "Living / Kitchen",
+        ...(dwellingUse ? { use: dwellingUse.id } : {}),
+        id: id("living"),
+      });
+      building.spaceInWalls(ctx, {
+        level,
+        inside: at(wBed / 2, dEnt + dLiv / 2),
+        number: `${tag}-103`,
+        name: "Bedroom",
+        ...(dwellingUse ? { use: dwellingUse.id } : {}),
+        id: id("bedroom"),
+      });
+      building.spaceInWalls(ctx, {
+        level,
+        inside: at(wBed / 2, dEnt / 2),
+        number: `${tag}-104`,
+        name: "Bath",
+        id: id("bath"),
+      });
+    }
+
+    const done = s.finish();
+    const unconfirmed = done.trace.filter((t) => t.source === "rule_of_thumb");
+    ctx.report("Rules", done.rules.map((r) => ({ rule: r.id, from: r.source, ...(r.cite ? { cite: r.cite } : {}), value: r.text, set: r.set, ...(r.overridden ? { overridden: true } : {}) })));
+    ctx.report("Rule trace", done.trace.map((t) => ({ element: t.elementId, field: t.field, value: t.text, from: t.from, source: t.source, basis: t.basis.maturity })));
+    ctx.report("Space uses", {
+      entry: corridorUse ? { id: corridorUse.id, name: corridorUse.name, outdoorAirCfmPerFt2: corridorUse.outdoorAirCfmPerFt2 ?? null, cite: corridorUse.ventilationCite ?? null } : null,
+      residentialNote: dwellingUse
+        ? `Using firm space use "${dwellingUse.id}" for Living / Kitchen and Bedroom.`
+        : "Built-in building.spaceUses carries no residential dwelling-unit row yet; Living / Kitchen, Bedroom, and Bath are placed without an invented code use.",
+    });
+    ctx.report("Unconfirmed rule-of-thumb count", {
+      count: unconfirmed.length,
+      note: "Run starters.unconfirmedValues(ctx) with reads: { all: true } before issue to audit every remaining assumed or rule_of_thumb value.",
+    });
+  },
+});
+```
+
+## Classroom starter with a rule trace
+
+Builds a repeatable instruction classroom bay with an optional coat/storage alcove, corridor wall with entry door, exterior daylight wall with windows, floor slab, 2x4 ACT ceiling, and rooms using building.spaceUses education and storage citations (classroom_9_plus or classroom_5_8 and storage) from a sourced rule table (firm, code, rule_of_thumb, or person-given overrides). Auto-clears existing geometry on a populated model. Stamps every traced field under architecture.starter_trace so starters.read, starters.unconfirmedValues, and starter-assumed-values audit defaults before issue.
+
+Run it: `npm run example -- classroom-starter`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/classroom-starter.ts`](../../packages/bim-script/examples/classroom-starter.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * A classroom starter: a repeatable instruction classroom bay with an optional
+ * coat/storage alcove, corridor wall and entry door, exterior daylight wall
+ * with windows, floor slab, ACT ceiling, and rooms using `building.spaceUses`
+ * education and storage citations, built from a sourced rule table and the
+ * values the person gives.
+ *
+ * Each rule has an id, a value and a source: the firm's standard (`firm`), a
+ * code (`code`, with a citation read directly from `building.spaceUses`) or a
+ * rule of thumb (`rule_of_thumb`). A value the person gives for a rule's id
+ * always wins over the rule; leave a quantity at 0 to use the rule. The firm
+ * values and rules of thumb below are illustrative demo values, not any firm's
+ * standard, and nothing here claims code compliance or professional design
+ * review.
+ *
+ * Every traced dimension and space use is recorded with `s.set`. `s.finish()`
+ * checks each value against the model and stamps each element under
+ * `architecture.starter_trace`, so `starters.read`,
+ * `starters.unconfirmedValues`, the opt-in `starter-assumed-values` lint rule,
+ * and the live rule trace schedule read it back and track later edits.
+ *
+ * Ids are stable (`<prefix>-…`), so running twice with the same inputs on an
+ * empty model produces the same model. When run on an existing model such as
+ * Showcase with origin left at (0, 0), the classroom places clear of existing
+ * geometry.
+ *
+ * Run it: paste it to an assistant connected to the MutinyBIM tool server
+ * ("run this script"), or `npm run example -- classroom-starter`.
+ */
+import { building, defineScript, starters, units } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const inch = units.in;
+type Length = ReturnType<typeof ft>;
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["wall", "space"] },
+  parameters: {
+    classroomWidth: { type: "quantity", kind: "length", unit: "ft", label: "Classroom width (0 uses the firm's rule)", min: 0, default: 0 },
+    classroomDepth: { type: "quantity", kind: "length", unit: "ft", label: "Classroom depth (0 uses the firm's rule)", min: 0, default: 0 },
+    ceilingHeight: { type: "quantity", kind: "length", unit: "ft", label: "Classroom ceiling height (0 uses the firm's rule)", min: 0, default: 0 },
+    ageGroup: {
+      type: "choice",
+      label: "Classroom space use row",
+      choices: [
+        { value: "age_9_plus", label: "Classrooms (age 9 and over)" },
+        { value: "ages_5_8", label: "Classrooms (ages 5 to 8)" },
+      ],
+      default: "age_9_plus",
+    },
+    includeAlcove: { type: "boolean", label: "Include coat/storage alcove beside the corridor", default: true },
+    originX: { type: "quantity", kind: "length", unit: "ft", label: "Corner east (0 auto-clears existing geometry)", default: 0 },
+    originY: { type: "quantity", kind: "length", unit: "ft", label: "Corner north (0 auto-clears existing geometry)", default: 0 },
+    prefix: { type: "text", label: "Id prefix", maxLength: 40, default: "cr" },
+    rooms: { type: "boolean", label: "Trace classroom (and alcove) rooms from walls with building.spaceUses", default: true },
+  },
+  run(ctx, p) {
+    ctx.label(`Classroom starter: repeatable instruction bay${p.includeAlcove ? " with coat/storage alcove" : ""} and rule trace`);
+    ctx.note({ publicNote: "Lay out a repeatable classroom bay from a sourced rule table using building.spaceUses citations and stamp every traced field." });
+
+    const spaceUses = building.spaceUses(ctx);
+    const classroomUseId = p.ageGroup === "ages_5_8" ? "classroom_5_8" : "classroom_9_plus";
+    const classroomUse = spaceUses.find((u) => u.id === classroomUseId);
+    const storageUse = spaceUses.find((u) => u.id === "storage");
+    const classCite = classroomUse?.ventilationCite ?? "IMC 2021 Table 403.3.1.1 (not verified)";
+    const storageCite = storageUse?.ventilationCite ?? "IMC 2021 Table 403.3.1.1 (not verified)";
+
+    const rules = starters.rules([
+      { id: "classroom.width", value: ft(30), source: "firm", label: "Classroom bay width" },
+      { id: "classroom.depth", value: ft(30), source: "firm", label: "Classroom depth from corridor to exterior wall" },
+      { id: "classroom.wall_height", value: ft(12), source: "firm", label: "Floor-to-deck wall height" },
+      { id: "classroom.ceiling_height", value: ft(10), source: "firm", label: "Acoustic ceiling tile height" },
+      { id: "corridor.wall_thickness", value: inch(6), source: "firm", label: "Corridor wall thickness" },
+      { id: "exterior.wall_thickness", value: inch(10), source: "firm", label: "Exterior daylight wall thickness" },
+      { id: "partition.thickness", value: inch(5), source: "rule_of_thumb", label: "Demising partition thickness" },
+      { id: "slab.thickness", value: inch(6), source: "rule_of_thumb", label: "Floor slab thickness" },
+      { id: "entry.door_width", value: ft(3), source: "firm", label: "Corridor entry door width" },
+      { id: "entry.door_height", value: ft(7), source: "rule_of_thumb", label: "Corridor entry door height" },
+      { id: "window.width", value: ft(5), source: "rule_of_thumb", label: "Exterior daylight window width" },
+      { id: "window.height", value: ft(5), source: "rule_of_thumb", label: "Exterior daylight window height" },
+      { id: "window.sill", value: ft(3), source: "rule_of_thumb", label: "Exterior daylight window sill height" },
+      { id: "alcove.width", value: ft(8), source: "firm", label: "Coat/storage alcove width" },
+      { id: "alcove.depth", value: ft(12), source: "firm", label: "Coat/storage alcove depth" },
+      { id: "alcove.ceiling_height", value: ft(9), source: "rule_of_thumb", label: "Coat/storage alcove ceiling height" },
+      { id: "alcove.door_width", value: ft(3), source: "rule_of_thumb", label: "Coat/storage alcove door width" },
+      { id: "alcove.door_height", value: ft(7), source: "rule_of_thumb", label: "Coat/storage alcove door height" },
+      { id: "classroom.use", value: classroomUseId, source: "code", cite: classCite, label: "Classroom space use from building.spaceUses" },
+      { id: "alcove.use", value: "storage", source: "code", cite: storageCite, label: "Storage alcove space use from building.spaceUses" },
+    ]);
+
+    const givenLength = (m: Length) => (m.value > 0 ? m : undefined);
+    const s = starters.begin(ctx, {
+      starter: "classroom",
+      rules,
+      given: {
+        "classroom.width": givenLength(p.classroomWidth),
+        "classroom.depth": givenLength(p.classroomDepth),
+        "classroom.ceiling_height": givenLength(p.ceilingHeight),
+      },
+    });
+
+    const len = (key: string) => s.value(key) as Length;
+    const mm = (key: string) => units.in_(len(key), "mm");
+    const hasExisting = ctx.model.ofKind("wall").length > 0 || ctx.model.ofKind("space").length > 0;
+    const autoClear = hasExisting && p.originX.value === 0 && p.originY.value === 0;
+    const x0 = units.in_(autoClear ? ft(-1600) : p.originX, "mm");
+    const y0 = units.in_(autoClear ? ft(-1400) : p.originY, "mm");
+    const at = (x: number, y: number) => ({ x: units.mm(x0 + x), y: units.mm(y0 + y) });
+    const id = (what: string) => `${p.prefix}-${what}`;
+    const tag = p.prefix.toUpperCase();
+
+    const W = mm("classroom.width");
+    const D = mm("classroom.depth");
+    const wAlc = mm("alcove.width");
+    const dAlc = mm("alcove.depth");
+
+    const minW = Math.max(3 * mm("window.width") + 2400, units.in_(ft(20), "mm"));
+    if (W < minW) throw new Error(`Increase classroomWidth to at least ${minW.toFixed(0)} mm to fit the three exterior daylight windows.`);
+    const minD = Math.max(p.includeAlcove ? dAlc + 1200 : 0, units.in_(ft(16), "mm"));
+    if (D < minD) throw new Error(`Increase classroomDepth to at least ${minD.toFixed(0)} mm${p.includeAlcove ? " to accommodate the coat/storage alcove" : ""}.`);
+    const minWallH = Math.max(
+      mm("classroom.ceiling_height"),
+      p.includeAlcove ? mm("alcove.ceiling_height") : 0,
+      mm("entry.door_height"),
+      mm("window.sill") + mm("window.height"),
+    );
+    if (mm("classroom.wall_height") < minWallH) {
+      throw new Error(`classroom.wall_height (${mm("classroom.wall_height").toFixed(0)} mm) is lower than the ceiling or openings (${minWallH.toFixed(0)} mm). Lower ceilingHeight or raise the wall height rule.`);
+    }
+
+    const levels = ctx.model.levels();
+    const level = (levels.find((l) => l.name === "Level 1") ?? levels[0])?.id ?? building.level(ctx, { id: id("level-1"), name: "Level 1", elevation: ft(0) });
+
+    // Column/bay grids carrying the prefix so labels remain unique across models.
+    building.grid(ctx, { level, from: at(0, -1800), to: at(0, D + 1800), label: `${tag}-1`, id: id("grid-1") });
+    building.grid(ctx, { level, from: at(W, -1800), to: at(W, D + 1800), label: `${tag}-2`, id: id("grid-2") });
+    if (p.includeAlcove) {
+      building.grid(ctx, { level, from: at(W + wAlc, -1800), to: at(W + wAlc, D + 1800), label: `${tag}-3`, id: id("grid-3") });
+    }
+    building.grid(ctx, { level, from: at(-1800, 0), to: at(W + (p.includeAlcove ? wAlc : 0) + 1800, 0), label: `${tag}-A`, id: id("grid-A") });
+    building.grid(ctx, { level, from: at(-1800, D), to: at(W + (p.includeAlcove ? wAlc : 0) + 1800, D), label: `${tag}-B`, id: id("grid-B") });
+
+    // Floor slab covering the classroom (and alcove when included).
+    const floorOutline = p.includeAlcove
+      ? [at(0, 0), at(W + wAlc, 0), at(W + wAlc, dAlc), at(W, dAlc), at(W, D), at(0, D)]
+      : [at(0, 0), at(W, 0), at(W, D), at(0, D)];
+    const floorId = building.floor(ctx, {
+      level,
+      points: floorOutline,
+      thickness: len("slab.thickness"),
+      id: id("floor"),
+    });
+    s.set(floorId, "thickness", "slab.thickness");
+
+    const wall = (what: string, from: [number, number], to: [number, number], lengthId: string, thicknessId: string) => {
+      const wallId = building.wall(ctx, { level, from: at(...from), to: at(...to), height: len("classroom.wall_height"), thickness: len(thicknessId), id: id(what) });
+      s.set(wallId, "length", lengthId);
+      s.set(wallId, "height", "classroom.wall_height");
+      s.set(wallId, "thickness", thicknessId);
+      return wallId;
+    };
+
+    // Main instruction room walls: corridor south, exterior daylight north, west and east demising partitions.
+    const corridorWall = wall("corridor-wall", [0, 0], [W, 0], "classroom.width", "corridor.wall_thickness");
+    const exteriorWall = wall("exterior-wall", [W, D], [0, D], "classroom.width", "exterior.wall_thickness");
+    wall("west-wall", [0, D], [0, 0], "classroom.depth", "partition.thickness");
+    const eastWall = wall("east-wall", [W, 0], [W, D], "classroom.depth", "partition.thickness");
+
+    // Corridor entry door near the west side of the corridor wall.
+    const entryDoor = building.door(ctx, {
+      wall: corridorWall,
+      along: units.mm(Math.max(900, W * 0.15)),
+      width: len("entry.door_width"),
+      height: len("entry.door_height"),
+      mark: `${tag}-D1`,
+      id: id("entry-door"),
+    });
+    s.set(entryDoor, "width", "entry.door_width");
+    s.set(entryDoor, "height", "entry.door_height");
+
+    // Three evenly distributed exterior daylight windows along the north wall.
+    const winW = mm("window.width");
+    for (let i = 0; i < 3; i++) {
+      const center = ((i + 1) * W) / 4;
+      const winId = building.window(ctx, {
+        wall: exteriorWall,
+        along: units.mm(center - winW / 2),
+        width: len("window.width"),
+        height: len("window.height"),
+        sill: len("window.sill"),
+        mark: `${tag}-W${i + 1}`,
+        id: id(`daylight-window-${i + 1}`),
+      });
+      s.set(winId, "width", "window.width");
+      s.set(winId, "height", "window.height");
+    }
+
+    // Main instruction room ACT ceiling (2x4 tile grid).
+    const mainCeiling = building.ceiling(ctx, {
+      level,
+      outline: [at(0, 0), at(W, 0), at(W, D), at(0, D)],
+      height: len("classroom.ceiling_height"),
+      grid: { preset: "2x4" },
+      id: id("ceiling"),
+    });
+    s.set(mainCeiling, "height", "classroom.ceiling_height");
+
+    // Optional coat/storage alcove on the east corridor side.
+    if (p.includeAlcove) {
+      wall("alcove-corridor-wall", [W, 0], [W + wAlc, 0], "alcove.width", "corridor.wall_thickness");
+      wall("alcove-east-wall", [W + wAlc, 0], [W + wAlc, dAlc], "alcove.depth", "partition.thickness");
+      wall("alcove-north-wall", [W + wAlc, dAlc], [W, dAlc], "alcove.width", "partition.thickness");
+      const alcoveDoor = building.door(ctx, {
+        wall: eastWall,
+        along: units.mm(dAlc / 2 - mm("alcove.door_width") / 2),
+        width: len("alcove.door_width"),
+        height: len("alcove.door_height"),
+        mark: `${tag}-D2`,
+        id: id("alcove-door"),
+      });
+      s.set(alcoveDoor, "width", "alcove.door_width");
+      s.set(alcoveDoor, "height", "alcove.door_height");
+
+      const alcoveCeiling = building.ceiling(ctx, {
+        level,
+        outline: [at(W, 0), at(W + wAlc, 0), at(W + wAlc, dAlc), at(W, dAlc)],
+        height: len("alcove.ceiling_height"),
+        id: id("alcove-ceiling"),
+      });
+      s.set(alcoveCeiling, "height", "alcove.ceiling_height");
+    }
+
+    // Rooms traced from walls with cited space uses from building.spaceUses.
+    if (p.rooms) {
+      const classroomRoom = building.spaceInWalls(ctx, {
+        level,
+        inside: at(W / 2, D / 2),
+        number: `${tag}-101`,
+        name: p.ageGroup === "ages_5_8" ? "Classroom (Ages 5-8)" : "Classroom (Age 9+)",
+        use: s.value("classroom.use") as string,
+        id: id("classroom"),
+      });
+      s.set(classroomRoom, "use", "classroom.use");
+
+      if (p.includeAlcove) {
+        const alcoveRoom = building.spaceInWalls(ctx, {
+          level,
+          inside: at(W + wAlc / 2, dAlc / 2),
+          number: `${tag}-102`,
+          name: "Coat / Storage Alcove",
+          use: s.value("alcove.use") as string,
+          id: id("alcove"),
+        });
+        s.set(alcoveRoom, "use", "alcove.use");
+      }
+    }
+
+    const done = s.finish();
+    const unconfirmed = done.trace.filter((t) => t.source === "rule_of_thumb");
+    ctx.report("Rules", done.rules.map((r) => ({ rule: r.id, from: r.source, ...(r.cite ? { cite: r.cite } : {}), value: r.text, set: r.set, ...(r.overridden ? { overridden: true } : {}) })));
+    ctx.report("Rule trace", done.trace.map((t) => ({ element: t.elementId, field: t.field, value: t.text, from: t.from, source: t.source, basis: t.basis.maturity })));
+    ctx.report("Space uses", {
+      classroom: classroomUse
+        ? {
+            id: classroomUse.id,
+            name: classroomUse.name,
+            occupantsPer1000Ft2: classroomUse.occupantsPer1000Ft2 ?? null,
+            outdoorAirCfmPerPerson: classroomUse.outdoorAirCfmPerPerson ?? null,
+            outdoorAirCfmPerFt2: classroomUse.outdoorAirCfmPerFt2 ?? null,
+            cite: classroomUse.ventilationCite ?? null,
+          }
+        : null,
+      alcove: p.includeAlcove && storageUse
+        ? { id: storageUse.id, name: storageUse.name, outdoorAirCfmPerFt2: storageUse.outdoorAirCfmPerFt2 ?? null, cite: storageUse.ventilationCite ?? null }
+        : null,
+    });
+    ctx.report("Unconfirmed rule-of-thumb count", {
+      count: unconfirmed.length,
+      note: "Run starters.unconfirmedValues(ctx) with reads: { all: true } before issue to audit every remaining assumed or rule_of_thumb value.",
+    });
   },
 });
 ```
@@ -11916,6 +12849,108 @@ export default defineScript({
 });
 ```
 
+## Opening review with interface request, sleeve owner and firestop owner
+
+Models a wall, unfilled opening, supply unit and passing duct, then stages an accepted Storybook opening review via documents.recordOpeningReview with interfaceRequest (passing equipmentId and runId, requested centre, width, height and explicit tolerance), sleeveOwner and firestopOwner. After apply, documents.reviewedOpenings surfaces the owners and interface request and flags the review stale if the passing equipment or run moves. Showcase A-1263 shows the same workflow.
+
+Run it: `npm run example -- opening-review-sleeve-firestop`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/opening-review-sleeve-firestop.ts`](../../packages/bim-script/examples/opening-review-sleeve-firestop.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Record an opening review with an interface request, sleeve owner and firestop owner.
+ *
+ * Models a wall, an unfilled wall opening, a supply unit and a duct passing through that opening on a synthetic level,
+ * then stages an accepted Storybook opening review via documents.recordOpeningReview naming the passing equipment and
+ * run, requested opening centre, size and explicit tolerance, plus sleeveOwner and firestopOwner. After applying,
+ * documents.reviewedOpenings returns the row with those owners and interface request, and flags the review stale if
+ * the passing equipment or run moves.
+ *
+ * Run it: `npm run example -- opening-review-sleeve-firestop`.
+ */
+import { building, defineScript, documents, equipment, parts, routes, units } from "@permitzip/bim-script";
+
+const AT = { x: -320_000, y: 780_000 };
+
+export default defineScript({
+  kind: "layout",
+  parameters: {},
+  reads: { levels: true, kinds: ["wall", "opening", "part", "part_type", "run_segment", "determination", "drawing_underlay"] },
+  notes: { publicNote: "Stage an opening review with interfaceRequest (passing equipment and duct, centre, size, tolerance), sleeveOwner, and firestopOwner." },
+  run(ctx) {
+    const level = building.level(ctx, { name: "Opening review example", elevation: units.mm(0) });
+    const wall = building.wall(ctx, {
+      level,
+      from: { x: units.mm(AT.x), y: units.mm(AT.y) },
+      to: { x: units.mm(AT.x + 6000), y: units.mm(AT.y) },
+      height: units.mm(3000),
+      thickness: units.mm(200),
+    });
+    const openingId = building.wallOpening(ctx, {
+      wall,
+      along: units.mm(3000),
+      width: units.mm(1100),
+      height: units.mm(1100),
+      sill: units.mm(300),
+      mark: "OP-101",
+    });
+
+    const unitType = parts.part("Supply unit", { type: "Opening review example", category: "mechanical_equipment" })
+      .box({ length: units.mm(1000), width: units.mm(600), height: units.mm(1200) })
+      .build();
+    const equipmentId = equipment.place(ctx, {
+      level,
+      type: "example.opening-review.supply-unit",
+      definition: unitType,
+      at: { x: units.mm(AT.x + 3000), y: units.mm(AT.y - 900) },
+      mark: "AHU-101",
+    }).id;
+    const duct = routes.along(ctx, {
+      level,
+      domain: "duct",
+      system: { id: "sys-opening-review-supply", kind: "supply_air", name: "Opening review supply" },
+      size: routes.rect(units.mm(900), units.mm(900)),
+      height: units.mm(850),
+      points: [
+        { x: units.mm(AT.x + 3000), y: units.mm(AT.y - 600) },
+        { x: units.mm(AT.x + 3000), y: units.mm(AT.y + 700) },
+      ],
+    });
+    const runId = duct.segment(1);
+
+    const reviewId = documents.recordOpeningReview(ctx, {
+      openingId,
+      owner: "Architecture",
+      decidedBy: "Coordination lead",
+      reason: "Confirmed OP-101 opening size and location for AHU-101 supply duct penetration with sleeve and firestop owners assigned.",
+      disposition: "accepted",
+      interfaceRequest: {
+        equipmentId,
+        runId,
+        center: { x: units.mm(AT.x + 3000), y: units.mm(AT.y), z: units.mm(850) },
+        width: units.mm(1100),
+        height: units.mm(1100),
+        tolerance: units.mm(25),
+      },
+      sleeveOwner: "Mechanical contractor",
+      firestopOwner: "Firestop subcontractor",
+    });
+
+    ctx.report("Staged opening review", {
+      reviewId,
+      openingId,
+      equipmentId,
+      runId,
+      sleeveOwner: "Mechanical contractor",
+      firestopOwner: "Firestop subcontractor",
+      toleranceMm: 25,
+    });
+    ctx.report("Saved reviewed openings before apply", documents.reviewedOpenings(ctx));
+    ctx.label("Record opening review with interface request, sleeve owner and firestop owner");
+  },
+});
+```
+
 ## Straight pipes read from a PCF piping file, nothing placed
 
 Reads a short synthetic PCF (pipeline CW-101, millimetre coordinates, bore in inches) with documents.pcfLinework: three straight pipes with their source lines, end points in model millimetres and nominal bore as written and in mm, the units the file declared, and what was not read (one elbow, one pipe with a malformed end point), each with its line. On Showcase, reads it again through the frame of the linked P-118 DXF on Level 1, so the same pipes land in the drawing's frame. Places no pipes.
@@ -14503,6 +15538,42 @@ export default defineScript({
 });
 ```
 
+## Set a free leader end on a live tag
+
+Moves the tip of a pipe tag independently, restores its attached position, then sets a free end with a square bend. The tag reads the same pipe throughout.
+
+Run it: `npm run example -- free-leader-end`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/free-leader-end.ts`](../../packages/bim-script/examples/free-leader-end.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { building, defineScript, documents, routes, units } from "@permitzip/bim-script";
+
+/** Set a leader tip independently of a pipe's centreline and the tag head. */
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Place the size tag's leader at the edge of the sample pipe." });
+    const at = (x: number, y: number) => ({ x: units.mm(x), y: units.mm(y) });
+    const level = building.level(ctx, { name: "Leader example", elevation: units.mm(30000) });
+    const view = documents.planView(ctx, { level, name: "Free leader end", scale: 24, discipline: "plumbing", crop: { from: at(0, 0), to: at(5000, 3000) } });
+    const pipe = routes.along(ctx, {
+      level, domain: "pipe", size: routes.pipe(units.in(2), "copper"),
+      system: { id: ctx.id("cold"), kind: "domestic_cold_water", name: "Sample water" },
+      height: units.mm(600), points: [at(500, 1000), at(4500, 1000)], capEnd: true,
+    });
+    const element = pipe.segment(1);
+    const tag = documents.tag(ctx, { view, element, at: at(3000, 2000), template: "pipe_size",
+      leader: true, elbow: "auto", anchorT: 0.25, freeEnd: at(1500, 1027) });
+    // Reattach at the original quarter point, then choose a different tip in view coordinates.
+    documents.updateTag(ctx, tag, { freeEnd: null });
+    documents.updateTag(ctx, tag, { freeEnd: at(2000, 1027) });
+    ctx.report("Pipe tag", { tag, element, view });
+  },
+});
+```
+
 ## Tag pipes that share a plan axis
 
 Separates two stacked pipes by 3 mm on paper and attaches each size leader to its own displayed line. Both pipes keep their original coordinates.
@@ -15450,7 +16521,8 @@ Run it: `npm run example -- roof-drainage-review`, or paste it to an assistant c
 // SPDX-License-Identifier: Apache-2.0
 /**
  * Run with npm run example -- roof-drainage-review
- * Reviews a roof's drains before and after they are finished, then prints the review on a sheet as a live block.
+ * Reviews a roof's drains before and after they are finished, adds a parapet scupper to see how deep water would stand
+ * behind it with every drain blocked, then prints the review on a sheet as a live block.
  * The rainfall is an example. Use the 100-year, 1-hour rate for your site from approved local weather data.
  */
 import { building, defineScript, documents, equipment, plumbing, routes, units } from "@permitzip/bim-script";
@@ -15489,12 +16561,14 @@ export default defineScript({
       plumbing.setSystemDesign(ctx, system.id, { rainfallInPerHr: RAIN_IN_PER_HR });
       return part.id;
     };
-    const tell = (title: string) => {
-      const r = plumbing.reviewRoofDrainage(ctx, { roof });
+    const tell = (title: string, scuppers: string[] = []) => {
+      const r = plumbing.reviewRoofDrainage(ctx, { roof, scuppers });
       ctx.report(title, {
         roofSqFt: Math.round(units.in_(r.area, "ft2")),
         drains: r.drains.map((d) => ({ mark: d.mark, role: d.role, gpm: d.flow === null ? null : units.in_(d.flow, "gpm") })),
         waterBeforeOverflowIn: r.overflows.map((o) => (o.standsAtDrain === null ? null : Math.round(units.in_(o.standsAtDrain, "in") * 100) / 100)),
+        // With every drain blocked. Whether the roof can carry it is a structural question.
+        drainsBlocked: r.standingWater.unknown ?? { depthIn: Math.round(units.in_(r.standingWater.depth!, "in") * 100) / 100, psf: Math.round(units.in_(r.standingWater.load!, "psf") * 10) / 10 },
         problems: r.problems.map((p) => p.problem),
       });
     };
@@ -15507,8 +16581,14 @@ export default defineScript({
     drain("ORD-1", "builtin:plumbing-overflow-roof-drain@1", 23, { id: "study-overflow", name: "Overflow" }, 1200);
     tell("Area entered and an overflow added");
 
+    // The roof's edge is 3 3/4 in. above its low point, and the scupper's sill is 2 in. above that.
+    const parapet = building.wall(ctx, { level, from: nw, to: ne, thickness: inch(8), height: inch(42) });
+    const scupper = plumbing.placeRoofScupper(ctx, { level, wall: parapet, along: ft(20), outside: at(20, 40), height: inch(8 + 3.75 + 2), mark: "OS-1" });
+    const openings = scupper.opening === null ? [] : [scupper.opening];
+    tell("A scupper through the parapet", openings);
+
     const sheet = documents.sheet(ctx, { number: params.sheet, name: "ROOF DRAINAGE" });
-    documents.placeCalcBlock(ctx, sheet, "plumbing.roof_drainage", { x: mm(20), y: mm(20) }, { subjectId: roof, title: "ROOF DRAINAGE" });
+    documents.placeCalcBlock(ctx, sheet, "plumbing.roof_drainage", { x: mm(20), y: mm(20) }, { subjectId: roof, title: "ROOF DRAINAGE", options: { scuppers: openings.join(",") } });
     ctx.label("Roof drains reviewed against the roof");
   },
 });
@@ -24437,14 +25517,16 @@ Run it: `npm run example -- site-summary-sheet --showcase`, or paste it to an as
  * Showcase sheet G-011. Every zoning control is stated with its source. Floors outside the
  * parcel prevent a parcel FAR comparison. The pro forma and carbon assumptions are
  * PLACEHOLDERS and stay in the script (never stored in the model). Amounts print as
- * "withheld" unless you turn showAmounts on. When includeCarbon is false, carbon reads
- * "not estimated" (never zero). Turn metric on for m²/m/kgCO2e/m² display, or refresh on to
+ * "withheld" unless you turn showAmounts on. When includeCarbon is false, site carbon reads
+ * "not estimated". Turn includeOptions on to print a separate unverified A1–A3 comparison.
+ * It counts slab area only, so changing the glass leaves that estimate unchanged.
+ * Turn metric on for m²/m/kgCO2e/m² display, or refresh on to
  * update an existing sheet in place. The page gives no verdict. Print Proof checks the page
  * and gives its print hash; issue for decision via the drawing-set flow (purpose: "decision").
  *
- * npm run example -- site-summary-sheet
+ * npm run example -- site-summary-sheet --showcase
  */
-import { defineScript, documents, type ProFormaInput, type SiteSummaryCarbonSpec, type SiteSummarySheetSpec } from "@permitzip/bim-script";
+import { checks, defineScript, documents, type ProFormaInput, type SiteSummaryCarbonSpec, type SiteSummarySheetSpec } from "@permitzip/bim-script";
 
 const TABLE = "Synthetic C-2 zoning table (made-up figures)";
 const usd = (dollars: number) => ({ minor: Math.round(dollars * 100), currency: "USD" });
@@ -24495,13 +25577,26 @@ export default defineScript({
   parameters: {
     showAmounts: { type: "boolean", label: "Print the cost amounts", default: false },
     metric: { type: "boolean", label: "Metric display (m², m, kgCO2e/m²)", default: false },
+    includeOptions: { type: "boolean", label: "Compare glazing options using an illustrative slab factor", default: false },
     includeCarbon: { type: "boolean", label: "Include illustrative A1–A3 embodied carbon", default: false },
     refresh: { type: "boolean", label: "Refresh existing sheet in place", default: false },
   },
-  run(ctx, { showAmounts, metric, includeCarbon, refresh }) {
+  run(ctx, { showAmounts, metric, includeCarbon, includeOptions, refresh }) {
     ctx.label("One-page site summary for Parcel B-1");
     ctx.note({ publicNote: "Print zoning fit, yield, cost and carbon for Parcel B-1 on one sheet, each figure with its source and state, and proof the page." });
+    const options = includeOptions ? checks.compareOptions(ctx, {
+      options: [{
+        scenario: { id: "triple-glazing", label: "Triple glazing", kind: "alternative" },
+        selectors: [{ where: { classId: "arch.window" }, values: { "architecture.thermal_transmittance": 1.0, "architecture.shgc": 0.25 } }],
+      }],
+      metrics: ["carbon"],
+      carbon: { source: {
+        id: "Illustrative slab area only",
+        factors: [{ materialId: "architecture.concrete_slab", kgCo2ePerUnit: 10, per: "m2", source: "Made up" }],
+      } },
+    }) : undefined;
     const page = documents.siteSummarySheet(ctx, {
+      ...(options ? { options } : {}),
       number: "G-011A",
       name: "SITE SUMMARY (SCRIPT)",
       sources,
@@ -27271,33 +28366,26 @@ export default defineScript({
 });
 ```
 
-## Commissioning checklists for a fan and a pump
+## Commissioning checklists, test results, system summary and asset register handover
 
-Places two exhaust fans and a pump with design values on their types, reads a checklist from two supplied templates (steps that drop out by what each unit has, each listed with the reason, and design targets read from the model, MISSING where the model holds none), then places the fan checklist on a new sheet as a live block.
+Places two exhaust fans and a pump with design values on their types, records field test results against design targets and tolerances (pass within tolerance and fail out of tolerance), reads the checklist with live deviation and tolerance checks, reads the commissioning summary by system (with Unassigned for unlinked units) and checks commissioning status in the asset register, then places live checklist and summary blocks on sheets.
 
 Run it: `npm run example -- commissioning-checklist`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/commissioning-checklist.ts`](../../packages/bim-script/examples/commissioning-checklist.ts).
 
 ```ts
 // SPDX-License-Identifier: Apache-2.0
 /**
- * Commissioning checklists for a fan and a pump, read from the model.
+ * Commissioning checklists, field test results, system summary and asset
+ * register handover for fans and a pump, read live from the model.
  *
  * The script places two exhaust fans and a pump, each with design values on
- * its type. It then reads a checklist from two supplied templates: one for
- * fans, one for pumps. A template names the equipment it is for and its
- * steps. A step drops out by what the unit has: EF-2 has no controls
- * connector, so its fan proof step drops out, and the pump has no drive
- * stated, so its drive speed step drops out. Each dropped step is listed with
- * the reason.
- *
- * A step can name the design value it checks against. The row shows that
- * target read from the model: the unit's own value, else its type's, and
- * where it came from. EF-2's static pressure isn't in the model, so its row
- * says MISSING instead of guessing. The pump head is stated with no unit, so
- * the row shows the value but says the unit is not confirmed.
- *
- * Last, it places the fan checklist on a new sheet as a live block: the block
- * stores the template and reads the model each time the sheet draws.
+ * its type. It records illustrative field commissioning results (a passing
+ * airflow measurement within +/-10% tolerance on EF-1 and a failing out-of-
+ * tolerance flow measurement on P-1), reads the checklist with live target,
+ * deviation and tolerance comparisons, reads the commissioning summary grouped
+ * by system (with unlinked units explicitly in "Unassigned"), checks the
+ * rolled-up commissioning status in `schedule.assetRegister`, and places live
+ * checklist and summary blocks on sheets.
  *
  * The templates and values are illustrative only. They are not any
  * commissioning guideline's form or any manufacturer's data.
@@ -27305,7 +28393,7 @@ Run it: `npm run example -- commissioning-checklist`, or paste it to an assistan
  * Run it: paste it to an assistant connected to the MutinyBIM tool server
  * ("run this script"), or `npm run example -- commissioning-checklist`.
  */
-import { building, defineScript, documents, equipment, parts, units, type CommissioningTemplate } from "@permitzip/bim-script";
+import { building, defineScript, documents, equipment, parts, schedule, units, type CommissioningTemplate } from "@permitzip/bim-script";
 
 const at = (x: number, y: number) => ({ x: units.mm(x), y: units.mm(y) });
 
@@ -27316,8 +28404,8 @@ const FAN: CommissioningTemplate = {
     { key: "installed", text: "Fan installed, supports and vibration isolation in place" },
     { key: "duct", text: "Inlet and outlet duct connections complete", when: [{ connector: "duct" }] },
     { key: "rotation", text: "Rotation correct on bump start", when: [{ connector: "electrical", systemKind: "power" }] },
-    { key: "voltage", text: "Supply voltage matches the motor", when: [{ connector: "electrical" }], target: { param: "voltage", unit: "V" } },
-    { key: "airflow", text: "Airflow at design", target: { param: ["airflow", "exhaust_cfm"], unit: "cfm" } },
+    { key: "voltage", text: "Supply voltage matches the motor", when: [{ connector: "electrical" }], target: { param: "voltage", unit: "V" }, tolerance: { percent: 5 } },
+    { key: "airflow", text: "Airflow at design", target: { param: ["airflow", "exhaust_cfm"], unit: "cfm" }, tolerance: { percent: 10 } },
     { key: "static", text: "External static pressure at design", target: { param: "static_pressure", unit: "in_wc" } },
     { key: "proof", text: "Fan proof reported to controls", when: [{ connector: "electrical", systemKind: "electrical.controls" }] },
   ],
@@ -27329,7 +28417,7 @@ const PUMP: CommissioningTemplate = {
   steps: [
     { key: "installed", text: "Pump installed and aligned, isolation valves open" },
     { key: "rotation", text: "Rotation correct on bump start", when: [{ connector: "electrical" }] },
-    { key: "flow", text: "Flow at design", target: { param: "pump_rated_gpm", unit: "gpm" } },
+    { key: "flow", text: "Flow at design", target: { param: "pump_rated_gpm", unit: "gpm" }, tolerance: { percent: 10 } },
     { key: "head", text: "Head at design", target: { param: "pump_rated_head_ft", unit: "ft" } },
     { key: "drive", text: "Drive speed at design", when: [{ param: "drive" }], target: { param: "drive_speed_pct" } },
   ],
@@ -27337,9 +28425,9 @@ const PUMP: CommissioningTemplate = {
 
 export default defineScript({
   kind: "layout",
-  reads: { levels: true, kinds: ["level", "part", "part_type", "sheet"] },
+  reads: { levels: true, kinds: ["level", "space", "room", "part", "part_type", "run_segment", "run_fitting", "mep_system", "service_link", "sheet"] },
   parameters: {},
-  notes: { publicNote: "Worked example: commissioning checklists for a fan and a pump, with design targets read from the model, and a live checklist block." },
+  notes: { publicNote: "Worked example: commissioning checklists, recorded field results with target/tolerance comparison, system summary, asset register status, and live blocks." },
   run(ctx) {
     const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
 
@@ -27370,23 +28458,52 @@ export default defineScript({
       { typeId: "example.fan-75", definition: small.build() },
       { typeId: "example.pump", definition: pump.build() },
     ] });
-    equipment.place(ctx, { level, type: "example.fan-300", at: at(1000, 1000), mark: "EF-1" });
+    const ef1 = equipment.place(ctx, { level, type: "example.fan-300", at: at(1000, 1000), mark: "EF-1" });
     equipment.place(ctx, { level, type: "example.fan-75", at: at(3000, 1000), mark: "EF-2" });
-    equipment.place(ctx, { level, type: "example.pump", at: at(5000, 1000), mark: "P-1" });
+    const p1 = equipment.place(ctx, { level, type: "example.pump", at: at(5000, 1000), mark: "P-1" });
+
+    // Record field results: EF-1 passes within +/-10% tolerance; P-1 fails out of tolerance.
+    documents.recordCommissioningResult(ctx, {
+      element: ef1.id, templateId: FAN.id, stepKey: "airflow", status: "pass",
+      measured: 295, unit: "cfm", tolerance: { percent: 10 },
+      recordedBy: "TAB Crew (illustrative)", recordedOn: "2026-12-28",
+    });
+    documents.recordCommissioningResult(ctx, {
+      element: p1.id, templateId: PUMP.id, stepKey: "flow", status: "fail",
+      measured: 3.5, unit: "gpm", tolerance: { percent: 10 },
+      recordedBy: "Cx Agent (illustrative)", recordedOn: "2026-12-28", note: "Strainer partially clogged",
+    });
 
     const cx = documents.commissioningChecklist(ctx, { templates: [FAN, PUMP] });
     ctx.report("Checklist", cx.rows.map((r) => ({
       unit: r.mark, step: r.step.text, target: r.target ? `${r.target.value}${r.target.unit ? " " + r.target.unit : ""}` : null,
-      status: r.targetStatus, from: r.target ? `${r.target.param} (${r.target.basis})` : null, ...(r.reason ? { reason: r.reason } : {}),
+      status: r.targetStatus, from: r.target ? `${r.target.param} (${r.target.basis})` : null,
+      ...(r.result ? { result: r.result.status, measured: r.result.measured, deviation: r.result.deviation, withinTolerance: r.result.withinTolerance } : {}),
+      ...(r.reason ? { reason: r.reason } : {}),
     })));
     ctx.report("Steps that dropped out", cx.skipped.map((s) => `${s.mark}: ${s.step} (${s.because})`));
-    ctx.report("Counts", cx.counts);
+    ctx.report("Counts", { ...cx.counts, ...cx.resultCounts });
 
-    // The fan checklist as a live block on a sheet.
-    const block = documents.commissioningChecklistBlock({ template: FAN });
+    // Commissioning summary grouped by system (unlinked equipment appears in Unassigned).
+    const summary = documents.commissioningSummary(ctx, { templates: [FAN, PUMP] });
+    ctx.report("Summary by system", summary.systems.map((g) => ({
+      system: g.systemName, units: g.equipmentCount, steps: g.totalSteps,
+      passed: g.passed, failed: g.failed, outOfTolerance: g.outOfTolerance, notTested: g.notTested, completionPercent: g.completionPercent,
+    })));
+
+    // Commissioning completion status passed into the asset register.
+    const assets = schedule.assetRegister(ctx, { commissioningTemplates: [FAN, PUMP] });
+    ctx.report("Asset register commissioning", assets.rows.map((r) => ({
+      mark: r.mark, commissioningStatus: r.commissioningStatus, ...r.commissioning,
+    })));
+
+    // Live checklist and summary blocks on sheets.
+    const checklistBlock = documents.commissioningChecklistBlock({ template: FAN });
+    const summaryBlock = documents.commissioningSummaryBlock({ templates: [FAN, PUMP] });
     const sheet = documents.sheet(ctx, { number: "M-712", name: "FAN COMMISSIONING CHECKLIST (LIVE)" });
-    documents.placeCalcBlock(ctx, sheet, block.template, { x: units.mm(19), y: units.mm(30) }, { title: "FAN FUNCTIONAL CHECKLIST (LIVE)", options: block.options, textSize: units.mm(2.2) });
-    ctx.label("Commissioning checklists for two fans and a pump, and a live fan checklist on M-712");
+    documents.placeCalcBlock(ctx, sheet, checklistBlock.template, { x: units.mm(19), y: units.mm(30) }, { title: "FAN FUNCTIONAL CHECKLIST (LIVE)", options: checklistBlock.options, textSize: units.mm(2.0) });
+    documents.placeCalcBlock(ctx, sheet, summaryBlock.template, { x: units.mm(19), y: units.mm(155) }, { title: "COMMISSIONING SUMMARY BY SYSTEM (LIVE)", options: summaryBlock.options, textSize: units.mm(2.0) });
+    ctx.label("Commissioning checklists, test results, system summary and live blocks on M-712");
   },
 });
 ```
@@ -28717,6 +29834,93 @@ export default defineScript({
       rows: review.rows.map((row) => ({ id: row.id, label: row.label, status: row.status, start: row.start, endExclusive: row.endExclusive, pending: row.pending, reason: row.reason })),
       summary: review.summary, scope: review.scope,
     });
+  },
+});
+```
+
+## Suggest vector PDF Gantt bars and turn confirmed bands into construction stages
+
+Detects vector bars on G-949's linked programme PDF with all endpoints pending (documents.suggestPdfGanttBands), reviews person-confirmed dates (documents.reviewPdfGantt), and turns only confirmed bands into native 4D construction stages with source citations in one single-undo batch (schedule.applyPdfGanttStages).
+
+Run it: `npm run example -- pdf-gantt-to-stages --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/pdf-gantt-to-stages.ts`](../../packages/bim-script/examples/pdf-gantt-to-stages.ts).
+
+```ts
+/**
+ * Suggest vector Gantt bars on a linked PDF page, apply dates a person confirmed on the page,
+ * review them, and turn the confirmed bands into 4D construction stages in one reviewable,
+ * single-undo batch (#2357).
+ *
+ * On Showcase, sheet G-949 links a synthetic vector programme page (`underlay-g949-programme`).
+ * Step 1: `documents.suggestPdfGanttBands` reads the vector bars — every endpoint stays `pending`.
+ * Step 2: A person confirms the dates on the page (Equipment delivery runs past the last printed
+ * week, so its end stays `pending`).
+ * Step 3: `documents.reviewPdfGantt` validates the person-confirmed dates against the linked page.
+ * Step 4: `schedule.applyPdfGanttStages` stages ONLY the confirmed bands as native construction
+ * stages (`g949-survey`, `g949-slab-pour`) via `schedule.addStage`/`schedule.editStage` with
+ * explicit `onUnconfirmed: "skip"` so the pending band is never silently staged.
+ */
+import { defineScript, documents, schedule } from "@permitzip/bim-script";
+
+const programme = "underlay-g949-programme";
+// Keep the stored digest of the PDF whose dates a person confirmed. Update both together after a reissue.
+const confirmedFile = `sha256:${"6d0a".repeat(16)}`;
+
+// Dates a person read on page 1 of the programme PDF; omitted endpoints remain pending.
+const confirmedDates: Readonly<Record<string, { readonly start?: string; readonly endExclusive?: string }>> = {
+  survey: { start: "2026-02-02", endExclusive: "2026-02-09" },
+  "slab-pour": { start: "2026-02-09", endExclusive: "2026-02-23" },
+  "equipment-delivery": { start: "2026-02-16" },
+};
+
+export default defineScript({
+  kind: "layout",
+  reads: { ids: ["underlay-g949-programme"], kinds: ["construction_stage"] },
+  parameters: {},
+  run(ctx) {
+    const suggested = documents.suggestPdfGanttBands(ctx, programme);
+    if (suggested.status !== "ready") {
+      ctx.report("PDF Gantt to stages", { status: suggested.status, note: suggested.reason });
+      return;
+    }
+    if (suggested.source.sourceDigest !== confirmedFile) {
+      ctx.report("PDF Gantt to stages", { note: "The linked PDF changed or has no stored digest. Confirm the dates on the current page before staging." });
+      return;
+    }
+
+    // Every suggested bar comes back with pending endpoints; attach only the dates the person confirmed.
+    const rows = suggested.bands.map((band) => {
+      const dates = confirmedDates[band.id];
+      return {
+        id: band.id,
+        label: band.label ?? band.id,
+        start: dates?.start ? { state: "confirmed" as const, locator: band.start.locator, date: dates.start } : band.start,
+        endExclusive: dates?.endExclusive ? { state: "confirmed" as const, locator: band.endExclusive.locator, date: dates.endExclusive } : band.endExclusive,
+      };
+    });
+
+    const review = documents.reviewPdfGantt(ctx, { source: { underlayId: programme }, rows });
+
+    // Stage only confirmed bands in one reviewable, single-undo batch (pending bands are skipped explicitly).
+    ctx.note({ publicNote: "Stage confirmed PDF Gantt bands from G-949 as 4D construction stages" });
+    const staged = schedule.applyPdfGanttStages(ctx, review, {
+      stagePrefix: "g949-",
+      onUnconfirmed: "skip",
+      linkSequential: true,
+      updateExisting: true,
+    });
+
+    ctx.report("Suggested vector bars", {
+      count: suggested.bands.length,
+      scope: suggested.scope,
+      bands: suggested.bands.map((b) => ({ id: b.id, label: b.label, rowBand: b.rowBand, geometry: b.geometry, bar: b.bar.region, startState: b.start.state, endState: b.endExclusive.state })),
+    });
+    ctx.report("Confirmed review", {
+      confirmed: review.confirmedCount,
+      pending: review.pendingCount,
+      invalid: review.invalidCount,
+      summary: review.summary,
+    });
+    ctx.report("Staged construction stages", staged);
   },
 });
 ```
@@ -30718,9 +31922,9 @@ export default defineScript({
 });
 ```
 
-## Check a submittal log against the design: what has a submittal, what doesn't, what is still open
+## Check a submittal log against the design: coverage, long-lead risks, live schedule, and opt-in lint rule
 
-Two fan coils, a pump and an exhaust fan, and a submittal with two revisions. The read finds the exhaust fan with no submittal, a resent fan coil pending again, a sent-back fan coil the resubmittal dropped, and an item naming a deleted type.
+Two fan coils, a pump and an exhaust fan with stored BOM lead times, and a submittal with two revisions. Links long-lead items with no submittal or open reviews, creates a live submittal coverage schedule view, and runs the opt-in submittal-missing lint rule.
 
 Run it: `npm run example -- submittal-coverage`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/submittal-coverage.ts`](../../packages/bim-script/examples/submittal-coverage.ts).
 
@@ -30728,33 +31932,41 @@ Run it: `npm run example -- submittal-coverage`, or paste it to an assistant con
 // SPDX-License-Identifier: Apache-2.0
 /**
  * Check a submittal log against the design: which products have a
- * submittal, which don't, and which items are still open.
+ * submittal, which don't, which long-lead items are uncovered, and which
+ * items are still open.
  *
  * The script places two fan coil units, a pump and an exhaust fan, each of
- * its own type. A contractor's first submittal (revision 1) offers both fan
- * coils and the pump. The reviewer approves fan coil 1 and the pump as noted,
- * and sends fan coil 2 back. Revision 2 supersedes it but resends only fan
- * coil 1, so fan coil 2 is dropped. Revision 2 also offers a duct heater
- * whose type is then deleted, so that item names nothing in the model.
+ * its own type, and stores sourced bill-of-materials lead times on the fan
+ * coil (18 wk) and the exhaust fan (20 wk). A contractor's first submittal
+ * (revision 1) offers both fan coils and the pump. The reviewer approves fan
+ * coil 1 and the pump as noted, and sends fan coil 2 back. Revision 2
+ * supersedes it but resends only fan coil 1, so fan coil 2 is dropped.
+ * Revision 2 also offers a duct heater whose type is then deleted, so that
+ * item names nothing in the model.
  *
- * documents.submittalCoverage reads it from a stated scope (the three
- * equipment types and one requirement key): the exhaust fan has no submittal,
- * fan coil 1 is pending again on revision 2 (it never inherits the earlier
- * approval), the pump keeps its approval because nobody resent it, and fan
- * coil 2 shows up as dropped. It reads only and never sets a review state.
- * Sheet M-154 shows the same read for the data hall's mechanical equipment.
+ * documents.submittalCoverage reads it from a stated scope with longLeadOver
+ * (12 weeks): the exhaust fan has no submittal and stands out in
+ * longLeadWithoutSubmittal, fan coil 1 is pending again on revision 2
+ * (longLeadOpen), the pump keeps its approval because nobody resent it, and
+ * fan coil 2 shows up as dropped. documents.submittalCoverageSchedule creates
+ * a live schedule view printing those rows directly from the model, and the
+ * opt-in lint rule submittal-missing (off by default) flags the uncovered
+ * long-lead exhaust fan when requested. Sheet M-154 shows the live schedule
+ * for the data hall's mechanical equipment.
  *
- * Products, revisions and reviews are illustrative only.
+ * Products, lead times, revisions and reviews are illustrative only.
  *
  * Run: npm run example -- submittal-coverage
  */
-import { building, defineScript, documents, equipment, parts, units, type SubmittalCoverage } from "@permitzip/bim-script";
+import { building, checks, defineScript, documents, equipment, parts, units, type SubmittalCoverage } from "@permitzip/bim-script";
 
 // Clear of anything else in the model.
 const at = (x: number, y: number) => ({ x: units.mm(760_000 + x), y: units.mm(640_000 + y) });
 const brief = (c: SubmittalCoverage) => ({
   totals: c.totals,
   notSubmitted: c.notSubmitted.map((e) => e.label),
+  longLeadWithoutSubmittal: c.longLeadWithoutSubmittal.map((e) => `${e.label} (${e.leadTime?.weeks} wk)`),
+  longLeadOpen: c.longLeadOpen.map((e) => `${e.label} (${e.leadTime?.weeks} wk)`),
   notInDesign: c.notInDesign.map((n) => n.words),
   notReviewed: c.notReviewed.map((n) => `${n.label} (revision ${n.revision})`),
   droppedOnResubmittal: c.droppedOnResubmittal.map((d) => `${d.label}: ${d.lastState} on revision ${d.fromRevision}, missing from revision ${d.toRevision}`),
@@ -30764,7 +31976,7 @@ export default defineScript({
   kind: "layout",
   reads: { all: true },
   parameters: {},
-  notes: { publicNote: "Worked example: which equipment has a submittal, which doesn't, and which items are open or dropped on a resubmittal." },
+  notes: { publicNote: "Worked example: submittal coverage with BOM long-lead linkage, live schedule view, and opt-in submittal-missing lint check." },
   run(ctx) {
     const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
     const box = (name: string, type: string) => {
@@ -30786,6 +31998,11 @@ export default defineScript({
     const fcu2 = equipment.place(ctx, { level, type: fcuType, at: at(3000, 0), mark: "FCU-2" });
     equipment.place(ctx, { level, type: pumpType, at: at(6000, 0), mark: "P-1" });
     equipment.place(ctx, { level, type: fanType, at: at(9000, 0), mark: "EF-1" });
+
+    // Stored BOM lead times (with required sources): fan coil and exhaust fan exceed 12 weeks.
+    parts.setLeadTime(ctx, fcuType, { weeks: 18, source: "Synthetic quote Q-2303-1 (example)" });
+    parts.setLeadTime(ctx, fanType, { weeks: 20, source: "Synthetic quote Q-2303-2 (example)" });
+    parts.setLeadTime(ctx, pumpType, { weeks: 6, source: "Synthetic quote Q-2303-3 (example)" });
 
     // Revision 1: both fan coils and the pump.
     const rev1 = documents.addSubmittal(ctx, {
@@ -30812,9 +32029,27 @@ export default defineScript({
     // The duct heater leaves the design; the submittal item still names it.
     ctx.edit({ type: "delete_elements", ids: [heaterType], policy: "disconnect" });
 
-    const coverage = documents.submittalCoverage(ctx, { scope: { typeIds: [fcuType, pumpType, fanType], requirementRefs: ["CSI 23 82 19"] } });
+    const coverage = documents.submittalCoverage(ctx, {
+      scope: { typeIds: [fcuType, pumpType, fanType], requirementRefs: ["CSI 23 82 19"] },
+      longLeadOver: { weeks: 12 },
+    });
+    const scheduleView = documents.submittalCoverageSchedule(ctx, {
+      typeIds: [fcuType, pumpType, fanType],
+      longLeadOver: { weeks: 12 },
+      name: "Example submittal coverage",
+    });
+    // Opt-in lint rule (off by default): flags in-scope types with no submittal and highlights long-lead urgency.
+    const missingFindings = checks.clashes(ctx, {
+      onlyRules: ["submittal-missing"],
+      ruleParams: { "submittal-missing": { typeIds: [fcuType, pumpType, fanType], longLeadOverWeeks: 12 } },
+      scope: "all",
+      includeLinked: false,
+    });
+
     ctx.report("Submittal coverage", brief(coverage));
-    ctx.report("Rows", coverage.entries.map((e) => ({ item: e.label, covered: e.covered, approved: e.approved, states: e.submittals.map((n) => `${n.state} (rev ${n.revision})`) })));
+    ctx.report("Rows", coverage.entries.map((e) => ({ item: e.label, covered: e.covered, approved: e.approved, leadTimeWeeks: e.leadTime?.weeks ?? null, longLead: e.longLead, states: e.submittals.map((n) => `${n.state} (rev ${n.revision})`) })));
+    ctx.report("Live schedule view", scheduleView);
+    ctx.report("Opt-in lint findings", missingFindings.map((f) => ({ rule: f.rule, elementIds: f.elementIds, message: f.message })));
   },
 });
 ```
@@ -32194,6 +33429,190 @@ export default defineScript({
       detailScale: detail.scale,
       detailBraceM: Math.round(units.in_(brace.quantity, "m") * 1000) / 1000,
       review: slab.review,
+    });
+  },
+});
+```
+
+## Cross-sheet duplicate detection and decisions across registered PDFs
+
+Links an overall floor plan PDF and a 4x enlarged plan PDF registered to the same level, records overlapping room areas (with shaft deductions) and wall lengths, flags the cross-sheet duplicates with documents.referenceMeasurementDuplicates, records explicit human decisions with documents.decideReferenceDuplicate (count_primary for area, keep_both for distinct linear scopes), and reads the updated documents.quantityHandoff totals without changing native model quantities.
+
+Run it: `npm run example -- reference-cross-sheet-duplicates`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/reference-cross-sheet-duplicates.ts`](../../packages/bim-script/examples/reference-cross-sheet-duplicates.ts).
+
+```ts
+/**
+ * Cross-sheet duplicate detection across two registered PDFs on the same level: an overall floor plan at 100 mm/pt
+ * and a 4x enlarged plan at 25 mm/pt registered over the same room and partition. Both sheets measure the same room
+ * area (with a shaft deduction) and the same partition length. `documents.referenceMeasurementDuplicates` flags both
+ * overlapping pairs without silently dropping either measurement. The script then records the reviewer's explicit
+ * decision (`documents.decideReferenceDuplicate`) to keep the enlarged plan's room area and keep both linear runs as
+ * distinct scopes, and reads the updated `documents.quantityHandoff` totals. Native model quantities never change.
+ */
+import { building, defineScript, documents, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const overallDigest = "sha256:" + "1b2c".repeat(16);
+    const enlargedDigest = "sha256:" + "3d4e".repeat(16);
+    const levelId = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    const overallId = ctx.id("overall-plan");
+    const enlargedId = ctx.id("enlarged-plan");
+
+    ctx.label("Detect and decide overlapping PDF takeoff measurements across overall and enlarged plans");
+    ctx.note({
+      publicNote:
+        "Linked synthetic overall and enlarged PDF plans on the same level, flagged overlapping room area and partition length measurements, and recorded reviewed duplicate decisions for quantity handoff.",
+    });
+
+    // Place and register the overall plan (100 mm/pt, origin at model (0, 0))
+    ctx.edit({
+      type: "place_underlay",
+      underlayId: overallId,
+      levelId,
+      opacityPct: 0,
+      source: {
+        format: "pdf",
+        provider: "example.synthetic",
+        ref: "overall-plan-l1",
+        name: "A-101 Overall Floor Plan",
+        page: 1,
+        sourceDigest: overallDigest,
+      },
+    });
+    documents.calibrateUnderlay(ctx, {
+      underlayId: overallId,
+      expectedDigest: overallDigest,
+      calibration: { method: "two_points", a: { x: 0, y: 0 }, b: { x: 100, y: 0 }, distanceMm: 10_000 },
+      modelAt: { x: 0, y: 0 },
+    });
+
+    // Place and register the enlarged plan (25 mm/pt = 4x larger, origin at model (2000, 1000))
+    ctx.edit({
+      type: "place_underlay",
+      underlayId: enlargedId,
+      levelId,
+      opacityPct: 0,
+      source: {
+        format: "pdf",
+        provider: "example.synthetic",
+        ref: "enlarged-plan-l1",
+        name: "A-401 Enlarged Room Plan",
+        page: 1,
+        sourceDigest: enlargedDigest,
+      },
+    });
+    documents.calibrateUnderlay(ctx, {
+      underlayId: enlargedId,
+      expectedDigest: enlargedDigest,
+      calibration: { method: "two_points", a: { x: 0, y: 0 }, b: { x: 100, y: 0 }, distanceMm: 2_500 },
+      modelAt: { x: 2_000, y: 1_000 },
+    });
+
+    const rect = (x0: number, y0: number, x1: number, y1: number) => [
+      { x: x0, y: y0 },
+      { x: x1, y: y0 },
+      { x: x1, y: y1 },
+      { x: x0, y: y1 },
+    ];
+
+    // Measure the same 5m x 4m room minus a 1m x 1m shaft (19 m² net) on both sheets
+    const overallRoomId = documents.recordReferenceMeasurement(ctx, {
+      underlayId: overallId,
+      expectedDigest: overallDigest,
+      expectedMmPerUnit: 100,
+      pageSize: { x: 400, y: 300 },
+      kind: "area",
+      label: "Room 101 floor less shaft (A-101)",
+      outlines: [rect(20, 10, 70, 50)],
+      deductions: [rect(30, 20, 40, 30)],
+    });
+    const enlargedRoomId = documents.recordReferenceMeasurement(ctx, {
+      underlayId: enlargedId,
+      expectedDigest: enlargedDigest,
+      expectedMmPerUnit: 25,
+      pageSize: { x: 400, y: 300 },
+      kind: "area",
+      label: "Room 101 floor less shaft (A-401)",
+      outlines: [rect(0, 0, 200, 160)],
+      deductions: [rect(40, 40, 80, 80)],
+    });
+
+    // Measure the same 5m north partition wall on both sheets
+    const overallWallId = documents.recordReferenceMeasurement(ctx, {
+      underlayId: overallId,
+      expectedDigest: overallDigest,
+      expectedMmPerUnit: 100,
+      pageSize: { x: 400, y: 300 },
+      kind: "length",
+      label: "Room 101 north wall (A-101)",
+      points: [{ x: 20, y: 50 }, { x: 70, y: 50 }],
+    });
+    const enlargedWallId = documents.recordReferenceMeasurement(ctx, {
+      underlayId: enlargedId,
+      expectedDigest: enlargedDigest,
+      expectedMmPerUnit: 25,
+      pageSize: { x: 400, y: 300 },
+      kind: "length",
+      label: "Room 101 north wall base trim (A-401)",
+      points: [{ x: 0, y: 160 }, { x: 200, y: 160 }],
+    });
+
+    // Step 1: Detect cross-sheet overlaps before deciding (neither measurement is auto-dropped)
+    const before = documents.referenceMeasurementDuplicates(ctx, {
+      lengthLateralTolerance: units.mm(150),
+    });
+    const handoffBefore = documents.quantityHandoff(ctx);
+    ctx.report("Duplicates before decision", {
+      unresolvedCount: before.unresolvedCount,
+      complete: before.complete,
+      activeAreaM2: Math.round(handoffBefore.referenceSummary.active.areaM2 * 100) / 100,
+      activeLengthM: Math.round(handoffBefore.referenceSummary.active.lengthM * 100) / 100,
+      pairs: before.pairs.map((p) => ({
+        kind: p.kind,
+        overlap: Math.round(p.overlap.value * 100) / 100,
+        overlapRatio: Math.round(p.overlapRatio * 100) / 100,
+        status: p.status,
+      })),
+    });
+
+    // Step 2: Record explicit human decisions for both overlapping pairs
+    const areaPair = before.pairs.find((p) => p.kind === "area");
+    const lengthPair = before.pairs.find((p) => p.kind === "length");
+    if (!areaPair || !lengthPair) throw new Error("Expected overlapping area and length pairs.");
+
+    documents.decideReferenceDuplicate(ctx, {
+      first: { underlayId: overallId, measurementId: overallRoomId },
+      second: { underlayId: enlargedId, measurementId: enlargedRoomId },
+      decision: "count_primary",
+      primary: { underlayId: enlargedId, measurementId: enlargedRoomId },
+      reason: "A-401 enlarged plan supersedes A-101 overall plan for Room 101 floor area.",
+      decidedBy: "Lead Estimator",
+      citation: "Sheet A-401 callout 1/A-101",
+      expectedBasisDigest: areaPair.basisDigest,
+    });
+
+    documents.decideReferenceDuplicate(ctx, {
+      first: { underlayId: overallId, measurementId: overallWallId },
+      second: { underlayId: enlargedId, measurementId: enlargedWallId },
+      decision: "keep_both",
+      reason: "A-101 measures partition framing length while A-401 measures finish base trim on the same line.",
+      decidedBy: "Lead Estimator",
+      expectedBasisDigest: lengthPair.basisDigest,
+    });
+
+    // Step 3: Read updated quantity handoff — excluded area is omitted from active totals with full audit trail
+    const handoffAfter = documents.quantityHandoff(ctx);
+    ctx.report("Quantity handoff after decisions", {
+      unresolvedCount: handoffAfter.referenceDuplicates.unresolvedCount,
+      resolvedCount: handoffAfter.referenceDuplicates.resolvedCount,
+      activeAreaM2: Math.round(handoffAfter.referenceSummary.active.areaM2 * 100) / 100,
+      activeLengthM: Math.round(handoffAfter.referenceSummary.active.lengthM * 100) / 100,
+      excludedCount: handoffAfter.referenceSummary.excludedByDuplicateDecision.count,
+      excludedAreaM2: Math.round(handoffAfter.referenceSummary.excludedByDuplicateDecision.areaM2 * 100) / 100,
     });
   },
 });
@@ -35545,6 +36964,86 @@ export default defineScript({
 });
 ```
 
+## Automatic branch review submissions and updates
+
+Reports Main's independent branch review rule (step "inspect"), or for a model manager on Main configures source branch names or glob patterns (step "set") allowed to submit and update merge reviews automatically without a separate confirmation while keeping the same discussion, expiring outdated decisions, refreshing checks, and requiring a separate decision to approve or land a merge.
+
+Run it: `npm run example -- branch-review-rules`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/branch-review-rules.ts`](../../packages/bim-script/examples/branch-review-rules.ts).
+
+```ts
+/**
+ * Automatic branch review submissions and updates (#4417).
+ *
+ * By default every `branches.proposeMerge` asks a person for confirmation,
+ * even if unattended edits were enabled via `branches.setApprovals`. On Main
+ * a model manager can set an independent rule listing source branch names or
+ * glob patterns (`*` and `?`) that may submit and update merge reviews
+ * automatically.
+ *
+ * Matching open development branches can submit a review without a separate
+ * confirmation and keep their open review fresh when later source commits
+ * land — preserving the same discussion, expiring outdated decisions, and
+ * refreshing automated checks. Private copies, access to both source and
+ * target branches, explicit confirmation requests (`confirm: true` or
+ * `ask_first: true`), and the separate decision to approve or land a merge on
+ * Main all stay strictly enforced.
+ *
+ * Step "inspect" (the default) reports Main's rule. Step "set" configures
+ * `patterns` (comma-separated, or blank to restore asking every time) on Main.
+ *
+ * Read-only start: npm run example -- branch-review-rules
+ */
+import { defineScript, branches } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  notes: { publicNote: "Inspect or configure which model branches may submit and update reviews automatically." },
+  parameters: {
+    step: {
+      type: "choice",
+      label: "Step",
+      default: "inspect",
+      choices: [
+        { value: "inspect", label: "Report the branch review submission rule" },
+        { value: "set", label: "Set automatic review branch patterns (manager on Main)" },
+      ],
+    },
+    patterns: {
+      type: "text",
+      label: "Branch names or patterns (comma-separated; blank asks every time)",
+      default: "agent/*, option-*",
+    },
+  },
+  run(ctx, { step, patterns }) {
+    const parsed = String(patterns ?? "")
+      .split(",")
+      .map((s) => s.trim())
+      .filter((s) => s.length > 0);
+    if (step === "set") {
+      branches.setReviewRules(ctx, { autoSubmitBranches: parsed });
+      ctx.label(
+        parsed.length > 0
+          ? `Allow automatic review submissions for ${parsed.join(", ")}`
+          : "Require confirmation for every branch review submission",
+      );
+      return;
+    }
+    const rules = branches.reviewRules(ctx);
+    ctx.report("Branch review submission rules", {
+      autoSubmitBranches: rules.autoSubmitBranches,
+      on: branches.current(ctx)?.name ?? "Main",
+      scope: branches.current(ctx) ? "Branch snapshot only. Inspect Main for the current rule." : "Current model policy",
+      independentOfUnattendedEdits: true,
+      editApprovals: branches.approvals(ctx),
+      meaning: rules.autoSubmitBranches.length > 0
+        ? `Matching open development branches (${rules.autoSubmitBranches.join(", ")}) may submit and update reviews automatically. Approving or landing a merge still requires a separate decision.`
+        : "Every review submission asks for confirmation (default).",
+    });
+  },
+});
+```
+
 ## Which branches have a pending merge
 
 Lists visible branches, pending proposals and partial merges. An approved proposal can still be open. Check Merges in the editor for decisions. Changes nothing.
@@ -38730,9 +40229,11 @@ Run it: `npm run example -- discipline-plan-labels`, or paste it to an assistant
  * - a framing plan (structure), which prints each beam's size.
  *
  * A discipline plan prints another discipline's members (beams, columns,
- * walls, slabs, footings) without their automatic labels. To show them, list
- * the discipline in `showReferenceDisciplines` (`["structure"]`, or `["all"]`)
- * or give the members a category override that sets their tone.
+ * walls, slabs, footings) without their automatic labels. To print them, set
+ * `referenceLabels` (`["structure"]`, or `["all"]` for every discipline).
+ * `showReferenceDisciplines: ["all"]` brings in the other trades' work above the
+ * cut and every section mark, and prints none of their labels. The coordination
+ * plan asks for the beam sizes back.
  *
  * Run it: paste it to an assistant connected to the MutinyBIM tool server
  * ("run this script"), or `npm run example -- discipline-plan-labels`.
@@ -38772,6 +40273,12 @@ export default defineScript({
     const mechanical = documents.planView(ctx, { level, name: "Level 2 - Mechanical", scale: 96, discipline: "mechanical", crop });
     // Framing plan: the structural engineer's own plan prints every size.
     const framing = documents.planView(ctx, { level, name: "Level 2 - Framing", scale: 96, discipline: "structure", crop });
+
+    // Every trade's work for reference, and none of its labels until they are asked for.
+    const coordination = documents.planView(ctx, { level, name: "Level 2 - Coordination", scale: 96, discipline: "mechanical", showReferenceDisciplines: ["all"], crop });
+    documents.setView(ctx, coordination, { referenceLabels: ["structure"] });
+    const { showReferenceDisciplines, referenceLabels } = documents.viewSettings(ctx, coordination);
+    ctx.report("Coordination plan", { showReferenceDisciplines, referenceLabels });
 
     const sheet = documents.sheet(ctx, { number: "E-901", name: "Electrical room plans" });
     documents.place(ctx, sheet, power, { x: units.mm(150), y: units.mm(200) });
@@ -44869,6 +46376,92 @@ export default defineScript({
         grossSf: Math.round(units.in_(s.grossArea, "ft2")),
         binding: s.binding,
       })),
+    });
+  },
+});
+```
+
+## Block massing from Parcel B-1's site yield study
+
+Turns Parcel B-1's site yield study (with an upper-storey step-back) into a reviewable block massing of ordinary levels, mixed-use floor slabs and a roof slab in a named group, verified inside setbacks, height, coverage and FAR via civil.massingFit.
+
+Run it: `npm run example -- yield-to-massing --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/yield-to-massing.ts`](../../packages/bim-script/examples/yield-to-massing.ts).
+
+```ts
+/**
+ * Turn Showcase Parcel B-1's site yield study into a reviewable block massing
+ * staged as ordinary levels, floor slabs and a roof slab in a named group, and
+ * verify full zoning envelope compliance with civil.massingFit in the preview.
+ * Uses made-up C-2 zoning controls with an upper-storey step-back above the
+ * 3rd floor and mixed-use retail/residential occupancy tags.
+ *
+ * Run: npm run example -- yield-to-massing --showcase
+ */
+import { defineScript, civil, units } from "@permitzip/bim-script";
+
+const table = "Synthetic C-2 zoning table for the Showcase (made-up figures)";
+const sf = (m: Parameters<typeof units.in_>[0] | null) => (m === null ? null : Math.round(units.in_(m, "ft2")));
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  notes: { publicNote: "Generate a reviewable block massing on Showcase Parcel B-1 directly from its site yield study and verify envelope compliance." },
+  run(ctx) {
+    ctx.label("Build a reviewable block massing from Parcel B-1's site yield study");
+    const studySpec = {
+      display: "imperial" as const,
+      controls: {
+        maxHeight: { value: units.ft(65), source: table + ", maximum height", verified: true },
+        maxFar: { fromParcel: true as const, verified: true },
+        maxCoveragePct: { value: 60, source: table + ", maximum lot coverage", verified: true },
+      },
+      floorToFloor: { ground: units.ft(15), typical: units.ft(10.5) },
+      stepBacks: [
+        { fromStorey: 4, inset: units.ft(15), source: table + ", upper-storey step-back above 3rd floor" },
+      ],
+      efficiency: 0.82,
+      unitSize: units.of("area", 850, "ft2"),
+      parkingPerUnit: 1,
+      basis: "Showcase test-fit assumptions (made up)",
+    };
+    const check = civil.yieldStudy(ctx, "civil-parcel-1", studySpec);
+    // Without the Showcase's parcel and setback zone there is nothing to stage.
+    if (check.state === "blocked") {
+      ctx.report("Parcel B-1 yield massing", { state: check.state, reasons: check.reasons });
+      return;
+    }
+    const massing = civil.yieldMassing(
+      ctx,
+      "civil-parcel-1",
+      studySpec,
+      {
+        group: "parcel-b1-yield-massing",
+        groupName: "Parcel B-1 yield massing",
+        visibility: "hide",
+        groundUse: "retail",
+        use: "residential",
+      },
+    );
+
+    ctx.report("Parcel B-1 yield massing", {
+      groupId: massing.groupId,
+      storeysBuilt: massing.storeysBuilt,
+      levelIds: massing.levelIds,
+      floorSlabIds: massing.floorSlabIds,
+      roofSlabId: massing.roofSlabId,
+      heightFt: Math.round(units.in_(massing.height, "ft") * 10) / 10,
+      studyGrossSf: sf(massing.study.grossArea),
+      builtGrossSf: sf(massing.grossArea),
+      units: massing.study.units,
+      stalls: massing.study.stalls,
+      binding: massing.study.binding,
+      fit: {
+        state: massing.fit.state,
+        envelope: massing.fit.envelope,
+        breaches: massing.fit.breaches.map((b) => b.message),
+        checks: massing.fit.checks.map((c) => `${c.label}: ${c.value} vs ${c.limit} (${c.result})`),
+      },
     });
   },
 });
@@ -52644,30 +54237,58 @@ export default defineScript({
 });
 ```
 
-## Civil site grading, CRS & storm profile
+## Commercial site plan showcase (11-sheet Arch D permit set)
 
-Sets projected NAD83/NAVD88 CRS (US survey feet), imports existing and proposed LandXML 1.2 TIN surfaces onto a Site level, samples terrain elevation, computes prismoidal cut/fill earthwork, and lays out a Site Grading Plan (C-101, 1" = 20') and 10x vertically exaggerated Storm Sewer Profile (C-301, 1" = 50' H, 1" = 5' V).
+Builds the synthetic 1.500-acre Sample Commerce Park commercial pad-site across 11 Arch D sheets (C-001..C-401): NAD83/NAVD88 CRS, LandXML EG/FG grading TINs & earthwork balance, parcel/zoning/parking/ADA/easements/open-space, water/fire/sanitary/storm utilities & crossings, phased E&SC (Phase 1 & 2), 1"=50' H / 1"=5' V utility & storm profiles with HEC-22 HGL, 19-col pipe capacity & 17-col HGL schedules, inlet curve chart, TR-55 detention, landscaping, exterior photometrics, fire-truck swept path, and parametric civil standard details & narratives.
 
 Run it: `npm run example -- civil-site`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/civil-site.ts`](../../packages/bim-script/examples/civil-site.ts).
 
 ```ts
 /**
- * Civil site engineering, grading authoring, earthwork, and FHWA HEC-22 storm
- * hydraulics: sets projected NAD83/NAVD88 CRS (US survey feet), imports an
- * existing LandXML 1.2 TIN, authors building pad / curb / ADA walk feature
- * lines, builds a composited proposed Constrained Delaunay TIN, computes
- * shrink/swell earthwork balance, runs Kirpich Tc + HEC-22 HGL/EGL + inlet
- * capacity + a 24-hour design storm + TR-55 detention routing, and lays out C-101 (Site Grading Plan)
- * and C-301 (10x vertically exaggerated Storm Profile + live HEC-22 Inlet
- * Capacity Curve chart).
+ * Multi-sheet synthetic Commercial Site Plan Showcase ("Sample Commerce Park",
+ * 1.500-acre parcel, 100% synthetic data): builds a complete 11-sheet Arch D
+ * civil permit set (`C-001` through `C-401`) through `@permitzip/bim-script`:
+ * - Projected NAD83 / NAVD88 CRS (EPSG:2283, US survey feet, project zero = 102.00' NAVD88)
+ * - Existing Grade LandXML 1.2 TIN + Proposed Grade TIN from feature lines & spot grades + earthwork
+ * - 1.500-acre C-2 commercial flex pad-site (6,400 sf building, 28 parking stalls incl. 2 ADA / 1 Van,
+ *   1 loading space, curbs, sidewalks, ADA curb ramp, dumpster enclosure, bollards, 24' fire lane,
+ *   3 easements, qualifying open space, and 40' fire-apparatus swept path)
+ * - Water, 8" DIP fire main (hydrants/PIV/FDC), sanitary sewer (manholes/cleanouts), and storm drainage
+ *   (catchments, Kirpich Tc, 10-yr Rational/IDF pipe capacity, FHWA HEC-22 HGL/EGL, inlet curve, TR-55 detention)
+ * - Phased Erosion & Sediment Control (Phase 1 Clearing/Grading & Phase 2 Final Stabilization)
+ * - Landscaping compliance, live Plant Schedule, and Exterior Site Photometrics (BUG U0 full-cutoff LED)
+ * - Reusable parametric Civil Standard Detail & Narrative Library (`civil.placeStandardDetail` & `civil.placeNarrativeBlock`)
  *
- * Run it: paste it to an assistant connected to the MutinyBIM tool server
- * ("run this script"), or `npm run example -- civil-site`.
+ * Run it: `npm run demo:civil` (interactive showcase + PDF export),
+ * `npm run example -- civil-site`, or paste to an assistant connected to MutinyBIM MCP.
  */
-import { defineScript, units, building, documents, civil } from "@permitzip/bim-script";
+import {
+  building,
+  civil,
+  defineScript,
+  documents,
+  electrical,
+  parts,
+  routes,
+  units,
+  type ScriptContext,
+} from "@permitzip/bim-script";
 
 const ft = units.ft;
+const inch = units.in;
+const mm = units.mm;
+const FT_MM = 304.8;
+const xy = (x: number, y: number) => ({ x: ft(x), y: ft(y) });
+const ptMm = (xFt: number, yFt: number) => ({ x: Math.round(xFt * FT_MM), y: Math.round(yFt * FT_MM) });
+const rect = (x0: number, y0: number, x1: number, y1: number) => [xy(x0, y0), xy(x1, y0), xy(x1, y1), xy(x0, y1)];
+const rectMm = (x0: number, y0: number, x1: number, y1: number) => [ptMm(x0, y0), ptMm(x1, y0), ptMm(x1, y1), ptMm(x0, y1)];
 
+const PROJECT_BASE_ELEV_FT = 102.0; // Project z = 0' corresponds to 102.00' NAVD88 (FFE)
+
+/**
+ * Existing Grade LandXML 1.2 TIN spanning [-15..285] x [-15..257] ft in project elevations
+ * (sloping gently from +1.8' at NE [103.8' NAVD88] down to -3.8' at NW/SW [98.2' NAVD88]).
+ */
 const EXISTING_LANDXML = `<?xml version="1.0"?>
 <LandXML version="1.2">
   <Units><Imperial linearUnit="foot"/></Units>
@@ -52675,50 +54296,115 @@ const EXISTING_LANDXML = `<?xml version="1.0"?>
     <Surface name="Existing Grade">
       <Definition surfType="TIN">
         <Pnts>
-          <P id="1">0 0 100.0</P>
-          <P id="2">0 100 98.0</P>
-          <P id="3">80 100 99.5</P>
-          <P id="4">80 0 101.5</P>
-          <P id="5">40 50 99.75</P>
+          <P id="1">-15 -15 -2.4</P>
+          <P id="2">135 -15 -1.1</P>
+          <P id="3">285 -15 0.2</P>
+          <P id="4">-15 120 -3.1</P>
+          <P id="5">135 120 -0.8</P>
+          <P id="6">285 120 1.0</P>
+          <P id="7">-15 257 -3.8</P>
+          <P id="8">135 257 -1.6</P>
+          <P id="9">285 257 1.8</P>
         </Pnts>
         <Faces>
-          <F>1 2 5</F>
-          <F>2 3 5</F>
-          <F>3 4 5</F>
-          <F>4 1 5</F>
-        </Faces>
-      </Definition>
-    </Surface>
-    <Surface name="Proposed Pad">
-      <Definition surfType="TIN">
-        <Pnts>
-          <P id="1">0 0 100.0</P>
-          <P id="2">0 100 100.0</P>
-          <P id="3">80 100 100.0</P>
-          <P id="4">80 0 100.0</P>
-          <P id="5">40 50 100.0</P>
-        </Pnts>
-        <Faces>
-          <F>1 2 5</F>
-          <F>2 3 5</F>
-          <F>3 4 5</F>
-          <F>4 1 5</F>
+          <F>1 2 5</F><F>1 5 4</F>
+          <F>2 3 6</F><F>2 6 5</F>
+          <F>4 5 8</F><F>4 8 7</F>
+          <F>5 6 9</F><F>5 9 8</F>
         </Faces>
       </Definition>
     </Surface>
   </Surfaces>
 </LandXML>`;
 
+function placeTopLeft(
+  ctx: ScriptContext,
+  sheetId: string,
+  viewId: string,
+  xMm: number,
+  yMm: number,
+  title?: "with_line" | "no_scale" | "no_line" | "number_only" | "none",
+) {
+  const sz = documents.printedSize(ctx, viewId);
+  const cx = xMm + sz.widthMm / 2;
+  const cy = yMm + sz.heightMm / 2;
+  documents.place(ctx, sheetId, viewId, { x: mm(cx), y: mm(cy) }, undefined, title);
+  return { xMm, yMm, widthMm: sz.widthMm, heightMm: sz.heightMm, rightMm: xMm + sz.widthMm, bottomMm: yMm + sz.heightMm };
+}
+
+function makeSimplePart(
+  name: string,
+  typeName: string,
+  category: "generic" | "plumbing_fixture" | "pipe_accessory" | "lighting_fixture",
+  dims: { readonly l: number; readonly w: number; readonly h: number; readonly cylinder?: boolean },
+) {
+  const b = parts.part(name, { type: typeName, category });
+  if (dims.cylinder) {
+    b.cylinder({ diameter: ft(dims.l), height: ft(dims.h) });
+    const r = Math.round((dims.l * FT_MM) / 2);
+    b.planSymbol([
+      { kind: "circle", center: [0, 0], radius: r },
+      { kind: "line", from: [-r, 0], to: [r, 0] },
+      { kind: "line", from: [0, -r], to: [0, r] },
+    ]);
+  } else {
+    b.box({ length: ft(dims.l), width: ft(dims.w), height: ft(dims.h) });
+    const lMm = Math.round(dims.l * FT_MM);
+    const wMm = Math.round(dims.w * FT_MM);
+    b.planSymbol([
+      { kind: "rect", center: [0, 0], size: [lMm, wMm] },
+      { kind: "line", from: [-lMm / 2, -wMm / 2], to: [lMm / 2, wMm / 2] },
+      { kind: "line", from: [-lMm / 2, wMm / 2], to: [lMm / 2, -wMm / 2] },
+    ]);
+  }
+  return b.build();
+}
+
 export default defineScript({
   kind: "layout",
-  reads: { levels: true, calc: ["civil.earthwork_balance"] },
+  reads: {
+    all: true,
+    calc: [
+      "civil.earthwork_balance",
+      "civil.time_of_concentration",
+      "civil.hec22_hgl",
+      "civil.inlet_capacity",
+      "civil.design_storm",
+      "civil.detention_routing",
+      "civil.fire_flow",
+      "civil.utility_demand",
+      "civil.pressure_hydraulics",
+      "civil.sanitary_hydraulics",
+      "civil.site_statistics",
+      "civil.esc_quantities",
+      "civil.landscape_compliance",
+      "civil.swept_path",
+      "electrical.photometrics_site",
+    ],
+  },
   parameters: {},
+  notes: {
+    publicNote:
+      "Builds the 11-sheet synthetic Sample Commerce Park (1.500-acre) commercial site plan permit set (C-001 through C-401) using live civil grading, utilities, storm hydraulics, E&SC, landscaping, photometrics, and parametric standard detail/narrative libraries.",
+  },
   run(ctx) {
-    ctx.label("Civil site grading, feature lines, earthwork, and HEC-22 storm hydraulics (C-101 & C-301)");
+    ctx.label("Sample Commerce Park — 11-Sheet Commercial Site Plan Showcase (C-001..C-401)");
 
-    const siteLevel = building.level(ctx, { name: "Site", elevation: ft(0) });
+    // 1. Project parameters, levels, phases, construction stages & projected CRS (NAD83 / NAVD88).
+    documents.setProjectParameters(ctx, {
+      project_name: "SAMPLE COMMERCE PARK",
+      project_number: "SCP-2026-01",
+      firm_name: "SYNTHETIC CIVIL ENGINEERING",
+    });
 
-    // 1. Projected CRS, vertical datum, US survey feet, grid factor, and benchmark.
+    const siteLevel = building.level(ctx, { name: "Level 1", elevation: ft(0) });
+    const roofLevel = building.level(ctx, { name: "Roof", elevation: ft(18) });
+
+    ctx.edit({ type: "create_phase", phaseId: "phase-esc-1", name: "E&SC Phase 1 — Clearing & Grading", after: "phase-existing" });
+    ctx.edit({ type: "create_phase", phaseId: "phase-esc-2", name: "E&SC Phase 2 — Stabilization", after: "phase-esc-1" });
+    ctx.edit({ type: "add_construction_stage", stageId: "esc-stage-1", name: "Phase 1 — Clearing & Grading", order: 1 });
+    ctx.edit({ type: "add_construction_stage", stageId: "esc-stage-2", name: "Phase 2 — Final Stabilization", order: 2 });
+
     building.setSiteCrs(ctx, {
       crsCode: "EPSG:2283",
       crsLabel: "NAD83 / State Plane North (ftUS)",
@@ -52726,208 +54412,1527 @@ export default defineScript({
       verticalDatum: "NAVD88",
       linearUnit: "ftUS",
       gridScaleFactor: 0.99995,
-      benchmarks: [{ id: "bm-1", name: "BM-1", elevation: ft(100), description: "Synthetic benchmark" }],
+      projectBaseElevation: ft(PROJECT_BASE_ELEV_FT),
+      benchmarks: [
+        {
+          id: "bm-1",
+          name: "BM-1",
+          elevation: ft(100.0),
+          description: "Synthetic brass disk at SW corner Sample Commerce Blvd",
+        },
+      ],
     });
 
-    // 2. Import Existing Grade LandXML TIN, then author proposed feature lines and triangulate Proposed Grade.
+    // 2. Parcel (270' x 242' = 65,340 ft² = 1.500 acres), setbacks, easements, building, parking, drives & open space.
+    const parcelId = civil.siteZone(ctx, {
+      id: "parcel-lot-1",
+      name: "Lot 1 — Sample Commerce Park",
+      purpose: "civil.parcel",
+      level: siteLevel,
+      outline: rect(0, 0, 270, 242),
+      values: {
+        "civil.soil_series": "Synthetic Silt Loam",
+        "civil.soil_hsg": "B",
+        "civil.soil_k_factor": 0.30,
+        "civil.water_table_depth_ft": 6.5,
+      },
+    });
+    civil.setZoningRequirements(ctx, parcelId, {
+      parcelNumber: "SCP-LOT-01",
+      zoningDistrict: "C-2",
+      deedRef: "SYN-PLAT-01",
+      maxFar: 0.40,
+      maxImperviousPct: 75,
+      minOpenSpacePct: 20,
+      iteLandUseCode: "710",
+      parkingRatioPer1000Sf: 3.0,
+      requiredLoadingSpaces: 1,
+      frontSetback: ft(25),
+      sideSetback: ft(15),
+      rearSetback: ft(20),
+    });
+
+    civil.siteZone(ctx, {
+      id: "setback-c2",
+      name: "C-2 Building Setback Envelope",
+      purpose: "civil.setback",
+      level: siteLevel,
+      outline: rect(15, 25, 255, 222),
+    });
+
+    // Commercial Flex Building: 100' x 64' = 6,400 ft² at X [85..185], Y [116..180], FFE = 0' (102.00' NAVD88).
+    const bldgSlabId = building.floor(ctx, {
+      id: "slab-bldg-l1",
+      level: siteLevel,
+      points: rect(85, 116, 185, 180),
+      thickness: inch(6),
+      baseOffset: ft(0),
+      mark: "BLDG-1",
+    });
+    for (const w of [
+      { id: "w-bldg-s", from: xy(85, 116), to: xy(185, 116) },
+      { id: "w-bldg-e", from: xy(185, 116), to: xy(185, 180) },
+      { id: "w-bldg-n", from: xy(185, 180), to: xy(85, 180) },
+      { id: "w-bldg-w", from: xy(85, 180), to: xy(85, 116) },
+    ]) {
+      building.wall(ctx, { id: w.id, level: siteLevel, from: w.from, to: w.to, thickness: inch(10), height: ft(18) });
+    }
+    building.floor(ctx, {
+      id: "slab-bldg-roof",
+      level: roofLevel,
+      points: rect(85, 116, 185, 180),
+      thickness: inch(6),
+      baseOffset: ft(0),
+      mark: "ROOF-1",
+    });
+
+    // Parking Bays (28 stalls total: 26 std + 2 ADA incl. 1 Van + 1 Loading space; req >= 20 stalls).
+    civil.siteZone(ctx, {
+      id: "park-south",
+      name: "South Visitor Parking Bay",
+      purpose: "civil.parking_bay",
+      level: siteLevel,
+      outline: rect(36, 36, 210, 74),
+      values: {
+        "civil.stall_type": "mixed",
+        "civil.stall_count": 22,
+        "civil.ada_stall_count": 2,
+        "civil.ada_van_stall_count": 1,
+        "civil.loading_space_count": 0,
+      },
+    });
+    civil.siteZone(ctx, {
+      id: "park-east",
+      name: "East Staff & Loading Bay",
+      purpose: "civil.parking_bay",
+      level: siteLevel,
+      outline: rect(202, 100, 240, 184),
+      values: {
+        "civil.stall_type": "mixed",
+        "civil.stall_count": 6,
+        "civil.ada_stall_count": 0,
+        "civil.ada_van_stall_count": 0,
+        "civil.loading_space_count": 1,
+      },
+    });
+
+    // Paved Driveways, 24' West Fire Lane & Concrete Entry Sidewalk.
+    civil.siteZone(ctx, { id: "pave-entry-drive", name: "Main Entry & South Drive Aisle", purpose: "civil.pavement_area", level: siteLevel, outline: rect(36, 74, 240, 104) });
+    civil.siteZone(ctx, { id: "pave-fire-west", name: "24' West Fire Lane", purpose: "civil.pavement_area", level: siteLevel, outline: rect(36, 104, 62, 200) });
+    civil.siteZone(ctx, { id: "pave-entry-apron", name: "South Street Entry Apron", purpose: "civil.pavement_area", level: siteLevel, outline: rect(112, 0, 142, 36) });
+    civil.siteZone(ctx, { id: "walk-entry-south", name: "South Entry Concrete Sidewalk", purpose: "civil.sidewalk", level: siteLevel, outline: rect(85, 104, 185, 116) });
+
+    // 3 Easements (zero conflicts with building).
+    civil.siteZone(ctx, {
+      id: "easm-pue-south",
+      name: "15' South Public Utility Easement",
+      purpose: "civil.easement",
+      level: siteLevel,
+      outline: rect(0, 0, 270, 15),
+      values: {
+        "civil.easement_type": "public_utility",
+        "civil.easement_grantee": "Sample Municipal Utility",
+        "civil.easement_width_ft": 15,
+        "civil.instrument_ref": "SYN-DB 101 / PG 14",
+      },
+    });
+    civil.siteZone(ctx, {
+      id: "easm-fire-west",
+      name: "24' Fire Lane & Emergency Access Easement",
+      purpose: "civil.easement",
+      level: siteLevel,
+      outline: rect(36, 25, 62, 200),
+      values: {
+        "civil.easement_type": "fire_lane",
+        "civil.easement_grantee": "Sample Fire District",
+        "civil.easement_width_ft": 24,
+        "civil.instrument_ref": "SYN-DB 101 / PG 18",
+      },
+    });
+    civil.siteZone(ctx, {
+      id: "easm-swm-nw",
+      name: "NW Stormwater Detention Easement",
+      purpose: "civil.easement",
+      level: siteLevel,
+      outline: rect(15, 200, 92, 236),
+      values: {
+        "civil.easement_type": "stormwater",
+        "civil.easement_grantee": "Sample Commerce POA",
+        "civil.easement_width_ft": 36,
+        "civil.instrument_ref": "SYN-DB 101 / PG 22",
+      },
+    });
+
+    // Qualifying Open Space (~18,400 ft² = 28.2% > 20% minimum).
+    civil.siteZone(ctx, { id: "open-north-buffer", name: "North Buffer & Detention Lawn", purpose: "civil.open_space", level: siteLevel, outline: rect(15, 202, 255, 240), values: { "civil.open_space_type": "detention_basin" } });
+    civil.siteZone(ctx, { id: "open-west-buffer", name: "West Perimeter Green Buffer", purpose: "civil.open_space", level: siteLevel, outline: rect(2, 20, 32, 200), values: { "civil.open_space_type": "landscape_buffer" } });
+    civil.siteZone(ctx, { id: "open-east-buffer", name: "East Perimeter Green Buffer", purpose: "civil.open_space", level: siteLevel, outline: rect(244, 20, 268, 200), values: { "civil.open_space_type": "landscape_buffer" } });
+
+    // 3. Existing Grade TIN, Feature Lines, Spot Elevations, Proposed Grade TIN & Earthwork.
     civil.importLandXml(ctx, { landXml: EXISTING_LANDXML, level: siteLevel });
-    const padId = civil.featureLine(ctx, {
-      name: "Building Pad",
+    ctx.edit({ type: "set_element_phases", ids: ["gs-existing-grade", parcelId], phaseCreated: "phase-existing" });
+
+    const padFlId = civil.featureLine(ctx, {
+      id: "fl-building-pad",
+      name: "Building Pad FFE 102.00'",
       role: "building_pad",
       closed: true,
       level: siteLevel,
       vertices: [
-        { x: ft(20), y: ft(25), elevation: ft(100.5), label: "FFE" },
-        { x: ft(60), y: ft(25), elevation: ft(100.5), label: "FFE" },
-        { x: ft(60), y: ft(75), elevation: ft(100.5), label: "FFE" },
-        { x: ft(20), y: ft(75), elevation: ft(100.5), label: "FFE" },
+        { ...xy(85, 116), elevation: ft(0.0), label: "FFE" },
+        { ...xy(185, 116), elevation: ft(0.0), label: "FFE" },
+        { ...xy(185, 180), elevation: ft(0.0), label: "FFE" },
+        { ...xy(85, 180), elevation: ft(0.0), label: "FFE" },
       ],
     });
-    const adaWalkId = civil.featureLine(ctx, {
-      name: "ADA Entry Walk",
+    const adaWalkFlId = civil.featureLine(ctx, {
+      id: "fl-ada-route",
+      name: "ADA Accessible Entry Route",
       role: "ada_route",
       level: siteLevel,
       vertices: [
-        { x: ft(20), y: ft(50), elevation: ft(100.5), label: "FFE" },
-        { x: ft(5), y: ft(50), gradePctFromPrev: -2.0, label: "EP" },
+        { ...xy(135, 116), elevation: ft(0.0), label: "FFE" },
+        { ...xy(135, 104), gradePctFromPrev: -1.8, label: "TW" },
+        { ...xy(135, 74), gradePctFromPrev: -1.5, label: "ADA" },
       ],
     });
-    const proposedId = civil.buildGradingSurface(ctx, {
+    const curbSouthFlId = civil.featureLine(ctx, {
+      id: "fl-curb-south",
+      name: "South Parking Perimeter Curb",
+      role: "curb_top",
+      level: siteLevel,
+      vertices: [
+        { ...xy(36, 36), elevation: ft(-1.4), label: "TC" },
+        { ...xy(120, 36), elevation: ft(-1.1), label: "TC" },
+        { ...xy(210, 36), elevation: ft(-0.8), label: "TC" },
+        { ...xy(210, 74), elevation: ft(-0.6), label: "TC" },
+      ],
+    });
+    const curbWestFlId = civil.featureLine(ctx, {
+      id: "fl-curb-west",
+      name: "West Fire Lane Curb",
+      role: "curb_top",
+      level: siteLevel,
+      vertices: [
+        { ...xy(36, 36), elevation: ft(-1.4), label: "TC" },
+        { ...xy(36, 120), elevation: ft(-1.8), label: "TC" },
+        { ...xy(36, 200), elevation: ft(-2.4), label: "TC" },
+      ],
+    });
+    const swaleFlId = civil.featureLine(ctx, {
+      id: "fl-detention-swale",
+      name: "North Drainage Swale to Detention Basin",
+      role: "swale",
+      level: siteLevel,
+      vertices: [
+        { ...xy(225, 208), elevation: ft(-1.2), label: "HP" },
+        { ...xy(135, 212), elevation: ft(-2.2), label: "SW" },
+        { ...xy(56, 216), elevation: ft(-3.6), label: "LP" },
+      ],
+    });
+
+    const spotNe = civil.spotElevation(ctx, { id: "spot-fg-ne", role: "grade", ...xy(238, 194), elevation: ft(-0.3), basis: "design", label: "FG", level: siteLevel });
+    const spotNw = civil.spotElevation(ctx, { id: "spot-fg-nw", role: "grade", ...xy(24, 228), elevation: ft(-3.6), basis: "design", label: "LP", level: siteLevel });
+    const spotSw = civil.spotElevation(ctx, { id: "spot-me-sw", role: "meet", ...xy(12, 16), elevation: ft(-2.3), basis: "survey", label: "ME", level: siteLevel });
+    const spotTc = civil.spotElevation(ctx, { id: "spot-tc-entry", role: "top_of_curb", ...xy(168, 104), elevation: ft(-0.22), basis: "design", label: "TC", level: siteLevel });
+
+    const proposedSurfaceId = civil.buildGradingSurface(ctx, {
+      id: "gs-proposed-grade",
       name: "Proposed Grade",
       role: "proposed",
       level: siteLevel,
-      featureLineIds: [padId, adaWalkId],
+      featureLineIds: [padFlId, adaWalkFlId, curbSouthFlId, curbWestFlId, swaleFlId],
+      spotElevationIds: [spotNe, spotNw, spotSw, spotTc],
       compositeBaseSurfaceId: "gs-existing-grade",
     });
 
-    // 3. Compute topsoil-stripped, shrink/swell-adjusted prismoidal earthwork balance.
     const earthwork = civil.earthwork(ctx, {
       existingId: "gs-existing-grade",
-      proposedId,
-      topsoilDepth: units.in(6),
+      proposedId: proposedSurfaceId,
+      topsoilDepth: inch(6),
       cutShrinkFactor: 0.85,
       fillSwellFactor: 1.15,
     });
+    const padCenter = building.surfaceElevation(ctx, { ...xy(135, 148), elementId: proposedSurfaceId });
 
-    // 4. Sample proposed elevation at pad center via kernel terrain query.
-    const padCenter = building.surfaceElevation(ctx, { x: ft(40), y: ft(50), elementId: proposedId });
-
-    // 5. Run Kirpich Tc, FHWA HEC-22 HGL/EGL backwater, inlet capacity, and TR-55 detention routing.
-    const tc = civil.timeOfConcentration(ctx, {
-      method: "kirpich",
-      length: ft(350),
-      slopeFtPerFt: 0.02,
-      minInletTimeMin: 5,
-      returnPeriodYr: 10,
-    });
-    const hgl = civil.hec22Hgl(ctx, {
-      segments: [
-        { from: "CI-1", to: "SMH-1", diameter: units.in(15), flowCfs: 2.2, length: ft(50), invUpper: ft(95.6), invLower: ft(95.1), rimElev: ft(100.0) },
-        { from: "SMH-1", to: "OF-1", diameter: units.in(18), flowCfs: 3.8, length: ft(35), invUpper: ft(94.9), invLower: ft(94.55), rimElev: ft(100.0) },
+    // Fire Apparatus Swept Path Centerline (40' Ladder Truck: South Entry -> West Fire Lane -> North Turnout).
+    const sweptFlId = civil.featureLine(ctx, {
+      id: "fl-swept-fire",
+      name: "40' Fire Apparatus Access Route",
+      role: "swept_path",
+      closed: false,
+      level: siteLevel,
+      vertices: [
+        { ...xy(127, 10), elevation: ft(-1.2) },
+        { ...xy(127, 88), elevation: ft(-0.8) },
+        { ...xy(49, 88), elevation: ft(-1.5) },
+        { ...xy(49, 188), elevation: ft(-2.2) },
       ],
     });
-    const inlet = civil.inletCapacity(ctx, {
-      placement: "on_grade",
-      inletType: "combo",
-      flowCfs: 2.2,
-      longitudinalSlope: 0.02,
-      crossSlope: 0.02,
-      maxSpread: ft(8),
+    const sweptPath = civil.sweptPath(ctx, { vehicle: "fire_apparatus", featureLineId: sweptFlId, clearanceBufferFt: 2.0 });
+
+    // 4. Storm Drainage Network routed 100% outside building footprint:
+    //    CI-1 & CI-2 (south drive aisle) -> SMH-1 (72, 88) -> SMH-2 (58, 168) <- CI-3 (42, 150) -> OF-1 (66, 218)
+    civil.layoutStorm(ctx, {
+      name: "Storm",
+      level: siteLevel,
+      idPrefix: "sd-",
+      structures: [
+        { name: "CI-1", kind: "catchBasin", ...xy(158, 72), rim: ft(-0.9), width: ft(4), sump: ft(-6.0) },
+        { name: "CI-2", kind: "catchBasin", ...xy(206, 94), rim: ft(-0.5), width: ft(4), sump: ft(-5.6) },
+        { name: "CI-3", kind: "catchBasin", ...xy(42, 150), rim: ft(-1.8), width: ft(4), sump: ft(-7.2) },
+        { name: "SMH-1", kind: "manhole", ...xy(72, 88), rim: ft(-1.3), width: ft(4), sump: ft(-6.6) },
+        { name: "SMH-2", kind: "manhole", ...xy(58, 168), rim: ft(-2.0), width: ft(4), sump: ft(-7.5) },
+        { name: "OF-1", kind: "outfall", ...xy(66, 218), rim: ft(-3.6), width: ft(4), sump: ft(-8.0) },
+      ],
+      pipes: [
+        { name: "ST-101", from: "CI-1", to: "SMH-1", diameter: inch(15), startInvert: ft(-5.2), endInvert: ft(-6.1) },
+        { name: "ST-102", from: "CI-2", to: "SMH-1", diameter: inch(15), startInvert: ft(-4.8), endInvert: ft(-6.1) },
+        { name: "ST-103", from: "SMH-1", to: "SMH-2", diameter: inch(18), startInvert: ft(-6.3), endInvert: ft(-7.1) },
+        { name: "ST-104", from: "CI-3", to: "SMH-2", diameter: inch(15), startInvert: ft(-6.6), endInvert: ft(-7.0) },
+        { name: "ST-105", from: "SMH-2", to: "OF-1", diameter: inch(18), startInvert: ft(-7.2), endInvert: ft(-7.75) },
+      ],
     });
-    // Rain for the pond: the 10-year, 24-hour depth. Use the site's NOAA Atlas 14 `depths` for permit work.
+    const ci1Id = "sd-st-storm-ci-1";
+    const ci2Id = "sd-st-storm-ci-2";
+    const ci3Id = "sd-st-storm-ci-3";
+    const smh1Id = "sd-st-storm-smh-1";
+    const smh2Id = "sd-st-storm-smh-2";
+    const of1Id = "sd-st-storm-of-1";
+    const stormSysId = "sd-sys-storm";
+    ctx.edit({ type: "set_element_values", elementIds: [stormSysId], values: { "civil.design_intensity": 4.8, "civil.min_slope": 0.5 } });
+    ctx.edit({ type: "set_element_values", elementIds: [ci1Id, ci2Id, ci3Id], values: { "civil.inlet_capacity": 4.5 } });
+
+    // Drainage Catchments (C-1 South Lot -> CI-1, C-2 Bldg & East Lot -> CI-2, C-3 West/North -> CI-3).
+    const catchments = [
+      { id: "catch-c1", name: "C-1 South Parking Lot", outline: rectMm(36, 15, 200, 106), servedBy: ci1Id, surface: "paved" },
+      { id: "catch-c2", name: "C-2 Building Roof & East Apron", outline: rectMm(85, 106, 255, 200), servedBy: ci2Id, surface: "paved" },
+      { id: "catch-c3", name: "C-3 West Fire Lane & Buffer", outline: rectMm(10, 106, 85, 225), servedBy: ci3Id, surface: "lawn_heavy_average" },
+    ];
+    for (const c of catchments) {
+      ctx.edit({ type: "create_zone", zoneId: c.id, name: c.name, purpose: "drainage_catchment", outline: { levelId: siteLevel, outline: c.outline }, servedBy: c.servedBy });
+      ctx.edit({ type: "set_element_class", elementIds: [c.id], classId: "civil.catchment" });
+      ctx.edit({ type: "set_element_values", elementIds: [c.id], values: { "civil.surface": c.surface } });
+    }
+
+    const tc = civil.timeOfConcentration(ctx, { method: "kirpich", length: ft(310), slopeFtPerFt: 0.015, minInletTimeMin: 5, returnPeriodYr: 10 });
+    const hgl = civil.hec22Hgl(ctx, {
+      segments: [
+        { from: "CI-1", to: "SMH-1", diameter: inch(15), flowCfs: 2.25, length: ft(87), invUpper: ft(96.8), invLower: ft(95.9), rimElev: ft(101.1) },
+        { from: "SMH-1", to: "SMH-2", diameter: inch(18), flowCfs: 4.35, length: ft(81), invUpper: ft(95.7), invLower: ft(94.9), rimElev: ft(100.7) },
+        { from: "SMH-2", to: "OF-1", diameter: inch(18), flowCfs: 5.10, length: ft(51), invUpper: ft(94.8), invLower: ft(94.25), rimElev: ft(100.0) },
+      ],
+    });
+    const inlet = civil.inletCapacity(ctx, { placement: "on_grade", inletType: "combo", flowCfs: 2.25, longitudinalSlope: 0.015, crossSlope: 0.02, maxSpread: ft(8) });
     const storm = civil.designStorm(ctx, { durationMin: 24 * 60, stepMin: 15, returnPeriodYr: 10 });
     const rainfallIn = storm.ok ? storm.run.values.find((v) => v.key === "total_depth_in")?.value : undefined;
-    if (typeof rainfallIn !== "number") throw new Error("The design storm has no depth.");
+    if (typeof rainfallIn !== "number") throw new Error("Design storm returned no rainfall depth.");
     const detention = civil.detentionRouting(ctx, {
-      area: 1.8,
+      area: 1.5,
       rainfallIn,
-      curveNumber: 84,
-      tcMin: 12,
+      curveNumber: 83,
+      tcMin: 10,
       basin: {
         kind: "pond",
         stages: [
-          { stage_ft: 92, area_ft2: 3500 },
-          { stage_ft: 95, area_ft2: 7500 },
-          { stage_ft: 97, area_ft2: 10500 },
+          { stage_ft: 94.0, area_ft2: 2800 },
+          { stage_ft: 96.5, area_ft2: 5600 },
+          { stage_ft: 98.5, area_ft2: 7800 },
         ],
       },
       outlets: [
-        { kind: "orifice_circular", invert_ft: 92, diameter_ft: 0.75 },
-        { kind: "weir_rectangular", crest_ft: 95.5, length_ft: 5.0 },
+        { kind: "orifice_circular", invert_ft: 94.0, diameter_ft: 0.67 },
+        { kind: "weir_rectangular", crest_ft: 97.2, length_ft: 4.0 },
       ],
     });
+    const stormHydraulics = civil.stormHydraulics(ctx, { returnPeriodYr: 10, useIdf: true });
 
-    // 6. Place Civil Site Grading Plan on Sheet C-101 at engineering scale 1" = 20' (scale 240).
-    const c101 = documents.sheet(ctx, { number: "C-101", name: "Civil Site Grading Plan", discipline: "civil", group: "Civil" });
-    const plan = documents.planView(ctx, { level: siteLevel, name: "Site Grading Plan", scale: 240, discipline: "civil" });
-    documents.place(ctx, c101, plan, { x: units.mm(260), y: units.mm(260) });
+    // 5. Site Utilities: 8" DIP Fire Main, 4" DIP Domestic Water, 8" PVC Sanitary Sewer + Appurtenances.
+    const fireSys = { id: "sys-fire", kind: "civil.fire_water" as const, name: "8\" DIP Fire Main" };
+    const waterSys = { id: "sys-water", kind: "civil.water" as const, name: "4\" DIP Domestic Water" };
+    const sanSys = { id: "sys-san", kind: "civil.sanitary" as const, name: "Sanitary Sewer" };
 
-    // 7. Place 10x vertically exaggerated Storm Sewer Profile and live HEC-22 Inlet Capacity Curve on Sheet C-301.
-    const c301 = documents.sheet(ctx, { number: "C-301", name: "Storm Sewer Profile & Hydraulics", discipline: "civil", group: "Civil" });
-    const profile = documents.profileView(ctx, {
-      name: "Storm Line A Profile",
-      discipline: "civil",
-      horizontalScale: 600,
-      verticalScale: 60,
-      startStation: ft(0),
-      endStation: ft(100),
-      minElevation: ft(90),
-      maxElevation: ft(104),
-      stationMajorStep: ft(25),
-      elevationMajorStep: ft(2),
-      series: [
-        { id: "eg", label: "EXISTING GRADE", style: "dashed", points: [{ station: ft(0), elevation: ft(100.0) }, { station: ft(50), elevation: ft(99.75) }, { station: ft(100), elevation: ft(98.5) }] },
-        { id: "fg", label: "PROPOSED GRADE", style: "solid", points: [{ station: ft(0), elevation: ft(100.0) }, { station: ft(50), elevation: ft(100.5) }, { station: ft(100), elevation: ft(99.2) }] },
-        { id: "hgl", label: "10-YR HGL", style: "halftone", points: [{ station: ft(10), elevation: ft(97.1) }, { station: ft(60), elevation: ft(96.4) }, { station: ft(95), elevation: ft(95.8) }] },
-      ],
-      structures: [
-        { id: "ci-1", label: "CI-1", station: ft(10), top: ft(100.0), bottom: ft(95.5), width: ft(4), inverts: [{ label: "INV OUT 15\"", elevation: ft(95.6) }] },
-        { id: "smh-1", label: "SMH-1", station: ft(60), top: ft(100.0), bottom: ft(94.8), width: ft(4), inverts: [{ label: "INV IN 15\"", elevation: ft(95.1) }, { label: "INV OUT 18\"", elevation: ft(94.9) }] },
-        { id: "of-1", label: "OF-1", station: ft(95), top: ft(99.2), bottom: ft(94.4), width: ft(4), inverts: [{ label: "INV IN 18\"", elevation: ft(94.55) }] },
-      ],
-      runs: [
-        { id: "st-1", label: "50 LF 15\" RCP", startStation: ft(10), startInvert: ft(95.6), endStation: ft(60), endInvert: ft(95.1), diameter: units.in(15), slopeLabel: "1.00%" },
-        { id: "st-2", label: "35 LF 18\" RCP", startStation: ft(60), startInvert: ft(94.9), endStation: ft(95), endInvert: ft(94.55), diameter: units.in(18), slopeLabel: "1.00%" },
-      ],
-      crossings: [
-        { id: "xing-san", label: "8\" SAN CROSSING", station: ft(38), elevation: ft(93.4), diameter: units.in(8) },
-      ],
-      bands: [
-        { label: "PROPOSED", values: [{ station: ft(0), text: "100.00" }, { station: ft(50), text: "100.50" }, { station: ft(100), text: "99.20" }] },
-        { label: "EXISTING", values: [{ station: ft(0), text: "100.00" }, { station: ft(50), text: "99.75" }, { station: ft(100), text: "98.50" }] },
-      ],
+    const fireRun = routes.along(ctx, {
+      id: "fm",
+      level: siteLevel,
+      domain: "pipe",
+      size: { shape: "pipe", nominalMm: 8 * 25.4, material: "steel", materialId: "civil.dip" },
+      system: fireSys,
+      height: ft(-5.0),
+      points: [xy(26, 12), xy(26, 152), xy(80, 152)],
     });
-    documents.place(ctx, c301, profile, { x: units.mm(260), y: units.mm(220) });
-    civil.placeInletChart(
-      ctx,
-      c301,
-      { x: units.mm(540), y: units.mm(150), width: units.mm(180), height: units.mm(115) },
-      { title: "HEC-22 INLET CAPACITY CURVE", designHeadFt: 0.35, designFlowCfs: 2.2 },
-    );
+    const fireHydrantBranch = routes.along(ctx, {
+      id: "fhb",
+      level: siteLevel,
+      domain: "pipe",
+      size: { shape: "pipe", nominalMm: 6 * 25.4, material: "steel", materialId: "civil.dip" },
+      system: fireSys,
+      height: ft(-5.0),
+      points: [xy(26, 62), xy(68, 62)],
+    });
+    const waterRun = routes.along(ctx, {
+      id: "wm",
+      level: siteLevel,
+      domain: "pipe",
+      size: { shape: "pipe", nominalMm: 4 * 25.4, material: "steel", materialId: "civil.dip" },
+      system: waterSys,
+      height: ft(-4.8),
+      points: [xy(176, 12), xy(176, 112)],
+    });
+    const sanRun = routes.along(ctx, {
+      id: "san",
+      level: siteLevel,
+      domain: "pipe",
+      size: { shape: "pipe", nominalMm: 8 * 25.4, material: "pvc", materialId: "civil.pvc_sdr26" },
+      system: sanSys,
+      height: ft(-7.8),
+      slope: { rise: inch(0.15), per: ft(1) },
+      flow: "with_points",
+      points: [xy(162, 112), xy(162, 54), xy(106, 54), xy(106, 12)],
+    });
+    ctx.edit({ type: "set_element_class", elementIds: [fireRun.segment(1), fireRun.segment(2), fireHydrantBranch.segment(1)], classId: "civil.fire_water_pipe" });
+    ctx.edit({ type: "set_element_class", elementIds: [waterRun.segment(1)], classId: "civil.water_pipe" });
+    ctx.edit({ type: "set_element_class", elementIds: [sanRun.segment(1), sanRun.segment(2), sanRun.segment(3)], classId: "civil.sanitary_pipe" });
 
-    // 7. Site utilities & LandXML 1.2 <PipeNetworks> round-trip (#317 / #44):
-    //    import a gravity sanitary network, evaluate ISO fire flow, GPD demand,
-    //    Hazen-Williams + AWWA M41 thrust restraint, sanitary partial-flow hydraulics,
-    //    read live site-utility diagnostics, and export back to LandXML 1.2.
-    const pipeNetworkXml = `<?xml version="1.0" encoding="utf-8"?>
-<LandXML version="1.2">
-  <Units><Imperial linearUnit="foot" diameterUnit="inch" /></Units>
-  <PipeNetworks>
-    <PipeNetwork name="Site Sanitary" pipeNetType="sanitary">
-      <Structs>
-        <Struct name="SAN-CO-1"><Center>20 20</Center><Invert elev="95.0"/><StructGeom><CircStruct diameter="1" rimElev="100.0"/></StructGeom></Struct>
-        <Struct name="SAN-MH-1"><Center>20 80</Center><Invert elev="93.75"/><StructGeom><CircStruct diameter="4" rimElev="99.8"/></StructGeom></Struct>
-      </Structs>
-      <Pipes>
-        <Pipe name="SAN-1" refStart="SAN-CO-1" refEnd="SAN-MH-1">
-          <CircPipe diameter="6" material="PVC SDR-26" slope="0.0208" />
-        </Pipe>
-      </Pipes>
-    </PipeNetwork>
-  </PipeNetworks>
-</LandXML>`;
-    civil.importLandXmlPipeNetworks(ctx, { landXml: pipeNetworkXml, level: siteLevel, idPrefix: "lxml-" });
-    const fireFlow = civil.fireFlow(ctx, { areaFt2: 18_000, constructionType: "IIB", sprinklerReductionPct: 50 });
+    // Utility Appurtenances.
+    const hydrantType = makeSimplePart("Fire Hydrant", "Dry-Barrel 5-1/4\"", "pipe_accessory", { l: 2.0, w: 2.0, h: 3.0, cylinder: true });
+    const valveType = makeSimplePart("Gate Valve & Box", "8\" Resilient Wedge", "pipe_accessory", { l: 1.5, w: 1.5, h: 1.0, cylinder: true });
+    const pivType = makeSimplePart("Post Indicator Valve", "UL/FM PIV", "pipe_accessory", { l: 1.5, w: 1.5, h: 3.5, cylinder: true });
+    const fdcType = makeSimplePart("Fire Dept. Connection", "Dual 2-1/2\" Storz", "pipe_accessory", { l: 1.5, w: 1.5, h: 3.0, cylinder: true });
+    const wmvType = makeSimplePart("Water Meter Vault", "Precast 4'x6'", "pipe_accessory", { l: 6.0, w: 4.0, h: 1.0 });
+    const sanMhType = makeSimplePart("Sanitary Manhole", "48\" Precast", "pipe_accessory", { l: 4.0, w: 4.0, h: 1.0, cylinder: true });
+    const sanCoType = makeSimplePart("Sanitary Cleanout", "6\" Brass Plug", "pipe_accessory", { l: 1.5, w: 1.5, h: 0.5, cylinder: true });
+
+    const utilParts: ReadonlyArray<{
+      readonly id: string;
+      readonly typeId: string;
+      readonly def: ReturnType<typeof makeSimplePart>;
+      readonly first?: boolean;
+      readonly x: number;
+      readonly y: number;
+      readonly mark: string;
+      readonly classId: string;
+      readonly rimFt: number;
+      readonly invFt: number;
+    }> = [
+      { id: "util-gv-1", typeId: "civil-gate-valve", def: valveType, first: true, x: 26, y: 18, mark: "GV-1", classId: "civil.gate_valve", rimFt: -2.2, invFt: -5.0 },
+      { id: "util-piv-1", typeId: "civil-piv", def: pivType, first: true, x: 64, y: 152, mark: "PIV-1", classId: "civil.piv", rimFt: -1.6, invFt: -5.0 },
+      { id: "util-fdc-1", typeId: "civil-fdc", def: fdcType, first: true, x: 82, y: 138, mark: "FDC-1", classId: "civil.fdc", rimFt: -0.4, invFt: -5.0 },
+      { id: "util-fh-1", typeId: "civil-fire-hydrant", def: hydrantType, first: true, x: 68, y: 62, mark: "FH-1", classId: "civil.fire_hydrant", rimFt: -1.2, invFt: -5.0 },
+      { id: "util-fh-2", typeId: "civil-fire-hydrant", def: hydrantType, x: 26, y: 188, mark: "FH-2", classId: "civil.fire_hydrant", rimFt: -2.4, invFt: -5.0 },
+      { id: "util-wmv-1", typeId: "civil-wmv", def: wmvType, first: true, x: 176, y: 24, mark: "WMV-1", classId: "civil.water_meter_vault", rimFt: -0.7, invFt: -4.8 },
+      { id: "util-sanco-1", typeId: "civil-san-co", def: sanCoType, first: true, x: 162, y: 110, mark: "SAN-CO-1", classId: "civil.sanitary_cleanout", rimFt: -0.3, invFt: -7.8 },
+      { id: "util-sanmh-1", typeId: "civil-san-mh", def: sanMhType, first: true, x: 162, y: 54, mark: "SAN-MH-1", classId: "civil.sanitary_manhole", rimFt: -0.9, invFt: -8.5 },
+      { id: "util-sanmh-2", typeId: "civil-san-mh", def: sanMhType, x: 106, y: 54, mark: "SAN-MH-2", classId: "civil.sanitary_manhole", rimFt: -1.1, invFt: -9.2 },
+    ];
+    for (const u of utilParts) {
+      ctx.edit({
+        type: "place_part",
+        partId: u.id,
+        typeId: u.typeId,
+        ...(u.first ? { partType: u.def } : {}),
+        levelId: siteLevel,
+        discipline: "civil",
+        position: ptMm(u.x, u.y),
+        offsetMm: 0,
+        rotationDeg: 0,
+        mark: u.mark,
+      });
+      ctx.edit({ type: "set_element_class", elementIds: [u.id], classId: u.classId });
+      ctx.edit({ type: "set_element_values", elementIds: [u.id], values: { "civil.rim_elevation": u.rimFt * FT_MM, "civil.invert_elevation": u.invFt * FT_MM } });
+    }
+
+    const fireFlow = civil.fireFlow(ctx, { areaFt2: 6_400, constructionType: "IIB", sprinklerReductionPct: 50 });
     const utilityDemand = civil.utilityDemand(ctx, {
       uses: [
-        { label: "Commercial Suite", useType: "office", areaFt2: 12_000 },
-        { label: "Service Bay", useType: "warehouse", areaFt2: 6_000 },
+        { label: "Commercial Flex Office", useType: "office", areaFt2: 3_600 },
+        { label: "Service & Storage Bay", useType: "warehouse", areaFt2: 2_800 },
       ],
     });
     const fireHydraulics = civil.pressureHydraulics(ctx, {
-      length: ft(120),
-      diameter: units.in(8),
+      length: ft(195),
+      diameter: inch(8),
       flowGpm: 1500,
       material: "civil.dip",
-      inletPressurePsi: 65,
+      inletPressurePsi: 68,
       fitting: "bend_90",
       testPressurePsi: 150,
     });
     const sanitaryHydraulics = civil.sanitaryHydraulics(ctx, {
-      diameter: units.in(6),
-      slopePct: 2.08,
-      peakFlowGpm: 45,
+      diameter: inch(8),
+      slopePct: 1.25,
+      peakFlowGpm: 42,
       material: "civil.pvc_sdr26",
-      pipeRole: "lateral",
+      pipeRole: "main",
     });
-    const siteUtilities = civil.siteUtilities(ctx, { surfaceId: proposedId, sewerCover: ft(4) });
-    const landXmlExport = civil.exportLandXml(ctx, { linearUnit: "foot", includeSurfaces: true });
+    const siteUtilities = civil.siteUtilities(ctx, { surfaceId: proposedSurfaceId, waterCover: ft(3.5), sewerCover: ft(3.0), stormCover: ft(2.0) });
 
-    ctx.report("Civil engineering summary", {
-      proposedId,
-      padCenterElevationFt: padCenter ? Number((padCenter.elevationMm / 304.8).toFixed(2)) : null,
-      earthwork,
-      tc,
-      hgl,
-      inlet,
-      stormDepthIn: rainfallIn,
-      detention,
-      fireFlow,
-      utilityDemand,
-      fireHydraulics,
-      sanitaryHydraulics,
-      siteUtilities,
-      landXmlExport,
+    // Site Furnishings: Dumpster Enclosure, ADA Curb Ramp & Safety Bollards.
+    const dumpsterType = makeSimplePart("Dumpster Enclosure", "CMU 12'x12'", "generic", { l: 12, w: 12, h: 6 });
+    const rampType = makeSimplePart("ADA Curb Ramp", "5' Tactile Warning", "generic", { l: 5, w: 6, h: 0.4 });
+    const bollardType = makeSimplePart("Safety Bollard", "6\" Concrete-Filled Steel", "generic", { l: 0.7, w: 0.7, h: 3.5, cylinder: true });
+
+    const furnishings: ReadonlyArray<{ readonly id: string; readonly typeId: string; readonly def: ReturnType<typeof makeSimplePart>; readonly first?: boolean; readonly x: number; readonly y: number; readonly mark: string; readonly classId: string }> = [
+      { id: "site-de-1", typeId: "civil-dumpster-enclosure", def: dumpsterType, first: true, x: 220, y: 192, mark: "DE-1", classId: "civil.dumpster_enclosure" },
+      { id: "site-cr-1", typeId: "civil-ada-curb-ramp", def: rampType, first: true, x: 135, y: 104, mark: "CR-1", classId: "civil.ada_curb_ramp" },
+      { id: "site-bol-1", typeId: "civil-site-bollard", def: bollardType, first: true, x: 213, y: 185, mark: "BOL-1", classId: "civil.bollard" },
+      { id: "site-bol-2", typeId: "civil-site-bollard", def: bollardType, x: 227, y: 185, mark: "BOL-2", classId: "civil.bollard" },
+    ];
+    for (const f of furnishings) {
+      ctx.edit({
+        type: "place_part",
+        partId: f.id,
+        typeId: f.typeId,
+        ...(f.first ? { partType: f.def } : {}),
+        levelId: siteLevel,
+        discipline: "civil",
+        position: ptMm(f.x, f.y),
+        offsetMm: 0,
+        rotationDeg: 0,
+        mark: f.mark,
+      });
+      ctx.edit({ type: "set_element_class", elementIds: [f.id], classId: f.classId });
+    }
+
+    // 6. Phased Erosion & Sediment Control (Phase 1 Clearing/Grading & Phase 2 Final Stabilization).
+    const lodId = civil.siteZone(ctx, {
+      id: "esc-lod-1",
+      name: "Limit of Disturbance (LOD)",
+      purpose: "civil.esc_lod",
+      level: siteLevel,
+      stageId: "esc-stage-1",
+      outline: rect(12, 14, 256, 232),
+      values: {
+        "civil.esc_measure_code": "LOD",
+        "civil.soil_series": "Synthetic Silt Loam",
+        "civil.soil_hsg": "B",
+        "civil.soil_k_factor": 0.30,
+        "civil.water_table_depth_ft": 6.5,
+      },
+    });
+    const stockpileId = civil.siteZone(ctx, {
+      id: "esc-stockpile-1",
+      name: "Topsoil Stockpile (TS-SP)",
+      purpose: "civil.esc_stockpile",
+      level: siteLevel,
+      stageId: "esc-stage-1",
+      outline: rect(202, 202, 246, 226),
+      values: { "civil.esc_measure_code": "TS-SP", "civil.stockpile_height_ft": 5.0 },
+    });
+    const tempSeedId = civil.siteZone(ctx, {
+      id: "esc-ts-1",
+      name: "Phase 1 Temporary Seeding",
+      purpose: "civil.esc_seeding_zone",
+      level: siteLevel,
+      stageId: "esc-stage-1",
+      outline: rect(16, 186, 194, 228),
+      values: { "civil.esc_measure_code": "TS", "civil.seeding_type": "temporary_seeding" },
+    });
+    const permSeedId = civil.siteZone(ctx, {
+      id: "esc-ps-1",
+      name: "Phase 2 Permanent Seeding & Mulch",
+      purpose: "civil.esc_seeding_zone",
+      level: siteLevel,
+      stageId: "esc-stage-2",
+      outline: rect(14, 198, 252, 232),
+      values: { "civil.esc_measure_code": "PS", "civil.seeding_type": "permanent_seeding" },
+    });
+
+    const sfFlId = civil.featureLine(ctx, {
+      id: "fl-esc-sf",
+      name: "Silt Fence (SF) — South & East Downslope",
+      role: "silt_fence",
+      stageId: "esc-stage-1",
+      level: siteLevel,
+      vertices: [
+        { ...xy(12, 14), elevation: ft(-2.3) },
+        { ...xy(110, 14), elevation: ft(-1.3) },
+        { ...xy(146, 14), elevation: ft(-1.0) },
+        { ...xy(256, 14), elevation: ft(0.0) },
+        { ...xy(256, 232), elevation: ft(1.4) },
+      ],
+    });
+    const ssfFlId = civil.featureLine(ctx, {
+      id: "fl-esc-ssf",
+      name: "Super Silt Fence (SSF) — West Outfall Perimeter",
+      role: "super_silt_fence",
+      stageId: "esc-stage-1",
+      level: siteLevel,
+      vertices: [
+        { ...xy(12, 14), elevation: ft(-2.3) },
+        { ...xy(12, 232), elevation: ft(-3.7) },
+        { ...xy(98, 232), elevation: ft(-2.1) },
+      ],
+    });
+    const ddFlId = civil.featureLine(ctx, {
+      id: "fl-esc-dd",
+      name: "Temporary Diversion Dike (DD) — North Upslope",
+      role: "diversion_dike",
+      stageId: "esc-stage-1",
+      level: siteLevel,
+      vertices: [
+        { ...xy(108, 230), elevation: ft(-1.8) },
+        { ...xy(252, 230), elevation: ft(1.4) },
+      ],
+    });
+
+    const ceType = makeSimplePart("Stabilized Construction Entrance", "20'x50' VDOT #1 Stone", "generic", { l: 20, w: 50, h: 0.6 });
+    const ipType = makeSimplePart("Inlet Sediment Protection", "Grate Filter Basket", "generic", { l: 4.5, w: 4.5, h: 1.5 });
+    ctx.edit({ type: "place_part", partId: "esc-ce-1", typeId: "civil-esc-ce", partType: ceType, levelId: siteLevel, discipline: "civil", position: ptMm(127, 25), offsetMm: 0, rotationDeg: 0, mark: "CE-1" });
+    ctx.edit({ type: "place_part", partId: "esc-ip-1", typeId: "civil-esc-ip", partType: ipType, levelId: siteLevel, discipline: "civil", position: ptMm(158, 72), offsetMm: 0, rotationDeg: 0, mark: "IP-1" });
+    ctx.edit({ type: "place_part", partId: "esc-ip-2", typeId: "civil-esc-ip", levelId: siteLevel, discipline: "civil", position: ptMm(206, 94), offsetMm: 0, rotationDeg: 0, mark: "IP-2" });
+    ctx.edit({ type: "place_part", partId: "esc-ip-3", typeId: "civil-esc-ip", levelId: siteLevel, discipline: "civil", position: ptMm(42, 150), offsetMm: 0, rotationDeg: 0, mark: "IP-3" });
+    ctx.edit({ type: "set_element_class", elementIds: ["esc-ce-1"], classId: "civil.esc_construction_entrance" });
+    ctx.edit({ type: "set_element_class", elementIds: ["esc-ip-1", "esc-ip-2", "esc-ip-3"], classId: "civil.esc_inlet_protection" });
+    ctx.edit({ type: "set_construction_stage", elementIds: ["esc-ce-1", "esc-ip-1", "esc-ip-2", "esc-ip-3"], stageId: "esc-stage-1" });
+
+    // Real kernel phase assignments so Phase 1, Phase 2, and New Construction filter live!
+    ctx.edit({ type: "set_element_phases", ids: [ci1Id, ci2Id, ci3Id, smh1Id, smh2Id, of1Id], phaseCreated: "phase-esc-1" });
+    ctx.edit({ type: "set_element_phases", ids: [stockpileId, tempSeedId, ddFlId], phaseCreated: "phase-esc-1", phaseDemolished: "phase-esc-2" });
+    ctx.edit({ type: "set_element_phases", ids: [lodId, "esc-ce-1", "esc-ip-1", "esc-ip-2", "esc-ip-3", sfFlId, ssfFlId], phaseCreated: "phase-esc-1", phaseDemolished: "phase-new" });
+    ctx.edit({ type: "set_element_phases", ids: [permSeedId], phaseCreated: "phase-esc-2", phaseDemolished: "phase-new" });
+
+    const escTakeoff = civil.escTakeoff(ctx);
+
+    // 7. Landscaping Beds & Plantings (Interior Parking Islands + Street & Perimeter Buffers).
+    civil.siteZone(ctx, { id: "ls-island-sw", name: "South Parking Landscape Island W", purpose: "civil.landscape_bed", level: siteLevel, outline: rect(68, 36, 86, 74), values: { "civil.landscape_role": "interior_parking" } });
+    civil.siteZone(ctx, { id: "ls-island-se", name: "South Parking Landscape Island E", purpose: "civil.landscape_bed", level: siteLevel, outline: rect(170, 36, 188, 74), values: { "civil.landscape_role": "interior_parking" } });
+    civil.siteZone(ctx, { id: "ls-island-east", name: "East Bay Landscape Island", purpose: "civil.landscape_bed", level: siteLevel, outline: rect(188, 120, 202, 168), values: { "civil.landscape_role": "interior_parking" } });
+    civil.siteZone(ctx, { id: "ls-buffer-south", name: "South Street Frontage Buffer", purpose: "civil.landscape_bed", level: siteLevel, outline: rect(12, 16, 110, 32), values: { "civil.landscape_role": "street_buffer" } });
+    civil.siteZone(ctx, { id: "ls-buffer-north", name: "North Perimeter Landscape Buffer", purpose: "civil.landscape_bed", level: siteLevel, outline: rect(96, 204, 250, 224), values: { "civil.landscape_role": "street_buffer" } });
+
+    const decTreeType = makeSimplePart("Deciduous Shade Tree", "2.5\" Cal. B&B", "generic", { l: 16, w: 16, h: 18, cylinder: true });
+    const evTreeType = makeSimplePart("Evergreen Screening Tree", "8' Ht. B&B", "generic", { l: 10, w: 10, h: 12, cylinder: true });
+    const shrubType = makeSimplePart("Evergreen Shrub Mass", "#3 Container", "generic", { l: 4, w: 4, h: 3, cylinder: true });
+
+    // Clean representative groupings (6 schedule entries, 29 trees + 22 shrubs -> passes interior & peripheral ratios!).
+    const plantings: ReadonlyArray<{
+      readonly id: string;
+      readonly kind: "dec" | "ev" | "sh";
+      readonly x: number;
+      readonly y: number;
+      readonly mark: string;
+      readonly bot: string;
+      readonly com: string;
+      readonly cat: string;
+      readonly cal: number;
+      readonly ht: number;
+      readonly spr: number;
+      readonly qty: number;
+      readonly cont: string;
+      readonly role: string;
+    }> = [
+      { id: "pl-ar-1", kind: "dec", x: 77, y: 55, mark: "AR-1", bot: "Acer rubrum", com: "Red Maple", cat: "shade_tree", cal: 2.5, ht: 12, spr: 20, qty: 2, cont: "B&B", role: "interior_parking" },
+      { id: "pl-ar-2", kind: "dec", x: 179, y: 55, mark: "AR-2", bot: "Acer rubrum", com: "Red Maple", cat: "shade_tree", cal: 2.5, ht: 12, spr: 20, qty: 2, cont: "B&B", role: "interior_parking" },
+      { id: "pl-qr-s", kind: "dec", x: 56, y: 24, mark: "QR-S", bot: "Quercus rubra", com: "Northern Red Oak", cat: "shade_tree", cal: 2.5, ht: 12, spr: 24, qty: 8, cont: "B&B", role: "street_buffer" },
+      { id: "pl-qr-n", kind: "dec", x: 172, y: 214, mark: "QR-N", bot: "Quercus rubra", com: "Northern Red Oak", cat: "shade_tree", cal: 2.5, ht: 12, spr: 24, qty: 8, cont: "B&B", role: "street_buffer" },
+      { id: "pl-to-n", kind: "ev", x: 224, y: 214, mark: "TO-N", bot: "Thuja standishii x plicata", com: "Green Giant Arborvitae", cat: "evergreen_tree", cal: 2.0, ht: 8, spr: 10, qty: 9, cont: "B&B", role: "street_buffer" },
+      { id: "pl-ig-f", kind: "sh", x: 135, y: 112, mark: "IG-F", bot: "Ilex glabra", com: "Inkberry Holly", cat: "shrub", cal: 0, ht: 2.5, spr: 3, qty: 22, cont: "#3 Cont.", role: "foundation" },
+    ];
+    let firstDec = true;
+    let firstEv = true;
+    let firstSh = true;
+    for (const pl of plantings) {
+      const typeId = pl.kind === "dec" ? "civil-tree-deciduous" : pl.kind === "ev" ? "civil-tree-evergreen" : "civil-shrub-mass";
+      const def = pl.kind === "dec" ? decTreeType : pl.kind === "ev" ? evTreeType : shrubType;
+      const includeDef = pl.kind === "dec" ? firstDec : pl.kind === "ev" ? firstEv : firstSh;
+      if (pl.kind === "dec") firstDec = false;
+      else if (pl.kind === "ev") firstEv = false;
+      else firstSh = false;
+      ctx.edit({
+        type: "place_part",
+        partId: pl.id,
+        typeId,
+        ...(includeDef ? { partType: def } : {}),
+        levelId: siteLevel,
+        discipline: "civil",
+        position: ptMm(pl.x, pl.y),
+        offsetMm: 0,
+        rotationDeg: 0,
+        mark: pl.mark,
+      });
+    }
+    ctx.edit({ type: "set_element_class", elementIds: plantings.map((p) => p.id), classId: "civil.plant" });
+    for (const pl of plantings) {
+      ctx.edit({
+        type: "set_element_values",
+        elementIds: [pl.id],
+        values: {
+          "civil.botanical_name": pl.bot,
+          "civil.common_name": pl.com,
+          "civil.plant_category": pl.cat,
+          ...(pl.cal > 0 ? { "civil.plant_caliper_in": pl.cal } : {}),
+          "civil.plant_height_ft": pl.ht,
+          "civil.plant_spread_ft": pl.spr,
+          "civil.plant_quantity": pl.qty,
+          "civil.plant_container": pl.cont,
+          "civil.landscape_role": pl.role,
+        },
+      });
+    }
+    const landscape = civil.landscapeCompliance(ctx);
+
+    // 8. Exterior Full-Cutoff LED Site Lighting Poles & Entry Bollards (BUG U0 Dark-Sky Compliant).
+    const poleType = makeSimplePart("Exterior Site Light Pole", "18' Full-Cutoff Type V LED", "lighting_fixture", { l: 1.5, w: 1.5, h: 18, cylinder: true });
+    const lightBollardType = makeSimplePart("Exterior Lighted Bollard", "42\" Full-Cutoff LED", "lighting_fixture", { l: 0.8, w: 0.8, h: 3.5, cylinder: true });
+    const luminaires: ReadonlyArray<{ readonly id: string; readonly pole: boolean; readonly x: number; readonly y: number; readonly rot: number; readonly mark: string; readonly profile: string }> = [
+      { id: "ext-lp-1", pole: true, x: 77, y: 66, rot: 270, mark: "LP-1", profile: "site_area_pole_type5_led" },
+      { id: "ext-lp-2", pole: true, x: 135, y: 66, rot: 270, mark: "LP-2", profile: "site_area_pole_type5_led" },
+      { id: "ext-lp-3", pole: true, x: 179, y: 66, rot: 270, mark: "LP-3", profile: "site_area_pole_type5_led" },
+      { id: "ext-lp-4", pole: true, x: 66, y: 146, rot: 180, mark: "LP-4", profile: "site_area_pole_type5_led" },
+      { id: "ext-lp-5", pole: true, x: 196, y: 146, rot: 0, mark: "LP-5", profile: "site_area_pole_type5_led" },
+      { id: "ext-lp-6", pole: true, x: 135, y: 192, rot: 90, mark: "LP-6", profile: "site_area_pole_type5_led" },
+      { id: "ext-bl-1", pole: false, x: 118, y: 108, rot: 0, mark: "BL-1", profile: "exterior_wall_pack_led" },
+      { id: "ext-bl-2", pole: false, x: 152, y: 108, rot: 0, mark: "BL-2", profile: "exterior_wall_pack_led" },
+    ];
+    let firstPole = true;
+    let firstBol = true;
+    for (const lum of luminaires) {
+      const includeDef = lum.pole ? firstPole : firstBol;
+      if (lum.pole) firstPole = false;
+      else firstBol = false;
+      ctx.edit({
+        type: "place_part",
+        partId: lum.id,
+        typeId: lum.pole ? "elec-site-pole-18ft-led" : "elec-site-bollard-led",
+        ...(includeDef ? { partType: lum.pole ? poleType : lightBollardType } : {}),
+        levelId: siteLevel,
+        discipline: "electrical",
+        position: ptMm(lum.x, lum.y),
+        offsetMm: 0,
+        rotationDeg: lum.rot,
+        mark: lum.mark,
+      });
+      electrical.setLuminaireIes(ctx, lum.id, { profile: lum.profile });
+    }
+    const sitePhotometrics = electrical.runExteriorPhotometrics(ctx, { gridSpacing: ft(12), maxPropertyLineFc: 0.5 });
+
+    // Live Site Statistics calculation.
+    const siteStats = civil.siteStatistics(ctx, { parcelId });
+
+    // 3D Site Overview for interactive browser inspection.
+    ctx.edit({
+      type: "create_3d_view",
+      viewId: "view-3d-civil-site",
+      name: "3D Site Overview — Sample Commerce Park",
+      projection: "perspective",
+      showCropBox: false,
+      camera: { eye: { x: -24_000, y: -32_000, z: 36_000 }, target: { x: 41_000, y: 37_000, z: 1_500 }, up: { x: 0, y: 0, z: 1 }, fovDeg: 55, orthoHeightMm: 45_000 },
+    });
+
+    // =========================================================================
+    // 9. CREATE ALL 11 ARCH D SHEETS (C-001 through C-401)
+    // =========================================================================
+    const sheetSpec = (id: string, number: string, name: string, sortOrder: number) =>
+      documents.sheet(ctx, { id, number, name, discipline: "civil", group: "Civil", titleBlock: "arch_d_mutinybim", sortOrder });
+
+    const c001 = sheetSpec("sheet-c001", "C-001", "COVER SHEET & LIVE SITE STATISTICS", 10);
+    const c002 = sheetSpec("sheet-c002", "C-002", "GENERAL NOTES, LEGEND & SITE DETAILS", 20);
+    const c101 = sheetSpec("sheet-c101", "C-101", "EXISTING CONDITIONS PLAN", 30);
+    const c102 = sheetSpec("sheet-c102", "C-102", "SITE LAYOUT & HORIZONTAL CONTROL PLAN", 40);
+    const c103 = sheetSpec("sheet-c103", "C-103", "UTILITY PLAN (WATER, FIRE, SANITARY & STORM)", 50);
+    const c104 = sheetSpec("sheet-c104", "C-104", "GRADING PLAN & EARTHWORK SUMMARY", 60);
+    const c201 = sheetSpec("sheet-c201", "C-201", "EROSION & SEDIMENT CONTROL — PHASE 1", 70);
+    const c202 = sheetSpec("sheet-c202", "C-202", "EROSION & SEDIMENT CONTROL — PHASE 2 & DETAILS", 80);
+    const c301 = sheetSpec("sheet-c301", "C-301", "UTILITY & STORM SEWER PROFILES", 90);
+    const c302 = sheetSpec("sheet-c302", "C-302", "STORM DRAINAGE PLAN, CAPACITY & HGL", 100);
+    const c401 = sheetSpec("sheet-c401", "C-401", "LANDSCAPING, PHOTOMETRICS, EASEMENTS & SWEPT PATH", 110);
+
+    const siteCrop = { min: ptMm(-12, -12), max: ptMm(282, 254) };
+
+    const hideAllStorm = {
+      "service:civil.storm": { visible: false },
+      "civil.storm_pipe": { visible: false },
+      "civil.storm_inlet": { visible: false },
+      "civil.manhole": { visible: false },
+      "civil.outfall": { visible: false },
+    };
+    const hideAllUtilities = {
+      "service:civil.water": { visible: false },
+      "service:civil.fire_water": { visible: false },
+      "service:civil.sanitary": { visible: false },
+      "civil.water_pipe": { visible: false },
+      "civil.fire_water_pipe": { visible: false },
+      "civil.sanitary_pipe": { visible: false },
+      "civil.fire_hydrant": { visible: false },
+      "civil.gate_valve": { visible: false },
+      "civil.piv": { visible: false },
+      "civil.fdc": { visible: false },
+      "civil.water_meter_vault": { visible: false },
+      "civil.sanitary_manhole": { visible: false },
+      "civil.sanitary_cleanout": { visible: false },
+    };
+    const hideEscAndPlants = {
+      "civil.esc_construction_entrance": { visible: false },
+      "civil.esc_inlet_protection": { visible: false },
+      "civil.plant": { visible: false },
+      lighting_fixtures: { visible: false },
+    };
+
+    // -------------------------------------------------------------------------
+    // SHEET C-001: COVER SHEET & LIVE SITE STATISTICS
+    // -------------------------------------------------------------------------
+    const ewVal = (key: string) => {
+      const v = earthwork.ok ? earthwork.run.values.find((r) => r.key === key)?.value : undefined;
+      return typeof v === "number" ? v : 0;
+    };
+    const ffVal = (key: string) => {
+      const v = fireFlow.ok ? fireFlow.run.values.find((r) => r.key === key)?.value : undefined;
+      return typeof v === "number" ? v : 0;
+    };
+    const udVal = (key: string) => {
+      const v = utilityDemand.ok ? utilityDemand.run.values.find((r) => r.key === key)?.value : undefined;
+      return typeof v === "number" ? v : 0;
+    };
+    const sheetIndexView = documents.schedule(ctx, {
+      id: "view-sched-sheet-index",
+      category: "sheet_list",
+      name: "DRAWING SHEET INDEX",
+      columns: [
+        { field: "number", heading: "SHEET NO." },
+        { field: "name", heading: "SHEET TITLE" },
+      ],
+      showAutoCount: false,
+    });
+    const siteStatsView = documents.formSchedule(ctx, {
+      id: "view-sched-site-stats",
+      kind: "civil_site_statistics",
+      name: "SITE STATISTICS & ZONING COMPLIANCE",
+    });
+    const parkingBayView = documents.schedule(ctx, {
+      id: "view-sched-parking-cover",
+      template: "civil:schedule_template:site_parking_bay_schedule",
+      name: "PARKING BAY SUMMARY SCHEDULE",
+    });
+
+    ctx.edit({
+      type: "create_text_note",
+      itemId: "note-c001-cover",
+      ownerId: c001,
+      at: { x: 32, y: 28 },
+      width: 350,
+      textSize: 3.0,
+      paragraphs: [
+        { runs: [{ text: "SAMPLE COMMERCE PARK — COMMERCIAL SITE PLAN SET", bold: true }] },
+        { runs: [{ text: "SYNTHETIC COMMERCIAL PAD-SITE SHOWCASE  |  LOT 1 (1.500 ACRES, C-2 FLEX)" }] },
+        { runs: [{ text: "CRS / DATUM: NAD83 / State Plane North (EPSG:2283, ftUS, GF 0.99995)  |  NAVD88 (BM-1 EL = 100.00', FFE = 102.00')" }] },
+        { runs: [{ text: `ISO FIRE FLOW (6,400 SF TYPE IIB, 50% SPRINKLERED): ${Math.round(ffVal("required_fire_flow_gpm"))} GPM FOR ${ffVal("duration_hr") || 2} HR` }] },
+        { runs: [{ text: `WATER / SANITARY DEMAND: ${Math.round(udVal("water_avg_gpd"))} GPD AVG WATER  |  ${Math.round(udVal("sanitary_avg_gpd"))} GPD AVG SANITARY` }] },
+        { runs: [{ text: `EARTHWORK (6\" TOPSOIL STRIP, 0.85 SHRINK / 1.15 SWELL): ADJ. CUT ${ewVal("adjusted_cut_yd3").toFixed(1)} CY  |  ADJ. FILL ${ewVal("adjusted_fill_yd3").toFixed(1)} CY` }] },
+        { runs: [{ text: "NOTE: 100% SYNTHETIC DEMONSTRATION MODEL FOR MULTI-SHEET CIVIL REVIEW." }] },
+      ],
+    });
+    placeTopLeft(ctx, c001, sheetIndexView, 32, 132, "with_line");
+    const c001StatsBox = placeTopLeft(ctx, c001, siteStatsView, 415, 28, "with_line");
+    const c001ParkBox = placeTopLeft(ctx, c001, parkingBayView, 415, Math.max(c001StatsBox.bottomMm + 22, 230), "with_line");
+    civil.placeNarrativeBlock(ctx, c001, { x: mm(415), y: mm(Math.max(c001ParkBox.bottomMm + 22, 365)) }, "civil_certification_block", {
+      id: "tbl-c001-cert",
+      projectName: "Sample Commerce Park — Lot 1",
+      preparedBy: "Synthetic Civil Engineering",
+    });
+
+    // -------------------------------------------------------------------------
+    // SHEET C-002: GENERAL NOTES, LEGEND & SITE DETAILS (#4694 Library at exact defaultScale)
+    // -------------------------------------------------------------------------
+    civil.placeNarrativeBlock(ctx, c002, { x: mm(24), y: mm(22) }, "civil_general_notes", {
+      id: "spec-c002-general",
+      width: mm(318),
+      columns: 2,
+      maxHeight: mm(265),
+      projectName: "Sample Commerce Park",
+    });
+    civil.placeNarrativeBlock(ctx, c002, { x: mm(24), y: mm(302) }, "civil_utility_notes", {
+      id: "spec-c002-utility",
+      width: mm(318),
+      columns: 2,
+      maxHeight: mm(265),
+      projectName: "Sample Commerce Park",
+    });
+
+    // 6 parametric vector Civil Standard Details on right half of C-002 at exact defaultScale (0 tight/overhang).
+    const dtlX0 = 356;
+    const dtlGapX = 14;
+    const dtlGapY = 26;
+    const dPave = civil.placeStandardDetail(ctx, c002, { x: mm(dtlX0), y: mm(22) }, "builtin:detail_assembly:civil_pavement_section");
+    const dCurb = civil.placeStandardDetail(ctx, c002, { x: mm(dtlX0 + dPave.paperWidthMm + dtlGapX), y: mm(22) }, "builtin:detail_assembly:civil_curb_and_gutter");
+    const row2Y = 22 + Math.max(dPave.paperHeightMm, dCurb.paperHeightMm) + dtlGapY;
+    const dWalk = civil.placeStandardDetail(ctx, c002, { x: mm(dtlX0), y: mm(row2Y) }, "builtin:detail_assembly:civil_sidewalk_section");
+    const dTrench = civil.placeStandardDetail(ctx, c002, { x: mm(dtlX0 + dWalk.paperWidthMm + dtlGapX), y: mm(row2Y) }, "builtin:detail_assembly:civil_utility_trench_bedding", { parameters: { pipeDiameterMm: inch(15), coverDepthMm: ft(4) } });
+    const row3Y = row2Y + Math.max(dWalk.paperHeightMm, dTrench.paperHeightMm) + dtlGapY;
+    const dHyd = civil.placeStandardDetail(ctx, c002, { x: mm(dtlX0), y: mm(row3Y) }, "builtin:detail_assembly:civil_hydrant_valve_box");
+    civil.placeStandardDetail(ctx, c002, { x: mm(dtlX0 + dHyd.paperWidthMm + dtlGapX), y: mm(row3Y) }, "builtin:detail_assembly:civil_sanitary_cleanout");
+
+    // -------------------------------------------------------------------------
+    // SHEET C-101: EXISTING CONDITIONS PLAN
+    // -------------------------------------------------------------------------
+    ctx.edit({
+      type: "create_view",
+      viewId: "view-c101-existing",
+      name: "Existing Conditions Plan (1\" = 25')",
+      viewType: "floor_plan",
+      crop: siteCrop,
+      props: {
+        level: "Level 1",
+        discipline: "civil",
+        scale: 300,
+        visualStyle: "wireframe",
+        phaseId: "phase-existing",
+        phaseFilterId: "pf-all",
+        viewBottomMm: Math.round(-12 * FT_MM),
+        viewDepthMm: 0,
+        hiddenElementIds: [proposedSurfaceId, bldgSlabId],
+        categoryOverrides: { ...hideEscAndPlants, ...hideAllStorm, ...hideAllUtilities, tags: { visible: false } },
+        civilSite: { mode: "grading", maskBuildingInterior: false, showLegend: true, elevations: "datum" },
+      },
+    });
+    const surfSchedC101 = documents.schedule(ctx, {
+      id: "view-sched-surfaces-c101",
+      template: "civil:schedule_template:grading_surface_schedule",
+      name: "SURVEY & GRADING SURFACE SCHEDULE",
+    });
+    const c101PlanBox = placeTopLeft(ctx, c101, "view-c101-existing", 32, 32, "with_line");
+    const c101SchedBox = placeTopLeft(ctx, c101, surfSchedC101, Math.max(c101PlanBox.rightMm + 24, 385), 32, "with_line");
+    ctx.edit({
+      type: "create_text_note",
+      itemId: "note-c101-survey",
+      ownerId: c101,
+      at: { x: Math.max(c101PlanBox.rightMm + 24, 385), y: Math.max(c101SchedBox.bottomMm + 24, 195) },
+      width: 380,
+      textSize: 2.6,
+      paragraphs: [
+        { runs: [{ text: "EXISTING CONDITIONS & TOPOGRAPHIC SURVEY NOTES", bold: true }] },
+        { runs: [{ text: "1. PARCEL: LOT 1, SAMPLE COMMERCE PARK — 270.00' x 242.00' (65,340 SF / 1.500 ACRES)." }] },
+        { runs: [{ text: "2. HORIZONTAL DATUM: NAD83 / State Plane North (EPSG:2283, ftUS, Grid Factor 0.99995)." }] },
+        { runs: [{ text: "3. VERTICAL DATUM: NAVD88. BENCHMARK BM-1 (SYNTHETIC BRASS DISK) EL = 100.00'." }] },
+        { runs: [{ text: "4. EXISTING TOPOGRAPHY: LANDXML 1.2 TIN SLOPING NE (103.8') TO NW/SW (98.2')." }] },
+        { runs: [{ text: "5. SOILS: SYNTHETIC SILT LOAM (HSG B, K = 0.30, SEASONAL WATER TABLE DEPTH 6.5 FT)." }] },
+        { runs: [{ text: "6. EXISTING PUBLIC UTILITIES LOCATED WITHIN 15' SOUTH PUBLIC UTILITY EASEMENT." }] },
+      ],
+    });
+
+    // -------------------------------------------------------------------------
+    // SHEET C-102: SITE LAYOUT & HORIZONTAL CONTROL PLAN
+    // -------------------------------------------------------------------------
+    ctx.edit({
+      type: "create_view",
+      viewId: "view-c102-layout",
+      name: "Site Layout & Horizontal Control Plan (1\" = 25')",
+      viewType: "floor_plan",
+      crop: siteCrop,
+      props: {
+        level: "Level 1",
+        discipline: "civil",
+        scale: 300,
+        visualStyle: "wireframe",
+        phaseId: "phase-new",
+        phaseFilterId: "pf-complete",
+        viewBottomMm: Math.round(-6 * FT_MM),
+        viewDepthMm: 0,
+        categoryOverrides: {
+          ...hideEscAndPlants,
+          ...hideAllStorm,
+          ...hideAllUtilities,
+          "civil.grading_surface": { visible: false },
+          tags: { visible: false },
+          "civil.parcel": { colour: "#9a3412" },
+          "civil.setback": { colour: "#15803d", lineWeights: { projection: "wide" } },
+        },
+        civilSite: {
+          mode: "site_plan",
+          maskBuildingInterior: true,
+          showParkingStriping: true,
+          showMetesAndBounds: true,
+          showSweptPath: true,
+          showLegend: true,
+          zoneStyles: { "easm-fire-west": { colour: "#b45309", weight: "wide" } },
+        },
+      },
+    });
+    const easementSched = documents.schedule(ctx, {
+      id: "view-sched-easements-c102",
+      template: "civil:schedule_template:site_easement_schedule",
+      name: "SITE EASEMENT SCHEDULE",
+    });
+    const c102PlanBox = placeTopLeft(ctx, c102, "view-c102-layout", 32, 32, "with_line");
+    const c102RightX = Math.max(c102PlanBox.rightMm + 22, 385);
+    const c102EasBox = placeTopLeft(ctx, c102, easementSched, c102RightX, 32, "with_line");
+    const c102DtlY = Math.max(c102EasBox.bottomMm + 24, 175);
+    const dDump = civil.placeStandardDetail(ctx, c102, { x: mm(c102RightX), y: mm(c102DtlY) }, "builtin:detail_assembly:civil_dumpster_pad");
+    const c102LowY = Math.max(c102PlanBox.bottomMm + 22, 370);
+    const dBol = civil.placeStandardDetail(ctx, c102, { x: mm(32), y: mm(c102LowY) }, "builtin:detail_assembly:civil_bollard");
+    civil.placeStandardDetail(ctx, c102, { x: mm(32 + dBol.paperWidthMm + 18), y: mm(c102LowY) }, "builtin:detail_assembly:civil_ada_sign");
+    ctx.edit({
+      type: "create_text_note",
+      itemId: "note-c102-control",
+      ownerId: c102,
+      at: { x: c102RightX + dDump.paperWidthMm + 16, y: c102DtlY },
+      width: 225,
+      textSize: 2.4,
+      paragraphs: [
+        { runs: [{ text: "HORIZONTAL CONTROL NOTES", bold: true }] },
+        { runs: [{ text: "1. BUILDING: 100'x64' FLEX PAD (6,400 SF), SET BACK >= 25' FRONT, 15' SIDE, 20' REAR." }] },
+        { runs: [{ text: "2. PARKING: 28 STALLS (26 STD 9'x18' + 2 ADA INCL. 1 VAN-ACCESSIBLE + 1 LOADING)." }] },
+        { runs: [{ text: "3. FIRE ACCESS: 24' WEST FIRE LANE VERIFIED FOR 40' FIRE APPARATUS SWEPT PATH." }] },
+        { runs: [{ text: "4. ENCLOSURE: CMU DUMPSTER PAD DE-1 WITH CONCRETE-FILLED BOLLARDS BOL-1/BOL-2." }] },
+        { runs: [{ text: "5. SEE C-002 FOR PAVEMENT, CURB, SIDEWALK & UTILITY DETAILS." }] },
+      ],
+    });
+
+    // -------------------------------------------------------------------------
+    // SHEET C-103: UTILITY PLAN (WATER, FIRE, SANITARY, STORM & CROSSINGS)
+    // -------------------------------------------------------------------------
+    ctx.edit({
+      type: "create_view",
+      viewId: "view-c103-utilities",
+      name: "Site Utility Plan — Water, Fire, Sanitary & Storm (1\" = 25')",
+      viewType: "floor_plan",
+      crop: siteCrop,
+      props: {
+        level: "Level 1",
+        discipline: "civil",
+        scale: 300,
+        visualStyle: "wireframe",
+        phaseId: "phase-new",
+        phaseFilterId: "pf-complete",
+        viewBottomMm: Math.round(-12 * FT_MM),
+        viewDepthMm: 0,
+        categoryOverrides: {
+          ...hideEscAndPlants,
+          "civil.grading_surface": { visible: false },
+          "civil.dumpster_enclosure": { visible: false },
+          "civil.bollard": { visible: false },
+          "civil.ada_curb_ramp": { visible: false },
+        },
+        civilSite: { mode: "utilities", maskBuildingInterior: true, showLegend: true },
+      },
+    });
+    const utilPipeSched = documents.schedule(ctx, {
+      id: "view-sched-util-pipes",
+      template: "civil:schedule_template:site_utility_pipe_schedule",
+      name: "SITE UTILITY PIPE SCHEDULE",
+    });
+    const utilStructSched = documents.schedule(ctx, {
+      id: "view-sched-util-structs",
+      template: "civil:schedule_template:site_utility_structure_schedule",
+      name: "SITE UTILITY APPURTENANCE SCHEDULE",
+    });
+    const c103PlanBox = placeTopLeft(ctx, c103, "view-c103-utilities", 32, 32, "with_line");
+    const c103RightX = Math.max(c103PlanBox.rightMm + 22, 385);
+    const c103PipeBox = placeTopLeft(ctx, c103, utilPipeSched, c103RightX, 32, "with_line");
+    placeTopLeft(ctx, c103, utilStructSched, c103RightX, Math.max(c103PipeBox.bottomMm + 20, 200), "with_line");
+    const fhVel = fireHydraulics.ok ? (fireHydraulics.run.values.find((v) => v.key === "velocity_fps")?.value ?? 0) : 0;
+    const fhRes = fireHydraulics.ok ? (fireHydraulics.run.values.find((v) => v.key === "residual_pressure_psi")?.value ?? 0) : 0;
+    const sanVel = sanitaryHydraulics.ok ? (sanitaryHydraulics.run.values.find((v) => v.key === "full_velocity_fps")?.value ?? 0) : 0;
+    ctx.edit({
+      type: "create_text_note",
+      itemId: "note-c103-util",
+      ownerId: c103,
+      at: { x: 32, y: Math.max(c103PlanBox.bottomMm + 18, 370) },
+      width: 345,
+      textSize: 2.5,
+      paragraphs: [
+        { runs: [{ text: "UTILITY HYDRAULICS & CROSSING SUMMARY", bold: true }] },
+        { runs: [{ text: `FIRE MAIN (8\" DIP CL 52, 1500 GPM): V = ${Number(fhVel).toFixed(1)} FPS, RESIDUAL = ${Number(fhRes).toFixed(1)} PSI.` }] },
+        { runs: [{ text: `SANITARY SEWER (8\" PVC SDR-26 @ 1.25%): Vfull = ${Number(sanVel).toFixed(1)} FPS (>= 2.0 FPS).` }] },
+        { runs: [{ text: "SEPARATION: WATER/FIRE MAINS >= 10' HORIZ & >= 18\" VERT OVER SEWER/STORM." }] },
+        { runs: [{ text: "FROST COVER: >= 3.5' WATER/FIRE, >= 3.0' SANITARY, >= 2.0' STORM." }] },
+      ],
+    });
+
+    // -------------------------------------------------------------------------
+    // SHEET C-104: GRADING PLAN (EG/FG CONTOURS, SPOT ELEVATIONS, SLOPE ARROWS, EARTHWORK)
+    // -------------------------------------------------------------------------
+    ctx.edit({
+      type: "create_view",
+      viewId: "view-c104-grading",
+      name: "Grading & Drainage Plan — NAVD88 Datum (1\" = 25')",
+      viewType: "floor_plan",
+      crop: siteCrop,
+      props: {
+        level: "Level 1",
+        discipline: "civil",
+        scale: 300,
+        visualStyle: "wireframe",
+        phaseId: "phase-new",
+        phaseFilterId: "pf-complete",
+        viewBottomMm: Math.round(-12 * FT_MM),
+        viewDepthMm: 0,
+        categoryOverrides: {
+          ...hideEscAndPlants,
+          ...hideAllStorm,
+          ...hideAllUtilities,
+          tags: { visible: false },
+        },
+        civilSite: {
+          mode: "grading",
+          maskBuildingInterior: true,
+          showLegend: true,
+          elevations: "datum",
+          finishedFloorSlabId: bldgSlabId,
+        },
+      },
+    });
+    // Slope arrows on C-104 Grading Plan.
+    const slopeArrows: ReadonlyArray<{ readonly id: string; readonly from: [number, number]; readonly to: [number, number]; readonly label: string }> = [
+      { id: "arrow-slope-ada", from: [135, 112], to: [135, 86], label: "1.6%" },
+      { id: "arrow-slope-west", from: [82, 148], to: [56, 148], label: "2.1%" },
+      { id: "arrow-slope-swale", from: [195, 210], to: [90, 215], label: "1.4%" },
+      { id: "arrow-slope-lot", from: [204, 60], to: [164, 68], label: "1.2%" },
+    ];
+    for (const sa of slopeArrows) {
+      ctx.edit({ type: "add_drawing_item", itemId: sa.id, ownerId: "view-c104-grading", shape: "line", points: [ptMm(sa.from[0], sa.from[1]), ptMm(sa.to[0], sa.to[1])], lineStyle: { weight: "medium" } });
+      ctx.edit({ type: "add_drawing_item", itemId: `${sa.id}-lbl`, ownerId: "view-c104-grading", shape: "text", points: [ptMm((sa.from[0] + sa.to[0]) / 2, (sa.from[1] + sa.to[1]) / 2 + 4)], text: sa.label, textSize: 2.0 });
+    }
+    const surfSchedC104 = documents.schedule(ctx, {
+      id: "view-sched-surfaces-c104",
+      template: "civil:schedule_template:grading_surface_schedule",
+      name: "GRADING SURFACE SCHEDULE",
+    });
+    const c104PlanBox = placeTopLeft(ctx, c104, "view-c104-grading", 32, 32, "with_line");
+    const c104RightX = Math.max(c104PlanBox.rightMm + 22, 385);
+    const c104SurfBox = placeTopLeft(ctx, c104, surfSchedC104, c104RightX, 32, "with_line");
+    ctx.edit({
+      type: "create_text_note",
+      itemId: "note-c104-earthwork",
+      ownerId: c104,
+      at: { x: c104RightX, y: Math.max(c104SurfBox.bottomMm + 24, 185) },
+      width: 390,
+      textSize: 2.6,
+      paragraphs: [
+        { runs: [{ text: "EARTHWORK CUT & FILL BALANCE (LANDXML 1.2 PRISMOIDAL TIN)", bold: true }] },
+        { runs: [{ text: `PROPOSED PAD FFE: ${(PROJECT_BASE_ELEV_FT + (padCenter ? padCenter.elevationMm / FT_MM : 0)).toFixed(2)}' NAVD88` }] },
+        { runs: [{ text: `RAW CUT: ${ewVal("raw_cut_yd3").toFixed(1)} CY   |   RAW FILL: ${ewVal("raw_fill_yd3").toFixed(1)} CY   |   RAW NET: ${ewVal("raw_net_yd3").toFixed(1)} CY` }] },
+        { runs: [{ text: `TOPSOIL STRIP (6\"): ${ewVal("topsoil_strip_yd3").toFixed(1)} CY   |   FACTORS: 0.85 SHRINK / 1.15 SWELL` }] },
+        { runs: [{ text: `ADJUSTED CUT: ${ewVal("adjusted_cut_yd3").toFixed(1)} CY   |   ADJUSTED FILL: ${ewVal("adjusted_fill_yd3").toFixed(1)} CY   |   ADJUSTED NET: ${ewVal("adjusted_net_yd3").toFixed(1)} CY` }] },
+        { runs: [{ text: "ADA ACCESSIBLE ROUTE: MAX 2.0% CROSS SLOPE, MAX 5.0% RUNNING SLOPE (DESIGNED AT 1.5%–1.8%)." }] },
+        { runs: [{ text: "POSITIVE DRAINAGE: MIN 1.0% PAVED, MIN 2.0% TURF AWAY FROM BUILDING PERIMETER." }] },
+      ],
+    });
+
+    // -------------------------------------------------------------------------
+    // SHEET C-201: EROSION & SEDIMENT CONTROL — PHASE 1 + TAKEOFF & SEQUENCE
+    // -------------------------------------------------------------------------
+    ctx.edit({
+      type: "create_view",
+      viewId: "view-c201-esc-p1",
+      name: "E&SC Plan — Phase 1 Clearing & Grading (1\" = 25')",
+      viewType: "floor_plan",
+      crop: siteCrop,
+      props: {
+        level: "Level 1",
+        discipline: "civil",
+        scale: 300,
+        visualStyle: "wireframe",
+        phaseId: "phase-esc-1",
+        phaseFilterId: "pf-all",
+        viewBottomMm: Math.round(-6 * FT_MM),
+        viewDepthMm: 0,
+        categoryOverrides: {
+          ...hideAllUtilities,
+          "service:civil.storm": { visible: false },
+          "civil.plant": { visible: false },
+          lighting_fixtures: { visible: false },
+          "civil.dumpster_enclosure": { visible: false },
+          "civil.bollard": { visible: false },
+          "civil.ada_curb_ramp": { visible: false },
+          tags: { visible: false },
+        },
+        civilSite: { mode: "esc", maskBuildingInterior: true, escStageId: "esc-stage-1", showLegend: true },
+      },
+    });
+    const escTakeoffView = documents.formSchedule(ctx, {
+      id: "view-sched-esc-takeoff",
+      kind: "civil_esc_takeoff",
+      name: "PHASED E&SC QUANTITY TAKEOFF",
+    });
+    const c201PlanBox = placeTopLeft(ctx, c201, "view-c201-esc-p1", 32, 32, "with_line");
+    const c201RightX = Math.max(c201PlanBox.rightMm + 22, 385);
+    const c201TakeoffBox = placeTopLeft(ctx, c201, escTakeoffView, c201RightX, 32, "with_line");
+    civil.placeNarrativeBlock(ctx, c201, { x: mm(c201RightX), y: mm(Math.max(c201TakeoffBox.bottomMm + 22, 245)) }, "civil_esc_sequence", {
+      id: "spec-c201-esc-seq",
+      width: mm(410),
+      columns: 3,
+      maxHeight: mm(310),
+      projectName: "Sample Commerce Park",
+    });
+
+    // -------------------------------------------------------------------------
+    // SHEET C-202: EROSION & SEDIMENT CONTROL — PHASE 2 + SEEDING TABLE & E&SC DETAILS
+    // -------------------------------------------------------------------------
+    ctx.edit({
+      type: "create_view",
+      viewId: "view-c202-esc-p2",
+      name: "E&SC Plan — Phase 2 Final Stabilization (1\" = 25')",
+      viewType: "floor_plan",
+      crop: siteCrop,
+      props: {
+        level: "Level 1",
+        discipline: "civil",
+        scale: 300,
+        visualStyle: "wireframe",
+        phaseId: "phase-esc-2",
+        phaseFilterId: "pf-complete",
+        viewBottomMm: Math.round(-6 * FT_MM),
+        viewDepthMm: 0,
+        categoryOverrides: {
+          ...hideAllUtilities,
+          "service:civil.storm": { visible: false },
+          "civil.plant": { visible: false },
+          lighting_fixtures: { visible: false },
+          "civil.dumpster_enclosure": { visible: false },
+          "civil.bollard": { visible: false },
+          "civil.ada_curb_ramp": { visible: false },
+          tags: { visible: false },
+        },
+        civilSite: { mode: "esc", maskBuildingInterior: true, escStageId: "esc-stage-2", showLegend: true },
+      },
+    });
+    const c202PlanBox = placeTopLeft(ctx, c202, "view-c202-esc-p2", 32, 32, "with_line");
+    const c202RightX = Math.max(c202PlanBox.rightMm + 22, 385);
+    const c202Seed = civil.placeNarrativeBlock(ctx, c202, { x: mm(c202RightX), y: mm(32) }, "civil_esc_seeding_table", {
+      id: "tbl-c202-seeding",
+      projectName: "Sample Commerce Park",
+    });
+    const c202DtlY = c202Seed.kind === "table" ? Math.max(32 + c202Seed.paperHeightMm + 26, 235) : 235;
+    const dSf = civil.placeStandardDetail(ctx, c202, { x: mm(c202RightX), y: mm(c202DtlY) }, "builtin:detail_assembly:civil_esc_silt_fence", { parameters: { fabricHeightMm: inch(30) } });
+    civil.placeStandardDetail(ctx, c202, { x: mm(c202RightX + dSf.paperWidthMm + 16), y: mm(c202DtlY) }, "builtin:detail_assembly:civil_esc_inlet_protection");
+    civil.placeStandardDetail(ctx, c202, { x: mm(32), y: mm(Math.max(c202PlanBox.bottomMm + 24, 385)) }, "builtin:detail_assembly:civil_esc_construction_entrance");
+
+    // -------------------------------------------------------------------------
+    // SHEET C-301: UTILITY & STORM SEWER PROFILES (1"=50' H, 1"=5' V, HGL, CROSSINGS)
+    // -------------------------------------------------------------------------
+    const profStormA = documents.profileView(ctx, {
+      id: "view-c301-prof-storm-a",
+      name: "Storm Line A Profile — CI-1 to SMH-1 to SMH-2 to OF-1 (1\"=50' H, 1\"=5' V)",
+      discipline: "civil",
+      horizontalScale: 600,
+      verticalScale: 60,
+      startStation: ft(0),
+      endStation: ft(240),
+      minElevation: ft(90),
+      maxElevation: ft(104),
+      stationMajorStep: ft(50),
+      elevationMajorStep: ft(2),
+      series: [
+        { id: "eg-a", label: "EXISTING GRADE", style: "dashed", points: [{ station: ft(0), elevation: ft(101.2) }, { station: ft(100), elevation: ft(100.5) }, { station: ft(200), elevation: ft(99.2) }, { station: ft(240), elevation: ft(98.4) }] },
+        { id: "fg-a", label: "PROPOSED GRADE", style: "solid", points: [{ station: ft(0), elevation: ft(101.1) }, { station: ft(97), elevation: ft(100.7) }, { station: ft(178), elevation: ft(100.0) }, { station: ft(229), elevation: ft(98.4) }] },
+        { id: "hgl-a", label: "10-YR HGL", style: "halftone", points: [{ station: ft(10), elevation: ft(98.0) }, { station: ft(97), elevation: ft(97.1) }, { station: ft(178), elevation: ft(96.3) }, { station: ft(229), elevation: ft(95.5) }] },
+      ],
+      structures: [
+        { id: "p-ci1", label: "CI-1", station: ft(10), top: ft(101.1), bottom: ft(96.0), width: ft(4), inverts: [{ label: "OUT 15\"", elevation: ft(96.8) }] },
+        { id: "p-smh1", label: "SMH-1", station: ft(97), top: ft(100.7), bottom: ft(95.4), width: ft(4), inverts: [{ label: "IN 15\"", elevation: ft(95.9) }, { label: "OUT 18\"", elevation: ft(95.7) }] },
+        { id: "p-smh2", label: "SMH-2", station: ft(178), top: ft(100.0), bottom: ft(94.5), width: ft(4), inverts: [{ label: "IN 18\"", elevation: ft(94.9) }, { label: "OUT 18\"", elevation: ft(94.8) }] },
+        { id: "p-of1", label: "OF-1", station: ft(229), top: ft(98.4), bottom: ft(94.0), width: ft(4), inverts: [{ label: "IN 18\"", elevation: ft(94.25) }] },
+      ],
+      runs: [
+        { id: "pr-st101", label: "87 LF 15\" RCP", startStation: ft(10), startInvert: ft(96.8), endStation: ft(97), endInvert: ft(95.9), diameter: inch(15), slopeLabel: "1.03%" },
+        { id: "pr-st103", label: "81 LF 18\" RCP", startStation: ft(97), startInvert: ft(95.7), endStation: ft(178), endInvert: ft(94.9), diameter: inch(18), slopeLabel: "0.99%" },
+        { id: "pr-st105", label: "51 LF 18\" RCP", startStation: ft(178), startInvert: ft(94.8), endStation: ft(229), endInvert: ft(94.25), diameter: inch(18), slopeLabel: "1.08%" },
+      ],
+      crossings: [
+        { id: "xing-san-a", label: "8\" SANITARY (CLR 2.1')", station: ft(54), elevation: ft(93.4), diameter: inch(8) },
+      ],
+      bands: [
+        { label: "PROPOSED", values: [{ station: ft(0), text: "101.10" }, { station: ft(100), text: "100.70" }, { station: ft(150), text: "100.30" }, { station: ft(200), text: "99.30" }] },
+        { label: "EXISTING", values: [{ station: ft(0), text: "101.20" }, { station: ft(100), text: "100.50" }, { station: ft(150), text: "99.85" }, { station: ft(200), text: "99.20" }] },
+      ],
+    });
+    const profStormB = documents.profileView(ctx, {
+      id: "view-c301-prof-storm-b",
+      name: "Storm Branch B Profile — CI-2 to SMH-1 (1\"=50' H, 1\"=5' V)",
+      discipline: "civil",
+      horizontalScale: 600,
+      verticalScale: 60,
+      startStation: ft(0),
+      endStation: ft(160),
+      minElevation: ft(90),
+      maxElevation: ft(104),
+      stationMajorStep: ft(50),
+      elevationMajorStep: ft(2),
+      series: [
+        { id: "eg-b", label: "EXISTING GRADE", style: "dashed", points: [{ station: ft(0), elevation: ft(102.0) }, { station: ft(80), elevation: ft(101.2) }, { station: ft(160), elevation: ft(100.4) }] },
+        { id: "fg-b", label: "PROPOSED GRADE", style: "solid", points: [{ station: ft(0), elevation: ft(101.5) }, { station: ft(144), elevation: ft(100.7) }] },
+        { id: "hgl-b", label: "10-YR HGL", style: "halftone", points: [{ station: ft(10), elevation: ft(98.2) }, { station: ft(144), elevation: ft(97.1) }] },
+      ],
+      structures: [
+        { id: "p-ci2", label: "CI-2", station: ft(10), top: ft(101.5), bottom: ft(96.4), width: ft(4), inverts: [{ label: "OUT 15\"", elevation: ft(97.2) }] },
+        { id: "p-smh1-b", label: "SMH-1", station: ft(144), top: ft(100.7), bottom: ft(95.4), width: ft(4), inverts: [{ label: "IN 15\"", elevation: ft(95.9) }] },
+      ],
+      runs: [
+        { id: "pr-st102", label: "134 LF 15\" RCP", startStation: ft(10), startInvert: ft(97.2), endStation: ft(144), endInvert: ft(95.9), diameter: inch(15), slopeLabel: "0.97%" },
+      ],
+      bands: [
+        { label: "PROPOSED", values: [{ station: ft(0), text: "101.50" }, { station: ft(50), text: "101.25" }, { station: ft(100), text: "100.95" }, { station: ft(150), text: "100.70" }] },
+        { label: "EXISTING", values: [{ station: ft(0), text: "102.00" }, { station: ft(50), text: "101.50" }, { station: ft(100), text: "100.95" }, { station: ft(150), text: "100.45" }] },
+      ],
+    });
+    const profSan = documents.profileView(ctx, {
+      id: "view-c301-prof-san",
+      name: "Sanitary Sewer Profile — SAN-CO-1 to SAN-MH-2 (1\"=50' H, 1\"=5' V)",
+      discipline: "civil",
+      horizontalScale: 600,
+      verticalScale: 60,
+      startStation: ft(0),
+      endStation: ft(180),
+      minElevation: ft(88),
+      maxElevation: ft(104),
+      stationMajorStep: ft(50),
+      elevationMajorStep: ft(2),
+      series: [
+        { id: "eg-s", label: "EXISTING GRADE", style: "dashed", points: [{ station: ft(0), elevation: ft(101.6) }, { station: ft(90), elevation: ft(101.1) }, { station: ft(180), elevation: ft(100.5) }] },
+        { id: "fg-s", label: "PROPOSED GRADE", style: "solid", points: [{ station: ft(0), elevation: ft(101.7) }, { station: ft(75), elevation: ft(101.1) }, { station: ft(155), elevation: ft(100.9) }] },
+      ],
+      structures: [
+        { id: "p-co1", label: "SAN-CO-1", station: ft(12), top: ft(101.7), bottom: ft(94.0), width: ft(2), inverts: [{ label: "OUT 8\"", elevation: ft(94.2) }] },
+        { id: "p-mh1", label: "SAN-MH-1", station: ft(80), top: ft(101.1), bottom: ft(93.3), width: ft(4), inverts: [{ label: "INV 8\"", elevation: ft(93.5) }] },
+        { id: "p-mh2", label: "SAN-MH-2", station: ft(156), top: ft(100.9), bottom: ft(92.6), width: ft(4), inverts: [{ label: "INV 8\"", elevation: ft(92.8) }] },
+      ],
+      runs: [
+        { id: "pr-san1", label: "58 LF 8\" PVC", startStation: ft(12), startInvert: ft(94.2), endStation: ft(80), endInvert: ft(93.5), diameter: inch(8), slopeLabel: "1.21%" },
+        { id: "pr-san2", label: "56 LF 8\" PVC", startStation: ft(80), startInvert: ft(93.5), endStation: ft(156), endInvert: ft(92.8), diameter: inch(8), slopeLabel: "1.25%" },
+      ],
+      crossings: [
+        { id: "xing-st-s", label: "15\" STORM (CLR 2.1')", station: ft(48), elevation: ft(96.4), diameter: inch(15) },
+      ],
+      bands: [
+        { label: "PROPOSED", values: [{ station: ft(0), text: "101.70" }, { station: ft(50), text: "101.30" }, { station: ft(100), text: "101.00" }, { station: ft(150), text: "100.90" }] },
+        { label: "EXISTING", values: [{ station: ft(0), text: "101.60" }, { station: ft(50), text: "101.30" }, { station: ft(100), text: "101.05" }, { station: ft(150), text: "100.70" }] },
+      ],
+    });
+    const pABox = placeTopLeft(ctx, c301, profStormA, 38, 32, "with_line");
+    placeTopLeft(ctx, c301, profStormB, Math.max(pABox.rightMm + 28, 435), 32, "with_line");
+    const pSanBox = placeTopLeft(ctx, c301, profSan, 38, Math.max(pABox.bottomMm + 28, 295), "with_line");
+    ctx.edit({
+      type: "create_text_note",
+      itemId: "note-c301-profiles",
+      ownerId: c301,
+      at: { x: Math.max(pSanBox.rightMm + 28, 435), y: Math.max(pABox.bottomMm + 28, 295) },
+      width: 340,
+      textSize: 2.6,
+      paragraphs: [
+        { runs: [{ text: "UTILITY & STORM SEWER PROFILE NOTES", bold: true }] },
+        { runs: [{ text: "1. SCALES: 1\" = 50' HORIZONTAL, 1\" = 5' VERTICAL (10X VERTICAL EXAGGERATION)." }] },
+        { runs: [{ text: "2. VERTICAL DATUM: NAVD88 (PROJECT ZERO = 102.00' NAVD88, BM-1 = 100.00')." }] },
+        { runs: [{ text: "3. 10-YR HGL COMPUTED VIA FHWA HEC-22 ENERGY METHOD; FREEBOARD >= 1.0' AT ALL RIMS." }] },
+        { runs: [{ text: "4. CROSSING CLEARANCES: 8\" SANITARY CROSSES 2.1' BELOW 15\" STORM INVERT (>= 18\" MIN)." }] },
+        { runs: [{ text: "5. ALL STORM PIPES ASTM C76 CLASS III RCP WITH FLEXIBLE RUBBER GASKET JOINTS." }] },
+      ],
+    });
+
+    // -------------------------------------------------------------------------
+    // SHEET C-302: STORM DRAINAGE PLAN, CAPACITY/HGL SCHEDULES & INLET CURVE
+    // -------------------------------------------------------------------------
+    ctx.edit({
+      type: "create_view",
+      viewId: "view-c302-storm-plan",
+      name: "Storm Drainage & Catchment Plan (1\" = 40')",
+      viewType: "floor_plan",
+      crop: siteCrop,
+      props: {
+        level: "Level 1",
+        discipline: "civil",
+        scale: 480,
+        visualStyle: "wireframe",
+        phaseId: "phase-new",
+        phaseFilterId: "pf-complete",
+        viewBottomMm: Math.round(-12 * FT_MM),
+        viewDepthMm: 0,
+        categoryOverrides: {
+          ...hideEscAndPlants,
+          ...hideAllUtilities,
+          "civil.grading_surface": { visible: false },
+          "civil.dumpster_enclosure": { visible: false },
+          "civil.bollard": { visible: false },
+          "civil.ada_curb_ramp": { visible: false },
+          run_labels: { visible: false },
+        },
+        civilSite: { mode: "utilities", maskBuildingInterior: true, showLegend: false },
+      },
+    });
+    const pipeCapSched = documents.schedule(ctx, {
+      id: "view-sched-pipe-cap",
+      template: "civil:schedule_template:storm_pipe_capacity_schedule",
+      name: "10-YR STORM PIPE CAPACITY COMPUTATIONS",
+    });
+    const hglSched = documents.schedule(ctx, {
+      id: "view-sched-hgl",
+      template: "civil:schedule_template:storm_hgl_schedule",
+      name: "10-YR HEC-22 HGL / EGL COMPUTATIONS",
+    });
+    const catchSched = documents.schedule(ctx, {
+      id: "view-sched-catchments",
+      template: "civil:schedule_template:storm_catchment_schedule",
+      name: "STORM CATCHMENT SCHEDULE",
+    });
+    const c302CapBox = placeTopLeft(ctx, c302, pipeCapSched, 30, 22, "with_line");
+    const c302HglBox = placeTopLeft(ctx, c302, hglSched, 30, Math.max(c302CapBox.bottomMm + 18, 155), "with_line");
+    const c302LowerY = Math.max(c302HglBox.bottomMm + 22, 295);
+    const c302PlanBox = placeTopLeft(ctx, c302, "view-c302-storm-plan", 30, c302LowerY, "with_line");
+    const c302MidX = Math.max(c302PlanBox.rightMm + 16, 248);
+    civil.placeInletChart(
+      ctx,
+      c302,
+      { x: mm(c302MidX), y: mm(c302LowerY), width: mm(250), height: mm(175) },
+      { id: "fig-c302-inlet-curve", title: "FHWA HEC-22 INLET CAPACITY CURVE", designHeadFt: 0.35, designFlowCfs: 2.25 },
+    );
+    const c302RightX = c302MidX + 266;
+    const c302CatchBox = placeTopLeft(ctx, c302, catchSched, c302RightX, c302LowerY, "with_line");
+    const detVal = (key: string) => {
+      const v = detention.ok ? detention.run.values.find((r) => r.key === key)?.value : undefined;
+      return typeof v === "number" ? v : 0;
+    };
+    ctx.edit({
+      type: "create_text_note",
+      itemId: "note-c302-detention",
+      ownerId: c302,
+      at: { x: c302RightX, y: Math.max(c302CatchBox.bottomMm + 16, c302LowerY + 95) },
+      width: 285,
+      textSize: 2.3,
+      paragraphs: [
+        { runs: [{ text: "TR-55 DETENTION ROUTING (MODIFIED PULS)", bold: true }] },
+        { runs: [{ text: `10-YR 24-HR DEPTH: ${rainfallIn.toFixed(2)} IN | 1.50 AC | CN=83 | Tc=10 MIN` }] },
+        { runs: [{ text: `Q_in = ${detVal("peak_inflow_cfs").toFixed(2)} CFS | Q_out = ${detVal("peak_outflow_cfs").toFixed(2)} CFS | STAGE = ${detVal("peak_stage_ft").toFixed(2)}'` }] },
+        { runs: [{ text: "OUTLET: 8\" ORIFICE (94.00') + 4.0' WEIR (97.20')." }] },
+      ],
+    });
+
+    // -------------------------------------------------------------------------
+    // SHEET C-401: LANDSCAPING, PHOTOMETRICS, EASEMENT, OPEN SPACE & SWEPT PATH
+    // -------------------------------------------------------------------------
+    ctx.edit({
+      type: "create_view",
+      viewId: "view-c401-landscape",
+      name: "Landscape, Open Space & Buffer Plan (1\" = 35')",
+      viewType: "floor_plan",
+      crop: siteCrop,
+      props: {
+        level: "Level 1",
+        discipline: "civil",
+        scale: 420,
+        visualStyle: "wireframe",
+        phaseId: "phase-new",
+        phaseFilterId: "pf-complete",
+        viewBottomMm: Math.round(-6 * FT_MM),
+        viewDepthMm: 0,
+        categoryOverrides: {
+          ...hideAllStorm,
+          ...hideAllUtilities,
+          "civil.grading_surface": { visible: false },
+          "civil.esc_construction_entrance": { visible: false },
+          "civil.esc_inlet_protection": { visible: false },
+          "civil.plant": { visible: true },
+          lighting_fixtures: { visible: false },
+          tags: { visible: false },
+        },
+        civilSite: { mode: "landscaping", maskBuildingInterior: true, showLegend: true },
+      },
+    });
+    ctx.edit({
+      type: "create_view",
+      viewId: "view-c401-photometrics",
+      name: "Site Photometrics & Fire-Truck Swept Path Plan (1\" = 35')",
+      viewType: "floor_plan",
+      crop: siteCrop,
+      props: {
+        level: "Level 1",
+        discipline: "civil",
+        scale: 420,
+        visualStyle: "wireframe",
+        phaseId: "phase-new",
+        phaseFilterId: "pf-complete",
+        viewBottomMm: Math.round(-6 * FT_MM),
+        viewDepthMm: 0,
+        categoryOverrides: {
+          ...hideAllStorm,
+          ...hideAllUtilities,
+          "civil.grading_surface": { visible: false },
+          "civil.esc_construction_entrance": { visible: false },
+          "civil.esc_inlet_protection": { visible: false },
+          "civil.plant": { visible: false },
+          lighting_fixtures: { visible: true },
+          tags: { visible: false },
+        },
+        civilSite: { mode: "photometrics", maskBuildingInterior: true, showSweptPath: true, showLegend: false },
+      },
+    });
+    electrical.enablePhotometricOverlay(ctx, "view-c401-photometrics", {
+      mode: "site",
+      showContours: true,
+      showGridValues: true,
+      showFailingHighlights: true,
+      gridSpacing: ft(20),
+      contourLevels: [0.5, 1.0, 2.0, 4.0],
+    });
+
+    const plantSchedView = documents.schedule(ctx, {
+      id: "view-sched-plants-c401",
+      template: "civil:schedule_template:site_plant_schedule",
+      name: "PLANT SCHEDULE",
+    });
+    const landscapeCompView = documents.formSchedule(ctx, {
+      id: "view-sched-landscape-comp",
+      kind: "civil_landscape_compliance",
+      name: "LANDSCAPE & BUFFER COMPLIANCE",
+    });
+    const extLumSchedView = documents.formSchedule(ctx, {
+      id: "view-sched-ext-lum",
+      kind: "exterior_luminaire_schedule",
+      name: "EXTERIOR SITE LUMINAIRE SCHEDULE",
+    });
+    const extPhotoSummaryView = documents.formSchedule(ctx, {
+      id: "view-sched-ext-photo",
+      kind: "exterior_photometrics_summary",
+      name: "EXTERIOR SITE PHOTOMETRICS SUMMARY",
+    });
+
+    const c401LsBox = placeTopLeft(ctx, c401, "view-c401-landscape", 30, 24, "with_line");
+    placeTopLeft(ctx, c401, "view-c401-photometrics", 30, Math.max(c401LsBox.bottomMm + 24, 290), "with_line");
+    const c401RightX = Math.max(c401LsBox.rightMm + 20, 295);
+    const c401PlantBox = placeTopLeft(ctx, c401, plantSchedView, c401RightX, 24, "with_line");
+    const c401CompBox = placeTopLeft(ctx, c401, landscapeCompView, c401RightX, Math.max(c401PlantBox.bottomMm + 16, 150), "with_line");
+    const c401LumBox = placeTopLeft(ctx, c401, extLumSchedView, c401RightX, Math.max(c401CompBox.bottomMm + 16, 275), "with_line");
+    placeTopLeft(ctx, c401, extPhotoSummaryView, c401RightX, Math.max(c401LumBox.bottomMm + 16, 395), "with_line");
+
+    const landXmlExport = civil.exportLandXml(ctx, { linearUnit: "foot", includeSurfaces: true });
+    const tcVal = tc.ok ? tc.run.values.find((v) => v.key === "tc_min")?.value : undefined;
+    const hglOk = hgl.ok;
+    const inletOk = inlet.ok;
+    const photoStatus = sitePhotometrics.ok ? sitePhotometrics.run.values.find((v) => v.key === "status")?.value : undefined;
+
+    ctx.report("Commercial Site Plan Showcase Summary", {
+      sheets: ["C-001", "C-002", "C-101", "C-102", "C-103", "C-104", "C-201", "C-202", "C-301", "C-302", "C-401"],
+      proposedSurfaceId,
+      padCenterElevationFt: padCenter ? Number((PROJECT_BASE_ELEV_FT + padCenter.elevationMm / FT_MM).toFixed(2)) : null,
+      earthwork: {
+        adjustedCutYd3: Number(ewVal("adjusted_cut_yd3").toFixed(1)),
+        adjustedFillYd3: Number(ewVal("adjusted_fill_yd3").toFixed(1)),
+        adjustedNetYd3: Number(ewVal("adjusted_net_yd3").toFixed(1)),
+      },
+      hydraulics: {
+        tcMin: tcVal,
+        hglOk,
+        inletOk,
+        stormDepthIn: rainfallIn,
+        detentionPeakInflowCfs: Number(detVal("peak_inflow_cfs").toFixed(2)),
+        detentionPeakOutflowCfs: Number(detVal("peak_outflow_cfs").toFixed(2)),
+        stormHydraulicsOk: stormHydraulics !== null,
+      },
+      utilities: {
+        fireFlowGpm: Math.round(ffVal("required_fire_flow_gpm")),
+        waterAvgGpd: Math.round(udVal("water_avg_gpd")),
+        sanitaryAvgGpd: Math.round(udVal("sanitary_avg_gpd")),
+        fireMainVelocityFps: Number(Number(fhVel).toFixed(2)),
+        sanitaryFullVelocityFps: Number(Number(sanVel).toFixed(2)),
+        siteUtilitiesChecked: siteUtilities !== null,
+      },
+      siteCompliance: {
+        siteStatsOk: siteStats.ok,
+        escTakeoffOk: escTakeoff.ok,
+        landscapeOk: landscape.ok,
+        sweptPathOk: sweptPath.ok,
+        photometricsStatus: photoStatus ?? "checked",
+        landXmlChars: typeof landXmlExport === "string" ? landXmlExport.length : JSON.stringify(landXmlExport).length,
+      },
     });
   },
 });
@@ -55172,6 +58177,235 @@ export default defineScript({
     documents.placeCalcBlock(ctx, sheet, "struct.asce7_seismic_vertical_distribution", { x: units.mm(25), y: units.mm(20) }, {
       title: "SEISMIC VERTICAL DISTRIBUTION & OVERTURNING (SYNTHETIC CASE)",
       options: flat,
+    });
+  },
+});
+```
+
+## Seismic story drift and P-Delta stability (ASCE 7-22 §12.8.6 & §12.8.7)
+
+Runs struct.asce7_seismic_drift via structural.seismicDriftCheck on a synthetic 3-story frame: amplified deflection δ_x = C_d·δ_xe/I_e (Eq. 12.8-15), story drift Δ_x and drift ratio Δ_x/h_sx against Table 12.12-1 allowable drift, and §12.8.7 P-Delta stability coefficient θ (Eq. 12.8-16), θ_max = min(0.5/(β·C_d), 0.25) (Eq. 12.8-17), regime classification (not_required / amplify / potentially_unstable), and a_d = 1/(1-θ) amplification. Shows null + 'Not checked' warnings when allowable_drift_ratio or P_x/V_x are omitted, then places the live calculation block via structural.seismicDriftBlock + documents.placeCalcBlock.
+
+Run it: `npm run example -- seismic-drift-pdelta`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/seismic-drift-pdelta.ts`](../../packages/bim-script/examples/seismic-drift-pdelta.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * ASCE/SEI 7-22 §12.8.6 story drift, Table 12.12-1 allowable drift check, and
+ * §12.8.7 P-Delta stability coefficient (`struct.asce7_seismic_drift`) via
+ * `structural.seismicDriftCheck` and `structural.seismicDriftBlock`, plus a
+ * live calculation block placed on a new sheet.
+ *
+ * Every code/table coefficient (`cd`, `ie`, optional `allowable_drift_ratio`,
+ * optional `beta`) goes in with its explicit `{ value, source }`; none are
+ * hardcoded from tables silently. Omitting `allowable_drift_ratio` or per-story
+ * `gravity_load_px_kip` / `story_shear_vx_kip` returns `null` / `"not_checked"`
+ * with explicit `"Not checked"` warnings, never silent zero.
+ *
+ * Run it: `npm run example -- seismic-drift-pdelta`
+ */
+import { defineScript, documents, structural, units } from "@permitzip/bim-script";
+
+const BASIS = "Synthetic frame basis (use project structural analysis and ASCE 7-22 tables)";
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: { sheet: { type: "text", label: "Number of the new sheet", default: "S-793", maxLength: 20 } },
+  run(ctx, params) {
+    ctx.label("Seismic story drift and P-Delta stability on a new sheet");
+    ctx.note({
+      publicNote:
+        "Run ASCE 7-22 §12.8.6 story drift and §12.8.7 P-Delta stability checks via structural.seismicDriftCheck on synthetic 3-story inputs, demonstrate amplify and drift-only (Not checked) cases, and place the live calculation block on a new sheet.",
+    });
+
+    const passingInputs = {
+      cd: { value: 4.0, source: "ASCE 7-22 Table 12.2-1 (example C_d = 4.0)" },
+      ie: { value: 1.0, source: "ASCE 7-22 Table 1.5-2, Risk Category II (example value)" },
+      allowable_drift_ratio: { value: 0.02, source: "ASCE 7-22 Table 12.12-1, Risk Category II other structures (0.020 h_sx)" },
+      stories: [
+        { name: "Story 1", story_height_ft: 15, elastic_displacement_in: 0.45, gravity_load_px_kip: 1500, story_shear_vx_kip: 300 },
+        { name: "Story 2", story_height_ft: 12, elastic_displacement_in: 0.9, gravity_load_px_kip: 1000, story_shear_vx_kip: 240 },
+        { name: "Story 3 (Roof)", story_height_ft: 12, elastic_displacement_in: 1.26, gravity_load_px_kip: 500, story_shear_vx_kip: 120 },
+      ],
+    };
+
+    const passing = structural.seismicDriftCheck(ctx, passingInputs);
+    const checked = ctx.calcs().find((c) => c.id === "struct.asce7_seismic_drift")?.references.count ?? 0;
+
+    ctx.report("Seismic drift & P-Delta (ASCE 7-22 §12.8.6 & §12.8.7)", {
+      passes: passing.passes,
+      governing_pdelta_status: passing.governingPDeltaStatus,
+      theta_max: passing.detail.thetaMax,
+      max_drift_ratio: passing.detail.maxDriftRatio,
+      max_drift_utilization: passing.detail.maxDriftUtilization,
+      max_theta: passing.detail.maxTheta,
+      stories: passing.detail.stories.map((st) => ({
+        name: st.name,
+        delta_x_in: st.amplifiedDisplacementIn,
+        drift_in: st.driftIn,
+        drift_ratio: st.driftRatio,
+        theta: st.theta,
+        pdelta_status: st.pdeltaStatus,
+        drift_pass: st.driftPass,
+      })),
+      reference_cases: checked,
+    });
+
+    // Drift-only run omitting allowable_drift_ratio and P_x/V_x: honest "Not checked" warnings, zero fabricated values.
+    const driftOnly = structural.seismicDriftCheck(ctx, {
+      cd: { value: 5.5, source: `${BASIS}: ASCE 7-22 Table 12.2-1` },
+      ie: { value: 1.0, source: `${BASIS}: ASCE 7-22 Table 1.5-2` },
+      stories: [
+        { name: "Level 2", story_height_ft: 14, elastic_displacement_in: 0.35 },
+        { name: "Roof", story_height_ft: 12, elastic_displacement_in: 0.65 },
+      ],
+    });
+    ctx.report("Drift-only (unchecked allowable & P-Delta)", {
+      passes: driftOnly.passes,
+      governing_pdelta_status: driftOnly.governingPDeltaStatus,
+      max_drift_ratio: driftOnly.detail.maxDriftRatio,
+      max_theta: driftOnly.detail.maxTheta,
+      warnings: driftOnly.calculation.ok ? driftOnly.calculation.run.issues.filter((i) => i.severity === "warning").map((i) => i.message) : [],
+    });
+
+    // Place the live calculation sheet block via structural.seismicDriftBlock + documents.placeCalcBlock.
+    const block = structural.seismicDriftBlock({ ...passingInputs, mark: "Synthetic 3-story frame" });
+    const sheet = documents.sheet(ctx, { number: params.sheet, name: "SEISMIC DRIFT & P-DELTA (SYNTHETIC CASE)" });
+    documents.placeCalcBlock(ctx, sheet, block.template, { x: units.mm(25), y: units.mm(20) }, {
+      title: block.title,
+      options: block.options,
+    });
+  },
+});
+```
+
+## NDS-2024 timber column buckling (CP) and combined bending (Eq. 3.9-3)
+
+Runs struct.nds_timber_column via structural.ndsTimberColumnCheck across sawn lumber (6x6 DF-Larch No. 1 ASD snow), glulam (6.75x12 24F-V4 DF beam-column wind), LRFD wet-service biaxial bending failure, and excessive slenderness (le/d > 50, §3.7.1.4), then places a live calculation sheet block on a new sheet via structural.ndsTimberColumnBlock + documents.placeCalcBlock.
+
+Run it: `npm run example -- nds-timber-column`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/nds-timber-column.ts`](../../packages/bim-script/examples/nds-timber-column.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * AWC NDS-2024 timber column buckling (CP, §3.7) and combined axial compression
+ * + biaxial bending interaction (§3.9.2, Eq. 3.9-3) via
+ * `structural.ndsTimberColumnCheck` and `structural.ndsTimberColumnBlock`, plus
+ * a live calculation block placed on a new structural sheet.
+ *
+ * Demonstrates:
+ * 1. Sawn 6x6 (5.5 x 5.5 in) DF-Larch No. 1 interior post under ASD snow load -> PASS
+ * 2. Glulam 6.75 x 12 in 24F-V4 DF beam-column with strong-axis wind moment -> PASS
+ * 3. LRFD 5.5 x 5.5 in SP No. 2 exterior wet-service column under combined load -> FAIL
+ * 4. Excessive slenderness 4x4 (3.5 x 3.5 in) post at 16 ft (le/d = 54.86 > 50) -> FAIL
+ *
+ * Run it: `npm run example -- nds-timber-column`
+ */
+import { defineScript, documents, structural, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: { sheet: { type: "text", label: "Number of the new sheet", default: "S-795", maxLength: 20 } },
+  run(ctx, params) {
+    ctx.label("NDS-2024 timber column buckling and combined bending on a new sheet");
+    ctx.note({
+      publicNote:
+        "Run AWC NDS-2024 §3.7 column buckling (CP) and §3.9.2 combined axial + bending checks via structural.ndsTimberColumnCheck for sawn lumber and glulam columns, report ASD/LRFD pass and fail benchmarks, and place the live glulam beam-column calculation block on a new sheet.",
+    });
+
+    const sawnPost = structural.ndsTimberColumnCheck(ctx, {
+      mark: "TC-1",
+      design_basis: "ASD",
+      preset: "df_larch_no1",
+      b_in: 5.5,
+      d_in: 5.5,
+      lx_ft: 10,
+      ly_ft: 10,
+      P_kips: 25,
+      CD: 1.15,
+    });
+
+    const glulamInputs = {
+      mark: "GLC-2",
+      design_basis: "ASD" as const,
+      preset: "glulam_24f_v4_df" as const,
+      b_in: 6.75,
+      d_in: 12,
+      lx_ft: 16,
+      ly_ft: 8,
+      kx: 1.0,
+      ky: 1.0,
+      P_kips: 45,
+      Mx_kip_ft: 12,
+      CD: 1.6,
+    };
+    const glulamColumn = structural.ndsTimberColumnCheck(ctx, glulamInputs);
+
+    const lrfdWetFail = structural.ndsTimberColumnCheck(ctx, {
+      mark: "TC-3-EXT",
+      design_basis: "LRFD",
+      preset: "sp_no2",
+      b_in: 5.5,
+      d_in: 5.5,
+      lx_ft: 14,
+      ly_ft: 14,
+      P_kips: 14,
+      Mx_kip_ft: 2.5,
+      My_kip_ft: 1.0,
+      lambda: 0.8,
+      wet_service: true,
+    });
+
+    const slenderFail = structural.ndsTimberColumnCheck(ctx, {
+      mark: "TC-4-SLENDER",
+      design_basis: "ASD",
+      preset: "df_larch_no1",
+      b_in: 3.5,
+      d_in: 3.5,
+      lx_ft: 16,
+      ly_ft: 16,
+      P_kips: 2,
+      CD: 1.0,
+    });
+
+    const refCount = ctx.calcs().find((c) => c.id === "struct.nds_timber_column")?.references.count ?? 0;
+
+    ctx.report("NDS-2024 timber column summary", {
+      reference_cases: refCount,
+      sawn_post_6x6: {
+        status: sawnPost.status,
+        cp: sawnPost.detail.factors.CP,
+        p_cap_kips: sawnPost.detail.axialCapacityKips,
+        axial_utilization: sawnPost.detail.axialUtilization,
+      },
+      glulam_beam_column: {
+        status: glulamColumn.status,
+        cp: glulamColumn.detail.factors.CP,
+        cl: glulamColumn.detail.factors.CL,
+        cv: glulamColumn.detail.factors.CV,
+        p_cap_kips: glulamColumn.detail.axialCapacityKips,
+        combined_dcr: glulamColumn.detail.combinedDcr,
+      },
+      lrfd_wet_biaxial: {
+        status: lrfdWetFail.status,
+        axial_utilization: lrfdWetFail.detail.axialUtilization,
+        combined_dcr: lrfdWetFail.detail.combinedDcr,
+        failed_checks: lrfdWetFail.detail.failedChecks,
+      },
+      slenderness_edge: {
+        status: slenderFail.status,
+        max_slenderness: slenderFail.detail.maxSlenderness,
+        failed_checks: slenderFail.detail.failedChecks,
+      },
+    });
+
+    const block = structural.ndsTimberColumnBlock(glulamInputs);
+    const sheet = documents.sheet(ctx, { number: params.sheet, name: "NDS-2024 TIMBER COLUMN CHECK" });
+    documents.placeCalcBlock(ctx, sheet, block.template, { x: units.mm(25), y: units.mm(20) }, {
+      title: block.title,
+      options: block.options,
     });
   },
 });
@@ -58071,6 +61305,271 @@ export default defineScript({
 });
 ```
 
+## Themed architectural presentation templates
+
+Generates two editable presentation storyboards from Showcase's actual native model bounds, entrance and rooms without modifying any building elements: an Arrival storyboard with the editorial_dark theme and a Plan-to-Room storyboard into Reception with the blueprint_minimal theme, then reads both back alongside the existing classic Showcase flythrough.
+
+Run it: `npm run example -- presentation-template --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/presentation-template.ts`](../../packages/bim-script/examples/presentation-template.ts).
+
+```ts
+/**
+ * Presentation templates: reusable, editable storyboards generated from the
+ * native model with restrained typography, colour and safe-margin themes.
+ *
+ * On an existing model (such as Showcase), generates two saved presentation
+ * storyboards without modifying a single native building element:
+ *   1. "arrival": exterior establishing shot -> calm eye-level approach ->
+ *      interior arrival, styled with the `editorial_dark` presentation theme.
+ *   2. "plan_to_room": overhead plan perspective -> descending focus ->
+ *      eye-level interior view of a real space, styled with `blueprint_minimal`.
+ *
+ * On an empty starter model with no walls or rooms yet, builds a small
+ * synthetic residence first so the example also runs standalone.
+ *
+ * Existing saved storyboards without `presentationTheme` (such as Showcase's
+ * campus flythrough) remain untouched and preserve classic paper-and-ink
+ * styling.
+ *
+ * Run it: `npm run example -- presentation-template`, or paste it to an
+ * assistant connected to the MutinyBIM MCP server.
+ */
+import { building, defineScript, rendering, units } from "@permitzip/bim-script";
+
+const m = units.m;
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Saved themed Arrival and Plan-to-Room presentation storyboards without modifying existing native building elements." });
+    ctx.label("Presentation templates: Arrival (editorial_dark) and Plan-to-Room (blueprint_minimal)");
+
+    const hasExistingBuilding =
+      ctx.model.ofKind("wall").length > 0 ||
+      ctx.model.ofKind("room").length > 0 ||
+      ctx.model.ofKind("space").length > 0;
+    if (!hasExistingBuilding) {
+      const ground = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: m(0) });
+      const footprint = [
+        { x: m(0), y: m(0) },
+        { x: m(12), y: m(0) },
+        { x: m(12), y: m(8) },
+        { x: m(0), y: m(8) },
+      ];
+      building.walls(ctx, { level: ground, points: footprint, closed: true, thickness: units.mm(250), height: m(3.2) });
+      building.room(ctx, {
+        level: ground,
+        number: "101",
+        name: "Living Room",
+        outline: [
+          { x: m(0.25), y: m(0.25) },
+          { x: m(11.75), y: m(0.25) },
+          { x: m(11.75), y: m(7.75) },
+          { x: m(0.25), y: m(7.75) },
+        ],
+      });
+    }
+
+    const arrival = rendering.presentationTemplate(ctx, {
+      id: "view-3d-template-arrival",
+      template: "arrival",
+      name: "Presentation — Arrival (Editorial Dark)",
+      title: hasExistingBuilding ? "Showcase Campus" : "Courtyard House",
+      subtitle: "Exterior approach and ground-floor arrival",
+      closingTitle: hasExistingBuilding ? "Showcase Campus" : "Courtyard House",
+      closingSubtitle: "Native model presentation · Arrival template",
+      presentationTheme: {
+        preset: "editorial_dark",
+        titlePlacement: "bottom_left",
+        captionPlacement: "bottom_left",
+        safeMarginRatio: 0.07,
+        reducedMotion: "auto",
+      },
+      atmosphere: { lightingPreset: "afternoon" },
+    });
+
+    const planToRoom = rendering.presentationTemplate(ctx, {
+      id: "view-3d-template-plan-to-room",
+      template: "plan_to_room",
+      name: "Presentation — Plan to Room (Blueprint Minimal)",
+      title: "Plan to Interior",
+      presentationTheme: {
+        preset: "blueprint_minimal",
+        titlePlacement: "center",
+        captionPlacement: "bottom_center",
+        safeMarginRatio: 0.06,
+        reducedMotion: "auto",
+      },
+      atmosphere: { lightingPreset: "noon" },
+    });
+
+    const saved = rendering.flythroughs(ctx);
+    ctx.report("Presentation templates", {
+      arrival: {
+        id: arrival.id,
+        name: arrival.name,
+        durationSec: arrival.durationSec,
+        theme: arrival.presentationTheme?.preset,
+        targetRoom: arrival.targetRoom?.name ?? null,
+        shots: arrival.shots.map((s) => s.label),
+      },
+      planToRoom: {
+        id: planToRoom.id,
+        name: planToRoom.name,
+        durationSec: planToRoom.durationSec,
+        theme: planToRoom.presentationTheme?.preset,
+        targetRoom: planToRoom.targetRoom?.name ?? null,
+        shots: planToRoom.shots.map((s) => s.label),
+      },
+      totalSavedFlythroughs: saved.length,
+      preservedClassicCount: saved.filter((f) => !f.presentationTheme).length,
+    });
+  },
+});
+```
+
+## Drawing-to-building reveal and design-alternatives storyboards
+
+Generates two editable presentation storyboards without modifying any native building elements: a Drawing-to-Building plan-cut reveal (hidden_line plan cut -> shaded_edges 3D expansion -> realistic finishes) and a Design-Alternatives before/after comparison on matched viewpoints with explicit revision/branch state badges.
+
+Run it: `npm run example -- presentation-reveal-alternatives --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/presentation-reveal-alternatives.ts`](../../packages/bim-script/examples/presentation-reveal-alternatives.ts).
+
+```ts
+/**
+ * Drawing-to-building reveal & design-alternatives comparison templates:
+ * reusable, editable storyboards generated strictly from native model
+ * geometry, section cuts, real finishes, and explicit saved state metadata
+ * without inventing intermediate geometry or modifying building elements.
+ *
+ * On an existing model (such as Showcase), generates two saved presentation
+ * storyboards:
+ *   1. "drawing_to_building": clean plan cut (hidden_line + horizontal
+ *      cropBox3d) -> smooth 3D cut expansion (shaded_edges) -> real physical
+ *      material finishes (realistic), styled with `blueprint_minimal`.
+ *   2. "design_alternatives": matched before/after viewpoints with explicit
+ *      revision/branch state badges (`stateBadge`), styled with
+ *      `editorial_light`.
+ *
+ * On an empty starter model with no walls or rooms yet, builds a small
+ * synthetic residence first so the example also runs standalone.
+ *
+ * Run it: `npm run example -- presentation-reveal-alternatives`, or paste it
+ * to an assistant connected to the MutinyBIM MCP server.
+ */
+import { building, defineScript, rendering, units } from "@permitzip/bim-script";
+
+const m = units.m;
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.note({
+      publicNote:
+        "Saved Drawing-to-Building reveal and Design-Alternatives comparison storyboards without modifying existing native building elements.",
+    });
+    ctx.label("Presentation templates: Drawing-to-Building reveal and Design-Alternatives comparison");
+
+    const hasExistingBuilding =
+      ctx.model.ofKind("wall").length > 0 ||
+      ctx.model.ofKind("room").length > 0 ||
+      ctx.model.ofKind("space").length > 0;
+    if (!hasExistingBuilding) {
+      const ground = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: m(0) });
+      const footprint = [
+        { x: m(0), y: m(0) },
+        { x: m(12), y: m(0) },
+        { x: m(12), y: m(8) },
+        { x: m(0), y: m(8) },
+      ];
+      building.walls(ctx, { level: ground, points: footprint, closed: true, thickness: units.mm(250), height: m(3.2) });
+      building.room(ctx, {
+        level: ground,
+        number: "101",
+        name: "Open Living",
+        outline: [
+          { x: m(0.25), y: m(0.25) },
+          { x: m(11.75), y: m(0.25) },
+          { x: m(11.75), y: m(7.75) },
+          { x: m(0.25), y: m(7.75) },
+        ],
+      });
+    }
+
+    const drawingToBuilding = rendering.presentationTemplate(ctx, {
+      id: "view-3d-template-drawing-to-building",
+      template: "drawing_to_building",
+      cutMode: "plan",
+      name: "Presentation — Drawing to Building (Plan Cut Reveal)",
+      title: hasExistingBuilding ? "Showcase Campus" : "Courtyard House",
+      subtitle: "Plan cut to 3D geometry and material finishes",
+      presentationTheme: {
+        preset: "blueprint_minimal",
+        titlePlacement: "center",
+        captionPlacement: "bottom_center",
+        safeMarginRatio: 0.06,
+        reducedMotion: "auto",
+      },
+      atmosphere: { lightingPreset: "noon" },
+    });
+
+    const designAlternatives = rendering.presentationTemplate(ctx, {
+      id: "view-3d-template-design-alternatives",
+      template: "design_alternatives",
+      name: "Presentation — Design Alternatives (Before vs After)",
+      title: "Living Area Study",
+      comparison: {
+        before: {
+          label: "Before — Open Living",
+          branchName: "Main",
+          revision: 12,
+        },
+        after: {
+          label: "After — Home Office Partition",
+          branchName: "option-home-office",
+          revision: 15,
+        },
+        changeSummary: "Partitioned study alcove on matched viewpoints",
+      },
+      presentationTheme: {
+        preset: "editorial_light",
+        titlePlacement: "bottom_left",
+        captionPlacement: "bottom_left",
+        safeMarginRatio: 0.07,
+        reducedMotion: "auto",
+      },
+      atmosphere: { lightingPreset: "afternoon" },
+    });
+
+    const saved = rendering.flythroughs(ctx);
+    ctx.report("Presentation reveal & alternatives", {
+      drawingToBuilding: {
+        id: drawingToBuilding.id,
+        name: drawingToBuilding.name,
+        cutMode: drawingToBuilding.cutMode,
+        durationSec: drawingToBuilding.durationSec,
+        stages: drawingToBuilding.shots.map((s) => ({
+          label: s.label,
+          visualStyle: s.visualStyle,
+          finishReveal: s.finishReveal,
+          hasCut: Boolean(s.cropBox3d),
+        })),
+      },
+      designAlternatives: {
+        id: designAlternatives.id,
+        name: designAlternatives.name,
+        durationSec: designAlternatives.durationSec,
+        comparisonSummary: designAlternatives.comparisonSummary,
+        badges: designAlternatives.shots.map((s) => s.stateBadge),
+      },
+      totalSavedFlythroughs: saved.length,
+    });
+  },
+});
+```
+
 ## Rendered still and flythrough files
 
 A synthetic pavilion on a site pad with dusk lights at its entry (uplights, string lights, a fire pit) and a saved entry view, then two server renders of the saved model: a path-traced PNG still from the view at dusk, lit by the lights' glowing emissive materials, and a 2-second approach in late-afternoon sun as a ZIP of PNG frames. Each arrives as an export row with a download link or file path.
@@ -58827,22 +62326,80 @@ Run it: `npm run example -- metrics-package --showcase`, or paste it to an assis
 // SPDX-License-Identifier: Apache-2.0
 /**
  * A metrics package for a performance-based or integrated-delivery
- * contract: the metric set the parties agreed, computed on the saved
+ * contract (#2298): the metric set the parties agreed, computed on the saved
  * revision this script opened, each value with its unit, source and state,
  * and digests both parties can compare. On Showcase, sheet G-997 prints the
  * starter set live from the model.
  *
  * A metric set is data: each metric names a read of the model and that
- * read's options. A value the model can't give is not_available with the
- * reason, never filled in: here the site's energy use intensity has no saved
- * run. The same set on the same revision gives the same digest wherever it
- * runs; the JSON file is written from the saved model when the person
- * approves the export.
+ * read's options. Built-in reads cover quantities, element counts, questions
+ * and saved analysis results; add-on reads contributed through
+ * `METRIC_READ_POINT` add EN 15978 A1-A3 embodied carbon (`carbon.embodied`),
+ * measured energy performance (`mech.measured_energy`, #2297), and design
+ * value decision deltas (`mech.design_value`, #2296).
+ *
+ * A value the model can't give is `not_available` with the reason, never
+ * filled in: here the site's saved analysis EUI, strict whole-model carbon
+ * coverage without missing factors, and stored measured-energy records read
+ * `not_available` honestly, while scoped embodied carbon and synthetic
+ * 12-month measured energy compute deterministically. The same set on the
+ * same revision gives the same sha512 digest wherever it runs; the JSON file
+ * is written from the saved model when the person approves the export.
  *
  * Run it: paste it to an assistant connected to the MutinyBIM tool server
  * ("run this script"), or `npm run example -- metrics-package --showcase`.
  */
 import { defineScript, documents, type MetricSet } from "@permitzip/bim-script";
+
+const months = (values: readonly number[]) =>
+  Object.fromEntries(values.map((v, i) => [`2026-${String(i + 1).padStart(2, "0")}`, v]));
+
+/** Illustrative caller-supplied A1-A3 embodied carbon factors (never stored in the model). */
+const carbonSource = {
+  id: "example-a1a3-2026",
+  name: "Illustrative EN 15978 A1-A3 Factors (synthetic)",
+  version: "2026.1",
+  illustrative: true,
+  factors: [
+    { id: "f-concrete-slab", materialId: "architecture.concrete_slab", declaredUnit: "m3", kgCo2ePerUnit: 310, source: "Illustrative EPD", sourceVersion: "2026.1" },
+    { id: "f-concrete", materialId: "architecture.concrete", declaredUnit: "m3", kgCo2ePerUnit: 310, source: "Illustrative EPD", sourceVersion: "2026.1" },
+    { id: "f-gypsum", materialId: "architecture.gypsum_partition", declaredUnit: "m2", kgCo2ePerUnit: 3.4, source: "Illustrative EPD", sourceVersion: "2026.1" },
+    { id: "f-stucco", materialId: "architecture.stucco_white", declaredUnit: "m2", kgCo2ePerUnit: 6.2, source: "Illustrative EPD", sourceVersion: "2026.1" },
+  ],
+};
+
+/** Synthetic 12-month building utility readings for demonstration. */
+const syntheticMeasured = [
+  {
+    meter: "EM-1 (synthetic)",
+    fuel: "electricity",
+    unit: "kWh",
+    source: "utility-export-2026.csv (synthetic)",
+    months: months([3120, 3050, 3610, 4390, 5820, 7350, 7890, 8010, 6020, 4400, 3330, 3150]),
+  },
+  {
+    meter: "GM-1 (synthetic)",
+    fuel: "natural_gas",
+    unit: "therm",
+    source: "gas-bills-2026.pdf (synthetic)",
+    months: months([410, 350, 268, 131, 52, 12, 11, 10, 31, 128, 262, 438]),
+  },
+];
+
+/** Synthetic caller-supplied degree days for opt-in weather normalization. */
+const syntheticWeather = {
+  baseTemp: { value: 65, unit: "degF_day" },
+  source: "NOAA JFK synthetic 2026 vs TMY3",
+  target: "predicted_weather",
+  predictedHdd: [1010, 880, 720, 410, 145, 18, 0, 0, 42, 285, 555, 895],
+  actualHdd: [1100, 930, 760, 430, 155, 20, 0, 0, 45, 305, 590, 960],
+  predictedCdd: [0, 0, 0, 10, 68, 225, 380, 345, 155, 18, 0, 0],
+  actualCdd: [0, 0, 0, 12, 74, 248, 420, 375, 168, 20, 0, 0],
+  fuels: {
+    electricity: { mode: "cooling", baseloadFraction: 0.65, coolingFraction: 0.35 },
+    natural_gas: { mode: "heating", baseloadFraction: 0.15, heatingFraction: 0.85 },
+  },
+};
 
 const set: MetricSet = {
   id: "starter-metrics",
@@ -58853,6 +62410,12 @@ const set: MetricSet = {
     { id: "open_questions", read: "questions.count", label: "Open questions", statuses: ["open"] },
     { id: "questions", read: "questions.count", label: "All questions" },
     { id: "site_eui", read: "analysis.value", label: "Site energy use intensity", subject: "site", analysis: "energy.annual", quantity: "site_eui" },
+    { id: "embodied_carbon_strict", read: "carbon.embodied", label: "Embodied carbon A1-A3 (strict whole model)", options: { metric: "total_kgco2e", source: carbonSource } },
+    { id: "embodied_carbon_partial", read: "carbon.embodied", label: "Embodied carbon A1-A3 (factored materials)", options: { metric: "total_kgco2e", source: carbonSource, allowPartial: true } },
+    { id: "measured_site_eui", read: "mech.measured_energy", label: "Measured site EUI (synthetic 2026)", options: { metric: "site_eui_kwh_per_m2", predicted: "model_estimate", measured: syntheticMeasured } },
+    { id: "measured_gap_pct", read: "mech.measured_energy", label: "Measured vs predicted energy gap", options: { metric: "gap_pct", predicted: "model_estimate", measured: syntheticMeasured } },
+    { id: "weather_norm_eui", read: "mech.measured_energy", label: "Weather-normalized measured EUI", options: { metric: "weather_normalized_eui_kwh_per_m2", predicted: "model_estimate", measured: syntheticMeasured, weatherNormalization: syntheticWeather } },
+    { id: "stored_measured_kwh", read: "mech.measured_energy", label: "Stored measured energy records", options: { metric: "total_kwh" } },
   ],
 };
 
@@ -58874,6 +62437,80 @@ export default defineScript({
       ? { metric: v.id, value: v.value, unit: v.unit, source: v.source }
       : { metric: v.id, notAvailable: v.reason, source: v.source })));
     documents.exportModel(ctx, { format: "metrics-json", metrics: set, fileName: "starter-metrics.json", label: "Metrics package (JSON)" });
+  },
+});
+```
+
+## Metrics milestone series across saved versions
+
+Evaluates an agreed metric set across ordered saved versions named Issue 1 and Issue 2 with documents.metricsSeries, computing consecutive deltas and percentChange without filling gaps for unavailable values, and exports the verified series as metrics-series-json. Reports why when the model server keeps no saved versions.
+
+Run it: `npm run example -- metrics-series --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/metrics-series.ts`](../../packages/bim-script/examples/metrics-series.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Performance metrics milestone series across saved versions (#2298).
+ *
+ * Save versions in the Versions panel (for example "Issue 1" and "Issue 2").
+ * This script declares `reads.metricsSeries` with the agreed metric set and
+ * the ordered milestones: the host resolves each saved version on the model
+ * server, evaluates the metric set at every milestone, computes consecutive
+ * deltas (never filling gaps or treating unavailable values as zero), and
+ * returns a canonical sha512 digest. Export the verified JSON series with
+ * `documents.exportModel(ctx, { format: "metrics-series-json", series })`.
+ *
+ * On a model server without saved versions (or before both milestones are
+ * saved), the script reports why in plain words.
+ *
+ * Run it: `npm run example -- metrics-series --showcase`
+ */
+import { defineScript, documents } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: {
+    metricsSeries: {
+      set: {
+        id: "starter-metrics",
+        label: "Starter metrics",
+        metrics: [
+          { id: "slab_area", read: "quantity.total", label: "Slab plan area", kinds: ["slab"], measure: "qto.area" },
+          { id: "rooms", read: "elements.count", label: "Rooms", kinds: ["room"] },
+          { id: "open_questions", read: "questions.count", label: "Open questions", statuses: ["open"] },
+          { id: "questions", read: "questions.count", label: "All questions" },
+          { id: "site_eui", read: "analysis.value", label: "Site energy use intensity", subject: "site", analysis: "energy.annual", quantity: "site_eui" },
+        ],
+      },
+      milestones: ["Issue 1", "Issue 2"],
+    },
+  },
+  parameters: {},
+  run(ctx) {
+    let series;
+    try {
+      series = documents.metricsSeries(ctx);
+    } catch (err) {
+      ctx.report("Metrics series", { evaluated: false, reason: err instanceof Error ? err.message : String(err) });
+      return;
+    }
+    ctx.report("Metrics series", {
+      evaluated: true,
+      set: series.set.id,
+      modelId: series.modelId,
+      digest: series.digest,
+      milestones: series.milestones.map((m) => ({ label: m.label, revision: m.revision, digest: m.package.digest })),
+      steps: series.steps.map((s) => ({
+        from: `${s.fromLabel} (Rev ${s.fromRevision})`,
+        to: `${s.toLabel} (Rev ${s.toRevision})`,
+        deltas: s.deltas.map((d) =>
+          d.state === "computed"
+            ? { metric: d.id, from: d.from, to: d.to, delta: d.delta, percentChange: d.percentChange, unit: d.unit }
+            : { metric: d.id, notAvailable: d.reason },
+        ),
+      })),
+    });
+    documents.exportModel(ctx, { format: "metrics-series-json", series, fileName: "starter-metrics-series.json", label: "Metrics milestone series (JSON)" });
   },
 });
 ```
@@ -59238,8 +62875,9 @@ Run it: `npm run example -- ifc-work-schedule`, or paste it to an assistant conn
 ```ts
 // SPDX-License-Identifier: Apache-2.0
 /**
- * Send the 4D schedule out with the model: an IFC 4.3 file with the
- * construction stages as IFC work schedules.
+ * Send the 4D schedule out with the model: an IFC 4.3 or IFC4 Reference-View
+ * file with the construction stages as IFC work schedules (also supported on
+ * scoped IFC exports and in `ifc.exportReport(ctx, { include4d: true })`).
  *
  * With `include4d: true` the export writes:
  * - A `.PLANNED.` `IfcWorkSchedule` with one top-level `IfcTask` per stage
@@ -59291,7 +62929,7 @@ export default defineScript({
 
 ## Check the IFC export against IDS files
 
-Checks the exported doors against buildingSMART IDS 1.0 documents (property, partOf, material, classification, and an unsupported pattern restriction) without writing a file. On a model with walls or openings it reports the checks shown on G-944 without editing. With neither present it creates a sample level, wall and two doors for the checks.
+Checks the exported doors against buildingSMART IDS 1.0 documents (property, partOf, material, classification, XSD pattern restriction, and an unsupported fractionDigits facet) without writing a file. On a model with walls or openings it reports the checks shown on G-944 without editing. With neither present it creates a sample level, wall and two doors for the checks.
 
 Run it: `npm run example -- ifc-check-ids`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/ifc-check-ids.ts`](../../packages/bim-script/examples/ifc-check-ids.ts).
 
@@ -59306,15 +62944,17 @@ Run it: `npm run example -- ifc-check-ids`, or paste it to an assistant connecte
  * script can't open files). It answers pass, fail or not checked, and names
  * each failing element by its GlobalId and by the model element it came from.
  *
- * It checks one IFC4X3_ADD2 specification with required rooted-entity
- * applicability and literal Name, text property, classification, material, or
- * partOf requirements. Unsupported rules (such as XSD pattern restrictions)
- * are "not_checked" with the reason, never a pass.
+ * It checks one IFC4X3_ADD2 specification with rooted-entity applicability
+ * (including numeric minOccurs/maxOccurs) and Name, text property,
+ * classification, material, or partOf facets using literal values or supported
+ * XSD restrictions (enumeration, anchored pattern, numeric bounds, length).
+ * Unsupported XSD facets (such as fractionDigits) are "not_checked" with the
+ * reason, never a pass.
  *
  * On a model with walls or openings the script checks the existing doors
  * without edits, using the checks printed on Showcase sheet G-944.
  * On an empty model it creates a sample level, wall and two doors and checks
- * property, Name, partOf, classification, and an unsupported pattern rule.
+ * property, Name, partOf, classification, xs:pattern, and an unsupported facet.
  * Run with npm run example -- ifc-check-ids or add --showcase to check G-944.
  */
 import { building, defineScript, ifc, units } from "@permitzip/bim-script";
@@ -59364,6 +63004,11 @@ const PATTERN_NAME = doorIds("Every door name matches a pattern", `
           <name><simpleValue>Name</simpleValue></name>
           <value><xs:restriction xmlns:xs="http://www.w3.org/2001/XMLSchema" base="xs:string"><xs:pattern value="D-[0-9]+"/></xs:restriction></value>
         </attribute>`);
+const UNSUPPORTED_FACET = doorIds("Unsupported XSD fractionDigits facet", `
+        <attribute>
+          <name><simpleValue>Name</simpleValue></name>
+          <value><xs:restriction xmlns:xs="http://www.w3.org/2001/XMLSchema" base="xs:decimal"><xs:fractionDigits value="2"/></xs:restriction></value>
+        </attribute>`);
 
 export default defineScript({
   kind: "layout",
@@ -59383,8 +63028,8 @@ export default defineScript({
 
     // Every document uses the same IFC export. No edits between checks.
     const checks = sample
-      ? [["New work", NEW_WORK], ["In storey", IN_STOREY], ["Named D-1", NAMED_D1], ["Classified", CLASSIFIED], ["Name pattern", PATTERN_NAME]] as const
-      : [["Opens toward +Y", ORIENTATION], ["Existing work", EXISTING], ["In storey", IN_STOREY], ["Has material", HAS_MATERIAL], ["Classified", CLASSIFIED], ["Name pattern", PATTERN_NAME]] as const;
+      ? [["New work", NEW_WORK], ["In storey", IN_STOREY], ["Named D-1", NAMED_D1], ["Classified", CLASSIFIED], ["Name pattern", PATTERN_NAME], ["Unsupported facet", UNSUPPORTED_FACET]] as const
+      : [["Opens toward +Y", ORIENTATION], ["Existing work", EXISTING], ["In storey", IN_STOREY], ["Has material", HAS_MATERIAL], ["Classified", CLASSIFIED], ["Name pattern", PATTERN_NAME], ["Unsupported facet", UNSUPPORTED_FACET]] as const;
     for (const [name, ids] of checks) {
       const result = ifc.checkIds(ctx, ids);
       const spec = result.specs[0];
@@ -59455,6 +63100,109 @@ export default defineScript({
       ? { byKind, first: r.approximated.slice(0, 5).map((a) => `${a.ifcClass} ${a.why}`) }
       : "none");
     ctx.report("Left out of the file", r.skipped.slice(0, 5).map((s) => `${s.count} ${s.label}: ${s.reason}`));
+  },
+});
+```
+
+## Fail when walls, slabs, beams or columns lack IFC quantity sets
+
+Runs ifc.exportReport without writing a file and checks that every modeled IfcWall, IfcSlab, IfcBeam and IfcColumn carries a base quantity set of its own, reporting missing classes and counts in plain words (or throwing when strict is true). Showcase G-932 shows this check beside the coverage table. Makes no edits.
+
+Run it: `npm run example -- ifc-qto-coverage-check`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/ifc-qto-coverage-check.ts`](../../packages/bim-script/examples/ifc-qto-coverage-check.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Check that every modeled wall, slab, beam and column would leave an IFC
+ * export with a base quantity set of its own.
+ *
+ * `ifc.exportReport` runs the same IFC writer as
+ * `documents.exportModel(ctx, { format: "ifc" })` without writing a file and
+ * returns per-class `coverage` (`elements`, `withPropertySet`,
+ * `withQuantitySet`). This script checks `IfcWall`, `IfcSlab`, `IfcBeam` and
+ * `IfcColumn` and fails in plain words naming every class and count that would
+ * leave without a quantity set.
+ *
+ * Pass `strict: true` to stop the script with an error when any of those four
+ * classes has missing quantity sets. On an empty model with no walls, slabs,
+ * beams or columns it reports cleanly with zero edits. On Showcase, sheet
+ * G-932 shows the per-class coverage table alongside this check.
+ *
+ * Run it: `npm run example -- ifc-qto-coverage-check --showcase`. Writes no
+ * file and makes no edit.
+ */
+import { defineScript, ifc } from "@permitzip/bim-script";
+
+const REQUIRED_QTO_CLASSES = ["IfcWall", "IfcSlab", "IfcBeam", "IfcColumn"] as const;
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {
+    strict: {
+      type: "boolean",
+      label: "Stop with an error when quantity sets are missing",
+      default: false,
+    },
+  },
+  run(ctx, { strict }) {
+    // Walks the whole model once, like an IFC export, without writing a file.
+    const report = ifc.exportReport(ctx);
+    const classes = REQUIRED_QTO_CLASSES.map((ifcClass) => {
+      const row = report.coverage[ifcClass];
+      const elements = row?.elements ?? 0;
+      const withQuantitySet = row?.withQuantitySet ?? 0;
+      const missingQuantitySet = Math.max(0, elements - withQuantitySet);
+      return {
+        ifcClass,
+        elements,
+        withPropertySet: row?.withPropertySet ?? 0,
+        withQuantitySet,
+        missingQuantitySet,
+        status: elements === 0 ? "empty" : missingQuantitySet === 0 ? "pass" : "fail",
+      };
+    });
+
+    const modeled = classes.filter((row) => row.elements > 0);
+    if (modeled.length === 0) {
+      ctx.report("IFC quantity-set check", {
+        status: "empty",
+        schema: report.schema,
+        message: "No walls, slabs, beams or columns in the model yet; draw a building element or run with --showcase.",
+        classes,
+        missing: [],
+      });
+      ctx.label("Check IFC base quantity sets (no building elements yet)");
+      return;
+    }
+
+    const missing = modeled.filter((row) => row.missingQuantitySet > 0);
+    if (missing.length > 0) {
+      const details = missing.map(
+        (row) => `${row.ifcClass}: ${row.missingQuantitySet} of ${row.elements} without a base quantity set`,
+      );
+      const message = `FAIL: IFC export would leave building elements without base quantity sets — ${details.join("; ")}.`;
+      ctx.report("IFC quantity-set check", {
+        status: "fail",
+        schema: report.schema,
+        message,
+        classes,
+        missing: details,
+      });
+      ctx.label(`IFC quantity-set check failed (${missing.map((row) => row.ifcClass).join(", ")})`);
+      if (strict) throw new Error(message);
+      return;
+    }
+
+    const summary = modeled.map((row) => `${row.ifcClass} (${row.withQuantitySet}/${row.elements})`).join(", ");
+    ctx.report("IFC quantity-set check", {
+      status: "pass",
+      schema: report.schema,
+      message: `PASS: every modeled wall, slab, beam and column carries a base quantity set (${summary}).`,
+      classes,
+      missing: [],
+    });
+    ctx.label("IFC quantity-set check passed");
   },
 });
 ```
@@ -64867,7 +68615,7 @@ export default defineScript({
 
 ## Check that objects brought in from an IFC file kept their class, storey and system
 
-Compares the five imported objects on Showcase G-934 with what their file says: a wall keeps IfcWall (Preserved), an IfcWallStandardCase lands as IfcWall (Changed) and states no storey (Unread), the walls' storey isn't carried by a level matched by name, both slabs keep their bottom and thickness, and the duct keeps its system. Makes no edits.
+Compares the six imported objects on Showcase G-934 with what their file says: a wall keeps IfcWall (Preserved), an IfcWallStandardCase lands as IfcWall (Changed) and states no storey (Unread), the walls' storey isn't carried by a level matched by name, both slabs keep their bottom and thickness, and the duct and the pipe keep their systems. It also says what kind the pipe's system came in as. Makes no edits.
 
 Run it: `npm run example -- ifc-import-checks --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/ifc-import-checks.ts`](../../packages/bim-script/examples/ifc-import-checks.ts).
 
@@ -64877,9 +68625,10 @@ Run it: `npm run example -- ifc-import-checks --showcase`, or paste it to an ass
  * Run with npm run example -- ifc-import-checks --showcase
  *
  * Checks whether objects brought in from an IFC file kept what the file
- * says of them. Showcase sheet G-934 has five: a wall in one storey, an
+ * says of them. Showcase sheet G-934 has six: a wall in one storey, an
  * IFC2X3 IfcWallStandardCase the file puts in two storeys, a floor slab,
- * a slab sunk 300 mm below Level 1, and a supply duct in one system.
+ * a slab sunk 300 mm below Level 1, a supply duct in one system, and a pipe in
+ * "Domestic Hot Water Return", which comes in as a hot water return.
  *
  * `ifc.importChecks(ctx, id, file)` compares what you say the file states
  * (its IFC entity, the storey of one explicit containment, the one system
@@ -64895,6 +68644,8 @@ import { defineScript, ifc } from "@permitzip/bim-script";
 
 const STOREY = "0cHeCkStOrEyL1dQX3x8v1";
 const SYSTEM_GUID = "0cHeCkSuPpLyAiRdQX3x81";
+const RETURN_GUID = "0cHeCkHoTrEtUrNdQX3x82";
+const RETURN_ID = "imp.showcase-ifc-checks.0cHeCkHoTrEtUrNdQX3x82";
 // What the file says of each object, as its import report reads it. W-CHK-2 is in two storeys, so no storey is stated.
 const FILE = [
   { id: "imp.showcase-ifc-checks.0cHeCkWaLlOnE0dQX3x8v1", file: { entity: "IfcWall", storeyId: STOREY } },
@@ -64902,6 +68653,7 @@ const FILE = [
   { id: "imp.showcase-ifc-checks.0cHeCkFlOoRsLaB0dQX3x3", file: { entity: "IfcSlab", storeyId: STOREY, slabBottomMm: -200, slabThicknessMm: 200 } },
   { id: "imp.showcase-ifc-checks.0cHeCkSuNkEnSlAb0dQX34", file: { entity: "IfcSlab", storeyId: STOREY, slabBottomMm: -500, slabThicknessMm: 200 } },
   { id: "imp.showcase-ifc-checks.0cHeCkDuCtSuPpLy0dQX35", file: { entity: "IfcDuctSegment", storeyId: STOREY, systemId: SYSTEM_GUID } },
+  { id: "imp.showcase-ifc-checks.0cHeCkPiPeReTuRn0dQX36", file: { entity: "IfcPipeSegment", storeyId: STOREY, systemId: RETURN_GUID } },
 ];
 
 export default defineScript({
@@ -64911,6 +68663,7 @@ export default defineScript({
       "imp.showcase-ifc-checks.0cHeCkWaLlOnE0dQX3x8v1", "imp.showcase-ifc-checks.0cHeCkWaLlTwIcE0dQX3x2",
       "imp.showcase-ifc-checks.0cHeCkFlOoRsLaB0dQX3x3", "imp.showcase-ifc-checks.0cHeCkSuNkEnSlAb0dQX34",
       "imp.showcase-ifc-checks.0cHeCkDuCtSuPpLy0dQX35", "imp.showcase-ifc-checks.0cHeCkSuPpLyAiRdQX3x81",
+      "imp.showcase-ifc-checks.0cHeCkPiPeReTuRn0dQX36", "imp.showcase-ifc-checks.0cHeCkHoTrEtUrNdQX3x82",
     ],
     levels: true,
   },
@@ -64932,6 +68685,9 @@ export default defineScript({
     ctx.report("Not kept as the file says", results.flatMap((r) => r.checks
       .filter((c) => c.status === "changed" || c.status === "not_carried")
       .map((c) => ({ element: r.elementId, field: c.field, status: c.status, file: c.file, landed: c.landed }))));
+    // What the import made of the system's name.
+    const system = ctx.model.find(RETURN_ID);
+    if (system?.kind === "mep_system") ctx.report("What the pipe's system came in as", { name: system.name, kind: system.systemKind });
   },
 });
 ```
@@ -68389,6 +72145,12 @@ export default defineScript({
 
     const review = checks.constructability(ctx, { levels: [level], maxFindings: 20 });
     ctx.report("Constructability: counts", { total: review.total, byCategory: review.byCategory, byLevel: review.byLevel.map((r) => [r.level, r.total]), outside: review.outside });
+    ctx.report("Constructability: area-weighted density", {
+      unitBasis: review.areaRisk.unitBasis,
+      byLevel: review.areaRisk.byLevel.map((b) => ({ level: b.levelName, total: b.total, area: b.area, density: b.density })),
+      byRoom: review.areaRisk.byRoom.slice(0, 10).map((b) => ({ key: b.key, room: b.roomName ?? null, total: b.total, area: b.area, density: b.density })),
+      unlocated: review.areaRisk.unlocated.total,
+    });
     ctx.report("Constructability: findings", review.findings.map((f) => `${f.category} | ${f.rule} | ${f.elementIds.join(", ")} | ${f.message}`));
     // A zero is only as good as what ran: rules with nothing to check, and elements no rule could judge.
     ctx.report("Constructability: what it could not judge", {
@@ -69189,6 +72951,48 @@ export default defineScript({
     });
     ctx.report("Synthetic tracer field", { spaceId, plan, sheet, runId: "sample-B" });
     ctx.label("Refresh synthetic tracer overlay on M-793");
+  },
+});
+```
+
+## Optimize diffuser and thermostat placement together
+
+Optimize diffuser and thermostat placement together across surveyed sites. Start with empty runs to request missing cases. Review the lowest worst fraction of air speed, operative temperature and sensor bias limits. No model edits.
+
+Run it: `npm run example -- joint-placement --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/joint-placement.ts`](../../packages/bim-script/examples/joint-placement.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { defineScript, thermal, type OptimizePlacementSpec } from "@permitzip/bim-script";
+
+// Synthetic measurements. Survey sites and use matched project runs before reviewing any move.
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: { planOnly: { type: "boolean", label: "Show required runs first", default: false } },
+  run(ctx, { planOnly }) {
+    const spec: OptimizePlacementSpec = {
+      diffuserCount: 1, minSpacingMm: 1200, minSensorDistanceMm: 1800,
+      maxSpeedMps: 0.25, toleranceK: 2, maxBiasK: 1,
+      supplies: [
+        { id: "east", xyzMm: [9200,3000,2700], blockers: [] },
+        { id: "west", xyzMm: [6300,3000,2700], blockers: [] },
+      ],
+      thermostats: [
+        { id: "entry", xyzMm: [5700,2500,1300], blockers: [] },
+        { id: "partition", xyzMm: [8400,800,1300], blockers: [] },
+      ],
+      seatIds: ["desk"], cases: [{ id: "peak", targetC: 24, weight: 1 }],
+      runs: planOnly ? [] : [
+        { runId: "east-peak", caseId: "peak", supplyIds: ["east"],
+          seats: [{ id: "desk", airC: 23, operativeC: 24.2, speedMps: 0.1 }],
+          sensors: [{ id: "entry", airC: 23.9 }, { id: "partition", airC: 24.2 }] },
+        { runId: "west-peak", caseId: "peak", supplyIds: ["west"],
+          seats: [{ id: "desk", airC: 23, operativeC: 24.5, speedMps: 0.15 }],
+          sensors: [{ id: "entry", airC: 23.1 }, { id: "partition", airC: 23.2 }] },
+      ],
+    };
+    ctx.report("Review supply and thermostat options", thermal.optimizePlacement(spec));
   },
 });
 ```
@@ -71120,6 +74924,182 @@ export default defineScript({
       { id: storageId, tagId: storageTag, number: "101", name: "Storage" },
     ]);
     ctx.label("Renumber and rename rooms in place");
+  },
+});
+```
+
+## Stormwater bioretention, rain garden & infiltration basin sizing (WQv & Darcy)
+
+Evaluates CWP Simple Method Water Quality Volume (WQv), multi-layer ponding/media/stone storage, Modified Darcy filter area, native subsoil draindown, perforated underdrain Manning capacity, sharp-crested emergency overflow weir, and seasonal groundwater separation via civil.bioretentionBasin, then places side-by-side live BIO-1 (full infiltration) and BIO-2 (underdrained urban planter) calculation blocks on sheet C-501.
+
+Run it: `npm run example -- bioretention-basin-sizing`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/bioretention-basin-sizing.ts`](../../packages/bim-script/examples/bioretention-basin-sizing.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Stormwater bioretention / rain garden & infiltration basin sizing via
+ * `civil.bioretentionBasin` and `civil.bioretentionBasinBlock`
+ * (`civil.bioretention_basin`, v1.0.0) per CWP / Maryland & Virginia
+ * Stormwater Design Manuals (Simple Method WQv) and FHWA HEC-22 (Modified
+ * Darcy filtration, native subsoil draindown, perforated underdrain Manning
+ * capacity, emergency overflow weir, and seasonal groundwater separation).
+ *
+ * Places two side-by-side live calculation blocks on sheet `C-501`:
+ * - `BIO-1`: Commercial parking lot full-infiltration bioretention cell -> PASS
+ * - `BIO-2`: Urban vertical-walled planter box with 6 in underdrain over clay -> PASS
+ * Also reports clay-without-underdrain and high-groundwater-table fail benchmarks.
+ *
+ * Run it: `npm run example -- bioretention-basin-sizing`
+ */
+import { civil, defineScript, documents, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: { sheet: { type: "text", label: "Number of the new civil calc sheet", default: "C-501", maxLength: 20 } },
+  run(ctx, params) {
+    ctx.label("Stormwater bioretention & infiltration basin calc sheet (BIO-1 & BIO-2)");
+    ctx.note({
+      publicNote:
+        "Evaluate stormwater Water Quality Volume (WQv), multi-layer storage, Modified Darcy filtration, native subsoil exfiltration draindown, perforated underdrain capacity, emergency overflow weir, and groundwater separation via civil.bioretentionBasin, and place side-by-side live BIO-1 (full infiltration) and BIO-2 (underdrained urban planter) blocks on sheet C-501.",
+    });
+
+    const bio1Inputs = {
+      mark: "BIO-1",
+      facility_mode: "bioretention_full_infiltration" as const,
+      drainage_area_acres: 1.5,
+      impervious_pct: 75,
+      water_quality_rainfall_in: 1.2,
+      basin_bottom_area_sf: 2700,
+      side_slope_h_to_v: 3,
+      ponding_depth_ft: 0.75,
+      media_depth_ft: 2.5,
+      media_porosity: 0.25,
+      stone_depth_ft: 1.0,
+      stone_porosity: 0.4,
+      freeboard_ft: 0.5,
+      media_k_in_per_hr: 1.5,
+      subsoil_infiltration_in_per_hr: 2.4,
+      infiltration_safety_factor: 2.0,
+      water_table_depth_ft: 8.0,
+    };
+
+    const bio2Inputs = {
+      mark: "BIO-2",
+      facility_mode: "bioretention_underdrain" as const,
+      drainage_area_acres: 0.5,
+      impervious_pct: 90,
+      water_quality_rainfall_in: 1.0,
+      basin_bottom_area_sf: 1200,
+      side_slope_h_to_v: 0,
+      ponding_depth_ft: 0.5,
+      media_depth_ft: 2.0,
+      media_porosity: 0.25,
+      stone_depth_ft: 1.0,
+      stone_porosity: 0.4,
+      freeboard_ft: 0.5,
+      media_k_in_per_hr: 1.5,
+      subsoil_infiltration_in_per_hr: 0.15,
+      infiltration_safety_factor: 2.0,
+      underdrain_dia_in: 6,
+      underdrain_slope_pct: 0.5,
+      underdrain_manning_n: 0.012,
+      overflow_weir_length_ft: 3.0,
+      peak_inflow_cfs: 2.5,
+      overflow_head_ft: 0.5,
+      water_table_depth_ft: 7.0,
+    };
+
+    const bio1 = civil.bioretentionBasin(ctx, bio1Inputs);
+    const bio2 = civil.bioretentionBasin(ctx, bio2Inputs);
+
+    const clayFail = civil.bioretentionBasin(ctx, {
+      mark: "BIO-CLAY",
+      facility_mode: "bioretention_full_infiltration",
+      drainage_area_acres: 1.0,
+      impervious_pct: 80,
+      water_quality_rainfall_in: 1.2,
+      basin_bottom_area_sf: 1200,
+      subsoil_infiltration_in_per_hr: 0.2,
+      max_total_drain_hr: 72,
+      water_table_depth_ft: 8.0,
+    });
+
+    const gwtFail = civil.bioretentionBasin(ctx, {
+      mark: "BIO-GWT",
+      facility_mode: "bioretention_full_infiltration",
+      drainage_area_acres: 0.5,
+      impervious_pct: 70,
+      water_quality_rainfall_in: 1.0,
+      basin_bottom_area_sf: 1000,
+      ponding_depth_ft: 0.5,
+      media_depth_ft: 2.0,
+      stone_depth_ft: 1.0,
+      freeboard_ft: 0.5,
+      subsoil_infiltration_in_per_hr: 2.0,
+      water_table_depth_ft: 4.5,
+    });
+
+    const sheet = documents.sheet(ctx, {
+      number: params.sheet,
+      name: "STORMWATER BIORETENTION & INFILTRATION BASIN SIZING",
+      discipline: "civil",
+    });
+
+    const block1 = civil.bioretentionBasinBlock({
+      ...bio1Inputs,
+      title: "BIO-1 FULL-INFILTRATION BIORETENTION CELL",
+    });
+    const block2 = civil.bioretentionBasinBlock({
+      ...bio2Inputs,
+      title: "BIO-2 UNDERDRAINED URBAN PLANTER BOX",
+    });
+
+    documents.placeCalcBlock(ctx, sheet, block1.template, { x: units.mm(22), y: units.mm(22) }, {
+      title: block1.title,
+      options: block1.options,
+      textSize: units.mm(2.1),
+    });
+    documents.placeCalcBlock(ctx, sheet, block2.template, { x: units.mm(425), y: units.mm(22) }, {
+      title: block2.title,
+      options: block2.options,
+      textSize: units.mm(2.1),
+    });
+
+    const refCount = ctx.calcs().find((c) => c.id === "civil.bioretention_basin")?.references.count ?? 0;
+
+    ctx.report("Stormwater bioretention basin summary", {
+      sheet: params.sheet,
+      reference_cases: refCount,
+      bio1_full_infiltration: {
+        status: bio1.status,
+        required_wqv_ft3: Math.round(bio1.detail.requiredWqvFt3 * 10) / 10,
+        provided_storage_ft3: Math.round(bio1.detail.totalProvidedStorageFt3 * 10) / 10,
+        storage_ratio: Math.round(bio1.detail.storageRatio * 1000) / 1000,
+        surface_draindown_hr: bio1.detail.surfaceDraindownHr,
+        total_draindown_hr: bio1.detail.totalDraindownHr,
+        groundwater_separation_ft: bio1.detail.groundwaterSeparationFt,
+      },
+      bio2_urban_planter: {
+        status: bio2.status,
+        required_wqv_ft3: Math.round(bio2.detail.requiredWqvFt3 * 10) / 10,
+        provided_storage_ft3: Math.round(bio2.detail.totalProvidedStorageFt3 * 10) / 10,
+        underdrain_capacity_cfs: bio2.detail.underdrainCapacityCfs,
+        overflow_capacity_cfs: bio2.detail.overflowCapacityCfs,
+        total_draindown_hr: bio2.detail.totalDraindownHr,
+      },
+      clay_no_underdrain: {
+        status: clayFail.status,
+        underdrain_required: clayFail.detail.underdrainRequired,
+        total_draindown_hr: clayFail.detail.totalDraindownHr,
+        failed_checks: clayFail.detail.failedChecks,
+      },
+      high_water_table_edge: {
+        status: gwtFail.status,
+        groundwater_separation_ft: gwtFail.detail.groundwaterSeparationFt,
+        failed_checks: gwtFail.detail.failedChecks,
+      },
+    });
   },
 });
 ```
