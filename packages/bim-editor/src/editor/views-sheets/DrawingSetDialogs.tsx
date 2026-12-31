@@ -392,6 +392,20 @@ export function runPrePrintQualityGate(model: ModelState): PrePrintQualityReport
   }
 }
 
+/** An error as it was shown to the person. The same finding with other words (another load, another size) is a new one. */
+const errorShown = (f: PrePrintQualityReport['errors'][number]) => JSON.stringify([f.id, f.message])
+
+/**
+ * What the person accepted before issuing: the errors they saw, or a check that didn't finish at one revision.
+ * Kept as what was seen, not as a yes, so it never covers an error that came later. Fixing one leaves the rest accepted.
+ */
+type QualityAcceptance = { readonly errors: ReadonlySet<string> } | { readonly unfinishedAt: number } | null
+
+function qualityAccepted(report: PrePrintQualityReport | null, revision: number, accepted: QualityAcceptance): boolean {
+  if (!report) return accepted !== null && 'unfinishedAt' in accepted && accepted.unfinishedAt === revision
+  return report.errors.every((f) => accepted !== null && 'errors' in accepted && accepted.errors.has(errorShown(f)))
+}
+
 /** Format pre-print QA findings as plain-text checklist lines for review notes or clipboard export. */
 export function formatPrePrintQualityReport(report: PrePrintQualityReport): string {
   const lines = [
@@ -405,13 +419,12 @@ export function formatPrePrintQualityReport(report: PrePrintQualityReport): stri
 function PrePrintQualityGate({
   model,
   report: externalReport,
-  errorsAccepted,
-  onErrorsAcceptedChange,
+  acceptance,
 }: {
   readonly model: ModelState
   readonly report?: PrePrintQualityReport | null
-  readonly errorsAccepted?: boolean
-  readonly onErrorsAcceptedChange?: (checked: boolean) => void
+  /** Issue set only: the box that lets the set be issued with errors, or with no finished check. */
+  readonly acceptance?: { readonly accepted: boolean; readonly disabled: boolean; readonly onChange: (accepted: boolean) => void }
 }) {
   const [expanded, setExpanded] = useState(false)
   const [copied, setCopied] = useState(false)
@@ -421,6 +434,12 @@ function PrePrintQualityGate({
       <Alert className="border-warning-300 bg-warning-50" data-testid="preprint-quality-unfinished">
         <AlertTitle>The model check couldn&apos;t finish</AlertTitle>
         <AlertDescription>The model may have errors that aren&apos;t shown here. This is not a clean result.</AlertDescription>
+        {acceptance && (
+          <Field orientation="horizontal" className="mt-2">
+            <Checkbox id="is-accept-unfinished" disabled={acceptance.disabled} checked={acceptance.accepted} onCheckedChange={(c) => acceptance.onChange(c === true)} data-testid="issue-accept-unfinished" />
+            <FieldLabel htmlFor="is-accept-unfinished" className="font-normal">Issue without a finished model check</FieldLabel>
+          </Field>
+        )}
       </Alert>
     )
   }
@@ -496,13 +515,14 @@ function PrePrintQualityGate({
           {total > top.length && <li className="opacity-75">…and {total - top.length} more in Manage › Coordination.</li>}
         </ul>
       )}
-      {errors.length > 0 && onErrorsAcceptedChange && (
+      {errors.length > 0 && acceptance && (
         <div className="mt-2 border-t border-current/15 pt-2">
           <Field orientation="horizontal">
             <Checkbox
               id="is-accept-errors"
-              checked={errorsAccepted === true}
-              onCheckedChange={(c) => onErrorsAcceptedChange(c === true)}
+              disabled={acceptance.disabled}
+              checked={acceptance.accepted}
+              onCheckedChange={(c) => acceptance.onChange(c === true)}
               data-testid="issue-accept-errors"
             />
             <FieldLabel htmlFor="is-accept-errors" className="text-[11px] font-normal">
@@ -644,6 +664,10 @@ function ModelIssueSetDialog({ projectId, modelId, model, save, canIssue, blocke
   const revTextEdited = useRef(false)
   const [accepted, setAccepted] = useState(false)
   const qualityReport = useMemo(() => runPrePrintQualityGate(model), [model])
+  const [qualityAcceptance, setQualityAcceptance] = useState<QualityAcceptance>(null)
+  const qualityOk = qualityAccepted(qualityReport, model.revision, qualityAcceptance)
+  const acceptQuality = (yes: boolean) =>
+    setQualityAcceptance(!yes ? null : qualityReport ? { errors: new Set(qualityReport.errors.map(errorShown)) } : { unfinishedAt: model.revision })
   const [issued, setIssued] = useState<IssuedSet | null>(null)
   const [submitted, setSubmitted] = useState<readonly string[]>([])
   const [verifyIssue, setVerifyIssue] = useState<string | null>(null)
@@ -800,7 +824,10 @@ function ModelIssueSetDialog({ projectId, modelId, model, save, canIssue, blocke
       ?? (recordCheckSheet ? `Sheet ${recordCheckSheet.number} holds a record set check table; uncheck it before issuing a record set.` : null)
       ?? (recordSourceCheck && !recordSourceCheck.ok ? recordSourceCheck.reason : null))
     : null
-  const reason = !canIssue ? blockedReason : !ready ? null : selected.length === 0 ? 'Pick at least one sheet.' : codeBlocked ? `${codeBlocked}. Each signer opens the sheet and chooses Re-check and sign, or Override with a reason.` : recordBlocked ? recordBlocked : !name.trim() ? 'Name the issue.' : rowMissing ? 'The revision row needs a number, a date and a description.' : differs && !accepted ? 'Print the set again, or confirm you checked the sheets that changed.' : null
+  const qualityBlocked = qualityOk ? null : !qualityReport
+    ? "The model check couldn't finish. Tick the box under that message to issue anyway."
+    : `The model check found ${qualityReport.errors.length} ${qualityReport.errors.length === 1 ? 'error' : 'errors'}. Fix or review ${qualityReport.errors.length === 1 ? 'it' : 'them'}, then tick the box under the quality gate to issue anyway.`
+  const reason = !canIssue ? blockedReason : !ready ? null : selected.length === 0 ? 'Pick at least one sheet.' : codeBlocked ? `${codeBlocked}. Each signer opens the sheet and chooses Re-check and sign, or Override with a reason.` : recordBlocked ? recordBlocked : qualityBlocked ? qualityBlocked : !name.trim() ? 'Name the issue.' : rowMissing ? 'The revision row needs a number, a date and a description.' : differs && !accepted ? 'Print the set again, or confirm you checked the sheets that changed.' : null
   /** A reason from the last answer keeps its line while the next is worked out, so a scrolled dialog doesn't shift. */
   const reasonHidden = canIssue && selected.length > 0 && !current
 
@@ -921,6 +948,7 @@ function ModelIssueSetDialog({ projectId, modelId, model, save, canIssue, blocke
             <PrePrintQualityGate
               model={model}
               report={qualityReport}
+              acceptance={{ accepted: qualityOk, disabled: busy, onChange: acceptQuality }}
             />
             {/* The last answer keeps its space while the next one is worked out, so the sheet list below doesn't move under the pointer. */}
             <div className="relative" aria-busy={loading !== null}>

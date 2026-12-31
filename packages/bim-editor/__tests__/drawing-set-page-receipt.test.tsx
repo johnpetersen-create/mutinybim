@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { asRevision, DEFAULT_SETTINGS, type ElementId, type ModelState, type Sheet } from '@permitzip/bim-kernel'
 import { MutinyThemeProvider } from '@permitzip/bim-ui'
 import type { EditorDataAnswer, EditorDrawingSetsPort } from '@permitzip/bim-editor-host'
+import { loadAddOns } from '../src/contracts/building-model/add-ons'
 import { EditorHostProvider } from '../src/host'
 import { createLocalEditorHost } from '../src/host/local'
 import { IssueSetDialog, PrintSetDialog } from '../src/editor/views-sheets/DrawingSetDialogs'
@@ -31,6 +32,9 @@ function show(component: React.ReactNode, data: Partial<EditorDrawingSetsPort>, 
   const view = render(wrap(component))
   return (child: React.ReactNode) => view.rerender(wrap(child))
 }
+
+// As in the editor, where a model opens only once they are in: without them the model check can't finish, and Issue set asks about that.
+beforeAll(() => loadAddOns())
 
 it.each(['light', 'dark'] as const)('shows selected page order and the actual print receipt in %s', async (scheme) => {
   const print = jest.fn(async () => printReply([page(second, 1)]))
