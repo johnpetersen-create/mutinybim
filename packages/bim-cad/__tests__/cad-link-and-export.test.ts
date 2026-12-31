@@ -666,6 +666,14 @@ describe("@permitzip/bim-cad: DWG/DXF export, 3D plane CAD/PDF linking, and alig
       expect(wall.height / 2 <= 4000).toBe(officeIds.includes(wall.id));
     }
     offCampus.push(...officeIds);
+    // G-057's asset-basis envelope walls stand west and north of the plan (-210 m, +340 m).
+    const g057Walls = Object.values(showcase.elements).filter((el) => el.kind === "wall" && el.groupId === "group-g057-hall");
+    expect(g057Walls).toHaveLength(3);
+    for (const wall of g057Walls) {
+      if (wall.kind !== "wall") throw new Error("Missing G-057 envelope wall");
+      expect(Math.max(wall.start.x, wall.end.x) + wall.thickness / 2).toBeLessThan(extents.min.x - searchRadiusMm);
+      offCampus.push(wall.id);
+    }
     // G-912's imported IFC partition is west of the plan. Verify the full
     // wall clears the search area before expecting this exact ID to miss.
     const partition = showcase.elements["imp.showcase-ifc.2kEpT0dQX3x8vUa1Lr5wQe"];

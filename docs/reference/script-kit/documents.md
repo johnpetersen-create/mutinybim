@@ -203,7 +203,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`documents.planVisibility`](#documentsplanvisibility): Why a plan draws what it draws, read-only: each element the script reads on the plan's level (and those reaching in from other levels) with `drawn`, `tone` (`ink`, or `halftone` for another discipline's reference), `drawnFor` (the disciplines whose plans draw it in ink) and, when not drawn, the reason (outside the view crop or view range, a roof, trim or framing above the cut plane, hidden category, another discipline's run, group or phase); each placed tag with whether its element is drawn (tags on beams, columns and components follow host range filters, but annotation can extend beyond the model crop); and `findings` that say whether a setting is the cause (`view_range_unset`, `discipline_unset`, `other_discipline_drawn`, `other_level_reaches_in`, `overhead_framing_left_out`, `overhead_parts_drawn`) with the view property or class that changes it.
 - [`documents.scheduleRows`](#documentsschedulerows): A schedule's rows as numbers and formatted display strings, on the model as the script has it so far: `rows[i].cells` (quantities in canonical SI by default, or converted into each column's resolved display unit when `{ units: "display" }` is passed), `rows[i].display` (formatted display-unit strings), `columns[i].unit` (resolved display unit), grand `totals` and formatted `displayTotals`, and `totalRows`.
 - [`documents.scheduleCsv`](#documentsschedulecsv): A schedule's rows as CSV text, the same file `documents.exportModel(ctx, { format: "csv", scope: { view: schedule } })` asks the host to write: a heading line from the columns, with the unit in brackets for a quantity (`RUN LENGTH (mm)`), then one line per row in the schedule's order.
-- [`documents.previewScheduleCsv`](#documentspreviewschedulecsv): A dry run of the CSV form of `documents.editScheduleCells`: pass `{ csv, match, columns }` with no `apply`.
+- [`documents.previewScheduleCsv`](#documentspreviewschedulecsv): A dry run of the CSV form of `documents.editScheduleCells`: pass `{ csv, match, columns }` (and optional `expectedCsvHash`) with no `apply`.
 - [`documents.editScheduleCells`](#documentseditschedulecells): Edits cells on a list schedule through each column's field writer — including type-scoped `part_type` `typeParams` columns and grouped (`itemize: false`) rows.
 - [`documents.mapConstructionActivities`](#documentsmapconstructionactivities): Review many-to-many links from pinned activity records to native construction stages.
 - [`documents.pinApprovedSchedule`](#documentspinapprovedschedule): Pin the exact existing approved planning snapshot (ID, revision and canonical SHA-256).
@@ -7641,7 +7641,7 @@ export default defineScript({
 
 ## documents.findUnderlayVectorMarks
 
-Find every copy of a chosen exemplar on a linked vector PDF page, or only inside a region (page points). Each run of segments on the exemplar's layer that joins on its own and has the exemplar's segment count goes through the same exact review as reviewUnderlayVectorMarks. Returns copies (segments, transform, centre in page points, and in model mm when calibrated and the level was read), needsOptIn for transforms not allowed, and counts of runs not copies, other shapes (a copy drawn onto other linework) and runs across the region's edge. Counts and places nothing. Example count-vector-mark-copies.
+Find every copy of a chosen exemplar on a linked vector PDF page, or only inside a region (page points). By default each isolated run of segments on the exemplar's layer with the exemplar's segment count goes through reviewUnderlayVectorMarks; pass includeAttached: true to also match exact non-overlapping sub-chains touching a leader or shared linework (reporting denseSkipped if a huge component is skipped). Returns copies (segments, transform, attached flag, centre in page points, and model mm when calibrated and the level was read), needsOptIn for transforms not allowed, and counts of runs not copies, other shapes and runs across the region's edge. Counts and places nothing. Example count-vector-mark-copies.
 
 ```ts
 findUnderlayVectorMarks(ctx: ScriptContext, spec: VectorMarkSearchSpec): VectorMarkSearch
@@ -9460,13 +9460,13 @@ export default defineScript({
 
 ## documents.placeOptionComparison
 
-Puts design options side by side on a sheet as a live calculation block: up to four `ScenarioOverlay` options are stored on the block (each at most 400 characters as JSON, so use selectors such as `where: { classId }`), and each time the sheet is drawn the comparison runs on the model as it stands. An edit reprints it; an undo prints it as before. The table has energy, elements and quantities changed, a "not compared, and why" list and the per-metric ranking. First cost reads "not compared" on a sheet, since prices are private and a shared sheet has no reader: price with `checks.compareOptions` and your own book. Returns the block id.
+Puts design options side by side on a sheet as a live calculation block: up to four `ScenarioOverlay` options are stored on the block (each at most 400 characters as JSON, so use selectors such as `where: { classId }`), and each time the sheet is drawn the comparison runs on the model as it stands. An edit reprints it; an undo prints it as before. The table has energy, elements and quantities changed, handover maintenance schedule when compared parts carry asset care, a "not compared, and why" list and the per-metric ranking. First cost, carbon factors and private maintenance rates read "not compared" on a shared sheet, since they stay private to the caller: supply them through `checks.compareOptions`. Returns the block id.
 
 ```ts
 placeOptionComparison(ctx: ScriptContext, sheetRef: string, spec: PlaceOptionComparisonSpec): string
 ```
 
-Topics: design options sheet, options side by side, live comparison table, calc block, alternatives sheet, compare options on a sheet
+Topics: design options sheet, options side by side, live comparison table, calc block, alternatives sheet, compare options on a sheet, embodied carbon sheet, maintenance comparison sheet
 
 <details><summary>Example script</summary>
 
@@ -9474,26 +9474,37 @@ Topics: design options sheet, options side by side, live comparison table, calc 
 // SPDX-License-Identifier: Apache-2.0
 /**
  * Design options side by side: one small office unit as it stands (double
- * glazing) against triple glazing, and against a window type the price book
- * has no rate for.
+ * glazing) against triple glazing, and against a window type the price book,
+ * carbon factor set and maintenance rate book have no entries for.
  *
  * `checks.compareOptions` reads every column from the same model revision:
  * energy is `thermal.compareScenarios` (the analytical annual estimate), the
- * quantity changes come from the model, and first cost prices the baseline
- * and each option's forked model with this script's own book. The book is
- * made up and stays in the script; it is never stored. An option the book
- * can't price reads "not compared" with the reason, never $0. Carbon and
- * maintenance read "not compared" until there is data for them. Ranking is
- * per metric; there is no blended score.
+ * quantity changes come from the model, first cost prices the baseline and
+ * each option's forked model with this script's own book, embodied carbon
+ * applies caller-supplied attributed factors, and annual maintenance applies
+ * caller-supplied maintenance rates (and handover care when present). Prices,
+ * carbon factors and maintenance rates stay in this script; none are stored.
+ * An option missing a rate or factor reads "not compared" with the reason,
+ * never $0 or 0 kgCO2e. Ranking is per metric; there is no blended score.
  *
  * `documents.placeOptionComparison` puts the same comparison on a sheet as a
  * live block: it is drawn from the model each time, so an edit to a window
- * reprints it. First cost reads "not compared" there, since a shared sheet
- * has no reader for a private book.
+ * reprints it. Private first cost, carbon factors and maintenance rates read
+ * "not compared" there, since a shared sheet has no reader for private data.
  *
  * Run it: `npm run example -- design-options-side-by-side`.
  */
-import { building, checks, defineScript, documents, units, type CostSourceDef, type ScenarioOverlay } from "@permitzip/bim-script";
+import {
+  building,
+  checks,
+  defineScript,
+  documents,
+  units,
+  type CostSourceDef,
+  type DesignOptionCarbonSource,
+  type DesignOptionMaintenanceRate,
+  type ScenarioOverlay,
+} from "@permitzip/bim-script";
 
 const { mm } = units;
 // Clear of the building in the Showcase demo.
@@ -9521,6 +9532,24 @@ const book: CostSourceDef = {
     })),
 };
 
+/** Illustrative caller-supplied embodied carbon factors (A1-A3, kgCO2e per window). No factor for the special window. */
+const carbonSource: DesignOptionCarbonSource = {
+  id: "dso-carbon-illustrative",
+  label: "Illustrative synthetic glazing factors",
+  effectiveDate: "2026-12-01",
+  module: "A1-A3",
+  factors: [
+    { id: "epd-double", typeId: DOUBLE, measure: "qto.count", per: "ea", kgCo2ePerUnit: 140, source: "Illustrative synthetic EPD (double glazing)" },
+    { id: "epd-triple", typeId: TRIPLE, measure: "qto.count", per: "ea", kgCo2ePerUnit: 210, source: "Illustrative synthetic EPD (triple glazing)" },
+  ],
+};
+
+/** Illustrative caller-supplied annual maintenance rates per window (minor units/yr). No rate for the special window. */
+const maintenanceRates: readonly DesignOptionMaintenanceRate[] = [
+  { typeId: DOUBLE, annualCostMinor: 6_500, source: "Illustrative synthetic FM schedule (double glazing)" },
+  { typeId: TRIPLE, annualCostMinor: 4_500, source: "Illustrative synthetic FM schedule (triple glazing)" },
+];
+
 const options: ScenarioOverlay[] = [
   { scenario: { id: "triple", label: "Triple glazing", kind: "alternative" }, selectors: [{ where: { typeId: DOUBLE }, typeId: TRIPLE }] },
   { scenario: { id: "special", label: "Special window", kind: "alternative" }, selectors: [{ where: { typeId: DOUBLE }, typeId: SPECIAL }] },
@@ -9531,7 +9560,7 @@ export default defineScript({
   reads: { all: true },
   parameters: {},
   run(ctx) {
-    ctx.note({ publicNote: "Compare a synthetic office unit's double glazing with two window options on energy, quantities and first cost." });
+    ctx.note({ publicNote: "Compare a synthetic office unit's double glazing with two window options on energy, quantities, first cost, embodied carbon and annual maintenance." });
     // Only seed an unlocated model. Station references and coordinates may
     // already determine the climate even without a typed climate zone.
     const site = building.siteLocation(ctx);
@@ -9546,7 +9575,12 @@ export default defineScript({
     for (const along of [1500, 4500, 7500]) building.window(ctx, { wall: walls.element(1), along: mm(along), width: mm(1800), height: mm(1500), sill: mm(900), typeId: DOUBLE });
     building.spaceInWalls(ctx, { level, inside: at(4500, 3500), number: "101", name: "Office" });
 
-    const table = checks.compareOptions(ctx, { options, cost: { source: book } });
+    const table = checks.compareOptions(ctx, {
+      options,
+      cost: { source: book },
+      carbon: { source: carbonSource },
+      maintenance: { currency: "USD", sourceId: "dso-fm-illustrative", rates: maintenanceRates },
+    });
     const usd = (minor: number) => `$${(minor / 100).toLocaleString("en-US")}`;
     ctx.report("Design options side by side", {
       basis: table.basis,
@@ -9556,6 +9590,10 @@ export default defineScript({
         annualEnergyCost: r.energy ? `$${Math.round(r.energy.annualEnergyCostUsd)}` : "not compared",
         firstCost: r.cost ? usd(r.cost.totalMinor) : "not compared",
         costDelta: r.cost ? usd(r.cost.deltaMinor) : "not compared",
+        embodiedCarbonKg: r.carbon ? r.carbon.totalKgCo2e : "not compared",
+        carbonDeltaKg: r.carbon ? r.carbon.deltaKgCo2e : "not compared",
+        annualMaintenance: r.maintenance?.annualCost ? `${usd(r.maintenance.annualCost.totalMinorPerYr)}/yr` : "not compared",
+        maintenanceDelta: r.maintenance?.annualCost ? `${usd(r.maintenance.annualCost.deltaMinorPerYr)}/yr` : "not compared",
         changed: r.changedIds.length,
         notCompared: r.notCompared.map((n) => `${n.metric}: ${n.reason}`),
       })),
@@ -9564,7 +9602,7 @@ export default defineScript({
     const sheet = documents.sheet(ctx, { number: "M-262", name: "Design options side by side" });
     documents.placeOptionComparison(ctx, sheet, { options, at: { x: mm(40), y: mm(30) } });
     const triple = table.rows.find((r) => r.option === "triple");
-    ctx.label(`Triple glazing: ${triple?.cost ? usd(triple.cost.deltaMinor) : "cost not compared"} first cost; special window: cost ${table.rows.find((r) => r.option === "special")?.cost ? "compared" : "not compared"}`);
+    ctx.label(`Triple glazing: ${triple?.cost ? usd(triple.cost.deltaMinor) : "cost not compared"} first cost, ${triple?.carbon ? `+${triple.carbon.deltaKgCo2e} kgCO2e` : "carbon not compared"}, ${triple?.maintenance?.annualCost ? `${usd(triple.maintenance.annualCost.deltaMinorPerYr)}/yr` : "maintenance not compared"}; special window: cost not compared`);
   },
 });
 ```
@@ -9831,13 +9869,13 @@ export default defineScript({
 
 ## documents.scheduleCsv
 
-A schedule's rows as CSV text, the same file `documents.exportModel(ctx, { format: "csv", scope: { view: schedule } })` asks the host to write: a heading line from the columns, with the unit in brackets for a quantity (`RUN LENGTH (mm)`), then one line per row in the schedule's order. Totals and group headings are left out. RFC 4180 quoting (a comma, quote or line break is quoted, a quote doubled), CRLF line ends, UTF-8 with no byte-order mark. Quantities are plain numbers in the heading's unit, not the sheet's rounded text. A text value a spreadsheet would run as a formula (starting `=`, `+`, `-`, `@`, a tab or a CR, other than a plain negative number) gets a leading apostrophe and is listed in `protectedCells` (by the line the fill numbers it with): read back, such a cell keeps the apostrophe, so leave those lines out of `apply`. `columns` gives each heading, unit and whether a row can be typed into it. Pass `{ key: "mark" }` for `fill`, the `{ match, columns }` that reads the file back with `documents.previewScheduleCsv` (example `schedule-csv-export`, Showcase G-475).
+A schedule's rows as CSV text, the same file `documents.exportModel(ctx, { format: "csv", scope: { view: schedule } })` asks the host to write: a heading line from the columns, with the unit in brackets for a quantity (`RUN LENGTH (mm)`), then one line per row in the schedule's order. Totals and group headings are left out. RFC 4180 quoting (a comma, quote or line break is quoted, a quote doubled), CRLF line ends, UTF-8 with no byte-order mark. Quantities are plain numbers in the heading's unit, not the sheet's rounded text. A text value a spreadsheet would run as a formula (starting `=`, `+`, `-`, `@`, a tab or a CR, other than a plain negative number) gets a leading apostrophe and is listed in `protectedCells` (by the line the fill numbers it with): read back, such a cell keeps the apostrophe, so leave those lines out of `apply`. `csvHash` (`sha384:<hex>`) matches the `csv` export row's digest and can be passed as `expectedCsvHash`. `columns` gives each heading, unit and whether a row can be typed into it. Pass `{ key: "mark" }` for `fill`, the `{ match, columns }` that reads the file back with `documents.previewScheduleCsv` (example `schedule-csv-export`, Showcase G-475).
 
 ```ts
 scheduleCsv(ctx: ScriptContext, schedule: string, opts?: ScheduleCsvOptions): ScheduleCsvText
 ```
 
-Topics: csv, export csv, csv export, schedule export, export schedule, download schedule, schedule to spreadsheet, excel, dealer list, ff&e csv, round trip, formula injection, units in headings, rfc 4180
+Topics: csv, export csv, csv export, schedule export, export schedule, download schedule, schedule to spreadsheet, excel, dealer list, ff&e csv, round trip, formula injection, units in headings, rfc 4180, csvHash, csv digest
 
 <details><summary>Example script</summary>
 
@@ -9905,9 +9943,9 @@ export default defineScript({
     ctx.report("CSV", file.text);
     if (file.protectedCells.length) ctx.report("Formula text made inert", file.protectedCells);
 
-    // Read the file straight back, matched by mark: nothing should change.
+    // Read the file straight back, matched by mark and pinned to file.csvHash: nothing should change.
     if (!file.fill) throw new Error("documents.scheduleCsv gives fill when a key is named.");
-    const check = documents.previewScheduleCsv(ctx, schedule, { csv: file.text, ...file.fill });
+    const check = documents.previewScheduleCsv(ctx, schedule, { csv: file.text, expectedCsvHash: file.csvHash, ...file.fill });
     const changed = check.lines.flatMap((line) => line.cells
       .filter((c) => c.status === "applies" && (typeof c.priorValue === "number" && typeof c.value === "number" ? Math.abs(c.value - c.priorValue) > 1e-9 * Math.max(1, Math.abs(c.priorValue)) : c.value !== c.priorValue))
       .map((c) => `line ${line.line} ${line.key}: ${c.column}`));
@@ -9927,13 +9965,13 @@ export default defineScript({
 
 ## documents.previewScheduleCsv
 
-A dry run of the CSV form of `documents.editScheduleCells`: pass `{ csv, match, columns }` with no `apply`. Every data line is read and matched exactly as the fill would, and nothing is written. Each line's status is `ready` (it would write), `blank_key`, `duplicate_key`, `no_row`, `several_rows`, `invalid` (a value can't be read, such as a length with no unit) or `nothing_to_apply`, with each cell as supplied and the row's value now. `ready` lists the lines that would write: pass them, or some of them, as `apply` to the fill (example `schedule-csv-dry-run`, Showcase G-470).
+A dry run of the CSV form of `documents.editScheduleCells`: pass `{ csv, match, columns }` (and optional `expectedCsvHash`) with no `apply`. Every data line is read and matched exactly as the fill would, and nothing is written. Each line's status is `ready` (it would write), `blank_key`, `duplicate_key`, `no_row`, `several_rows`, `invalid` (a value can't be read, such as a length with no unit) or `nothing_to_apply`, with each cell as supplied and the row's value now. `csvHash` (`sha384:<hex>`) pins the exact reviewed CSV copy for `expectedCsvHash`, and `ready` lists the lines that would write: pass them, or some of them, as `apply` to the fill (example `schedule-csv-dry-run`, Showcase G-470).
 
 ```ts
 previewScheduleCsv(ctx: ScriptContext, schedule: string, spec: ScheduleCsvCheckSpec): ScheduleCsvCheck
 ```
 
-Topics: csv, paste csv, dry run, check csv, preview csv, line status, choose lines, ready lines, import values, fill schedule from spreadsheet, supplier list
+Topics: csv, paste csv, dry run, check csv, preview csv, line status, choose lines, ready lines, import values, fill schedule from spreadsheet, supplier list, csvHash, expectedCsvHash, csv hash, csv digest, pin csv, reviewed copy, verify csv
 
 <details><summary>Example script</summary>
 
@@ -9998,14 +10036,15 @@ export default defineScript({
         filters: [{ path: "type_name", op: "equals", value: "CSV equipment marker" }],
       });
     }
-    // The dry run: every line's status, nothing written.
+    // The dry run: every line's status and csvHash, nothing written.
     const check = documents.previewScheduleCsv(ctx, schedule, { csv, match, columns });
     // An unreadable line says why on the cell that failed: here, the length with no unit.
     const why = (l: (typeof check.lines)[number]) => l.cells.find((c) => c.reason)?.reason ?? l.reason;
     ctx.report("Dry run", check.lines.map((l) => `${l.line} ${l.key || "(no mark)"}: ${l.status}${why(l) ? ` (${why(l)})` : ""}`));
     ctx.report("Ready lines", check.ready);
-    // Choose from the ready lines. Here: all of them.
-    const result = documents.editScheduleCells(ctx, schedule, { csv, match, columns, apply: check.ready });
+    ctx.report("CSV hash", check.csvHash);
+    // Choose from the ready lines and pin to the reviewed copy's csvHash.
+    const result = documents.editScheduleCells(ctx, schedule, { csv, expectedCsvHash: check.csvHash, match, columns, apply: check.ready });
     ctx.report("Counts", result.csv?.counts);
     ctx.label(`${result.edited} of ${check.lines.length} CSV lines filled after a dry run`);
   },
@@ -10016,13 +10055,13 @@ export default defineScript({
 
 ## documents.editScheduleCells
 
-Edits cells on a list schedule through each column's field writer — including type-scoped `part_type` `typeParams` columns and grouped (`itemize: false`) rows. A type edit affects every instance, including locked ones. A grouped instance edit leaves out items an element, group or category lock holds: `affectedElementIds` lists only the items it changes, and `confirm` says how many stay as they are ("Changes 2 of 3 items on this row. 1 is locked and stays as it is."); if every item is locked it refuses with "Unlock them first." (example `grouped-row-locked-item`). A static table's typed-in cells change with `documents.editStaticTable`. Pasted CSV text instead: `{ csv, match: { csv: "Mark", column: "mark" }, columns: [{ csv, column, unit | unitFrom }], apply: [line numbers] }` writes only the listed lines and returns every line's status in `result.csv` (example `schedule-csv-handoff`).
+Edits cells on a list schedule through each column's field writer — including type-scoped `part_type` `typeParams` columns and grouped (`itemize: false`) rows. A type edit affects every instance, including locked ones. A grouped instance edit leaves out items an element, group or category lock holds: `affectedElementIds` lists only the items it changes, and `confirm` says how many stay as they are ("Changes 2 of 3 items on this row. 1 is locked and stays as it is."); if every item is locked it refuses with "Unlock them first." (example `grouped-row-locked-item`). A static table's typed-in cells change with `documents.editStaticTable`. Pasted CSV text instead: `{ csv, expectedCsvHash?, match: { csv: "Mark", column: "mark" }, columns: [{ csv, column, unit | unitFrom }], apply: [line numbers] }` writes only the listed lines and returns `csvHash` (`sha384:<hex>`) and every line's status in `result.csv`; pass `expectedCsvHash` (`sha384:<hex>` or `sha512:<hex>`, e.g. `check.csvHash` from `documents.previewScheduleCsv`) to refuse any CSV other than the reviewed copy before staging edits (example `schedule-csv-handoff`).
 
 ```ts
 editScheduleCells(ctx: ScriptContext, schedule: string, edits: readonly ScheduleCellEditSpec[] | ScheduleCsvFillSpec): ScheduleCellEditResult
 ```
 
-Topics: schedule edit, edit schedule cell, type parameters, grouped schedule, itemize false, bulk edit, locked, lock, locked item, skip locked, csv, paste csv, import values, fill schedule from spreadsheet
+Topics: schedule edit, edit schedule cell, type parameters, grouped schedule, itemize false, bulk edit, locked, lock, locked item, skip locked, csv, paste csv, import values, fill schedule from spreadsheet, expectedCsvHash, csvHash, csv hash, csv digest, pin csv, reviewed copy
 
 <details><summary>Example script</summary>
 

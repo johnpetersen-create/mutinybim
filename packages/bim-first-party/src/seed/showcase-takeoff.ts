@@ -230,6 +230,7 @@ export const SHOWCASE_STUDY_GROUPS = [
   HOLLOW_METAL_HOLE_GROUP,
   GATE_COMPARE_GROUP,
   RUN_PARTS_GROUP,
+  "group-g057-hall",
 ] as const;
 export const EXCLUDE_SHOWCASE_STUDIES = scheduleExclusions("group_id", SHOWCASE_STUDY_GROUPS);
 const studyGroups = new Set<string>(SHOWCASE_STUDY_GROUPS);

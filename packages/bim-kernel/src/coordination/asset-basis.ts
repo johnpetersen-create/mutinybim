@@ -4,7 +4,10 @@ import { z } from "zod";
 import { canonicalBytes, payloadDigest } from "../authorship/canonical";
 import { CONTENT_DIGEST_RE } from "../graph/document-evidence";
 import { aabbOf } from "../math/point-bounds";
-import { assetEnvelopeHeight, assetEnvelopeSection, generateAssetEnvelope, planeCover, type AssetEnvelopeBody, type GeneratedAssetEnvelope } from "./asset-envelope";
+import {
+  assetEnvelopeHeight, assetEnvelopeSection, assetEnvelopeWallSection, generateAssetEnvelope, generateAssetEnvelopeWall, planeCover,
+  type AssetEnvelopeBody, type GeneratedAssetEnvelope, type GeneratedAssetEnvelopeWall,
+} from "./asset-envelope";
 
 const id = z.string().regex(/^[a-z][a-z0-9-]{0,47}$/);
 const name = z.string().trim().min(1).max(64).refine((value) => [...value].every((c) => c.charCodeAt(0) >= 32), "Labels cannot contain control characters.");
@@ -32,7 +35,8 @@ const datum = z.discriminatedUnion("mode", [
     controls: z.array(z.object({ id, local: point, sharedMm: point }).strict()).min(3).max(30),
   }).strict(),
 ]);
-const outline = z.array(z.object({ x: id, y: id }).strict()).min(3).max(64);
+const corner = z.object({ x: id, y: id }).strict();
+const outline = z.array(corner).min(3).max(64);
 const envelope = { id, label: name, outline, reference, thickness: amount.positive() };
 const grade = z.object({ axis: z.enum(["x", "y"]), toward: z.enum(["positive", "negative"]), rise: z.number().finite().positive().max(10) }).strict();
 const envelopes = z.array(z.discriminatedUnion("surface", [
@@ -43,11 +47,28 @@ const envelopes = z.array(z.discriminatedUnion("surface", [
   z.object({ ...envelope, surface: z.literal("multi_plane_cover"), underside: amount,
     planes: z.array(z.object({ id, outline, grade: grade.optional() }).strict()).min(2).max(24) }).strict(),
 ])).max(40);
+const wallEdge = z.union([z.number().int().min(0), z.object({ from: corner, to: corner }).strict()]);
+const wallBase = z.union([amount, z.object({ envelope: id, offset: amount.optional() }).strict()]);
+const wallTop = z.union([amount, z.object({ cover: id, offset: amount.optional() }).strict()]);
+const wallTag = z.string().trim().min(1).max(64).refine((value) => [...value].every((c) => c.charCodeAt(0) >= 32), "Identifiers cannot contain control characters.");
+const envelopeWalls = z.array(z.object({
+  id, label: name, envelope: id,
+  edges: z.union([z.literal("all"), z.array(wallEdge).min(1).max(64)]).optional(),
+  thickness: amount.positive(),
+  base: wallBase.optional(),
+  height: amount.positive().optional(),
+  top: wallTop.optional(),
+  typeId: wallTag.optional(),
+  material: wallTag.optional(),
+  reference,
+}).strict()).max(80);
 const basisSchema = z.object({
   assetId: id, revision: id, name, unit: z.enum(["mm", "m", "in", "ft"]),
   datum, grid, zones: z.array(zone).min(1).max(200), members: z.array(member).max(800),
   /** Floors and flat, shed or multi-plane covers outlined by grid-station corners. Optional; a basis without it is unchanged. */
   envelopes: envelopes.optional(),
+  /** Perimeter or selected edge walls along declared envelope outlines. Optional; a basis without it is unchanged. */
+  envelopeWalls: envelopeWalls.optional(),
   sections: z.array(z.object({ id, axis: z.enum(["x", "y"]), station: id }).strict()).max(24),
 }).strict();
 
@@ -136,7 +157,8 @@ function frameOf(basis: z.output<typeof basisSchema>) {
  */
 export function generateAssetBasis(input: unknown) {
   const basis = basisSchema.parse(input);
-  unique(basis.zones, "zone"); unique(basis.members, "member"); unique(basis.sections, "section"); unique(basis.envelopes ?? [], "envelope");
+  unique(basis.zones, "zone"); unique(basis.members, "member"); unique(basis.sections, "section");
+  unique(basis.envelopes ?? [], "envelope"); unique(basis.envelopeWalls ?? [], "envelope wall");
   const frame = frameOf(basis), key = basis.assetId;
   const mm = (value: number) => rounded(convert(value, basis.unit, "mm"));
   const p = (x: number, y: number, z = 0): AssetBasisPoint => ({ x, y, z });
@@ -196,6 +218,14 @@ export function generateAssetBasis(input: unknown) {
       reference: item.reference, geometry, body: geometry ? "specified" as const : "reference-line-only" as const };
   });
   const envelopeRows = (basis.envelopes ?? []).map((row) => generateAssetEnvelope(key, row, (axis, name) => lookup(axis, name).atMm, mm));
+  const envelopesByRawId = new Map<string, GeneratedAssetEnvelope>();
+  for (const [index, row] of (basis.envelopes ?? []).entries()) {
+    const generated = envelopeRows[index];
+    if (generated) envelopesByRawId.set(row.id, generated);
+  }
+  const wallRows: GeneratedAssetEnvelopeWall[] = (basis.envelopeWalls ?? []).map((row) =>
+    generateAssetEnvelopeWall(key, row, envelopesByRawId, (axis, name) => lookup(axis, name).atMm, mm)
+  );
   function* corners(body: AssetEnvelopeBody, outline: GeneratedAssetEnvelope["outlineMm"]) {
     for (const corner of outline) {
       const height = assetEnvelopeHeight(body, corner);
@@ -222,6 +252,23 @@ export function generateAssetBasis(input: unknown) {
         for (const plane of body.planes) yield* corners(planeCover(body, plane), plane.outlineMm);
       } else yield* corners(body, outlineMm);
     }
+    for (const { body } of wallRows) {
+      if (!body) continue;
+      const half = body.thicknessMm / 2;
+      for (const seg of body.segments) {
+        const dx = seg.endMm.x - seg.startMm.x, dy = seg.endMm.y - seg.startMm.y;
+        const nx = -dy / seg.lengthMm, ny = dx / seg.lengthMm;
+        for (const st of seg.profileMm) {
+          const t = st.alongMm / seg.lengthMm;
+          const cx = seg.startMm.x + dx * t, cy = seg.startMm.y + dy * t;
+          for (const side of [-1, 1] as const) {
+            const wx = rounded(cx + side * half * nx), wy = rounded(cy + side * half * ny);
+            yield p(wx, wy, st.baseMm);
+            yield p(wx, wy, st.topMm);
+          }
+        }
+      }
+    }
   }
   const { min, max } = aabbOf(extents());
   // The grid limits the plan, but its station markers at z=0 do not extend the body.
@@ -233,8 +280,9 @@ export function generateAssetBasis(input: unknown) {
     const { atMm } = lookup(cut.axis, cut.station), along = cut.axis === "x" ? "y" : "x";
     return {
       id: `${key}-section-${cut.id}`, axis: cut.axis, atMm,
-      // Only a basis with envelopes carries their cuts, so an earlier basis keeps its proof.
+      // Only a basis with envelopes or envelope walls carries their cuts, so an earlier basis keeps its proof.
       ...(basis.envelopes ? { envelopeCuts: envelopeRows.flatMap((row) => assetEnvelopeSection(row, cut.axis, atMm)) } : {}),
+      ...(basis.envelopeWalls ? { envelopeWallCuts: wallRows.flatMap((row) => assetEnvelopeWallSection(row, cut.axis, atMm)) } : {}),
       outlines: zones.filter((zone) => within(atMm, zone.min[cut.axis], zone.max[cut.axis])).map((zone) => ({
         zoneId: zone.id, leftMm: zone.min[along], rightMm: zone.max[along], floorMm: zone.min.z, topMm: zone.max.z,
       })),
@@ -252,7 +300,8 @@ export function generateAssetBasis(input: unknown) {
   const body = { schema: "reusable-asset-basis/v1" as const, key, revision: basis.revision, name: basis.name,
     basisSha256: payloadDigest(canonicalBytes(basis)), sourceUnit: basis.unit, modelUnit: "mm" as const, frame, planBounds, bounds, grids, zones, members, sections,
     ...(basis.envelopes ? { envelopes: envelopeRows } : {}),
-    provisional: [...zones, ...members, ...envelopeRows].filter((item) => item.reference.state === "provisional").map(({ id, reference }) => ({ id, reference })),
+    ...(basis.envelopeWalls ? { envelopeWalls: wallRows } : {}),
+    provisional: [...zones, ...members, ...envelopeRows, ...wallRows].filter((item) => item.reference.state === "provisional").map(({ id, reference }) => ({ id, reference })),
     missingMemberSectionIds: members.filter((item) => item.section === null).map((item) => item.id),
   };
   return { ...body, sha256: payloadDigest(canonicalBytes(body)) };
@@ -269,7 +318,9 @@ export function compareAssetBases(previous: AssetDesignBasis, revised: AssetDesi
 export function compareGeneratedAssetBases(before: GeneratedAssetBasis, after: GeneratedAssetBasis) {
   if (before.key !== after.key) throw new Error("To compare revisions, both design bases must identify the same asset.");
   if (before.revision === after.revision && before.basisSha256 !== after.basisSha256) throw new Error("Changed inputs need a distinct revision ID.");
-  const objects = (basis: GeneratedAssetBasis) => new Map([...basis.grids, ...basis.zones, ...basis.members, ...basis.sections, ...(basis.envelopes ?? [])].map((row) => [row.id, payloadDigest(canonicalBytes(row))]));
+  const objects = (basis: GeneratedAssetBasis) => new Map([
+    ...basis.grids, ...basis.zones, ...basis.members, ...basis.sections, ...(basis.envelopes ?? []), ...(basis.envelopeWalls ?? []),
+  ].map((row) => [row.id, payloadDigest(canonicalBytes(row))]));
   const old = objects(before), next = objects(after);
   return { previous: before.sha256, revised: after.sha256,
     frameChanged: payloadDigest(canonicalBytes(before.frame)) !== payloadDigest(canonicalBytes(after.frame)),

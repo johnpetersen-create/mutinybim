@@ -316,9 +316,186 @@ describe("floors and covers from grid-station outlines", () => {
   it("keeps a basis without envelopes byte-identical and lists envelope changes by id", () => {
     expect(generateAssetBasis(depot())).not.toHaveProperty("envelopes");
     expect(generateAssetBasis(depot()).sections[0]).not.toHaveProperty("envelopeCuts");
+    expect(generateAssetBasis(depot())).not.toHaveProperty("envelopeWalls");
+    expect(generateAssetBasis(depot()).sections[0]).not.toHaveProperty("envelopeWallCuts");
     const before = withEnvelopes([floor, shed]);
     const after = { ...withEnvelopes([floor, { ...shed, grade: { ...shed.grade, rise: 0.04 } }]), revision: "flatter" };
     expect(compareAssetBases(before, after)).toMatchObject({ added: [], removed: [],
       changed: ["covered-hall-envelope-south", "covered-hall-section-cut", "covered-hall-section-east"] });
+  });
+
+  describe("walls along envelope edges", () => {
+    type EnvelopeWalls = NonNullable<AssetDesignBasis["envelopeWalls"]>;
+    const rect = corners(["x0", "y0"], ["x3", "y0"], ["x3", "y2"], ["x0", "y2"]);
+    const rectFloor = { id: "deck", label: "Hall floor", surface: "floor", top: 0.1, thickness: 0.15, reference: specified, outline: rect } as const;
+    const flatCover = { id: "flat", label: "Flat roof", surface: "flat_cover", underside: 4, thickness: 0.2, reference: specified, outline: rect } as const;
+    const rectShed = { id: "shed", label: "Shed roof", surface: "shed_cover", underside: 3.6, thickness: 0.2, reference: specified,
+      grade: { axis: "x", toward: "positive", rise: 0.05 }, outline: rect } as const;
+    const gable: Extract<Envelopes[number], { surface: "multi_plane_cover" }> = {
+      id: "gable", label: "Gable roof", surface: "multi_plane_cover", underside: 3.4, thickness: 0.2, reference: specified, outline: rect,
+      planes: [
+        { id: "south", outline: corners(["x0", "y0"], ["x3", "y0"], ["x3", "y1"], ["x0", "y1"]), grade: { axis: "y", toward: "positive", rise: 0.15 } },
+        { id: "north", outline: corners(["x0", "y1"], ["x3", "y1"], ["x3", "y2"], ["x0", "y2"]), grade: { axis: "y", toward: "negative", rise: 0.15 } },
+      ],
+    };
+    function withWalls(envelopes: Envelopes, envelopeWalls: EnvelopeWalls, revision = "basis-one"): AssetDesignBasis {
+      return { ...withEnvelopes(envelopes), revision, envelopeWalls };
+    }
+
+    it("derives perimeter walls from a floor outline and explicit height or top elevation, preserving backward compatibility when omitted", () => {
+      const withoutWalls = generateAssetBasis(withEnvelopes([rectFloor]));
+      expect(withoutWalls).not.toHaveProperty("envelopeWalls");
+      expect(withoutWalls.sections[0]).not.toHaveProperty("envelopeWallCuts");
+
+      const r = generateAssetBasis(withWalls([rectFloor], [
+        { id: "perimeter", label: "Hall perimeter", envelope: "deck", edges: "all", thickness: 0.2, height: 3.5, reference: specified },
+      ]));
+      const wall = r.envelopeWalls![0]!;
+      expect(wall).toMatchObject({ id: "covered-hall-wall-perimeter", envelopeId: "covered-hall-envelope-deck", referenceOnly: null });
+      expect(wall.body).toMatchObject({ thicknessMm: 200, baseMm: 100, typeId: null, material: null });
+      expect(wall.body!.segments).toHaveLength(4);
+      expect(wall.body!.segments.map((s) => [s.elementId, s.edgeIndex, s.lengthMm, s.minHeightMm, s.maxHeightMm, s.slopedTop])).toEqual([
+        ["covered-hall-wall-perimeter-edge-0", 0, 12000, 3500, 3500, false],
+        ["covered-hall-wall-perimeter-edge-1", 1, 10000, 3500, 3500, false],
+        ["covered-hall-wall-perimeter-edge-2", 2, 12000, 3500, 3500, false],
+        ["covered-hall-wall-perimeter-edge-3", 3, 10000, 3500, 3500, false],
+      ]);
+      // Lateral wall half-thickness (100 mm) widens plan extents cleanly beyond the 0..12000 × 0..10000 grid.
+      expect(r.bounds.min.x).toBe(-100);
+      expect(r.bounds.min.y).toBe(-100);
+      expect(r.bounds.max.x).toBe(12100);
+      // Section at x1 crosses the south (y=0) and north (y=10000) walls.
+      expect(r.sections[0]!.envelopeWallCuts).toEqual([
+        { wallId: "covered-hall-wall-perimeter", elementId: "covered-hall-wall-perimeter-edge-0", edgeIndex: 0, referenceOnly: null, thicknessMm: 200,
+          from: { alongMm: 0, height: { bottomMm: 100, topMm: 3600 } }, to: { alongMm: 0, height: { bottomMm: 100, topMm: 3600 } } },
+        { wallId: "covered-hall-wall-perimeter", elementId: "covered-hall-wall-perimeter-edge-2", edgeIndex: 2, referenceOnly: null, thicknessMm: 200,
+          from: { alongMm: 10000, height: { bottomMm: 100, topMm: 3600 } }, to: { alongMm: 10000, height: { bottomMm: 100, topMm: 3600 } } },
+      ]);
+      // Section at x3 runs along the east wall (edge 1) and meets the south/north wall ends.
+      expect(r.sections[1]!.envelopeWallCuts).toContainEqual({
+        wallId: "covered-hall-wall-perimeter", elementId: "covered-hall-wall-perimeter-edge-1", edgeIndex: 1, referenceOnly: null, thicknessMm: 200,
+        from: { alongMm: 0, height: { bottomMm: 100, topMm: 3600 } }, to: { alongMm: 10000, height: { bottomMm: 100, topMm: 3600 } },
+      });
+    });
+
+    it("supports selected edge indices, grid-station edge pairs (forward or reversed), explicit base/top, typeId and material", () => {
+      const r = generateAssetBasis(withWalls([rectFloor], [
+        { id: "selected", label: "Selected walls", envelope: "deck",
+          edges: [0, { from: { x: "x3", y: "y2" }, to: { x: "x3", y: "y0" } }],
+          thickness: 0.25, base: { envelope: "deck", offset: 0.05 }, top: 4.15,
+          typeId: "wall-type-ext", material: "concrete.cast_in_place", reference: specified },
+      ]));
+      const body = r.envelopeWalls![0]!.body!;
+      expect(body).toMatchObject({ thicknessMm: 250, baseMm: 150, typeId: "wall-type-ext", material: "concrete.cast_in_place" });
+      expect(body.segments.map((s) => [s.edgeIndex, s.startMm, s.endMm, s.minHeightMm])).toEqual([
+        [0, { x: 0, y: 0 }, { x: 12000, y: 0 }, 4000],
+        [1, { x: 12000, y: 10000 }, { x: 12000, y: 0 }, 4000],
+      ]);
+    });
+
+    it("matches sloped shed cover and peaked multi-plane gable cover undersides cleanly in profiles and section cuts", () => {
+      const shedRes = generateAssetBasis(withWalls([rectFloor, rectShed], [
+        { id: "shed-shell", label: "Shed shell", envelope: "shed", edges: "all", thickness: 0.2,
+          base: { envelope: "deck" }, top: { cover: "shed", offset: -0.05 }, reference: specified },
+      ]));
+      const shedSegs = shedRes.envelopeWalls![0]!.body!.segments;
+      // Edge 0 (south, x=0..12000): underside rises 3600 -> 4200, minus 50 mm offset -> 3550 -> 4150.
+      expect(shedSegs[0]).toMatchObject({
+        slopedTop: true, minHeightMm: 3450, maxHeightMm: 4050,
+        profileMm: [{ alongMm: 0, baseMm: 100, topMm: 3550 }, { alongMm: 12000, baseMm: 100, topMm: 4150 }],
+        coverBinding: { coverEnvelopeId: "covered-hall-envelope-shed", roofElementId: "covered-hall-envelope-shed", offsetMm: -50 },
+      });
+      // Edge 3 (west eave, x=0): constant top 3550 mm.
+      expect(shedSegs[3]).toMatchObject({ slopedTop: false, minHeightMm: 3450, maxHeightMm: 3450 });
+      // Cut at x1 (x=4000): shed underside is 3800, minus 50 mm offset = 3750 mm.
+      expect(shedRes.sections[0]!.envelopeWallCuts![0]!.from.height).toEqual({ bottomMm: 100, topMm: 3750 });
+
+      // Multi-plane gable: east wall (edge 1) spans both planes and peaks at the y1 ridge (5000 mm -> 4150 mm).
+      const gableRes = generateAssetBasis(withWalls([rectFloor, gable], [
+        { id: "gable-shell", label: "Gable shell", envelope: "gable", edges: "all", thickness: 0.2,
+          base: { envelope: "deck" }, top: { cover: "gable" }, reference: specified },
+      ]));
+      const gableSegs = gableRes.envelopeWalls![0]!.body!.segments;
+      // Edge 0 (south eave): lies wholly on south plane -> pinned to plane-south.
+      expect(gableSegs[0]).toMatchObject({
+        slopedTop: false, minHeightMm: 3300, maxHeightMm: 3300,
+        coverBinding: { coverEnvelopeId: "covered-hall-envelope-gable", roofElementId: "covered-hall-envelope-gable-plane-south", offsetMm: 0 },
+      });
+      // Edge 1 (east gable end): spans south + north planes -> 3-station peaked profile, roofElementId null.
+      expect(gableSegs[1]).toMatchObject({
+        slopedTop: true, minHeightMm: 3300, maxHeightMm: 4050,
+        profileMm: [
+          { alongMm: 0, baseMm: 100, topMm: 3400 },
+          { alongMm: 5000, baseMm: 100, topMm: 4150 },
+          { alongMm: 10000, baseMm: 100, topMm: 3400 },
+        ],
+        coverBinding: { coverEnvelopeId: "covered-hall-envelope-gable", roofElementId: null, offsetMm: 0 },
+      });
+      // Section along east gable wall (x3) produces two sloped runs meeting at the ridge (alongMm=5000, topMm=4150).
+      const eastWallCuts = gableRes.sections[1]!.envelopeWallCuts!.filter((c) => c.edgeIndex === 1);
+      expect(eastWallCuts).toEqual([
+        { wallId: "covered-hall-wall-gable-shell", elementId: "covered-hall-wall-gable-shell-edge-1", edgeIndex: 1, referenceOnly: null, thicknessMm: 200,
+          from: { alongMm: 0, height: { bottomMm: 100, topMm: 3400 } }, to: { alongMm: 5000, height: { bottomMm: 100, topMm: 4150 } } },
+        { wallId: "covered-hall-wall-gable-shell", elementId: "covered-hall-wall-gable-shell-edge-1", edgeIndex: 1, referenceOnly: null, thicknessMm: 200,
+          from: { alongMm: 5000, height: { bottomMm: 100, topMm: 4150 } }, to: { alongMm: 10000, height: { bottomMm: 100, topMm: 3400 } } },
+      ]);
+    });
+
+    it("tracks provisional and reference-only host walls, and diffs added/removed/changed envelope walls cleanly", () => {
+      const futureFloor = { ...rectFloor, id: "future-deck", reference: provisional };
+      const notchedCover = { ...flatCover, id: "notched-cover", outline: notched };
+      const r = generateAssetBasis(withWalls([rectFloor, futureFloor, notchedCover], [
+        { id: "prov-wall", label: "Provisional wall", envelope: "deck", edges: [0], thickness: 0.2, height: 3, reference: provisional },
+        { id: "on-future-floor", label: "Wall on future floor", envelope: "future-deck", edges: [0], thickness: 0.2, height: 3, reference: specified },
+        { id: "under-notched", label: "Wall under notched cover", envelope: "deck", edges: [0], thickness: 0.2, top: { cover: "notched-cover" }, reference: specified },
+      ]));
+      expect(r.envelopeWalls!.map((w) => [w.id, w.body, w.referenceOnly?.reason])).toEqual([
+        ["covered-hall-wall-prov-wall", null, "provisional"],
+        ["covered-hall-wall-on-future-floor", null, "reference_only_floor"],
+        ["covered-hall-wall-under-notched", null, "reference_only_cover"],
+      ]);
+      expect(r.provisional.map((p) => p.id)).toEqual(["covered-hall-envelope-future-deck", "covered-hall-wall-prov-wall"]);
+      expect(r.sections[0]!.envelopeWallCuts!.every((c) => c.from.height === null)).toBe(true);
+
+      // compareAssetBases reports added, removed and changed envelope walls by stable ID.
+      const before = withWalls([rectFloor, flatCover], [
+        { id: "keep", label: "Keep wall", envelope: "deck", edges: [0], thickness: 0.2, height: 3.5, reference: specified },
+        { id: "drop", label: "Drop wall", envelope: "deck", edges: [1], thickness: 0.2, height: 3.5, reference: specified },
+        { id: "thicken", label: "Thicken wall", envelope: "deck", edges: [2], thickness: 0.2, top: { cover: "flat" }, reference: specified },
+      ], "r1");
+      const after = withWalls([rectFloor, flatCover], [
+        { id: "keep", label: "Keep wall", envelope: "deck", edges: [0], thickness: 0.2, height: 3.5, reference: specified },
+        { id: "thicken", label: "Thicken wall", envelope: "deck", edges: [2], thickness: 0.3, top: { cover: "flat" }, reference: specified },
+        { id: "added", label: "Added wall", envelope: "deck", edges: [3], thickness: 0.2, height: 3.5, reference: specified },
+      ], "r2");
+      const diff = compareAssetBases(before, after);
+      expect(diff.added).toEqual(["covered-hall-wall-added"]);
+      expect(diff.removed).toEqual(["covered-hall-wall-drop"]);
+      expect(diff.changed).toContain("covered-hall-wall-thicken");
+      expect(diff.unchanged).toContain("covered-hall-wall-keep");
+    });
+
+    it("refuses unknown envelopes, invalid edges, bad heights/bases, uncovered edges, and duplicate wall IDs fail-closed", () => {
+      const run = (envelopes: Envelopes, walls: unknown) => () =>
+        generateAssetBasis({ ...withEnvelopes(envelopes), envelopeWalls: walls as EnvelopeWalls });
+      const baseWall = { id: "w1", label: "Wall", envelope: "deck", edges: [0], thickness: 0.2, height: 3, reference: specified };
+      expect(run([rectFloor], [{ ...baseWall, envelope: "missing" }])).toThrow("unknown envelope missing");
+      expect(run([rectFloor], [{ ...baseWall, edges: [4] }])).toThrow("edge index 4 is out of range");
+      expect(run([rectFloor], [{ ...baseWall, edges: [0, 0] }])).toThrow("repeats edge 0");
+      expect(run([rectFloor], [{ ...baseWall, edges: [{ from: { x: "x0", y: "y0" }, to: { x: "x0", y: "y0" } }] }])).toThrow("zero-length edge");
+      expect(run([rectFloor], [{ ...baseWall, edges: [{ from: { x: "x0", y: "y0" }, to: { x: "x3", y: "y2" } }] }])).toThrow("is not an edge of envelope deck");
+      expect(run([rectFloor], [{ ...baseWall, thickness: 0 }])).toThrow();
+      expect(run([rectFloor], [{ ...baseWall, height: -1 }])).toThrow();
+      expect(run([rectFloor], [{ ...baseWall, height: 3, top: 4 }])).toThrow("either height or top");
+      expect(run([rectFloor], [{ id: "w1", label: "Wall", envelope: "deck", thickness: 0.2, reference: specified }])).toThrow("either height or top");
+      expect(run([rectFloor], [{ id: "w1", label: "Wall", envelope: "deck", thickness: 0.2, top: 0.05, reference: specified }])).toThrow("top must be above its base");
+      expect(run([flatCover], [{ id: "w1", label: "Wall", envelope: "flat", thickness: 0.2, height: 3, reference: specified }])).toThrow("needs an explicit base elevation");
+      expect(run([rectFloor, flatCover], [{ ...baseWall, base: { envelope: "flat" } }])).toThrow("base must reference a floor envelope");
+      expect(run([rectFloor], [{ ...baseWall, height: undefined, top: { cover: "deck" } }])).toThrow("top must reference a cover envelope");
+      expect(run([rectFloor], [baseWall, baseWall])).toThrow("repeats envelope wall w1");
+      // Notched floor extends to y3 (14 m) while flatCover ends at y2 (10 m): edge 1 of notched floor extends outside flatCover.
+      expect(run([floor, flatCover], [{ id: "w1", label: "Wall", envelope: "deck", edges: [1], thickness: 0.2, top: { cover: "flat" }, reference: specified }]))
+        .toThrow("extends outside cover covered-hall-envelope-flat");
+    });
   });
 });

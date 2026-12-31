@@ -3386,10 +3386,10 @@ function applyScheduleCells(ctx: ScriptContext, commands: readonly Command[]): v
   });
 }
 
-const CSV_FILL_OPTIONS = knownOptionKeys<ScheduleCsvFillSpec>({ csv: true, match: true, columns: true, apply: true });
+const CSV_FILL_OPTIONS = knownOptionKeys<ScheduleCsvFillSpec>({ csv: true, expectedCsvHash: true, match: true, columns: true, apply: true });
 const VECTOR_MARK_OPTIONS = knownOptionKeys<VectorMarkReviewSpec>({ underlayId: true, exemplar: true, candidate: true, allow: true });
 const VECTOR_MARK_TRANSFORMS: readonly VectorMarkTransform[] = ["quarter_turn", "uniform_scale", "mirror"];
-const VECTOR_MARK_SEARCH_OPTIONS = knownOptionKeys<VectorMarkSearchSpec>({ underlayId: true, exemplar: true, allow: true, region: true });
+const VECTOR_MARK_SEARCH_OPTIONS = knownOptionKeys<VectorMarkSearchSpec>({ underlayId: true, exemplar: true, allow: true, region: true, includeAttached: true });
 
 function assertVectorMarkAllow(allow: readonly VectorMarkTransform[] | undefined, fn: string): void {
   for (const t of allow ?? []) {
@@ -3402,7 +3402,7 @@ function assertVectorMarkAllow(allow: readonly VectorMarkTransform[] | undefined
 const CSV_MATCH_OPTIONS = knownOptionKeys<ScheduleCsvFillSpec["match"]>({ csv: true, column: true });
 const CSV_COLUMN_OPTIONS = knownOptionKeys<ScheduleCsvFillSpec["columns"][number]>({ csv: true, column: true, unit: true, unitFrom: true });
 
-const CSV_CHECK_OPTIONS = knownOptionKeys<ScheduleCsvCheckSpec>({ csv: true, match: true, columns: true });
+const CSV_CHECK_OPTIONS = knownOptionKeys<ScheduleCsvCheckSpec>({ csv: true, expectedCsvHash: true, match: true, columns: true });
 
 /** The options of a CSV fill or dry run, checked once before the kernel reads them. */
 function assertCsvOptions(spec: ScheduleCsvCheckSpec, options: typeof CSV_CHECK_OPTIONS | typeof CSV_FILL_OPTIONS, helper: string, label: string): void {
@@ -6269,10 +6269,12 @@ export const documents = {
   },
   /**
    * A dry run of the CSV form of `editScheduleCells`: pass `{ csv, match, columns }`
-   * with no `apply`. Every data line is read and matched exactly as the fill would,
-   * and nothing is staged. `ready` lists the lines that would write; pass those, or
-   * some of them, as `apply`. Each line's status is `ready`, `blank_key`,
-   * `duplicate_key`, `no_row`, `several_rows`, `invalid` or `nothing_to_apply`.
+   * with no `apply` (and optional `expectedCsvHash` to verify a received copy). Every
+   * data line is read and matched exactly as the fill would, and nothing is staged.
+   * `csvHash` (`sha384:<hex>`) pins the exact reviewed CSV text for `expectedCsvHash`,
+   * and `ready` lists the lines that would write; pass those, or some of them, as `apply`.
+   * Each line's status is `ready`, `blank_key`, `duplicate_key`, `no_row`,
+   * `several_rows`, `invalid` or `nothing_to_apply`.
    */
   previewScheduleCsv(ctx: ScriptContext, schedule: string, spec: ScheduleCsvCheckSpec): ScheduleCsvCheck {
     return previewScheduleCsvLines(ctx, schedule, spec);
@@ -6282,9 +6284,11 @@ export const documents = {
    * supporting type-scoped `part_type` `typeParams` columns and grouped
    * (`itemize: false`) rows. Type edits affect all instances, including locked ones. An instance
    * write updates only unlocked items on the selected row in one script edit.
-   * Or pass pasted CSV text, `{ csv, match, columns, apply }`: lines match rows by
-   * a key column, quantities need a unit (`unit` or `unitFrom`), a blank cell is
-   * left alone, and only the listed lines write. `result.csv` has every line's status.
+   * Or pass pasted CSV text, `{ csv, match, columns, apply, expectedCsvHash? }`: lines match
+   * rows by a key column, quantities need a unit (`unit` or `unitFrom`), a blank cell is
+   * left alone, and only the listed lines write. Optional `expectedCsvHash` (`sha384:<hex>` or
+   * `sha512:<hex>`, e.g. `check.csvHash` from `previewScheduleCsv`) refuses any CSV other than
+   * the reviewed copy before staging edits. `result.csv` has `csvHash` and every line's status.
    */
   editScheduleCells(ctx: ScriptContext, schedule: string, edits: readonly ScheduleCellEditSpec[] | ScheduleCsvFillSpec): ScheduleCellEditResult {
     if (!isReadonlyArray(edits)) return scheduleCellsFromCsv(ctx, schedule, edits);
@@ -9581,8 +9585,9 @@ export const documents = {
   /**
    * Finds every copy of a chosen exemplar on a linked vector PDF page, or in a region of it, with each copy's
    * segments, transform and position (page points, and model millimetres when the drawing is calibrated and its
-   * level was read). Each candidate goes through the same exact review as reviewUnderlayVectorMarks, so a turned,
-   * scaled or mirrored copy is listed under needsOptIn until `allow` names that transform. Read only (#2356).
+   * level was read). Pass `includeAttached: true` to also extract exact non-overlapping sub-chains touching a
+   * leader or shared linework. Each candidate goes through the same exact review as reviewUnderlayVectorMarks, so
+   * a turned, scaled or mirrored copy is listed under needsOptIn until `allow` names that transform. Read only (#2356).
    */
   findUnderlayVectorMarks(ctx: ScriptContext, spec: VectorMarkSearchSpec): VectorMarkSearch {
     assertKnownOptions(spec, VECTOR_MARK_SEARCH_OPTIONS, "documents.findUnderlayVectorMarks");

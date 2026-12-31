@@ -1,5 +1,5 @@
 import type { CalcReferenceCase } from "@permitzip/bim-pack/runtime";
-import { SHEAR_WALL_UNIT_SHEAR_CALC_ID } from "./shear-wall-unit-shear-id";
+import { SHEAR_WALL_UNIT_SHEAR_CALC_ID, SHEAR_WALL_UNIT_SHEAR_CALC_VERSION } from "./shear-wall-unit-shear-id";
 
 const SRC = "Synthetic value for a hand-worked reference case";
 const s = (value: number) => ({ value, source: SRC });
@@ -11,7 +11,7 @@ const s = (value: number) => ({ value, source: SRC });
 export const SHEAR_WALL_UNIT_SHEAR_REFERENCES: readonly CalcReferenceCase[] = [
   {
     calc: SHEAR_WALL_UNIT_SHEAR_CALC_ID,
-    version: "1.0.0",
+    version: SHEAR_WALL_UNIT_SHEAR_CALC_VERSION,
     label: "Two-segment wall line (8 ft and 16 ft, h = 10 ft), V = 12 kip, 0.6D counter-moment",
     inputs: {
       story_shear_kip: 12,
@@ -52,7 +52,7 @@ export const SHEAR_WALL_UNIT_SHEAR_REFERENCES: readonly CalcReferenceCase[] = [
   },
   {
     calc: SHEAR_WALL_UNIT_SHEAR_CALC_ID,
-    version: "1.0.0",
+    version: SHEAR_WALL_UNIT_SHEAR_CALC_VERSION,
     label: "Dead load counter-moment exceeds overturning: net hold-down clamps cleanly to 0",
     inputs: {
       story_shear_kip: 8,
@@ -78,7 +78,7 @@ export const SHEAR_WALL_UNIT_SHEAR_REFERENCES: readonly CalcReferenceCase[] = [
   },
   {
     calc: SHEAR_WALL_UNIT_SHEAR_CALC_ID,
-    version: "1.0.0",
+    version: SHEAR_WALL_UNIT_SHEAR_CALC_VERSION,
     label: "Single segment with dead load and capacities omitted: unreduced overturning tension",
     inputs: {
       story_shear_kip: 6,
@@ -99,5 +99,30 @@ export const SHEAR_WALL_UNIT_SHEAR_REFERENCES: readonly CalcReferenceCase[] = [
         "Dead load omitted → resisting moment is null (not checked) and hold-down tension is unreduced T_hd = 72.0 / 10 = 7.20 kip",
       ],
     },
+  },
+  {
+    calc: SHEAR_WALL_UNIT_SHEAR_CALC_ID,
+    version: SHEAR_WALL_UNIT_SHEAR_CALC_VERSION,
+    label: "Uniform roof uplift and a 1 ft anchor inset on an 8 ft wall",
+    inputs: {
+      story_shear_kip: 4,
+      load_basis: "ASD",
+      dead_load_factor: s(0.6),
+      hold_down_cap_kip: s(5),
+      segments: [{ id: "SW-A", length_ft: 8, height_ft: 10, dead_load_plf: 500, uplift_plf: s(100), hold_down_arm_ft: s(7) }],
+    },
+    expect: {
+      seg_1_aspect_ratio: { value: 1.25, unit: "ratio", tol: 0.0001 },
+      seg_1_uplift_moment: { value: 3.2, unit: "kip.ft", tol: 0.001 },
+      seg_1_hold_down_arm: { value: 7, unit: "ft", tol: 0.001 },
+      seg_1_hold_down_tension: { value: 4.8, unit: "kip", tol: 0.001 },
+      max_hold_down_utilization: { value: 0.96, unit: "ratio", tol: 0.001 },
+    },
+    source: { kind: "hand", steps: [
+      "h/L = 10/8 = 1.25. Lateral moment = 4 kip x 10 ft = 40 kip-ft.",
+      "Roof uplift = 0.1 kip/ft x 8 ft = 0.8 kip. Stabilizing dead load = 0.6 x 0.5 kip/ft x 8 ft = 2.4 kip.",
+      "Both vertical resultants act 4 ft from the toe. M_u = 3.2 and M_r = 9.6 kip-ft.",
+      "Tension = (40 + 3.2 - 9.6)/(8 - 1) = 4.8 kip. Utilization = 4.8/5 = 0.96.",
+    ] },
   },
 ];

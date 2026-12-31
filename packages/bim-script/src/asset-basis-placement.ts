@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { commandIssueMessage, commandSchema, executeCommand, planAssetEnvelopes, planAssetMembers, planAssetRegeneration, type AssetEnvelopeReferenceReason, type Command, type GeneratedAssetBasis } from "@permitzip/bim-kernel";
+import { commandIssueMessage, commandSchema, executeCommand, planAssetEnvelopes, planAssetEnvelopeWalls, planAssetMembers, planAssetRegeneration, type AssetEnvelopeReferenceReason, type AssetEnvelopeWallReferenceReason, type Command, type GeneratedAssetBasis } from "@permitzip/bim-kernel";
 import { assetCoverSpec, ROOF_KIND } from "@permitzip/bim-pack-architecture";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { chunkEdits, type EditStep } from "./output";
@@ -41,26 +41,41 @@ export function regenerateAssetMembers(ctx: ScriptContext, previous: GeneratedAs
 /** A floor or cover the basis keeps as reference only, and why. */
 export interface AssetEnvelopeReferenceOnly { readonly id: string; readonly reason: AssetEnvelopeReferenceReason; readonly detail: string }
 
-/** Check all datum lines, reviewed member bodies and envelopes before staging any of them. */
+/** An envelope wall the basis keeps as reference only, and why. */
+export interface AssetEnvelopeWallReferenceOnly { readonly id: string; readonly reason: AssetEnvelopeWallReferenceReason; readonly detail: string }
+
+/** Check all datum lines, reviewed member bodies, envelopes and envelope walls before staging any of them. */
 export function placeAssetMembers(ctx: ScriptContext, proof: GeneratedAssetBasis, levelId: string,
   grids: readonly Extract<Command, { type: "create_element" }>[] = []): {
     placed: string[]; referenceOnly: string[]; envelopes: string[]; envelopeReferenceOnly: AssetEnvelopeReferenceOnly[];
+    walls: string[]; wallReferenceOnly: AssetEnvelopeWallReferenceOnly[];
   } {
   ctx.model.get(levelId);
-  // A fresh floor or roof must not land on an id the script cannot see.
-  const needed = [...new Set((proof.envelopes ?? []).flatMap(({ body }) => body ? [body.kind === "floor" ? "slab" : ROOF_KIND] : []))];
+  // A fresh floor, roof or wall must not land on an id the script cannot see.
+  const needed = [...new Set([
+    ...(proof.envelopes ?? []).flatMap(({ body }) => body ? [body.kind === "floor" ? "slab" : ROOF_KIND] : []),
+    ...((proof.envelopeWalls ?? []).some(({ body }) => body !== null) ? ["wall"] : []),
+  ])];
   const slice = sliceOf(ctx);
   const unread = slice && !slice.complete ? needed.filter((kind) => !slice.reads.kinds?.includes(kind)) : [];
-  if (unread.length) throw new ScriptRunError(`Read all ${unread.map((kind) => `"${kind}"`).join(" and ")} records before placing floors and covers.`);
-  const { bodies, referenceOnly, envelopes } = onWorking(ctx, "placeAssetMembers", (model) => {
+  if (unread.length) throw new ScriptRunError(`Read all ${unread.map((kind) => `"${kind}"`).join(" and ")} records before placing floors, covers and envelope walls.`);
+  const { bodies, referenceOnly, envelopes, walls } = onWorking(ctx, "placeAssetMembers", (model) => {
     const fresh = plan(() => planAssetMembers(model, proof, levelId));
     const covers = plan(() => planAssetEnvelopes(model, proof, levelId, assetCoverSpec));
-    preflight(model, "Place asset basis", [...grids, ...fresh.bodies, ...covers.commands]);
-    return { ...fresh, envelopes: covers };
+    const edgeWalls = plan(() => planAssetEnvelopeWalls(model, proof, levelId));
+    preflight(model, "Place asset basis", [...grids, ...fresh.bodies, ...covers.commands, ...edgeWalls.commands]);
+    return { ...fresh, envelopes: covers, walls: edgeWalls };
   });
   for (const grid of grids) ctx.edit(grid);
   for (const command of bodies) ctx.edit(command);
   for (const command of envelopes.commands) ctx.edit(command);
-  return { placed: bodies.map(({ partId }) => partId), referenceOnly,
-    envelopes: envelopes.commands.map(({ elementId }) => elementId), envelopeReferenceOnly: envelopes.referenceOnly };
+  for (const command of walls.commands) ctx.edit(command);
+  return {
+    placed: bodies.map(({ partId }) => partId),
+    referenceOnly,
+    envelopes: envelopes.commands.map(({ elementId }) => elementId),
+    envelopeReferenceOnly: envelopes.referenceOnly,
+    walls: walls.commands.map(({ elementId }) => elementId),
+    wallReferenceOnly: walls.referenceOnly,
+  };
 }

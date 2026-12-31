@@ -4,6 +4,91 @@
 
 Copy and adapt a script to build, export or check a model.
 
+## Mount a device on a wall's end and on a joined outer corner
+
+Builds an L-corner of two 150 mm walls, places a switch on the free end face (side: "end") and a sensor on the outer corner stretch past the wall's centreline end (along: -40 mm), lengthens the wall to show the wall-end switch follows automatically, and confirms building.hostReview treats both as sound.
+
+Run it: `npm run example -- wall-end-and-corner`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/wall-end-and-corner.ts`](../../packages/bim-script/examples/wall-end-and-corner.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Mount a device on a wall's narrow end face (`side: "end"` / `"start"`) and on
+ * the outer face stretch past a joined corner (`along < 0` or `> length`).
+ * Run with: npm run example -- wall-end-and-corner
+ */
+import { building, defineScript, equipment, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    const { mm, m } = units;
+    ctx.note({ publicNote: "Place a device on a wall's free end and another on the outer face past a joined corner, then lengthen the wall." });
+    const level = building.level(ctx, { name: "Wall end level", elevation: m(0) });
+    // Two 150 mm walls joining at an L-corner at (0, 0). The outer (right, side -1)
+    // face of the east-running wall extends to -75 mm past its centreline start.
+    const eastWall = building.wall(ctx, {
+      level,
+      from: { x: m(0), y: m(0) },
+      to: { x: m(4), y: m(0) },
+      thickness: mm(150),
+      height: m(3),
+    });
+    building.wall(ctx, {
+      level,
+      from: { x: m(0), y: m(0) },
+      to: { x: m(0), y: m(3) },
+      thickness: mm(150),
+      height: m(3),
+    });
+
+    // Switch centred on the free east end face of eastWall (follows the end as the wall lengthens).
+    const endSwitch = equipment.place(ctx, {
+      level,
+      type: "builtin:switch-single-pole@1",
+      onWall: { wall: eastWall, side: "end" },
+      height: mm(1200),
+      mark: "S-END",
+    });
+
+    // Device on eastWall's outer long face (side -1) on the joined corner stretch at -40 mm.
+    const cornerDevice = equipment.place(ctx, {
+      level,
+      type: "builtin:duplex-receptacle@1",
+      onWall: { wall: eastWall, along: mm(-40), side: -1 },
+      height: mm(450),
+      mark: "R-CORNER",
+    });
+
+    // Lengthen eastWall from 4 m to 5 m: S-END moves automatically from x = 4000 to x = 5000.
+    ctx.edit({
+      type: "set_element_placement",
+      elementId: eastWall,
+      placement: {
+        kind: "line",
+        levelId: level,
+        start: { x: 0, y: 0 },
+        end: { x: 5000, y: 0 },
+        startOffsetMm: 0,
+        endOffsetMm: 0,
+        lateral: "center",
+        vertical: "bottom",
+      },
+    });
+
+    const review = building.hostReview(ctx, { parts: [endSwitch.id, cornerDevice.id] });
+    ctx.report("Wall end and corner mounts", {
+      counts: review.counts,
+      soundIds: review.soundIds,
+      items: review.items,
+    });
+    ctx.label("Mount devices on wall end and joined outer corner");
+  },
+});
+```
+
 ## Engineering ontology graph query and wall change impact
 
 Runs a bounded read-only engineering ontology change-impact query (`checks.changeImpact`, `checks.ontologyGraph`, `checks.ontologySchema`) returning portable `mutinybim.ontology-graph/1` JSON with traversal paths, model/branch/revision, recorded vs derived provenance rules, evidence references, affected openings, runs, systems, zones, spaces, candidate requirements, questions, decisions, sheets, coverage, and truncation. Runs offline on a synthetic fixture when started on an empty model, or read-only against an existing model such as Showcase (`--showcase`).
@@ -13434,7 +13519,7 @@ export default defineScript({
 
 ## Schedule cells from a pasted CSV
 
-Fills run lengths and notes on a schedule from a supplier's CSV pasted as text, matched by mark. Two chosen lines write (one in inches, stored in metres); the third is reported as not chosen. Every line gets a status, a length needs a unit, a blank cell is left alone and the text is never run as a formula. On Showcase it fills sheet G-467's schedule; on a new model it places four markers first.
+Fills run lengths and notes on a schedule from a supplier's CSV pasted as text, matched by mark and pinned to the reviewed copy's `csvHash` via `expectedCsvHash`. Two chosen lines write (one in inches, stored in metres); the third is reported as not chosen. Every line gets a status, a length needs a unit, a blank cell is left alone and the text is never run as a formula. On Showcase it fills sheet G-467's schedule; on a new model it places four markers first.
 
 Run it: `npm run example -- schedule-csv-handoff`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/schedule-csv-handoff.ts`](../../packages/bim-script/examples/schedule-csv-handoff.ts).
 
@@ -13453,7 +13538,11 @@ Run it: `npm run example -- schedule-csv-handoff`, or paste it to an assistant c
  *   is refused, never assumed.
  * - `apply`: the lines to write, by line number in the file (the heading is
  *   line 1). Every other line is only reported.
+ * - `expectedCsvHash`: optional `sha384:<hex>` (or `sha512:<hex>`) digest from
+ *   `documents.previewScheduleCsv` (`csvHash`) that refuses the CSV if even
+ *   one byte changed since review.
  *
+ * `result.csv.csvHash` records the exact UTF-8 SHA-384 digest, and
  * `result.csv.lines` says what each line did: applied, not_selected,
  * blank_key, duplicate_key, no_row, several_rows, invalid or
  * nothing_to_apply. The text is read strictly and never run as a formula.
@@ -13475,12 +13564,15 @@ const csv = [
   "CSV-1,9,m,Not chosen",
 ].join("\n");
 
+const match = { csv: "Mark", column: "mark" };
+const columns = [{ csv: "Length", column: "run_length", unitFrom: "Unit" }, { csv: "Note", column: "supplier_note" }];
+
 export default defineScript({
   kind: "layout",
   reads: { all: true },
   parameters: {},
   run(ctx) {
-    ctx.note({ publicNote: "Fill run lengths and notes from the supplier's CSV, matched by mark. Values are supplied, not measured." });
+    ctx.note({ publicNote: "Fill run lengths and notes from the supplier's CSV, matched by mark and pinned to the reviewed copy's hash. Values are supplied, not measured." });
     let schedule = SHOWCASE_SCHEDULE;
     if (!ctx.model.find(SHOWCASE_SCHEDULE)) {
       // A new model: four proof markers with a run length and a note, listed by mark.
@@ -13501,12 +13593,16 @@ export default defineScript({
         filters: [{ path: "type_name", op: "equals", value: "CSV equipment marker" }],
       });
     }
+    // Pin the fill to the reviewed copy's exact SHA-384 digest so an altered CSV is refused.
+    const reviewed = documents.previewScheduleCsv(ctx, schedule, { csv, match, columns });
     const result = documents.editScheduleCells(ctx, schedule, {
       csv,
-      match: { csv: "Mark", column: "mark" },
-      columns: [{ csv: "Length", column: "run_length", unitFrom: "Unit" }, { csv: "Note", column: "supplier_note" }],
+      expectedCsvHash: reviewed.csvHash,
+      match,
+      columns,
       apply: [2, 3],
     });
+    ctx.report("CSV hash", result.csv?.csvHash);
     ctx.report("Lines", result.csv?.lines.map((l) => `${l.line} ${l.key}: ${l.status}`));
     ctx.report("Counts", result.csv?.counts);
     ctx.label(`${result.edited} CSV lines filled from the supplier's list`);
@@ -13516,7 +13612,7 @@ export default defineScript({
 
 ## Check a pasted CSV before choosing lines
 
-Checks a supplier's CSV against a schedule with documents.previewScheduleCsv, which writes nothing: each line gets a status (ready, invalid, no_row and so on) and `ready` lists the lines that would write. It then fills only those lines with documents.editScheduleCells. A length with no unit and a mark with no row are reported and never chosen. On Showcase it uses sheet G-467's schedule; on a new model it places four markers first.
+Checks a supplier's CSV against a schedule with documents.previewScheduleCsv, which writes nothing: each line gets a status (ready, invalid, no_row and so on), `csvHash` pins the reviewed copy, and `ready` lists the lines that would write. It then fills only those lines with documents.editScheduleCells passing `expectedCsvHash: check.csvHash`. A length with no unit and a mark with no row are reported and never chosen. On Showcase it uses sheet G-467's schedule; on a new model it places four markers first.
 
 Run it: `npm run example -- schedule-csv-dry-run`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/schedule-csv-dry-run.ts`](../../packages/bim-script/examples/schedule-csv-dry-run.ts).
 
@@ -13581,14 +13677,15 @@ export default defineScript({
         filters: [{ path: "type_name", op: "equals", value: "CSV equipment marker" }],
       });
     }
-    // The dry run: every line's status, nothing written.
+    // The dry run: every line's status and csvHash, nothing written.
     const check = documents.previewScheduleCsv(ctx, schedule, { csv, match, columns });
     // An unreadable line says why on the cell that failed: here, the length with no unit.
     const why = (l: (typeof check.lines)[number]) => l.cells.find((c) => c.reason)?.reason ?? l.reason;
     ctx.report("Dry run", check.lines.map((l) => `${l.line} ${l.key || "(no mark)"}: ${l.status}${why(l) ? ` (${why(l)})` : ""}`));
     ctx.report("Ready lines", check.ready);
-    // Choose from the ready lines. Here: all of them.
-    const result = documents.editScheduleCells(ctx, schedule, { csv, match, columns, apply: check.ready });
+    ctx.report("CSV hash", check.csvHash);
+    // Choose from the ready lines and pin to the reviewed copy's csvHash.
+    const result = documents.editScheduleCells(ctx, schedule, { csv, expectedCsvHash: check.csvHash, match, columns, apply: check.ready });
     ctx.report("Counts", result.csv?.counts);
     ctx.label(`${result.edited} of ${check.lines.length} CSV lines filled after a dry run`);
   },
@@ -13665,9 +13762,9 @@ export default defineScript({
     ctx.report("CSV", file.text);
     if (file.protectedCells.length) ctx.report("Formula text made inert", file.protectedCells);
 
-    // Read the file straight back, matched by mark: nothing should change.
+    // Read the file straight back, matched by mark and pinned to file.csvHash: nothing should change.
     if (!file.fill) throw new Error("documents.scheduleCsv gives fill when a key is named.");
-    const check = documents.previewScheduleCsv(ctx, schedule, { csv: file.text, ...file.fill });
+    const check = documents.previewScheduleCsv(ctx, schedule, { csv: file.text, expectedCsvHash: file.csvHash, ...file.fill });
     const changed = check.lines.flatMap((line) => line.cells
       .filter((c) => c.status === "applies" && (typeof c.priorValue === "number" && typeof c.value === "number" ? Math.abs(c.value - c.priorValue) > 1e-9 * Math.max(1, Math.abs(c.priorValue)) : c.value !== c.priorValue))
       .map((c) => `line ${line.line} ${line.key}: ${c.column}`));
@@ -23344,7 +23441,7 @@ Run it: `npm run example -- asset-generation`, or paste it to an assistant conne
 ```ts
 /**
  * One explicit design-basis generator, exercised on two unrelated layouts.
- * Slots, grades, member sections, floor and roof outlines and roof planes are declared inputs, not guesses. These
+ * Slots, grades, member sections, floor and roof outlines, roof planes and envelope walls are declared inputs, not guesses. These
  * synthetic models are coordination candidates, not engineering designs.
  * Run: npm run example -- asset-generation
  */
@@ -23380,6 +23477,11 @@ const greenhouse: Basis = {
       grade: { axis: "x", toward: "positive", rise: 0.05 },
       outline: [{ x: "x0", y: "y0" }, { x: "x3", y: "y0" }, { x: "x3", y: "y2" }, { x: "x0", y: "y2" }] },
   ],
+  // Perimeter walls around the hall cover standing on the hall floor and rising to the sloped shed underside.
+  envelopeWalls: [
+    { id: "hall-shell", label: "Hall perimeter wall", envelope: "hall-cover", edges: "all", thickness: 0.2,
+      base: { envelope: "hall-floor" }, top: { cover: "hall-cover" }, reference: specified },
+  ],
 };
 
 const distribution: Basis = {
@@ -23404,11 +23506,16 @@ const distribution: Basis = {
         { id: "north", outline: [{ x: "x1", y: "y1" }, { x: "x3", y: "y1" }, { x: "x3", y: "y3" }, { x: "x1", y: "y3" }], grade: { axis: "y", toward: "negative", rise: 0.3 } },
       ] },
   ],
+  // Gable perimeter walls along all four depot roof edges: the east and west walls peak at the D-Y2 ridge.
+  envelopeWalls: [
+    { id: "depot-shell", label: "Depot gable wall", envelope: "depot-roof", edges: "all", thickness: 0.75,
+      base: 0, top: { cover: "depot-roof" }, reference: specified },
+  ],
 };
 
 export default defineScript({
   kind: "layout",
-  reads: { levels: true, kinds: ["grid", "part", "part_type", "organization", "slab", "architecture.roof"] },
+  reads: { levels: true, kinds: ["grid", "part", "part_type", "organization", "slab", "architecture.roof", "wall"] },
   parameters: {
     initialOnly: { type: "boolean", label: "Save the initial candidate without regrading it", default: false },
     regenerateOnly: { type: "boolean", label: "Regrade just one member on the saved candidate", default: false },
@@ -23425,8 +23532,11 @@ export default defineScript({
       const slope = proof.members[0]?.slope;
       const cuts = proof.sections.flatMap((cut) => cut.envelopeCuts ?? []);
       if (cuts.length) ctx.report(`${proof.name}: where the section crosses its floors and roofs`, cuts);
+      const wallCuts = proof.sections.flatMap((cut) => cut.envelopeWallCuts ?? []);
+      if (wallCuts.length) ctx.report(`${proof.name}: where the section crosses its envelope walls`, wallCuts);
       const covers = placed.envelopes.length ? `, ${placed.envelopes.length} floors and roofs` : "";
-      return `${proof.name}: ${proof.grids.length} datum lines, ${placed.placed.length} member bodies${covers}, first axis slope ${slope}, ${proof.provisional.length} provisional`;
+      const walls = placed.walls.length ? `, ${placed.walls.length} envelope walls` : "";
+      return `${proof.name}: ${proof.grids.length} datum lines, ${placed.placed.length} member bodies${covers}${walls}, first axis slope ${slope}, ${proof.provisional.length} provisional`;
     });
     if (!initialOnly) {
       // Regrade the stated member only. The leg and annex are explicitly held.
@@ -23452,7 +23562,7 @@ export default defineScript({
       documents.place(ctx, sheet, plan, { x: units.mm(370), y: units.mm(310) });
     }
     ctx.note({ publicNote: regenerateOnly ? "Regenerate only the reviewed candidate member. Retain the datum lines, leg and annex." :
-      "Build the declared datum grids, rectangular member candidates, notched floor, shed roof and two-plane gable roof for two synthetic asset bases." });
+      "Build the declared datum grids, rectangular member candidates, notched floor, shed roof, two-plane gable roof and envelope perimeter walls for two synthetic asset bases." });
     ctx.label(status.join("; "));
   },
 });
@@ -35656,26 +35766,37 @@ Run it: `npm run example -- design-options-side-by-side`, or paste it to an assi
 // SPDX-License-Identifier: Apache-2.0
 /**
  * Design options side by side: one small office unit as it stands (double
- * glazing) against triple glazing, and against a window type the price book
- * has no rate for.
+ * glazing) against triple glazing, and against a window type the price book,
+ * carbon factor set and maintenance rate book have no entries for.
  *
  * `checks.compareOptions` reads every column from the same model revision:
  * energy is `thermal.compareScenarios` (the analytical annual estimate), the
- * quantity changes come from the model, and first cost prices the baseline
- * and each option's forked model with this script's own book. The book is
- * made up and stays in the script; it is never stored. An option the book
- * can't price reads "not compared" with the reason, never $0. Carbon and
- * maintenance read "not compared" until there is data for them. Ranking is
- * per metric; there is no blended score.
+ * quantity changes come from the model, first cost prices the baseline and
+ * each option's forked model with this script's own book, embodied carbon
+ * applies caller-supplied attributed factors, and annual maintenance applies
+ * caller-supplied maintenance rates (and handover care when present). Prices,
+ * carbon factors and maintenance rates stay in this script; none are stored.
+ * An option missing a rate or factor reads "not compared" with the reason,
+ * never $0 or 0 kgCO2e. Ranking is per metric; there is no blended score.
  *
  * `documents.placeOptionComparison` puts the same comparison on a sheet as a
  * live block: it is drawn from the model each time, so an edit to a window
- * reprints it. First cost reads "not compared" there, since a shared sheet
- * has no reader for a private book.
+ * reprints it. Private first cost, carbon factors and maintenance rates read
+ * "not compared" there, since a shared sheet has no reader for private data.
  *
  * Run it: `npm run example -- design-options-side-by-side`.
  */
-import { building, checks, defineScript, documents, units, type CostSourceDef, type ScenarioOverlay } from "@permitzip/bim-script";
+import {
+  building,
+  checks,
+  defineScript,
+  documents,
+  units,
+  type CostSourceDef,
+  type DesignOptionCarbonSource,
+  type DesignOptionMaintenanceRate,
+  type ScenarioOverlay,
+} from "@permitzip/bim-script";
 
 const { mm } = units;
 // Clear of the building in the Showcase demo.
@@ -35703,6 +35824,24 @@ const book: CostSourceDef = {
     })),
 };
 
+/** Illustrative caller-supplied embodied carbon factors (A1-A3, kgCO2e per window). No factor for the special window. */
+const carbonSource: DesignOptionCarbonSource = {
+  id: "dso-carbon-illustrative",
+  label: "Illustrative synthetic glazing factors",
+  effectiveDate: "2026-12-01",
+  module: "A1-A3",
+  factors: [
+    { id: "epd-double", typeId: DOUBLE, measure: "qto.count", per: "ea", kgCo2ePerUnit: 140, source: "Illustrative synthetic EPD (double glazing)" },
+    { id: "epd-triple", typeId: TRIPLE, measure: "qto.count", per: "ea", kgCo2ePerUnit: 210, source: "Illustrative synthetic EPD (triple glazing)" },
+  ],
+};
+
+/** Illustrative caller-supplied annual maintenance rates per window (minor units/yr). No rate for the special window. */
+const maintenanceRates: readonly DesignOptionMaintenanceRate[] = [
+  { typeId: DOUBLE, annualCostMinor: 6_500, source: "Illustrative synthetic FM schedule (double glazing)" },
+  { typeId: TRIPLE, annualCostMinor: 4_500, source: "Illustrative synthetic FM schedule (triple glazing)" },
+];
+
 const options: ScenarioOverlay[] = [
   { scenario: { id: "triple", label: "Triple glazing", kind: "alternative" }, selectors: [{ where: { typeId: DOUBLE }, typeId: TRIPLE }] },
   { scenario: { id: "special", label: "Special window", kind: "alternative" }, selectors: [{ where: { typeId: DOUBLE }, typeId: SPECIAL }] },
@@ -35713,7 +35852,7 @@ export default defineScript({
   reads: { all: true },
   parameters: {},
   run(ctx) {
-    ctx.note({ publicNote: "Compare a synthetic office unit's double glazing with two window options on energy, quantities and first cost." });
+    ctx.note({ publicNote: "Compare a synthetic office unit's double glazing with two window options on energy, quantities, first cost, embodied carbon and annual maintenance." });
     // Only seed an unlocated model. Station references and coordinates may
     // already determine the climate even without a typed climate zone.
     const site = building.siteLocation(ctx);
@@ -35728,7 +35867,12 @@ export default defineScript({
     for (const along of [1500, 4500, 7500]) building.window(ctx, { wall: walls.element(1), along: mm(along), width: mm(1800), height: mm(1500), sill: mm(900), typeId: DOUBLE });
     building.spaceInWalls(ctx, { level, inside: at(4500, 3500), number: "101", name: "Office" });
 
-    const table = checks.compareOptions(ctx, { options, cost: { source: book } });
+    const table = checks.compareOptions(ctx, {
+      options,
+      cost: { source: book },
+      carbon: { source: carbonSource },
+      maintenance: { currency: "USD", sourceId: "dso-fm-illustrative", rates: maintenanceRates },
+    });
     const usd = (minor: number) => `$${(minor / 100).toLocaleString("en-US")}`;
     ctx.report("Design options side by side", {
       basis: table.basis,
@@ -35738,6 +35882,10 @@ export default defineScript({
         annualEnergyCost: r.energy ? `$${Math.round(r.energy.annualEnergyCostUsd)}` : "not compared",
         firstCost: r.cost ? usd(r.cost.totalMinor) : "not compared",
         costDelta: r.cost ? usd(r.cost.deltaMinor) : "not compared",
+        embodiedCarbonKg: r.carbon ? r.carbon.totalKgCo2e : "not compared",
+        carbonDeltaKg: r.carbon ? r.carbon.deltaKgCo2e : "not compared",
+        annualMaintenance: r.maintenance?.annualCost ? `${usd(r.maintenance.annualCost.totalMinorPerYr)}/yr` : "not compared",
+        maintenanceDelta: r.maintenance?.annualCost ? `${usd(r.maintenance.annualCost.deltaMinorPerYr)}/yr` : "not compared",
         changed: r.changedIds.length,
         notCompared: r.notCompared.map((n) => `${n.metric}: ${n.reason}`),
       })),
@@ -35746,7 +35894,7 @@ export default defineScript({
     const sheet = documents.sheet(ctx, { number: "M-262", name: "Design options side by side" });
     documents.placeOptionComparison(ctx, sheet, { options, at: { x: mm(40), y: mm(30) } });
     const triple = table.rows.find((r) => r.option === "triple");
-    ctx.label(`Triple glazing: ${triple?.cost ? usd(triple.cost.deltaMinor) : "cost not compared"} first cost; special window: cost ${table.rows.find((r) => r.option === "special")?.cost ? "compared" : "not compared"}`);
+    ctx.label(`Triple glazing: ${triple?.cost ? usd(triple.cost.deltaMinor) : "cost not compared"} first cost, ${triple?.carbon ? `+${triple.carbon.deltaKgCo2e} kgCO2e` : "carbon not compared"}, ${triple?.maintenance?.annualCost ? `${usd(triple.maintenance.annualCost.deltaMinorPerYr)}/yr` : "maintenance not compared"}; special window: cost not compared`);
   },
 });
 ```
@@ -57733,7 +57881,7 @@ export default defineScript({
 
 ## Find every copy of a PDF symbol on the page or in a room
 
-Searches Showcase G-959's linked E-602 PDF page, or room 102 of it, for every copy of exemplar mark A. Lists each copy's segments, transform and centre in page points and model millimetres, and counts what it compared and left out; tick a box to count turned, scaled or mirrored copies. Counts and places nothing.
+Searches Showcase G-959's linked E-602 PDF page, or room 102 of it, for every copy of exemplar mark A. Lists each copy's segments, transform and centre in page points and model millimetres, and counts what it compared and left out; tick boxes to include copies touching a leader or other linework, or to count turned, scaled or mirrored copies. Counts and places nothing.
 
 Run it: `npm run example -- count-vector-mark-copies --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/count-vector-mark-copies.ts`](../../packages/bim-script/examples/count-vector-mark-copies.ts).
 
@@ -57756,6 +57904,7 @@ export default defineScript({
   reads: { levels: true, kinds: ["drawing_underlay"] },
   parameters: {
     room_102_only: { type: "boolean", label: "Search room 102 only", default: false },
+    include_attached: { type: "boolean", label: "Also find copies touching other linework (such as a leader)", default: false },
     allow_turn: { type: "boolean", label: "Count a mark turned a quarter turn", default: false },
     allow_scale: { type: "boolean", label: "Count a mark scaled uniformly (0.5x to 2x)", default: false },
     allow_mirror: { type: "boolean", label: "Count a mirrored mark", default: false },
@@ -57771,14 +57920,18 @@ export default defineScript({
       ...(values.allow_mirror ? ["mirror" as const] : []),
     ];
     const found = documents.findUnderlayVectorMarks(ctx, {
-      underlayId: UNDERLAY, exemplar: [0, 1, 2, 3, 4], allow, ...(values.room_102_only ? { region: ROOM_102 } : {}),
+      underlayId: UNDERLAY,
+      exemplar: [0, 1, 2, 3, 4],
+      allow,
+      ...(values.room_102_only ? { region: ROOM_102 } : {}),
+      ...(values.include_attached ? { includeAttached: true } : {}),
     });
     if (found.status !== "searched") {
       ctx.report("Vector mark copies", found.reason);
       return;
     }
     const place = (c: (typeof found.copies)[number]) => ({
-      segments: c.segments, transform: c.transform, pageAt: c.at,
+      segments: c.segments, transform: c.transform, ...(c.attached ? { attached: true } : {}), pageAt: c.at,
       modelAtMm: c.modelAt ? { x: Math.round(c.modelAt.x), y: Math.round(c.modelAt.y) } : null,
     });
     ctx.report("Copies of mark A", {

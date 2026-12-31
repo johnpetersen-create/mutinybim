@@ -38,7 +38,7 @@
  * the element in the way, so an edit to that element re-checks it, and the check's scope radius re-checks elements
  * near a door that moved.
  */
-import { lengthText, unitSystemOf, elementsOfKind, componentBoxSpanMm, componentPlanOutline, elementMarkText, hostLineOf, outlineChords, organizationOf, phaseStandingOf, wallSpan, keepsOwnHeight, hostVoidsOf, linkedPlanFrame, elementLevel, openingBottomOffsetMm, openingFillOffsetMm, readRecordedCode, type BimElement, type Component, type ModelState, type Opening, type Vec2, type Wall, partIsSlab } from "@permitzip/bim-kernel";
+import { isWallEndSide, lengthText, unitSystemOf, elementsOfKind, componentBoxSpanMm, componentPlanOutline, elementMarkText, hostLineOf, outlineChords, organizationOf, phaseStandingOf, wallSpan, keepsOwnHeight, hostVoidsOf, linkedPlanFrame, elementLevel, openingBottomOffsetMm, openingFillOffsetMm, readRecordedCode, type BimElement, type Component, type ModelState, type Opening, type Vec2, type Wall, partIsSlab } from "@permitzip/bim-kernel";
 import { clip, convexHull2, feet, isAccessoryOfOpening, UniformGrid, type BodyRecord, type LinkedRef, type RuleContext, type RuleDef } from "@permitzip/bim-lint";
 import { doorLeafSweeps, resolveDoorOperation, type DoorLeafSweep } from "./graphics";
 import { wallBodies } from "./wall-bodies";
@@ -433,7 +433,7 @@ const isLeafTrim = (piece: Piece, doorway: Doorway): boolean => {
 
 /** Whether a part is placed on this door's own wall, at the door: its frame, leaf or sill, and not something left in the way. */
 const mountedAtDoor = (part: Extract<BimElement, { kind: "part" }>, door: Opening): boolean =>
-  part.host?.kind === "wall_face" && part.host.elementId === door.hostId && Math.abs(part.host.stationMm - door.offset) <= door.width / 2;
+  part.host?.kind === "wall_face" && !isWallEndSide(part.host.side) && part.host.elementId === door.hostId && Math.abs(part.host.stationMm - door.offset) <= door.width / 2;
 
 /**
  * Whether one solid keeps to what a door's own frame and hardware may take: at most 4 in. proud of the wall's faces

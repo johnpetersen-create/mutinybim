@@ -263,6 +263,7 @@
     "./editor/graphics/CategoryGraphicsTable": "./src/editor/graphics/CategoryGraphicsTable.tsx",
     "./editor/graphics/use-firm-class-categories": "./src/editor/graphics/use-firm-class-categories.ts",
     "./editor/GroupProperties": "./src/editor/GroupProperties.tsx",
+    "./editor/accessibility/ax-tree-checker": "./src/editor/accessibility/ax-tree-checker.ts",
     "./editor/idle": "./src/editor/idle.ts",
     "./editor/ifc-export/ifc-export-client": "./src/editor/ifc-export/ifc-export-client.ts",
     "./editor/ifc-export/IfcExportDialog": "./src/editor/ifc-export/IfcExportDialog.tsx",

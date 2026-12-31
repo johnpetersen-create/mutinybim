@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import { SERVER_FEATURES } from "@permitzip/bim-sync";
 import {
-  DEFAULT_SETTINGS, asRevision, executeCommand, generateAssetBasis, withUpgradePolicy,
-  type AssetDesignBasis, type Command, type ModelState,
+  DEFAULT_SETTINGS, MATERIAL_ID_KEY, asRevision, executeCommand, generateAssetBasis, planCommit, validateModel, withUpgradePolicy,
+  type AssetDesignBasis, type Changeset, type Command, type ModelState,
 } from "@permitzip/bim-kernel";
 import { asRoof, roofPlane } from "@permitzip/bim-pack-architecture";
 import { building, defineScript, runScript, searchReference, sliceModel } from "../src";
@@ -39,13 +39,14 @@ function base(): ModelState {
     { type: "create_level", levelId: LEVEL, name: "Raised level", elevationMm: LEVEL_Z });
 }
 
-function place(model: ModelState, input: AssetDesignBasis, previous?: AssetDesignBasis, locked?: readonly string[]) {
+function place(model: ModelState, input: AssetDesignBasis, previous?: AssetDesignBasis, locked?: readonly string[],
+  kinds: readonly string[] = ["grid", "part", "part_type", "organization", "slab", "architecture.roof", "wall"]) {
   const script = defineScript({
-    kind: "layout", reads: { levels: true, kinds: ["grid", "part", "part_type", "organization", "slab", "architecture.roof"] }, parameters: {},
+    kind: "layout", reads: { levels: true, kinds: [...kinds] }, parameters: {},
     run(ctx) {
       try {
         const out = building.placeAssetBasis(ctx, input, { level: LEVEL, reviewedSha256: building.previewAssetBasis(input).sha256, ...(previous ? { previous } : {}), ...(locked ? { locked } : {}) });
-        ctx.report("placed", { gridIds: out.gridIds, envelopes: out.envelopes, envelopeReferenceOnly: out.envelopeReferenceOnly });
+        ctx.report("placed", { gridIds: out.gridIds, envelopes: out.envelopes, envelopeReferenceOnly: out.envelopeReferenceOnly, walls: out.walls, wallReferenceOnly: out.wallReferenceOnly });
       } catch (error) {
         ctx.report("refused", error instanceof Error ? error.message : String(error));
       }
@@ -66,6 +67,8 @@ describe("asset basis floors and covers", () => {
         { id: "cover-case-envelope-notched-roof", reason: "concave_cover", detail: expect.stringMatching(/convex pieces/) },
         { id: "cover-case-envelope-mezzanine", reason: "provisional", detail: "Mezzanine not yet agreed" },
       ],
+      walls: [],
+      wallReferenceOnly: [],
     } }]);
     const final = out.batches.reduce(apply, initial);
     const slab = final.elements["cover-case-envelope-deck"];
@@ -196,8 +199,140 @@ describe("asset basis floors and covers", () => {
     ]);
   });
 
-  it("finds the preview when looking for a floor or roof from a design basis", () => {
+  it("finds the preview when looking for a floor, roof or envelope wall from a design basis", () => {
     expect(searchReference("shed roof from grid stations", 5).map((hit) => hit.name)).toContain("building.placeAssetBasis");
     expect(searchReference("gable roof from grid stations", 5).map((hit) => hit.name)).toContain("building.placeAssetBasis");
+    expect(searchReference("asset basis envelope walls", 5).map((hit) => hit.name)).toContain("building.placeAssetBasis");
+    expect(searchReference("placeAssetBasis walls", 5).map((hit) => hit.name)).toContain("building.placeAssetBasis");
+    expect(searchReference("walls along envelope edges", 5).map((hit) => hit.name)).toContain("building.previewAssetBasis");
+    expect(searchReference("compareAssetBases", 5).map((hit) => hit.name)).toContain("building.compareAssetBases");
+  });
+
+  describe("native walls along envelope edges", () => {
+    const rect = corners(["x0", "y0"], ["x3", "y0"], ["x3", "y2"], ["x0", "y2"]);
+    const rectFloor = { id: "deck", label: "Hall floor", surface: "floor", top: 0.1, thickness: 0.15, reference: specified, outline: rect } as const;
+    const half = (y0: string, y1: string) => corners(["x0", y0], ["x3", y0], ["x3", y1], ["x0", y1]);
+    const gable = { id: "gable", label: "Gable roof", surface: "multi_plane_cover" as const, underside: 4, thickness: 0.2, reference: specified,
+      outline: half("y0", "y2"), planes: [
+        { id: "south", outline: half("y0", "y1"), grade: { axis: "y" as const, toward: "positive" as const, rise: 0.1 } },
+        { id: "north", outline: half("y1", "y2"), grade: { axis: "y" as const, toward: "negative" as const, rise: 0.1 } },
+      ] };
+
+    it("places native walls for explicit heights, sloped shed roofs, and peaked multi-plane gable roofs, with clean undo", async () => {
+      const initial = base();
+      const shedInput: AssetDesignBasis = {
+        ...basis([rectFloor, shed]),
+        envelopeWalls: [
+          { id: "shed-shell", label: "Shed wall", envelope: "south", edges: "all", thickness: 0.2,
+            base: { envelope: "deck" }, top: { cover: "south" }, material: "concrete.cast_in_place", reference: specified },
+          { id: "future-wall", label: "Future partition", envelope: "deck", edges: [0], thickness: 0.15, height: 3,
+            reference: { state: "provisional", why: "Partition layout pending" } },
+        ],
+      };
+      const out = await place(initial, shedInput);
+      if (out.kind !== "edits") throw new Error("expected an edit preview");
+      expect(out.report?.[0]?.value).toMatchObject({
+        walls: [
+          "cover-case-wall-shed-shell-edge-0",
+          "cover-case-wall-shed-shell-edge-1",
+          "cover-case-wall-shed-shell-edge-2",
+          "cover-case-wall-shed-shell-edge-3",
+        ],
+        wallReferenceOnly: [{ id: "cover-case-wall-future-wall", reason: "provisional", detail: "Partition layout pending" }],
+      });
+      const final = out.batches.reduce(apply, initial);
+      expect(validateModel(final)).toEqual([]);
+      // South wall (edge 0) runs along the shed slope: base 100 mm (offset -150 from raised level 250 mm), top 4000 -> 4600 mm (3750 -> 4350 above level).
+      const slopedWall = final.elements["cover-case-wall-shed-shell-edge-0"];
+      if (slopedWall?.kind !== "wall") throw new Error("expected native wall");
+      expect(slopedWall.thickness).toBe(200);
+      expect(slopedWall.values?.[MATERIAL_ID_KEY]).toBe("concrete.cast_in_place");
+      expect(slopedWall.placement).toMatchObject({ kind: "line", levelId: LEVEL, startOffsetMm: 100 - LEVEL_Z, topSurface: { to: "roof", elementId: "cover-case-envelope-south" } });
+      expect(slopedWall.bodyProfile).toEqual([
+        { atMm: 0, baseMm: 100 - LEVEL_Z, topMm: 4000 - LEVEL_Z },
+        { atMm: 12000, baseMm: 100 - LEVEL_Z, topMm: 4600 - LEVEL_Z },
+      ]);
+      // West wall (edge 3) is constant height under the low eave (4000 - 100 = 3900 mm), flat (no profile).
+      const flatEave = final.elements["cover-case-wall-shed-shell-edge-3"];
+      if (flatEave?.kind !== "wall") throw new Error("expected native eave wall");
+      expect(flatEave.height).toBe(3900);
+      expect(flatEave.bodyProfile).toBeUndefined();
+      // Provisional wall was not placed.
+      expect(final.elements["cover-case-wall-future-wall-edge-0"]).toBeUndefined();
+
+      // Undo restores the exact initial model with zero residual walls, roofs, slabs or grids.
+      let rolled = initial;
+      const history: Changeset[] = [];
+      const actor = { id: "test-user", name: "Test", kind: "human" as const };
+      for (const [idx, batch] of out.batches.entries()) {
+        const res = withUpgradePolicy(() => true, () => planCommit(rolled, [], { idempotencyKey: `req-${idx}`, actor, baseRevision: rolled.revision, command: batch }));
+        if (!res.ok) throw new Error(res.error.message);
+        rolled = res.model;
+        history.push(res.changeset);
+      }
+      for (const cs of [...history].reverse()) {
+        const res = withUpgradePolicy(() => true, () => planCommit(rolled, [], { idempotencyKey: `undo-${cs.revision}`, actor, baseRevision: rolled.revision, command: { type: "undo", revision: cs.revision } }, undefined, history));
+        if (!res.ok) throw new Error(res.error.message);
+        rolled = res.model;
+        history.push(res.changeset);
+      }
+      expect(Object.keys(rolled.elements)).toEqual(Object.keys(initial.elements));
+
+      // Gable multi-plane cover: east gable end wall peaks cleanly at the 4500 mm ridge!
+      const gableInput: AssetDesignBasis = {
+        ...basis([rectFloor, gable]),
+        envelopeWalls: [
+          { id: "gable-shell", label: "Gable wall", envelope: "gable", edges: [0, 1], thickness: 0.2,
+            base: { envelope: "deck" }, top: { cover: "gable" }, reference: specified },
+        ],
+      };
+      const gableOut = await place(initial, gableInput);
+      if (gableOut.kind !== "edits") throw new Error("expected gable wall preview");
+      const gableFinal = gableOut.batches.reduce(apply, initial);
+      expect(validateModel(gableFinal)).toEqual([]);
+      const gableEnd = gableFinal.elements["cover-case-wall-gable-shell-edge-1"];
+      if (gableEnd?.kind !== "wall") throw new Error("expected native gable end wall");
+      expect(gableEnd.height).toBe(4400); // 4500 ridge - 100 floor top
+      expect(gableEnd.bodyProfile?.some((pt) => pt.topMm === 4500 - LEVEL_Z)).toBe(true);
+      expect(gableEnd.bodyProfile?.[0]?.topMm).toBe(4000 - LEVEL_Z);
+      expect(gableEnd.bodyProfile?.at(-1)?.topMm).toBe(4000 - LEVEL_Z);
+    });
+
+    it("refuses missing wall slice read, duplicate wall placement, changed walls in regeneration, and locked wall revisions", async () => {
+      const input: AssetDesignBasis = {
+        ...basis([rectFloor]),
+        envelopeWalls: [
+          { id: "shell", label: "Shell wall", envelope: "deck", edges: [0], thickness: 0.2, height: 3.5, reference: specified },
+        ],
+      };
+      // Missing "wall" in reads.kinds on a model with unseen walls is refused without staging anything.
+      const withUnseenWall = apply(base(), { type: "create_element", elementId: "unseen-wall", levelId: LEVEL, kind: "wall",
+        placement: { kind: "line", start: { x: 20000, y: 0 }, end: { x: 25000, y: 0 } }, size: { thicknessMm: 200, heightMm: 3000 } });
+      const missingRead = await place(withUnseenWall, input, undefined, undefined, ["grid", "part", "part_type", "organization", "slab", "architecture.roof"]);
+      expect(missingRead).toMatchObject({ kind: "edits", steps: 0, batches: [],
+        report: [{ label: "refused", value: expect.stringMatching(/Read all "wall" records/) }] });
+
+      // First placement succeeds; second placement over existing wall is refused cleanly.
+      const first = await place(base(), input);
+      if (first.kind !== "edits") throw new Error("expected first placement");
+      const placed = first.batches.reduce(apply, base());
+      const again = await place(placed, input);
+      expect(again).toMatchObject({ kind: "edits", steps: 0, batches: [] });
+      expect(again.report?.[0]?.value).toMatch(/already|grid line/);
+
+      // Changing a wall in-place during regeneration is refused.
+      const thicker: AssetDesignBasis = {
+        ...basis([rectFloor], "r2"),
+        envelopeWalls: [{ id: "shell", label: "Shell wall", envelope: "deck", edges: [0], thickness: 0.3, height: 3.5, reference: specified }],
+      };
+      const regenChanged = await place(placed, thicker, input);
+      expect(regenChanged).toMatchObject({ kind: "edits", steps: 0, batches: [],
+        report: [{ label: "refused", value: expect.stringMatching(/does not update envelope walls/) }] });
+
+      // Locking an envelope wall refuses a revision that modifies it.
+      const regenLocked = await place(placed, thicker, input, ["cover-case-wall-shell"]);
+      expect(regenLocked).toMatchObject({ kind: "edits", steps: 0, batches: [],
+        report: [{ label: "refused", value: expect.stringMatching(/changes locked cover-case-wall-shell/) }] });
+    });
   });
 });

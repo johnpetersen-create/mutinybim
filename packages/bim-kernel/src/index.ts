@@ -76,8 +76,13 @@ export * from "./partition";
 export * from "./disciplines";
 export * from "./responsibility";
 export * from "./authorship";
-export { assetDatumCommands, assetPlaneElementId, planAssetEnvelopes, planAssetMembers, planAssetRegeneration } from "./coordination/asset-placement";
-export type { AssetEnvelopeCut, AssetEnvelopeGrade, AssetEnvelopePlane, AssetEnvelopeReferenceReason, GeneratedAssetEnvelope } from "./coordination/asset-envelope";
+export { assetDatumCommands, assetEnvelopeWallElementId, assetPlaneElementId, planAssetEnvelopes, planAssetEnvelopeWalls, planAssetMembers, planAssetRegeneration } from "./coordination/asset-placement";
+export type {
+  AssetEnvelopeCut, AssetEnvelopeGrade, AssetEnvelopePlane, AssetEnvelopeReferenceReason,
+  AssetEnvelopeWallBody, AssetEnvelopeWallCoverBinding, AssetEnvelopeWallCut, AssetEnvelopeWallInput,
+  AssetEnvelopeWallReferenceReason, AssetEnvelopeWallSegment, AssetEnvelopeWallStation,
+  GeneratedAssetEnvelope, GeneratedAssetEnvelopeWall,
+} from "./coordination/asset-envelope";
 export { compareAssetBases, generateAssetBasis, type AssetDesignBasis, type GeneratedAssetBasis } from "./coordination/asset-basis";
 export * from "./coordination/project-intake";
 export * from "./coordination/blocking-inputs";
