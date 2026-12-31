@@ -59,3 +59,25 @@ test('held controls release on pointer endings, blur, machine switch and unmount
     window.removeEventListener('keyup', capture)
   }
 })
+
+test('keyboard and assistive clicks on the touch pad activate a key once without replaying pointer taps', () => {
+  render(<TouchWalkKeys light={false} />)
+  const view = screen.getByRole('button', { name: 'View' })
+  const keys: string[] = []
+  const capture = (e: KeyboardEvent) => keys.push(e.type + ' ' + e.code)
+  window.addEventListener('keydown', capture)
+  window.addEventListener('keyup', capture)
+  try {
+    fireEvent.click(view, { detail: 0 })
+    const pair = ['keydown Digit2', 'keyup Digit2']
+    expect(keys).toEqual(pair)
+    fireEvent.pointerDown(view)
+    fireEvent.click(view, { detail: 0 })
+    fireEvent.pointerUp(view)
+    fireEvent.click(view, { detail: 1 })
+    expect(keys).toEqual([...pair, ...pair])
+  } finally {
+    window.removeEventListener('keydown', capture)
+    window.removeEventListener('keyup', capture)
+  }
+})

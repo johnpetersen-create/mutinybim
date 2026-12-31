@@ -880,7 +880,8 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
         // after a lost response needs no second approval and cannot mutate.
         if ((request.action === "save" && preview.id) || (request.action === "publish" && preview.link)) return preview;
         const summary = request.action === "cover" ? (request.link ? "Change a public showcase cover" : "Change a private snapshot cover")
-          : request.action === "publish" ? "Make this walk, cover and included drawings public"
+          : request.action === "publish"
+            ? (preview.fileName ? "Make this walk, cover and included drawings public" : "Make this saved walkthrough public, including its cover")
           : request.action === "withdraw" ? "Disable the public walk, drawings, embed and listings"
           : "Save a private showcase snapshot";
         const reasons = [
@@ -889,6 +890,9 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
           ...(preview.description ? ["Description: " + JSON.stringify(preview.description)] : []),
           ...(preview.slug ? ["Project slug: " + JSON.stringify(preview.slug)] : []),
         ];
+        if (request.action === "save") reasons.unshift(
+          "This snapshot stays private. Publishing it requires separate approval.",
+        );
         if (request.action === "publish") reasons.unshift(
           "Anyone with the link can open or embed this release. Confirm you have permission to publish it.",
           `Mutiny BIM homepage: ${request.listed ? "Yes" : "No"} · Company portfolio: ${request.portfolio ? "Yes" : "No"}`,

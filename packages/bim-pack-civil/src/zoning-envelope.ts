@@ -2,7 +2,7 @@ import { areaRingsProblem, clipConvexHalfPlane, isConvexRing, isLiveElement, seg
 import type { ModelState, PackReadDef, PackReadScope } from "@permitzip/bim-pack/runtime";
 import { z } from "zod";
 import { SITE_LAYOUT_CLASS, SITE_LAYOUT_PARAM } from "./site-layout";
-import { containsOutline, findBuildable, formatter } from "./site-yield";
+import { containsOutline, findBuildable, formatter } from "./site-yield-shared";
 import { isZoneOfCivilClass, zoneOutlineOf } from "./site-zoning";
 
 /**

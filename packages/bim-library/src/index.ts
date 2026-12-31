@@ -35,4 +35,6 @@ export * from "./items/checks";
 export * from "./package";
 export * from "./registry";
 export * from "./registry/publish";
+export * from "./registry/config";
+export * from "./registry/search";
 export * from "./standard-notes";

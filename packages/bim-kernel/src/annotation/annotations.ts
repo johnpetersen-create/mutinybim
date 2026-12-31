@@ -19,6 +19,7 @@ import { sectionProjector } from "../drawing/projection";
 import { modelToShared, siteOf, formatSharedFt } from "../site";
 import { lengthLabelText } from "../length-label";
 import type { DrawingItem } from "../documents";
+import { drawingItemAnchor } from "./drawing-item-anchor";
 import { addSource } from "../drawing/primitive-source";
 import type { DimensionSpan, Primitive } from "../drawing/sheet";
 import { gridArcOf, gridCurveMiddle } from "../datums/grid-curve";
@@ -648,16 +649,12 @@ export function anchorInView(model: Pick<ModelState, "elements">, view: ViewElem
   if (el?.kind === "drawing_item") {
     if (el.deleted) return null;
     const pts = el.points;
-    // Arcs and circles store their centre first.
-    if (ref.anchor === "center" && (el.shape === "arc" || el.shape === "circle")) return pts[0] ?? null;
-    if (ref.anchor === "mid" || ref.anchor === "center") {
-      if (pts.length === 0) return null;
-      const xs = pts.map((p) => p.x);
-      const ys = pts.map((p) => p.y);
-      return { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 };
-    }
-    if (ref.anchor === "end") return pts[pts.length - 1] ?? null;
-    return pts[ref.index ?? 0] ?? null;
+    const target = drawingItemAnchor(el, ref);
+    if (target !== "midpoint") return pts[target] ?? null;
+    if (pts.length === 0) return null;
+    const xs = pts.map((p) => p.x);
+    const ys = pts.map((p) => p.y);
+    return { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 };
   }
   const cut = view?.props?.section;
   if ((view?.viewType === "section" || view?.viewType === "elevation") && cut) {

@@ -68,6 +68,14 @@ export interface PathOfTravelKeepOut {
   readonly label: string;
 }
 
+/**
+ * How swinging door leaves are treated in the band:
+ * - `"closed"` (default): door openings are passable gaps with no projecting leaf.
+ * - `"open"`: every swinging door on the level projects its leaf at 90 degrees open.
+ * - `readonly string[]`: only the named doors (by element id or mark) are held open at 90 degrees.
+ */
+export type PathOfTravelDoorLeaves = "closed" | "open" | readonly string[];
+
 export interface PathOfTravelSpec {
   /** The level, by id or name. */
   readonly level: string;
@@ -82,6 +90,8 @@ export interface PathOfTravelSpec {
   readonly height?: Measure;
   /** The bottom of the band: things lower than it are stepped over (default 50 mm; a rug, a threshold). */
   readonly floorClearance?: Measure;
+  /** Whether swinging door leaves stand open at 90 degrees as obstacles in the band (`"closed"` default, `"open"`, or a list of door ids/marks). */
+  readonly doorLeaves?: PathOfTravelDoorLeaves;
   readonly keepOut?: readonly PathOfTravelKeepOut[];
   /** Bounds the route centreline including endpoints. By default search up to 10 m around the points, within what is drawn. */
   readonly area?: { readonly min: PlanPoint; readonly max: PlanPoint };
@@ -93,13 +103,13 @@ export interface PathOfTravelSpec {
 
 const routeKeys = {
   level: true, from: true, to: true, width: true, doorWidth: true, height: true, floorClearance: true,
-  keepOut: true, area: true, grid: true, limit: true,
+  doorLeaves: true, keepOut: true, area: true, grid: true, limit: true,
 } as const;
 const ROUTE_KEYS = knownOptionKeys<PathOfTravelSpec>(routeKeys);
 const FIXED_PLACE_KEYS = knownOptionKeys<PathOfTravelPlace>({ at: true, label: true });
 const PHASE_ROUTE_KEYS = knownOptionKeys<PathOfTravelInPhasesSpec>({ ...routeKeys, phaseIds: true });
 const MEASURE_KEYS = knownOptionKeys<MeasurePathOfTravelSpec>({
-  level: true, points: true, width: true, doorWidth: true, height: true, floorClearance: true, keepOut: true, limit: true,
+  level: true, points: true, width: true, doorWidth: true, height: true, floorClearance: true, doorLeaves: true, keepOut: true, limit: true,
 });
 
 export interface PathOfTravelNarrowest {
@@ -238,7 +248,23 @@ export function pathOfTravel(ctx: ScriptContext, spec: PathOfTravelSpec): PathOf
     "building.pathOfTravel reads everything standing on the level, so a route never looks clear past something unread. Set reads: { all: true } and run the script again.");
 }
 
-type BandSpec = Pick<PathOfTravelSpec, "level" | "width" | "doorWidth" | "height" | "floorClearance" | "keepOut">;
+type BandSpec = Pick<PathOfTravelSpec, "level" | "width" | "doorWidth" | "height" | "floorClearance" | "doorLeaves" | "keepOut">;
+
+function normalizeDoorLeaves(value: PathOfTravelDoorLeaves | undefined): PathOfTravelDoorLeaves {
+  if (value === undefined || value === "closed") return "closed";
+  if (value === "open") return "open";
+  if (isReadonlyArray(value)) {
+    const out: string[] = [];
+    for (const item of value) {
+      if (typeof item !== "string" || item.trim() === "") {
+        throw new ScriptRunError('doorLeaves must be "closed", "open", or an array of non-empty door ids or marks.');
+      }
+      out.push(item);
+    }
+    return out;
+  }
+  throw new ScriptRunError('doorLeaves must be "closed", "open", or an array of door ids or marks.');
+}
 
 /** The level, widths and band a route is read at, what stands in that band, and the caller's keep-out zones: one read for the search and for a given route. */
 function readBand(model: ModelState, spec: BandSpec, phaseStanding?: PhaseStanding) {
@@ -250,8 +276,32 @@ function readBand(model: ModelState, spec: BandSpec, phaseStanding?: PhaseStandi
     const bottom = spec.floorClearance !== undefined ? lengthMm(spec.floorClearance, "floorClearance") : 50;
     const top = spec.height !== undefined ? lengthMm(spec.height, "height") : 2000;
     if (!(bottom >= 0 && top > bottom)) throw new ScriptRunError("height must be above floorClearance, and floorClearance at least 0.");
-    const read = planObstaclesInBand(model, levelId, { bottomMm: bottom, topMm: top }, phaseStanding);
+    const doorLeaves = normalizeDoorLeaves(spec.doorLeaves);
+    const read = planObstaclesInBand(model, levelId, { bottomMm: bottom, topMm: top }, phaseStanding, { openOpenings: doorLeaves });
+    if (isReadonlyArray(doorLeaves)) {
+      const known = new Set<string>();
+      for (const o of read.openings) {
+        known.add(o.id);
+        if (o.mark.trim() !== "") known.add(o.mark);
+      }
+      if (phaseStanding) {
+        for (const el of Object.values(model.elements)) {
+          if (live(el) && el.kind === "opening" && el.openingType === "door") {
+            known.add(el.id);
+            if (el.mark.trim() !== "") known.add(el.mark);
+          }
+        }
+      }
+      for (const ref of doorLeaves) {
+        if (!known.has(ref)) {
+          throw new ScriptRunError(`doorLeaves: no door "${ref}" in a wall on this level. Give a door's id or mark.`);
+        }
+      }
+    }
     const labels = new Map<string, string>();
+    for (const ob of read.obstacles) {
+      if (ob.label) labels.set(ob.id, ob.label);
+    }
     const keepOut: PlanObstacle[] = (spec.keepOut ?? []).map((k, i) => {
       if (!k || typeof k.label !== "string" || k.label.trim() === "") throw new ScriptRunError(`keepOut ${i + 1} needs a label.`);
       if (!isReadonlyArray(k.outline) || k.outline.length < 3) throw new ScriptRunError(`keepOut "${k.label}" needs an outline of at least 3 points.`);
@@ -463,6 +513,8 @@ export interface MeasurePathOfTravelSpec {
   readonly height?: Measure;
   /** The bottom of the band: things lower than it are stepped over (default 50 mm). */
   readonly floorClearance?: Measure;
+  /** Whether swinging door leaves stand open at 90 degrees as obstacles in the band (`"closed"` default, `"open"`, or a list of door ids/marks). */
+  readonly doorLeaves?: PathOfTravelDoorLeaves;
   readonly keepOut?: readonly PathOfTravelKeepOut[];
   /** A travel distance to test the route's length against. */
   readonly limit?: Measure;

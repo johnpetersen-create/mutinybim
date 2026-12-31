@@ -928,9 +928,11 @@ export interface MoveStackSpec {
   readonly to?: { readonly x: Measure; readonly y: Measure };
   /** How far to move it, in plan. Give this or `to`. */
   readonly by?: { readonly x: Measure; readonly y: Measure };
+  /** Extra elements (such as a fixture whose drain runs square to the move) to move with the stack in the same edit. */
+  readonly also?: readonly (string | { readonly id: string })[];
 }
 
-const MOVE_STACK_OPTIONS = knownOptionKeys<MoveStackSpec>({ stack: true, to: true, by: true });
+const MOVE_STACK_OPTIONS = knownOptionKeys<MoveStackSpec>({ stack: true, to: true, by: true, also: true });
 const READ_FIXTURE_SYMBOLS_OPTIONS = knownOptionKeys<ReadFixtureSymbolsSpec>({ layers: true });
 const EXPANSION_TANK_OPTIONS = knownOptionKeys<ExpansionTankSpec>({ tank: true, maxPressurePsi: true, fillPressurePsi: true, prechargePsi: true, coldF: true, hotF: true, addedGal: true });
 const APPLIANCE_VENT_OPTIONS = knownOptionKeys<ApplianceVentSpec>({ appliance: true, rule: true, airRule: true, exhaustConnector: true, airConnector: true, minSeparation: true });

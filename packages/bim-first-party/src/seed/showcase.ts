@@ -560,6 +560,7 @@ import { RUN_END_MEASURE_SYSTEM, showcaseRunEndMeasureRuns, showcaseRunEndMeasur
 import { UPWARD_OUTLETS_SYSTEM, showcaseUpwardOutletRuns, showcaseUpwardOutletSheet } from "./showcase-upward-outlets";
 import { showcaseDrainageAnglesRuns, showcaseDrainageAnglesSheet, DRAINAGE_ANGLES_SYSTEM } from "./showcase-drainage-angles";
 import { showcaseUnequalDrainsRuns, showcaseUnequalDrainsSheet, UNEQUAL_DRAINS_SYSTEM } from "./showcase-unequal-drains";
+import { CROSS_LEVEL_SYSTEM, showcaseCrossLevelJoins, showcaseCrossLevelRuns, showcaseCrossLevelSheet } from "./showcase-cross-level-branch";
 import { PIPE_PLAN_HEADINGS_SYSTEM, showcasePipePlanHeadingsRuns, showcasePipePlanHeadingsSheet } from "./showcase-pipe-plan-headings";
 import { PIPE_GROUND_SYSTEM, showcasePipeGroundModel, showcasePipeGroundSheet } from "./showcase-pipe-ground";
 import { showcaseCadRegradeNote, showcaseCadRevisionDrawings, showcaseCadRevisionNote } from "./showcase-cad-utility-revision";
@@ -4023,7 +4024,7 @@ function buildShowcase(modelId: string): ModelState {
     DWV_RULES_SYSTEM, DWV_MATERIAL_SYSTEM, ...AAV_SYSTEMS, MOVED_STACK_SYSTEM, DOUBLE_FITTINGS_SYSTEM, DOUBLE_FITTINGS_VENT_SYSTEM, CLOSET_BEND_SYSTEM, CLOSET_BEND_VENT_SYSTEM,
     VENT_DEAD_LEG_SYSTEM, VENT_DEAD_LEG_DRAIN_SYSTEM, VENT_OPEN_ENDS_SYSTEM, VENT_OPEN_ENDS_DRAIN_SYSTEM, VENT_HEADER_SLOPE_SYSTEM, VENT_HEADER_SLOPE_DRAIN_SYSTEM,
     VENT_HEADER_SYSTEM, VENT_HEADER_DRAIN_SYSTEM, DOOR_CLEARANCE_SYSTEM, ...CLEANOUT_SYSTEMS, IFC_PIPE_CHOICES_SANITARY_SYSTEM, IFC_FITTINGS_DRAIN_SYSTEM_ID, IFC_PITCHED_REDUCER_SYSTEM_ID, HOUSE_IDS.plumbing.drain,
-    MEDITERRANEAN_DRAIN_SYSTEM, PIPE_GRADE_SYSTEM, DRAINAGE_ANGLES_SYSTEM, UNEQUAL_DRAINS_SYSTEM, ROUTE_PROPOSALS.systemId, PIPE_GROUND_SYSTEM, ...SERVICE_NETWORKS_DRAINS, RUN_PARTS_STORM_SYSTEM,
+    MEDITERRANEAN_DRAIN_SYSTEM, PIPE_GRADE_SYSTEM, DRAINAGE_ANGLES_SYSTEM, UNEQUAL_DRAINS_SYSTEM, CROSS_LEVEL_SYSTEM, ROUTE_PROPOSALS.systemId, PIPE_GROUND_SYSTEM, ...SERVICE_NETWORKS_DRAINS, RUN_PARTS_STORM_SYSTEM,
   ];
   // Fire-alarm connectivity on Level 1: a control panel, two smoke detectors, a pull station and a horn/strobe,
   // an SLC for the initiating devices and an NAC for the notification appliance. Free-standing in the open
@@ -10179,6 +10180,10 @@ function buildShowcase(modelId: string): ModelState {
   // P-153 (#383): a 1½ in. drain made 3 in. before a 3 in. drain joins it.
   m = runCmds(m, showcaseUnequalDrainsRuns());
   m = runCmds(m, showcaseUnequalDrainsSheet(m));
+  // P-164 (#414): two drains filed on Level 2 joined to a trunk filed on Level 1, at one true height.
+  m = runCmds(m, showcaseCrossLevelRuns());
+  m = runCmds(m, showcaseCrossLevelJoins());
+  m = runCmds(m, showcaseCrossLevelSheet(m));
   // C-303 (#2383): ground, crown and invert at stations along a sanitary pipe, read from a terrain with a gap and drawn as a profile.
   m = runCmds(m, showcasePipeGroundModel());
   m = runCmds(m, showcasePipeGroundSheet(m));
@@ -11388,8 +11393,8 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseCsvDryRunSheet(m));
   // G-475 (#2307, #2320): the same schedule written as CSV, and the file read back by mark with nothing to change.
   m = runCmds(m, showcaseCsvExportSheet(m));
-  // A-1125 (#2292): Level 1's rooms in a live daylight study, with the rooms it can't study and why.
-  m = runCmds(m, showcaseDaylightStudySheet());
+  // A-1125 (#2292): Level 1's rooms in a live daylight study, with the plan hatched by mean DF band and the rooms it can't study listed with why.
+  m = runCmds(m, showcaseDaylightStudySheet(m));
   m = runCmds(m, showcaseFpMinimum());
   m = runCmds(m, showcaseWetNetwork());
   m = runCmds(m, showcaseWetSheet(m));

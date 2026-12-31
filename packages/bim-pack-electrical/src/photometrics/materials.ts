@@ -9,6 +9,8 @@ import {
   materialVisibleTransmittance,
   pointInPolygon2D,
   resolveElementMaterial,
+  resolvePartVisibleTransmittance,
+  RoofHoles,
   type Level,
   type ModelState,
   type PartInstance,
@@ -411,7 +413,30 @@ export function extractPartPhotometrics(model: ModelState): PartPhotometricExtra
   const occluders: OrientedPartBox[] = [];
   const taskSurfaces: ExtractedTaskSurface[] = [];
 
+  // Roof-opening glazing fills (skylights) are already ray-traced with exact VLT & angular Fresnel on the roof plane.
+  const roofGlazingPartIds = new Set<string>();
+  const roofHoles = new RoofHoles(model);
+  for (const hole of roofHoles.over(
+    [
+      { x: -1e9, y: -1e9 },
+      { x: 1e9, y: -1e9 },
+      { x: 1e9, y: 1e9 },
+      { x: -1e9, y: 1e9 },
+    ],
+    -1e9,
+  )) {
+    for (const fill of roofHoles.fillsOf(hole)) {
+      if (fill.kind !== "part") continue;
+      const p = model.elements[fill.elementId];
+      if (p?.kind === "part") {
+        const ptVlt = resolvePartVisibleTransmittance(model, p);
+        if (ptVlt !== null && ptVlt > 0.01) roofGlazingPartIds.add(p.id);
+      }
+    }
+  }
+
   for (const part of elementsOfKind(model.elements, "part") as Iterable<PartInstance>) {
+    if (roofGlazingPartIds.has(part.id)) continue;
     const pt = model.elements[part.typeId];
     if (!pt || pt.kind !== "part_type") continue;
     const category = pt.definition.category ?? "generic";
@@ -451,7 +476,8 @@ export function extractPartPhotometrics(model: ModelState): PartPhotometricExtra
     const sinNeg = -sinR;
 
     const mat = resolveElementMaterial(model, part);
-    const transmittance = materialTransmittance(mat);
+    const partVlt = resolvePartVisibleTransmittance(model, part);
+    const transmittance = partVlt !== null && partVlt > 0 ? partVlt : materialTransmittance(mat);
     const reflectance = materialReflectance(mat, 0.35);
 
     // Emit individual solid boxes for detailed furniture (e.g. table top vs open leg space,

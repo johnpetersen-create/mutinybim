@@ -94,6 +94,9 @@ export interface ScriptExportedFile {
   readonly fileName: string;
   readonly mime: string;
   readonly sizeBytes: number;
+  /** Content digest of the exported bytes (`sha384:<hex>` for new exports). Preferred over legacy `sha256` (#3581). */
+  readonly digest?: string;
+  /** Legacy hex SHA-256 of the exported bytes. Kept alongside `digest` for one transition release (#3581). */
   readonly sha256: string;
   readonly revision: number;
   readonly scope: ScriptExportRequest["scope"];

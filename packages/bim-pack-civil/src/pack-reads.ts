@@ -19,6 +19,7 @@ import { generateGradingAnnotations } from "./grading-annotations";
 import { civilElevationReferenceOf } from "./vertical-datum";
 import { evaluateGradingDiagnostics } from "./grading-checks";
 import { solveStormHydraulics } from "./hec22";
+import { DEFAULT_IDF_CURVES, returnPeriodIssue } from "./hydrology";
 import { exportLandXmlPipeNetworks } from "./landxml-networks";
 import { solveStormNetwork, stormOptionsIn } from "./network";
 import { GRADING_SURFACE_KIND, gradingSurfaceStats, readGradingSurfaces } from "./surfaces";
@@ -26,6 +27,8 @@ import { analyzeSiteUtilities, requiredCoverMm, resolveGradingSurfaceEvaluator, 
 import { CIVIL_UTILITY_GROUND_PROFILE_READ } from "./utility-ground-profile";
 import { CIVIL_CAD_UTILITY_REVISION_READ } from "./cad-utility-revision";
 import { CIVIL_CAD_SURVEY_REGRADE_READ } from "./cad-survey-regrade";
+import { CIVIL_CAD_SURVEY_NEW_PIPE_READ } from "./cad-survey-new-pipe";
+import { CIVIL_CAD_SURVEY_JOIN_READ } from "./cad-survey-join";
 import { evaluateSiteStatistics } from "./site-zoning";
 import { evaluateEscPlan } from "./esc";
 import { CIVIL_CLEAR_VISION_READ } from "./clear-vision";
@@ -342,15 +345,22 @@ export const CIVIL_SITE_DIAGNOSTICS_READ: PackReadDef = {
   },
 };
 
+const stormHydraulicsInput = z.strictObject({
+  returnPeriodYr: z.number().positive().default(10),
+  useIdf: z.boolean().default(true),
+  tailwaterElevFt: z.number().optional(),
+  minFreeboardFt: z.number().optional(),
+});
+
 export const CIVIL_STORM_HYDRAULICS_READ: PackReadDef = {
   id: "civil.storm_hydraulics",
   label: "FHWA HEC-22 storm pipe capacity (Tc/IDF/CA) and HGL/EGL backwater results",
   run(model: ModelState, input: unknown) {
-    const opts = typeof input === "object" && input !== null ? (input as { returnPeriodYr?: unknown; useIdf?: unknown; tailwaterElevFt?: unknown; minFreeboardFt?: unknown }) : {};
-    const returnPeriodYr = typeof opts.returnPeriodYr === "number" && Number.isFinite(opts.returnPeriodYr) ? opts.returnPeriodYr : 10;
-    const useIdf = typeof opts.useIdf === "boolean" ? opts.useIdf : true;
-    const tailwaterElevFt = typeof opts.tailwaterElevFt === "number" && Number.isFinite(opts.tailwaterElevFt) ? opts.tailwaterElevFt : undefined;
-    const minFreeboardFt = typeof opts.minFreeboardFt === "number" && Number.isFinite(opts.minFreeboardFt) ? opts.minFreeboardFt : undefined;
+    const parsed = stormHydraulicsInput.safeParse(input ?? {});
+    if (!parsed.success) return badInput(parsed.error);
+    const { returnPeriodYr, useIdf, tailwaterElevFt, minFreeboardFt } = parsed.data;
+    const uncovered = useIdf ? returnPeriodIssue(DEFAULT_IDF_CURVES, returnPeriodYr) : null;
+    if (uncovered) return { refused: `${uncovered}. Give a return period it covers, or set useIdf to false to use the storm system's design intensity` };
     const solved = solveStormHydraulics(model.elements, {
       returnPeriodYr,
       useIdf,
@@ -644,6 +654,8 @@ export const CIVIL_PACK_READS: readonly PackReadDef[] = [
   CIVIL_UTILITY_GROUND_PROFILE_READ,
   CIVIL_CAD_UTILITY_REVISION_READ,
   CIVIL_CAD_SURVEY_REGRADE_READ,
+  CIVIL_CAD_SURVEY_NEW_PIPE_READ,
+  CIVIL_CAD_SURVEY_JOIN_READ,
   CIVIL_SITE_CONSTRAINTS_READ,
   CIVIL_SITE_EVIDENCE_PINS_READ,
   CIVIL_PLANT_LIST_READ,

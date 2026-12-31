@@ -1,5 +1,6 @@
 /** @jest-environment node */
-import { DEFAULT_SETTINGS, floorRoomCoverage, type Level, type ModelState, type Revision } from "@permitzip/bim-kernel";
+import { contribute, definePack, PACK_CONTRACT_VERSION, PackSet, withPackSet } from "@permitzip/bim-kernel/packs";
+import { asElementId, DEFAULT_SETTINGS, floorRoomCoverage, HOST_VOID_POINT, type BimElement, type Level, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { SERVER_FEATURES } from "@permitzip/bim-sync";
 import { building, checkScriptOutput, defineScript, runScript, sliceModel, units, type FloorRoomCoverage, type ScriptDefinition } from "../src";
 
@@ -160,4 +161,57 @@ it("refuses a non-finite total from individually finite targets or a reserve", (
   }
   expect(floorRoomCoverage(model.elements, "floor", ["office"], levels, "plan", undefined, { targets: [office] }))
     .toMatchObject({ status: "checked", budget: { status: "over_allocated" } });
+});
+
+it("budgets against net-less-hosted-cut area and works with sloped horizontal_contact mode", () => {
+  const levels = Object.values(model.elements).filter((el): el is Level => el.kind === "level");
+  // "floor" is 76 m² net (80 minus 4 m² native hole in store). Adding a 6 m² hosted cut inside the office leaves 70 m² net,
+  // reducing the office's modeled area from 48 m² to 42 m².
+  const cutProfile = [{ x: 0, y: 0 }, { x: 3000, y: 0 }, { x: 3000, y: 2000 }, { x: 0, y: 2000 }];
+  const shaft = { id: asElementId("shaft-1"), kind: "zz.shaft", version: 1, authoredRev: {}, hostId: "floor" } as unknown as BimElement;
+  const pack = definePack({ id: "zz", name: "Budget shaft", version: "1.0.0", kernel: `^${PACK_CONTRACT_VERSION}` }, [
+    contribute(HOST_VOID_POINT, [{
+      kind: "zz.shaft", label: "Shaft", hostKinds: ["slab"],
+      voidOf: (el, host) => ({ elementId: el.id, hostId: host.id, role: "open", profile: cutProfile }),
+    }]),
+  ]);
+  withPackSet(PackSet.create([pack]), () => {
+    const read = floorRoomCoverage({ ...model.elements, "shaft-1": shaft }, "floor", ["office", "store"], levels, "plan", undefined, {
+      targets: [{ roomId: "office", area: m2(42) }, { roomId: "store", area: m2(16) }],
+      reserve: m2(12),
+    });
+    const b = budgetOf(read);
+    expect(b.status).toBe("within");
+    expect(b.floorArea.value).toBeCloseTo(70, 9);
+    expect(b.unprogrammedArea.value).toBeCloseTo(0, 9);
+    expect(values(b)).toEqual([["office", 42, 42, 0], ["store", 16, 16, 0]]);
+  });
+
+  // Sloped slab in horizontal_contact mode with a budget: matching sloped office counts, flat store is excluded.
+  const floor = model.elements.floor;
+  const office = model.elements.office;
+  if (floor?.kind !== "slab" || floor.placement?.kind !== "area" || office?.kind !== "room") {
+    throw new Error("expected floor and office elements");
+  }
+  const slope = { directionDeg: 0, rise: 0.05 };
+  const slopedElements: ModelState["elements"] = {
+    ...model.elements,
+    floor: { ...floor, placement: { ...floor.placement, slope } },
+    office: { ...office, placement: { kind: "area", levelId: floor.placement.levelId, outline: office.outline, offsetMm: 0, vertical: "bottom", slope } },
+  };
+  const slopedRead = floorRoomCoverage(slopedElements, "floor", ["office", "store"], levels, "horizontal_contact", undefined, {
+    targets: [{ roomId: "office", area: m2(48) }],
+    reserve: m2(28),
+  });
+  expect(slopedRead).toMatchObject({
+    status: "checked",
+    mode: "horizontal_contact",
+    checkedRoomIds: ["office"],
+    excluded: [expect.objectContaining({ roomId: "store", code: "vertical_separation" })],
+  });
+  const sb = budgetOf(slopedRead);
+  expect(sb.status).toBe("within");
+  expect(sb.floorArea.value).toBeCloseTo(76, 9);
+  expect(sb.unprogrammedArea.value).toBeCloseTo(0, 9);
+  expect(values(sb)).toEqual([["office", 48, 48, 0]]);
 });

@@ -16,6 +16,17 @@ function firstValue(values: Values | undefined, keys: readonly string[], suffixe
   return undefined;
 }
 
+/** A value under a key, or under any add-on's key ending in it. */
+export function readSuffixedValue(values: Values | undefined, suffix: string): unknown {
+  if (!values) return undefined;
+  if (suffix in values) return values[suffix];
+  const dotSuffix = `.${suffix}`;
+  for (const k of Object.keys(values)) {
+    if (k.endsWith(dotSuffix)) return values[k];
+  }
+  return undefined;
+}
+
 /**
  * An instance overrides its type even when the same property has different
  * names on each. Within one record prefer exact keys to add-on suffixes.

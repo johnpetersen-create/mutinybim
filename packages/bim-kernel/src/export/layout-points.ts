@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { csvCells, csvLine, csvPlain } from "../csv-cells";
 import { registerBuiltinExportTarget, ExportTargetError, type ExportTargetDef, type ExportTargetInput, type ExportTargetOutput } from "./target-point";
 import { describeLayoutBasis, layoutBasisOf, layoutCoordinateText, layoutPointProblems, layoutPointToSite, type LayoutBasis, type LayoutColumnOrder, type LayoutPoint, type LayoutSiteCoordinates } from "../datums/layout-points";
 export * from "../datums/layout-points";
@@ -8,25 +9,64 @@ export interface LayoutPointsCsv {
   readonly rows: readonly (LayoutPoint & LayoutSiteCoordinates)[];
 }
 
-/** The point file: a header line, then `name, northing, easting, elevation, code` per point (or easting first), CRLF line ends. */
+export interface ParsedLayoutPointCsvRow extends LayoutSiteCoordinates {
+  readonly name: string;
+  readonly code: string;
+  readonly anchorType?: string;
+  readonly embedmentMm?: number;
+}
+
+/**
+ * The point file: a header line, then `name, northing, easting, elevation, code`
+ * per point (or easting first), CRLF line ends. When any point carries optional
+ * anchor metadata (`anchorType` or `embedmentMm`), appends `anchor_type,embedment_mm`
+ * columns (left blank on points that don't carry them).
+ */
 export function writeLayoutPointsCsv(basis: LayoutBasis, points: readonly LayoutPoint[], order: LayoutColumnOrder = "northing_easting"): LayoutPointsCsv {
   const problems = layoutPointProblems(points);
   if (problems.length) throw new ExportTargetError(`${problems.join(" ")} Nothing was written.`);
   const n = layoutCoordinateText;
-  const rows = points.map((p) => ({ ...p, name: p.name.trim(), ...layoutPointToSite(basis, p) }));
-  const head = order === "easting_northing" ? "name,easting,northing,elevation,code" : "name,northing,easting,elevation,code";
-  const lines = rows.map((r) => [r.name, ...(order === "easting_northing" ? [n(r.easting), n(r.northing)] : [n(r.northing), n(r.easting)]), n(r.elevation), r.code].join(","));
+  const hasAnchorMeta = points.some((p) => p.anchorType !== undefined || p.embedmentMm !== undefined);
+  const rows = points.map((p) => ({
+    ...p,
+    name: p.name.trim(),
+    ...(p.anchorType !== undefined ? { anchorType: p.anchorType.trim() } : {}),
+    ...layoutPointToSite(basis, p),
+  }));
+  const baseHead = order === "easting_northing" ? "name,easting,northing,elevation,code" : "name,northing,easting,elevation,code";
+  const head = hasAnchorMeta ? `${baseHead},anchor_type,embedment_mm` : baseHead;
+  const lines = rows.map((r) => {
+    const base = [r.name, ...(order === "easting_northing" ? [n(r.easting), n(r.northing)] : [n(r.northing), n(r.easting)]), n(r.elevation), r.code];
+    return hasAnchorMeta
+      ? csvLine([...base, r.anchorType ?? "", r.embedmentMm !== undefined ? String(r.embedmentMm) : ""])
+      : base.join(",");
+  });
   return { text: [head, ...lines].join("\r\n") + "\r\n", rows };
 }
 
-/** Read a file `writeLayoutPointsCsv` wrote back into names, codes and site coordinates. */
-export function readLayoutPointsCsv(text: string): readonly ({ readonly name: string; readonly code: string } & LayoutSiteCoordinates)[] {
-  const [head, ...lines] = text.split(/\r?\n/).filter((l) => l.length > 0);
-  const cols = (head ?? "").split(",");
+/** Read a file `writeLayoutPointsCsv` wrote back into names, codes, site coordinates, and any optional anchor metadata. */
+export function readLayoutPointsCsv(text: string): readonly ParsedLayoutPointCsvRow[] {
+  const parsed = csvCells(text);
+  const table = Array.isArray(parsed)
+    ? parsed.filter((r) => r.some((c) => c.length > 0))
+    : text.split(/\r?\n/).filter((l) => l.length > 0).map((line) => line.split(","));
+  const [cols = [], ...rows] = table;
   const at = (c: string) => cols.indexOf(c);
-  return lines.map((line) => {
-    const v = line.split(",");
-    return { name: v[at("name")] ?? "", code: v[at("code")] ?? "", northing: Number(v[at("northing")]), easting: Number(v[at("easting")]), elevation: Number(v[at("elevation")]) };
+  const typeIdx = at("anchor_type");
+  const embIdx = at("embedment_mm");
+  return rows.map((v) => {
+    const rawType = typeIdx >= 0 ? csvPlain(v[typeIdx] ?? "") : "";
+    const rawEmb = embIdx >= 0 ? (v[embIdx] ?? "").trim() : "";
+    const emb = rawEmb ? Number(rawEmb) : NaN;
+    return {
+      name: v[at("name")] ?? "",
+      code: v[at("code")] ?? "",
+      northing: Number(v[at("northing")]),
+      easting: Number(v[at("easting")]),
+      elevation: Number(v[at("elevation")]),
+      ...(rawType ? { anchorType: rawType } : {}),
+      ...(Number.isFinite(emb) && emb > 0 ? { embedmentMm: emb } : {}),
+    };
   });
 }
 
@@ -80,10 +120,11 @@ export const LAYOUT_POINTS_CSV_TARGET: ExportTargetDef = {
     const warnings: string[] = [];
     if (!found.basis.crsCode) warnings.push("The saved coordinate system has a name but no authority code (EPSG:...). Check it with the surveyor.");
     if (!found.basis.verticalDatum) warnings.push("No vertical datum is saved; elevations are from the project base point's saved elevation.");
+    const hasAnchorMeta = rows.some((r) => r.anchorType !== undefined || r.embedmentMm !== undefined);
     return {
       bytes: new TextEncoder().encode(text),
       fileName: fileNameOf(input),
-      summary: `${rows.length} layout points (${byCode}), columns name, ${order === "easting_northing" ? "easting, northing" : "northing, easting"}, elevation, code. Basis: ${describeLayoutBasis(found.basis)}.`,
+      summary: `${rows.length} layout points (${byCode}), columns name, ${order === "easting_northing" ? "easting, northing" : "northing, easting"}, elevation, code${hasAnchorMeta ? ", anchor_type, embedment_mm" : ""}. Basis: ${describeLayoutBasis(found.basis)}.`,
       warnings,
       counts,
     };

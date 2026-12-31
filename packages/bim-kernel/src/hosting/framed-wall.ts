@@ -1,6 +1,6 @@
 import { elementTypeOf } from "../elements/types";
 import { resolveElementMaterial } from "../materials";
-import { readSuffixedValue } from "../spatial-occlusion";
+import { readSuffixedValue } from "../elements/suffix-value";
 import type { BimElement, Wall } from "../types";
 
 type Elements = Readonly<Record<string, BimElement>>;

@@ -262,4 +262,336 @@ describe("site yield study", () => {
   it("refuses malformed input", () => {
     expect(evaluateSiteYield(model, { ...inputs(), efficiency: 1.2 }, WHOLE_MODEL_READ_SCOPE)).toEqual({ refused: expect.stringContaining("efficiency") });
   });
+
+  describe("unit mix", () => {
+    const mix = [
+      { name: "Studio", areaMm2: 550 * SF, share: 0.25, parkingPerUnit: 0.75 },
+      { name: "1BR", areaMm2: 750 * SF, share: 0.50, parkingPerUnit: 1.0 },
+      { name: "2BR", areaMm2: 1050 * SF, share: 0.25, parkingPerUnit: 1.5 },
+    ] as const;
+
+    it("reconciles whole unit counts, residual area, weighted average and per-type parking stalls", () => {
+      // Base case: gross 43,200 sf, net 34,560 sf. Weighted avg = 0.25*550 + 0.5*750 + 0.25*1050 = 775 sf.
+      // Continuous total = 34,560 / 775 = 44.5935... → Studio 11.148, 1BR 22.297, 2BR 11.148.
+      // Floor: 11*550 + 22*750 + 11*1050 = 6,050 + 16,500 + 11,550 = 34,100 sf, residual = 460 sf (< 550 sf).
+      const r = run(model, inputs({ unitSizeMm2: undefined, parkingPerUnit: undefined, unitMix: mix }));
+      expect(r.state).toBe("computed");
+      expect(sf(r.weightedAverageUnitSizeMm2)).toBe(775);
+      expect(r.units).toBe(44);
+      expect(sf(r.residualNetAreaMm2)).toBe(460);
+      expect(r.unitMixBreakdown).toHaveLength(3);
+      expect(r.unitMixBreakdown!.map((u) => [u.name, u.units, sf(u.allocatedAreaMm2), u.stalls])).toEqual([
+        ["Studio", 11, 6_050, 8.25],
+        ["1BR", 22, 16_500, 22],
+        ["2BR", 11, 11_550, 16.5],
+      ]);
+      // Total raw stalls = 8.25 + 22 + 16.5 = 46.75 → rounded up once to 47.
+      expect(r.stalls).toBe(47);
+      expect(r.steps.find((s) => s.label === "Units")?.value).toContain("11 Studio, 22 1BR, 11 2BR");
+      expect(r.steps.find((s) => s.label === "Parking stalls")?.value).toContain("47 (11 Studio × 0.75 + 22 1BR × 1 + 11 2BR × 1.5 = 46.75, rounded up)");
+    });
+
+    it("allocates leftover area to fitting types by largest fractional deficit without exceeding net area", () => {
+      // FAR 1.0 → gross 20,000 sf, efficiency 0.5 → net 10,000 sf.
+      // Continuous: Studio 3.2258, 1BR 6.4516, 2BR 3.2258.
+      // Floor: 3*550 + 6*750 + 3*1050 = 9,300 sf, leftover 700 sf → only Studio (550 sf) fits → 4 Studio, 6 1BR, 3 2BR = 9,850 sf, residual 150 sf.
+      const r = run(model, inputs({
+        controls: { ...inputs().controls, maxFar: { value: 1.0, ...src("FAR") } },
+        efficiency: 0.5,
+        unitSizeMm2: undefined,
+        parkingPerUnit: undefined,
+        unitMix: mix,
+      }));
+      expect(r.units).toBe(13);
+      expect(r.unitMixBreakdown!.map((u) => [u.name, u.units])).toEqual([["Studio", 4], ["1BR", 6], ["2BR", 3]]);
+      expect(sf(r.residualNetAreaMm2)).toBe(150);
+      // 4*0.75 + 6*1.0 + 3*1.5 = 3 + 6 + 4.5 = 13.5 → 14 stalls.
+      expect(r.stalls).toBe(14);
+    });
+
+    it("hits an exact zero-residual fit when net area is an exact multiple of the mix", () => {
+      // 20,000 sf × FAR 0.96875 × eff 0.8 = 15,500 sf = exact 5 Studio + 10 1BR + 5 2BR.
+      const r = run(model, inputs({
+        controls: { ...inputs().controls, maxFar: { value: 0.96875, ...src("FAR") } },
+        efficiency: 0.8,
+        unitSizeMm2: undefined,
+        parkingPerUnit: undefined,
+        unitMix: mix,
+      }));
+      expect(r.units).toBe(20);
+      expect(r.unitMixBreakdown!.map((u) => [u.name, u.units])).toEqual([["Studio", 5], ["1BR", 10], ["2BR", 5]]);
+      expect(r.residualNetAreaMm2).toBeLessThan(1e-3);
+      // 5*0.75 + 10*1.0 + 5*1.5 = 3.75 + 10 + 7.5 = 21.25 → 22 stalls.
+      expect(r.stalls).toBe(22);
+    });
+
+    it("supports a single top-level parkingPerUnit or no parking ratio with unitMix", () => {
+      const bareMix = mix.map(({ name, areaMm2, share }) => ({ name, areaMm2, share }));
+      const withTop = run(model, inputs({ unitSizeMm2: undefined, unitMix: bareMix, parkingPerUnit: 1.25 }));
+      expect(withTop.units).toBe(44);
+      expect(withTop.stalls).toBe(55); // 44 × 1.25 = 55 exact
+      expect(withTop.unitMixBreakdown!.every((u) => u.parkingPerUnit === 1.25)).toBe(true);
+
+      const noParking = run(model, inputs({ unitSizeMm2: undefined, unitMix: bareMix, parkingPerUnit: undefined }));
+      expect(noParking.stalls).toBeNull();
+      expect(noParking.unitMixBreakdown!.every((u) => u.parkingPerUnit === null && u.stalls === null)).toBe(true);
+    });
+
+    it("refuses invalid share sums, duplicate names, dual unitSize/unitMix, and ambiguous or partial parking ratios", () => {
+      const bare = (entries: SiteYieldInput["unitMix"], extra: Partial<SiteYieldInput> = {}) =>
+        evaluateSiteYield(model, inputs({ unitSizeMm2: undefined, parkingPerUnit: undefined, unitMix: entries, ...extra }), WHOLE_MODEL_READ_SCOPE);
+
+      expect(bare([
+        { name: "Studio", areaMm2: 550 * SF, share: 0.4 },
+        { name: "1BR", areaMm2: 750 * SF, share: 0.4 },
+      ])).toEqual({ refused: expect.stringContaining("shares must sum to 1.0") });
+
+      expect(bare([
+        { name: "Studio", areaMm2: 550 * SF, share: 0.6 },
+        { name: "1BR", areaMm2: 750 * SF, share: 0.5 },
+      ])).toEqual({ refused: expect.stringContaining("shares must sum to 1.0") });
+
+      expect(bare([
+        { name: "Studio", areaMm2: -100 * SF, share: 1 },
+      ])).toEqual({ refused: expect.stringContaining("areaMm2") });
+
+      expect(bare([
+        { name: "1BR", areaMm2: 700 * SF, share: 0.5 },
+        { name: "1br", areaMm2: 800 * SF, share: 0.5 },
+      ])).toEqual({ refused: expect.stringContaining("duplicate unit type name") });
+
+      // Dual unitSize + unitMix refused.
+      expect(evaluateSiteYield(model, inputs({ unitMix: mix, parkingPerUnit: undefined }), WHOLE_MODEL_READ_SCOPE)).toEqual({
+        refused: expect.stringContaining("either unitSize or unitMix, not both"),
+      });
+
+      // Partial per-type parkingPerUnit refused.
+      expect(bare([
+        { name: "Studio", areaMm2: 550 * SF, share: 0.5, parkingPerUnit: 0.75 },
+        { name: "1BR", areaMm2: 750 * SF, share: 0.5 },
+      ])).toEqual({ refused: expect.stringContaining("parkingPerUnit is missing on 1BR") });
+
+      // Both top-level and per-type parkingPerUnit refused.
+      expect(bare(mix, { parkingPerUnit: 1.0 })).toEqual({
+        refused: expect.stringContaining("either once at the top level or on every entry of unitMix, not both"),
+      });
+    });
+
+    it("handles extreme area ratios in bounded time without exceeding net area", () => {
+      const r = run(model, inputs({
+        unitSizeMm2: undefined,
+        parkingPerUnit: undefined,
+        unitMix: [
+          { name: "Tiny", areaMm2: 100, share: 0.5 },
+          { name: "Huge", areaMm2: 10_000 * SF, share: 0.5 },
+        ],
+      }));
+      expect(r.state).toBe("computed");
+      const allocated = r.unitMixBreakdown!.reduce((sum, u) => sum + u.allocatedAreaMm2, 0);
+      expect(allocated).toBeLessThanOrEqual(r.netAreaMm2! + 1e-3);
+      expect(r.residualNetAreaMm2!).toBeLessThan(100);
+    });
+  });
+
+  describe("per-storey step-backs", () => {
+    it("reduces upper-storey floorplates with multi-tier insets and shifts binding control from FAR to height & stepped setbacks", () => {
+      // Height 52 ft with 12 + 10 ft → 5 storeys. Parcel 20,000 sf, base footprint 180×80 = 14,400 sf.
+      // Without step-backs: envelope = 5 × 14,400 = 72,000 sf > FAR 2.5 (50,000 sf) → FAR binds!
+      const baseInput = inputs({
+        controls: {
+          maxHeightMm: { value: 52 * FT, ...src("height") },
+          maxFar: { value: 2.5, ...src("FAR") },
+          maxCoveragePct: { value: 80, ...src("coverage") },
+        },
+      });
+      const unstepped = run(model, baseInput);
+      expect(unstepped.storeys).toBe(5);
+      expect(sf(unstepped.envelopeGrossMm2)).toBe(72_000);
+      expect(unstepped.binding).toEqual(["far"]);
+      expect(sf(unstepped.grossAreaMm2)).toBe(50_000);
+
+      // With multi-tier step-backs:
+      // Storeys 1–2: 180×80 = 14,400 sf each (28,800)
+      // Storeys 3–4 (15 ft inset): 150×50 = 7,500 sf each (15,000)
+      // Storey 5 (25 ft inset): 130×30 = 3,900 sf (3,900)
+      // Total envelope = 28,800 + 15,000 + 3,900 = 47,700 sf < FAR 50,000 sf → height & stepped setbacks bind!
+      const stepped = run(model, {
+        ...baseInput,
+        stepBacks: [
+          { fromStorey: 3, insetMm: 15 * FT, source: "Code §4.2 podium step-back" },
+          { fromStorey: 5, insetMm: 25 * FT, source: "Code §4.3 crown step-back" },
+        ],
+      });
+      expect(stepped.state).toBe("computed");
+      expect(stepped.binding).toEqual(["height", "setbacks"]);
+      expect(stepped.bindingMessage).toContain("stepped setbacks");
+      expect(sf(stepped.envelopeGrossMm2)).toBe(47_700);
+      expect(sf(stepped.grossAreaMm2)).toBe(47_700);
+      expect(stepped.units).toBeLessThan(unstepped.units!);
+      expect(stepped.stalls).toBeLessThan(unstepped.stalls!);
+      expect(stepped.storeyBreakdown!.map((s) => [s.storey, sf(s.envelopeGrossMm2), sf(s.grossAreaMm2), s.binding])).toEqual([
+        [1, 14_400, 14_400, ["setbacks"]],
+        [2, 14_400, 14_400, ["setbacks"]],
+        [3, 7_500, 7_500, ["setbacks"]],
+        [4, 7_500, 7_500, ["setbacks"]],
+        [5, 3_900, 3_900, ["setbacks"]],
+      ]);
+    });
+
+    it("supports footprintFactor and maxFootprint and allocates FAR cap bottom-up across storeys", () => {
+      // Height 52 ft → 5 storeys; FAR 1.8 → 36,000 sf.
+      // Storeys 1–2: 14,400 sf; Storeys 3–4: 0.75 factor = 10,800 sf; Storey 5: maxFootprint 8,000 sf.
+      // Envelope = 28,800 + 21,600 + 8,000 = 58,400 sf > FAR 36,000 sf → bottom-up: 14,400, 14,400, 7,200, 0, 0.
+      const r = run(model, inputs({
+        controls: {
+          maxHeightMm: { value: 52 * FT, ...src("height") },
+          maxFar: { value: 1.8, ...src("FAR") },
+          maxCoveragePct: { value: 80, ...src("coverage") },
+        },
+        stepBacks: [
+          { fromStorey: 5, maxFootprintMm2: 8_000 * SF },
+          { fromStorey: 3, footprintFactor: 0.75 },
+        ],
+      }));
+      expect(r.binding).toEqual(["far"]);
+      expect(sf(r.envelopeGrossMm2)).toBe(58_400);
+      expect(sf(r.grossAreaMm2)).toBe(36_000);
+      expect(r.storeyBreakdown!.map((s) => [s.storey, sf(s.envelopeGrossMm2), sf(s.grossAreaMm2), s.binding])).toEqual([
+        [1, 14_400, 14_400, ["setbacks"]],
+        [2, 14_400, 14_400, ["setbacks"]],
+        [3, 10_800, 7_200, ["far"]],
+        [4, 10_800, 0, ["far"]],
+        [5, 8_000, 0, ["far"]],
+      ]);
+    });
+
+    it("blocks when a step-back inset is too deep for the footprint and refuses invalid step-back specs", () => {
+      // Base footprint is 180 × 80 ft, so a 45 ft inset collapses the 80 ft depth.
+      const collapsed = run(model, inputs({ stepBacks: [{ fromStorey: 2, insetMm: 45 * FT }] }));
+      expect(collapsed.state).toBe("blocked");
+      expect(collapsed.reasons[0]).toContain("Step-back from storey 2");
+
+      // Expanding upper storey refused.
+      expect(evaluateSiteYield(model, inputs({
+        stepBacks: [
+          { fromStorey: 2, footprintFactor: 0.5 },
+          { fromStorey: 3, footprintFactor: 0.75 },
+        ],
+      }), WHOLE_MODEL_READ_SCOPE)).toEqual({ refused: expect.stringContaining("cannot expand outside lower storeys") });
+
+      // Duplicate fromStorey refused.
+      expect(evaluateSiteYield(model, inputs({
+        stepBacks: [
+          { fromStorey: 2, footprintFactor: 0.8 },
+          { fromStorey: 2, insetMm: 5 * FT },
+        ],
+      }), WHOLE_MODEL_READ_SCOPE)).toEqual({ refused: expect.stringContaining("duplicate fromStorey 2") });
+
+      // Multiple reduction modes on one tier refused.
+      expect(evaluateSiteYield(model, inputs({
+        stepBacks: [{ fromStorey: 2, insetMm: 5 * FT, footprintFactor: 0.8 }],
+      }), WHOLE_MODEL_READ_SCOPE)).toEqual({ refused: expect.stringContaining("supply exactly one") });
+    });
+  });
+
+  describe("derived setback footprint", () => {
+    /** A 200 × 100 ft parcel with NO drawn civil.setback zone at all. */
+    function parcelOnly(modelId: string, outline = rect(0, 0, 200, 100), extra: readonly unknown[] = []): ModelState {
+      bindModelPacks(modelId, CIVIL_SET);
+      let m: ModelState = { modelId, revision: 0 as ModelState["revision"], elements: {}, connections: [], settings: DEFAULT_SETTINGS };
+      for (const step of [
+        { type: "create_level", levelId: "lvl", name: "Site", elevationMm: 0 },
+        { type: "create_zone", zoneId: "parcel", name: "Lot 9", purpose: SITE_LAYOUT_CLASS.parcel, outline: { levelId: "lvl", outline } },
+        ...extra,
+      ]) m = commit(m, step);
+      return m;
+    }
+
+    const derivedEnvelope = {
+      edges: ["front", "side", "rear", "side"] as const,
+      setbacks: {
+        front: { valueMm: 10 * FT, ...src("front setback") },
+        side: { valueMm: 10 * FT, ...src("side setback") },
+        rear: { valueMm: 10 * FT, ...src("rear setback") },
+      },
+    };
+
+    it("derives the same yield as an identical drawn setback zone and names the footprint source clearly", () => {
+      const drawn = run(model, inputs());
+      expect(drawn.footprintSource).toEqual({
+        kind: "drawn_setback_zone",
+        zoneId: "setback",
+        zoneName: "Lot 7 setbacks",
+        source: "Drawn setback zone: Lot 7 setbacks",
+      });
+
+      const bareParcel = parcelOnly("site-yield-derived");
+      // Without envelope and without drawn zone → blocked with guidance.
+      const noFootprint = run(bareParcel, inputs());
+      expect(noFootprint.state).toBe("blocked");
+      expect(noFootprint.reasons[0]).toContain("envelope");
+
+      // With envelope → derives 180 × 80 = 14,400 sf exactly, matching the drawn setback zone!
+      const derived = run(bareParcel, inputs({ envelope: derivedEnvelope }));
+      expect(derived.state).toBe("computed");
+      expect(derived.buildableZoneId).toBeNull();
+      expect(derived.footprintSource).toMatchObject({
+        kind: "derived_setbacks",
+        geometry: "exact",
+        source: expect.stringContaining("Derived from parcel setbacks (exact:"),
+      });
+      expect(sf(derived.buildableFootprintMm2)).toBe(14_400);
+      expect(sf(derived.grossAreaMm2)).toBe(sf(drawn.grossAreaMm2));
+      expect(derived.units).toBe(drawn.units);
+      expect(derived.stalls).toBe(drawn.stalls);
+      expect(derived.steps[1]!.source).toContain("Derived from parcel setbacks");
+    });
+
+    it("propagates unverified or missing derived setbacks honestly and flags concave parcels approximate", () => {
+      const withStored = parcelOnly("site-yield-derived-stored", rect(0, 0, 200, 100), [
+        { type: "set_element_values", elementIds: ["parcel"], values: { [SITE_LAYOUT_PARAM.frontSetbackFt]: 15 } },
+      ]);
+      const unverified = run(withStored, inputs({
+        envelope: {
+          edges: ["front", "side", "rear", "side"],
+          setbacks: {
+            front: { fromParcel: true },
+            side: { valueMm: 10 * FT, ...src("side") },
+            rear: { valueMm: 10 * FT, ...src("rear") },
+          },
+        },
+      }));
+      expect(unverified.state).toBe("not_checked");
+      expect(unverified.unverified).toEqual(["front setback"]);
+      expect(sf(unverified.buildableFootprintMm2)).toBe(180 * 75); // 13,500 sf
+
+      const missing = run(withStored, inputs({
+        envelope: { edges: ["front", "side", "rear", "side"], setbacks: { front: { valueMm: 10 * FT, ...src("front") } } },
+      }));
+      expect(missing.state).toBe("not_checked");
+      expect(missing.missing).toEqual(expect.arrayContaining([
+        expect.stringContaining("envelope.setbacks.side"),
+        expect.stringContaining("envelope.setbacks.rear"),
+      ]));
+      expect(missing.grossAreaMm2).toBeNull();
+
+      // Concave L-parcel flags approximate geometry.
+      const concave = parcelOnly("site-yield-concave", [pt(0, 0), pt(100, 0), pt(100, 60), pt(40, 60), pt(40, 120), pt(0, 120)]);
+      const approx = run(concave, inputs({
+        envelope: {
+          edges: ["front", "side", "rear", "side", "rear", "side"],
+          setbacks: derivedEnvelope.setbacks,
+        },
+      }));
+      expect(approx.state).toBe("computed");
+      expect(approx.footprintSource).toMatchObject({ kind: "derived_setbacks", geometry: "approximate" });
+      expect(approx.reasons.join(" ")).toContain("Approximate footprint");
+    });
+
+    it("refuses providing both buildableZoneId and envelope", () => {
+      expect(evaluateSiteYield(model, inputs({ buildableZoneId: "setback", envelope: derivedEnvelope }), WHOLE_MODEL_READ_SCOPE)).toEqual({
+        refused: expect.stringContaining("either buildableZone or envelope"),
+      });
+    });
+  });
 });

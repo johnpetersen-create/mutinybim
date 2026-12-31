@@ -32,6 +32,8 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`civil.utilityGroundProfile`](#civilutilitygroundprofile): Samples one grading surface above 1 to 16 straight pipes (`civil.utility_ground_profile`): at even stations, at most `spacing` apart with both ends included, it gives ground (null where the surface has no face), crown, invert and cover, plus how many stations had ground.
 - [`civil.reviewCadUtilityRevision`](#civilreviewcadutilityrevision): Compares saved straight site pipes with a revised CAD utility survey (`civil.cad_utility_revision`).
 - [`civil.regradeToCadSurvey`](#civilregradetocadsurvey): Re-grades one saved straight site pipe to its line in a linked CAD survey (`civil.cad_survey_regrade`, then `routes.slope`).
+- [`civil.addCadSurveyPipe`](#civiladdcadsurveypipe): Adds one new straight site pipe from a single 3D line on a named layer in a linked CAD survey (`civil.cad_survey_new_pipe`, then `civil.add_cad_survey_pipe`).
+- [`civil.joinCadSurveyPipe`](#civiljoincadsurveypipe): Joins one named open end of a surveyed site pipe to one named open end of an existing site pipe (`civil.cad_survey_join`, then `connect_runs`).
 - [`civil.placeInletChart`](#civilplaceinletchart): Places a live printable FHWA HEC-22 Inlet Capacity Curve chart (`civil.inlet_capacity_curve`) onto a sheet.
 - [`civil.fireFlow`](#civilfireflow): ISO/IFC Appendix B fire flow, duration & storage (`civil.fire_flow`).
 - [`civil.utilityDemand`](#civilutilitydemand): Potable water & Harmon sanitary GPD/GPM demand (`civil.utility_demand`).
@@ -73,7 +75,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`civil.reviewCadastralParcel`](#civilreviewcadastralparcel): Reads one parcel boundary from a GeoJSON or WKT file (one polygon, one ring, no holes) in the saved site's projected CRS and places it in the model through the site frame: base point, true north, linear unit and grid scale.
 - [`civil.reviewCadastralParcels`](#civilreviewcadastralparcels): Reads every parcel in one GeoJSON FeatureCollection (with a crs member), WKT MULTIPOLYGON or WKT file with one POLYGON per line, in the saved site's projected CRS, for lot consolidation.
 - [`civil.yieldStudy`](#civilyieldstudy): Site yield study: the most gross floor area, net area, units and parking stalls a parcel's zoning envelope allows, step by step with each figure's source.
-- [`civil.placeYieldStudy`](#civilplaceyieldstudy): Places a parcel's site yield study on a sheet as a live calculation block: the controls with their sources, every step, the binding control and the result, as civil.yieldStudy works them.
+- [`civil.placeYieldStudy`](#civilplaceyieldstudy): Places a parcel's site yield study on a sheet as a live calculation block: the controls with their sources, every step, optional per-storey step-back breakdown and unit mix schedule, the binding control and the result, as civil.yieldStudy works them.
 - [`civil.zoningEnvelope`](#civilzoningenvelope): Derives a parcel's buildable footprint from its setbacks: give each parcel edge a role (front, side or rear, in outline order) and each role a setback with its source, or fromParcel: true for the feet value civil.setZoningRequirements stored.
 - [`civil.massingFit`](#civilmassingfit): Checks one massing option, the slabs in a group, against a parcel's zoning envelope, the same envelope civil.yieldStudy reads: every floor inside the setback zone, the top (lowest floor to highest slab) under the height cap, the footprint under the coverage cap and the gross area under the FAR cap.
 - [`civil.placeMassingFit`](#civilplacemassingfit): Places one massing option's fit on a sheet as a live calculation block: storeys, height, footprint and gross area against the target, each envelope check with its source and every breach, as civil.massingFit works them.
@@ -119,7 +121,7 @@ export default defineScript({
 
 ## civil.safetyZones
 
-Site safety zones for a worker or equipment tracking system: every zone, space or slab marked with the value `site_safety.zone` (restricted, hazard, muster or level_boundary; civil.markSafetyZone), with its outlines in model millimetres, its level, its floor range (a zone outline's own bottom and top, otherwise the level's floor up to the next storey level, null when there is none) and its time window (`site_safety.from` / `site_safety.to`, ISO 8601, or the planned start and finish of the construction stage it follows, `site_safety.stage`, named in `stage`). A zone of spaces on several levels is one zone per level; every boundary slab on a level is one level boundary. `site` gives each centre and the floor range in the saved survey system and its unit; without a survey basis it is null and `basisProblem` says what to set. Marked elements that can't be read are named in `skipped`, never dropped. `include` and `levels` filter (omitted: all; an empty or unknown entry is refused). Write the file with documents.exportModel(ctx, { format: "site-zones-geojson", zones }): GeoJSON in the saved projected CRS (easting, northing; never WGS 84), muster points as points, refused without a survey basis; the file names the model revision and its metadata records the SHA-256. Reads every level, site, zone, space, room and slab, and construction stages when a zone follows one; a level or zone filtered run is refused. For the zones in force period by period, see civil.safetyZoneSeries. See site-safety-zones.
+Site safety zones for a worker or equipment tracking system: every zone, space or slab marked with the value `site_safety.zone` (restricted, hazard, muster or level_boundary; civil.markSafetyZone), with its outlines in model millimetres, its level, its floor range (a zone outline's own bottom and top, otherwise the level's floor up to the next storey level, null when there is none) and its time window (`site_safety.from` / `site_safety.to`, ISO 8601, or the planned start and finish of the construction stage it follows, `site_safety.stage`, named in `stage`). A zone of spaces on several levels is one zone per level; every boundary slab on a level is one level boundary. `site` gives each centre and the floor range in the saved survey system and its unit; without a survey basis it is null and `basisProblem` says what to set. Marked elements that can't be read are named in `skipped`, never dropped. `include` and `levels` filter (omitted: all; an empty or unknown entry is refused). Write the file with documents.exportModel(ctx, { format: "site-zones-geojson", zones }): GeoJSON in the saved projected CRS (easting, northing; never WGS 84), muster points as points, refused without a survey basis; the file's `mutinybim` metadata names the model revision (no digest is embedded in the GeoJSON), and the host's export record carries the file's digest (`digest` as `sha384:<hex>`, alongside legacy `sha256` during transition). Reads every level, site, zone, space, room and slab, and construction stages when a zone follows one; a level or zone filtered run is refused. For the zones in force period by period, see civil.safetyZoneSeries. See site-safety-zones.
 
 ```ts
 safetyZones(ctx: ScriptContext, spec?: { include?: readonly ("restricted" | "hazard" | "muster" | "level_boundary")[]; levels?: readonly string[] }): SafetyZoneSet
@@ -896,6 +898,67 @@ export default defineScript({
     const after = documents.linkCad(ctx, { name: "survey-rev-b.dxf", format: "dxf", cadUnit: "m", host: { kind: "level", level }, vectors: { cadUnit: "m" as const, layers: [{ name: "SAN-1" }], segments: [], segments3d: [[1, 1, 3.39, 11, 1, 3.15, 0] as const], bounds: { minX: 1, minY: 1, maxX: 11, maxY: 1 } } });
     const r = civil.regradeToCadSurvey(ctx, { drawing: after, unit: "m", segment: run.segment(1), layer: "SAN-1", z: "invert" });
     ctx.report("SAN-1 re-graded", { hold: r.state === "regrade" ? r.hold : null, target: r.state === "regrade" ? r.targetInvertsMm : r.savedInvertsMm, graded: r.graded });
+  },
+});
+```
+
+</details>
+
+## civil.addCadSurveyPipe
+
+Adds one new straight site pipe from a single 3D line on a named layer in a linked CAD survey (`civil.cad_survey_new_pipe`, then `civil.add_cad_survey_pipe`). Copies size, material, service/system, level, and outside diameter from a named existing water, sanitary, or storm pipe (`templateSegment`) — never guessed. Converts `invert`, `centerline`, or `crown` heights to centreline endpoints using the template's outside diameter, records start and end inverts (`gravity.start_invert_mm` / `gravity.end_invert_mm`), and leaves both ends unconnected (never infers a connection from CAD). Supports an optional `offset`. Refuses in words missing or doubled layers, 2D lines, unstated units, zero-length lines, or a missing/non-site-pipe template. Preview it, then apply. See the cad-survey-add-join-pipe example.
+
+```ts
+addCadSurveyPipe(ctx: ScriptContext, spec: CivilCadSurveyNewPipeSpec): CivilCadSurveyNewPipe
+```
+
+Topics: civil, utility, survey, cad, dxf, revision, new pipe, add pipe, surveyed pipe, unconnected, template, water, sanitary, storm, invert, crown, centerline
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["run_segment", "mep_system", "drawing_underlay"] },
+  parameters: {},
+  run(ctx) {
+    const level = building.level(ctx, { name: "Survey datum", elevation: units.m(0) });
+    const existing = routes.along(ctx, { level, domain: "pipe", size: routes.pipe(units.in(8), "pvc"), system: { id: "site-water", kind: "civil.water", name: "Site Water" }, height: units.m(-1.2), points: [{ x: units.m(0), y: units.m(0) }, { x: units.m(10), y: units.m(0) }] });
+    const underlay = documents.linkCad(ctx, { name: "survey-rev-b.dxf", format: "dxf", cadUnit: "m", host: { kind: "level", level }, vectors: { cadUnit: "m" as const, layers: [{ name: "W-NEW" }], segments: [], segments3d: [[10, 0, -1.2, 20, 0, -1.2, 0] as const], bounds: { minX: 10, minY: 0, maxX: 20, maxY: 0 } } });
+    const added = civil.addCadSurveyPipe(ctx, { underlay, unit: "m", layer: "W-NEW", z: "centerline", templateSegment: existing.segment(1) });
+    ctx.report("New surveyed water pipe", { segmentId: added.segmentId, connected: added.connected, invertsMm: added.invertsMm });
+  },
+});
+```
+
+</details>
+
+## civil.joinCadSurveyPipe
+
+Joins one named open end of a surveyed site pipe to one named open end of an existing site pipe (`civil.cad_survey_join`, then `connect_runs`). Succeeds only when both ends are currently open (unconnected), both pipes share the same compatible service/system and matching pipe size, and the two ends already meet within `tolerance` (defaulting to the model's connector tolerance, never exceeding it) and face each other (collinear). Never auto-routes or jumps across a gap. Refuses in words whenever ends are already connected, do not meet, do not face each other, or mismatch in size or service. Preview it, then apply. See the cad-survey-add-join-pipe example.
+
+```ts
+joinCadSurveyPipe(ctx: ScriptContext, spec: CivilCadSurveyJoinSpec): CivilCadSurveyJoin
+```
+
+Topics: civil, utility, survey, cad, dxf, join pipe, connect pipe, open end, connect_runs, surveyed pipe, water, sanitary, storm, collinear
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["run_segment", "mep_system", "drawing_underlay"] },
+  parameters: {},
+  run(ctx) {
+    const level = building.level(ctx, { name: "Survey datum", elevation: units.m(0) });
+    const existing = routes.along(ctx, { level, domain: "pipe", size: routes.pipe(units.in(8), "pvc"), system: { id: "site-water", kind: "civil.water", name: "Site Water" }, height: units.m(-1.2), points: [{ x: units.m(0), y: units.m(0) }, { x: units.m(10), y: units.m(0) }] });
+    const underlay = documents.linkCad(ctx, { name: "survey-rev-b.dxf", format: "dxf", cadUnit: "m", host: { kind: "level", level }, vectors: { cadUnit: "m" as const, layers: [{ name: "W-NEW" }], segments: [], segments3d: [[10, 0, -1.2, 20, 0, -1.2, 0] as const], bounds: { minX: 10, minY: 0, maxX: 20, maxY: 0 } } });
+    const added = civil.addCadSurveyPipe(ctx, { underlay, unit: "m", layer: "W-NEW", z: "centerline", templateSegment: existing.segment(1) });
+    const joined = civil.joinCadSurveyPipe(ctx, { from: { segment: added.segmentId, end: "start" }, to: { segment: existing.segment(1), end: "end" } });
+    ctx.report("Joined surveyed pipe", { from: joined.from, to: joined.to, gapMm: joined.gapMm, connected: joined.connected });
   },
 });
 ```
@@ -2780,15 +2843,15 @@ export default defineScript({
 
 ## civil.yieldStudy
 
-Site yield study: the most gross floor area, net area, units and parking stalls a parcel's zoning envelope allows, step by step with each figure's source. The buildable footprint is the setback zone drawn inside the parcel; storeys fit under the height cap, each the footprint or the coverage cap if smaller, then FAR caps the total and the binding control is named. Every control is stated with its source and nothing is assumed: a missing input gives not_checked naming it, with no figures, and a control not marked verified gives not_checked with the figures. Imperial or metric. Writes nothing.
+Site yield study: the most gross floor area, net area, units and parking stalls a parcel's zoning envelope allows, step by step with each figure's source. The buildable footprint comes from either the setback zone drawn inside the parcel or derived parcel setbacks (envelope: { edges, setbacks }, via civil.zoningEnvelope), stating the footprint source explicitly. Storeys fit under the height cap with optional upper-storey stepBacks (fromStorey with inset, footprintFactor, or maxFootprint), reporting each storey's gross, net and binding control before FAR caps the total. Supply either one average unitSize or an explicit unitMix (name, area, share summing to 1.0, optional per-type parkingPerUnit) for per-type whole unit counts, weighted average unit size, residual net area and parking stalls. Every control is stated with its source and nothing is assumed: a missing input gives not_checked naming it with no figures, and an unverified control or setback gives not_checked with the figures. Imperial or metric. Writes nothing.
 
 ```ts
 yieldStudy(ctx: ScriptContext, parcelId: string, spec: CivilYieldStudySpec): CivilYieldStudy
 ```
 
-Topics: civil, site yield, yield study, zoning envelope, buildable area, development capacity, far, floor-area ratio, lot coverage, height cap, storeys, net to gross, efficiency, unit count, dwelling units, parking ratio, binding control, not checked
+Topics: civil, site yield, yield study, zoning envelope, buildable area, development capacity, far, floor-area ratio, lot coverage, height cap, storeys, step-backs, stepBacks, upper-storey footprint, podium tower, net to gross, efficiency, unit count, unit mix, unitMix, studio 1br 2br, weighted average unit size, residual area, dwelling units, parking ratio, per-type parking, derived setbacks, binding control, not checked
 
-Search phrases: site yield, how much can I build, maximum floor area, how many units fit, zoning envelope yield, far height coverage binding, development yield study
+Search phrases: site yield, how much can I build, maximum floor area, how many units fit, zoning envelope yield, far height coverage binding, development yield study, site yield with unit mix, studio 1br 2br unit mix yield, upper storey step-backs yield, yield study from derived setbacks
 
 <details><summary>Example script</summary>
 
@@ -2850,15 +2913,15 @@ export default defineScript({
 
 ## civil.placeYieldStudy
 
-Places a parcel's site yield study on a sheet as a live calculation block: the controls with their sources, every step, the binding control and the result, as civil.yieldStudy works them. The block stores the parcel and the stated controls and assumptions, never the figures, so each time the sheet draws or prints it works the study again on the model as it is: an edit to the parcel, its stored FAR or its setback zone, or an undo, shows on the sheet without editing the block. Same spec as civil.yieldStudy. Returns the block's id.
+Places a parcel's site yield study on a sheet as a live calculation block: the controls with their sources, every step, optional per-storey step-back breakdown and unit mix schedule, the binding control and the result, as civil.yieldStudy works them. The block stores the parcel and the stated controls and assumptions (including unitMix, stepBacks and derived envelope setbacks), never the figures, so each time the sheet draws or prints it works the study again on the model as it is: an edit to the parcel, its stored FAR or its setback zone, or an undo, shows on the sheet without editing the block. Same spec as civil.yieldStudy. Returns the block's id.
 
 ```ts
 placeYieldStudy(ctx: ScriptContext, sheet: string, at: { x: Measure; y: Measure }, parcelId: string, spec: CivilYieldStudySpec, options?: { id?: string; title?: string; textSize?: Measure }): string
 ```
 
-Topics: civil, site yield, yield study, live sheet, calculation block, sheet table, zoning envelope, far, C-118
+Topics: civil, site yield, yield study, live sheet, calculation block, sheet table, unit mix, step-backs, derived setbacks, zoning envelope, far, C-118
 
-Search phrases: put the yield study on a sheet, live yield table, site yield sheet
+Search phrases: put the yield study on a sheet, live yield table, site yield sheet, live unit mix yield block, step-back yield sheet
 
 <details><summary>Example script</summary>
 

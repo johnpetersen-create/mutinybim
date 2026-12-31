@@ -10,7 +10,10 @@ import {
 } from "@permitzip/bim-kernel";
 import { ROOM_CONSTRAINTS_FORM_KIND, roomConstraints } from "@permitzip/bim-pack-architecture";
 import { createShowcaseDemoModel, showcaseInUnits } from "../src/seed/showcase";
-import { ROOM_CONSTRAINTS_SHEET, ROOM_CONSTRAINTS_SPACE, ROOM_CONSTRAINTS_TABLE } from "../src/seed/showcase-room-constraints";
+import {
+  ROOM_CONSTRAINTS_SHEET, ROOM_CONSTRAINTS_SPACE, ROOM_CONSTRAINTS_TABLE,
+  ROOM_CONSTRAINTS_WASHROOM_SPACE, ROOM_CONSTRAINTS_WASHROOM_TABLE,
+} from "../src/seed/showcase-room-constraints";
 
 let model: ModelState;
 beforeAll(() => {
@@ -18,9 +21,9 @@ beforeAll(() => {
 }, 300_000);
 
 const print = (m: ModelState) => sceneToSvg(buildSheetSceneFor(m, ROOM_CONSTRAINTS_SHEET, { projectName: "Showcase" })).replace(/\u00a0/g, " ");
-const rows = (m: ModelState) => {
-  const view = m.elements[ROOM_CONSTRAINTS_TABLE];
-  if (view?.kind !== "view" || !view.props?.formSchedule) throw new Error("no A-1130 table");
+const rows = (m: ModelState, viewId = ROOM_CONSTRAINTS_TABLE) => {
+  const view = m.elements[viewId];
+  if (view?.kind !== "view" || !view.props?.formSchedule) throw new Error(`no A-1130 table ${viewId}`);
   return evaluateFormSchedule(m, view.props.formSchedule).grid.rows;
 };
 const actor = { id: "a1130-test", name: "Room constraints test", kind: "human" } as const;
@@ -39,6 +42,19 @@ describe("Showcase A-1130: room constraints for a layout", () => {
     const view = model.elements[ROOM_CONSTRAINTS_TABLE];
     // Live: the view stores the room and the template, never rows.
     expect(view?.kind === "view" && view.props?.formSchedule).toMatchObject({ kind: ROOM_CONSTRAINTS_FORM_KIND, elementId: ROOM_CONSTRAINTS_SPACE });
+    const washView = model.elements[ROOM_CONSTRAINTS_WASHROOM_TABLE];
+    expect(washView?.kind === "view" && washView.props?.formSchedule).toMatchObject({ kind: ROOM_CONSTRAINTS_FORM_KIND, elementId: ROOM_CONSTRAINTS_WASHROOM_SPACE });
+  });
+
+  it("reads 102 Restroom's door, high windows, fixtures and keep-clear zones live on A-1130", () => {
+    const r = roomConstraints(model, { spaceId: ROOM_CONSTRAINTS_WASHROOM_SPACE });
+    expect(r.doors.length).toBeGreaterThanOrEqual(1);
+    expect(r.windows.map((w) => w.mark)).toEqual(expect.arrayContaining(["W101", "W102"]));
+    expect(r.obstructions.some((o) => o.id === "wc-101")).toBe(true);
+    expect(r.obstructions.some((o) => o.id === "lav-101")).toBe(true);
+    const washTable = rows(model, ROOM_CONSTRAINTS_WASHROOM_TABLE).map((row) => row.join(" | "));
+    expect(washTable.some((line) => line.startsWith("WINDOW | W101"))).toBe(true);
+    expect(washTable.some((line) => line.startsWith("KEEP CLEAR | "))).toBe(true);
   });
 
   it("reads 104's doors, windows, keep-clear zones and what stands on its floor", () => {

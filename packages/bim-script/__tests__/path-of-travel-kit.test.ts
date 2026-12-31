@@ -237,6 +237,129 @@ describe("building.pathOfTravel", () => {
     });
     await expect(run(model, partial)).rejects.toThrow(/reads: \{ all: true \}/);
   });
+
+  it("narrows a corridor when doorLeaves is open or names a door, keeps default closed, passes through open doorways, and flags unreadable swings in unread", async () => {
+    const script = defineScript({
+      kind: "layout", reads: { all: true }, parameters: {},
+      run(ctx) {
+        const level = building.level(ctx, { name: "Level 1", elevation: mm(0) });
+        // 12 m by 1.8 m corridor (inner faces at y = 75 and y = 1725 -> 1650 mm clear).
+        const south = building.wall(ctx, { level, from: at(0, 0), to: at(12000, 0), thickness: mm(150), height: mm(3000) });
+        const north = building.wall(ctx, { level, from: at(0, 1800), to: at(12000, 1800), thickness: mm(150), height: mm(3000) });
+        building.wall(ctx, { level, from: at(0, 0), to: at(0, 1800), thickness: mm(150), height: mm(3000) });
+        const east = building.wall(ctx, { level, from: at(12000, 0), to: at(12000, 1800), thickness: mm(150), height: mm(3000) });
+        // D203 swings south (-1) into the corridor; D204 is farther east, swinging north (+1) away from the corridor;
+        // D105 is the exit door at the east end swinging inward (+1, west).
+        const d203 = building.door(ctx, { wall: north, along: mm(4543), width: mm(914), height: mm(2134), mark: "D203", side: -1 });
+        building.door(ctx, { wall: north, along: mm(8000), width: mm(914), height: mm(2134), mark: "D204", side: 1 });
+        building.door(ctx, { wall: east, along: mm(900), width: mm(914), height: mm(2134), mark: "D105", side: 1 });
+        const spec = { level, from: [{ at: at(700, 900), label: "West" }], to: ["D105"], width: mm(760), doorWidth: mm(760) };
+        ctx.report("closed", building.pathOfTravel(ctx, spec));
+        ctx.report("openAll", building.pathOfTravel(ctx, { ...spec, doorLeaves: "open" }));
+        ctx.report("byMark", building.pathOfTravel(ctx, { ...spec, doorLeaves: ["D203"] }));
+        ctx.report("byId", building.pathOfTravel(ctx, { ...spec, doorLeaves: [d203] }));
+        ctx.report("otherOnly", building.pathOfTravel(ctx, { ...spec, doorLeaves: ["D204"] }));
+        // Walking straight through open door D203 from the latch side of the corridor to north of it succeeds cleanly.
+        ctx.report("throughOpen", building.pathOfTravel(ctx, {
+          level, from: [{ at: at(7000, 900), label: "Corridor" }], to: [{ at: at(4543, 2600), label: "Room" }],
+          width: units.in(36), doorWidth: units.in(32), doorLeaves: "open",
+        }));
+        // A 36 in. body cannot squeeze past D203's open leaf (826 mm < 915 mm), even though closed is clear.
+        ctx.report("tooNarrow", building.pathOfTravel(ctx, {
+          level, from: [{ at: at(700, 900), label: "West" }], to: ["D105"],
+          width: units.in(36), doorWidth: units.in(32), doorLeaves: "open",
+        }));
+        // Mark the corridor south wall id for assertion.
+        ctx.report("southId", south);
+      },
+    });
+    const out = await run(empty(), script);
+    const closed = report<PathOfTravelResult>(out, "closed");
+    const openAll = report<PathOfTravelResult>(out, "openAll");
+    const byMark = report<PathOfTravelResult>(out, "byMark");
+    const byId = report<PathOfTravelResult>(out, "byId");
+    const otherOnly = report<PathOfTravelResult>(out, "otherOnly");
+    const throughOpen = report<PathOfTravelResult>(out, "throughOpen");
+    const tooNarrow = report<PathOfTravelResult>(out, "tooNarrow");
+
+    // Default closed leaves corridor at full 1650 mm clear width.
+    expect(closed.unread).toEqual([]);
+    expect(closed.routes[0]).toMatchObject({ status: "reached", clear: true, to: "D105", through: ["D105"] });
+    expect(measureIn(closed.routes[0]!.narrowest!.width, "mm")).toBeCloseTo(1650, 3);
+
+    // Open all / by mark / by id: D203 leaf projects 824 mm into the 1650 mm corridor -> ~826 mm clear (slightly more across a diagonal deflection), named D203 (open leaf).
+    for (const res of [openAll, byMark, byId]) {
+      expect(res.unread).toEqual([]);
+      expect(res.obstructedDoors).toEqual([]);
+      expect(res.routes[0]).toMatchObject({ status: "reached", clear: true, to: "D105", through: ["D105"] });
+      const w = measureIn(res.routes[0]!.narrowest!.width, "mm");
+      expect(w).toBeGreaterThanOrEqual(825);
+      expect(w).toBeLessThan(850);
+      expect(res.routes[0]!.narrowest!.between).toContain("D203 (open leaf)");
+    }
+
+    // Opening only D204 (which swings away from the corridor) leaves the corridor un-narrowed.
+    expect(measureIn(otherOnly.routes[0]!.narrowest!.width, "mm")).toBeCloseTo(1650, 3);
+
+    // Passing through open door D203 succeeds cleanly without colliding with its own open leaf.
+    expect(throughOpen.routes[0]).toMatchObject({ status: "reached", clear: true, through: ["D203"] });
+
+    // A 36 in. body (915 mm) cannot pass the 826 mm gap left by D203's open leaf.
+    expect(tooNarrow.routes[0]).toMatchObject({ status: "not_found", clear: false });
+
+    // Double door: both leaves project at 90° open.
+    const doubleScript = defineScript({
+      kind: "layout", reads: { all: true }, parameters: {},
+      run(ctx) {
+        const level = building.level(ctx, { name: "Level 1", elevation: mm(0) });
+        building.wall(ctx, { level, from: at(0, 0), to: at(10000, 0), thickness: mm(150), height: mm(3000) });
+        const north = building.wall(ctx, { level, from: at(0, 1800), to: at(10000, 1800), thickness: mm(150), height: mm(3000) });
+        building.door(ctx, { wall: north, along: mm(5000), width: mm(1828), height: mm(2134), mark: "D-DBL", operation: "double_swing", side: -1 });
+        ctx.report("dbl", building.pathOfTravel(ctx, {
+          level, from: [{ at: at(700, 900) }], to: [{ at: at(9300, 900) }], width: mm(700), doorLeaves: "open",
+        }));
+      },
+    });
+    const dbl = report<PathOfTravelResult>(await run(empty(), doubleScript), "dbl");
+    // Double door clearW = 1828 - 90 = 1738 -> each leaf = 869 mm -> remaining corridor = 1650 - 869 = 781 mm.
+    expect(dbl.routes[0]).toMatchObject({ status: "reached", clear: true });
+    const dblW = measureIn(dbl.routes[0]!.narrowest!.width, "mm");
+    expect(dblW).toBeGreaterThanOrEqual(780);
+    expect(dblW).toBeLessThan(810);
+    expect(dbl.routes[0]!.narrowest!.between).toContain("D-DBL (open leaf)");
+
+    // Unreadable swing (USERDEFINED operation) is listed in unread (never guessed) and keeps clear: false.
+    const unreadScript = defineScript({
+      kind: "layout", reads: { all: true }, parameters: {},
+      run(ctx) {
+        const level = building.level(ctx, { name: "Level 1", elevation: mm(0) });
+        const wall = building.wall(ctx, { level, from: at(0, 1800), to: at(8000, 1800), thickness: mm(150), height: mm(3000) });
+        const mystery = building.door(ctx, { wall, along: mm(4000), width: mm(914), height: mm(2134), mark: "D-MYSTERY" });
+        ctx.edit({ type: "set_element_values", elementIds: [mystery], values: { "architecture.door_operation": "USERDEFINED" } });
+        ctx.report("mysteryId", mystery);
+        ctx.report("res", building.pathOfTravel(ctx, {
+          level, from: [{ at: at(700, 900) }], to: [{ at: at(7300, 900) }], width: mm(700), doorLeaves: "open",
+          area: { min: at(0, 0), max: at(8000, 2400) },
+        }));
+      },
+    });
+    const unreadOut = await run(empty(), unreadScript);
+    const mysteryId = report<string>(unreadOut, "mysteryId");
+    const unreadRes = report<PathOfTravelResult>(unreadOut, "res");
+    expect(unreadRes.unread).toContain(mysteryId);
+    expect(unreadRes.routes[0]).toMatchObject({ status: "reached", clear: false });
+
+    // Unknown door ref or invalid doorLeaves option is refused.
+    const badLeaves = (doorLeaves: unknown) => defineScript({
+      kind: "layout", reads: { all: true }, parameters: {},
+      run(ctx) {
+        const level = room(ctx);
+        building.pathOfTravel(ctx, { level, from: [{ at: at(1000, 1000) }], to: ["D1"], width: mm(600), doorLeaves } as never);
+      },
+    });
+    await expect(run(empty(), badLeaves(["NO-DOOR"]))).rejects.toThrow('doorLeaves: no door "NO-DOOR"');
+    await expect(run(empty(), badLeaves("ajar"))).rejects.toThrow("doorLeaves must be");
+  }, 180_000);
 });
 
 

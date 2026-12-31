@@ -9,7 +9,19 @@ export { checkOpenSpaceBoundaries, type OpenSpaceBoundariesSpec, type OpenSpaceB
 export { sprinkleredDecision, sprinkleredEvidence, type SprinklerEvidenceState, type SprinkleredReport, type SprinkleredSpec } from "./sprinklered";
 export { evaluateExitWidth, type ExitMeasurement, type ExitWidthSpec, type ExitWidthRow, type ExitWidthReport } from "./exit-width";
 export { checkInsulationPenetration, checkInsulationFit, type InsulationPenetrationSpec, type InsulationPenetrationResult, type InsulationFitSpec, type InsulationFitResult } from "./insulation";
-export { checkStairArrival, type StairArrivalResult } from "./stair-arrival";
+export {
+  checkStairArrival,
+  checkStairContinuity,
+  checkStairEnd,
+  type StairArrivalResult,
+  type StairContinuityOptions,
+  type StairContinuityResult,
+  type StairEnd,
+  type StairEndCause,
+  type StairEndOptions,
+  type StairEndResult,
+  type StairEndStatus,
+} from "./stair-arrival";
 export { STAIR_ARRIVAL_RULE } from "./stair-arrival-rule";
 export { planEaveDrain, type EaveDrainSpec, type EaveDrainResult } from "./eave-drain";
 export { INSULATION_THICKNESS, RAFTER_INSULATION_KIND } from "./rafter-insulation";
@@ -28,6 +40,7 @@ export {
   type RafterInsulationBaysPreview,
 } from "./rafter-insulation-bays";
 export { DOOR_CLEARANCE_RULE, DOOR_CLEARANCE_RULES, DOOR_LANDING_SIDE_RULE, EXTERIOR_DOOR_LANDING_RULE, DOOR_LANDING_BASES, doorLandingOf, recordedLandingBasis, type DoorLandingBasis } from "./door-clearance-rule";
+export { DOOR_OPEN_OBSTACLE } from "./door-open-obstacles";
 export { CONSTRUCTABILITY_SHEET, CONSTRUCTABILITY_SHEET_ID, constructabilitySheetSpec } from "./constructability-sheet";
 export { TRIM_STOCK_SHEET, TRIM_STOCK_SHEET_ID, trimStockSheetSpec } from "./trim-stock-sheet";
 export { CURTAIN_WALL_PANELS_SHEET, CURTAIN_WALL_PANELS_SHEET_ID, curtainWallPanelSheetSpec } from "./curtain-wall-panel-sheet";

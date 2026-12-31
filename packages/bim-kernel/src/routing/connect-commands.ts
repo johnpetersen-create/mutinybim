@@ -25,7 +25,7 @@ import type { RunPoint, RunSegment, RunSize } from "./types";
 import { branchClearance, runLabel } from "./validate";
 import { systemKindLabelOf } from "./system-label";
 import { uprightPaths } from "./facing-verticals";
-import { heightFrameOf, portInfoIn } from "./levels-across";
+import { heightFrameOf, portInfoIn, runOnLevel } from "./levels-across";
 import { routingCommandSchemas } from "./commands";
 import { joinSegmentsAtCorner } from "./trim-align-commands";
 import { ELEMENT_ID_MAX_LENGTH } from "../ids";
@@ -616,7 +616,8 @@ function stretchToSide(model: ModelState, cmd: Extract<ConnectCommand, { type: "
   if (!info) refuse("element_not_found", "That end isn't on a duct or pipe");
   if (info.link) refuse("already_exists", "That end is already connected");
   const piece = segment(model, cmd.from.elementId, "The dragged end");
-  const trunk = segment(model, cmd.onto, "What it was dragged onto");
+  // The trunk may be on another level: its heights here are measured from the dragged end's.
+  const trunk = runOnLevel(model.elements, segment(model, cmd.onto, "What it was dragged onto"), piece.levelId);
   if (trunk.id === piece.id) refuse("invalid_value", "A run can't tap into itself");
   // A sloped pipe (a drain at its fall) takes a branch on its side at its height where the branch meets it.
   const sloped = Math.abs(trunk.start.z - trunk.end.z) > 1;

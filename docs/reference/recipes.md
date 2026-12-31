@@ -544,6 +544,18 @@ Turn the model's floor areas, dwelling units and parking stalls into development
 
 Uses: `cost.proForma`, `building.floor`, `building.room`, `schedule.addStage`, `documents.sheet`
 
+## Monthly development cash flow and IRR
+
+Task: cash flow
+
+Project monthly development outlays, lease-up NOI, exit sale proceeds, peak cash needed, equity multiple and unlevered annualized IRR from the model's construction stage planned dates and private script assumptions.
+
+1. Give each floor its use tag (building.floor occupancy, stored as struct.occupancy) and assign elements to construction stages with plannedStart and plannedFinish dates (schedule.addStage).
+2. Call cost.cashFlow(ctx, { currency, uses, capRate, vacancy, opex, softCostShare, land, timing: { landMonth, leaseUpMonths, holdMonthsAfterBuild, sellingCostShare, stageDates? } }) with reads: { all: true }.
+3. Inspect report.status and report.unscheduledStages (any stage with cost lacking planned dates is named rather than guessed), then read report.months and report.summary (totalCost, totalIncome, netSaleProceeds, totalProfit, peakCashNeeded, equityMultiple, annualIrr and irrReason). Nothing about money is written to the model.
+
+Uses: `cost.cashFlow`, `schedule.addStage`, `building.floor`
+
 ## IFC export
 
 Task: ifc export
@@ -1004,29 +1016,56 @@ Uses: `building.pathOfTravel`, `building.furniture`, `documents.planView`, `draf
 
 Task: room layout
 
-Lay out furniture or fixtures in a room for a person to approve: read the room's constraints, place round them, then check your own result and report it in the preview.
+Lay out furniture or fixtures in a room for a person to approve: read the room's constraints, place round them, then run every post-layout check and report pass/fail in the preview.
 
 1. Declare reads: { all: true }. Take the room the person named or selected (a space's id or number).
 2. Run building.roomConstraints(ctx, { space }) and place nothing in an obstruction or a keepOut zone (door swings, door clear paths, part clearances).
 3. Place with building.furniture (generic boxes) or the parts the person chose.
-4. Check the result: building.pathOfTravel from every seat to room.doors, building.roomConstraints again (no new id in any keepOut standing), checks.doorClearance on the level.
-5. Report each check with ctx.report, so the preview says, for example, that every desk has a 36 in. route to an exit. Then bim_check_output, bim_run_script, and bim_apply_output only after the person approves.
+4. Run post-layout checks: building.roomConstraints again (no new id in any keepOut standing and every part_clearance empty), building.pathOfTravel from every seat to room.doors, checks.doorClearance on the level, and checks.clashes on the level (hard, clearance, placement).
+5. Report each check with ctx.report, so the preview says, for example, that every desk has a 36 in. route to an exit and zero clashes. Then bim_check_output, bim_run_script, and bim_apply_output only after the person approves.
 
-Uses: `building.roomConstraints`, `building.furniture`, `building.pathOfTravel`, `checks.doorClearance`
+Uses: `building.roomConstraints`, `building.furniture`, `building.pathOfTravel`, `checks.doorClearance`, `checks.clashes`
 
 ## Suggest a washroom fixture layout as a script
 
 Task: washroom layout
 
-Put plumbing fixtures in a washroom for a person to approve: read the room's constraints, place each fixture with its side spacing and clear floor clear of them, then check that every clear floor is empty and reachable.
+Put plumbing fixtures in a washroom for a person to approve: read the room's constraints, place each fixture with its side spacing and clear floor clear of them, then check that every clear floor is empty, clash-free and reachable.
 
 1. Declare reads: { all: true }. Take the room the person named or selected, and the wall the fixtures go on.
 2. Run building.roomConstraints(ctx, { space }). For each fixture, test a box round it: its side spacing (15 in. from its centre each side) and its clear floor in front. Skip any spot where that box meets an obstruction or a keepOut zone.
 3. Place the fixtures with equipment.place and the person's types, or the built-in starter fixtures (builtin:plumbing-wc-flushometer@1, builtin:plumbing-lavatory@1), which carry their clear floor as a part clearance.
-4. Check the result: building.roomConstraints again (no fixture id in a door's keepOut standing, and nothing standing in any fixture's part_clearance zone), building.pathOfTravel from the front of every clear floor to room.doors, checks.doorClearance on the level.
+4. Run post-layout checks: building.roomConstraints again (no fixture id in a door's keepOut standing, and nothing standing in any fixture's part_clearance zone), building.pathOfTravel from the front of every clear floor to room.doors, checks.doorClearance and checks.clashes on the level.
 5. Report each check with ctx.report, so the preview says every fixture keeps its clear floor and reaches the door. Then bim_check_output, bim_run_script, and bim_apply_output only after the person approves.
 
-Uses: `building.roomConstraints`, `equipment.place`, `building.pathOfTravel`, `checks.doorClearance`
+Uses: `building.roomConstraints`, `equipment.place`, `building.pathOfTravel`, `checks.doorClearance`, `checks.clashes`
+
+## Suggest a plant room layout as a script
+
+Task: plant room layout
+
+Lay out mechanical equipment in a plant room for a person to approve: read room constraints, place units with service and headroom clearances, verify plan fit and equipment removal with documents.technicalRoomFit, and run post-layout checks.
+
+1. Declare reads: { all: true }. Read the plant room with building.roomConstraints(ctx, { space }) to locate door swings, door clear paths and columns.
+2. Place mechanical equipment (equipment.place) keeping each unit's footprint, inlet and service clearance inside the room and clear of obstructions and keepOut zones.
+3. Run documents.technicalRoomFit on the placed equipment (inletIds, clearanceIds such as service and headroom, and a removal path through the service door) comparing the laid-out room against a tight baseline region.
+4. Run post-layout checks: building.roomConstraints again (door keepOut and every equipment part_clearance empty), checks.clashes on the level, building.pathOfTravel from each service front to room.doors, and checks.doorClearance.
+5. Report pass/fail for every check with ctx.report, then preview with bim_run_script and land with bim_apply_output only after approval.
+
+Uses: `building.roomConstraints`, `equipment.place`, `documents.technicalRoomFit`, `checks.clashes`, `building.pathOfTravel`, `checks.doorClearance`
+
+## Compare two layout options side by side
+
+Task: compare layouts
+
+Evaluate two layout parameter sets (such as standard vs generous spacing) and model options on one revision with checks.compareOptions and documents.measureDesignOption, reporting every metric separately with no blended score.
+
+1. Declare reads: { all: true }. Read building.roomConstraints(ctx, { space }) once so both layout parameter sets are tested against the same doors, obstructions and keepOut zones.
+2. Compute station counts, aisle widths and floor footprint per parameter set without inventing a blended score; place the chosen parameter set and verify it with building.pathOfTravel, building.roomConstraints, checks.doorClearance and checks.clashes.
+3. Check space-program areas with documents.measureDesignOption and compare ScenarioOverlay alternatives on energy, quantities and first cost with checks.compareOptions (ranked per metric, with explicit notCompared reasons).
+4. Report all tables via ctx.report so the person sees every trade-off before approving a layout.
+
+Uses: `building.roomConstraints`, `building.pathOfTravel`, `checks.compareOptions`, `documents.measureDesignOption`, `checks.clashes`, `checks.doorClearance`
 
 ## A chart on a sheet
 

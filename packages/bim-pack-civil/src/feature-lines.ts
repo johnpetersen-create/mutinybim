@@ -1,6 +1,8 @@
 import { z } from "zod";
 import {
   asElementId,
+  canonicalJson,
+  copyPlainData,
   draftElements,
   finish,
   guard,
@@ -14,6 +16,7 @@ import {
   type StoredAddOnElement,
   type ElementId,
   type ElementKindItem,
+  type KindMoveObstacleFace,
   type ExecuteResult,
   type ModelState,
   type PackCommand,
@@ -937,6 +940,42 @@ function featureLinePlanGraphics(
   ];
 }
 
+/** What any saved element carries about itself, none of it a shape. */
+const RECORD_FIELDS: ReadonlySet<string> = new Set(["id", "kind", "version", "authoredRev", "partition", "groupId", "phaseCreated", "phaseDemolished", "sourceNotice", "classId", "levelId"]);
+const isLabel = (value: unknown): boolean => value === undefined || value === null || typeof value === "string" || typeof value === "number";
+function isPartition(value: unknown): boolean {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+  const keys = Object.keys(value);
+  return keys.length === 3 && ["level", "zone", "discipline"].every(key => Object.hasOwn(value, key) && typeof Reflect.get(value, key) === "string");
+}
+/** Whether `line` holds everything stored on `el`, down to its points. Anything left over may be a size this app can't read. */
+function readsWhole(el: object, line: object): boolean {
+  const read = new Map<string, unknown>(Object.entries(line));
+  return Object.entries(el).every(([key, stored]: [string, unknown]) => {
+    if (key === "partition") return isPartition(stored);
+    if (key === "authoredRev") return stored !== null && typeof stored === "object" && !Array.isArray(stored) && Object.values(stored).every(Number.isFinite);
+    if (RECORD_FIELDS.has(key)) return isLabel(stored);
+    return read.has(key) && canonicalJson(stored) === canonicalJson(read.get(key));
+  });
+}
+
+/** A truck path is drawn to study a drive: nothing stands there. Every other line may follow a fence, a curb or the ground, and stays in the way. */
+const featureLineMoveObstacle: KindMoveObstacleFace = (el) => {
+  // Keep one plain-data snapshot without invoking a point's getter or serializer.
+  // A legacy open line may explicitly omit closed with undefined.
+  let stored: object;
+  try {
+    stored = copyPlainData(el as object & { readonly closed?: unknown }, () => { throw new TypeError("Truck path is not plain data."); }, undefined, "closed");
+  } catch {
+    return null;
+  }
+  const decoded = decodeFeatureLineRecord(stored);
+  if (!decoded.ok || decoded.featureLine.role !== "swept_path") return null;
+  const classId = "classId" in stored ? stored.classId : undefined;
+  if ((classId !== undefined && classId !== FEATURE_LINE_KIND) || !readsWhole(stored, decoded.featureLine)) return null;
+  return { mode: "reference", reason: "truck-path-is-a-drawn-study-line" };
+};
+
 /** Element kind registration row for `civil.feature_line`. */
 export const FEATURE_LINE_KIND_ROW: ElementKindItem = {
   kind: FEATURE_LINE_KIND,
@@ -990,6 +1029,7 @@ export const FEATURE_LINE_KIND_ROW: ElementKindItem = {
     return a && b ? { form: "segment", a, b, halfWidthMm: 250 } : null;
   },
   planGraphics: (el, ctx) => featureLinePlanGraphics(el, ctx.elements, ctx.discipline, ctx.lookingUp),
+  moveObstacle: featureLineMoveObstacle,
 };
 
 const featureLineVertexSchema = z

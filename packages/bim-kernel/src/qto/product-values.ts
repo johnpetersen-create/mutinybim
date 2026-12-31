@@ -7,9 +7,22 @@ export const LEAD_TIME_WEEKS_PARAM = "lead_time_weeks";
 export const LEAD_TIME_SOURCE_PARAM = "lead_time_source";
 /** How far along the lead time is: a value basis rung id (`selected`, `submitted`…). Optional. */
 export const LEAD_TIME_BASIS_PARAM = "lead_time_basis";
+/** Explicit product selection state (`allowance` or absent/generic; `selected` comes from naming a manufacturer). */
+export const PRODUCT_SELECTION_STATE_PARAM = "product_selection_state";
 
-/** What a type with no manufacturer reads in a bill of materials and its schedule. */
+/** Every product selection state a bill or timeline reports. */
+export const PRODUCT_SELECTION_STATES = ["selected", "allowance", "generic"] as const;
+export type ProductSelectionState = (typeof PRODUCT_SELECTION_STATES)[number];
+
+/** Explicit product selection state a person can store without naming a manufacturer. */
+export interface ProductSelectionInput {
+  readonly state: "allowance" | "generic";
+}
+
+/** What a type or system with no manufacturer reads in a bill of materials and its schedule. */
 export const GENERIC_NOT_SELECTED = "Generic, not selected";
+/** What a type or system marked as an allowance reads in a bill of materials and its schedule. */
+export const ALLOWANCE_NOT_SELECTED = "Allowance, not selected";
 
 /** The longest lead time a type takes: ten years, in weeks. */
 export const LEAD_TIME_MAX_WEEKS = 520;
@@ -23,6 +36,24 @@ export function leadValueProblem(weeks: unknown, source: unknown): string | null
   return null;
 }
 
+/** Check an explicit product selection state before it is stored. Returns the reason it is refused, or null. */
+export function productSelectionProblem(state: unknown): string | null {
+  if (state === "allowance" || state === "generic") return null;
+  return `selection state must be "allowance" or "generic" (got ${JSON.stringify(state)})`;
+}
+
+/** Full product text (`manufacturer model`, "Allowance, not selected", or "Generic, not selected"). Never blank. */
+export function productDisplayLabel(manufacturer: string | null, model: string | null, selectionState: ProductSelectionState): string {
+  if (manufacturer !== null) return [manufacturer, model].filter(Boolean).join(" ");
+  return selectionState === "allowance" ? ALLOWANCE_NOT_SELECTED : GENERIC_NOT_SELECTED;
+}
+
+/** Schedule PRODUCT cell text (`manufacturer`, "Allowance, not selected", or "Generic, not selected"). */
+export function productSummaryLabel(manufacturer: string | null, selectionState: ProductSelectionState): string {
+  if (manufacturer !== null) return manufacturer;
+  return selectionState === "allowance" ? ALLOWANCE_NOT_SELECTED : GENERIC_NOT_SELECTED;
+}
+
 const text = (value: unknown) => typeof value === "string" && value.trim() ? value.trim() : null;
 
 /** Shared product facts for the bill and live fields, including types created before lead times existed. */
@@ -30,12 +61,40 @@ export function productValues(values: PartTypeDefinition["typeValues"]) {
   const manufacturer = text(values.manufacturer);
   const plain = text(values.model);
   const model = text(values.model_number) ?? (plain?.toLowerCase() === "generic" ? null : plain);
+  const rawState = text(values[PRODUCT_SELECTION_STATE_PARAM])?.toLowerCase() ?? null;
+  let selectionState: ProductSelectionState;
+  let stateProblem: string | null = null;
+  if (manufacturer !== null) {
+    selectionState = "selected";
+    if (rawState === "allowance") {
+      stateProblem = "marked as an allowance while also naming a manufacturer; using the manufacturer";
+    }
+  } else if (rawState === "allowance") {
+    selectionState = "allowance";
+  } else {
+    selectionState = "generic";
+    if (rawState !== null && rawState !== "generic") {
+      stateProblem = rawState === "selected"
+        ? "marked as selected without a manufacturer, so it reads as generic"
+        : `selection state "${rawState}" isn't recognised; use "allowance" or "generic"`;
+    }
+  }
   const raw = values[LEAD_TIME_WEEKS_PARAM];
   const source = text(values[LEAD_TIME_SOURCE_PARAM]);
   const problem = raw == null ? null : source === null
     ? `its lead time of ${raw} weeks has no source, so it isn't used`
     : leadValueProblem(raw, source);
-  return { manufacturer, model, source, weeks: typeof raw === "number" && !problem ? raw : null, problem };
+  return {
+    manufacturer,
+    model,
+    selectionState,
+    product: productDisplayLabel(manufacturer, model, selectionState),
+    productSummary: productSummaryLabel(manufacturer, selectionState),
+    source,
+    weeks: typeof raw === "number" && !problem ? raw : null,
+    problem,
+    stateProblem,
+  };
 }
 
 /** A lead time to store on a part type or a run's system. */

@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useMemo } from 'react'
-import { installStatusFilter, isPlannedDate, type InstallFilterClass, type ModelState } from '@permitzip/bim-kernel'
+import { INSTALL_STATUS_HATCHES, installStatusFilter, isPlannedDate, type InstallFilterClass, type ModelState, type ViewInstallStatusFilter } from '@permitzip/bim-kernel'
 import type { ElementTint } from '@permitzip/bim-viewer-3d'
 import { Alert, AlertDescription, Button, Card, Field, Input, Label, useMutinyTheme, type MutinyViewerColors } from '@permitzip/bim-ui'
 
@@ -34,6 +34,10 @@ export interface InstallStatusFilterBarProps {
   /** Lay these colours over the live model; null clears them. */
   readonly onTints: (tints: readonly ElementTint[] | null) => void
   readonly onClose: () => void
+  /** Optional open saved view that can store this filter via `set_view_properties`. */
+  readonly savedView?: { readonly id: string; readonly name: string; readonly filter: ViewInstallStatusFilter | null } | null
+  readonly canSaveToView?: boolean
+  readonly onSaveToView?: (filter: ViewInstallStatusFilter | null) => void
 }
 
 /**
@@ -41,10 +45,10 @@ export interface InstallStatusFilterBarProps {
  * status colours on a day, from what site recorded (`set_install_status`)
  * against the 4D plan. The same read as `schedule.installStatusFilter`.
  * Only elements in a construction stage or with a record are coloured; the
- * rest keep their own look. On screen only: it changes nothing in the model,
- * and drawings do not follow it.
+ * rest keep their own look. When viewing a saved view, the filter can also be
+ * saved to the view so drawings print monochrome hatches by status.
  */
-export function InstallStatusFilterBar({ model, on, onDate, rightInset, onTints, onClose }: InstallStatusFilterBarProps) {
+export function InstallStatusFilterBar({ model, on, onDate, rightInset, onTints, onClose, savedView, canSaveToView, onSaveToView }: InstallStatusFilterBarProps) {
   const theme = useMutinyTheme()
   const valid = isPlannedDate(on)
   const filter = useMemo(() => (valid ? installStatusFilter(model.elements, on) : null), [model.elements, on, valid])
@@ -63,6 +67,26 @@ export function InstallStatusFilterBar({ model, on, onDate, rightInset, onTints,
             <Label htmlFor="install-status-filter-date">Installed as of</Label>
             <Input id="install-status-filter-date" type="date" className="h-8 w-40" value={on} aria-invalid={!valid} onChange={(event) => onDate(event.target.value)} />
           </Field>
+          {savedView && canSaveToView && onSaveToView && valid && (
+            <Button
+              size="sm"
+              variant="outline"
+              data-testid="install-status-filter-save-view"
+              onClick={() => onSaveToView({ ...(savedView.filter ?? {}), on, hatch: savedView.filter?.hatch !== false })}
+            >
+              {savedView.filter ? 'Update saved view' : 'Save to view'}
+            </Button>
+          )}
+          {savedView?.filter && canSaveToView && onSaveToView && (
+            <Button
+              size="sm"
+              variant="ghost"
+              data-testid="install-status-filter-clear-view"
+              onClick={() => onSaveToView(null)}
+            >
+              Clear from view
+            </Button>
+          )}
           <Button size="sm" variant="ghost" className="ml-auto" onClick={onClose} data-testid="install-status-filter-close">
             Close
           </Button>
@@ -76,7 +100,12 @@ export function InstallStatusFilterBar({ model, on, onDate, rightInset, onTints,
         ) : filter && (
           <ul className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs" aria-live="polite" data-testid="install-status-filter-legend">
             {filter.groups.filter((g) => g.elementIds.length > 0 || g.status !== 'unreadable').map((g) => (
-              <li key={g.status} className="flex items-center gap-1.5" data-testid={`install-status-filter-${g.status}`}>
+              <li
+                key={g.status}
+                className="flex items-center gap-1.5"
+                data-testid={`install-status-filter-${g.status}`}
+                title={`Print hatch: ${INSTALL_STATUS_HATCHES[g.status].label}`}
+              >
                 <span aria-hidden className="inline-block size-3 rounded-sm border border-(--mutiny-control-border)" style={{ background: installFilterSwatch(g.status) }} />
                 <span>{g.label}</span>
                 <span className="tabular-nums text-(--mutiny-muted)">{g.elementIds.length}</span>
@@ -85,7 +114,7 @@ export function InstallStatusFilterBar({ model, on, onDate, rightInset, onTints,
           </ul>
         )}
         <p className="text-xs text-(--mutiny-muted)">
-          Recorded status on the day, against the 4D plan. Late means its stage was due done with no install. Other elements keep their own look. On screen only; drawings and the model do not change.
+          Recorded status on the day, against the 4D plan. Late means its stage was due done with no install. Other elements keep their own look. {savedView ? 'Save to view to keep this filter and print monochrome hatches on drawings.' : 'On screen only; save an installed-status filter on a view to print monochrome hatches on drawings.'}
         </p>
       </Card>
     </div>

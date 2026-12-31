@@ -50,7 +50,8 @@ it("turns on both supports until the upper shoe reaches the post", async () => {
 }, 120_000);
 
 it("finds what each one meets, where the sheet and the arithmetic say", async () => {
-  const [drive, swing, turn, parked] = await answers(freshShowcase());
+  const [drive, swing, turn, route, parked] = await answers(freshShowcase());
+  expect(route).toMatchObject({ id: "fl-swept-fire", grade: "reference", reason: "truck-path-is-a-drawn-study-line", unresolved: false });
   // Native saved-pose circle extrusions on G-441: the far assembly can
   // be excluded, but its outer bound can never witness contact.
   expect(parked).toMatchObject({ part: "PLAY-1", grade: "outer",

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import Footprints from 'lucide-react/icons/footprints'
 import { toast } from 'sonner'
 import type { UnitSystem } from '@permitzip/bim-kernel'
+import { dialogOwnsWalkKey } from '@permitzip/bim-viewer-3d/walk-keys'
 import type { ModelViewer3D, WalkDriving } from '@permitzip/bim-viewer-3d'
 import { clientOnly } from '../../client-only'
 import { Button, cn } from '@permitzip/bim-ui'
@@ -106,6 +107,7 @@ function OnFoot({ viewer, edit, hint, walk: { me, view } }: Pick<Props, 'walk'> 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.defaultPrevented || typingInField(e.target)) return
+      if (dialogOwnsWalkKey(e)) return
       e.preventDefault()
       e.stopImmediatePropagation()
       viewer.setGameWalk(false)

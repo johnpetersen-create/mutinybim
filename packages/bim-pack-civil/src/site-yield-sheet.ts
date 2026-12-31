@@ -1,18 +1,20 @@
 import { elementsOfKind, unitSystemOf, type ModelState, type Zone } from "@permitzip/bim-kernel";
-import type { CalcSheetInput, CalcSheetSpec, CalcSheetTemplateRow } from "@permitzip/bim-kernel/calc-sheets";
+import { optionPieces, readOptionPieces, type CalcSheetInput, type CalcSheetSpec, type CalcSheetTemplateRow } from "@permitzip/bim-kernel/calc-sheets";
 import type { BlockDependencyDef } from "@permitzip/bim-pack/runtime";
 import { SITE_LAYOUT_CLASS } from "./site-layout";
 import { isZoneOfCivilClass } from "./site-zoning";
-import { evaluateUncheckedSiteYield, type SiteYieldInput, type SiteYieldResult, type UncheckedSiteYieldInput } from "./site-yield";
+import { evaluateUncheckedSiteYield, formatter, type SiteYieldInput, type SiteYieldResult, type UncheckedSiteYieldInput } from "./site-yield";
 
 /**
  * The site yield study as a live calculation sheet (`CALC_SHEET_POINT`), so a
  * sheet prints the study as the model holds it now. The block's subject is
  * the parcel; its options are the study's stated controls and assumptions,
- * flat (block options are flat). Each time the sheet draws or prints, the
- * template re-reads the parcel and its setback zone and works the same read
- * `civil.yieldStudy` runs: edit the parcel, its stored FAR or the setback
- * envelope, or undo that edit, and the sheet follows. Nothing is cached.
+ * flat (block options are flat; structured lists such as `unitMix`,
+ * `stepBacks` and `envelope` are stored as chunked JSON via `optionPieces`).
+ * Each time the sheet draws or prints, the template re-reads the parcel and
+ * its setback zone and works the same read `civil.yieldStudy` runs: edit the
+ * parcel, its stored FAR or the setback envelope, or undo that edit, and the
+ * sheet follows. Nothing is cached.
  */
 
 export const SITE_YIELD_SHEET_ID = "civil.site_yield_study";
@@ -51,7 +53,22 @@ export function siteYieldSheetOptions(input: SiteYieldInput): { readonly subject
   if (input.efficiency !== undefined) o.efficiency = input.efficiency;
   if (input.unitSizeMm2 !== undefined) o.unitSizeMm2 = input.unitSizeMm2;
   if (input.parkingPerUnit !== undefined) o.parkingPerUnit = input.parkingPerUnit;
+  if (input.unitMix !== undefined) Object.assign(o, optionPieces("unitMix_", JSON.stringify(input.unitMix)));
+  if (input.stepBacks !== undefined) Object.assign(o, optionPieces("stepBacks_", JSON.stringify(input.stepBacks)));
+  if (input.envelope !== undefined) Object.assign(o, optionPieces("envelope_", JSON.stringify(input.envelope)));
   return { subjectId: input.parcelId, options: o };
+}
+
+/** Decode a chunked JSON option, returning the raw string on malformed JSON so the read refuses the field by name. */
+function readJsonOption(options: Readonly<Record<string, unknown>>, prefix: string): { readonly present: boolean; readonly value: unknown } {
+  const pieces = readOptionPieces(options, prefix);
+  if (pieces === null) return { present: false, value: undefined };
+  if (typeof pieces !== "string") return { present: true, value: pieces.refused };
+  try {
+    return { present: true, value: JSON.parse(pieces) as unknown };
+  } catch {
+    return { present: true, value: pieces };
+  }
 }
 
 /**
@@ -79,15 +96,21 @@ export function siteYieldInputFromSheet(subjectId: string, options: Readonly<Rec
       : { value: v("maxCoveragePct"), source: v("maxCoverageSource"), ...verified("maxCoverageVerified") };
   }
   const floorToFloor = { ...(has("groundMm") ? { groundMm: v("groundMm") } : {}), ...(has("typicalMm") ? { typicalMm: v("typicalMm") } : {}) };
+  const unitMix = readJsonOption(options, "unitMix_");
+  const stepBacks = readJsonOption(options, "stepBacks_");
+  const envelope = readJsonOption(options, "envelope_");
   return {
     parcelId: subjectId,
     display: v("display"),
     ...(has("buildableZoneId") ? { buildableZoneId: v("buildableZoneId") } : {}),
+    ...(envelope.present ? { envelope: envelope.value } : {}),
     ...(has("basis") ? { basis: v("basis") } : {}),
     controls,
     floorToFloor,
     ...(has("efficiency") ? { efficiency: v("efficiency") } : {}),
     ...(has("unitSizeMm2") ? { unitSizeMm2: v("unitSizeMm2") } : {}),
+    ...(unitMix.present ? { unitMix: unitMix.value } : {}),
+    ...(stepBacks.present ? { stepBacks: stepBacks.value } : {}),
     ...(has("parkingPerUnit") ? { parkingPerUnit: v("parkingPerUnit") } : {}),
   };
 }
@@ -107,6 +130,7 @@ function working(value: string): string | null {
 /** The sheet spec for a worked study (exported for tests and the Showcase). */
 export function siteYieldSheetSpec(study: SiteYieldResult): CalcSheetSpec {
   const metric = study.display === "metric";
+  const fmt = formatter(study.display);
   const areaUnit = metric ? "m²" : "sf";
   // Whole square feet or square metres, as the read's steps print them.
   const area = (mm2: number | null) => (mm2 === null ? Number.NaN : Math.round(mm2 / (metric ? 1e6 : MM2_PER_FT2)));
@@ -130,8 +154,54 @@ export function siteYieldSheetSpec(study: SiteYieldResult): CalcSheetSpec {
   });
   // With an input missing the read stops after the parcel's two areas: units are still a row, printed as "—".
   if (!inputs.some((i) => i.key === "units")) inputs.push({ key: "units", label: "Units", unit: "units", bind: { from: "typed", value: Number.NaN }, basis: "not worked: an input is missing" });
+
+  const hasSteppedStoreys = study.storeyBreakdown !== null && study.storeyBreakdown.some((s) => s.stepBack !== null);
+  const storeySection = hasSteppedStoreys && study.storeyBreakdown
+    ? [{
+      title: "Storey breakdown",
+      headers: ["Storey", "Floor-to-floor", "Step-back", "Envelope", "Gross", "Net", "Binding"],
+      rows: study.storeyBreakdown.map((s) => [
+        String(s.storey),
+        fmt.length(s.floorToFloorMm),
+        s.stepBack ?? "base",
+        fmt.area(s.envelopeGrossMm2),
+        fmt.area(s.grossAreaMm2),
+        fmt.area(s.netAreaMm2),
+        s.binding.map((b) => b.toUpperCase()).join(" + "),
+      ]),
+    }]
+    : [];
+
+  const unitMixSection = study.unitMixBreakdown && study.unitMixBreakdown.length > 0
+    ? [{
+      title: "Unit mix",
+      headers: ["Type", "Unit area", "Target", "Actual", "Units", "Net area", "Parking"],
+      rows: [
+        ...study.unitMixBreakdown.map((u) => [
+          u.name,
+          fmt.area(u.areaMm2),
+          `${fmt.ratio(u.targetShare * 100)}%`,
+          `${fmt.ratio(u.actualShare * 100)}%`,
+          fmt.count(u.units),
+          fmt.area(u.allocatedAreaMm2),
+          u.stalls === null ? "—" : `${fmt.ratio(u.stalls)} (${u.parkingPerUnit}/u)`,
+        ]),
+        [
+          "Total",
+          study.weightedAverageUnitSizeMm2 === null ? "—" : `${fmt.area(study.weightedAverageUnitSizeMm2)} avg`,
+          "100%",
+          study.units && study.units > 0 ? "100%" : "0%",
+          fmt.count(study.units ?? 0),
+          `${fmt.area(study.unitMixBreakdown.reduce((sum, u) => sum + u.allocatedAreaMm2, 0))} (${fmt.area(study.residualNetAreaMm2 ?? 0)} residual)`,
+          study.stalls === null ? "—" : `${fmt.count(study.stalls)} req.`,
+        ],
+      ],
+    }]
+    : [];
+
   const binding = (study.binding ?? []).map((b) => b.toUpperCase()).join(" + ");
   const resultRows: string[][] = [
+    ...(study.footprintSource?.kind === "derived_setbacks" ? [["Footprint source", study.footprintSource.source]] : []),
     ...(study.bindingMessage ? [["Binding control", `${binding}: ${study.bindingMessage}`]] : []),
     ["Result", siteYieldStateWords(study)],
     ...study.reasons.map((r) => ["Why", r]),
@@ -148,6 +218,8 @@ export function siteYieldSheetSpec(study: SiteYieldResult): CalcSheetSpec {
       ...(study.controls.length > 0
         ? [{ title: "Controls", headers: ["Control", "Value", "Source", "Checked"], rows: study.controls.map((c) => [c.label, c.value, c.source, c.verified ? "verified" : "UNVERIFIED"]) }]
         : []),
+      ...storeySection,
+      ...unitMixSection,
       { title: "Result", headers: ["Line", "Detail"], rows: resultRows },
     ],
     result: { key: "units", label: "Units" },

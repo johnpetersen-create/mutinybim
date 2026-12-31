@@ -17,7 +17,7 @@ import {
   asRevision,
   builtinPartType,
   executeCommand,
-  payloadDigest,
+  sha384Digest,
   elementsOfKind,
   withUpgradePolicy,
   type ImportProduct,
@@ -151,7 +151,7 @@ describe("c11 an outside reader and writer, no kernel edit", () => {
       const model = host();
       const all = exportTo("c11bas.point_list", { model, project, timeStamp: "2026-11-02T12:00:00", scope: { kind: "model" } });
       expect(new TextDecoder().decode(all.bytes)).toBe("mark,type,level\nAHU-1,builtin:rtu-5-ton@1,L1\nAHU-2,builtin:rtu-5-ton@1,L2\n");
-      expect(all.row).toMatchObject({ target: "c11bas.point_list", mediaType: "text/csv", fileName: "Test points.csv", digest: payloadDigest(all.bytes), counts: { points: 2 }, summary: "2 points" });
+      expect(all.row).toMatchObject({ target: "c11bas.point_list", mediaType: "text/csv", fileName: "Test points.csv", digest: sha384Digest(all.bytes), counts: { points: 2 }, summary: "2 points" });
       const l2 = exportTo("c11bas.point_list", { model, project, timeStamp: "2026-11-02T12:00:00", scope: { kind: "level", levelId: asElementId("L2") } });
       expect(new TextDecoder().decode(l2.bytes)).toBe("mark,type,level\nAHU-2,builtin:rtu-5-ton@1,L2\n");
       expect(exportTargetDeterminismProblem("c11bas.point_list", { model, project, timeStamp: "2026-11-02T12:00:00", scope: { kind: "model" } })).toBeNull();

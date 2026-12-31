@@ -171,6 +171,32 @@ export {
   geoImmediateSettlementInputsFromOptions,
   geoImmediateSettlementSheetSpec,
 } from "./geo-calcs-sheet";
+export {
+  MODELED_SHEAR_WALL_CALC,
+  MODELED_SHEAR_WALL_CALC_ID,
+  MODELED_SHEAR_WALL_CALC_VERSION,
+  MODELED_SHEAR_WALL_EXAMPLE,
+  MODELED_SHEAR_WALL_INPUTS_NOTE,
+  modeledShearWallInputSchema,
+  runModeledShearWall,
+  type ExtractedOpening,
+  type ExtractedWall,
+  type ModeledShearWallInput,
+  type ModeledShearWallParsed,
+  type ModeledShearWallResult,
+  type ShearWallSegmentResult as ModeledShearWallSegmentResult,
+  type ShearWallSummary,
+} from "./modeled-shear-wall";
+export { MODELED_SHEAR_WALL_REFERENCES } from "./modeled-shear-wall-references";
+export {
+  MODELED_SHEAR_WALL_PLAIN_KEYS,
+  MODELED_SHEAR_WALL_SHEET,
+  MODELED_SHEAR_WALL_SHEET_ID,
+  MODELED_SHEAR_WALL_SOURCED_KEYS,
+  modeledShearWallInputsFromOptions,
+  modeledShearWallSheetOptions,
+  modeledShearWallSheetSpec,
+} from "./modeled-shear-wall-sheet";
 export { W_BEAM_STRENGTH_CALC, W_BEAM_STRENGTH_CALC_ID, W_BEAM_STRENGTH_CALC_VERSION, W_BEAM_STRENGTH_MODEL_CALC, W_BEAM_STRENGTH_MODEL_CALC_ID, W_BEAM_STRENGTH_MODEL_CALC_VERSION, runWBeamStrength, runWBeamStrengthOnModel, wBeamStrengthInputSchema, wBeamStrengthModelInputSchema, type WBeamStrengthInput, type WBeamStrengthModelInput, type WBeamStrengthResult, type WBeamStrengthStatus, type WBeamStrengthOutcome, type WBeamFlexureState } from "./w-beam-strength";
 export { W_BEAM_DESIGN_CALC, W_BEAM_DESIGN_CALC_ID, W_BEAM_DESIGN_CALC_VERSION, runWBeamDesign, wBeamDesignInputSchema, type WBeamDesignInput, type WBeamDesignResult, type WBeamCandidateResult, type WBeamCandidateStatus, type WBeamCandidateEvaluation } from "./w-beam-design";
 export { SET_W_BEAM_SECTION_COMMAND, SET_W_BEAM_SECTION_COMMAND_DEF, setWBeamSectionCommandSchema, W_BEAM_SIZING_STATE_KEY, W_BEAM_SIZING_SECTION_KEY, W_BEAM_SIZING_RUN_KEY, W_BEAM_SIZING_CATALOGUE_KEY, W_BEAM_SIZING_REASON_KEY } from "./w-beam-sizing";

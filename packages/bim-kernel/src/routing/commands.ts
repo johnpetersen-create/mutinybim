@@ -73,7 +73,7 @@ import { arbitraryPipeHeadings, anyAngleTurnLimit, ductLegPlanIssue, elbowTurnFo
 import { pipeTakeoffs, takeoffWords, type PipeTakeoff } from "./pipe/branch-takeoffs";
 import { workingAngleOf } from "../work-frame";
 import { OFFSET_SLOPES, isSlopeAt, pipeTurnAngles, runSlopeAngles, turnAnglesWords } from "./pipe/turn-angles";
-import { floorForPiece, floorsBetween, frameShiftMm, heightFrameOf, leavesStorey, levelsByHeight, partitionOnFloor, portInfoIn } from "./levels-across";
+import { floorForPiece, floorsBetween, frameShiftMm, heightFrameOf, leavesStorey, levelsByHeight, partitionOnFloor, portInfoIn, runOnLevel } from "./levels-across";
 import { requireRunHeights, runHeightSchema } from "./run-height";
 import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
@@ -230,6 +230,12 @@ class RouteBuilder {
     return { ...at, position: round3({ ...at.position, z: at.position.z + shift }) };
   }
 
+  /** A straight run with both ends measured from the route's level. */
+  private runInFrame(run: RunSegment, level: Level): RunSegment {
+    if (run.levelId !== level.id) this.otherLevels.add(run.levelId);
+    return runOnLevel(this.working, run, level.id);
+  }
+
   system(): MepSystem {
     const { system, domain } = this.cmd;
     const rules = systemRules(system.kind);
@@ -320,12 +326,9 @@ class RouteBuilder {
         return { kind: "run_end", ref: { elementId: el.id, port: ep.port }, position: info.position, outward: info.direction, size: info.size && sameSize(info.size, size) ? null : info.size, label: `the end of ${name}`, ...(el.partition ? { zone: el.partition.zone } : {}) };
       }
       case "run_branch": {
-        const host = requireKind(this.reader.get(asElementId(ep.segmentId)), "run_segment");
+        // The trunk may be on another level: everything here is measured from the route's, and its branch fitting goes back on the trunk's own.
+        const host = this.runInFrame(requireKind(this.reader.get(asElementId(ep.segmentId)), "run_segment"), level);
         const name = runLabel(this.working, host);
-        if (host.levelId !== level.id) {
-          const own = this.working[host.levelId];
-          refuse("invalid_value", `${name} is on ${own?.kind === "level" ? own.name : "another level"}; a branch leaves its trunk on the trunk's level, so route the branch on that level (it may still drop to a connector on this one)`, [host.id]);
-        }
         this.checkRunSystem(host, system, name, "branch");
         const pts = this.cmd.points;
         const onTrunk = (which === "start" ? pts[0] : pts[pts.length - 1]) ?? (ep.face ? towards ?? undefined : undefined);
@@ -1161,7 +1164,8 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
     }
     const choice = chooseFitting(effectiveSystem, f.fittingType, cmd.domain, sizes, f.angleDeg, host?.kind === "run_segment" ? host.size : undefined, orientation, own);
     const label = choice.branchLabel ? branchLabelOnFace(choice.fields.family, choice.branchLabel, f.host?.face) : null;
-    const made: RunFitting = { ...base, id, kind: "run_fitting", ...f, ...choice.fields, ...(label ? { label } : {}) };
+    const onOther = host?.kind === "run_segment" && host.levelId !== level.id ? { levelId: host.levelId, partition: { ...partition, level: host.partition?.level ?? partition.level } } : {};
+    const made: RunFitting = { ...base, ...onOther, id, kind: "run_fitting", ...f, ...choice.fields, ...(label ? { label } : {}) };
     fittings.push(made);
     return made;
   };
@@ -1231,6 +1235,9 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
       const atPts = hostedPoints(a.branch.host, a.branch.s, a.branch.side, a.branch.dir, a.branch.face, a.branch.t, wAxis, a.branch);
       // A branch at the same point as one leaving the other side (back to back on one riser): one double fitting takes both (#1176).
       const hostNow = (edits.get(a.branch.host.id) ?? b.working[a.branch.host.id]) as RunSegment;
+      // A branch fitting is stored with its trunk, in heights above the trunk's own level.
+      const toTrunk = frameShiftMm(b.working, level.id, hostNow.levelId);
+      const onTrunk = (at: RunPoint): RunPoint => (toTrunk === 0 ? at : round3({ ...at, z: at.z + toTrunk }));
       const opposite = pipe
         ? oppositeBranchAt(b.working, hostNow, {
             segmentId: hostNow.id,
@@ -1258,7 +1265,7 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
         const branches = [firstBranch, secondBranch];
         const ends = [firstBranch.part, secondBranch.part];
         for (const part of ends) if (part) b.reader.find(part.typeId);
-        const doubled = withOppositeBranch(fitSystem, hostNow, opposite, port(OPPOSITE_BRANCH_PORT, a.position, a.outward, seg.size, { elementId: seg.id, port: which }), routeFittings?.[slot], ends, b.working, branches);
+        const doubled = withOppositeBranch(fitSystem, hostNow, opposite, port(OPPOSITE_BRANCH_PORT, onTrunk(a.position), a.outward, seg.size, { elementId: seg.id, port: which }), routeFittings?.[slot], ends, b.working, branches);
         edits.set(doubled.id, doubled);
         linkSeg(i, which, { elementId: doubled.id, port: OPPOSITE_BRANCH_PORT });
         return;
@@ -1266,9 +1273,9 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
       const f = fitting({
         fittingType: type,
         label: fittingLabel(type, rules, cmd.size),
-        position: atPts.onAxis,
+        position: onTrunk(atPts.onAxis),
         ...(angled ? { angleDeg: a.branch.angleDeg } : {}),
-        ports: [port("branch", a.position, a.outward, seg.size, { elementId: seg.id, port: which })],
+        ports: [port("branch", onTrunk(a.position), a.outward, seg.size, { elementId: seg.id, port: which })],
         host: {
           segmentId: a.branch.host.id,
           s: a.branch.s,
@@ -1319,6 +1326,7 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
       segments[k] = { ...s, partition: partitionOnFloor(partition, floorOf((s.start.z + s.end.z) / 2)) };
     });
     fittings.forEach((f, k) => {
+      if (f.levelId !== level.id) return;
       fittings[k] = { ...f, partition: partitionOnFloor(partition, floorOf(f.position.z)) };
     });
   }

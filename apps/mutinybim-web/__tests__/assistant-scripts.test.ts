@@ -3755,6 +3755,7 @@ test("showcase releases go through owner approval, reconnect and withdrawal over
     expect(prompts).toHaveLength(0);
     const saved = await apply(save);
     expect(saved).toMatchObject({ status: "saved", showcase: { link: null } });
+    expect(prompts[0]).toContain("This snapshot stays private. Publishing it requires separate approval.");
     const { id } = saved.showcase as { id: string };
     expect(await apply(save)).toMatchObject({ showcase: { id } });
     expect(prompts).toHaveLength(1);
@@ -3764,6 +3765,8 @@ test("showcase releases go through owner approval, reconnect and withdrawal over
     expect(await feed(portfolio)).toBe("[]");
     const published = await apply(publish);
     expect(published).toMatchObject({ status: "saved", showcase: { id, portfolio: true, listed: true } });
+    expect(prompts[1]).toContain("Make this saved walkthrough public, including its cover");
+    expect(prompts[1]).not.toContain("included drawings");
     expect(prompts[1]).toContain("Anyone with the link");
     expect(prompts[1]).toContain("Mutiny BIM homepage: Yes");
     expect(prompts[1]).toContain("Company portfolio: Yes");

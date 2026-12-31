@@ -40,13 +40,13 @@ Panels, circuits, feeders and their loads; dedicated equipment space; electrical
 | Form schedules | 11 |
 | Lamps | 1 |
 | Link-type catalogs | 1 |
-| Lint rules | 24 |
+| Lint rules | 25 |
 | Load sections | 1 |
 | Materials | 9 |
 | Measure rules | 1 |
 | Network adapters | 1 |
 | Pack reads | 34 |
-| Parameter sets | 8 |
+| Parameter sets | 9 |
 | Position policies | 1 |
 | Preview calculations | 1 |
 | Proposers | 1 |
@@ -153,6 +153,8 @@ Air and hydronic networks served by equipment; ventilation and pressurization.
 | Load sections | 1 |
 | Materials | 7 |
 | Measure rules | 1 |
+| Metric reads | 1 |
+| Metrics package sections | 1 |
 | Network adapters | 1 |
 | Network couplings | 3 |
 | Occupant density tables | 1 |
@@ -217,6 +219,7 @@ Grids, walls, doors, windows, openings, floors, ceilings, roofs, columns and sta
 | Material layer sets | 9 |
 | Materials | 43 |
 | Measure rules | 2 |
+| Open-state obstacles for hosted openings | 1 |
 | Pack reads | 1 |
 | Parameter sets | 3 |
 | Plan graphics by class | 4 |
@@ -241,8 +244,8 @@ Steel and precast concrete beams, columns and pad footings, wide-flange and prec
 | Bodies by class | 26 |
 | Built-in graphic styles | 7 |
 | Built-in part types | 83 |
-| Calculation sheets | 41 |
-| Calculations | 59 |
+| Calculation sheets | 42 |
+| Calculations | 60 |
 | Catalog record types | 1 |
 | Commands | 6 |
 | Derived-zone rules | 1 |
@@ -290,7 +293,7 @@ Storm catchments, inlets, manholes, outfalls and alignments; rational-method run
 | Built-in part types | 17 |
 | Calculation sheets | 12 |
 | Calculations | 17 |
-| Commands | 14 |
+| Commands | 15 |
 | Element classes | 56 |
 | Element kinds | 10 |
 | Existing conditions | 2 |
@@ -301,7 +304,7 @@ Storm catchments, inlets, manholes, outfalls and alignments; rational-method run
 | Materials | 38 |
 | Measure rules | 7 |
 | Network adapters | 1 |
-| Pack reads | 34 |
+| Pack reads | 36 |
 | Parameter sets | 11 |
 | Pipe materials | 7 |
 | Plan graphics by class | 3 |

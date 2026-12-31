@@ -9,7 +9,7 @@
  */
 import { drawingCaps, buildSheetSceneFor, elementsOfKind, sheetProof, installProgress, installStatusFilter, planCommit, sceneToSvg, sheetDependsOn, withUpgradePolicy, type Changeset, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { INSTALL_PROGRESS_SHEET_ID, INSTALL_STATUS_KEY_SHEET_ID } from "@permitzip/bim-kernel/calc-sheets";
-import { INSTALL_PROGRESS_BLOCK, INSTALL_PROGRESS_MEP_STAGE, INSTALL_PROGRESS_ON, INSTALL_PROGRESS_SHEET, INSTALL_PROGRESS_SHELL_STAGE, INSTALL_STATUS_KEY_BLOCK, INSTALL_STATUS_KEY_SHEET } from "../src/seed/showcase-install-progress";
+import { INSTALL_PROGRESS_BLOCK, INSTALL_PROGRESS_MEP_STAGE, INSTALL_PROGRESS_ON, INSTALL_PROGRESS_SHEET, INSTALL_PROGRESS_SHELL_STAGE, INSTALL_STATUS_KEY_BLOCK, INSTALL_STATUS_KEY_SHEET, INSTALL_STATUS_PLAN_VIEW, INSTALL_STATUS_PLAN_VIEWPORT } from "../src/seed/showcase-install-progress";
 import { withShowcaseFixture } from "../testing/showcase";
 
 const actor = { id: "g988-test", name: "Installed progress test", kind: "human" } as const;
@@ -75,12 +75,22 @@ describe("Showcase G-988: installed against the 4D plan", () => {
     expect(print(restored)).toBe(before);
   });
 
-  it("G-987 prints the colour-by-status key live: the filter's counts, named not coloured, following an edit and its undo", () => {
+  it("G-987 prints the colour-by-status key and hatched Building B status plan live, following an edit and its undo", () => {
     const model = freshShowcase("showcase-g987-key");
     expect(model.elements[INSTALL_STATUS_KEY_SHEET]).toMatchObject({ kind: "sheet", number: "G-987" });
     const block = model.elements[INSTALL_STATUS_KEY_BLOCK];
     if (block?.kind !== "drawing_item" || block.shape !== "field_block") throw new Error("G-987 has no live block");
     expect(block.block?.calc).toEqual({ template: INSTALL_STATUS_KEY_SHEET_ID, options: { on: INSTALL_PROGRESS_ON } });
+    expect(model.elements[INSTALL_STATUS_PLAN_VIEW]).toMatchObject({
+      kind: "view",
+      viewType: "floor_plan",
+      props: { installStatusFilter: { on: INSTALL_PROGRESS_ON, other: "halftone", hatch: true } },
+    });
+    expect(model.elements[INSTALL_STATUS_PLAN_VIEWPORT]).toMatchObject({
+      kind: "viewport",
+      sheetId: INSTALL_STATUS_KEY_SHEET,
+      viewId: INSTALL_STATUS_PLAN_VIEW,
+    });
 
     const keyPrint = (m: ModelState) => sceneToSvg(buildSheetSceneFor(m, INSTALL_STATUS_KEY_SHEET, { projectName: "Showcase" }));
     const f = installStatusFilter(model.elements, INSTALL_PROGRESS_ON);
@@ -92,6 +102,7 @@ describe("Showcase G-988: installed against the 4D plan", () => {
     const before = keyPrint(model);
     const text = textOf(before);
     expect(text).toContain(`INSTALLED STATUS ON ${INSTALL_PROGRESS_ON} (LIVE)`);
+    expect(text).toContain(drawingCaps("Print hatch"));
     for (const g of f.groups) expect(text).toContain(drawingCaps(g.label));
     expect(text).not.toMatch(/NaN|undefined/i);
     expect(sheetProof(model, INSTALL_STATUS_KEY_SHEET).findings).toEqual([]);

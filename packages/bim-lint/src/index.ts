@@ -1,4 +1,5 @@
 export * from "./types";
+export * from "./coverage";
 export * from "./engine";
 export { finish, inTurns, oneAtATime, stepsWithin, type Steps } from "./turns";
 export * from "./decision-review";
@@ -14,6 +15,7 @@ export {
   RULESET_PACKS,
   effectiveRuleParams,
   elementTypeReadIssue,
+  ruleInRuleset,
   ruleNotChecked,
   type RuleNotChecked,
   clashComparisonKey,

@@ -102,6 +102,26 @@ contract only, with **no kernel edits**. It imports `@permitzip/bim-pack`,
   and safety factor is given as `{ value, source }`: none are built in, and
   omitted optional checks return `null` with a "Not checked" warning. Three
   hand-worked reference cases ship with each calc.
+- **Modeled shear wall check** (`struct.shear_wall_from_model`): segmented
+  shear wall check fed directly from modeled `wall` elements and their hosted
+  `opening` elements (selected by `wall_ids`, or by `level` + `axis` +
+  `axis_coord_ft`, or an explicit wall snapshot for standalone verification),
+  plus a live calculation sheet block (`MODELED_SHEAR_WALL_SHEET`). Subtracts
+  hosted openings via `fullHeightPieces` for the active phase (or a supplied
+  `phase_id`) to derive solid full-height piers,
+  distributes sourced line shear proportionally by counted segment length
+  (equal unit shear `v = V / sum(L)`), screens aspect ratios `h/L` against an
+  optional sourced `aspect_ratio_limit`, computes overturning moment,
+  dead-load counter-moment, net hold-down tension and chord compression through
+  the shared `segmentOverturning` statics primitive, and checks unit shear
+  utilization against an optional sourced `unit_shear_capacity_plf` (reporting
+  `null` and a `"Not checked"` warning when omitted). Use `uplift_plf` for
+  uniform factored uplift per foot of solid pier before stabilizing dead load.
+  Supply `dead_load_factor` with its source for positive `dead_load_plf`. Set
+  `load_basis` and document alternatives with `dead_load_justification` when
+  the credit exceeds the ordinary wind stability screen. The chord arm equals
+  pier length less twice `hold_down_offset_in`. Five hand-worked reference
+  cases include a simultaneous gravity and uplift example.
 - **A standalone W-beam strength calc** (`struct.w_beam_strength`): explicit
   LRFD or ASD moment and shear demands, material properties, restraint inputs
   and a property-verified section catalogue are required. It applies AISC

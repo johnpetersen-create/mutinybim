@@ -107,6 +107,18 @@ describe("kit reference declarations and examples", () => {
         const split = cost.bidPackages(ctx, [scope]);
         const again = cost.compareBids(ctx, bids, reader, { scope: split.packages[0] });
         const selected: readonly string[] | undefined = again.scope?.elementIds;
+        const role: string | undefined = again.scope?.splitRole;
+        const splits = cost.bidPackages(ctx, [
+          { id: "BP-F", system: "firm:csi_2018", codes: ["03"], splitRole: "furnish" },
+          { id: "BP-I", system: "firm:csi_2018", codes: ["03"], splitRole: "install" },
+        ]);
+        const firstSplit: string | undefined = splits.deliberateSplits[0]?.packages[0]?.packageId;
+        const bundle = cost.bidPackageScope(ctx, splits.packages[0]!, { discipline: "structural" });
+        const sheetNum: string | undefined = bundle.sheets[0]?.sheetNumber;
+        const openQ: string | undefined = bundle.openQuestions[0]?.number;
+        const coverBlock = cost.bidPackageScopeBlock(splits.packages[0]!, { discipline: "structural" });
+        const tpl: string = coverBlock.template;
+        void role; void firstSplit; void sheetNum; void openQ; void tpl;
       `],
     ]);
     expect(typeCheck(files)).toEqual([]);

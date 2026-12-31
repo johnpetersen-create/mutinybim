@@ -10,7 +10,7 @@
 import { DEFAULT_SETTINGS, gatedRecordFeatures, type BimElement, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { wallRecord } from "../../bim-kernel/__tests__/q7-fixtures";
 import { PROTOCOL_FEATURES } from "@permitzip/bim-sync";
-import { building, defineScript, kitDeclarations, runScript, schedule, searchReference, sliceModel, units, type InstallProgress, type InstallStatusFilter, type InstallStatusRead } from "../src";
+import { building, cost, defineScript, documents, kitDeclarations, runScript, schedule, searchReference, sliceModel, units, type EarnedValueReport, type InstallProgress, type InstallStatusFilter, type InstallStatusRead, type ViewInstallStatusFilter } from "../src";
 
 const FEATURES = [...new Set([...Object.values(PROTOCOL_FEATURES), ...gatedRecordFeatures()])];
 
@@ -143,5 +143,66 @@ describe("installed status in the kit (#2291)", () => {
     expect(() => schedule.installStatusKeyBlock({ on: "soon" })).toThrow(/YYYY-MM-DD/);
     expect(kitDeclarations()).toContain("installStatusFilter(ctx: ScriptContext, options: { on: string }): InstallStatusFilter");
     expect(searchReference("colour by installed status").map((h) => h.name)).toEqual(expect.arrayContaining(["schedule.installStatusFilter"]));
+  });
+
+  it("saves and reads back a view's installStatusFilter via documents.setView and documents.viewSettings", async () => {
+    let saved: ViewInstallStatusFilter | null | undefined;
+    let cleared: ViewInstallStatusFilter | null | undefined;
+    const out = await run((ctx) => {
+      walls(ctx);
+      const plan = documents.planView(ctx, { level: "L1", name: "Status Plan", scale: 100 });
+      documents.setView(ctx, plan, {
+        installStatusFilter: { on: "2027-01-31", display: { not_started: "hide", installed: "halftone" }, other: "halftone", hatch: true },
+      });
+      saved = documents.viewSettings(ctx, plan).installStatusFilter;
+      documents.setView(ctx, plan, { installStatusFilter: null });
+      cleared = documents.viewSettings(ctx, plan).installStatusFilter;
+    });
+    expect(saved).toEqual({ on: "2027-01-31", display: { not_started: "hide", installed: "halftone" }, other: "halftone", hatch: true });
+    expect(cleared).toBeNull();
+    if (out.kind !== "edits") throw new Error(`expected edits, got ${out.kind}`);
+    await expect(run((ctx) => {
+      const plan = documents.planView(ctx, { level: "L1", name: "Bad Status Plan", scale: 100 });
+      documents.setView(ctx, plan, { installStatusFilter: { on: "bad-date" } });
+    })).rejects.toThrow(/YYYY-MM-DD/);
+  });
+
+  it("computes earned value (BAC, PV, EV, SV, SPI) with cost.earnedValue without storing money in the model", async () => {
+    let report: EarnedValueReport | undefined;
+    const out = await run((ctx) => {
+      const { east, a, b } = walls(ctx);
+      schedule.setInstallStatus(ctx, [east[0]!], { status: "installed", on: "2027-01-10", by: "Crew A" });
+      schedule.setInstallStatus(ctx, [east[0]!], { status: "inspected", on: "2027-01-12", by: "Inspector" });
+      const table = [
+        "class,measure,per,rate,description",
+        "arch.wall,qto.length,m,250.00,Wall ($250/m)",
+      ].join("\n");
+      const imported = cost.sourceFromTable(ctx, table, {
+        id: "gc-kit-ev",
+        party: { kind: "gc", id: "gc-1", label: "GC" },
+        basis: "estimate",
+        currency: "USD",
+        effectiveDate: "2027-01-01",
+        visibility: { kind: "party_only" },
+        target: { selector: "classId" },
+        columns: { code: "class", measure: "measure", per: "per", rate: "rate", description: "description" },
+      });
+      report = cost.earnedValue(ctx, imported.source.id, "gc-1", { on: "2027-01-31", stages: [a, b], sources: [imported.source] });
+    });
+    expect(report).toBeDefined();
+    const stEast = report!.stages.find((s) => s.stageId === "st-east")!;
+    // 3 walls × 4 m = 12 m × $250 = $3000 BAC; 1 wall (4 m) installed = $1000 EV; due done = $3000 PV -> SV = -$2000, SPI = 0.333.
+    expect(stEast.bac).toEqual({ minor: 300000, currency: "USD" });
+    expect(stEast.pv).toEqual({ minor: 300000, currency: "USD" });
+    expect(stEast.ev).toEqual({ minor: 100000, currency: "USD" });
+    expect(stEast.sv).toEqual({ minor: -200000, currency: "USD" });
+    expect(stEast.spi).toBe(0.333);
+    expect(stEast.coverage.status).toBe("complete");
+    if (out.kind === "edits") expect(JSON.stringify(out.batches)).not.toContain("gc-kit-ev");
+    expect(kitDeclarations()).toContain("earnedValue(ctx: ScriptContext, sourceId: string, reader: ReaderParty, options: EarnedValueOptions): EarnedValueReport");
+    expect(searchReference("earned value from installed quantity").map((h) => h.name)).toEqual(expect.arrayContaining(["cost.earnedValue"]));
+    await expect(run((ctx) => {
+      cost.earnedValue(ctx, "gc-kit-ev", "gc-1", { on: "2027-01-31" });
+    }, { levels: true, kinds: ["wall", "construction_stage"] })).rejects.toThrow(/reads: \{ all: true \}/);
   });
 });

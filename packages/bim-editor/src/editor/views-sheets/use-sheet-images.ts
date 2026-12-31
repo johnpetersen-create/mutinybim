@@ -20,6 +20,8 @@ export interface SheetImages {
   readonly errors: ReadonlyMap<string, string>
   /** Bytes for Print PDF and the printed preview. */
   readonly source: SheetImageSource
+  /** True while one or more sheet picture links are still being fetched. */
+  readonly loading?: boolean
   /** Put a picture into the project's workspace (Workspace › project root); its workspace file id, or why not. */
   readonly upload: (file: File) => Promise<{ readonly fileId: string } | { readonly error: string }>
 }
@@ -149,5 +151,6 @@ export function useSheetImagesFrom(port: SheetImagesPort, projectId: string, mod
     },
     [port, projectId, scope],
   )
-  return { url, errors: missing.size ? new Map([...errors, ...missing]) : errors, source, upload }
+  const loading = fileIds.some((id) => !urls.has(id) && !errors.has(id))
+  return { url, errors: missing.size ? new Map([...errors, ...missing]) : errors, source, loading, upload }
 }

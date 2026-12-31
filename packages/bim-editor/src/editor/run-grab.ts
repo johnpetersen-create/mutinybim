@@ -1,4 +1,4 @@
-import { elementsOfKind, isPitchedOrLevel, type BimElement, type Command, type ModelState, type RunPoint, type RunSegment, type RunSize } from '@permitzip/bim-kernel'
+import { elementsOfKind, isPitchedOrLevel, runOnLevel, sizeHeight, sizeWidth, type BimElement, type Command, type ModelState, type RunPoint, type RunSegment } from '@permitzip/bim-kernel'
 
 /** What a press on a routed run grabs: a straight piece whole, one end of it, or an elbow's corner. */
 export interface RunGrab {
@@ -85,23 +85,11 @@ export function isVerticalSegment(seg: RunSegment): boolean {
   return Math.hypot(seg.end.x - seg.start.x, seg.end.y - seg.start.y) < 1 && Math.abs(seg.end.z - seg.start.z) >= 1
 }
 
-function halfWidthOfSize(size: RunSize): number {
-  switch (size.shape) {
-    case 'rect':
-    case 'oval':
-      return size.width / 2
-    case 'round':
-      return size.diameter / 2
-    case 'pipe':
-      return size.nominalMm / 2
-    default:
-      return size.tradeSizeMm / 2
-  }
-}
-
 /**
  * The level straight run, sloped pipe, or vertical round/pipe riser whose side
- * the dragged open end now touches (away from its ends); null when none.
+ * the dragged open end now touches (away from its ends); null when none. A run
+ * on another level counts only where the two really meet, compared in true
+ * heights: one straight above or below, a floor away, is passed over.
  */
 export function sideUnderEnd(model: ModelState, id: string, grip: 'start' | 'end'): RunSegment | null {
   const piece = model.elements[id]
@@ -109,17 +97,18 @@ export function sideUnderEnd(model: ModelState, id: string, grip: 'start' | 'end
   const p = grip === 'start' ? piece.start : piece.end
   const pieceIsVertical = isVerticalSegment(piece)
   let best: { seg: RunSegment; d: number } | null = null
-  for (const el of elementsOfKind(model.elements, 'run_segment')) {
-    if (el.id === id || el.domain !== piece.domain || el.levelId !== piece.levelId) continue
-    if (el.links.start?.elementId === id || el.links.end?.elementId === id) continue
+  for (const stored of elementsOfKind(model.elements, 'run_segment')) {
+    if (stored.id === id || stored.domain !== piece.domain) continue
+    if (stored.links.start?.elementId === id || stored.links.end?.elementId === id) continue
+    const el = runOnLevel(model.elements, stored, piece.levelId)
     if (isVerticalSegment(el)) {
       if (pieceIsVertical || el.size.shape === 'rect' || el.size.shape === 'oval') continue
       const minZ = Math.min(el.start.z, el.end.z)
       const maxZ = Math.max(el.start.z, el.end.z)
       if (p.z <= minZ + 1 || p.z >= maxZ - 1) continue
       const d = Math.hypot(el.start.x - p.x, el.start.y - p.y)
-      const reach = Math.max(halfWidthOfSize(el.size) + 25, 50)
-      if (d <= reach && (!best || d < best.d)) best = { seg: el, d }
+      const reach = Math.max(sizeWidth(el.size) / 2 + 25, 50)
+      if (d <= reach && (!best || d < best.d)) best = { seg: stored, d }
       continue
     }
     const sloped = Math.abs(el.start.z - el.end.z) > 1
@@ -130,8 +119,9 @@ export function sideUnderEnd(model: ModelState, id: string, grip: 'start' | 'end
     if (len2 < 1) continue
     const t = ((p.x - el.start.x) * ax + (p.y - el.start.y) * ay) / len2
     if (t < 0.02 || t > 0.98) continue
+    if (stored.levelId !== piece.levelId && Math.abs(el.start.z + (el.end.z - el.start.z) * t - p.z) > sizeHeight(el.size) / 2 + 25) continue
     const d = Math.hypot(el.start.x + ax * t - p.x, el.start.y + ay * t - p.y)
-    if (d <= halfWidthOfSize(el.size) + 25 && (!best || d < best.d)) best = { seg: el, d }
+    if (d <= sizeWidth(el.size) / 2 + 25 && (!best || d < best.d)) best = { seg: stored, d }
   }
   return best?.seg ?? null
 }
@@ -148,14 +138,16 @@ export function connectEndToSideCommand(view: ModelState, elementId: string, gri
   }
   if (onto.size.shape === 'rect' || onto.size.shape === 'oval') return null
   const piece = view.elements[elementId]
-  if (piece?.kind !== 'run_segment' || piece.domain !== onto.domain || piece.levelId !== onto.levelId) return null
+  if (piece?.kind !== 'run_segment' || piece.domain !== onto.domain) return null
   if (isVerticalSegment(piece)) return null
   const system = view.elements[onto.systemId]
   if (system?.kind !== 'mep_system') return null
   const endPt = grip === 'start' ? piece.start : piece.end
   const otherPt = grip === 'start' ? piece.end : piece.start
-  const minZ = Math.min(onto.start.z, onto.end.z)
-  const maxZ = Math.max(onto.start.z, onto.end.z)
+  // The riser may be filed on another level: its heights as the dragged piece's floor measures them.
+  const riser = runOnLevel(view.elements, onto, piece.levelId)
+  const minZ = Math.min(riser.start.z, riser.end.z)
+  const maxZ = Math.max(riser.start.z, riser.end.z)
   if (endPt.z <= minZ + 1 || endPt.z >= maxZ - 1) return null
   const routeCmd: Command = {
     type: 'route_run',
@@ -175,7 +167,7 @@ export function connectEndToSideCommand(view: ModelState, elementId: string, gri
   // cleanly and still produces one continuous horizontal branch into the riser tee.
   const gapMm = Math.hypot(onto.start.x - endPt.x, onto.start.y - endPt.y)
   const pieceLen = Math.hypot(endPt.x - otherPt.x, endPt.y - otherPt.y)
-  const minClearance = Math.max(view.settings.minStraightMm ?? 150, 150) + halfWidthOfSize(onto.size) + 50
+  const minClearance = Math.max(view.settings.minStraightMm ?? 150, 150) + sizeWidth(onto.size) / 2 + 50
   if (gapMm < minClearance && pieceLen > minClearance + 200) {
     const pullMm = Math.ceil(minClearance - gapMm + 50)
     const ux = (otherPt.x - endPt.x) / pieceLen

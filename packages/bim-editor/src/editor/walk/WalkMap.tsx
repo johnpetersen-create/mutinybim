@@ -36,14 +36,19 @@ function initials(name: string) {
 
 /** Keep nearby names apart, drawing a leader back to the actual position. */
 function labelAt(pin: Vec2, taken: Vec2[]) {
+  // Start inside the free band so that exhausting the offsets cannot put
+  // the initials back under the compass or the floor badge.
+  const originY = Math.hypot(pin.x, pin.y + 109) < 30 ? -79 : Math.min(pin.y, 65)
   for (let i = 0; i < 25; i++) {
     const angle = i * Math.PI / 4
     const distance = 28 * Math.ceil(i / 8)
-    const x = pin.x + distance * Math.cos(angle), y = pin.y + distance * Math.sin(angle)
-    if (Math.hypot(x, y) > 94) continue
+    const x = pin.x + distance * Math.cos(angle), y = originY + distance * Math.sin(angle)
+    // Keep the initials and off-map pointer clear of the north marker
+    // and the floor pill, including on the smallest map.
+    if (Math.hypot(x, y) > 94 || Math.hypot(x, y + 109) < 30 || y > 65) continue
     if (taken.every(p => Math.hypot(p.x - x, p.y - y) >= 26)) return { x, y }
   }
-  return pin
+  return { x: pin.x, y: originY }
 }
 
 const Bezel = memo(function Bezel() {

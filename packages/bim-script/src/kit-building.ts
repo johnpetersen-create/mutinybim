@@ -1917,9 +1917,23 @@ const REFERENCE_PLANE_OPTIONS = knownOptionKeys<ReferencePlaneSpec>({ level: tru
 const GRID_OPTIONS = knownOptionKeys<Parameters<typeof building.grid>[1]>({ level: true, from: true, to: true, label: true, id: true, arc: true });
 const GRID_ARC_OPTIONS = knownOptionKeys<GridArcSpec>({ center: true, radius: true, startDeg: true, sweepDeg: true });
 const STAIR_OPTIONS = knownOptionKeys<Parameters<typeof building.stair>[1]>({
-  level: true, from: true, to: true, width: true, topLevel: true, arrivalSlabId: true, risers: true,
+  level: true, from: true, to: true, width: true, topLevel: true, entrySlabId: true, arrivalSlabId: true,
+  entryExempt: true, arrivalExempt: true, risers: true,
   flightRisers: true, flight1Risers: true, form: true, turn: true,
   tread: true, landingDepth: true, wellGap: true, material: true, id: true,
+});
+export interface StairLandingSpec {
+  /** Native floor/landing slab expected at the first flight's lower entry, or `null` to clear. */
+  readonly entrySlabId?: string | null;
+  /** Native floor/landing slab expected at the last flight's upper exit, or `null` to clear. */
+  readonly arrivalSlabId?: string | null;
+  /** Explicitly exempt the lower entry from landing continuity checks (`true` or a reason string), or `false`/`null` to clear. */
+  readonly entryExempt?: boolean | string | null;
+  /** Explicitly exempt the upper exit from landing continuity checks (`true` or a reason string), or `false`/`null` to clear. */
+  readonly arrivalExempt?: boolean | string | null;
+}
+const STAIR_LANDING_OPTIONS = knownOptionKeys<StairLandingSpec>({
+  entrySlabId: true, arrivalSlabId: true, entryExempt: true, arrivalExempt: true,
 });
 const WALL_TYPE_OPTIONS = knownOptionKeys<WallTypeSpec>({ id: true, name: true, thickness: true, values: true });
 const ROOF_TYPE_OPTIONS = knownOptionKeys<RoofTypeSpec>({ id: true, name: true, thickness: true, values: true });
@@ -2061,12 +2075,29 @@ export interface ChangedLevel {
 
 const CHANGE_LEVEL_OPTIONS = knownOptionKeys<ChangeLevelSpec>({ parts: true, level: true, keep: true, onSlab: true });
 
-function arrivalSlabValue<T extends string | null>(ctx: ScriptContext, slabId: T) {
+function stairSlabValue<K extends "architecture.entry_slab" | "architecture.arrival_slab", T extends string | null>(ctx: ScriptContext, key: K, slabId: T) {
   const slice = sliceOf(ctx);
+  const label = key === "architecture.entry_slab" ? "entry" : "arrival";
   if (slabId !== null && slice && !sliceHoldsAll(slice, "slab") && !ctx.model.find(slabId)) {
-    throw new ScriptReadError(`The arrival slab ${slabId} is outside this read or missing. Add its id to reads.ids or "slab" to reads.kinds.`);
+    throw new ScriptReadError(`The ${label} slab ${slabId} is outside this read or missing. Add its id to reads.ids or "slab" to reads.kinds.`);
   }
-  return { "architecture.arrival_slab": slabId };
+  return { [key]: slabId } as Record<K, T>;
+}
+
+function stairExemptValue(key: "architecture.entry_slab_exempt" | "architecture.arrival_slab_exempt", value: boolean | string | null) {
+  if (value === null || value === false) return { [key]: null };
+  if (value === true) return { [key]: true };
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (!trimmed) throw new Error(`${key} must be true, false, or a non-empty exemption reason.`);
+    if (trimmed.length > 200) throw new Error(`${key} exemption reason must be at most 200 characters.`);
+    return { [key]: trimmed };
+  }
+  throw new Error(`${key} must be true, false, or a non-empty exemption reason.`);
+}
+
+function arrivalSlabValue<T extends string | null>(ctx: ScriptContext, slabId: T) {
+  return stairSlabValue(ctx, "architecture.arrival_slab", slabId);
 }
 
 export interface RafterInsulationBaysSpec {
@@ -3303,8 +3334,14 @@ export const building = {
       readonly to: PlanPoint;
       readonly width?: Measure;
       readonly topLevel?: string;
-      /** Expect the last flight to meet the top of this native slab. Does not adjust the stair or the slab. */
+      /** Expect the first flight's entry to meet the top of this native slab. Does not adjust the stair or the slab. */
+      readonly entrySlabId?: string;
+      /** Expect the last flight's exit to meet the top of this native slab. Does not adjust the stair or the slab. */
       readonly arrivalSlabId?: string;
+      /** Explicitly exempt the lower entry from landing continuity checks (`true` or a reason string). */
+      readonly entryExempt?: boolean | string;
+      /** Explicitly exempt the upper exit from landing continuity checks (`true` or a reason string). */
+      readonly arrivalExempt?: boolean | string;
       readonly risers?: number;
       /** Explicit two-flight riser split `[flight1, flight2]` (e.g. `[14, 9]`); sets total risers and Flight 1 risers together. */
       readonly flightRisers?: readonly [number, number];
@@ -3352,7 +3389,10 @@ export const building = {
       // A script gives sizes, so its stair is drawn at them: the tread named, or the one the run leaves.
       ...(treadMm !== undefined ? { [STAIR_TREAD_KEY]: treadMm } : { [STAIR_TREAD_FROM_RUN_KEY]: true }),
       ...(spec.topLevel ? { "architecture.top_level": levelOf(ctx, spec.topLevel) } : {}),
+      ...(spec.entrySlabId !== undefined ? stairSlabValue(ctx, "architecture.entry_slab", spec.entrySlabId) : {}),
       ...(spec.arrivalSlabId !== undefined ? arrivalSlabValue(ctx, spec.arrivalSlabId) : {}),
+      ...(spec.entryExempt !== undefined && spec.entryExempt !== false ? stairExemptValue("architecture.entry_slab_exempt", spec.entryExempt) : {}),
+      ...(spec.arrivalExempt !== undefined && spec.arrivalExempt !== false ? stairExemptValue("architecture.arrival_slab_exempt", spec.arrivalExempt) : {}),
       ...(totalRisers !== undefined ? { "architecture.risers": totalRisers } : {}),
       ...(flight1Risers !== undefined ? { "architecture.flight1_risers": flight1Risers } : {}),
       ...(spec.form ? { "architecture.stair_form": spec.form.toLowerCase() } : {}),
@@ -3378,6 +3418,21 @@ export const building = {
     const kind: string = ctx.model.get(stairId).kind;
     if (kind !== "architecture.stair") throw new Error(`${stairId} is not a native stair.`);
     ctx.edit({ type: "set_element_values", elementIds: [stairId], values: arrivalSlabValue(ctx, slabId) });
+  },
+  /** Set, change, or clear the lower entry and/or upper exit walking surface bindings and explicit exemptions on a native stair. */
+  setStairLanding(ctx: ScriptContext, stairId: string, spec: StairLandingSpec): void {
+    assertKnownOptions(spec, STAIR_LANDING_OPTIONS, "building.setStairLanding");
+    const kind: string = ctx.model.get(stairId).kind;
+    if (kind !== "architecture.stair") throw new Error(`${stairId} is not a native stair.`);
+    const values: Record<string, string | boolean | null> = {};
+    if (spec.entrySlabId !== undefined) Object.assign(values, stairSlabValue(ctx, "architecture.entry_slab", spec.entrySlabId));
+    if (spec.arrivalSlabId !== undefined) Object.assign(values, stairSlabValue(ctx, "architecture.arrival_slab", spec.arrivalSlabId));
+    if (spec.entryExempt !== undefined) Object.assign(values, stairExemptValue("architecture.entry_slab_exempt", spec.entryExempt));
+    if (spec.arrivalExempt !== undefined) Object.assign(values, stairExemptValue("architecture.arrival_slab_exempt", spec.arrivalExempt));
+    if (Object.keys(values).length === 0) {
+      throw new Error("building.setStairLanding needs at least one of entrySlabId, arrivalSlabId, entryExempt, or arrivalExempt.");
+    }
+    ctx.edit({ type: "set_element_values", elementIds: [stairId], values });
   },
   /**
    * A guardrail or handrail (`architecture.railing` → `IfcRailing`) along a straight segment (`from` → `to`) or
