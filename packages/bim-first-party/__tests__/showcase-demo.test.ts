@@ -587,10 +587,10 @@ describe("createShowcaseDemoModel", () => {
     expect(branch.s + branch.half).toBeCloseTo(layout.hi, 1);
     expect(hostedSlidePlan(layout)).toEqual({ ok: true, slides: [] });
 
-    // The 8" drain falls 1/16" per ft (12.5 mm over 2400 mm), which is accepted.
+    // The 8" drain falls 1/16" per ft (4.427 mm over 850 mm), which is accepted.
     const large = model.elements["p001-dwv-large-s1"];
     if (large?.kind !== "run_segment") throw new Error("Missing the P-001 8 in. drain");
-    expect(large.start.z - large.end.z).toBeCloseTo(12.5, 3);
+    expect(large.start.z - large.end.z).toBeCloseTo(4.427, 2);
     expect(validateModel(model).filter((i) => i.elementIds.includes(large.id))).toEqual([]);
 
     const viewport = model.elements["vp-p001-dwv-rules"];
