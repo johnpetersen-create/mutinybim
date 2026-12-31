@@ -4868,6 +4868,13 @@ export const documents = {
           throw new ScriptRunError("documents.siteSummarySheet: site summary fits at most 3 options side by side alongside the baseline.");
         }
         const cmp = compareOptions(ctx, cmpSpec);
+        const toSiteOptionRow = (
+          row: typeof cmp.baseline,
+          carbon?: SiteSummaryCarbonRead | null,
+        ): SiteSummaryOptionsRead["baseline"] => {
+          const { carbon: _designCarbon, ...rest } = row;
+          return carbon ? { ...rest, carbon } : rest;
+        };
         if (carbonFactorSource) {
           const overlays = readDesignOptions(cmpSpec.options);
           const carbonByOption = new Map<string, SiteSummaryCarbonRead>();
@@ -4877,15 +4884,17 @@ export const documents = {
           }
           optionsRead = {
             basis: cmp.basis,
-            baseline: { ...cmp.baseline, ...(working.carbonRead ? { carbon: working.carbonRead } : {}) },
-            rows: cmp.rows.map((r) => {
-              const optionCarbon = carbonByOption.get(r.option);
-              return optionCarbon ? { ...r, carbon: optionCarbon } : r;
-            }),
+            baseline: toSiteOptionRow(cmp.baseline, working.carbonRead),
+            rows: cmp.rows.map((r) => toSiteOptionRow(r, carbonByOption.get(r.option))),
             warnings: cmp.warnings,
           };
         } else {
-          optionsRead = cmp;
+          optionsRead = {
+            basis: cmp.basis,
+            baseline: toSiteOptionRow(cmp.baseline),
+            rows: cmp.rows.map((r) => toSiteOptionRow(r)),
+            warnings: cmp.warnings,
+          };
         }
       } else if ("baseline" in rawOpt && "rows" in rawOpt && "basis" in rawOpt) {
         const cmp = rawOpt as SiteSummaryOptionsRead;
