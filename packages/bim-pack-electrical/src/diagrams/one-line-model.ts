@@ -1,5 +1,6 @@
 import { elementsOfKind, pushTo, type ModelState, type PartInstance, type PartTypeElement } from "@permitzip/bim-kernel";
-import { faultCurrentKA, interruptingRatingA } from "../calc/fault-current";
+import { faultCurrentKA } from "../calc/fault-current";
+import { deviceRating } from "../calc/equipment-ratings";
 import { secondaryBond } from "./transformer";
 import { equipmentRole } from "../connections/equipment-role";
 import { distributionOf, ratingKva } from "../connections/systems";
@@ -46,8 +47,8 @@ function ratings(elements: ModelState["elements"], part: PartInstance, type: Par
   const first = [amps !== null ? `${amps}A` : null, volts !== null ? `${volts}V` : null, phases !== null ? `${phases}Ø` : null, kva !== null ? `${kva} kVA` : null].filter(Boolean).join(", ");
   if (first) out.push(first);
   const mains = value(part, type, "mains");
-  const aic = interruptingRatingA(elements, part);
-  const second = [typeof mains === "string" && mains ? mains : null, typeof aic === "number" ? `${faultCurrentKA(aic)} kAIC` : null].filter(Boolean).join(", ");
+  const { amps: aic, review } = deviceRating(elements, part);
+  const second = [typeof mains === "string" && mains ? mains : null, typeof aic === "number" ? `${faultCurrentKA(aic)} kAIC${review ? " (verify units)" : ""}` : null].filter(Boolean).join(", ");
   if (second) out.push(second);
   return out;
 }

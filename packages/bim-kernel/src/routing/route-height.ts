@@ -4,7 +4,7 @@ import { KernelError } from "../model";
 import { asElementId, type ModelState, type Vec2 } from "../types";
 import { branchStation, straightVerticalJoin } from "./route-alignment";
 import { hostHalfHeight, hostedPoints, isVertical, segmentAxis, type PortInfo } from "./geometry";
-import { portInfoIn } from "./levels-across";
+import { portInfoIn, runOnLevel } from "./levels-across";
 import type { PortRef } from "./types";
 import type { RouteEndpoint } from "./commands";
 import { runLabel } from "./validate";
@@ -39,8 +39,10 @@ export function inheritedRouteHeight(model: ModelState, cmd: RouteHeightInput): 
   if (!end) refuse("invalid_value", "Give the run a height above the level: it doesn't start or finish on a duct, pipe or connector to take one from");
   const { ep, point } = end;
   if (ep.kind === "run_branch") {
-    const host = model.elements[asElementId(ep.segmentId)];
-    if (host?.kind !== "run_segment") refuse("element_not_found", `There is no straight run ${ep.segmentId} to branch off`, [asElementId(ep.segmentId)]);
+    const trunk = model.elements[asElementId(ep.segmentId)];
+    if (trunk?.kind !== "run_segment") refuse("element_not_found", `There is no straight run ${ep.segmentId} to branch off`, [asElementId(ep.segmentId)]);
+    // A trunk on another floor: its height from the route's floor.
+    const host = runOnLevel(model.elements, trunk, cmd.levelId ?? null);
     const ax = host.end.x - host.start.x;
     const ay = host.end.y - host.start.y;
     const plan2 = ax * ax + ay * ay;
@@ -102,8 +104,9 @@ function facesStraightAcross(model: ModelState, cmd: RouteHeightInput, from: Por
   const tol = model.settings.connectorToleranceMm;
   if (cmd.to.kind === "run_branch") {
     const { face, segmentId, t } = cmd.to;
-    const host = model.elements[asElementId(segmentId)];
-    if (!face || host?.kind !== "run_segment") return false;
+    const trunk = model.elements[asElementId(segmentId)];
+    if (!face || trunk?.kind !== "run_segment") return false;
+    const host = runOnLevel(model.elements, trunk, cmd.levelId ?? null);
     const axis = segmentAxis(host);
     if (Math.hypot(axis.x, axis.y) < 1e-6) return false;
     const s = branchStation(host.start, axis, cmd.points.at(-1) ?? from.position);

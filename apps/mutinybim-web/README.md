@@ -1326,6 +1326,13 @@ Operator commands run as the app's user:
 
 ### Diagnosing web timeouts
 
+For a slow Approvals page, inspect the `Server-Timing` response header on
+`GET /approvals` in the browser's Network panel. `assistant` measures the
+assistant queue in milliseconds. When configured, `checkpoints` measures the
+host's list call and validation. On a partial 503, `read failed` means the
+call threw and `invalid response` means the returned list failed validation.
+These timings exclude the final session check, page rendering and network transit.
+
 The web process checks its own event loop once a second after it starts listening.
 If a tick runs at least two seconds late, look for `[mutinybim-web] event loop delayed`
 in the web logs. The warning appears **when the loop resumes**. Compare the interval

@@ -1123,6 +1123,10 @@ export const routes = {
    * hot water return may tee off the hot supply. Each keeps its own system.
    * See the domestic-water-recirc-pressure-loss example.
    *
+   * The trunk may be on another level: heights here are above `level`, and with
+   * no `height` the branch takes the trunk's. The trunk keeps its place and its
+   * level. See the cross-level-branch example.
+   *
    * `face: "top"` on a vertical riser goes on up out of its top, straight into
    * `to` directly above it (no points): from an open top as `routes.along`
    * does; from a top elbow (the riser turning into a trap arm) by first making
@@ -1551,8 +1555,8 @@ export const routes = {
 
   /**
    * Connects open ends (fixture connectors, run ends) into a run: `into` a
-   * segment's id (including a riser spanning the end on another level),
-   * or "nearest" on the same level. The kernel picks the fittings from the
+   * segment's id, on this level or another (true heights are compared, and
+   * nothing moves or changes level), or "nearest" on the same level. The kernel picks the fittings from the
    * system's preferences and slopes drains by its rule. With `points`, one
    * end follows the path a drawing shows into the named run: through the
    * points in order, then square onto the run from the last one (or ending

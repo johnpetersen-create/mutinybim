@@ -37,7 +37,10 @@ const panelFields: ProviderField[] = [
   ...([["connected_kva", "Connected load"], ["demand_kva", "Demand load"], ["kva_a", "Phase A load"], ["kva_b", "Phase B load"], ["kva_c", "Phase C load"], ["kva", "Transformer rating"]] as const).map(
     quantity(PANEL, "Electrical", "power_apparent", "kVA", locked(LIVE_PANEL)),
   ),
-  quantity(PANEL, "Electrical", "current", "kA", instanceParam("aic"))(["kaic", "Short-circuit rating"]),
+  quantity(PANEL, "Electrical", "current", "kA", command("set_element_values", "electrical.device_interrupting_ka"))(["kaic", "Device interrupting rating"]),
+  quantity(PANEL, "Electrical", "current", "kA", command("set_element_values", "electrical.required_sccr_ka"))(["required_sccr_ka", "Required assembly SCCR"]),
+  quantity(PANEL, "Electrical", "current", "kA", command("set_element_values", "electrical.verified_sccr_ka"))(["verified_sccr_ka", "Verified assembly SCCR"]),
+  text(PANEL, "Electrical", locked("Review the equipment's original nameplate and units."))(["rating_review", "Rating review"]),
   quantity(PANEL, "Electrical", "voltage", "V", locked(PART_TYPE))(["voltage", "Line-to-line voltage"]),
   quantity(PANEL, "Electrical", "count", "ea", locked(PART_TYPE))(["phases", "Phases"]),
   quantity(PANEL, "Electrical", "count", "ea", locked(PART_TYPE))(["wires", "Wires"]),

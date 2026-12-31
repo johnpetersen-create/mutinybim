@@ -2148,7 +2148,8 @@ function aliasesOf(type: string): readonly string[] {
 /** One field a command takes: its name, and the words of its name and of its description. */
 interface CommandOption {
   readonly name: string;
-  readonly words: ReadonlySet<string>;
+  // words() already returns unique terms. Most fields need just one or two.
+  readonly words: readonly string[];
   readonly doc: string;
 }
 
@@ -2167,7 +2168,7 @@ function commandOptions(entry: CommandEntry): readonly CommandOption[] {
   }
   const out = Object.entries(props)
     .filter(([k]) => k !== "type")
-    .map(([k, v]) => ({ name: k, words: new Set(words(k)), doc: isJson(v) && typeof v.description === "string" ? v.description : "" }));
+    .map(([k, v]) => ({ name: k, words: words(k), doc: isJson(v) && typeof v.description === "string" ? v.description : "" }));
   OPTIONS.set(entry.schema, out);
   return out;
 }
@@ -2396,14 +2397,14 @@ export function searchCommands(query: string, limit = 6): readonly CommandEntry[
       } else if (!GENERIC_COMMAND_VERBS.has(w) && w.length >= 4 && cmdWords.some((cw) => cw.includes(w) || (cw.length >= 4 && w.includes(cw)))) {
         total += 2;
         nounMatches += 1;
-      } else if (!GENERIC_COMMAND_VERBS.has(w) && fields.some((f) => f.words.has(w))) {
+      } else if (!GENERIC_COMMAND_VERBS.has(w) && fields.some((f) => f.words.includes(w))) {
         // A field adds weight to a command its name already matched; alone, it names no command.
         total += 1;
       }
     }
     if (nouns.length > 0 && nounMatches === 0) continue;
     // The guess spells one of the command's fields (`cap_run_end` → capEnd): more than a word a field happens to share.
-    if (fields.some((f) => nouns.filter((w) => f.words.has(w)).length >= 2)) total += 3;
+    if (fields.some((f) => nouns.filter((w) => f.words.includes(w)).length >= 2)) total += 3;
     if (headNoun && have.has(headNoun)) total += 2;
     // The guess's own verb is the command's (`rotate_part` → rotate_elements): that says more than a shared noun.
     if (verb && !GENERIC_COMMAND_VERBS.has(verb) && cmdWords[0] === verb) total += 4;

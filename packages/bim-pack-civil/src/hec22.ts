@@ -21,6 +21,7 @@ import {
   FT2_PER_ACRE,
   IDF_CURVES_CITATION,
   lookupIdfIntensity,
+  returnPeriodIssue,
   MANNING_KU_US,
 } from "./hydrology";
 import { CIVIL_CLASS, CIVIL_PACK_ID, CIVIL_PARAM } from "./ids";
@@ -625,6 +626,8 @@ export function solveStormHydraulics(elements: Elements, options: StormHydraulic
   const returnPeriodYr = options.returnPeriodYr ?? 10;
   const useIdf = options.useIdf ?? true;
   const idfCurves = options.idfCurves ?? DEFAULT_IDF_CURVES;
+  const uncovered = useIdf ? returnPeriodIssue(idfCurves, returnPeriodYr) : null;
+  if (uncovered) throw new RangeError(`[civil/hec22] ${uncovered}. Give a return period it covers, or set useIdf to false to use the storm system's design intensity`);
   const minInletTimeMin = options.minInletTimeMin ?? DEFAULT_MIN_INLET_TIME_MIN;
   const benching = options.benching ?? "half";
   const minFreeboardFt = options.minFreeboardFt ?? DEFAULT_MIN_FREEBOARD_FT;

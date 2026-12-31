@@ -2153,6 +2153,7 @@ describe("createShowcaseDemoModel", () => {
       "P-153",
       "P-155",
       "P-160",
+      "P-164",
       "P-501",
       "Q-001",
       "Q-005",
@@ -3142,6 +3143,10 @@ describe("createShowcaseDemoModel", () => {
       } else if (sh.number === "P-153") {
         // One short synthetic drain, one branch and one note: a sparse sheet on purpose.
         expect(scene.textBlocks?.some((block) => block.itemId === "note-p153-unequal")).toBe(true);
+        expect(sheetProof(model, sh.id).findings).toEqual([]);
+      } else if (sh.number === "P-164") {
+        // Three drains, a section and a note: a sparse sheet on purpose.
+        expect(scene.textBlocks?.some((block) => block.itemId === "note-p164-cross-level")).toBe(true);
         expect(sheetProof(model, sh.id).findings).toEqual([]);
       } else if (sh.number === "P-140") {
         // Native synthetic off-grid spokes: the plan labels are measured from saved segments.

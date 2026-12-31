@@ -89,6 +89,50 @@ function lRoom(): Building {
   return b;
 }
 
+it("keeps an original circuit with @ in its id editable while excluding its typical copies", () => {
+  const b = new Building();
+  b.place("panel", "panel208", { panel_name: "P1" }, "P1", { x: -4000, y: 0 });
+  b.place("r1", "receptacle", { voltage: 120, load_va: 180 }, "R1", { x: 0, y: 0 });
+  b.place("r2", "receptacle", { voltage: 120, load_va: 180 }, "R2", { x: 2000, y: 0 });
+  b.ok({ type: "create_service_link", linkId: "branch@1", sourceId: "panel", positions: [1], members: [{ elementId: "r1" }, { elementId: "r2" }] });
+  b.ok({ type: "create_group", groupId: "unit", name: "Unit 001" });
+  b.ok({ type: "assign_elements_to_group", ids: ["r1", "r2"], groupId: "unit" });
+  b.ok({ type: "set_group_typical", groupId: "unit", label: "Unit", mark: "001", array: { count: 2, columns: 2, spacingMm: { x: 5000, y: 0 } } });
+  plan(b, { style: "arcs", allCopies: true });
+  const m = b.head, v = view(m), shown = shownParts(m);
+  const drawn = deriveCircuitGraphics(m, v, shown, SCALE);
+  expect(drawn).toHaveLength(2);
+  expect(circuitJoinsOnPaper(m, v, shown, SCALE, p => p)).toMatchObject([{ linkId: "branch@1", points: drawn[0]?.paths[0] }]);
+});
+
+it("combines multi-wire branch circuits with @ in their ids", () => withUpgradePolicy(() => true, () => {
+  const b = new Building();
+  b.place("panel", "panel208", { panel_name: "P1" }, "P1", { x: -4000, y: 0 });
+  for (const position of [1, 3]) {
+    const id = `r${position}`;
+    b.place(id, "receptacle", { voltage: 120, load_va: 180 }, id, { x: position * 1000, y: 0 });
+    b.ok({ type: "create_service_link", linkId: `branch@${position}`, sourceId: "panel", positions: [position], members: [{ elementId: id }] });
+  }
+  plan(b, { style: "arcs", hints: { "branch@1": { mwbcGroup: "shared" }, "branch@3": { mwbcGroup: "shared" } } });
+  expect(deriveCircuitGraphics(b.head, view(b.head), shownParts(b.head), SCALE)).toMatchObject([
+    { linkId: "branch@1", homeRun: { label: "P1-1,3", arrows: 2, mwbcHots: 2 } },
+    { linkId: "branch@3", homeRun: null },
+  ]);
+}));
+
+it("keeps the leg and designations editable for a switch with @ in its id", () => {
+  const b = new Building();
+  for (const [id, typeId, x] of [["sw@1", "builtin:switch-single-pole@1", -2000], ["light", "builtin:downlight-6-led@1", 0]] as const) {
+    const partType = builtinPartType(typeId)?.definition;
+    if (!partType) throw new Error(typeId);
+    b.ok({ type: "place_part", partId: id, typeId, partType, levelId: "lvl-1", position: { x, y: 0 }, values: { switch_leg: "a" } });
+  }
+  plan(b, { style: "arcs" });
+  const m = b.head, v = view(m), shown = shownParts(m);
+  expect(circuitJoinsOnPaper(m, v, shown, SCALE, p => p)).toMatchObject([{ linkId: "switch:sw@1", a: "sw@1", b: "light" }]);
+  expect(circuitSwitchLegLabelsOnPaper(m, v, shown, SCALE, p => p).map(label => label.memberId)).toEqual(["sw@1", "light"]);
+});
+
 it("hides a branch in just one plan without hiding its devices or another branch", () => withUpgradePolicy(() => true, () => {
   const b = lRoom();
   b.place("light", "light", { voltage: 120, load_va: 40 }, "A", { x: -2000, y: 2000 });
@@ -696,6 +740,40 @@ describe("lighting controls on a shared leg", () => {
     expect(joins).toHaveLength(4);
     const labels = circuitSwitchLegLabelsOnPaper(m, edited, shownParts(m), SCALE, p => p);
     expect(labels.find(l => l.memberId === "left")).toMatchObject({ custom: true, atPaper: { x: -500, y: 1600 } });
+  });
+
+  it("keeps a single controller's edited path and label when more controls become visible", () => {
+    const m = lightingPlan();
+    const v = view(m);
+    const bend = { x: 4200, y: 2600 };
+    const memberLabelOffsets = { left: { x: 200, y: -400 } };
+    const hints = { "switch:z": { waypoints: { "left|right": [bend] }, memberLabelOffsets } };
+    const edited = { ...v, props: { ...v.props, circuitGraphics: { hints } } };
+    const single = shownParts(m);
+    single.delete("a");
+    single.delete("b");
+    for (const shown of [single, shownParts(m)]) {
+      const joins = circuitJoinsOnPaper(m, edited, shown, SCALE, p => p);
+      const pinned = joins.filter(j => j.waypointsModel.length);
+      expect(pinned).toHaveLength(1);
+      expect(pinned[0]).toMatchObject({ linkId: "switch:z", waypointsModel: [bend] });
+      const labels = circuitSwitchLegLabelsOnPaper(m, edited, shown, SCALE, p => p);
+      expect(labels.find(l => l.memberId === "left")).toMatchObject({ hintKey: "switch:z", custom: true, atPaper: { x: 200, y: 800 } });
+    }
+  });
+
+  it("prefers shared edits and never guesses between competing controller hints", () => {
+    const m = lightingPlan();
+    const v = view(m);
+    const single = { bends: { "left|right": { x: 4000, y: 2100 } } };
+    const group = { bends: { "left|right": { x: 4000, y: 3300 } } };
+    const pinned = (hints: CircuitGraphicsProps["hints"]) => {
+      const edited = { ...v, props: { ...v.props, circuitGraphics: { hints } } };
+      return circuitJoinsOnPaper(m, edited, shownParts(m), SCALE, p => p).filter(j => j.waypointsModel.length);
+    };
+    expect(pinned({ "switch:z": single, "switch:g2": group })[0]).toMatchObject({ linkId: "switch:g2", waypointsModel: [group.bends["left|right"]] });
+    expect(pinned({ "switch:z": single, "switch:b": group })).toEqual([]);
+    expect(pinned({ "switch:other": single })).toEqual([]);
   });
 
   it("keeps an edited load span when only one controller remains visible", () => {

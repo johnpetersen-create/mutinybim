@@ -60,6 +60,7 @@ test("approval pages and polls load once and merge requests do not read assistan
   try {
     const page = await fetch(origin + "/approvals", { headers: { cookie } });
     expect(page.status).toBe(200);
+    expect(page.headers.get("server-timing")).toMatch(/^assistant;dur=\d+, checkpoints;dur=\d+$/);
     expect(history).toHaveBeenCalledTimes(1);
     history.mockClear();
     const poll = await fetch(origin + "/api/hosted/approvals/waiting", { headers: { cookie } });
@@ -182,7 +183,9 @@ test("paging rejects invalid or repeated positions and rechecks the signed-in re
   try {
     for (const invalid of ["", "%2F", "abc&after=other", "x".repeat(161)]) expect((await get(invalid)).status).toBe(400);
     expect(calls).toBe(0);
-    expect((await get("same")).status).toBe(503);
+    const invalidPage = await get("same");
+    expect(invalidPage.status).toBe(503);
+    expect(invalidPage.headers.get("server-timing")).toMatch(/^assistant;dur=\d+, checkpoints;dur=\d+;desc="invalid response"$/);
     provider.listPage = async () => ({ items: [detail], next: "bad/position" });
     expect((await get("same")).status).toBe(503);
     provider.listPage = async () => ({ items: Array.from({ length: 25 }, () => ({ ...detail, id: randomUUID() })) });
@@ -195,7 +198,36 @@ test("paging rejects invalid or repeated positions and rechecks the signed-in re
     };
     const ended = await get("same", `mutinybim_session=${shortLogin}`);
     expect(ended.status).toBe(503);
+    expect(ended.headers.has("server-timing")).toBe(false);
     expect(await ended.text()).not.toContain(detail.title);
+  } finally { delete provider.listPage; }
+});
+
+test("a sign-out during a checkpoint read hides local waiting notices and account details", async () => {
+  const userId = randomUUID(), key = randomUUID(), secret = randomToken();
+  await app.db.createUser({ id: userId, email: "signed-out@example.test", displayName: "Former reader", passwordHash: null });
+  await app.db.createSession(digest(secret), userId, new Date(Date.now() + 600_000), "fixture");
+  await app.db.saveAssistantApproval({
+    id: key, user_id: userId, client_name: "Private assistant", model_id: "fixture", model_name: "Private model",
+    summary: "Private request", details: [], kind: "retry", key, state: "waiting", outcome: null, landing: null, created_at: Date.now(),
+  });
+  const get = () => fetch(origin + "/approvals", { headers: { cookie: "mutinybim_session=" + secret } });
+  try {
+    provider.listPage = async () => ({ items: [] });
+    const before = await get();
+    expect(before.status).toBe(200);
+    expect(await before.text()).toContain("Private assistant");
+    provider.listPage = async () => {
+      await app.db.deleteSession(digest(secret));
+      throw new Error("Provider unavailable");
+    };
+    const ended = await get();
+    expect(ended.status).toBe(503);
+    expect(ended.headers.get("cache-control")).toBe("no-store");
+    expect(ended.headers.has("server-timing")).toBe(false);
+    const page = await ended.text();
+    expect(page).toContain("Approvals unavailable");
+    expect(page).not.toMatch(/Private assistant|Private model|Private request|Former reader|signed-out@example.test|Provider unavailable/);
   } finally { delete provider.listPage; }
 });
 
@@ -204,6 +236,7 @@ test("an offline checkpoint list cannot imply that all approvals are clear", asy
   try {
     const response = await fetch(origin + "/approvals", { headers: { cookie } });
     expect(response.status).toBe(503);
+    expect(response.headers.get("server-timing")).toMatch(/^assistant;dur=\d+, checkpoints;dur=\d+;desc="read failed"$/);
     const html = await response.text();
     expect(html).toContain("Project checkpoints are unavailable");
     expect(html).not.toMatch(/Nothing waiting|North Studio/);
