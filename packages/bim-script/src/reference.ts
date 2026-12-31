@@ -21569,6 +21569,60 @@ export interface StageChangesResult {
   readonly rows: readonly StageChangeRow[]; readonly counts: StageChangeCounts; readonly notAssessed: readonly string[];
 }
 export interface StageNowResult { readonly rows: readonly StageAtRow[]; readonly notAssessed: readonly string[] }
+export interface StageAtSnapshot { readonly rows: readonly StageAtRow[]; readonly notAssessed?: readonly string[] }
+export interface StageBaselineRef { readonly at?: string | number; readonly revision?: number; readonly versionId?: string; readonly name?: string }
+export interface StageReassignedInItem {
+  readonly elementId: string; readonly fromStageId: string; readonly fromStageName: string | null;
+  readonly fromStageOrder: number | null; readonly fromPlannedFinish: string | null; readonly toStageId: string;
+  readonly installStatus: InstallStatus; readonly installRecordProblem?: string;
+}
+export interface StageReassignedOutItem {
+  readonly elementId: string; readonly fromStageId: string; readonly toStageId: string;
+  readonly toStageName: string | null; readonly toStageOrder: number | null; readonly toPlannedFinish: string | null;
+  readonly installStatus: InstallStatus; readonly deferredIncomplete: boolean;
+  readonly movedLater: boolean | null; readonly wasLateUnderBaselineStage: boolean | null; readonly installRecordProblem?: string;
+}
+export interface StageNewlyStagedItem {
+  readonly elementId: string; readonly fromState: "unassigned" | "absent"; readonly installStatus: InstallStatus; readonly installRecordProblem?: string;
+}
+export interface StageUnstagedItem {
+  readonly elementId: string; readonly toState: "unassigned" | "absent"; readonly installStatus: InstallStatus;
+  readonly wasLateUnderBaselineStage: boolean | null; readonly installRecordProblem?: string;
+}
+export interface StagePlannedDatesShift {
+  readonly baselineStart: string | null; readonly baselineFinish: string | null;
+  readonly currentStart: string | null; readonly currentFinish: string | null;
+  readonly changed: boolean; readonly startDeltaDays: number | null; readonly finishDeltaDays: number | null;
+}
+export interface StageProgressHistory {
+  readonly stageId: string; readonly name: string; readonly baselineCount: number; readonly currentCount: number;
+  readonly reassignedIn: readonly StageReassignedInItem[]; readonly reassignedOut: readonly StageReassignedOutItem[];
+  readonly newlyStaged: readonly StageNewlyStagedItem[]; readonly unstaged: readonly StageUnstagedItem[];
+  readonly deferredIncompleteCount: number; readonly plannedDatesShift: StagePlannedDatesShift | null;
+}
+export interface RemovedBaselineStageHistory {
+  readonly stageId: string; readonly baselineName: string | null; readonly baselineCount: number;
+  readonly reassignedOut: readonly StageReassignedOutItem[]; readonly unstaged: readonly StageUnstagedItem[];
+  readonly deferredIncompleteCount: number;
+}
+export interface StageHistoryTotals {
+  readonly assessed: number; readonly notAssessed: number; readonly changed: number; readonly unchanged: number; readonly unread: number;
+  readonly reassignedIn: number; readonly reassignedOut: number; readonly newlyStaged: number; readonly unstaged: number;
+  readonly deferredIncomplete: number; readonly stagesWithDateShift: number;
+}
+export interface InstallProgressStageHistory {
+  readonly limit: number; readonly assessed: readonly string[]; readonly notAssessed: readonly string[]; readonly unread: readonly string[];
+  readonly counts: StageChangeCounts; readonly stages: readonly StageProgressHistory[];
+  readonly removedBaselineStages: readonly RemovedBaselineStageHistory[]; readonly totals: StageHistoryTotals; readonly warnings: readonly string[];
+}
+export interface ProgressVsBaselineSpec {
+  readonly on: string; readonly baseline: StageAtResult | StageAtSnapshot;
+  readonly ids?: readonly string[]; readonly stages?: readonly string[]; readonly disagreeOver?: number; readonly limit?: number;
+}
+export interface ProgressVsBaselineResult {
+  readonly on: string; readonly baseline: StageBaselineRef | null; readonly currentRevision: number;
+  readonly progress: InstallProgress; readonly stageHistory: InstallProgressStageHistory;
+}
 export type PackSet = unknown;
 export interface Money { readonly minor: number; readonly currency: string; }
 export type ReaderParty = string;

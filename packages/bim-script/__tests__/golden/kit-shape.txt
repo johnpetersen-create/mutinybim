@@ -1316,6 +1316,7 @@ schedule.playback :: playback(ctx: ScriptContext, on: string): SchedulePlayback
 schedule.previewCascadeShift :: previewCascadeShift(ctx: ScriptContext, stageId: string, deltaDays: number): CascadeShiftPreview
 schedule.progress :: progress(ctx: ScriptContext, options: ScheduleProgressOptions): InstallProgress
 schedule.progressBlock :: progressBlock(options: ScheduleProgressOptions): ProgressBlock
+schedule.progressVsBaseline :: progressVsBaseline(ctx: ScriptContext, spec: ProgressVsBaselineSpec): ProgressVsBaselineResult
 schedule.reorderStages :: reorderStages(ctx: ScriptContext, stageIds: readonly string[]): void
 schedule.setInstallStatus :: setInstallStatus(ctx: ScriptContext, elementIds: readonly string[], spec: SetInstallStatusSpec): void
 schedule.shiftStage :: shiftStage(ctx: ScriptContext, stageId: string, deltaDays: number, options?: { readonly cascade?: boolean }): CascadeShiftPreview

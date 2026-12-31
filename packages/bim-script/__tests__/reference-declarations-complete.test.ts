@@ -250,6 +250,8 @@ const CHECKS: readonly (readonly [string, string])[] = [
   ["StarterRuleTableResolution", "Same<K.StarterRuleTableResolution, R.StarterRuleTableResolution>"],
   ["ApplyStarterRuleTableSpec", "Same<K.ApplyStarterRuleTableSpec, R.ApplyStarterRuleTableSpec>"],
   ["ApplyStarterRuleTableResult", "Same<K.ApplyStarterRuleTableResult, R.ApplyStarterRuleTableResult>"],
+  ["ProgressVsBaselineSpec", "Same<K.ProgressVsBaselineSpec, R.ProgressVsBaselineSpec>"],
+  ["ProgressVsBaselineResult", "Same<K.ProgressVsBaselineResult, R.ProgressVsBaselineResult>"],
   ["ReadPlanFrame", "Same<K.ReadPlanFrame, R.ReadPlanFrame>"],
   ["PlanReadNearestLabel", "Same<K.PlanReadNearestLabel, R.PlanReadNearestLabel>"],
   ["PlanReadTag", "Same<K.PlanReadTag, R.PlanReadTag>"],

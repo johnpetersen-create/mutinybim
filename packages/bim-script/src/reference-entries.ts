@@ -262,6 +262,32 @@ export default defineScript({
     example: kitExampleSource("install-progress"),
   },
   {
+    name: "schedule.progressVsBaseline",
+    summary: "Compare installed-status progress on a day (on, YYYY-MM-DD; never the clock) alongside stage-assignment and planned-date drift since a baseline stage snapshot (baseline: from schedule.stageAt at a saved revision, or schedule.stageNow / StageAtSnapshot). Reuses schedule.progress and compareStageAt so each stage reports baselineCount vs currentCount, reassignedIn, reassignedOut (with deferredIncomplete, movedLater, wasLateUnderBaselineStage), newlyStaged, unstaged, deferredIncompleteCount (elements in the stage at baseline that are not installed by on and were moved to another stage), and plannedDatesShift. Preserves the 40-element assessment cap in notAssessed, fails closed on unread history, and warns when baseline equals current revision or coverage is partial. Read-only; needs reads: { all: true }.",
+    signature: "progressVsBaseline(ctx: ScriptContext, spec: ProgressVsBaselineSpec): ProgressVsBaselineResult",
+    topics: ["progress", "installed", "4d", "baseline", "stage history", "reassigned", "restaged", "re-staged", "deferred", "late", "schedule drift", "saved version", "stageAt", "plan vs actual"],
+    searchPhrases: ["install progress baseline", "stage history in progress", "progress vs baseline", "reassigned elements late work", "deferred incomplete stage progress", "4d plan shift installed status", "stage drift install progress"],
+    example: `import { defineScript, schedule } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: {
+    all: true,
+  },
+  parameters: {},
+  run(ctx) {
+    const baseline = schedule.stageNow(ctx, ["w-1"]);
+    const report = schedule.progressVsBaseline(ctx, { on: "2027-01-31", baseline });
+    ctx.report("Progress vs baseline", {
+      totals: report.progress.totals,
+      drift: report.stageHistory.totals,
+      warnings: report.stageHistory.warnings,
+    });
+  },
+});
+`,
+  },
+  {
     name: "schedule.installStatusFilter",
     summary: "The installed-status view filter on a day (on, YYYY-MM-DD; never the clock): the classes the editor colours the live model by, and printed views with a saved `installStatusFilter` hatch by in monochrome, in legend order (inspected, installed, late, not_started, unreadable), each with its element ids. Save a filter on a view with `documents.setView(ctx, view, { installStatusFilter: { on, display?, other?, hatch? } })`. Only elements in a construction stage or with an installed record are classed; late: the stage's planned finish has passed by the day (finish day included) with no install counted. Needs reads: { all: true }.",
     signature: "installStatusFilter(ctx: ScriptContext, options: { on: string }): InstallStatusFilter",
