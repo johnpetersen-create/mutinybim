@@ -136,6 +136,14 @@ describe.each([["without its record", false], ["with its record", true]])("an ol
     for (const keepOriginal of [false, true]) expect(refusal(change(), keepOriginal)).toContain("Duct A");
   });
 
+  it("goes back as the same file, and names it, when a shared set was deleted that the file still gives", () => {
+    const shared = stored.flatMap((s) => ("shared" in s ? [s.shared] : []));
+    expect(shared).toHaveLength(1);
+    const r = back(patched(model, shared[0]!, { deleted: true }));
+    expect(textOfBytes(r.bytes)).toBe(text);
+    expect(r.report.missingRecords).toHaveLength(1);
+  });
+
   it("stops when a duct without a mark was changed otherwise, or came from elsewhere", () => {
     expect(refusal(patched(model, ductA.id, { mark: "Mine" }), true)).toContain("Duct A");
     expect(refusal(patched(model, ductA.id, { start: { ...ductA.start, x: 40 } }), true)).toContain("Duct A");
