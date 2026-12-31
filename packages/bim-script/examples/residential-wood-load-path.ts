@@ -113,7 +113,8 @@ export default defineScript({
     const t1 = trussType(ctx, "T1", 1, reactions(380, 520, 640, 150, -480), "A");
     const gt = trussType(ctx, "GT1", 2, reactions(1500, 2000, 2500, 600, -1700), "A");
     const place = (truss: string, x: number, count: number) => building.placeWoodTrusses(ctx, { truss, level: l2, at: at(x, 0), rotationDeg: 90, side: "right", height: inch(L2_WALL), count, ...(count > 1 ? { spacing: inch(24) } : {}) });
-    const trusses = [...place(t1.type, 0, 6), ...place(gt.type, 142.5, 1), ...place(t1.type, 166.5, 6)];
+    // The location is a truss centreline. Keep both end trusses 1 1/2 in. inside the outside faces for full bearing.
+    const trusses = [...place(t1.type, 1.5, 6), ...place(gt.type, 142.5, 1), ...place(t1.type, 166.5, 6)];
     const roof = building.roof(ctx, { level: l2, points: [at(0, -12), at(W, -12), at(W, W + 12), at(0, W + 12)], form: "gable", slopeDirectionDeg: 90, slopeRise: 0.5, thickness: inch(1), baseOffset: inch(L2_WALL + 3) });
     const roofFraming = structural.frameRoof(ctx, { roof, system: "trusses", trusses, supports: [upper.south, upper.north] });
     ctx.report("2. Framing", { floor: structural.floorFraming(ctx, floorFraming).findings.map((f) => `${f.severity}: ${f.message}`), roof: structural.roofFraming(ctx, roofFraming).findings.map((f) => `${f.severity}: ${f.message}`) });

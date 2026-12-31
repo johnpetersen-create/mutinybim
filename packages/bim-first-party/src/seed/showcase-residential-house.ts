@@ -130,6 +130,11 @@ function bracing(): Record<string, string | number> {
 
 /** The house, its framing, loads, lateral system, bracing, fire blocking and services. */
 export function showcaseHouse(): readonly Command[] {
+  // Wall axes are drawn to millimetres. Align the outside rafters to the built
+  // wall faces, including the fractional width of the 5 1/2 in. framing.
+  const roofCorner = (end: "west" | "east", y: number) => ({
+    x: end === "west" ? at(T, T).x - T * IN : at(W - T, T).x + T * IN, y: at(0, y).y,
+  });
   const [s1, n1, w1, e1] = ids.lower;
   const [s2, n2, w2, e2] = ids.upper;
   type End = readonly [number, number];
@@ -162,7 +167,7 @@ export function showcaseHouse(): readonly Command[] {
     opening(o.bedWindow1, "window", s2, 8, "S615-W2", 48, 48, 30), opening(o.bedWindow2, "window", s2, 23, "S615-W3", 48, 48, 30), opening(o.bathWindow, "window", n2, 8, "S615-W4", 48, 48, 30),
     footing(f1, W / 2, T, W + 24, 24, 10), footing(f2, W / 2, D - T, W + 24, 24, 10), footing(f3, T, D / 2, 24, D - 24, 10), footing(f4, W - T, D / 2, 24, D - 24, 10),
     footing(p1, 96, D / 2, 30, 30, 12), footing(p2, 192, D / 2, 30, 30, 12), footing(p3, 288, D / 2, 30, 30, 12),
-    { type: "create_element", elementId: ids.roof, kind: "architecture.roof", levelId: "L2", placement: { kind: "area", outline: [at(0, -12), at(W, -12), at(W, D + 12), at(0, D + 12)] }, size: { thicknessMm: Math.round(IN) },
+    { type: "create_element", elementId: ids.roof, kind: "architecture.roof", levelId: "L2", placement: { kind: "area", outline: [roofCorner("west", -12), roofCorner("east", -12), roofCorner("east", D + 12), roofCorner("west", D + 12)] }, size: { thicknessMm: Math.round(IN) },
       values: { "architecture.roof_form": "gable", "architecture.slope_direction_deg": 90, "architecture.slope_rise": 0.5, "architecture.base_offset_mm": Math.round(ROOF_BASE_IN * IN * 10) / 10, mark: "S615 ROOF" } } as Command,
     ...sides.map(([lower, , a, b], i) => framing(ids.wallFraming[i] ?? "", "L1", lower, a, b, "bearing")),
     ...sides.map(([, upper, a, b], i) => framing(ids.wallFraming[i + 4] ?? "", "L2", upper, a, b, "bearing")),

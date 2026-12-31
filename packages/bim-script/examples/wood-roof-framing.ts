@@ -4,12 +4,12 @@
  * checked, saved as parts and inspected, with one rafter designed under the
  * project's NDS Code of Record.
  *
- * A 30 ft x 24 ft gable at 6/12 with 12 in. eaves sits on two 2x6 eave walls
- * 8 ft tall. 2x8 rafters at 16 in. bear on the walls with a 2 in. heel (a
+ * A 30 ft x 24 ft gable at 6/12 with 12 in. eaves sits on a south eave beam
+ * and north wall at 8 ft. 2x8 rafters at 16 in. bear with a 2 in. heel (a
  * 4 in. seat) and hang on a 3-2x12 ridge beam carried by three 6x6 posts.
  *
  * 1. Frame the roof (structural.frameRoof). It stores only the rafter stock
- *    and spacing, the walls they bear on, the ridge and its posts: nothing is
+ *    and spacing, the supports they bear on, the ridge and its posts: nothing is
  *    inferred. Rafters, the ridge beam's pieces and the posts are worked out
  *    from the roof's two planes on every read.
  * 2. Inspect it (structural.roofFraming): planes, members with stable ids,
@@ -36,7 +36,7 @@ const X0 = 1050 * 12;
 const Y0 = -380 * 12;
 const at = (xIn: number, yIn: number) => ({ x: inch(X0 + xIn), y: inch(Y0 + yIn) });
 // 2x8 at 6/12: plumb depth 7.25 x sqrt(1.25). The roof's underside at the eave edge puts the rafter's bottom
-// 2 in. below the walls' top at their outer face, 12 in. in from the edge (6 in. higher there).
+// 2 in. below the supports' top at their outer face, 12 in. in from the edge (6 in. higher there).
 const WALL_H = 96;
 const BASE = WALL_H + 7.25 * Math.sqrt(1.25) - 2 - 6;
 
@@ -44,11 +44,15 @@ export default defineScript({
   kind: "layout",
   reads: { levels: true, kinds: ["wall", "architecture.roof", "beam", "component", "part", "struct.wood_design_record", "determination"] },
   parameters: {},
-  notes: { publicNote: "Frame a 30 ft x 24 ft gable roof in 2x8 rafters at 16 in. on two walls and a ridge beam on posts; design one rafter under the NDS 2018 Code of Record and save the framing as parts. Sample values; not for construction." },
+  notes: { publicNote: "Frame a 30 ft x 24 ft gable roof in 2x8 rafters at 16 in. on a south eave beam, a north wall and a ridge beam on posts; design one rafter under the NDS 2018 Code of Record and save the framing as parts. Sample values; not for construction." },
   run(ctx) {
     const level = building.level(ctx, { name: "RF Level 1", elevation: ft(0) });
-    const wall = (yIn: number) => building.wall(ctx, { level, from: at(0, yIn), to: at(360, yIn), thickness: inch(5.5), height: inch(WALL_H) });
-    const south = wall(2.75);
+    const wall = (yIn: number, height = WALL_H) => building.wall(ctx, { level, from: at(0, yIn), to: at(360, yIn), thickness: inch(5.5), height: inch(height) });
+    wall(2.75, WALL_H - 9.25);
+    const south = building.beam(ctx, {
+      level, from: at(0, 2.75), to: at(360, 2.75), width: inch(5.5), depth: inch(9.25),
+      material: "architecture.wood", baseOffset: inch(WALL_H),
+    });
     const north = wall(288 - 2.75);
     const roof = building.roof(ctx, { level, points: [at(0, -12), at(360, -12), at(360, 300), at(0, 300)], form: "gable", slopeDirectionDeg: 90, slopeRise: 0.5, thickness: inch(1), baseOffset: inch(BASE) });
 

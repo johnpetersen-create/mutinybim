@@ -1282,7 +1282,7 @@ export default defineScript({
   },
   {
     name: "ctx.model.linkedModels",
-    summary: "Compact summaries of every linked IFC/architectural reference model attached by the host or referenced by the model's levels/views (`id`, `name`, `format`, `source`, `revision?`, `elementCount`, `wallCount`, `openingCount`, `spaceCount`, `levelCount`). Calling `ctx.model.linkedModels()` automatically hydrates linked sources. On an open proposal in MutinyBIM Web, made from Main or from another open proposal, reads.linked reads the linked models Main registers, for edits and reports alike (example branch-linked-register). The preview returns linked_revisions, apply_with.args carries them, and bim_apply_output refuses and names the current revisions once a link, version or placement changes. Requires edit access to the copy and current Main access. To pin a run to one registration, collect every host revision on Main (example branch-ifc-revisions) and supply that complete array in reads.linkedRevisions on the copy. Sheet pictures and sheet PDFs on the copy draw Main's linked plans without pins. With pins they draw only that registration. Run other exports of a pinned run separately. Use reads.all and checks.clashes(ctx, { scope: 'all', includeLinked: true }) to check saved copy geometry against those bounds.",
+    summary: "Compact summaries of every linked IFC/architectural reference model attached by the host or referenced by the model's levels/views (`id`, `name`, `format`, `source`, `revision?`, `elementCount`, `wallCount`, `openingCount`, `spaceCount`, `levelCount`). Calling `ctx.model.linkedModels()` automatically hydrates linked sources. On an open proposal in MutinyBIM Web, made from Main or from another open proposal, reads.linked reads the linked models Main registers, for edits and reports alike (example branch-linked-register). The preview returns linked_revisions, apply_with.args carries them, and bim_apply_output refuses and names the current revisions once a link, version or placement changes. Edits and unpinned reads require edit access to the copy and current Main access. View-only readers of an open proposal (without branch writes) can run report-only clash and point-sample scripts by supplying the complete Main array in reads.linkedRevisions (example branch-ifc-revisions); edits, renders, exports and review actions remain refused in that mode. Sheet pictures and sheet PDFs on an editable copy draw Main's linked plans without pins, or only the pinned registration with pins. Run other exports of a pinned run separately. Use reads.all and checks.clashes(ctx, { scope: 'all', includeLinked: true }) to check saved copy geometry against those bounds.",
     signature: "model.linkedModels(): readonly LinkedModelSummary[]",
     example: layout(`    const linked = ctx.model.linkedModels();\n    ctx.report("Linked models", linked);`, '{ levels: true, linked: true }'),
     topics: ["linked", "linked models", "ifc", "architecture", "reference model", "background", "linkedModels", "linkedRevisions", "linked_revisions", "branch IFC", "branch linked edit", "branch of a branch", "branch sheet", "branch IFC PDF", "pinned sheet background"],
@@ -3075,6 +3075,27 @@ export default defineScript({
     ctx.report("Wall candidates", candidates.map((c) => ({ length: c.lengthMm, thickness: c.thickness ? Math.round(units.in_(c.thickness, "mm")) : "one face", confidence: c.confidence })));`, '{ levels: true, pointClouds: true }'),
     topics: ["point cloud", "scan to model", "fit walls", "wall candidates", "existing walls", "as-built", "renovation", "trace walls"],
     searchPhrases: ["walls from a point cloud", "trace walls over a scan", "model existing walls from a scan", "scan to BIM"],
+  },
+  {
+    name: "building.fitHorizontalPlanes",
+    summary: "Candidate floor, ceiling and horizontal slab planes fitted from a linked point cloud, sorted by `elevationMm` ascending. Clusters horizontal point bands (default `binHeight` 40 mm), filters vertical wall scanlines using 2D horizontal grid coverage (`gridCell`, default 250 mm), and returns each plane's fitted `elevation` and `elevationMm`, vertical RMS `residualMm`, `pointCount`, `bounds`, `outline` polygon points ready for `building.floor` or `building.ceiling`, `outlineMm`, `areaMm2`, 0 to 1 `confidence`, and suggested `role` (`\"floor\"` when points sit predominantly above, `\"ceiling\"` when predominantly below, or `\"horizontal\"` when ambiguous — never silently guessed). Optional `minElevation` and `maxElevation` measure above `level` when given, else model zero. Read-only: proposes only, never mutates the model.",
+    signature: "fitHorizontalPlanes(ctx: ScriptContext, spec: FitHorizontalPlanesSpec): readonly HorizontalPlaneCandidate[]",
+    example: layout(`    const planes = building.fitHorizontalPlanes(ctx, { link: "showcase-scan", level: "Level 1" });
+    ctx.report("Horizontal planes", planes.map((p) => ({ role: p.role, elevationMm: p.elevationMm, areaM2: Math.round(p.areaMm2 / 1e4) / 100, residualMm: p.residualMm, confidence: p.confidence })));`, '{ levels: true, pointClouds: true }'),
+    topics: ["point cloud", "scan to model", "horizontal planes", "floor plane", "ceiling plane", "fit floors", "fit ceilings", "slab from scan", "as-built"],
+    searchPhrases: ["floors from a point cloud", "ceilings from a point cloud", "find floor and ceiling elevation from scan", "fit horizontal planes to scan"],
+  },
+  {
+    name: "building.fitWallOpenings",
+    summary: "Candidate door, window and cased openings fitted from voids in a wall's scan points. Accepts a placed wall id or an inline `{ from, to, thicknessMm?, baseElevationMm?, heightMm? }` definition, projects points within `band` (default 150 mm) of the wall faces into local `(s, z)` coordinates, builds a 2D occupancy grid (`gridStep`, default 100 mm), and finds contiguous low-density rectangles (`maxDensityRatio`, default 0.15) bounded on both sides by solid wall points. Reports `coverage` and `unmeasuredSpans` explicitly so unmeasured wall ends outside the scan's horizontal extent are never mistaken for openings. Each opening returns `{ alongMm, widthMm, sillMm, heightMm, headMm, confidence, kind, surroundingPoints, gapPoints }`: `kind` is `\"door\"` when the sill reaches within 100 mm of the wall base with wall above, `\"window\"` when clear wall points sit both below the sill and above the top, and `\"opening\"` otherwise. Read-only: never mutates the model.",
+    signature: "fitWallOpenings(ctx: ScriptContext, spec: FitWallOpeningsSpec): WallOpeningsReport",
+    example: layout(`    const found = building.fitWallOpenings(ctx, {
+      link: "showcase-scan",
+      wall: { from: { x: units.m(-56.5), y: units.m(92) }, to: { x: units.m(-56.5), y: units.m(96) }, thicknessMm: 100, heightMm: 2700 },
+    });
+    ctx.report("Wall openings", { coverage: found.coverage, unmeasured: found.unmeasuredSpans, openings: found.openings });`, '{ levels: true, pointClouds: true }'),
+    topics: ["point cloud", "scan to model", "wall openings", "doors from scan", "windows from scan", "fit openings", "opening detection", "as-built"],
+    searchPhrases: ["doors and windows from a point cloud", "detect wall openings from scan", "find openings in a scanned wall", "fit doors from point cloud"],
   },
   {
     name: "building.scanDeviation",

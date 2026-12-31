@@ -404,3 +404,830 @@ export function scanWallDeviation(points: readonly number[], walls: readonly Dev
     };
   });
 }
+
+/** Suggested role of a fitted horizontal plane based on vertical point neighborhood, never silently assumed. */
+export type HorizontalPlaneRole = "floor" | "ceiling" | "horizontal";
+
+/** One horizontal plane candidate fitted from a point cloud sample, model mm. */
+export interface HorizontalPlaneFit {
+  /** Fitted elevation above model zero, mm (rounded to 1 mm). */
+  readonly elevationMm: number;
+  /** Root mean square vertical distance of inlier points from the plane, mm (rounded to 0.1 mm). */
+  readonly residualMm: number;
+  readonly pointCount: number;
+  /** Axis-aligned 2D bounding box of the plane's footprint, model mm. */
+  readonly boundsMm: {
+    readonly min: { readonly x: number; readonly y: number };
+    readonly max: { readonly x: number; readonly y: number };
+  };
+  /** Counter-clockwise 2D polygon corners of the plane's footprint, model mm. */
+  readonly outlineMm: readonly { readonly x: number; readonly y: number }[];
+  /** Plan area of `outlineMm`, mm². */
+  readonly areaMm2: number;
+  /** 0 to 1 geometric fit score. Not a placement decision: the person reviews every candidate. */
+  readonly confidence: number;
+  readonly role: HorizontalPlaneRole;
+}
+
+export interface HorizontalPlaneFitOptions {
+  /** Only consider points with z >= minElevationMm, model mm. */
+  readonly minElevationMm?: number;
+  /** Only consider points with z <= maxElevationMm, model mm. */
+  readonly maxElevationMm?: number;
+  /** Vertical band height for clustering horizontal point bands, mm (default 40). */
+  readonly binHeightMm?: number;
+  /** Minimum scan points supporting a candidate plane (default 20). */
+  readonly minPoints?: number;
+  /** Minimum footprint area, mm² (default 1,000,000, i.e. 1 m²). */
+  readonly minAreaMm2?: number;
+  /** 2D horizontal grid cell size for density and surface coverage checks, mm (default 250). */
+  readonly gridCellMm?: number;
+}
+
+interface Pt2 {
+  readonly x: number;
+  readonly y: number;
+}
+
+function cross2(o: Pt2, a: Pt2, b: Pt2): number {
+  return (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+}
+
+/** Counter-clockwise 2D convex hull (Andrew's monotone chain), deterministic. */
+function convexHull2(pts: readonly Pt2[]): Pt2[] {
+  if (pts.length <= 1) return [...pts];
+  const sorted = [...pts].sort((a, b) => a.x - b.x || a.y - b.y);
+  const lower: Pt2[] = [];
+  for (const p of sorted) {
+    while (lower.length >= 2) {
+      const o = lower[lower.length - 2];
+      const a = lower[lower.length - 1];
+      if (!o || !a || cross2(o, a, p) > 0) break;
+      lower.pop();
+    }
+    lower.push(p);
+  }
+  const upper: Pt2[] = [];
+  for (let i = sorted.length - 1; i >= 0; i--) {
+    const p = sorted[i];
+    if (!p) continue;
+    while (upper.length >= 2) {
+      const o = upper[upper.length - 2];
+      const a = upper[upper.length - 1];
+      if (!o || !a || cross2(o, a, p) > 0) break;
+      upper.pop();
+    }
+    upper.push(p);
+  }
+  lower.pop();
+  upper.pop();
+  return [...lower, ...upper];
+}
+
+/** Distance from point `p` to segment `a`–`b`. */
+function pointToSegmentDist(p: Pt2, a: Pt2, b: Pt2): number {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq <= 1e-9) return Math.hypot(p.x - a.x, p.y - a.y);
+  const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / lenSq));
+  return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
+}
+
+/** Removes near-collinear jitter vertices from a closed convex polygon while preserving convexity. */
+function simplifyConvexLoop(hull: readonly Pt2[], tolMm: number): Pt2[] {
+  const pts = [...hull];
+  while (pts.length > 3) {
+    let minIdx = -1;
+    let minDist = Infinity;
+    for (let i = 0; i < pts.length; i++) {
+      const prev = pts[(i - 1 + pts.length) % pts.length];
+      const cur = pts[i];
+      const next = pts[(i + 1) % pts.length];
+      if (!prev || !cur || !next) continue;
+      const d = pointToSegmentDist(cur, prev, next);
+      if (d < minDist) { minDist = d; minIdx = i; }
+    }
+    if (minIdx < 0 || minDist > tolMm) break;
+    pts.splice(minIdx, 1);
+  }
+  const rounded: Pt2[] = [];
+  for (const p of pts) {
+    const rp = { x: round(p.x), y: round(p.y) };
+    const prev = rounded[rounded.length - 1];
+    if (!prev || prev.x !== rp.x || prev.y !== rp.y) rounded.push(rp);
+  }
+  if (rounded.length > 1) {
+    const first = rounded[0];
+    const last = rounded[rounded.length - 1];
+    if (first && last && first.x === last.x && first.y === last.y) rounded.pop();
+  }
+  return rounded;
+}
+
+function polygonArea2(poly: readonly Pt2[]): number {
+  let sum = 0;
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i];
+    const b = poly[(i + 1) % poly.length];
+    if (!a || !b) continue;
+    sum += a.x * b.y - b.x * a.y;
+  }
+  return Math.abs(sum) / 2;
+}
+
+function medianSorted(sorted: readonly number[]): number {
+  const n = sorted.length;
+  if (n === 0) return 0;
+  const mid = Math.floor(n / 2);
+  return n % 2 === 1 ? (sorted[mid] ?? 0) : ((sorted[mid - 1] ?? 0) + (sorted[mid] ?? 0)) / 2;
+}
+
+function cellKey(gx: number, gy: number): string {
+  return `${gx},${gy}`;
+}
+
+/**
+ * Candidate horizontal planes (floors, ceilings, horizontal slabs) fitted from a point cloud sample.
+ * Deterministic, sorted by `elevationMm` ascending. Proposes only: nothing is placed.
+ */
+export function fitHorizontalPlaneCandidates(points: readonly number[], options: HorizontalPlaneFitOptions = {}): HorizontalPlaneFit[] {
+  const totalPts = Math.floor(points.length / 3);
+  if (totalPts === 0) return [];
+  const binHeightMm = options.binHeightMm ?? 40;
+  const minPoints = options.minPoints ?? 20;
+  const minAreaMm2 = options.minAreaMm2 ?? 1_000_000;
+  const gridCellMm = options.gridCellMm ?? 250;
+  const minZ = options.minElevationMm ?? -Infinity;
+  const maxZ = options.maxElevationMm ?? Infinity;
+  if (!(binHeightMm > 0) || !(gridCellMm > 0) || minPoints < 3 || minAreaMm2 < 0 || minZ > maxZ) return [];
+
+  const halfBand = binHeightMm / 2;
+  const fineStep = Math.max(5, binHeightMm / 2);
+  const stackRangeMm = Math.max(600, binHeightMm * 8);
+
+  // Build per-2D-cell Z-bin map over the full cloud so vertical wall columns are distinguishable from horizontal surfaces.
+  const cellZBins = new Map<string, Set<number>>();
+  const eligible: number[] = [];
+  for (let i = 0; i < totalPts; i++) {
+    const x = points[3 * i] ?? 0;
+    const y = points[3 * i + 1] ?? 0;
+    const z = points[3 * i + 2] ?? 0;
+    const gx = Math.floor(x / gridCellMm);
+    const gy = Math.floor(y / gridCellMm);
+    const key = cellKey(gx, gy);
+    let bins = cellZBins.get(key);
+    if (!bins) { bins = new Set<number>(); cellZBins.set(key, bins); }
+    bins.add(Math.floor(z / binHeightMm));
+    if (z >= minZ && z <= maxZ) eligible.push(i);
+  }
+  if (eligible.length < minPoints) return [];
+
+  // Index eligible points into overlapping fine Z buckets so planes on a bin boundary are never split.
+  const bucketPoints = new Map<number, number[]>();
+  for (const i of eligible) {
+    const b = Math.floor((points[3 * i + 2] ?? 0) / fineStep);
+    let list = bucketPoints.get(b);
+    if (!list) { list = []; bucketPoints.set(b, list); }
+    list.push(i);
+  }
+  const occupiedBuckets = [...bucketPoints.keys()].sort((a, b) => a - b);
+  const claimed = new Uint8Array(totalPts);
+  const candidates: HorizontalPlaneFit[] = [];
+
+  for (let iter = 0; iter < 64; iter++) {
+    // Pick the 2-bucket window (width binHeightMm) with the most unclaimed points.
+    let bestBucket = 0;
+    let bestCount = 0;
+    for (const b of occupiedBuckets) {
+      let c = 0;
+      const l0 = bucketPoints.get(b);
+      if (l0) for (const idx of l0) if (!claimed[idx]) c++;
+      const l1 = bucketPoints.get(b + 1);
+      if (l1) for (const idx of l1) if (!claimed[idx]) c++;
+      if (c > bestCount) { bestCount = c; bestBucket = b; }
+    }
+    if (bestCount < minPoints) break;
+
+    const seedZ: number[] = [];
+    for (const b of [bestBucket, bestBucket + 1]) {
+      for (const idx of bucketPoints.get(b) ?? []) {
+        if (!claimed[idx]) seedZ.push(points[3 * idx + 2] ?? 0);
+      }
+    }
+    seedZ.sort((a, b) => a - b);
+    let zEst = medianSorted(seedZ);
+
+    // Refine band around zEst (2 passes) over eligible unclaimed points.
+    let inliers: number[] = [];
+    for (let pass = 0; pass < 2; pass++) {
+      const bMin = Math.floor((zEst - halfBand) / fineStep) - 1;
+      const bMax = Math.floor((zEst + halfBand) / fineStep) + 1;
+      const next: number[] = [];
+      for (let b = bMin; b <= bMax; b++) {
+        for (const idx of bucketPoints.get(b) ?? []) {
+          if (!claimed[idx] && Math.abs((points[3 * idx + 2] ?? 0) - zEst) <= halfBand) next.push(idx);
+        }
+      }
+      inliers = next;
+      if (inliers.length < minPoints) break;
+      const zs = inliers.map((idx) => points[3 * idx + 2] ?? 0).sort((a, b) => a - b);
+      zEst = medianSorted(zs);
+    }
+
+    // Mark inliers claimed so the search advances even if this band is rejected (e.g. a wall scanline).
+    for (const idx of inliers) claimed[idx] = 1;
+    if (inliers.length < minPoints) continue;
+
+    // Classify occupied 2D cells in this band: surface cells vs vertical wall columns.
+    const bandCells = new Map<string, { gx: number; gy: number; isWallColumn: boolean }>();
+    for (const idx of inliers) {
+      const gx = Math.floor((points[3 * idx] ?? 0) / gridCellMm);
+      const gy = Math.floor((points[3 * idx + 1] ?? 0) / gridCellMm);
+      const key = cellKey(gx, gy);
+      if (bandCells.has(key)) continue;
+      const zBins = cellZBins.get(key);
+      let otherNearBins = 0;
+      if (zBins) {
+        for (const zb of zBins) {
+          const zCenter = (zb + 0.5) * binHeightMm;
+          const dz = Math.abs(zCenter - zEst);
+          if (dz > halfBand + binHeightMm * 0.5 && dz <= stackRangeMm) otherNearBins++;
+        }
+      }
+      bandCells.set(key, { gx, gy, isWallColumn: otherNearBins >= 2 });
+    }
+
+    const totalCells = bandCells.size;
+    let surfaceCells = 0;
+    const surfaceKeys = new Set<string>();
+    for (const [key, cell] of bandCells) {
+      if (!cell.isWallColumn) { surfaceCells++; surfaceKeys.add(key); }
+    }
+    if (totalCells === 0 || surfaceCells / totalCells < 0.35) continue;
+
+    // Keep band points whose cell is a surface cell or immediately adjacent to one (excludes detached wall noise).
+    const kept: number[] = [];
+    for (const idx of inliers) {
+      const gx = Math.floor((points[3 * idx] ?? 0) / gridCellMm);
+      const gy = Math.floor((points[3 * idx + 1] ?? 0) / gridCellMm);
+      let nearSurface = false;
+      for (let dx = -1; dx <= 1 && !nearSurface; dx++) {
+        for (let dy = -1; dy <= 1 && !nearSurface; dy++) {
+          if (surfaceKeys.has(cellKey(gx + dx, gy + dy))) nearSurface = true;
+        }
+      }
+      if (nearSurface) kept.push(idx);
+    }
+    if (kept.length < minPoints) continue;
+
+    // Fit plane elevation (mean of kept inliers) and RMS vertical residual.
+    let zSum = 0;
+    let minX = Infinity; let maxX = -Infinity;
+    let minY = Infinity; let maxY = -Infinity;
+    const pts2: Pt2[] = [];
+    for (const idx of kept) {
+      const x = points[3 * idx] ?? 0;
+      const y = points[3 * idx + 1] ?? 0;
+      const z = points[3 * idx + 2] ?? 0;
+      zSum += z;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+      pts2.push({ x, y });
+    }
+    const zMean = zSum / kept.length;
+    let sqErr = 0;
+    for (const idx of kept) {
+      const d = (points[3 * idx + 2] ?? 0) - zMean;
+      sqErr += d * d;
+    }
+    const residual = Math.sqrt(sqErr / kept.length);
+
+    const rawHull = convexHull2(pts2);
+    const simplifyTol = Math.min(35, Math.max(15, binHeightMm * 0.5));
+    let outline = simplifyConvexLoop(rawHull, simplifyTol);
+    if (outline.length < 3) {
+      const x0 = round(minX); const y0 = round(minY);
+      const x1 = round(maxX); const y1 = round(maxY);
+      outline = [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }];
+    }
+    const areaMm2 = round(polygonArea2(outline));
+    const cellAreaMm2 = gridCellMm * gridCellMm;
+    const occupiedAreaMm2 = surfaceCells * cellAreaMm2;
+    if (areaMm2 < minAreaMm2 || occupiedAreaMm2 < minAreaMm2 * 0.25) continue;
+
+    // Role classification from vertical neighborhood within the footprint's expanded bounding box.
+    const pad = gridCellMm;
+    const roleRangeMm = 3500;
+    let aboveCount = 0;
+    let belowCount = 0;
+    for (let i = 0; i < totalPts; i++) {
+      const x = points[3 * i] ?? 0;
+      const y = points[3 * i + 1] ?? 0;
+      if (x < minX - pad || x > maxX + pad || y < minY - pad || y > maxY + pad) continue;
+      const dz = (points[3 * i + 2] ?? 0) - zMean;
+      if (dz > halfBand && dz <= roleRangeMm) aboveCount++;
+      else if (dz < -halfBand && dz >= -roleRangeMm) belowCount++;
+    }
+    const neighborCount = aboveCount + belowCount;
+    let role: HorizontalPlaneRole = "horizontal";
+    if (neighborCount >= Math.max(10, Math.floor(minPoints / 2))) {
+      const aboveRatio = aboveCount / neighborCount;
+      if (aboveRatio >= 0.7) role = "floor";
+      else if (aboveRatio <= 0.3) role = "ceiling";
+    }
+
+    const rFactor = Math.max(0, 1 - residual / halfBand);
+    const fillFactor = Math.min(1, occupiedAreaMm2 / Math.max(areaMm2, 1));
+    const supportFactor = Math.min(1, kept.length / Math.max(minPoints * 2, 40));
+    const confidence = round(Math.max(0, Math.min(1, rFactor * (0.4 + 0.4 * fillFactor + 0.2 * supportFactor))), 2);
+
+    candidates.push({
+      elevationMm: round(zMean),
+      residualMm: round(residual, 1),
+      pointCount: kept.length,
+      boundsMm: {
+        min: { x: round(minX), y: round(minY) },
+        max: { x: round(maxX), y: round(maxY) },
+      },
+      outlineMm: outline,
+      areaMm2,
+      confidence,
+      role,
+    });
+  }
+
+  return candidates.sort((a, b) => a.elevationMm - b.elevationMm || a.boundsMm.min.x - b.boundsMm.min.x || a.boundsMm.min.y - b.boundsMm.min.y);
+}
+
+/** Suggested opening kind from sill and surrounding wall points. */
+export type WallOpeningKind = "door" | "window" | "opening";
+
+/** Wall geometry passed to `fitWallOpeningCandidates`, model mm. */
+export interface OpeningFitWall {
+  readonly start: { readonly x: number; readonly y: number };
+  readonly end: { readonly x: number; readonly y: number };
+  readonly thicknessMm: number;
+  readonly baseElevationMm: number;
+  /** Wall height above `baseElevationMm`, mm. Omit to infer from projected points (or 2700 mm fallback). */
+  readonly heightMm?: number;
+  readonly path?: PathPlacement;
+}
+
+export interface WallOpeningFitOptions {
+  /** Distance from each wall face within which scan points project onto the wall, mm (default 150). */
+  readonly bandMm?: number;
+  /** Narrowest opening offered, mm (default 500). */
+  readonly minWidthMm?: number;
+  /** Shortest opening offered, mm (default 500). */
+  readonly minHeightMm?: number;
+  /** 2D occupancy grid cell size along and up the wall, mm (default 100). */
+  readonly gridStepMm?: number;
+  /** Maximum ratio of a cell's point density to typical wall cell density to be treated as gap (default 0.15). */
+  readonly maxDensityRatio?: number;
+}
+
+/** One candidate door, window, or opening found from a gap in a wall's scan points. */
+export interface WallOpeningCandidate {
+  /** Distance along the wall from its start to the opening's centre, mm. */
+  readonly alongMm: number;
+  readonly widthMm: number;
+  readonly sillMm: number;
+  readonly heightMm: number;
+  readonly headMm: number;
+  /** 0 to 1 geometric fit confidence. Not a placement decision: the person reviews every candidate. */
+  readonly confidence: number;
+  readonly kind: WallOpeningKind;
+  /** Scan points in the wall border surrounding this opening. */
+  readonly surroundingPoints: number;
+  /** Scan points falling inside this opening's gap. */
+  readonly gapPoints: number;
+}
+
+/** Result of fitting candidate openings to one wall against a point cloud sample. */
+export interface WallOpeningsFit {
+  readonly wallLengthMm: number;
+  readonly wallHeightMm: number;
+  readonly pointCount: number;
+  /** Fraction of the wall's horizontal length covered by scan points (0 to 1). */
+  readonly coverage: number;
+  /** Horizontal spans along the wall (mm from start) with no scan coverage; never mistaken for openings. */
+  readonly unmeasuredSpans: readonly { readonly fromMm: number; readonly toMm: number }[];
+  readonly openings: readonly WallOpeningCandidate[];
+}
+
+/** Median positive gap between distinct coordinate levels (quantized to 10 mm), or 0 when < 2 levels exist. */
+function medianLevelSpacing(values: readonly number[]): number {
+  if (values.length < 2) return 0;
+  const quantized = [...new Set(values.map((v) => Math.round(v / 10) * 10))].sort((a, b) => a - b);
+  if (quantized.length < 2) return 0;
+  const diffs: number[] = [];
+  for (let i = 1; i < quantized.length; i++) {
+    const d = (quantized[i] ?? 0) - (quantized[i - 1] ?? 0);
+    if (d > 0) diffs.push(d);
+  }
+  if (diffs.length === 0) return 0;
+  diffs.sort((a, b) => a - b);
+  return medianSorted(diffs);
+}
+
+/**
+ * Candidate door/window openings found from contiguous low-density/empty rectangles in a wall's scan points.
+ * Unmeasured ends outside the scan's horizontal extent are reported in `unmeasuredSpans` and never as openings.
+ * Deterministic, read-only.
+ */
+export function fitWallOpeningCandidates(points: readonly number[], wall: OpeningFitWall, options: WallOpeningFitOptions = {}): WallOpeningsFit {
+  const dx = wall.end.x - wall.start.x;
+  const dy = wall.end.y - wall.start.y;
+  const len = wall.path ? pathLength(wall.path) : Math.hypot(dx, dy);
+  const ux = len > 0 ? dx / len : 1;
+  const uy = len > 0 ? dy / len : 0;
+  const halfThickness = Math.max(0, wall.thicknessMm) / 2;
+  const bandMm = options.bandMm ?? 150;
+  const minWidthMm = options.minWidthMm ?? 500;
+  const minHeightMm = options.minHeightMm ?? 500;
+  const gridStepMm = options.gridStepMm ?? 100;
+  const maxDensityRatio = options.maxDensityRatio ?? 0.15;
+
+  const emptyResult = (h: number): WallOpeningsFit => ({
+    wallLengthMm: round(len),
+    wallHeightMm: round(h),
+    pointCount: 0,
+    coverage: 0,
+    unmeasuredSpans: len > 0 ? [{ fromMm: 0, toMm: round(len) }] : [],
+    openings: [],
+  });
+
+  if (!(len > 0) || !(bandMm > 0) || !(gridStepMm > 0)) return emptyResult(wall.heightMm ?? 2700);
+
+  // Project scan points within `bandMm` of the wall's faces onto local (s, z).
+  const raw: { s: number; z: number }[] = [];
+  let maxObservedZ = 0;
+  const maxAllowedZ = wall.heightMm ?? Infinity;
+  for (let i = 0; i + 2 < points.length; i += 3) {
+    const x = points[i] ?? 0;
+    const y = points[i + 1] ?? 0;
+    const z = (points[i + 2] ?? 0) - wall.baseElevationMm;
+    if (z < 0 || z > maxAllowedZ) continue;
+    const px = x - wall.start.x;
+    const py = y - wall.start.y;
+    const projection = wall.path ? stationOfPoint(wall.path, { x, y }) : null;
+    const s = projection ? projection.stationMm - (wall.path?.startStationMm ?? 0) : px * ux + py * uy;
+    if (s < 0 || s > len) continue;
+    if (wall.path && projection && (s === 0 || s === len)) {
+      const end = pointAtStation(wall.path, projection.stationMm);
+      if (!end) continue;
+      const a = end.directionDeg * Math.PI / 180;
+      const along = (x - end.point.x) * Math.cos(a) + (y - end.point.y) * Math.sin(a);
+      if (Math.abs(along) > 1e-6) continue;
+    }
+    const across = projection?.offsetMm ?? (px * -uy + py * ux);
+    if (Math.abs(across) > halfThickness + bandMm) continue;
+    raw.push({ s, z });
+    if (z > maxObservedZ) maxObservedZ = z;
+  }
+
+  const wallHeightMm = wall.heightMm ?? (maxObservedZ > 200 ? maxObservedZ : 2700);
+  if (raw.length === 0 || !(wallHeightMm > 0)) return emptyResult(wallHeightMm);
+
+  // Exclude floor/ceiling grazing points within edgeMm of z=0 or z=wallHeightMm so floor points in a doorway aren't treated as a sill.
+  const edgeMm = Math.min(40, wallHeightMm * 0.05);
+  const projected = raw.filter((p) => p.z >= edgeMm && p.z <= wallHeightMm - edgeMm);
+  if (projected.length === 0) return emptyResult(wallHeightMm);
+
+  // Report horizontal coverage and unmeasured spans from all projected wall points.
+  const unmeasuredGapMm = Math.max(250, gridStepMm * 2);
+  const rawUnmeasured = unmeasuredLengths(projected.map((p) => p.s), len, unmeasuredGapMm);
+  const unmeasuredSpans = rawUnmeasured.map((u) => ({ fromMm: round(u.fromMm), toMm: round(u.toMm) }));
+  const unmeasuredTotal = rawUnmeasured.reduce((acc, u) => acc + (u.toMm - u.fromMm), 0);
+  const coverage = round(Math.max(0, Math.min(1, (len - unmeasuredTotal) / len)), 3);
+
+  // Build 2D occupancy grid (cols along s, rows along z).
+  const cols = Math.max(1, Math.round(len / gridStepMm));
+  const rows = Math.max(1, Math.round(wallHeightMm / gridStepMm));
+  const ds = len / cols;
+  const dz = wallHeightMm / rows;
+  const grid = new Uint32Array(cols * rows);
+  for (const p of projected) {
+    const c = Math.min(cols - 1, Math.max(0, Math.floor(p.s / ds)));
+    const r = Math.min(rows - 1, Math.max(0, Math.floor(p.z / dz)));
+    grid[r * cols + c] = (grid[r * cols + c] ?? 0) + 1;
+  }
+
+  // Smooth occupancy over a window matching actual scanline spacing so sparse horizontal LiDAR rows don't create false gaps.
+  const medianDz = medianLevelSpacing(projected.map((p) => p.z));
+  const medianDs = medianLevelSpacing(projected.map((p) => p.s));
+  const halfWindowZ = Math.max(dz / 2, Math.min(dz * 1.5, medianDz * 0.6));
+  const halfWindowS = Math.max(ds / 2, Math.min(ds * 1.5, medianDs * 0.6));
+  const winGrid = new Uint32Array(cols * rows);
+  if (halfWindowZ <= dz / 2 + 1e-6 && halfWindowS <= ds / 2 + 1e-6) {
+    winGrid.set(grid);
+  } else {
+    for (const p of projected) {
+      const c0 = Math.max(0, Math.floor((p.s - halfWindowS) / ds));
+      const c1 = Math.min(cols - 1, Math.floor((p.s + halfWindowS) / ds));
+      const r0 = Math.max(0, Math.floor((p.z - halfWindowZ) / dz));
+      const r1 = Math.min(rows - 1, Math.floor((p.z + halfWindowZ) / dz));
+      for (let r = r0; r <= r1; r++) {
+        const zMid = (r + 0.5) * dz;
+        if (Math.abs(p.z - zMid) > halfWindowZ) continue;
+        for (let c = c0; c <= c1; c++) {
+          const sMid = (c + 0.5) * ds;
+          if (Math.abs(p.s - sMid) > halfWindowS) continue;
+          winGrid[r * cols + c] = (winGrid[r * cols + c] ?? 0) + 1;
+        }
+      }
+    }
+  }
+
+  // Determine measured horizontal column range [cMin..cMax] and vertical active wall row range [rMinWall..rMaxWall].
+  const colHasPoints = new Uint8Array(cols);
+  let cMin = cols;
+  let cMax = -1;
+  for (let c = 0; c < cols; c++) {
+    let sum = 0;
+    for (let r = 0; r < rows; r++) sum += grid[r * cols + c] ?? 0;
+    if (sum > 0) {
+      colHasPoints[c] = 1;
+      if (c < cMin) cMin = c;
+      if (c > cMax) cMax = c;
+    }
+  }
+  if (cMin > cMax) {
+    return { wallLengthMm: round(len), wallHeightMm: round(wallHeightMm), pointCount: projected.length, coverage, unmeasuredSpans, openings: [] };
+  }
+
+  // Typical wall cell density from non-empty cells in winGrid.
+  const nonZeroCounts: number[] = [];
+  for (let r = 0; r < rows; r++) {
+    for (let c = cMin; c <= cMax; c++) {
+      const v = winGrid[r * cols + c] ?? 0;
+      if (v > 0) nonZeroCounts.push(v);
+    }
+  }
+  if (nonZeroCounts.length === 0) {
+    return { wallLengthMm: round(len), wallHeightMm: round(wallHeightMm), pointCount: projected.length, coverage, unmeasuredSpans, openings: [] };
+  }
+  nonZeroCounts.sort((a, b) => a - b);
+  const typicalDensity = Math.max(1, medianSorted(nonZeroCounts));
+  const gapThreshold = maxDensityRatio * typicalDensity;
+
+  // Active vertical rows of the wall: exclude completely unmeasured top/bottom strips (e.g. scan rows starting at z = 150 mm).
+  const measuredColsCount = cMax - cMin + 1;
+  let rMinWall = rows;
+  let rMaxWall = -1;
+  for (let r = 0; r < rows; r++) {
+    let occ = 0;
+    for (let c = cMin; c <= cMax; c++) if ((winGrid[r * cols + c] ?? 0) > gapThreshold) occ++;
+    if (occ >= Math.max(2, Math.ceil(measuredColsCount * 0.25))) {
+      if (r < rMinWall) rMinWall = r;
+      if (r > rMaxWall) rMaxWall = r;
+    }
+  }
+  if (rMinWall > rMaxWall) {
+    return { wallLengthMm: round(len), wallHeightMm: round(wallHeightMm), pointCount: projected.length, coverage, unmeasuredSpans, openings: [] };
+  }
+
+  // Mark low-density / empty cells inside the active measured region [cMin..cMax] × [rMinWall..rMaxWall].
+  const isGap = new Uint8Array(cols * rows);
+  for (let r = rMinWall; r <= rMaxWall; r++) {
+    for (let c = cMin; c <= cMax; c++) {
+      if ((winGrid[r * cols + c] ?? 0) <= gapThreshold) isGap[r * cols + c] = 1;
+    }
+  }
+
+  // Flood-fill 4-connected gap components.
+  const visited = new Uint8Array(cols * rows);
+  const openings: WallOpeningCandidate[] = [];
+  const dir = [[1, 0], [-1, 0], [0, 1], [0, -1]] as const;
+
+  for (let r = rMinWall; r <= rMaxWall; r++) {
+    for (let c = cMin; c <= cMax; c++) {
+      const startIdx = r * cols + c;
+      if (!isGap[startIdx] || visited[startIdx]) continue;
+      const queue: [number, number][] = [[c, r]];
+      visited[startIdx] = 1;
+      let compC0 = c; let compC1 = c;
+      let compR0 = r; let compR1 = r;
+      let compCells = 0;
+      for (let q = 0; q < queue.length; q++) {
+        const cell = queue[q];
+        if (!cell) continue;
+        const [cc, rr] = cell;
+        compCells++;
+        if (cc < compC0) compC0 = cc;
+        if (cc > compC1) compC1 = cc;
+        if (rr < compR0) compR0 = rr;
+        if (rr > compR1) compR1 = rr;
+        for (const [dc, dr] of dir) {
+          const nc = cc + dc;
+          const nr = rr + dr;
+          if (nc < cMin || nc > cMax || nr < rMinWall || nr > rMaxWall) continue;
+          const nIdx = nr * cols + nc;
+          if (isGap[nIdx] && !visited[nIdx]) {
+            visited[nIdx] = 1;
+            queue.push([nc, nr]);
+          }
+        }
+      }
+
+      // Reject components touching the unmeasured left or right scan boundary.
+      if (compC0 <= cMin || compC1 >= cMax) continue;
+
+      // Trim single-cell edge notches so a stray low-density cell on one row cannot distort the opening jambs/sill/head.
+      const colCounts = new Map<number, number>();
+      let maxColGap = 0;
+      for (const [cc] of queue) {
+        const next = (colCounts.get(cc) ?? 0) + 1;
+        colCounts.set(cc, next);
+        if (next > maxColGap) maxColGap = next;
+      }
+      let coreC0 = compC1;
+      let coreC1 = compC0;
+      for (let cc = compC0; cc <= compC1; cc++) {
+        if ((colCounts.get(cc) ?? 0) >= maxColGap * 0.5) {
+          if (cc < coreC0) coreC0 = cc;
+          if (cc > coreC1) coreC1 = cc;
+        }
+      }
+      if (coreC0 > coreC1 || coreC0 <= cMin || coreC1 >= cMax) continue;
+
+      const rowCounts = new Map<number, number>();
+      let maxRowGap = 0;
+      for (const [cc, rr] of queue) {
+        if (cc < coreC0 || cc > coreC1) continue;
+        const next = (rowCounts.get(rr) ?? 0) + 1;
+        rowCounts.set(rr, next);
+        if (next > maxRowGap) maxRowGap = next;
+      }
+      let coreR0 = compR1;
+      let coreR1 = compR0;
+      for (let rr = compR0; rr <= compR1; rr++) {
+        if ((rowCounts.get(rr) ?? 0) >= maxRowGap * 0.5) {
+          if (rr < coreR0) coreR0 = rr;
+          if (rr > coreR1) coreR1 = rr;
+        }
+      }
+      if (coreR0 > coreR1) continue;
+
+      compC0 = coreC0;
+      compC1 = coreC1;
+      compR0 = coreR0;
+      compR1 = coreR1;
+      let coreCells = 0;
+      for (const [cc, rr] of queue) {
+        if (cc >= compC0 && cc <= compC1 && rr >= compR0 && rr <= compR1) coreCells++;
+      }
+      compCells = coreCells;
+
+      // Require real solid wall support along both left and right vertical jambs.
+      const spanRows = compR1 - compR0 + 1;
+      const spanCols = compC1 - compC0 + 1;
+      let leftOcc = 0;
+      let rightOcc = 0;
+      for (let rr = compR0; rr <= compR1; rr++) {
+        const leftHas = (winGrid[rr * cols + (compC0 - 1)] ?? 0) > gapThreshold
+          || (compC0 - 2 >= cMin && (winGrid[rr * cols + (compC0 - 2)] ?? 0) > gapThreshold);
+        const rightHas = (winGrid[rr * cols + (compC1 + 1)] ?? 0) > gapThreshold
+          || (compC1 + 2 <= cMax && (winGrid[rr * cols + (compC1 + 2)] ?? 0) > gapThreshold);
+        if (leftHas) leftOcc++;
+        if (rightHas) rightOcc++;
+      }
+      const leftSupport = leftOcc / spanRows;
+      const rightSupport = rightOcc / spanRows;
+      if (leftSupport < 0.4 || rightSupport < 0.4) continue;
+
+      // Check solid wall support below sill and above head.
+      let bottomOcc = 0;
+      if (compR0 > rMinWall) {
+        for (let cc = compC0; cc <= compC1; cc++) {
+          if ((winGrid[(compR0 - 1) * cols + cc] ?? 0) > gapThreshold) bottomOcc++;
+        }
+      }
+      let topOcc = 0;
+      if (compR1 < rMaxWall) {
+        for (let cc = compC0; cc <= compC1; cc++) {
+          if ((winGrid[(compR1 + 1) * cols + cc] ?? 0) > gapThreshold) topOcc++;
+        }
+      }
+      const bottomSupport = compR0 > rMinWall ? bottomOcc / spanCols : 0;
+      const topSupport = compR1 < rMaxWall ? topOcc / spanCols : 0;
+
+      // Refine opening edges from per-row / per-column extremal raw points along each border strip.
+      const sGrid0 = compC0 * ds;
+      const sGrid1 = (compC1 + 1) * ds;
+      const zGrid0 = compR0 * dz;
+      const zGrid1 = (compR1 + 1) * dz;
+
+      const zInnerMin = zGrid0 + dz * 0.25;
+      const zInnerMax = zGrid1 - dz * 0.25;
+      const sInnerMin = sGrid0 + ds * 0.25;
+      const sInnerMax = sGrid1 - ds * 0.25;
+      const borderSReach = Math.max(ds * 1.5, halfWindowS * 2);
+      const borderZReach = Math.max(dz * 1.5, halfWindowZ * 2);
+
+      const leftByRow = new Map<number, number>();
+      const rightByRow = new Map<number, number>();
+      const bottomByCol = new Map<number, number>();
+      const topByCol = new Map<number, number>();
+
+      for (const p of projected) {
+        if (p.z >= zInnerMin && p.z <= zInnerMax) {
+          const rBin = Math.floor(p.z / dz);
+          if (p.s >= sGrid0 - borderSReach && p.s <= sGrid0 + ds * 0.5) {
+            const prev = leftByRow.get(rBin);
+            if (prev === undefined || p.s > prev) leftByRow.set(rBin, p.s);
+          }
+          if (p.s >= sGrid1 - ds * 0.5 && p.s <= sGrid1 + borderSReach) {
+            const prev = rightByRow.get(rBin);
+            if (prev === undefined || p.s < prev) rightByRow.set(rBin, p.s);
+          }
+        }
+        if (p.s >= sInnerMin && p.s <= sInnerMax) {
+          const cBin = Math.floor(p.s / ds);
+          if (p.z <= zGrid0 + dz * 0.5 && p.z >= Math.max(0, zGrid0 - borderZReach)) {
+            const prev = bottomByCol.get(cBin);
+            if (prev === undefined || p.z > prev) bottomByCol.set(cBin, p.z);
+          }
+          if (p.z >= zGrid1 - dz * 0.5 && p.z <= Math.min(wallHeightMm, zGrid1 + borderZReach)) {
+            const prev = topByCol.get(cBin);
+            if (prev === undefined || p.z < prev) topByCol.set(cBin, p.z);
+          }
+        }
+      }
+      const leftEdges = [...leftByRow.values()].sort((a, b) => a - b);
+      const rightEdges = [...rightByRow.values()].sort((a, b) => a - b);
+      const bottomEdges = [...bottomByCol.values()].sort((a, b) => a - b);
+      const topEdges = [...topByCol.values()].sort((a, b) => a - b);
+
+      const sStart = leftEdges.length >= 2 ? medianSorted(leftEdges) : sGrid0;
+      const sEnd = rightEdges.length >= 2 ? medianSorted(rightEdges) : sGrid1;
+      const hasWallBelow = bottomSupport >= 0.5 && bottomEdges.length >= 2;
+      const hasWallAbove = topSupport >= 0.5 && topEdges.length >= 2;
+
+      let sill = hasWallBelow ? medianSorted(bottomEdges) : (compR0 === rMinWall ? 0 : zGrid0);
+      if (!hasWallBelow && sill <= 100) sill = 0;
+      let head = hasWallAbove ? medianSorted(topEdges) : (compR1 === rMaxWall ? wallHeightMm : zGrid1);
+      if (sill < 0) sill = 0;
+      if (head > wallHeightMm) head = wallHeightMm;
+
+      const width = sEnd - sStart;
+      const height = head - sill;
+      if (width < minWidthMm || height < minHeightMm) continue;
+
+      // Count points inside the opening gap vs in the surrounding wall border ring.
+      const inset = Math.min(30, gridStepMm * 0.25);
+      const borderWidth = Math.max(150, gridStepMm * 1.5);
+      let gapPoints = 0;
+      let surroundingPoints = 0;
+      for (const p of projected) {
+        if (p.s > sStart + inset && p.s < sEnd - inset && p.z > sill + inset && p.z < head - inset) {
+          gapPoints++;
+        } else if (p.s >= sStart - borderWidth && p.s <= sEnd + borderWidth && p.z >= sill - borderWidth && p.z <= head + borderWidth) {
+          if (p.s < sStart || p.s > sEnd || p.z < sill || p.z > head) surroundingPoints++;
+        }
+      }
+      if (surroundingPoints < 6) continue;
+
+      let kind: WallOpeningKind = "opening";
+      if (sill <= 100 && hasWallAbove) kind = "door";
+      else if (sill > 100 && hasWallBelow && hasWallAbove) kind = "window";
+
+      const rectangularity = compCells / (spanCols * spanRows);
+      const gapArea = Math.max(1, width * height);
+      const outerW = Math.min(len, sEnd + borderWidth) - Math.max(0, sStart - borderWidth);
+      const outerH = Math.min(wallHeightMm, head + borderWidth) - Math.max(0, sill - borderWidth);
+      const borderArea = Math.max(1, outerW * outerH - gapArea);
+      const gapDensity = gapPoints / gapArea;
+      const borderDensity = surroundingPoints / borderArea;
+      const densityContrast = borderDensity > 0 ? Math.max(0, Math.min(1, 1 - gapDensity / borderDensity)) : 0;
+      const expectedSupports = [leftSupport, rightSupport, ...(hasWallAbove ? [topSupport] : []), ...(hasWallBelow ? [bottomSupport] : [])];
+      const supportMean = expectedSupports.reduce((a, b) => a + b, 0) / expectedSupports.length;
+      const confidence = round(Math.max(0, Math.min(1, rectangularity * 0.35 + densityContrast * 0.4 + supportMean * 0.25)), 2);
+
+      openings.push({
+        alongMm: round((sStart + sEnd) / 2),
+        widthMm: round(width),
+        sillMm: round(sill),
+        heightMm: round(height),
+        headMm: round(head),
+        confidence,
+        kind,
+        surroundingPoints,
+        gapPoints,
+      });
+    }
+  }
+
+  openings.sort((a, b) => a.alongMm - b.alongMm || a.sillMm - b.sillMm);
+  return {
+    wallLengthMm: round(len),
+    wallHeightMm: round(wallHeightMm),
+    pointCount: projected.length,
+    coverage,
+    unmeasuredSpans,
+    openings,
+  };
+}

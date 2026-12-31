@@ -1124,16 +1124,19 @@ leave the linked check unverified. The host accepts up to eight references,
 
 An open proposal reads the same geometry from Main's links, for edits and
 reports alike. It may be made from Main or from another open proposal, as
-long as every copy up to Main is an open proposal. The assistant needs edit
-access to the proposal and current access to Main. A script declares
-`reads: { linked: true }` and needs no revisions copied by hand. Its preview
-returns `linked_revisions`, `apply_with.args` carries them, and
-`bim_apply_output` refuses and names the current revisions when a file,
-version or placement changed after the preview. The check runs again after
-the person approves. To hold a run to one registration, put the complete
-array from `branch-ifc-revisions` in `reads.linkedRevisions`. A private
-working copy, a copy below a closed or private one, and a CLI grant receive
-no projected geometry through this provider.
+long as every copy up to Main is an open proposal. Edits, sheet cuts and
+unpinned `reads: { linked: true }` require edit access to the proposal and
+current access to Main. Its preview returns `linked_revisions`,
+`apply_with.args` carries them, and `bim_apply_output` refuses and names the
+current revisions when a file, version or placement changed after the preview.
+The check runs again after the person approves. View-only readers of an open
+proposal (without branch write permission) may still run report-only clash
+and point-sample scripts by supplying the complete array from
+`branch-ifc-revisions` in `reads.linkedRevisions`; edits, renders, exports,
+analyses and review actions are refused in that mode, and admission, grant,
+open-proposal status and unchanged Main link versions are rechecked before
+returning results. A private working copy, a copy below a closed or private
+one, and a CLI grant receive no projected geometry through this provider.
 
 A CLI file grant covers a single Main model. It permits downloads and, with
 edit access, immediate uploads shared with model readers. Each model edit still

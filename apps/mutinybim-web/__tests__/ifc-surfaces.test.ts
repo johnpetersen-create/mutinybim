@@ -12,7 +12,7 @@ import { webRest } from "../src/db-supabase";
 import { ifcReferences } from "../src/ifc-references";
 import { managedFiles } from "../src/managed-files";
 import { createUploads } from "../src/uploads";
-import { Elevations, OccurrenceFaces, fragmentReader, hostedSurfaces, registeredRevisions } from "@permitzip/bim-mcp/linked-ifc";
+import { Elevations, OccurrenceFaces, fragmentReader, hostedSurfaces, linkedRegistrationManifestDigest, registeredRevisions } from "@permitzip/bim-mcp/linked-ifc";
 
 const allow = async () => true;
 function fixture(id: string): IfcReference {
@@ -696,4 +696,30 @@ test("a full or expired plan queue reports busy and abandoned requests never ope
     release();
     jest.useRealTimers();
   }
+});
+
+test("linkedRegistrationManifestDigest pins the complete Main link set with CNSA 2.0 sha384, independent of list order", async () => {
+  const first = fixture("a");
+  const second = fixture("b");
+  const digest = linkedRegistrationManifestDigest("m-1", [first, second]);
+  expect(digest).toMatch(/^sha384:[a-f0-9]{96}$/);
+  // Reordered complete sets produce the identical canonical manifest digest.
+  expect(linkedRegistrationManifestDigest("m-1", [second, first])).toBe(digest);
+  // Any change to model, linkId, source version, placement, or link count changes the digest.
+  expect(linkedRegistrationManifestDigest("m-2", [first, second])).not.toBe(digest);
+  expect(linkedRegistrationManifestDigest("m-1", [first])).not.toBe(digest);
+  expect(linkedRegistrationManifestDigest("m-1", [first, { ...second, id: "c" }])).not.toBe(digest);
+  expect(linkedRegistrationManifestDigest("m-1", [first, { ...second, currentVersionId: "b-old" }])).not.toBe(digest);
+  expect(linkedRegistrationManifestDigest("m-1", [first, { ...second, adjustment: { ...second.adjustment, x: 1 } }])).not.toBe(digest);
+  expect(linkedRegistrationManifestDigest("m-1", [first, { ...second, adjustment: { ...second.adjustment, rotationDeg: 90 } }])).not.toBe(digest);
+
+  // hostedSurfaces exposes the sha384 manifestDigest on guarded reads and fails closed on drift.
+  let refs = [first, second];
+  const load = hostedSurfaces(async () => refs, async () => ({ elements: [wall("w")], skipped: 0 }));
+  const pins = registeredRevisions("m-1", refs);
+  const read = await load("m-1", allow, undefined, pins);
+  expect(read.manifestDigest).toBe(digest);
+  expect(await read.verify?.()).toBe(true);
+  refs = [first, { ...second, adjustment: { ...second.adjustment, z: 2 } }];
+  expect(await read.verify?.()).toBe(false);
 });

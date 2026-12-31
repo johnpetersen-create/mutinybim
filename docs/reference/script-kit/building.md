@@ -70,6 +70,8 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.scanLinks`](#buildingscanlinks): The point clouds the host links to the model, without their points: link id, label, the file's `sha384:` digest and LAS version, the `units` and `basis` (placement) the person stated when linking it, any coordinate system records the file carries (cited with the WKT text, never interpreted: no unit, datum or transformation is read from them), `synthetic` for a made-up demo cloud, the file's point count and the run's sample size and spacing.
 - [`building.scanSlice`](#buildingscanslice): A horizontal cut through a linked point cloud's sample: the points within half of `thickness` (default 50 mm, at most 2 m) of `at`, measured above `level` when given, else above the model's zero.
 - [`building.fitWalls`](#buildingfitwalls): Straight wall candidates fitted to a `building.scanSlice` cut, longest first.
+- [`building.fitHorizontalPlanes`](#buildingfithorizontalplanes): Candidate floor, ceiling and horizontal slab planes fitted from a linked point cloud, sorted by `elevationMm` ascending.
+- [`building.fitWallOpenings`](#buildingfitwallopenings): Candidate door, window and cased openings fitted from voids in a wall's scan points.
 - [`building.scanDeviation`](#buildingscandeviation): How far each named wall's faces sit from the linked scan: for each wall, the scan points nearer its faces than any other named wall's (within `search`, default 150 mm, between its base and top less 100 mm so floor and ceiling points don't count), with their mean, 95th percentile and largest distance in mm, how many are beyond `tolerance`, and `status` within, beyond (the largest distance is over the tolerance) or no_points.
 - [`building.wallSupport`](#buildingwallsupport): Reads where a structural wall stands: `state` is one of unlinked, ok, moved (a fixed wall whose footing top is no longer at its base), stale, off_footing, broken (the footing is no longer in the model) or incompatible, with `footingId`, `mode` and a plain-words `message`.
 - [`building.setBeamBlockouts`](#buildingsetbeamblockouts): Replace a precast beam's blockouts, or clear them with `[]` or null.
@@ -3122,6 +3124,67 @@ export default defineScript({
     const cut = building.scanSlice(ctx, { link: "showcase-scan", level: "Level 1", at: units.m(1.2), thickness: units.mm(100) });
     const candidates = building.fitWalls(ctx, cut, { minLength: units.m(0.6), maxThickness: units.mm(400) });
     ctx.report("Wall candidates", candidates.map((c) => ({ length: c.lengthMm, thickness: c.thickness ? Math.round(units.in_(c.thickness, "mm")) : "one face", confidence: c.confidence })));
+  },
+});
+```
+
+</details>
+
+## building.fitHorizontalPlanes
+
+Candidate floor, ceiling and horizontal slab planes fitted from a linked point cloud, sorted by `elevationMm` ascending. Clusters horizontal point bands (default `binHeight` 40 mm), filters vertical wall scanlines using 2D horizontal grid coverage (`gridCell`, default 250 mm), and returns each plane's fitted `elevation` and `elevationMm`, vertical RMS `residualMm`, `pointCount`, `bounds`, `outline` polygon points ready for `building.floor` or `building.ceiling`, `outlineMm`, `areaMm2`, 0 to 1 `confidence`, and suggested `role` (`"floor"` when points sit predominantly above, `"ceiling"` when predominantly below, or `"horizontal"` when ambiguous — never silently guessed). Optional `minElevation` and `maxElevation` measure above `level` when given, else model zero. Read-only: proposes only, never mutates the model.
+
+```ts
+fitHorizontalPlanes(ctx: ScriptContext, spec: FitHorizontalPlanesSpec): readonly HorizontalPlaneCandidate[]
+```
+
+Topics: point cloud, scan to model, horizontal planes, floor plane, ceiling plane, fit floors, fit ceilings, slab from scan, as-built
+
+Search phrases: floors from a point cloud, ceilings from a point cloud, find floor and ceiling elevation from scan, fit horizontal planes to scan
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, pointClouds: true },
+  parameters: {},
+  run(ctx) {
+    const planes = building.fitHorizontalPlanes(ctx, { link: "showcase-scan", level: "Level 1" });
+    ctx.report("Horizontal planes", planes.map((p) => ({ role: p.role, elevationMm: p.elevationMm, areaM2: Math.round(p.areaMm2 / 1e4) / 100, residualMm: p.residualMm, confidence: p.confidence })));
+  },
+});
+```
+
+</details>
+
+## building.fitWallOpenings
+
+Candidate door, window and cased openings fitted from voids in a wall's scan points. Accepts a placed wall id or an inline `{ from, to, thicknessMm?, baseElevationMm?, heightMm? }` definition, projects points within `band` (default 150 mm) of the wall faces into local `(s, z)` coordinates, builds a 2D occupancy grid (`gridStep`, default 100 mm), and finds contiguous low-density rectangles (`maxDensityRatio`, default 0.15) bounded on both sides by solid wall points. Reports `coverage` and `unmeasuredSpans` explicitly so unmeasured wall ends outside the scan's horizontal extent are never mistaken for openings. Each opening returns `{ alongMm, widthMm, sillMm, heightMm, headMm, confidence, kind, surroundingPoints, gapPoints }`: `kind` is `"door"` when the sill reaches within 100 mm of the wall base with wall above, `"window"` when clear wall points sit both below the sill and above the top, and `"opening"` otherwise. Read-only: never mutates the model.
+
+```ts
+fitWallOpenings(ctx: ScriptContext, spec: FitWallOpeningsSpec): WallOpeningsReport
+```
+
+Topics: point cloud, scan to model, wall openings, doors from scan, windows from scan, fit openings, opening detection, as-built
+
+Search phrases: doors and windows from a point cloud, detect wall openings from scan, find openings in a scanned wall, fit doors from point cloud
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, pointClouds: true },
+  parameters: {},
+  run(ctx) {
+    const found = building.fitWallOpenings(ctx, {
+      link: "showcase-scan",
+      wall: { from: { x: units.m(-56.5), y: units.m(92) }, to: { x: units.m(-56.5), y: units.m(96) }, thicknessMm: 100, heightMm: 2700 },
+    });
+    ctx.report("Wall openings", { coverage: found.coverage, unmeasured: found.unmeasuredSpans, openings: found.openings });
   },
 });
 ```

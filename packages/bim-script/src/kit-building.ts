@@ -56,7 +56,24 @@ export type {
   VerifyMemberJointOptions,
 } from "./kit-member-joint";
 import { alignWall as alignWallImpl, type AlignWallSpec, stemWall as stemWallImpl, stemWallRun as stemWallRunImpl, setWallSupport as setWallSupportImpl, wallSupport as wallSupportImpl, type SetWallSupportSpec, type StemWallRunSpec, type StemWallSpec } from "./kit-stem-walls";
-import { fitWalls as fitWallsImpl, scanDeviation as scanDeviationImpl, scanLinks as scanLinksImpl, scanSlice as scanSliceImpl, type FitWallsSpec, type ScanDeviationReport, type ScanDeviationSpec, type ScanLinkRead, type ScanSlice, type WallCandidate } from "./kit-scan";
+import {
+  fitHorizontalPlanes as fitHorizontalPlanesImpl,
+  fitWallOpenings as fitWallOpeningsImpl,
+  fitWalls as fitWallsImpl,
+  scanDeviation as scanDeviationImpl,
+  scanLinks as scanLinksImpl,
+  scanSlice as scanSliceImpl,
+  type FitHorizontalPlanesSpec,
+  type FitWallOpeningsSpec,
+  type FitWallsSpec,
+  type HorizontalPlaneCandidate,
+  type ScanDeviationReport,
+  type ScanDeviationSpec,
+  type ScanLinkRead,
+  type ScanSlice,
+  type WallCandidate,
+  type WallOpeningsReport,
+} from "./kit-scan";
 import { joinFootings as joinFootingsImpl, type JoinFootingsResult, type JoinFootingsSpec } from "./kit-footing-join";
 import { footingStep as footingStepImpl, type FootingStepResult, type FootingStepSpec } from "./kit-footing-step";
 import { drawCountertop, reportCountertops, type CountertopReportSpec, type CountertopSpec } from "./kit-countertop";
@@ -3038,6 +3055,21 @@ export const building = {
    */
   fitWalls(ctx: ScriptContext, slice: ScanSlice, spec?: FitWallsSpec): readonly WallCandidate[] {
     return fitWallsImpl(ctx, slice, spec);
+  },
+  /**
+   * Candidate horizontal planes (floors, ceilings, horizontal slabs) fitted from a linked point cloud, lowest first.
+   * Each candidate carries elevation, residual, footprint outline ready for `building.floor` / `building.ceiling`,
+   * area, confidence and suggested role (`"floor"`, `"ceiling"`, or `"horizontal"`). Read-only: never mutates the model.
+   */
+  fitHorizontalPlanes(ctx: ScriptContext, spec: FitHorizontalPlanesSpec): readonly HorizontalPlaneCandidate[] {
+    return fitHorizontalPlanesImpl(ctx, spec);
+  },
+  /**
+   * Candidate door, window and cased openings fitted from gaps in a wall's scan points. Reports horizontal scan
+   * coverage and unmeasured spans explicitly so unmeasured ends are never mistaken for openings. Read-only.
+   */
+  fitWallOpenings(ctx: ScriptContext, spec: FitWallOpeningsSpec): WallOpeningsReport {
+    return fitWallOpeningsImpl(ctx, spec);
   },
   /** Mean, 95th percentile and largest distance of each wall's faces from the linked scan, against a tolerance. */
   scanDeviation(ctx: ScriptContext, spec: ScanDeviationSpec): ScanDeviationReport {

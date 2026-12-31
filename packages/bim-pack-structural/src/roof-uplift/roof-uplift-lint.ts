@@ -34,6 +34,6 @@ export const roofUpliftPathRule = (pack: string): RuleDef => ({
 });
 export const roofUpliftReviewRule = (pack: string): RuleDef => ({
   id: ROOF_UPLIFT_REVIEW_RULE_ID, version: 1, pack, severity: "warning",
-  title: "Roof uplift to look at: more than a hold-down, member or footing can take, into floor framing, steel or concrete, or across a ridge board",
+  title: "Roof uplift to look at: more than a hold-down, member or footing can take, transferred to floor framing, a beam or a column, or across a ridge board",
   scope: "element", kinds: ["component"], reads, dependencyIds, limits, run: run("warning", ROOF_UPLIFT_REVIEW_RULE_ID),
 });

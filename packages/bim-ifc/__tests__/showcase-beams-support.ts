@@ -56,6 +56,8 @@ export function showcaseBeamInventory(originals: readonly Beam[]) {
   expect(bay.map((beam) => beam.id).sort()).toEqual(["pc-dt-1", "pc-dt-2", "pc-it-1", "pc-it-2"]);
   const timber = level.filter((beam) => beam.id.startsWith("s508-"));
   expect(timber.map((beam) => beam.id).sort()).toEqual(["s508-beam-1", "s508-beam-2", "s508-beam-3", "s508-beam-4"]);
-  expect(level.length - envelopes.length - clearance.length - studyBeams.length - moved.length - stretched.length - connectivity.length - shell.length - plates.length - joistBeam.length - feedback.length).toBe(84);
-  return { level, edge, envelopes, plates, rafters, steelCount: 74 + studyBeams.length + joistBeam.length, stretched, moved, connectivity, shell, feedback, bay, timber, statedBay };
+  const eave = level.filter((beam) => beam.groupId === "group-s610-roof-framing");
+  expect(eave.map((beam) => beam.id)).toEqual(["s610-eave-beam"]);
+  expect(level.length - eave.length - envelopes.length - clearance.length - studyBeams.length - moved.length - stretched.length - connectivity.length - shell.length - plates.length - joistBeam.length - feedback.length).toBe(84);
+  return { level, edge, eave, envelopes, plates, rafters, steelCount: 74 + studyBeams.length + joistBeam.length, stretched, moved, connectivity, shell, feedback, bay, timber, statedBay };
 }

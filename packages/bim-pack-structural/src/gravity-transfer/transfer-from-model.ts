@@ -548,7 +548,7 @@ function readTransfer(elements: Elements, el: BimElement, units: UnitSystem): Gr
   const seen = new Set<string>();
   const framing: { id: string; kind: "floor" | "roof"; levelId: string | null; members: number; carried: boolean }[] = [];
   const groups: Group[] = [];
-  const floorSupports = new Map<string, ReadonlySet<string>>();
+  const listedSupports = new Map<string, ReadonlySet<string>>();
   const posts: PostNode[] = [];
   const trusses: TrussNode[] = [];
   const trussSets: { readonly id: string; readonly fits: readonly RoofTrussFit[] }[] = [];
@@ -587,7 +587,7 @@ function readTransfer(elements: Elements, el: BimElement, units: UnitSystem): Gr
         // Openings that overlap are the framing's own error, and it then has no members to carry a load.
         outlines.set(id, { outline: slab.outline, holes: planHostHoles(elements, slab) });
       }
-      floorSupports.set(id, new Set(read.settings.settings.supports));
+      listedSupports.set(id, new Set(read.settings.settings.supports));
       groups.push(...groupPlies(id, "floor", floorPlies(read.members, levelZ)));
       for (const m of read.members) {
         if (m.role !== "post") continue;
@@ -598,6 +598,7 @@ function readTransfer(elements: Elements, el: BimElement, units: UnitSystem): Gr
     } else if (set && isRoofFraming(set)) {
       const read = roofFramingOf(elements, set, units);
       if (!read) continue;
+      listedSupports.set(id, new Set(read.settings.settings.supports));
       for (const dep of read.dependsOn) dependsOn.add(dep);
       if (read.duplicateOf) {
         findings.push({ code: "duplicate-load", severity: "warning", ids: [el.id, id, read.duplicateOf], message: `Roof framing ${id} duplicates ${read.duplicateOf} on the same roof and frames nothing: it carries no load here. Carry ${read.duplicateOf} instead.` });
@@ -605,7 +606,7 @@ function readTransfer(elements: Elements, el: BimElement, units: UnitSystem): Gr
         continue;
       }
       if (read.system === "trusses") {
-        if (!read.complete) findings.push({ code: "framing-incomplete", severity: "warning", ids: [el.id, id], message: `Roof framing ${id} is incomplete: a truss that is over no listed wall, or can't be read, carries no load here, so the path is incomplete. Fix the framing's own findings first.` });
+        if (!read.complete) findings.push({ code: "framing-incomplete", severity: "warning", ids: [el.id, id], message: `Roof framing ${id} is incomplete: check each truss and its bearing on the listed walls or beams. Fix the framing's own findings first.` });
         for (const t of read.trusses) dependsOn.add(t.partId);
         trussSets.push({ id, fits: read.trusses });
         framing.push({ id, kind: "roof", levelId: levelOf(elements, set)?.id ?? null, members: read.trusses.length, carried: read.trusses.length > 0 });
@@ -642,14 +643,14 @@ function readTransfer(elements: Elements, el: BimElement, units: UnitSystem): Gr
         if (m.role !== "post") continue;
         posts.push({ kind: "post", id: m.id, label: m.key, setId: id, at: m.a, baseZ: m.zBottom ?? m.zMin, topZ: m.zTop ?? m.zMax, size: m.assembly ?? m.size, widthMm: m.widthMm, depthMm: m.depthMm });
       }
-      if (read.members.some((m) => m.role === "ridge_board") && read.members.some((m) => m.role === "purlin")) findings.push({ code: "purlin-ridge-board", severity: "warning", ids: [el.id, id], message: `Roof framing ${id} has purlins and a ridge board: how much each purlin takes depends on the ties, so none is given to it here and the rafters' whole load is on their low walls. Use a ridge beam, or work the purlins out by hand.` });
+      if (read.members.some((m) => m.role === "ridge_board") && read.members.some((m) => m.role === "purlin")) findings.push({ code: "purlin-ridge-board", severity: "warning", ids: [el.id, id], message: `Roof framing ${id} has purlins and a ridge board: how much each purlin takes depends on the ties, so none is given to it here and the rafters' whole load is on their lower supports. Use a ridge beam, or work the purlins out by hand.` });
       const boards = read.members.filter((m) => m.role === "ridge_board");
       if (boards.length) ridgeBoards.set(id, boards);
       for (const board of boards) {
         const runs = read.members.filter((m) => m.role === "rafter" && m.bearsOn?.[1] === board.key && m.spanMm).map((m) => m.spanMm ?? 0);
-        if (runs.length && Math.max(...runs) > 1.1 * Math.min(...runs)) findings.push({ code: "ridge-board-uneven", severity: "warning", ids: [el.id, id], message: `The rafters each side of ridge board ${board.key} have different runs, so they share their load through it and each wall's reaction is not just its own side's, as taken here. structural.designRafterTies gives the reactions of a pair.` });
+        if (runs.length && Math.max(...runs) > 1.1 * Math.min(...runs)) findings.push({ code: "ridge-board-uneven", severity: "warning", ids: [el.id, id], message: `The rafters each side of ridge board ${board.key} have different runs, so they share their load through it and each support's reaction is not just its own side's, as taken here. structural.designRafterTies gives the reactions of a pair.` });
       }
-      if (read.members.some((m) => m.role === "ridge_board")) findings.push({ code: "ridge-board-ties", severity: "warning", ids: [el.id, id], message: `Roof framing ${id} has a ridge board: each rafter's load is put on its low wall, which holds only if ties (ceiling joists or rafter ties) take the thrust. ${read.members.some((m) => m.role === "rafter_tie") ? "It has rafter ties: structural.designRafterTies gives their force." : "None are framed here."} The ties are not checked here.` });
+      if (read.members.some((m) => m.role === "ridge_board")) findings.push({ code: "ridge-board-ties", severity: "warning", ids: [el.id, id], message: `Roof framing ${id} has a ridge board: each rafter's load is put on its lower support, which holds only if ties (ceiling joists or rafter ties) take the thrust. ${read.members.some((m) => m.role === "rafter_tie") ? "It has rafter ties: structural.designRafterTies gives their force." : "None are framed here."} The ties are not checked here.` });
       framing.push({ id, kind: slopedFloors.has(id) ? "floor" : "roof", levelId: levelOf(elements, set)?.id ?? null, members: read.members.length, carried: true });
     } else {
       findings.push({ code: "not-framing", severity: "error", ids: [el.id, id], message: `${id} is not a floor or roof framing set in the model, so it carries nothing. Remove it from the transfer, or frame it first.` });
@@ -713,6 +714,10 @@ function readTransfer(elements: Elements, el: BimElement, units: UnitSystem): Gr
   };
   const supports = frameSupportsOf({ elements });
 
+  // Local names (ridge, girder, post, purlin) must stay inside their framing set.
+  // A remote model element can take a reaction only when explicitly listed.
+  const modelSupport = (setId: string, id: string) => listedSupports.get(setId)?.has(id) ? elements[id] : undefined;
+
   const targetOf = (g: Group, end: 0 | 1, at: Vec2): { target: Target; via: TransferVia; centre: [Vec2, Vec2] | null; allToA?: boolean } => {
     const name = g.bearsOn[end];
     const support = g.ends[end];
@@ -722,8 +727,7 @@ function readTransfer(elements: Elements, el: BimElement, units: UnitSystem): Gr
       const near = (postsBySet.get(g.setId) ?? []).map((p) => ({ p, d: Math.hypot(p.at.x - at.x, p.at.y - at.y) })).sort((a, b) => a.d - b.d)[0];
       return near && near.d < 300 ? { target: { kind: "node", id: near.p.id }, via: "post", centre: [near.p.at, { x: near.p.at.x + 1, y: near.p.at.y }] } : { target: { kind: "missing", why: "no post of its framing set is under this end" }, via, centre: null };
     }
-    // Floor member keys are local. Only explicitly listed supports can refer to the model.
-    const named = g.set === "floor" && !floorSupports.get(g.setId)?.has(name) ? undefined : elements[name];
+    const named = modelSupport(g.setId, name);
     if (named?.kind === "wall") {
       const node = wallNode(name);
       return node ? { target: { kind: "node", id: name }, via, centre: [node.a, node.b] } : { target: { kind: "missing", why: `wall ${name} is not a straight wall on a line` }, via, centre: null };
@@ -908,7 +912,7 @@ function readTransfer(elements: Elements, el: BimElement, units: UnitSystem): Gr
           const under = targetOf({ ...g, bearsOn: [b.on, b.on], ends: ["bearing", "bearing"] }, 0, along(g.p0, d, b.atMm));
           return { station: b.atMm - sa, target: under.target, via: under.via };
         }
-        const named = elements[b.on];
+        const named = modelSupport(g.setId, b.on);
         // A purlin, or a rafter under a valley plate: a member of the same framing.
         const at = along(g.p0, d, b.atMm);
         const member = named ? undefined : (bySet.get(g.setId) ?? []).filter((c) => c !== g && nameMatches(c, b.on)).sort((x, y) => distToGroup(x, at) - distToGroup(y, at))[0];
@@ -1021,7 +1025,12 @@ function readTransfer(elements: Elements, el: BimElement, units: UnitSystem): Gr
   for (const t of trussSets) {
     const mine: TrussNode[] = [];
     for (const fit of t.fits) {
-      const r = trussNodeOf(fit, t.id, (wall) => (wall && wallNode(wall) ? { kind: "node", id: wall } : { kind: "missing", why: "the roof framing found no listed wall under this truss bearing" }), units);
+      const r = trussNodeOf(fit, t.id, (id) => {
+        const target = id ? elements[id] : undefined;
+        if (id && target?.kind === "wall" && wallNode(id)) return { kind: "node", id };
+        if (id && target?.kind === "beam") { dependsOn.add(id); handoffLabels.set(id, id); return { kind: "handoff", id }; }
+        return { kind: "missing", why: "the roof framing found no listed wall or beam under this truss bearing" };
+      }, units);
       for (const f of r.findings) findings.push({ ...f, ids: [el.id, t.id, fit.partId], ...(fit.bearings[0] ? { at: fit.bearings[0].at, z: fit.bearings[0].zMm } : {}) });
       if (r.node) mine.push(r.node);
     }

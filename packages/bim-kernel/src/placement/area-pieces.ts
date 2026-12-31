@@ -338,3 +338,35 @@ export function subtractPlanPrisms(host: PlanPrism, cutters: readonly PlanPrism[
   }
   return out;
 }
+
+/**
+ * Signed distances from start where a centered strip fits inside a convex
+ * footprint, in either winding. Pass null for an unbounded line or a length
+ * for [0, length]. A collapsed footprint or point contact gives no interval.
+ */
+export function convexStripSpan(poly: readonly PlanPoint[], start: PlanPoint, direction: PlanPoint, length: number | null, width = 0): readonly [number, number] | null {
+  if (length !== null && (!Number.isFinite(length) || length <= 0)) return null;
+  if (!Number.isFinite(width) || width < 0 || !Number.isFinite(start.x) || !Number.isFinite(start.y)) return null;
+  const magnitude = Math.hypot(direction.x, direction.y);
+  if (!(magnitude > 0) || !Number.isFinite(magnitude)) return null;
+  const dx = direction.x / magnitude, dy = direction.y / magnitude;
+  const sign = Math.sign(signedPolygonArea(poly));
+  if (!sign) return null;
+  let lo = length === null ? -Infinity : 0;
+  let hi = length ?? Infinity;
+  for (let i = 0; i < poly.length; i++) {
+    const a = cornerAt(poly, i);
+    const b = cornerAt(poly, (i + 1) % poly.length);
+    const nx = sign * (a.y - b.y), ny = sign * (b.x - a.x);
+    // Shrink each half-plane by the projection of the half-width onto its inward normal.
+    const margin = Math.abs(ny * dx - nx * dy) * width / 2;
+    const offset = nx * (start.x - a.x) + ny * (start.y - a.y) - margin;
+    const rate = nx * dx + ny * dy;
+    if (Math.abs(rate) < 1e-9) {
+      if (offset < -1e-7 * Math.hypot(nx, ny)) return null;
+    } else if (rate > 0) lo = Math.max(lo, -offset / rate);
+    else hi = Math.min(hi, -offset / rate);
+    if (hi - lo <= 1e-6) return null;
+  }
+  return Number.isFinite(lo) && Number.isFinite(hi) ? [lo, hi] : null;
+}

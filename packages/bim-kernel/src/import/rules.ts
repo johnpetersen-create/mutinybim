@@ -1354,8 +1354,8 @@ function convertLine(p: ImportProduct, ctx: ImportRuleContext, level: Level): Im
       const face = p.lineFace ?? "top";
       const start = roundPlan(mitred.start);
       const end = roundPlan(mitred.end);
-      const widthMm = round(mitred.widthMm);
-      const depthMm = round(mitred.depthMm);
+      const widthMm = steady(mitred.widthMm);
+      const depthMm = steady(mitred.depthMm);
       const startCutDeg = roundBeamEndCutDeg(mitred.startCutDeg);
       const endCutDeg = roundBeamEndCutDeg(mitred.endCutDeg);
       const offset = steady(mitred.top - level.elevationMm - (face === "bottom" ? depthMm : face === "center" ? depthMm / 2 : 0));
@@ -1407,7 +1407,7 @@ function convertLine(p: ImportProduct, ctx: ImportRuleContext, level: Level): Im
     sectionName: p.sectionName?.slice(0, 200) ?? typeNameOf(p, sweep.section.shape === "round" ? `Ø${Math.round(sweep.section.diameter)}` : `${Math.round(sweep.section.width)}×${Math.round(sweep.section.height)}`),
     start,
     end,
-    ...(sweep.section.shape === "rect" ? { widthMm: round(sweep.section.width), depthMm: round(sweep.section.height) } : {}),
+    ...(sweep.section.shape === "rect" ? { widthMm: steady(sweep.section.width), depthMm: steady(sweep.section.height) } : {}),
     placement: {
       kind: "line",
       levelId: level.id,

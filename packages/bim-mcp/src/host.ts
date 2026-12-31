@@ -371,6 +371,15 @@ export interface ScriptToolHost {
      * The preview is then bound to the sources' revisions.
      */
     readonly verify?: () => Promise<boolean>;
+    /**
+     * When true, the host admitted this copy for verified Main IFC report-only reads
+     * (native clash/point reads) without granting branch writes. Scripts attempting
+     * edits, renders, exports, analyses, review actions, coordination writes, or
+     * bim_apply_output are refused cleanly.
+     */
+    readonly reportOnly?: true;
+    /** Canonical CNSA 2.0 `sha384:` digest of the complete Main link set verified for this read. */
+    readonly manifestDigest?: string;
     /** The registration as it stands, only for a caller the host admitted whose `linkedRevisions` no longer match it. */
     readonly currentRevisions?: readonly string[];
     /**
