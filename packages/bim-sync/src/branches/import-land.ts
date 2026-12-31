@@ -6,6 +6,7 @@ import {
   canonicalJson,
   checkImportFields,
   classificationWritable,
+  constructionStagesWritable,
   importObjectCheckRows,
   isObjectCheckProbe,
   disciplineLabel,
@@ -178,6 +179,9 @@ export async function landImportOnBranch(deps: ImportLandDeps, input: ImportLand
     // Classification codes (#2145): a peer that doesn't store them yet would lose them, so the report says why they are left out.
     const codesBlocked = (plan.report.classification?.stored ?? 0) > 0 && !withUpgradePolicy(reads, classificationWritable, thisServerReads)
       ? `the server can't store classification codes yet. Try again once it is updated` : undefined;
+    // Construction stages (#2306): a peer that doesn't store them yet would reject them, so the report says why they are left out.
+    const stagesBlocked = (plan.report.workSchedule?.stages ?? 0) > 0 && !withUpgradePolicy(reads, constructionStagesWritable, thisServerReads)
+      ? `the server can't store construction stages yet. Try again once it is updated` : undefined;
     const checked = new Set<string>();
     for (const record of plan.records) {
       if (record.kind !== "part") continue;
@@ -191,8 +195,8 @@ export async function landImportOnBranch(deps: ImportLandDeps, input: ImportLand
     // Recesses in walls: a wall landed without its own would be drawn whole, so it stays linked instead.
     const wallCutsBlocked = plan.records.some((r) => r.kind === "wall" && r.cuts && r.cuts.length > 0) && !reads(WALLS_CUTS_FEATURE)
       ? "the server can't store recesses in walls yet. Try again once it is updated" : undefined;
-    if (blockedPartDisciplines.size || codesBlocked || wallCutsBlocked) {
-      plan = planIfcImport(input.source, { ...options, ...(wallCutsBlocked ? { wallCutsBlocked } : {}), ...(blockedPartDisciplines.size ? { blockedPartDisciplines } : {}), ...(codesBlocked ? { classificationBlocked: codesBlocked } : {}) });
+    if (blockedPartDisciplines.size || codesBlocked || stagesBlocked || wallCutsBlocked) {
+      plan = planIfcImport(input.source, { ...options, ...(wallCutsBlocked ? { wallCutsBlocked } : {}), ...(blockedPartDisciplines.size ? { blockedPartDisciplines } : {}), ...(codesBlocked ? { classificationBlocked: codesBlocked } : {}), ...(stagesBlocked ? { stagesBlocked } : {}) });
       if (plan.report.converted === 0 || plan.records.length === 0) {
         await closeQuietly(deps, branch.modelId);
         return { status: "nothing", report: withObjectEvidence(plan, plan.report, [], false) };

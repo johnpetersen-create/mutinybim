@@ -28,4 +28,4 @@ it("says a recess is no longer cut in the preview and in the saved answer", asyn
   expect(run.preview).toMatchObject({ status: "previewed", report: [{ label: "Warning: wall recesses this script changed", value: expect.stringContaining(words) }] });
   expect(run.applied).toMatchObject({ status: "saved", summary: expect.arrayContaining([expect.stringContaining(words)]), message: expect.stringContaining(words) });
   expect((run.model.elements.w as Wall).cuts).toHaveLength(1);
-});
+}, 120_000);

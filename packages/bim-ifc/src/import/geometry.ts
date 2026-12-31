@@ -6,6 +6,7 @@ import { closedMesh, mergeCoplanar, overLimit, windingKept, type MeshFace } from
 import { ROOM_SEPARATE_SOLIDS, closedRoomFaces, roomFacesWhy, roomPrismProblem } from "./room-faces";
 import { notchedPrismFromFaces, type NotchedPrismFace } from "./notched-prism";
 import { trimmedBox } from "./box-trims";
+import { CUT_BY_ANOTHER_SHAPE, cutFromSide } from "./side-cuts";
 import { cappedPrism, cappedPrismOf, clipFootCut, clipTopCut, withFootCut, withTopCut } from "./top-cuts";
 import { readFacetedBrep, readIndexedMesh, readShellBasedSurfaceModel, shellPoint } from "./mesh-geometry";
 import { resolveAxis2PlacementLinear, type AlignmentCurveCache } from "./alignment-reader";
@@ -164,6 +165,8 @@ export interface ShapeReading {
   topCut?: boolean;
   /** Planes cutting a solid's foot were read as its foot cuts. Only that: `unread` says anything else that wasn't read. */
   footCut?: boolean;
+  /** Pieces cut out of a solid from the side were read as its side cuts. Only that: `unread` says anything else that wasn't read. */
+  sideCut?: boolean;
   /**
    * The edge lengths, mm, of a run piece read as a box from its flat faces (`runPrism`): such a box was pushed no way
    * of its own, so which edge is its length only a length the file states can say.
@@ -1149,7 +1152,7 @@ export class GeometryReader {
         this.item(e.args[1] ?? { kind: "null" }, frame, first, depth + 1, opts, uniformDiskMap);
         // Revit often writes a cut whose plane lies on the wall's face: it removes nothing, so the wall reads as uncut.
         const cuts = !this.removesNothing(e, frame, first);
-        const one = cuts && opts.topCuts && !first.unread && !first.holed && first.extrusions.length === 1 && !first.extrusions[0]?.circle ? (first.extrusions[0] as ImportExtrusion) : null;
+        const one = cuts && opts.topCuts && !first.unread && !first.holed && !first.sideCut && first.extrusions.length === 1 && !first.extrusions[0]?.circle ? (first.extrusions[0] as ImportExtrusion) : null;
         // A plane cutting the top off one upright extrusion: kept on it, for a wall to take as its top.
         const top = one ? clipTopCut(this, e, frame) : null;
         // A plane cutting the foot off (level or not): kept on it, for a wall to take as its foot, so the rule knows the
@@ -1157,9 +1160,12 @@ export class GeometryReader {
         const foot = one && !top ? clipFootCut(this, e, frame) : null;
         // A plane square to a box that takes a slab off it right across (an end, one face): the box left.
         const trimmed = one && !top && !foot ? trimmedBox(this, e, frame, one) : null;
-        if (trimmed) {
-          out.extrusions.push(trimmed);
-          for (const p of trimmed.base) out.points.push(p, add(p, trimmed.along));
+        // A piece cut out of one upright solid from the side: kept on it, for a wall to take as a recess.
+        const sided = cuts && opts.topCuts && !top && !foot && !trimmed ? cutFromSide(this, e, frame, first) : null;
+        const left = trimmed ?? sided;
+        if (left) {
+          out.extrusions.push(left);
+          for (const p of left.base) out.points.push(p, add(p, left.along));
         } else {
           out.extrusions.push(...(top ? [withTopCut(one as ImportExtrusion, top)] : foot ? [withFootCut(one as ImportExtrusion, foot)] : first.extrusions));
           out.points.push(...first.points);
@@ -1167,13 +1173,14 @@ export class GeometryReader {
         if (first.holed) out.holed = true;
         if (first.topCut || top) out.topCut = true;
         if (first.footCut || foot || trimmed?.footCuts) out.footCut = true;
+        if (first.sideCut || sided) out.sideCut = true;
         out.sweptDisks.push(...first.sweptDisks);
         out.meshes.push(...first.meshes);
         out.meshWorldCorners.push(...first.meshWorldCorners);
         // A boolean operand is not a measured directrix of the resulting solid.
         if (first.incompleteDisks || (cuts && first.sweptDisks.length)) out.incompleteDisks = true;
         if (first.unread) out.unread ??= first.unread;
-        if (cuts && !top && !trimmed && !foot) out.unread ??= "cut by another shape";
+        if (cuts && !top && !left && !foot) out.unread ??= CUT_BY_ANOTHER_SHAPE;
         return;
       }
       case "IFCMAPPEDITEM": {

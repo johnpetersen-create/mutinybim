@@ -1,6 +1,7 @@
 import { bodyJoint, coexist } from "./body-pairs";
 import { documentIndex, elementCount, elementValues, evaluateDiagram, lengthText, levelElevationOf, loadPointPosition, recordsOfKinds, studSpaceChanges, timedSteps, timedWork, unitSystemOf, wallsOfMaterials, type BimElement, type ModelState, partGeometryEpoch } from "@permitzip/bim-kernel";
 import { withDefaultModelStatePacks } from "@permitzip/bim-kernel/packs";
+import { modelPolicyFor, policyForModel, type PolicyContext } from "@permitzip/bim-kernel/policy";
 import { scheduleRowsOf, scheduleV1ToV2 } from "@permitzip/bim-kernel/schedules";
 import { REACH_ZONE_RULES } from "./clearance-reach";
 import { aabbOverlap, growAabb, p3, unionAabb, type Aabb } from "./geometry/convex";
@@ -52,6 +53,8 @@ export interface LintRunOptions {
   readonly previous?: ModelState | null;
   readonly editedByAgent?: boolean;
   readonly projectName?: string | null;
+  /** Optional read-only firm/project policy snapshot for policy-aware rules. */
+  readonly policy?: PolicyContext;
   /** performance.now() past which the run stops with LintDeadline. */
   readonly deadline?: number;
   /** Finding ids a person accepted; left out unless `includeAccepted`. */
@@ -577,7 +580,7 @@ export class LintEngine {
     // Documents the edit touched, and the ones related to them.
     const docRules = rules.filter((r) => r.scope === "document");
     if (docRules.length > 0) {
-      for (const id of this.documentTargets(model, scope, opts.previous)) {
+      for (const id of this.documentTargets(model, scope, opts.previous, ctx.policy)) {
         const el = model.elements[id];
         if (!el) continue;
         for (const r of docRules) {
@@ -833,7 +836,7 @@ export class LintEngine {
     return el.partition?.level ?? "";
   }
 
-  private documentTargets(model: ModelState, scope: LintScope, previous?: ModelState | null): string[] {
+  private documentTargets(model: ModelState, scope: LintScope, previous?: ModelState | null, policy?: PolicyContext): string[] {
     const targets = new Set<string>();
     if (scope.all) {
       for (const el of elementValues(model.elements)) if ((el.kind === "view" || el.kind === "sheet") && !el.deleted) targets.add(el.id);
@@ -879,7 +882,7 @@ export class LintEngine {
           try {
             const def = props?.scheduleV2 ?? (props?.schedule && scheduleV1ToV2(props.schedule));
             if (!def || def.presentation.kind !== "list" || def.source.kind === "static") continue;
-            const reads = scheduleRowsOf(model, def, props).reads;
+            const reads = scheduleRowsOf(model, def, props, policy).reads;
             if (changedKinds && reads && !reads.whole && !reads.connections && !reads.kinds.some(k => changedKinds.has(k))) continue;
           } catch (err) {
             // not skipped: all placements below stay in scope and the sheet rule reports any measurement failure.
@@ -935,6 +938,7 @@ export class LintEngine {
     // Resolve the emitted rule, including add-on rules, once per run. Version 1
     // keeps its legacy representation. An explicit finding version still wins.
     let versions: Map<string, string> | undefined;
+    const resolvedPolicy = policyForModel(opts.policy ?? modelPolicyFor(model.modelId), model.modelId);
     const ctx: RuleContext = {
       model,
       config: opts.config,
@@ -950,6 +954,7 @@ export class LintEngine {
       pairsFrom,
       editedByAgent: opts.editedByAgent ?? false,
       projectName: opts.projectName ?? null,
+      ...(resolvedPolicy !== undefined ? { policy: resolvedPolicy } : {}),
       params: NO_PARAMS,
       body: (id) => {
         const slot = state.slotOfKey(id);

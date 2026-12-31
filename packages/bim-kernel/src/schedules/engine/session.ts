@@ -36,6 +36,7 @@ import { fieldProviderRegistry } from "../../fields/providers";
 import { builtinRegistry } from "../../registry/builtin";
 import { buildClassIndex, recognizes } from "../../registry/recognition";
 import type { ObjectClass, Registry, RelationshipDef } from "../../registry/types";
+import { mergePolicyDependencies, modelPolicyFor, policyDependencyChanged, policyForModel, type PolicyContext, type PolicyDependency } from "../../policy/context";
 import { elementOrder, elementsOfKind } from "../../store";
 import { connectorEndsTable } from "../../kinds/ends";
 import type { BimElement, ElementKind, ModelState } from "../../types";
@@ -84,6 +85,8 @@ export interface ScheduleEngineContext {
   readonly revision: number;
   /** Classes, fields and relationships. Absent: the kernel's built-in registry. */
   readonly registry?: Registry;
+  /** Optional read-only firm/project policy snapshot for policy-dependent calculated fields. */
+  readonly policy?: PolicyContext;
 }
 
 /** Relationships whose loads are already counted at the other end: a total over them would count twice. */
@@ -164,6 +167,8 @@ export interface ScheduleReads {
   readonly kinds: readonly string[];
   readonly connections: boolean;
   readonly whole: boolean;
+  /** Policy topics read by any column/filter/sort/group field in this schedule. Absent when policy-independent. */
+  readonly policy?: PolicyDependency;
 }
 
 export interface ScheduleSession {
@@ -691,6 +696,10 @@ function recognizerOf(registry: Registry, cls: ObjectClass | undefined): ObjectC
 
 class Session implements ScheduleSession {
   private readonly registry: Registry;
+  private readonly modelId: string | undefined;
+  private readonly explicitPolicy: boolean;
+  private policy: PolicyContext | undefined;
+  private readonly policyDep: PolicyDependency | undefined;
   private elements: Elements;
   private revision: number;
   private readonly readers: FieldReaders;
@@ -735,8 +744,12 @@ class Session implements ScheduleSession {
     registry: Registry,
     grid = false,
     private readonly phase?: SchedulePhase,
+    policy?: PolicyContext,
   ) {
     this.registry = registry;
+    this.modelId = model.modelId;
+    this.explicitPolicy = policy !== undefined;
+    this.policy = policyForModel(policy ?? modelPolicyFor(model.modelId), model.modelId);
     this.elements = model.elements;
     this.revision = revision;
     this.readers = new FieldReaders(
@@ -744,6 +757,7 @@ class Session implements ScheduleSession {
       () => this.elements,
       model.settings?.unitSystem === "metric" ? "metric" : model.settings?.unitSystem === "imperial" ? "imperial" : undefined,
       model.settings?.connectorToleranceMm,
+      () => this.policy,
     );
     this.profile = scheduleProfile(definition, model.settings?.unitSystem);
 
@@ -837,6 +851,7 @@ class Session implements ScheduleSession {
     this.stored = planner.stored;
 
     const kinds = new Set<string>();
+    const policyDeps: Array<PolicyDependency | undefined> = [];
     let connections = false;
     for (const id of planner.relationships) {
       const rel = registry.relationship(id);
@@ -844,13 +859,16 @@ class Session implements ScheduleSession {
       for (const k of rel.deps.elementKinds ?? []) kinds.add(k);
       if (rel.deps.sources) for (const k of connectorEndsTable().rootKinds) kinds.add(k);
       if (rel.deps.connections) connections = true;
+      if (rel.deps.policy !== undefined) policyDeps.push(rel.deps.policy);
     }
     for (const dep of planner.fieldDeps) {
       for (const k of dep.elementKinds ?? []) kinds.add(k);
       for (const k of dep.trackedKinds ?? []) this.trackedKinds.add(k);
       if (dep.connections) connections = true;
+      if (dep.policy !== undefined) policyDeps.push(dep.policy);
     }
     if (src.kind === "related") connections = true;
+    this.policyDep = mergePolicyDependencies(policyDeps);
     this.wide = { kinds, connections, any: planner.coarse };
 
     const candidates = new Map<string, ObjectClass>();
@@ -894,7 +912,12 @@ class Session implements ScheduleSession {
   reads(): ScheduleReads {
     const kinds = new Set<string>([...this.sourceKinds.kinds, ...this.wide.kinds]);
     if (this.inPhase) kinds.add("organization");
-    return { kinds: [...kinds].sort(), connections: this.wide.connections, whole: this.wide.any || this.sourceKinds.any };
+    return {
+      kinds: [...kinds].sort(),
+      connections: this.wide.connections,
+      whole: this.wide.any || this.sourceKinds.any,
+      ...(this.policyDep !== undefined ? { policy: this.policyDep } : {}),
+    };
   }
 
   // ------------------------------------------------------------ membership
@@ -1423,13 +1446,21 @@ class Session implements ScheduleSession {
   apply(change: ScheduleChange): RowPatch {
     const fromRevision = this.revision;
     const previous = this.elements;
+    const previousPolicy = this.policy;
+    const nextPolicy = "policy" in change
+      ? policyForModel(change.policy, this.modelId)
+      : this.explicitPolicy
+        ? previousPolicy
+        : policyForModel(modelPolicyFor(this.modelId), this.modelId);
+    const policyChanged = policyDependencyChanged(this.policyDep, previousPolicy, nextPolicy);
+    this.policy = nextPolicy;
     this.elements = change.model.elements;
     this.revision = change.revision;
     const removed = new Set(change.removedIds ?? []);
     const touched = new Set<string>([...change.changedIds, ...removed]);
 
     // Which rows to re-read.
-    let all = this.wide.any && touched.size > 0;
+    let all = policyChanged || (this.wide.any && touched.size > 0);
     if (!all && this.wide.connections && ((change.connectionEndpoints?.length ?? 0) > 0 || removed.size > 0)) all = true;
     if (!all && (this.wide.connections || this.wide.kinds.size > 0)) {
       for (const id of change.changedIds) {
@@ -1724,7 +1755,7 @@ const CATALOGS: Readonly<Record<string, (elements: Elements) => BimElement[]>> =
 /** Open a schedule: build every row once and keep what each row read, for `apply`. Throws `ScheduleDefinitionError` naming every problem. */
 export function openSchedule(model: ScheduleModel, definition: ScheduleDefinitionV2, ctx: ScheduleEngineContext): ScheduleSession {
   if (isStaticScheduleDefinition(definition)) return openStaticSchedule(definition, ctx, unitSystemOf(model));
-  return new Session(model, definition, ctx.viewId, ctx.revision, ctx.registry ?? builtinRegistry(), ctx.grid, ctx.phase);
+  return new Session(model, definition, ctx.viewId, ctx.revision, ctx.registry ?? builtinRegistry(), ctx.grid, ctx.phase, ctx.policy);
 }
 
 /**

@@ -1,4 +1,5 @@
-import { drawingText, layoutCharacters } from "./drawing-caps";
+import { isDrawingSubject } from "../disciplines/registry";
+import { drawingText, layoutCharacters, measuringCapitals } from "./drawing-caps";
 import { NOTE_FONT_CODEPOINTS, NOTE_FONT_FACES } from "./font-metrics.generated";
 import { numericGlyphFallback } from "./glyph-fallback";
 import { DEFAULT_NOTE_SIZE_MM, LINE_BREAK, sameStyle, type NoteAlign, type NoteParagraph, type NoteRun } from "./rich-text";
@@ -149,6 +150,8 @@ export interface LaidOutLine {
   readonly baseline: number;
   /** Where the line's text starts and ends (trailing spaces excluded). */
   readonly left: number;
+  /** Only a General Notes or alignment-grouped row includes its marker in mask and leader bounds. */
+  readonly markerLeft?: number;
   readonly right: number;
   readonly pieces: readonly GlyphPiece[];
   readonly underlines: readonly UnderlineBar[];
@@ -173,6 +176,8 @@ export interface LayoutOptions {
   readonly lineSpacing?: number;
   /** Never break a line between a whole number and its fraction. Profiled structural views ask for this. */
   readonly keepMeasures?: boolean;
+  /** Shared marker column (paper mm) resolved from the note's view-scoped `alignGroup`, when assigned. */
+  readonly alignColumnMm?: number;
 }
 
 interface Glyph {
@@ -191,6 +196,29 @@ interface StyledRun {
 }
 
 type Token = { readonly kind: "word" | "space"; readonly glyphs: Glyph[]; readonly width: number } | { readonly kind: "break" };
+
+/** Reflow reuses advances when only the box width, alignment or line spacing
+ * changes. Keep one entry per live run list. Check the actual text and glyph
+ * metrics too, so a mutable editor draft or a capitals change cannot go stale. */
+const advances = new WeakMap<readonly NoteRun[], {
+  capitals: boolean; text: string[]; styles: readonly StyledRun[]; tokens: Token[];
+}>();
+
+function measuredTokens(runs: readonly NoteRun[], styles: readonly StyledRun[]): Token[] {
+  const cached = advances.get(runs);
+  const capitals = measuringCapitals();
+  if (
+    cached &&
+    cached.capitals === capitals &&
+    cached.text.length === runs.length &&
+    runs.every((run, i) => cached.text[i] === run.text && cached.styles[i]?.face === styles[i]?.face && cached.styles[i]?.em === styles[i]?.em)
+  ) {
+    return cached.tokens;
+  }
+  const tokens = tokenize(runs.map((r, run) => ({ run, text: r.text })), styles);
+  advances.set(runs, { capitals, text: runs.map((r) => r.text), styles, tokens });
+  return tokens;
+}
 
 function tokenize(text: { run: number; text: string }[], styles: readonly StyledRun[]): Token[] {
   const tokens: Token[] = [];
@@ -312,6 +340,131 @@ export function listMarkers(paragraphs: readonly NoteParagraph[]): Array<string 
   });
 }
 
+/** Shared marker pattern for both single-box General Notes sections and view-scoped note alignment groups. */
+const NOTE_MARKER_PATTERN = /^((?:[a-z]{1,2}|\d+)[.)]|[•–*-])[ \t]+(?=\S)/i;
+const GENERAL_NOTES_HEADING = /(?:^|\s)general\s+notes\s*:?\s*(?:\(.*\))?$/i;
+
+/** Resolved hanging-indent geometry for one marked paragraph (paper mm). */
+export interface NoteMarkerColumn {
+  /** Measured marker width, paper mm. */
+  readonly width: number;
+  /** Character length of a typed marker prefix (0 for native list items). */
+  readonly length: number;
+  /** Character offset where the first body word starts (0 for native list items). */
+  readonly body: number;
+  /** Paper mm x-coordinate where body text and wrapped continuation lines align. */
+  readonly indent: number;
+  /** Paper mm x-coordinate where the marker sits flush left (0 for top-level items). */
+  readonly markerX: number;
+}
+
+interface MeasuredMarker {
+  readonly width: number;
+  readonly length: number;
+  readonly body: number;
+}
+
+/**
+ * Single source of truth for measuring one paragraph's leading marker (either a native rich-text list marker
+ * or a typed marker such as `A.`, `AA.`, `9.`, `10.`, `13.`, `•`, `–`, `*`, `-` with space/tab delimiter and
+ * arbitrary mixed run styles). Returns null for headings, plain prose, or center/right-aligned paragraphs.
+ */
+function measureParagraphMarker(p: NoteParagraph, size: number, listMarker: string | null): MeasuredMarker | null {
+  if (p.align && p.align !== "left" && p.align !== "justify") return null;
+  if (p.list) {
+    const width = textWidth("regular", listMarker ?? "", emForCapHeight(p.runs[0]?.size ?? size));
+    return { width, length: 0, body: 0 };
+  }
+  const text = p.runs.map((r) => r.text).join("");
+  const match = NOTE_MARKER_PATTERN.exec(text);
+  if (!match?.[1]) return null;
+  const length = match[1].length;
+  let remaining = length;
+  let width = 0;
+  for (const run of p.runs) {
+    const part = run.text.slice(0, remaining);
+    width += textWidth(faceOf(run), part, emForCapHeight(run.size ?? size));
+    remaining -= part.length;
+    if (!remaining) break;
+  }
+  return { width, length, body: match[0].length };
+}
+
+/**
+ * Widest marker column (marker width + gap, paper mm) across all marked paragraphs of one note.
+ * Used by `noteAlignGroupColumns` to measure an explicit view-scoped alignment group before `textBlockFor`
+ * lays out individual items. Returns 0 when the note contains no marked paragraphs (e.g. a heading box).
+ */
+export function measureNoteMaxMarkerColumn(paragraphs: readonly NoteParagraph[], size: number, markers = listMarkers(paragraphs)): number {
+  const em = emForCapHeight(size);
+  let maxColumn = 0;
+  for (let i = 0; i < paragraphs.length; i++) {
+    const p = paragraphs[i];
+    if (!p) continue;
+    const measured = measureParagraphMarker(p, size, markers[i] ?? null);
+    if (!measured) continue;
+    const col = measured.width + MARKER_GAP_EM * em;
+    if (col > maxColumn) maxColumn = col;
+  }
+  return maxColumn;
+}
+
+/**
+ * Marker columns for every paragraph of a note, in paper mm.
+ *
+ * - With `alignColumnMm` (explicit view-scoped `alignGroup`): every marked paragraph aligns to the group's
+ *   shared column, while unmarked paragraphs (headings, plain prose) stay untouched.
+ * - Without `alignColumnMm` (standalone note): only marked paragraphs inside a General Notes heading section
+ *   align, each section measured independently; standalone notes like `"A. Smith"` and ordinary lists stay
+ *   unchanged.
+ *
+ * Both the editor caret overlay and the drawing/SVG/PDF layout call this same function.
+ */
+export function noteMarkerColumns(
+  paragraphs: readonly NoteParagraph[],
+  size: number,
+  markers = listMarkers(paragraphs),
+  alignColumnMm?: number,
+): Array<NoteMarkerColumn | null> {
+  const em = emForCapHeight(size);
+  if (alignColumnMm !== undefined && alignColumnMm > 0) {
+    return paragraphs.map((p, i) => {
+      const measured = measureParagraphMarker(p, size, markers[i] ?? null);
+      if (!measured) return null;
+      const base = Math.max(alignColumnMm, measured.width + MARKER_GAP_EM * em);
+      const level = p.list?.level ?? 0;
+      return { width: measured.width, length: measured.length, body: measured.body, indent: (level + 1) * base, markerX: level * base };
+    });
+  }
+  let section: { width: number } | undefined;
+  const rows = paragraphs.map((p, i) => {
+    const text = p.runs.map((r) => r.text).join("");
+    const match = NOTE_MARKER_PATTERN.exec(text);
+    if (!p.list && !match) {
+      // Plain paragraphs end the list. Empty spacers preserve its scope.
+      const label = text.trim();
+      if (label) {
+        const title = GENERAL_NOTES_HEADING.exec(label);
+        section = title && (!title.index || isDrawingSubject(label.slice(0, title.index)))
+          ? { width: textWidth("bold", "WW.", em) }
+          : undefined;
+      }
+      return null;
+    }
+    if (!section) return null;
+    const measured = measureParagraphMarker(p, size, markers[i] ?? null);
+    if (!measured) return null;
+    section.width = Math.max(section.width, measured.width);
+    return { section, ...measured };
+  });
+  return rows.map((row, i) => {
+    if (!row) return null;
+    const indent = row.section.width + MARKER_GAP_EM * em;
+    const level = paragraphs[i]?.list?.level ?? 0;
+    return { width: row.width, length: row.length, body: row.body, indent: (level + 1) * indent, markerX: level * indent };
+  });
+}
+
 /** Where a paragraph's text starts: list items indent one step per level, plus one for the marker. */
 export function paragraphIndent(paragraph: NoteParagraph, noteSize: number): number {
   return paragraph.list ? (paragraph.list.level + 1) * NOTE_LIST_INDENT_EM * emForCapHeight(noteSize) : 0;
@@ -334,6 +487,8 @@ export function layoutNote(paragraphs: readonly NoteParagraph[], opts: LayoutOpt
   const spacing = opts.lineSpacing ?? 1;
   const width = opts.width;
   const markers = listMarkers(paragraphs);
+  const columns = noteMarkerColumns(paragraphs, noteSize, markers, opts.alignColumnMm);
+  let tooNarrow = false;
   const lines: LaidOutLine[] = [];
   const strut = extent(emForCapHeight(noteSize), spacing);
   let y = 0;
@@ -343,14 +498,15 @@ export function layoutNote(paragraphs: readonly NoteParagraph[], opts: LayoutOpt
       const em = emForCapHeight(r.size ?? noteSize);
       return { face: faceOf(r), em, vertical: extent(em, spacing), color: r.color ?? null, underline: Boolean(r.underline) };
     });
-    const indent = paragraphIndent(paragraph, noteSize);
+    const column = columns[pi];
+    const indent = column?.indent ?? paragraphIndent(paragraph, noteSize);
     const avail = Math.max(width - indent, 0);
     const align: NoteAlign = paragraph.align ?? "left";
-    const split = tokenize(
-      paragraph.runs.map((r, run) => ({ run, text: r.text })),
-      styles,
-    );
-    const tokens = opts.keepMeasures ? joinMeasures(split, avail) : split;
+    const split = measuredTokens(paragraph.runs, styles);
+    const first = split[0];
+    const prefix = column?.length && first?.kind === "word" && split[1]?.kind === "space" ? first.glyphs : [];
+    const body = prefix.length ? split.slice(2) : split;
+    const tokens = opts.keepMeasures ? joinMeasures(body, avail) : body;
 
     // Lines as glyph lists, with whether each ended at a hard break (not justified).
     const built: Array<{ glyphs: Glyph[]; hard: boolean }> = [];
@@ -398,12 +554,13 @@ export function layoutNote(paragraphs: readonly NoteParagraph[], opts: LayoutOpt
     commit(true);
 
     built.forEach((entry, li) => {
-      const glyphs = entry.glyphs;
+      const markerCount = li === 0 ? prefix.length : 0;
+      const glyphs = markerCount ? [...prefix, ...entry.glyphs] : entry.glyphs;
       let end = glyphs.length;
       while (end > 0 && glyphs[end - 1]?.ch === " ") end--;
       let natural = 0;
       let spaces = 0;
-      for (const g of glyphs.slice(0, end)) {
+      for (const g of glyphs.slice(markerCount, end)) {
         natural += g.w;
         if (g.ch === " ") spaces++;
       }
@@ -431,15 +588,19 @@ export function layoutNote(paragraphs: readonly NoteParagraph[], opts: LayoutOpt
 
       const pieces: GlyphPiece[] = [];
       const underlines: UnderlineBar[] = [];
-      let x = indent + offset;
-      const left = x;
+      const left = indent + offset;
+      let x = markerCount ? 0 : left;
       let piece: { text: string; printed: string[]; x: number; width: number; run: number } | null = null;
-      const pushPiece = () => {
+      const pushPiece = (marker = false) => {
         const s = piece ? styles[piece.run] : undefined;
-        if (piece && s && piece.text.length > 0) pieces.push({ ...wordsOfPiece(piece.text, piece.printed), x: piece.x, baseline, width: piece.width, face: s.face, em: s.em, color: s.color });
+        if (piece && s && piece.text.length > 0) pieces.push({ ...wordsOfPiece(piece.text, piece.printed), x: piece.x, baseline, width: piece.width, face: s.face, em: s.em, color: s.color, ...(marker ? { marker: true } : {}) });
         piece = null;
       };
       for (let i = 0; i < glyphs.length; i++) {
+        if (markerCount && i === markerCount) {
+          pushPiece(true);
+          x = left;
+        }
         const g = glyphs[i];
         if (!g) continue;
         // A justified space ends the piece: the writers place each piece, so stretched gaps stay exact.
@@ -451,7 +612,7 @@ export function layoutNote(paragraphs: readonly NoteParagraph[], opts: LayoutOpt
           if (prior && next && sameStyle(prior, next)) piece.run = g.run;
         }
         if (!piece || piece.run !== g.run) {
-          pushPiece();
+          pushPiece(i < markerCount);
           piece = { text: "", printed: [], x, width: 0, run: g.run };
         }
         piece.text += g.ch;
@@ -469,10 +630,12 @@ export function layoutNote(paragraphs: readonly NoteParagraph[], opts: LayoutOpt
       const right = left + natural + stretch * spaces;
 
       // Underlines span each underlined run's printed glyphs (trailing spaces at the edge excluded).
-      let cursor = indent + offset;
+      let cursor = markerCount ? 0 : left;
+      if (column && right > width + EPS) tooNarrow = true;
       for (let i = 0; i < glyphs.length; i++) {
         const g = glyphs[i];
         if (!g) continue;
+        if (i === markerCount) cursor = left;
         const s = styles[g.run];
         const w = g.w + (g.ch === " " && i < end ? stretch : 0);
         if (s?.underline && i < end) {
@@ -494,16 +657,16 @@ export function layoutNote(paragraphs: readonly NoteParagraph[], opts: LayoutOpt
         const first = paragraph.runs[0];
         const em = emForCapHeight(first?.size ?? noteSize);
         const mw = textWidth("regular", marker, em);
-        pieces.unshift({ ...wordsOfPiece(marker, layoutCharacters(marker)), x: indent - em * MARKER_GAP_EM - mw, baseline, width: mw, face: "regular", em, color: first?.color ?? null, marker: true });
+        pieces.unshift({ ...wordsOfPiece(marker, layoutCharacters(marker)), x: column?.markerX ?? (indent - em * MARKER_GAP_EM - mw), baseline, width: mw, face: "regular", em, color: first?.color ?? null, marker: true });
       }
-      lines.push({ paragraph: pi, top, height, baseline, left, right, pieces, underlines });
+      lines.push({ paragraph: pi, top, height, baseline, left, right, pieces, underlines, ...(column && li === 0 ? { markerLeft: column.markerX } : {}) });
     });
   });
 
   const contentHeight = y;
   const height = opts.height ?? contentHeight;
   const fitting = opts.height === null ? lines : lines.filter((l) => l.top + l.height <= height + 1e-3);
-  return { width, height, contentHeight, lines: fitting, overflow: fitting.length < lines.length };
+  return { width, height, contentHeight, lines: fitting, overflow: tooNarrow || fitting.length < lines.length };
 }
 
 /** A rendered piece now has one character per printed glyph, including both letters of SS. */

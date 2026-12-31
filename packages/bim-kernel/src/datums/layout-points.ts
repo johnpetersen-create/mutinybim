@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import { supportAnchorPoints } from "../anchor-points";
 import { levelOf } from "../fields/providers/level-room";
-import { openingBottomOffsetMm } from "../hosting/voids";
+import { tiltedZ } from "../geometry";
+import { hostVoidsOf, openingBottomOffsetMm } from "../hosting/voids";
+import { polygonAreaAndCentroid } from "../placement/geometric-math";
+import { inspectPlanRings } from "../placement/plan-rings";
+import { slabTop } from "../placement/slab-top";
+import { columnVerticalSpan } from "../placement/top-tie";
 import { wallBaseAtMm } from "../placement/wall-span";
 import { SITE_ID, modelToShared, sharedToModel, siteOf, type SiteFrame, type SiteLinearUnit, type SitePoint } from "../site";
 import { isPlaced } from "../placement/types";
@@ -41,12 +46,44 @@ export interface LayoutPoint {
 }
 
 /** The codes the readers here give. Any short code is accepted from other readers. */
-export const LAYOUT_POINT_CODES = ["grid", "wall", "sleeve", "part", "anchor"] as const;
+export const LAYOUT_POINT_CODES = ["grid", "wall", "sleeve", "floor_sleeve", "column_center", "part", "anchor"] as const;
+
+/** Instance value key for an explicit stable point name stored on an element (`set_element_values`). */
+export const LAYOUT_POINT_NAME_KEY = "layout.point_name";
+/** Legacy/unprefixed alias also honoured on read when `layout.point_name` is absent. */
+export const LAYOUT_POINT_NAME_ALIAS_KEY = "layout_point_name";
 
 /** At most this many points in one file. */
 export const MAX_LAYOUT_POINTS = 5000;
 const NAME_RE = /^[^\r\n,"]{1,40}$/;
 const CODE_RE = /^[A-Za-z0-9_-]{1,16}$/;
+
+/** Why a `layout.point_name` value can't be saved via `set_element_values`, or null when valid (or clearing). */
+export function layoutPointNameValueRefusal(value: unknown): string | null {
+  if (value === null) return null;
+  if (typeof value !== "string") return "Layout point name must be text.";
+  if (!NAME_RE.test(value.trim())) return "Layout point name must be 1 to 40 characters without commas, quotes or line breaks.";
+  return null;
+}
+
+/** Explicit stable layout point name stored on an element, or null when unstated. */
+export function storedLayoutPointName(el: BimElement | undefined): string | null {
+  if (!el || !("values" in el) || !el.values) return null;
+  const vals = el.values as Readonly<Record<string, unknown>>;
+  const raw = vals[LAYOUT_POINT_NAME_KEY] ?? vals[LAYOUT_POINT_NAME_ALIAS_KEY];
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function elementMarkOf(el: BimElement): string | null {
+  if ("mark" in el && typeof el.mark === "string" && el.mark.trim()) return el.mark.trim();
+  if ("values" in el && el.values) {
+    const mark = (el.values as Readonly<Record<string, unknown>>).mark;
+    if (typeof mark === "string" && mark.trim()) return mark.trim();
+  }
+  return null;
+}
 
 /** The survey basis a point file is written in, as saved on the model. */
 export interface LayoutBasis {
@@ -154,7 +191,7 @@ export function layoutPointProblems(points: readonly LayoutPoint[]): string[] {
   for (const [i, p] of points.entries()) {
     const at = `Point ${i + 1}${typeof p?.name === "string" ? ` (${JSON.stringify(p.name)})` : ""}`;
     if (!p || typeof p.name !== "string" || !NAME_RE.test(p.name.trim())) out.push(`${at} needs a name of 1 to 40 characters without commas, quotes or line breaks.`);
-    if (!p || typeof p.code !== "string" || !CODE_RE.test(p.code)) out.push(`${at} needs a code of 1 to 16 letters, digits, - or _ (grid, wall, sleeve, part, anchor).`);
+    if (!p || typeof p.code !== "string" || !CODE_RE.test(p.code)) out.push(`${at} needs a code of 1 to 16 letters, digits, - or _ (grid, wall, sleeve, floor_sleeve, column_center, part, anchor).`);
     if (!p || ![p.x, p.y, p.z].every((v) => typeof v === "number" && Number.isFinite(v))) out.push(`${at} needs a finite x, y and z in model millimetres.`);
     if (p && p.anchorType !== undefined && (typeof p.anchorType !== "string" || !p.anchorType.trim() || p.anchorType.trim().length > 80 || /[\r\n]/.test(p.anchorType))) {
       out.push(`${at} anchorType must be 1 to 80 characters without line breaks.`);
@@ -175,21 +212,40 @@ export interface LayoutPointSelection {
   readonly levelId: string;
   /** Every crossing of the shared grid lines at the level elevation, named `<letter grid>-<number grid>` (A-3). */
   readonly gridIntersections?: boolean;
-  /** Both ends of each named wall's axis at its base, named `<wall>-S` and `<wall>-E`. */
+  /** Both ends of each named wall's axis at its base, named `<wall>-S` and `<wall>-E` (or `<layout.point_name>-S` / `-E`). */
   readonly wallCorners?: readonly string[];
-  /** The centre of every plain opening (a sleeve or cored hole) in a wall on the level, named by its mark or id. */
+  /** The centre of every plain opening (a sleeve or cored hole) in a wall on the level, named by its stored `layout.point_name`, mark or id. */
   readonly sleeves?: boolean;
-  /** The insertion point of each named placed part on the level (its position at the level plus its offset), named by its mark or id. */
+  /**
+   * Floor sleeves and slab openings on the level: native slab holes (`placement.holes`),
+   * hosted slab voids, and placed parts cast into a slab on the level (`castInId`).
+   */
+  readonly floorSleeves?: boolean;
+  /**
+   * Column centreline plan coordinates at column base elevation: `true` for every
+   * column on the level, or the column ids to take. Named by stored `layout.point_name`, mark or id.
+   */
+  readonly columnCenters?: true | readonly string[];
+  /** The insertion point of each named placed part on the level (its position at the level plus its offset), named by its stored `layout.point_name`, mark or id. */
   readonly parts?: readonly string[];
   /**
    * Ceiling anchor drill points (`supportAnchorPoints`): `true` for every
    * support on the level that declares the run it carries, or the support ids
-   * to take. Each hole is named `<support mark or id>-A<n>`, numbered per
+   * to take. Each hole is named `<stored layout.point_name, mark or id>-A<n>`, numbered per
    * support as sheet E-105 rings them, at the drill elevation. A rod with
    * nothing above it, or a hole inside a slab opening, is listed in `skipped`
    * and never written.
    */
   readonly anchors?: true | readonly string[];
+  /** Optional plan bounding box (model mm); when set, only points whose `(x, y)` falls inside `[min, max]` are kept. */
+  readonly bounds?: { readonly min: Vec2; readonly max: Vec2 };
+}
+
+/** A duplicate point name shared by two or more points in one read. */
+export interface LayoutPointDuplicate {
+  readonly name: string;
+  readonly sourceIds: readonly (readonly string[])[];
+  readonly message: string;
 }
 
 /** The model elements defining a point, for live schedule selection. */
@@ -201,6 +257,8 @@ export interface LayoutPointsRead {
   readonly points: readonly ModelLayoutPoint[];
   /** What was asked for and could not be taken, in words. */
   readonly skipped: readonly string[];
+  /** Present only when two or more points share the same name (never silently colliding). */
+  readonly duplicates?: readonly LayoutPointDuplicate[];
 }
 
 const live = (el: BimElement | undefined): el is BimElement => !!el && !(el as { deleted?: boolean }).deleted;
@@ -279,8 +337,9 @@ export function readLayoutPoints(model: Pick<ModelState, "elements">, sel: Layou
       continue;
     }
     const len = Math.hypot(wall.end.x - wall.start.x, wall.end.y - wall.start.y);
-    points.push({ sourceIds: [id], name: `${id}-S`, code: "wall", x: r3(wall.start.x), y: r3(wall.start.y), z: r3(elevation + wallBaseAtMm(wall, 0)) });
-    points.push({ sourceIds: [id], name: `${id}-E`, code: "wall", x: r3(wall.end.x), y: r3(wall.end.y), z: r3(elevation + wallBaseAtMm(wall, len)) });
+    const baseName = storedLayoutPointName(wall) ?? id;
+    points.push({ sourceIds: [id], name: `${baseName}-S`, code: "wall", x: r3(wall.start.x), y: r3(wall.start.y), z: r3(elevation + wallBaseAtMm(wall, 0)) });
+    points.push({ sourceIds: [id], name: `${baseName}-E`, code: "wall", x: r3(wall.end.x), y: r3(wall.end.y), z: r3(elevation + wallBaseAtMm(wall, len)) });
   }
 
   if (sel.sleeves) {
@@ -290,12 +349,104 @@ export function readLayoutPoints(model: Pick<ModelState, "elements">, sel: Layou
         const host = elements[o.hostId];
         return live(host) && host.kind === "wall" && onLevel(host);
       })
-      .sort((a, b) => (a.mark || a.id).localeCompare(b.mark || b.id, "en", { numeric: true }) || a.id.localeCompare(b.id));
-    for (const o of sleeves) {
+      .map((o) => ({ o, name: storedLayoutPointName(o) ?? (o.mark?.trim() || o.id) }))
+      .sort((a, b) => a.name.localeCompare(b.name, "en", { numeric: true }) || a.o.id.localeCompare(b.o.id));
+    for (const { o, name } of sleeves) {
       const bottom = openingBottomOffsetMm(o, elements);
-      points.push({ sourceIds: [o.id], name: o.mark?.trim() || o.id, code: "sleeve", x: r3(o.position.x), y: r3(o.position.y), z: r3(elevation + bottom + o.height / 2) });
+      points.push({ sourceIds: [o.id], name, code: "sleeve", x: r3(o.position.x), y: r3(o.position.y), z: r3(elevation + bottom + o.height / 2) });
     }
     if (sleeves.length === 0) skipped.push(`No wall on ${level.name} has a plain opening (sleeve).`);
+  }
+
+  if (sel.floorSleeves) {
+    const slabs = elementsOfKind(elements, "slab")
+      .filter((el) => live(el) && onLevel(el))
+      .sort((a, b) => a.id.localeCompare(b.id));
+    const slabIds = new Set<string>(slabs.map((s) => s.id));
+    const floorPts: ModelLayoutPoint[] = [];
+    let slabProblemCount = 0;
+
+    for (const slab of slabs) {
+      const top = slabTop(slab);
+      const topZAt = (pt: Vec2) => r3(elevation + (top.tilt ? tiltedZ(top.topMm, top.tilt, pt) : top.topMm));
+      const rings = inspectPlanRings(slab);
+      if (rings?.problem) {
+        slabProblemCount++;
+        skipped.push(`Slab ${slab.id} has unreadable openings (${rings.problem}), so its floor sleeves were skipped.`);
+      } else {
+        const holes = rings?.holes ?? [];
+        const stored = storedLayoutPointName(slab);
+        const slabLabel = elementMarkOf(slab) ?? slab.id;
+        for (const [i, hole] of holes.entries()) {
+          const { centroid } = polygonAreaAndCentroid(hole, []);
+          if (!centroid) {
+            slabProblemCount++;
+            skipped.push(`Opening ${i + 1} in slab ${slab.id} has zero area, so it was skipped.`);
+            continue;
+          }
+          const idx = i + 1;
+          const name = stored ? (holes.length === 1 ? stored : `${stored}-${idx}`) : `${slabLabel}-FS${idx}`;
+          floorPts.push({ sourceIds: [slab.id], name, code: "floor_sleeve", x: r3(centroid.x), y: r3(centroid.y), z: topZAt(centroid) });
+        }
+      }
+      for (const v of hostVoidsOf(elements, slab.id)) {
+        const el = elements[v.elementId];
+        if (!live(el) || el.id === slab.id) continue;
+        const { centroid } = polygonAreaAndCentroid(v.profile, []);
+        if (!centroid) continue;
+        const name = storedLayoutPointName(el) ?? elementMarkOf(el) ?? el.id;
+        floorPts.push({ sourceIds: [el.id, slab.id], name, code: "floor_sleeve", x: r3(centroid.x), y: r3(centroid.y), z: topZAt(centroid) });
+      }
+    }
+
+    for (const part of elementsOfKind(elements, "part")) {
+      if (!live(part) || !isPlaced(part) || !part.castInId || !slabIds.has(part.castInId)) continue;
+      const name = storedLayoutPointName(part) ?? (part.mark?.trim() || part.id);
+      floorPts.push({
+        sourceIds: [part.id, part.castInId],
+        name,
+        code: "floor_sleeve",
+        x: r3(part.position.x),
+        y: r3(part.position.y),
+        z: r3(partBaseMm(model, part)),
+      });
+    }
+
+    floorPts.sort((a, b) => a.name.localeCompare(b.name, "en", { numeric: true }) || (a.sourceIds[0] ?? "").localeCompare(b.sourceIds[0] ?? ""));
+    for (const pt of floorPts) points.push(pt);
+    if (floorPts.length === 0 && slabProblemCount === 0) skipped.push(`No floor sleeve or slab opening is on ${level.name}.`);
+  }
+
+  if (sel.columnCenters) {
+    if (sel.columnCenters === true) {
+      const cols = elementsOfKind(elements, "column")
+        .filter((el) => live(el) && onLevel(el))
+        .map((col) => ({ col, name: storedLayoutPointName(col) ?? elementMarkOf(col) ?? col.id }))
+        .sort((a, b) => a.name.localeCompare(b.name, "en", { numeric: true }) || a.col.id.localeCompare(b.col.id));
+      for (const { col, name } of cols) {
+        const z = columnVerticalSpan(elements, col, elevation).baseZMm;
+        points.push({ sourceIds: [col.id], name, code: "column_center", x: r3(col.position.x), y: r3(col.position.y), z: r3(z) });
+      }
+      if (cols.length === 0) skipped.push(`No column is placed on ${level.name}.`);
+    } else {
+      const seenCol = new Set<string>();
+      for (const id of sel.columnCenters) {
+        if (seenCol.has(id)) continue;
+        seenCol.add(id);
+        const col = elements[id];
+        if (!live(col) || col.kind !== "column") {
+          skipped.push(`${id} is not a column.`);
+          continue;
+        }
+        if (!onLevel(col)) {
+          skipped.push(`Column ${elementMarkOf(col) ?? id} is not on ${level.name}.`);
+          continue;
+        }
+        const name = storedLayoutPointName(col) ?? elementMarkOf(col) ?? col.id;
+        const z = columnVerticalSpan(elements, col, elevation).baseZMm;
+        points.push({ sourceIds: [col.id], name, code: "column_center", x: r3(col.position.x), y: r3(col.position.y), z: r3(z) });
+      }
+    }
   }
 
   for (const id of sel.parts ?? []) {
@@ -312,7 +463,7 @@ export function readLayoutPoints(model: Pick<ModelState, "elements">, sel: Layou
       skipped.push(`Part ${part.mark || id} is not on ${level.name}.`);
       continue;
     }
-    points.push({ sourceIds: [id], name: part.mark?.trim() || id, code: "part", x: r3(part.position.x), y: r3(part.position.y), z: r3(partBaseMm(model, part)) });
+    points.push({ sourceIds: [id], name: storedLayoutPointName(part) ?? (part.mark?.trim() || id), code: "part", x: r3(part.position.x), y: r3(part.position.y), z: r3(partBaseMm(model, part)) });
   }
 
   if (sel.anchors) {
@@ -322,7 +473,9 @@ export function readLayoutPoints(model: Pick<ModelState, "elements">, sel: Layou
     for (const p of set.points) {
       const n = (perSupport.get(p.supportId) ?? 0) + 1;
       perSupport.set(p.supportId, n);
-      const name = `${p.mark.trim() || p.supportId}-A${n}`;
+      const support = elements[p.supportId];
+      const baseName = storedLayoutPointName(support) ?? (p.mark.trim() || p.supportId);
+      const name = `${baseName}-A${n}`;
       if (p.openingDistanceMm === 0 && p.beamId === null) {
         skipped.push(`Anchor ${name} is inside an opening in ${p.hostSlabId}: nothing to drill into, so it is not in the file.`);
         continue;
@@ -342,7 +495,36 @@ export function readLayoutPoints(model: Pick<ModelState, "elements">, sel: Layou
     for (const s of set.skipped) skipped.push(s.reason);
     if (asked === undefined && set.points.length === 0 && set.unhosted.length === 0) skipped.push(`No support on ${level.name} declares the run it carries, so there are no anchor points.`);
   }
-  return { points, skipped };
+
+  const bounds = sel.bounds;
+  const kept = bounds
+    ? points.filter(
+        (pt) =>
+          pt.x >= bounds.min.x - 1e-6 &&
+          pt.x <= bounds.max.x + 1e-6 &&
+          pt.y >= bounds.min.y - 1e-6 &&
+          pt.y <= bounds.max.y + 1e-6,
+      )
+    : points;
+
+  const byName = new Map<string, ModelLayoutPoint[]>();
+  for (const pt of kept) {
+    const key = pt.name.trim();
+    const list = byName.get(key);
+    if (list) list.push(pt);
+    else byName.set(key, [pt]);
+  }
+  const duplicates: LayoutPointDuplicate[] = [];
+  for (const [name, list] of byName) {
+    if (list.length < 2) continue;
+    const owners = list.map((pt) => pt.sourceIds[0] ?? "?").join(", ");
+    duplicates.push({
+      name,
+      sourceIds: list.map((pt) => pt.sourceIds),
+      message: `Layout point name "${name}" is used by ${list.length} points (${owners}). Set a unique layout.point_name on each element.`,
+    });
+  }
+  return duplicates.length > 0 ? { points: kept, skipped, duplicates } : { points: kept, skipped };
 }
 
 /** Identical precision and zero handling for the printed table and point file. */

@@ -3594,7 +3594,7 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
       onTask: (stageId, task) => { stageTaskRefs.set(stageId, task); },
     });
     // Written as tasks now, so no longer left out.
-    const asTasks = workSchedule.tasks;
+    const asTasks = workSchedule.stages;
     const before = skipped["construction_stage"] ?? 0;
     if (before > asTasks) skipped["construction_stage"] = before - asTasks;
     else delete skipped["construction_stage"];

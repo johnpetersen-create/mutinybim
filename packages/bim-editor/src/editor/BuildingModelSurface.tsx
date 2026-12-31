@@ -9,6 +9,7 @@ import { clientOnly as dynamic, ClientOnlyScope, usePendingClientOnly } from '@p
 import { useEditorNavigation } from '@permitzip/bim-editor/host'
 import { toast } from 'sonner'
 import type { SampledCameraPose } from '@permitzip/bim-kernel'
+import type { PolicyContext } from '@permitzip/bim-kernel/policy'
 import Check from 'lucide-react/icons/check'
 import ChevronDown from 'lucide-react/icons/chevron-down'
 import Compass from 'lucide-react/icons/compass'
@@ -927,23 +928,41 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
     }
   }, [openConfig, addOnsReady, actor, statsFeed, autoSize, loadsLayer, modelStore, viewStore, measureStore, sessionChromeStore, getAccessToken, referencesPort, readPicture, hostCapabilities, dracoDecoderPath, ktx2TranscoderPath, projectId, userId])
 
-  // Route checks read the firm's and the project's design limits (clearances); until they load, the add-ons' defaults.
+  // Shared firm/project policy context: feeds route checks, Inspector computed fields, paper schedules, and Coordination.
+  const [policyContext, setPolicyContext] = useState<PolicyContext | undefined>(undefined)
+  const boundModelId = openConfig?.authority?.modelId ?? null
   useEffect(() => {
     if (!live) return
     let gone = false
-    import('@permitzip/bim-editor/editor/design-limits/design-limits-client')
-      .then((m) => m.loadDesignLimitSourcesFrom(firmLibraryPort, projectId))
-      .then((limits) => {
-        if (!gone) live.setDesignLimits(limits)
+    let boundId: string | null = null
+    let unbind: ((id: string) => void) | null = null
+    Promise.all([
+      import('./policy/policy-client'),
+      import('@permitzip/bim-kernel/policy'),
+    ])
+      .then(async ([client, kernelPolicy]) => {
+        const snapshot = await client.loadPolicyContextFrom(firmLibraryPort, projectId, boundModelId)
+        if (gone) return
+        setPolicyContext(snapshot)
+        live.setDesignLimits(snapshot.designLimits)
+        if (boundModelId) {
+          kernelPolicy.bindModelPolicy(boundModelId, snapshot)
+          boundId = boundModelId
+          unbind = kernelPolicy.unbindModelPolicy
+        }
+        if (snapshot.availability === 'unavailable' && firmLibraryPort) {
+          toast.error("The firm's engineering policy library couldn't be loaded, so policy-driven checks report unavailable. Reload the page to try again.")
+        }
       })
       .catch((err: unknown) => {
-        console.error('[BuildingModelSurface] design limits failed to load for route checks', err)
-        if (!gone) toast.error("The firm's design limits couldn't be loaded, so route checks use the add-ons' defaults. Reload the page to try again.")
+        console.error('[BuildingModelSurface] policy context failed to load', err)
+        if (!gone) toast.error("The firm's engineering policy library couldn't be loaded. Reload the page to try again.")
       })
     return () => {
       gone = true
+      if (boundId && unbind) unbind(boundId)
     }
-  }, [live, projectId, firmLibraryPort])
+  }, [live, projectId, boundModelId, firmLibraryPort])
 
   /** A linked model became ready, switched version, moved or was unlinked: update the 3D view in place. */
   const refreshRequest = useRef(0)
@@ -6154,6 +6173,7 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
                     onDrawOn={setPaintOn}
                     onRouteLike={routeLike}
                     onOpenView={(id) => openItem({ kind: 'view', id })}
+                    {...(policyContext !== undefined ? { policy: policyContext } : {})}
                     hiddenServices={hiddenServicesCallbacks}
                   />
                   )}
@@ -6245,6 +6265,7 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
                     branchChannel={syncChannel}
                     modelId={mainModelId(config?.authority?.modelId ?? shown.modelId)}
                     model={shown}
+                    {...(policyContext !== undefined ? { policy: policyContext } : {})}
                     canEdit={canEdit}
                     blockedReason={blockedReason ?? "Changing the checklist needs edit access to this project's model; ask a project lead."}
                     manageBlocked={sessionChrome.manageBlocked}

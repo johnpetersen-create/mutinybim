@@ -70,6 +70,7 @@ export { proposeRoomLayout, type LayoutItem, type LayoutItemSearch, type LayoutP
 export { ROOM_LAYOUT_SHEET, ROOM_LAYOUT_SHEET_ID } from "./room-layout-sheet";
 export { furnitureList, type FurnitureList, type FurnitureListLine, type FurnitureListOptions, type FurnitureProblem, type FurnitureProblemKind, type FurnitureRow } from "./furniture-list";
 export * from "./ffe-schedule";
+export * from "./ffe-finish-legend";
 export { FURNITURE_LIST_SHEET, FURNITURE_LIST_SHEET_ID, parseFurnitureLines } from "./furniture-list-sheet";
 export { type SunContext, type SunContextOptions, type SunCounted, type SunNotAssessed, type SunShadeBody } from "./sun-context";
 export { SUN_HOURS_NOT_COUNTED, sunHours, type SunHours, type SunHoursOptions, type SunPlace, type SunPlaceSpec } from "./sun-hours";
@@ -126,6 +127,30 @@ export { roomFinishSchedule, type RoomCeilingFinish, type RoomFinish, type RoomF
 export { compartmentReport, type Compartment, type CompartmentBeyond, type CompartmentIssue, type CompartmentOpening, type CompartmentOptions, type CompartmentProblemKind, type CompartmentRating, type CompartmentReport, type CompartmentSide } from "./compartments";
 export { COMPARTMENT_SHEET, COMPARTMENT_SHEET_ID, compartmentSheetSpec } from "./compartments-sheet";
 export { assemblyFireEvidenceReport, assemblyFireInputProblem, ASSEMBLY_FIRE_MAX_EVIDENCE, ASSEMBLY_FIRE_MAX_PARTICIPANTS, ASSEMBLY_FIRE_MAX_ROWS, ASSEMBLY_FIRE_ROLES, type AssemblyFireEvidenceInput, type AssemblyFireEvidenceItem, type AssemblyFireEvidenceReport, type AssemblyFireEvidenceRow, type AssemblyFireParticipant, type AssemblyRole, type FirePerformance, type RecordedFirePerformance } from "./assembly-fire-evidence";
+export {
+  roofInterfaceInputProblem,
+  roofInterfaceReport,
+  ROOF_INTERFACE_MAX_INSTALLATIONS,
+  ROOF_INTERFACE_MAX_OUTLINE_POINTS,
+  ROOF_INTERFACE_MAX_RESERVATIONS,
+  type RoofInterfaceCurbInput,
+  type RoofInterfaceElectricalConnectorReceipt,
+  type RoofInterfaceInput,
+  type RoofInterfaceInstallationInput,
+  type RoofInterfaceInstallationReceipt,
+  type RoofInterfaceModeledEquipment,
+  type RoofInterfacePlanPoint,
+  type RoofInterfacePowerBasisInput,
+  type RoofInterfaceQuantityInput,
+  type RoofInterfaceReport,
+  type RoofInterfaceReservationInput,
+  type RoofInterfaceReservationReceipt,
+  type RoofInterfaceRoofReceipt,
+  type RoofInterfaceSummary,
+  type RoofInterfaceSuppliedQuantity,
+  type RoofInterfaceUntypedWeightParam,
+  type RoofReservationKind,
+} from "./roof-interface";
 export { ARCHITECTURE_RATINGS, FIRE_RESISTANCE_RATING, SMOKE_BARRIER_RATING, ACOUSTIC_RATING, stcClass, scheduleFireRatingText, FIRE_RESISTANCE_KEY, DOOR_FIRE_RATING_KEY, ratingHours } from "./ratings";
 // Plain data for host screens (tab ids, labels, slots); a host imports `ADDON_UI` under its own name.
 export { ARCHITECTURE_FIELD_PROVIDER } from "./fields";

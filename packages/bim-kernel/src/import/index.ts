@@ -13,6 +13,7 @@ export { disciplineDraws, drawnDisciplinesOf, importedDisciplinesOf } from "./im
 export { linkedDisciplinesAndSystems, linkedObjectDisciplines, shownDisciplinesOf } from "./shown-disciplines";
 export { statedSystemDisciplines, systemsOfLinked } from "./system-disciplines";
 export { IMPORT_CLASSIFICATION_LEFT_OUT_NAMED, importedClassificationSystem, type ImportedClassification } from "./classification-codes";
+export { IMPORT_WORK_SCHEDULE_DETAILS_NAMED, storeImportedWorkSchedule, type ImportedWorkSchedule } from "./work-schedule";
 export * from "./replaced-links";
 export { IMPORT_OBJECT_EVIDENCE_PER_OUTCOME, ambiguousImportSourceIds, recordImportObjectEvidence } from "./object-evidence";
 export { importLevelSource } from "./field-evidence";

@@ -49,7 +49,7 @@ import { distanceToOutline } from "../propose/perimeter";
 import { underlayMatchesPlanView, underlayMatchesSectionView, underlayWorldGeometry } from "../spaces/underlay-plane";
 import { resolveUnderlayVectors, UNDERLAY_VECTORS_KIND } from "../spaces/underlay-vectors";
 import { anchorOf } from "../model";
-import { noteDrawing, noteWordsIn, textBlockCorners, textBlockFor, type TextBlock } from "../annotation/text-note";
+import { noteAlignColumnFor, noteAlignGroupColumns, noteDrawing, noteWordsIn, textBlockCorners, textBlockFor, type TextBlock } from "../annotation/text-note";
 import { textMaskReach } from "./printed-text";
 import { registerPlanCenters, type InlineCenters } from "../annotation/inline-codes";
 import { systemLineCode } from "../routing/service-line-code";
@@ -719,9 +719,11 @@ export function notesOutsideCrop(model: ModelState, rawView: ViewElement): reado
   if (view.props?.cropView === false || view.props?.annotationCrop === false) return [];
   const p = planProbePainter(model, view);
   const ring = boxCorners({ min: p.noteMin, max: p.noteMax }).map(p.toPaper);
+  const units = unitSystemOf(model);
+  const alignColumns = noteAlignGroupColumns(notes, rawView.id, units);
   return notes.filter((item) => {
     if (!draftingItemShown(view, item)) return false;
-    const block = textBlockFor(noteIn2dView(model, view, item), p.toPaper, unitSystemOf(model));
+    const block = textBlockFor(noteIn2dView(model, view, item), p.toPaper, units, false, noteAlignColumnFor(item, alignColumns));
     return block !== null && block.layout.lines.some((l) => l.pieces.some((piece) => piece.text.trim() !== "")) && !noteWordsIn(block, ring);
   });
 }
@@ -1176,9 +1178,11 @@ function seedPartLabelObstacles(
     if (!box) continue;
     takenPartBoxes.add({ ...paperBoxOnPage(frame, page, box), words: true });
   }
+  const units = unitSystemOf(model);
+  const alignColumns = noteAlignGroupColumns(items, view.id, units);
   for (const item of items) {
     if (item.shape !== "text" || item.deleted || !prints(item)) continue;
-    const block = textBlockFor(item, p.toPaper, unitSystemOf(model));
+    const block = textBlockFor(item, p.toPaper, units, false, noteAlignColumnFor(item, alignColumns));
     if (!block) continue;
     const box = paperBoxOnPage(frame, page, boxAround(textBlockCorners(block)));
     if (view.props?.annotationCrop === false || pageBoxFits(p, box)) takenPartBoxes.add({ ...box, words: true });
@@ -4245,6 +4249,8 @@ function drawView3dAnnotations(p: Painter, model: ModelState, view: ViewElement,
   const ctx: AnnotationDrawContext = { model, view, toPaper: p.toPaper, scale: p.scale, prims: p.prims };
   const solids = (el: BimElement) => drawn.get(el.id) ?? null;
   const cropped = view.props?.cropView !== false;
+  const units = unitSystemOf(model);
+  const alignColumns = noteAlignGroupColumns(items, view.id, units);
   for (const item of draftingOrder(items)) {
     const head = item.points[0];
     if (!head) continue;
@@ -4262,7 +4268,7 @@ function drawView3dAnnotations(p: Painter, model: ModelState, view: ViewElement,
       drawTag(ctx, item);
     } else if (item.shape === "text") {
       if (cropped && !inside(p, head)) continue;
-      const drawnNote = noteDrawing(noteIn3dView(model, view, item, solids), p.toPaper, undefined, unitSystemOf(model));
+      const drawnNote = noteDrawing(noteIn3dView(model, view, item, solids), p.toPaper, undefined, units, undefined, undefined, false, noteAlignColumnFor(item, alignColumns));
       if (!drawnNote) continue;
       p.blocks.push(drawnNote.block);
       for (const pr of drawnNote.primitives) p.prims.push(pr);
@@ -4333,12 +4339,13 @@ function drawItemsInModel(p: Painter, items: readonly DrawingItem[], model: Mode
   const outerRoutes = pendingRoutes;
   const routes: PendingRoute[] = [];
   pendingRoutes = routes;
+  const alignColumns = noteAlignGroupColumns(items, view.id, unitSystemOf(model));
   try {
-    drawItemsInModelBody(p, items, model, view, hostsDrawn);
+    drawItemsInModelBody(p, items, model, view, hostsDrawn, alignColumns);
   } finally {
     pendingRoutes = outerRoutes;
   }
-  if (routes.length > 0) routeViewLeaders(p, model, view, routes);
+  if (routes.length > 0) routeViewLeaders(p, model, view, routes, alignColumns);
 }
 
 /**
@@ -4346,7 +4353,7 @@ function drawItemsInModel(p: Painter, items: readonly DrawingItem[], model: Mode
  * dimensions and linework around it. Notes go in id order and each routed leader becomes an obstacle for the next, so the
  * result does not depend on drawing order. Only the leader primitives of those notes are replaced; nothing else moves.
  */
-function routeViewLeaders(p: Painter, model: ModelState, view: ViewElement, routes: PendingRoute[]): void {
+function routeViewLeaders(p: Painter, model: ModelState, view: ViewElement, routes: PendingRoute[], alignColumns?: ReadonlyMap<string, number>): void {
   const profile = graphicsProfileOf(model, view);
   const skip = new Set<number>();
   for (const r of routes) for (let i = r.start; i < r.start + r.count; i++) skip.add(i);
@@ -4363,7 +4370,7 @@ function routeViewLeaders(p: Painter, model: ModelState, view: ViewElement, rout
     const byHand = leadersOf(r.item.note).filter((l) => !routesLeader(l, profile));
     if (!r.item.note || byHand.length === 0) return [];
     const { leader: _leader, ...note } = r.item.note;
-    return noteDrawing({ ...r.item, note: { ...note, leaders: byHand } }, p.toPaper, undefined, unitSystemOf(model), undefined, profile?.symbols, profile !== null)?.primitives ?? [];
+    return noteDrawing({ ...r.item, note: { ...note, leaders: byHand } }, p.toPaper, undefined, unitSystemOf(model), undefined, profile?.symbols, profile !== null, noteAlignColumnFor(r.item, alignColumns))?.primitives ?? [];
   });
   const obstacles = obstaclesFromScene([...p.prims, ...placed], p.blocks, ownerShape, (i) => skip.has(i));
   const replaced = new Map<PendingRoute, Primitive[]>();
@@ -4378,7 +4385,7 @@ function routeViewLeaders(p: Painter, model: ModelState, view: ViewElement, rout
       for (let k = 1; k < route.path.length; k++) obstacles.addSegment({ seg: { a: route.path[k - 1] as Vec2, b: route.path[k] as Vec2 }, kind: "leader", owner: r.item.id });
       reportLeaderRoute({ ...route, viewId: view.id, itemId: r.item.id, leader: i, tip: { x: Math.round(tip.x * 1000) / 1000, y: Math.round(tip.y * 1000) / 1000 } });
     }
-    const drawn = noteDrawing(r.item, p.toPaper, undefined, unitSystemOf(model), paths, profile?.symbols, profile !== null);
+    const drawn = noteDrawing(r.item, p.toPaper, undefined, unitSystemOf(model), paths, profile?.symbols, profile !== null, noteAlignColumnFor(r.item, alignColumns));
     if (!drawn) continue;
     replaced.set(r, drawn.primitives.map((prim) => {
       const sized = profile ? profiledPrimitive(model, profile, r.item, prim) : prim;
@@ -4396,7 +4403,7 @@ function routeViewLeaders(p: Painter, model: ModelState, view: ViewElement, rout
   }
 }
 
-function drawItemsInModelBody(p: Painter, items: readonly DrawingItem[], model: ModelState, view: ViewElement, hostsDrawn: ReadonlySet<string> | null): void {
+function drawItemsInModelBody(p: Painter, items: readonly DrawingItem[], model: ModelState, view: ViewElement, hostsDrawn: ReadonlySet<string> | null, alignColumns?: ReadonlyMap<string, number>): void {
   const ctx: AnnotationDrawContext = { model, view, toPaper: p.toPaper, scale: p.scale, prims: p.prims, runLayout: p.runLayout, codeCenters: p.codeCenters };
   // Detailing linework clips to the view's window on paper, like the model's own.
   const window = boxAround(boxCorners(p).map(p.toPaper));
@@ -4436,7 +4443,7 @@ function drawItemsInModelBody(p: Painter, items: readonly DrawingItem[], model: 
     if (item.shape === "tag" && !tagPrints(item)) continue;
     const from = p.prims.length;
     drawing(p, { item: item.shape });
-    drawItemInModel(p, drawn, a, b, ctx, window, model, profile, contacts);
+    drawItemInModel(p, drawn, a, b, ctx, window, model, profile, contacts, noteAlignColumnFor(drawn, alignColumns));
     drawing(p);
     const stopped = cutsOfItem(cuts, item, p.prims.slice(from));
     if (stopped.length > 0) replaceFrom(p, from, stopped.reduce((all, cut) => all.flatMap((prim) => cutPrimitive(cut, prim)), p.prims.slice(from)));
@@ -4531,7 +4538,7 @@ function replaceFrom(p: Painter, from: number, next: readonly Primitive[]): void
   if (exempt) for (const prim of next) p.unclipped?.add(prim);
 }
 
-function drawItemInModel(p: Painter, item: DrawingItem, a: Vec2, b: Vec2 | undefined, ctx: AnnotationDrawContext, window: { min: Vec2; max: Vec2 }, model: ModelState, profile: GraphicsProfile | null = null, contacts?: EarthContacts): void {
+function drawItemInModel(p: Painter, item: DrawingItem, a: Vec2, b: Vec2 | undefined, ctx: AnnotationDrawContext, window: { min: Vec2; max: Vec2 }, model: ModelState, profile: GraphicsProfile | null = null, contacts?: EarthContacts, alignColumnMm?: number): void {
   const drawnDetail: Primitive[] = [];
   if (drawDetailItem({ unitSystem: unitSystemOf(model), toPaper: p.toPaper, scale: p.scale, prims: drawnDetail, ...(profile ? { patternMm: profile.patternMm, materials: profile.materials, ...(contacts ? { contacts } : {}) } : {}) }, item)) {
     if (item.shape !== "region") inkDrawingLines(drawnDetail, 0, item.lineStyle);
@@ -4600,7 +4607,7 @@ function drawItemInModel(p: Painter, item: DrawingItem, a: Vec2, b: Vec2 | undef
               }
             : (_corners: readonly Vec2[], block: TextBlock) => noteWordsIn(block, ring);
       const startIdx = p.prims.length;
-      const drawn = noteDrawing(followed, p.toPaper, fits, unitSystemOf(model), undefined, profile?.symbols, Boolean(profile));
+      const drawn = noteDrawing(followed, p.toPaper, fits, unitSystemOf(model), undefined, profile?.symbols, Boolean(profile), alignColumnMm);
       if (!drawn) break;
       p.blocks.push(drawn.block);
       for (const pr of drawn.primitives) p.prims.push(pr);
@@ -6096,11 +6103,14 @@ function drawSheetItems(
 ): void {
   const titleStripMm = paper.x >= 500 ? 118 : 25;
   const sheetMaxRightX = paper.x - titleStripMm;
+  const units = unitSystemOf(model);
+  const sheetOwnerId = items[0]?.ownerId;
+  const alignColumns = sheetOwnerId ? noteAlignGroupColumns(items, sheetOwnerId, units) : undefined;
   for (const item of items) {
     const [a, b] = item.points;
     if (!a) continue;
     const from = prims.length;
-    if (drawDetailItem({ unitSystem: unitSystemOf(model), toPaper: (q) => q, scale: 1, prims }, item)) {
+    if (drawDetailItem({ unitSystem: units, toPaper: (q) => q, scale: 1, prims }, item)) {
       if (item.shape !== "region") inkDrawingLines(prims, from, item.lineStyle);
       continue;
     }
@@ -6108,7 +6118,7 @@ function drawSheetItems(
     const dash = item.lineStyle?.pattern ? PATTERN_DASH[item.lineStyle.pattern] : undefined;
     switch (item.shape) {
       case "text": {
-        const drawn = noteDrawing(item, (q) => q, undefined, unitSystemOf(model));
+        const drawn = noteDrawing(item, (q) => q, undefined, units, undefined, undefined, false, noteAlignColumnFor(item, alignColumns));
         if (!drawn) break;
         blocks.push(drawn.block);
         for (const pr of drawn.primitives) prims.push(pr);

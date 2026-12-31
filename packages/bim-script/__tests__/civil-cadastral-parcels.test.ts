@@ -1,9 +1,9 @@
 /** @jest-environment node */
 // civil.reviewCadastralParcels: every parcel in one file, each read or turned away, kept as zones only when all were read.
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { asRevision, contentDigestOfSync, DEFAULT_SETTINGS, executeCommand, withUpgradePolicy, ZONE_BOUNDS_FEATURE, type Command, type ModelState } from "@permitzip/bim-kernel";
+import { asRevision, commandSchema, contentDigestOfSync, DEFAULT_SETTINGS, executeCommand, planCommit, withUpgradePolicy, ZONE_BOUNDS_FEATURE, type Changeset, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { PROTOCOL_FEATURES } from "@permitzip/bim-sync";
-import { civil, defineScript, runScript, sliceModel } from "../src";
+import { civil, defineScript, runScript, sliceModel, units } from "../src";
 
 /** US survey feet in millimetres. */
 const FTUS = 1_200_000 / 3937;
@@ -14,12 +14,13 @@ const LOTS = `MULTIPOLYGON (${lot(0)}, ${lot(50)}, ${lot(100)})`;
 /** The third lot has a hole: a parcel turned away. */
 const WITH_HOLE = `MULTIPOLYGON (${lot(0)}, (${lot(100).slice(1, -1)}, (${BASE_E + 110} ${BASE_N + 10}, ${BASE_E + 110} ${BASE_N + 20}, ${BASE_E + 120} ${BASE_N + 20}, ${BASE_E + 110} ${BASE_N + 10})))`;
 
-function build(): ModelState {
+function build(extra: readonly Command[] = []): ModelState {
   installFirstPartyAddOns();
   const commands: Command[] = [
     { type: "create_level", levelId: "site-level", name: "Site", elevationMm: 0 },
     { type: "set_project_origin", mode: "relocate_project", shared: { eastWest: BASE_E * FTUS, northSouth: BASE_N * FTUS, elevation: 0 } },
     { type: "set_site_crs", crs: { crsCode: "EPSG:2283", horizontalDatum: "NAD83", linearUnit: "ftUS" } },
+    ...extra,
   ];
   return commands.reduce<ModelState>((current, command) => {
     const result = withUpgradePolicy(() => true, () => executeCommand(current, command));
@@ -28,7 +29,7 @@ function build(): ModelState {
   }, { modelId: "cadastral-lots", revision: asRevision(0), elements: {}, connections: [], settings: DEFAULT_SETTINGS });
 }
 
-async function run(spec: Partial<Parameters<typeof civil.reviewCadastralParcels>[1]>) {
+async function run(spec: Partial<Parameters<typeof civil.reviewCadastralParcels>[1]>, model = build()) {
   const script = defineScript({
     kind: "layout", reads: { all: true }, parameters: {},
     async run(ctx) {
@@ -36,7 +37,7 @@ async function run(spec: Partial<Parameters<typeof civil.reviewCadastralParcels>
     },
   });
   const features = [...Object.values(PROTOCOL_FEATURES), ZONE_BOUNDS_FEATURE];
-  return runScript(script, { slice: { ...sliceModel(build(), script.manifest.reads), features }, values: {}, scriptHash: "sha256:cadastral-lots" });
+  return runScript(script, { slice: { ...sliceModel(model, script.manifest.reads), features }, values: {}, scriptHash: "sha256:cadastral-lots" });
 }
 
 type Review = Awaited<ReturnType<typeof civil.reviewCadastralParcels>>;
@@ -97,4 +98,89 @@ it("checks an optional digest, and passes file refusals and unknown options on a
   await expect(run({ crsCode: "EPSG:2284" })).rejects.toThrow(/civil.reviewCadastralParcels: The saved site's CRS is EPSG:2283, not EPSG:2284/);
   await expect(run({ text: "POINT (1 2)" })).rejects.toThrow(/MULTIPOLYGON, or one WKT POLYGON per line/);
   await expect(run({ compareZoneId: "drawn" } as never)).rejects.toThrow(/compareZoneId/);
+  await expect(run({ compareZoneIds: ["a"], compareExistingParcels: true })).rejects.toThrow(/not both/);
+  await expect(run({ compareExistingParcels: "yes" as never })).rejects.toThrow(/true or false/);
+  await expect(run({ compareZoneIds: "a" as never })).rejects.toThrow(/list of zone IDs/);
+});
+
+it("reports overlapping parcel pairs in m² and ft² and flags them in the note without subtracting from totalAreaM2", async () => {
+  const overlapping = `GEOMETRYCOLLECTION (POLYGON ${lot(0)}, POLYGON ${lot(40)})`;
+  const result = await run({ text: overlapping, fileName: "overlap.wkt" });
+  const review = (result.kind === "edits" && result.report?.[0]?.value) as Review;
+  expect(review.features).toBe(2);
+  expect(review.read).toBe(2);
+  expect(review.overlaps).toHaveLength(1);
+  expect(review.overlaps[0]).toMatchObject({ firstIndex: 1, firstLabel: null, secondIndex: 2, secondLabel: null });
+  expect(review.overlaps[0]?.areaM2).toBeCloseTo(10 * 60 * (FTUS / 1000) ** 2, 3);
+  expect(review.overlaps[0]?.areaFt2).toBeCloseTo((10 * 60 * (FTUS / 1000) ** 2) / (0.3048 ** 2), 2);
+  expect(review.totalAreaM2).toBeCloseTo(2 * 50 * 60 * (FTUS / 1000) ** 2, 2);
+  expect(review.note).toMatch(/Found 1 overlapping parcel pair; parcel areas and totalAreaM2 do not subtract overlaps/);
+});
+
+it("compares against existing civil.parcel zones and proposes new zones on keepOnLevel without overwriting existing zones (with undo round-trip)", async () => {
+  const w = 50 * FTUS;
+  const h = 60 * FTUS;
+  const baseModel = build([
+    {
+      type: "create_zone",
+      zoneId: "existing-parcel-1",
+      name: "APN-001",
+      purpose: "civil.parcel",
+      outline: { levelId: "site-level", outline: [{ x: 0, y: 0 }, { x: w, y: 0 }, { x: w, y: h }, { x: 0, y: h }] },
+    },
+  ]);
+  const ring1 = [[BASE_E, BASE_N], [BASE_E + 50, BASE_N], [BASE_E + 50, BASE_N + 60], [BASE_E, BASE_N + 60], [BASE_E, BASE_N]];
+  const ring2 = [[BASE_E + 50, BASE_N], [BASE_E + 100, BASE_N], [BASE_E + 100, BASE_N + 60], [BASE_E + 50, BASE_N + 60], [BASE_E + 50, BASE_N]];
+  const geojson = JSON.stringify({
+    type: "FeatureCollection",
+    crs: { type: "name", properties: { name: "EPSG:2283" } },
+    features: [
+      { type: "Feature", properties: { apn: "APN-001" }, geometry: { type: "Polygon", coordinates: [ring1] } },
+      { type: "Feature", properties: { parcelId: "PID-002" }, geometry: { type: "Polygon", coordinates: [ring2] } },
+    ],
+  });
+
+  const result = await run({ text: geojson, fileName: "lots.geojson", compareExistingParcels: true, tolerance: units.mm(15), keepOnLevel: "Site" }, baseModel);
+  if (result.kind !== "edits") throw new Error("expected edits");
+  const review = result.report?.[0]?.value as Review;
+  expect(review.comparisons).toEqual({
+    existingZones: 1, matched: 1, withinTolerance: 1, outsideTolerance: 0, unmatchedZoneIds: [],
+  });
+  expect(review.parcels[0]?.label).toBe("APN-001");
+  expect(review.parcels[0]?.comparison).toMatchObject({ zoneId: "existing-parcel-1", matchedBy: "name", maxGapMm: 0, maxEdgeGapMm: 0, areaDeltaM2: 0, class: "within_tolerance" });
+  expect(review.parcels[1]?.label).toBe("PID-002");
+  expect(review.parcels[1]?.comparison).toBeUndefined();
+  expect(review.note).toMatch(/existing zones are left untouched/);
+
+  // Apply proposed commands and verify existing-parcel-1 is untouched, 2 new civil.parcel zones exist, and undo restores the original model.
+  const commands = result.batches.flatMap((b) => b.commands);
+  expect(commands.every((c) => c.type === "create_zone" && c.zoneId !== "existing-parcel-1")).toBe(true);
+  const actor = { id: "agent:test", name: "Test", kind: "agent" as const };
+  let appliedModel = baseModel;
+  const changesets: Changeset[] = [];
+  for (let i = 0; i < commands.length; i++) {
+    const step = withUpgradePolicy(() => true, () => planCommit(appliedModel, [], {
+      actor, idempotencyKey: `apply-parcel-${i}`, baseRevision: appliedModel.revision,
+      command: commands[i]!,
+    }));
+    if (!step.ok) throw new Error(step.error.message);
+    appliedModel = step.model;
+    changesets.push(step.changeset);
+  }
+  const activeZones = Object.values(appliedModel.elements).filter((el) => el.kind === "zone" && !("deleted" in el && el.deleted));
+  expect(activeZones).toHaveLength(3);
+  expect(appliedModel.elements["existing-parcel-1"]).toEqual(baseModel.elements["existing-parcel-1"]);
+
+  // Undo round-trip restores active zone count to 1 (only existing-parcel-1).
+  let undoneModel = appliedModel;
+  for (let i = changesets.length - 1; i >= 0; i--) {
+    const step = withUpgradePolicy(() => true, () => planCommit(undoneModel, [], {
+      actor, idempotencyKey: `undo-parcel-${i}`, baseRevision: undoneModel.revision,
+      command: commandSchema.parse({ type: "undo", revision: changesets[i]!.revision }),
+    }, undefined, changesets));
+    if (!step.ok) throw new Error(step.error.message);
+    undoneModel = step.model;
+  }
+  const afterUndoZones = Object.values(undoneModel.elements).filter((el) => el.kind === "zone" && !("deleted" in el && el.deleted));
+  expect(afterUndoZones.map((z) => z.id)).toEqual(["existing-parcel-1"]);
 });

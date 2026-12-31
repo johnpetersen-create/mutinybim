@@ -3013,12 +3013,15 @@ export const civil = {
   },
 
   /**
-   * Read every parcel in one GeoJSON FeatureCollection, WKT MULTIPOLYGON or WKT file with one POLYGON per line, in the
-   * saved site's projected CRS, for lot consolidation. Each parcel is placed through the site frame and reported on its
-   * own: read, with corners, area and perimeter, or turned away with the reason (holes, a self-crossing ring, not a
-   * polygon). A problem with the whole file (size, format, CRS) refuses the run. At most 1 MiB, 200 parcels and 10,000
-   * corners. With `keepOnLevel` it proposes one `civil.parcel` zone per parcel, only when every parcel was read, saved
-   * only when the person applies the run. A reference, not a survey. Async: await it.
+   * Read every parcel in one GeoJSON FeatureCollection, WKT GEOMETRYCOLLECTION, WKT MULTIPOLYGON or WKT file with one
+   * POLYGON per line, in the saved site's projected CRS, for lot consolidation. Each parcel is placed through the site
+   * frame and reported on its own: read, with corners, area and perimeter, or turned away with the reason (holes, a
+   * self-crossing ring, not a polygon). Detects pairwise interior overlaps between read parcels (reporting indices,
+   * labels and overlap area in m² and ft² without subtracting from parcel areas) and optionally compares against
+   * existing `civil.parcel` zones via `compareZoneIds` or `compareExistingParcels` without overwriting them. A problem
+   * with the whole file (size, format, CRS) refuses the run. At most 1 MiB, 200 parcels and 10,000 corners. With
+   * `keepOnLevel` it proposes one `civil.parcel` zone per parcel, only when every parcel was read, saved only when the
+   * person applies the run. A reference, not a survey. Async: await it.
    */
   async reviewCadastralParcels(ctx: ScriptContext, spec: CivilCadastralParcelsSpec): Promise<CivilCadastralParcels> {
     const fn = "civil.reviewCadastralParcels";
@@ -3027,11 +3030,22 @@ export const civil = {
     if (typeof spec.text !== "string" || typeof spec.fileName !== "string" || typeof spec.crsCode !== "string") {
       throw new ScriptRunError(`${fn} needs { text, fileName, crsCode }: the file's text, its name and its EPSG code.`);
     }
+    if (spec.compareExistingParcels !== undefined && typeof spec.compareExistingParcels !== "boolean") {
+      throw new ScriptRunError(`${fn}: compareExistingParcels must be true or false.`);
+    }
+    if (spec.compareZoneIds !== undefined && !Array.isArray(spec.compareZoneIds)) {
+      throw new ScriptRunError(`${fn}: compareZoneIds must be a list of zone IDs.`);
+    }
     const levelId = spec.keepOnLevel !== undefined ? levelOf(ctx, spec.keepOnLevel) : undefined;
+    const toleranceMm = spec.tolerance !== undefined ? lengthMm(spec.tolerance, `${fn} tolerance`) : undefined;
     const model = onCompleteWorking(ctx, fn, (m) => m);
     let review: CivilCadastralParcels;
     try {
-      review = await reviewParcelsFile(model, spec, { ...(levelId !== undefined ? { levelId } : {}), newZoneId: () => ctx.id("parcel") });
+      review = await reviewParcelsFile(model, spec, {
+        ...(toleranceMm !== undefined ? { toleranceMm } : {}),
+        ...(levelId !== undefined ? { levelId } : {}),
+        newZoneId: () => ctx.id("parcel"),
+      });
     } catch (error) {
       if (error instanceof CadastralParcelRefusal) throw new ScriptRunError(`${fn}: ${error.message}`);
       throw error;

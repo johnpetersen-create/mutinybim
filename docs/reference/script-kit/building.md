@@ -100,6 +100,8 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.setFurnitureHeight`](#buildingsetfurnitureheight): Set a piece of furniture's or casework's own height, from its base; its base and plan box stay.
 - [`building.compareMaterialFlowAlternatives`](#buildingcomparematerialflowalternatives): Compare two ordered native plan paths from the same declared origin to the same destination.
 - [`building.materialFlow`](#buildingmaterialflow): Review named production stages, routes, equipment footprints and native service connections on a saved model, without routing or process design.
+- [`building.roofInterface`](#buildingroofinterface): Read-only rooftop equipment and roof interface handoff on a saved revision (#2348).
+- [`building.foundationHandoff`](#buildingfoundationhandoff): Read-only pad, anchor and foundation interface handoff on a saved revision (#2348).
 - [`building.turningSpace`](#buildingturningspace): The largest unobstructed circle in a room at a band of heights, and whether the diameter you ask for fits (a wheelchair turning circle, a cart, a service clearance).
 - [`building.pathOfTravel`](#buildingpathoftravel): Routes a person can take across one level, for a body `width` wide (36 in. for a wheelchair's route), from each `from` (a plan point, or a space by id or number, started from its most open spot) to the nearest `to` it can reach (a door by id or mark, reached in its doorway, or a plan point).
 - [`building.measurePathOfTravel`](#buildingmeasurepathoftravel): Measures a route you already have across one level (the marked egress path on a plan, a cart's route to a dock): straight legs between `points`, in order, used as given and never moved or searched.
@@ -113,8 +115,9 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.spaceAdjacency`](#buildingspaceadjacency): Read only.
 - [`building.roomProgramComparison`](#buildingroomprogramcomparison): Read only.
 - [`building.furnitureList`](#buildingfurniturelist): Counts the furniture and casework placed in the model by mark, name, size and product, with their ids and rooms, and says what doesn't add up. problems names pieces with no mark or product, pieces in no room, one mark on different pieces, two marks on the same piece, and two pieces on one spot.
-- [`building.ffeValues`](#buildingffevalues): Checks FF&E values for a furniture type and keys them by the architecture add-on's FF&E parameters: tag, vendor, itemCode, finish, fabric and vendorSize { width, depth, height } (the vendor's stated size, kept apart from the modelled box), leadTime (units.of("time", 8, "wk")), source (the quote or catalogue page) and sourceRevision.
-- [`building.ffeSchedule`](#buildingffeschedule): The FF&E schedule of the furniture placed: one row per item (its element type, values and modelled size) with its tag, vendor, item code, finish, fabric, vendor size, quantity, ids and the rooms it stands in, worked out from where each piece stands (basis "inferred"); inNoRoom counts the rest. missing counts the rows with no value for each field: a blank stays blank and is never guessed. sharedTags lists tags more than one item carries.
+- [`building.ffeValues`](#buildingffevalues): Checks FF&E values for a furniture type or placed library part and keys them by the architecture add-on's FF&E parameters: tag, vendor, itemCode, finish, fabric and vendorSize { width, depth, height } (the vendor's stated size, kept apart from the modelled box), leadTime (units.of("time", 8, "wk")), source (the quote or catalogue page) and sourceRevision.
+- [`building.ffeSchedule`](#buildingffeschedule): The FF&E schedule of furniture and placed FF&E library parts: one row per item (sourceKind "furniture" or "library_part", type, values and modelled size) with tag, vendor, item code, finish, fabric, vendor size, quantity, ids and the rooms it stands in (basis "inferred"); inNoRoom counts the rest.
+- [`building.ffeFinishLegend`](#buildingffefinishlegend): Aggregates unique stated finishes across scheduled FF&E items (native furniture and placed library parts): each entry lists the finish name/code, distinct vendors, FF&E tags, vendor item codes, paired fabrics, inferred rooms, quantity and element ids.
 - [`building.compartment`](#buildingcompartment): Names a fire compartment (a fire area, or a smoke one) and puts the rooms you list in it.
 - [`building.compartmentReport`](#buildingcompartmentreport): Reads each compartment (building.compartment, or a fire area drawn as an outline) as the model stands: its rooms, every wall round it with its length, fire rating, where the rating comes from, what is beyond it, and how far its top stops below the floor above, and each door, window and hole in those walls with its own rating.
 - [`building.wetAreas`](#buildingwetareas): Reads whether the walls and floor of each wet area you name carry a membrane layer, and how much of them has none.
@@ -4256,6 +4259,220 @@ export default defineScript({
 
 </details>
 
+## building.roofInterface
+
+Read-only rooftop equipment and roof interface handoff on a saved revision (#2348). Reads one modeled roof's gross plan area, openings deducted, net plan area, elevation and slope/zones; declared access/clearance/service reservations (area or plan outline, each with an optional source pin); and placed rooftop equipment footprints from part geometry with roof-plan containment, curb/penetration status, modeled electrical connectors and untyped weight notes, plus separately supplied mass (kg) or gravity weight (kN) checked against saved drawing_underlay source pins (sha256, sha384 or sha512). Keeps what the model says, what a pinned source says, and what nobody has supplied yet strictly apart. Never invents weights or performs a structural load or capacity check. Runs on a saved revision without edits; include the roof, parts, part types, levels and source underlays in reads.
+
+```ts
+roofInterface(ctx: ScriptContext, spec: RoofInterfaceSpec): RoofInterfaceReport
+```
+
+Topics: roof interface, rooftop equipment, rooftop unit, RTU, roof curb, roof opening, roof penetration, access reservation, service clearance, equipment footprint, equipment mass, equipment weight, engineering handoff, source pin, missing inputs
+
+Search phrases: roof interface handoff, rooftop equipment handoff, rooftop unit weight and footprint handoff, roof curb and penetration handoff
+
+<details><summary>Example script</summary>
+
+```ts
+/**
+ * Rooftop equipment & roof interface handoff on a saved Showcase revision (#2348). Read-only: nothing is edited,
+ * so there is nothing to approve. Reads roof-east-flat (plan area minus its 3 ft square opening, 5 slope zones),
+ * access and service clearance reservations, and RTU-1's footprint from part geometry, keeping what the model says
+ * apart from what a pinned source says and what nobody has supplied yet. Not a load or capacity check.
+ */
+import { building, defineScript, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: {
+    ids: [
+      "roof-east-flat",
+      "rtu-1",
+      "underlay-roof-rtu-submittal",
+      "underlay-roof-access-plan",
+    ],
+    levels: true,
+    kinds: ["part_type"],
+  },
+  parameters: {},
+  run(ctx) {
+    // Neither submittal page is linked in the Showcase, so both pins read as missing and mass/curb remain unverified.
+    const submittal = (locator: string) => ({
+      underlayId: "underlay-roof-rtu-submittal",
+      digest: "sha256:" + "3a9f".repeat(16),
+      locator,
+    });
+    const accessPlan = {
+      underlayId: "underlay-roof-access-plan",
+      digest: "sha256:" + "6c2b".repeat(16),
+      locator: "Roof access plan, east mechanical zone",
+    };
+
+    const report = building.roofInterface(ctx, {
+      roofId: "roof-east-flat",
+      reserve: [
+        {
+          id: "service-walkway",
+          kind: "access",
+          label: "Service walkway to RTU-1",
+          area: units.of("area", 45, "ft2"),
+          source: accessPlan,
+        },
+        {
+          id: "rtu-service-clearance",
+          kind: "clearance",
+          label: "48 in. front service clearance",
+          outline: [
+            { x: units.mm(12500), y: units.mm(2500) },
+            { x: units.mm(15500), y: units.mm(2500) },
+            { x: units.mm(15500), y: units.mm(3700) },
+            { x: units.mm(12500), y: units.mm(3700) },
+          ],
+        },
+      ],
+      installations: [
+        {
+          id: "RTU-1",
+          label: "East roof packaged DX rooftop unit",
+          partId: "rtu-1",
+          curb: {
+            stated: "14 in. insulated roof curb per submittal",
+            openingIndex: 0,
+            source: submittal("Submittal RTU-1, curb detail"),
+          },
+          mass: {
+            value: units.of("mass", 1300, "lb"),
+            source: submittal("Submittal RTU-1, operating weight table"),
+          },
+        },
+      ],
+    });
+
+    ctx.report("Roof summary", report.roof);
+    ctx.report("Reservations", report.reservations);
+    ctx.report("Installations", report.installations);
+    ctx.report("Still missing", report.missing);
+    ctx.report("Full roof interface report", report);
+  },
+});
+```
+
+</details>
+
+## building.foundationHandoff
+
+Read-only pad, anchor and foundation interface handoff on a saved revision (#2348). Reads selected modeled foundations (pad footings, strip footings, foundation walls, pedestals, pile caps) with level, local position, dimensions, bearing footprint, supported columns and modeled anchor assemblies (plate, rods, embedment, projection and rod offsets from pad center). Emits site coordinates only when the saved site record names both a CRS and a vertical datum; otherwise withholds site coordinates and states why. Checks declared anchor offsets, signed reactions (vertical, shearX, shearY in kN and momentX, momentY in kN.m, signs preserved including negative uplift) and geotechnical/structural basis inputs against saved drawing_underlay source pins (sha256, sha384 or sha512). Keeps what the model says, what a pinned source says, and what nobody has supplied yet strictly apart; never invents soil bearing capacity or anchor ratings. Runs on a saved revision without edits; include the pads, element types, levels, anchor assemblies and source underlays in reads.
+
+```ts
+foundationHandoff(ctx: ScriptContext, spec: FoundationHandoffSpec): FoundationHandoffReport
+```
+
+Topics: foundation handoff, pad anchor, pad footing, strip footing, foundation wall, anchor assembly, anchor bolts, anchor offsets, base plate, site coordinates, CRS, vertical datum, reactions, uplift, geotechnical basis, engineering handoff, source pin, missing inputs
+
+Search phrases: foundation handoff, pad anchor handoff, pad footing and anchor bolt handoff, foundation reactions and site coordinates handoff
+
+<details><summary>Example script</summary>
+
+```ts
+/**
+ * Pad, anchor & foundation interface handoff on a saved Showcase revision (#2348). Read-only: nothing is edited,
+ * so there is nothing to approve. Reads pads FTG-1A, FTG-2A, and S521-F1 (with its modeled base plate & anchor
+ * assembly S521-BP1), emits site coordinates because the Showcase site record names EPSG:2283 and NAVD88, keeps
+ * reaction signs intact (including negative uplift), and lists missing geotechnical/source pins instead of inventing
+ * soil bearing capacity or anchor ratings. Not a foundation or anchor design check.
+ */
+import { building, defineScript, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: {
+    ids: [
+      "ftg-1a",
+      "ftg-2a",
+      "s521-f1",
+      "s521-bp1",
+      "type-ftg-5x5",
+      "underlay-struct-reactions",
+      "underlay-geotech-report",
+    ],
+    levels: true,
+    kinds: ["component"],
+  },
+  parameters: {},
+  run(ctx) {
+    // Neither source PDF is linked in the Showcase, so both pins read as missing and reactions/geotech stay unverified.
+    const reactionsDoc = (locator: string) => ({
+      underlayId: "underlay-struct-reactions",
+      digest: "sha256:" + "8e4d".repeat(16),
+      locator,
+    });
+
+    const report = building.foundationHandoff(ctx, {
+      pads: ["ftg-1a", "ftg-2a", "s521-f1"],
+      anchors: [
+        {
+          id: "ANCH-F1A",
+          padId: "ftg-1a",
+          offsets: [
+            { x: units.in(-5), y: units.in(-3) },
+            { x: units.in(5), y: units.in(-3) },
+            { x: units.in(5), y: units.in(3) },
+            { x: units.in(-5), y: units.in(3) },
+          ],
+          source: reactionsDoc("Anchor bolt plan, grid 1-A"),
+        },
+        {
+          id: "ANCH-BP1",
+          padId: "s521-f1",
+          assemblyId: "s521-bp1",
+        },
+      ],
+      reactions: [
+        {
+          id: "RX-1A-GRAV",
+          padId: "ftg-1a",
+          loadCase: "Service D+L",
+          signConvention: "positive vertical downward, +X east, +Y north",
+          vertical: units.of("force", 42, "kip"),
+          shearX: units.of("force", 3.5, "kip"),
+          momentY: units.of("moment", -12, "kip.ft"),
+          source: reactionsDoc("Column reaction schedule, F1A"),
+        },
+        {
+          id: "RX-2A-UPLIFT",
+          padId: "ftg-2a",
+          loadCase: "0.6D + 0.6W (uplift)",
+          signConvention: "positive vertical downward, negative vertical uplift",
+          vertical: units.of("force", -14.5, "kip"),
+          shearY: units.of("force", -6.2, "kip"),
+          source: reactionsDoc("Column reaction schedule, F2A"),
+        },
+      ],
+      basisInputs: [
+        {
+          id: "geotech",
+          kind: "geotechnical",
+          description: "Geotechnical report: allowable soil bearing pressure, frost depth and subgrade preparation",
+          source: {
+            underlayId: "underlay-geotech-report",
+            digest: "sha256:" + "1b7c".repeat(16),
+            locator: "Geotech report, section 4.2",
+          },
+        },
+      ],
+    });
+
+    ctx.report("Site datum", report.site);
+    ctx.report("Foundation pads", report.pads);
+    ctx.report("Anchors and reactions", { anchors: report.anchors, reactions: report.reactions });
+    ctx.report("Still missing", report.missing);
+    ctx.report("Full foundation handoff report", report);
+  },
+});
+```
+
+</details>
+
 ## building.turningSpace
 
 The largest unobstructed circle in a room at a band of heights, and whether the diameter you ask for fits (a wheelchair turning circle, a cart, a service clearance). Uses the room's outline and the bodies standing in the band: walls, columns, furniture, casework, equipment. Gives centre, diameterMm { found, atMost }, tolerance and what limits it, in mm. result is fits, too_small (proven), uncertain (the bounds fall either side, or a body wasn't read) or no_outline. You supply the diameter and the band: it isn't an accessibility check and knows no code. Door swings aren't read. Needs reads: { all: true }. Changes nothing.
@@ -5263,41 +5480,49 @@ export default defineScript({
 
 ## building.ffeValues
 
-Checks FF&E values for a furniture type and keys them by the architecture add-on's FF&E parameters: tag, vendor, itemCode, finish, fabric and vendorSize { width, depth, height } (the vendor's stated size, kept apart from the modelled box), leadTime (units.of("time", 8, "wk")), source (the quote or catalogue page) and sourceRevision. A lead time with no source is refused. Every field is optional; a blank, an unknown field or a size outside 0 to 20 m is refused, never stored. Store the result as the values of a furniture element type: ctx.edit({ type: "create_element_type", typeId, name, forKinds: ["component"], values }), or set_element_values on the type. No prices: those stay out of the model.
+Checks FF&E values for a furniture type or placed library part and keys them by the architecture add-on's FF&E parameters: tag, vendor, itemCode, finish, fabric and vendorSize { width, depth, height } (the vendor's stated size, kept apart from the modelled box), leadTime (units.of("time", 8, "wk")), source (the quote or catalogue page) and sourceRevision. A lead time with no source is refused. Every field is optional; a blank, an unknown field or a size outside 0 to 20 m is refused, never stored. Store the result on a furniture element type (create_element_type or set_element_values) or directly on a placed generic library part (set_element_values). No prices: those stay out of the model.
 
 ```ts
 ffeValues(spec: FfeValuesSpec): Readonly<Record<string, number | string | boolean>>
 ```
 
-Topics: FF&E, furniture, vendor, item code, finish, fabric, furniture type, interiors, A-1159
+Topics: FF&E, furniture, library part, vendor, item code, finish, fabric, lead time, furniture type, interiors, A-1159
 
-Search phrases: set the vendor and item code on a chair type, store FF&E data on furniture, furniture finish and fabric
+Search phrases: set the vendor and item code on a chair type, store FF&E data on furniture, store FF&E values on a library part, furniture finish and fabric
 
 <details><summary>Example script</summary>
 
 ```ts
 // SPDX-License-Identifier: Apache-2.0
 /**
- * An FF&E schedule from furniture types.
+ * An FF&E schedule from furniture types and placed library parts, with lead-time
+ * long-lead flagging, a live finish legend, and CSV export.
  *
- * Builds two small rooms, an open office and a meeting room, and three
- * furniture types. Each type carries its FF&E values: tag, vendor, item code,
+ * Builds two small rooms, an open office and a meeting room, three furniture
+ * element types, and one placed library part (an open-shelf credenza). Each
+ * type or placed library part carries its FF&E values: tag, vendor, item code,
  * finish, fabric and the vendor's stated size, which is kept apart from the
  * modelled box. The meeting table has no item code on purpose, so it is
- * counted as missing, never filled in. The read gives each item's quantity
- * and the rooms it stands in, worked out from where each piece stands. A live
- * schedule prints the same items on sheet A-1161.
+ * counted as missing, never filled in. The read gives each item's sourceKind,
+ * quantity and the rooms it stands in, worked out from where each piece stands.
  *
- * The chair and the desk give a lead time with the quote it came from. The desk
- * quotes an older revision than the one listed as current, so it reads stale.
- * The table gives no lead time, so it is counted as missing.
+ * The chair, desk and library credenza give sourced lead times. Against an
+ * 8-week long-lead threshold, the 10-week desk and 12-week credenza flag as
+ * LONG LEAD; the 6-week chair and the table with no lead time do not (missing
+ * lead times are never guessed). The desk also quotes an older revision than
+ * current, so it reads stale.
+ *
+ * Sheet A-1161 places the live FF&E schedule beside a live FF&E finish legend
+ * block (`architecture.ffe_finish_legend`), and the script reads the exact
+ * RFC 4180 CSV text that `documents.exportModel(ctx, { format: "csv", scope: { view } })`
+ * exports.
  *
  * Vendor names and codes are invented and only illustrate the fields. No
  * prices are stored in the model.
  *
  * Run: npm run example -- ffe-schedule
  */
-import { building, defineScript, documents, units } from "@permitzip/bim-script";
+import { building, defineScript, documents, equipment, parts, units } from "@permitzip/bim-script";
 
 const { mm } = units;
 // Clear of anything else in the model.
@@ -5311,7 +5536,7 @@ export default defineScript({
   reads: { all: true },
   parameters: {},
   run(ctx) {
-    ctx.note({ publicNote: "Store FF&E values on furniture types and print an FF&E schedule with counts by room." });
+    ctx.note({ publicNote: "Store FF&E values on furniture types and a placed library part, print a live FF&E schedule with long-lead flags beside a finish legend, and preview its CSV." });
     const level = building.level(ctx, { name: "FF&E sample", elevation: mm(0) });
     const office = building.space(ctx, { level, number: "FFE-201", name: "Open office", outline: box(0, 7000) });
     const meeting = building.space(ctx, { level, number: "FFE-202", name: "Meeting", outline: box(7000, 12000) });
@@ -5332,19 +5557,46 @@ export default defineScript({
     piece("ffe-table", "Meeting table", 9500, 2500, 2400, 1100, 740);
     for (const [x, y] of [[8800, 1600], [10200, 1600], [8800, 3400], [10200, 3400]] as const) piece("ffe-chair", "Task chair", x, y, 650, 650, 1000);
 
+    // A placed library part carrying FF&E values and a 12-week sourced lead time.
+    const credenzaType = parts.part("Storage credenza", { type: "Two-bay oak", category: "generic" });
+    credenzaType.box({ length: mm(450), width: mm(1600), height: mm(760) });
+    ctx.edit({ type: "save_part_types", types: [{ typeId: "ffe-credenza", definition: credenzaType.build() }] });
+    parts.setLeadTime(ctx, "ffe-credenza", { weeks: 12, source: "Example millwork quote Q-310" });
+    const credenza = equipment.place(ctx, { id: "ffe-credenza-1", level, type: "ffe-credenza", at: at(11000, 2500), mark: "CR-1" });
+    ctx.edit({
+      type: "set_element_values",
+      elementIds: [credenza.id],
+      values: building.ffeValues({ tag: "CR-1", vendor: "Example Millwork Co.", itemCode: "MW-160", finish: "White oak", vendorSize: { width: units.in(63), depth: units.in(18), height: units.in(30) } }),
+    });
+
     // Only the two sample rooms: a real model would leave rooms out to read every piece.
-    const ffe = building.ffeSchedule(ctx, { rooms: [office, meeting], current: [{ source: "Example quote Q-118", revision: "B" }, { source: "Example quote Q-204", revision: "B" }] });
+    const ffe = building.ffeSchedule(ctx, {
+      rooms: [office, meeting],
+      current: [{ source: "Example quote Q-118", revision: "B" }, { source: "Example quote Q-204", revision: "B" }],
+      longLeadOver: weeks(8),
+    });
     ctx.report("FF&E schedule", ffe.rows.map((r) => ({
-      tag: r.tag, item: r.name, vendor: r.vendor, itemCode: r.itemCode, finish: r.finish, quantity: r.quantity,
+      tag: r.tag, item: r.name, sourceKind: r.sourceKind, vendor: r.vendor, itemCode: r.itemCode, finish: r.finish, quantity: r.quantity,
       rooms: r.rooms.map((x) => `${x.number} ${x.name} x${x.quantity} (${x.basis})`),
     })));
     ctx.report("Blank values, counted by item", ffe.missing);
-    ctx.report("Lead times and their sources", ffe.rows.map((r) => ({ tag: r.tag, leadTime: r.procurement.leadTime, source: r.procurement.source, sourceStatus: r.procurement.sourceStatus, missing: r.procurement.missing })));
+    ctx.report("Lead times and their sources", ffe.rows.map((r) => ({
+      tag: r.tag, leadTime: r.procurement.leadTime, source: r.procurement.source, sourceStatus: r.procurement.sourceStatus, longLead: r.procurement.longLead, missing: r.procurement.missing,
+    })));
 
-    const schedule = documents.ffeSchedule(ctx, { name: "FF&E schedule (sample)", rooms: [office, meeting], procurement: true });
+    const legend = building.ffeFinishLegend(ctx, { rooms: [office, meeting] });
+    ctx.report("FF&E finish legend", legend.entries.map((e) => ({
+      finish: e.finish, tags: e.tags, vendors: e.vendors, quantity: e.quantity,
+    })));
+
+    const schedule = documents.ffeSchedule(ctx, { name: "FF&E schedule (sample)", rooms: [office, meeting], procurement: true, longLeadOver: weeks(8) });
+    const csv = documents.scheduleCsv(ctx, schedule);
+    ctx.report("FF&E schedule CSV summary", { rows: csv.rows, headings: csv.columns.map((c) => c.csv) });
+
     const sheet = documents.sheet(ctx, { number: "A-1161", name: "FF&E SCHEDULE (SAMPLE)", discipline: "architecture" });
-    documents.place(ctx, sheet, schedule, { x: mm(200), y: mm(150) });
-    ctx.label("FF&E schedule from furniture types");
+    documents.place(ctx, sheet, schedule, { x: mm(200), y: mm(180) });
+    documents.placeCalcBlock(ctx, sheet, "architecture.ffe_finish_legend", { x: mm(200), y: mm(60) }, { title: "FF&E FINISH LEGEND", options: { roomIds: `${office},${meeting}` } });
+    ctx.label("FF&E schedule, library parts and finish legend");
   },
 });
 ```
@@ -5353,41 +5605,49 @@ export default defineScript({
 
 ## building.ffeSchedule
 
-The FF&E schedule of the furniture placed: one row per item (its element type, values and modelled size) with its tag, vendor, item code, finish, fabric, vendor size, quantity, ids and the rooms it stands in, worked out from where each piece stands (basis "inferred"); inNoRoom counts the rest. missing counts the rows with no value for each field: a blank stays blank and is never guessed. sharedTags lists tags more than one item carries. Each row's procurement gives the lead time, its source, the source's revision and sourceStatus: "stale" when current: [{ source, revision }] names a different revision, "not_checked" when you give none. It never contacts a supplier. rooms narrows it to rooms by space id or number. Read-only; set reads: { all: true }. For the printed schedule use documents.ffeSchedule.
+The FF&E schedule of furniture and placed FF&E library parts: one row per item (sourceKind "furniture" or "library_part", type, values and modelled size) with tag, vendor, item code, finish, fabric, vendor size, quantity, ids and the rooms it stands in (basis "inferred"); inNoRoom counts the rest. Placed library parts carrying FF&E values (set_element_values with building.ffeValues or part-type ffe_* parameters, with manufacturer/model_number/lead_time_weeks fallbacks) are included alongside native furniture with zero duplicates. missing counts blanks without guessing; sharedTags lists reused tags. procurement reports leadTime, source, sourceRevision, sourceStatus ("stale" against current) and longLead (true only when longLeadOver is given and sourced leadTime exceeds it; missing/unsourced lead times are never flagged). rooms narrows by space id or number. Read-only; set reads: { all: true }. For the live schedule view use documents.ffeSchedule, and export it to CSV with documents.exportModel(ctx, { format: "csv", scope: { view } }).
 
 ```ts
 ffeSchedule(ctx: ScriptContext, spec?: FfeScheduleSpec): FfeScheduleResult
 ```
 
-Topics: FF&E, furniture schedule, furniture count, vendor, item code, finish, rooms, interiors, A-1159
+Topics: FF&E, furniture schedule, library parts, furniture count, vendor, item code, finish, lead time, long lead, rooms, interiors, CSV export, A-1159
 
-Search phrases: FF&E schedule, furniture schedule with vendor and item code, how many chairs in each room, which furniture has no item code, furniture lead times, which vendor quotes are out of date
+Search phrases: FF&E schedule, furniture schedule with vendor and item code, FF&E schedule including library parts, how many chairs in each room, which furniture has no item code, furniture lead times, flag long-lead furniture items, which vendor quotes are out of date
 
 <details><summary>Example script</summary>
 
 ```ts
 // SPDX-License-Identifier: Apache-2.0
 /**
- * An FF&E schedule from furniture types.
+ * An FF&E schedule from furniture types and placed library parts, with lead-time
+ * long-lead flagging, a live finish legend, and CSV export.
  *
- * Builds two small rooms, an open office and a meeting room, and three
- * furniture types. Each type carries its FF&E values: tag, vendor, item code,
+ * Builds two small rooms, an open office and a meeting room, three furniture
+ * element types, and one placed library part (an open-shelf credenza). Each
+ * type or placed library part carries its FF&E values: tag, vendor, item code,
  * finish, fabric and the vendor's stated size, which is kept apart from the
  * modelled box. The meeting table has no item code on purpose, so it is
- * counted as missing, never filled in. The read gives each item's quantity
- * and the rooms it stands in, worked out from where each piece stands. A live
- * schedule prints the same items on sheet A-1161.
+ * counted as missing, never filled in. The read gives each item's sourceKind,
+ * quantity and the rooms it stands in, worked out from where each piece stands.
  *
- * The chair and the desk give a lead time with the quote it came from. The desk
- * quotes an older revision than the one listed as current, so it reads stale.
- * The table gives no lead time, so it is counted as missing.
+ * The chair, desk and library credenza give sourced lead times. Against an
+ * 8-week long-lead threshold, the 10-week desk and 12-week credenza flag as
+ * LONG LEAD; the 6-week chair and the table with no lead time do not (missing
+ * lead times are never guessed). The desk also quotes an older revision than
+ * current, so it reads stale.
+ *
+ * Sheet A-1161 places the live FF&E schedule beside a live FF&E finish legend
+ * block (`architecture.ffe_finish_legend`), and the script reads the exact
+ * RFC 4180 CSV text that `documents.exportModel(ctx, { format: "csv", scope: { view } })`
+ * exports.
  *
  * Vendor names and codes are invented and only illustrate the fields. No
  * prices are stored in the model.
  *
  * Run: npm run example -- ffe-schedule
  */
-import { building, defineScript, documents, units } from "@permitzip/bim-script";
+import { building, defineScript, documents, equipment, parts, units } from "@permitzip/bim-script";
 
 const { mm } = units;
 // Clear of anything else in the model.
@@ -5401,7 +5661,7 @@ export default defineScript({
   reads: { all: true },
   parameters: {},
   run(ctx) {
-    ctx.note({ publicNote: "Store FF&E values on furniture types and print an FF&E schedule with counts by room." });
+    ctx.note({ publicNote: "Store FF&E values on furniture types and a placed library part, print a live FF&E schedule with long-lead flags beside a finish legend, and preview its CSV." });
     const level = building.level(ctx, { name: "FF&E sample", elevation: mm(0) });
     const office = building.space(ctx, { level, number: "FFE-201", name: "Open office", outline: box(0, 7000) });
     const meeting = building.space(ctx, { level, number: "FFE-202", name: "Meeting", outline: box(7000, 12000) });
@@ -5422,19 +5682,171 @@ export default defineScript({
     piece("ffe-table", "Meeting table", 9500, 2500, 2400, 1100, 740);
     for (const [x, y] of [[8800, 1600], [10200, 1600], [8800, 3400], [10200, 3400]] as const) piece("ffe-chair", "Task chair", x, y, 650, 650, 1000);
 
+    // A placed library part carrying FF&E values and a 12-week sourced lead time.
+    const credenzaType = parts.part("Storage credenza", { type: "Two-bay oak", category: "generic" });
+    credenzaType.box({ length: mm(450), width: mm(1600), height: mm(760) });
+    ctx.edit({ type: "save_part_types", types: [{ typeId: "ffe-credenza", definition: credenzaType.build() }] });
+    parts.setLeadTime(ctx, "ffe-credenza", { weeks: 12, source: "Example millwork quote Q-310" });
+    const credenza = equipment.place(ctx, { id: "ffe-credenza-1", level, type: "ffe-credenza", at: at(11000, 2500), mark: "CR-1" });
+    ctx.edit({
+      type: "set_element_values",
+      elementIds: [credenza.id],
+      values: building.ffeValues({ tag: "CR-1", vendor: "Example Millwork Co.", itemCode: "MW-160", finish: "White oak", vendorSize: { width: units.in(63), depth: units.in(18), height: units.in(30) } }),
+    });
+
     // Only the two sample rooms: a real model would leave rooms out to read every piece.
-    const ffe = building.ffeSchedule(ctx, { rooms: [office, meeting], current: [{ source: "Example quote Q-118", revision: "B" }, { source: "Example quote Q-204", revision: "B" }] });
+    const ffe = building.ffeSchedule(ctx, {
+      rooms: [office, meeting],
+      current: [{ source: "Example quote Q-118", revision: "B" }, { source: "Example quote Q-204", revision: "B" }],
+      longLeadOver: weeks(8),
+    });
     ctx.report("FF&E schedule", ffe.rows.map((r) => ({
-      tag: r.tag, item: r.name, vendor: r.vendor, itemCode: r.itemCode, finish: r.finish, quantity: r.quantity,
+      tag: r.tag, item: r.name, sourceKind: r.sourceKind, vendor: r.vendor, itemCode: r.itemCode, finish: r.finish, quantity: r.quantity,
       rooms: r.rooms.map((x) => `${x.number} ${x.name} x${x.quantity} (${x.basis})`),
     })));
     ctx.report("Blank values, counted by item", ffe.missing);
-    ctx.report("Lead times and their sources", ffe.rows.map((r) => ({ tag: r.tag, leadTime: r.procurement.leadTime, source: r.procurement.source, sourceStatus: r.procurement.sourceStatus, missing: r.procurement.missing })));
+    ctx.report("Lead times and their sources", ffe.rows.map((r) => ({
+      tag: r.tag, leadTime: r.procurement.leadTime, source: r.procurement.source, sourceStatus: r.procurement.sourceStatus, longLead: r.procurement.longLead, missing: r.procurement.missing,
+    })));
 
-    const schedule = documents.ffeSchedule(ctx, { name: "FF&E schedule (sample)", rooms: [office, meeting], procurement: true });
+    const legend = building.ffeFinishLegend(ctx, { rooms: [office, meeting] });
+    ctx.report("FF&E finish legend", legend.entries.map((e) => ({
+      finish: e.finish, tags: e.tags, vendors: e.vendors, quantity: e.quantity,
+    })));
+
+    const schedule = documents.ffeSchedule(ctx, { name: "FF&E schedule (sample)", rooms: [office, meeting], procurement: true, longLeadOver: weeks(8) });
+    const csv = documents.scheduleCsv(ctx, schedule);
+    ctx.report("FF&E schedule CSV summary", { rows: csv.rows, headings: csv.columns.map((c) => c.csv) });
+
     const sheet = documents.sheet(ctx, { number: "A-1161", name: "FF&E SCHEDULE (SAMPLE)", discipline: "architecture" });
-    documents.place(ctx, sheet, schedule, { x: mm(200), y: mm(150) });
-    ctx.label("FF&E schedule from furniture types");
+    documents.place(ctx, sheet, schedule, { x: mm(200), y: mm(180) });
+    documents.placeCalcBlock(ctx, sheet, "architecture.ffe_finish_legend", { x: mm(200), y: mm(60) }, { title: "FF&E FINISH LEGEND", options: { roomIds: `${office},${meeting}` } });
+    ctx.label("FF&E schedule, library parts and finish legend");
+  },
+});
+```
+
+</details>
+
+## building.ffeFinishLegend
+
+Aggregates unique stated finishes across scheduled FF&E items (native furniture and placed library parts): each entry lists the finish name/code, distinct vendors, FF&E tags, vendor item codes, paired fabrics, inferred rooms, quantity and element ids. Items with no finish stated are never guessed; they are counted in missingFinishQuantity, listed in missingFinishItems and reported in warnings (alongside finish_case_differs capitalization mismatches). rooms narrows by space id or number. Read-only; set reads: { all: true }. Place a live finish legend beside an FF&E schedule on a sheet with documents.placeCalcBlock(ctx, sheet, "architecture.ffe_finish_legend", at, { options: { roomIds } }).
+
+```ts
+ffeFinishLegend(ctx: ScriptContext, spec?: FfeFinishLegendSpec): FfeFinishLegendResult
+```
+
+Topics: FF&E, finish legend, furniture finishes, missing finish, interiors, sheet block, calc block, A-1159
+
+Search phrases: FF&E finish legend, summarize furniture finishes, unique finishes across FF&E items, which furniture is missing a finish, place an FF&E finish legend on a sheet
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * An FF&E schedule from furniture types and placed library parts, with lead-time
+ * long-lead flagging, a live finish legend, and CSV export.
+ *
+ * Builds two small rooms, an open office and a meeting room, three furniture
+ * element types, and one placed library part (an open-shelf credenza). Each
+ * type or placed library part carries its FF&E values: tag, vendor, item code,
+ * finish, fabric and the vendor's stated size, which is kept apart from the
+ * modelled box. The meeting table has no item code on purpose, so it is
+ * counted as missing, never filled in. The read gives each item's sourceKind,
+ * quantity and the rooms it stands in, worked out from where each piece stands.
+ *
+ * The chair, desk and library credenza give sourced lead times. Against an
+ * 8-week long-lead threshold, the 10-week desk and 12-week credenza flag as
+ * LONG LEAD; the 6-week chair and the table with no lead time do not (missing
+ * lead times are never guessed). The desk also quotes an older revision than
+ * current, so it reads stale.
+ *
+ * Sheet A-1161 places the live FF&E schedule beside a live FF&E finish legend
+ * block (`architecture.ffe_finish_legend`), and the script reads the exact
+ * RFC 4180 CSV text that `documents.exportModel(ctx, { format: "csv", scope: { view } })`
+ * exports.
+ *
+ * Vendor names and codes are invented and only illustrate the fields. No
+ * prices are stored in the model.
+ *
+ * Run: npm run example -- ffe-schedule
+ */
+import { building, defineScript, documents, equipment, parts, units } from "@permitzip/bim-script";
+
+const { mm } = units;
+// Clear of anything else in the model.
+const X = 720_000, Y = 340_000;
+const weeks = (n: number) => units.of("time", n, "wk");
+const at = (x: number, y: number) => ({ x: mm(X + x), y: mm(Y + y) });
+const box = (x0: number, x1: number) => [at(x0, 0), at(x1, 0), at(x1, 5000), at(x0, 5000)];
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Store FF&E values on furniture types and a placed library part, print a live FF&E schedule with long-lead flags beside a finish legend, and preview its CSV." });
+    const level = building.level(ctx, { name: "FF&E sample", elevation: mm(0) });
+    const office = building.space(ctx, { level, number: "FFE-201", name: "Open office", outline: box(0, 7000) });
+    const meeting = building.space(ctx, { level, number: "FFE-202", name: "Meeting", outline: box(7000, 12000) });
+
+    // Illustrative values, invented for the example.
+    const type = (typeId: string, name: string, values: Parameters<typeof building.ffeValues>[0]) =>
+      ctx.edit({ type: "create_element_type", typeId, name, forKinds: ["component"], values: building.ffeValues(values) });
+    type("ffe-chair", "Task chair", { tag: "CH-1", vendor: "Example Seating Co.", itemCode: "TC-200", finish: "Graphite mesh", fabric: "Charcoal knit", vendorSize: { width: units.in(26), depth: units.in(25), height: units.in(40) }, leadTime: weeks(6), source: "Example quote Q-118", sourceRevision: "B" });
+    type("ffe-desk", "Workstation desk", { tag: "DK-1", vendor: "Example Office Works", itemCode: "WD-1560", finish: "White laminate", vendorSize: { width: units.in(60), depth: units.in(30), height: units.in(29) }, leadTime: weeks(10), source: "Example quote Q-204", sourceRevision: "A" });
+    type("ffe-table", "Meeting table", { tag: "TB-1", vendor: "Example Tables Ltd.", finish: "White oak" });
+
+    const piece = (typeId: string, label: string, x: number, y: number, w: number, d: number, h: number) =>
+      building.furniture(ctx, { level, label, typeId, at: at(x, y), width: mm(w), depth: mm(d), height: mm(h) });
+    for (const x of [1500, 3500, 5500]) {
+      piece("ffe-desk", "Workstation desk", x, 1500, 1500, 750, 740);
+      piece("ffe-chair", "Task chair", x, 2400, 650, 650, 1000);
+    }
+    piece("ffe-table", "Meeting table", 9500, 2500, 2400, 1100, 740);
+    for (const [x, y] of [[8800, 1600], [10200, 1600], [8800, 3400], [10200, 3400]] as const) piece("ffe-chair", "Task chair", x, y, 650, 650, 1000);
+
+    // A placed library part carrying FF&E values and a 12-week sourced lead time.
+    const credenzaType = parts.part("Storage credenza", { type: "Two-bay oak", category: "generic" });
+    credenzaType.box({ length: mm(450), width: mm(1600), height: mm(760) });
+    ctx.edit({ type: "save_part_types", types: [{ typeId: "ffe-credenza", definition: credenzaType.build() }] });
+    parts.setLeadTime(ctx, "ffe-credenza", { weeks: 12, source: "Example millwork quote Q-310" });
+    const credenza = equipment.place(ctx, { id: "ffe-credenza-1", level, type: "ffe-credenza", at: at(11000, 2500), mark: "CR-1" });
+    ctx.edit({
+      type: "set_element_values",
+      elementIds: [credenza.id],
+      values: building.ffeValues({ tag: "CR-1", vendor: "Example Millwork Co.", itemCode: "MW-160", finish: "White oak", vendorSize: { width: units.in(63), depth: units.in(18), height: units.in(30) } }),
+    });
+
+    // Only the two sample rooms: a real model would leave rooms out to read every piece.
+    const ffe = building.ffeSchedule(ctx, {
+      rooms: [office, meeting],
+      current: [{ source: "Example quote Q-118", revision: "B" }, { source: "Example quote Q-204", revision: "B" }],
+      longLeadOver: weeks(8),
+    });
+    ctx.report("FF&E schedule", ffe.rows.map((r) => ({
+      tag: r.tag, item: r.name, sourceKind: r.sourceKind, vendor: r.vendor, itemCode: r.itemCode, finish: r.finish, quantity: r.quantity,
+      rooms: r.rooms.map((x) => `${x.number} ${x.name} x${x.quantity} (${x.basis})`),
+    })));
+    ctx.report("Blank values, counted by item", ffe.missing);
+    ctx.report("Lead times and their sources", ffe.rows.map((r) => ({
+      tag: r.tag, leadTime: r.procurement.leadTime, source: r.procurement.source, sourceStatus: r.procurement.sourceStatus, longLead: r.procurement.longLead, missing: r.procurement.missing,
+    })));
+
+    const legend = building.ffeFinishLegend(ctx, { rooms: [office, meeting] });
+    ctx.report("FF&E finish legend", legend.entries.map((e) => ({
+      finish: e.finish, tags: e.tags, vendors: e.vendors, quantity: e.quantity,
+    })));
+
+    const schedule = documents.ffeSchedule(ctx, { name: "FF&E schedule (sample)", rooms: [office, meeting], procurement: true, longLeadOver: weeks(8) });
+    const csv = documents.scheduleCsv(ctx, schedule);
+    ctx.report("FF&E schedule CSV summary", { rows: csv.rows, headings: csv.columns.map((c) => c.csv) });
+
+    const sheet = documents.sheet(ctx, { number: "A-1161", name: "FF&E SCHEDULE (SAMPLE)", discipline: "architecture" });
+    documents.place(ctx, sheet, schedule, { x: mm(200), y: mm(180) });
+    documents.placeCalcBlock(ctx, sheet, "architecture.ffe_finish_legend", { x: mm(200), y: mm(60) }, { title: "FF&E FINISH LEGEND", options: { roomIds: `${office},${meeting}` } });
+    ctx.label("FF&E schedule, library parts and finish legend");
   },
 });
 ```

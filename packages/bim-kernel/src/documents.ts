@@ -1124,6 +1124,8 @@ export interface DrawingItem {
   readonly category?: DraftingCategory;
   /** Items in one detail group select, move and copy together. */
   readonly detailGroup?: string;
+  /** Explicit view-scoped alignment group for separately editable text notes (shape `"text"` only). Preserves independent selection, editing, width and leaders while aligning wrapped continuation lines to the widest marker in the group. */
+  readonly alignGroup?: string;
   /** Pinned: Move, Rotate, trims, splits and Delete refuse it until it is unpinned. */
   readonly pinned?: boolean;
   readonly text?: string;

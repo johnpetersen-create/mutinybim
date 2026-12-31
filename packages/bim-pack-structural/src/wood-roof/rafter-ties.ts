@@ -2,6 +2,7 @@
 import { z } from "zod";
 import { defineCalc, type CalcOutput } from "@permitzip/bim-pack/runtime";
 import type { CalcIssue, CalcValue } from "../aci-concrete";
+import { RAFTER_TIES_REFERENCES } from "./rafter-ties-references";
 
 /**
  * `struct.rafter_ties`: the force in the ties of two rafters that lean on each other at a ridge board.
@@ -192,5 +193,6 @@ export const RAFTER_TIES_CALC = defineCalc({
   title: "Rafter tie and collar tie forces",
   summary: "Two rafters leaning on a ridge board: the pull in the ties that stop them pushing the walls out, the moment a raised tie puts in the rafters, and the pull at the ridge under uplift, by statics, against capacities the engineer states with a source. A collar tie is never counted as a rafter tie.",
   codeFamily: null, needsModel: false, input: rafterTiesSchema, example: RAFTER_TIES_EXAMPLE,
+  references: RAFTER_TIES_REFERENCES,
   run: (input) => runRafterTies(input),
 });

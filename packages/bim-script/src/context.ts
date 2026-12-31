@@ -62,6 +62,7 @@ import {
 } from "@permitzip/bim-kernel";
 import { exportRecordEvidenceIds } from "@permitzip/bim-kernel/formats";
 import { FIRST_PARTY_PACK_IDS, PACK_READ_POINT, activePackSet, firstPartyPackName, withPackSet, type PackSet } from "@permitzip/bim-kernel/packs";
+import { policyForModel, withModelPolicy } from "@permitzip/bim-kernel/policy";
 import { scriptSourceIssues, type ScriptKind, type ScriptValue } from "@permitzip/bim-library";
 import { activeLintRules, ruleSettingsEntryProblem } from "@permitzip/bim-lint";
 import { CalcModelKey } from "./calc-model-key";
@@ -1111,7 +1112,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       return withPackSet(input.packs, () => scriptCalcs.list()).map((c) => ({
         id: c.id, title: c.title, domain: c.domain, summary: c.summary, readsModel: c.needsModel || c.readsGivenModel === true,
         // Keep both levels of the registered summary private to the registry.
-        references: { count: c.references?.count ?? 0, kinds: { ...c.references?.kinds } },
+        references: { count: c.references?.count ?? 0, kinds: { ...c.references?.kinds }, ...(c.references?.edges ? { edges: c.references.edges } : {}) },
       }));
     },
     calc(asked) {
@@ -1182,10 +1183,14 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
         const words = withPackSet(input.packs, () => pinnedReadMissingWords(id, input.slice, activePackSet(), input.carriedAddOns)) ?? `No add-on read "${id}" on this model. ctx.reads() lists them`;
         throw new ScriptRunError(`${words}${missingTradesWords(input.slice)}.`);
       }
-      const out: unknown = withPackSet(input.packs, () => def.run(working, readInput ?? {}, {
-        complete: input.slice.complete === true && !input.slice.areaOnly,
-        holdsAll: (kind) => sliceHoldsAll(input.slice, kind),
-      }));
+      const policy = policyForModel(input.slice.policy, working.modelId);
+      const out: unknown = withModelPolicy(working.modelId, policy, () =>
+        withPackSet(input.packs, () => def.run(working, readInput ?? {}, {
+          complete: input.slice.complete === true && !input.slice.areaOnly,
+          holdsAll: (kind) => sliceHoldsAll(input.slice, kind),
+          ...(policy !== undefined ? { policy } : {}),
+        })),
+      );
       if (isRefusal(out)) throw new ScriptRunError(`${def.label}: ${out.refused}`);
       return out as T;
     },

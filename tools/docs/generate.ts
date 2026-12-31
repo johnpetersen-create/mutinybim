@@ -16,7 +16,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { FIRST_PARTY_ADDONS, installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { SHOWCASE_OUTLINE } from "@permitzip/bim-first-party/seed";
 import { activePackSet, PACK_READ_POINT, type Pack } from "@permitzip/bim-kernel/packs";
-import { builtinCalcRegistry, referenceSummaryWords } from "@permitzip/bim-calc";
+import { builtinCalcRegistry, findStaleReferenceCases, referenceCoverageByDomain, referenceCoverageLine, referenceSummaryWords, staleReferenceCaseWarnings, type CalcInfo, type RegisteredCalc } from "@permitzip/bim-calc";
 import { ALL_RULES, RULESETS, RULESET_PACKS, activeLintRules, inspectLintRules, lintRuleRank, type RuleConfigEntry, type RuleParamValue } from "@permitzip/bim-lint";
 import { KIT_ENTRIES, KIT_EXAMPLES, KIT_EXAMPLES_PATH, allKitRecipes, commandFields, connectorEndTypesByDomain, kitDeclarations, scriptCommands, type KitEntry } from "@permitzip/bim-script";
 import { BIM_TOOL_PACKS } from "@permitzip/bim-plugin";
@@ -228,14 +228,57 @@ function commandsPage(): string {
   );
 }
 
-function calcsPage(): string {
-  const calcs = [...builtinCalcRegistry().list()].sort((a, b) => a.id.localeCompare(b.id));
+/** Pure deterministic renderer for `docs/reference/calcs.md`, including the per-domain coverage summary. */
+export function renderCalcsPage(calcsInput: readonly CalcInfo[]): string {
+  const calcs = [...calcsInput].sort((a, b) => a.id.localeCompare(b.id));
+  const coverage = referenceCoverageByDomain(calcs);
+  const totalCalcs = coverage.reduce((sum, r) => sum + r.totalCalcs, 0);
+  const coveredCalcs = coverage.reduce((sum, r) => sum + r.coveredCalcs, 0);
+  const totalCases = coverage.reduce((sum, r) => sum + r.totalCases, 0);
+  const edgeCases = coverage.reduce((sum, r) => sum + r.edgeCases, 0);
+  const coverageRows = [
+    ...coverage.map((r) => `| \`${r.domain}\` | ${r.coveredCalcs} / ${r.totalCalcs} | ${r.totalCases} | ${r.edgeCases} |`),
+    `| **Total** | **${coveredCalcs} / ${totalCalcs}** | **${totalCases}** | **${edgeCases}** |`,
+  ];
   const rows = calcs.map((c) => `| \`${c.id}\` | ${cell(c.title)} | ${c.domain} | ${cell(c.summary)} | ${referenceSummaryWords(c.references ?? { count: 0, kinds: {} })} |`);
   return page(
     "Calcs (ctx.calc)",
     `The calculations a script runs with \`ctx.calc({ calc: "<id>", inputs })\`. Each returns its values with their units. \`ctx.calcs()\` lists them from inside a script. "Checked against" counts the calc's reference cases: runs compared with a published worked example, a hand calculation shown step by step, or another program, each with its source. A case shows agreement on one input, not that the calc is right everywhere.`,
-    ["| Calc | Title | Domain | What it does | Checked against |", "| --- | --- | --- | --- | --- |", ...rows],
+    [
+      "## Coverage by domain",
+      "",
+      referenceCoverageLine(coverage),
+      "",
+      "| Domain | Calcs covered | Reference cases | Edge-of-range cases |",
+      "| --- | --- | --- | --- |",
+      ...coverageRows,
+      "",
+      "## Calculations",
+      "",
+      "| Calc | Title | Domain | What it does | Checked against |",
+      "| --- | --- | --- | --- | --- |",
+      ...rows,
+    ],
   );
+}
+
+/** Warning lines for every registered calc whose reference-case version differs from its current calc version. */
+export function staleCalcReferenceWarnings(calcsInput?: readonly Pick<RegisteredCalc, "info" | "references">[]): readonly string[] {
+  const calcs =
+    calcsInput ??
+    (() => {
+      installFirstPartyAddOns();
+      const registry = builtinCalcRegistry();
+      return registry.list().flatMap((info) => {
+        const reg = registry.get(info.id);
+        return reg ? [reg] : [];
+      });
+    })();
+  return staleReferenceCaseWarnings(findStaleReferenceCases(calcs));
+}
+
+function calcsPage(): string {
+  return renderCalcsPage(builtinCalcRegistry().list());
 }
 
 function readsPage(): string {
