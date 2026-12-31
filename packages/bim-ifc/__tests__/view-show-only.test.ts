@@ -258,6 +258,53 @@ describe("what else follows a view's Show only", () => {
     expect(inPacks(() => explainPlanVisibility(architects, "plan"))?.findings.map((f) => f.code)).not.toContain("show_only_left_out");
   });
 
+  const countOf = (m: ModelState) => Number(inPacks(() => explainPlanVisibility(m, "plan"))?.findings.find((f) => f.code === "show_only_left_out" && f.message.includes("other disciplines"))?.message.match(/leaves out (\d+)/)?.[1] ?? 0);
+
+  it("counts only what it alone leaves out: naming the other disciplines brings back exactly that many", () => {
+    const set = (m: ModelState, props: object) => run(m, { type: "set_view_properties", viewId: "plan", props });
+    const gained = (m: ModelState) => planned(only(m, "plan", P, A, S, M, F)).length - planned(m).length;
+    const pipes = only(architects, "plan", P), noWalls = set(pipes, { hiddenCategories: ["walls"] }), low = set(pipes, { viewBottomMm: 0, cutHeightMm: 400, viewTopMm: 500 });
+    const templated = run(run(architects, { type: "create_view_template", viewTemplateId: "t", name: "Pipes", locks: ["discipline"], props: { showOnlyDisciplines: [P] } }), { type: "set_view_properties", viewId: "plan", props: { viewTemplateId: "t" } });
+    expect(gained(pipes)).toBeGreaterThan(0);
+    for (const m of [pipes, noWalls, low]) expect(countOf(m)).toBe(gained(m));
+    expect(countOf(noWalls)).toBeLessThan(countOf(pipes));
+    expect(countOf(low)).toBeLessThan(countOf(pipes));
+    expect(planned(templated)).not.toContain("own-wall");
+    expect(countOf(templated)).toBeGreaterThan(0);
+  });
+
+  describe("on a plan with equipment below its bottom", () => {
+    const levelId = Object.values(model.elements).find((el) => el.kind === "level" && el.name === "Level 1")?.id;
+    const cube = { familyName: "Made-up pump", typeName: "600 cube", category: "mechanical_equipment", typeParams: [], typeValues: {}, instanceParams: [], connectors: [], geometry: [{ kind: "box", center: [0, 0, 300], size: [600, 600, 600] }], symbol: [{ kind: "rect", center: [0, 0], size: [600, 600] }], tagFields: ["mark"], source: { kind: "builtin", libraryVersion: "demo" } };
+    const pump = (m: ModelState, id: string, discipline: string, x: number) => {
+      const placed = run(m, { type: "place_part", partId: id, typeId: "cube", partType: cube, levelId, position: { x, y: 18000 }, offsetMm: -2000, mark: id.toUpperCase() });
+      return put(placed, { ...placed.elements[id as BimElement["id"]], partition: partition(discipline) });
+    };
+    const plan = (m: ModelState, props: object) => run(m, { type: "set_view_properties", viewId: "plan", props: { viewBottomMm: -300, ...props } });
+    const withPipePump = pump(model, "pump-p", P, 1000), both = pump(withPipePump, "pump-m", M, 3000);
+    const below = (m: ModelState) => inPacks(() => explainPlanVisibility(m, "plan"))?.findings.find((f) => f.code === "equipment_below_bottom")?.message;
+
+    it("offers to show only what the setting would bring back", () => {
+      expect(below(plan(both, {}))).toMatch(/^2 pieces of equipment .*PUMP-/);
+      expect(below(plan(both, { showOnlyDisciplines: [P] }))).toMatch(/^1 piece of equipment .*PUMP-P/);
+      expect(below(plan(both, { showOnlyDisciplines: [P] }))).not.toContain("PUMP-M");
+      expect(below(plan(both, { showOnlyDisciplines: [S] }))).toBeUndefined();
+    });
+
+    it("counts a left-out one only once nothing else hides it", () => {
+      const count = (m: ModelState, equipmentBelowBottom: boolean) => countOf(plan(m, { showOnlyDisciplines: [P], equipmentBelowBottom }));
+      expect(count(both, false)).toBe(count(withPipePump, false));
+      expect(count(both, true)).toBe(count(withPipePump, true) + 1);
+    });
+
+    it("shows the kept discipline's and not the left-out one's", () => {
+      const pumps = (props: object) => planned(plan(both, props)).filter((id) => id.startsWith("pump-")).sort();
+      expect(pumps({ showOnlyDisciplines: [P] })).toEqual([]);
+      expect(pumps({ equipmentBelowBottom: true })).toEqual(["pump-m", "pump-p"]);
+      expect(pumps({ equipmentBelowBottom: true, showOnlyDisciplines: [P] })).toEqual(["pump-p"]);
+    });
+  });
+
   it("lists a sheet for what its view shows, whatever the view's own discipline, and not for what it leaves out", () => {
     const listed = (m: ModelState, id: string) => inPacks(() => sheetsShowingElements(m, [id])).length > 0;
     const brace = named(model, "IfcMember");

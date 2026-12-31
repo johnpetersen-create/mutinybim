@@ -7,6 +7,7 @@ import { documentIndex } from "../commands/views";
 import { disciplineLabel } from "../disciplines/registry";
 import { disciplineDraws, drawnDisciplinesOf, importedDisciplinesOf } from "../import/imported-disciplines";
 import { isUnidentified, leftOutByShowOnly, showOnlyOf } from "../import/show-only";
+import { shownDisciplinesOf } from "../import/shown-disciplines";
 import { lengthText, unitSystemOf } from "../display-units";
 import { resolveViewElement, resolveViewProps } from "../documents";
 import { viewLevelNames } from "../levels";
@@ -179,11 +180,12 @@ function explainInScope(model: ModelState, viewId: string): PlanVisibilityReport
   if (props.discipline === undefined && new Set(elements.filter((e) => e.drawn).map((e) => e.discipline)).size > 1) {
     findings.push({ code: "discipline_unset", severity: "setting", message: "This plan has no discipline, so every discipline's runs print in ink.", fix: "Set the plan's discipline (for a foundation plan, structure)." });
   }
-  const others = elements.filter((e) => e.reason === "its discipline isn't one this view shows only").length;
+  const alone = leftOutByShowOnlyAlone(model, view, elements).filter((e) => inCrop?.(e.el) !== false);
+  const others = alone.filter((e) => e.reason === "its discipline isn't one this view shows only").length;
   if (others > 0) {
     findings.push({ code: "show_only_left_out", severity: "setting", message: `This plan shows only ${showOnlyOf(props)?.map((id) => disciplineLabel(id)).join(", ")}, and leaves out ${others} element${others === 1 ? "" : "s"} of other disciplines.`, fix: "Add their disciplines to showOnlyDisciplines, or set it to [] to show everything." });
   }
-  const unclear = elements.filter((e) => e.reason === "it has no clear discipline, and this view hides those").length;
+  const unclear = alone.filter((e) => e.reason === "it has no clear discipline, and this view hides those").length;
   if (unclear > 0) {
     findings.push({ code: "show_only_left_out", severity: "setting", message: `This plan leaves out ${unclear} element${unclear === 1 ? "" : "s"} with no clear discipline.`, fix: "Set showOnlyUnidentified to true to show them, or give each its discipline or class." });
   }
@@ -251,6 +253,24 @@ function explainInScope(model: ModelState, viewId: string): PlanVisibilityReport
     findings,
   };
 }
+
+/** What a plan's Show only leaves out and nothing else does: naming those disciplines brings it back. Not what stands outside the view range too, say, or is hidden by its category. */
+function leftOutByShowOnlyAlone(model: ModelState, view: ViewElement, elements: readonly PlanVisibilityElement[]): { readonly el: BimElement; readonly reason: PlanVisibilityReason }[] {
+  const only = showOnlyOf(view.props);
+  const leftOut = only === null ? [] : elements.flatMap(({ id, reason }) => {
+    const el = leftOutReasons.has(reason) ? model.elements[id] : undefined;
+    return el ? [{ el, reason }] : [];
+  });
+  if (only === null || leftOut.length === 0) return [];
+  const named = new Set([...only, ...leftOut.flatMap(({ el }) => shownDisciplinesOf(model.elements, el))]);
+  named.delete("all");
+  // The view's template is already in its settings, and would put its own Show only back.
+  const { viewTemplateId: _template, ...props } = view.props ?? {};
+  const wider = { ...view, props: { ...props, showOnlyDisciplines: [...named], showOnlyUnidentified: true } };
+  const back = new Set(visibleViewLevelElements(model, wider, new Set(leftOut.map(({ el }) => el.id))).map((el) => el.id));
+  return leftOut.filter(({ el }) => back.has(el.id));
+}
+const leftOutReasons: ReadonlySet<PlanVisibilityReason> = new Set(["its discipline isn't one this view shows only", "it has no clear discipline, and this view hides those"]);
 
 function markOf(el: BimElement): string | null {
   const m = elementMarkText(el);
