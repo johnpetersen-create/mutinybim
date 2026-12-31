@@ -10,6 +10,7 @@ import { activeClassRegistry } from "../registry";
 import { fittingBody, fittingMesh } from "../routing/fittings/geometry";
 import { levelElevationOf } from "../routing/levels-across";
 import { sizeWidth, sizeHeight } from "../routing/rules";
+import { AIR_RUN_DOMAIN, type RunFitting } from "../routing/types";
 import { elementValues } from "../store";
 import type { BimElement, ModelState, Profile, Vec2 } from "../types";
 import type { TravelQuery } from "./travel-instances";
@@ -43,6 +44,15 @@ function planEnvelope(el: BimElement, elements: ModelState["elements"]): { point
   if (f.profile) return { points: at, pad: f.profile.shape === "rect" ? Math.max(f.profile.width, f.profile.height) : f.profile.diameter };
   if (typeof f.size?.x === "number" && typeof f.size.y === "number") return { points: at, pad: Math.hypot(f.size.x, f.size.y) / 2 };
   return { points: at, pad: 300 };
+}
+
+/** How far from its centre a fitting with no shape is taken to reach, in times its largest opening. Joined to runs in the
+ * model, those fill its legs and one opening covers its bend. With a loose end it can reach farther: a usual air or pipe
+ * elbow ends about 1.5 times its size away, half as wide again across. Other kinds bend much wider, about 6 to 8 times. */
+function shapelessReach(el: RunFitting, elements: ModelState["elements"]): number {
+  if (el.fittingType === "transition") return 1;
+  if (el.domain !== AIR_RUN_DOMAIN && el.domain !== "pipe") return 10;
+  return el.ports.every(p => p.link && elements[p.link.elementId]) ? 1 : 2;
 }
 
 /** Candidate native solids. A rectangular column provides a contact witness.
@@ -98,14 +108,16 @@ export function nonpartTravelObstacles(model: ModelState, queries: readonly Trav
       if (el.kind === "run_segment" || el.kind === "run_fitting") {
         const sizes = el.kind === "run_segment" ? [el.size] : el.ports.map(p => p.size);
         for (const size of sizes) pad = Math.max(pad, sizeWidth(size), sizeHeight(size));
-        pad += el.insulation?.thicknessMm ?? 0;
         // A fitting with coincident ports and no library body, as an import
         // lands an elbow or a transition, has no loft rings. Its centre lines
-        // still bound the modeled junction when padded by the largest port
-        // dimension and insulation above. One with no port has no known size.
+        // still bound the modeled junction when padded by how far such a
+        // fitting reaches, and insulation. One with no port has no known size.
         // Never infer contact from that envelope or ignore a nearby one.
-        if (!cls && el.kind === "run_fitting" && !el.family && el.ports.length > 0 &&
-            solid.pieces.length === 0 && !solid.mesh && solid.centerline?.length === el.ports.length) {
+        const shapeless = !cls && el.kind === "run_fitting" && !el.family && el.ports.length > 0 &&
+          solid.pieces.length === 0 && !solid.mesh && solid.centerline?.length === el.ports.length;
+        if (shapeless) pad *= shapelessReach(el, model.elements);
+        pad += el.insulation?.thicknessMm ?? 0;
+        if (shapeless && solid.centerline) {
           for (const ends of solid.centerline) for (const point of ends) grow(point.x, point.y, point.z);
         }
         // Drawing sections only carry the tubes. The live fitting can also

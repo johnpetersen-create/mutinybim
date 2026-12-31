@@ -73,4 +73,23 @@ describe.each<[string, (p: ImportProduct) => ImportProduct]>([
     const { [near.id]: _near, ...open } = rest;
     expect(partTravelContact({ ...both, elements: open }, door, sweep, 1).kind).toBe("clear");
   });
+
+  it("reaches past its own width where no runs in the model fill its legs", () => {
+    const { [stop.id]: _stop, ...rest } = model.elements;
+    /** The elbow at another size, `mm` off to the side the door swings past, which starts 80 mm out. */
+    const at = (mm: number, diameter: number, links: "joined" | "loose" | "gone", more: Partial<RunFitting> = {}) => {
+      const position = { x: door.position.x, y: door.position.y - mm, z: door.offsetMm + 1000 };
+      const ports = elbow.ports.map(({ link, ...port }) => ({
+        ...port, position, size: { shape: "round" as const, diameter },
+        ...(link && links !== "loose" ? { link: links === "gone" ? { ...link, elementId: asElementId("gone") } : link } : {}),
+      }));
+      const near: RunFitting = { ...elbow, id: asElementId("near-elbow"), levelId: door.levelId, position, ports, ...more };
+      return partTravelContact({ ...model, elements: { ...rest, [near.id]: near } }, door, sweep, 1).kind;
+    };
+    expect([at(470, 400, "joined"), at(490, 400, "joined")]).toEqual(["not-checked", "clear"]);
+    // With a radius of 1.5 times its size it ends 600 mm from its centre, so from 670 mm it still meets the door.
+    for (const links of ["loose", "gone"] as const) expect([at(670, 400, links), at(870, 400, links), at(890, 400, links)]).toEqual(["not-checked", "not-checked", "clear"]);
+    // Other kinds of run bend wider, joined or not.
+    expect([at(1_070, 100, "joined", { domain: "conduit" }), at(1_090, 100, "joined", { domain: "conduit" })]).toEqual(["not-checked", "clear"]);
+  });
 });
