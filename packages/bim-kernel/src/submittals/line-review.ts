@@ -4,6 +4,7 @@ import { COMPONENT_METRICS, openComponentCatalog, type ComponentMetric, type Pin
 import { inUnit } from "../documents/component-units";
 import { isReadonlyArray } from "../is-readonly-array";
 import type { BimElement } from "../types";
+import { indexSubmittalPages, type SubmittalPageIndex, type SubmittalPagePin } from "./page-digests";
 import { submittalsIn } from "./records";
 import { labelOf, live, typeIdOf } from "./selection";
 import type { SubmittalReviewState } from "./types";
@@ -79,6 +80,8 @@ export interface SubmittalLineReviewInput {
   readonly catalog?: PinnedComponentCatalog;
   /** The design condition each line's need is read at. */
   readonly condition?: ComponentConditionsInput;
+  /** Optional pinned page digests (prefer sha384 or sha512) to track and deduplicate byte-identical pages. */
+  readonly pages?: readonly SubmittalPagePin[];
 }
 
 /** The design condition, as documents.reviewComponentRatings takes it. */
@@ -142,6 +145,8 @@ export interface SubmittalLineReview {
   readonly lines: readonly SubmittalLineReviewRow[];
   readonly selectionNotInBill: readonly SubmittalSelectionNotInBill[];
   readonly coverDisagrees: readonly SubmittalCoverDisagreement[];
+  /** Present when optional `pages` are given: pinned pages and byte-identical page groups. */
+  readonly pageDigests?: SubmittalPageIndex;
   readonly totals: {
     readonly lines: number;
     readonly matchesSelection: number;
@@ -352,6 +357,8 @@ export function submittalLineReview(elements: Elements, input: SubmittalLineRevi
       .map((typeId) => ({ selection: "selection_not_in_bill" as const, ref: { typeId }, label: labelOf(elements[typeId], typeId) })),
   ];
 
+  const pageDigests = input.pages !== undefined ? indexSubmittalPages(input.pages, "the submittal") : undefined;
+
   const count = (pred: (r: SubmittalLineReviewRow) => boolean) => rows.filter(pred).length;
   return {
     submittal: { id: record.id, title: body.title, revision: body.revision, state: body.review.state },
@@ -360,6 +367,7 @@ export function submittalLineReview(elements: Elements, input: SubmittalLineRevi
     lines: rows,
     selectionNotInBill,
     coverDisagrees,
+    ...(pageDigests !== undefined ? { pageDigests } : {}),
     totals: {
       lines: rows.length,
       matchesSelection: count((r) => r.selection === "matches_selection"),
@@ -375,6 +383,9 @@ export function submittalLineReview(elements: Elements, input: SubmittalLineRevi
     limits: [
       "The lines and their catalog variants are what the script states. Nothing is read from the submittal's files, and no variant is inferred.",
       "Meets means the catalog's conservative bound at the exact design condition clears the need. It is not an approval or a certification.",
+      ...(pageDigests !== undefined
+        ? ["Page digests are as the script states them; identical-page groups match exact recorded digests (use one algorithm such as sha384 or sha512 across a package)."]
+        : []),
       "Reads only: it never sets a review state, approves the submittal or picks equipment.",
     ],
   };

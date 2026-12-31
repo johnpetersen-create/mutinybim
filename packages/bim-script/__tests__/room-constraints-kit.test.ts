@@ -5,6 +5,8 @@ import { building, defineScript, runScript, sliceModel, units, type RoomConstrai
 import { serverProtocol } from "@permitzip/bim-sync";
 import deskLayout from "../examples/assistant-desk-layout";
 import washroomLayout from "../examples/assistant-washroom-layout";
+import plantRoomLayout from "../examples/assistant-plant-room-layout";
+import layoutCompare from "../examples/assistant-layout-compare";
 
 installFirstPartyAddOns();
 const mm = units.mm;
@@ -223,5 +225,73 @@ describe("building.roomConstraints", () => {
     expect(parts).toHaveLength(5);
     const pathEdge = 660_000 + 1294;
     for (const p of parts) expect((p as { position: { x: number } }).position.x - 15 * 25.4).toBeGreaterThanOrEqual(pathEdge);
+  });
+
+  it("runs its plant room example: places AHU-1 and P-1 clear of door/column, passes technicalRoomFit and post-layout checks", async () => {
+    const out = await run(plantRoomLayout);
+    if (out.kind !== "edits") throw new Error(JSON.stringify(out));
+    const [constraints, placed, fit, clearances, routes, clashes] = out.report ?? [];
+    expect(constraints?.value).toMatchObject({
+      room: "PR-1 Plant room",
+      doors: ["D-1: in"],
+      obstructions: ["C-1 (column)"],
+      keepOut: ["D-1 swing", "D-1 clear path"],
+      complete: true,
+    });
+    expect(placed?.value).toHaveLength(2);
+    expect(fit?.label).toBe("Technical room fit passes for PR-1: yes");
+    expect(fit?.value).toMatchObject({
+      variants: [
+        {
+          option: "Laid-out plant room (PR-1)",
+          footprint: "inside_plan",
+          inlets: [{ id: "in", status: "inside_plan" }],
+          clearances: [
+            { id: "service", status: "inside_plan" },
+            { id: "headroom", status: "inside_plan" },
+          ],
+          removal: { status: "clear", doorWideEnough: true, blockedBy: [], reasons: [] },
+        },
+        {
+          option: "Tight comparison alcove (PR-1-TIGHT)",
+          removal: { status: "blocked" },
+        },
+      ],
+    });
+    expect(clearances?.label).toBe("Every equipment clearance stays empty: yes");
+    expect(clearances?.value).toMatchObject({ blockedService: [], inDoorZones: [] });
+    expect(routes?.label).toBe("Every equipment service front has a 36 in. route to D-1: yes");
+    expect(routes?.value).toMatchObject({ equipment: 2, reached: 2, noRoute: [] });
+    expect(clashes?.label).toBe("Level clash check clean: yes");
+    expect(clashes?.value).toMatchObject({ errors: [], doorClearanceFindings: [] });
+  });
+
+  it("runs its layout comparison example: compares standard vs generous spacing and design options with no blended score", async () => {
+    const out = await run(layoutCompare);
+    if (out.kind !== "edits") throw new Error(JSON.stringify(out));
+    const [paramSets, verified, options] = out.report ?? [];
+    expect(paramSets?.label).toBe("Layout parameter sets compared (no blended score)");
+    const sets = (paramSets?.value as { sets: { option: string; stations: number; aisleMm: number; placedInPreview: boolean }[] }).sets;
+    expect(sets).toHaveLength(2);
+    const std = sets.find((s) => s.option === "standard")!;
+    const gen = sets.find((s) => s.option === "generous")!;
+    expect(std.stations).toBeGreaterThan(gen.stations);
+    expect(gen.aisleMm).toBeGreaterThan(std.aisleMm);
+    expect(std.placedInPreview).toBe(true);
+    expect(gen.placedInPreview).toBe(false);
+    expect(verified?.label).toBe("Placed layout (standard) verified: yes");
+    expect(verified?.value).toMatchObject({ inKeepOut: [], doorClearanceFindings: [], clashErrors: [] });
+    expect(options?.label).toBe("Design options compared via checks.compareOptions (no blended score)");
+    expect(options?.value).toMatchObject({
+      rows: [
+        { option: "Baseline" },
+        { option: "Triple glazing package" },
+        { option: "Unpriced specialty glazing", firstCost: "not compared" },
+      ],
+      areaBrief: {
+        title: "Studio layout area brief",
+        program: [{ label: "Studio floor", status: "met" }],
+      },
+    });
   });
 });

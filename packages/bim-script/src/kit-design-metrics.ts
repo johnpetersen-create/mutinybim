@@ -1,15 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
   builtinFormTemplate,
+  carbonFactorSourceProblem,
   designMetrics,
+  designMetricsCarbon,
   designMetricsChange,
   designMetricsCost,
+  designMetricsEnergy,
   designMetricsOptionsProblem,
   designMetricsRatesProblem,
   priceTakeoff,
+  type CarbonFactorSourceDef,
   type DesignMetrics,
+  type DesignMetricsCarbon,
   type DesignMetricsChange,
   type DesignMetricsCost,
+  type DesignMetricsEnergy,
   type DesignMetricsRates,
   type ReaderCostSources,
   type ReaderParty,
@@ -34,19 +40,25 @@ export interface DesignMetricsReadOptions {
   readonly occupancyKey?: string;
   /** Absent: the cost reads `not_bound`, in words. */
   readonly cost?: DesignMetricsCostInput;
+  /** Reader-supplied A1–A3 embodied carbon factor source (never stored in the model). Absent: `not_bound`. */
+  readonly carbon?: CarbonFactorSourceDef;
 }
 
-export type DesignMetricsRead = DesignMetrics & { readonly cost: DesignMetricsCost };
+export type DesignMetricsRead = DesignMetrics & {
+  readonly cost: DesignMetricsCost;
+  readonly carbon: DesignMetricsCarbon;
+  readonly energy: DesignMetricsEnergy;
+};
 
-const READ_KEYS = ["occupancyKey", "cost"];
+const READ_KEYS = ["occupancyKey", "cost", "carbon"];
 const SOURCE_KEYS = ["source", "reader", "sources", "phaseId"];
 
 /** `documents.designMetrics`: reads the whole model (refuses a partial or one-area slice). */
 export function designMetricsRead(ctx: ScriptContext, options: DesignMetricsReadOptions = {}): DesignMetricsRead {
   const helper = "documents.designMetrics";
-  if (options === null || typeof options !== "object" || Array.isArray(options)) throw new ScriptRunError(`${helper}: give the options as an object ({ occupancyKey, cost }).`);
+  if (options === null || typeof options !== "object" || Array.isArray(options)) throw new ScriptRunError(`${helper}: give the options as an object ({ occupancyKey, cost, carbon }).`);
   const unknown = Object.keys(options).filter((k) => !READ_KEYS.includes(k));
-  if (unknown.length) throw new ScriptRunError(`${helper}: ${unknown.join(", ")} isn't an option; use occupancyKey or cost.`);
+  if (unknown.length) throw new ScriptRunError(`${helper}: ${unknown.join(", ")} isn't an option; use occupancyKey, cost or carbon.`);
   const problem = designMetricsOptionsProblem(options.occupancyKey === undefined ? {} : { occupancyKey: options.occupancyKey });
   if (problem) throw new ScriptRunError(`${helper}: ${problem}.`);
   const cost = options.cost;
@@ -63,12 +75,18 @@ export function designMetricsRead(ctx: ScriptContext, options: DesignMetricsRead
       if (bad) throw new ScriptRunError(`${helper}: ${bad}.`);
     }
   }
+  const carbon = options.carbon;
+  if (carbon !== undefined) {
+    const badCarbon = carbonFactorSourceProblem(carbon);
+    if (badCarbon) throw new ScriptRunError(`${helper}: ${badCarbon}.`);
+  }
   return onCompleteWorking(
     ctx,
     helper,
     (model) => {
       const metrics = designMetrics(model, options.occupancyKey === undefined ? {} : { occupancyKey: options.occupancyKey });
       let priced: DesignMetricsCost;
+      let carbonEstimate: DesignMetricsCarbon;
       try {
         priced =
           cost === undefined
@@ -76,10 +94,12 @@ export function designMetricsRead(ctx: ScriptContext, options: DesignMetricsRead
             : "source" in cost
               ? designMetricsCost(metrics, { priced: priceTakeoff(model, cost.source, cost.reader, { ...(cost.sources ? { sources: cost.sources } : {}), ...(cost.phaseId ? { phaseId: cost.phaseId } : {}) }) })
               : designMetricsCost(metrics, { rates: cost });
+        carbonEstimate = designMetricsCarbon(model, carbon);
       } catch (err) {
         throw new ScriptRunError(`${helper}: ${err instanceof Error ? err.message : String(err)}`);
       }
-      return { ...metrics, cost: priced };
+      const energy = designMetricsEnergy(model);
+      return { ...metrics, cost: priced, carbon: carbonEstimate, energy };
     },
     `${helper} counts every floor and element in the model: set reads: { all: true } and run the script again.`,
   );
@@ -112,5 +132,5 @@ export function designMetricsSchedule(ctx: ScriptContext, input: { readonly name
 }
 
 export type {
-  DesignMetrics, DesignMetricsChange, DesignMetricsCost, DesignMetricsCostUseLine, DesignMetricsLevelLine, DesignMetricsListed, DesignMetricsRates, DesignMetricsUnpriced, DesignMetricsUseLine,
+  CarbonDeclaredUnit, CarbonFactor, CarbonFactorSourceDef, CarbonModule, DesignMetrics, DesignMetricsCarbon, DesignMetricsCarbonMaterialLine, DesignMetricsCarbonUncovered, DesignMetricsChange, DesignMetricsCost, DesignMetricsCostUseLine, DesignMetricsEnergy, DesignMetricsEnergyValue, DesignMetricsLevelLine, DesignMetricsListed, DesignMetricsRates, DesignMetricsUnpriced, DesignMetricsUseLine,
 } from "@permitzip/bim-kernel";

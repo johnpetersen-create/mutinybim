@@ -225,6 +225,37 @@ describe("routes.riser and routes.moveRiser: the same for any riser (#1115)", ()
     expect(await refusalOf(m, (ctx) => void plumbing.moveStack(ctx, { stack: "stk-s1", by: { x: ft(1), y: ft(0) } }))).toContain(
       "(move_elements) was refused: L-1 is connected and stays where it is; this would drag it along. Move it too, or disconnect it first",
     );
+    // Pass `also` to move the square-connected lavatory together with the stack in one atomic edit.
+    if (!lavAt) throw new Error("missing lavatory part");
+    let carried: ReturnType<typeof plumbing.moveStack> | undefined;
+    const { model: together, batches } = await run(m, (ctx) => {
+      carried = plumbing.moveStack(ctx, { stack: "stk-s1", by: { x: ft(1), y: ft(0) }, also: [lavAt.id] });
+    });
+    const sent = batches.flatMap((b) => (b.type === "batch_edits" ? b.commands : [b]));
+    expect(sent).toHaveLength(1);
+    expect(carried?.movedIds).toContain(lavAt.id);
+    expect(planOf(together, "stk-s1")).toEqual({ x: 3352.8, y: 1828.8 });
+    const movedLav = together.elements[lavAt.id];
+    expect(movedLav?.kind === "part" && movedLav.position.x).toBeCloseTo(3352.8, 2);
+    expect(validateModel(together)).toEqual([]);
+  });
+
+  it("moves a stack with an L-shaped sloped fixture drain while keeping the fixture fixed and the lateral on its sloped drain", async () => {
+    let m = await stackModel();
+    ({ model: m } = await run(m, (ctx) => {
+      const lav = equipment.place(ctx, { level: "L1", type: "builtin:plumbing-lavatory@1", at: at(13, 10), height: ft(3), mark: "L-1" });
+      routes.connectInto(ctx, { id: "lavl", from: [{ elementId: lav.id, port: "w" }], into: "stk1-s2", points: [at(13, 10), at(13, 6), at(10, 6)] });
+    }));
+    const lavBefore = Object.values(m.elements).find((e) => e.kind === "part");
+    if (!lavBefore) throw new Error("missing lavatory part");
+    const { model: after } = await run(m, (ctx) => {
+      plumbing.moveStack(ctx, { stack: "stk1-s2", by: { x: ft(1), y: ft(1) } });
+    });
+    expect(after.elements[lavBefore.id]).toEqual(lavBefore);
+    expect(planOf(after, "stk1-s2")).toEqual({ x: 3352.8, y: 2133.6 });
+    expect(fit(after, "lat-f2").position.x).toBeCloseTo(3352.8, 2);
+    expect(fit(after, "lat-f2").position.z - fit(m, "lat-f2").position.z).toBeCloseTo(-6.35, 2);
+    expect(validateModel(after)).toEqual([]);
   });
 
   it("moves a round duct riser with its tap and open branch (a second trade, the same call)", async () => {

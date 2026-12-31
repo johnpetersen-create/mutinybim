@@ -7,7 +7,6 @@ import {
   BookOpen,
   CheckCircle2,
   FileCheck2,
-  FileText,
   Focus,
   Globe,
   GripVertical,
@@ -22,7 +21,6 @@ import {
 } from 'lucide-react'
 import {
   isReadonlyArray,
-  documentLocatorWords,
   PROJECT_TEAM_PARTY,
   unifiedStorybook,
   type DeterminationElement,
@@ -38,6 +36,7 @@ import {
   type DecisionTemplateItem,
 } from '@permitzip/bim-library'
 import { DocumentFingerprint, type Fingerprint } from './DocumentFingerprint'
+import { ExactSourceEvidenceRow } from '../checklist/ExactSourceEvidenceRow'
 import { Badge } from '../../ui/badge'
 import { Button } from '../../ui/button'
 import { Input } from '../../ui/input'
@@ -851,13 +850,10 @@ function ScopedStorybook({
                   )}
 
                   {entry.evidence.length > 0 && (
-                    <div className="flex flex-wrap items-center gap-1">
-                      <span className="text-muted-foreground">Evidence:</span>
+                    <div className="flex flex-wrap items-start gap-1.5">
+                      <span className="pt-0.5 text-muted-foreground">Evidence:</span>
                       {entry.evidence.map((ev, idx) => (
-                        <Badge key={`${ev.assetRef}-${idx}`} variant="outline" className="gap-1 font-mono text-[10px]">
-                          <FileText className="size-2.5" aria-hidden />
-                          {ev.assetRef} · {documentLocatorWords(ev)}
-                        </Badge>
+                        <ExactSourceEvidenceRow key={`${ev.assetRef}-${idx}`} anchor={ev} compact />
                       ))}
                     </div>
                   )}

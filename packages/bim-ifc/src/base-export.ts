@@ -12,7 +12,7 @@ export { StepPatchError } from "./step-patch";
 /**
  * Write a model back onto the IFC file it was imported from: the file's own bytes, with new placements for the
  * objects a person moved. The proof that nothing else changed is the import itself. The file is imported again
- * beside the model's own levels and materials only, with the default settings and without its phases, groups and
+ * beside the model's own levels and materials only, with the recorded routing limits or their defaults and without its phases, groups and
  * locks, so nothing else a person changed can change what the file gives. Every record is then compared field by field
  * with the one the model holds. A difference that isn't a plain move stops the export and names the object; a level or
  * material that was there for the import to use is compared with the file's and named when it differs.
@@ -531,12 +531,19 @@ function ontoBase(input: IfcBaseExportInput, drawnAs: string, then?: ImportThen,
   const imported = `imp.${key}.`;
 
   // ------------------------------------------------------------ import the file again, beside everything else
-  // Only what the import itself uses of a model: its levels, its materials and layer sets, and its add-ons.
+  // Replay the original limits. Using today's settings can make an unchanged joint look edited.
   const mine = Object.values(model.elements).filter((el) => !el.id.startsWith(imported));
   const catalog = mine.filter((el) => el.kind === "service_catalog" && !gone(el));
   const neutral: ModelState = {
     ...model,
-    settings: { ...DEFAULT_SETTINGS, ...(model.settings.packs ? { packs: model.settings.packs } : {}), ...(then?.record.toleranceMm === undefined ? {} : { connectorToleranceMm: then.record.toleranceMm }) },
+    settings: {
+      ...DEFAULT_SETTINGS,
+      ...(model.settings.packs ? { packs: model.settings.packs } : {}),
+      connectorToleranceMm: then?.record.toleranceMm ?? DEFAULT_SETTINGS.connectorToleranceMm,
+      minStraightMm: then?.record.minStraightMm ?? DEFAULT_SETTINGS.minStraightMm,
+      tapEndClearanceMm: then?.record.tapEndClearanceMm ?? DEFAULT_SETTINGS.tapEndClearanceMm,
+      minTapSpacingMm: then?.record.minTapSpacingMm ?? DEFAULT_SETTINGS.minTapSpacingMm,
+    },
     elements: {},
     connections: [],
   };

@@ -1,0 +1,84 @@
+{
+  "schemaVersion": 1,
+  "id": "ifc-viewer-screen-fallback",
+  "name": "Desktop IFC Viewer Inspection",
+  "appId": "ifc-viewer",
+  "description": "Second example adapter (different app, read_only_flag mode, medium danger requiring ask).",
+  "preconditions": [
+    {
+      "kind": "file_exists",
+      "pathTemplate": "{{inputFile}}",
+      "required": true
+    },
+    {
+      "kind": "app_installed",
+      "appId": "ifc-viewer",
+      "allowedVersions": ["2.4.0", "2.4.1"],
+      "required": true
+    },
+    {
+      "kind": "no_other_copy_open",
+      "pathTemplate": "{{inputFile}}",
+      "matchBy": "filename",
+      "required": true
+    }
+  ],
+  "routes": [
+    {
+      "kind": "file",
+      "id": "direct-ifc-inspect",
+      "format": "ifc",
+      "operation": "read"
+    },
+    {
+      "kind": "screen",
+      "id": "viewer-window",
+      "windowTitlePattern": "{{documentTitle}} — IFC Viewer",
+      "matchMode": "exact",
+      "closeWithoutSavingHint": "Close window without modifying settings"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "inspection_report",
+      "pathTemplate": "{{reportFile}}",
+      "format": "json",
+      "description": "JSON summary written by the inspection flow."
+    }
+  ],
+  "postconditions": [
+    {
+      "kind": "output_exists",
+      "outputName": "inspection_report"
+    },
+    {
+      "kind": "newer_than_run_start",
+      "outputName": "inspection_report"
+    },
+    {
+      "kind": "min_size_bytes",
+      "outputName": "inspection_report",
+      "minBytes": 16
+    },
+    {
+      "kind": "format_parse",
+      "outputName": "inspection_report",
+      "format": "json"
+    }
+  ],
+  "side_effects": {
+    "may_change": ["recent_files_list", "viewer_layout_cache"],
+    "reversible": true,
+    "danger": "medium"
+  },
+  "executable": {
+    "pathPattern": "C:\\Program Files\\IfcViewer *\\bin\\IfcViewer.exe",
+    "sha384": "sha384:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+    "argsTemplate": ["--read-only"]
+  },
+  "open_read_only": {
+    "mode": "read_only_flag",
+    "args": ["--read-only"],
+    "avoidSavePrompts": true
+  }
+}

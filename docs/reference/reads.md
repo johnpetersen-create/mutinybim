@@ -10,8 +10,11 @@ What the add-ons let a script read with `ctx.read("<id>", input)`. A read never 
 | `bim_plumbing_catalog` | Pipe types, pipe systems' looks and sizing |
 | `bim_propose_links_from_text` | Circuits proposed from typed circuit numbers |
 | `bim_read_panel` | A panel's slots |
+| `civil.cad_survey_join` | Plan joining a surveyed site pipe end to one named open end of an existing site pipe when both ends are open, compatible, meet within tolerance, and face each other |
+| `civil.cad_survey_new_pipe` | Plan adding one new straight site pipe from a 3D line in a linked CAD survey, copying an existing pipe's size, material, service and OD, left unconnected |
 | `civil.cad_survey_regrade` | How one saved straight site pipe would be re-graded to its surveyed line in a linked CAD drawing: which end is held and the new fall |
 | `civil.cad_utility_revision` | Saved straight site pipes against one 3D line each in two linked CAD revisions: inverts, slope, shifts and end cover |
+| `civil.check_zoning` | Check a parcel's modeled building or massing option against its derived buildable footprint, height cap, lot coverage, and FAR |
 | `civil.clear_vision` | What stands in a clear-vision triangle at a corner, for a triangle, height band and basis the caller gives |
 | `civil.esc_summary` | Phased Erosion & Sediment Control (E&SC) BMP quantities, USDA soils summary, and inlet/perimeter checks |
 | `civil.export_landxml` | Export civil pipe networks, structures, grading TIN surfaces, and alignments to LandXML 1.2 XML |
@@ -36,14 +39,14 @@ What the add-ons let a script read with `ctx.read("<id>", input)`. A read never 
 | `civil.site_diagnostics` | Civil site CRS, terrain cover depth along runs, 3D utility crossings, and cross-service handoffs |
 | `civil.site_evidence_pins` | Capture exact native records for a site constraint review |
 | `civil.site_utilities` | Civil site utilities (water, fire main, sanitary, dry utilities): pipes, appurtenances, cover, separation, handoffs, and quantity takeoffs |
-| `civil.site_yield_study` | Work the most floor area and units a parcel's zoning envelope allows from stated controls |
+| `civil.site_yield_study` | Work the most floor area and units a parcel's zoning envelope allows from stated controls, unit mix and step-backs |
 | `civil.slope_tie_in` | Find where slopes from a graded edge meet a surface |
 | `civil.storm_hydraulics` | FHWA HEC-22 storm pipe capacity (Tc/IDF/CA) and HGL/EGL backwater results |
 | `civil.storm_network` | Civil storm network (follow the water: structures, catchments, pipes, runoff & findings) |
 | `civil.street_references` | Streets placed from a map extract: their paths, source, date, and whether the site has moved since |
 | `civil.terrain_wall_findings` | Terrain contact and design grade along a named wall face |
 | `civil.utility_ground_profile` | Ground, crown and invert at even stations along chosen straight pipes, from one grading surface |
-| `civil.zoning_envelope` | Derive a parcel's buildable footprint from a setback per edge, and check a drawn setback zone against it |
+| `civil.zoning_envelope` | Derive a parcel's buildable footprint and 3D envelope from per-edge setbacks and typed zoning controls |
 | `electrical.branch_wire` | Manual branch wire and proportional equipment ground for voltage drop |
 | `electrical.branch_wire_review` | Review branch wire sizes and voltage drop against project defaults |
 | `electrical.branch_wire_settings` | Read or plan project copper wire defaults by breaker and voltage drop target |
@@ -108,3 +111,4 @@ What the add-ons let a script read with `ctx.read("<id>", input)`. A read never 
 | `run_performance` | Duct velocity and friction |
 | `struct.load_path` | Structural: the gravity load path (beam reactions, column and footing loads, deflections, unsupported beam ends). A beam end bears on a column whose resolved top reaches its underside (directly or eccentrically against the column's side face, e.g. a spandrel on a column face), on a ledger beam's ledge (e.g. a double tee on an inverted-tee or L-beam ledge, transferring its reaction into the girder before the girder is solved), or on an explicitly named girder; a shared level alone is not enough. An end on a wood plate between two studs is shared between them by distance (startSupport or endSupport of kind plate, with each stud's share); the plate's bending is not checked, and problems names a phase in which nothing it can read carries the end. Forces are plain numbers in newtons and lengths in metres: units.in_(units.of('force', n, 'N'), 'lbf') gives pounds. Each beam's deflectionInputStatus says whether its deflections come from complete inputs (Modeled, Live incomplete, Live unavailable, Total unavailable, Unavailable). Footing load is null without a bearing column that carries a counted load. loadCounted false on a beam or column: no load was counted, so its zeros are not calculated results. |
 | `structural.load_criteria` | Structural: project-level gravity load criteria by model level, including explicit floor/roof classification, source, unset values, and whether the criteria are applied |
+| `structural.serviceability` | Structural: policy-driven beam serviceability deflection evaluation against firm/project lookup_table (struct.deflection_limits), design_limit, code_of_record.structural, and explicit member criteria. Never ships copyrighted tables and distinguishes unavailable_library, missing_table, and invalid_table. |

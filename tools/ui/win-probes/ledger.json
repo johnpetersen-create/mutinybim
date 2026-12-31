@@ -1,0 +1,116 @@
+{
+  "schemaVersion": "1.0.0",
+  "issueRef": "permitzip/mutinybim#3526",
+  "updatedAt": "2026-12-31T00:00:00Z",
+  "probes": [
+    {
+      "id": "W1",
+      "script": "probes/W1-environment.ps1",
+      "title": "OS build, PowerShell/.NET runtime, DPI awareness, display scaling, and UIA availability",
+      "readOnly": true
+    },
+    {
+      "id": "W2",
+      "script": "probes/W2-showcase-tree-census.ps1",
+      "title": "UIA tree census on a Showcase browser window and sheet",
+      "readOnly": true
+    },
+    {
+      "id": "W3",
+      "script": "probes/W3-offered-patterns.ps1",
+      "title": "Enumerated UIA control patterns advertised per control type on the Showcase window",
+      "readOnly": true
+    },
+    {
+      "id": "W4",
+      "script": "probes/W4-background-invoke-probe.ps1",
+      "title": "Read-only foreground/focus state and background pattern readiness without stealing focus",
+      "readOnly": true
+    },
+    {
+      "id": "W5",
+      "script": "probes/W5-elevation-check.ps1",
+      "title": "Current process integrity/elevation vs target window UIPI boundary",
+      "readOnly": true
+    }
+  ],
+  "rows": [
+    {
+      "id": "W1-1",
+      "probeId": "W1",
+      "question": "Is UIAutomationClient available out of the box in a standard Windows PowerShell desktop session without installing extra packages?",
+      "assumed": "Windows PowerShell / PowerShell 7 on Windows 10/11 loads UIAutomationClient and resolves AutomationElement.RootElement in under 500 ms.",
+      "observed": "Not yet measured on Windows; authored on macOS without fabricating a Windows capture.",
+      "environment": "pending Windows 11 desktop session (authored on macOS)",
+      "verdict": "deferred",
+      "captureRef": null,
+      "deferredReason": "Awaiting first execution of probes/W1-environment.ps1 on an interactive Windows desktop session."
+    },
+    {
+      "id": "W1-2",
+      "probeId": "W1",
+      "question": "How do system DPI and display scaling affect reported screen and work-area bounding rectangles?",
+      "assumed": "Non-100% DPI scaling (125%/150%) shifts logical vs physical coordinates unless the process queries DPI awareness consistently.",
+      "observed": "Not yet measured on Windows; authored on macOS without fabricating a Windows capture.",
+      "environment": "pending Windows 11 desktop session (authored on macOS)",
+      "verdict": "deferred",
+      "captureRef": null,
+      "deferredReason": "Awaiting first execution of probes/W1-environment.ps1 on a Windows display with recorded DPI scaling."
+    },
+    {
+      "id": "W2-1",
+      "probeId": "W2",
+      "question": "How long does Chromium/Edge take to expose the Showcase sheet UIA tree, and how deep and wide is the control view?",
+      "assumed": "A Showcase browser window exposes a web Document subtree with bounded depth (< 16) and completes a 2500-node ControlView walk within a few seconds.",
+      "observed": "Not yet measured on Windows; authored on macOS without fabricating a Windows capture.",
+      "environment": "pending Windows 11 desktop session running Showcase in Chromium/Edge",
+      "verdict": "deferred",
+      "captureRef": null,
+      "deferredReason": "Awaiting first execution of probes/W2-showcase-tree-census.ps1 against a live Showcase browser window on Windows."
+    },
+    {
+      "id": "W2-2",
+      "probeId": "W2",
+      "question": "What share of Showcase UIA controls report a non-empty Name vs AutomationId?",
+      "assumed": "Interactive bim-ui buttons, tabs, and inputs expose Name via accessible labels while AutomationId is sparse unless explicitly wired.",
+      "observed": "Not yet measured on Windows; authored on macOS without fabricating a Windows capture.",
+      "environment": "pending Windows 11 desktop session running Showcase in Chromium/Edge",
+      "verdict": "deferred",
+      "captureRef": null,
+      "deferredReason": "Awaiting first execution of probes/W2-showcase-tree-census.ps1 against a live Showcase browser window on Windows."
+    },
+    {
+      "id": "W3-1",
+      "probeId": "W3",
+      "question": "Which UIA patterns (InvokePattern, ValuePattern, SelectionItemPattern, ExpandCollapsePattern, ScrollPattern) are advertised per control type on Showcase?",
+      "assumed": "Browser-hosted buttons advertise InvokePattern, inputs advertise ValuePattern, tabs/options advertise SelectionItemPattern, and scrollable panes advertise ScrollPattern.",
+      "observed": "Not yet measured on Windows; authored on macOS without fabricating a Windows capture.",
+      "environment": "pending Windows 11 desktop session running Showcase in Chromium/Edge",
+      "verdict": "deferred",
+      "captureRef": null,
+      "deferredReason": "Awaiting first execution of probes/W3-offered-patterns.ps1 against a live Showcase browser window on Windows."
+    },
+    {
+      "id": "W4-1",
+      "probeId": "W4",
+      "question": "Do interactive controls on an unfocused/background Showcase window advertise Invoke/Toggle/SelectionItem/Value readiness while keeping foreground focus unchanged?",
+      "assumed": "Reading pattern availability and focus properties on an unfocused browser window succeeds without stealing foreground focus, while offscreen or occluded controls may report IsOffscreen=true.",
+      "observed": "Not yet measured on Windows; authored on macOS without fabricating a Windows capture.",
+      "environment": "pending Windows 11 desktop session with Showcase unfocused in background",
+      "verdict": "deferred",
+      "captureRef": null,
+      "deferredReason": "Awaiting first execution of probes/W4-background-invoke-probe.ps1 on Windows with Showcase behind another window."
+    },
+    {
+      "id": "W5-1",
+      "probeId": "W5",
+      "question": "Does a standard (Medium integrity) session cross a UIPI boundary against Showcase or an elevated desktop window, and what Win32 error is returned on token query?",
+      "assumed": "Standard browser windows share Medium integrity with the user session (no UIPI boundary), whereas elevated High-integrity windows reject cross-elevation input and may return ACCESS_DENIED on token queries.",
+      "observed": "Not yet measured on Windows; authored on macOS without fabricating a Windows capture.",
+      "environment": "pending Windows 11 desktop session (Medium integrity vs target window)",
+      "verdict": "deferred",
+      "captureRef": null,
+      "deferredReason": "Awaiting first execution of probes/W5-elevation-check.ps1 on Windows to record observed integrity SIDs and UIPI posture."
+    }
+  ]
+}

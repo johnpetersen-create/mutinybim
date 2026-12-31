@@ -80,7 +80,7 @@ import { serviceLinkName, translateThroughNetworks } from "./connections/model";
 import { catalogEntryName } from "./catalog/model";
 import { adoptPartStarterConnectionType } from "./load-points/adopt-starter";
 import { isKernelElementKind } from "./registry/element-kinds";
-import { isPartMount, mountCarrier, MAX_CURB_MM, PARTS_WALL_FACE_HOST_FEATURE, partHostSchema, partOnPartFrame, partsFollowingBeams, partsHostedOn, resolveMovedWallFacePart, linkedWallFrame, wallFaceFrame } from "./spatial";
+import { isPartMount, mountCarrier, MAX_CURB_MM, PARTS_WALL_END_HOST_FEATURE, PARTS_WALL_FACE_HOST_FEATURE, partHostSchema, partOnPartFrame, partsFollowingBeams, partsHostedOn, resolveMovedWallFacePart, linkedWallFrame, wallFaceFrame } from "./spatial";
 import { VALUES_BASIS_FEATURE } from "./basis/types";
 import { peersReadStoredFeature } from "./schema-version/registry";
 import { elementCoreWritable, peerReads } from "./elements/feature";
@@ -564,7 +564,7 @@ function placePart(model: ModelState, command: Extract<PartCommand, { type: "pla
   } else if (command.host?.kind === "wall_face") {
     const wall = reader.find(asElementId(command.host.elementId));
     if (wall?.kind !== "wall") refuse("element_not_found", `There is no wall ${command.host.elementId} to mount ${command.mark || "the part"} on`, [partId]);
-    const frame = wallFaceFrame(wall, command.host.stationMm, command.host.side, command.host.faceOffsetMm ?? 0);
+    const frame = wallFaceFrame(wall, command.host.stationMm, command.host.side, command.host.faceOffsetMm ?? 0, model.elements);
     position = frame.position;
     rotationDeg = frame.rotationDeg;
   }
@@ -688,6 +688,7 @@ function moveElements(model: ModelState, command: Extract<PartCommand, { type: "
   }
   const workingModel: ModelState = { ...model, elements: p.working };
   const wallFaceAllowed = peerReads(PARTS_WALL_FACE_HOST_FEATURE);
+  const wallEndAllowed = peerReads(PARTS_WALL_END_HOST_FEATURE);
   // A part and opening can slide together. Test the destination against
   // the moved hole regardless of the order in which they were selected.
   const openings = ids.filter(id => model.elements[id]?.kind === "opening");
@@ -706,6 +707,7 @@ function moveElements(model: ModelState, command: Extract<PartCommand, { type: "
           ? { position: rawPos, rotationDeg: el.rotationDeg, host: el.host, changed: false, refusal: undefined }
           : resolveMovedWallFacePart(workingModel, el, rawPos, {
               wallFaceAllowed,
+              wallEndAllowed,
               heightMm: offsetMm,
               baseElements: model.elements,
               overlayWallIds: movingWallIds,
@@ -1641,7 +1643,7 @@ function placePlannedPart(model: ModelState, command: Extract<PartCommand, { typ
   } else if (command.host?.kind === "wall_face") {
     const wall = reader.find(asElementId(command.host.elementId));
     if (wall?.kind !== "wall") refuse("element_not_found", `There is no wall ${command.host.elementId} to mount ${part.mark || "the part"} on`, [part.id]);
-    const frame = wallFaceFrame(wall, command.host.stationMm, command.host.side, command.host.faceOffsetMm ?? 0);
+    const frame = wallFaceFrame(wall, command.host.stationMm, command.host.side, command.host.faceOffsetMm ?? 0, model.elements);
     position = frame.position;
     rotationDeg = frame.rotationDeg;
   }

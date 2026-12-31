@@ -4,7 +4,7 @@ import { DEFAULT_DETAIL_SCALE, type DrawingItem } from "../documents";
 import { documentIndex } from "../commands/views";
 import { viewCrop } from "../crop";
 import { detailItemBounds } from "../annotation/detailing";
-import { boxToPaper, noteCornersInModel, noteDrawing, textBlockCorners, type TextBlock } from "../annotation/text-note";
+import { boxToPaper, noteAlignColumnFor, noteAlignGroupColumns, noteCornersInModel, noteDrawing, textBlockCorners, type TextBlock } from "../annotation/text-note";
 import { dimensionPoints } from "../annotation/annotations";
 import { noteIn2dView, noteReferenceProblems } from "../annotation/anchor-resolution";
 import type { ModelState, Vec2, ViewElement } from "../types";
@@ -77,10 +77,10 @@ function mergeBounds(acc: Box2 | null, pts: readonly Vec2[]): Box2 | null {
   return out;
 }
 
-function itemModelBounds(model: ModelState, view: ViewElement, item: DrawingItem): Box2 | null {
+function itemModelBounds(model: ModelState, view: ViewElement, item: DrawingItem, alignColumns?: ReadonlyMap<string, number>): Box2 | null {
   const scale = view.props?.scale ?? DEFAULT_DETAIL_SCALE;
   if (item.shape === "text") {
-    return mergeBounds(null, noteCornersInModel(item, scale, unitSystemOf(model)));
+    return mergeBounds(null, noteCornersInModel(item, scale, unitSystemOf(model), noteAlignColumnFor(item, alignColumns)));
   }
   const detailBox = detailItemBounds(item, (p) => p, unitSystemOf(model));
   if (detailBox) return detailBox;
@@ -98,10 +98,11 @@ export function detailContentBounds(model: ModelState, viewId: string): Box2 | n
   const view = model.elements[viewId];
   if (!view || view.kind !== "view" || view.deleted) return null;
   const items = documentIndex(model).itemsByOwner.get(view.id) ?? [];
+  const alignColumns = noteAlignGroupColumns(items, view.id, unitSystemOf(model));
   let acc: Box2 | null = null;
   for (const item of items) {
     if (item.deleted) continue;
-    const b = itemModelBounds(model, view, item);
+    const b = itemModelBounds(model, view, item, alignColumns);
     if (b) acc = mergeBounds(acc, [b.min, b.max]);
   }
   return acc;
@@ -243,11 +244,13 @@ export function checkDetailView(model: ModelState, viewId: string): DetailCheckR
   let noteCount = 0;
   let dimensionCount = 0;
 
+  const units = unitSystemOf(model);
+  const alignColumns = noteAlignGroupColumns(items, view.id, units);
   for (const item of items) {
     if (item.shape === "text") {
       noteCount += 1;
       if (noteReferenceProblems(model, view, item).length > 0) unresolvedNoteLeaders.push(item.id);
-      const drawn = noteDrawing(noteIn2dView(model, view, item), toPaper, undefined, unitSystemOf(model), undefined, undefined, graphicsProfileOf(model, view) !== null);
+      const drawn = noteDrawing(noteIn2dView(model, view, item), toPaper, undefined, units, undefined, undefined, graphicsProfileOf(model, view) !== null, noteAlignColumnFor(item, alignColumns));
       if (drawn) {
         for (const [s, e] of drawn.leader) {
           leaderKeys.add(segKey(s, e));

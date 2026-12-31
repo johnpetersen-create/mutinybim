@@ -8,6 +8,7 @@
  * are listed; the live schedule template prints the same rows.
  */
 import {
+  ALLOWANCE_NOT_SELECTED,
   DEFAULT_SETTINGS,
   type Revision,
   billOfMaterials,
@@ -17,6 +18,7 @@ import {
   LEAD_TIME_WEEKS_PARAM,
   leadTimeProblem,
   withLeadTime,
+  withProductSelection,
   type BimElement,
   type PartTypeDefinition,
 } from "../src";
@@ -148,5 +150,39 @@ describe("billOfMaterials (#2285)", () => {
     // No threshold: no LONG LEAD column.
     expect(billOfMaterialsScheduleDefinition().columns.some((c) => c.id === "long_lead")).toBe(false);
     expect(() => billOfMaterialsScheduleDefinition({ longLeadOverWeeks: -1 })).toThrow(/0 or more/);
+  });
+
+  it("distinguishes explicit allowance items from generic and selected items without fabricating a vendor", () => {
+    const allowanceFan = withProductSelection(FAN, { state: "allowance" });
+    const elements = model();
+    elements["t.fan"] = typeEl("t.fan", allowanceFan);
+    const bill = billOfMaterials(elements);
+    const fan = bill.rows.find((r) => r.typeId === "t.fan")!;
+    expect(fan).toMatchObject({
+      selected: false,
+      selectionState: "allowance",
+      manufacturer: null,
+      model: null,
+      product: ALLOWANCE_NOT_SELECTED,
+    });
+    expect(bill.allowances).toEqual(["t.fan"]);
+    expect(bill.notSelected).toEqual(["t.fan"]);
+    const board = bill.rows.find((r) => r.typeId === "t.board")!;
+    expect(board.selectionState).toBe("selected");
+
+    // Live schedule prints "Allowance, not selected" alongside selected manufacturers.
+    const state = { elements, connections: [], modelId: "bill-allowance", revision: 1 as Revision, settings: DEFAULT_SETTINGS };
+    const grid = openScheduleWithFallback(state, billOfMaterialsScheduleDefinition(), { viewId: "v", revision: state.revision }).rows();
+    const product = grid.values.get("product");
+    expect(product?.type === "text" && [...product.values]).toEqual([ALLOWANCE_NOT_SELECTED, "Example Electric"]);
+
+    // Refuses marking a type with a manufacturer as an allowance, and clears cleanly back to generic.
+    expect(() => withProductSelection(BOARD, { state: "allowance" })).toThrow(/no selected manufacturer/);
+    expect(() => withProductSelection(FAN, { state: "bogus" as never })).toThrow(/allowance.*generic/);
+    const cleared = withProductSelection(allowanceFan, { state: "generic" });
+    elements["t.fan"] = typeEl("t.fan", cleared);
+    const afterClear = billOfMaterials(elements);
+    expect(afterClear.rows.find((r) => r.typeId === "t.fan")).toMatchObject({ selectionState: "generic", product: GENERIC_NOT_SELECTED });
+    expect(afterClear.allowances).toEqual([]);
   });
 });

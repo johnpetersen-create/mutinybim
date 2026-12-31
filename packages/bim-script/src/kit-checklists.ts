@@ -1,29 +1,58 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
   checklist,
+  checklistKeysProblem,
+  checklistRollup,
+  checklistRollupOptionsProblem,
   checklistScheduleDefinition,
   checklistTemplateProblem,
-  checklistKeysProblem,
   type Checklist,
+  type ChecklistRollup,
+  type ChecklistRollupOptions,
   type ChecklistTemplate,
 } from "@permitzip/bim-kernel";
+import {
+  CHECKLIST_ROLLUP_SHEET_ID,
+  checklistRollupInputFromOptions,
+  checklistRollupSheetOptions,
+} from "@permitzip/bim-kernel/calc-sheets";
 import { ScriptRunError, type ScriptContext } from "./context";
+import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import { ScriptReadError, sliceHoldsAll } from "./slice";
 import { onCompleteWorking, onWorking, sliceOf } from "./working";
 
 /**
- * Inspection and quality checklists read from the model (#2286), as a read
- * and as a live schedule. A template names what to look at (element classes,
- * optionally families, levels, construction stages and grid locations) and
- * the checks in plain words. The read
- * gives one row per matching element per check, with the element's tag,
- * level, room and the sheet that locates it; the schedule prints the same
- * elements with a box per check to tick on paper or a tablet. Nothing is
- * stored but the schedule's definition, so both follow every edit.
+ * Inspection and quality checklists read from the model (#2286), as a read,
+ * as a live schedule, and as a per-level and per-stage rollup (feeding #2291).
+ * A template names what to look at (element classes, optionally families,
+ * levels, construction stages and grid locations) and the checks in plain
+ * words. The read gives one row per matching element per check, with the
+ * element's tag, level, room, stage, grid location, installed status and the
+ * sheet that locates it; the schedule prints the same elements with a box per
+ * check to tick on paper or a tablet; the rollup summarizes elements, checks,
+ * and installed/inspected counts overall, by level, by stage, and by level ×
+ * stage. Nothing is stored but the schedule's or block's definition, so all
+ * follow every edit.
  */
 
 /** `documents.checklistSchedule` input: the template, plus an optional view id. */
 export type ChecklistScheduleInput = ChecklistTemplate & { readonly id?: string };
+
+/** `documents.checklistRollupBlock` input: the template and an optional status cutoff day (YYYY-MM-DD). */
+export interface ChecklistRollupBlockSpec {
+  readonly template: ChecklistTemplate;
+  /** Optional day (YYYY-MM-DD) to read installed/inspected status as of. Omitted counts every recorded step. */
+  readonly on?: string;
+}
+
+/** A live rollup block for `documents.placeCalcBlock`. */
+export interface ChecklistRollupBlock {
+  readonly template: string;
+  readonly options: Readonly<Record<string, string>>;
+}
+
+const ROLLUP_OPTIONS = knownOptionKeys<ChecklistRollupOptions>({ on: true });
+const ROLLUP_BLOCK_OPTIONS = knownOptionKeys<ChecklistRollupBlockSpec>({ template: true, on: true });
 
 function checked(helper: string, template: unknown, model: Parameters<typeof checklistTemplateProblem>[1]): ChecklistTemplate {
   const problem = checklistTemplateProblem(template, model);
@@ -38,7 +67,13 @@ function checked(helper: string, template: unknown, model: Parameters<typeof che
  * no level or zone filter.
  */
 export function checklistRead(ctx: ScriptContext, template: ChecklistTemplate): Checklist {
-  return onCompleteWorking(ctx, "documents.checklist", (model) => checklist(model.elements, checked("documents.checklist", template, model.elements)),
+  const helper = "documents.checklist";
+  if (template === null || typeof template !== "object" || Array.isArray(template)) {
+    throw new ScriptRunError(`${helper}: give the checklist as { name, filter, items }.`);
+  }
+  const keysProblem = checklistKeysProblem(template);
+  if (keysProblem) throw new ScriptRunError(`${helper}: ${keysProblem}.`);
+  return onCompleteWorking(ctx, helper, (model) => checklist(model.elements, checked(helper, template, model.elements)),
     "documents.checklist reads every element the template could take, the rooms and the sheets: set reads: { all: true } and run the script again.");
 }
 
@@ -67,4 +102,67 @@ export function checklistSchedule(ctx: ScriptContext, input: ChecklistScheduleIn
   return viewId;
 }
 
-export type { Checklist, ChecklistElement, ChecklistFilter, ChecklistProblem, ChecklistRow, ChecklistTemplate, ShownOnSheet } from "@permitzip/bim-kernel";
+/**
+ * `documents.checklistRollup`: summarize a checklist template's elements,
+ * checks, and recorded installed/inspected counts overall, by level, by
+ * construction stage, and by level × stage (optionally as of `options.on`,
+ * YYYY-MM-DD). Needs `reads: { all: true }`.
+ */
+export function checklistRollupRead(ctx: ScriptContext, template: ChecklistTemplate, options: ChecklistRollupOptions = {}): ChecklistRollup {
+  const helper = "documents.checklistRollup";
+  if (options === null || typeof options !== "object" || Array.isArray(options)) {
+    throw new ScriptRunError(`${helper}: give options as { on? }.`);
+  }
+  assertKnownOptions(options, ROLLUP_OPTIONS, helper);
+  const optProblem = checklistRollupOptionsProblem(options);
+  if (optProblem) throw new ScriptRunError(`${helper}: ${optProblem}.`);
+  if (template === null || typeof template !== "object" || Array.isArray(template)) {
+    throw new ScriptRunError(`${helper}: give the checklist as { name, filter, items }.`);
+  }
+  const keysProblem = checklistKeysProblem(template);
+  if (keysProblem) throw new ScriptRunError(`${helper}: ${keysProblem}.`);
+  return onCompleteWorking(
+    ctx,
+    helper,
+    (model) => checklistRollup(model.elements, checked(helper, template, model.elements), options),
+    "documents.checklistRollup reads every element the template could take, their levels, stages and installed status: set reads: { all: true } and run the script again.",
+  );
+}
+
+/**
+ * `documents.checklistRollupBlock`: a live per-level and per-stage rollup
+ * block for `documents.placeCalcBlock`, storing only the template (and
+ * optional `on` day) and reading the model each time the sheet draws.
+ */
+export function checklistRollupBlock(spec: ChecklistRollupBlockSpec): ChecklistRollupBlock {
+  const helper = "documents.checklistRollupBlock";
+  if (spec === null || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new ScriptRunError(`${helper}({ template, on? }) takes a checklist template and an optional YYYY-MM-DD day.`);
+  }
+  assertKnownOptions(spec, ROLLUP_BLOCK_OPTIONS, helper);
+  let options: Readonly<Record<string, string>>;
+  try {
+    options = checklistRollupSheetOptions({ template: spec.template, ...(spec.on !== undefined ? { on: spec.on } : {}) });
+  } catch (e) {
+    throw new ScriptRunError(`${helper}: ${e instanceof Error ? e.message : String(e)}.`);
+  }
+  const back = checklistRollupInputFromOptions(options);
+  if ("refused" in back) throw new ScriptRunError(`${helper}: ${back.refused}`);
+  return { template: CHECKLIST_ROLLUP_SHEET_ID, options };
+}
+
+export type {
+  Checklist,
+  ChecklistElement,
+  ChecklistFilter,
+  ChecklistLevelRollup,
+  ChecklistLevelStageRollup,
+  ChecklistProblem,
+  ChecklistRollup,
+  ChecklistRollupCounts,
+  ChecklistRollupOptions,
+  ChecklistRow,
+  ChecklistStageRollup,
+  ChecklistTemplate,
+  ShownOnSheet,
+} from "@permitzip/bim-kernel";

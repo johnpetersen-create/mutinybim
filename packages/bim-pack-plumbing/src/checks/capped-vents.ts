@@ -1,4 +1,5 @@
 import { nominalInOf, resolveConnectors, serviceOf, type BimElement, type ElementId, type PartInstance, type PortRef, type RunSegment } from "@permitzip/bim-kernel";
+import { drainageRoleOf } from "../drainage/read";
 import { ventPipeIndex } from "./vent-pipe-index";
 import {
   isDrainSegment,
@@ -195,6 +196,12 @@ function stackAir(els: Elements, drainId: string, known: Map<string, StackAir>):
   return answer;
 }
 
+/** Where a drain leaves the building, at a sewer connection or another point of connection: sewage goes out there, and no vent air comes in. */
+function isDrainEnd(els: Elements, part: PartInstance): boolean {
+  const role = drainageRoleOf(els, part);
+  return role === "sewer_connection" || role === "drain_outfall";
+}
+
 /** Collects the stack's vents in `vents`. True: air may reach it some other way, and the walk stops there. */
 function readStackAir(els: Elements, stackIds: ReadonlySet<string>, top: number, footZ: number, vents: Set<string>): boolean {
   const pipes = ventPipeIndex(els);
@@ -206,9 +213,9 @@ function readStackAir(els: Elements, stackIds: ReadonlySet<string>, top: number,
     const el = els[hash >= 0 ? id.slice(0, hash) : id];
     let next: readonly string[];
     if (el?.kind === "part") {
-      // A cleanout or a valve in the pipe is walked through. Any other part but a fixture may be an outlet.
+      // A cleanout or a valve in the pipe is walked through. Any other part may be an outlet to the air, but a fixture or the drain's own end is none.
       next = throughInlineDrainPart(els, id);
-      if (next.length === 0 && !isPlumbingFixturePart(els, el)) return true;
+      if (next.length === 0 && !isPlumbingFixturePart(els, el) && !isDrainEnd(els, el)) return true;
     } else if (el?.kind === "run_segment" || el?.kind === "run_fitting") {
       const kind = pipes.kindOfSystem(el.systemId);
       if (kind === "vent") {

@@ -4,12 +4,16 @@ import { relativeLuminance } from "./materials/luminance";
 import { isOpenToStructure } from "./ceilings/read";
 import type { Ceiling } from "./ceilings/types";
 import { elementTypeOf } from "./elements/types";
+import { readSuffixedValue } from "./elements/suffix-value";
 import { findLevelByName } from "./levels";
-import { parseHexColor, resolveElementMaterial, type MaterialDef } from "./materials";
+import { glazingMaterialOf, materialIn, parseHexColor, resolveElementMaterial, type MaterialDef } from "./materials";
 import { registerRevisionCarry } from "./revision-carry";
 import { elementsOfKind } from "./store";
 import { openingSillMm, PLAIN_OPENING_TYPES } from "./hosting/rows";
-import type { BimElement, Column, Level, ModelState, Opening, Slab, Vec2, Wall } from "./types";
+import { inspectPlanRings } from "./placement/plan-rings";
+import { isRoofSlab, surfaceFaceRow, type FacePair } from "./surfaces/faces";
+import { RoofHoles } from "./surfaces/roof-holes";
+import type { BimElement, Column, Level, ModelState, Opening, PartInstance, Slab, Vec2, Wall } from "./types";
 
 /**
  * Shared, revision-carried 3D spatial occlusion, visibility-culling, and
@@ -35,11 +39,13 @@ const MAX_DENSE_CELLS = 262_144; // 512 x 512 cells (~1 km x 1 km) before fallin
 const EPS = 1e-4;
 
 export interface SpatialWallOpeningCutout {
+  readonly openingId?: string;
+  readonly openingType?: string;
   readonly s0: number;
   readonly s1: number;
   readonly z0: number;
   readonly z1: number;
-  /** Visible light transmittance across the opening (`1.0` = cased opening, `~0.78` = window glass). */
+  /** Visible light transmittance across the opening (`1.0` = open doorway / cased opening, `~0.78` = window glass). */
   readonly transmittance: number;
 }
 
@@ -77,6 +83,17 @@ export interface SpatialColumnOccluder {
   readonly zMax: number;
 }
 
+export interface SpatialSlabPlane {
+  /** Mid-plane height equation: `z(x, y) = c + gx * x + gy * y` (mm). */
+  readonly c: number;
+  readonly gx: number;
+  readonly gy: number;
+  /** Unit upward surface normal `(-gx, -gy, 1) / hypot(gx, gy, 1)`. */
+  readonly nx: number;
+  readonly ny: number;
+  readonly nz: number;
+}
+
 export interface SpatialSlabOccluder {
   readonly id: string;
   readonly zBottom: number;
@@ -87,13 +104,25 @@ export interface SpatialSlabOccluder {
   readonly maxY: number;
   readonly outline: readonly Vec2[];
   readonly holes: readonly (readonly Vec2[])[];
+  /** Optional per-hole visible light transmittance matching `holes[i]` (defaults to 1.0 when absent). */
+  readonly holeTransmittances?: readonly number[];
+  /** Visible light transmittance of the surface itself (`0` = opaque, `(0, 1]` = glazed roof/surface). */
+  readonly transmittance?: number;
+  /** Exact 3D sloped plane equation and unit upward normal when pitched/sloped. */
+  readonly plane?: SpatialSlabPlane;
   /** True for ceiling assemblies (checked when `includeCeilings` is true, e.g. sky/daylight rays). */
   readonly isCeiling?: boolean;
+  /** True for roof elements and roof slabs. */
+  readonly isRoof?: boolean;
+  /** True for overhead pitched/sloped cover surfaces above a deck (checked when `includeCeilings` is true so upward sky rays hit them without slicing through interior point-to-point rays). */
+  readonly isRoofSurface?: boolean;
 }
 
 export interface SpatialRayOptions {
   /** Include ceiling planes as occluders (default `false` for interior point rays; `true` for sky/daylight rays). */
   readonly includeCeilings?: boolean;
+  /** Treat roof openings/holes as opaque during coarse sky-dome rays when integrated separately by analytic aperture sampling. */
+  readonly opaqueRoofHoles?: boolean;
 }
 
 export interface SpatialOcclusionIndex {
@@ -449,19 +478,7 @@ function resolveElementBaseZ(
   return 0;
 }
 
-/** A value under a key, or under any add-on's key ending in it. */
-export function readSuffixedValue(
-  values: Readonly<Record<string, unknown>> | undefined,
-  suffix: string,
-): unknown {
-  if (!values) return undefined;
-  if (suffix in values) return values[suffix];
-  const dotSuffix = `.${suffix}`;
-  for (const k of Object.keys(values)) {
-    if (k.endsWith(dotSuffix)) return values[k];
-  }
-  return undefined;
-}
+export { readSuffixedValue };
 
 function wallVisibleTransmittance(model: Pick<ModelState, "elements">, wall: Wall): number {
   const mat = resolveElementMaterial(model, wall);
@@ -480,15 +497,205 @@ function wallVisibleTransmittance(model: Pick<ModelState, "elements">, wall: Wal
   return 0;
 }
 
-function openingVisibleTransmittance(model: Pick<ModelState, "elements">, opening: Opening): number {
+/** Explicit visible light transmittance read from an element, its element type, or a part type's values. */
+export type ExplicitTransmittanceResult =
+  | { readonly status: "valid"; readonly value: number }
+  | { readonly status: "invalid"; readonly raw: unknown }
+  | { readonly status: "absent" };
+
+const VLT_SUFFIXES = ["glazing_visible_transmittance", "visible_transmittance", "visibleTransmittance", "vlt"] as const;
+
+function readExplicitVltFromRecord(values: Readonly<Record<string, unknown>> | undefined): unknown {
+  if (!values) return undefined;
+  for (const suffix of VLT_SUFFIXES) {
+    const v = readSuffixedValue(values, suffix);
+    if (v !== undefined && v !== null) return v;
+  }
+  return undefined;
+}
+
+/**
+ * Read an authored visible light transmittance fraction `[0, 1]` from an element's
+ * values, its element type, or (for parts) its part type `typeValues`.
+ * Returns `"invalid"` when a value is authored but outside `[0, 1]` or non-numeric.
+ */
+export function explicitVisibleTransmittance(
+  elements: Readonly<Record<string, BimElement>>,
+  el: BimElement,
+): ExplicitTransmittanceResult {
+  const directValues = (el as { readonly values?: Readonly<Record<string, unknown>> }).values;
+  let raw = readExplicitVltFromRecord(directValues);
+  if (raw === undefined) {
+    const elType = elementTypeOf(elements, el);
+    raw = readExplicitVltFromRecord(elType?.values);
+  }
+  if (raw === undefined && el.kind === "part") {
+    const pt = elements[el.typeId];
+    if (pt?.kind === "part_type") {
+      raw = readExplicitVltFromRecord(pt.definition.typeValues);
+    }
+  }
+  if (raw === undefined) return { status: "absent" };
+  if (typeof raw === "number" && Number.isFinite(raw) && raw >= 0 && raw <= 1) {
+    return { status: "valid", value: Math.round(raw * 1000) / 1000 };
+  }
+  return { status: "invalid", raw };
+}
+
+/** Resolve visible light transmittance for a placed part (explicit VLT, glazing material, or glazed solid). Returns `null` when an explicit VLT is invalid. */
+export function resolvePartVisibleTransmittance(
+  model: Pick<ModelState, "elements">,
+  part: PartInstance,
+): number | null {
+  const explicit = explicitVisibleTransmittance(model.elements, part);
+  if (explicit.status === "valid") return explicit.value;
+  if (explicit.status === "invalid") return null;
+  const gMat = glazingMaterialOf(model.elements, part);
+  if (gMat) {
+    const t = materialVisibleTransmittance(gMat);
+    if (t > 0) return t;
+  }
+  const mat = resolveElementMaterial(model, part);
+  if (mat && isGlazingMaterial(mat)) {
+    const t = materialVisibleTransmittance(mat);
+    if (t > 0) return t;
+  }
+  const pt = model.elements[part.typeId];
+  if (pt?.kind === "part_type") {
+    for (const solid of pt.definition.geometry) {
+      if (!solid.material) continue;
+      const sm = materialIn(model.elements, solid.material);
+      if (sm && isGlazingMaterial(sm)) {
+        const t = materialVisibleTransmittance(sm);
+        if (t > 0) return t;
+      }
+    }
+  }
+  return 0;
+}
+
+/** True when an opening is a plain pass-through or a door explicitly marked open. */
+export function isOpenDoorwayOpening(elements: Readonly<Record<string, BimElement>>, opening: Opening): boolean {
   const t = String(opening.openingType).toLowerCase();
-  if (PLAIN_OPENING_TYPES.includes(t)) return 1.0;
+  if (PLAIN_OPENING_TYPES.includes(t)) return true;
+  if (t !== "door") return false;
+  const vals = opening.values;
+  const typeVals = elementTypeOf(elements, opening)?.values;
+  for (const key of ["opening.open", "door.open", "door_open", "is_open"] as const) {
+    const direct = readSuffixedValue(vals, key);
+    if (direct === true) return true;
+    if (direct === false) return false;
+    const inherited = readSuffixedValue(typeVals, key);
+    if (inherited === true) return true;
+    if (inherited === false) return false;
+  }
+  return false;
+}
+
+/** Fit an affine 3D mid-plane `z(x, y) = c + gx * x + gy * y` and unit upward normal for a planar facet polygon. Returns `null` when unreadable, `undefined` when flat. */
+export function fitSurfacePlane(
+  outline: readonly Vec2[],
+  faceAt: (p: Vec2) => FacePair | null,
+): { readonly plane?: SpatialSlabPlane; readonly zBottom: number; readonly zTop: number } | null {
+  if (outline.length < 3) return null;
+  const faces: { readonly p: Vec2; readonly f: FacePair }[] = [];
+  let zBottom = Infinity;
+  let zTop = -Infinity;
+  for (const p of outline) {
+    const f = faceAt(p);
+    if (!f || !Number.isFinite(f.top) || !Number.isFinite(f.underside)) return null;
+    faces.push({ p, f });
+    if (f.underside < zBottom) zBottom = f.underside;
+    if (f.top > zTop) zTop = f.top;
+  }
+  if (!Number.isFinite(zBottom) || !Number.isFinite(zTop)) return null;
+
+  // Pick 3 points with largest triangle area for numerically stable plane fit.
+  const [a, bInit, cInit] = faces;
+  if (!a || !bInit || !cInit) return null;
+  let b = bInit;
+  let maxDistSq = -1;
+  for (let i = 1; i < faces.length; i++) {
+    const cand = faces[i];
+    if (!cand) continue;
+    const d2 = (cand.p.x - a.p.x) ** 2 + (cand.p.y - a.p.y) ** 2;
+    if (d2 > maxDistSq) {
+      maxDistSq = d2;
+      b = cand;
+    }
+  }
+  let cPt = cInit;
+  let maxCross = -1;
+  const abx = b.p.x - a.p.x;
+  const aby = b.p.y - a.p.y;
+  for (let i = 1; i < faces.length; i++) {
+    const cand = faces[i];
+    if (!cand) continue;
+    const cross = Math.abs(abx * (cand.p.y - a.p.y) - aby * (cand.p.x - a.p.x));
+    if (cross > maxCross) {
+      maxCross = cross;
+      cPt = cand;
+    }
+  }
+  if (maxCross < 1e-3) return { zBottom, zTop };
+
+  const x1 = b.p.x - a.p.x;
+  const y1 = b.p.y - a.p.y;
+  const z1 = (b.f.top + b.f.underside) * 0.5 - (a.f.top + a.f.underside) * 0.5;
+  const x2 = cPt.p.x - a.p.x;
+  const y2 = cPt.p.y - a.p.y;
+  const z2 = (cPt.f.top + cPt.f.underside) * 0.5 - (a.f.top + a.f.underside) * 0.5;
+  const det = x1 * y2 - x2 * y1;
+  if (Math.abs(det) < 1e-6) return { zBottom, zTop };
+
+  const gx = (z1 * y2 - z2 * y1) / det;
+  const gy = (x1 * z2 - x2 * z1) / det;
+  if (!Number.isFinite(gx) || !Number.isFinite(gy)) return null;
+  if (Math.hypot(gx, gy) <= 1e-6) return { zBottom, zTop };
+
+  const za = (a.f.top + a.f.underside) * 0.5;
+  const c = za - gx * a.p.x - gy * a.p.y;
+  const invLen = 1 / Math.hypot(gx, gy, 1);
+  return {
+    plane: { c, gx, gy, nx: -gx * invLen, ny: -gy * invLen, nz: invLen },
+    zBottom,
+    zTop,
+  };
+}
+
+/** Schlick Fresnel angular glazing factor in `[0, 1]` for normal-incidence glazing transmittance. */
+export function glazingAngularFactor(cosInc: number): number {
+  const c = Math.max(0, Math.min(1, cosInc));
+  const m = 1 - c;
+  return 1 - m * m * m * m * m;
+}
+
+function openingVisibleTransmittance(model: Pick<ModelState, "elements">, opening: Opening): number {
+  if (isOpenDoorwayOpening(model.elements, opening)) return 1.0;
+  const t = String(opening.openingType).toLowerCase();
+  const explicit = explicitVisibleTransmittance(model.elements, opening);
   if (t === "window" || t === "skylight") {
-    const mat = resolveElementMaterial(model, opening);
+    if (explicit.status === "valid") return explicit.value;
+    const mat = glazingMaterialOf(model.elements, opening) ?? resolveElementMaterial(model, opening);
     const mt = materialVisibleTransmittance(mat);
     return mt > 0 ? mt : 0.78;
   }
-  const mat = resolveElementMaterial(model, opening);
+  if (t === "door") {
+    const glazedLeafDirect = readSuffixedValue(opening.values, "glazed_leaf");
+    const glazedLeaf =
+      glazedLeafDirect !== undefined ? glazedLeafDirect : readSuffixedValue(elementTypeOf(model.elements, opening)?.values, "glazed_leaf");
+    if (glazedLeaf === false) return 0;
+    const gMat = glazingMaterialOf(model.elements, opening);
+    const rMat = resolveElementMaterial(model, opening);
+    const isGlazed = glazedLeaf === true || gMat !== null || (rMat !== null && isGlazingMaterial(rMat));
+    if (!isGlazed && explicit.status === "valid" && explicit.value > 0) return explicit.value;
+    if (!isGlazed) return 0;
+    if (explicit.status === "valid") return explicit.value;
+    const mat = gMat ?? rMat;
+    return (mat && isGlazingMaterial(mat) ? materialVisibleTransmittance(mat) : 0) || 0.72;
+  }
+  if (explicit.status === "valid" && explicit.value > 0) return explicit.value;
+  const mat = glazingMaterialOf(model.elements, opening) ?? resolveElementMaterial(model, opening);
   if (mat && isGlazingMaterial(mat)) return materialVisibleTransmittance(mat) || 0.72;
   return 0;
 }
@@ -573,8 +780,14 @@ export function affectsSpatialOcclusion(el: BimElement | undefined): boolean {
 registerRevisionCarry("spatial.occlusion", (from, to, changedIds) => {
   const prev = SPATIAL_OCCLUSION_CACHE.get(from);
   if (!prev) return;
+  const hasRoofHoles = prev.slabs.some((s) => s.isRoof && s.holes.length > 0);
   for (const id of changedIds) {
-    if (affectsSpatialOcclusion(from[id]) || affectsSpatialOcclusion(to[id])) {
+    const a = from[id];
+    const b = to[id];
+    if (affectsSpatialOcclusion(a) || affectsSpatialOcclusion(b)) {
+      return;
+    }
+    if (hasRoofHoles && (a?.kind === "part" || b?.kind === "part" || a?.kind === "run_segment" || b?.kind === "run_segment")) {
       return;
     }
   }
@@ -597,6 +810,8 @@ function buildSpatialOcclusionIndex(model: Pick<ModelState, "elements">): Spatia
     const sillMm = openingSillMm(op, elements);
     const halfW = op.width * 0.5;
     const cutout: SpatialWallOpeningCutout = {
+      openingId: op.id,
+      openingType: String(op.openingType).toLowerCase(),
       s0: op.offset - halfW,
       s1: op.offset + halfW,
       z0: baseZ + sillMm,
@@ -681,12 +896,54 @@ function buildSpatialOcclusionIndex(model: Pick<ModelState, "elements">): Spatia
     (c) => c.maxY,
   );
 
-  // 4. Floor slabs, ceilings, and roofs
+  // 4. Floor slabs, ceilings, and roofs (flat and sloped, with openings & glazing transmittance)
   const slabs: SpatialSlabOccluder[] = [];
+  const roofHolesReader = new RoofHoles(model as ModelState);
+
+  function elementSurfaceTransmittance(el: BimElement): number {
+    const explicit = explicitVisibleTransmittance(elements, el);
+    if (explicit.status === "valid") return explicit.value;
+    const gMat = glazingMaterialOf(elements, el);
+    if (gMat) {
+      const t = materialVisibleTransmittance(gMat);
+      if (t > 0) return t;
+    }
+    const mat = resolveElementMaterial(model, el);
+    if (mat && isGlazingMaterial(mat)) {
+      const t = materialVisibleTransmittance(mat);
+      if (t > 0) return t;
+    }
+    return 0;
+  }
+
+  function resolveHoleTransmittance(hostId: string, holeRing: readonly Vec2[]): number {
+    const hostHoles = roofHolesReader.over(holeRing, -1e9).filter((h) => h.hostId === hostId);
+    const matched = hostHoles.find((h) => h.ring === holeRing) ?? hostHoles[0];
+    if (!matched) return 1.0;
+    const fills = roofHolesReader.fillsOf(matched);
+    if (fills.length === 0) return 1.0;
+    let bestT = 0;
+    for (const fill of fills) {
+      if (fill.kind === "run") return 0;
+      const part = elements[fill.elementId];
+      if (!part || part.kind !== "part") continue;
+      const t = resolvePartVisibleTransmittance(model, part);
+      if (t === null) return 0;
+      if (t > bestT) bestT = t;
+    }
+    return bestT;
+  }
+
   for (const slab of elementsOfKind(elements, "slab") as Iterable<Slab>) {
     if (!isBuildingSurfaceSlab(slab)) continue;
-    const zTop = resolveElementBaseZ(slab, levels, sortedLevels);
-    const zBottom = zTop - Math.max(50, slab.thickness);
+    const slabIsRoof = isRoofSlab(elements, slab);
+    const slabRow = surfaceFaceRow("slab");
+    const fitted =
+      slabRow && slab.placement?.kind === "area" && slab.placement.slope
+        ? fitSurfacePlane(slab.outline, (p) => slabRow.faceAt(slab, elements, p))
+        : null;
+    const zTop = fitted ? fitted.zTop : resolveElementBaseZ(slab, levels, sortedLevels);
+    const zBottom = fitted ? fitted.zBottom : zTop - Math.max(50, slab.thickness);
     let minX = Infinity;
     let maxX = -Infinity;
     let minY = Infinity;
@@ -699,7 +956,24 @@ function buildSpatialOcclusionIndex(model: Pick<ModelState, "elements">): Spatia
     }
     const holes: readonly (readonly Vec2[])[] =
       slab.placement && slab.placement.kind === "area" && slab.placement.holes ? slab.placement.holes : [];
-    slabs.push({ id: slab.id, zBottom, zTop, minX, maxX, minY, maxY, outline: slab.outline, holes });
+    const holeTransmittances =
+      slabIsRoof && holes.length > 0 ? holes.map((h) => resolveHoleTransmittance(slab.id, h)) : undefined;
+    const surfT = slabIsRoof ? elementSurfaceTransmittance(slab) : 0;
+    slabs.push({
+      id: slab.id,
+      zBottom,
+      zTop,
+      minX,
+      maxX,
+      minY,
+      maxY,
+      outline: slab.outline,
+      holes,
+      ...(holeTransmittances ? { holeTransmittances } : {}),
+      ...(surfT > 0.01 ? { transmittance: surfT } : {}),
+      ...(fitted?.plane ? { plane: fitted.plane } : {}),
+      ...(slabIsRoof ? { isRoof: true } : {}),
+    });
   }
   for (const ceil of elementsOfKind(elements, "ceiling") as Iterable<Ceiling>) {
     if (ceil.outline.length < 3 || isOpenToStructure(ceil)) continue;
@@ -730,6 +1004,69 @@ function buildSpatialOcclusionIndex(model: Pick<ModelState, "elements">): Spatia
     });
   }
   for (const el of Object.values(elements)) {
+    const faceRow = surfaceFaceRow(el.kind);
+    const isRegisteredRoof = faceRow?.role === "roof";
+    const isFallbackRoof = !isRegisteredRoof && typeof el.kind === "string" && el.kind.endsWith(".roof");
+    if (!isRegisteredRoof && !isFallbackRoof) continue;
+
+    const surfT = elementSurfaceTransmittance(el);
+    const allHoles = inspectPlanRings(el)?.holes ?? [];
+    const allHoleT = allHoles.length > 0 ? allHoles.map((h) => resolveHoleTransmittance(el.id, h)) : [];
+
+    if (isRegisteredRoof && faceRow) {
+      const footprint = faceRow.footprint(el, elements);
+      if (!footprint || footprint.length < 3) continue;
+      const facets = faceRow.planarFacets?.(el, elements, true) ?? [footprint];
+      for (const facet of facets) {
+        if (facet.length < 3) continue;
+        const fitted = fitSurfacePlane(facet, (p) => faceRow.faceAt(el, elements, p));
+        if (!fitted) continue;
+        let minX = Infinity;
+        let maxX = -Infinity;
+        let minY = Infinity;
+        let maxY = -Infinity;
+        for (const p of facet) {
+          if (p.x < minX) minX = p.x;
+          if (p.x > maxX) maxX = p.x;
+          if (p.y < minY) minY = p.y;
+          if (p.y > maxY) maxY = p.y;
+        }
+        const facetHoles: (readonly Vec2[])[] = [];
+        const facetHoleT: number[] = [];
+        for (let hi = 0; hi < allHoles.length; hi++) {
+          const h = allHoles[hi];
+          if (!h) continue;
+          let hMinX = Infinity, hMaxX = -Infinity, hMinY = Infinity, hMaxY = -Infinity;
+          for (const p of h) {
+            if (p.x < hMinX) hMinX = p.x;
+            if (p.x > hMaxX) hMaxX = p.x;
+            if (p.y < hMinY) hMinY = p.y;
+            if (p.y > hMaxY) hMaxY = p.y;
+          }
+          if (hMaxX < minX || hMinX > maxX || hMaxY < minY || hMinY > maxY) continue;
+          facetHoles.push(h);
+          facetHoleT.push(allHoleT[hi] ?? 1.0);
+        }
+        slabs.push({
+          id: el.id,
+          zBottom: fitted.zBottom,
+          zTop: fitted.zTop,
+          minX,
+          maxX,
+          minY,
+          maxY,
+          outline: facet,
+          holes: facetHoles,
+          ...(facetHoleT.length > 0 ? { holeTransmittances: facetHoleT } : {}),
+          ...(surfT > 0.01 ? { transmittance: surfT } : {}),
+          ...(fitted.plane ? { plane: fitted.plane } : {}),
+          isRoof: true,
+          isRoofSurface: true,
+        });
+      }
+      continue;
+    }
+
     const raw = el as {
       kind?: string;
       id?: string;
@@ -739,7 +1076,7 @@ function buildSpatialOcclusionIndex(model: Pick<ModelState, "elements">): Spatia
       baseOffsetMm?: number;
       slope?: { directionDeg: number; rise: number };
     };
-    if (typeof raw.kind !== "string" || !raw.kind.endsWith(".roof") || !isReadonlyArray(raw.outline) || raw.outline.length < 3) continue;
+    if (!isReadonlyArray(raw.outline) || raw.outline.length < 3) continue;
     const baseZ = (raw.levelId ? levels.get(raw.levelId) : undefined) ?? resolveElementBaseZ(el, levels, sortedLevels);
     const zBase = baseZ + (typeof raw.baseOffsetMm === "number" ? raw.baseOffsetMm : 0);
     const thick = typeof raw.thicknessMm === "number" && raw.thicknessMm > 10 ? raw.thicknessMm : 200;
@@ -753,18 +1090,42 @@ function buildSpatialOcclusionIndex(model: Pick<ModelState, "elements">): Spatia
       if (p.y < minY) minY = p.y;
       if (p.y > maxY) maxY = p.y;
     }
-    const spanMm = Math.max(maxX - minX, maxY - minY);
-    const riseExtra = raw.slope && Number.isFinite(raw.slope.rise) ? Math.abs(raw.slope.rise) * spanMm * 0.35 : 0;
+    let plane: SpatialSlabPlane | undefined;
+    let zBottom = zBase;
+    let zTop = zBase + thick;
+    if (raw.slope && Number.isFinite(raw.slope.rise) && Math.abs(raw.slope.rise) > 1e-6 && Number.isFinite(raw.slope.directionDeg)) {
+      const rad = (raw.slope.directionDeg * Math.PI) / 180;
+      const ux = Math.cos(rad);
+      const uy = Math.sin(rad);
+      let lowDot = Infinity;
+      let highDot = -Infinity;
+      for (const p of raw.outline) {
+        const d = p.x * ux + p.y * uy;
+        if (d < lowDot) lowDot = d;
+        if (d > highDot) highDot = d;
+      }
+      const gx = ux * raw.slope.rise;
+      const gy = uy * raw.slope.rise;
+      const c = zBase + thick * 0.5 - lowDot * raw.slope.rise;
+      const invLen = 1 / Math.hypot(gx, gy, 1);
+      plane = { c, gx, gy, nx: -gx * invLen, ny: -gy * invLen, nz: invLen };
+      zBottom = zBase + Math.min(0, (highDot - lowDot) * raw.slope.rise);
+      zTop = zBase + thick + Math.max(0, (highDot - lowDot) * raw.slope.rise);
+    }
     slabs.push({
       id: raw.id ?? el.id,
-      zBottom: zBase - thick,
-      zTop: zBase + riseExtra + thick,
+      zBottom,
+      zTop,
       minX,
       maxX,
       minY,
       maxY,
       outline: raw.outline,
-      holes: [],
+      holes: allHoles,
+      ...(allHoleT.length > 0 ? { holeTransmittances: allHoleT } : {}),
+      ...(surfT > 0.01 ? { transmittance: surfT } : {}),
+      ...(plane ? { plane } : {}),
+      isRoof: true,
     });
   }
 
@@ -856,35 +1217,80 @@ function buildSpatialOcclusionIndex(model: Pick<ModelState, "elements">): Spatia
     const zLo = az < bz ? az : bz;
     const zHi = az > bz ? az : bz;
 
-    // 1. Intervening floor/roof slabs (and ceilings when `includeCeilings` is true)
-    if (slabs.length > 0 && Math.abs(rz) > 1) {
+    let transmission = 1;
+
+    // 1. Intervening floor/roof slabs (flat and sloped, with openings & glazing transmittance)
+    if (slabs.length > 0) {
       const includeCeilings = options?.includeCeilings ?? false;
+      const opaqueRoofHoles = options?.opaqueRoofHoles ?? false;
+      let rayLen = -1;
       for (let si = 0; si < slabs.length; si++) {
         const s = slabs[si] ?? missing("a slab");
-        if (s.isCeiling && !includeCeilings) continue;
+        if ((s.isCeiling || s.isRoofSurface) && !includeCeilings) continue;
+        if (s.maxX < minX || s.minX > maxX || s.maxY < minY || s.minY > maxY) continue;
         if (s.zTop <= zLo + 20 || s.zBottom >= zHi - 20) continue;
-        const zMid = (s.zBottom + s.zTop) * 0.5;
-        const t = (zMid - az) / rz;
+
+        let t: number;
+        const pl = s.plane;
+        if (pl) {
+          const denom = rz - pl.gx * rx - pl.gy * ry;
+          if (Math.abs(denom) < 1e-6) continue;
+          t = (pl.c - (az - pl.gx * ax - pl.gy * ay)) / denom;
+        } else {
+          if (Math.abs(rz) <= 1) continue;
+          const zMid = (s.zBottom + s.zTop) * 0.5;
+          t = (zMid - az) / rz;
+        }
         if (t <= EPS || t >= 1 - EPS) continue;
         const hx = ax + t * rx;
         const hy = ay + t * ry;
         if (hx < s.minX || hx > s.maxX || hy < s.minY || hy > s.maxY) continue;
         if (!pointInPolygon2D(hx, hy, s.outline)) continue;
-        let inHole = false;
+
+        let holeIndex = -1;
         for (let hi = 0; hi < s.holes.length; hi++) {
           if (pointInPolygon2D(hx, hy, s.holes[hi] ?? missing("a slab opening"))) {
-            inHole = true;
+            holeIndex = hi;
             break;
           }
         }
-        if (!inHole) return 0;
+        if (holeIndex >= 0) {
+          if (opaqueRoofHoles && s.isRoof) return 0;
+          const ht = s.holeTransmittances ? (s.holeTransmittances[holeIndex] ?? 1) : 1;
+          if (ht <= 0.01) return 0;
+          if (ht < 0.999) {
+            if (rayLen < 0) rayLen = Math.hypot(rx, ry, rz);
+            const nx = pl ? pl.nx : 0;
+            const ny = pl ? pl.ny : 0;
+            const nz = pl ? pl.nz : 1;
+            const cosInc = rayLen > 1e-6 ? Math.abs((rx * nx + ry * ny + rz * nz) / rayLen) : 1;
+            const eff = ht * glazingAngularFactor(cosInc);
+            if (eff <= 0.01) return 0;
+            transmission *= eff;
+            if (transmission <= 0.01) return 0;
+          }
+          continue;
+        }
+
+        const st = s.transmittance ?? 0;
+        if (st <= 0.01) return 0;
+        if (st < 0.999) {
+          if (rayLen < 0) rayLen = Math.hypot(rx, ry, rz);
+          const nx = pl ? pl.nx : 0;
+          const ny = pl ? pl.ny : 0;
+          const nz = pl ? pl.nz : 1;
+          const cosInc = rayLen > 1e-6 ? Math.abs((rx * nx + ry * ny + rz * nz) / rayLen) : 1;
+          const eff = st * glazingAngularFactor(cosInc);
+          if (eff <= 0.01) return 0;
+          transmission *= eff;
+          if (transmission <= 0.01) return 0;
+        }
       }
     }
 
-    if (wallGrid.empty && colGrid.empty) return 1;
+    if (wallGrid.empty && colGrid.empty) return transmission;
 
     const stamp = nextStamp();
-    let transmission = 1;
     const startCx = cellCoord(ax);
     const startCy = cellCoord(ay);
     const endCx = cellCoord(bx);

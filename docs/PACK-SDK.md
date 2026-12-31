@@ -90,10 +90,11 @@ is no Ed25519, P-256 or RSA path. A package signature with an algorithm
 that neither CNSA 2.0 nor CNSA 1.0 approves is refused when it is added,
 verified or published.
 
-Check the result against the keys you trust:
+Check the result against the keys you trust or a host's publisher identity registry:
 
 ```sh
 mutiny pack verify dist/acme-retention-0.1.0.tgz --trust ~/keys/acme-jane.mldsa87.pub.json
+mutiny pack verify dist/acme-retention-0.1.0.tgz --identity-registry ./host-identities.json
 ```
 
 One changed byte in any file fails the hash or signature check.
@@ -105,24 +106,126 @@ mutiny pack publish dist/acme-retention-0.1.0.tgz --registry ../registry --name 
 ```
 
 This adds the package to a static registry folder: `registry.json`,
-`index/acme/retention.json` and `packages/acme/retention/0.1.0.tgz`. Serve
-the folder as it is from a bucket, GitHub Pages or a file server.
-Publishing checks the manifest, the hashes, the contents, and that someone
-signed it. Whose signature it is gets checked by whoever installs it, against
-the keys they trust. A published version never changes: publishing the same
-bytes again does nothing, and other bytes for that version are refused.
-Publishing straight to a URL is later work.
+`catalog.json` (the searchable static index), `index/acme/retention.json`
+and `packages/acme/retention/0.1.0.tgz`. Serve the folder as it is from a
+bucket, GitHub Pages or a file server. Publishing checks the manifest, the
+hashes, the contents, and that someone signed it. Whose signature it is gets
+checked by whoever installs it, against the keys or host identity registry
+they trust. A published version never changes: publishing the same bytes
+again does nothing, and other bytes for that version are refused. Publishing
+straight to a URL is later work.
+
+## 6. Search static registries
+
+`mutiny pack search` searches static registry indexes (`registry.json`,
+`catalog.json`, and per-package `index/<scope>/<name>.json`) across one or
+more local folders or `http://`/`https://` URLs. Search reads **metadata
+only**: it never downloads `.tgz` archives, never runs pack code, and never
+installs or alters model trust state.
+
+```sh
+mutiny pack search retention --registry ../registry
+mutiny pack search retention stormwater --registry ../registry --registry https://packs.example.com/registry
+mutiny pack search --registry ../registry --tag stormwater --author acme-jane --json
+```
+
+### Configuring known registries
+
+Pass `--registry <dir|url>` one or more times, or keep a JSON list of known
+registries (`mutinybim-registries` format v1) and pass
+`--registries-file <file>` (or set `MUTINYBIM_PACK_REGISTRIES_FILE` /
+`MUTINYBIM_PACK_REGISTRIES`):
+
+```json
+{
+  "format": "mutinybim-registries",
+  "formatVersion": 1,
+  "identityRegistry": "./host-identities.json",
+  "registries": [
+    { "label": "Firm internal packs", "location": "./registry" },
+    { "label": "Partner packs", "location": "https://packs.example.com/registry" }
+  ]
+}
+```
+
+### Filters and ranking
+
+- **Multi-word queries:** every word must match across package name, summary,
+  description, tags, categories, authors, verified publisher name, or licence.
+  Results are deterministically ranked (exact name and tag matches first).
+- **Filters:** `--tag <tag>` (repeatable), `--category <cat>`,
+  `--author <name>`, `--license <spdx>`, `--verified-only`,
+  `--include-yanked`, `--limit <n>`, and `--json`.
+- Removed versions are never returned. Yanked packages are excluded unless
+  `--include-yanked` is set.
+
+## 7. Verified publisher identity
+
+A host binds publisher identities (handle, display name, optional organization
+and owned package scopes) to pinned **ML-DSA-87** public keys in a static
+identity registry (`mutinybim-identity-registry` format v1):
+
+```json
+{
+  "format": "mutinybim-identity-registry",
+  "formatVersion": 1,
+  "issuer": "Acme Host Identity Registry",
+  "updatedAt": "2026-12-30T00:00:00Z",
+  "publishers": [
+    {
+      "id": "acme",
+      "name": "Acme Engineering Co.",
+      "organization": "Acme Engineering",
+      "provider": "pack-key",
+      "subject": "acme-jane",
+      "scopes": ["acme"],
+      "status": "active",
+      "keys": [
+        {
+          "alg": "ml-dsa-87",
+          "keyId": "sha512:<128 hex chars>",
+          "publicKey": "<base64url SPKI>",
+          "status": "active",
+          "validFrom": "2026-01-01T00:00:00Z",
+          "validUntil": "2028-01-01T00:00:00Z"
+        }
+      ]
+    }
+  ]
+}
+```
+
+Pass `--identity-registry <file|url>` (or set `MUTINYBIM_IDENTITY_REGISTRY`)
+to `mutiny pack verify` or `mutiny pack search`:
+
+```sh
+mutiny pack verify dist/acme-retention-0.1.0.tgz --identity-registry ./host-identities.json
+mutiny pack search retention --registry ../registry --identity-registry ./host-identities.json --verified-only
+```
+
+Publisher verification is **fail-closed** with four explicit states:
+
+| Status | Meaning |
+| --- | --- |
+| `verified` | Signed with an active, in-window ML-DSA-87 key pinned to that publisher (and allowed for that package scope) in the host identity registry. |
+| `unverified` | No host identity registry was provided, the signer isn't registered, or the pinned key is outside its validity window (expired or not yet valid). |
+| `revoked` | The key or publisher is marked `revoked` or `suspended` in the host identity registry. Always fails verification. |
+| `mismatch` | The key belongs to a different subject, isn't pinned to that registered publisher, the package scope belongs to another publisher, the algorithm isn't ML-DSA-87, or cryptographic verification failed against the pinned key. Always fails verification. |
+
+Identity registries accept `ml-dsa-87` keys only (NIST FIPS 204, SHA-512 key
+ids). Forbidden algorithms (`ed25519`, `p-256` / `es256`, `rsa-2048`) are
+refused when loading an identity registry or verifying a package.
 
 ## Installing
 
 A host reads the registry with `RegistryClient` and puts the package through
 the install gate (`checkOutsidePackage`), with an identity provider that
-trusts your public key (`createMlDsa87Provider`). A person approves the
-exact version before a model can pin it.
+trusts your public key (`createMlDsa87Provider` or
+`createIdentityProvidersFromPublisherRegistry`). A person approves the exact
+version before a model can pin it.
 
 ## Not yet
 
-- Searching registries (`mutiny pack search`) and a public index.
-- A verified publisher identity: who holds which key. Today the installer
-  decides which public keys to trust.
-- Code packs.
+- Whether the project hosts a single public registry vs documenting how each
+  organization hosts its own static registry (Issue #2271 open question 2).
+- Code packs (code add-ons remain refused by default under `DATA_ONLY_POLICY`).

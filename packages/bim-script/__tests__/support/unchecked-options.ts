@@ -24,8 +24,8 @@ export const UNCHECKED_OPTIONS: Readonly<Record<string, string>> = {
     stairArrival whichChanged`,
   civil: `
     buildGradingSurface detentionRouting earthwork escTakeoff exportLandXml featureLine gradingDiagnostics hec22Hgl importLandXml
-    importLandXmlPipeNetworks inletCapacity landscapeCompliance placeInletChart sanitaryHydraulics setZoningRequirements
-    siteCompliance siteConstraints siteStatistics siteZone spotElevation stormHydraulics stormNetwork
+    importLandXmlPipeNetworks inletCapacity landscapeCompliance placeInletChart sanitaryHydraulics
+    siteCompliance siteConstraints siteStatistics siteZone spotElevation stormNetwork
     terrainWallContact timeOfConcentration`,
   controls: `
     addPoints link pointsList setPoint starterPoints`,
@@ -33,14 +33,14 @@ export const UNCHECKED_OPTIONS: Readonly<Record<string, string>> = {
     auditIntegrity compareBids price priceDelta proForma takeoff`,
   documents: `
     addCodeReference addQuestion addSubmittal applyDecisionTemplate applyNativeStageDateRebase applyViewTemplate attachEvidence autoDimension autoTag
-    captureDetailAssembly checkUnderlayAlignment codeReferences compareUnderlayLinework componentFootprints detachViewTemplate
-    detailAssemblies diagram dimension drawDesignOptionPair editStaticTable editUnderlay
+    captureDetailAssembly checkUnderlayAlignment codeReferences componentFootprints detachViewTemplate
+    detailAssemblies dimension drawDesignOptionPair editStaticTable editUnderlay
     formSchedule gridHeads hideLinkedElements keynoteList keynoteTag linkCad linkRecords mapConstructionActivities moveTag oneLine packSheet
     placeCalcBlock placeChart placeDetailAssembly placeImage placeLegend placePdf placeSpecSheet placeStandardNotes planPicks
     previewPublicationMetadata profileView proofSheet readDrawingSchedule readDrawingTags recordDivergence recordIssuedArtifact recordOpeningReview
-    recordReferenceMeasurement reloadCad renderSheet renderView replyQuestion reviewClarificationEvidence reviewNativeStageDateRebase
-    reviewReferenceMeasurement reviewUnderlayControls reviewUnderlayOpeningImpacts schedule setCircuitGraphics
-    setDiagram setDiagramLabel setHomeRun setTagStyle setTextStyle sheetContentLibrary sheets
+    reloadCad renderSheet renderView replyQuestion reviewClarificationEvidence reviewNativeStageDateRebase
+    reviewReferenceMeasurement reviewUnderlayOpeningImpacts schedule setCircuitGraphics
+    setDiagramLabel setHomeRun setTagStyle setTextStyle sheetContentLibrary sheets
     showLinkedElements stagePublicationMetadata staticTable structuralAnnotation tagStyle takeoffSchedule technicalRoomFit textStyle
     unifiedStorybook updateCalcBlock updateKeynoteList updateLegend updatePlacedDetail updateTag`,
   drafting: `

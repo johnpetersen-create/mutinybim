@@ -63,6 +63,8 @@ export interface LocalHostOptions {
   readonly thermalWorker?: EnergyPlusAnalysisHandlerConfig;
   /** Optional linked IFC/architectural surface provider for `bim_model_summary` and `ctx.model.linked*`. */
   readonly linkedSurfaces?: BimToolHost["linkedSurfaces"];
+  /** Optional firm/project policy context provider for scripts (`ModelSlice.policy`). */
+  readonly policyContext?: BimToolHost["policyContext"];
   /** Figures scripts may place by name. The model server must bring their files (`InMemoryModelServerOptions.bringFiles`, or its own). */
   readonly figures?: OfferedFigures;
   /**
@@ -153,6 +155,7 @@ export function createLocalHost(options: LocalHostOptions): LocalHost {
     branches: options.branches ?? sessionBranchActions(activeBranches, undefined, options.branchMerges),
     ...(options.readOnly ? { branchWriteRefusal: READ_ONLY_REFUSAL } : {}),
     ...(options.linkedSurfaces ? { linkedSurfaces: options.linkedSurfaces } : {}),
+    ...(options.policyContext ? { policyContext: options.policyContext } : {}),
     pointClouds: localPointClouds(options.pointClouds ?? demoPointCloudLinks(options.repoRoot)),
     dispose,
     ...(allowPrivateNotes

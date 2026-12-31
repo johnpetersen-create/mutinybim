@@ -5,16 +5,20 @@ import {
   dimensionPaperAxis,
   dimensionParts,
   dimensionPoints,
+  documentIndex,
   endsOf,
   figureFrame,
   pdfAspect,
   modifyCommand,
+  noteAlignColumnFor,
+  noteAlignGroupColumns,
   noteAutoShoulderPaper,
   noteIn2dView,
   paperToBox,
   resolveNote,
   graphicsProfileOf,
   textBlockFor,
+  unitSystemOf,
   type BatchCommand,
   type DrawingItem,
   type ModelState,
@@ -169,7 +173,9 @@ export function annotationGrips(model: ModelState, view: ViewElement | null, ite
     out.push({ key: 'head', kind: 'tag-head', index: 0, at: toPaper(item.points[0]), follows: false, label })
   }
   if (item.shape === 'text' && item.note) {
-    const block = textBlockFor(item, toPaper, undefined, view?.kind === 'view' && graphicsProfileOf(model, view) !== null)
+    const units = unitSystemOf(model)
+    const alignColumns = item.alignGroup ? noteAlignGroupColumns(documentIndex(model).itemsByOwner.get(item.ownerId) ?? [], item.ownerId, units) : undefined
+    const block = textBlockFor(item, toPaper, units, view?.kind === 'view' && graphicsProfileOf(model, view) !== null, noteAlignColumnFor(item, alignColumns))
     noteLeaders(noteIn2dView(model, view, item)).forEach((l, index) => {
       const tipPaper = toPaper(l.to)
       out.push({ key: `tip${index}`, kind: 'leader-tip', index, at: tipPaper, follows: Boolean(l.ref), label: l.ref ? 'Follows its target. Drag to another snap point or detach the note leaders first.' : 'Drag the arrow to what it points at' })
@@ -373,7 +379,9 @@ export function gripCommand(input: {
         // A manual bend takes over routing for just this leader. Keep its target.
         const { route: _auto, ...manual } = l
         // Snap elbow cleanly to a horizontal shoulder with any line of the note when within 2.5 paper mm
-        const block = textBlockFor(item, toPaper, undefined, view?.kind === 'view' && graphicsProfileOf(model, view) !== null)
+        const units = unitSystemOf(model)
+        const alignColumns = item.alignGroup ? noteAlignGroupColumns(documentIndex(model).itemsByOwner.get(item.ownerId) ?? [], item.ownerId, units) : undefined
+        const block = textBlockFor(item, toPaper, units, view?.kind === 'view' && graphicsProfileOf(model, view) !== null, noteAlignColumnFor(item, alignColumns))
         if (block) {
           const local = paperToBox(block, to)
           const mids = block.layout.lines.length > 0 ? block.layout.lines.map((ln) => ln.top + ln.height / 2) : [block.layout.height / 2]

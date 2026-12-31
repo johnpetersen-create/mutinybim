@@ -1,5 +1,6 @@
 import { BUCKET_CUT_COMMAND } from "./bucket-cut";
-import { MANNING_CAPACITY_REFERENCES } from "./reference-cases";
+import { ADD_CAD_SURVEY_PIPE_COMMAND } from "./cad-survey-new-pipe";
+import { MANNING_CAPACITY_REFERENCES, RATIONAL_RUNOFF_REFERENCES } from "./reference-cases";
 import { qty, to } from "@permitzip/bim-units";
 import { CALC_POINT, CHART_KIND_POINT, CLASS_PLAN_GRAPHICS_POINT, CLASS_POINT, COMMAND_POINT, ELEMENT_KIND_POINT, FIELD_PROVIDER_POINT, LIBRARY_ROWS_POINT, LINT_RULE_POINT, NETWORK_ADAPTER_POINT, PACK_READ_POINT, PARAMETER_SET_POINT, BLOCK_DEPENDENCY_POINT, SERVICE_POINT, ZONE_PURPOSE_POINT, EXISTING_CONDITIONS_POINT, contribute, defineCalc, definePack, type BimElement, type Pack, type RuleContext, type RuleDef } from "@permitzip/bim-pack/runtime";
 import { FORM_SCHEDULE_POINT, MATERIAL_POINT, PART_TYPE_POINT, MEASURE_RULE_POINT, slabClassMeasureRule, PIPE_MATERIAL_POINT, VIEW_GRAPHICS_POINT, unitSystemOf, type ModelState, type UnitSystem } from "@permitzip/bim-kernel";
@@ -177,6 +178,7 @@ export const RATIONAL_RUNOFF_CALC = defineCalc({
   needsModel: false,
   input: rationalRunoffInput,
   example: RATIONAL_RUNOFF_EXAMPLE,
+  references: RATIONAL_RUNOFF_REFERENCES,
   run: (input) => runRationalRunoff(input),
 });
 
@@ -255,6 +257,7 @@ export const CIVIL_PACK: Pack = definePack(CIVIL_MANIFEST, [
   contribute(COMMAND_POINT, [
     IMPORT_LANDXML_SURFACES_COMMAND,
     BUCKET_CUT_COMMAND,
+    ADD_CAD_SURVEY_PIPE_COMMAND,
     IMPORT_LANDXML_PIPE_NETWORKS_COMMAND,
     LAYOUT_STORM_COMMAND,
     CREATE_FEATURE_LINE_COMMAND,

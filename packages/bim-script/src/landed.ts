@@ -1,6 +1,6 @@
 import { isLiveElement, readAuthorRef, sameCanonicalJson, validateModel, withTypeInstances, writeAuthorRef, type BimElement, type LinkedSurfaceSource, type ModelState } from "@permitzip/bim-kernel";
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
-import { clashComparisonKey, finish, inTurns, LintDeadline, sameForClashChecks, stepsWithin, type Finding, type Severity, type Steps } from "@permitzip/bim-lint";
+import { clashComparisonKey, finish, inTurns, keepingShapes, LintDeadline, sameForClashChecks, stepsWithin, type Finding, type ModelShapes, type Severity, type Steps } from "@permitzip/bim-lint";
 import { clashChecksRead, clashSteps, type ClashIndexReuse, type RawClashReportOptions } from "./kit-checks";
 import { touchedScopeWarning } from "./touched-scope";
 
@@ -206,15 +206,17 @@ function modelFindingsOn(model: ModelState, touched: ReadonlySet<string>): Map<s
 }
 
 /** What the touched-scope clash check reports for `ids`. */
-function* clashFindingsOn(model: ModelState, ids: readonly string[], clashes: RawClashReportOptions, linked: readonly LinkedSurfaceSource[] | undefined, limit: Required<LandedTurnOptions> | undefined, reuse: ClashIndexReuse): Steps<Map<string, LandedFinding>> {
+function* clashFindingsOn(model: ModelState, ids: readonly string[], clashes: RawClashReportOptions, linked: readonly LinkedSurfaceSource[] | undefined, limit: LandedLimit | undefined, reuse: ClashIndexReuse): Steps<Map<string, LandedFinding>> {
   const present = ids.filter((id) => id in model.elements);
   if (present.length === 0) return new Map();
   const steps = stepsWithin((run) => withModelStatePacks(model, run), clashSteps(model, clashes, present, undefined, linked, reuse));
   return new Map((yield* limit ? withinTime(steps, limit) : steps).map((f) => [clashComparisonKey(f), clashFinding(f)]));
 }
 
+type LandedLimit = Required<Pick<LandedTurnOptions, "endsAt" | "clashStepMs">>;
+
 /** The steps, stopped with an error past `endsAt` or once they have run for `clashStepMs` themselves. Time others take in the pauses is not theirs. */
-function* withinTime<T>(steps: Steps<T>, limit: Required<LandedTurnOptions>): Steps<T> {
+function* withinTime<T>(steps: Steps<T>, limit: LandedLimit): Steps<T> {
   let ran = 0;
   try {
     for (;;) {
@@ -304,6 +306,8 @@ export interface LandedTurnOptions {
   /** `performance.now()` past which no further findings step starts (default: LANDED_FINDINGS_MS from now). */
   readonly endsAt?: number;
   readonly clashStepMs?: number;
+  /** Part boxes the host keeps for this model between calls. */
+  readonly keptShapes?: ModelShapes;
 }
 
 /**
@@ -312,13 +316,13 @@ export interface LandedTurnOptions {
  * comparison with the preview always runs in full.
  */
 export async function verifyLandedInTurns(input: VerifyLandedInput, options: LandedTurnOptions = {}): Promise<LandedVerification> {
-  return inTurns(landedSteps(input, {
+  return inTurns(keepingShapes(options.keptShapes ?? null, landedSteps(input, {
     endsAt: options.endsAt ?? performance.now() + LANDED_FINDINGS_MS,
     clashStepMs: options.clashStepMs ?? LANDED_CLASH_STEP_MS,
-  }));
+  })));
 }
 
-function* landedSteps(input: VerifyLandedInput, limit?: Required<LandedTurnOptions>): Steps<LandedVerification> {
+function* landedSteps(input: VerifyLandedInput, limit?: LandedLimit): Steps<LandedVerification> {
   const diff = input.diff ?? landedDiff(input.before, input.after);
   yield;
   const landedIds = differingIds(diff);

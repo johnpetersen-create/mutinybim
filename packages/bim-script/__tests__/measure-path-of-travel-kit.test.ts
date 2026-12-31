@@ -119,4 +119,67 @@ describe("building.measurePathOfTravel", () => {
     });
     await expect(run(runCmds(empty(), built.batches), partial)).rejects.toThrow(/reads: \{ all: true \}/);
   }, 180_000);
+
+  it("accounts for open door leaves on measured routes, names them in narrowest and blockedBy, and reports unreadable swings in unread", async () => {
+    const script = defineScript({
+      kind: "layout", reads: { all: true }, parameters: {},
+      run(ctx) {
+        const level = building.level(ctx, { name: "Level 1", elevation: mm(0) });
+        building.wall(ctx, { level, from: at(0, 0), to: at(12000, 0), thickness: mm(150), height: mm(3000) });
+        const north = building.wall(ctx, { level, from: at(0, 1800), to: at(12000, 1800), thickness: mm(150), height: mm(3000) });
+        building.door(ctx, { wall: north, along: mm(4543), width: mm(914), height: mm(2134), mark: "D203", side: -1 });
+        // Corridor centreline (y = 900) hits the tip of D203's open leaf (y = 901).
+        const centre = [at(700, 900), at(11000, 900)];
+        // South-side line (y = 488) passes cleanly past the open leaf with 826 mm clear width for a 760 mm body.
+        const southLine = [at(700, 488), at(11000, 488)];
+        ctx.report("closedCentre", building.measurePathOfTravel(ctx, { level, points: centre, width: mm(760) }));
+        ctx.report("openCentre", building.measurePathOfTravel(ctx, { level, points: centre, width: mm(760), doorLeaves: "open" }));
+        ctx.report("openSouth", building.measurePathOfTravel(ctx, { level, points: southLine, width: mm(760), doorLeaves: ["D203"] }));
+        // Passing through D203 from the latch side succeeds cleanly without colliding with its own open leaf.
+        const foundThrough = building.pathOfTravel(ctx, {
+          level, from: [{ at: at(7000, 900) }], to: [{ at: at(4543, 2600) }],
+          width: units.in(36), doorWidth: units.in(32), doorLeaves: "open",
+        }).routes[0]!;
+        ctx.report("measuredThrough", building.measurePathOfTravel(ctx, {
+          level, points: foundThrough.points!, width: units.in(36), doorWidth: units.in(32), doorLeaves: "open",
+        }));
+      },
+    });
+    const out = await run(empty(), script);
+    const closedCentre = report<MeasurePathOfTravelResult>(out, "closedCentre");
+    const openCentre = report<MeasurePathOfTravelResult>(out, "openCentre");
+    const openSouth = report<MeasurePathOfTravelResult>(out, "openSouth");
+    const measuredThrough = report<MeasurePathOfTravelResult>(out, "measuredThrough");
+
+    expect(closedCentre.status).toBe("clear");
+    expect(measureIn(closedCentre.narrowest!.width, "mm")).toBeCloseTo(1650, 3);
+
+    expect(openCentre.status).toBe("blocked");
+    expect(openCentre.blockedBy).toEqual([expect.objectContaining({ leg: 1, by: "D203 (open leaf)", exact: true })]);
+    expect(openCentre.message).toContain("D203 (open leaf)");
+
+    expect(openSouth.status).toBe("clear");
+    expect(measureIn(openSouth.narrowest!.width, "mm")).toBeCloseTo(826, 3);
+    expect(openSouth.narrowest!.between).toContain("D203 (open leaf)");
+
+    expect(measuredThrough).toMatchObject({ status: "clear", through: ["D203"] });
+
+    // Unreadable swing marks measured route as not_checked and lists the door in unread.
+    const unreadScript = defineScript({
+      kind: "layout", reads: { all: true }, parameters: {},
+      run(ctx) {
+        const level = building.level(ctx, { name: "Level 1", elevation: mm(0) });
+        const north = building.wall(ctx, { level, from: at(0, 1800), to: at(8000, 1800), thickness: mm(150), height: mm(3000) });
+        const badDoor = building.door(ctx, { wall: north, along: mm(4000), width: mm(914), height: mm(2134), mark: "D-BAD" });
+        ctx.edit({ type: "set_element_values", elementIds: [badDoor], values: { "architecture.door_operation": "NOTDEFINED" } });
+        ctx.report("badId", badDoor);
+        ctx.report("res", building.measurePathOfTravel(ctx, { level, points: [at(500, 900), at(7500, 900)], width: mm(700), doorLeaves: "open" }));
+      },
+    });
+    const unreadOut = await run(empty(), unreadScript);
+    const badId = report<string>(unreadOut, "badId");
+    const unreadRes = report<MeasurePathOfTravelResult>(unreadOut, "res");
+    expect(unreadRes.status).toBe("not_checked");
+    expect(unreadRes.unread).toContain(badId);
+  }, 180_000);
 });

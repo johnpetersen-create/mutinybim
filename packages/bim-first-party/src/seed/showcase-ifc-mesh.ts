@@ -221,7 +221,7 @@ export function showcaseIfcMeshSheet(model: ModelState): Command[] {
       type: "create_text_note", itemId: "note-g921-ifc-mesh", ownerId: SHEET, at: { x: 19, y: 21 }, width: 320, textSize: 2.5,
       paragraphs: [
         { runs: [{ text: "OBJECTS SHAPED BY A MESH IN THEIR IFC FILE: NATIVE PARTS, EACH SHAPE KEPT EXACTLY AS A MESH FILE.", bold: true }] },
-        { runs: [{ text: "They move, copy, delete and schedule like any part; their shape can't be edited. The file is named by its content and kept beside the model, never inside it. An IFC export writes the same triangles back. RP-1 is an IFC slab with slanted edges, which no slab or roof here holds: it is a generic model here, and an IFC slab again on export." }] },
+        { runs: [{ text: "Move, copy, delete or schedule these parts. Their shapes stay fixed in files named by content beside the model. IFC writes the same triangles. RP-1, a slant-edged IFC slab, stays a generic part here and exports as a slab. If those files are unavailable, preview all five in GLB and read all four writer notes." }] },
         { runs: [{ text: "SP-1 is an L-shaped plate on a slope: its plan keeps the L's inside corner open." }] },
         { runs: [{ text: "The file calls PL-1, PL-2 and BL-1 only objects, so every discipline's plan prints them dark. RP-1 is a slab: dark on architectural and structural plans, grey on the plumbing plan, which marks only structural parts: RP-1 has its mark, the other three don't." }] },
       ],

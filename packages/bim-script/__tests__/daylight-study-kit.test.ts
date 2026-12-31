@@ -2,7 +2,7 @@
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { asElementId, commandSchema, planCommit, DEFAULT_SETTINGS, builtinFormTemplate, evaluateFormSchedule, executeCommand, withUpgradePolicy, type Command, type Room, type Space, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { evaluateDaylightStudy, evaluateNormalPhotometrics } from "@permitzip/bim-pack-electrical";
-import { building, defineScript, electrical, runScript, sliceModel, units, type DaylightStudy, type ScriptContext, type ScriptDefinition, type ScriptOutput } from "@permitzip/bim-script";
+import { building, defineScript, electrical, equipment, parts, runScript, sliceModel, units, type DaylightStudy, type ScriptContext, type ScriptDefinition, type ScriptOutput } from "@permitzip/bim-script";
 import { serverProtocol } from "@permitzip/bim-sync";
 import daylightExample from "../examples/daylight-study";
 
@@ -67,11 +67,12 @@ beforeAll(async () => {
 }, 120_000);
 
 describe("building.daylight", () => {
-  it("runs its example: the office studied, the store and the court not, and the sun from the site", async () => {
+  it("runs its example: office, borrowed-light alcove and sloped-skylight studio studied, store and court not, and sun from site", async () => {
     const out = await run(daylightExample);
     if (out.kind !== "edits") throw new Error(JSON.stringify(out));
-    const [overcast, sunny] = out.report!.map((r) => r.value) as [{ state: string; why: string }[], { used: string; sunAltitudeDeg: number }];
-    expect(overcast.map((r) => r.state)).toEqual(["checked", "not_checked", "not_checked"]);
+    const [overcast, sunny] = out.report!.map((r) => r.value) as [{ state: string; sources: string[]; why: string }[], { used: string; sunAltitudeDeg: number }];
+    expect(overcast.map((r) => r.state)).toEqual(["checked", "checked", "checked", "not_checked", "not_checked"]);
+    expect(overcast.map((r) => r.sources)).toEqual([["exterior_wall"], ["borrowed_light"], ["roof_glazing"], [], []]);
     expect(sunny).toMatchObject({ used: "sunny", sunAltitudeDeg: 52.2 });
   });
 
@@ -331,5 +332,142 @@ describe("building.daylight", () => {
     const gone = apply(bare, [{ type: "delete_elements", ids: [window.id], policy: "cascade" }]);
     expect(evaluateDaylightStudy(gone, { rooms: ["office"] }).rooms[0]).toMatchObject({ state: "not_checked", reasons: [{ code: "no_glazing" }] });
     expect(evaluateDaylightStudy(bare, { rooms: ["office"] })).toEqual(before);
+  });
+
+  it("evaluates sloped roof skylights with true tilt and VLT, and refuses missing transmittance without guessing", async () => {
+    const buildSlopedSkylightModel = async (opts: {
+      slopeRise: number;
+      slopeDirectionDeg?: number;
+      vlt?: number;
+      shgcOnly?: boolean;
+      opaqueHatch?: boolean;
+      site?: boolean;
+    }): Promise<ModelState> => {
+      const out = await run(defineScript({
+        kind: "layout", reads: { all: true }, parameters: {},
+        run(ctx) {
+          const level = building.level(ctx, { id: "SL", name: "Sloped", elevation: mm(0) });
+          const pts = [at(0, 0), at(6000, 0), at(6000, 5000), at(0, 5000)];
+          // Walls enclose the full height up to the sloped roof's high edge so all daylight enters through the roof opening.
+          const wallHeightMm = Math.ceil(3000 + Math.abs(opts.slopeRise) * 5000 + 250);
+          building.walls(ctx, { level, points: pts, closed: true, thickness: mm(200), height: mm(wallHeightMm) });
+          building.space(ctx, { id: "studio", level, outline: pts, number: "S1", name: "Studio" });
+          const roof = building.roof(ctx, {
+            level,
+            points: pts,
+            form: opts.slopeRise === 0 ? "flat" : "shed",
+            ...(opts.slopeRise !== 0 ? { slopeRise: opts.slopeRise, slopeDirectionDeg: opts.slopeDirectionDeg ?? 90 } : {}),
+            baseOffset: mm(3000),
+            thickness: mm(200),
+          });
+          building.roofOpening(ctx, { roof, center: at(3000, 2500), width: mm(1600), depth: mm(1600) });
+          const p = parts.part(opts.opaqueHatch ? "Insulated roof hatch" : "Curb-mounted skylight", { type: "1600 x 1600 mm", category: "generic" });
+          p.box({ length: mm(1700), width: mm(1700), height: mm(300) });
+          if (opts.vlt !== undefined) p.param("visible_transmittance", { label: "Visible light transmittance", value: opts.vlt });
+          if (opts.shgcOnly) p.param("shgc", { label: "SHGC", value: 0.35 });
+          if (opts.opaqueHatch) p.param("u_value", { label: "U-value", value: 1.1 });
+          const typeId = "test.roof_unit@1";
+          ctx.edit({ type: "save_part_types", label: "Define roof unit", types: [{ typeId, definition: p.build() }] });
+          const midRise = opts.slopeRise * 2500;
+          equipment.place(ctx, { level, type: typeId, at: at(3000, 2500), height: mm(3000 + midRise), mark: opts.opaqueHatch ? "RH-1" : "SK-1" });
+          if (opts.site) building.setSiteLocation(ctx, { location: { latitudeDeg: 37.5407, longitudeDeg: -77.436, timeZoneOffsetHours: -5 } });
+        },
+      }));
+      if (out.kind !== "edits") throw new Error(JSON.stringify(out));
+      return apply(empty, out.batches);
+    };
+
+    const flat = evaluateDaylightStudy(await buildSlopedSkylightModel({ slopeRise: 0, vlt: 0.70 }), { rooms: ["studio"] }).rooms[0]!;
+    const pitchedHighVlt = evaluateDaylightStudy(await buildSlopedSkylightModel({ slopeRise: 0.5, vlt: 0.70 }), { rooms: ["studio"] }).rooms[0]!;
+    const pitchedLowVlt = evaluateDaylightStudy(await buildSlopedSkylightModel({ slopeRise: 0.5, vlt: 0.35 }), { rooms: ["studio"] }).rooms[0]!;
+    const steepPitched = evaluateDaylightStudy(await buildSlopedSkylightModel({ slopeRise: 1.0, vlt: 0.70 }), { rooms: ["studio"] }).rooms[0]!;
+
+    expect(pitchedHighVlt).toMatchObject({ state: "checked", roofLight: true, roofApertureCount: 1, borrowedApertureCount: 0, sources: ["roof_glazing"], glazedWallIds: [] });
+    expect(pitchedHighVlt.meanDaylightFactor!).toBeGreaterThan(0.01);
+    // Changing VLT from 0.70 to 0.35 lowers DF roughly proportionally.
+    expect(pitchedLowVlt.meanDaylightFactor!).toBeGreaterThan(0);
+    expect(pitchedLowVlt.meanDaylightFactor!).toBeLessThan(pitchedHighVlt.meanDaylightFactor! * 0.65);
+    // Changing roof tilt (flat -> 6:12 -> 12:12) changes DF deterministically as aperture elevation & normal tilt change.
+    expect(pitchedHighVlt.meanDaylightFactor!).not.toBe(flat.meanDaylightFactor!);
+    expect(steepPitched.meanDaylightFactor!).not.toBe(pitchedHighVlt.meanDaylightFactor!);
+
+    // Skylight stating SHGC without VLT or glazing material: MUST NOT guess — report missing_glazing_transmittance.
+    const missingVlt = evaluateDaylightStudy(await buildSlopedSkylightModel({ slopeRise: 0.5, shgcOnly: true }), { rooms: ["studio"] }).rooms[0]!;
+    expect(missingVlt).toMatchObject({
+      state: "not_checked",
+      reasons: [{ code: "missing_glazing_transmittance", message: expect.stringMatching(/visible light transmittance/i) }],
+    });
+
+    // Opaque roof hatch (U-value only, no SHGC or VLT): blocks daylight cleanly as no_glazing.
+    const hatch = evaluateDaylightStudy(await buildSlopedSkylightModel({ slopeRise: 0.5, opaqueHatch: true }), { rooms: ["studio"] }).rooms[0]!;
+    expect(hatch).toMatchObject({ state: "not_checked", roofLight: false, reasons: [{ code: "no_glazing" }] });
+  });
+
+  it("transfers borrowed daylight through open doorways and glazed doors, while keeping closed or unlit rooms not_checked", async () => {
+    const buildBorrowedModel = async (mode: "cased_opening" | "open_door" | "glazed_door" | "closed_door" | "no_door" | "two_dark_rooms"): Promise<ModelState> => {
+      const out = await run(defineScript({
+        kind: "layout", reads: { all: true }, parameters: {},
+        run(ctx) {
+          const level = building.level(ctx, { id: "BL", name: "Borrowed", elevation: mm(0) });
+          const walls = building.walls(ctx, { level, points: [at(0, 0), at(10000, 0), at(10000, 5000), at(0, 5000)], closed: true, thickness: mm(200), height: mm(3000) });
+          const divider = building.wall(ctx, { level, from: at(5000, 0), to: at(5000, 5000), thickness: mm(150), height: mm(3000) });
+          if (mode !== "two_dark_rooms") {
+            building.window(ctx, { wall: walls.element(1), along: mm(2500), width: mm(2800), height: mm(1600), sill: mm(900), mark: "W1" });
+          }
+          if (mode === "cased_opening" || mode === "two_dark_rooms") {
+            building.opening(ctx, { wall: divider, along: mm(2500), width: mm(1800), height: mm(2200), mark: "CO1" });
+          } else if (mode === "open_door") {
+            building.door(ctx, { wall: divider, along: mm(2500), width: mm(1200), height: mm(2200), mark: "D-OPEN", values: { "opening.open": true } });
+          } else if (mode === "glazed_door") {
+            building.door(ctx, { wall: divider, along: mm(2500), width: mm(1800), height: mm(2200), mark: "D-GLASS", glazedLeaf: true });
+          } else if (mode === "closed_door") {
+            building.door(ctx, { wall: divider, along: mm(2500), width: mm(1200), height: mm(2200), mark: "D-SOLID" });
+          }
+          building.roof(ctx, { level, points: [at(0, 0), at(10000, 0), at(10000, 5000), at(0, 5000)], form: "flat", baseOffset: mm(3000) });
+          building.spaceInWalls(ctx, { id: "front", level, inside: at(2500, 2500), number: "1", name: "Front Office" });
+          building.spaceInWalls(ctx, { id: "inner", level, inside: at(7500, 2500), number: "2", name: "Inner Alcove" });
+        },
+      }));
+      if (out.kind !== "edits") throw new Error(JSON.stringify(out));
+      return apply(empty, out.batches);
+    };
+
+    const mCased = await buildBorrowedModel("cased_opening");
+    const casedStudy = evaluateDaylightStudy(mCased, {});
+    const front = casedStudy.rooms.find((r) => r.roomId === "front")!;
+    const inner = casedStudy.rooms.find((r) => r.roomId === "inner")!;
+    expect(front).toMatchObject({ state: "checked", sources: ["exterior_wall"], borrowedApertureCount: 0 });
+    expect(inner).toMatchObject({ state: "checked", glazedWallIds: [], roofLight: false, borrowedApertureCount: 1, sources: ["borrowed_light"] });
+    expect(inner.meanDaylightFactor!).toBeGreaterThan(0);
+    // Borrowed light is physically bounded strictly below the adjacent daylit room.
+    expect(inner.meanDaylightFactor!).toBeLessThan(front.meanDaylightFactor!);
+
+    // Asking for ONLY the inner room still discovers the adjacent daylit donor room.
+    const innerOnly = evaluateDaylightStudy(mCased, { rooms: ["inner"] }).rooms[0]!;
+    expect(innerOnly.state).toBe("checked");
+    expect(innerOnly.meanDaylightFactor).toBeCloseTo(inner.meanDaylightFactor!, 4);
+
+    // Door explicitly marked open also transfers borrowed daylight.
+    const openDoor = evaluateDaylightStudy(await buildBorrowedModel("open_door"), { rooms: ["inner"] }).rooms[0]!;
+    expect(openDoor).toMatchObject({ state: "checked", borrowedApertureCount: 1, sources: ["borrowed_light"] });
+    expect(openDoor.meanDaylightFactor!).toBeGreaterThan(0);
+
+    // Glazed interior door transfers borrowed daylight, attenuated by glazing VLT relative to an equal-size open cased doorway.
+    const glazedDoor = evaluateDaylightStudy(await buildBorrowedModel("glazed_door"), { rooms: ["inner"] }).rooms[0]!;
+    expect(glazedDoor).toMatchObject({ state: "checked", borrowedApertureCount: 1, sources: ["borrowed_light"] });
+    expect(glazedDoor.meanDaylightFactor!).toBeGreaterThan(0);
+    expect(glazedDoor.meanDaylightFactor!).toBeLessThan(inner.meanDaylightFactor!);
+
+    // Closed solid opaque door: NO borrowed daylight -> not_checked (no_glazing).
+    const closedDoor = evaluateDaylightStudy(await buildBorrowedModel("closed_door"), { rooms: ["inner"] }).rooms[0]!;
+    expect(closedDoor).toMatchObject({ state: "not_checked", borrowedApertureCount: 0, reasons: [{ code: "no_glazing" }] });
+
+    // No doorway at all: not_checked (no_glazing).
+    const noDoor = evaluateDaylightStudy(await buildBorrowedModel("no_door"), { rooms: ["inner"] }).rooms[0]!;
+    expect(noDoor).toMatchObject({ state: "not_checked", borrowedApertureCount: 0, reasons: [{ code: "no_glazing" }] });
+
+    // Two windowless interior rooms connected by an open doorway: NEITHER is daylit -> BOTH not_checked (no_glazing).
+    const twoDark = evaluateDaylightStudy(await buildBorrowedModel("two_dark_rooms"), {});
+    expect(twoDark.rooms.every((r) => r.state === "not_checked" && r.reasons[0]?.code === "no_glazing" && r.borrowedApertureCount === 0)).toBe(true);
   });
 });

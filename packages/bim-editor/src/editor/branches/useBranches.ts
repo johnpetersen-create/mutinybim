@@ -11,6 +11,8 @@ export interface BranchChannel {
   branch(): BranchRef | null
   /** #1339: the server merges a branch into another branch (absent on an older client: treated as no). */
   mergeIntoAvailable?(): boolean
+  /** #2793: the server serves cross-branch coordination (absent on an older client: treated as no). */
+  coordinationAvailable?(): boolean
   /** #1488: the server previews and starts reviewed reversal branches for Main merges. */
   reverseMergeAvailable?(): boolean
 }

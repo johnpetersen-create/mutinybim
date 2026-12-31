@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import { recordSqliteShareEvent } from "./model-audience";
 
 // The grant ID survives a role change. Removing and re-adding the person creates a new grant.
 export const SQLITE_TRANSFER_SCHEMA = `
@@ -153,6 +154,10 @@ export function sqliteTransfers(db: DatabaseSync, write: <T>(f: () => T) => T): 
         if (offer.retained !== "none") {
           db.prepare("INSERT INTO model_shares(model_id, user_id, role, invited_by, created_at) VALUES (?, ?, ?, ?, ?)")
             .run(offer.model_id, offer.sender_id, offer.retained, actor, now);
+          recordSqliteShareEvent(db, {
+            modelId: offer.model_id, targetUserId: offer.sender_id, actorUserId: actor,
+            eventKind: "granted", previousRole: null, role: offer.retained, recordedAt: now,
+          });
         }
         return receipt;
       });

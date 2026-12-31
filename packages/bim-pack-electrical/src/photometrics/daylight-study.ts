@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
   computeSolarPosition,
+  convexPiecesOf,
   elementsOfKind,
   normalizeLevelName,
   notClosedWords,
   pointInPolygon2D,
   polygonAreaAndCentroid,
+  sharedPieces,
   siteOf,
   spaceRoleOf,
   type Level,
@@ -13,16 +15,24 @@ import {
   type Vec2,
 } from "@permitzip/bim-kernel";
 import { collectModelSpaces, evaluateNormalPhotometrics, photometricRoomSources, type SpacePhotometricSummary } from "./calc";
+import {
+  discoverInteriorPortals,
+  extractRoofGlazingApertures,
+  type InteriorLightPortal,
+  type RoofGlazingAperture,
+  type RoomEnvelopeInfo,
+} from "./daylight";
 import { occlusionIndexOf, type OcclusionIndex } from "./occlusion";
 
 /**
- * A daylight study of rooms as a typed read: the CIE sky dome and sun solver
- * (`daylight.ts`) run through the normal photometrics engine with electric
- * light off, then summed per room as daylight factor and illuminance on a
- * workplane grid. The sun comes from the site's location and a local date and
- * time, never a default. A room the solver cannot speak for (no glazing, no
- * workplane, open to the sky, not found) is listed as not checked with the
- * reason, never dropped. No threshold is built in: the caller supplies one.
+ * A daylight study of rooms as a typed read: the CIE sky dome, direct sun,
+ * sloped roof glazing and borrowed-light solver (`daylight.ts`) run through the
+ * normal photometrics engine with electric light off, then summed per room as
+ * daylight factor and illuminance on a workplane grid. The sun comes from the
+ * site's location and a local date and time, never a default. A room the solver
+ * cannot speak for (no glazing, missing glazing transmittance, unreadable roof
+ * geometry, no workplane, open to the sky, not found) is listed as not checked
+ * with the reason, never dropped. No threshold is built in: the caller supplies one.
  *
  * Plain JSON (lux, mm, degrees, fractions), so it crosses the script runner;
  * `building.daylight` turns it into measures.
@@ -73,7 +83,11 @@ export type DaylightRoomReasonCode =
   | "covered_by_space"
   | "no_workplane"
   | "no_glazing"
-  | "open_to_sky";
+  | "open_to_sky"
+  | "missing_glazing_transmittance"
+  | "unreadable_roof_geometry";
+
+export type DaylightSourceKind = "exterior_wall" | "roof_glazing" | "borrowed_light";
 
 export interface DaylightStudyPoint {
   readonly x: number;
@@ -97,10 +111,16 @@ export interface DaylightStudyRoom {
   readonly reasons: readonly { readonly code: DaylightRoomReasonCode; readonly message: string }[];
   readonly areaMm2: number | null;
   readonly workplaneElevationMm: number | null;
-  /** Walls with a window or glazing that opens into the room. */
+  /** Exterior walls with a window or glazing that opens into the room. */
   readonly glazedWallIds: readonly string[];
-  /** Sky is visible through an overhead opening in an otherwise covered room. */
+  /** Sky is visible through an overhead opening, skylight, or glazed roof in an otherwise covered room. */
   readonly roofLight: boolean;
+  /** Number of skylights, glazed roof panels, or overhead roof-light openings reaching the room. */
+  readonly roofApertureCount: number;
+  /** Number of open doorways or glazed interior doors/partitions borrowing daylight from an adjacent daylit room. */
+  readonly borrowedApertureCount: number;
+  /** Distinct daylight source categories reaching the room. */
+  readonly sources: readonly DaylightSourceKind[];
   readonly meanLux: number | null;
   readonly minLux: number | null;
   readonly maxLux: number | null;
@@ -219,32 +239,157 @@ function dropReason(model: ModelState, id: string, sources: Sources, assigned: L
   return { code: "no_outline", message: "It has no closed outline of at least 0.01 m² to put a workplane in." };
 }
 
-/** Walls whose window or glazing opens into a room, between its floor and ceiling. */
-function glazedWallsInto(occlusion: OcclusionIndex, outline: readonly Vec2[], floorZ: number, topZ: number): string[] {
+/** True when point `(px, py)` falls inside any other room envelope overlapping `[zLo, zHi]`. */
+function inOtherRoom(
+  otherRooms: readonly RoomEnvelopeInfo[],
+  selfIds: ReadonlySet<string>,
+  px: number,
+  py: number,
+  zLo: number,
+  zHi: number,
+): boolean {
+  for (const r of otherRooms) {
+    if (selfIds.has(r.id)) continue;
+    if (r.topZMm <= zLo + 50 || r.floorZMm >= zHi - 50) continue;
+    if (pointInPolygon2D(px, py, r.outline)) return true;
+  }
+  return false;
+}
+
+/** Exterior walls whose window or glazing opens into a room (opposite side outside all other rooms), between its floor and ceiling. */
+function exteriorGlazedWallsInto(
+  occlusion: OcclusionIndex,
+  outline: readonly Vec2[],
+  selfIds: ReadonlySet<string>,
+  allRooms: readonly RoomEnvelopeInfo[],
+  floorZ: number,
+  topZ: number,
+): string[] {
   const out: string[] = [];
   for (const w of occlusion.walls) {
     if (w.zMax <= floorZ || w.zMin >= topZ) continue;
     const ux = w.dx / w.lengthMm;
     const uy = w.dy / w.lengthMm;
-    const opensInto = (s: number): boolean => {
+    const nx = -uy;
+    const ny = ux;
+    const opensToExterior = (s: number, zLo: number, zHi: number): boolean => {
       const px = w.x0 + ux * s;
       const py = w.y0 + uy * s;
-      return WALL_PROBES_MM.some((d) => pointInPolygon2D(px - uy * d, py + ux * d, outline) || pointInPolygon2D(px + uy * d, py - ux * d, outline));
+      const posInSelf = WALL_PROBES_MM.some((d) => pointInPolygon2D(px + nx * d, py + ny * d, outline));
+      const negInSelf = WALL_PROBES_MM.some((d) => pointInPolygon2D(px - nx * d, py - ny * d, outline));
+      if (posInSelf && !negInSelf) {
+        return !WALL_PROBES_MM.some((d) => inOtherRoom(allRooms, selfIds, px - nx * d, py - ny * d, zLo, zHi));
+      }
+      if (negInSelf && !posInSelf) {
+        return !WALL_PROBES_MM.some((d) => inOtherRoom(allRooms, selfIds, px + nx * d, py + ny * d, zLo, zHi));
+      }
+      return false;
     };
     let hit = false;
-    // Windows and glazed openings: cased openings (transmittance 1) are open doorways, not glazing.
+    // Exterior windows and glazed openings (plain openings with transmittance 1 are open doorways, not glazing).
     for (const op of w.openings) {
       if (op.transmittance >= 0.999 || op.z1 <= floorZ || op.z0 >= topZ) continue;
-      if (opensInto((op.s0 + op.s1) / 2)) { hit = true; break; }
+      if (opensToExterior((op.s0 + op.s1) / 2, op.z0, op.z1)) {
+        hit = true;
+        break;
+      }
     }
     if (!hit && w.transmittance > 0.01) {
       for (let s = CURTAIN_STEP_MM / 2; s < w.lengthMm; s += CURTAIN_STEP_MM) {
-        if (opensInto(s)) { hit = true; break; }
+        if (opensToExterior(s, Math.max(w.zMin, floorZ), Math.min(w.zMax, topZ))) {
+          hit = true;
+          break;
+        }
       }
     }
     if (hit) out.push(w.id);
   }
   return out.sort();
+}
+
+/** Roof apertures overlapping a room outline above its workplane and unobstructed by ceilings or upper roofs. */
+function roofAperturesForRoom(
+  occlusion: OcclusionIndex,
+  allApertures: readonly RoofGlazingAperture[],
+  outlines: readonly (readonly Vec2[])[],
+  workplaneZ: number,
+): {
+  readonly valid: readonly RoofGlazingAperture[];
+  readonly issues: readonly { readonly code: DaylightRoomReasonCode; readonly message: string }[];
+} {
+  if (allApertures.length === 0) return { valid: [], issues: [] };
+  const roomPieces = outlines.flatMap((o) => convexPiecesOf(o));
+  const valid: RoofGlazingAperture[] = [];
+  const issues: { code: DaylightRoomReasonCode; message: string }[] = [];
+  const seenIssue = new Set<string>();
+
+  for (const ap of allApertures) {
+    if (ap.issue === "unreadable_geometry") {
+      const overlaps =
+        ap.planOutline.length < 3 ||
+        outlines.some((o) => pointInPolygon2D(ap.centerMm[0], ap.centerMm[1], o)) ||
+        sharedPieces(convexPiecesOf(ap.planOutline), roomPieces).length > 0;
+      if (overlaps) {
+        const msg = ap.issueMessage ?? `Roof ${ap.hostRoofId} has unreadable geometry.`;
+        if (!seenIssue.has(msg)) {
+          seenIssue.add(msg);
+          issues.push({ code: "unreadable_roof_geometry", message: msg });
+        }
+      }
+      continue;
+    }
+
+    const [cx, cy, cz] = ap.centerMm;
+    if (cz <= workplaneZ + 20) continue;
+    const centerIn = outlines.some((o) => pointInPolygon2D(cx, cy, o));
+    const overlapping = centerIn ? [ap.planOutline] : sharedPieces(convexPiecesOf(ap.planOutline), roomPieces);
+    if (!centerIn && overlapping.length === 0) continue;
+
+    // Pick a probe point strictly inside both the aperture and the room.
+    const firstOverlap = overlapping[0];
+    const probe = centerIn
+      ? { x: cx, y: cy }
+      : (firstOverlap ? polygonAreaAndCentroid(firstOverlap).centroid : null) ?? { x: cx, y: cy };
+    const [anx, any, anz] = ap.normal;
+    const gx = anz > 1e-4 ? -anx / anz : 0;
+    const gy = anz > 1e-4 ? -any / anz : 0;
+    const probeZ = cz + gx * (probe.x - cx) + gy * (probe.y - cy);
+    if (probeZ <= workplaneZ + 20) continue;
+
+    // Blocked from below by a solid ceiling or intermediate floor slab: not serving this room.
+    const clearBelow =
+      probeZ - workplaneZ > 80
+        ? occlusion.rayTransmittance(probe.x, probe.y, workplaneZ, probe.x, probe.y, probeZ - 60, {
+            includeCeilings: true,
+            includeStairs: true,
+            includeFurniture: false,
+            opaqueRoofHoles: false,
+          })
+        : 1;
+    if (clearBelow <= 0.01) continue;
+
+    if (ap.issue === "missing_transmittance") {
+      const msg = ap.issueMessage ?? `Roof glazing ${ap.id} is missing visible light transmittance.`;
+      if (!seenIssue.has(msg)) {
+        seenIssue.add(msg);
+        issues.push({ code: "missing_glazing_transmittance", message: msg });
+      }
+      continue;
+    }
+
+    // Blocked from above by a higher opaque roof or slab: no sky reaches this opening.
+    const clearAbove = occlusion.rayTransmittance(probe.x, probe.y, probeZ + 60, probe.x, probe.y, probeZ + SKY_RAY_MM, {
+      includeCeilings: true,
+      includeStairs: true,
+      includeFurniture: false,
+      opaqueRoofHoles: false,
+    });
+    if (clearAbove <= 0.01) continue;
+
+    valid.push(ap);
+  }
+
+  return { valid, issues };
 }
 
 function round(value: number, digits: number): number {
@@ -306,8 +451,17 @@ export function evaluateDaylightStudy(model: ModelState, options: DaylightStudyO
 
   const sources = photometricRoomSources(model);
   const records = [...sources.spaces, ...sources.rooms];
-  const assigned = new Map<string, Level | undefined>(records.map(r => [r.element.id, r.level]));
+  const assigned = new Map<string, Level | undefined>(records.map((r) => [r.element.id, r.level]));
   const all = collectModelSpaces(model, levelAsk, undefined, sources);
+  const allModelSpaces = levelAsk === undefined ? all : collectModelSpaces(model, undefined, undefined, sources);
+  const allRoomEnvelopes: RoomEnvelopeInfo[] = allModelSpaces.map((p) => ({
+    id: p.id,
+    outline: p.outline,
+    floorZMm: p.levelElevationMm,
+    topZMm: p.levelElevationMm + p.ceilingHeightMm,
+  }));
+  const envById = new Map<string, RoomEnvelopeInfo>(allRoomEnvelopes.map((e) => [e.id, e]));
+
   const byId = new Map<string, typeof all>();
   for (const poly of all) {
     const id = poly.parentSpaceId ?? poly.id;
@@ -317,7 +471,7 @@ export function evaluateDaylightStudy(model: ModelState, options: DaylightStudyO
   }
   // Keep the solver's order, then report any rooms that could not be gridded.
   const candidates: Candidate[] = options.rooms !== undefined ? resolveAsks(model, options.rooms, sources, levelAsk) : [
-    ...[...byId.keys()].map(id => ({ ask: id, id })),
+    ...[...byId.keys()].map((id) => ({ ask: id, id })),
     ...records.filter(({ element, level }) =>
       !byId.has(element.id) && !sources.covered.has(element.id) &&
       (element.kind !== "space" || spaceRoleOf(element) !== "plenum") &&
@@ -344,13 +498,60 @@ export function evaluateDaylightStudy(model: ModelState, options: DaylightStudyO
   }
 
   const occlusion = studied.length > 0 ? occlusionIndexOf(model) : null;
-  // Probe the actual apertures as well as the regular workplane grid. A
-  // small opening can pass oblique rays without sitting over any sample.
-  const apertures = occlusion?.slabs.flatMap(slab => slab.holes.flatMap(hole => {
-    const p = polygonAreaAndCentroid(hole).centroid;
-    return p && pointInPolygon2D(p.x, p.y, hole) && pointInPolygon2D(p.x, p.y, slab.outline)
-      ? [{ ...p, z: slab.zBottom }] : [];
-  })) ?? [];
+  const roofApertures = studied.length > 0 ? extractRoofGlazingApertures(model) : [];
+  const interiorPortals: readonly InteriorLightPortal[] =
+    occlusion !== null ? discoverInteriorPortals(occlusion, allRoomEnvelopes) : [];
+
+  // Map each room id to its connecting interior portals.
+  const portalsByRoom = new Map<string, { readonly portal: InteriorLightPortal; readonly otherRoomId: string }[]>();
+  for (const portal of interiorPortals) {
+    const listA = portalsByRoom.get(portal.roomAId) ?? [];
+    listA.push({ portal, otherRoomId: portal.roomBId });
+    portalsByRoom.set(portal.roomAId, listA);
+    const listB = portalsByRoom.get(portal.roomBId) ?? [];
+    listB.push({ portal, otherRoomId: portal.roomAId });
+    portalsByRoom.set(portal.roomBId, listB);
+  }
+
+  // Memoize whether an adjacent donor room has direct exterior or roof daylight (no blocking roof issue).
+  const donorDaylitCache = new Map<string, boolean>();
+  const isDonorDirectlyDaylit = (roomId: string): boolean => {
+    const cached = donorDaylitCache.get(roomId);
+    if (cached !== undefined) return cached;
+    if (!occlusion) return false;
+    const env = envById.get(roomId);
+    if (!env) {
+      donorDaylitCache.set(roomId, false);
+      return false;
+    }
+    const selfSet = new Set([roomId]);
+    const extWalls = exteriorGlazedWallsInto(occlusion, env.outline, selfSet, allRoomEnvelopes, env.floorZMm, env.topZMm);
+    const roofCheck = roofAperturesForRoom(occlusion, roofApertures, [env.outline], env.floorZMm + workplaneMm);
+    if (roofCheck.issues.length > 0) {
+      donorDaylitCache.set(roomId, false);
+      return false;
+    }
+    let hasDirect = extWalls.length > 0 || roofCheck.valid.length > 0;
+    if (!hasDirect) {
+      // Also check if the donor room is open to the sky (a courtyard opening directly into a room).
+      const center = polygonAreaAndCentroid(env.outline).centroid;
+      if (center && pointInPolygon2D(center.x, center.y, env.outline)) {
+        const up = occlusion.rayTransmittance(
+          center.x,
+          center.y,
+          env.floorZMm + workplaneMm,
+          center.x,
+          center.y,
+          env.floorZMm + workplaneMm + SKY_RAY_MM,
+          { includeCeilings: true, includeStairs: true, includeFurniture: false },
+        );
+        if (up > 0.01) hasDirect = true;
+      }
+    }
+    donorDaylitCache.set(roomId, hasDirect);
+    return hasDirect;
+  };
+
   const overcast = used === "overcast";
   const rooms: DaylightStudyRoom[] = candidates.map((c): DaylightStudyRoom => {
     const group = (c.id && byId.get(c.id)) || [];
@@ -368,7 +569,8 @@ export function evaluateDaylightStudy(model: ModelState, options: DaylightStudyO
       areaMm2: poly ? round(group.reduce((sum, p) => sum + p.areaSqFt, 0) * MM_PER_FT * MM_PER_FT, 0) : null,
       workplaneElevationMm: poly ? round(poly.levelElevationMm + workplaneMm, 1) : null,
       meanLux: null, minLux: null, maxLux: null, meanDaylightFactor: null, minDaylightFactor: null, shareAboveThreshold: null,
-      glazedWallIds: [] as string[], roofLight: false, points: [] as DaylightStudyPoint[],
+      glazedWallIds: [] as string[], roofLight: false, roofApertureCount: 0, borrowedApertureCount: 0, sources: [] as DaylightSourceKind[],
+      points: [] as DaylightStudyPoint[],
     };
     const notChecked = (reasons: { code: DaylightRoomReasonCode; message: string }[], extra: Partial<DaylightStudyRoom> = {}): DaylightStudyRoom =>
       ({ ...base, ...extra, state: "not_checked", reasons });
@@ -377,14 +579,16 @@ export function evaluateDaylightStudy(model: ModelState, options: DaylightStudyO
     if (el?.kind === "space" && el.bounds.kind === "rooms" && new Set(el.bounds.roomIds).size !== group.length) {
       return notChecked([{ code: "no_outline", message: "At least one room in this space is missing or lacks a usable outline." }], { areaMm2: null });
     }
-    const results = group.flatMap(p => summaries.get(p.id) ?? []);
-    if (results.length !== group.length || results.some(r => !r.gridPoints.length)) {
+    const results = group.flatMap((p) => summaries.get(p.id) ?? []);
+    if (results.length !== group.length || results.some((r) => !r.gridPoints.length)) {
       return notChecked([{ code: "no_workplane", message: "The grid does not sample every room in this space." }]);
     }
     const floorZ = poly.levelElevationMm;
     const topZ = floorZ + poly.ceilingHeightMm;
-    const glazedWallIds = [...new Set(group.flatMap(p => glazedWallsInto(occlusion, p.outline, floorZ, topZ)))];
-    const pts = results.flatMap(r => r.gridPoints);
+    const workplaneZ = floorZ + workplaneMm;
+    const groupIds = new Set(group.map((p) => p.id));
+    const glazedWallIds = [...new Set(group.flatMap((p) => exteriorGlazedWallsInto(occlusion, p.outline, groupIds, allRoomEnvelopes, floorZ, topZ)))];
+    const pts = results.flatMap((r) => r.gridPoints);
     // Use every workplane sample, so a small room cannot outweigh a large one.
     const avgFc = results.reduce((sum, r) => sum + r.avgFc * r.gridPoints.length, 0) / pts.length;
     const minFc = results.reduce((low, r) => Math.min(low, r.minFc), Infinity);
@@ -402,19 +606,36 @@ export function evaluateDaylightStudy(model: ModelState, options: DaylightStudyO
       }
       if (clearUp === result.gridPoints.length) openRoom = true;
     }
-    // Light from above through a cover (a roof light), not a room with no cover at all.
-    const workplaneZ = floorZ + workplaneMm;
-    const roofLight = !openRoom && (anyUp || apertures.some(p =>
-      p.z > workplaneZ && group.some(part => pointInPolygon2D(p.x, p.y, part.outline)) && skyAbove(p.x, p.y, workplaneZ) > 0.01
-    ));
-    const found = { glazedWallIds, roofLight };
+
+    const roofCheck = roofAperturesForRoom(occlusion, roofApertures, group.map((p) => p.outline), workplaneZ);
+    const roofApertureCount = openRoom ? 0 : roofCheck.valid.length;
+    const roofLight = !openRoom && (anyUp || roofApertureCount > 0);
+
+    // Count active borrowed-light apertures from adjacent daylit rooms outside this space group.
+    const activeBorrowedPortalIds = new Set<string>();
+    for (const part of group) {
+      for (const { portal, otherRoomId } of portalsByRoom.get(part.id) ?? []) {
+        if (groupIds.has(otherRoomId)) continue;
+        if (isDonorDirectlyDaylit(otherRoomId)) activeBorrowedPortalIds.add(portal.id);
+      }
+    }
+    const borrowedApertureCount = activeBorrowedPortalIds.size;
+
+    const roomSources: DaylightSourceKind[] = [];
+    if (glazedWallIds.length > 0) roomSources.push("exterior_wall");
+    if (roofLight) roomSources.push("roof_glazing");
+    if (borrowedApertureCount > 0) roomSources.push("borrowed_light");
+
+    const found = { glazedWallIds, roofLight, roofApertureCount, borrowedApertureCount, sources: roomSources };
     const reasons: { code: DaylightRoomReasonCode; message: string }[] = [];
     if (workplaneMm >= poly.ceilingHeightMm || pts.length === 0) {
       reasons.push({ code: "no_workplane", message: workplaneMm >= poly.ceilingHeightMm ? "The workplane is at or above the ceiling." : "The grid has no point inside the outline at this spacing." });
+    } else if (roofCheck.issues.length > 0) {
+      reasons.push(...roofCheck.issues);
     } else if (openRoom) {
       reasons.push({ code: "open_to_sky", message: group.length > 1 ? "At least one room has no roof or ceiling above its workplane and reads as outdoors." : "Nothing covers it: no roof or ceiling above any grid point, so it reads as outdoors." });
-    } else if (glazedWallIds.length === 0 && !roofLight) {
-      reasons.push({ code: "no_glazing", message: "No window, glazed wall or roof light opens into it. Light borrowed through open doorways is not studied." });
+    } else if (glazedWallIds.length === 0 && !roofLight && borrowedApertureCount === 0) {
+      reasons.push({ code: "no_glazing", message: "No window, glazed wall, roof light or open/glazed doorway to a daylit room opens into it." });
     }
     if (reasons.length > 0) return notChecked(reasons, found);
 

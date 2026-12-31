@@ -1,16 +1,21 @@
 import { bodyJoint, coexist } from "./body-pairs";
 import { documentIndex, elementCount, elementValues, evaluateDiagram, lengthText, levelElevationOf, loadPointPosition, recordsOfKinds, studSpaceChanges, timedSteps, timedWork, unitSystemOf, wallsOfMaterials, type BimElement, type ModelState, partGeometryEpoch } from "@permitzip/bim-kernel";
 import { withDefaultModelStatePacks } from "@permitzip/bim-kernel/packs";
+import { modelPolicyFor, policyForModel, type PolicyContext } from "@permitzip/bim-kernel/policy";
 import { scheduleRowsOf, scheduleV1ToV2 } from "@permitzip/bim-kernel/schedules";
 import { REACH_ZONE_RULES } from "./clearance-reach";
 import { aabbOverlap, growAabb, p3, unionAabb, type Aabb } from "./geometry/convex";
 import { IndexState, pointInPolygon, surfaceHoldsUp, type BodyRecord, type Surface } from "./index-state";
-import { clashComparisonKey, findingAccepted, findingId, groupFindingKeys, ruleNotChecked, rulesFor, type RuleContext, type RuleDef, type RuleNotChecked } from "./rules/registry";
+import { clashComparisonKey, effectiveRuleParams, findingAccepted, findingId, groupFindingKeys, ruleInRuleset, ruleNotChecked, rulesFor, type RuleContext, type RuleDef, type RuleNotChecked } from "./rules/registry";
+import { summarizeVerificationCoverage, type LintCoverageOptions, type VerificationCoverageItem, type VerificationCoverageReport } from "./coverage";
 import { effectiveLintConfig, ruleSettingSources, severitySetBy } from "./settings";
 import { activeLintRules } from "./rules";
 import { elementName, elementShape, openingVoidBox } from "./shapes";
 import { finish, inPacksOf, packsOf, type Steps } from "./turns";
-import type { Finding, LintConfig, LinkedGap, LinkedModelIndex, LinkedRef } from "./types";
+import { lintStageProblem, type Finding, type LintConfig, type LintStage, type LinkedGap, type LinkedModelIndex, type LinkedRef } from "./types";
+
+/** The `subject` of an error finding emitted when a rule with `requireAvailable: true` cannot run on the model. */
+export const RULE_UNAVAILABLE_SUBJECT = "rule_unavailable";
 
 const NO_PARAMS: RuleContext["params"] = Object.freeze({});
 
@@ -45,12 +50,14 @@ export interface LintRunOptions {
   readonly linkedGap?: LinkedGap;
   /** Names of linked models the host couldn't read, where it knows them. */
   readonly linkedUnread?: readonly string[];
-  /** A scoped caller can flag dependencies it could not load for a subject. */
-  readonly readIssue?: (element: BimElement) => string | undefined;
+  /** A scoped caller can flag dependencies it could not load for a subject (optionally per end). */
+  readonly readIssue?: (element: BimElement, end?: string) => string | undefined;
   /** The model before the edit, for edit-scope rules (crop jumps, a person's view changed). */
   readonly previous?: ModelState | null;
   readonly editedByAgent?: boolean;
   readonly projectName?: string | null;
+  /** Optional read-only firm/project policy snapshot for policy-aware rules. */
+  readonly policy?: PolicyContext;
   /** performance.now() past which the run stops with LintDeadline. */
   readonly deadline?: number;
   /** Finding ids a person accepted; left out unless `includeAccepted`. */
@@ -62,6 +69,8 @@ export interface LintRunOptions {
    * holds is refused, so a misspelt id is never read as "no findings".
    */
   readonly onlyRules?: readonly string[];
+  /** Optional check stage (`author`, `review`, `issue`) to apply per-stage severity floors (raise-only). */
+  readonly stage?: LintStage;
 }
 
 export interface LintScope {
@@ -129,6 +138,17 @@ export function findingOnLevel(f: Finding, model: ModelState, level: string): bo
 /** The parts' shapes as `model` reads them: a mesh file can be loaded for one model and not another. */
 const geometryOf = (model: ModelState): string => withDefaultModelStatePacks(model, partGeometryEpoch);
 
+/** Whether two sets of linked models are the same links with the same bodies. Another version of a link that moved nothing is. */
+function sameLinked(a: readonly LinkedModelIndex[], b: readonly LinkedModelIndex[]): boolean {
+  if (a === b) return true;
+  const same = (x: unknown, y: unknown): boolean => x === y || JSON.stringify(x) === JSON.stringify(y);
+  return a.length === b.length && a.every((was, i) => {
+    const now = b[i];
+    return now !== undefined && was.linkId === now.linkId && was.discipline === now.discipline && was.partlyRead === now.partlyRead && same(was.storeys, now.storeys) &&
+      (was.elements === now.elements || (was.elements.length === now.elements.length && was.elements.every((el, k) => same(el, now.elements[k]))));
+  });
+}
+
 export class LintEngine {
   private state: IndexState | null = null;
   /** The parts' shapes the index last read (`partGeometryEpoch`). */
@@ -151,6 +171,9 @@ export class LintEngine {
   /** The add-ons in force when it was indexed. */
   private packs: unknown = null;
   private linkedModels: readonly LinkedModelIndex[] = [];
+  private linkUpdates = 0;
+  private linkedRead = false;
+  private linkedChanged = false;
 
   /** `rules`: a fixed list (tests, a panel). Absent: the built-in rules plus the pack set in force's, read on every run. */
   constructor(private readonly fixedRules: readonly RuleDef[] | null = null) {}
@@ -222,16 +245,20 @@ export class LintEngine {
    * two. Parts it doesn't touch keep the bodies read there. The index and its findings are the same as without it.
    */
   *buildSteps(model: ModelState, linked: readonly LinkedModelIndex[] = [], before?: { readonly engine: LintEngine; readonly changedIds: ReadonlySet<string> }): Steps<void> {
+    const linkUpdates = this.linkUpdates;
     const geometry = geometryOf(model);
     const state = new IndexState(model.elements);
     const read = before?.engine.state ? { state: before.engine.state, changedIds: before.changedIds } : undefined;
     yield* timedSteps("index a model for checks", elementCount(model.elements), inPacksOf(model, state.buildSteps(linked, read)));
+    // A replacement received during a pause is newer than the links this build started with.
+    const latest = this.linkUpdates === linkUpdates ? linked : this.linkedModels;
+    if (latest !== linked) state.setLinked(latest);
     this.current = model;
     this.state = state;
     // Shapes that arrived while it was being built are read when the next check starts.
     this.heldGeometry = geometry;
     this.packs = packsOf(model);
-    this.linkedModels = linked;
+    this.holdLinked(latest);
   }
 
   /** Read again the parts whose shape files loaded since. The model says nothing of it. */
@@ -244,8 +271,22 @@ export class LintEngine {
 
   /** Replace the linked models' read-only elements. */
   setLinked(linked: readonly LinkedModelIndex[]): void {
-    this.linkedModels = linked;
+    this.linkUpdates++;
+    this.holdLinked(linked);
     this.state?.setLinked(linked);
+  }
+
+  private holdLinked(linked: readonly LinkedModelIndex[]): void {
+    if (this.linkedRead && !sameLinked(this.linkedModels, linked)) this.linkedChanged = true;
+    this.linkedRead = true;
+    this.linkedModels = linked;
+  }
+
+  /** Whether the linked models changed since this was last asked. A changed link is not an edit, so no edit's ids name it. */
+  takeLinkedChange(): boolean {
+    const changed = this.linkedChanged;
+    this.linkedChanged = false;
+    return changed;
   }
 
   /** For a caller with other work to do: takes most of the first `advance`'s work ahead of it, in small steps. */
@@ -420,8 +461,11 @@ export class LintEngine {
   }
 
   private *runModel(model: ModelState, state: IndexState, scope: LintScope, given: LintRunOptions): Steps<Finding[]> {
+    const stage = given.stage ?? given.config.stage;
+    const stageProblem = lintStageProblem(stage);
+    if (stageProblem) throw new Error(stageProblem);
     // The firm's and the project's rule settings travel with the model: merged here, under the caller's own, so every caller checks alike.
-    const config = effectiveLintConfig(model, given.config);
+    const config = effectiveLintConfig(model, given.config, stage);
     const opts = config === given.config ? given : { ...given, config };
     const avail = { model, partial: opts.partial, scopedEdit: scope.pairsFrom !== undefined, linked: this.linkedFor(config), hasNativeCeilings: state.hasNativeCeilings() };
     const only = opts.onlyRules ? new Set(opts.onlyRules) : null;
@@ -432,7 +476,17 @@ export class LintEngine {
     }
     const on = rulesFor(this.rules, opts.config);
     const softened = new Set(on.map((r) => r.id).filter((id) => !only || only.has(id)));
-    const rules = on.filter((r) => (r.softens ? softened.has(r.softens) || only?.has(r.id) : !only || only.has(r.id)) && (!r.available || r.available(avail) === null));
+    const selected = on.filter((r) => (r.softens ? softened.has(r.softens) || only?.has(r.id) : !only || only.has(r.id)));
+    const rules: RuleDef[] = [];
+    const requiredUnavailable: Array<{ readonly rule: RuleDef; readonly reason: string }> = [];
+    for (const r of selected) {
+      const reason = r.available ? r.available(avail) : null;
+      if (reason === null) {
+        rules.push(r);
+      } else if (config.rule_overrides?.[r.id]?.requireAvailable === true) {
+        requiredUnavailable.push({ rule: r, reason });
+      }
+    }
     const found = new Map<string, Finding>();
     // Who speaks for a pair: only a rule that this run will really call on that obstacle.
     const subjects = new Set<string>();
@@ -441,6 +495,16 @@ export class LintEngine {
     // The systems whose rules this run calls, filled before the first of them runs.
     const systems = new Set<string>();
     const ctx: RuleContext = this.context(model, state, opts, rules, settlers, systems, found, new Set(scope.all ? [] : scope.changed), scope.pairsFrom ? new Set(scope.pairsFrom) : null, scope.changedKinds);
+    for (const { rule: r, reason } of requiredUnavailable) {
+      ctx.emit({
+        rule: r.id,
+        severity: "error",
+        elementIds: [],
+        subject: RULE_UNAVAILABLE_SUBJECT,
+        at: { level: "", x_ft: 0, y_ft: 0, z_ft: 0, hasPoint: false },
+        message: `Required rule "${r.id}" could not run: ${reason}`.slice(0, 160),
+      });
+    }
     const tick = () => {
       if (opts.deadline !== undefined && performance.now() > opts.deadline) throw new LintDeadline();
     };
@@ -577,7 +641,7 @@ export class LintEngine {
     // Documents the edit touched, and the ones related to them.
     const docRules = rules.filter((r) => r.scope === "document");
     if (docRules.length > 0) {
-      for (const id of this.documentTargets(model, scope, opts.previous)) {
+      for (const id of this.documentTargets(model, scope, opts.previous, ctx.policy)) {
         const el = model.elements[id];
         if (!el) continue;
         for (const r of docRules) {
@@ -607,7 +671,7 @@ export class LintEngine {
     // A finding whose severity a setting changed says so, and by whom: a departure from the shipped rule is never silent.
     if (out.some((f) => f.severityFrom !== undefined)) {
       const sources = ruleSettingSources(model, given.config);
-      out = out.map((f) => (f.severityFrom === undefined ? f : { ...f, setBy: (sources[f.rule] ?? []).filter((s) => severitySetBy(s, f.rule, model, given.config)) }));
+      out = out.map((f) => (f.severityFrom === undefined ? f : { ...f, setBy: (sources[f.rule] ?? []).filter((s) => severitySetBy(s, f.rule, model, given.config, stage)) }));
     }
     out.sort((a, b) => {
       const order = SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity] || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
@@ -647,19 +711,83 @@ export class LintEngine {
     const all = yield* this.runSteps({ box: null, documents: [], changed: [], all: true }, opts);
     if (!opts.level) return all;
     const level = opts.level;
-    return all.filter((f) => findingOnLevel(f, model, level));
+    return all.filter((f) => f.subject === RULE_UNAVAILABLE_SUBJECT || findingOnLevel(f, model, level));
   }
 
   /** Which rules this configuration runs, and which can't run on this model yet (and why). */
-  availability(given: LintConfig, { partial }: Pick<LintRunOptions, "partial"> = {}): RuleAvailability[] {
+  availability(given: LintConfig, { partial, stage }: Pick<LintRunOptions, "partial" | "stage"> = {}): RuleAvailability[] {
     const model = this.current;
     return this.inModelPacks(() => {
-      const config = model ? effectiveLintConfig(model, given) : given;
+      const config = model ? effectiveLintConfig(model, given, stage) : given;
       return rulesFor(this.rules, config).map((r) => {
         const reason = model && r.available ? r.available({ model, partial, linked: this.linkedFor(config), hasNativeCeilings: this.state?.hasNativeCeilings() ?? false }) : null;
         const skipped = model && reason === null ? ruleNotChecked(r, model) : null;
         return { rule: r.id, pack: r.pack, title: r.title, available: reason === null, reason, ...(skipped ? { notChecked: skipped } : {}) };
       });
+    });
+  }
+
+  /**
+   * Enumerate per-target/per-connection verification coverage before any finding
+   * or severity filtering, so zero findings never silently certifies an unmeasured,
+   * unbound, disabled, or unsupported connection.
+   */
+  coverage(opts: LintCoverageOptions): VerificationCoverageReport {
+    const model = this.current;
+    if (!model) throw new Error("The lint engine has not read a model yet");
+    this.catchUp();
+    return this.inModelPacks(() => {
+      const config = effectiveLintConfig(model, opts.config);
+      const only = opts.onlyRules ? new Set(opts.onlyRules) : null;
+      if (only) {
+        const known = new Set(this.rules.map((r) => r.id));
+        const unknown = [...only].filter((id) => !known.has(id)).sort();
+        if (unknown.length > 0) throw new Error(`No lint rule is named ${unknown.map((id) => `"${id}"`).join(", ")}. Check the rule id.`);
+      }
+      const disabledSet = new Set(config.disabled_rules);
+      const avail = { model, partial: opts.partial, linked: this.linkedFor(config), hasNativeCeilings: this.state?.hasNativeCeilings() ?? false };
+      const idSet = opts.ids && opts.ids.length > 0 ? new Set(opts.ids) : null;
+      const levelKey = opts.level ? opts.level.trim().toLowerCase() : null;
+      const matchesLevel = (el: BimElement, depIds?: readonly string[]): boolean => {
+        if (levelKey === null) return true;
+        if (this.levelNameOf(model, el).toLowerCase() === levelKey) return true;
+        if ("levelId" in el && typeof el.levelId === "string" && el.levelId.toLowerCase() === levelKey) return true;
+        return depIds?.some((id) => {
+          const dep = model.elements[id];
+          return dep?.kind === "level" && (id.toLowerCase() === levelKey || dep.name.toLowerCase() === levelKey);
+        }) ?? false;
+      };
+      const items: VerificationCoverageItem[] = [];
+      const disabledRules: string[] = [];
+      for (const rule of this.rules) {
+        if (!rule.coverage) continue;
+        if (only ? !only.has(rule.id) : !ruleInRuleset(rule, config.ruleset)) continue;
+        const override = config.rule_overrides?.[rule.id];
+        const disabled = override?.enabled === false || (override?.enabled !== true && disabledSet.has(rule.id));
+        if (disabled) disabledRules.push(rule.id);
+        const availReason = !disabled && rule.available ? rule.available(avail) : null;
+        const params = Object.freeze(effectiveRuleParams(rule, override?.params));
+        const candidates = rule.kinds ? recordsOfKinds(model.elements, rule.kinds) : elementValues(model.elements);
+        for (const el of candidates) {
+          if (idSet) {
+            const deps = rule.dependencyIds?.(model, el) ?? [];
+            const prevDeps = opts.previous && rule.dependencyIds ? rule.dependencyIds(opts.previous, opts.previous.elements[el.id] ?? el) : [];
+            if (!idSet.has(el.id) && !deps.some((id) => idSet.has(id)) && !prevDeps.some((id) => idSet.has(id))) continue;
+          }
+          const rows = rule.coverage({ model, config, params, readIssue: opts.readIssue, partial: opts.partial }, el);
+          for (const row of rows) {
+            if (!matchesLevel(el, row.dependencyIds)) continue;
+            if (disabled && row.status !== "not_applicable") {
+              items.push({ ...row, status: "unknown", reason: `Rule ${rule.id} is disabled.` });
+            } else if (availReason !== null && row.status !== "not_applicable") {
+              items.push({ ...row, status: "unknown", reason: availReason });
+            } else {
+              items.push(row);
+            }
+          }
+        }
+      }
+      return summarizeVerificationCoverage(items, disabledRules, !!opts.partial);
     });
   }
 
@@ -769,7 +897,7 @@ export class LintEngine {
     return el.partition?.level ?? "";
   }
 
-  private documentTargets(model: ModelState, scope: LintScope, previous?: ModelState | null): string[] {
+  private documentTargets(model: ModelState, scope: LintScope, previous?: ModelState | null, policy?: PolicyContext): string[] {
     const targets = new Set<string>();
     if (scope.all) {
       for (const el of elementValues(model.elements)) if ((el.kind === "view" || el.kind === "sheet") && !el.deleted) targets.add(el.id);
@@ -815,7 +943,7 @@ export class LintEngine {
           try {
             const def = props?.scheduleV2 ?? (props?.schedule && scheduleV1ToV2(props.schedule));
             if (!def || def.presentation.kind !== "list" || def.source.kind === "static") continue;
-            const reads = scheduleRowsOf(model, def, props).reads;
+            const reads = scheduleRowsOf(model, def, props, policy).reads;
             if (changedKinds && reads && !reads.whole && !reads.connections && !reads.kinds.some(k => changedKinds.has(k))) continue;
           } catch (err) {
             // not skipped: all placements below stay in scope and the sheet rule reports any measurement failure.
@@ -871,6 +999,7 @@ export class LintEngine {
     // Resolve the emitted rule, including add-on rules, once per run. Version 1
     // keeps its legacy representation. An explicit finding version still wins.
     let versions: Map<string, string> | undefined;
+    const resolvedPolicy = policyForModel(opts.policy ?? modelPolicyFor(model.modelId), model.modelId);
     const ctx: RuleContext = {
       model,
       config: opts.config,
@@ -886,6 +1015,7 @@ export class LintEngine {
       pairsFrom,
       editedByAgent: opts.editedByAgent ?? false,
       projectName: opts.projectName ?? null,
+      ...(resolvedPolicy !== undefined ? { policy: resolvedPolicy } : {}),
       params: NO_PARAMS,
       body: (id) => {
         const slot = state.slotOfKey(id);

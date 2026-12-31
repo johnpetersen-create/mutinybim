@@ -85,7 +85,7 @@ describe("what the record says", () => {
     expect(Object.values(read.storeys ?? {}).map((id) => (model.elements[id] as { name?: string }).name).sort()).toEqual(["Level 1", "Level 2"]);
     expect(Object.values(read.storeys ?? {})).toContain("L1");
     expect(read.met).toEqual([expect.objectContaining({ id: "L1", kind: "level", name: "Level 1" })]);
-    for (const key of ["phase", "firstPhase", "group", "organization", "grids", "north", "packs", "toleranceMm", "meshFiles", "slopeGroups", "sizeGroups", "materialGroups", "blocked", "notLanded", "leftOut"]) expect(Object.keys(read)).not.toContain(key);
+    for (const key of ["phase", "firstPhase", "group", "organization", "grids", "north", "packs", "toleranceMm", "minStraightMm", "tapEndClearanceMm", "minTapSpacingMm", "meshFiles", "slopeGroups", "sizeGroups", "materialGroups", "blocked", "notLanded", "leftOut"]) expect(Object.keys(read)).not.toContain(key);
   });
 
   it("fingerprints what the import made without a mark, and nothing that has one or whose id is its content", () => {
@@ -507,6 +507,9 @@ describe("a damaged record", () => {
     ["lists that aren't lists", { met: "all of it" }],
     ["fingerprints that aren't text", { made: { a: 1 } }],
     ["choices that aren't text", { materialGroups: [1] }],
+    ["a negative minimum straight length", { minStraightMm: -1 }],
+    ["a negative takeoff end clearance", { tapEndClearanceMm: -1 }],
+    ["a negative minimum takeoff spacing", { minTapSpacingMm: -1 }],
     ["deleted", { deleted: true }],
   ])("%s: reads as none, and the model can still be edited and exported", (_what, patch) => {
     const text = scene();

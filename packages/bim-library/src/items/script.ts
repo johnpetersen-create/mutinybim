@@ -114,6 +114,11 @@ export const scriptReadsSchema = z
      * newest open branches, or the branches to read by id or name ("main" for Main).
      */
     branchQuestions: z.union([z.literal(true), z.array(text(80)).min(1).max(20)]).optional(),
+    /**
+     * Cross-branch coordination state (`branches.coordination`, #2793): active work assignments,
+     * recorded dependencies/assumptions, unread change notices, and question resolution proposals/decisions.
+     */
+    coordination: z.boolean().optional(),
     /** Only saved pins. The authenticated host supplies the model family. */
     orderedVariants: orderedVariants.optional(),
     /**
@@ -150,6 +155,18 @@ export const scriptReadsSchema = z
       system: text(100).optional(),
     }).strict().optional(),
     /**
+     * As-built element differences with recorded reasons between two saved versions (or frozen gate
+     * revisions) of this model (`documents.asBuiltDifferences`, #2261). Omit `to` to compare against
+     * the current head. The host resolves snapshots and strips private notes fail-closed before the script runs.
+     */
+    asBuiltDifferences: z.object({
+      from: text(100),
+      to: text(100).optional(),
+      elementIds: z.array(text(200)).min(1).max(2000).optional(),
+      kinds: z.array(text(120)).min(1).max(100).optional(),
+      levelIds: z.array(text(200)).min(1).max(100).optional(),
+    }).strict().optional(),
+    /**
      * Which construction stage some elements were in at saved revisions of this model (`schedule.stageAt`, #2350):
      * the element ids (the first 40 are read; the rest are reported as not assessed) and each revision as a saved
      * version's id or exact name from the Versions panel, or a revision number. The host reads them before the
@@ -158,6 +175,22 @@ export const scriptReadsSchema = z
     stageAt: z.object({
       ids: z.array(text(200)).min(1).max(1000),
       at: z.array(z.union([text(100), z.number().int().min(0)])).min(1).max(10),
+    }).strict().optional(),
+    /**
+     * Risk report trend across saved versions of this model (`checks.riskTrend`, #2282):
+     * ordered list of saved version ids or exact names from the Versions panel (2 to 10, earlier first),
+     * plus optional `sources`, `bucket`, `levels`, `rooms`, `units` and `maxBuckets`. The host evaluates
+     * each saved snapshot with the same `evaluateRiskReport` engine before the script runs; it never
+     * restores a version or edits the model.
+     */
+    riskTrend: z.object({
+      versions: z.array(text(100)).min(2).max(10),
+      sources: z.array(z.enum(["clashes", "questions:open", "ruleset:default", "ruleset:coordination", "ruleset:documents", "ruleset:issue", "ruleset:constructability"])).min(1).max(7).optional(),
+      bucket: z.enum(["room", "level"]).optional(),
+      levels: z.array(text(120)).min(1).max(50).optional(),
+      rooms: z.array(text(200)).min(1).max(200).optional(),
+      units: z.enum(["imperial", "metric"]).optional(),
+      maxBuckets: z.number().int().min(1).max(200).optional(),
     }).strict().optional(),
     /**
      * Draft from the shared view only: the host leaves every private note out

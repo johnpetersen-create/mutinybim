@@ -7,6 +7,7 @@ import { outlineExtent, readFootingOutline, readFootingSteps, perimeter, polygon
 import { drawnFootingThicknessMm, pedestalHeightMm, pedestalIsRound, pileLengthMm, precastSectionOf } from "./bodies";
 import { beamDepthMm, beamLabelOf, STRUCT_KEYS, frameSupportsOf, memberSectionOf, sectionNameOf, type FrameSupports, type FrameFooting } from "./frame";
 import { hasFootingReaction, LOAD_PATH_READ_KINDS, pedestalFootings, supportBearings, structuralLoadPath, type BeamLoadResult, type ColumnLoadResult, type FootingLoadResult } from "./load-path";
+import { evaluateBeamServiceability, STRUCTURAL_SERVICEABILITY_POLICY_DEPS, STRUCTURAL_SERVICEABILITY_READ_KINDS } from "./serviceability";
 import { SLAB_TYPE_FIELDS } from "./slab-types";
 import { FOUNDATION_INSTANCE_FIELDS, FOUNDATION_TYPE_FIELDS } from "./foundation-types";
 
@@ -57,6 +58,7 @@ function foundationIndex(elements: Elements) {
 }
 const pedestalSupport = (els: Elements, el: BimElement) => foundationIndex(els).byId.get(el.id);
 const READS_FRAME = { elementKinds: LOAD_PATH_READ_KINDS } as const;
+const READS_SERVICEABILITY = { elementKinds: STRUCTURAL_SERVICEABILITY_READ_KINDS, policy: STRUCTURAL_SERVICEABILITY_POLICY_DEPS } as const;
 
 interface LoadPathIndex {
   readonly beams: ReadonlyMap<string, BeamLoadResult>;
@@ -300,6 +302,59 @@ export const STRUCTURAL_FIELD_PROVIDER: FieldProvider = {
       read: (el, ctx) => {
         const b = loadPathFor(ctx.elements, ctx.connectorToleranceMm).beams.get(el.id);
         return b?.maxLiveDeflection === undefined ? null : deflectionRatio(b.span, b.maxLiveDeflection);
+      },
+    },
+    {
+      path: "serviceability_status",
+      label: "Serviceability status",
+      classes: ["struct.beam"],
+      valueType: "text",
+      writer: locked("Evaluated against the firm/project struct.deflection_limits policy table, design limits, and explicit member criteria."),
+      group: "Serviceability",
+      deps: READS_SERVICEABILITY,
+      read: (el, ctx) => evaluateBeamServiceability(ctx.elements, el, ctx.policy, ctx.connectorToleranceMm).statusLabel,
+    },
+    {
+      path: "serviceability_utilization",
+      label: "Serviceability utilization",
+      classes: ["struct.beam"],
+      valueType: "quantity",
+      kind: "dimensionless",
+      unit: "1",
+      writer: locked("Computed as actual deflection divided by governing allowable deflection from firm/project policy."),
+      group: "Serviceability",
+      deps: READS_SERVICEABILITY,
+      read: (el, ctx) => {
+        const ev = evaluateBeamServiceability(ctx.elements, el, ctx.policy, ctx.connectorToleranceMm);
+        return ev.governing ? finite(Number(ev.governing.utilization.toFixed(4))) : null;
+      },
+    },
+    {
+      path: "serviceability_allowable_deflection",
+      label: "Allowable deflection",
+      classes: ["struct.beam"],
+      valueType: "quantity",
+      kind: "length",
+      unit: "in",
+      writer: locked("Governing allowable deflection resolved from firm/project policy criteria."),
+      group: "Serviceability",
+      deps: READS_SERVICEABILITY,
+      read: (el, ctx) => {
+        const ev = evaluateBeamServiceability(ctx.elements, el, ctx.policy, ctx.connectorToleranceMm);
+        return ev.governing ? finite(ev.governing.allowableDeflectionIn) : null;
+      },
+    },
+    {
+      path: "serviceability_governing_criterion",
+      label: "Governing serviceability criterion",
+      classes: ["struct.beam"],
+      valueType: "text",
+      writer: locked("Governing deflection limit criterion and policy source."),
+      group: "Serviceability",
+      deps: READS_SERVICEABILITY,
+      read: (el, ctx) => {
+        const ev = evaluateBeamServiceability(ctx.elements, el, ctx.policy, ctx.connectorToleranceMm);
+        return ev.governing ? ev.governing.source : ev.reason;
       },
     },
 

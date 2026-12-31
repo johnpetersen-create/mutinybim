@@ -301,7 +301,7 @@ function indexFor(elements: Elements, set: PackSet): Layer {
   return layer;
 }
 
-registerRevisionCarry("kernel.line_join", (from, to, changedIds) => {
+export function carryLineJoins(from: Elements, to: Elements, changedIds: readonly string[]): void {
   const held = cache.get(from);
   if (!held) return;
   let target = cache.get(to);
@@ -314,7 +314,9 @@ registerRevisionCarry("kernel.line_join", (from, to, changedIds) => {
     shared.add(layer);
     target.set(set, withPackSet(set, () => derive(layer, from, to, changedIds, tableIn(set))));
   }
-});
+}
+
+registerRevisionCarry("kernel.line_join", carryLineJoins);
 
 // ── geometry ────────────────────────────────────────────────────────────────
 

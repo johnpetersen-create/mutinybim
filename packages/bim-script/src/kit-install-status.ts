@@ -203,4 +203,5 @@ export const installStatusKit = {
   },
 } as const;
 
-export type { InstallFilterClass, InstallFilterGroup, InstallProgress, InstallProgressProblem, InstallStatusFilter, InstallQuantity, InstallStatus, StageInstallProgress } from "@permitzip/bim-kernel";
+export { INSTALL_STATUS_HATCHES } from "@permitzip/bim-kernel";
+export type { InstallFilterClass, InstallFilterGroup, InstallProgress, InstallProgressProblem, InstallStatusFilter, InstallStatusHatchSpec, InstallStatusViewMode, InstallQuantity, InstallStatus, StageInstallProgress, ViewInstallStatusFilter } from "@permitzip/bim-kernel";

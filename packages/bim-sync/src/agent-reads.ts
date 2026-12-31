@@ -539,6 +539,25 @@ function kindFacts(el: BimElement, model: ModelState): Record<string, string | n
         ...(val ? { validity: val.state } : {}),
       };
     }
+    case "review_assignment": {
+      const a = el.assignment;
+      const arrivals = el.arrivals ?? [];
+      const responses = el.responses ?? [];
+      const latestResp = responses[responses.length - 1];
+      return {
+        assignment_id: a.id,
+        phase: a.scope.phase,
+        discipline: a.scope.discipline,
+        deliverable: a.scope.deliverable,
+        reviewer_organization: a.reviewerOrganizationId,
+        reviewer_role: a.reviewerRole,
+        reviewer: a.reviewer.displayName ? `${a.reviewer.displayName} (${a.reviewer.provider}:${a.reviewer.subject})` : `${a.reviewer.provider}:${a.reviewer.subject}`,
+        assigned_on: a.assignedOn,
+        arrivals: arrivals.length,
+        responses: responses.length,
+        ...(latestResp ? { latest_response: `${latestResp.choice} (${latestResp.decidedOn})${latestResp.delegationRef ? ` via ${latestResp.delegationRef}` : ""}` } : {}),
+      };
+    }
     case "service_link":
       return { ...serviceLinkFacts(model, el), member_ids: el.members.map((m) => m.elementId).join(", ") };
     case "service_catalog":

@@ -114,6 +114,10 @@
   "packages/bim-lint/__tests__/client-layout.test.ts": [
     "client-layout-drift"
   ],
+  "packages/bim-lint/__tests__/constructability-ruleset.test.ts": [
+    "ceiling-no-structure-above",
+    "unsupported-run"
+  ],
   "packages/bim-lint/__tests__/duplicate-footprint.test.ts": [
     "duplicate-footprint"
   ],
@@ -137,6 +141,9 @@
   ],
   "packages/bim-lint/__tests__/electrical-plan-symbol.test.ts": [
     "electrical-plan-symbol-review"
+  ],
+  "packages/bim-lint/__tests__/wall-control-host.test.ts": [
+    "wall-control-host"
   ],
   "packages/bim-lint/__tests__/wall-receptacle-host.test.ts": [
     "wall-receptacle-host"
@@ -543,5 +550,8 @@
   ],
   "packages/bim-lint/__tests__/saved-operations.test.ts": [
     "saved-operation-blocked"
+  ],
+  "packages/bim-script/__tests__/serviceability-policy-context.test.ts": [
+    "struct.beam_serviceability"
   ]
 }

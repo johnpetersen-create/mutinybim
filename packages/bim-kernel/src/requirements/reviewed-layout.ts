@@ -2,6 +2,7 @@
 import { z } from "zod";
 import { isDeterminationRecord } from "../graph/records";
 import { spaceAt } from "../spaces/space-index";
+import { wallFaceFrame } from "../spatial";
 import { elementsOfKind } from "../store";
 import type { ModelState, PartInstance } from "../types";
 
@@ -104,10 +105,8 @@ function roomFor(model: ModelState, p: PartInstance) {
   if (p.host?.kind === "wall_face") {
     const wall = model.elements[p.host.elementId];
     if (wall?.kind === "wall") {
-      const dx = wall.end.x - wall.start.x,
-        dy = wall.end.y - wall.start.y;
-      const f = (25 * p.host.side) / (Math.hypot(dx, dy) || 1);
-      return spaceAt(model.elements, p.levelId, { x: point.x - f * dy, y: point.y + f * dx });
+      const { normal } = wallFaceFrame(wall, p.host.stationMm, p.host.side, 0, model.elements);
+      return spaceAt(model.elements, p.levelId, { x: point.x + 25 * normal.x, y: point.y + 25 * normal.y });
     }
   }
   return spaceAt(model.elements, p.levelId, point);

@@ -4,6 +4,7 @@ import {
   encodeSpoolTakeoutTableValues,
   proposeSpools as kernelProposeSpools,
   spoolAssignmentRefusal,
+  spoolInstallSequence as kernelSpoolInstallSequence,
   spoolIsoAnnotations,
   spoolIsoCell,
   spoolIsoPictures,
@@ -15,15 +16,19 @@ import {
   spoolSheetFieldPath,
   spoolSplitCommands,
   spoolTakeoff as kernelSpoolTakeoff,
+  stagedIsoViewCommands,
   trailingNumberSequence,
   unitSystemOf,
   type ProposedSplit,
   type SpoolCutRule,
+  type SpoolDomain,
+  type SpoolInstallSequenceInput,
   type SpoolProposal,
   type SpoolTakeoff,
   type SpoolTakeoutEntry,
   type SpoolTakeoutTable,
 } from "@permitzip/bim-kernel";
+import type { InstallSequenceInput } from "@permitzip/bim-kernel/calc-sheets";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
@@ -31,20 +36,23 @@ import { ScriptReadError, sliceHoldsAll } from "./slice";
 import { onCompleteWorking, onWorking, sliceOf } from "./working";
 
 /**
- * Prefab pipe spools and their shop sheets (#2293, first slice). A spool is
- * the pipe segments carrying the same `fab.spool` number and the fittings
- * that go with them; its cut list, fittings and joints are read from the
- * model each time, and a spool sheet prints them live. Propose spools with
- * `routes.proposeSpools`, store them with `routes.makeSpools` (never
- * overwriting another spool), read one with `routes.spoolTakeoff` and draw
- * one sheet per spool with `documents.spoolSheets`.
+ * Prefab pipe and duct spools and their shop sheets (#2293). A spool is the
+ * pipe or sheet-metal duct segments carrying the same `fab.spool` number and
+ * the fittings that go with them; its cut list, fittings and joints are read
+ * from the model each time, and a spool sheet prints them live. Propose spools
+ * with `routes.proposeSpools`, store them with `routes.makeSpools` (never
+ * overwriting another spool or mixing pipe and duct in one spool), read one
+ * with `routes.spoolTakeoff` and draw one sheet per spool with
+ * `documents.spoolSheets`.
  */
 
 export type {
   ProposedSplit,
   ProposedSpool,
   SpoolCutRule,
+  SpoolDomain,
   SpoolFitting,
+  SpoolInstallSequenceInput,
   SpoolJoint,
   SpoolPiece,
   SpoolProblem,
@@ -56,19 +64,25 @@ export type {
 
 /** One row of a fabricator's fitting take-out table, with typed lengths (`units.in(...)`, `units.mm(...)`). */
 export interface SpoolTakeoutEntryInput {
-  /** Fitting family id (e.g. "pipe.water.elbow_90") or part type id. At least one of `family` or `fittingType` is required. */
+  /** Fitting family id (e.g. "pipe.water.elbow_90", "duct.elbow.radius") or part type id. At least one of `family` or `fittingType` is required. */
   readonly family?: string;
-  /** Fitting kind (e.g. "elbow", "tee", "wye", "transition", "cap", "accessory"). */
+  /** Fitting kind (e.g. "elbow", "tee", "wye", "transition", "tap", "cap", "offset", "accessory"). */
   readonly fittingType?: SpoolTakeoutEntry["fittingType"];
   /** Nominal pipe size (e.g. `units.in(4)`). Omit to match any size. */
   readonly nominal?: Measure;
   /** Branch nominal pipe size (e.g. `units.in(2)`) for hosted tees/wyes. Omit to match any branch size. */
   readonly branchNominal?: Measure;
-  /** Take-out at each port (or branch outlet take-out on a hosted tee/wye). */
+  /** Rectangular or oval duct width (e.g. `units.in(24)` or `units.mm(600)`). Omit to match any width. */
+  readonly width?: Measure;
+  /** Rectangular or oval duct height (e.g. `units.in(12)` or `units.mm(300)`). Omit to match any height. */
+  readonly height?: Measure;
+  /** Round duct diameter (e.g. `units.in(12)` or `units.mm(300)`). Omit to match any diameter. */
+  readonly diameter?: Measure;
+  /** Take-out at each port (or branch outlet take-out on a hosted tee/wye/tap). */
   readonly takeout: Measure;
   /** Hosted tee/wye/accessory: distance from centre to each run cut end. Defaults to `takeout`. */
   readonly runHalf?: Measure;
-  /** Hosted tee/wye: branch outlet take-out. Defaults to `takeout`. */
+  /** Hosted tee/wye/tap: branch outlet take-out. Defaults to `takeout`. */
   readonly branchTakeout?: Measure;
   /** Per-port take-outs for asymmetric fittings, keyed by port id (e.g. `{ a: units.in(4.5), b: units.in(3) }`). */
   readonly portTakeouts?: Readonly<Record<string, Measure>>;
@@ -138,7 +152,16 @@ export interface SpoolSheetsSpec {
    * cut-length 3D dimensions (locking the 3D view). Absent: true when `isometric` is true.
    */
   readonly annotateIsometric?: boolean;
+  /**
+   * Reuse install-sheet staged graphics (#2288) on each spool isometric: earlier spools in `spools` stay visible
+   * and greyed (`halftoneElementIds`) when inside the crop box, and the current spool's pipe and fittings are
+   * hatched (`hatchedElementIds`) for black-and-white print clarity. Absent: false (each spool isolated alone).
+   */
+  readonly stagedContext?: boolean;
 }
+
+/** Input for `documents.spoolInstallSequence`: build an `#2288` install sequence from ordered prefab spools. */
+export type SpoolInstallSequenceSpec = SpoolInstallSequenceInput;
 
 export interface SpoolSheets {
   /** Sheet id by spool number. */
@@ -152,22 +175,23 @@ const PROPOSE_OPTIONS = knownOptionKeys<ProposeSpoolsOptions>({ maxLength: true,
 const MAKE_OPTIONS = knownOptionKeys<MakeSpoolsOptions>({ splits: true });
 const SPLIT_OPTIONS = knownOptionKeys<SplitRunOptions>({ idPrefix: true });
 const TAKEOFF_OPTIONS = knownOptionKeys<SpoolTakeoffOptions>({ cutRule: true, takeoutTable: true });
-const SHEETS_OPTIONS = knownOptionKeys<SpoolSheetsSpec>({ spools: true, firstSheet: true, scheduleSheet: true, cutRule: true, takeoutTable: true, textSize: true, isometric: true, annotateIsometric: true });
+const SHEETS_OPTIONS = knownOptionKeys<SpoolSheetsSpec>({ spools: true, firstSheet: true, scheduleSheet: true, cutRule: true, takeoutTable: true, textSize: true, isometric: true, annotateIsometric: true, stagedContext: true });
+const SPOOL_SEQ_OPTIONS = knownOptionKeys<SpoolInstallSequenceSpec>({ assembly: true, spools: true, checkpoints: true, on: true });
 const TABLE_OPTIONS = knownOptionKeys<SpoolTakeoutTableInput>({ name: true, weldGap: true, entries: true });
-const ENTRY_OPTIONS = knownOptionKeys<SpoolTakeoutEntryInput>({ family: true, fittingType: true, nominal: true, branchNominal: true, takeout: true, runHalf: true, branchTakeout: true, portTakeouts: true });
+const ENTRY_OPTIONS = knownOptionKeys<SpoolTakeoutEntryInput>({ family: true, fittingType: true, nominal: true, branchNominal: true, width: true, height: true, diameter: true, takeout: true, runHalf: true, branchTakeout: true, portTakeouts: true });
 /** The title block `create_sheet` gives a sheet when none is named. */
 const SHEET_TITLE_BLOCK = "arch_d_mutinybim";
 
 const KINDS = ["run_segment", "run_fitting", "mep_system"] as const;
 
-/** Spools read every pipe segment (a number in use elsewhere matters), their fittings and systems: refuse a partial or area-only slice. */
+/** Spools read every pipe and duct segment (a number in use elsewhere matters), their fittings and systems: refuse a partial or area-only slice. */
 function requireRuns(ctx: ScriptContext, helper: string): void {
   const slice = sliceOf(ctx);
   if (!slice) return;
   if (slice.areaOnly) throw new ScriptReadError(`${helper} reads every spool in the model. Run without a level or zone filter.`);
   const missing = KINDS.filter((k) => !sliceHoldsAll(slice, k));
   if (missing.length > 0) {
-    throw new ScriptReadError(`${helper} reads every pipe segment, its fittings and systems: add ${missing.map((k) => `"${k}"`).join(", ")} to reads.kinds (or set reads: { all: true }).`);
+    throw new ScriptReadError(`${helper} reads every pipe and duct segment, its fittings and systems: add ${missing.map((k) => `"${k}"`).join(", ")} to reads.kinds (or set reads: { all: true }).`);
   }
 }
 
@@ -220,6 +244,9 @@ function toKernelTakeoutTable(helper: string, input: SpoolTakeoutTableInput | un
       ...(raw.fittingType !== undefined ? { fittingType: raw.fittingType } : {}),
       ...(raw.nominal !== undefined ? { nominalMm: lengthMmValue(helper, `${label}.nominal`, raw.nominal, false) } : {}),
       ...(raw.branchNominal !== undefined ? { branchNominalMm: lengthMmValue(helper, `${label}.branchNominal`, raw.branchNominal, false) } : {}),
+      ...(raw.width !== undefined ? { widthMm: lengthMmValue(helper, `${label}.width`, raw.width, false) } : {}),
+      ...(raw.height !== undefined ? { heightMm: lengthMmValue(helper, `${label}.height`, raw.height, false) } : {}),
+      ...(raw.diameter !== undefined ? { diameterMm: lengthMmValue(helper, `${label}.diameter`, raw.diameter, false) } : {}),
       takeoutMm: lengthMmValue(helper, `${label}.takeout`, raw.takeout, true),
       ...(raw.runHalf !== undefined ? { runHalfMm: lengthMmValue(helper, `${label}.runHalf`, raw.runHalf, true) } : {}),
       ...(raw.branchTakeout !== undefined ? { branchTakeoutMm: lengthMmValue(helper, `${label}.branchTakeout`, raw.branchTakeout, true) } : {}),
@@ -274,7 +301,7 @@ function idList(helper: string, name: string, ids: unknown): readonly string[] {
   return ids;
 }
 
-/** `routes.proposeSpools`: divide pipe segments into spools for review. Writes nothing. */
+/** `routes.proposeSpools`: divide pipe or duct segments into spools for review. Writes nothing. */
 export function proposeSpools(ctx: ScriptContext, segmentIds: readonly string[], options: ProposeSpoolsOptions = {}): SpoolProposal {
   const helper = "routes.proposeSpools";
   assertKnownOptions(options, PROPOSE_OPTIONS, helper);
@@ -321,7 +348,7 @@ export function makeSpools(
   if (!Array.isArray(spools)) throw new ScriptRunError(`${helper}: pass a list of { number, segmentIds }, such as routes.proposeSpools(...).spools.`);
   const clean = Array.from(rows, (s) => {
     if (!s || typeof s !== "object") throw new ScriptRunError(`${helper}: each spool needs a number and segmentIds.`);
-    assertKnownOptions(s, knownOptionKeys<{ number: string; segmentIds: readonly string[]; fittingIds?: readonly string[]; centrelineMm?: number }>({ number: true, segmentIds: true, fittingIds: true, centrelineMm: true }), helper);
+    assertKnownOptions(s, knownOptionKeys<{ number: string; domain?: SpoolDomain; segmentIds: readonly string[]; fittingIds?: readonly string[]; centrelineMm?: number }>({ number: true, domain: true, segmentIds: true, fittingIds: true, centrelineMm: true }), helper);
     if (typeof s.number !== "string") throw new ScriptRunError(`${helper}: each spool needs a number.`);
     return { number: s.number, segmentIds: [...new Set(idList(helper, "segmentIds", s.segmentIds))] };
   });
@@ -402,9 +429,10 @@ export function spoolSheets(ctx: ScriptContext, spec: SpoolSheetsSpec): SpoolShe
   if (typeof spec.firstSheet !== "string") throw new ScriptRunError(`${helper}: firstSheet is a sheet number, such as "M-601".`);
   const cutRule = cutRuleOf(helper, spec.cutRule) ?? "takeout";
   const takeoutTable = toKernelTakeoutTable(helper, spec.takeoutTable);
-  const { isometric = true, annotateIsometric = true } = spec;
+  const { isometric = true, annotateIsometric = true, stagedContext = false } = spec;
   if (typeof isometric !== "boolean") throw new ScriptRunError(`${helper}: isometric is true or false.`);
   if (typeof annotateIsometric !== "boolean") throw new ScriptRunError(`${helper}: annotateIsometric is true or false.`);
+  if (typeof stagedContext !== "boolean") throw new ScriptRunError(`${helper}: stagedContext is true or false.`);
   for (const n of numbers) {
     const why = spoolNumberProblem(n);
     if (why) throw new ScriptRunError(`${helper}: ${why}`);
@@ -432,7 +460,22 @@ export function spoolSheets(ctx: ScriptContext, spec: SpoolSheetsSpec): SpoolShe
   const viewIds = numbers.map((n) => (isometric ? ctx.id(`spool-iso-${n.toLowerCase()}`) : ""));
   const isoPlans = isometric && numbers.length > 0
     ? onCompleteWorking(ctx, helper, (model) => {
-      const pics = spoolIsoPictures(model, numbers.map((spool, i) => ({ spool, sheetNumber: nextSheet(i) })), cell);
+      const priorIds: string[] = [];
+      const requests = numbers.map((spool, i) => {
+        const earlierMemberIds = stagedContext ? [...priorIds] : undefined;
+        if (stagedContext) {
+          const m = spoolMembers(model.elements, spool);
+          for (const s of m.segments) priorIds.push(s.id);
+          for (const f of m.fittings) priorIds.push(f.id);
+        }
+        return {
+          spool,
+          sheetNumber: nextSheet(i),
+          ...(earlierMemberIds && earlierMemberIds.length > 0 ? { earlierMemberIds } : {}),
+          ...(stagedContext ? { hatchSpool: true } : {}),
+        };
+      });
+      const pics = spoolIsoPictures(model, requests, cell);
       return pics.map((picture, i) => {
         const n = numbers[i] ?? "";
         const viewId = viewIds[i] ?? "";
@@ -463,20 +506,28 @@ export function spoolSheets(ctx: ScriptContext, spec: SpoolSheetsSpec): SpoolShe
     const viewId = viewIds[i];
     if (plan && viewId) {
       const { picture, annotations } = plan;
-      ctx.edit({ type: "create_3d_view", viewId, name: picture.name, cropBox: picture.cropBox, lookFrom: "south_west", projection: "orthographic", showCropBox: false });
-      ctx.edit({
-        type: "set_view_properties", viewId,
-        props: {
-          detailLevel: "fine", scale: picture.scale,
-          ...(annotations ? { locked: true } : {}),
-          ...(picture.phaseId !== undefined ? { phaseId: picture.phaseId } : {}),
-          ...(picture.hiddenElementIds.length > 0 ? { hiddenElementIds: [...picture.hiddenElementIds] } : {}),
-        },
+      const viewCmds = stagedIsoViewCommands({
+        viewId,
+        viewportId: ctx.id(`vp-spool-iso-${n.toLowerCase()}`),
+        sheetId,
+        name: picture.name,
+        cropBox: picture.cropBox,
+        scale: picture.scale,
+        center: picture.center,
+        ...(annotations ? { locked: true } : {}),
+        ...(picture.phaseId !== undefined ? { phaseId: picture.phaseId } : {}),
+        ...(picture.hiddenElementIds.length > 0 ? { hiddenElementIds: picture.hiddenElementIds } : {}),
+        ...(picture.halftoneElementIds && picture.halftoneElementIds.length > 0 ? { halftoneElementIds: picture.halftoneElementIds } : {}),
+        ...(picture.hatchedElementIds && picture.hatchedElementIds.length > 0 ? { hatchedElementIds: picture.hatchedElementIds } : {}),
       });
+      // Emit create_3d_view + set_view_properties, then optional annotations, then place_viewport.
+      const [createViewCmd, setPropsCmd, placeViewportCmd] = viewCmds;
+      if (createViewCmd) ctx.edit(createViewCmd);
+      if (setPropsCmd) ctx.edit(setPropsCmd);
       if (annotations) {
         for (const cmd of annotations.commands) ctx.edit(cmd);
       }
-      ctx.edit({ type: "place_viewport", viewportId: ctx.id(`vp-spool-iso-${n.toLowerCase()}`), sheetId, viewId, center: picture.center, scale: picture.scale });
+      if (placeViewportCmd) ctx.edit(placeViewportCmd);
       isometricViews[n] = viewId;
     }
   });
@@ -493,4 +544,36 @@ export function spoolSheets(ctx: ScriptContext, spec: SpoolSheetsSpec): SpoolShe
     });
   }
   return { sheets, scheduleSheetId, isometricViews };
+}
+
+/**
+ * `documents.spoolInstallSequence`: build an `#2288` install sequence from an
+ * ordered list of prefabricated spools (#2293) — one step per spool with its
+ * pipe segments, fittings, joint summary note, and optional inspection
+ * checkpoints (#2286) — ready to pass to `documents.installSequence` or
+ * `documents.installSheet`. Writes nothing.
+ */
+export function spoolInstallSequenceRead(ctx: ScriptContext, spec: SpoolInstallSequenceSpec): InstallSequenceInput {
+  const helper = "documents.spoolInstallSequence";
+  if (spec === null || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new ScriptRunError(`${helper}(ctx, { assembly, spools }) takes the assembly name and ordered spool numbers.`);
+  }
+  assertKnownOptions(spec, SPOOL_SEQ_OPTIONS, helper);
+  requireRuns(ctx, helper);
+  if (typeof spec.assembly !== "string" || spec.assembly.trim() === "") {
+    throw new ScriptRunError(`${helper}: name the assembly (assembly).`);
+  }
+  const spools = idList(helper, "spools", spec.spools);
+  for (const n of spools) {
+    const why = spoolNumberProblem(n);
+    if (why) throw new ScriptRunError(`${helper}: ${why}`);
+  }
+  return onWorking(ctx, helper, (model) => {
+    try {
+      return kernelSpoolInstallSequence(model, { ...spec, spools });
+    } catch (e) {
+      if (e instanceof RangeError) throw new ScriptRunError(`${helper}: ${e.message}.`);
+      throw e;
+    }
+  });
 }

@@ -7,7 +7,10 @@ import { levelOf } from "../fields/providers/level-room";
 import { partToWorld } from "../parts";
 import { questionsWithStatus } from "../questions/question-index";
 import { elementsOfKind } from "../store";
-import type { BimElement, ElementId, PartInstance, Vec2 } from "../types";
+import { extractLinkedOpenings, extractLinkedSpaces, extractLinkedWalls, type LinkedFootprintSource, type LinkedOpening, type LinkedSpace, type LinkedWallSegment } from "../surfaces/linked-geometry";
+import { linkedIfcKind } from "../surfaces/linked-models";
+import type { LinkedSurfaceSource } from "../surfaces/surfaces-at";
+import { asElementId, type BimElement, type ElementId, type PartInstance, type Vec2 } from "../types";
 import { boundaryFactsIn, type BoundaryFact } from "./boundary-facts";
 import { ancestorsOf, childrenOf } from "./nesting";
 import { partCloseness, SPACE_ASSEMBLY_PART_LABELS, SPACE_ASSEMBLY_PARTS, spaceAssemblies, type SpaceAssemblies, type SpaceAssembly, type SpaceAssemblyPart } from "./space-assemblies";
@@ -15,18 +18,19 @@ import { outlineAreaMm2, outlineFault, spaceAreaM2, spaceOutlines, MM2_PER_M2 } 
 import type { Space } from "./types";
 
 /**
- * "Rooms like this one" inside one model (#2265, first slice). Given one
- * space, every other space is compared with it property by property: use,
- * floor area, aspect, ceiling height, exterior wall length, doors and the
- * assemblies around it (`space-assemblies.ts`: the layer sets of its walls,
- * of the slab under it and of the slab or roof over it). The
- * caller states the weights; none ship as the right ones. Each match lists
- * how close each property is, and a property either space can't give is
- * named as missing with the reason, and counts as no match. The order is the
- * weighted mean of the closeness figures, printed with every match: nothing
- * is hidden.
+ * "Rooms like this one" inside one model (and optionally across linked IFC
+ * models, #2265). Given one space, every other space is compared with it
+ * property by property: use, floor area, aspect, ceiling height, exterior wall
+ * length, doors and the assemblies around it (`space-assemblies.ts`: the layer
+ * sets of its walls, of the slab under it, of the slab or roof over it, and of
+ * any drawn ceiling over it). The caller states the weights; none ship as the
+ * right ones. Each match lists how close each property is, and a property
+ * either space can't give is named as missing with the reason, and counts as
+ * no match. The order is the weighted mean of the closeness figures, printed
+ * with every match: nothing is hidden.
  *
- * A read: it saves nothing and reads only what the model holds.
+ * A read: it saves nothing and reads only what the model holds (plus any
+ * linked IFC sources the caller opted to include).
  */
 
 export const SIMILAR_SPACE_PROPERTIES = ["use", "area", "aspect", "ceilingHeight", "exteriorWallLength", "doors", "assemblies"] as const;
@@ -63,18 +67,26 @@ export type SpaceTrait =
   | { readonly value: number | string; readonly missing?: undefined }
   | { readonly value: null; readonly missing: string };
 
+export type SimilarSpaceSource = "native" | "linked";
+
 export interface SpaceTraits {
   readonly spaceId: ElementId;
   readonly number: string;
   readonly name: string;
   readonly levelId: ElementId | null;
+  readonly source: SimilarSpaceSource;
+  readonly linkedModelId?: string;
+  readonly linkedModelName?: string;
+  readonly linkedGlobalId?: string;
+  readonly storey?: string;
+  readonly footprintSource?: LinkedFootprintSource;
   readonly traits: Readonly<Record<SimilarSpaceProperty, SpaceTrait>>;
-  /** The types of the walls around it, by name, sorted (bounded spaces only; empty otherwise). */
+  /** The types of the walls around it, by name, sorted (bounded native spaces or linked spaces with adjacent walls; empty otherwise). */
   readonly wallTypes: readonly string[];
   /** The types of the parts placed in it, as "Family: Type", sorted. */
   readonly partTypes: readonly string[];
   readonly openQuestions: readonly SimilarSpaceQuestion[];
-  /** The layer sets of its walls, of the slab under it and of the slab or roof over it, or why each can't be read. */
+  /** The layer sets of its walls, of the slab under it, of the slab or roof over it, and of any drawn ceiling over it, or why each can't be read. */
   readonly assemblies: SpaceAssemblies;
 }
 
@@ -114,6 +126,12 @@ export interface SimilarSpaceMatch {
   readonly number: string;
   readonly name: string;
   readonly levelId: ElementId | null;
+  readonly source: SimilarSpaceSource;
+  readonly linkedModelId?: string;
+  readonly linkedModelName?: string;
+  readonly linkedGlobalId?: string;
+  readonly storey?: string;
+  readonly footprintSource?: LinkedFootprintSource;
   /** Sum of weight × closeness over the stated weights, a missing property counting 0, three decimals. The order, printed. */
   readonly weighted: number;
   readonly properties: readonly SimilarSpaceComparison[];
@@ -127,6 +145,12 @@ export interface SimilarSpaceMatch {
   };
 }
 
+export interface SimilarSpacesLinkedSummary {
+  readonly models: readonly { readonly id: string; readonly name: string; readonly spaces: number }[];
+  readonly incomplete?: true;
+  readonly unread?: readonly string[];
+}
+
 export interface SimilarSpaces {
   readonly query: SpaceTraits;
   /** The weights compared, each above 0, in property order. */
@@ -136,11 +160,21 @@ export interface SimilarSpaces {
   readonly compared: number;
   /** Spaces left out, and why: the ones the query sits inside or that sit inside it. */
   readonly excluded: readonly { readonly spaceId: ElementId; readonly number: string; readonly name: string; readonly reason: string }[];
+  /** Present when linked IFC rooms were opted in (`includeLinked` or `linkedModelIds`). */
+  readonly linked?: SimilarSpacesLinkedSummary;
 }
 
 export interface SimilarSpacesOptions {
   readonly weights: SimilarSpaceWeights;
   readonly limit?: number;
+  /** Opt in to compare rooms from linked IFC models alongside native rooms. */
+  readonly includeLinked?: boolean;
+  /** Restrict linked comparison to specific linked model or placement IDs (implies `includeLinked: true`). */
+  readonly linkedModelIds?: readonly string[];
+  /** Host-provided linked model sources when `includeLinked` or `linkedModelIds` is set. */
+  readonly linkedSources?: readonly LinkedSurfaceSource[];
+  readonly linkedIncomplete?: boolean;
+  readonly linkedUnread?: readonly string[];
 }
 
 type Elements = Readonly<Record<string, BimElement>>;
@@ -354,10 +388,16 @@ function contentsBySpace(elements: Elements): { parts: Map<ElementId, Set<string
   return { parts, questions };
 }
 
+/** Parts shown on a single room's trait line: always walls/floor/above, plus ceiling when a drawn ceiling exists over it. */
+function traitPartsOf(a: SpaceAssemblies): readonly SpaceAssemblyPart[] {
+  return SPACE_ASSEMBLY_PARTS.filter((p) => p !== "ceiling" || !a.ceiling.absent);
+}
+
 /** The assemblies as one line ("walls: A 60%, B 40%; floor: C; slab or roof above: missing (…)"), or missing when no part can be read. */
 function assembliesTrait(a: SpaceAssemblies): SpaceTrait {
-  if (SPACE_ASSEMBLY_PARTS.every((p) => a[p].assemblies === null)) return missing(SPACE_ASSEMBLY_PARTS.map((p) => `${SPACE_ASSEMBLY_PART_LABELS[p]}: ${a[p].missing}`).join("; "));
-  return has(SPACE_ASSEMBLY_PARTS.map((p) => {
+  const active = traitPartsOf(a);
+  if (active.every((p) => a[p].assemblies === null)) return missing(active.map((p) => `${SPACE_ASSEMBLY_PART_LABELS[p]}: ${a[p].missing}`).join("; "));
+  return has(active.map((p) => {
     const read = a[p];
     if (read.assemblies === null) return `${SPACE_ASSEMBLY_PART_LABELS[p]}: missing (${read.missing})`;
     const one = read.assemblies.length === 1;
@@ -365,11 +405,18 @@ function assembliesTrait(a: SpaceAssemblies): SpaceTrait {
   }).join("; "));
 }
 
-/** Both rooms' assemblies part by part. A part either can't give counts 0; with no part on both sides the property is missing. */
+/**
+ * Both rooms' assemblies part by part. `ceiling` joins as the fourth part
+ * whenever at least one of the two rooms has a drawn ceiling over it; when
+ * neither room has a ceiling, the three structural parts are compared without
+ * penalizing open-to-structure rooms. A part in scope that either room can't
+ * give counts 0; with no part on both sides the property is missing.
+ */
 function compareAssemblies(q: SpaceAssemblies, m: SpaceAssemblies): { close: number | null; parts: SimilarAssemblyPart[]; missing?: { side: "query" | "match" | "both"; reason: string } } {
+  const active = SPACE_ASSEMBLY_PARTS.filter((p) => p !== "ceiling" || !q.ceiling.absent || !m.ceiling.absent);
   let sum = 0;
   let compared = 0;
-  const parts = SPACE_ASSEMBLY_PARTS.map((part): SimilarAssemblyPart => {
+  const parts = active.map((part): SimilarAssemblyPart => {
     const a = q[part], b = m[part];
     if (a.assemblies === null || b.assemblies === null) {
       const side = a.assemblies === null && b.assemblies === null ? "both" : a.assemblies === null ? "query" : "match";
@@ -381,10 +428,10 @@ function compareAssemblies(q: SpaceAssemblies, m: SpaceAssemblies): { close: num
     compared++;
     return { part, query: a.assemblies, match: b.assemblies, close: round3(close) };
   });
-  if (compared > 0) return { close: round3(sum / SPACE_ASSEMBLY_PARTS.length), parts };
+  if (compared > 0) return { close: round3(sum / active.length), parts };
   // The side that can give no part at all; both when each lacks a different part.
-  const qNone = SPACE_ASSEMBLY_PARTS.every((p) => q[p].assemblies === null);
-  const mNone = SPACE_ASSEMBLY_PARTS.every((p) => m[p].assemblies === null);
+  const qNone = active.every((p) => q[p].assemblies === null);
+  const mNone = active.every((p) => m[p].assemblies === null);
   const side = qNone === mNone ? "both" : qNone ? "query" : "match";
   const reason = parts.map((p) => `${SPACE_ASSEMBLY_PART_LABELS[p.part]}: ${p.missing?.side === "both" ? p.missing.reason : `${p.missing?.side}: ${p.missing?.reason}`}`).join("; ");
   return { close: null, parts, missing: { side, reason } };
@@ -402,6 +449,7 @@ function traitsOf(elements: Elements, space: Space, contents: ReturnType<typeof 
     number: space.number,
     name: space.name,
     levelId: space.levelId ?? null,
+    source: "native",
     traits: {
       use: useTrait(space),
       area: floor.area,
@@ -418,6 +466,191 @@ function traitsOf(elements: Elements, space: Space, contents: ReturnType<typeof 
   };
 }
 
+/** Canonical element-like id for a linked IFC space: `linked:<placementOrModelId>:<GlobalId>`. */
+export function linkedSpaceId(space: Pick<LinkedSpace, "linkedModelId" | "linkedPlacementId" | "globalId">): ElementId {
+  return asElementId(`linked:${space.linkedPlacementId ?? space.linkedModelId}:${space.globalId}`);
+}
+
+const normalizeUseText = (text: string): string => text.trim().toLowerCase().replace(/[_-]+/g, " ").replace(/\s+/g, " ");
+
+/** Shortest distance from point `p` to closed polygon boundary segments, mm. */
+function pointToPolygonEdgeDistanceMm(p: Vec2, polygon: readonly Vec2[]): number {
+  let best = Infinity;
+  for (let i = 0; i < polygon.length; i++) {
+    const a = polygon[i];
+    const b = polygon[(i + 1) % polygon.length];
+    if (!a || !b) continue;
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const lenSq = dx * dx + dy * dy;
+    const t = lenSq > 1e-9 ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / lenSq)) : 0;
+    const dist = Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
+    if (dist < best) best = dist;
+  }
+  return best;
+}
+
+/** Shared boundary length along a polygon when a wall segment runs parallel beside one of its edges, mm. */
+function wallOverlapWithPolygonMm(wall: LinkedWallSegment, polygon: readonly Vec2[]): number {
+  const maxOffset = Math.max(wall.thicknessMm / 2, 100) + 250;
+  let shared = 0;
+  for (let i = 0; i < polygon.length; i++) {
+    const a = polygon[i];
+    const b = polygon[(i + 1) % polygon.length];
+    if (!a || !b) continue;
+    const edgeLen = Math.hypot(b.x - a.x, b.y - a.y);
+    if (edgeLen < 100) continue;
+    const ux = (b.x - a.x) / edgeLen;
+    const uy = (b.y - a.y) / edgeLen;
+    const align = Math.abs(wall.unitDir.x * ux + wall.unitDir.y * uy);
+    if (align < 0.9) continue;
+    const nx = -uy;
+    const ny = ux;
+    const off0 = Math.abs((wall.start.x - a.x) * nx + (wall.start.y - a.y) * ny);
+    const off1 = Math.abs((wall.end.x - a.x) * nx + (wall.end.y - a.y) * ny);
+    if (Math.min(off0, off1) > maxOffset || (off0 + off1) / 2 > maxOffset) continue;
+    const t0 = (wall.start.x - a.x) * ux + (wall.start.y - a.y) * uy;
+    const t1 = (wall.end.x - a.x) * ux + (wall.end.y - a.y) * uy;
+    const overlap = Math.min(edgeLen, Math.max(t0, t1)) - Math.max(0, Math.min(t0, t1));
+    if (overlap > 100) shared += overlap;
+  }
+  return shared;
+}
+
+/** Linked IFC ceilings (`IfcCovering` with predefinedType CEILING) overlapping a space's box. */
+function linkedHasCeiling(source: LinkedSurfaceSource, space: LinkedSpace): boolean {
+  const [sx0, sy0, sz0, sx1, sy1, sz1] = space.box;
+  for (const el of source.elements) {
+    const inferred = linkedIfcKind(el.ifcClass);
+    const isCeilingCovering =
+      (el.kind.toLowerCase() === "ceiling") ||
+      (inferred === "covering" && el.predefinedType?.toUpperCase() === "CEILING");
+    if (!isCeilingCovering) continue;
+    const [x0, y0, z0, x1, y1, z1] = el.box;
+    if (x1 <= sx0 || x0 >= sx1 || y1 <= sy0 || y0 >= sy1) continue;
+    if (z1 < sz0 + 100 || z0 > sz1 + 300) continue;
+    return true;
+  }
+  return false;
+}
+
+/** Extract comparable traits for one linked IFC room, staying honest about everything IFC does not supply. */
+function linkedTraitsOf(
+  space: LinkedSpace,
+  source: LinkedSurfaceSource,
+  walls: readonly LinkedWallSegment[],
+  doors: readonly LinkedOpening[],
+): SpaceTraits {
+  const id = linkedSpaceId(space);
+  const number = (space.number ?? "").trim() || space.globalId;
+  const name = space.name.trim() || number;
+  const aspect = aspectOf(space.polygon);
+  const heightMm = space.topMm - space.baseMm;
+  const [sx0, sy0, , sx1, sy1] = space.box;
+
+  const adjacentWalls = new Set<string>();
+  const wallTypes = new Set<string>();
+  let exteriorMm = 0;
+  let unknownExternal = 0;
+
+  for (const w of walls) {
+    if (w.baseMm >= space.topMm - 100 || w.topMm <= space.baseMm + 100) continue;
+    const pad = Math.max(w.thicknessMm / 2, 100) + 300;
+    const wx0 = Math.min(w.start.x, w.end.x) - pad;
+    const wx1 = Math.max(w.start.x, w.end.x) + pad;
+    const wy0 = Math.min(w.start.y, w.end.y) - pad;
+    const wy1 = Math.max(w.start.y, w.end.y) + pad;
+    if (wx1 < sx0 || wx0 > sx1 || wy1 < sy0 || wy0 > sy1) continue;
+    const overlap = wallOverlapWithPolygonMm(w, space.polygon);
+    if (overlap <= 100) continue;
+    adjacentWalls.add(w.globalId);
+    const label = (w.typeName ?? w.name).trim();
+    if (label) wallTypes.add(label);
+    if (w.isExternal === true) exteriorMm += overlap;
+    else if (w.isExternal === undefined) unknownExternal++;
+  }
+
+  let doorCount = 0;
+  for (const d of doors) {
+    if (d.baseMm >= space.topMm - 100 || d.topMm <= space.baseMm + 100) continue;
+    if (d.hostGlobalId && !adjacentWalls.has(d.hostGlobalId)) continue;
+    if (pointToPolygonEdgeDistanceMm(d.center, space.polygon) <= 600) doorCount++;
+  }
+
+  const hasWalls = adjacentWalls.size > 0;
+  const hasCeiling = linkedHasCeiling(source, space);
+  const assemblies: SpaceAssemblies = {
+    walls: { assemblies: null, missing: "linked IFC walls carry no layer set" },
+    floor: { assemblies: null, missing: "linked IFC slabs carry no layer set" },
+    above: { assemblies: null, missing: "linked IFC slabs or roofs carry no layer set" },
+    ceiling: hasCeiling
+      ? { assemblies: null, missing: "linked IFC ceiling carries no layer set" }
+      : { assemblies: null, missing: "no ceiling over it", absent: true },
+  };
+
+  return {
+    spaceId: id,
+    number,
+    name,
+    levelId: null,
+    source: "linked",
+    linkedModelId: space.linkedModelId,
+    linkedModelName: space.linkedModelLabel,
+    linkedGlobalId: space.globalId,
+    ...(space.storey ? { storey: space.storey } : {}),
+    footprintSource: space.footprintSource,
+    traits: {
+      use: space.occupancyType?.trim() ? has(space.occupancyType.trim()) : missing("linked IFC space states no occupancy type"),
+      area: Number.isFinite(space.areaM2) && space.areaM2 > 0 ? has(space.areaM2) : missing("linked IFC space has no floor area"),
+      aspect: aspect !== null ? has(aspect) : missing("linked IFC space outline has no width"),
+      ceilingHeight: Number.isFinite(heightMm) && heightMm > 0 ? has(heightMm) : missing("linked IFC space has no height"),
+      exteriorWallLength: !hasWalls
+        ? missing("no linked walls found around this space")
+        : unknownExternal > 0
+          ? missing(`linked IFC walls do not state IsExternal (${unknownExternal} wall${unknownExternal === 1 ? "" : "s"})`)
+          : has(exteriorMm / 1000),
+      doors: hasWalls || doorCount > 0 ? has(doorCount) : missing("no linked walls found around this space"),
+      assemblies: assembliesTrait(assemblies),
+    },
+    assemblies,
+    wallTypes: [...wallTypes].sort(COLLATOR.compare),
+    partTypes: [],
+    openQuestions: [],
+  };
+}
+
+interface CandidateSpace {
+  readonly traits: SpaceTraits;
+  readonly nativeSpace?: Space;
+  readonly linkedSpace?: LinkedSpace;
+}
+
+/** Compare use between two candidate spaces: exact source fields for native-native, normalized labels when a linked IFC space is involved. */
+function sameSpaceUse(a: CandidateSpace, b: CandidateSpace): boolean {
+  if (a.nativeSpace && b.nativeSpace) {
+    const qa = a.nativeSpace.use;
+    const qb = b.nativeSpace.use;
+    return qa?.builtinUseId !== undefined || qb?.builtinUseId !== undefined
+      ? qa?.builtinUseId === qb?.builtinUseId
+      : qa?.libraryId === qb?.libraryId && qa?.useId === qb?.useId;
+  }
+  const tokensOf = (c: CandidateSpace): Set<string> => {
+    const set = new Set<string>();
+    if (c.nativeSpace?.use) {
+      for (const raw of [c.nativeSpace.use.name, c.nativeSpace.use.useId, c.nativeSpace.use.builtinUseId]) {
+        if (typeof raw === "string" && raw.trim()) set.add(normalizeUseText(raw));
+      }
+    } else if (c.linkedSpace?.occupancyType?.trim()) {
+      set.add(normalizeUseText(c.linkedSpace.occupancyType));
+    }
+    return set;
+  };
+  const ta = tokensOf(a);
+  const tb = tokensOf(b);
+  for (const token of ta) if (tb.has(token)) return true;
+  return false;
+}
+
 /** How close two readings of one property are: 1 the same, 0 nothing alike. Numbers: the smaller over the larger (both 0: the same). */
 function closeness(a: number | string, b: number | string): number {
   const x = Number(a);
@@ -432,16 +665,64 @@ const rounded = (name: SimilarSpaceProperty, v: number | string | null): number 
 
 /**
  * The spaces most like `queryId`, compared on the weighted properties. A
- * refusal in words for a missing space, bad weights or a bad limit.
+ * refusal in words for a missing space, bad weights, bad linked filter or a bad limit.
  */
 export function similarSpaces(elements: Elements, queryId: ElementId, options: SimilarSpacesOptions): SimilarSpaces | { readonly refused: string } {
-  const query = elements[queryId];
-  if (!query) return { refused: `There is no space ${queryId}.` };
-  if (query.kind !== "space") return { refused: `${queryId} is a ${query.kind.replace(/_/g, " ")}, not a space.` };
+  const linkedIds: readonly string[] | undefined = options.linkedModelIds;
+  if (linkedIds !== undefined) {
+    if (options.includeLinked === false) return { refused: "includeLinked: false cannot be combined with linkedModelIds." };
+    if (!Array.isArray(linkedIds) || linkedIds.length === 0 || linkedIds.some((id: unknown) => typeof id !== "string" || !id.trim())) {
+      return { refused: "linkedModelIds must be a non-empty list of linked model ids." };
+    }
+  }
+  const wantLinked = options.includeLinked === true || (linkedIds !== undefined && linkedIds.length > 0);
   const problem = similarSpaceWeightsProblem(options.weights);
   if (problem) return { refused: problem };
   const limit = options.limit ?? SIMILAR_SPACES_DEFAULT_LIMIT;
   if (!Number.isInteger(limit) || limit < 1 || limit > SIMILAR_SPACES_MAX_LIMIT) return { refused: `The limit is a whole number from 1 to ${SIMILAR_SPACES_MAX_LIMIT}; it is ${String(limit)}.` };
+
+  const allLinkedSources = wantLinked ? (options.linkedSources ?? []) : [];
+  let selectedSources: readonly LinkedSurfaceSource[] = allLinkedSources;
+  if (wantLinked && linkedIds) {
+    const wantedIds = new Set<string>(linkedIds.map((id: string) => id.trim()));
+    const available = new Set<string>();
+    for (const s of allLinkedSources) {
+      available.add(s.modelId);
+      if (s.linkId) available.add(s.linkId);
+    }
+    const unknown = [...wantedIds].filter((id) => !available.has(id));
+    if (unknown.length > 0) {
+      const present = allLinkedSources.map((s) => s.modelId).join(", ");
+      return { refused: present ? `Linked model ${unknown.join(", ")} is not loaded (loaded: ${present}).` : `Linked model ${unknown.join(", ")} is not loaded; no linked models were given.` };
+    }
+    selectedSources = allLinkedSources.filter((s) => wantedIds.has(s.modelId) || (s.linkId !== undefined && wantedIds.has(s.linkId)));
+  }
+
+  // Build linked space candidates once per selected source when opted in.
+  const linkedCandidates: CandidateSpace[] = [];
+  const linkedModelsSummary: { id: string; name: string; spaces: number }[] = [];
+  if (wantLinked) {
+    for (const source of selectedSources) {
+      const spaces = extractLinkedSpaces([source]);
+      const walls = spaces.length ? extractLinkedWalls([source]) : [];
+      const doors = spaces.length ? extractLinkedOpenings([source], { kind: "door" }) : [];
+      linkedModelsSummary.push({ id: source.modelId, name: source.label || source.modelId, spaces: spaces.length });
+      for (const ls of spaces) {
+        linkedCandidates.push({ traits: linkedTraitsOf(ls, source, walls, doors), linkedSpace: ls });
+      }
+    }
+  }
+
+  const nativeQuery = elements[queryId];
+  let queryCandidate: CandidateSpace | undefined;
+  const contents = contentsBySpace(elements);
+  if (nativeQuery) {
+    if (nativeQuery.kind !== "space") return { refused: `${queryId} is a ${nativeQuery.kind.replace(/_/g, " ")}, not a space.` };
+    queryCandidate = { traits: traitsOf(elements, nativeQuery, contents), nativeSpace: nativeQuery };
+  } else if (wantLinked) {
+    queryCandidate = linkedCandidates.find((c) => c.traits.spaceId === queryId || c.linkedSpace?.globalId === queryId);
+  }
+  if (!queryCandidate) return { refused: `There is no space ${queryId}.` };
 
   const weights: Partial<Record<SimilarSpaceProperty, number>> = {};
   for (const name of SIMILAR_SPACE_PROPERTIES) {
@@ -453,29 +734,40 @@ export function similarSpaces(elements: Elements, queryId: ElementId, options: S
   const scale = Math.max(...compared.map((name) => weights[name] ?? 0));
   const total = compared.reduce((s, n) => s + (weights[n] ?? 0) / scale, 0);
 
-  const spaces = elementsOfKind(elements, "space");
-  const contents = contentsBySpace(elements);
-  const q = traitsOf(elements, query, contents);
-  const above = new Set(ancestorsOf(elements, query).map((r) => r.id));
+  const q = queryCandidate.traits;
+  const above = new Set(queryCandidate.nativeSpace ? ancestorsOf(elements, queryCandidate.nativeSpace).map((r) => r.id) : []);
   const below = new Set<ElementId>();
-  const walk = (id: ElementId) => {
-    for (const c of childrenOf(elements, id)) {
-      if (below.has(c.id) || c.id === query.id) continue;
-      below.add(c.id);
-      walk(c.id);
-    }
-  };
-  walk(query.id);
+  if (queryCandidate.nativeSpace) {
+    const walk = (id: ElementId) => {
+      for (const c of childrenOf(elements, id)) {
+        if (below.has(c.id) || c.id === q.spaceId) continue;
+        below.add(c.id);
+        walk(c.id);
+      }
+    };
+    walk(q.spaceId);
+  }
 
   const excluded: SimilarSpaces["excluded"][number][] = [];
-  const matches: SimilarSpaceMatch[] = [];
-  for (const s of spaces) {
-    if (s.id === query.id) continue;
+  const candidates: CandidateSpace[] = [];
+  for (const s of elementsOfKind(elements, "space")) {
+    if (s.id === q.spaceId) continue;
     if (above.has(s.id) || below.has(s.id)) {
       excluded.push({ spaceId: s.id, number: s.number, name: s.name, reason: above.has(s.id) ? "the query sits inside it" : "it sits inside the query" });
       continue;
     }
-    const m = traitsOf(elements, s, contents);
+    candidates.push({ traits: traitsOf(elements, s, contents), nativeSpace: s });
+  }
+  for (const lc of linkedCandidates) {
+    if (lc.traits.spaceId === q.spaceId) continue;
+    candidates.push(lc);
+  }
+
+  const qWalls = new Set(q.wallTypes);
+  const qParts = new Set(q.partTypes);
+  const matches: SimilarSpaceMatch[] = [];
+  for (const cand of candidates) {
+    const m = cand.traits;
     let sum = 0;
     const missingNames: SimilarSpaceProperty[] = [];
     const properties = compared.map((name): SimilarSpaceComparison => {
@@ -495,21 +787,21 @@ export function similarSpaces(elements: Elements, queryId: ElementId, options: S
         const reason = side === "both" ? `query: ${a.missing}; match: ${b.missing}` : side === "query" ? (a.missing ?? "") : (b.missing ?? "");
         return { ...base, close: null, missing: { side, reason } };
       }
-      // Compare exact source fields separately from the human-readable labels.
-      const sameUse = query.use?.builtinUseId !== undefined || s.use?.builtinUseId !== undefined
-        ? query.use?.builtinUseId === s.use?.builtinUseId
-        : query.use?.libraryId === s.use?.libraryId && query.use?.useId === s.use?.useId;
-      const close = name === "use" ? Number(sameUse) : closeness(a.value, b.value);
+      const close = name === "use" ? Number(sameSpaceUse(queryCandidate, cand)) : closeness(a.value, b.value);
       sum += (weight / scale) * close;
       return { ...base, close };
     });
-    const qWalls = new Set(q.wallTypes);
-    const qParts = new Set(q.partTypes);
     matches.push({
-      spaceId: s.id,
-      number: s.number,
-      name: s.name,
+      spaceId: m.spaceId,
+      number: m.number,
+      name: m.name,
       levelId: m.levelId,
+      source: m.source,
+      ...(m.linkedModelId !== undefined ? { linkedModelId: m.linkedModelId } : {}),
+      ...(m.linkedModelName !== undefined ? { linkedModelName: m.linkedModelName } : {}),
+      ...(m.linkedGlobalId !== undefined ? { linkedGlobalId: m.linkedGlobalId } : {}),
+      ...(m.storey !== undefined ? { storey: m.storey } : {}),
+      ...(m.footprintSource !== undefined ? { footprintSource: m.footprintSource } : {}),
       weighted: round3(total > 0 ? sum / total : 0),
       properties,
       missing: missingNames,
@@ -522,5 +814,18 @@ export function similarSpaces(elements: Elements, queryId: ElementId, options: S
   }
   matches.sort((a, b) => b.weighted - a.weighted || COLLATOR.compare(a.number, b.number) || a.spaceId.localeCompare(b.spaceId));
   excluded.sort((a, b) => COLLATOR.compare(a.number, b.number) || a.spaceId.localeCompare(b.spaceId));
-  return { query: q, weights, results: matches.slice(0, limit), compared: matches.length, excluded };
+  return {
+    query: q,
+    weights,
+    results: matches.slice(0, limit),
+    compared: matches.length,
+    excluded,
+    ...(wantLinked ? {
+      linked: {
+        models: linkedModelsSummary,
+        ...(options.linkedIncomplete ? { incomplete: true as const } : {}),
+        ...(options.linkedUnread && options.linkedUnread.length > 0 ? { unread: [...options.linkedUnread] } : {}),
+      },
+    } : {}),
+  };
 }

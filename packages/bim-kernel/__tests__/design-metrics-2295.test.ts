@@ -10,16 +10,21 @@ import {
   asElementId,
   DEFAULT_SETTINGS,
   designMetrics,
+  designMetricsAtHistory,
+  designMetricsCarbon,
   designMetricsChange,
   designMetricsCost,
+  designMetricsEnergy,
   designMetricsOptionsProblem,
   designMetricsRatesProblem,
   designMetricsWork,
   executeCommand,
+  materialQuantitiesWork,
   MEASURE_RULE_POINT,
   slabClassMeasureRule,
   withUpgradePolicy,
   type BimElement,
+  type CarbonFactorSourceDef,
   type Command,
   type DesignMetricsRates,
   type ModelState,
@@ -285,5 +290,245 @@ describe("design metrics (#2295)", () => {
     expect(sf(carried.grossArea.total) - sf(cold.grossArea.total)).toBe(330);
     expect(carried).toEqual(designMetrics({ ...m, elements: { ...from } }));
     expect(p50).toBeLessThan(coldMs / 5);
+  });
+
+  it("estimates A1-A3 embodied carbon incrementally from the edit spine, separates biogenic/Module D, and names uncovered groups", () => {
+    const { run, now } = runner({ modelId: "carbon-2295", revision: 0 as Revision, elements: {}, connections: [], settings: DEFAULT_SETTINGS });
+    run({ type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 });
+    run({
+      type: "save_catalog_entry",
+      entry: { type: "material", id: "project.conc", name: "Concrete 30MPa", color: "#999999", densityKgPerM3: 2400 },
+    });
+    run({
+      type: "save_catalog_entry",
+      entry: { type: "material", id: "project.wood", name: "CLT Timber", color: "#b88a55", densityKgPerM3: 500 },
+    });
+    run({
+      type: "save_catalog_entry",
+      entry: { type: "material", id: "project.nodensity", name: "Mystery Finish", color: "#cccccc" },
+    });
+    run({
+      type: "save_catalog_entry",
+      entry: {
+        type: "material_layer_set",
+        id: "project.ls_wall",
+        name: "CLT Wall",
+        layers: [
+          { materialId: "project.wood", thicknessMm: 100, function: "structure" },
+          { materialId: "project.nodensity", thicknessMm: 20, function: "air_gap" }, // air_gap skipped!
+        ],
+      },
+    });
+    // 10m x 10m x 0.2m concrete slab -> 20 m³ * 2400 kg/m³ = 48,000 kg -> * 0.15 = 7,200 kgCO2e
+    const mRect = (wM: number, dM: number) => [
+      { x: 0, y: 0 },
+      { x: wM * 1000, y: 0 },
+      { x: wM * 1000, y: dM * 1000 },
+      { x: 0, y: dM * 1000 },
+    ];
+    run({
+      type: "create_element",
+      elementId: "slab-conc",
+      kind: "slab",
+      levelId: "L1",
+      placement: { kind: "area", outline: mRect(10, 10) },
+      size: { thicknessMm: 200 },
+      values: { "struct.occupancy": "residential", "material.id": "project.conc" },
+    });
+    // 10m x 3m wall with 100mm CLT layer -> 3 m³ * 500 kg/m³ = 1,500 kg -> * 0.40 = 600 kgCO2e; biogenic = -2,100; modD = -300
+    run({
+      type: "create_element",
+      elementId: "wall-clt",
+      kind: "wall",
+      levelId: "L1",
+      placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 10_000, y: 0 } },
+      size: { thicknessMm: 120, heightMm: 3000 },
+      values: { "material.layer_set": "project.ls_wall" },
+    });
+    // Unassigned slab -> reported honestly in notEstimated, never 0!
+    run({
+      type: "create_element",
+      elementId: "slab-unassigned",
+      kind: "slab",
+      levelId: "L1",
+      placement: { kind: "area", outline: mRect(5, 5) },
+      size: { thicknessMm: 200 },
+      values: { "struct.occupancy": "residential" },
+    });
+    // Element with material missing density -> reported in notEstimated for per-kg factor
+    run({
+      type: "create_element",
+      elementId: "slab-nodensity",
+      kind: "slab",
+      levelId: "L1",
+      placement: { kind: "area", outline: mRect(2, 2) },
+      size: { thicknessMm: 100 },
+      values: { "material.id": "project.nodensity" },
+    });
+
+    const source: CarbonFactorSourceDef = {
+      id: "test-a1a3",
+      name: "Test A1-A3",
+      version: "1.0",
+      illustrative: true,
+      factors: () => [
+        { id: "f-conc", materialId: "project.conc", declaredUnit: "kg", kgCo2ePerUnit: 0.15, source: "Test EPD", sourceVersion: "2026" },
+        { id: "f-wood", materialId: "project.wood", declaredUnit: "kg", kgCo2ePerUnit: 0.4, biogenicKgCo2ePerUnit: -1.4, moduleDKgCo2ePerUnit: -0.2, source: "Test EPD", sourceVersion: "2026" },
+        { id: "f-nodens", materialId: "project.nodensity", declaredUnit: "kg", kgCo2ePerUnit: 0.5, source: "Test EPD", sourceVersion: "2026" },
+      ],
+    };
+
+    const m0 = now();
+    expect(designMetricsCarbon(m0, undefined)).toMatchObject({ state: "not_bound" });
+    const c0 = designMetricsCarbon(m0, source);
+    if (c0.state !== "estimated") throw new Error("expected carbon estimate");
+    // 7,200 + 600 = 7,800 kgCO2e; biogenic (-2,100) and Module D (-300) NOT netted into A1-A3!
+    expect(c0.totalKgCo2e).toBe(7_800);
+    expect(c0.biogenicKgCo2e).toBe(-2_100);
+    expect(c0.moduleDKgCo2e).toBe(-300);
+    expect(c0.coverage).toBe("partial");
+    expect(c0.notEstimated.map((u) => u.what)).toEqual(expect.arrayContaining(["Mystery Finish", "slab (no material)"]));
+
+    // Edit ONE slab: grows from 10x10 (100 m²) to 10x15 (150 m²) -> +3,600 kgCO2e without a full rebuild!
+    const workBefore = materialQuantitiesWork();
+    const m1 = run({
+      type: "set_element_placement",
+      elementId: "slab-conc",
+      placement: { kind: "area", levelId: "L1", offsetMm: 0, outline: mRect(10, 15) },
+    });
+    const c1 = designMetricsCarbon(m1, source);
+    const workAfter = materialQuantitiesWork();
+    expect(workAfter.builds).toBe(workBefore.builds);
+    expect(workAfter.elementsMeasured - workBefore.elementsMeasured).toBeLessThanOrEqual(2);
+    if (c1.state !== "estimated") throw new Error("expected carbon estimate");
+    expect(c1.totalKgCo2e).toBe(11_400);
+
+    // Like-for-like carbon delta
+    const delta = designMetricsChange({ ...designMetrics(m0), carbon: c0 }, { ...designMetrics(m1), carbon: c1 });
+    expect(delta.carbon).toEqual({ kgCo2e: 3_600 });
+
+    // Different factor source -> carbon delta withheld
+    const otherSource: CarbonFactorSourceDef = { ...source, version: "2.0" };
+    const c1Other = designMetricsCarbon(m1, otherSource);
+    expect(designMetricsChange({ ...designMetrics(m0), carbon: c0 }, { ...designMetrics(m1), carbon: c1Other }).carbon).toHaveProperty("withheld");
+
+    // Undo back -> exact original total
+    const m2 = run({
+      type: "set_element_placement",
+      elementId: "slab-conc",
+      placement: { kind: "area", levelId: "L1", offsetMm: 0, outline: mRect(10, 10) },
+    });
+    const c2 = designMetricsCarbon(m2, source);
+    if (c2.state !== "estimated") throw new Error("expected carbon estimate");
+    expect(c2.totalKgCo2e).toBe(c0.totalKgCo2e);
+  });
+
+  it("tracks recorded energy run freshness: current on unrelated edits, stale on watched envelope edits, current again when reverted", () => {
+    const { run, now } = runner({ modelId: "energy-2295", revision: 0 as Revision, elements: {}, connections: [], settings: DEFAULT_SETTINGS });
+    run({ type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 });
+    run({
+      type: "create_element",
+      elementId: "w-ext",
+      kind: "wall",
+      levelId: "L1",
+      placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 8000, y: 0 } },
+      size: { thicknessMm: 200, heightMm: 3000 },
+    });
+    run({
+      type: "create_sheet",
+      sheetId: "sheet-1",
+      number: "A-101",
+      name: "PLAN",
+      discipline: "architecture",
+      group: "Architectural",
+      sortOrder: 1,
+      titleBlock: "ansi_b_mutinybim",
+    });
+
+    // No energy run yet
+    expect(designMetricsEnergy(now())).toMatchObject({ state: "none" });
+
+    // Save an energy simulation result watching walls & openings
+    run({
+      type: "save_analysis_result",
+      subjectId: "L1",
+      analysis: "energy.annual",
+      source: "simulation",
+      engine: "EnergyPlus",
+      engineVersion: "26.1",
+      ranAt: "2026-12-20T12:00:00.000Z",
+      watchedIds: ["w-ext"],
+      watchedKinds: ["wall", "opening", "space"],
+      values: [
+        { key: "building", mode: "annual", quantity: "site_eui", value: 142.5, unit: "kWh/m2" },
+        { key: "building", mode: "annual", quantity: "annual_energy", value: 85_000, unit: "kWh" },
+      ],
+    });
+
+    const fresh = designMetricsEnergy(now());
+    expect(fresh).toMatchObject({
+      state: "recorded",
+      freshness: "current",
+      engine: "EnergyPlus",
+      siteEui: { value: 142.5, unit: "kWh/m2" },
+      annualEnergy: { value: 85_000, unit: "kWh" },
+    });
+
+    // Unrelated annotation/text-note edit on a sheet leaves energy indicator current!
+    run({
+      type: "create_text_note",
+      itemId: "note-1",
+      ownerId: "sheet-1",
+      at: { x: 20, y: 20 },
+      width: 100,
+      textSize: 2.5,
+      paragraphs: [{ runs: [{ text: "Unrelated note" }] }],
+    });
+    expect(designMetricsEnergy(now())).toMatchObject({ state: "recorded", freshness: "current" });
+
+    // Editing a watched envelope wall marks energy indicator Stale immediately!
+    const wallBefore = now().elements["w-ext"]!;
+    const origPlacement = (wallBefore as unknown as { placement: object }).placement;
+    run({
+      type: "set_element_placement",
+      elementId: "w-ext",
+      placement: { ...origPlacement, end: { x: 10_000, y: 0 } },
+    });
+    expect(designMetricsEnergy(now())).toMatchObject({ state: "recorded", freshness: "stale" });
+
+    // Reverting the wall back restores Current!
+    run({
+      type: "set_element_placement",
+      elementId: "w-ext",
+      placement: origPlacement,
+    });
+    expect(designMetricsEnergy(now())).toMatchObject({ state: "recorded", freshness: "current" });
+  });
+
+  it("reconstructs a saved version's metrics in O(|changedIds|) via designMetricsAtHistory without rebuilding", () => {
+    const { run, now } = runner(massing());
+    const saved = now();
+    const savedMetrics = designMetrics(saved);
+    const editedRaw = run({
+      type: "set_element_placement",
+      elementId: "res-2",
+      placement: { kind: "area", levelId: "L2", offsetMm: 0, outline: rect(0, 0, 100, 70) },
+    });
+    const edited: ModelState = { ...editedRaw, revision: (saved.revision + 1) as Revision };
+    // Warm current metrics
+    const currentMetrics = designMetrics(edited);
+    const beforeWork = designMetricsWork();
+    const reconstructed = designMetricsAtHistory(edited, {
+      revision: saved.revision,
+      changedIds: ["res-2"],
+      before: { "res-2": saved.elements["res-2"] ?? null },
+    });
+    const afterWork = designMetricsWork();
+    expect(afterWork.builds).toBe(beforeWork.builds);
+    expect(reconstructed.metrics.grossArea).toEqual(savedMetrics.grossArea);
+    expect(reconstructed.metrics.counts).toEqual(savedMetrics.counts);
+    const ch = designMetricsChange(reconstructed.metrics, currentMetrics);
+    if ("withheld" in ch.grossArea) throw new Error("expected area change");
+    expect(sf(ch.grossArea.total)).toBe(2_000);
   });
 });

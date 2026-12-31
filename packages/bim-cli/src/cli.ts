@@ -117,12 +117,14 @@ export const USAGE = `usage: mutiny <command> [options]   (add --json to any com
                                                 review exact local source mounts and reversible aliases
   schedule gantt <file.xlsx> --layout <file.json> [--out <review.json>] [--evidence <cells.json>] [--json]
                                                 read styled planned bands and cite their workbook cells, without editing a model
+  evidence <model> <record> [--asset <ref>=<file> ...] [--json]
+                                                list cited evidence for a record and verify/open local exact sources without editing the model
   review drawings <retained.model.json> <current.model.json>
     --retained-dxf <file.dxf> --retained-dxf-id <id> --retained-pdf <file.pdf> --retained-pdf-id <id>
     --current-dxf <file.dxf> --current-dxf-id <id> --current-pdf <file.pdf> --current-pdf-id <id>
                                                 reopen exact originals and pinned PDF pages without editing or copying any file
   plot-receipt <author.pdf> --expect <review.json> [--out <receipt.json>]
-  pack help                                     make a data pack: init, test, build, key, sign (ML-DSA-87), verify, publish
+  pack help                                     make, verify, publish and search data packs: init, test, build, key, sign (ML-DSA-87), verify, publish, search
   template help                                 preview a value-free reference template or scaffold a new workspace
   variants help                                prepare two restricted review PDFs from one retained snapshot
   intake help                                   read the project intake board or preview a discipline brief
@@ -137,7 +139,7 @@ export const USAGE = `usage: mutiny <command> [options]   (add --json to any com
                                                 replay recorded AI replies offline and report any tool answer diffs
   audience-preflight <request.json> [--receipt <digest> --out <new-local-dir>]
   title-block-review <original.pdf> --expect <review.json>
-  conformance --profile pack|kit|interchange [--target <path>] [--only <name,name>]
+  conformance --profile pack|kit|interchange|protocol [--target <path|ws-url>] [--only <name,name>]
                                                 the conformance suite: one result per check, exit 1 on any failure
   examples                                      the example scripts \`new --example\` and \`run\` take`;
 
@@ -731,6 +733,13 @@ export async function runModelCommand(argv: readonly string[], io: MutinyIo): Pr
     if (command === "schedule") {
       if (rest[0] !== "gantt") throw new UsageError("Use mutiny schedule gantt.");
       return await (await import("./styled-gantt")).runStyledGanttCommand(rest.slice(1), io);
+    }
+    if (command === "evidence") {
+      if (rest[0] === "help" || rest[0] === "--help" || rest[0] === "-h") {
+        io.stdout("usage: mutiny evidence <model> <record> [--asset <ref>=<file> ...] [--json]\n");
+        return 0;
+      }
+      return await (await import("./record-evidence")).runEvidenceCommand(rest, io);
     }
     if (command === "mcp" && (rest[0] === "help" || rest[0] === "--help" || rest[0] === "-h")) {
       io.stdout(MCP_USAGE);

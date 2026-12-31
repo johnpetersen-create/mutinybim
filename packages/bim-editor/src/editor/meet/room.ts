@@ -3,7 +3,7 @@ import { connections, hasTurn, type Mesh, type VoiceFailure } from '@permitzip/b
 import { watchTalking } from '@permitzip/bim-meetings/talking'
 import { canLockVoice, voiceLock, type VoiceLock } from '@permitzip/bim-meetings/voice-lock'
 import { IN_FULL, type VoicePlace } from '@permitzip/bim-meetings/voice-stage'
-import type { AskChange, AskPlace, MeetingAct, MeetingAsk, MeetingEvent, MeetingPerson } from '@permitzip/bim-sync/meetings'
+import type { AskChange, AskPlace, MeetingAct, MeetingAsk, MeetingEvent, MeetingEstimate, MeetingPerson } from '@permitzip/bim-sync/meetings'
 
 /** Chat kept in the panel. Nothing is saved anywhere. */
 const CHAT_KEPT = 100
@@ -55,6 +55,7 @@ export interface ChatLine {
 }
 
 export interface RoomState {
+  readonly estimate?: MeetingEstimate | null
   readonly you: string
   readonly host: string
   readonly startedAt: number
@@ -223,8 +224,10 @@ export class MeetRoom {
         this.pass(`${shownName(gone)} left.`)
         return this.setPeople(state.people.filter((p) => p !== gone))
       }
+      case 'estimate':
+        return this.change({ estimate: event.estimate })
       case 'host':
-        return this.change({ host: event.id, notice: event.id === state.you ? 'You are the host now.' : null })
+        return this.change({ estimate: null, host: event.id, notice: event.id === state.you ? 'You are the host now.' : null })
       case 'key':
         return this.lock?.setKey(event.voiceKey.epoch, event.voiceKey.key)
       case 'signal':

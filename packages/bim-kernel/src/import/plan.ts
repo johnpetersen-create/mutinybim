@@ -17,6 +17,7 @@ import { elementLevel } from "../surfaces/faces";
 import { GLOBAL_PARTITION } from "../partition";
 import type { BimElement, ElementId, IfcKeptSet, IfcKeptSetEntry, ImportDecision, Level, ModelState, ParamValue, Vec2 } from "../types";
 import { storeImportedClassification } from "./classification-codes";
+import { storeImportedWorkSchedule } from "./work-schedule";
 import { IFC_SET_KIND, ifcSetRecord, keptSetKey, withKeptSets } from "./kept-sets";
 import { IFC_IMPORT_RULE_POINT, type ImportGroupContext, type ImportRuleContext, type ImportRuleDef, type ImportWrittenValue } from "./rule-point";
 import { reverseClassMap } from "./reverse-map";
@@ -36,7 +37,7 @@ import { hostFinder } from "./host-from-shape";
 import { importElementId, importedAngledWalls, importedPartPortId, importedUnclassedBoxes, importedUnnamedValues } from "./rules";
 import { unnamedValuesNote } from "./values";
 import { evidenceText, IMPORT_OBJECT_EVIDENCE_PER_OUTCOME, recordImportObjectEvidence } from "./object-evidence";
-import { objectCheckProbes, openingFieldProbes, wallFieldProbes } from "./field-evidence";
+import { buildStoreyIdsByName, objectCheckProbes, openingFieldProbes, wallFieldProbes } from "./field-evidence";
 import { namesCatalogueSection } from "../elements/member-catalogue";
 import { ImportLayerPlanner } from "./material-layers";
 import { pipeMaterialGroupId, pipeMaterialSelection, pipeMaterialToken, pipeMaterialWording, pipeMaterialWordKey } from "./pipe-material-choice";
@@ -81,6 +82,8 @@ export interface PlanImportOptions {
   readonly blockedPartDisciplines?: ReadonlyMap<string, string>;
   /** The destination can't store classification codes yet, in words: the file's codes are all left out with this reason (#2145). */
   readonly classificationBlocked?: string;
+  /** The destination can't store construction stages yet, in words: the file's work schedule is left out with this reason (#2306). */
+  readonly stagesBlocked?: string;
   /** The destination can't store recesses in walls yet, in words: a wall that needs one stays linked with this reason. */
   readonly wallCutsBlocked?: string;
   /**
@@ -340,6 +343,7 @@ export function planInScope(given: ImportSource, opts: PlanImportOptions, asDraw
   const nextSuffix = new Map<string, number>();
   const firstBySource = new Map<string, Level>();
   const firstByName = new Map<string, Level>();
+  const byLinkedStorey = new Map<string, Level | null>();
   const heightBuckets = new Map<number, number[]>();
   const bucketOf = (mm: number) => Math.floor(mm / LEVEL_MATCH_MM);
   const indexLevel = (level: Level, index: number, named: boolean) => {
@@ -347,12 +351,15 @@ export function planInScope(given: ImportSource, opts: PlanImportOptions, asDraw
     taken.add(name);
     if (named && !firstByName.has(name)) firstByName.set(name, level);
     if (level.source && !firstBySource.has(level.source.storeyId)) firstBySource.set(level.source.storeyId, level);
+    const chosen = level.linkedStoreys && Object.hasOwn(level.linkedStoreys, opts.referenceId) ? level.linkedStoreys[opts.referenceId] : undefined;
+    if (chosen) byLinkedStorey.set(chosen, byLinkedStorey.has(chosen) ? null : level);
     const bucket = bucketOf(level.elevationMm);
     const entries = heightBuckets.get(bucket);
     if (entries) entries.push(index);
     else heightBuckets.set(bucket, [index]);
   };
   levels.forEach((level, index) => indexLevel(level, index, true));
+  const storeyIdsByName = buildStoreyIdsByName(source.storeys, sharedStoreys);
   const bySourceId = new Map(source.storeys.map((s) => [s.sourceId, s]));
   const sourceDatums = new Map<string, { bottom: number; top: number; assigned: Map<ElementId, number> }>();
   for (const storey of source.storeys) {
@@ -410,8 +417,10 @@ export function planInScope(given: ImportSource, opts: PlanImportOptions, asDraw
       }
       return best;
     };
+    const uniqueLinkedLevel = Object.hasOwn(storeyIdsByName, storey.name) && storeyIdsByName[storey.name] ? (byLinkedStorey.get(storey.name) ?? undefined) : undefined;
     const match =
       firstBySource.get(storey.sourceId) ??
+      uniqueLinkedLevel ??
       (distinctDatums ? undefined : firstByName.get(key)) ??
       matchByHeight();
     if (match) {
@@ -463,7 +472,7 @@ export function planInScope(given: ImportSource, opts: PlanImportOptions, asDraw
   const floorsBefore: FloorsBefore = {
     kept: (storey) => {
       const level = storeyLevel.get(storey.sourceId);
-      return level && !byId.has(level.id) && (level.source?.storeyId === storey.sourceId || levelName(level.name) === levelName(storey.name)) ? level : undefined;
+      return level && !byId.has(level.id) && (level.source?.storeyId === storey.sourceId || level.linkedStoreys?.[opts.referenceId] === storey.name || levelName(level.name) === levelName(storey.name)) ? level : undefined;
     },
     onImportedLevel: (mm) => importedLevels.some((l) => Math.abs(l.elevationMm - mm) <= LEVEL_MATCH_MM),
     // A physical thing on a level; a level, grid or reference plane is a datum.
@@ -952,7 +961,7 @@ export function planInScope(given: ImportSource, opts: PlanImportOptions, asDraw
         const probes = choice.rule.id === "kernel.wall" && own.kind === "wall" ? wallFieldProbes(product, withPackParameters(registry).fieldsFor(cls.id))
           : choice.rule.id === "kernel.opening" && own.kind === "opening" ? openingFieldProbes(product)
           : [];
-        fieldProbes.set(own.id, [...probes, ...objectCheckProbes(product, own.kind, opts.referenceId, source.id)]);
+        fieldProbes.set(own.id, [...probes, ...objectCheckProbes(product, own.kind, opts.referenceId, source.id, storeyIdsByName)]);
       }
     }
     if (!own) linkedEvidence(product, "its conversion did not create an editable element");
@@ -1002,7 +1011,7 @@ export function planInScope(given: ImportSource, opts: PlanImportOptions, asDraw
   const recessed = records.flatMap((r) => (r.kind === "wall" && r.cuts ? [r.cuts.length] : []));
   if (recessed.length > 0) {
     const n = recessed.reduce((sum, c) => sum + c, 0);
-    note(`${n === 1 ? "1 opening that stops" : `${n} openings that stop`} part way through a wall came in as ${n === 1 ? "a recess" : `recesses, in ${plural(recessed.length, "walls")}`}`);
+    note(`${n === 1 ? "1 cut that stops" : `${n} cuts that stop`} part way through a wall came in as ${n === 1 ? "a recess" : `recesses, in ${plural(recessed.length, "walls")}`}`);
   }
 
   // Groups, after every product: each asks for its class and that class's rule as a product does.
@@ -1133,8 +1142,21 @@ export function planInScope(given: ImportSource, opts: PlanImportOptions, asDraw
       },
     } : {}),
   };
-  // Store codes before stamping the records, so a coded wall's kept quantities are current on arrival.
+  // Store codes and work-schedule stage assignments before stamping kept sets, so kept quantities stay current on arrival.
   const codes = storeImportedClassification({ records, products: source.products, converted, sharedIds, ...(opts.classificationBlocked ? { blocked: opts.classificationBlocked } : {}) });
+  const workSchedule = source.workSchedules?.length
+    ? storeImportedWorkSchedule({
+        records,
+        workSchedules: source.workSchedules,
+        converted,
+        sharedIds,
+        model: opts.model,
+        referenceId: opts.referenceId,
+        sourceId: source.id,
+        sourceKey: opts.sourceKey,
+        ...(opts.stagesBlocked ? { blocked: opts.stagesBlocked } : {}),
+      })
+    : null;
   // Each converted element keeps every set its own product came with, stamped as it is once the plan has joined it.
   // A set two or more of them carry alike (its type's, or one the file relates to many) is stored once, on an
   // `ifc_set` record, and named from each.
@@ -1176,7 +1198,14 @@ export function planInScope(given: ImportSource, opts: PlanImportOptions, asDraw
       records.splice(firstElement === -1 ? records.length : firstElement, 0, ...shared.values());
     }
   }
-  const finalReport: IfcImportReport = codes ? { ...report, notes: [...report.notes, ...codes.notes], classification: codes.report } : report;
+  const finalReport: IfcImportReport = codes || workSchedule
+    ? {
+        ...report,
+        notes: [...report.notes, ...(codes ? codes.notes : []), ...(workSchedule ? workSchedule.notes : [])],
+        ...(codes ? { classification: codes.report } : {}),
+        ...(workSchedule ? { workSchedule: workSchedule.report } : {}),
+      }
+    : report;
   const objectEvidence = source.unreadableObjects && convertedRows && linkedRows
     ? { total: source.products.length + source.unreadable.reduce((total, entry) => total + entry.count, 0), rows: [...convertedRows, ...linkedRows, ...source.unreadableObjects] }
     : undefined;

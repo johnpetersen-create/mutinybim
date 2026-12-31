@@ -35,6 +35,8 @@ const REASON_WORDS: Readonly<Record<DaylightRoomReasonCode, string>> = {
   no_workplane: "no workplane",
   no_glazing: "no glazing",
   open_to_sky: "open to sky",
+  missing_glazing_transmittance: "missing glazing VLT",
+  unreadable_roof_geometry: "unreadable roof",
 };
 
 const pct = (f: number | null) => (f === null ? "" : `${(f * 100).toFixed(2)}%`);
@@ -60,7 +62,11 @@ export const DAYLIGHT_STUDY_FORM: FormScheduleDef = {
     const rows = study.rooms.map((r) => {
       const area = r.areaMm2 === null ? "" : metric ? `${(r.areaMm2 / 1e6).toFixed(1)} m²` : `${(r.areaMm2 / 92_903.04).toFixed(0)} sf`;
       const mean = r.meanLux === null ? "" : metric ? `${r.meanLux.toFixed(0)} lx` : `${(r.meanLux / LUX_PER_FC).toFixed(1)} fc`;
-      const glazing = [r.glazedWallIds.length > 0 ? `${r.glazedWallIds.length} wall${r.glazedWallIds.length === 1 ? "" : "s"}` : "", r.roofLight ? "roof" : ""].filter(Boolean).join(" + ") || "none";
+      const glazing = [
+        r.glazedWallIds.length > 0 ? `${r.glazedWallIds.length} wall${r.glazedWallIds.length === 1 ? "" : "s"}` : "",
+        r.roofLight ? "roof" : "",
+        r.borrowedApertureCount > 0 ? "borrowed" : "",
+      ].filter(Boolean).join(" + ") || "none";
       const cells: Readonly<Record<string, string>> = {
         room: [r.number, r.name].filter(Boolean).join(" "),
         area,

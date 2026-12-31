@@ -1,5 +1,6 @@
 import type { AuthorRef, Command, LinkedSurfaceSource, ModelState, Registry, ScanCloud } from "@permitzip/bim-kernel";
 import type { PartTypeItem, ScriptItem } from "@permitzip/bim-library";
+import type { PolicyContext } from "@permitzip/bim-kernel/policy";
 import type { ShowcaseRequest, IssuedAgainRow, ScriptPullComment, ScriptPullRequest, LinkedPointSample, DiscoveryRequest, ScriptAnalysisRequest, ScriptExportRequest, ScriptRenderRequest, ScriptRunRequest, ScriptRunResult } from "@permitzip/bim-script";
 import type { OfferedPartTypes } from "@permitzip/bim-script/offered-figures";
 import type { AgentEditResult, AgentSession } from "@permitzip/bim-sync";
@@ -94,6 +95,9 @@ export interface ScriptExportedFile {
   readonly fileName: string;
   readonly mime: string;
   readonly sizeBytes: number;
+  /** Content digest of the exported bytes (`sha384:<hex>` for new exports). Preferred over legacy `sha256` (#3581). */
+  readonly digest?: string;
+  /** Legacy hex SHA-256 of the exported bytes. Kept alongside `digest` for one transition release (#3581). */
   readonly sha256: string;
   readonly revision: number;
   readonly scope: ScriptExportRequest["scope"];
@@ -285,6 +289,12 @@ export interface ScriptToolHost {
   runner(extra: unknown): ScriptRunnerHost;
   scope(extra: unknown, projectId: string): ScriptRunScope;
   library(extra: unknown): Promise<ScriptLibrary>;
+  /**
+   * Read the project/model-scoped firm & project policy snapshot (lookup
+   * tables, design limits, lifecycle stage) authorized for this caller and
+   * target model. Absent on hosts without a policy library.
+   */
+  policyContext?(extra: unknown, args: { readonly projectId: string; readonly modelId: string }): Promise<PolicyContext | undefined>;
   /**
    * The part types of figures this host offers by name (`OfferedFigures.partTypes`), for the ids a script's
    * `reads.partTypes` name. `has` says which the model holds already. Absent: it offers none.

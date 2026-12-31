@@ -1,20 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 /**
  * Send the 4D schedule out with the model: an IFC 4.3 file with the
- * construction stages as a work schedule.
+ * construction stages as IFC work schedules.
  *
- * With `include4d: true` the export writes one IfcWorkSchedule, an IfcTask
- * per stage (a milestone is a task with IsMilestone true, on its start date)
- * with its planned start, finish and duration, each stage link as an
- * IfcRelSequence (FS, SS, FF or SF, with its lag in calendar days) and the
- * elements built in each stage through IfcRelAssignsToProcess. A contractor's
- * 4D tool, or anyone who opens the file, gets the sequence with the building.
+ * With `include4d: true` the export writes:
+ * - A `.PLANNED.` `IfcWorkSchedule` with one top-level `IfcTask` per stage
+ *   (a milestone is a task with `IsMilestone` true, on its start date) carrying
+ *   planned dates, duration, and recorded progress (`IfcTaskTime.Completion`),
+ *   each stage link as an `IfcRelSequence` (FS, SS, FF or SF, with calendar-day
+ *   lag), split work `segments` as nested child `IfcTask`s via `IfcRelNests`,
+ *   and assigned elements through `IfcRelAssignsToProcess`.
+ * - A second `.BASELINE.` `IfcWorkSchedule` (`Purpose = 'baseline'`) whenever
+ *   any stage carries baseline dates, paired by task `Identification`.
  *
- * The answer's `exported_files[0].metadata.counts` adds `tasks`,
- * `milestones`, `taskSequences` and `taskAssignments`; `by_entity` counts the
- * same IFC entities, so a reader can check the file. A stage with no planned
- * dates is still a task, with no task time, and `warnings` names it. Baseline
- * dates, progress and split segments are not written yet.
+ * The answer's `exported_files[0].metadata.counts` adds `workSchedules`,
+ * `tasks`, `milestones`, `nestedTasks`, `baselineTasks`, `taskSequences` and
+ * `taskAssignments`; `by_entity` counts the same IFC entities, so a reader can
+ * check the file. A stage with no planned dates is still a task, with no
+ * planned task time, and `warnings` names it. Importing an IFC file containing
+ * `IfcWorkSchedule` and `IfcTask` restores construction stages, planned and
+ * baseline dates, completion, split segments, links, and element assignments.
  *
  * This script only reads: it lists the stages, then exports the saved
  * revision. On Showcase, sheet C-116 shows what the export wrote.

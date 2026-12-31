@@ -5,7 +5,19 @@ import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import type { ScriptExportRequest } from "./output";
 import { building, equipment, type PlacedPart, type PlanPoint, type WallMountSpec } from "./kit-building";
-import { zoningEnvelope, type CivilZoningEnvelope, type CivilZoningEnvelopeSpec } from "./civil-zoning-envelope";
+import {
+  checkZoning,
+  serializeHeightCapControl,
+  serializeSetbackControls,
+  zoningEnvelope,
+  type CivilEdgeRole,
+  type CivilHeightCapControl,
+  type CivilSetbackControl,
+  type CivilZoningCheck,
+  type CivilZoningCheckSpec,
+  type CivilZoningEnvelope,
+  type CivilZoningEnvelopeSpec,
+} from "./civil-zoning-envelope";
 import { PLANT_LIST_OPTIONS, type CivilPlantList, type CivilPlantListSpec } from "./civil-plant-list";
 import { SLOPE_TIE_IN_OPTIONS, type CivilSlopeTieIn, type CivilSlopeTieInSpec, type SlopeTieIn } from "./civil-slope-tie-in";
 import { plantingLayout, type CivilPlantingLayout, type CivilPlantingLayoutSpec } from "./civil-planting";
@@ -209,6 +221,7 @@ const LAND_XML_FILE_OPTIONS = knownOptionKeys<CivilExportLandXmlFileSpec>({
 });
 const STORM_DEPTH_OPTIONS = knownOptionKeys<NonNullable<CivilDesignStormSpec["depths"]>[number]>({ durationMin: true, depth: true });
 const DESIGN_STORM_OPTIONS = knownOptionKeys<CivilDesignStormSpec>({ durationMin: true, stepMin: true, returnPeriodYr: true, depths: true });
+const STORM_HYDRAULICS_OPTIONS = knownOptionKeys<CivilStormHydraulicsSpec>({ returnPeriodYr: true, useIdf: true, tailwaterElev: true, minFreeboard: true });
 const SWEPT_PATH_OPTIONS = knownOptionKeys<CivilSweptPathSpec>({
   vehicle: true, featureLineId: true, centerlineFt: true, clearanceBufferFt: true, terrain: true, stepFt: true,
 });
@@ -512,12 +525,16 @@ export interface CivilZoningRequirementsSpec {
   readonly maxFar?: number;
   readonly maxImperviousPct?: number;
   readonly minOpenSpacePct?: number;
+  readonly maxLotCoveragePct?: number;
   readonly iteLandUseCode?: string;
   readonly parkingRatioPer1000Sf?: number;
   readonly requiredLoadingSpaces?: number;
   readonly frontSetback?: Measure | number;
   readonly sideSetback?: Measure | number;
   readonly rearSetback?: Measure | number;
+  readonly heightCap?: Measure;
+  readonly heightCapBasis?: string;
+  readonly recordedLotArea?: Measure;
 }
 
 export interface CivilTerrainWallContactSpec {
@@ -898,9 +915,22 @@ export interface CivilSitePlanGraphicsSpec {
    * its class. Replaces the view's whole map; `{}` clears it.
    */
   readonly zoneStyles?: Readonly<Record<string, { readonly colour?: string; readonly weight?: "thin" | "medium" | "wide" | "heavy" }>>;
+  /** Live derived buildable-envelope overlay drawn on site plans from per-edge setbacks and optional height cap. */
+  readonly zoningEnvelope?: {
+    readonly parcelId: string;
+    readonly edges: readonly CivilEdgeRole[];
+    readonly setbacks: { readonly front?: CivilSetbackControl; readonly side?: CivilSetbackControl; readonly rear?: CivilSetbackControl };
+    readonly heightCap?: CivilHeightCapControl;
+    readonly showEdgeLabels?: boolean;
+  };
 }
 
-const CIVIL_SITE_PLAN_KEYS = ["mode", "maskBuildingInterior", "showMetesAndBounds", "showParkingStriping", "showSweptPath", "pondingSurfaceId", "escStageId", "showLegend", "elevations", "finishedFloorSlabId", "showFills", "showOutlines", "showHatching", "showZoneLabels", "zoneStyles"] as const;
+const CIVIL_SITE_PLAN_KEYS = ["mode", "maskBuildingInterior", "showMetesAndBounds", "showParkingStriping", "showSweptPath", "pondingSurfaceId", "escStageId", "showLegend", "elevations", "finishedFloorSlabId", "showFills", "showOutlines", "showHatching", "showZoneLabels", "zoneStyles", "zoningEnvelope"] as const;
+const ZONING_REQUIREMENTS_OPTIONS = knownOptionKeys<CivilZoningRequirementsSpec>({
+  parcelNumber: true, zoningDistrict: true, deedRef: true, maxFar: true, maxImperviousPct: true, minOpenSpacePct: true,
+  maxLotCoveragePct: true, iteLandUseCode: true, parkingRatioPer1000Sf: true, requiredLoadingSpaces: true,
+  frontSetback: true, sideSetback: true, rearSetback: true, heightCap: true, heightCapBasis: true, recordedLotArea: true,
+});
 
 /** A hash of the exact native record visible to this script. It does not sign it or assert authorship. */
 export interface CivilSiteEvidencePin { readonly id: string; readonly sha256: string }
@@ -1098,6 +1128,107 @@ type CadSurveyRegradePlan =
 
 const CAD_REGRADE_OPTIONS = knownOptionKeys<CivilCadSurveyRegradeSpec>({ segment: true, layer: true, z: true, drawing: true, unit: true, tolerance: true, planTolerance: true });
 
+/** Optional model-space offset applied to surveyed CAD pipe endpoints. Bare numbers are mm. */
+export interface CivilCadSurveyOffsetSpec {
+  readonly x?: Measure | number;
+  readonly y?: Measure | number;
+  readonly z?: Measure | number;
+}
+
+/** What `civil.addCadSurveyPipe` places: one new straight site pipe from a 3D CAD layer line, copying a named existing site pipe. */
+export interface CivilCadSurveyNewPipeSpec {
+  /** The linked DWG or DXF underlay (`documents.linkCad` id). */
+  readonly underlay: string;
+  /** The drawing's unit, stated, as for `civil.reviewCadUtilityRevision`. */
+  readonly unit: CivilCadUtilityRevisionSpec["unit"];
+  /** Optional model-space offset applied to both endpoints (defaults to zero). Bare numbers are mm. */
+  readonly offset?: CivilCadSurveyOffsetSpec;
+  /** The CAD layer holding exactly one 3D line for the new pipe. Matched without case. */
+  readonly layer: string;
+  /** What the line's height marks: the pipe's invert, its centreline, or its outside crown. */
+  readonly z: CivilCadUtilityBinding["z"];
+  /** Named existing straight water, sanitary, or storm pipe id whose size, material, service/system, level and OD are copied. */
+  readonly templateSegment: string;
+  /** Optional id for the new pipe segment. Absent: a fresh deterministic id. */
+  readonly id?: string;
+}
+
+/** What `civil.addCadSurveyPipe` placed. Both ends are always left unconnected. */
+export interface CivilCadSurveyNewPipe {
+  readonly state: "add";
+  readonly segmentId: string;
+  readonly underlay: { readonly underlayId: string; readonly name: string; readonly version: number };
+  readonly unit: CivilCadUtilityRevisionSpec["unit"];
+  readonly layer: string;
+  readonly z: CivilCadUtilityBinding["z"];
+  readonly templateSegmentId: string;
+  readonly offsetMm: { readonly xMm: number; readonly yMm: number; readonly zMm: number };
+  readonly template: {
+    readonly segmentId: string;
+    readonly systemId: string;
+    readonly systemKind: string;
+    readonly systemName: string;
+    readonly levelId: string;
+    readonly size: { readonly shape: "pipe"; readonly nominalMm: number; readonly material: string; readonly materialId?: string; readonly spec?: string };
+    readonly outerDiameterMm: number;
+    readonly diameterBasis: "recorded_outer_diameter" | "pipe_table";
+  };
+  /** Level-relative centreline endpoints in mm on the template pipe's level. */
+  readonly startMm: { readonly x: number; readonly y: number; readonly z: number };
+  readonly endMm: { readonly x: number; readonly y: number; readonly z: number };
+  /** Recorded start and end invert elevations (model elevation, mm). */
+  readonly invertsMm: readonly [number, number];
+  readonly planLengthMm: number;
+  readonly slope: number;
+  readonly connected: false;
+  readonly message: string;
+}
+
+type CadSurveyNewPipePlan =
+  | { readonly state: "refused"; readonly reason: string; readonly message: string }
+  | Omit<CivilCadSurveyNewPipe, "segmentId"> & { readonly segmentId?: string };
+
+/** One named open end of a straight site pipe for `civil.joinCadSurveyPipe`. */
+export interface CivilCadSurveyJoinEndSpec {
+  readonly segment: string;
+  readonly end: "start" | "end";
+}
+
+/** What `civil.joinCadSurveyPipe` joins: two named open ends that already meet, face each other, and match in service/system and size. */
+export interface CivilCadSurveyJoinSpec {
+  /** The surveyed pipe's named open end. */
+  readonly from: CivilCadSurveyJoinEndSpec;
+  /** The existing site pipe's named open end. */
+  readonly to: CivilCadSurveyJoinEndSpec;
+  /** Maximum 3D distance between the ends. Defaults to the model's connector tolerance and cannot exceed it. Bare numbers are mm. */
+  readonly tolerance?: Measure | number;
+}
+
+/** What `civil.joinCadSurveyPipe` joined via `connect_runs`. */
+export interface CivilCadSurveyJoin {
+  readonly state: "join";
+  readonly from: { readonly segmentId: string; readonly end: "start" | "end" };
+  readonly to: { readonly segmentId: string; readonly end: "start" | "end" };
+  readonly toleranceMm: number;
+  readonly systemId: string;
+  readonly systemKind: string;
+  readonly systemName: string;
+  readonly size: { readonly shape: "pipe"; readonly nominalMm: number; readonly material: string; readonly materialId?: string; readonly spec?: string };
+  readonly gapMm: number;
+  readonly angleOffDeg: number;
+  readonly connected: true;
+  readonly message: string;
+}
+
+type CadSurveyJoinPlan =
+  | { readonly state: "refused"; readonly reason: string; readonly message: string }
+  | Omit<CivilCadSurveyJoin, "connected">;
+
+const CAD_NEW_PIPE_OPTIONS = knownOptionKeys<CivilCadSurveyNewPipeSpec>({ underlay: true, unit: true, offset: true, layer: true, z: true, templateSegment: true, id: true });
+const CAD_OFFSET_OPTIONS = knownOptionKeys<CivilCadSurveyOffsetSpec>({ x: true, y: true, z: true });
+const CAD_JOIN_OPTIONS = knownOptionKeys<CivilCadSurveyJoinSpec>({ from: true, to: true, tolerance: true });
+const CAD_JOIN_END_OPTIONS = knownOptionKeys<CivilCadSurveyJoinEndSpec>({ segment: true, end: true });
+
 type SiteRuleBasis = { readonly id: string; readonly basis: string };
 export type CivilSiteConstraint = SiteRuleBasis & (
   | { readonly kind: "elevation"; readonly surface: CivilSiteEvidencePin; readonly at: { readonly x: Measure; readonly y: Measure }; readonly minimum: Measure; readonly maximum: Measure }
@@ -1141,6 +1272,39 @@ export interface CivilYieldSource {
 /** A stated control: its value, or `none: true` when the code has no such control. Both carry their source. */
 export type CivilYieldControl<T> = (CivilYieldSource & { readonly value: T }) | (CivilYieldSource & { readonly none: true });
 
+/** One unit type in a site yield study's `unitMix`: its name, net rentable area, share of units (shares sum to 1), and optional per-type parking ratio. */
+export interface CivilYieldUnitTypeSpec {
+  readonly name: string;
+  /** Net rentable area of one unit of this type (an area measure). */
+  readonly area: Measure;
+  /** Target share of units, strictly greater than 0 and at most 1. Shares across `unitMix` must sum to 1.0. */
+  readonly share: number;
+  /** Optional parking stalls required per unit of this type (supply either once at top level or on every entry of `unitMix`, not both). */
+  readonly parkingPerUnit?: number;
+}
+
+/** One upper-storey step-back tier for `civil.yieldStudy`. Supply exactly one of `inset`, `footprintFactor`, or `maxFootprint`. */
+export interface CivilYieldStepBackSpec {
+  /** First storey where this step-back applies (integer 2 or higher). */
+  readonly fromStorey: number;
+  /** Uniform inward inset from the base buildable footprint (length measure). */
+  readonly inset?: Measure;
+  /** Fraction of the base buildable footprint (more than 0 and at most 1). */
+  readonly footprintFactor?: number;
+  /** Maximum gross floorplate area for this tier (area measure). */
+  readonly maxFootprint?: Measure;
+  /** Optional source or code basis for this step-back rule. */
+  readonly source?: string;
+}
+
+/** Derived buildable footprint from parcel setbacks (the same inputs `civil.zoningEnvelope` takes), in place of a drawn setback zone. */
+export interface CivilYieldEnvelopeSpec {
+  /** One role per parcel edge, in outline order: edge 0 runs from the parcel's first point to its second. */
+  readonly edges?: readonly CivilEdgeRole[];
+  /** Setback for each role used by `edges`, with its source or `{ fromParcel: true }`. */
+  readonly setbacks?: { readonly front?: CivilSetbackControl; readonly side?: CivilSetbackControl; readonly rear?: CivilSetbackControl };
+}
+
 export interface CivilYieldStudySpec {
   /** "imperial" (sf, ft) or "metric" (m², m) for the worked steps. Figures come back as measures either way. */
   readonly display: "imperial" | "metric";
@@ -1156,24 +1320,60 @@ export interface CivilYieldStudySpec {
   readonly floorToFloor?: { readonly ground?: Measure; readonly typical?: Measure };
   /** Net-to-gross efficiency, more than 0 and at most 1. */
   readonly efficiency?: number;
-  /** Average unit size (an area measure). */
+  /** Average unit size (an area measure). Supply either `unitSize` or `unitMix`, not both. */
   readonly unitSize?: Measure;
-  /** Parking stalls per unit. Optional: without it stalls are not worked (null), never zero. */
+  /** Explicit unit mix in place of one average unit size (shares must be positive and sum to 1.0). Supply either `unitSize` or `unitMix`, not both. */
+  readonly unitMix?: readonly CivilYieldUnitTypeSpec[];
+  /** Optional upper-storey step-backs reducing floorplates above lower storeys (by uniform `inset`, `footprintFactor`, or `maxFootprint`). */
+  readonly stepBacks?: readonly CivilYieldStepBackSpec[];
+  /** Parking stalls per unit. Optional: without it (and without per-type ratios in `unitMix`) stalls are not worked (null), never zero. */
   readonly parkingPerUnit?: number;
-  /** The setback zone to use as the buildable footprint, when the parcel holds more than one or the script doesn't read every zone. */
+  /** The setback zone to use as the buildable footprint, when the parcel holds more than one or the script doesn't read every zone. Mutually exclusive with `envelope`. */
   readonly buildableZone?: string;
-  /** Where the floor-to-floor, efficiency, unit size and parking assumptions come from, shown on each step. */
+  /** Derive the buildable footprint from parcel setbacks (via `civil.zoningEnvelope`) instead of reading a drawn setback zone. Mutually exclusive with `buildableZone`. */
+  readonly envelope?: CivilYieldEnvelopeSpec;
+  /** Where the floor-to-floor, efficiency, unit size/mix, step-back and parking assumptions come from, shown on each step. */
   readonly basis?: string;
 }
 
 export type CivilYieldBindingControl = "far" | "height" | "coverage" | "setbacks";
+
+export type CivilYieldFootprintSource =
+  | { readonly kind: "drawn_setback_zone"; readonly zoneId: string; readonly zoneName: string | null; readonly source: string }
+  | { readonly kind: "derived_setbacks"; readonly geometry: "exact" | "approximate" | null; readonly source: string };
+
+export interface CivilYieldUnitMixRow {
+  readonly name: string;
+  readonly area: Measure;
+  readonly targetShare: number;
+  readonly actualShare: number;
+  readonly units: number;
+  readonly allocatedArea: Measure;
+  readonly parkingPerUnit: number | null;
+  /** Exact parking demand for this unit type (`units × parkingPerUnit`), or null when no parking ratio is supplied. */
+  readonly stalls: number | null;
+}
+
+export interface CivilYieldStoreyRow {
+  readonly storey: number;
+  readonly elevationFrom: Measure;
+  readonly floorToFloor: Measure;
+  readonly stepBack: string | null;
+  readonly buildableFootprint: Measure;
+  readonly envelopeGross: Measure;
+  readonly grossArea: Measure;
+  readonly netArea: Measure;
+  readonly binding: readonly CivilYieldBindingControl[];
+}
 
 export interface CivilYieldStudy {
   readonly schema: "civil-site-yield/1";
   readonly parcelId: string;
   readonly parcelName: string | null;
   readonly buildableZoneId: string | null;
-  /** `computed`: all inputs given and every control verified. `not_checked`: an input is missing (no figures) or a control is unverified (figures shown). `blocked`: no parcel or buildable footprint in the model. */
+  /** Where the buildable footprint came from: a drawn setback zone or derived parcel setbacks. */
+  readonly footprintSource: CivilYieldFootprintSource | null;
+  /** `computed`: all inputs given and every control verified. `not_checked`: an input is missing (no figures) or a control is unverified (figures shown). `blocked`: no parcel or buildable footprint in the model, or an inset fails. */
   readonly state: "computed" | "not_checked" | "blocked";
   readonly reasons: readonly string[];
   readonly missing: readonly string[];
@@ -1187,15 +1387,38 @@ export interface CivilYieldStudy {
   readonly farCap: Measure | null;
   readonly grossArea: Measure | null;
   readonly netArea: Measure | null;
+  /** Weighted average unit area (`unitSize` in single-unit mode, or `sum(share × area)` for `unitMix`). */
+  readonly weightedAverageUnitSize: Measure | null;
+  /** Unallocated net rentable area left after reconciling whole unit counts. */
+  readonly residualNetArea: Measure | null;
   readonly units: number | null;
   readonly stalls: number | null;
+  /** Per-type unit counts and parking demand when `unitMix` is supplied; null otherwise. */
+  readonly unitMixBreakdown: readonly CivilYieldUnitMixRow[] | null;
+  /** Per-storey gross, net, step-back and binding summary when computed; null when stopped or blocked. */
+  readonly storeyBreakdown: readonly CivilYieldStoreyRow[] | null;
   readonly binding: readonly CivilYieldBindingControl[] | null;
   readonly bindingMessage: string | null;
   readonly controls: readonly { readonly control: "height" | "far" | "coverage"; readonly label: string; readonly value: string; readonly source: string; readonly verified: boolean }[];
   readonly steps: readonly { readonly label: string; readonly value: string; readonly source: string }[];
 }
 
-interface SiteYieldReadResult extends Omit<CivilYieldStudy, "parcelArea" | "buildableFootprint" | "footprintPerStorey" | "envelopeGross" | "farCap" | "grossArea" | "netArea"> {
+interface SiteYieldReadUnitMixRow {
+  readonly name: string; readonly areaMm2: number; readonly targetShare: number; readonly actualShare: number;
+  readonly units: number; readonly allocatedAreaMm2: number; readonly parkingPerUnit: number | null; readonly stalls: number | null;
+}
+
+interface SiteYieldReadStoreyRow {
+  readonly storey: number; readonly elevationFromMm: number; readonly floorToFloorMm: number; readonly stepBack: string | null;
+  readonly buildableFootprintMm2: number; readonly envelopeGrossMm2: number; readonly grossAreaMm2: number; readonly netAreaMm2: number;
+  readonly binding: readonly CivilYieldBindingControl[];
+}
+
+interface SiteYieldReadResult extends Omit<
+  CivilYieldStudy,
+  "parcelArea" | "buildableFootprint" | "footprintPerStorey" | "envelopeGross" | "farCap" | "grossArea" | "netArea"
+  | "weightedAverageUnitSize" | "residualNetArea" | "unitMixBreakdown" | "storeyBreakdown"
+> {
   readonly parcelAreaMm2: number | null;
   readonly buildableFootprintMm2: number | null;
   readonly footprintPerStoreyMm2: number | null;
@@ -1203,6 +1426,10 @@ interface SiteYieldReadResult extends Omit<CivilYieldStudy, "parcelArea" | "buil
   readonly farCapMm2: number | null;
   readonly grossAreaMm2: number | null;
   readonly netAreaMm2: number | null;
+  readonly weightedAverageUnitSizeMm2: number | null;
+  readonly residualNetAreaMm2: number | null;
+  readonly unitMixBreakdown: readonly SiteYieldReadUnitMixRow[] | null;
+  readonly storeyBreakdown: readonly SiteYieldReadStoreyRow[] | null;
 }
 
 /** Where a street extract came from. All three are printed with the streets. */
@@ -1326,7 +1553,14 @@ function featureLineIdsIn(ids: unknown, fn: string): readonly string[] | undefin
 const YIELD_BLOCK_OPTIONS = knownOptionKeys<NonNullable<Parameters<typeof civil.placeYieldStudy>[5]>>({ id: true, title: true, textSize: true });
 const YIELD_CONTROLS = knownOptionKeys<NonNullable<CivilYieldStudySpec["controls"]>>({ maxHeight: true, maxFar: true, maxCoveragePct: true });
 const YIELD_FLOORS = knownOptionKeys<NonNullable<CivilYieldStudySpec["floorToFloor"]>>({ ground: true, typical: true });
-const YIELD_OPTIONS = knownOptionKeys<CivilYieldStudySpec>({ display: true, controls: true, floorToFloor: true, efficiency: true, unitSize: true, parkingPerUnit: true, buildableZone: true, basis: true });
+const YIELD_UNIT_MIX_OPTIONS = knownOptionKeys<CivilYieldUnitTypeSpec>({ name: true, area: true, share: true, parkingPerUnit: true });
+const YIELD_STEP_BACK_OPTIONS = knownOptionKeys<CivilYieldStepBackSpec>({ fromStorey: true, inset: true, footprintFactor: true, maxFootprint: true, source: true });
+const YIELD_ENVELOPE_OPTIONS = knownOptionKeys<CivilYieldEnvelopeSpec>({ edges: true, setbacks: true });
+const YIELD_SETBACK_ROLES = knownOptionKeys<NonNullable<CivilYieldEnvelopeSpec["setbacks"]>>({ front: true, side: true, rear: true });
+const YIELD_OPTIONS = knownOptionKeys<CivilYieldStudySpec>({
+  display: true, controls: true, floorToFloor: true, efficiency: true, unitSize: true, unitMix: true, stepBacks: true,
+  parkingPerUnit: true, buildableZone: true, envelope: true, basis: true,
+});
 
 function yieldLength(value: Measure, what: string, fn = "civil.yieldStudy"): number {
   if (value?.kind !== "length") throw new ScriptRunError(`${fn}: ${what} must be a length measure such as units.ft(10.5).`);
@@ -1338,11 +1572,20 @@ function yieldArea(mm2: number | null): Measure | null {
   return mm2 === null ? null : measure("area", mm2, "mm2");
 }
 
+function yieldAreaIn(value: Measure, what: string, fn: string): number {
+  if (value?.kind !== "area") throw new ScriptRunError(`${fn}: ${what} must be an area measure such as units.of("area", 850, "ft2").`);
+  return measureIn(value, "mm2");
+}
+
 /** The `civil.site_yield_study` read's input, as `civil.yieldStudy` sends it and a yield sheet stores it (lengths in mm, areas in mm²). */
 interface YieldReadInput {
   readonly parcelId: string;
   readonly display: "imperial" | "metric";
   readonly buildableZoneId?: string;
+  readonly envelope?: {
+    readonly edges?: readonly CivilEdgeRole[];
+    readonly setbacks?: Readonly<Record<string, unknown>>;
+  };
   readonly basis?: string;
   readonly controls: {
     readonly maxHeightMm?: CivilYieldSource & { readonly value: number };
@@ -1352,6 +1595,8 @@ interface YieldReadInput {
   readonly floorToFloor: { readonly groundMm?: number; readonly typicalMm?: number };
   readonly efficiency?: number;
   readonly unitSizeMm2?: number;
+  readonly unitMix?: readonly { readonly name: string; readonly areaMm2: number; readonly share: number; readonly parkingPerUnit?: number }[];
+  readonly stepBacks?: readonly { readonly fromStorey: number; readonly insetMm?: number; readonly footprintFactor?: number; readonly maxFootprintMm2?: number; readonly source?: string }[];
   readonly parkingPerUnit?: number;
 }
 
@@ -1363,11 +1608,65 @@ function yieldReadInput(parcelId: string, spec: CivilYieldStudySpec, fn: string)
   const height = c?.maxHeight;
   const length = (value: Measure, what: string) => yieldLength(value, what, fn);
   const unitSize = spec.unitSize;
-  if (unitSize !== undefined && unitSize?.kind !== "area") throw new ScriptRunError(`${fn}: unitSize must be an area measure such as units.of("area", 850, "ft2").`);
+  const unitSizeMm2 = unitSize !== undefined ? yieldAreaIn(unitSize, "unitSize", fn) : undefined;
+
+  let unitMix: YieldReadInput["unitMix"];
+  if (spec.unitMix !== undefined) {
+    if (!isReadonlyArray(spec.unitMix)) throw new ScriptRunError(`${fn}: unitMix must be a list of { name, area, share } entries.`);
+    unitMix = spec.unitMix.map((entry, i) => {
+      if (!entry || typeof entry !== "object") throw new ScriptRunError(`${fn}: unitMix[${i}] must be { name, area, share }.`);
+      assertKnownOptions(entry, YIELD_UNIT_MIX_OPTIONS, `${fn} unitMix[${i}]`);
+      return {
+        name: entry.name,
+        areaMm2: yieldAreaIn(entry.area, `unitMix[${i}].area`, fn),
+        share: entry.share,
+        ...(entry.parkingPerUnit !== undefined ? { parkingPerUnit: entry.parkingPerUnit } : {}),
+      };
+    });
+  }
+
+  let stepBacks: YieldReadInput["stepBacks"];
+  if (spec.stepBacks !== undefined) {
+    if (!isReadonlyArray(spec.stepBacks)) throw new ScriptRunError(`${fn}: stepBacks must be a list of { fromStorey, inset | footprintFactor | maxFootprint } entries.`);
+    stepBacks = spec.stepBacks.map((sb, i) => {
+      if (!sb || typeof sb !== "object") throw new ScriptRunError(`${fn}: stepBacks[${i}] must be an object.`);
+      assertKnownOptions(sb, YIELD_STEP_BACK_OPTIONS, `${fn} stepBacks[${i}]`);
+      return {
+        fromStorey: sb.fromStorey,
+        ...(sb.inset !== undefined ? { insetMm: length(sb.inset, `stepBacks[${i}].inset`) } : {}),
+        ...(sb.footprintFactor !== undefined ? { footprintFactor: sb.footprintFactor } : {}),
+        ...(sb.maxFootprint !== undefined ? { maxFootprintMm2: yieldAreaIn(sb.maxFootprint, `stepBacks[${i}].maxFootprint`, fn) } : {}),
+        ...(sb.source !== undefined ? { source: sb.source } : {}),
+      };
+    });
+  }
+
+  let envelope: YieldReadInput["envelope"];
+  if (spec.envelope !== undefined) {
+    if (!spec.envelope || typeof spec.envelope !== "object") throw new ScriptRunError(`${fn}: envelope must be { edges, setbacks }.`);
+    assertKnownOptions(spec.envelope, YIELD_ENVELOPE_OPTIONS, `${fn} envelope`);
+    if (spec.envelope.setbacks) assertKnownOptions(spec.envelope.setbacks, YIELD_SETBACK_ROLES, `${fn} envelope.setbacks`);
+    const setbacks: Record<string, unknown> = {};
+    for (const [role, s] of Object.entries(spec.envelope.setbacks ?? {}) as [CivilEdgeRole, CivilSetbackControl | undefined][]) {
+      if (s === undefined) continue;
+      if ("fromParcel" in s) {
+        setbacks[role] = s;
+        continue;
+      }
+      const { value, ...rest } = s;
+      setbacks[role] = { ...rest, valueMm: length(value, `envelope.setbacks.${role}.value`) };
+    }
+    envelope = {
+      ...(spec.envelope.edges !== undefined ? { edges: spec.envelope.edges } : {}),
+      ...(spec.envelope.setbacks !== undefined ? { setbacks } : {}),
+    };
+  }
+
   return {
     parcelId,
     display: spec.display,
     ...(spec.buildableZone !== undefined ? { buildableZoneId: spec.buildableZone } : {}),
+    ...(envelope !== undefined ? { envelope } : {}),
     ...(spec.basis !== undefined ? { basis: spec.basis } : {}),
     controls: {
       ...(height !== undefined ? { maxHeightMm: { ...height, value: length(height.value, "controls.maxHeight.value") } } : {}),
@@ -1379,7 +1678,9 @@ function yieldReadInput(parcelId: string, spec: CivilYieldStudySpec, fn: string)
       ...(spec.floorToFloor?.typical !== undefined ? { typicalMm: length(spec.floorToFloor.typical, "floorToFloor.typical") } : {}),
     },
     ...(spec.efficiency !== undefined ? { efficiency: spec.efficiency } : {}),
-    ...(unitSize !== undefined ? { unitSizeMm2: measureIn(unitSize, "mm2") } : {}),
+    ...(unitSizeMm2 !== undefined ? { unitSizeMm2 } : {}),
+    ...(unitMix !== undefined ? { unitMix } : {}),
+    ...(stepBacks !== undefined ? { stepBacks } : {}),
     ...(spec.parkingPerUnit !== undefined ? { parkingPerUnit: spec.parkingPerUnit } : {}),
   };
 }
@@ -1413,6 +1714,9 @@ function yieldSheetOptions(input: YieldReadInput): Record<string, string | numbe
   if (input.efficiency !== undefined) o.efficiency = input.efficiency;
   if (input.unitSizeMm2 !== undefined) o.unitSizeMm2 = input.unitSizeMm2;
   if (input.parkingPerUnit !== undefined) o.parkingPerUnit = input.parkingPerUnit;
+  if (input.unitMix !== undefined) Object.assign(o, optionPieces("unitMix_", JSON.stringify(input.unitMix)));
+  if (input.stepBacks !== undefined) Object.assign(o, optionPieces("stepBacks_", JSON.stringify(input.stepBacks)));
+  if (input.envelope !== undefined) Object.assign(o, optionPieces("envelope_", JSON.stringify(input.envelope)));
   return o;
 }
 
@@ -1724,6 +2028,7 @@ export const civil = {
 
   /** Reads live 19-column Rational/IDF pipe capacity and 17-column FHWA HEC-22 HGL/EGL backwater results (`civil.storm_hydraulics`). */
   stormHydraulics(ctx: ScriptContext, options: CivilStormHydraulicsSpec = {}): unknown {
+    assertKnownOptions(options, STORM_HYDRAULICS_OPTIONS, "civil.stormHydraulics");
     return ctx.read("civil.storm_hydraulics", {
       ...(options.returnPeriodYr !== undefined ? { returnPeriodYr: options.returnPeriodYr } : {}),
       ...(options.useIdf !== undefined ? { useIdf: options.useIdf } : {}),
@@ -1906,6 +2211,90 @@ export const civil = {
     return { ...plan, graded: [plan.segment] };
   },
 
+  /**
+   * Adds one new straight site pipe from a single 3D line on a named layer in a linked CAD survey
+   * (`civil.cad_survey_new_pipe`, then `civil.add_cad_survey_pipe`). Copies size, material, service/system,
+   * level, and outside diameter from a named existing water, sanitary, or storm pipe (`templateSegment`) —
+   * never guessed. Converts `invert`, `centerline`, or `crown` heights to centerline endpoints using the
+   * template's OD, records start and end inverts (`gravity.start_invert_mm` / `gravity.end_invert_mm`),
+   * and always leaves both ends unconnected. Refuses in words missing or doubled layers, 2D lines, unstated
+   * units, zero-length lines, or a missing/non-site-pipe template. Preview it, then apply.
+   * Reads: `run_segment`, `mep_system`, `drawing_underlay`, `levels`.
+   */
+  addCadSurveyPipe(ctx: ScriptContext, spec: CivilCadSurveyNewPipeSpec): CivilCadSurveyNewPipe {
+    const helper = "civil.addCadSurveyPipe";
+    assertKnownOptions(spec, CAD_NEW_PIPE_OPTIONS, helper);
+    const offset = spec.offset === undefined ? undefined : (() => {
+      assertKnownOptions(spec.offset, CAD_OFFSET_OPTIONS, `${helper} offset`);
+      return {
+        xMm: spec.offset.x === undefined ? 0 : lengthMm(spec.offset.x, `${helper} offset.x`),
+        yMm: spec.offset.y === undefined ? 0 : lengthMm(spec.offset.y, `${helper} offset.y`),
+        zMm: spec.offset.z === undefined ? 0 : lengthMm(spec.offset.z, `${helper} offset.z`),
+      };
+    })();
+    const segmentId = spec.id ?? ctx.id("pipe");
+    const plan = ctx.read<CadSurveyNewPipePlan>("civil.cad_survey_new_pipe", {
+      underlayId: spec.underlay,
+      ...(spec.unit === undefined ? {} : { unit: spec.unit }),
+      layer: spec.layer,
+      z: spec.z,
+      templateSegmentId: spec.templateSegment,
+      ...(offset !== undefined ? { offset } : {}),
+      segmentId,
+    });
+    if (plan.state === "refused") throw new ScriptRunError(`${helper}: ${plan.message}`);
+    ctx.edit({
+      type: "civil.add_cad_survey_pipe",
+      segmentId,
+      underlayId: spec.underlay,
+      unit: spec.unit,
+      layer: spec.layer,
+      z: spec.z,
+      templateSegmentId: spec.templateSegment,
+      ...(offset !== undefined ? { offset } : {}),
+    });
+    return { ...plan, segmentId, connected: false };
+  },
+
+  /**
+   * Joins one named open end of a surveyed site pipe to one named open end of an existing site pipe
+   * (`civil.cad_survey_join`, then `connect_runs`). Succeeds only when both ends are currently open,
+   * both pipes share the same compatible service/system and matching pipe size, and the two ends already
+   * meet within tolerance and face each other (collinear). Never auto-routes or jumps across a gap.
+   * Refuses in words whenever ends are already connected, do not meet, do not face each other, or mismatch
+   * in size or service. Preview it, then apply. Reads: `run_segment`, `mep_system`, `levels`.
+   */
+  joinCadSurveyPipe(ctx: ScriptContext, spec: CivilCadSurveyJoinSpec): CivilCadSurveyJoin {
+    const helper = "civil.joinCadSurveyPipe";
+    assertKnownOptions(spec, CAD_JOIN_OPTIONS, helper);
+    if (!spec.from || typeof spec.from !== "object" || Array.isArray(spec.from)) {
+      throw new ScriptRunError(`${helper} needs from: { segment, end }.`);
+    }
+    if (!spec.to || typeof spec.to !== "object" || Array.isArray(spec.to)) {
+      throw new ScriptRunError(`${helper} needs to: { segment, end }.`);
+    }
+    assertKnownOptions(spec.from, CAD_JOIN_END_OPTIONS, `${helper} from`);
+    assertKnownOptions(spec.to, CAD_JOIN_END_OPTIONS, `${helper} to`);
+    const toleranceMm = spec.tolerance === undefined ? undefined : lengthMm(spec.tolerance, `${helper} tolerance`);
+    if (toleranceMm !== undefined && toleranceMm < 0) {
+      throw new ScriptRunError(`${helper} tolerance must be a length of zero or more.`);
+    }
+    const plan = ctx.read<CadSurveyJoinPlan>("civil.cad_survey_join", {
+      fromSegmentId: spec.from.segment,
+      fromEnd: spec.from.end,
+      toSegmentId: spec.to.segment,
+      toEnd: spec.to.end,
+      ...(toleranceMm !== undefined ? { toleranceMm } : {}),
+    });
+    if (plan.state === "refused") throw new ScriptRunError(`${helper}: ${plan.message}`);
+    ctx.edit({
+      type: "connect_runs",
+      a: { elementId: plan.from.segmentId, port: plan.from.end },
+      b: { elementId: plan.to.segmentId, port: plan.to.end },
+    } satisfies Command);
+    return { ...plan, connected: true };
+  },
+
   /** Capture exact native-record ids and SHA-256 pins in input order. Missing or omitted slice records return null. */
   siteEvidencePins(ctx: ScriptContext, ids: readonly string[]): readonly (CivilSiteEvidencePin | null)[] {
     return ctx.read("civil.site_evidence_pins", ids);
@@ -1991,18 +2380,35 @@ export const civil = {
 
   /**
    * Site yield study: the most gross floor area, net area, units and stalls the parcel's zoning envelope allows,
-   * with every step and its source. The buildable footprint is the setback zone drawn inside the parcel. Storeys fit
-   * under the height cap, each as large as the footprint or the coverage cap, whichever is smaller, then FAR caps the
-   * total. Every control is stated with its source; nothing is assumed. A missing input gives `not_checked` naming it,
-   * with no figures; a control not marked `verified: true` gives `not_checked` with the figures. Writes nothing.
+   * with every step and its source. The buildable footprint comes from either the setback zone drawn inside the parcel
+   * or derived parcel setbacks (`envelope`, via `civil.zoningEnvelope`). Storeys fit under the height cap, with
+   * optional upper-storey `stepBacks` (inward `inset`, `footprintFactor`, or `maxFootprint`), each storey capped by
+   * lot coverage if smaller, then FAR caps the total. Supply either one average `unitSize` or an explicit `unitMix`
+   * (with shares summing to 1.0 and optional per-type `parkingPerUnit`). Every control is stated with its source;
+   * nothing is assumed. A missing input gives `not_checked` naming it, with no figures; an unverified control or
+   * setback gives `not_checked` with the figures. Writes nothing.
    */
   yieldStudy(ctx: ScriptContext, parcelId: string, spec: CivilYieldStudySpec): CivilYieldStudy {
     const out = ctx.read<SiteYieldReadResult>("civil.site_yield_study", yieldReadInput(parcelId, spec, "civil.yieldStudy"));
-    const { parcelAreaMm2, buildableFootprintMm2, footprintPerStoreyMm2, envelopeGrossMm2, farCapMm2, grossAreaMm2, netAreaMm2, ...rest } = out;
+    const {
+      parcelAreaMm2, buildableFootprintMm2, footprintPerStoreyMm2, envelopeGrossMm2, farCapMm2, grossAreaMm2, netAreaMm2,
+      weightedAverageUnitSizeMm2, residualNetAreaMm2, unitMixBreakdown, storeyBreakdown, ...rest
+    } = out;
     return {
       ...rest,
       parcelArea: yieldArea(parcelAreaMm2), buildableFootprint: yieldArea(buildableFootprintMm2), footprintPerStorey: yieldArea(footprintPerStoreyMm2),
       envelopeGross: yieldArea(envelopeGrossMm2), farCap: yieldArea(farCapMm2), grossArea: yieldArea(grossAreaMm2), netArea: yieldArea(netAreaMm2),
+      weightedAverageUnitSize: yieldArea(weightedAverageUnitSizeMm2), residualNetArea: yieldArea(residualNetAreaMm2),
+      unitMixBreakdown: unitMixBreakdown === null ? null : unitMixBreakdown.map((u) => ({
+        name: u.name, area: measure("area", u.areaMm2, "mm2"), targetShare: u.targetShare, actualShare: u.actualShare,
+        units: u.units, allocatedArea: measure("area", u.allocatedAreaMm2, "mm2"), parkingPerUnit: u.parkingPerUnit, stalls: u.stalls,
+      })),
+      storeyBreakdown: storeyBreakdown === null ? null : storeyBreakdown.map((s) => ({
+        storey: s.storey, elevationFrom: measure("length", s.elevationFromMm, "mm"), floorToFloor: measure("length", s.floorToFloorMm, "mm"),
+        stepBack: s.stepBack, buildableFootprint: measure("area", s.buildableFootprintMm2, "mm2"),
+        envelopeGross: measure("area", s.envelopeGrossMm2, "mm2"), grossArea: measure("area", s.grossAreaMm2, "mm2"),
+        netArea: measure("area", s.netAreaMm2, "mm2"), binding: s.binding,
+      })),
     };
   },
 
@@ -2034,15 +2440,30 @@ export const civil = {
   },
 
   /**
-   * Zoning envelope: the buildable footprint a parcel's setbacks leave, derived from the parcel outline. Give each
-   * parcel edge a role (front, side or rear, in outline order) and each role a setback with its source, or take the feet
-   * value stored on the parcel. A convex parcel's footprint is exact; a concave one's is flagged approximate. A drawn
-   * setback zone in the parcel is checked against it, so one left behind by a changed lot or setback is caught. A
-   * missing role or setback gives `not_checked` with no footprint; an unverified one gives the footprint, still
-   * `not_checked`. Nothing is assumed. Writes nothing.
+   * Zoning envelope: the buildable footprint and optional 3D envelope prism a parcel's setbacks and height cap leave,
+   * derived from the parcel outline. Give each parcel edge a role (front, side or rear, in outline order) and each role
+   * a setback with its source, or `fromParcel: true` to read stored values (unit-neutral mm or legacy ft). Supplying
+   * `heightCap` (with explicit `basis` such as `"grade"` or `"datum"`) derives `envelope3d` (`baseElevation`,
+   * `topElevation`, `heightCap`, `maxEnvelopeVolume`, and 3D prism faces). A convex parcel's footprint is exact; a
+   * concave one's is flagged `approximate: true`. Unset controls report `not_set` (never a silent default); unverified
+   * controls stay `not_checked` (never `pass`). Writes nothing.
    */
   zoningEnvelope(ctx: ScriptContext, parcelId: string, spec: CivilZoningEnvelopeSpec): CivilZoningEnvelope {
     return zoningEnvelope(ctx, parcelId, spec);
+  },
+
+  /**
+   * Checks a parcel's real modeled building(s) — or a specific massing option group (`spec.group`) — against the
+   * **derived** buildable footprint and 3D height cap (not only a hand-drawn setback zone): setback encroachments
+   * (vertices, regions, and area outside the derived footprint), building height vs `heightCap` (naming the explicit
+   * height datum/basis), lot coverage vs `maxLotCoverage` (reporting both drawn and recorded lot areas and stating
+   * which one ratios use), and FAR vs `maxFar`. Every control row carries `{ control, value, limit, source, verified,
+   * result }` where `result` is strictly `"pass" | "fail" | "not_checked" | "not_set"` (never `"pass"` when unverified
+   * or unset). Needs `"zone"` and `"slab"` in `reads.kinds` (plus `"wall"` and `"architecture.roof"` for roof/wall
+   * height, and `"organization"` when checking `spec.group`). Writes nothing.
+   */
+  checkZoning(ctx: ScriptContext, parcelId: string, spec: CivilZoningCheckSpec): CivilZoningCheck {
+    return checkZoning(ctx, parcelId, spec);
   },
 
   /**
@@ -2537,8 +2958,9 @@ export const civil = {
     });
   },
 
-  /** Configures municipal zoning controls (district, max FAR, max impervious %, min open space %, setbacks, parking ratio, ITE code) on a parcel zone. */
+  /** Configures municipal zoning controls (district, max FAR, max impervious %, min open space %, max lot coverage %, setbacks, height cap + basis, recorded lot area, parking ratio, ITE code) on a parcel zone. Stores unit-neutral mm/mm² values alongside legacy feet setback fields for backward compatibility. */
   setZoningRequirements(ctx: ScriptContext, parcelId: string, spec: CivilZoningRequirementsSpec): void {
+    assertKnownOptions(spec, ZONING_REQUIREMENTS_OPTIONS, "civil.setZoningRequirements");
     const values: Record<string, string | number> = {};
     if (spec.parcelNumber !== undefined) values["civil.parcel_number"] = spec.parcelNumber;
     if (spec.zoningDistrict !== undefined) values["civil.zoning_district"] = spec.zoningDistrict;
@@ -2546,12 +2968,35 @@ export const civil = {
     if (spec.maxFar !== undefined) values["civil.max_far"] = spec.maxFar;
     if (spec.maxImperviousPct !== undefined) values["civil.max_impervious_pct"] = spec.maxImperviousPct;
     if (spec.minOpenSpacePct !== undefined) values["civil.min_open_space_pct"] = spec.minOpenSpacePct;
+    if (spec.maxLotCoveragePct !== undefined) values["civil.max_lot_coverage_pct"] = spec.maxLotCoveragePct;
     if (spec.iteLandUseCode !== undefined) values["civil.ite_land_use_code"] = spec.iteLandUseCode;
     if (spec.parkingRatioPer1000Sf !== undefined) values["civil.parking_ratio_per_1000sf"] = spec.parkingRatioPer1000Sf;
     if (spec.requiredLoadingSpaces !== undefined) values["civil.required_loading_spaces"] = spec.requiredLoadingSpaces;
-    if (spec.frontSetback !== undefined) values["civil.front_setback_ft"] = lengthFt(spec.frontSetback, "Front setback");
-    if (spec.sideSetback !== undefined) values["civil.side_setback_ft"] = lengthFt(spec.sideSetback, "Side setback");
-    if (spec.rearSetback !== undefined) values["civil.rear_setback_ft"] = lengthFt(spec.rearSetback, "Rear setback");
+    if (spec.frontSetback !== undefined) {
+      values["civil.front_setback_ft"] = lengthFt(spec.frontSetback, "Front setback");
+      values["civil.front_setback_mm"] = lengthMm(spec.frontSetback, "Front setback");
+    }
+    if (spec.sideSetback !== undefined) {
+      values["civil.side_setback_ft"] = lengthFt(spec.sideSetback, "Side setback");
+      values["civil.side_setback_mm"] = lengthMm(spec.sideSetback, "Side setback");
+    }
+    if (spec.rearSetback !== undefined) {
+      values["civil.rear_setback_ft"] = lengthFt(spec.rearSetback, "Rear setback");
+      values["civil.rear_setback_mm"] = lengthMm(spec.rearSetback, "Rear setback");
+    }
+    if (spec.heightCap !== undefined) {
+      refuseExtraUnit(spec.heightCap, "Height cap");
+      if (spec.heightCap.kind !== "length") throw new ScriptRunError("civil.setZoningRequirements: heightCap must be a length measure such as units.ft(35) or units.m(12).");
+      values["civil.height_cap_mm"] = lengthMm(spec.heightCap, "Height cap");
+    }
+    if (spec.heightCapBasis !== undefined) values["civil.height_cap_basis"] = spec.heightCapBasis;
+    if (spec.recordedLotArea !== undefined) {
+      refuseExtraUnit(spec.recordedLotArea, "Recorded lot area");
+      if (spec.recordedLotArea.kind !== "area") throw new ScriptRunError('civil.setZoningRequirements: recordedLotArea must be an area measure such as units.of("area", 42000, "ft2").');
+      const mm2 = measureIn(spec.recordedLotArea, "mm2");
+      if (!Number.isFinite(mm2) || mm2 <= 0) throw new ScriptRunError("civil.setZoningRequirements: recordedLotArea must be a positive area measure.");
+      values["civil.recorded_lot_area_mm2"] = mm2;
+    }
     if (Object.keys(values).length === 0) return;
     ctx.edit({
       type: "set_element_values",
@@ -2589,7 +3034,21 @@ export const civil = {
     });
     const current = ((target.props as { readonly civilSite?: Record<string, unknown> } | undefined)?.civilSite ?? {}) as Record<string, unknown>;
     const next: Record<string, unknown> = { ...current };
-    for (const k of CIVIL_SITE_PLAN_KEYS) if (spec[k] !== undefined) next[k] = spec[k];
+    for (const k of CIVIL_SITE_PLAN_KEYS) {
+      if (spec[k] === undefined) continue;
+      if (k === "zoningEnvelope" && spec.zoningEnvelope) {
+        const ze = spec.zoningEnvelope;
+        next.zoningEnvelope = {
+          parcelId: ze.parcelId,
+          edges: ze.edges,
+          setbacks: serializeSetbackControls(ze.setbacks, "civil.setSitePlanGraphics zoningEnvelope"),
+          ...(ze.heightCap !== undefined ? { heightCap: serializeHeightCapControl(ze.heightCap, "civil.setSitePlanGraphics zoningEnvelope") } : {}),
+          ...(ze.showEdgeLabels !== undefined ? { showEdgeLabels: ze.showEdgeLabels } : {}),
+        };
+      } else {
+        next[k] = spec[k];
+      }
+    }
     if (next.mode === undefined) throw new ScriptRunError(`civil.setSitePlanGraphics: "${target.name}" has no civil graphics yet; give a mode ("site_plan", "grading", "esc", …).`);
     ctx.edit({ type: "set_view_properties", viewId: target.id, props: { civilSite: next } as ViewProps });
     return target.id;
@@ -2607,7 +3066,8 @@ export const civil = {
   /**
    * Reads one parcel boundary from a GeoJSON or WKT file in the saved site's projected CRS and places it in the model
    * through the site frame (base point, true north, linear unit and grid scale). Reports corners, area, perimeter and the
-   * grid and model coordinates; with `compareZoneId`, the farthest gap to a parcel already drawn. Refuses a file in
+   * grid and model coordinates; with `compareZoneId`, both the farthest corner gap (`maxGapMm`) and exact edge-to-edge
+   * gap (`maxEdgeGapMm`) to a parcel already drawn, classifying tolerance by `maxEdgeGapMm`. Refuses a file in
    * another CRS (nothing is reprojected), more than one feature, holes, a self-crossing ring and files over 1 MiB or
    * 1000 corners. With `keepOnLevel` it proposes one `civil.parcel` zone, saved only when the person applies the run;
    * without it nothing is written. A reference, not a survey. Async: await it.
@@ -2638,12 +3098,15 @@ export const civil = {
   },
 
   /**
-   * Read every parcel in one GeoJSON FeatureCollection, WKT MULTIPOLYGON or WKT file with one POLYGON per line, in the
-   * saved site's projected CRS, for lot consolidation. Each parcel is placed through the site frame and reported on its
-   * own: read, with corners, area and perimeter, or turned away with the reason (holes, a self-crossing ring, not a
-   * polygon). A problem with the whole file (size, format, CRS) refuses the run. At most 1 MiB, 200 parcels and 10,000
-   * corners. With `keepOnLevel` it proposes one `civil.parcel` zone per parcel, only when every parcel was read, saved
-   * only when the person applies the run. A reference, not a survey. Async: await it.
+   * Read every parcel in one GeoJSON FeatureCollection, WKT GEOMETRYCOLLECTION, WKT MULTIPOLYGON or WKT file with one
+   * POLYGON per line, in the saved site's projected CRS, for lot consolidation. Each parcel is placed through the site
+   * frame and reported on its own: read, with corners, area and perimeter, or turned away with the reason (holes, a
+   * self-crossing ring, not a polygon). Detects pairwise interior overlaps between read parcels (reporting indices,
+   * labels and overlap area in m² and ft² without subtracting from parcel areas) and optionally compares against
+   * existing `civil.parcel` zones via `compareZoneIds` or `compareExistingParcels` without overwriting them. A problem
+   * with the whole file (size, format, CRS) refuses the run. At most 1 MiB, 200 parcels and 10,000 corners. With
+   * `keepOnLevel` it proposes one `civil.parcel` zone per parcel, only when every parcel was read, saved only when the
+   * person applies the run. A reference, not a survey. Async: await it.
    */
   async reviewCadastralParcels(ctx: ScriptContext, spec: CivilCadastralParcelsSpec): Promise<CivilCadastralParcels> {
     const fn = "civil.reviewCadastralParcels";
@@ -2652,11 +3115,22 @@ export const civil = {
     if (typeof spec.text !== "string" || typeof spec.fileName !== "string" || typeof spec.crsCode !== "string") {
       throw new ScriptRunError(`${fn} needs { text, fileName, crsCode }: the file's text, its name and its EPSG code.`);
     }
+    if (spec.compareExistingParcels !== undefined && typeof spec.compareExistingParcels !== "boolean") {
+      throw new ScriptRunError(`${fn}: compareExistingParcels must be true or false.`);
+    }
+    if (spec.compareZoneIds !== undefined && !Array.isArray(spec.compareZoneIds)) {
+      throw new ScriptRunError(`${fn}: compareZoneIds must be a list of zone IDs.`);
+    }
     const levelId = spec.keepOnLevel !== undefined ? levelOf(ctx, spec.keepOnLevel) : undefined;
+    const toleranceMm = spec.tolerance !== undefined ? lengthMm(spec.tolerance, `${fn} tolerance`) : undefined;
     const model = onCompleteWorking(ctx, fn, (m) => m);
     let review: CivilCadastralParcels;
     try {
-      review = await reviewParcelsFile(model, spec, { ...(levelId !== undefined ? { levelId } : {}), newZoneId: () => ctx.id("parcel") });
+      review = await reviewParcelsFile(model, spec, {
+        ...(toleranceMm !== undefined ? { toleranceMm } : {}),
+        ...(levelId !== undefined ? { levelId } : {}),
+        newZoneId: () => ctx.id("parcel"),
+      });
     } catch (error) {
       if (error instanceof CadastralParcelRefusal) throw new ScriptRunError(`${fn}: ${error.message}`);
       throw error;

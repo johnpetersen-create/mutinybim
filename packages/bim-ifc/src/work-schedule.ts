@@ -1,15 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 /**
- * The model's construction stages as an IFC 4.3 work schedule (#2306, first slice): one IfcWorkSchedule, one IfcTask
- * per stage, the stage's links as IfcRelSequence and the elements built in it through IfcRelAssignsToProcess.
+ * The model's construction stages as IFC 4.3 work schedules (#2306):
+ * - Primary `.PLANNED.` `IfcWorkSchedule`: one top-level `IfcTask` per stage (milestones too),
+ *   planned dates + duration + recorded `Completion` ratio on `IfcTaskTime`, stage links as
+ *   `IfcRelSequence`, elements built in each stage through `IfcRelAssignsToProcess`, and split
+ *   work `segments` as nested child `IfcTask`s via `IfcRelNests`.
+ * - Optional second `.BASELINE.` `IfcWorkSchedule` (`Purpose = 'baseline'`) when any stage
+ *   carries valid baseline dates, with baseline `IfcTask` / `IfcTaskTime` records paired by
+ *   `Identification`.
  *
- * It reads the stages as the 4D playback reads them: the same planned dates (a milestone sits on its start), the
- * same members (each element's stored stage), never a guess. A stage with no usable dates is still a task, with no
- * task time, and the report names it. Baseline dates, progress and split segments wait for later steps.
+ * It reads the stages as the 4D playback reads them: the same planned dates (a milestone sits on its start),
+ * the same members (each element's stored stage), never a guess. Missing dates and unrecorded completion
+ * are omitted rather than fabricated.
  */
 import { constructionStages, isPlannedDate, isReadonlyArray, stageMembersOf, type BimElement, type ConstructionStageElement, type StageDependencyType } from "@permitzip/bim-kernel";
 import { str255 } from "./labels";
-import { $, bool, en, list, str, typed, type StepGraph, type StepRef, type StepValue } from "./step";
+import { $, bool, en, list, real, str, typed, type StepGraph, type StepRef, type StepValue } from "./step";
 
 /** IfcSequenceEnum for each stage link type: the predecessor is the relating task, the stage the related one. */
 export const IFC_SEQUENCE_TYPE: Readonly<Record<StageDependencyType, string>> = {
@@ -19,7 +25,7 @@ export const IFC_SEQUENCE_TYPE: Readonly<Record<StageDependencyType, string>> = 
   SF: "START_FINISH",
 };
 
-/** A stage written as a task with no task time, and why. */
+/** A stage written as a task with no planned dates, and why. */
 export interface IfcUndatedTask {
   readonly stageId: string;
   readonly name: string;
@@ -33,13 +39,20 @@ export interface IfcLinkLeftOut {
   readonly why: string;
 }
 
-/** What the work schedule in the file holds, counted, so a reader can check it against the file. */
+/** What the work schedule(s) in the file hold, counted, so a reader can check them against the file. */
 export interface IfcWorkScheduleReport {
-  /** 1 when the model has construction stages, else 0 (and nothing else is written). */
+  /** 0 when the model has no stages, 1 for planned only, 2 when a `.BASELINE.` schedule is also written. */
   readonly workSchedules: number;
-  /** Every IfcTask, milestones included. */
+  /** Every IfcTask written for the work schedule(s): primary stages, nested split segments, and baseline tasks. */
   readonly tasks: number;
+  /** Primary stage tasks written (one per construction stage, milestones included). */
+  readonly stages: number;
+  /** Milestones in the primary work schedule. */
   readonly milestones: number;
+  /** Nested child IfcTasks written for split stage segments via IfcRelNests. */
+  readonly nestedTasks: number;
+  /** Baseline IfcTasks written in the `.BASELINE.` work schedule. */
+  readonly baselineTasks: number;
   /** IfcRelSequence: the stages' links. */
   readonly sequences: number;
   /** Products tied to a task through IfcRelAssignsToProcess (one per product). */
@@ -68,7 +81,7 @@ export interface WorkScheduleSink {
   /** Runs one stage's writer all or nothing; false when it threw and the stage was left out (and named). */
   readonly guarded: (el: ConstructionStageElement, write: (el: ConstructionStageElement) => void) => boolean;
   readonly tally: (entity: string) => void;
-  /** Optional notification for each written stage task (used to link safety zones following that stage). */
+  /** Optional notification for each written primary stage task (used to link safety zones following that stage). */
   readonly onTask?: (stageId: string, task: { readonly ref: StepRef; readonly guid: string }) => void;
 }
 
@@ -128,10 +141,31 @@ export function plannedWindow(stage: ConstructionStageElement): { readonly start
   return { start, finish };
 }
 
-/** Write the model's construction stages as one work schedule. Writes nothing when the model has none. */
+/** A stage's baseline window when valid, else null. Never fabricated from planned dates. */
+export function baselineWindow(stage: ConstructionStageElement): { readonly start: string; readonly finish: string } | null {
+  const body = stage.stage;
+  const start = typeof body.baselineStart === "string" ? body.baselineStart.slice(0, 10) : "";
+  const milestone = body.kind === "milestone";
+  const finish = milestone ? start : typeof body.baselineFinish === "string" ? body.baselineFinish.slice(0, 10) : "";
+  if (!start || !finish || !isPlannedDate(start) || !isPlannedDate(finish) || start > finish) return null;
+  return { start, finish };
+}
+
+/** Recorded progress as an IFC completion ratio in `[0, 1]`, or null when unrecorded. */
+export function completionRatio(stage: ConstructionStageElement): number | null {
+  const raw = stage.stage.percentComplete;
+  if (typeof raw !== "number" || !Number.isFinite(raw)) return null;
+  const clamped = Math.max(0, Math.min(100, raw));
+  return Math.round(clamped * 10) / 1000;
+}
+
+/** Write the model's construction stages as IFC work schedule(s). Writes nothing when the model has none. */
 export function writeWorkSchedule(elements: Readonly<Record<string, BimElement>>, sink: WorkScheduleSink): IfcWorkScheduleReport {
   const stages = constructionStages(elements);
-  const empty: IfcWorkScheduleReport = { workSchedules: 0, tasks: 0, milestones: 0, sequences: 0, assignments: 0, membersNotInFile: 0, undated: [], linksLeftOut: [] };
+  const empty: IfcWorkScheduleReport = {
+    workSchedules: 0, tasks: 0, stages: 0, milestones: 0, nestedTasks: 0, baselineTasks: 0,
+    sequences: 0, assignments: 0, membersNotInFile: 0, undated: [], linksLeftOut: [],
+  };
   if (stages.length === 0) return empty;
   const { g, guids } = sink;
   const members = stageMembersOf(elements);
@@ -139,6 +173,7 @@ export function writeWorkSchedule(elements: Readonly<Record<string, BimElement>>
   const undated: IfcUndatedTask[] = [];
   const linksLeftOut: IfcLinkLeftOut[] = [];
   let milestones = 0;
+  let nestedTasks = 0;
   let first: string | null = null;
   let last: string | null = null;
 
@@ -147,11 +182,22 @@ export function writeWorkSchedule(elements: Readonly<Record<string, BimElement>>
     const name = typeof body.name === "string" ? body.name : stage.id;
     const milestone = body.kind === "milestone";
     const window = plannedWindow(stage);
+    const completion = completionRatio(stage);
     let time: StepValue = $;
     if ("start" in window) {
       const days = daysBetween(window.start, window.finish);
-      // IfcTaskTime: Name, DataOrigin, UserDefinedDataOrigin, DurationType, ScheduleDuration, ScheduleStart, ScheduleFinish, then 13 optional.
-      time = g.add("IFCTASKTIME", [$, $, $, en("ELAPSEDTIME"), str(isoDays(days)), str(dayTime(window.start)), str(dayTime(window.finish)), $, $, $, $, $, $, $, $, $, $, $, $, $]);
+      // IfcTaskTime: Name, DataOrigin, UserDefinedDataOrigin, DurationType, ScheduleDuration, ScheduleStart, ScheduleFinish,
+      // then 12 optional fields, then Completion (index 19).
+      time = g.add("IFCTASKTIME", [
+        $, $, $, en("ELAPSEDTIME"), str(isoDays(days)), str(dayTime(window.start)), str(dayTime(window.finish)),
+        $, $, $, $, $, $, $, $, $, $, $, $, completion === null ? $ : real(completion),
+      ]);
+    } else if (completion !== null) {
+      // Preserve explicitly recorded completion even on an undated stage, while still reporting it undated.
+      time = g.add("IFCTASKTIME", [
+        $, $, $, $, $, $, $,
+        $, $, $, $, $, $, $, $, $, $, $, $, real(completion),
+      ]);
     }
     const guid = guids.record(stage);
     // IfcTask: GlobalId … Description, ObjectType, Identification, LongDescription, Status, WorkMethod, IsMilestone, Priority, TaskTime, PredefinedType.
@@ -164,6 +210,33 @@ export function writeWorkSchedule(elements: Readonly<Record<string, BimElement>>
       if (first === null || window.start < first) first = window.start;
       if (last === null || window.finish > last) last = window.finish;
     } else undated.push({ stageId: stage.id, name, why: window.why });
+
+    // Split stage segments as ordered nested child IfcTasks via IfcRelNests.
+    if (!milestone && isReadonlyArray(body.segments) && body.segments.length > 0) {
+      const childRefs: StepRef[] = [];
+      for (let i = 0; i < body.segments.length; i++) {
+        const seg = body.segments[i];
+        const segStart = typeof seg?.start === "string" ? seg.start.slice(0, 10) : "";
+        const segFinish = typeof seg?.finish === "string" ? seg.finish.slice(0, 10) : "";
+        if (!isPlannedDate(segStart) || !isPlannedDate(segFinish) || segStart > segFinish) continue;
+        const segDays = daysBetween(segStart, segFinish);
+        const segTime = g.add("IFCTASKTIME", [
+          $, $, $, en("ELAPSEDTIME"), str(isoDays(segDays)), str(dayTime(segStart)), str(dayTime(segFinish)),
+          $, $, $, $, $, $, $, $, $, $, $, $, $,
+        ]);
+        const segGuid = guids.derived(`work-schedule:segment:${stage.id}:${i + 1}`);
+        const segLabel = typeof seg?.label === "string" && seg.label.trim() !== "" ? seg.label.trim() : `${name} — Segment ${i + 1}`;
+        const segRef = g.add("IFCTASK", [
+          str(segGuid), $, str255(segLabel), $, $, str255(`${stage.id}.${i + 1}`), $, $, $, bool(false), $, segTime, en("CONSTRUCTION"),
+        ]);
+        sink.tally("IfcTask");
+        childRefs.push(segRef);
+        nestedTasks++;
+      }
+      if (childRefs.length > 0) {
+        g.add("IFCRELNESTS", [str(guids.rel("IfcRelNests", [guid, "segments"])), $, $, $, ref, list(childRefs)]);
+      }
+    }
   };
   for (const stage of stages) sink.guarded(stage, writeTask);
   if (tasks.size === 0) return { ...empty, undated, linksLeftOut };
@@ -177,7 +250,50 @@ export function writeWorkSchedule(elements: Readonly<Record<string, BimElement>>
   ]);
   sink.tally("IfcWorkSchedule");
   g.add("IFCRELDECLARES", [str(guids.rel("IfcRelDeclares", [sink.project.guid, scheduleGuid])), $, $, $, sink.project.ref, list([schedule])]);
+  // Top-level tasks only; nested segment subtasks are reached through IfcRelNests.
   g.add("IFCRELASSIGNSTOCONTROL", [str(guids.rel("IfcRelAssignsToControl", [scheduleGuid])), $, $, $, list([...tasks.values()].map((t) => t.ref)), $, schedule]);
+
+  // Second IfcWorkSchedule (.BASELINE., Purpose 'baseline') when any written stage has valid baseline dates.
+  const baselineEntries: { readonly stage: ConstructionStageElement; readonly window: { readonly start: string; readonly finish: string } }[] = [];
+  for (const stage of stages) {
+    if (!tasks.has(stage.id)) continue;
+    const bw = baselineWindow(stage);
+    if (bw) baselineEntries.push({ stage, window: bw });
+  }
+  let workSchedules = 1;
+  let baselineTasks = 0;
+  if (baselineEntries.length > 0) {
+    const baselineTaskRefs: StepRef[] = [];
+    let baseFirst: string | null = null;
+    let baseLast: string | null = null;
+    for (const { stage, window: bw } of baselineEntries) {
+      const body = stage.stage;
+      const name = typeof body.name === "string" ? body.name : stage.id;
+      const milestone = body.kind === "milestone";
+      const days = daysBetween(bw.start, bw.finish);
+      const time = g.add("IFCTASKTIME", [
+        $, $, $, en("ELAPSEDTIME"), str(isoDays(days)), str(dayTime(bw.start)), str(dayTime(bw.finish)),
+        $, $, $, $, $, $, $, $, $, $, $, $, $,
+      ]);
+      const baseGuid = guids.derived(`work-schedule:baseline-task:${stage.id}`);
+      const ref = g.add("IFCTASK", [str(baseGuid), $, str255(name), $, $, str255(stage.id), $, $, $, bool(milestone), $, time, en("CONSTRUCTION")]);
+      sink.tally("IfcTask");
+      baselineTaskRefs.push(ref);
+      baselineTasks++;
+      if (baseFirst === null || bw.start < baseFirst) baseFirst = bw.start;
+      if (baseLast === null || bw.finish > baseLast) baseLast = bw.finish;
+    }
+    const baselineScheduleGuid = guids.derived("work-schedule:construction-stages:baseline");
+    const baselineSchedule = g.add("IFCWORKSCHEDULE", [
+      str(baselineScheduleGuid), $, str255(`${sink.name} (Baseline)`), str("Construction stages baseline"), $, $,
+      str(created), $, str("baseline"), $, $,
+      str(baseFirst === null ? created : dayTime(baseFirst)), baseLast === null ? $ : str(dayTime(baseLast)), en("BASELINE"),
+    ]);
+    sink.tally("IfcWorkSchedule");
+    g.add("IFCRELDECLARES", [str(guids.rel("IfcRelDeclares", [sink.project.guid, baselineScheduleGuid])), $, $, $, sink.project.ref, list([baselineSchedule])]);
+    g.add("IFCRELASSIGNSTOCONTROL", [str(guids.rel("IfcRelAssignsToControl", [baselineScheduleGuid])), $, $, $, list(baselineTaskRefs), $, baselineSchedule]);
+    workSchedules = 2;
+  }
 
   let sequences = 0;
   for (const stage of stages) {
@@ -236,5 +352,17 @@ export function writeWorkSchedule(elements: Readonly<Record<string, BimElement>>
     assignments += products.length;
   }
 
-  return { workSchedules: 1, tasks: tasks.size, milestones, sequences, assignments, membersNotInFile, undated, linksLeftOut };
+  return {
+    workSchedules,
+    tasks: tasks.size + nestedTasks + baselineTasks,
+    stages: tasks.size,
+    milestones,
+    nestedTasks,
+    baselineTasks,
+    sequences,
+    assignments,
+    membersNotInFile,
+    undated,
+    linksLeftOut,
+  };
 }

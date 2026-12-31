@@ -127,13 +127,185 @@ describe("submittal revision comparison (#2346)", () => {
     expect(r.current.revision).toBe("0A");
     expect(r.totals).toMatchObject({ added: 0, removed: 0, changed: 0, unchanged: 3 });
     expect(r.coverDisagrees).toEqual({ previous: 0, current: 1 });
-    expect(r.documents.map((d) => [d.id, d.change, d.previous?.atReviewDate ?? null, d.current?.atReviewDate ?? null])).toEqual([
-      ["datasheet", "changed", "expired", "valid"],
-      ["certificate", "added", null, "not_yet_valid"],
-      ["letter", "added", null, "no_dates"],
-      ["test-report", "removed", "valid", null],
+    expect(r.documents.map((d) => [d.id, d.change, d.validityTransition, d.previous?.atReviewDate ?? null, d.current?.atReviewDate ?? null])).toEqual([
+      ["datasheet", "changed", "renewed", "expired", "valid"],
+      ["certificate", "added", "added", null, "not_yet_valid"],
+      ["letter", "added", "added", null, "no_dates"],
+      ["test-report", "removed", "removed", "valid", null],
     ]);
     expect(r.totals.documentsNotValid).toBe(1);
+    expect(r.pageDigests).toBeUndefined();
+  });
+
+  it("flags every document validity transition at the review date, including when a previously valid document expires", () => {
+    const r = compare(m, {
+      reviewDate: "2027-02-01",
+      previous: {
+        ...rev0,
+        revision: "0",
+        documents: [
+          { id: "expired-now", validFrom: "2026-01-01", validUntil: "2027-06-30" },
+          { id: "deferred-now", validFrom: "2026-01-01", validUntil: "2027-06-30" },
+          { id: "renewed-now", validFrom: "2026-01-01", validUntil: "2026-12-31" },
+          { id: "dated-now" },
+          { id: "cleared-now", validUntil: "2027-12-31" },
+          { id: "still-valid", validFrom: "2027-02-01", validUntil: "2027-02-01" },
+        ],
+      },
+      current: {
+        ...rev0,
+        revision: "1",
+        documents: [
+          { id: "expired-now", validFrom: "2026-01-01", validUntil: "2027-01-31" },
+          { id: "deferred-now", validFrom: "2027-02-02", validUntil: "2027-12-31" },
+          { id: "renewed-now", validFrom: "2026-01-01", validUntil: "2027-12-31" },
+          { id: "dated-now", validUntil: "2027-12-31" },
+          { id: "cleared-now" },
+          { id: "still-valid", validFrom: "2027-02-01", validUntil: "2027-02-01" },
+        ],
+      },
+    });
+    expect(r.documents.map((d) => [d.id, d.validityTransition, d.previous?.atReviewDate, d.current?.atReviewDate])).toEqual([
+      ["expired-now", "expired", "valid", "expired"],
+      ["deferred-now", "became_not_yet_valid", "valid", "not_yet_valid"],
+      ["renewed-now", "renewed", "expired", "valid"],
+      ["dated-now", "dates_added", "no_dates", "valid"],
+      ["cleared-now", "dates_cleared", "valid", "no_dates"],
+      ["still-valid", "unchanged", "valid", "valid"],
+    ]);
+    expect(r.totals.documentsNotValid).toBe(2);
+  });
+
+  it("pins optional page digests, compares page slots across revisions and groups byte-identical pages", () => {
+    const dCover0 = "sha384:" + "1".repeat(96);
+    const dCover1 = "sha384:" + "2".repeat(96);
+    const dSheet1 = "sha384:" + "3".repeat(96);
+    const dMoved = "sha512:" + "4".repeat(128);
+    const dRemoved = "sha384:" + "5".repeat(96);
+    const dDupOnlyCur = "sha256:" + "6".repeat(64);
+    const r = compare(m, {
+      previous: {
+        ...rev0,
+        pages: [
+          { documentId: "cover", page: 1, role: "cover", label: "Cover Rev 0", digest: dCover0 },
+          { documentId: "datasheet", page: 1, role: "datasheet", label: "Performance table", digest: dSheet1 },
+          { documentId: "datasheet", page: 2, role: "datasheet", label: "Wiring diagram", digest: dMoved },
+          { documentId: "pump-cut", page: 1, role: "datasheet", label: "Pump page", digest: dRemoved },
+        ],
+      },
+      current: {
+        submittalId: "SUB-2",
+        lines: rev0.lines,
+        pages: [
+          { documentId: "cover", page: 1, role: "cover", label: "Cover Rev 1", digest: dCover1 },
+          { documentId: "datasheet", page: 1, role: "datasheet", label: "Performance table", digest: dSheet1 },
+          { documentId: "datasheet", page: 3, role: "datasheet", label: "Wiring diagram moved", digest: dMoved },
+          { documentId: "appendix", page: 1, role: "datasheet", label: "Copied performance table", digest: dSheet1 },
+          { documentId: "cert", page: 1, role: "certificate", digest: dDupOnlyCur },
+          { documentId: "cert", page: 2, role: "certificate", digest: dDupOnlyCur },
+        ],
+      },
+    });
+    expect(r.pageDigests).toBeDefined();
+    expect(r.pageDigests?.totals).toEqual({
+      previousPages: 4,
+      currentPages: 6,
+      added: 4,
+      removed: 2,
+      changed: 1,
+      unchanged: 1,
+      reusedFromPrevious: 3,
+      uniqueDigestsPrevious: 4,
+      uniqueDigestsCurrent: 4,
+      duplicatePagesWithinPrevious: 0,
+      duplicatePagesWithinCurrent: 2,
+      identicalGroups: 3,
+    });
+    expect(r.pageDigests?.pages.map((p) => [p.documentId, p.page, p.change, p.reusedFromPrevious])).toEqual([
+      ["cover", 1, "changed", false],
+      ["datasheet", 1, "unchanged", true],
+      ["datasheet", 3, "added", true],
+      ["appendix", 1, "added", true],
+      ["cert", 1, "added", false],
+      ["cert", 2, "added", false],
+      ["datasheet", 2, "removed", false],
+      ["pump-cut", 1, "removed", false],
+    ]);
+    expect(r.pageDigests?.identicalGroups).toEqual([
+      {
+        digest: dSheet1,
+        count: 3,
+        spansRevisions: true,
+        duplicatedWithinRevision: true,
+        pages: [
+          { side: "previous", documentId: "datasheet", page: 1, label: "Performance table", role: "datasheet" },
+          { side: "current", documentId: "datasheet", page: 1, label: "Performance table", role: "datasheet" },
+          { side: "current", documentId: "appendix", page: 1, label: "Copied performance table", role: "datasheet" },
+        ],
+      },
+      {
+        digest: dMoved,
+        count: 2,
+        spansRevisions: true,
+        duplicatedWithinRevision: false,
+        pages: [
+          { side: "previous", documentId: "datasheet", page: 2, label: "Wiring diagram", role: "datasheet" },
+          { side: "current", documentId: "datasheet", page: 3, label: "Wiring diagram moved", role: "datasheet" },
+        ],
+      },
+      {
+        digest: dDupOnlyCur,
+        count: 2,
+        spansRevisions: false,
+        duplicatedWithinRevision: true,
+        pages: [
+          { side: "current", documentId: "cert", page: 1, label: null, role: "certificate" },
+          { side: "current", documentId: "cert", page: 2, label: null, role: "certificate" },
+        ],
+      },
+    ]);
+    expect(r.reviews.current.pageDigests?.totals).toEqual({ pages: 6, uniqueDigests: 4, duplicatePages: 2, identicalGroups: 2 });
+    expect(r.limits.some((l) => l.includes("sha384 or sha512"))).toBe(true);
+  });
+
+  it("handles one-sided pages, empty pages and delimiter-safe documentId slots without collisions", () => {
+    const d1 = "sha384:" + "a".repeat(96);
+    const d2 = "sha384:" + "b".repeat(96);
+    const oneSided = compare(m, {
+      previous: rev0,
+      current: {
+        submittalId: "SUB-2",
+        lines: rev0.lines,
+        pages: [
+          { page: 1, digest: d1 },
+          { documentId: "0:1", page: 1, digest: d2 },
+          { documentId: "a:1", page: 2, digest: d1 },
+          { documentId: "a", page: 12, digest: d2 },
+        ],
+      },
+    });
+    expect(oneSided.pageDigests?.totals).toMatchObject({ previousPages: 0, currentPages: 4, added: 4, removed: 0, identicalGroups: 2 });
+    const empty = compare(m, { previous: { ...rev0, pages: [] }, current: { submittalId: "SUB-2", lines: rev0.lines, pages: [] } });
+    expect(empty.pageDigests?.totals).toMatchObject({ previousPages: 0, currentPages: 0, identicalGroups: 0 });
+  });
+
+  it("refuses weak or malformed page digests, duplicate page slots, bad page numbers and unknown roles", () => {
+    const good = "sha384:" + "f".repeat(96);
+    const withPages = (pages: unknown) => () => compare(m, {
+      previous: rev0,
+      current: { submittalId: "SUB-2", lines: rev0.lines, pages: pages as SubmittalRevisionCompareInput["current"]["pages"] },
+    });
+    expect(withPages([{ page: 1, digest: "md5:" + "a".repeat(32) }])).toThrow(/sha384, sha512 or sha256/);
+    expect(withPages([{ page: 1, digest: "sha1:" + "a".repeat(40) }])).toThrow(/sha384, sha512 or sha256/);
+    expect(withPages([{ page: 1, digest: "a".repeat(96) }])).toThrow(/sha384, sha512 or sha256/);
+    expect(withPages([{ page: 1, digest: "sha384:" + "A".repeat(96) }])).toThrow(/sha384, sha512 or sha256/);
+    expect(withPages([{ page: 1, digest: "sha384:abcd" }])).toThrow(/sha384, sha512 or sha256/);
+    expect(withPages([{ documentId: "doc", page: 1, digest: good }, { documentId: "doc", page: 1, digest: good }])).toThrow(/Two pages.*doc page 1/);
+    expect(withPages([{ page: 0, digest: good }])).toThrow(/positive whole page number/);
+    expect(withPages([{ page: 1.5, digest: good }])).toThrow(/positive whole page number/);
+    expect(withPages([{ page: 1, documentId: " doc ", digest: good }])).toThrow(/without surrounding whitespace/);
+    expect(withPages([{ page: 1, label: "  ", digest: good }])).toThrow(/label must be non-empty/);
+    expect(withPages([{ page: 1, role: "invoice", digest: good }])).toThrow(/role must be one of/);
   });
 
   it("refuses records that are not revisions of each other, one revision read twice, and a date that is not a date", () => {

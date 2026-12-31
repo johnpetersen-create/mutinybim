@@ -5,7 +5,7 @@ import type { GraphicsSymbols } from "../drawing/graphics-profile";
 import type { Primitive } from "../drawing/sheet";
 import type { Vec2 } from "../types";
 import { DEFAULT_NOTE_SIZE_MM, NOTE_LIMITS, paragraphsFromPlain, quantityLabelText, type NoteLeader, type NoteParagraph, type RichTextNote } from "./rich-text";
-import { layoutNote, pieceCharX, printedPiece, type NoteLayout } from "./text-layout";
+import { layoutNote, measureNoteMaxMarkerColumn, pieceCharX, printedPiece, type NoteLayout } from "./text-layout";
 import { leaderPrimitives, leaderPrims } from "./annotations";
 
 /**
@@ -85,8 +85,54 @@ export function noteOrigin(resolved: ResolvedNote, toPaper: (p: Vec2) => Vec2): 
   return { x: p.x, y: p.y - resolved.liftMm };
 }
 
+/** Live draft override for one note item when computing its view's alignment-group columns in the editor. */
+export interface NoteAlignDraftOverride {
+  readonly paragraphs: readonly NoteParagraph[];
+  readonly size: number;
+}
+
+/**
+ * Resolve explicit view-scoped note alignment groups (`DrawingItem.alignGroup`) for ONE owner (view or sheet)
+ * BEFORE `textBlockFor` lays out individual items.
+ *
+ * - Strictly scoped to `ownerId`: same-named groups in two different views or sheets are measured independently.
+ * - Explicit membership only: never infers membership from proximity, matching headings, or prefixes.
+ * - Uses the single shared `measureNoteMaxMarkerColumn` primitive so SVG scenes, PDF print output, and the live
+ *   editor caret/preview always agree to the exact paper mm.
+ */
+export function noteAlignGroupColumns(
+  items: readonly DrawingItem[],
+  ownerId: string,
+  units?: UnitSystem,
+  overrides?: ReadonlyMap<string, NoteAlignDraftOverride>,
+): ReadonlyMap<string, number> {
+  const columns = new Map<string, number>();
+  for (const item of items) {
+    if (item.deleted || item.ownerId !== ownerId || item.shape !== "text" || !item.alignGroup) continue;
+    const draft = overrides?.get(item.id);
+    let col = 0;
+    if (draft) {
+      col = measureNoteMaxMarkerColumn(draft.paragraphs, draft.size);
+    } else {
+      const resolved = resolveNote(item, units);
+      if (!resolved) continue;
+      col = measureNoteMaxMarkerColumn(resolved.note.paragraphs, resolved.size);
+    }
+    if (col > 0) {
+      const prev = columns.get(item.alignGroup) ?? 0;
+      if (col > prev) columns.set(item.alignGroup, col);
+    }
+  }
+  return columns;
+}
+
+/** The resolved shared marker column (paper mm) for `item`, or undefined when unassigned or no member has a marker. */
+export function noteAlignColumnFor(item: Pick<DrawingItem, "alignGroup">, columns?: ReadonlyMap<string, number>): number | undefined {
+  return item.alignGroup ? columns?.get(item.alignGroup) : undefined;
+}
+
 /** A note item as it draws on paper; null for other drawing items. */
-export function textBlockFor(item: DrawingItem, toPaper: (p: Vec2) => Vec2, units?: UnitSystem, keepMeasures = false): TextBlock | null {
+export function textBlockFor(item: DrawingItem, toPaper: (p: Vec2) => Vec2, units?: UnitSystem, keepMeasures = false, alignColumnMm?: number): TextBlock | null {
   const resolved = resolveNote(item, units);
   if (!resolved) return null;
   return {
@@ -94,19 +140,33 @@ export function textBlockFor(item: DrawingItem, toPaper: (p: Vec2) => Vec2, unit
     sourceShape: "text",
     origin: noteOrigin(resolved, toPaper),
     rotation: resolved.note.box.rotation,
-    layout: layoutResolved(resolved, keepMeasures),
+    layout: layoutResolved(resolved, keepMeasures, alignColumnMm),
     ...(resolved.note.mask ? { mask: true } : {}),
   };
 }
 
 /** Lay out a note's content in its box. */
-export function layoutResolved(resolved: Pick<ResolvedNote, "note" | "size">, keepMeasures = false): NoteLayout {
-  return layoutNote(resolved.note.paragraphs, { width: resolved.note.box.width, height: resolved.note.box.height, size: resolved.size, lineSpacing: resolved.note.lineSpacing, keepMeasures });
+export function layoutResolved(resolved: Pick<ResolvedNote, "note" | "size">, keepMeasures = false, alignColumnMm?: number): NoteLayout {
+  return layoutNote(resolved.note.paragraphs, {
+    width: resolved.note.box.width,
+    height: resolved.note.box.height,
+    size: resolved.size,
+    lineSpacing: resolved.note.lineSpacing,
+    keepMeasures,
+    ...(alignColumnMm !== undefined ? { alignColumnMm } : {}),
+  });
 }
 
 /** Lay out content the editor is drafting (nothing saved yet). */
-export function layoutDraft(paragraphs: readonly NoteParagraph[], note: Pick<RichTextNote, "box" | "lineSpacing">, size: number, keepMeasures = false): NoteLayout {
-  return layoutNote(paragraphs, { width: note.box.width, height: note.box.height, size, lineSpacing: note.lineSpacing, keepMeasures });
+export function layoutDraft(paragraphs: readonly NoteParagraph[], note: Pick<RichTextNote, "box" | "lineSpacing">, size: number, keepMeasures = false, alignColumnMm?: number): NoteLayout {
+  return layoutNote(paragraphs, {
+    width: note.box.width,
+    height: note.box.height,
+    size,
+    lineSpacing: note.lineSpacing,
+    keepMeasures,
+    ...(alignColumnMm !== undefined ? { alignColumnMm } : {}),
+  });
 }
 
 function rotate(p: Vec2, deg: number): Vec2 {
@@ -176,7 +236,7 @@ export function textExtent(block: TextBlock): { readonly left: number; readonly 
   const lines = block.layout.lines.filter((l) => l.pieces.some((p) => p.text.trim().length > 0));
   if (lines.length === 0) return { left: 0, right: block.layout.width, top: 0, bottom: block.layout.height };
   return {
-    left: Math.min(...lines.map((l) => l.left)),
+    left: Math.min(...lines.map((l) => l.markerLeft ?? l.left)),
     right: Math.max(...lines.map((l) => l.right)),
     top: Math.min(...lines.map((l) => l.top)),
     bottom: Math.max(...lines.map((l) => l.top + l.height)),
@@ -230,10 +290,10 @@ export function leaderSegments(block: TextBlock, to: Vec2): Array<[Vec2, Vec2]> 
 }
 
 /** A detail-view note's box corners in model mm at the view's `scale` (model y runs up the paper), plus its leader's target. */
-export function noteCornersInModel(item: DrawingItem, scale: number, units?: UnitSystem): Vec2[] {
+export function noteCornersInModel(item: DrawingItem, scale: number, units?: UnitSystem, alignColumnMm?: number): Vec2[] {
   const resolved = resolveNote(item, units);
   if (!resolved) return [];
-  const block: TextBlock = { itemId: item.id, origin: { x: 0, y: -resolved.liftMm }, rotation: resolved.note.box.rotation, layout: layoutResolved(resolved) };
+  const block: TextBlock = { itemId: item.id, origin: { x: 0, y: -resolved.liftMm }, rotation: resolved.note.box.rotation, layout: layoutResolved(resolved, false, alignColumnMm) };
   const leader = [...(resolved.note.leader ? [resolved.note.leader] : []), ...(resolved.note.leaders ?? [])].flatMap((l) => (l.elbow ? [l.to, l.elbow] : [l.to]));
   return [...textBlockCorners(block).map((c) => ({ x: resolved.anchor.x + c.x * scale, y: resolved.anchor.y - c.y * scale })), ...leader];
 }
@@ -267,7 +327,7 @@ export function textBlockMaskRect(block: TextBlock): { readonly x: number; reado
   let minY = Infinity;
   let maxY = -Infinity;
   for (const l of nonEmpty) {
-    if (l.left < minX) minX = l.left;
+    minX = Math.min(minX, l.markerLeft ?? l.left);
     if (l.right > maxX) maxX = l.right;
     if (l.top < minY) minY = l.top;
     if (l.top + l.height > maxY) maxY = l.top + l.height;
@@ -289,8 +349,9 @@ export function noteDrawing(
   routed?: ReadonlyMap<number, readonly Vec2[]>,
   symbols?: GraphicsSymbols,
   keepMeasures = false,
+  alignColumnMm?: number,
 ): { block: TextBlock; leader: Array<[Vec2, Vec2]>; primitives: Primitive[] } | null {
-  const block = textBlockFor(item, toPaper, units, keepMeasures);
+  const block = textBlockFor(item, toPaper, units, keepMeasures, alignColumnMm);
   if (!block) return null;
   if (fits && !fits(textBlockCorners(block), block)) return null;
   const all = [...(item.note?.leader ? [item.note.leader] : []), ...(item.note?.leaders ?? [])];

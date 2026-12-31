@@ -7,7 +7,7 @@
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import {
-  VECTOR_SEARCHES, VECTOR_SEARCH_AT, VECTOR_SEARCH_COPIES, VECTOR_SEARCH_EXEMPLAR, VECTOR_SEARCH_SHEET, VECTOR_SEARCH_SUMMARY,
+  VECTOR_SEARCHES, VECTOR_SEARCH_AT, VECTOR_SEARCH_COPIES, VECTOR_SEARCH_EXEMPLAR, VECTOR_SEARCH_ROOM_102, VECTOR_SEARCH_SHEET, VECTOR_SEARCH_SUMMARY,
   VECTOR_SEARCH_UNDERLAY, showcaseVectorSearchCopies, showcaseVectorSearchSummary,
 } from "@permitzip/bim-first-party/seed";
 import { withShowcaseFixture } from "../../bim-first-party/testing/showcase";
@@ -68,4 +68,18 @@ it("places each copy in the model through the drawing's calibration, once its le
 it("refuses a misspelt option or transform", async () => {
   await expect(search([{ regoin: {} }])).rejects.toThrow(/"regoin".*"region"/);
   await expect(search([{ allow: ["mirorr"] }])).rejects.toThrow(/did you mean "mirror"/);
+});
+
+it("finds mark 11 with its attached leader on G-959 when includeAttached is true", async () => {
+  const [whole, room102] = (await search([
+    { includeAttached: true },
+    { includeAttached: true, region: VECTOR_SEARCH_ROOM_102 },
+  ])).map(ok);
+  expect(whole!.copies).toHaveLength(7);
+  expect(whole!.otherShapes).toBe(0);
+  const mark11 = whole!.copies.find((c) => c.segments[0] === 55);
+  expect(mark11).toMatchObject({ segments: [55, 56, 57, 58, 59], transform: "exact", attached: true });
+  expect(room102!.copies).toHaveLength(3);
+  expect(room102!.otherShapes).toBe(0);
+  expect(room102!.copies.some((c) => c.segments[0] === 55 && c.attached === true)).toBe(true);
 });

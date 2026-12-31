@@ -30,11 +30,21 @@ describe("Showcase M-157: two revisions of SUB-26-01 compared", () => {
     expect(delta.noLongerBilled.length).toBeGreaterThan(0);
     expect(delta.noLongerBilled.every((s) => "partId" in s.ref && s.ref.partId.startsWith("show-hall-busway"))).toBe(true);
     expect(delta.coverDisagrees).toEqual({ previous: 0, current: 1 });
-    expect(delta.documents.map((d) => [d.id, d.previous?.atReviewDate ?? null, d.current?.atReviewDate ?? null])).toEqual([
-      ["crah-cut-sheet", "expired", "valid"],
-      ["cdu-datasheet", null, "not_yet_valid"],
-      ["busway-cut-sheet", "valid", null],
+    expect(delta.documents.map((d) => [d.id, d.validityTransition, d.previous?.atReviewDate ?? null, d.current?.atReviewDate ?? null])).toEqual([
+      ["crah-cut-sheet", "renewed", "expired", "valid"],
+      ["cdu-datasheet", "added", null, "not_yet_valid"],
+      ["busway-cut-sheet", "removed", "valid", null],
     ]);
+    expect(delta.pageDigests?.totals).toMatchObject({
+      previousPages: 4,
+      currentPages: 5,
+      unchanged: 2,
+      changed: 1,
+      added: 2,
+      removed: 1,
+      duplicatePagesWithinCurrent: 1,
+      identicalGroups: 2,
+    });
   });
 
   it("prints the totals, every line and every document on the sheet", () => {
@@ -44,7 +54,7 @@ describe("Showcase M-157: two revisions of SUB-26-01 compared", () => {
     const lines = submittalRevisionLines(delta);
     expect(lines.rows).toHaveLength(4);
     expect(lines.documents).toHaveLength(3);
-    for (const text of ["1 ADDED", "CHANGED", "WORSENS", "REMOVED", "EXPIRED", "NOT YET VALID", "NO LONGER BILLED", "SUBMITTAL-REVISIONS"]) expect(printed.toUpperCase()).toContain(text);
+    for (const text of ["1 ADDED", "CHANGED", "WORSENS", "REMOVED", "EXPIRED", "NOT YET VALID", "NO LONGER BILLED", "PINNED PAGES (SHA384)", "SUBMITTAL-REVISIONS"]) expect(printed.toUpperCase()).toContain(text);
     expect(scene.textBlocks?.some((b) => b.itemId === SUBMITTAL_REVISIONS_NOTE)).toBe(true);
     // The note fits the sheet: nothing off the paper or over the title block.
     expect(sheetProof(m, SUBMITTAL_REVISIONS_SHEET, { projectName: "Showcase" }).findings).toEqual([]);

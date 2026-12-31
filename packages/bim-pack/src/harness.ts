@@ -1,5 +1,6 @@
 import { serviceNetworkTotals, withBaseFields, fieldProviderRegistry, type ModelState, type Registry, type ServiceNetworkTotals } from "@permitzip/bim-kernel";
 import { withPackSet, type PackSet } from "@permitzip/bim-kernel/packs";
+import type { PolicyContext } from "@permitzip/bim-kernel/policy";
 import { builtinCalcRegistry, type RunRequest, type RunResult } from "@permitzip/bim-calc";
 import { DEFAULT_LINT_CONFIG, LintEngine, type Finding, type LintConfig, type LinkedModelIndex } from "@permitzip/bim-lint";
 
@@ -18,6 +19,8 @@ export interface PackLintOptions {
   readonly level?: string;
   /** Only the scope around these elements, as after an edit of them. */
   readonly ids?: readonly string[];
+  /** Optional firm/project policy context for policy-aware lint rules. */
+  readonly policy?: PolicyContext;
 }
 
 /** Every finding the real lint engine reports on `model` with `set` in force. */
@@ -25,7 +28,12 @@ export function runPackLint(model: ModelState, set: PackSet, opts: PackLintOptio
   return withPackSet(set, () => {
     const engine = new LintEngine();
     engine.build(model, opts.linked ?? []);
-    return engine.check({ config: { ...DEFAULT_LINT_CONFIG, ...opts.config }, ...(opts.level !== undefined ? { level: opts.level } : {}), ...(opts.ids !== undefined ? { ids: opts.ids } : {}) });
+    return engine.check({
+      config: { ...DEFAULT_LINT_CONFIG, ...opts.config },
+      ...(opts.level !== undefined ? { level: opts.level } : {}),
+      ...(opts.ids !== undefined ? { ids: opts.ids } : {}),
+      ...(opts.policy !== undefined ? { policy: opts.policy } : {}),
+    });
   });
 }
 

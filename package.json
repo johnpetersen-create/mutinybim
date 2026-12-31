@@ -63,7 +63,8 @@
     "mutinybench": "node --import tsx packages/bim-bench/src/cli.ts",
     "proof-packs": "bash scripts/bim/check-proof-pack-commits.sh",
     "release:version": "node tools/release/set-version.mjs",
-    "release:smoke-package": "node tools/release/smoke-package.mjs"
+    "release:smoke-package": "node tools/release/smoke-package.mjs",
+    "release:station9-archive": "node tools/release/station9-archive.mjs"
   },
   "devDependencies": {
     "@babel/core": "8.1.9",

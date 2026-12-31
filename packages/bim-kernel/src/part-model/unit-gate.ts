@@ -6,7 +6,9 @@ import { TrackedReader } from "../model";
 import { isUnitCodeOnly, PARAM_TEXT_DEFAULT_MAX, PARTS_LONG_TEXT_VALUES_FEATURE, PARTS_UNIT_CODES_FEATURE, type ParamDef } from "../parts";
 import { carryConnectedRuns, RunPropagator } from "../routing/propagate";
 import type { RunPoint } from "../routing/types";
+import { carryLineJoins } from "../joins/solve";
 import {
+  isWallEndSide,
   lineHostTopMm,
   isStraightBeamHost,
   PARTS_BEAM_FOLLOW_XY_FEATURE,
@@ -14,6 +16,7 @@ import {
   PARTS_LINKED_WALL_FACE_FEATURE,
   PARTS_PART_HOST_FEATURE,
   PARTS_POINT_COMPONENT_HOST_FEATURE,
+  PARTS_WALL_END_HOST_FEATURE,
   isPartMount,
   mountCarrier,
   PARTS_WALL_FACE_HOST_FEATURE,
@@ -129,6 +132,9 @@ function checkWallFaceHosts(base: ModelState, working: Readonly<Record<string, B
     if (!peerReads(PARTS_WALL_FACE_HOST_FEATURE)) {
       refuse("invalid_value", `${name} can't be saved mounted to a wall face yet: the model server this model is open on is an older version. Try again once the server is updated`, [id]);
     }
+    if ((isWallEndSide(next.host.side) || next.host.stationMm < 0) && !peerReads(PARTS_WALL_END_HOST_FEATURE)) {
+      refuse("invalid_value", `${name} can't be saved mounted on a wall end or before a wall's start yet: the model server this model is open on is an older version. Try again once the server is updated`, [id]);
+    }
   }
 }
 
@@ -181,11 +187,16 @@ function followWallFaceHosts(base: ModelState, working: Record<string, BimElemen
     const movingFollowers = new Set<string>(alreadyTouched);
     for (const part of followers) movingFollowers.add(part.id);
     let wallRuns: RunPropagator | null = null;
+    let carriedJoins = false;
     for (const part of followers) {
       if (part.host?.kind !== "wall_face") continue;
       const wall = working[part.host.elementId];
       if (wall?.kind !== "wall") continue;
-      const frame = wallFaceFrame(wall, part.host.stationMm, part.host.side, part.host.faceOffsetMm ?? 0);
+      if (!carriedJoins && !isWallEndSide(part.host.side) && (part.host.stationMm < 0 || part.host.stationMm > Math.hypot(wall.end.x - wall.start.x, wall.end.y - wall.start.y))) {
+        carryLineJoins(base.elements, working, touchedIds);
+        carriedJoins = true;
+      }
+      const frame = wallFaceFrame(wall, part.host.stationMm, part.host.side, part.host.faceOffsetMm ?? 0, working);
       if (part.position.x === frame.position.x && part.position.y === frame.position.y && part.rotationDeg === frame.rotationDeg) continue;
       const hasLinks = Boolean(part.links && Object.keys(part.links).length > 0);
       if (hasLinks) {
@@ -212,6 +223,7 @@ function followWallFaceHosts(base: ModelState, working: Record<string, BimElemen
   //    without already updating its host record: snap via the spatial wall grid and carry connected runs.
   const workingModel: ModelState = { ...base, elements: working };
   const wallFaceAllowed = peerReads(PARTS_WALL_FACE_HOST_FEATURE);
+  const wallEndAllowed = peerReads(PARTS_WALL_END_HOST_FEATURE);
   const initialCount = touchedIds.length;
   for (let i = 0; i < initialCount; i++) {
     const id = touchedIds[i];
@@ -238,6 +250,7 @@ function followWallFaceHosts(base: ModelState, working: Record<string, BimElemen
     }
     const snapped = resolveMovedWallFacePart(workingModel, next, next.position, {
       wallFaceAllowed,
+      wallEndAllowed,
       baseElements: base.elements,
       overlayWallIds: changedWalls,
       overlayChangedIds: touchedIds,

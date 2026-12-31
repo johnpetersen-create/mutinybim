@@ -90,8 +90,14 @@ export interface StairRecord {
   readonly levelId: string;
   /** The level it rises to. Absent: the next level up. */
   readonly topLevelId?: string;
+  /** Intended walking surface at the first flight's lower entry. Independent of rise and run. */
+  readonly entrySlabId?: string;
   /** Intended walking surface at the last flight's exit. Independent of rise and run. */
   readonly arrivalSlabId?: string;
+  /** Explicit exemption for the lower entry landing check (`true` or a reason string). */
+  readonly entryExempt?: true | string;
+  /** Explicit exemption for the upper exit landing check (`true` or a reason string). */
+  readonly arrivalExempt?: true | string;
   /** Foot of the run and the top nosing line's centre, in plan (for L/U stairs: foot and direction of Flight 1). */
   readonly start: Vec2;
   readonly end: Vec2;
@@ -197,7 +203,12 @@ export function asStair(el: BimElement): StairRecord | null {
   const r: Record<string, unknown> = { ...el };
   if (r.kind !== STAIR_KIND || typeof r.levelId !== "string" || !isVec(r.start) || !isVec(r.end) || num(r.widthMm) === null) return null;
   const vals = typeof r.values === "object" && r.values !== null ? (r.values as Record<string, unknown>) : undefined;
+  const entrySlabId = vals?.["architecture.entry_slab"];
   const arrivalSlabId = vals?.["architecture.arrival_slab"];
+  const rawEntryExempt = vals?.["architecture.entry_slab_exempt"];
+  const entryExempt = rawEntryExempt === true ? true : typeof rawEntryExempt === "string" && rawEntryExempt.trim().length > 0 ? rawEntryExempt.trim() : undefined;
+  const rawArrivalExempt = vals?.["architecture.arrival_slab_exempt"];
+  const arrivalExempt = rawArrivalExempt === true ? true : typeof rawArrivalExempt === "string" && rawArrivalExempt.trim().length > 0 ? rawArrivalExempt.trim() : undefined;
   const risers = num(vals?.["architecture.risers"]) ?? num(r.risers);
   const flight1Risers = num(vals?.["architecture.flight1_risers"]) ?? num(r.flight1Risers);
   const rawForm = typeof vals?.["architecture.stair_form"] === "string" ? String(vals["architecture.stair_form"]).toLowerCase() : typeof r.form === "string" ? r.form.toLowerCase() : undefined;
@@ -215,7 +226,10 @@ export function asStair(el: BimElement): StairRecord | null {
     end: r.end,
     widthMm: num(r.widthMm) ?? 0,
     ...(typeof r.topLevelId === "string" ? { topLevelId: r.topLevelId } : {}),
+    ...(typeof entrySlabId === "string" ? { entrySlabId } : {}),
     ...(typeof arrivalSlabId === "string" ? { arrivalSlabId } : {}),
+    ...(entryExempt !== undefined ? { entryExempt } : {}),
+    ...(arrivalExempt !== undefined ? { arrivalExempt } : {}),
     ...(risers !== null && risers >= 2 ? { risers: Math.round(risers) } : {}),
     ...(flight1Risers !== null && flight1Risers >= 2 ? { flight1Risers: Math.round(flight1Risers) } : {}),
     ...(form ? { form } : {}),
@@ -1071,10 +1085,29 @@ export const ROOF_SURFACE_FACE_ROW: SurfaceFaceRow = {
 };
 
 /** Only check a new assignment. An existing reference survives deletion for Coordination to diagnose. */
-function arrivalSlabProblem(target: unknown, elements: Elements): string | null {
+function slabBindingProblem(key: "architecture.entry_slab" | "architecture.arrival_slab", target: unknown, elements: Elements): string | null {
   if (target === undefined || target === null) return null;
-  if (typeof target !== "string" || elements[target]?.kind !== "slab") return "architecture.arrival_slab must name an existing floor slab";
+  if (typeof target !== "string" || elements[target]?.kind !== "slab") return `${key} must name an existing floor slab`;
   return null;
+}
+
+function stairExemptProblem(key: "architecture.entry_slab_exempt" | "architecture.arrival_slab_exempt", value: unknown): string | null {
+  if (value === undefined || value === null || typeof value === "boolean") return null;
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (trimmed.length === 0) return `${key} must be true, false, or a non-empty exemption reason`;
+    if (trimmed.length > 200) return `${key} exemption reason must be at most 200 characters`;
+    return null;
+  }
+  return `${key} must be true, false, or a non-empty exemption reason`;
+}
+
+function stairSlabValuesProblem(values: Readonly<Record<string, unknown>> | undefined, elements: Elements): string | null {
+  if (!values) return null;
+  return slabBindingProblem("architecture.arrival_slab", values["architecture.arrival_slab"], elements)
+    ?? slabBindingProblem("architecture.entry_slab", values["architecture.entry_slab"], elements)
+    ?? stairExemptProblem("architecture.arrival_slab_exempt", values["architecture.arrival_slab_exempt"])
+    ?? stairExemptProblem("architecture.entry_slab_exempt", values["architecture.entry_slab_exempt"]);
 }
 
 /** The creation and edit hooks receive elements without display settings. Include both unit systems. */
@@ -1174,7 +1207,7 @@ export const STAIR_KIND_ROW: ElementKindItem = {
   kind: STAIR_KIND,
   label: "Stair",
   nature: "physical",
-  play: { fields: ["levelId", "topLevelId", "arrivalSlabId", "start", "end", "widthMm", "risers", "flight1Risers", "form", "turn", "landingDepthMm", "wellGapMm"] },
+  play: { fields: ["levelId", "topLevelId", "entrySlabId", "arrivalSlabId", "entryExempt", "arrivalExempt", "start", "end", "widthMm", "risers", "flight1Risers", "form", "turn", "landingDepthMm", "wellGapMm"] },
   newForOlderPeers: true,
   spansLevels: true,
   ifcPredefinedType(el, cls) {
@@ -1208,7 +1241,7 @@ export const STAIR_KIND_ROW: ElementKindItem = {
       if (STAIR_FLIGHT1_SHADOW_KEYS.has(k)) return `Use "architecture.flight1_risers" (not "${k}") on a stair to set Flight 1's riser count`;
       if (STAIR_WIDTH_SHADOW_KEYS.has(k)) return `${k} is a geometry field on a stair, not a stored value — set_element_values will not resize it; recreate the stair with the new width`;
     }
-    const problem = arrivalSlabProblem(incoming["architecture.arrival_slab"], elements) ?? stairSizeProblem(incoming);
+    const problem = stairSlabValuesProblem(incoming, elements) ?? stairSizeProblem(incoming);
     if (problem) return problem;
     // Never stored: `make` turns it into the tread the run gives.
     if (incoming[STAIR_TREAD_FROM_RUN_KEY] != null) return `${STAIR_TREAD_FROM_RUN_KEY} is read only when a stair is made. To change the tread, set ${STAIR_TREAD_KEY}`;
@@ -1249,8 +1282,10 @@ export const STAIR_KIND_ROW: ElementKindItem = {
     make(input, elements, trackRead) {
       if (input.placement.kind !== "line") return { refused: "A stair is drawn as a run: click its foot, then its top" };
       const arrival = input.values?.["architecture.arrival_slab"];
+      const entry = input.values?.["architecture.entry_slab"];
       if (typeof arrival === "string") trackRead?.(arrival);
-      const problem = arrivalSlabProblem(arrival, elements) ?? stairSizeProblem(input.values);
+      if (typeof entry === "string") trackRead?.(entry);
+      const problem = stairSlabValuesProblem(input.values, elements) ?? stairSizeProblem(input.values);
       if (problem) return { refused: problem };
       const top = typeof input.values?.["architecture.top_level"] === "string" ? String(input.values["architecture.top_level"]) : undefined;
       const rawRisersVal = input.values?.["architecture.risers"];

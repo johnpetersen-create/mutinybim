@@ -32,6 +32,8 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`civil.utilityGroundProfile`](#civilutilitygroundprofile): Samples one grading surface above 1 to 16 straight pipes (`civil.utility_ground_profile`): at even stations, at most `spacing` apart with both ends included, it gives ground (null where the surface has no face), crown, invert and cover, plus how many stations had ground.
 - [`civil.reviewCadUtilityRevision`](#civilreviewcadutilityrevision): Compares saved straight site pipes with a revised CAD utility survey (`civil.cad_utility_revision`).
 - [`civil.regradeToCadSurvey`](#civilregradetocadsurvey): Re-grades one saved straight site pipe to its line in a linked CAD survey (`civil.cad_survey_regrade`, then `routes.slope`).
+- [`civil.addCadSurveyPipe`](#civiladdcadsurveypipe): Adds one new straight site pipe from a single 3D line on a named layer in a linked CAD survey (`civil.cad_survey_new_pipe`, then `civil.add_cad_survey_pipe`).
+- [`civil.joinCadSurveyPipe`](#civiljoincadsurveypipe): Joins one named open end of a surveyed site pipe to one named open end of an existing site pipe (`civil.cad_survey_join`, then `connect_runs`).
 - [`civil.placeInletChart`](#civilplaceinletchart): Places a live printable FHWA HEC-22 Inlet Capacity Curve chart (`civil.inlet_capacity_curve`) onto a sheet.
 - [`civil.fireFlow`](#civilfireflow): ISO/IFC Appendix B fire flow, duration & storage (`civil.fire_flow`).
 - [`civil.utilityDemand`](#civilutilitydemand): Potable water & Harmon sanitary GPD/GPM demand (`civil.utility_demand`).
@@ -71,10 +73,11 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`civil.junctionReport`](#civiljunctionreport): One junction: where the centrelines meet, the angle, the station where the side road's lanes stop, the grade across the mouth, each corner's radius and stations, and the area and volume of the mouth and each corner strip. problems says when its roads no longer fit it.
 - [`civil.roadNetwork`](#civilroadnetwork): Every road as edges between nodes.
 - [`civil.reviewCadastralParcel`](#civilreviewcadastralparcel): Reads one parcel boundary from a GeoJSON or WKT file (one polygon, one ring, no holes) in the saved site's projected CRS and places it in the model through the site frame: base point, true north, linear unit and grid scale.
-- [`civil.reviewCadastralParcels`](#civilreviewcadastralparcels): Reads every parcel in one GeoJSON FeatureCollection (with a crs member), WKT MULTIPOLYGON or WKT file with one POLYGON per line, in the saved site's projected CRS, for lot consolidation.
+- [`civil.reviewCadastralParcels`](#civilreviewcadastralparcels): Reads every parcel in one GeoJSON FeatureCollection (with a crs member), WKT GEOMETRYCOLLECTION, WKT MULTIPOLYGON or WKT file with one POLYGON per line, in the saved site's projected CRS, for lot consolidation.
 - [`civil.yieldStudy`](#civilyieldstudy): Site yield study: the most gross floor area, net area, units and parking stalls a parcel's zoning envelope allows, step by step with each figure's source.
-- [`civil.placeYieldStudy`](#civilplaceyieldstudy): Places a parcel's site yield study on a sheet as a live calculation block: the controls with their sources, every step, the binding control and the result, as civil.yieldStudy works them.
-- [`civil.zoningEnvelope`](#civilzoningenvelope): Derives a parcel's buildable footprint from its setbacks: give each parcel edge a role (front, side or rear, in outline order) and each role a setback with its source, or fromParcel: true for the feet value civil.setZoningRequirements stored.
+- [`civil.placeYieldStudy`](#civilplaceyieldstudy): Places a parcel's site yield study on a sheet as a live calculation block: the controls with their sources, every step, optional per-storey step-back breakdown and unit mix schedule, the binding control and the result, as civil.yieldStudy works them.
+- [`civil.zoningEnvelope`](#civilzoningenvelope): Derives a parcel's buildable footprint and optional 3D envelope prism from per-edge setbacks and typed zoning controls (heightCap with explicit measurement datum/basis such as grade or datum, maxLotCoverage, maxFar, and recordedLotArea): give each parcel edge a role (front, side or rear, in outline order) and each control a typed Measure or ratio with its source and verified state, or fromParcel: true to read stored parcel values (unit-neutral mm or legacy ft).
+- [`civil.checkZoning`](#civilcheckzoning): Checks a parcel's real modeled buildings — or a specific massing option group (spec.group) — directly against the derived buildable footprint and 3D height cap (not only a hand-drawn setback zone): footprint encroachments (area, regions, and vertices outside the derived envelope), building height vs heightCap (explicitly naming the height datum/basis), lot coverage vs maxLotCoverage (reporting both recorded and drawn lot areas and stating which one ratios use), and FAR vs maxFar.
 - [`civil.massingFit`](#civilmassingfit): Checks one massing option, the slabs in a group, against a parcel's zoning envelope, the same envelope civil.yieldStudy reads: every floor inside the setback zone, the top (lowest floor to highest slab) under the height cap, the footprint under the coverage cap and the gross area under the FAR cap.
 - [`civil.placeMassingFit`](#civilplacemassingfit): Places one massing option's fit on a sheet as a live calculation block: storeys, height, footprint and gross area against the target, each envelope check with its source and every breach, as civil.massingFit works them.
 - [`civil.compareMassing`](#civilcomparemassing): Compares one to six massing options on one parcel, each the slabs in a group of its own (what building.stackFloors writes), in one read and one table.
@@ -119,7 +122,7 @@ export default defineScript({
 
 ## civil.safetyZones
 
-Site safety zones for a worker or equipment tracking system: every zone, space or slab marked with the value `site_safety.zone` (restricted, hazard, muster or level_boundary; civil.markSafetyZone), with its outlines in model millimetres, its level, its floor range (a zone outline's own bottom and top, otherwise the level's floor up to the next storey level, null when there is none) and its time window (`site_safety.from` / `site_safety.to`, ISO 8601, or the planned start and finish of the construction stage it follows, `site_safety.stage`, named in `stage`). A zone of spaces on several levels is one zone per level; every boundary slab on a level is one level boundary. `site` gives each centre and the floor range in the saved survey system and its unit; without a survey basis it is null and `basisProblem` says what to set. Marked elements that can't be read are named in `skipped`, never dropped. `include` and `levels` filter (omitted: all; an empty or unknown entry is refused). Write the file with documents.exportModel(ctx, { format: "site-zones-geojson", zones }): GeoJSON in the saved projected CRS (easting, northing; never WGS 84), muster points as points, refused without a survey basis; the file names the model revision and its metadata records the SHA-256. Reads every level, site, zone, space, room and slab, and construction stages when a zone follows one; a level or zone filtered run is refused. For the zones in force period by period, see civil.safetyZoneSeries. See site-safety-zones.
+Site safety zones for a worker or equipment tracking system: every zone, space or slab marked with the value `site_safety.zone` (restricted, hazard, muster or level_boundary; civil.markSafetyZone), with its outlines in model millimetres, its level, its floor range (a zone outline's own bottom and top, otherwise the level's floor up to the next storey level, null when there is none) and its time window (`site_safety.from` / `site_safety.to`, ISO 8601, or the planned start and finish of the construction stage it follows, `site_safety.stage`, named in `stage`). A zone of spaces on several levels is one zone per level; every boundary slab on a level is one level boundary. `site` gives each centre and the floor range in the saved survey system and its unit; without a survey basis it is null and `basisProblem` says what to set. Marked elements that can't be read are named in `skipped`, never dropped. `include` and `levels` filter (omitted: all; an empty or unknown entry is refused). Write the file with documents.exportModel(ctx, { format: "site-zones-geojson", zones }): GeoJSON in the saved projected CRS (easting, northing; never WGS 84), muster points as points, refused without a survey basis; the file's `mutinybim` metadata names the model revision (no digest is embedded in the GeoJSON), and the host's export record carries the file's digest (`digest` as `sha384:<hex>`, alongside legacy `sha256` during transition). Reads every level, site, zone, space, room and slab, and construction stages when a zone follows one; a level or zone filtered run is refused. For the zones in force period by period, see civil.safetyZoneSeries. See site-safety-zones.
 
 ```ts
 safetyZones(ctx: ScriptContext, spec?: { include?: readonly ("restricted" | "hazard" | "muster" | "level_boundary")[]; levels?: readonly string[] }): SafetyZoneSet
@@ -896,6 +899,67 @@ export default defineScript({
     const after = documents.linkCad(ctx, { name: "survey-rev-b.dxf", format: "dxf", cadUnit: "m", host: { kind: "level", level }, vectors: { cadUnit: "m" as const, layers: [{ name: "SAN-1" }], segments: [], segments3d: [[1, 1, 3.39, 11, 1, 3.15, 0] as const], bounds: { minX: 1, minY: 1, maxX: 11, maxY: 1 } } });
     const r = civil.regradeToCadSurvey(ctx, { drawing: after, unit: "m", segment: run.segment(1), layer: "SAN-1", z: "invert" });
     ctx.report("SAN-1 re-graded", { hold: r.state === "regrade" ? r.hold : null, target: r.state === "regrade" ? r.targetInvertsMm : r.savedInvertsMm, graded: r.graded });
+  },
+});
+```
+
+</details>
+
+## civil.addCadSurveyPipe
+
+Adds one new straight site pipe from a single 3D line on a named layer in a linked CAD survey (`civil.cad_survey_new_pipe`, then `civil.add_cad_survey_pipe`). Copies size, material, service/system, level, and outside diameter from a named existing water, sanitary, or storm pipe (`templateSegment`) — never guessed. Converts `invert`, `centerline`, or `crown` heights to centreline endpoints using the template's outside diameter, records start and end inverts (`gravity.start_invert_mm` / `gravity.end_invert_mm`), and leaves both ends unconnected (never infers a connection from CAD). Supports an optional `offset`. Refuses in words missing or doubled layers, 2D lines, unstated units, zero-length lines, or a missing/non-site-pipe template. Preview it, then apply. See the cad-survey-add-join-pipe example.
+
+```ts
+addCadSurveyPipe(ctx: ScriptContext, spec: CivilCadSurveyNewPipeSpec): CivilCadSurveyNewPipe
+```
+
+Topics: civil, utility, survey, cad, dxf, revision, new pipe, add pipe, surveyed pipe, unconnected, template, water, sanitary, storm, invert, crown, centerline
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["run_segment", "mep_system", "drawing_underlay"] },
+  parameters: {},
+  run(ctx) {
+    const level = building.level(ctx, { name: "Survey datum", elevation: units.m(0) });
+    const existing = routes.along(ctx, { level, domain: "pipe", size: routes.pipe(units.in(8), "pvc"), system: { id: "site-water", kind: "civil.water", name: "Site Water" }, height: units.m(-1.2), points: [{ x: units.m(0), y: units.m(0) }, { x: units.m(10), y: units.m(0) }] });
+    const underlay = documents.linkCad(ctx, { name: "survey-rev-b.dxf", format: "dxf", cadUnit: "m", host: { kind: "level", level }, vectors: { cadUnit: "m" as const, layers: [{ name: "W-NEW" }], segments: [], segments3d: [[10, 0, -1.2, 20, 0, -1.2, 0] as const], bounds: { minX: 10, minY: 0, maxX: 20, maxY: 0 } } });
+    const added = civil.addCadSurveyPipe(ctx, { underlay, unit: "m", layer: "W-NEW", z: "centerline", templateSegment: existing.segment(1) });
+    ctx.report("New surveyed water pipe", { segmentId: added.segmentId, connected: added.connected, invertsMm: added.invertsMm });
+  },
+});
+```
+
+</details>
+
+## civil.joinCadSurveyPipe
+
+Joins one named open end of a surveyed site pipe to one named open end of an existing site pipe (`civil.cad_survey_join`, then `connect_runs`). Succeeds only when both ends are currently open (unconnected), both pipes share the same compatible service/system and matching pipe size, and the two ends already meet within `tolerance` (defaulting to the model's connector tolerance, never exceeding it) and face each other (collinear). Never auto-routes or jumps across a gap. Refuses in words whenever ends are already connected, do not meet, do not face each other, or mismatch in size or service. Preview it, then apply. See the cad-survey-add-join-pipe example.
+
+```ts
+joinCadSurveyPipe(ctx: ScriptContext, spec: CivilCadSurveyJoinSpec): CivilCadSurveyJoin
+```
+
+Topics: civil, utility, survey, cad, dxf, join pipe, connect pipe, open end, connect_runs, surveyed pipe, water, sanitary, storm, collinear
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["run_segment", "mep_system", "drawing_underlay"] },
+  parameters: {},
+  run(ctx) {
+    const level = building.level(ctx, { name: "Survey datum", elevation: units.m(0) });
+    const existing = routes.along(ctx, { level, domain: "pipe", size: routes.pipe(units.in(8), "pvc"), system: { id: "site-water", kind: "civil.water", name: "Site Water" }, height: units.m(-1.2), points: [{ x: units.m(0), y: units.m(0) }, { x: units.m(10), y: units.m(0) }] });
+    const underlay = documents.linkCad(ctx, { name: "survey-rev-b.dxf", format: "dxf", cadUnit: "m", host: { kind: "level", level }, vectors: { cadUnit: "m" as const, layers: [{ name: "W-NEW" }], segments: [], segments3d: [[10, 0, -1.2, 20, 0, -1.2, 0] as const], bounds: { minX: 10, minY: 0, maxX: 20, maxY: 0 } } });
+    const added = civil.addCadSurveyPipe(ctx, { underlay, unit: "m", layer: "W-NEW", z: "centerline", templateSegment: existing.segment(1) });
+    const joined = civil.joinCadSurveyPipe(ctx, { from: { segment: added.segmentId, end: "start" }, to: { segment: existing.segment(1), end: "end" } });
+    ctx.report("Joined surveyed pipe", { from: joined.from, to: joined.to, gapMm: joined.gapMm, connected: joined.connected });
   },
 });
 ```
@@ -2663,15 +2727,15 @@ export default defineScript({
 
 ## civil.reviewCadastralParcel
 
-Reads one parcel boundary from a GeoJSON or WKT file (one polygon, one ring, no holes) in the saved site's projected CRS and places it in the model through the site frame: base point, true north, linear unit and grid scale. Grid distances are measured from the project base point, as in site zone GeoJSON exports. Reports corners, ground area, perimeter, grid and model coordinates, and with compareZoneId the farthest corner gap to a parcel already drawn against a tolerance (default 10 mm). Refuses another CRS (nothing is reprojected or fetched), a GeoJSON with no crs member, more than one feature, holes, an open, repeated or self-crossing ring, and files over 1 MiB or 1000 corners. An optional sha384 or sha512 digest refuses a changed file. With keepOnLevel it proposes one civil.parcel zone, saved only when the person applies the run; without it nothing is written. A reference, not a survey. Async: await it.
+Reads one parcel boundary from a GeoJSON or WKT file (one polygon, one ring, no holes) in the saved site's projected CRS and places it in the model through the site frame: base point, true north, linear unit and grid scale. Grid distances are measured from the project base point, as in site zone GeoJSON exports. Reports corners, ground area, perimeter, grid and model coordinates, and with compareZoneId both the farthest corner gap (maxGapMm) and exact edge-to-edge gap (maxEdgeGapMm) to a parcel already drawn, classifying tolerance (default 10 mm) by maxEdgeGapMm. Refuses another CRS (nothing is reprojected or fetched), a GeoJSON with no crs member, more than one feature, holes, an open, repeated or self-crossing ring, and files over 1 MiB or 1000 corners. An optional sha384 or sha512 digest refuses a changed file. With keepOnLevel it proposes one civil.parcel zone, saved only when the person applies the run; without it nothing is written. A reference, not a survey. Async: await it.
 
 ```ts
 reviewCadastralParcel(ctx: ScriptContext, spec: CivilCadastralParcelSpec): Promise<CivilCadastralParcel>
 ```
 
-Topics: civil, cadastral, parcel, parcel boundary, property line, survey file, geojson, wkt, crs, epsg, state plane, grid scale, shared coordinates, site frame, civil.parcel, C-133
+Topics: civil, cadastral, parcel, parcel boundary, property line, survey file, geojson, wkt, crs, epsg, state plane, grid scale, shared coordinates, site frame, civil.parcel, edge gap, maxEdgeGapMm, C-133
 
-Search phrases: import a parcel from geojson, bring a parcel boundary from a wkt file, read a survey parcel file, compare the survey parcel with the drawn parcel, cadastral parcel
+Search phrases: import a parcel from geojson, bring a parcel boundary from a wkt file, read a survey parcel file, compare the survey parcel with the drawn parcel, exact edge-to-edge parcel gap, cadastral parcel
 
 <details><summary>Example script</summary>
 
@@ -2723,15 +2787,15 @@ export default defineScript({
 
 ## civil.reviewCadastralParcels
 
-Reads every parcel in one GeoJSON FeatureCollection (with a crs member), WKT MULTIPOLYGON or WKT file with one POLYGON per line, in the saved site's projected CRS, for lot consolidation. Each parcel is placed through the site frame and reported on its own, in the file's order, with its name from the feature's name, parcel or id: read, with corners, ground area, perimeter, grid and model coordinates, or turned away with the reason (holes, an open, repeated or self-crossing ring, not a Polygon). Adds up the read parcels' areas (overlaps are not taken out). A problem with the whole file refuses the run: another CRS (nothing is reprojected or fetched), a GeoJSON with no crs member or conflicting CRS names, files over 1 MiB, 200 parcels or 10,000 corners. An optional sha384 or sha512 digest refuses a changed file. With keepOnLevel it proposes one civil.parcel zone per parcel, only when every parcel was read, saved only when the person applies the run. A reference, not a survey. Async: await it.
+Reads every parcel in one GeoJSON FeatureCollection (with a crs member), WKT GEOMETRYCOLLECTION, WKT MULTIPOLYGON or WKT file with one POLYGON per line, in the saved site's projected CRS, for lot consolidation. Each parcel is placed through the site frame and reported on its own, in the file's order, with its label from the feature's name, parcel, parcelId, apn or id: read, with corners, ground area, perimeter, grid and model coordinates, or turned away with the reason (holes, an open, repeated or self-crossing ring, not a Polygon). Detects pairwise interior overlaps among read parcels (reporting indices, labels and overlap area in m² and ft²) and flags them without subtracting from individual parcel areas or totalAreaM2. With compareZoneIds or compareExistingParcels it compares read parcels against existing outlined zones (reporting corner gap, edge-to-edge gap, area delta and overlap area against tolerance, default 10 mm) without modifying or overwriting existing zones. A problem with the whole file refuses the run: another CRS (nothing is reprojected or fetched), a GeoJSON with no crs member or conflicting CRS names, files over 1 MiB, 200 parcels or 10,000 corners. An optional sha384 or sha512 digest refuses a changed file. With keepOnLevel it proposes one civil.parcel zone per parcel, only when every parcel was read, saved only when the person applies the run. A reference, not a survey. Async: await it.
 
 ```ts
 reviewCadastralParcels(ctx: ScriptContext, spec: CivilCadastralParcelsSpec): Promise<CivilCadastralParcels>
 ```
 
-Topics: civil, cadastral, parcels, lots, lot consolidation, survey file, geojson, featurecollection, wkt, multipolygon, crs, epsg, state plane, grid scale, site frame, civil.parcel, C-140
+Topics: civil, cadastral, parcels, lots, lot consolidation, survey file, geojson, featurecollection, wkt, multipolygon, geometrycollection, overlap, parcel overlap, compare parcels, apn, parcelId, crs, epsg, state plane, grid scale, site frame, civil.parcel, C-140
 
-Search phrases: import several parcels from geojson, read all the lots in a survey file, lot consolidation from a parcel file, bring parcels from a multipolygon, which parcels in the file can be read
+Search phrases: import several parcels from geojson, read all the lots in a survey file, lot consolidation from a parcel file, bring parcels from a multipolygon, which parcels in the file can be read, check overlapping parcels in a geojson file, compare imported parcels with existing parcel zones, import parcels from wkt geometrycollection
 
 <details><summary>Example script</summary>
 
@@ -2768,6 +2832,7 @@ export default defineScript({
     const review = await civil.reviewCadastralParcels(ctx, { text: LOTS, fileName: "SYN-LOTS.wkt", crsCode: "EPSG:2283", keepOnLevel: level });
     ctx.report("Cadastral lots", {
       features: review.features, read: review.read, refused: review.refused, totalAreaM2: review.totalAreaM2,
+      overlaps: review.overlaps,
       lots: review.parcels.map((p) => ({ index: p.index, status: p.status, areaM2: p.parcel?.areaM2 ?? null, reason: p.reason ?? null, proposedZone: p.proposedZone?.name ?? null })),
       note: review.note,
     });
@@ -2780,15 +2845,15 @@ export default defineScript({
 
 ## civil.yieldStudy
 
-Site yield study: the most gross floor area, net area, units and parking stalls a parcel's zoning envelope allows, step by step with each figure's source. The buildable footprint is the setback zone drawn inside the parcel; storeys fit under the height cap, each the footprint or the coverage cap if smaller, then FAR caps the total and the binding control is named. Every control is stated with its source and nothing is assumed: a missing input gives not_checked naming it, with no figures, and a control not marked verified gives not_checked with the figures. Imperial or metric. Writes nothing.
+Site yield study: the most gross floor area, net area, units and parking stalls a parcel's zoning envelope allows, step by step with each figure's source. The buildable footprint comes from either the setback zone drawn inside the parcel or derived parcel setbacks (envelope: { edges, setbacks }, via civil.zoningEnvelope), stating the footprint source explicitly. Storeys fit under the height cap with optional upper-storey stepBacks (fromStorey with inset, footprintFactor, or maxFootprint), reporting each storey's gross, net and binding control before FAR caps the total. Supply either one average unitSize or an explicit unitMix (name, area, share summing to 1.0, optional per-type parkingPerUnit) for per-type whole unit counts, weighted average unit size, residual net area and parking stalls. Every control is stated with its source and nothing is assumed: a missing input gives not_checked naming it with no figures, and an unverified control or setback gives not_checked with the figures. Imperial or metric. Writes nothing.
 
 ```ts
 yieldStudy(ctx: ScriptContext, parcelId: string, spec: CivilYieldStudySpec): CivilYieldStudy
 ```
 
-Topics: civil, site yield, yield study, zoning envelope, buildable area, development capacity, far, floor-area ratio, lot coverage, height cap, storeys, net to gross, efficiency, unit count, dwelling units, parking ratio, binding control, not checked
+Topics: civil, site yield, yield study, zoning envelope, buildable area, development capacity, far, floor-area ratio, lot coverage, height cap, storeys, step-backs, stepBacks, upper-storey footprint, podium tower, net to gross, efficiency, unit count, unit mix, unitMix, studio 1br 2br, weighted average unit size, residual area, dwelling units, parking ratio, per-type parking, derived setbacks, binding control, not checked
 
-Search phrases: site yield, how much can I build, maximum floor area, how many units fit, zoning envelope yield, far height coverage binding, development yield study
+Search phrases: site yield, how much can I build, maximum floor area, how many units fit, zoning envelope yield, far height coverage binding, development yield study, site yield with unit mix, studio 1br 2br unit mix yield, upper storey step-backs yield, yield study from derived setbacks
 
 <details><summary>Example script</summary>
 
@@ -2850,15 +2915,15 @@ export default defineScript({
 
 ## civil.placeYieldStudy
 
-Places a parcel's site yield study on a sheet as a live calculation block: the controls with their sources, every step, the binding control and the result, as civil.yieldStudy works them. The block stores the parcel and the stated controls and assumptions, never the figures, so each time the sheet draws or prints it works the study again on the model as it is: an edit to the parcel, its stored FAR or its setback zone, or an undo, shows on the sheet without editing the block. Same spec as civil.yieldStudy. Returns the block's id.
+Places a parcel's site yield study on a sheet as a live calculation block: the controls with their sources, every step, optional per-storey step-back breakdown and unit mix schedule, the binding control and the result, as civil.yieldStudy works them. The block stores the parcel and the stated controls and assumptions (including unitMix, stepBacks and derived envelope setbacks), never the figures, so each time the sheet draws or prints it works the study again on the model as it is: an edit to the parcel, its stored FAR or its setback zone, or an undo, shows on the sheet without editing the block. Same spec as civil.yieldStudy. Returns the block's id.
 
 ```ts
 placeYieldStudy(ctx: ScriptContext, sheet: string, at: { x: Measure; y: Measure }, parcelId: string, spec: CivilYieldStudySpec, options?: { id?: string; title?: string; textSize?: Measure }): string
 ```
 
-Topics: civil, site yield, yield study, live sheet, calculation block, sheet table, zoning envelope, far, C-118
+Topics: civil, site yield, yield study, live sheet, calculation block, sheet table, unit mix, step-backs, derived setbacks, zoning envelope, far, C-118
 
-Search phrases: put the yield study on a sheet, live yield table, site yield sheet
+Search phrases: put the yield study on a sheet, live yield table, site yield sheet, live unit mix yield block, step-back yield sheet
 
 <details><summary>Example script</summary>
 
@@ -2923,45 +2988,46 @@ export default defineScript({
 
 ## civil.zoningEnvelope
 
-Derives a parcel's buildable footprint from its setbacks: give each parcel edge a role (front, side or rear, in outline order) and each role a setback with its source, or fromParcel: true for the feet value civil.setZoningRequirements stored. Each edge moves inward by its setback: a convex parcel's footprint is exact, a concave one's is flagged approximate (corners mitred), and one whose offset folds over itself is blocked, never guessed. Reports every edge with its role, length, setback and source, the parcel and footprint areas, and checks the drawn civil.setback zone in the parcel against the footprint (matches, inside, or outside with which setback it breaks and by how much), so a hand-drawn envelope left stale by a changed lot or setback is caught. A missing role or setback gives not_checked with no footprint; an unverified one gives the footprint, still not_checked. Nothing is assumed. Writes nothing.
+Derives a parcel's buildable footprint and optional 3D envelope prism from per-edge setbacks and typed zoning controls (heightCap with explicit measurement datum/basis such as grade or datum, maxLotCoverage, maxFar, and recordedLotArea): give each parcel edge a role (front, side or rear, in outline order) and each control a typed Measure or ratio with its source and verified state, or fromParcel: true to read stored parcel values (unit-neutral mm or legacy ft). A convex parcel's footprint is exact; a concave one's is flagged approximate: true (corners mitred), and one whose offset folds over itself is blocked. When heightCap is supplied, returns envelope3d (baseElevation, topElevation, heightCap, maxEnvelopeVolume, and 3D prism faces). Reports drawn vs recorded lot areas, typed controls (unset controls report not_set, never a silent default; unverified controls stay not_checked, never pass), and checks any drawn civil.setback zone against the derived footprint. Writes nothing.
 
 ```ts
 zoningEnvelope(ctx: ScriptContext, parcelId: string, spec: CivilZoningEnvelopeSpec): CivilZoningEnvelope
 ```
 
-Topics: civil, zoning envelope, buildable footprint, buildable area, setbacks, setback per edge, front setback, side setback, rear setback, edge roles, inward offset, parcel, stale setback line, not checked, C-117
+Topics: civil, zoning envelope, buildable footprint, buildable area, 3d envelope, height cap, envelope prism, max envelope volume, setbacks, setback per edge, front setback, side setback, rear setback, edge roles, inward offset, parcel, stale setback line, lot coverage, far, not checked, not set, C-117
 
-Search phrases: derive the buildable footprint from setbacks, offset the parcel by its setbacks, where can I build on this lot, check the drawn setback line is still right, buildable envelope from zoning
+Search phrases: derive the buildable footprint from setbacks, 3d zoning envelope with height cap, offset the parcel by its setbacks, where can I build on this lot, check the drawn setback line is still right, buildable envelope from zoning, zoning envelope 3d volume height cap
 
 <details><summary>Example script</summary>
 
 ```ts
 /**
- * Zoning envelope on the Showcase's Parcel B-1: the buildable footprint its
- * setbacks leave, derived from the parcel outline instead of drawn by hand.
- * Each parcel edge gets a role, in outline order from the first point: the
- * south edge is the front, then the east side, the north rear and the west
- * side. The front and side setbacks are made up for this example and say so.
- * The rear setback is the 12 ft stored on the parcel and is not marked
- * verified, so the footprint is shown but the result stays not_checked, the
- * way the C-117 sheet shows it. A second run asks for a 25 ft front setback:
- * the setback zone drawn on C-100 no longer fits, and the read says by how
- * much. Reads only; writes nothing.
+ * Zoning envelope, 3D height cap, and live massing check on Showcase Parcel B-1:
+ * derives the buildable footprint and 3D envelope prism from per-edge setbacks
+ * and a 35 ft height cap (above grade), checks the drawn setback zone on C-100,
+ * and checks the real modeled buildings against the derived envelope (setbacks,
+ * height cap, lot coverage, and FAR) with `civil.checkZoning`.
+ *
+ * The front and side setbacks, height cap, lot coverage, and FAR are made-up
+ * Showcase controls marked verified; the rear setback is read from the parcel
+ * and left unverified so its check stays `not_checked` (never `pass`). A second
+ * run tests a tighter 25 ft front setback and 20 ft height cap to show a stale
+ * drawn setback zone and a failing height check. Reads only; writes nothing.
  *
  * Run: npm run example -- zoning-envelope --showcase
  */
-import { defineScript, civil, units, type CivilZoningEnvelopeSpec } from "@permitzip/bim-script";
+import { defineScript, civil, units, type CivilZoningCheckSpec } from "@permitzip/bim-script";
 
 const table = "Synthetic C-2 zoning table for the Showcase (made-up figures)";
 const sf = (m: Parameters<typeof units.in_>[0] | null) => (m === null ? null : Math.round(units.in_(m, "ft2")));
 
 export default defineScript({
   kind: "layout",
-  reads: { kinds: ["zone"] },
+  reads: { levels: true, kinds: ["zone", "slab", "wall", "architecture.roof"] },
   parameters: {},
   run(ctx) {
-    ctx.label("Derive Parcel B-1's buildable footprint from its setbacks");
-    const spec: CivilZoningEnvelopeSpec = {
+    ctx.label("Derive Parcel B-1's 3D buildable envelope and check modeled buildings against it");
+    const spec: CivilZoningCheckSpec = {
       display: "imperial",
       edges: ["front", "side", "rear", "side"],
       setbacks: {
@@ -2969,22 +3035,133 @@ export default defineScript({
         side: { value: units.ft(10), source: table + ", side yard", verified: true },
         rear: { fromParcel: true },
       },
+      heightCap: { value: units.ft(35), basis: "grade", source: table + ", max height", verified: true },
+      maxLotCoverage: { value: 45, source: table + ", max lot coverage", verified: true },
+      maxFar: { fromParcel: true, source: table + ", max FAR (stored on parcel)", verified: true },
     };
     const env = civil.zoningEnvelope(ctx, "civil-parcel-1", spec);
-    ctx.report("Parcel B-1 envelope", {
+    ctx.report("Parcel B-1 3D envelope", {
       state: env.state,
       geometry: env.geometry,
+      approximate: env.approximate,
       parcelSf: sf(env.parcelArea),
       footprintSf: sf(env.footprintArea),
-      edges: env.edges.map((e) => `${e.index} ${e.role}: ${e.setback ? units.in_(e.setback, "ft") : "-"} ft (${e.source ?? "not stated"}${e.verified ? "" : ", unverified"})`),
+      maxEnvelopeVolumeM3: env.envelope3d ? Math.round(env.envelope3d.maxEnvelopeVolumeM3) : null,
+      topElevFt: env.envelope3d ? Math.round(units.in_(env.envelope3d.topElevation, "ft")) : null,
       drawn: env.drawn?.message ?? null,
-      reasons: env.reasons,
     });
     // Without the Showcase's parcel there is nothing to derive: the read says so.
     if (env.state === "blocked") return;
 
-    const deeper = civil.zoningEnvelope(ctx, "civil-parcel-1", { ...spec, setbacks: { ...spec.setbacks, front: { value: units.ft(25), source: "What-if: a deeper front yard", verified: true } } });
-    ctx.report("With a 25 ft front setback", { footprintSf: sf(deeper.footprintArea), drawn: deeper.drawn?.fit ?? null, message: deeper.drawn?.message ?? null });
+    const check = civil.checkZoning(ctx, "civil-parcel-1", spec);
+    ctx.report("Parcel B-1 massing check", {
+      overall: check.overall,
+      lotAreaBasis: check.lotArea.basis,
+      buildingHeightFt: check.building.height ? Math.round(units.in_(check.building.height, "ft") * 10) / 10 : null,
+      controls: check.controls.map((c) => `${c.control}: ${c.result} (${c.value} vs ${c.limit}, verified=${c.verified})`),
+    });
+
+    const tighter = civil.checkZoning(ctx, "civil-parcel-1", {
+      ...spec,
+      setbacks: { ...spec.setbacks, front: { value: units.ft(25), source: "What-if: deeper front yard", verified: true } },
+      heightCap: { value: units.ft(20), basis: "grade", source: "What-if: tighter 20 ft height cap", verified: true },
+    });
+    ctx.report("With tighter 25 ft front setback and 20 ft height cap", {
+      overall: tighter.overall,
+      drawnFit: tighter.envelope.drawn?.fit ?? null,
+      heightRow: tighter.controls.find((c) => c.control === "height"),
+    });
+  },
+});
+```
+
+</details>
+
+## civil.checkZoning
+
+Checks a parcel's real modeled buildings — or a specific massing option group (spec.group) — directly against the derived buildable footprint and 3D height cap (not only a hand-drawn setback zone): footprint encroachments (area, regions, and vertices outside the derived envelope), building height vs heightCap (explicitly naming the height datum/basis), lot coverage vs maxLotCoverage (reporting both recorded and drawn lot areas and stating which one ratios use), and FAR vs maxFar. Every control row carries { control, label, value, limit, source, verified, result, detail } where result is strictly pass, fail, not_checked, or not_set (never pass when unverified or unset, and never a silent default). Needs zone and slab in reads.kinds (plus wall and architecture.roof for roof/wall height, and organization for spec.group). Writes nothing.
+
+```ts
+checkZoning(ctx: ScriptContext, parcelId: string, spec: CivilZoningCheckSpec): CivilZoningCheck
+```
+
+Topics: civil, check zoning, zoning compliance, zoning envelope, massing check, derived footprint, height cap, height check, height datum, lot coverage, recorded lot area, drawn lot area, far, encroachment, unverified control, not set, C-117
+
+Search phrases: check building against derived zoning envelope, check zoning height cap far coverage setbacks, does the building fit the derived setbacks and height limit, zoning massing check against derived footprint, check height limit against grade or datum
+
+<details><summary>Example script</summary>
+
+```ts
+/**
+ * Zoning envelope, 3D height cap, and live massing check on Showcase Parcel B-1:
+ * derives the buildable footprint and 3D envelope prism from per-edge setbacks
+ * and a 35 ft height cap (above grade), checks the drawn setback zone on C-100,
+ * and checks the real modeled buildings against the derived envelope (setbacks,
+ * height cap, lot coverage, and FAR) with `civil.checkZoning`.
+ *
+ * The front and side setbacks, height cap, lot coverage, and FAR are made-up
+ * Showcase controls marked verified; the rear setback is read from the parcel
+ * and left unverified so its check stays `not_checked` (never `pass`). A second
+ * run tests a tighter 25 ft front setback and 20 ft height cap to show a stale
+ * drawn setback zone and a failing height check. Reads only; writes nothing.
+ *
+ * Run: npm run example -- zoning-envelope --showcase
+ */
+import { defineScript, civil, units, type CivilZoningCheckSpec } from "@permitzip/bim-script";
+
+const table = "Synthetic C-2 zoning table for the Showcase (made-up figures)";
+const sf = (m: Parameters<typeof units.in_>[0] | null) => (m === null ? null : Math.round(units.in_(m, "ft2")));
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["zone", "slab", "wall", "architecture.roof"] },
+  parameters: {},
+  run(ctx) {
+    ctx.label("Derive Parcel B-1's 3D buildable envelope and check modeled buildings against it");
+    const spec: CivilZoningCheckSpec = {
+      display: "imperial",
+      edges: ["front", "side", "rear", "side"],
+      setbacks: {
+        front: { value: units.ft(15), source: table + ", front yard", verified: true },
+        side: { value: units.ft(10), source: table + ", side yard", verified: true },
+        rear: { fromParcel: true },
+      },
+      heightCap: { value: units.ft(35), basis: "grade", source: table + ", max height", verified: true },
+      maxLotCoverage: { value: 45, source: table + ", max lot coverage", verified: true },
+      maxFar: { fromParcel: true, source: table + ", max FAR (stored on parcel)", verified: true },
+    };
+    const env = civil.zoningEnvelope(ctx, "civil-parcel-1", spec);
+    ctx.report("Parcel B-1 3D envelope", {
+      state: env.state,
+      geometry: env.geometry,
+      approximate: env.approximate,
+      parcelSf: sf(env.parcelArea),
+      footprintSf: sf(env.footprintArea),
+      maxEnvelopeVolumeM3: env.envelope3d ? Math.round(env.envelope3d.maxEnvelopeVolumeM3) : null,
+      topElevFt: env.envelope3d ? Math.round(units.in_(env.envelope3d.topElevation, "ft")) : null,
+      drawn: env.drawn?.message ?? null,
+    });
+    // Without the Showcase's parcel there is nothing to derive: the read says so.
+    if (env.state === "blocked") return;
+
+    const check = civil.checkZoning(ctx, "civil-parcel-1", spec);
+    ctx.report("Parcel B-1 massing check", {
+      overall: check.overall,
+      lotAreaBasis: check.lotArea.basis,
+      buildingHeightFt: check.building.height ? Math.round(units.in_(check.building.height, "ft") * 10) / 10 : null,
+      controls: check.controls.map((c) => `${c.control}: ${c.result} (${c.value} vs ${c.limit}, verified=${c.verified})`),
+    });
+
+    const tighter = civil.checkZoning(ctx, "civil-parcel-1", {
+      ...spec,
+      setbacks: { ...spec.setbacks, front: { value: units.ft(25), source: "What-if: deeper front yard", verified: true } },
+      heightCap: { value: units.ft(20), basis: "grade", source: "What-if: tighter 20 ft height cap", verified: true },
+    });
+    ctx.report("With tighter 25 ft front setback and 20 ft height cap", {
+      overall: tighter.overall,
+      drawnFit: tighter.envelope.drawn?.fit ?? null,
+      heightRow: tighter.controls.find((c) => c.control === "height"),
+    });
   },
 });
 ```

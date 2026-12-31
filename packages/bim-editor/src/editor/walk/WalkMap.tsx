@@ -36,14 +36,19 @@ function initials(name: string) {
 
 /** Keep nearby names apart, drawing a leader back to the actual position. */
 function labelAt(pin: Vec2, taken: Vec2[]) {
+  // Start inside the free band so that exhausting the offsets cannot put
+  // the initials back under the compass or the floor badge.
+  const originY = Math.hypot(pin.x, pin.y + 109) < 30 ? -79 : Math.min(pin.y, 65)
   for (let i = 0; i < 25; i++) {
     const angle = i * Math.PI / 4
     const distance = 28 * Math.ceil(i / 8)
-    const x = pin.x + distance * Math.cos(angle), y = pin.y + distance * Math.sin(angle)
-    if (Math.hypot(x, y) > 94) continue
+    const x = pin.x + distance * Math.cos(angle), y = originY + distance * Math.sin(angle)
+    // Keep the initials and off-map pointer clear of the north marker
+    // and the floor pill, including on the smallest map.
+    if (Math.hypot(x, y) > 94 || Math.hypot(x, y + 109) < 30 || y > 65) continue
     if (taken.every(p => Math.hypot(p.x - x, p.y - y) >= 26)) return { x, y }
   }
-  return pin
+  return { x: pin.x, y: originY }
 }
 
 const Bezel = memo(function Bezel() {
@@ -56,8 +61,9 @@ const Bezel = memo(function Bezel() {
         <path key={i} d={i % 9 ? 'M0 -115v3' : 'M0 -117v8'} transform={`rotate(${i * 10})`} strokeWidth={i % 9 ? 1 : 2} opacity={i % 9 ? .45 : 1} />
       ))}
       <path d="M-32 -111A116 116 0 0 1 32 -111" stroke={ACCENT} strokeWidth="3" />
-      <circle cy="-109" r="10" fill={INK} stroke="none" />
-      <text y="-105" textAnchor="middle" fill={LIGHT} fontWeight="800" fontSize="12" stroke="none">N</text>
+      {/* A fitted corner can put the walker 90 units out, with a 15-unit position ring. */}
+      <circle cy="-112.5" r="7" fill={INK} stroke="none" />
+      <text y="-108" textAnchor="middle" fill={LIGHT} fontWeight="800" fontSize="12" stroke="none">N</text>
     </g>
   )
 })
@@ -137,7 +143,6 @@ export function WalkMap({ viewer }: { viewer: ModelViewer3D }) {
   if (!frame) return null
   const { room, building } = locate(frame.at)
   const view = mapWindow(frame.at, building, plan?.bounds, zoom)
-  const overview = zoom === 'building' || zoom === 'floor'
   const control = (label: string, next: MapZoom | null, Icon: typeof Plus) => (
     <Button variant="ghost" size="icon" title={label} aria-label={label} disabled={next === null}
       className="pointer-events-auto rounded-full border-(--mutiny-paper)/35 bg-(--mutiny-paper-text) text-(--mutiny-paper) shadow-md hover:bg-(--mutiny-accent) hover:text-(--mutiny-accent-foreground) pointer-coarse:size-9"
@@ -146,19 +151,20 @@ export function WalkMap({ viewer }: { viewer: ModelViewer3D }) {
     </Button>
   )
   return (
-    <div className="relative h-0 shrink-0 @max-[36rem]/walk:mb-3 @max-[36rem]/walk:h-auto">
-      <div data-testid="walk-map" className="absolute bottom-4 right-3 flex items-center gap-1.5 @max-[36rem]/walk:static @max-[36rem]/walk:mr-3 @max-[36rem]/walk:justify-end">
-        <div className="relative w-[clamp(9rem,26dvh,15rem)] @max-[36rem]/walk:w-[min(46cqw,11rem)]">
+    <div className="relative h-0 shrink-0 @max-[36rem]/walk:mb-1 @max-[36rem]/walk:h-auto">
+      <div data-testid="walk-map" className="absolute bottom-2 right-3 flex items-center gap-1.5 @max-[36rem]/walk:static @max-[36rem]/walk:mr-3 @max-[36rem]/walk:justify-end">
+        <figure className="w-[clamp(9rem,26dvh,15rem)] @max-[36rem]/walk:w-[min(46cqw,11rem)]">
           <MapDrawing frame={frame} view={view} room={room} />
-          <div className="absolute -bottom-2 left-1/2 flex max-w-[74%] -translate-x-1/2 items-center gap-1.5 rounded-full border border-(--mutiny-paper)/30 bg-(--mutiny-paper-text) px-2.5 py-1 text-xs font-semibold text-(--mutiny-paper) shadow-sm">
+          {/* Keep the caption in flow so the south edge stays visible when fitting a long floor. */}
+          <figcaption className="relative mx-auto -mt-1 flex w-fit max-w-full items-center gap-1.5 rounded-full border border-(--mutiny-paper)/30 bg-(--mutiny-paper-text) px-2.5 py-1 text-xs font-semibold text-(--mutiny-paper) shadow-sm">
             <Layers className="size-3.5 shrink-0 text-(--mutiny-accent)" />
             <span className="truncate">{plan?.name ?? 'Nearby'}</span>
-          </div>
-        </div>
+          </figcaption>
+        </figure>
         <div role="group" aria-label="Map zoom" className="flex flex-col gap-1.5">
           {control('Zoom in', view.closer, Plus)}
           {control('Zoom out', view.wider, Minus)}
-          {plan && (overview ? control('Follow my position', 'nearby', LocateFixed) : control('Fit building', 'building', Scan))}
+          {plan && (view.following ? control('Fit building', 'building', Scan) : control('Follow my position', 'nearby', LocateFixed))}
         </div>
       </div>
     </div>

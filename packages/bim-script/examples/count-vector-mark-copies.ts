@@ -16,6 +16,7 @@ export default defineScript({
   reads: { levels: true, kinds: ["drawing_underlay"] },
   parameters: {
     room_102_only: { type: "boolean", label: "Search room 102 only", default: false },
+    include_attached: { type: "boolean", label: "Also find copies touching other linework (such as a leader)", default: false },
     allow_turn: { type: "boolean", label: "Count a mark turned a quarter turn", default: false },
     allow_scale: { type: "boolean", label: "Count a mark scaled uniformly (0.5x to 2x)", default: false },
     allow_mirror: { type: "boolean", label: "Count a mirrored mark", default: false },
@@ -31,14 +32,18 @@ export default defineScript({
       ...(values.allow_mirror ? ["mirror" as const] : []),
     ];
     const found = documents.findUnderlayVectorMarks(ctx, {
-      underlayId: UNDERLAY, exemplar: [0, 1, 2, 3, 4], allow, ...(values.room_102_only ? { region: ROOM_102 } : {}),
+      underlayId: UNDERLAY,
+      exemplar: [0, 1, 2, 3, 4],
+      allow,
+      ...(values.room_102_only ? { region: ROOM_102 } : {}),
+      ...(values.include_attached ? { includeAttached: true } : {}),
     });
     if (found.status !== "searched") {
       ctx.report("Vector mark copies", found.reason);
       return;
     }
     const place = (c: (typeof found.copies)[number]) => ({
-      segments: c.segments, transform: c.transform, pageAt: c.at,
+      segments: c.segments, transform: c.transform, ...(c.attached ? { attached: true } : {}), pageAt: c.at,
       modelAtMm: c.modelAt ? { x: Math.round(c.modelAt.x), y: Math.round(c.modelAt.y) } : null,
     });
     ctx.report("Copies of mark A", {

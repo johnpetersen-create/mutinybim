@@ -11,6 +11,7 @@ export {
   MAX_SLICE_UNREAD_LINKS,
   MAX_SLICE_VERSION_DELTA_LINES,
   MAX_SLICE_VERSION_DELTA_KINDS,
+  MAX_SLICE_AS_BUILT_DIFFERENCES,
   RECENT_UNDO_CHANGESETS,
   modelAddOns,
   modelSliceSchema,
@@ -39,13 +40,16 @@ export {
   type ScriptUndoHistory,
   type IssuedAgainRow,
   type ScriptVersionDelta,
+  type ScriptAsBuiltDifferences,
   type ScriptVersionElementCounts,
   type ScriptVersionKindCounts,
   type ScriptStageAt,
   type ScriptStageAtRow,
+  type ScriptRiskTrend,
   type ScriptSavedVersion,
 } from "./slice";
 export * from "./output";
+export * from "./branch-coordination";
 export * from "./consequences";
 export { scriptPullRequestSchema, scriptPullConflictSchema, type ScriptPullRequest, type ScriptPullAnchor, type ScriptPullComment, type ScriptPullConflict } from "./pull-requests";
 export * from "./render-job";
@@ -66,22 +70,102 @@ export * from "./kit-routes";
 export type { DrawnProposal, RouteCheckAnswer, RouteCheckOutcome, RouteProposal, RouteProposalFinding, RouteProposalResult, RouteProposalReview, RouteProposalStatus, RouteReviewSpec, RouteSubject, RouteSubjectResult } from "./kit-route-proposals";
 export type { ConduitRouteCandidate, ConduitRouteEnd, ConduitRouteNeighbour, ConduitRouteStatus, ConduitRouteSuggestions, ConduitRouteSuggestionSpec } from "./kit-conduit-routes";
 export type { RouteChoice, RouteChoiceResult, RouteChoiceStatus, RouteCompareSpec, RouteComparison } from "./kit-route-compare";
+export type {
+  RouteBasisAuthoredSize,
+  RouteBasisEndType,
+  RouteBasisEnvelope,
+  RouteBasisInput,
+  RouteBasisInsulation,
+  RouteBasisMember,
+  RouteBasisPort,
+  RouteBasisReview,
+  RouteBasisSizeResolution,
+  RouteBasisStatus,
+} from "@permitzip/bim-kernel";
 export * from "./kit-building";
 export type { PlaceWoodTrussesSpec, SteelTrussSpec, WoodTrussBearingSpec, WoodTrussChordSpec, WoodTrussDesignLoads, WoodTrussInfo, WoodTrussLumber, WoodTrussMemberInfo, WoodTrussPlateSpec, WoodTrussPoint, WoodTrussRecord, WoodTrussSpec, WoodTrussWebSpec } from "./kit-wood-truss";
 export type { FitWallsSpec, ScanDeviationReport, ScanDeviationSpec, ScanLinkRead, ScanSlice, WallCandidate } from "./kit-scan";
 export type { HollowMetalFrameInfo, HollowMetalFramePiece, HollowMetalFramePrep, HollowMetalFrameSizes, HollowMetalFrameSpec, HollowMetalWallFrameInfo } from "./kit-hollow-metal";
 export type { AnchorSpec, AnchorRead } from "./kit-foundation-anchors";
 export type { StoreyWallFacePartCopyBasis, StoreyWallFacePartCopySpec, StoreyWallFacePartCopyReview } from "./storey-wall-face-part-copy";
-export type { MeasurePathOfTravelBlock, MeasurePathOfTravelResult, MeasurePathOfTravelSpec, PathOfTravelFrom, PathOfTravelKeepOut, PathOfTravelInPhasesSpec, PathOfTravelInPhasesResult, PathOfTravelPhaseCheck, PathOfTravelNarrowest, PathOfTravelPlace, PathOfTravelResult, PathOfTravelRoute, PathOfTravelSpec } from "./kit-path-of-travel";
-export type { DaylightGridPoint, DaylightRoom, DaylightRoomReason, DaylightSky, DaylightStudy, DaylightStudySpec } from "./kit-daylight";
+export type { MeasurePathOfTravelBlock, MeasurePathOfTravelResult, MeasurePathOfTravelSpec, PathOfTravelDoorLeaves, PathOfTravelFrom, PathOfTravelKeepOut, PathOfTravelInPhasesSpec, PathOfTravelInPhasesResult, PathOfTravelPhaseCheck, PathOfTravelNarrowest, PathOfTravelPlace, PathOfTravelResult, PathOfTravelRoute, PathOfTravelSpec } from "./kit-path-of-travel";
+export type { DaylightGridPoint, DaylightRoom, DaylightRoomReason, DaylightSky, DaylightSourceKind, DaylightStudy, DaylightStudySpec } from "./kit-daylight";
 export type { RoomConstraintsDoor, RoomConstraintsDoorLeaf, RoomConstraintsKeepOut, RoomConstraintsObstruction, RoomConstraintsResult, RoomConstraintsSpec, RoomConstraintsWindow } from "./kit-room-constraints";
 export type { TurningSpace, TurningSpaceLimit, TurningSpaceSpec } from "./kit-turning-space";
-export type { SurveyControlFrame, SurveyControlPoint, SurveyControlReview, SurveyControlSpec, SurveyControlStatus } from "./kit-survey-control";
+export type {
+  SurveyControlCsvDigest,
+  SurveyControlFrame,
+  SurveyControlPartCheck,
+  SurveyControlPartCheckSpec,
+  SurveyControlPartStatus,
+  SurveyControlPoint,
+  SurveyControlReview,
+  SurveyControlSpec,
+  SurveyControlStatus,
+} from "./kit-survey-control";
 export type { MaterialFlowZone, MaterialFlowRoute, MaterialFlowEquipment, MaterialFlowFootprints, MaterialFlowSpec, MaterialFlowReport } from "./kit-material-flow";
+export type {
+  RoofInterfaceCurbInput,
+  RoofInterfaceElectricalConnectorReceipt,
+  RoofInterfaceInput,
+  RoofInterfaceInstallationInput,
+  RoofInterfaceInstallationReceipt,
+  RoofInterfaceModeledEquipment,
+  RoofInterfacePlanPoint,
+  RoofInterfacePowerBasisInput,
+  RoofInterfaceQuantityInput,
+  RoofInterfaceReport,
+  RoofInterfaceReservationInput,
+  RoofInterfaceReservationReceipt,
+  RoofInterfaceRoofReceipt,
+  RoofInterfaceSpec,
+  RoofInterfaceSummary,
+  RoofInterfaceSuppliedQuantity,
+  RoofInterfaceUntypedWeightParam,
+  RoofReservationKind,
+} from "./kit-roof-interface";
+export type {
+  FoundationAnchorRefInput,
+  FoundationAnchorRefReceipt,
+  FoundationBasisInput,
+  FoundationBasisKind,
+  FoundationBasisReceipt,
+  FoundationHandoffInput,
+  FoundationHandoffReport,
+  FoundationHandoffSpec,
+  FoundationHandoffSummary,
+  FoundationModeledAnchorAssemblyReceipt,
+  FoundationOffsetPoint,
+  FoundationPadReceipt,
+  FoundationReactionInput,
+  FoundationReactionReceipt,
+  FoundationSiteReceipt,
+  FoundationSupportedMemberReceipt,
+} from "./kit-foundation-handoff";
 export type { FloorAreaBudget, FloorAreaBudgetInput, FloorAreaBudgetRoom, FloorRoomCoverage, FloorRoomCoverageAreas, FloorRoomCoverageExclusion, FloorRoomCoverageMode, FloorRoomCoverageRegion, ConnectorDisposition, ConnectorDispositionStatus, ConnectorRole, OpenEnd, OpenEndDisposition, OpenEndKind } from "@permitzip/bim-kernel";
 export type { ZoneAssemblyComparison, ZoneAssemblyFact, ZoneAssemblySource, ZoneCeilingAssemblyReport, ZoneCeilingAssemblyRoom, ZoneCeilingAssemblySpec } from "./zone-ceiling-assembly";
 export type { SpaceRejoinEffect, SpaceRejoinList, SpaceRejoinReference, SpaceRejoinReview, SpaceRejoinSnapshot, SpaceRejoinSpec } from "./space-rejoin-review";
 export * from "./kit-documents";
+export type {
+  AsBuiltChangeCategory,
+  AsBuiltDifferencesCounts,
+  AsBuiltDifferencesReport,
+  AsBuiltDifferencesResult,
+  AsBuiltDifferencesSpec,
+  AsBuiltDimensionChange,
+  AsBuiltElementDifference,
+  AsBuiltMovement,
+  AsBuiltReason,
+  AsBuiltReasonKind,
+  AsBuiltResize,
+  AsBuiltRetype,
+  FeedbackLogEntry,
+  FeedbackLogRecordKind,
+  FeedbackLogReport,
+  FeedbackLogScheduleBlock,
+  FeedbackLogScheduleResult,
+  FeedbackLogScheduleSpec,
+} from "./kit-as-built";
 export type { BodySpot, Model3dTarget, ModelPoint3 } from "./view3d-targets";
 export type { DesignOptionBrief, DesignOptionEvidence } from "@permitzip/bim-kernel";
 export * from "./kit-markups";
@@ -100,7 +184,8 @@ export * from "./kit-checks";
 export * from "./kit-starters";
 export type { CompareRegistersSpec, RegisterCell, RegisterComparison, RegisterDifference, RegisterRow, RegisterSide } from "@permitzip/bim-kernel";
 export type { SubmittalBillLine, SubmittalCoverDisagreement, SubmittalCoverLine, SubmittalLineNeed, SubmittalLineRating, SubmittalLineRatingResult, SubmittalLineReview, SubmittalLineReviewInput, SubmittalLineReviewRow, SubmittalSelectionNotInBill } from "@permitzip/bim-kernel";
-export type { SubmittalChangeEffect, SubmittalDocumentDates, SubmittalDocumentDelta, SubmittalDocumentReading, SubmittalDocumentStatus, SubmittalLineChange, SubmittalLineDelta, SubmittalLineFieldChange, SubmittalLineStanding, SubmittalRevisionCompareInput, SubmittalRevisionComparison, SubmittalRevisionSide } from "@permitzip/bim-kernel";
+export type { SubmittalChangeEffect, SubmittalDocumentDates, SubmittalDocumentDelta, SubmittalDocumentReading, SubmittalDocumentStatus, SubmittalDocumentValidityTransition, SubmittalLineChange, SubmittalLineDelta, SubmittalLineFieldChange, SubmittalLineStanding, SubmittalRevisionCompareInput, SubmittalRevisionComparison, SubmittalRevisionSide } from "@permitzip/bim-kernel";
+export type { SubmittalIdenticalPageGroup, SubmittalPageChange, SubmittalPageComparison, SubmittalPageDelta, SubmittalPageIndex, SubmittalPageLocation, SubmittalPagePin, SubmittalPageRole, SubmittalPinnedPage, SubmittalRevisionIdenticalPageGroup, SubmittalRevisionPageLocation } from "@permitzip/bim-kernel";
 export type { SubmittalCoverage, SubmittalCoverageEntry, SubmittalCoverageNaming, SubmittalCoverageRef, SubmittalCoverageScope, SubmittalDroppedItem, SubmittalNotInDesign, SubmittalNotReviewed, SubmittalResubmittalToCheck } from "@permitzip/bim-kernel";
 export * from "./landed";
 export { BUILDING_CODE_RULE_IDS, evaluateBuildingCode, type BuildingCodeReport, type BuildingCodeRuleState, type BuildingCodeSpec } from "./kit-building-code";
@@ -136,22 +221,63 @@ export type { ServicePenetrationHost, ServicePenetrationHostKind, ServicePenetra
 export type { RoomProgramBriefColumns, RoomProgramBriefRow, RoomProgramBriefRowStatus, RoomProgramBriefSource, RoomProgramComparison, RoomProgramNotCheckedReason, RoomProgramRow, RoomProgramScheduleSpec, RoomProgramSpaceEvidence, RoomProgramSpec, RoomProgramTableSpec, RoomProgramTarget, RoomProgramUse, SpaceAdjacencyAccess, SpaceAdjacencyHop, SpaceAdjacencyOptions, SpaceAdjacencyPair, SpaceAdjacencyRelation, SpaceAdjacencyReport, SpaceAdjacencyResult, SpaceAdjacencyVia } from "./kit-room-program";
 export type { FurnitureListLineSpec, FurnitureListResult, FurnitureListRow, FurnitureListSpec } from "./kit-furniture-list";
 export type { SunContextSpec, SunHoursPlace, SunHoursResult, SunHoursSpec, SunNeighborSpec, SunPlaceOptions } from "./kit-sun-hours";
-export type { FfeField, FfeProcurementField, FfeScheduleResult, FfeScheduleRow, FfeScheduleSpec, FfeSourceStatus, FfeValuesSpec } from "./kit-ffe";
-export type { CompareOptionsSpec, PlaceOptionComparisonSpec, DesignOptionComparison, DesignOptionCost, DesignOptionEnergy, DesignOptionMetric, DesignOptionNotCompared, DesignOptionRow } from "./kit-design-options";
-export type { DesignValueSpec, PlaceDesignValueSpec, DesignValueColumn, DesignValueDecisionInput, DesignValueEnergy, DesignValueEnergyCost, DesignValueEnergyPrice, DesignValueFirstCost, DesignValueLedger, DesignValueNotCompared, DesignValuePayback, DesignValueRecord, DesignValueRow, DesignValueTotal } from "./kit-design-value";
-export type { CompareMeasuredSpec, PlaceMeasuredEnergySpec, MeasuredEnergyAnnual, MeasuredEnergyComparison, MeasuredEnergyFuel, MeasuredEnergyMeter, MeasuredEnergyMonth, MeasuredEnergySkipped, MeasuredEnergySource, MeasuredEnergyUnit, MeasuredEnergyWithheld, MeasuredReading, MeasuredSeries, PredictedFuelSeries, PredictedRun, ReadingSource } from "./kit-measured-energy";
+export type {
+  FfeField,
+  FfeFinishLegendEntryResult,
+  FfeFinishLegendMissingItem,
+  FfeFinishLegendResult,
+  FfeFinishLegendSpec,
+  FfeFinishLegendWarningKind,
+  FfeFinishLegendWarningResult,
+  FfeProcurementField,
+  FfeScheduleResult,
+  FfeScheduleRow,
+  FfeScheduleSpec,
+  FfeScheduleViewSpec,
+  FfeSourceKind,
+  FfeSourceStatus,
+  FfeValuesSpec,
+} from "./kit-ffe";
+export type {
+  CompareOptionsSpec,
+  PlaceOptionComparisonSpec,
+  DesignOptionCarbon,
+  DesignOptionCarbonCoverage,
+  DesignOptionCarbonCoverageStatus,
+  DesignOptionCarbonFactor,
+  DesignOptionCarbonInput,
+  DesignOptionCarbonLine,
+  DesignOptionCarbonSource,
+  DesignOptionComparison,
+  DesignOptionCost,
+  DesignOptionEnergy,
+  DesignOptionMaintenance,
+  DesignOptionMaintenanceCost,
+  DesignOptionMaintenanceCoverage,
+  DesignOptionMaintenanceCoverageStatus,
+  DesignOptionMaintenanceInput,
+  DesignOptionMaintenanceMode,
+  DesignOptionMaintenanceRate,
+  DesignOptionMetric,
+  DesignOptionNotCompared,
+  DesignOptionRow,
+} from "./kit-design-options";
+export type { DesignValueSpec, PlaceDesignValueSpec, DesignValueCarbon, DesignValueCarbonInput, DesignValueColumn, DesignValueDecisionInput, DesignValueEnergy, DesignValueEnergyCost, DesignValueEnergyPrice, DesignValueFirstCost, DesignValueLedger, DesignValueMaintenanceCost, DesignValueNotCompared, DesignValuePayback, DesignValueRecord, DesignValueRow, DesignValueTotal, EmbodiedCarbonCoverage, EmbodiedCarbonFactor, EmbodiedCarbonFactorRef, EmbodiedCarbonSource, EmbodiedCarbonUnfactored, MaintenanceCostRate, MaintenanceCostSource } from "./kit-design-value";
+export type { CompareMeasuredSpec, DegreeDayUnit, MeasuredEnergyAnnual, MeasuredEnergyComparison, MeasuredEnergyFuel, MeasuredEnergyMeter, MeasuredEnergyMeterBreakdown, MeasuredEnergyMeterMonthBreakdown, MeasuredEnergyMonth, MeasuredEnergyRecord, MeasuredEnergyRecordRef, MeasuredEnergyRevisionEntry, MeasuredEnergySharedMeter, MeasuredEnergySkipped, MeasuredEnergySource, MeasuredEnergySystemBreakdown, MeasuredEnergySystemLinkSource, MeasuredEnergySystemMonthBreakdown, MeasuredEnergySystemRef, MeasuredEnergyUnit, MeasuredEnergyUnlinkedMeter, MeasuredEnergyWeatherNormalization, MeasuredEnergyWithheld, MeasuredReading, MeasuredSeries, PlaceMeasuredEnergySpec, PredictedFuelSeries, PredictedRun, ReadingSource, SaveMeasuredSeriesSpec, SavedMeasuredSeriesResult, WeatherNormalizationFuelConfig, WeatherNormalizationInput, WeatherNormalizationMode, WeatherNormalizationTarget, WeatherNormalizedAnnual, WeatherNormalizedMonth } from "./kit-measured-energy";
 export * from "./kit-schedule";
-export type { MakeSpoolsOptions, ProposeSpoolsOptions, ProposedSplit, ProposedSpool, SplitRunOptions, SpoolCutRule, SpoolFitting, SpoolJoint, SpoolPiece, SpoolProblem, SpoolProposal, SpoolSheets, SpoolSheetsSpec, SpoolTakeoff, SpoolTakeoffOptions, SpoolTakeoutEntry, SpoolTakeoutEntryInput, SpoolTakeoutTable, SpoolTakeoutTableInput } from "./kit-spools";
-export type { BillBasis, BillLeadTime, BillOfMaterials, BillOfMaterialsProblem, BillOfMaterialsReadOptions, BillOfMaterialsRow, BillOfMaterialsRunRow, BillRunSize, BillRunSubmittal, BillSubmittal, LeadTimeInput, RunBillOfMaterialsScheduleOptions, RunProductInput, LongLeadTimeline, LongLeadTimelineReadOptions, LongLeadTimelineRow, LongLeadUndated } from "./kit-bill-of-materials";
-export type { DesignMetrics, DesignMetricsChange, DesignMetricsCost, DesignMetricsCostInput, DesignMetricsCostUseLine, DesignMetricsLevelLine, DesignMetricsListed, DesignMetricsRates, DesignMetricsRead, DesignMetricsReadOptions, DesignMetricsUnpriced, DesignMetricsUseLine } from "./kit-design-metrics";
+export type { MakeSpoolsOptions, ProposeSpoolsOptions, ProposedSplit, ProposedSpool, SplitRunOptions, SpoolCutRule, SpoolDomain, SpoolFitting, SpoolInstallSequenceInput, SpoolInstallSequenceSpec, SpoolJoint, SpoolPiece, SpoolProblem, SpoolProposal, SpoolSheets, SpoolSheetsSpec, SpoolTakeoff, SpoolTakeoffOptions, SpoolTakeoutEntry, SpoolTakeoutEntryInput, SpoolTakeoutTable, SpoolTakeoutTableInput } from "./kit-spools";
+export type { BillBasis, BillLeadTime, BillOfMaterials, BillOfMaterialsProblem, BillOfMaterialsReadOptions, BillOfMaterialsRow, BillOfMaterialsRunRow, BillRunSize, BillRunSubmittal, BillSubmittal, LeadTimeInput, ProductSelectionInput, ProductSelectionState, RunBillOfMaterialsScheduleOptions, RunProductInput, LongLeadTimeline, LongLeadTimelineReadOptions, LongLeadTimelineRow, LongLeadUndated } from "./kit-bill-of-materials";
+export type { CarbonDeclaredUnit, CarbonFactor, CarbonFactorSourceDef, CarbonModule, DesignMetrics, DesignMetricsCarbon, DesignMetricsCarbonMaterialLine, DesignMetricsCarbonUncovered, DesignMetricsChange, DesignMetricsCost, DesignMetricsCostInput, DesignMetricsCostUseLine, DesignMetricsEnergy, DesignMetricsEnergyValue, DesignMetricsLevelLine, DesignMetricsListed, DesignMetricsRates, DesignMetricsRead, DesignMetricsReadOptions, DesignMetricsUnpriced, DesignMetricsUseLine } from "./kit-design-metrics";
 export type { RecordSetCheck, RecordSetCheckInput, RecordSetManifest, RecordSetPlan, RecordSetPlanOptions, RecordSetVerifyInput } from "./kit-record-set";
 export type { AssetBasis, AssetCareInput, AssetHandoverCell, AssetHandoverSheet, AssetHandoverWorkbook, AssetRegister, AssetRegisterField, AssetRegisterProblem, AssetRegisterReadOptions, AssetRegisterRow, AssetFeedStep, AssetSpace, AssetSystem, AssetValue, MaintenanceTask } from "./kit-asset-register";
-export type { Checklist, ChecklistElement, ChecklistFilter, ChecklistProblem, ChecklistRow, ChecklistScheduleInput, ChecklistTemplate, ShownOnSheet } from "./kit-checklists";
+export type { Checklist, ChecklistElement, ChecklistFilter, ChecklistLevelRollup, ChecklistLevelStageRollup, ChecklistProblem, ChecklistRollup, ChecklistRollupBlock, ChecklistRollupBlockSpec, ChecklistRollupCounts, ChecklistRollupOptions, ChecklistRow, ChecklistScheduleInput, ChecklistStageRollup, ChecklistTemplate, ShownOnSheet } from "./kit-checklists";
 export type { CommissioningApplies, CommissioningChecklist, CommissioningChecklistBlock, CommissioningChecklistBlockSpec, CommissioningChecklistProblem, CommissioningChecklistReadOptions, CommissioningChecklistRow, CommissioningCondition, CommissioningSkippedStep, CommissioningStep, CommissioningTarget, CommissioningTargetStatus, CommissioningTargetValue, CommissioningTemplate } from "./kit-commissioning";
 export type { CreateSafetyZoneSpec, CreatedSafetyZone, MarkSafetyZoneSpec, SafetyZone, SafetyZoneCircleSpec, SafetyZonePeriod, SafetyZoneSeries, SafetyZoneSeriesSpec, SafetyZoneSet, SafetyZonesSpec } from "./kit-site-zones";
-export type { InstallFilterClass, InstallFilterGroup, InstallProgress, InstallProgressProblem, InstallStatusFilter, InstallQuantity, InstallStatus, InstallStatusRead, InstallStatusRow, ProgressBlock, ScheduleProgressOptions, SetInstallStatusSpec, StageInstallProgress } from "./kit-install-status";
-export type { InstallPartLine, InstallSequence, InstallSequenceInput, InstallSequenceSpec, InstallSheetResult, InstallSheetSpec, InstallStep, InstallStepInput, InstallUnreadable } from "./kit-install-sheet";
-export type { MetricDefinition, MetricReadId, MetricSet, MetricValue, MetricsPackage, MetricsPackageSpec } from "./kit-metrics-package";
+export { INSTALL_STATUS_HATCHES } from "./kit-install-status";
+export type { InstallFilterClass, InstallFilterGroup, InstallProgress, InstallProgressProblem, InstallStatusFilter, InstallStatusHatchSpec, InstallStatusViewMode, InstallQuantity, InstallStatus, InstallStatusRead, InstallStatusRow, ProgressBlock, ScheduleProgressOptions, SetInstallStatusSpec, StageInstallProgress, ViewInstallStatusFilter } from "./kit-install-status";
+export type { EarnedValueOptions, EarnedValueReport, EarnedValueTotals, StageEarnedValue } from "./kit-cost";
+export type { InstallCheckpointProblem, InstallCheckpointStatus, InstallOrderEdge, InstallOrderEdgeReason, InstallPartLine, InstallSequence, InstallSequenceAmbiguity, InstallSequenceInput, InstallSequenceProposal, InstallSequenceSpec, InstallSheetResult, InstallSheetSpec, InstallStep, InstallStepCheckpoint, InstallStepCheckpointInput, InstallStepInput, InstallUnreadable, ProposeInstallSequenceInput, ProposeInstallSequenceSpec, ProposedInstallStep, ProposedInstallStepRole } from "./kit-install-sheet";
+export type { DesignValueMetricsExportSpec, MetricDefinition, MetricReadId, MetricSet, MetricValue, MetricsPackage, MetricsPackageSection, MetricsPackageSpec, MetricsSectionRequest } from "./kit-metrics-package";
 export * from "./kit-electrical";
 export * from "./kit-fire-alarm";
 export * from "./kit-plumbing";
@@ -198,7 +324,27 @@ export * from "./kit-thermal";
 export * from "./kit-use";
 export * from "./kit-civil";
 export type { CivilPlantList, CivilPlantListSpec } from "./civil-plant-list";
-export type { CivilEdgeRole, CivilSetbackControl, CivilZoningEnvelope, CivilZoningEnvelopeSpec } from "./civil-zoning-envelope";
+export type {
+  CivilCoverageControl,
+  CivilEdgeRole,
+  CivilHeightBasis,
+  CivilHeightCapControl,
+  CivilRatioControl,
+  CivilSetbackControl,
+  CivilZoningCheck,
+  CivilZoningCheckBuildingSummary,
+  CivilZoningCheckControlRow,
+  CivilZoningCheckResultCode,
+  CivilZoningCheckSpec,
+  CivilZoningControlStatus,
+  CivilZoningControlSummary,
+  CivilZoningEncroachment,
+  CivilZoningEnvelope,
+  CivilZoningEnvelope3D,
+  CivilZoningEnvelopePoint3,
+  CivilZoningEnvelopeSpec,
+  CivilZoningLotArea,
+} from "./civil-zoning-envelope";
 export type { CivilCadastralParcel, CivilCadastralParcels, CivilCadastralParcelSpec, CivilCadastralParcelsSpec } from "./civil-parcel-file";
 export type { CompareMassingSpec, MassingComparison, MassingComparisonRow, MassingBandSpec, MassingEnvelopeSpec, MassingFit, MassingFitBreachRead, MassingFitSpec, StackFloorsSpec, StackedOption } from "./kit-massing";
 export type { PoolFeatureKind, PoolFeatureSpec, PoolPartUse, PoolReport, PoolReportSpec, PoolSpec } from "./kit-pools";
@@ -235,6 +381,44 @@ export * from "./standard-notes";
 export type { HandoffSnapshot, HandoffSourcePin, HandoffSourceReceipt, HandoffValue } from "./handoff-evidence";
 
 export type { NativeSubsystemAssembly, NativeSubsystemAssemblyReceipt } from "@permitzip/bim-kernel";
+export {
+  matchOntologyAliases,
+  ONTOLOGY_GRAPH_FORMAT,
+  ONTOLOGY_SCHEMA_VERSION,
+  ontologySchemaTable,
+  parseOntologyGraphExport,
+  type ChangeImpactSpec,
+  type OntologyGraphSpec,
+} from "./kit-ontology";
+export type {
+  KnownOntologyNodeType,
+  KnownOntologyPredicate,
+  OntologyAliasMatch,
+  OntologyChangeImpactSummary,
+  OntologyCoverage,
+  OntologyDerivedRuleDef,
+  OntologyDirection,
+  OntologyEdge,
+  OntologyEdgeProvenance,
+  OntologyEvidenceRef,
+  OntologyExternalMapping,
+  OntologyGraphExport,
+  OntologyImpactItem,
+  OntologyMappingFidelity,
+  OntologyMissingLink,
+  OntologyNode,
+  OntologyNodeType,
+  OntologyNodeTypeDef,
+  OntologyPath,
+  OntologyPathStep,
+  OntologyPredicate,
+  OntologyPredicateDef,
+  OntologyQuantity,
+  OntologySchemaTable,
+  OntologyTruncation,
+  OntologyUnsupportedItem,
+  ParseOntologyExportResult,
+} from "@permitzip/bim-kernel";
 export { stairArrivalDependencies } from "./stair-reads";
 
 // Every ctx-first namespace function says so when a script leaves ctx out (kit-ctx.ts).

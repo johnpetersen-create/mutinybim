@@ -48,7 +48,7 @@ it("reviews the file without writing, and compares it with the parcel already dr
   expect(result.steps).toBe(0);
   const review = result.report?.[0]?.value as { vertices: number; areaM2: number; perimeterM: number; comparison: unknown; proposedZone: unknown; model: { x: number; y: number }[] };
   expect(review.areaM2).toBeCloseTo(6000 * (FTUS / 1000) ** 2, 2);
-  expect(review).toMatchObject({ vertices: 4, perimeterM: 97.536, comparison: { zoneId: "drawn", toleranceMm: 5, maxGapMm: 4, class: "within_tolerance" }, proposedZone: null });
+  expect(review).toMatchObject({ vertices: 4, perimeterM: 97.536, comparison: { zoneId: "drawn", toleranceMm: 5, maxGapMm: 4, maxEdgeGapMm: 4, class: "within_tolerance" }, proposedZone: null });
   review.model.forEach((p, i) => expect(p.x).toBeCloseTo(CORNERS[i]!.x, 2));
 });
 
@@ -98,4 +98,22 @@ it("places the exact file that passed the digest check even if the caller change
   const features = [...Object.values(PROTOCOL_FEATURES), ZONE_BOUNDS_FEATURE];
   const out = await runScript(script, { slice: { ...sliceModel(build(), script.manifest.reads), features }, values: {}, scriptHash: "immutable" });
   expect(out).toMatchObject({ steps: 1, report: [{ value: ["original.wkt", expect.closeTo(CORNERS[1]!.x, 2), "Parcel from original.wkt"] }] });
+});
+
+it("catches mid-edge boundary divergence via maxEdgeGapMm even when every corner matches the existing zone", async () => {
+  // Five shared corners in feet: survey polygon puts the V-notch on the north edge, drawn zone on the south edge.
+  const ptsFt = [[0, 0], [100, 0], [100, 60], [50, 30], [0, 60]] as const;
+  const topNotchWkt = `POLYGON ((${[...ptsFt, ptsFt[0]].map(([e, n]) => `${BASE_E + e} ${BASE_N + n}`).join(", ")}))`;
+  const bottomNotchOutline = [ptsFt[0], ptsFt[3], ptsFt[1], ptsFt[2], ptsFt[4]].map(([e, n]) => ({ x: e * FTUS, y: n * FTUS }));
+  const drawnNotch: Command = {
+    type: "create_zone", zoneId: "drawn-notch", name: "Drawn notch", purpose: "civil.parcel",
+    outline: { levelId: "site-level", outline: bottomNotchOutline },
+  };
+  const result = await run(build([drawnNotch]), { text: topNotchWkt, compareZoneId: "drawn-notch", tolerance: units.mm(10) });
+  if (result.kind !== "edits") throw new Error("expected edits");
+  const review = result.report?.[0]?.value as { comparison: { maxGapMm: number; maxEdgeGapMm: number; class: string } };
+  const expectedMm = ((50 * FTUS) * (30 * FTUS)) / Math.hypot(50 * FTUS, 30 * FTUS);
+  expect(review.comparison.maxGapMm).toBeCloseTo(0, 1);
+  expect(review.comparison.maxEdgeGapMm).toBeCloseTo(expectedMm, 1);
+  expect(review.comparison.class).toBe("outside_tolerance");
 });

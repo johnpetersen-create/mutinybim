@@ -15,6 +15,7 @@ import {
   boxTurnedTo,
   camera3dSchema,
   walkCourseSchema,
+  walkPhotoSchema,
   cameraLookingFrom,
   cropBox3dSchema,
   LOOK_FROM,
@@ -29,6 +30,7 @@ import {
   type CropBox3d,
   type View3dCamera,
 } from "../view3d";
+import { walkPhotoCamera } from "../walk/photo-camera";
 import { walkProfileSchema } from "../walk/body";
 import { workingAngleFromEdge, workingAngleOf } from "../work-frame";
 import { ELEMENT_ID_MAX_LENGTH } from "../ids";
@@ -55,6 +57,7 @@ export const view3dCommandSchemas = [
     camera: camera3dSchema.optional(),
     walkProfile: walkProfileSchema.optional(),
     walkCourse: walkCourseSchema.optional(),
+    walkPhoto: walkPhotoSchema.optional(),
     /**
      * Without `camera`: look at the view's own crop box (as fitted here) from
      * this side, so the camera frames exactly what the box keeps. A caller that
@@ -191,6 +194,9 @@ export function executeView3dCommand(ctx: View3dContext, command: View3dCommand)
       }
       if (command.cropBox && command.fit) fail("Send a crop box or ask to fit it, not both.", [command.viewId]);
       if (command.camera && (command.lookFrom || command.fovDeg !== undefined)) fail("Send a camera or say where to look from, not both.", [command.viewId]);
+      if (command.walkPhoto && (command.camera || command.lookFrom || command.fovDeg !== undefined || command.projection === "orthographic" || command.workingFor)) {
+        fail("A walk photo uses its own perspective camera and a shared view.", [command.viewId]);
+      }
       const unread = walkerWriteRefusal(command, undefined, peerReads);
       if (unread) fail(unread, [command.viewId]);
       if (hidesLinkedElements(command.references) && !peerReads(VIEW_LINKED_HIDDEN_ELEMENTS_FEATURE)) fail(LINKED_HIDDEN_ELEMENTS_UNREAD, [command.viewId]);
@@ -199,11 +205,14 @@ export function executeView3dCommand(ctx: View3dContext, command: View3dCommand)
         : command.fit
           ? fittedBox(model, "selection", command.fit.elementIds, command.fit.region, undefined, command.viewId, 0)
           : boxAroundAabb(command.extent ?? modelAabb(model), workingAngleOf(model));
+      const photoCamera = command.walkPhoto && camera3dSchema.safeParse(walkPhotoCamera(command.walkPhoto.pose));
+      if (photoCamera && !photoCamera.success) fail("This walk photo is outside the camera limits.", [command.viewId]);
       const props: ViewProps = {
         scale: DEFAULT_PLAN_SCALE,
         detailLevel: "medium",
         cropBox3d: box,
-        camera3d: command.camera ? roundCamera(command.camera) : aimedCamera(box, command.lookFrom, command.fovDeg),
+        ...(command.walkPhoto ? { walkPhoto: command.walkPhoto, projection: "perspective" as const } : {}),
+        camera3d: photoCamera ? photoCamera.data : command.camera ? roundCamera(command.camera) : aimedCamera(box, command.lookFrom, command.fovDeg),
         ...(command.walkCourse ? { walkCourse: command.walkCourse } : {}),
         ...(command.walkProfile ? { walkProfile: command.walkProfile } : {}),
         ...(command.projection ? { projection: command.projection } : {}),

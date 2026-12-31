@@ -19,6 +19,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`rendering.setFaceMaterials`](#renderingsetfacematerials): Assigns per-face PBR materials (exterior/interior wall faces, top/bottom slab faces, primary finish, glass, and exteriorSide) on one or more elements. `glazing` is the glass of a window, a glazed door or a storefront, or of a window, door or wall type: a material of category `glazing` from the add-ons or `rendering.defineMaterial`, drawn in 3D and stills.
 - [`rendering.attachVisualAsset`](#renderingattachvisualasset): Attaches a validated glTF/GLB (including Draco/KTX2 compressed) visualAsset mesh to an existing part_type while keeping its parametric fallback geometry, connectors, and params intact.
 - [`rendering.realisticView`](#renderingrealisticview): Creates a saved perspective 3D view with `visualStyle: "realistic"`, exact eye/target camera coordinates, and optional persisted lighting/atmosphere (lightingPreset, localTimeHours, dayOfYear, exposureOffset, or full ViewAtmosphere).
+- [`rendering.meetingLink`](#renderingmeetinglink): Generate or revoke a Mutiny Meet project booking link on hosted Main.
 - [`rendering.showcaseRelease`](#renderingshowcaserelease): On hosted Main, the owner can inspect status, save a private snapshot, publish or unpublish it.
 - [`rendering.showcaseSnapshot`](#renderingshowcasesnapshot): Prepare the read-only walk for a showcase release from the whole working model.
 - [`rendering.walkStart`](#renderingwalkstart): Preview where Walk starts and which way it faces in the whole building.
@@ -663,6 +664,34 @@ export default defineScript({
       exposureOffset: 0.1,
     });
     ctx.report("Created realistic view", { viewId });
+  },
+});
+```
+
+</details>
+
+## rendering.meetingLink
+
+Generate or revoke a Mutiny Meet project booking link on hosted Main. Connect Google Calendar in Meet settings first. Supply a fresh requestId UUID, title, optional organization UUID and duration in minutes. Optionally pass presentation {model: none, wireframe or tour, album: staged project album UUID}. Use preview false for pictures alone (none). Set preview true for either 3D mode. Both share the entire current guest projection and future changes. The gallery can precede either mode. The owner approves each action. Save the returned address immediately. Revoke by id. See meeting-link.
+
+```ts
+meetingLink(ctx: ScriptContext, request: Extract<ShowcaseRequest, { action: "meetingLink" | "revokeMeetingLink" }>): void
+```
+
+Topics: meeting link, scheduling, booking, Mutiny Meet, Google Calendar, RFP, meeting preview, appointment, availability, revoke meeting link
+
+Search phrases: generate meeting link, schedule project meeting, book a meeting, booking link, meeting links, calendar invitation, live 3D preview, revoke meeting link, wireframe meeting link, RFP image carousel
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    rendering.meetingLink(ctx, {action:"meetingLink", requestId:"7ef38c44-d75e-48a1-b845-e41e931ef970", title:"Project review", preview:true});
   },
 });
 ```

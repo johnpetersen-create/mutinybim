@@ -558,6 +558,7 @@ export function meetPage(config: WebConfig, user: UserRow, rows: readonly MeetRo
   return page(
     <>
       <PageTitle lede="Walk a project together and talk while you do. Pick one to go straight in.">Meet</PageTitle>
+      <div><Button asChild variant="outline"><a href="/meet/settings">Meeting settings and links</a></Button></div>
       {rows.length === 0 ? (
         <ModelEmpty title="No projects yet">
           <a href="/models">Make a model</a> or ask someone to share theirs, then meet in it.
@@ -572,6 +573,7 @@ export function meetPage(config: WebConfig, user: UserRow, rows: readonly MeetRo
                   {row.owner && `${row.owner}'s · `}changed {formatWhen(row.changed)}
                 </span>
               </div>
+              {!row.owner && <Button asChild variant="outline" size="sm"><a href={`/meet/link?model=${encodeURIComponent(row.id)}`}>Generate meeting link</a></Button>}
               {row.meetings.map((m) => (
                 <Button key={m.modelId} asChild size="sm">
                   <a href={meetHref(row, m.modelId)}>
@@ -1264,7 +1266,14 @@ export function sharePage(config: WebConfig, user: UserRow, model: ModelRow, sha
           </ul> : <p className="text-(--mutiny-muted)">No invitations waiting.</p>}
         </CardContent>
       </Card>
-      {options.audience ? <WhoCanOpenCard audience={options.audience} /> : null}
+      {options.audience ? (
+        <WhoCanOpenCard
+          audience={options.audience}
+          modelId={model.id}
+          modelName={model.name}
+          pendingTransferRecipientId={options.offer?.recipient_id ?? null}
+        />
+      ) : null}
       </>}
       <Card>
         <CardHeader>
@@ -1408,6 +1417,7 @@ export function settingsPage(
   return page(
     <>
       <PageTitle>Settings</PageTitle>
+      <Button asChild variant="outline"><a href="/meet/settings">Meeting hours and Google Calendar</a></Button>
       <Card>
         <CardHeader>
           <CardTitle>Your account</CardTitle>
@@ -1559,7 +1569,7 @@ export function settingsPage(
         <CardHeader>
           <CardTitle>Your AI</CardTitle>
           <CardDescription>
-            This app pays for no AI. Paste a key from your own AI provider and the <strong>Ask AI</strong> button in the editor uses it. The key is kept <strong>only in this browser</strong>: never sent to this server, never saved in your account, never in our logs. Your browser sends your questions straight to the provider, and the provider bills you.
+            This app pays for no AI. Paste a key from your own AI provider and <strong>Ask AI</strong> in the model menu uses it. The key is kept <strong>only in this browser</strong>: never sent to this server, never saved in your account, never in our logs. Your browser sends your questions straight to the provider, and the provider bills you.
           </CardDescription>
         </CardHeader>
         <div id="ai-settings" className="group flex flex-col gap-3" data-state="loading">

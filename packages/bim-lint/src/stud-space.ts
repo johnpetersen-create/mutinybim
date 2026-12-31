@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { fineLengthText, hostState, hostVoidsOf, isStudSpaceLayer, layerBandsMm, lengthText, lineJoinsOf, materialIn, organizationOf, phasesCoexist, sizeWidth, wallBodyProfile, wallCutsOf, wallRecessOf, wallSpan, type BimElement, type LayerBand, type ModelState, type PortRef, type RunSize, type UnitSystem } from "@permitzip/bim-kernel";
+import { fineLengthText, hostState, hostVoidsOf, isStudSpaceLayer, isWallEndSide, layerBandsMm, lengthText, lineJoinsOf, materialIn, organizationOf, phasesCoexist, sizeWidth, wallBodyProfile, wallCutsOf, wallRecessOf, wallSpan, type BimElement, type LayerBand, type ModelState, type PortRef, type RunSize, type UnitSystem } from "@permitzip/bim-kernel";
 import type { Aabb, Convex } from "./geometry/convex";
 import { middleBase, voidBase, voidBox } from "./geometry/wall-cuts";
 import { clashSize, convexHull2, wallHeightsAt } from "./shapes";
@@ -264,6 +264,7 @@ export function fitInStudSpace(model: ModelState, el: BimElement, pieces: readon
 
   let mount: 1 | -1 | 0 = 0;
   if (el.kind === "part" && el.host?.kind === "wall_face" && el.host.elementId === wall.id) {
+    if (isWallEndSide(el.host.side)) return null;
     const type = model.elements[el.typeId];
     if (type?.kind !== "part_type" || (!pastPocket && wallRecessOf(type.definition)) || hostState(model, el).status !== "seated") return null;
     mount = el.host.side;

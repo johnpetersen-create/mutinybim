@@ -10,6 +10,7 @@ import {
   hazenWilliamsCFor,
   utilityManningNFor,
 } from "./utility-catalog";
+import { FIRE_FLOW_REFERENCES } from "./reference-cases";
 
 /**
  * Site utility engineering calculations (Issue #317):
@@ -301,6 +302,7 @@ export const FIRE_FLOW_CALC = defineCalc({
   needsModel: false,
   input: fireFlowInput,
   example: FIRE_FLOW_EXAMPLE,
+  references: FIRE_FLOW_REFERENCES,
   run: (input) => runFireFlowCalc(input),
 });
 

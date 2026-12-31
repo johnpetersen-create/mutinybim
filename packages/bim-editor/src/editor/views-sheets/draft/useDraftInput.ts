@@ -262,7 +262,8 @@ export function useDraftInput(ctx: DraftInputContext): DraftInput {
         dragStartRef.current = null
         commitShape(shapeTool === 'region' ? curClicks : next)
       } else {
-        dragStartRef.current = (shapeTool === 'line' || shapeTool === 'rect') && next.length === 1 ? c.at : null
+        // Snapping changes the first point, but only pointer travel counts as a drag.
+        dragStartRef.current = (shapeTool === 'line' || shapeTool === 'rect') && next.length === 1 ? raw : null
         setClicks(next)
       }
     },

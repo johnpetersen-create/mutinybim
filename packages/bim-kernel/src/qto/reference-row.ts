@@ -11,10 +11,17 @@ export function referenceHandoffRow(u: DrawingUnderlay, r: ReferenceMeasurement,
     source: { provider: r.source.provider, ref: r.source.ref, page: r.source.page, name: r.source.name, digest: r.source.sourceDigest },
     calibration: {
       sourceOrigin: r.calibration.sourceOrigin, modelOrigin: r.calibration.modelOrigin,
-      mmPerUnit: r.calibration.mmPerUnit, rotationDeg: r.calibration.rotationDeg, method: r.calibration.method,
+      mmPerUnit: r.calibration.mmPerUnit,
+      ...(r.calibration.mmPerUnitY !== undefined ? { mmPerUnitY: r.calibration.mmPerUnitY } : {}),
+      rotationDeg: r.calibration.rotationDeg, method: r.calibration.method,
     },
     // A measurement taken inside a named region was measured at the region's scale, not the page's.
-    ...(r.region ? { region: { id: r.region.id, name: r.region.name, rect: r.region.rect, mmPerUnit: r.region.mmPerUnit } } : {}),
+    ...(r.region ? {
+      region: {
+        id: r.region.id, name: r.region.name, rect: r.region.rect, mmPerUnit: r.region.mmPerUnit,
+        ...(r.region.mmPerUnitY !== undefined ? { mmPerUnitY: r.region.mmPerUnitY } : {}),
+      },
+    } : {}),
     pageSize: r.pageSize,
     points: r.points,
     ...(r.otherOutlines ? { otherOutlines: r.otherOutlines } : {}),

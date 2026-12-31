@@ -18,18 +18,39 @@ can save without asking. Without an approver this client refuses core writes.
 
 from __future__ import annotations
 
+import base64
+from dataclasses import dataclass
+import hashlib
+import hmac
 import http.client
 import json
+import ntpath
+import os
 import queue
+import re
 import socket
+import stat
 import subprocess
+import tempfile
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
-from typing import Any, Callable, Dict, Iterable, Iterator, List, Mapping, Optional, Sequence, Union
+from typing import Any, Callable, Dict, Iterable, Iterator, List, Mapping, Optional, Sequence, Tuple, Union
 
-__all__ = ["CoreClient", "ToolError", "ProtocolError", "Approval", "ask_in_terminal", "tool_names", "CORE_TOOLS"]
+__all__ = [
+    "CoreClient",
+    "ToolError",
+    "ProtocolError",
+    "ExportError",
+    "SavedExport",
+    "Approval",
+    "ask_in_terminal",
+    "exported_files",
+    "tool_names",
+    "CORE_TOOLS",
+]
 
 PROTOCOL_VERSION = "2025-06-18"
 CLIENT_INFO = {"name": "mutinybim-python-client", "version": "0.1.0"}
@@ -56,6 +77,10 @@ class ProtocolError(Exception):
     """The server's answer was not what the protocol says, or the connection failed."""
 
 
+class ExportError(ProtocolError):
+    """An exported file could not be fetched, verified, or safely written."""
+
+
 class ToolError(Exception):
     """A tool answered with an error. `text` is the tool's own words."""
 
@@ -63,6 +88,37 @@ class ToolError(Exception):
         super().__init__(f"{tool}: {text}")
         self.tool = tool
         self.text = text
+
+
+@dataclass(frozen=True)
+class SavedExport:
+    """Metadata for one exported file saved to disk."""
+
+    path: str
+    size_bytes: int
+    sha384: str
+    digest_verified: bool
+    format: Optional[str] = None
+    file_name: Optional[str] = None
+    mime: Optional[str] = None
+    digest: str = ""
+
+    def __post_init__(self) -> None:
+        if not self.digest:
+            object.__setattr__(self, "digest", f"sha384:{self.sha384}")
+
+    def to_dict(self) -> Json:
+        """Plain dict representation, convenient for notebooks and JSON logs."""
+        return {
+            "path": self.path,
+            "size_bytes": self.size_bytes,
+            "sha384": self.sha384,
+            "digest": self.digest,
+            "digest_verified": self.digest_verified,
+            "format": self.format,
+            "file_name": self.file_name,
+            "mime": self.mime,
+        }
 
 
 class Approval:
@@ -575,6 +631,457 @@ class CoreClient:
     def validation_issues(self, **args: Any) -> Any:
         """`bim_validation_issues`: open validation issues with the elements involved."""
         return self.call("bim_validation_issues", args)
+
+    # Export helpers.
+
+    @staticmethod
+    def exported_files(result: Any) -> List[Json]:
+        """Extracts the structured `exported_files` list from a `run` or `apply` result."""
+        return exported_files(result)
+
+    def _is_local_server(self) -> bool:
+        if isinstance(self._transport, _StdioTransport):
+            return True
+        if isinstance(self._transport, _HttpTransport):
+            return _origin(self._transport.url)[1] in ("127.0.0.1", "localhost", "::1")
+        return False
+
+    def _download_export(self, url: str) -> bytes:
+        if self._closed:
+            raise ProtocolError("This session is closed.")
+        if not isinstance(self._transport, _HttpTransport):
+            raise ExportError("Cannot download an HTTP export URL on a stdio session without a trusted HTTP origin.")
+        target_origin = _origin(url)
+        server_origin = _origin(self._transport.url)
+        if target_origin != server_origin:
+            raise ExportError(
+                f"Refusing cross-origin export download URL {url!r}: origin does not match MCP endpoint {self._transport.url!r}."
+            )
+        req = urllib.request.Request(url, headers=dict(self._transport.headers), method="GET")
+        try:
+            with self._transport.opener.open(req, timeout=self._transport.timeout) as res:
+                return res.read()
+        except urllib.error.HTTPError as err:
+            body = err.read().decode("utf-8", "replace")
+            err.close()
+            if err.code in (301, 302, 303, 307, 308):
+                raise ExportError(f"Refusing redirect ({err.code}) while downloading export from {url}.") from None
+            raise ExportError(f"GET {url} answered {err.code}: {_error_text(body)}") from None
+        except (urllib.error.URLError, OSError, http.client.HTTPException) as err:
+            reason = err.reason if isinstance(err, urllib.error.URLError) else err
+            raise ExportError(f"Could not download export from {url}: {reason}") from None
+
+    def _read_export_bytes(self, entry: Mapping[str, Any], *, allow_local_path: Optional[bool]) -> bytes:
+        download_url = _first_str(entry, "download_url", "downloadUrl")
+        if download_url is not None:
+            return self._download_export(download_url)
+
+        for key in ("data_base64", "content_base64", "base64"):
+            if key in entry and entry[key] is not None:
+                return _decode_base64(entry[key], key)
+
+        for key in ("data", "content"):
+            if key in entry and entry[key] is not None:
+                value = entry[key]
+                if isinstance(value, (bytes, bytearray)):
+                    return bytes(value)
+                if isinstance(value, str):
+                    encoding = str(entry.get("encoding") or "").strip().lower()
+                    if encoding == "base64":
+                        return _decode_base64(value, key)
+                    if encoding and encoding not in ("utf-8", "utf8", "text"):
+                        raise ExportError(f"Unsupported inline export encoding: {encoding!r}")
+                    return value.encode("utf-8")
+                raise ExportError(f"Export field {key!r} must be bytes or str.")
+
+        if "text" in entry and entry["text"] is not None:
+            if not isinstance(entry["text"], str):
+                raise ExportError("Export field 'text' must be str.")
+            return entry["text"].encode("utf-8")
+
+        file_path = _first_str(entry, "file_path", "filePath")
+        if file_path is not None:
+            if self._closed:
+                raise ProtocolError("This session is closed.")
+            if allow_local_path is False:
+                raise ExportError("Refusing local file_path export because allow_local_path=False.")
+            if allow_local_path is None and not self._is_local_server():
+                raise ExportError(
+                    "Refusing server-supplied local file_path from a remote MCP server; "
+                    "pass allow_local_path=True only if the server shares this filesystem."
+                )
+            if not os.path.isabs(file_path):
+                raise ExportError(f"Refusing non-absolute server file_path: {file_path!r}")
+            try:
+                st = os.stat(file_path)
+                if not stat.S_ISREG(st.st_mode):
+                    raise ExportError(f"Refusing non-regular export file_path: {file_path!r}")
+                with open(file_path, "rb") as fh:
+                    return fh.read()
+            except ExportError:
+                raise
+            except OSError as err:
+                raise ExportError(f"Could not read local export file {file_path!r}: {err}") from None
+
+        raise ExportError("Export entry has no download_url, inline content, or file_path.")
+
+    def save_export(
+        self,
+        result: Mapping[str, Any],
+        destination: Union[str, os.PathLike[str]],
+        *,
+        format: Optional[str] = None,
+        file_name: Optional[str] = None,
+        index: Optional[int] = None,
+        overwrite: bool = False,
+        verify_digest: bool = True,
+        allow_local_path: Optional[bool] = None,
+    ) -> SavedExport:
+        """Saves one file from a script result's `exported_files` to `destination`.
+
+        `destination` may be a file path or an existing directory (or a path ending
+        with a separator); when saving into a directory, the server-supplied
+        `file_name` is strictly validated against path traversal.
+
+        When the result contains multiple exports, pass `format`, `file_name`, or
+        0-based `index` to disambiguate. By default (`verify_digest=True`), any
+        digest supplied by the server (`sha384:`, `sha512:`, or legacy `sha256:`)
+        is verified before anything is written; weak (`md5`/`sha1`) or mismatched
+        digests fail closed with `ExportError`.
+        """
+        entry = _select_export(result, format=format, file_name=file_name, index=index)
+        target_path, parent_dir = _resolve_target_path(destination, entry, treat_as_dir=False)
+        _preflight_destination(target_path, overwrite=overwrite)
+        data = self._read_export_bytes(entry, allow_local_path=allow_local_path)
+        actual_sha384, digest_verified = _verify_export_bytes(entry, data, verify_digest=verify_digest)
+        _write_atomic(target_path, parent_dir, data, overwrite=overwrite)
+        return SavedExport(
+            path=target_path,
+            size_bytes=len(data),
+            sha384=actual_sha384,
+            digest_verified=digest_verified,
+            format=_entry_format(entry),
+            file_name=_entry_file_name(entry),
+            mime=_entry_mime(entry),
+        )
+
+    def save_exports(
+        self,
+        result: Mapping[str, Any],
+        directory: Union[str, os.PathLike[str]],
+        *,
+        overwrite: bool = False,
+        verify_digest: bool = True,
+        allow_local_path: Optional[bool] = None,
+    ) -> List[SavedExport]:
+        """Saves every file in `exported_files(result)` into `directory`.
+
+        All filenames, collisions, downloads, and digests are validated before any
+        file is written so a failure leaves the target directory untouched.
+        """
+        entries = exported_files(result)
+        if not entries:
+            raise ValueError(_no_exports_message(result))
+
+        planned: List[Tuple[Json, str, str]] = []
+        seen_paths: Dict[str, str] = {}
+        for entry in entries:
+            target_path, parent_dir = _resolve_target_path(directory, entry, treat_as_dir=True)
+            key = os.path.normcase(target_path)
+            if key in seen_paths:
+                raise ExportError(f"Duplicate export file name in batch: {_entry_file_name(entry)!r}")
+            seen_paths[key] = target_path
+            _preflight_destination(target_path, overwrite=overwrite)
+            planned.append((entry, target_path, parent_dir))
+
+        verified: List[Tuple[Json, str, str, bytes, str, bool]] = []
+        for entry, target_path, parent_dir in planned:
+            data = self._read_export_bytes(entry, allow_local_path=allow_local_path)
+            actual_sha384, digest_verified = _verify_export_bytes(entry, data, verify_digest=verify_digest)
+            verified.append((entry, target_path, parent_dir, data, actual_sha384, digest_verified))
+
+        saved: List[SavedExport] = []
+        for entry, target_path, parent_dir, data, actual_sha384, digest_verified in verified:
+            _write_atomic(target_path, parent_dir, data, overwrite=overwrite)
+            saved.append(
+                SavedExport(
+                    path=target_path,
+                    size_bytes=len(data),
+                    sha384=actual_sha384,
+                    digest_verified=digest_verified,
+                    format=_entry_format(entry),
+                    file_name=_entry_file_name(entry),
+                    mime=_entry_mime(entry),
+                )
+            )
+        return saved
+
+
+_DIGEST_HEX_LEN: Mapping[str, int] = {"sha384": 96, "sha512": 128, "sha256": 64}
+_LOWER_HEX_RE = re.compile(r"^[0-9a-f]+$")
+
+
+def exported_files(result: Any) -> List[Json]:
+    """Extracts the structured `exported_files` entries from a `run` or `apply` result, or `[]` when absent."""
+    if not isinstance(result, Mapping):
+        return []
+    raw = result.get("exported_files")
+    if not isinstance(raw, list):
+        return []
+    return [dict(item) for item in raw if isinstance(item, Mapping)]
+
+
+def _first_str(entry: Mapping[str, Any], *keys: str) -> Optional[str]:
+    for key in keys:
+        value = entry.get(key)
+        if isinstance(value, str) and value != "":
+            return value
+    return None
+
+
+def _entry_format(entry: Mapping[str, Any]) -> Optional[str]:
+    return _first_str(entry, "target", "format")
+
+
+def _entry_file_name(entry: Mapping[str, Any]) -> Optional[str]:
+    return _first_str(entry, "file_name", "fileName")
+
+
+def _entry_mime(entry: Mapping[str, Any]) -> Optional[str]:
+    return _first_str(entry, "mime", "mimeType")
+
+
+def _entry_size_bytes(entry: Mapping[str, Any]) -> Optional[int]:
+    for key in ("size_bytes", "sizeBytes"):
+        if key in entry and entry[key] is not None:
+            value = entry[key]
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ExportError(f"Export field {key!r} must be a non-negative integer.")
+            return value
+    return None
+
+
+def _no_exports_message(result: Any) -> str:
+    if isinstance(result, Mapping) and result.get("export_manifest"):
+        return "No exported_files in result (this preview has a pending export_manifest; approve and apply first, or run a read-only export script)."
+    note = result.get("export_note") if isinstance(result, Mapping) else None
+    if isinstance(note, str) and note.strip():
+        return f"No exported_files in result: {note.strip()}"
+    return "No exported_files found in result."
+
+
+def _describe_exports(entries: Sequence[Mapping[str, Any]]) -> str:
+    parts = []
+    for i, item in enumerate(entries):
+        fmt = _entry_format(item) or "?"
+        name = _entry_file_name(item) or "?"
+        parts.append(f"[{i}] {name} ({fmt})")
+    return ", ".join(parts)
+
+
+def _select_export(
+    result: Any,
+    *,
+    format: Optional[str],
+    file_name: Optional[str],
+    index: Optional[int],
+) -> Json:
+    entries = exported_files(result)
+    if not entries:
+        raise ValueError(_no_exports_message(result))
+
+    if index is not None:
+        if isinstance(index, bool) or not isinstance(index, int):
+            raise ValueError("Export index must be a 0-based integer.")
+        if index < 0 or index >= len(entries):
+            raise ValueError(f"Export index {index} is out of range (0..{len(entries) - 1}).")
+        candidates: List[Json] = [entries[index]]
+    else:
+        candidates = list(entries)
+
+    if format is not None:
+        want_fmt = format.strip().lower()
+        candidates = [e for e in candidates if (_entry_format(e) or "").strip().lower() == want_fmt]
+
+    if file_name is not None:
+        candidates = [e for e in candidates if _entry_file_name(e) == file_name]
+
+    if not candidates:
+        raise ValueError(f"No export matched the selector. Available exports: {_describe_exports(entries)}.")
+    if len(candidates) > 1:
+        raise ValueError(
+            f"Multiple exports matched ({len(candidates)}). Pass format, file_name, or 0-based index to choose one. "
+            f"Available exports: {_describe_exports(entries)}."
+        )
+    return candidates[0]
+
+
+def _origin(url: str) -> Tuple[str, str, int]:
+    parsed = urllib.parse.urlsplit(url)
+    scheme = parsed.scheme.lower()
+    if scheme not in ("http", "https"):
+        raise ExportError(f"Unsupported URL scheme {parsed.scheme!r}: only http and https are allowed.")
+    if parsed.username is not None or parsed.password is not None:
+        raise ExportError("Refusing URL with embedded credentials.")
+    host = (parsed.hostname or "").lower()
+    if not host:
+        raise ExportError(f"URL has no host: {url!r}")
+    try:
+        port = parsed.port
+    except ValueError as err:
+        raise ExportError(f"URL has an invalid port: {err}") from None
+    if port is None:
+        port = 443 if scheme == "https" else 80
+    return (scheme, host, port)
+
+
+def _decode_base64(value: Any, field: str) -> bytes:
+    if not isinstance(value, (str, bytes, bytearray)):
+        raise ExportError(f"Export field {field!r} must be base64 text or bytes.")
+    try:
+        return base64.b64decode(value, validate=True)
+    except (ValueError, TypeError) as err:
+        raise ExportError(f"Export field {field!r} is not valid base64: {err}") from None
+
+
+def _parse_expected_digest(entry: Mapping[str, Any]) -> Optional[Tuple[str, str]]:
+    if "digest" in entry and entry["digest"] is not None:
+        raw = entry["digest"]
+        if not isinstance(raw, str):
+            raise ExportError(f"Malformed export digest: {raw!r}")
+        alg, sep, hex_part = raw.partition(":")
+        alg_lower = alg.lower()
+        expected_len = _DIGEST_HEX_LEN.get(alg_lower)
+        if not sep or expected_len is None or len(hex_part) != expected_len or not _LOWER_HEX_RE.match(hex_part):
+            raise ExportError(f"Unsupported or malformed export digest: {raw!r}")
+        return (alg_lower, hex_part)
+
+    for alg in ("sha384", "sha512", "sha256"):
+        if alg in entry and entry[alg] is not None:
+            raw = entry[alg]
+            if not isinstance(raw, str):
+                raise ExportError(f"Malformed export {alg} digest: {raw!r}")
+            prefix = f"{alg}:"
+            hex_part = raw[len(prefix):] if raw.lower().startswith(prefix) else raw
+            expected_len = _DIGEST_HEX_LEN[alg]
+            if len(hex_part) != expected_len or not _LOWER_HEX_RE.match(hex_part):
+                raise ExportError(f"Malformed export {alg} digest: {raw!r}")
+            return (alg, hex_part)
+
+    return None
+
+
+def _verify_export_bytes(entry: Mapping[str, Any], data: bytes, *, verify_digest: bool) -> Tuple[str, bool]:
+    actual_sha384 = hashlib.sha384(data).hexdigest()
+    if not verify_digest:
+        return (actual_sha384, False)
+
+    expected_size = _entry_size_bytes(entry)
+    if expected_size is not None and len(data) != expected_size:
+        raise ExportError(f"Export size mismatch: expected {expected_size} bytes, got {len(data)}.")
+
+    parsed = _parse_expected_digest(entry)
+    if parsed is None:
+        return (actual_sha384, False)
+
+    alg, expected_hex = parsed
+    actual_hex = actual_sha384 if alg == "sha384" else getattr(hashlib, alg)(data).hexdigest()
+    if not hmac.compare_digest(actual_hex, expected_hex):
+        raise ExportError(f"Export digest mismatch ({alg}): expected {expected_hex}, got {actual_hex}.")
+    return (actual_sha384, True)
+
+
+def _validate_server_file_name(name: Any) -> str:
+    if not isinstance(name, str) or not name or not name.strip():
+        raise ExportError("Export entry has no valid file_name for saving into a directory.")
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in name):
+        raise ExportError(f"Refusing unsafe export file_name with control characters: {name!r}")
+    if "/" in name or "\\" in name or name in (".", ".."):
+        raise ExportError(f"Refusing unsafe export file_name: {name!r}")
+    if os.path.splitdrive(name)[0] or ntpath.splitdrive(name)[0]:
+        raise ExportError(f"Refusing export file_name with drive prefix: {name!r}")
+    if os.path.basename(name) != name or ntpath.basename(name) != name:
+        raise ExportError(f"Refusing unsafe export file_name: {name!r}")
+    return name
+
+
+def _resolve_target_path(
+    destination: Union[str, os.PathLike[str]],
+    entry: Mapping[str, Any],
+    *,
+    treat_as_dir: bool,
+) -> Tuple[str, str]:
+    dest_str = os.fspath(destination)
+    if not dest_str:
+        raise ValueError("Destination path must not be empty.")
+    ends_with_sep = dest_str.endswith(os.sep) or (os.altsep is not None and dest_str.endswith(os.altsep))
+    if treat_as_dir or os.path.isdir(dest_str) or ends_with_sep:
+        if os.path.lexists(dest_str) and not os.path.isdir(dest_str):
+            raise ExportError(f"Destination directory is not a directory: {dest_str!r}")
+        safe_name = _validate_server_file_name(_entry_file_name(entry))
+        dest_dir = os.path.abspath(dest_str)
+        target = os.path.join(dest_dir, safe_name)
+        real_dir = os.path.realpath(dest_dir)
+        real_parent = os.path.realpath(os.path.dirname(target))
+        if real_parent != real_dir:
+            raise ExportError(f"Refusing export path outside target directory: {safe_name!r}")
+        if os.path.islink(target):
+            real_target = os.path.realpath(target)
+            if os.path.commonpath([real_dir, real_target]) != real_dir:
+                raise ExportError(f"Refusing symlink target outside destination directory: {target!r}")
+        return (target, dest_dir)
+
+    target = os.path.abspath(dest_str)
+    parent = os.path.dirname(target) or "."
+    return (target, parent)
+
+
+def _preflight_destination(target_path: str, *, overwrite: bool) -> None:
+    if os.path.isdir(target_path):
+        raise IsADirectoryError(f"Destination is a directory: {target_path}")
+    if not overwrite and os.path.lexists(target_path):
+        raise FileExistsError(f"Destination already exists (pass overwrite=True to replace): {target_path}")
+
+
+def _write_atomic(target_path: str, parent_dir: str, data: bytes, *, overwrite: bool) -> None:
+    _preflight_destination(target_path, overwrite=overwrite)
+    os.makedirs(parent_dir, exist_ok=True)
+    tmp_path: Optional[str] = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="wb",
+            dir=parent_dir,
+            prefix=".mutinybim-export-",
+            suffix=".tmp",
+            delete=False,
+        ) as fh:
+            tmp_path = fh.name
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
+        if overwrite:
+            os.replace(tmp_path, target_path)
+            tmp_path = None
+        else:
+            try:
+                os.link(tmp_path, target_path)
+            except FileExistsError:
+                raise FileExistsError(f"Destination already exists (pass overwrite=True to replace): {target_path}") from None
+            except OSError:
+                # Fallback for filesystems that do not support hard links.
+                if os.path.lexists(target_path):
+                    raise FileExistsError(f"Destination already exists (pass overwrite=True to replace): {target_path}") from None
+                os.replace(tmp_path, target_path)
+                tmp_path = None
+            else:
+                os.unlink(tmp_path)
+                tmp_path = None
+    finally:
+        if tmp_path is not None:
+            try:
+                os.unlink(tmp_path)
+            except FileNotFoundError:
+                pass
 
 
 def _script(script: Script, reads: Optional[Mapping[str, Any]]) -> Optional[Mapping[str, Any]]:

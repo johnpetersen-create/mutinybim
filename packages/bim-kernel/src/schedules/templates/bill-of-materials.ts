@@ -1,5 +1,5 @@
 import { PLACEMENT_PLACED } from "../../fields/providers/placement";
-import { GENERIC_NOT_SELECTED, LEAD_TIME_SOURCE_PARAM, LEAD_TIME_WEEKS_PARAM } from "../../qto/bill-of-materials";
+import { LEAD_TIME_SOURCE_PARAM, LEAD_TIME_WEEKS_PARAM } from "../../qto/bill-of-materials";
 import { PART_CATEGORY_CLASSES } from "../../registry/builtin";
 import type { ScheduleColumnDef, ScheduleDefinitionV2, ScheduleFilter } from "../definition";
 
@@ -47,7 +47,7 @@ export function billOfMaterialsScheduleDefinition(options: BillOfMaterialsSchedu
     columns: [
       field("family", "FAMILY", 46),
       field("type_name", "TYPE", 58),
-      { id: "product", kind: "formula", heading: "PRODUCT", expression: `coalesce({product_manufacturer}, "${GENERIC_NOT_SELECTED}")`, widthMm: 40 },
+      { id: "product", kind: "field", path: "product_display", heading: "PRODUCT", widthMm: 40 },
       { id: "model", kind: "field", heading: "MODEL", path: "product_model", widthMm: 34 },
       parameter("cut_sheet", "CUT SHEET", 22),
       { ...parameter(LEAD_TIME_WEEKS_PARAM, "LEAD TIME (WK)", 24), precision: { kind: "decimals", digits: 0 } },

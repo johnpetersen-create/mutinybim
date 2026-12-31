@@ -371,7 +371,7 @@ export interface ThermalSimulationBasisSummary {
   readonly climateZone: string;
   /** Where `climateZone` came from (authored, override, weather station, nearest reference station, or the assumed default). */
   readonly climateZoneSource: SiteClimateSource;
-  /** Set unless the zone was authored or overridden: show it beside every limit and load. */
+  /** Set when the zone wasn't stated, or the site's own weather station is far away or can't be placed: show it beside every limit and load. */
   readonly climateZoneWarning?: string;
   /** True when `latitudeDeg`/`longitudeDeg` are placeholders because the site has no location. */
   readonly locationAssumed: boolean;

@@ -1,4 +1,5 @@
 import { canonicalJson, unitSystemOf, type Changeset, type ModelState, type ScheduleDefinitionV2 } from "@permitzip/bim-kernel";
+import { modelPolicyFor, policyForModel, type PolicyContext } from "@permitzip/bim-kernel/policy";
 import { ScheduleDefinitionError, openScheduleWithFallback, scheduleChangeFromChangeset, scheduleV1ToV2, type RowPatch, type ScheduleChange, type ScheduleEngineContext, type ScheduleSession } from "@permitzip/bim-kernel/schedules";
 import { withModelPacks } from "@permitzip/bim-kernel/packs";
 import type { ScheduleApplyResult, ScheduleEvaluator, ScheduleInstance, ScheduleOpenResult } from "./evaluator";
@@ -114,9 +115,22 @@ export function openModelSchedule(model: ModelState, definition: ScheduleDefinit
   return withModelPacks(model.modelId, () => openScheduleWithFallback(model, definition, { ...ctx, grid: true }));
 }
 
-export function kernelScheduleEvaluator(context: Pick<ScheduleEngineContext, "registry"> = {}): ScheduleEvaluator {
-  const open = (model: ModelState, definition: ScheduleDefinitionV2, viewId: string): ScheduleSession =>
-    openModelSchedule(model, definition, { ...context, viewId, revision: model.revision });
+export function kernelScheduleEvaluator(
+  context: Pick<ScheduleEngineContext, "registry"> & {
+    readonly policyFor?: (model: ModelState) => PolicyContext | undefined;
+  } = {},
+): ScheduleEvaluator {
+  const resolvePolicy = (model: ModelState): PolicyContext | undefined =>
+    policyForModel(context.policyFor?.(model) ?? modelPolicyFor(model.modelId), model.modelId);
+  const open = (model: ModelState, definition: ScheduleDefinitionV2, viewId: string): ScheduleSession => {
+    const policy = resolvePolicy(model);
+    return openModelSchedule(model, definition, {
+      ...(context.registry ? { registry: context.registry } : {}),
+      viewId,
+      revision: model.revision,
+      ...(policy !== undefined ? { policy } : {}),
+    });
+  };
   return {
     open(model: ModelState, target: ScheduleTarget): ScheduleOpenResult {
       // A settings-only change has no changed IDs. Rebuild when the field
@@ -139,7 +153,8 @@ export function kernelScheduleEvaluator(context: Pick<ScheduleEngineContext, "re
           viewId,
           rows: () => session.rows(),
           apply(next: ModelState, changes: readonly Changeset[]): ScheduleApplyResult {
-            const change = mergedScheduleChange(next, changes);
+            const nextPolicy = resolvePolicy(next);
+            const change: ScheduleChange = { ...mergedScheduleChange(next, changes), policy: nextPolicy };
             const refresh = readerSettingsChanged(next) || session.needsReopen?.(change) === true;
             if (refresh || changes.some((cs) => cs.elements.some((el) => el.id === viewId) || (cs.removedIds ?? []).some((id) => id === viewId))) {
               const again = resolveView(next, viewId);
@@ -177,7 +192,8 @@ export function kernelScheduleEvaluator(context: Pick<ScheduleEngineContext, "re
           viewId,
           rows: () => session.rows(),
           apply(next: ModelState, changes: readonly Changeset[]): ScheduleApplyResult {
-            const change = mergedScheduleChange(next, changes);
+            const nextPolicy = resolvePolicy(next);
+            const change: ScheduleChange = { ...mergedScheduleChange(next, changes), policy: nextPolicy };
             if (readerSettingsChanged(next) || session.needsReopen?.(change)) {
               try {
                 session = open(next, raw, viewId);

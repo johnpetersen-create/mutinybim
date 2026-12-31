@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { spawnSync } from "node:child_process";
 import { mkdir, readdir, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
 import {
   IdentityProviderRegistry,
@@ -24,18 +24,29 @@ import {
   PACKAGE_FORMAT_VERSION,
   PACKAGE_LICENSE_PATH,
   PACKAGE_MANIFEST_PATH,
+  PublisherIdentityError,
+  RegistriesConfigError,
   assemblePackage,
   checkPackageDraft,
+  createIdentityProvidersFromPublisherRegistry,
   packPackageTgz,
   packageDigest,
   packageSigningPayload,
+  parsePublisherIdentityRegistry,
+  parseRegistriesConfig,
   publishToRegistry,
   readManifestJson,
+  searchRegistries,
   unpackPackageTgz,
   verifyPackage,
   withPackageSignature,
   type PackageCodec,
+  type PublisherIdentityRegistry,
+  type PublisherVerificationResult,
+  type RegistrySearchReport,
+  type RegistrySource,
   type RegistryStore,
+  type RegistryTransport,
 } from "@permitzip/bim-library";
 import { runPackConformance } from "@permitzip/bim-pack";
 import { DATA_ADDON_FORMAT, DATA_ADDON_FORMAT_VERSION, buildDataAddon, namespaceProblem, readDataAddonDocument, type DataAddonDocument } from "@permitzip/bim-pack/install";
@@ -72,10 +83,14 @@ export const PACK_USAGE = `usage: mutiny pack <command>   (add --json for one JS
                                        a new ML-DSA-87 key pair: <file.key> (keep it private) and <file>.pub.json
   pack sign <file.tgz> --key <file.key> [--out <signed.tgz>]
                                        sign the package's manifest with ML-DSA-87 (the author's own key)
-  pack verify <file.tgz> --trust <key.pub.json>[,<key.pub.json>...]
-                                       every package check, signatures against the public keys you trust
+  pack verify <file.tgz> [--trust <key.pub.json>[,<key.pub.json>...]] [--identity-registry <file|url>]
+                                       every package check, signatures against trusted keys and/or host identity registry
   pack publish <file.tgz> --registry <folder> [--name <registry name>]
-                                       add the signed package to a static registry folder; serve the folder as it is`;
+                                       add the signed package to a static registry folder; serve the folder as it is
+  pack search [<words...>] [--registry <dir|url>]... [--registries-file <file>] [--identity-registry <file|url>]
+                           [--tag <tag>]... [--category <cat>] [--author <name>] [--license <spdx>]
+                           [--verified-only] [--include-yanked] [--limit <n>]
+                                       search static registry indexes (metadata only; never downloads or installs packs)`;
 
 /** The command was understood and can't be done as asked: the message says why and what to do. */
 export class PackRefusal extends Error {}
@@ -85,18 +100,30 @@ export class PackUsageError extends Error {}
 const KEY_FORMAT = "mutinybim-pack-key";
 const PUBLIC_KEY_FORMAT = "mutinybim-pack-public-key";
 const HASHES: readonly ContentDigestAlgorithm[] = ["sha512", "sha384", "sha256"];
-const BOOLEAN = new Set(["json"]);
+const HTTP_TIMEOUT_MS = 15_000;
+
+interface ParseSpec {
+  readonly single?: readonly string[];
+  readonly repeatable?: readonly string[];
+  readonly flags?: readonly string[];
+}
 
 interface Args {
   readonly positional: readonly string[];
   readonly named: ReadonlyMap<string, string>;
+  readonly repeated: ReadonlyMap<string, readonly string[]>;
+  readonly flags: ReadonlySet<string>;
   readonly json: boolean;
 }
 
-function parse(args: readonly string[], allowed: readonly string[]): Args {
+function parse(args: readonly string[], spec: ParseSpec): Args {
+  const single = new Set(spec.single ?? []);
+  const repeatable = new Set(spec.repeatable ?? []);
+  const allowedFlags = new Set(["json", ...(spec.flags ?? [])]);
   const positional: string[] = [];
   const named = new Map<string, string>();
-  let json = false;
+  const repeated = new Map<string, string[]>();
+  const flags = new Set<string>();
   for (let i = 0; i < args.length; i++) {
     const a = args[i] ?? "";
     if (!a.startsWith("--")) {
@@ -104,18 +131,24 @@ function parse(args: readonly string[], allowed: readonly string[]): Args {
       continue;
     }
     const name = a.slice(2);
-    if (BOOLEAN.has(name)) {
-      json = true;
+    if (allowedFlags.has(name)) {
+      flags.add(name);
       continue;
     }
-    if (!allowed.includes(name)) throw new PackUsageError(`--${name} isn't an option of this command.`);
+    if (!single.has(name) && !repeatable.has(name)) throw new PackUsageError(`--${name} isn't an option of this command.`);
     const value = args[i + 1];
     if (value === undefined || value.startsWith("--")) throw new PackUsageError(`--${name} needs a value.`);
-    if (named.has(name)) throw new PackUsageError(`Give --${name} once.`);
-    named.set(name, value);
+    if (repeatable.has(name)) {
+      const list = repeated.get(name) ?? [];
+      list.push(value);
+      repeated.set(name, list);
+    } else {
+      if (named.has(name)) throw new PackUsageError(`Give --${name} once.`);
+      named.set(name, value);
+    }
     i++;
   }
-  return { positional, named, json };
+  return { positional, named, repeated, flags, json: flags.has("json") };
 }
 
 const decode = (bytes: Uint8Array) => new TextDecoder("utf-8", { fatal: true }).decode(bytes);
@@ -525,8 +558,38 @@ async function cmdSign(io: MutinyIo, a: Args): Promise<unknown> {
   return { status: "signed", out, alg: ML_DSA_87_ALG, signer: key.subject, keyId: key.keyId, digest: check.digest, signatures, next: `mutiny pack publish ${out} --registry <folder>` };
 }
 
+function isHttpUrl(value: string): boolean {
+  return /^https?:\/\//i.test(value);
+}
+
+async function readRemoteJson(url: string): Promise<unknown> {
+  let res: Response;
+  try {
+    res = await fetch(url, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(HTTP_TIMEOUT_MS) });
+  } catch (err) {
+    throw new PackRefusal(`Couldn't reach ${url}: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  if (!res.ok) throw new PackRefusal(`${url} answered HTTP ${res.status}.`);
+  const body = await res.text();
+  try {
+    return JSON.parse(body);
+  } catch (err) {
+    throw new PackRefusal(`${url} isn't JSON: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
+async function loadIdentityRegistry(io: MutinyIo, location: string): Promise<PublisherIdentityRegistry> {
+  const raw = isHttpUrl(location) ? await readRemoteJson(location) : await readJson(io, location);
+  try {
+    return parsePublisherIdentityRegistry(raw, location);
+  } catch (err) {
+    if (err instanceof PublisherIdentityError) throw new PackRefusal(err.message);
+    throw err;
+  }
+}
+
 async function trustedKeys(io: MutinyIo, list: string | undefined): Promise<KeyFile[]> {
-  if (!list) throw new PackUsageError("Give --trust <key.pub.json>[,<key.pub.json>...]: the public keys whose signatures you accept.");
+  if (!list) return [];
   const keys: KeyFile[] = [];
   for (const path of list.split(",").map((p) => p.trim()).filter(Boolean)) {
     const { privateKey: _drop, ...pub } = readKeyFile(await readJson(io, path), path, false);
@@ -535,29 +598,101 @@ async function trustedKeys(io: MutinyIo, list: string | undefined): Promise<KeyF
   return keys;
 }
 
-/** Providers for trusted keys, one per provider id the keys name. */
-function registryFor(keys: readonly KeyFile[]): IdentityProviderRegistry {
+/** Providers for trusted keys and/or a host publisher identity registry, one per provider id. */
+function registryFor(keys: readonly KeyFile[], publisherRegistry?: PublisherIdentityRegistry, now?: string): IdentityProviderRegistry {
+  if (publisherRegistry && keys.length === 0) {
+    return new IdentityProviderRegistry(createIdentityProvidersFromPublisherRegistry(publisherRegistry, now !== undefined ? { now } : {}));
+  }
   const byProvider = new Map<string, KeyFile[]>();
-  for (const k of keys) byProvider.set(k.provider, [...(byProvider.get(k.provider) ?? []), k]);
+  const seenKey = new Set<string>();
+  const addKey = (k: KeyFile) => {
+    const dedup = `${k.provider}\u0000${k.keyId}`;
+    if (seenKey.has(dedup)) return;
+    seenKey.add(dedup);
+    byProvider.set(k.provider, [...(byProvider.get(k.provider) ?? []), k]);
+  };
+  for (const k of keys) addKey(k);
+  if (publisherRegistry) {
+    for (const pub of publisherRegistry.publishers) {
+      for (const k of pub.keys) {
+        addKey({ provider: pub.provider, subject: pub.subject, displayName: pub.name, keyId: k.keyId, publicKey: k.publicKey });
+      }
+    }
+  }
   return new IdentityProviderRegistry([...byProvider].map(([id, list]) => createMlDsa87Provider(list, { id })));
 }
 
+function publisherBadge(p: PublisherVerificationResult): string {
+  if (p.status === "verified") {
+    const label = p.publisherName ?? p.publisherId ?? p.subject ?? "publisher";
+    return `verified (${label})`;
+  }
+  return p.status;
+}
+
 async function cmdVerify(io: MutinyIo, a: Args): Promise<{ body: unknown; text: string; code: number }> {
-  if (a.positional.length !== 1) throw new PackUsageError("mutiny pack verify <file.tgz> --trust <key.pub.json>[,<key.pub.json>...]");
-  const keys = await trustedKeys(io, a.named.get("trust"));
+  if (a.positional.length !== 1) {
+    throw new PackUsageError("mutiny pack verify <file.tgz> [--trust <key.pub.json>[,<key.pub.json>...]] [--identity-registry <file|url>]");
+  }
+  const trustArg = a.named.get("trust");
+  const identityRegistryArg = a.named.get("identity-registry") ?? io.env?.MUTINYBIM_IDENTITY_REGISTRY;
+  if (!trustArg && !identityRegistryArg) {
+    throw new PackUsageError("Give --trust <key.pub.json>[,...] and/or --identity-registry <file|url>.");
+  }
+  const keys = await trustedKeys(io, trustArg);
+  const publisherRegistry = identityRegistryArg ? await loadIdentityRegistry(io, identityRegistryArg) : undefined;
+  const now = io.now ? io.now() : new Date().toISOString();
   const { path, files } = await readPackage(io, a.positional[0]);
-  const v = await verifyPackage(files, { identity: registryFor(keys) });
+  const v = await verifyPackage(files, {
+    identity: registryFor(keys, publisherRegistry, now),
+    ...(publisherRegistry ? { publisherRegistry, now } : {}),
+  });
   // A record literal keeps Object.entries typed as PackageCheck for every named check.
   const checks = Object.entries({ ...v.checks }).map(([name, c]) => ({ name, status: c.status, problems: c.problems, notes: c.notes }));
   const lines = [
     `${path}: ${v.ok ? "every check passes" : "some checks fail"}${v.manifest ? ` (${v.manifest.name} ${v.manifest.version}, ${v.digest})` : ""}.`,
     ...checks.map((c) => `  ${c.name}: ${c.status}${c.problems.length > 0 ? ` - ${c.problems.join(" ")}` : ""}`),
     ...(v.signers.length > 0 ? [`  signed by: ${v.signers.map((s) => s.displayName ?? s.subject).join(", ")}`] : []),
+    `  publisher: ${publisherBadge(v.publisher)} - ${v.publisher.reason}`,
   ];
-  return { body: { ok: v.ok, package: v.manifest?.name ?? null, version: v.manifest?.version ?? null, digest: v.digest, signers: v.signers, checks }, text: lines.join("\n"), code: v.ok ? 0 : 1 };
+  return {
+    body: {
+      ok: v.ok,
+      package: v.manifest?.name ?? null,
+      version: v.manifest?.version ?? null,
+      digest: v.digest,
+      signers: v.signers,
+      publisher: v.publisher,
+      checks,
+    },
+    text: lines.join("\n"),
+    code: v.ok ? 0 : 1,
+  };
 }
 
-// ---------------------------------------------------------------- publish
+// ---------------------------------------------------------------- publish and search
+
+async function listFolderRelativePaths(rootDir: string, prefix: string): Promise<string[]> {
+  const start = join(rootDir, ...prefix.split("/").filter(Boolean));
+  const out: string[] = [];
+  async function walk(current: string, relPrefix: string): Promise<void> {
+    let entries;
+    try {
+      entries = await readdir(current, { withFileTypes: true });
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") return;
+      throw err;
+    }
+    for (const entry of entries) {
+      const nextAbs = join(current, entry.name);
+      const nextRel = relPrefix ? `${relPrefix}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) await walk(nextAbs, nextRel);
+      else if (entry.isFile()) out.push(nextRel);
+    }
+  }
+  await walk(start, prefix.replace(/\/+$/, ""));
+  return out.sort((a, b) => a.localeCompare(b, "en"));
+}
 
 function folderStore(io: MutinyIo, dir: string): RegistryStore {
   const at = (p: string) => join(dir, ...p.split("/"));
@@ -567,7 +702,204 @@ function folderStore(io: MutinyIo, dir: string): RegistryStore {
       return bytes ? decode(bytes) : null;
     },
     getBytes: (p) => io.readFileIfExists(at(p)),
+    listPaths: (prefix) => listFolderRelativePaths(dir, prefix),
     put: (p, bytes) => io.writeFile(at(p), bytes),
+  };
+}
+
+function httpTransport(baseUrl: string): RegistryTransport {
+  const normalizedBase = baseUrl.endsWith("/") ? baseUrl : `${baseUrl}/`;
+  const urlFor = (p: string) => new URL(p.replace(/^\/+/, ""), normalizedBase).toString();
+  return {
+    getText: async (p) => {
+      const res = await fetch(urlFor(p), { headers: { accept: "application/json" }, signal: AbortSignal.timeout(HTTP_TIMEOUT_MS) });
+      if (res.status === 404) return null;
+      if (!res.ok) throw new Error(`HTTP ${res.status} for ${urlFor(p)}`);
+      return res.text();
+    },
+    getBytes: async (p) => {
+      const res = await fetch(urlFor(p), { signal: AbortSignal.timeout(HTTP_TIMEOUT_MS) });
+      if (res.status === 404) return null;
+      if (!res.ok) throw new Error(`HTTP ${res.status} for ${urlFor(p)}`);
+      return new Uint8Array(await res.arrayBuffer());
+    },
+  };
+}
+
+function transportForLocation(io: MutinyIo, location: string): { id: string; transport: RegistryTransport } {
+  if (isHttpUrl(location)) return { id: location, transport: httpTransport(location) };
+  const dir = resolve(location);
+  return { id: dir, transport: folderStore(io, dir) };
+}
+
+function resolveMaybeRelative(baseDir: string, location: string): string {
+  return isHttpUrl(location) ? location : resolve(baseDir, location);
+}
+
+async function resolveSearchSources(
+  io: MutinyIo,
+  a: Args,
+): Promise<{ sources: RegistrySource[]; defaultIdentityRegistry?: PublisherIdentityRegistry }> {
+  const cliRegistries = a.repeated.get("registry") ?? [];
+  const configFileArg = a.named.get("registries-file");
+  const envConfigFile = io.env?.MUTINYBIM_PACK_REGISTRIES_FILE;
+  const envRegistries = io.env?.MUTINYBIM_PACK_REGISTRIES;
+  const cliIdentityRegistry = a.named.get("identity-registry") ?? io.env?.MUTINYBIM_IDENTITY_REGISTRY;
+
+  let defaultIdentityPath = cliIdentityRegistry;
+  const configured: { location: string; label?: string; identityRegistry?: string }[] = [];
+
+  const loadConfigFile = async (filePath: string) => {
+    const absFile = resolve(filePath);
+    const raw = await readJson(io, absFile);
+    let parsed;
+    try {
+      parsed = parseRegistriesConfig(raw, filePath);
+    } catch (err) {
+      if (err instanceof RegistriesConfigError) throw new PackRefusal(err.message);
+      throw err;
+    }
+    const baseDir = dirname(absFile);
+    if (!defaultIdentityPath && parsed.identityRegistry) {
+      defaultIdentityPath = resolveMaybeRelative(baseDir, parsed.identityRegistry);
+    }
+    for (const r of parsed.registries) {
+      configured.push({
+        location: resolveMaybeRelative(baseDir, r.location),
+        ...(r.label ? { label: r.label } : {}),
+        ...(r.identityRegistry ? { identityRegistry: resolveMaybeRelative(baseDir, r.identityRegistry) } : {}),
+      });
+    }
+  };
+
+  for (const loc of cliRegistries) configured.push({ location: loc });
+  if (configFileArg) await loadConfigFile(configFileArg);
+
+  if (configured.length === 0) {
+    if (envConfigFile) {
+      await loadConfigFile(envConfigFile);
+    } else if (envRegistries && envRegistries.trim()) {
+      const trimmed = envRegistries.trim();
+      if (!isHttpUrl(trimmed) && trimmed.endsWith(".json") && (await io.readFileIfExists(trimmed))) {
+        await loadConfigFile(trimmed);
+      } else {
+        for (const loc of trimmed.split(/[\n,]+/).map((s) => s.trim()).filter(Boolean)) {
+          configured.push({ location: loc });
+        }
+      }
+    }
+  }
+
+  if (configured.length === 0) {
+    throw new PackUsageError(
+      "Give at least one registry with --registry <dir|url>, --registries-file <file>, or MUTINYBIM_PACK_REGISTRIES.",
+    );
+  }
+
+  const identityCache = new Map<string, PublisherIdentityRegistry>();
+  const getIdentity = async (loc: string): Promise<PublisherIdentityRegistry> => {
+    const key = isHttpUrl(loc) ? loc : resolve(loc);
+    const cached = identityCache.get(key);
+    if (cached) return cached;
+    const loaded = await loadIdentityRegistry(io, loc);
+    identityCache.set(key, loaded);
+    return loaded;
+  };
+
+  const defaultIdentityRegistry = defaultIdentityPath ? await getIdentity(defaultIdentityPath) : undefined;
+  const sources: RegistrySource[] = [];
+  for (const entry of configured) {
+    const { id, transport } = transportForLocation(io, entry.location);
+    const overrideIdentity = !cliIdentityRegistry && entry.identityRegistry ? await getIdentity(entry.identityRegistry) : undefined;
+    sources.push({
+      id,
+      ...(entry.label ? { label: entry.label } : {}),
+      transport,
+      ...(overrideIdentity ? { publisherRegistry: overrideIdentity } : {}),
+    });
+  }
+  return { sources, ...(defaultIdentityRegistry ? { defaultIdentityRegistry } : {}) };
+}
+
+function formatSearchTable(report: RegistrySearchReport, verifiedOnly: boolean, hasIdentityRegistry: boolean): string {
+  const showRegistry = report.registries.length > 1;
+  const lines: string[] = [];
+  if (report.hits.length === 0) {
+    lines.push(report.query ? `No matching packages found for "${report.query}".` : "No matching packages found.");
+    if (verifiedOnly && !hasIdentityRegistry) {
+      lines.push("Note: --verified-only requires an identity registry (--identity-registry <file|url> or MUTINYBIM_IDENTITY_REGISTRY).");
+    }
+  } else {
+    const headers = showRegistry
+      ? ["PACKAGE", "VERSION", "PUBLISHER", "LICENSE", "REGISTRY", "SUMMARY"]
+      : ["PACKAGE", "VERSION", "PUBLISHER", "LICENSE", "SUMMARY"];
+    const rows = report.hits.map((h) => {
+      const summary = [h.summary ?? h.description ?? "", h.tags.length > 0 ? `[${h.tags.join(", ")}]` : ""].filter(Boolean).join(" ");
+      return showRegistry
+        ? [h.name, h.version ?? "-", publisherBadge(h.publisher), h.license ?? "-", h.registry.name, summary]
+        : [h.name, h.version ?? "-", publisherBadge(h.publisher), h.license ?? "-", summary];
+    });
+    const widths = headers.map((header, col) =>
+      Math.max(header.length, ...rows.map((r) => (r[col] ?? "").length)),
+    );
+    const fmt = (cols: readonly string[]) =>
+      cols.map((cell, i) => (i === cols.length - 1 ? cell : cell.padEnd(widths[i] ?? cell.length))).join("  ");
+    lines.push(fmt(headers));
+    lines.push(fmt(widths.map((w) => "-".repeat(w))));
+    for (const row of rows) lines.push(fmt(row));
+  }
+  lines.push("");
+  lines.push(`${report.hits.length} of ${report.total} package${report.total === 1 ? "" : "s"} shown (metadata only; nothing downloaded or installed).`);
+  return lines.join("\n");
+}
+
+async function cmdSearch(io: MutinyIo, a: Args): Promise<{ body: unknown; text: string; code: number }> {
+  const limitRaw = a.named.get("limit");
+  let limit: number | undefined;
+  if (limitRaw !== undefined) {
+    const parsed = Number(limitRaw);
+    if (!Number.isInteger(parsed) || parsed < 1 || parsed > 500) {
+      throw new PackUsageError("--limit must be a whole number from 1 to 500.");
+    }
+    limit = parsed;
+  }
+  const { sources, defaultIdentityRegistry } = await resolveSearchSources(io, a);
+  const now = io.now ? io.now() : new Date().toISOString();
+  const verifiedOnly = a.flags.has("verified-only");
+  const tags = a.repeated.get("tag");
+  const category = a.named.get("category");
+  const author = a.named.get("author");
+  const license = a.named.get("license");
+  const report = await searchRegistries(sources, {
+    query: a.positional,
+    ...(tags && tags.length > 0 ? { tags } : {}),
+    ...(category ? { category } : {}),
+    ...(author ? { author } : {}),
+    ...(license ? { license } : {}),
+    verifiedOnly,
+    includeYanked: a.flags.has("include-yanked"),
+    ...(defaultIdentityRegistry ? { publisherRegistry: defaultIdentityRegistry } : {}),
+    now,
+    ...(limit !== undefined ? { limit } : {}),
+  });
+
+  const failures = report.registries.filter((r) => !r.ok);
+  const allFailed = report.registries.length > 0 && failures.length === report.registries.length;
+  if (allFailed) {
+    const msg = failures.map((f) => f.error ?? `${f.id} failed`).join("\n");
+    if (a.json) {
+      return { body: { ok: false, ...report }, text: msg, code: 1 };
+    }
+    throw new PackRefusal(msg);
+  }
+  if (!a.json) {
+    for (const f of failures) io.stderr(`Warning: couldn't search ${f.id}: ${f.error ?? "unknown error"}`);
+  }
+  const hasIdentityRegistry = Boolean(defaultIdentityRegistry) || sources.some((s) => Boolean(s.publisherRegistry));
+  return {
+    body: { ok: true, ...report },
+    text: formatSearchTable(report, verifiedOnly, hasIdentityRegistry),
+    code: 0,
   };
 }
 
@@ -594,21 +926,26 @@ export async function runPackCommand(args: readonly string[], io: MutinyIo): Pro
     io.stdout(PACK_USAGE);
     return command ? 0 : 2;
   }
-  const options: Readonly<Record<string, readonly string[]>> = {
-    init: ["dir", "author-id", "author-name"],
-    test: [],
-    build: ["out", "hash"],
-    key: ["out", "author-id", "author-name", "dir"],
-    sign: ["key", "out"],
-    verify: ["trust"],
-    publish: ["registry", "name"],
+  const specs: Readonly<Record<string, ParseSpec>> = {
+    init: { single: ["dir", "author-id", "author-name"] },
+    test: {},
+    build: { single: ["out", "hash"] },
+    key: { single: ["out", "author-id", "author-name", "dir"] },
+    sign: { single: ["key", "out"] },
+    verify: { single: ["trust", "identity-registry"] },
+    publish: { single: ["registry", "name"] },
+    search: {
+      single: ["registries-file", "identity-registry", "category", "author", "license", "limit"],
+      repeatable: ["registry", "tag"],
+      flags: ["verified-only", "include-yanked"],
+    },
   };
-  const allowed = options[command];
-  if (!allowed) throw new PackUsageError(`There is no pack command "${command}".`);
-  const a = parse(rest, allowed);
+  const spec = specs[command];
+  if (!spec) throw new PackUsageError(`There is no pack command "${command}".`);
+  const a = parse(rest, spec);
   const say = (body: unknown, text: string) => io.stdout(a.json ? JSON.stringify(body, null, 2) : text);
-  if (command === "test" || command === "verify") {
-    const r = command === "test" ? await cmdTest(io, a) : await cmdVerify(io, a);
+  if (command === "test" || command === "verify" || command === "search") {
+    const r = command === "test" ? await cmdTest(io, a) : command === "verify" ? await cmdVerify(io, a) : await cmdSearch(io, a);
     say(r.body, r.text);
     return r.code;
   }

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { lengthText, unitSystemOf } from "./display-units";
 import { distanceToOutline, pointInOutline } from "./geometry";
 import { OutlineGrid } from "./outline-grid";
 import { organizationOf, phaseCreatedOf, phaseStatusAt } from "./organization/model";
@@ -6,19 +7,21 @@ import { beamVerticalDepthMm } from "./elements/beam-depth";
 import { beamPlanOutline, hasBeamEndCuts } from "./elements/beam-prism";
 import { beamDimensions } from "./elements/read";
 import { beamTopZ } from "./elements/member-section";
-import { resolveGeometry } from "./parts";
+import { paramValue, resolveGeometry } from "./parts";
 import { mountedGeometry } from "./part-mount";
 import { inspectPlanRings } from "./placement/plan-rings";
 import { readSlabEdgeThickenings } from "./placement/slab-edge-thickening";
 import { modelToShared, siteOf, SITE_ID, type SharedCoordinates } from "./site";
 import { partBaseMm, slabTopElevationMm, storeyElevationMm } from "./spatial";
 import { elementsOfKind, isLiveElement } from "./store";
-import type { Beam, ModelState, PartInstance, Slab, Vec2 } from "./types";
+import type { Beam, ModelState, ParamValue, PartInstance, Slab, Vec2 } from "./types";
 
 /**
  * Where to drill for the hangers, trapezes and racks that carry runs: each
  * support's rods projected straight up to the underside of the slab or deck
- * above it, with what is near each hole. A read; it changes nothing.
+ * above it, with what is near each hole, any anchor type and embedment depth
+ * recorded on the support or its type, and the support spacing along each
+ * carried straight run. A read; it changes nothing.
  *
  * A support is a placed part that declares the run it carries
  * (`supportedRunId`, `set_run_support`), or any part named in `supportIds`.
@@ -30,16 +33,31 @@ import type { Beam, ModelState, PartInstance, Slab, Vec2 } from "./types";
  * that slab, between the support and the slab, takes the hole instead. A
  * slab or beam must stand in the support's installation phase. A
  * point with nothing above is listed in `unhosted`, never in `points`.
- * Layout data, not anchor design: capacity, embedment and tendons are not checked.
+ *
+ * Optional anchor metadata (`anchor_type`, `anchor_embedment`) is read from
+ * the support's values or type values and stays omitted when unstated. When a
+ * stated embedment reaches or exceeds the host slab's modeled thickness (or
+ * leaves less than a caller-supplied `minSlabCoverMm`), `"over_embedment"` is
+ * flagged as a geometric slab-thickness check only. Layout and geometric
+ * checks only, not anchor capacity design; post-tensioned tendons and code
+ * spacing tables are not checked or defaulted.
  */
 
 /** Vertical cylinders up to this radius (a 1-1/2 in. rod) count as hanger rods. */
 export const ROD_MAX_RADIUS_MM = 20;
 /** Default distance from a slab edge, an opening or a beam face that flags a hole (6 in.). */
 export const ANCHOR_EDGE_ZONE_MM = 150;
+/** Canonical support / support-type parameter name for anchor type (omitted when unstated). */
+export const ANCHOR_TYPE_PARAM = "anchor_type";
+/** Canonical support / support-type parameter name for anchor embedment depth, mm (omitted when unstated). */
+export const ANCHOR_EMBEDMENT_PARAM = "anchor_embedment";
+
+const ANCHOR_TYPE_KEYS = [ANCHOR_TYPE_PARAM, "anchorType"] as const;
+const ANCHOR_EMBEDMENT_KEYS = [ANCHOR_EMBEDMENT_PARAM, "anchor_embedment_mm", "embedment_mm", "embedment"] as const;
+const SPACING_TOL_MM = 0.5;
 
 /** Why a hole needs a second look before drilling. */
-export type AnchorFlag = "on_beam" | "near_beam" | "slab_edge" | "opening";
+export type AnchorFlag = "on_beam" | "near_beam" | "slab_edge" | "opening" | "over_embedment";
 
 export interface AnchorPointOptions {
   /** Only these parts. Absent: every placed part that declares the run it carries. */
@@ -50,6 +68,25 @@ export interface AnchorPointOptions {
   readonly edgeZoneMm?: number;
   /** A hole closer than this to a beam face is flagged, mm. Default `ANCHOR_EDGE_ZONE_MM`. */
   readonly beamZoneMm?: number;
+  /**
+   * Minimum modeled slab thickness to leave above a stated embedment, mm (geometric slab-thickness check only,
+   * not anchor capacity design). Default `0` (flags when stated embedment reaches or exceeds the modeled thickness).
+   */
+  readonly minSlabCoverMm?: number;
+  /**
+   * Optional caller-supplied maximum spacing between consecutive supports along a run, mm.
+   * Absent: spacing is measured without flagging against a limit (never defaulted).
+   */
+  readonly maxSpacingMm?: number;
+  /**
+   * Optional per-run-segment maximum spacing overrides (segment id -> mm), taking precedence over `maxSpacingMm`.
+   */
+  readonly maxSpacingByRunMm?: Readonly<Record<string, number>>;
+  /**
+   * Optional caller-supplied maximum distance from a segment end to its nearest support, mm.
+   * Absent: uses the segment's effective `maxSpacingMm` when one is supplied.
+   */
+  readonly maxEndDistanceMm?: number;
 }
 
 export interface AnchorPoint {
@@ -65,6 +102,8 @@ export interface AnchorPoint {
   readonly source: "rod" | "insertion";
   /** The slab or deck above. */
   readonly hostSlabId: string;
+  /** Modeled thickness of the host slab at this hole (including any thickened edge), mm. */
+  readonly hostSlabThicknessMm: number;
   /** The beam the hole lands on, when one is in the way. */
   readonly beamId: string | null;
   /** The hole in model coordinates, mm: z is the drill elevation (slab underside or beam bottom). */
@@ -79,6 +118,12 @@ export interface AnchorPoint {
   readonly beamDistanceMm: number | null;
   /** Plan distance to the nearest opening in the host slab (0 inside one); null with none. */
   readonly openingDistanceMm: number | null;
+  /** Optional anchor type read from the support or its type (`anchor_type`), omitted when unstated. */
+  readonly anchorType?: string;
+  /** Optional stated embedment depth read from the support or its type (`anchor_embedment`), mm, omitted when unstated. */
+  readonly embedmentMm?: number;
+  /** Present when `"over_embedment"` is flagged: geometric slab-thickness check warning, not anchor capacity design. */
+  readonly embedmentWarning?: string;
   readonly flags: readonly AnchorFlag[];
 }
 
@@ -92,6 +137,52 @@ export interface UnhostedAnchor {
   readonly reason: string;
 }
 
+export interface RunSupportStation {
+  readonly supportId: string;
+  readonly mark: string;
+  /** Projected distance along the segment from its start, mm. */
+  readonly stationMm: number;
+}
+
+export interface RunSupportGap {
+  readonly fromSupportId: string;
+  readonly toSupportId: string;
+  readonly fromStationMm: number;
+  readonly toStationMm: number;
+  /** Distance along the segment between consecutive supports, mm. */
+  readonly distanceMm: number;
+}
+
+export type RunSpacingFindingKind = "between_supports" | "from_start" | "from_end" | "no_supports";
+
+export interface RunSpacingFinding {
+  readonly kind: RunSpacingFindingKind;
+  readonly supportIds: readonly string[];
+  readonly distanceMm: number;
+  readonly limitMm: number;
+  readonly message: string;
+}
+
+export interface RunSupportSpacing {
+  readonly segmentId: string;
+  readonly segmentLengthMm: number;
+  readonly supportCount: number;
+  /** Supports projected along the segment, ordered from start to end. */
+  readonly supports: readonly RunSupportStation[];
+  /** Consecutive gaps between supports along the segment. */
+  readonly gaps: readonly RunSupportGap[];
+  /** Largest consecutive gap between supports, mm; null with fewer than two supports. */
+  readonly maxGapMm: number | null;
+  /** Distances from segment start to first support and last support to segment end, mm; null with zero supports. */
+  readonly endGaps: { readonly startMm: number; readonly endMm: number } | null;
+  /** Effective caller-supplied max spacing applied to this segment, mm; omitted when none supplied. */
+  readonly maxSpacingMm?: number;
+  /** Effective caller-supplied max end distance applied to this segment, mm; omitted when none supplied. */
+  readonly maxEndDistanceMm?: number;
+  /** Consecutive gaps or end distances exceeding caller-supplied limits. */
+  readonly overMaxSpacing: readonly RunSpacingFinding[];
+}
+
 export interface AnchorPointSet {
   readonly points: readonly AnchorPoint[];
   readonly unhosted: readonly UnhostedAnchor[];
@@ -101,6 +192,9 @@ export interface AnchorPointSet {
   readonly siteDefined: boolean;
   readonly edgeZoneMm: number;
   readonly beamZoneMm: number;
+  readonly minSlabCoverMm: number;
+  /** Support spacing summary along each carried straight `run_segment`. */
+  readonly runSpacing: readonly RunSupportSpacing[];
 }
 
 interface BeamLine {
@@ -114,6 +208,187 @@ interface BeamLine {
 }
 
 const round = (v: number) => Math.round(v);
+const r3 = (v: number) => Math.round(v * 1000) / 1000;
+
+function readSupportParam(model: ModelState, part: PartInstance, name: string): ParamValue | undefined {
+  const type = model.elements[part.typeId];
+  if (type?.kind === "part_type") {
+    try {
+      return paramValue(type.definition, part.values, name);
+    } catch {
+      return part.values[name] ?? type.definition.typeValues[name];
+    }
+  }
+  return part.values[name];
+}
+
+/** Optional anchor type and embedment depth recorded on the support or its type. Never guessed or defaulted. */
+function readAnchorMetadata(model: ModelState, part: PartInstance): { readonly anchorType?: string; readonly embedmentMm?: number } {
+  let anchorType: string | undefined;
+  for (const key of ANCHOR_TYPE_KEYS) {
+    const raw = readSupportParam(model, part, key);
+    if (typeof raw === "string" && raw.trim().length > 0) {
+      anchorType = raw.trim();
+      break;
+    }
+  }
+  let embedmentMm: number | undefined;
+  for (const key of ANCHOR_EMBEDMENT_KEYS) {
+    const raw = readSupportParam(model, part, key);
+    if (typeof raw === "number" && Number.isFinite(raw) && raw > 0) {
+      embedmentMm = r3(raw);
+      break;
+    }
+  }
+  return {
+    ...(anchorType !== undefined ? { anchorType } : {}),
+    ...(embedmentMm !== undefined ? { embedmentMm } : {}),
+  };
+}
+
+function validateNonNegative(value: number, name: string): number {
+  if (!Number.isFinite(value) || value < 0) throw new RangeError(`${name} must be a finite length of zero or more.`);
+  return value;
+}
+
+function requirePositive(value: number, name: string): number {
+  if (!Number.isFinite(value) || value <= 0) throw new RangeError(`${name} must be a finite length greater than zero.`);
+  return value;
+}
+
+function validatePositive(value: number | undefined, name: string): number | undefined {
+  return value === undefined ? undefined : requirePositive(value, name);
+}
+
+function computeRunSpacing(
+  model: ModelState,
+  placedSupports: readonly PartInstance[],
+  levels: ReadonlySet<string> | null,
+  maxSpacingMm: number | undefined,
+  maxSpacingByRunMm: Readonly<Record<string, number>> | undefined,
+  maxEndDistanceMm: number | undefined,
+): RunSupportSpacing[] {
+  const bySegment = new Map<string, PartInstance[]>();
+  for (const part of placedSupports) {
+    if (part.supportedRunId === undefined) continue;
+    const list = bySegment.get(part.supportedRunId);
+    if (list) list.push(part);
+    else bySegment.set(part.supportedRunId, [part]);
+  }
+  if (maxSpacingByRunMm) {
+    for (const segId of Object.keys(maxSpacingByRunMm)) {
+      if (bySegment.has(segId)) continue;
+      const el = model.elements[segId];
+      if (!isLiveElement(el) || el.kind !== "run_segment") continue;
+      if (levels && !levels.has(el.levelId)) continue;
+      bySegment.set(segId, []);
+    }
+  }
+  const units = unitSystemOf(model);
+  const out: RunSupportSpacing[] = [];
+  for (const segmentId of [...bySegment.keys()].sort()) {
+    const seg = model.elements[segmentId];
+    if (!isLiveElement(seg) || seg.kind !== "run_segment") continue;
+    const segFloor = storeyElevationMm(model, seg.levelId, seg.partition?.level);
+    const ax = seg.start.x;
+    const ay = seg.start.y;
+    const az = segFloor + seg.start.z;
+    const dx = seg.end.x - seg.start.x;
+    const dy = seg.end.y - seg.start.y;
+    const dz = seg.end.z - seg.start.z;
+    const len = Math.hypot(dx, dy, dz);
+    if (!(len > 1e-6)) continue;
+    const segmentLengthMm = r3(len);
+    const segSupports = bySegment.get(segmentId) ?? [];
+    const stations: RunSupportStation[] = segSupports
+      .map((part) => {
+        const base = partBaseMm(model, part);
+        const raw = ((part.position.x - ax) * dx + (part.position.y - ay) * dy + (base - az) * dz) / len;
+        return { supportId: part.id, mark: part.mark, stationMm: r3(Math.min(len, Math.max(0, raw))) };
+      })
+      .sort((a, b) => a.stationMm - b.stationMm || (a.supportId < b.supportId ? -1 : a.supportId > b.supportId ? 1 : 0));
+    const gaps: RunSupportGap[] = [];
+    for (let i = 0; i < stations.length - 1; i++) {
+      const from = stations[i];
+      const to = stations[i + 1];
+      if (!from || !to) continue;
+      gaps.push({
+        fromSupportId: from.supportId,
+        toSupportId: to.supportId,
+        fromStationMm: from.stationMm,
+        toStationMm: to.stationMm,
+        distanceMm: r3(to.stationMm - from.stationMm),
+      });
+    }
+    const maxGapMm = gaps.length > 0 ? Math.max(...gaps.map((g) => g.distanceMm)) : null;
+    const first = stations[0];
+    const last = stations[stations.length - 1];
+    const endGaps = first && last
+      ? { startMm: first.stationMm, endMm: r3(Math.max(0, len - last.stationMm)) }
+      : null;
+    const effMaxSpacing = maxSpacingByRunMm?.[segmentId] ?? maxSpacingMm;
+    const effMaxEnd = maxEndDistanceMm ?? effMaxSpacing;
+    const overMaxSpacing: RunSpacingFinding[] = [];
+    if (!first || !last) {
+      if (effMaxSpacing !== undefined && len > effMaxSpacing + SPACING_TOL_MM) {
+        overMaxSpacing.push({
+          kind: "no_supports",
+          supportIds: [],
+          distanceMm: segmentLengthMm,
+          limitMm: effMaxSpacing,
+          message: `${segmentId} (${lengthText(segmentLengthMm, units)}) has no declared supports, exceeding max spacing ${lengthText(effMaxSpacing, units)}.`,
+        });
+      }
+    } else {
+      if (effMaxEnd !== undefined && endGaps && endGaps.startMm > effMaxEnd + SPACING_TOL_MM) {
+        overMaxSpacing.push({
+          kind: "from_start",
+          supportIds: [first.supportId],
+          distanceMm: endGaps.startMm,
+          limitMm: effMaxEnd,
+          message: `${segmentId} start to ${first.mark || first.supportId} is ${lengthText(endGaps.startMm, units)}, exceeding ${lengthText(effMaxEnd, units)}.`,
+        });
+      }
+      if (effMaxSpacing !== undefined) {
+        for (const g of gaps) {
+          if (g.distanceMm > effMaxSpacing + SPACING_TOL_MM) {
+            const fromLabel = stations.find((s) => s.supportId === g.fromSupportId)?.mark || g.fromSupportId;
+            const toLabel = stations.find((s) => s.supportId === g.toSupportId)?.mark || g.toSupportId;
+            overMaxSpacing.push({
+              kind: "between_supports",
+              supportIds: [g.fromSupportId, g.toSupportId],
+              distanceMm: g.distanceMm,
+              limitMm: effMaxSpacing,
+              message: `${segmentId} spacing between ${fromLabel} and ${toLabel} is ${lengthText(g.distanceMm, units)}, exceeding ${lengthText(effMaxSpacing, units)}.`,
+            });
+          }
+        }
+      }
+      if (effMaxEnd !== undefined && endGaps && endGaps.endMm > effMaxEnd + SPACING_TOL_MM) {
+        overMaxSpacing.push({
+          kind: "from_end",
+          supportIds: [last.supportId],
+          distanceMm: endGaps.endMm,
+          limitMm: effMaxEnd,
+          message: `${segmentId} ${last.mark || last.supportId} to end is ${lengthText(endGaps.endMm, units)}, exceeding ${lengthText(effMaxEnd, units)}.`,
+        });
+      }
+    }
+    out.push({
+      segmentId,
+      segmentLengthMm,
+      supportCount: stations.length,
+      supports: stations,
+      gaps,
+      maxGapMm,
+      endGaps,
+      ...(effMaxSpacing !== undefined ? { maxSpacingMm: effMaxSpacing } : {}),
+      ...(effMaxEnd !== undefined ? { maxEndDistanceMm: effMaxEnd } : {}),
+      overMaxSpacing,
+    });
+  }
+  return out;
+}
 
 function beamLines(model: ModelState): BeamLine[] {
   return elementsOfKind(model.elements, "beam").filter(isLiveElement).map((beam) => {
@@ -203,10 +478,20 @@ function toWorld(part: PartInstance, local: Vec2): Vec2 {
   return { x: part.position.x + local.x * c - local.y * s, y: part.position.y + local.x * s + local.y * c };
 }
 
-/** Every support's anchor points on the structure above it. */
+/** Every support's anchor points on the structure above it, plus per-run support spacing. */
 export function supportAnchorPoints(model: ModelState, options: AnchorPointOptions = {}): AnchorPointSet {
-  const edgeZoneMm = options.edgeZoneMm ?? ANCHOR_EDGE_ZONE_MM;
-  const beamZoneMm = options.beamZoneMm ?? ANCHOR_EDGE_ZONE_MM;
+  const edgeZoneMm = validateNonNegative(options.edgeZoneMm ?? ANCHOR_EDGE_ZONE_MM, "edgeZoneMm");
+  const beamZoneMm = validateNonNegative(options.beamZoneMm ?? ANCHOR_EDGE_ZONE_MM, "beamZoneMm");
+  const minSlabCoverMm = validateNonNegative(options.minSlabCoverMm ?? 0, "minSlabCoverMm");
+  const maxSpacingMm = validatePositive(options.maxSpacingMm, "maxSpacingMm");
+  const maxEndDistanceMm = validatePositive(options.maxEndDistanceMm, "maxEndDistanceMm");
+  let maxSpacingByRunMm: Record<string, number> | undefined;
+  if (options.maxSpacingByRunMm !== undefined) {
+    maxSpacingByRunMm = {};
+    for (const [segId, value] of Object.entries(options.maxSpacingByRunMm)) {
+      maxSpacingByRunMm[segId] = requirePositive(value, `maxSpacingByRunMm["${segId}"]`);
+    }
+  }
   const levels = options.levelIds ? new Set(options.levelIds) : null;
   const skipped: { supportId: string; reason: string }[] = [];
   const supports: PartInstance[] = [];
@@ -237,8 +522,10 @@ export function supportAnchorPoints(model: ModelState, options: AnchorPointOptio
   }
   const beams = beamLines(model);
   const site = siteOf(model);
+  const units = unitSystemOf(model);
   const points: AnchorPoint[] = [];
   const unhosted: UnhostedAnchor[] = [];
+  const placedSupports: PartInstance[] = [];
   for (const part of supports) {
     if (part.planned !== undefined) {
       skipped.push({ supportId: part.id, reason: `${part.mark || part.id} is not placed yet.` });
@@ -248,6 +535,7 @@ export function supportAnchorPoints(model: ModelState, options: AnchorPointOptio
       if (options.supportIds) skipped.push({ supportId: part.id, reason: `${part.mark || part.id} is on another level.` });
       continue;
     }
+    placedSupports.push(part);
     const installed = org.phaseIndex.get(phaseCreatedOf(org, part)) ?? 0;
     const stands = (element: Beam | Slab) => {
       const status = phaseStatusAt(org, element, installed);
@@ -255,6 +543,7 @@ export function supportAnchorPoints(model: ModelState, options: AnchorPointOptio
     };
     const base = partBaseMm(model, part);
     const runId = part.supportedRunId ?? null;
+    const meta = readAnchorMetadata(model, part);
     const { offsets, source } = rodOffsets(model, part);
     offsets.forEach((local, i) => {
       const id = `${part.id}#${i + 1}`;
@@ -309,19 +598,35 @@ export function supportAnchorPoints(model: ModelState, options: AnchorPointOptio
       }
       // A zero warning zone still flags a point in the opening itself.
       if (openingDistanceMm !== null && (openingDistanceMm === 0 || openingDistanceMm < edgeZoneMm)) flags.push("opening");
+      const hostSlabThicknessMm = r3(host.top - host.under);
+      let embedmentWarning: string | undefined;
+      if (meta.embedmentMm !== undefined && beamId === null) {
+        const remaining = hostSlabThicknessMm - meta.embedmentMm;
+        if (meta.embedmentMm >= hostSlabThicknessMm) {
+          flags.push("over_embedment");
+          embedmentWarning = `Stated embedment (${lengthText(meta.embedmentMm, units)}) reaches or exceeds the modeled thickness of ${host.slab.id} (${lengthText(hostSlabThicknessMm, units)}). Geometric slab-thickness check only, not anchor capacity design.`;
+        } else if (minSlabCoverMm > 0 && remaining < minSlabCoverMm) {
+          flags.push("over_embedment");
+          embedmentWarning = `Stated embedment (${lengthText(meta.embedmentMm, units)}) leaves ${lengthText(remaining, units)} of modeled slab thickness in ${host.slab.id} (${lengthText(hostSlabThicknessMm, units)}), less than the ${lengthText(minSlabCoverMm, units)} cover check. Geometric slab-thickness check only, not anchor capacity design.`;
+        }
+      }
       const at = { x: round(p.x), y: round(p.y), z: round(z) };
       const shared = modelToShared(site, at);
       points.push({
         id, code: "anchor", supportId: part.id, mark: part.mark, runId, source,
-        hostSlabId: host.slab.id, beamId, at,
+        hostSlabId: host.slab.id, hostSlabThicknessMm, beamId, at,
         site: { eastWest: round(shared.eastWest), northSouth: round(shared.northSouth), elevation: round(shared.elevation) },
         dropMm: round(z - base),
         edgeDistanceMm: round(edgeDistanceMm),
         beamDistanceMm: beamDistanceMm === null ? null : round(beamDistanceMm),
         openingDistanceMm: openingDistanceMm === null ? null : round(openingDistanceMm),
+        ...(meta.anchorType !== undefined ? { anchorType: meta.anchorType } : {}),
+        ...(meta.embedmentMm !== undefined ? { embedmentMm: meta.embedmentMm } : {}),
+        ...(embedmentWarning !== undefined ? { embedmentWarning } : {}),
         flags,
       });
     });
   }
-  return { points, unhosted, skipped, siteDefined: model.elements[SITE_ID]?.kind === "site", edgeZoneMm, beamZoneMm };
+  const runSpacing = computeRunSpacing(model, placedSupports, levels, maxSpacingMm, maxSpacingByRunMm, maxEndDistanceMm);
+  return { points, unhosted, skipped, siteDefined: model.elements[SITE_ID]?.kind === "site", edgeZoneMm, beamZoneMm, minSlabCoverMm, runSpacing };
 }

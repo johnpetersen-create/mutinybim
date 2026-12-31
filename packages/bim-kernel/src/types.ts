@@ -38,6 +38,7 @@ import type { GateElement, StagePlanElement } from "./lifecycle/records";
 import type { MeshFileRecord } from "./part-model/mesh-file";
 import type { QuestionAnswerElement, QuestionReplyElement } from "./questions/records";
 import type { DivergenceElement, SubmittalElement } from "./submittals/types";
+import type { ReviewAssignmentElement } from "./drawing/review-assignment-records";
 
 export type * from "./routing/types";
 
@@ -889,7 +890,7 @@ export type SpatialDesignElement = Space | Zone | DrawingUnderlay | SpaceSeparat
  * Records the kernel keeps through a kind row (`registerKernelKindRows`): never drawn, no shape, no ends. A saved
  * analysis result is one too, but its `values` is a list, not an element's parameter values, so it stays out of the union.
  */
-export type KernelRecordElement = SubmittalElement | DivergenceElement | QuestionAnswerElement | QuestionReplyElement | FindingDispositionElement | GateElement | StagePlanElement | IfcSetRecord | MeshFileRecord | UnderlayVectorsRecord;
+export type KernelRecordElement = SubmittalElement | DivergenceElement | QuestionAnswerElement | QuestionReplyElement | FindingDispositionElement | GateElement | StagePlanElement | IfcSetRecord | MeshFileRecord | UnderlayVectorsRecord | ReviewAssignmentElement;
 
 export type BimElement = AddOnElement | BuildingElement | DocumentElement | PartElement | RunElement | OrganizationElement | SiteElement | ServiceLink | ServiceCatalogElement | LoadPointElement | SpatialDesignElement | Question | GraphElement | ConstructionStageElement | ReferencePlane | KernelRecordElement;
 export type ElementKind = BimElement["kind"];
@@ -981,6 +982,62 @@ export interface ModelSettings {
    * `set_branch_approvals`; Main itself always asks. Absent: "each_step".
    */
   readonly branchApprovals?: BranchApprovals;
+  /**
+   * Project-level cross-branch coordination permissions (#2793). Read from Main
+   * only, set on Main by a model manager (its owner) with `set_coordination_policy`.
+   * Absent: routine coordination (`assignments`, `dependencies`, `questionProposals`)
+   * is automatic and inferred change notices are enabled.
+   */
+  readonly coordinationPolicy?: CoordinationPolicy;
+}
+
+export const COORDINATION_PERMISSION_MODES = ["auto", "require_approval"] as const;
+export type CoordinationPermissionMode = (typeof COORDINATION_PERMISSION_MODES)[number];
+
+export interface CoordinationPolicy {
+  readonly assignments: CoordinationPermissionMode;
+  readonly dependencies: CoordinationPermissionMode;
+  readonly questionProposals: CoordinationPermissionMode;
+  readonly allowInferredNotices: boolean;
+}
+
+export const DEFAULT_COORDINATION_POLICY: CoordinationPolicy = {
+  assignments: "auto",
+  dependencies: "auto",
+  questionProposals: "auto",
+  allowInferredNotices: true,
+};
+
+export function readCoordinationPolicy(raw: unknown): CoordinationPolicy | undefined {
+  if (raw === undefined || raw === null || typeof raw !== "object") return undefined;
+  const obj = raw as Record<string, unknown>;
+  const assignments = obj.assignments === "auto" || obj.assignments === "require_approval" ? obj.assignments : DEFAULT_COORDINATION_POLICY.assignments;
+  const dependencies = obj.dependencies === "auto" || obj.dependencies === "require_approval" ? obj.dependencies : DEFAULT_COORDINATION_POLICY.dependencies;
+  const questionProposals = obj.questionProposals === "auto" || obj.questionProposals === "require_approval" ? obj.questionProposals : DEFAULT_COORDINATION_POLICY.questionProposals;
+  const allowInferredNotices = typeof obj.allowInferredNotices === "boolean" ? obj.allowInferredNotices : DEFAULT_COORDINATION_POLICY.allowInferredNotices;
+  return { assignments, dependencies, questionProposals, allowInferredNotices };
+}
+
+export function coordinationPolicyOf(settings: Pick<ModelSettings, "coordinationPolicy"> | undefined): CoordinationPolicy {
+  return settings?.coordinationPolicy ?? DEFAULT_COORDINATION_POLICY;
+}
+
+export function coordinationPolicyEquals(a: CoordinationPolicy, b: CoordinationPolicy): boolean {
+  return (
+    a.assignments === b.assignments &&
+    a.dependencies === b.dependencies &&
+    a.questionProposals === b.questionProposals &&
+    a.allowInferredNotices === b.allowInferredNotices
+  );
+}
+
+export function coordinationPolicyWords(policy: CoordinationPolicy): string {
+  return [
+    `assignments: ${policy.assignments === "auto" ? "automatic" : "require approval"}`,
+    `dependencies: ${policy.dependencies === "auto" ? "automatic" : "require approval"}`,
+    `question proposals: ${policy.questionProposals === "auto" ? "automatic" : "require approval"}`,
+    `inferred notices: ${policy.allowInferredNotices ? "on" : "off"}`,
+  ].join(", ");
 }
 
 /**
@@ -1034,12 +1091,13 @@ export function readModelSettings(raw: unknown): ModelSettings {
     if (typeof v !== "number" || !Number.isFinite(v) || v < 0) throw new Error(`Model setting ${key} must be a number of mm, got ${JSON.stringify(v)}`);
     out[key] = v;
   }
-  const { packs: rawPacks, requirementsSources: rawRequirementsSources, strictProvenance: rawStrictProvenance, unitSystem: rawUnitSystem, branchApprovals: rawBranchApprovals, ...others } = value as Record<string, unknown>;
+  const { packs: rawPacks, requirementsSources: rawRequirementsSources, strictProvenance: rawStrictProvenance, unitSystem: rawUnitSystem, branchApprovals: rawBranchApprovals, coordinationPolicy: rawCoordinationPolicy, ...others } = value as Record<string, unknown>;
   const packs = readPackPins(rawPacks);
   const requirementsSources = readRequirementsSourcePins(rawRequirementsSources);
   const strictProvenance = typeof rawStrictProvenance === "boolean" ? rawStrictProvenance : undefined;
   const unitSystem = rawUnitSystem === "imperial" || rawUnitSystem === "metric" ? rawUnitSystem : undefined;
   const branchApprovals = rawBranchApprovals === "each_step" || rawBranchApprovals === "none" ? rawBranchApprovals : undefined;
+  const coordinationPolicy = readCoordinationPolicy(rawCoordinationPolicy);
   return {
     ...others,
     ...out,
@@ -1048,6 +1106,7 @@ export function readModelSettings(raw: unknown): ModelSettings {
     ...(strictProvenance !== undefined ? { strictProvenance } : {}),
     ...(unitSystem !== undefined ? { unitSystem } : {}),
     ...(branchApprovals !== undefined ? { branchApprovals } : {}),
+    ...(coordinationPolicy !== undefined ? { coordinationPolicy } : {}),
   };
 }
 

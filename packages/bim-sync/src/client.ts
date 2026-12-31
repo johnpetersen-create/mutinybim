@@ -36,7 +36,7 @@ import { clientProtocol, peerHas, PROTOCOL_FEATURES, type Protocol } from "./pro
 import { commandDigest } from "./command-digest";
 import { decideWithUpgrades } from "./upgrade-policy";
 import { SCHEDULE_SERVER_TYPES, type ScheduleClientMessage, type ScheduleServerMessage } from "./schedules/protocol";
-import { BRANCH_SERVER_TYPES, BRANCHES_DISCARD_CHANGES_FEATURE, BRANCHES_REOPEN_FEATURE, BRANCHES_MERGE_INTO_FEATURE, BRANCHES_MERGE_REVERSAL_FEATURE, MERGE_SELECTION_FEATURE, BRANCHES_SESSIONS_FEATURE, HISTORY_REVISION_READS_FEATURE, HISTORY_UNDO_READS_FEATURE, type BranchClientMessage, type BranchServerMessage } from "./branches/protocol";
+import { BRANCH_SERVER_TYPES, BRANCHES_COORDINATION_FEATURE, BRANCHES_DISCARD_CHANGES_FEATURE, BRANCHES_REOPEN_FEATURE, BRANCHES_MERGE_INTO_FEATURE, BRANCHES_MERGE_REVERSAL_FEATURE, MERGE_SELECTION_FEATURE, BRANCHES_SESSIONS_FEATURE, HISTORY_REVISION_READS_FEATURE, HISTORY_UNDO_READS_FEATURE, type BranchClientMessage, type BranchServerMessage } from "./branches/protocol";
 import { HISTORY_COVERAGE_READ_FEATURE } from "./branches/coverage";
 import { MERGE_FEATURE, type MergeClientMessage, type MergeServerMessage } from "./merge/messages";
 import { QUANTITY_DELTA_FEATURE, type QuantityDeltaRequest, type QuantityDeltaServerMessage } from "./delta/messages";
@@ -521,6 +521,11 @@ export class SyncClient implements SyncAdapter {
     return peerHas(this.serverProtocol, BRANCHES_REOPEN_FEATURE);
   }
 
+  /** #2793: the server serves cross-branch coordination (`branches:coordination`). */
+  coordinationAvailable(): boolean {
+    return peerHas(this.serverProtocol, BRANCHES_COORDINATION_FEATURE);
+  }
+
   /** The server answers `state_at` and `changed_between` reads. */
   revisionReadsAvailable(): boolean {
     return peerHas(this.serverProtocol, HISTORY_REVISION_READS_FEATURE);
@@ -995,6 +1000,11 @@ export class SyncClient implements SyncAdapter {
       case "branch_base_result":
       case "history_log_result":
       case "coverage_result":
+      case "coordination_state":
+      case "coordination_assignment_saved":
+      case "coordination_dependency_saved":
+      case "coordination_proposal_saved":
+      case "coordination_ok":
       case "request_refused":
       case "merge_preview_result":
       case "merge_apply_result":

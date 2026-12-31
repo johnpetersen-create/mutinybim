@@ -31,7 +31,7 @@ import { registerOptInAddOns } from '../../../packages/bim-editor/demo/opt-in-ad
 
 registerOptInAddOns()
 paintPatternsBesidePage()
-import { AskAiButton } from './AskAi'
+import { AskAiOverlay } from './AskAi'
 import { ApprovalNotices } from './ApprovalNotices'
 import { Approvals } from './approvals'
 import { assistantConnected } from './assistant-connected'
@@ -56,6 +56,7 @@ interface PageData {
   readonly uploads: boolean
   readonly canShareSavedVersions: boolean
   readonly accountReviewMarkers: boolean
+  readonly accountBranchReviewMarkers: boolean
   readonly reviewsEnabled?: boolean
   /** owner, edit or view (view: the model server refuses edits). */
   readonly access: 'owner' | 'edit' | 'view'
@@ -90,6 +91,7 @@ function readPageData(): PageData {
     uploads: p.uploads === true,
     canShareSavedVersions: p.canShareSavedVersions === true,
     accountReviewMarkers: p.accountReviewMarkers === true,
+    accountBranchReviewMarkers: p.accountBranchReviewMarkers === true,
     reviewsEnabled: p.reviewsEnabled === true,
     access,
     mergeReviews: p.mergeReviews === true,
@@ -177,11 +179,14 @@ const host = {
   shell: createLocalShellHost({ connectAgentHref: '/connect' }),
   links: data.canShareSavedVersions ? { hrefFor: hostedHrefFor(localHost.links.hrefFor, data.modelId, data.access) } : localHost.links,
   preferences: data.accountReviewMarkers ? hostedReviewPreferences(localHost.preferences, {
-    providerId: localHost.identity.provider?.id ?? 'host', userId: data.userId, modelId: data.modelId,
+    providerId: localHost.identity.provider?.id ?? 'host', userId: data.userId, modelId: data.modelId, branches: data.accountBranchReviewMarkers,
   }) : localHost.preferences,
   capabilities: {
     ...localHost.capabilities, hostName: 'MutinyBIM', browserPrintSets: true,
-    ...(data.accountReviewMarkers ? { reviewerProgress: 'account' as const, accountReviewModelId: data.modelId } : { reviewerProgress: undefined }),
+    ...(data.accountReviewMarkers ? {
+      reviewerProgress: 'account' as const,
+      ...(data.accountBranchReviewMarkers ? {} : { accountReviewModelId: data.modelId }),
+    } : { reviewerProgress: undefined }),
   },
 }
 
@@ -251,13 +256,14 @@ function HostedBar({ activeCopy, onComparison }: { readonly activeCopy: ActiveCo
           {data.owner && <p className="px-2 pb-2 text-xs text-(--mutiny-muted)">Owned by {data.owner}</p>}
           <DropdownMenuSeparator />
           <DropdownMenuItem asChild><a href="/models">My models</a></DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => setAskOpen(true)}>Ask AI</DropdownMenuItem>
           <DropdownMenuItem asChild><a href="/connect">Connect an assistant</a></DropdownMenuItem>
           <DropdownMenuItem asChild><a href={`/models/${encodeURIComponent(data.modelId)}/copy-access`}>Private copies</a></DropdownMenuItem>
           {data.quoteLabel && <DropdownMenuItem asChild><a href={`/quote?model=${encodeURIComponent(data.modelId)}`}>{data.quoteLabel}</a></DropdownMenuItem>}
         </DropdownMenuContent>
       </DropdownMenu>
       {data.reviewsEnabled ? <Reviews onComparison={onComparison} activeCopy={activeCopy} router={host.router} modelId={data.modelId} modelName={data.modelName} userId={data.userId} onOpen={close} /> : null}
-      <AskAiButton model={data} open={askOpen} onOpenChange={setAskOpen} />
+      {askOpen && <AskAiOverlay model={data} onClose={close} />}
     </div>
   )
 }

@@ -544,13 +544,25 @@ Turn the model's floor areas, dwelling units and parking stalls into development
 
 Uses: `cost.proForma`, `building.floor`, `building.room`, `schedule.addStage`, `documents.sheet`
 
+## Monthly development cash flow and IRR
+
+Task: cash flow
+
+Project monthly development outlays, optional construction loan draws and capitalized interest, lease-up NOI, exit sale proceeds, peak equity needed, equity multiple and unlevered or levered equity IRR from construction stage planned dates and private script assumptions.
+
+1. Give each floor its use tag (building.floor occupancy, stored as struct.occupancy) and assign elements to construction stages with plannedStart and plannedFinish dates (schedule.addStage).
+2. Call cost.cashFlow(ctx, { currency, uses, capRate, vacancy, opex, softCostShare, land, timing: { landMonth, leaseUpMonths, holdMonthsAfterBuild, sellingCostShare, stageDates? }, loan?: { maxLtc, annualInterestRate, originationFeeShare? } }) with reads: { all: true }.
+3. Inspect report.status and report.unscheduledStages (stages with cost lacking planned dates are named rather than guessed), then read report.months (including row.loan when financed), report.summary (unlevered totals and annualIrr) and report.loan (loanCommitment, totalDrawn, totalInterest, totalFees, maxLoanBalance, peakEquityNeeded, leveredProfit, leveredEquityMultiple, leveredIrr and leveredIrrReason). Nothing about money is written to the model.
+
+Uses: `cost.cashFlow`, `schedule.addStage`, `building.floor`
+
 ## IFC export
 
 Task: ifc export
 
-A script exports IFC with `documents.exportModel(ctx, { format: "ifc" })`: the saved model as IFC 4.3 (IFC4X3_ADD2), whole model, one level, one model view or explicit room, ceiling, slab, wall, door, window, opening, part, run segment and fitting ids. For a supported whole model choose `schema: "IFC4"` for the bounded coordination profile. IFC2X3 is unavailable.
+A script exports IFC with `documents.exportModel(ctx, { format: "ifc" })`: the saved model as IFC 4.3 (IFC4X3_ADD2), whole model, one level, one model view or explicit room, ceiling, slab, wall, door, window, opening, part, run segment and fitting ids. For a supported whole model or one compliant level (`scope: { level }`) choose `schema: "IFC4"` for the bounded coordination profile (supply/return/exhaust ducts, water pipes, elbows, connected equipment with fixed/mounted/modeled bodies, data tray and busway, and surveyed site). IFC2X3 is unavailable.
 
-1. Call `documents.exportModel(ctx, { format: "ifc" })`. IFC writes the whole model by default. Use `scope: { level: levelId }` for one storey or `scope: { view: viewId }` for a plan, section, elevation or 3D view. These scopes pair hosts with their cuts automatically. See the ifc-level-view-scope example. To choose individual products, export rooms, ceilings, slabs, walls, parts, run segments and fittings with `scope: { elements: [id1, id2] }` (see the campus-ifc example): the file then holds those products, their storeys and the site. Choose architectural rooms, not engineering spaces. An open-to-structure ceiling has no body to export. A door, window or opening is chosen with the wall it is cut in, and a wall with everything cut in it, so a wall is never written uncut. Any other id, a host without what is cut in it, a copy inside a repeated group, a planned part, a piece with no valid level, or a sheet scope is refused and nothing is written. For a supported whole model call `documents.exportModel(ctx, { format: "ifc", schema: "IFC4" })`. IFC4 requires a unit grid factor to preserve survey heights. Try the ifc-interchange-services-site example on a blank model, then run `mutiny export ifc services.model.json --schema IFC4 --out services.ifc`. See Showcase G-938.
+1. Call `documents.exportModel(ctx, { format: "ifc" })`. IFC writes the whole model by default. Use `scope: { level: levelId }` for one storey or `scope: { view: viewId }` for a plan, section, elevation or 3D view. These scopes pair hosts with their cuts automatically. See the ifc-level-view-scope example. To choose individual products, export rooms, ceilings, slabs, walls, parts, run segments and fittings with `scope: { elements: [id1, id2] }` (see the campus-ifc example): the file then holds those products, their storeys and the site. Choose architectural rooms, not engineering spaces. An open-to-structure ceiling has no body to export. A door, window or opening is chosen with the wall it is cut in, and a wall with everything cut in it, so a wall is never written uncut. Any other id, a host without what is cut in it, a copy inside a repeated group, a planned part, a piece with no valid level, or a sheet scope is refused and nothing is written. For a supported whole model or one compliant level call `documents.exportModel(ctx, { format: "ifc", schema: "IFC4" })` or add `scope: { level }`: unsupported kinds in the chosen scope are refused with a reason and nothing is written. IFC4 requires a unit grid factor to preserve survey heights. Try ifc-interchange-services-site, ifc-interchange-equipment, ifc-interchange-mep-equipment, or ifc-interchange-tray-busway on a blank model, or run `mutiny export ifc services.model.json --schema IFC4 --out services.ifc`. See Showcase G-938, G-943, and G-960.
 2. An export-only script writes the current saved revision: `bim_run_script` returns the file's download link or path, its counts and its warnings in `exported_files`. Send `Authorization: Bearer` only to a GLB/IFC `download_url` on the tool server's origin when marked `download_auth`.
 3. A script that also changes the model previews an export manifest; the file is built from the saved model after approval, so a preview that wasn't applied isn't in the file.
 4. Where the app has Export IFC set up (the Sheets tab, Issue group), a person can export there too. It writes the same IFC 4.3 of the last saved model.
@@ -584,6 +596,18 @@ Run an engineering calculation from a script and act on the answer.
 1. ctx.calcs() lists them; ctx.calc runs one on the model the script has (name the code edition); read run.values by key and use them in edits; ctx.label says what was decided.
 
 Uses: `ctx.calcs`, `ctx.calc`, `ctx.label`
+
+## Seismic vertical force distribution, story shear & overturning (ASCE 7-22 §12.8.3)
+
+Task: seismic vertical distribution
+
+Distribute seismic base shear V vertically across story levels with `struct.asce7_seismic_vertical_distribution` per ASCE 7-22 §12.8.3 (exponent k interpolated linearly between 1.0 at T <= 0.5 s and 2.0 at T >= 2.5 s, C_vx Eq. 12.8-12, F_x Eq. 12.8-11), cumulative story shear V_x (§12.8.4 Eq. 12.8-13), story and base overturning moments M_x and M_base (§12.8.5), and optional diaphragm design forces F_px (§12.10.1.1 Eq. 12.10-1 bounded by Eq. 12.10-2 and 12.10-3). Every seismic parameter and story weight carries `{ value, source }`; omitted sds_g and ie leave f_px_kip null with a Not checked warning.
+
+1. ctx.calc({ calc: "struct.asce7_seismic_vertical_distribution", inputs }) with base_shear_kip, period_s, levels: [{ name, height_ft, weight_kip, w_px_kip? }], and optional sds_g and ie (each as { value, source }).
+2. Read run.values by key: k, total_weight, base_shear, base_overturning_moment, effective_height, level_<i>_cvx, level_<i>_fx, level_<i>_vx, level_<i>_mx, level_<i>_f_px_kip, and f_px_kip (levels sorted ascending by height_ft).
+3. On a sheet: documents.placeCalcBlock(ctx, sheet, "struct.asce7_seismic_vertical_distribution", at, { options }) with flat sourced keys (<key> and <key>_source) and levels_json (or chunked levels_json_0, levels_json_1, ... when over 400 characters).
+
+Uses: `ctx.calc`, `ctx.calcs`, `documents.sheet`, `documents.placeCalcBlock`, `ctx.report`
 
 ## Concrete footings and columns (ACI 318-19)
 
@@ -980,12 +1004,13 @@ Create, switch, and propose merges for hosted model branches in dedicated script
 6. To reverse a specific historical merge on Main while keeping later unrelated edits and the original merge history, call `branches.reverseMerge(ctx, { revision, name?, summary? })` in its own script: preview shows what changes, which later revisions stay untouched, and any conflicts; applying opens a new reversal branch forked from Main so Main stays unchanged until the reversal passes normal branch comparison, checks, and review.
 7. For trades that integrate before Main, start each trade's branch from a shared branch with `branches.create(ctx, { name, from })` and bring each into it with `branches.mergeInto(ctx, { source, target })`. The branch approval rule applies. mergeInto never targets Main, which only changes through `branches.proposeMerge` or `branches.approveMerge`.
 8. Leave a message for the agent on another branch by asking on your own: `documents.addQuestion` with `askOf` set to that branch's name. `bim_model_summary` tells each branch what is waiting for it; read it with `branches.questions(ctx)` and answer with `documents.replyQuestion`.
-9. To recover work, run branches.list(ctx) on Main. Pass the closed branch id to branches.reopen(ctx, { target }) in its own script. Reopening retains the original history. Review the differences before proposing a merge.
-10. When a branch is finished or abandoned, close it in its own script with `branches.close(ctx, { target, reason })`. A person approves the close; the branch keeps its history and becomes read-only (never deleted).
-11. To take back one of your own saved results on the branch, run `branches.undo(ctx)` (or `{ revision }`) alone in a script with `reads: { undo: true }`: it previews the restore and lands as one undo step after approval; elements keep their original ids.
-12. To throw away the branch's changes to particular elements (even after a rebase folded revisions together), run `branches.discardChanges(ctx, { ids, reason })` alone in a script: they go back to the parent’s version at the branch base (Main or a parent branch), original ids and connections included, in one approved step.
+9. Coordinate work across branches without creating revisions using `reads: { coordination: true }`, `branches.coordination(ctx)`, `branches.claimWork`, `branches.releaseWork`, `branches.dependOn`, `branches.acknowledgeNotices`, `branches.proposeQuestionResolution`, and `branches.confirmQuestionResolution` (configurable on Main via `branches.setCoordinationPolicy`).
+10. To recover work, run branches.list(ctx) on Main. Pass the closed branch id to branches.reopen(ctx, { target }) in its own script. Reopening retains the original history. Review the differences before proposing a merge.
+11. When a branch is finished or abandoned, close it in its own script with `branches.close(ctx, { target, reason })`. A person approves the close; the branch keeps its history and becomes read-only (never deleted).
+12. To take back one of your own saved results on the branch, run `branches.undo(ctx)` (or `{ revision }`) alone in a script with `reads: { undo: true }`: it previews the restore and lands as one undo step after approval; elements keep their original ids.
+13. To throw away the branch's changes to particular elements (even after a rebase folded revisions together), run `branches.discardChanges(ctx, { ids, reason })` alone in a script: they go back to the parent’s version at the branch base (Main or a parent branch), original ids and connections included, in one approved step.
 
-Uses: `branches.current`, `branches.list`, `branches.questions`, `documents.addQuestion`, `documents.replyQuestion`, `branches.create`, `branches.checkout`, `branches.rebase`, `branches.rebaseFromMain`, `branches.mergeInto`, `branches.proposeMerge`, `branches.approveMerge`, `branches.reverseMerge`, `branches.close`, `branches.reopen`, `branches.ownRevisions`, `branches.undo`, `branches.discardChanges`, `branches.setApprovals`, `branches.approvals`
+Uses: `branches.current`, `branches.list`, `branches.questions`, `branches.coordination`, `branches.coordinationPolicy`, `branches.setCoordinationPolicy`, `branches.claimWork`, `branches.releaseWork`, `branches.dependOn`, `branches.removeDependency`, `branches.acknowledgeNotices`, `branches.proposeQuestionResolution`, `branches.confirmQuestionResolution`, `documents.addQuestion`, `documents.replyQuestion`, `branches.create`, `branches.checkout`, `branches.rebase`, `branches.rebaseFromMain`, `branches.mergeInto`, `branches.proposeMerge`, `branches.approveMerge`, `branches.reverseMerge`, `branches.close`, `branches.reopen`, `branches.ownRevisions`, `branches.undo`, `branches.discardChanges`, `branches.setApprovals`, `branches.approvals`
 
 ## Path of travel past furniture
 
@@ -1004,29 +1029,56 @@ Uses: `building.pathOfTravel`, `building.furniture`, `documents.planView`, `draf
 
 Task: room layout
 
-Lay out furniture or fixtures in a room for a person to approve: read the room's constraints, place round them, then check your own result and report it in the preview.
+Lay out furniture or fixtures in a room for a person to approve: read the room's constraints, place round them, then run every post-layout check and report pass/fail in the preview.
 
 1. Declare reads: { all: true }. Take the room the person named or selected (a space's id or number).
 2. Run building.roomConstraints(ctx, { space }) and place nothing in an obstruction or a keepOut zone (door swings, door clear paths, part clearances).
 3. Place with building.furniture (generic boxes) or the parts the person chose.
-4. Check the result: building.pathOfTravel from every seat to room.doors, building.roomConstraints again (no new id in any keepOut standing), checks.doorClearance on the level.
-5. Report each check with ctx.report, so the preview says, for example, that every desk has a 36 in. route to an exit. Then bim_check_output, bim_run_script, and bim_apply_output only after the person approves.
+4. Run post-layout checks: building.roomConstraints again (no new id in any keepOut standing and every part_clearance empty), building.pathOfTravel from every seat to room.doors, checks.doorClearance on the level, and checks.clashes on the level (hard, clearance, placement).
+5. Report each check with ctx.report, so the preview says, for example, that every desk has a 36 in. route to an exit and zero clashes. Then bim_check_output, bim_run_script, and bim_apply_output only after the person approves.
 
-Uses: `building.roomConstraints`, `building.furniture`, `building.pathOfTravel`, `checks.doorClearance`
+Uses: `building.roomConstraints`, `building.furniture`, `building.pathOfTravel`, `checks.doorClearance`, `checks.clashes`
 
 ## Suggest a washroom fixture layout as a script
 
 Task: washroom layout
 
-Put plumbing fixtures in a washroom for a person to approve: read the room's constraints, place each fixture with its side spacing and clear floor clear of them, then check that every clear floor is empty and reachable.
+Put plumbing fixtures in a washroom for a person to approve: read the room's constraints, place each fixture with its side spacing and clear floor clear of them, then check that every clear floor is empty, clash-free and reachable.
 
 1. Declare reads: { all: true }. Take the room the person named or selected, and the wall the fixtures go on.
 2. Run building.roomConstraints(ctx, { space }). For each fixture, test a box round it: its side spacing (15 in. from its centre each side) and its clear floor in front. Skip any spot where that box meets an obstruction or a keepOut zone.
 3. Place the fixtures with equipment.place and the person's types, or the built-in starter fixtures (builtin:plumbing-wc-flushometer@1, builtin:plumbing-lavatory@1), which carry their clear floor as a part clearance.
-4. Check the result: building.roomConstraints again (no fixture id in a door's keepOut standing, and nothing standing in any fixture's part_clearance zone), building.pathOfTravel from the front of every clear floor to room.doors, checks.doorClearance on the level.
+4. Run post-layout checks: building.roomConstraints again (no fixture id in a door's keepOut standing, and nothing standing in any fixture's part_clearance zone), building.pathOfTravel from the front of every clear floor to room.doors, checks.doorClearance and checks.clashes on the level.
 5. Report each check with ctx.report, so the preview says every fixture keeps its clear floor and reaches the door. Then bim_check_output, bim_run_script, and bim_apply_output only after the person approves.
 
-Uses: `building.roomConstraints`, `equipment.place`, `building.pathOfTravel`, `checks.doorClearance`
+Uses: `building.roomConstraints`, `equipment.place`, `building.pathOfTravel`, `checks.doorClearance`, `checks.clashes`
+
+## Suggest a plant room layout as a script
+
+Task: plant room layout
+
+Lay out mechanical equipment in a plant room for a person to approve: read room constraints, place units with service and headroom clearances, verify plan fit and equipment removal with documents.technicalRoomFit, and run post-layout checks.
+
+1. Declare reads: { all: true }. Read the plant room with building.roomConstraints(ctx, { space }) to locate door swings, door clear paths and columns.
+2. Place mechanical equipment (equipment.place) keeping each unit's footprint, inlet and service clearance inside the room and clear of obstructions and keepOut zones.
+3. Run documents.technicalRoomFit on the placed equipment (inletIds, clearanceIds such as service and headroom, and a removal path through the service door) comparing the laid-out room against a tight baseline region.
+4. Run post-layout checks: building.roomConstraints again (door keepOut and every equipment part_clearance empty), checks.clashes on the level, building.pathOfTravel from each service front to room.doors, and checks.doorClearance.
+5. Report pass/fail for every check with ctx.report, then preview with bim_run_script and land with bim_apply_output only after approval.
+
+Uses: `building.roomConstraints`, `equipment.place`, `documents.technicalRoomFit`, `checks.clashes`, `building.pathOfTravel`, `checks.doorClearance`
+
+## Compare two layout options side by side
+
+Task: compare layouts
+
+Evaluate two layout parameter sets (such as standard vs generous spacing) and model options on one revision with checks.compareOptions and documents.measureDesignOption, reporting every metric separately with no blended score.
+
+1. Declare reads: { all: true }. Read building.roomConstraints(ctx, { space }) once so both layout parameter sets are tested against the same doors, obstructions and keepOut zones.
+2. Compute station counts, aisle widths and floor footprint per parameter set without inventing a blended score; place the chosen parameter set and verify it with building.pathOfTravel, building.roomConstraints, checks.doorClearance and checks.clashes.
+3. Check space-program areas with documents.measureDesignOption and compare ScenarioOverlay alternatives on energy, quantities and first cost with checks.compareOptions (ranked per metric, with explicit notCompared reasons).
+4. Report all tables via ctx.report so the person sees every trade-off before approving a layout.
+
+Uses: `building.roomConstraints`, `building.pathOfTravel`, `checks.compareOptions`, `documents.measureDesignOption`, `checks.clashes`, `checks.doorClearance`
 
 ## A chart on a sheet
 
@@ -1068,7 +1120,7 @@ Assign PBR materials and multi-layer assemblies, attach GLB visual assets, and c
 6. Add site realism with `rendering.setSiteContext(ctx, { imageryDrape, surroundingMassing, scatterGroups })` and inspect true solar angles via `rendering.solarPosition(ctx, { localTimeHours, month, day })`.
 7. Create saved perspective views with `rendering.realisticView(ctx, { name, eye, target, fovDeg })` (activates physical sky / HDRI/EXR environment lighting, CSM cascaded sun shadows, and GTAO) or eye-level room walkthroughs via `rendering.walkthroughPreset(ctx, { roomName, eyeHeight, lookDirectionDeg })`. Add course for a game with ordered checkpoints and an optional NPC guide.
 
-Uses: `rendering.materials`, `rendering.visualAssets`, `rendering.attachLibraryAsset`, `rendering.layerSets`, `rendering.setLayerSet`, `rendering.defineMaterial`, `rendering.defineLayerSet`, `rendering.setFaceMaterials`, `rendering.attachVisualAsset`, `rendering.solarPosition`, `rendering.setSiteContext`, `rendering.realisticView`, `rendering.walkMap`, `rendering.walkStart`, `rendering.walkthroughPreset`, `rendering.showcaseSnapshot`, `rendering.showcaseRelease`, `rendering.exportGlbSummary`
+Uses: `rendering.materials`, `rendering.visualAssets`, `rendering.attachLibraryAsset`, `rendering.layerSets`, `rendering.setLayerSet`, `rendering.defineMaterial`, `rendering.defineLayerSet`, `rendering.setFaceMaterials`, `rendering.attachVisualAsset`, `rendering.solarPosition`, `rendering.setSiteContext`, `rendering.realisticView`, `rendering.walkMap`, `rendering.walkStart`, `rendering.walkthroughPreset`, `rendering.showcaseSnapshot`, `rendering.meetingLink`, `rendering.showcaseRelease`, `rendering.exportGlbSummary`
 
 ## Connector end types
 

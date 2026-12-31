@@ -45,6 +45,7 @@ export function Organizations({ directory, actor, confirmed, mail }: {
           <CardDescription>{count(g)} · You’re {g.role === "owner" ? "the owner" : can(g, "admin") ? "an admin" : g.role === "manager" ? "a manager" : "a member"}</CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-5">
+          {can(g, "admin") && <Button asChild variant="outline" size="sm"><a href={`/meet/settings?team=${g.id}`}>Meeting defaults and branding</a></Button>}
           {g.policy !== undefined && <RoleSettings group={g} confirmed={confirmed} hybrid={members.some(legacyPublisher)} />}
           {can(g, "invite") && confirmed && <form method="post" action="/organizations" className={list}>
             <input type="hidden" name="team" value={g.id} />

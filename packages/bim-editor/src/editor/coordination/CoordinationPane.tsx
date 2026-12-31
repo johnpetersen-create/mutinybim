@@ -30,6 +30,7 @@ import { useEditorHost } from '@permitzip/bim-editor/host'
 import { LintRulesPanel } from './LintRulesPanel'
 import { CoordinationCoverage } from './CoordinationCoverage'
 import { ProvenanceStorybook } from '../checklist/ProvenanceStorybook'
+import type { PolicyContext } from '@permitzip/bim-kernel/policy'
 import { ruleTitle, useCoordinationFrom, type Acceptance } from './use-coordination'
 
 /**
@@ -57,6 +58,8 @@ interface Props {
   readonly projectId: string
   readonly modelId: string
   readonly model: ModelState | null
+  /** Optional read-only firm/project policy snapshot for policy-aware lint rules. */
+  readonly policy?: PolicyContext
   /** Null when the person can accept findings; else why not. */
   readonly acceptBlocked: string | null
   /** Why the check rule settings are read-only for this person (not a model manager); null or absent when they may change them. */
@@ -289,8 +292,8 @@ function UnmatchedRow({ acceptance, blocked, onRetract }: { acceptance: Acceptan
 /** Estimated height of one finding cluster in the list, px. */
 const FINDING_ROW_PX = 96
 
-export function CoordinationPane({ actorName, onWitness, onPreviewDecision, projectId, modelId, model, acceptBlocked, manageBlocked = null, privateNotesVisible = true, onSelect, onClose, questions, submittals, title = 'Coordination', needs, submit, onToggleStrictProvenance }: Props) {
-  const { state, config, currentIndex, localOnly, setConfig, accept, retract, saveSettings, retry } = useCoordinationFrom(useEditorHost().data.coordination, projectId, modelId, model)
+export function CoordinationPane({ actorName, onWitness, onPreviewDecision, projectId, modelId, model, policy, acceptBlocked, manageBlocked = null, privateNotesVisible = true, onSelect, onClose, questions, submittals, title = 'Coordination', needs, submit, onToggleStrictProvenance }: Props) {
+  const { state, config, currentIndex, localOnly, setConfig, accept, retract, saveSettings, retry } = useCoordinationFrom(useEditorHost().data.coordination, projectId, modelId, model, policy)
   const serviceBlocked = localOnly ? 'Accepting a finding requires a coordination service' : acceptBlocked
   // A link or pin click supplies a fresh request, even when the same pin is clicked again.
   // A manual choice stays in effect until the next request.

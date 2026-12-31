@@ -1,6 +1,7 @@
 import { defineCalc, type CalcOutput } from "@permitzip/bim-pack/runtime";
 import { z } from "zod";
 import { CalcRangeError, givenCite, notChecked, roundTo, sourced, type CalcCitation, type CalcIssueRow, type CalcStepRow, type CalcValueRow } from "./calc-inputs";
+import { deadLoadCreditReview } from "./lateral/dead-load-review";
 import { SHEAR_WALL_UNIT_SHEAR_CALC_ID, SHEAR_WALL_UNIT_SHEAR_CALC_VERSION } from "./shear-wall-unit-shear-id";
 import { SHEAR_WALL_UNIT_SHEAR_REFERENCES } from "./shear-wall-unit-shear-references";
 
@@ -14,7 +15,8 @@ import { SHEAR_WALL_UNIT_SHEAR_REFERENCES } from "./shear-wall-unit-shear-refere
  *   V_i   = v · L_i / 1000                          (kip, segment shear)
  *   M_ot  = V_i · h_i = v · L_i · h_i / 1000        (kip·ft, overturning moment)
  *   M_r   = γ_D · w_D · L_i² / 2000                 (kip·ft, dead-load counter-moment when w_D and γ_D are given)
- *   T_hd  = max(0, (M_ot - M_r) / L_i)              (kip, net hold-down tension)
+ *   M_u   = w_U · L_i² / 2000                      (kip·ft, uniform factored roof uplift about the same toe)
+ *   T_hd  = max(0, (M_ot + M_u - M_r) / a)         (kip, toe-to-anchor arm a)
  *
  * No code factor or capacity is built in: dead_load_factor, unit_shear_cap_plf
  * and hold_down_cap_kip are sourced inputs. Missing optional capacities or dead
@@ -35,13 +37,15 @@ const statics = (clause: string, detail: string): CalcCitation => ({
 export const SHEAR_WALL_UNIT_SHEAR_CITE = statics("unit shear", "v = V / Σ(L_i) for segmented equal-unit-shear distribution along a wall line");
 export const SHEAR_WALL_OVERTURNING_CITE = statics("overturning moment", "M_ot = v · L_i · h_i about the compression toe");
 export const SHEAR_WALL_RESISTING_CITE = statics("dead-load counter-moment", "M_r = γ_D · w_D · L_i² / 2 for uniform dead load centered at L_i / 2");
-export const SHEAR_WALL_HOLD_DOWN_CITE = statics("hold-down tension", "T_hd = max(0, (M_ot - M_r) / L_i) using full segment length L_i");
+const upliftCite = statics("roof uplift moment", "M_u = w_U · L_i² / 2 for uniform factored uplift centered at L_i / 2 before crediting segment dead load");
+const aspectCite = statics("aspect ratio", "h_i / L_i uses the full segment length, independent of anchor location");
+export const SHEAR_WALL_HOLD_DOWN_CITE = statics("hold-down tension", "T_hd = max(0, (M_ot + M_u - M_r) / a), where a is the compression toe to anchor centerline distance");
 
 export const SHEAR_WALL_INPUTS_NOTE =
-  "Inputs taken as given: story shear, segment dimensions, dead loads, dead-load factor and any capacities are supplied by the engineer; none are built in. Verify that loads, dead-load factor and capacities share the same basis (ASD or LRFD), and compare the result with a hand calculation from the same inputs (the calc's reference cases show three).";
+  "Use one ASD or LRFD combination for shear, factored roof uplift and capacities. Enter uplift before crediting the stated dead load. Do not subtract dead load twice. Verify the compression toe and anchor location.";
 
 export const SHEAR_WALL_SCOPE_NOTE =
-  "Segmented shear wall unit shear and single-story hold-down tension only (lever arm = full segment length L_i): hold-down centerline inset, aspect-ratio capacity reduction, perforated/FTAO methods, anchor bolt spacing, compression chord checks, deflection, and multi-story cumulative overturning are not checked.";
+  "Single story, equal unit shear, uniform vertical loads about the wall end. A full-length arm can understate tension. Check h/L limits, openings, anchorage, compression chords, deflection and cumulative overturning separately.";
 
 const shearWallSegmentSchema = z
   .object({
@@ -53,6 +57,10 @@ const shearWallSegmentSchema = z
     height_ft: z.number().finite().positive().max(500),
     /** Optional service uniform dead load on top of the segment, plf. Requires dead_load_factor when > 0. */
     dead_load_plf: z.number().finite().min(0).max(1e6).optional(),
+    /** Uniform upward load in this combination before crediting dead_load_plf, in plf. Give sourced zero for none. */
+    uplift_plf: sourced(z.number().finite().min(0).max(1e6)).optional(),
+    /** Effective distance from compression toe at the wall end to anchor centerline, ft. */
+    hold_down_arm_ft: sourced(z.number().finite().positive().max(2000)).optional(),
     /** Optional per-segment unit shear capacity, plf (overrides wall-line unit_shear_cap_plf if both given). */
     unit_shear_cap_plf: sourced(z.number().finite().positive().max(1e6)).optional(),
     /** Optional per-segment hold-down tension capacity, kip (overrides wall-line hold_down_cap_kip if both given). */
@@ -66,11 +74,13 @@ export const shearWallUnitShearInputSchema = z
     story_shear_kip: z.number().finite().positive().max(1e8),
     /** Dead-load overturning resistance factor γ_D (e.g. 0.6 per ASCE 7-22 §2.4.1 ASD or 0.9 per §2.3.1 LRFD). Required whenever any segment gives dead_load_plf > 0. */
     dead_load_factor: sourced(z.number().finite().min(0).max(2)).optional(),
+    /** Why a project load combination permits more stabilizing credit than the wind stability screen. */
+    dead_load_justification: z.string().trim().min(8).max(200).optional(),
     /** Optional wall-line default unit shear capacity, plf (overridden by a segment's own unit_shear_cap_plf). */
     unit_shear_cap_plf: sourced(z.number().finite().positive().max(1e6)).optional(),
     /** Optional wall-line default hold-down tension capacity, kip (overridden by a segment's own hold_down_cap_kip). */
     hold_down_cap_kip: sourced(z.number().finite().positive().max(1e8)).optional(),
-    /** Optional label recording whether loads and capacities are on an ASD or LRFD basis (informational; no load scaling is applied). */
+    /** Load basis for checking stabilizing dead-load credit. No load conversion is applied. */
     load_basis: z.enum(["ASD", "LRFD"]).optional(),
     /** Full-height shear wall segments along the wall line (1 to 30). */
     segments: z.array(shearWallSegmentSchema).min(1, "Give at least one shear wall segment").max(30),
@@ -85,6 +95,9 @@ export const shearWallUnitShearInputSchema = z
         ctx.addIssue({ code: "custom", path: ["segments", idx, "id"], message: `Duplicate segment id "${seg.id}": give each segment a distinct id` });
       }
       seen.add(norm);
+      if (seg.hold_down_arm_ft && seg.hold_down_arm_ft.value > seg.length_ft) {
+        ctx.addIssue({ code: "custom", path: ["segments", idx, "hold_down_arm_ft"], message: "The toe-to-anchor arm cannot exceed the full segment length" });
+      }
       if (seg.dead_load_plf !== undefined && seg.dead_load_plf > 0) needsDeadFactor = true;
     });
     if (needsDeadFactor && i.dead_load_factor === undefined) {
@@ -108,7 +121,10 @@ export interface ShearWallSegmentResult {
   readonly overturningMomentKipFt: number;
   /** Resisting dead-load counter-moment (kip·ft), or null when dead_load_plf was omitted for this segment. */
   readonly resistingMomentKipFt: number | null;
-  /** Net hold-down tension (kip); unreduced M_ot/L when dead_load_plf was omitted, clamped at 0 when M_r ≥ M_ot. */
+  /** Uniform uplift about the compression toe. Null when the caller did not specify uplift. */
+  readonly upliftMomentKipFt: number | null;
+  readonly holdDownArmFt: number;
+  /** Net tension using only the stated loads and the reported arm, clamped at zero. */
   readonly holdDownTensionKip: number;
   readonly deadLoadCredited: boolean;
   readonly shearUtilization: number | null;
@@ -119,6 +135,8 @@ export interface ShearWallUnitShearResult {
   readonly totalLengthFt: number;
   readonly unitShearPlf: number;
   readonly segments: readonly ShearWallSegmentResult[];
+  /** Project combinations can differ from the wind stability screening combinations. */
+  readonly deadLoadReview: string | null;
   readonly maxOverturningMomentKipFt: number;
   readonly maxHoldDownTensionKip: number;
   readonly governingSegment: string;
@@ -135,6 +153,8 @@ export function shearWallUnitShear(i: z.output<typeof shearWallUnitShearInputSch
   if (![totalLengthFt, unitShearPlf].every((n) => Number.isFinite(n) && n > 0)) throw new CalcRangeError();
 
   const gammaD = i.dead_load_factor?.value ?? 0;
+  const deadLoadReview = deadLoadCreditReview(gammaD, i.segments.some(s => (s.dead_load_plf ?? 0) > 0), i.load_basis, i.dead_load_justification);
+  const provisional = deadLoadReview !== null && !i.dead_load_justification;
 
   const segments: ShearWallSegmentResult[] = i.segments.map((seg, idx) => {
     const shearKip = (unitShearPlf * seg.length_ft) / 1000;
@@ -142,16 +162,19 @@ export function shearWallUnitShear(i: z.output<typeof shearWallUnitShearInputSch
     const aspectRatio = seg.height_ft / seg.length_ft;
     const deadLoadCredited = seg.dead_load_plf !== undefined;
     const resistingMomentKipFt = seg.dead_load_plf !== undefined ? (gammaD * seg.dead_load_plf * seg.length_ft * seg.length_ft) / 2000 : null;
-    const netMoment = resistingMomentKipFt !== null ? overturningMomentKipFt - resistingMomentKipFt : overturningMomentKipFt;
-    const holdDownTensionKip = Math.max(0, netMoment / seg.length_ft);
+    const upliftMomentKipFt = seg.uplift_plf ? (seg.uplift_plf.value * seg.length_ft ** 2) / 2000 : null;
+    const holdDownArmFt = seg.hold_down_arm_ft?.value ?? seg.length_ft;
+    const netMoment = overturningMomentKipFt + (upliftMomentKipFt ?? 0) - (resistingMomentKipFt ?? 0);
+    const holdDownTensionKip = Math.max(0, netMoment / holdDownArmFt);
 
     const shearCap = seg.unit_shear_cap_plf ?? i.unit_shear_cap_plf;
     const hdCap = seg.hold_down_cap_kip ?? i.hold_down_cap_kip;
     const shearUtilization = shearCap ? unitShearPlf / shearCap.value : null;
-    const holdDownUtilization = hdCap ? holdDownTensionKip / hdCap.value : null;
+    const holdDownUtilization = hdCap && !(provisional && (seg.dead_load_plf ?? 0) > 0) ? holdDownTensionKip / hdCap.value : null;
 
     const finiteCheck = [shearKip, overturningMomentKipFt, aspectRatio, holdDownTensionKip];
     if (resistingMomentKipFt !== null) finiteCheck.push(resistingMomentKipFt);
+    if (upliftMomentKipFt !== null) finiteCheck.push(upliftMomentKipFt);
     if (shearUtilization !== null) finiteCheck.push(shearUtilization);
     if (holdDownUtilization !== null) finiteCheck.push(holdDownUtilization);
     if (!finiteCheck.every((n) => Number.isFinite(n)) || shearKip <= 0) throw new CalcRangeError();
@@ -165,6 +188,8 @@ export function shearWallUnitShear(i: z.output<typeof shearWallUnitShearInputSch
       shearKip,
       overturningMomentKipFt,
       resistingMomentKipFt,
+      upliftMomentKipFt,
+      holdDownArmFt,
       holdDownTensionKip,
       deadLoadCredited,
       shearUtilization,
@@ -190,6 +215,7 @@ export function shearWallUnitShear(i: z.output<typeof shearWallUnitShearInputSch
     totalLengthFt,
     unitShearPlf,
     segments,
+    deadLoadReview,
     maxOverturningMomentKipFt,
     maxHoldDownTensionKip: gov.holdDownTensionKip,
     governingSegment: gov.id,
@@ -219,10 +245,13 @@ export function runShearWallUnitShear(i: z.output<typeof shearWallUnitShearInput
     },
   ];
 
+  const missingUplift: string[] = [];
+  const missingArm: string[] = [];
   const missingDead: string[] = [];
   const missingShearCap: string[] = [];
   const missingHdCap: string[] = [];
   const allCapCites: CalcCitation[] = [];
+  let governingCites: CalcCitation[] = [];
 
   i.segments.forEach((inputSeg, idx) => {
     const s = r.segments[idx];
@@ -234,13 +263,23 @@ export function runShearWallUnitShear(i: z.output<typeof shearWallUnitShearInput
 
     if (!s.deadLoadCredited) missingDead.push(s.id);
     if (s.shearUtilization === null) missingShearCap.push(s.id);
-    if (s.holdDownUtilization === null) missingHdCap.push(s.id);
+    if (!segHdCapCite) missingHdCap.push(s.id);
 
     const p = `seg_${s.index}`;
     const resistingCites = deadFactorCite ? [SHEAR_WALL_RESISTING_CITE, deadFactorCite] : [SHEAR_WALL_RESISTING_CITE];
-    const hdCites = deadFactorCite ? [SHEAR_WALL_HOLD_DOWN_CITE, deadFactorCite] : [SHEAR_WALL_HOLD_DOWN_CITE];
+    const upliftCites = [upliftCite];
+    const armCites = [SHEAR_WALL_HOLD_DOWN_CITE];
+    if (inputSeg.uplift_plf) upliftCites.push(givenCite(`w_U plf (${s.id})`, inputSeg.uplift_plf, "design_criteria"));
+    else missingUplift.push(s.id);
+    if (inputSeg.hold_down_arm_ft) armCites.push(givenCite(`a ft (${s.id})`, inputSeg.hold_down_arm_ft, "design_criteria"));
+    else missingArm.push(s.id);
+    const hdCites = [...armCites, ...upliftCites, ...resistingCites];
+    if (s.id === r.governingSegment) governingCites = hdCites;
 
     values.push(
+      { key: `${p}_aspect_ratio`, label: `${s.id} aspect ratio h/L`, value: roundTo(s.aspectRatio, 4), unit: "ratio", cite: [aspectCite] },
+      { key: `${p}_hold_down_arm`, label: `${s.id} arm a${inputSeg.hold_down_arm_ft ? "" : " (full length assumed)"}`, value: s.holdDownArmFt, unit: "ft", cite: armCites },
+      { key: `${p}_uplift_moment`, label: `${s.id} roof uplift moment M_u`, value: s.upliftMomentKipFt !== null ? roundTo(s.upliftMomentKipFt, 3) : null, unit: s.upliftMomentKipFt !== null ? "kip.ft" : null, cite: upliftCites },
       { key: `${p}_shear`, label: `${s.id} segment shear V`, value: roundTo(s.shearKip, 2), unit: "kip", cite: [SHEAR_WALL_UNIT_SHEAR_CITE] },
       { key: `${p}_overturning_moment`, label: `${s.id} overturning moment M_ot`, value: roundTo(s.overturningMomentKipFt, 2), unit: "kip.ft", cite: [SHEAR_WALL_OVERTURNING_CITE] },
       {
@@ -263,24 +302,27 @@ export function runShearWallUnitShear(i: z.output<typeof shearWallUnitShearInput
         label: `${s.id} hold-down utilization`,
         value: s.holdDownUtilization !== null ? roundTo(s.holdDownUtilization, 3) : null,
         unit: s.holdDownUtilization !== null ? "ratio" : null,
-        cite: segHdCapCite ? [SHEAR_WALL_HOLD_DOWN_CITE, segHdCapCite] : [SHEAR_WALL_HOLD_DOWN_CITE],
+        cite: segHdCapCite ? [...hdCites, segHdCapCite] : hdCites,
       },
     );
 
+    const upliftDetail = inputSeg.uplift_plf && s.upliftMomentKipFt !== null
+      ? `M_u = ${inputSeg.uplift_plf.value} × ${s.lengthFt}² / 2,000 = ${roundTo(s.upliftMomentKipFt, 3)} kip·ft`
+      : "roof uplift omitted";
     const mrDetail =
       s.resistingMomentKipFt !== null
         ? `M_r = ${i.dead_load_factor?.value ?? 0} × ${inputSeg.dead_load_plf} × ${s.lengthFt}² / 2,000 = ${roundTo(s.resistingMomentKipFt, 2)} kip·ft`
         : "M_r not checked (no dead_load_plf)";
     steps.push({
       label: `Segment ${s.id} (L = ${s.lengthFt} ft, h = ${s.heightFt} ft)`,
-      detail: `V = ${roundTo(s.shearKip, 2)} kip, M_ot = ${roundTo(s.overturningMomentKipFt, 2)} kip·ft, ${mrDetail} → T_hd = ${roundTo(s.holdDownTensionKip, 2)} kip`,
+      detail: `V = ${roundTo(s.shearKip, 2)} kip, M_ot = ${roundTo(s.overturningMomentKipFt, 2)} kip·ft, ${upliftDetail}, ${mrDetail}, arm = ${s.holdDownArmFt} ft → T_hd = ${roundTo(s.holdDownTensionKip, 2)} kip`,
       cite: [SHEAR_WALL_OVERTURNING_CITE, ...hdCites],
     });
   });
 
   values.push(
     { key: "max_overturning_moment", label: "Maximum segment overturning moment", value: roundTo(r.maxOverturningMomentKipFt, 2), unit: "kip.ft", cite: [SHEAR_WALL_OVERTURNING_CITE] },
-    { key: "max_hold_down_tension", label: "Governing hold-down tension T_hd", value: roundTo(r.maxHoldDownTensionKip, 2), unit: "kip", cite: deadFactorCite ? [SHEAR_WALL_HOLD_DOWN_CITE, deadFactorCite] : [SHEAR_WALL_HOLD_DOWN_CITE] },
+    { key: "max_hold_down_tension", label: "Governing hold-down tension T_hd", value: roundTo(r.maxHoldDownTensionKip, 2), unit: "kip", cite: governingCites },
     { key: "governing_segment", label: "Governing hold-down segment", value: r.governingSegment, unit: null, cite: [SHEAR_WALL_HOLD_DOWN_CITE] },
     {
       key: "max_shear_utilization",
@@ -299,10 +341,13 @@ export function runShearWallUnitShear(i: z.output<typeof shearWallUnitShearInput
   );
 
   const issues: CalcIssueRow[] = [];
+  if (r.deadLoadReview) issues.push({ severity: "warning", message: r.deadLoadReview, cite: deadFactorCite ? [deadFactorCite] : [] });
+  if (missingUplift.length) issues.push(notChecked(`Roof uplift omitted for ${missingUplift.join(", ")}. This can understate hold-down tension. Supply uplift_plf with its source, including zero when verified.`));
+  if (missingArm.length) issues.push(notChecked(`Full length used for ${missingArm.join(", ")}. This can understate tension. Supply hold_down_arm_ft from the compression toe to the anchor centerline.`));
   if (missingDead.length > 0) {
     issues.push(
       notChecked(
-        `dead_load_plf was not given for segment(s) ${missingDead.join(", ")}, so dead-load counter-moment M_r is not credited and hold-down tension is unreduced (M_ot / L).`,
+        `dead_load_plf was not given for segment(s) ${missingDead.join(", ")}, so dead-load counter-moment M_r is not credited and no dead load is subtracted from the stated overturning and uplift moments.`,
       ),
     );
   }
@@ -336,8 +381,8 @@ export const SHEAR_WALL_UNIT_SHEAR_EXAMPLE: ShearWallUnitShearInput = {
   hold_down_cap_kip: { value: 5.0, source: "Hold-down manufacturer catalog allowable tension (example value)" },
   load_basis: "ASD",
   segments: [
-    { id: "SW-1", length_ft: 8, height_ft: 10, dead_load_plf: 500 },
-    { id: "SW-2", length_ft: 16, height_ft: 10, dead_load_plf: 500 },
+    { id: "SW-1", length_ft: 8, height_ft: 10, dead_load_plf: 500, uplift_plf: { value: 100, source: "Example roof reaction in ASD combination" }, hold_down_arm_ft: { value: 7, source: "Example anchor layout, one foot inset" } },
+    { id: "SW-2", length_ft: 16, height_ft: 10, dead_load_plf: 500, uplift_plf: { value: 100, source: "Example roof reaction in ASD combination" }, hold_down_arm_ft: { value: 15, source: "Example anchor layout, one foot inset" } },
   ],
 };
 
@@ -347,7 +392,7 @@ export const SHEAR_WALL_UNIT_SHEAR_CALC = defineCalc({
   domain: "struct",
   title: "Shear wall unit shear and hold-down tension",
   summary:
-    "Segmented shear wall line statics: unit shear v = V/ΣL, overturning moment M_ot = v·L_i·h_i, dead-load counter-moment M_r = γ_D·w_D·L_i²/2, net hold-down tension T_hd = max(0, (M_ot - M_r)/L_i), and optional shear and hold-down utilization against sourced capacities (null with a Not checked warning when omitted).",
+    "Segmented shear wall line statics: unit shear v = V/ΣL, overturning moment M_ot = v·L_i·h_i, aspect ratio h/L, uniform roof uplift M_u and stabilizing dead load M_r, hold-down tension T_hd = max(0, (M_ot + M_u - M_r)/a) using toe-to-anchor arm a, and optional shear and hold-down utilization against sourced capacities (null with a Not checked warning when omitted).",
   codeFamily: null,
   needsModel: false,
   input: shearWallUnitShearInputSchema,

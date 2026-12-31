@@ -2,10 +2,17 @@
 import { readRunInsulation, type RunInsulationSpec, type RunInsulationTakeoff } from "./kit-run-insulation";
 import {
   auditPricingIntegrity,
+  constructionCostSummary,
+  constructionAllowances,
   bidPackageProblems,
+  bidPackageScope,
+  bidPackageScopeProblems,
   bidPackageSplit,
   type BidPackageDef,
   type BidPackageOptions,
+  type BidPackageResult,
+  type BidPackageScope,
+  type BidPackageScopeOptions,
   type BidPackageSplit,
   capturePricingBaseline,
   checkCostReport,
@@ -20,7 +27,12 @@ import {
   prepareCurrencyEvidence,
   reopenCurrencyEvidence,
   priceQuantityDeltas,
+  carbonQuantityDeltas,
   priceTakeoff,
+  earnedValue,
+  earnedValueOptionsProblem,
+  type EarnedValueOptions,
+  type EarnedValueReport,
   reconcileCheckedCostReports,
   procurementPlanDigest,
   reviewProcurementLedger,
@@ -67,6 +79,8 @@ import {
   type BidLevelingComparison,
   type CompareCostSourcesOptions,
   type PricedDelta,
+  type CarbonDelta,
+  type DeltaCarbonFactorSourceDef,
   type PricedTakeoff,
   type PriceTakeoffOptions,
   type PinnedFundingMap,
@@ -102,10 +116,33 @@ import {
   type CostRateTableSpec,
 } from "@permitzip/bim-kernel";
 import { activePackSet, modelPackSet, withPackSet } from "@permitzip/bim-kernel/packs";
-import { BID_PACKAGES_SHEET_ID, bidPackagesSheetOptions, GATE_COMPARISON_SHEET_ID, gateComparisonInputFromOptions, gateComparisonSheetOptions, QUANTITY_CHANGE_SHEET_ID, quantityChangeInputFromOptions, quantityChangeOf, quantityChangeSheetOptions } from "@permitzip/bim-kernel/calc-sheets";
+import {
+  BID_PACKAGE_SCOPE_SHEET_ID,
+  BID_PACKAGES_SHEET_ID,
+  bidPackageScopeSheetOptions,
+  bidPackagesSheetOptions,
+  GATE_COMPARISON_SHEET_ID,
+  gateComparisonInputFromOptions,
+  gateComparisonSheetOptions,
+  QUANTITY_CHANGE_SHEET_ID,
+  quantityChangeInputFromOptions,
+  quantityChangeOf,
+  quantityChangeSheetOptions,
+  type BidPackageScopeBlockOptions,
+} from "@permitzip/bim-kernel/calc-sheets";
 import { compareGateRecords, gateSummaries, type GateRecordComparison, type GateSummary } from "@permitzip/bim-kernel/lifecycle";
 import { roofEdgeTakeoff, type RoofEdgeTakeoff } from "@permitzip/bim-pack-architecture";
-import { schematicProForma, type ProFormaInput, type ProFormaReport } from "@permitzip/bim-pack-development";
+import {
+  developmentCashFlow,
+  schematicProForma,
+  type CashFlowInput,
+  type CashFlowLoanInput,
+  type CashFlowReport,
+  type CashFlowStageDateOverride,
+  type CashFlowTimingInput,
+  type ProFormaInput,
+  type ProFormaReport,
+} from "@permitzip/bim-pack-development";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { readCatalogMatch, type CatalogComponentReport, type CatalogMatchSpec } from "./kit-catalog-match";
@@ -117,12 +154,21 @@ import { finishAssembly as finishAssemblyRead, type FinishAssemblySpec } from ".
 export type { RoofEdge, RoofEdgeKind, RoofEdgeSet, RoofEdgeTakeoff, RoofEdgeUnclassifiedReason, RoofNotMeasuredReason } from "@permitzip/bim-pack-architecture";
 export type {
   BidPackageDef,
+  BidPackageDeliberateSplit,
   BidPackageDoubleAssignment,
+  BidPackageDrawingRef,
   BidPackageLine,
   BidPackageNamedProblem,
+  BidPackageOpenQuestion,
   BidPackageOptions,
+  BidPackagePricingSummary,
+  BidPackageQuestionMatch,
   BidPackageResult,
+  BidPackageScope,
+  BidPackageScopeOptions,
+  BidPackageScopePriceSpec,
   BidPackageSplit,
+  BidPackageSplitAssignment,
   BidPackageWork,
   CaseworkGap,
   CaseworkJoint,
@@ -209,9 +255,21 @@ export type {
   PricedDeltaLineLeftOut,
   PricedDeltaReport,
   PricedDeltaReportInput,
+  CarbonCoverage,
+  CarbonCoverageStatus,
+  CarbonDelta,
+  CarbonDeltaLine,
+  DeltaCarbonFactor,
+  DeltaCarbonFactorSourceDef,
+  DeltaCarbonModule,
+  UnfactoredCarbonLine,
   PricedTakeoff,
   PricedTakeoffLineMapping,
   PricedTakeoffReportInput,
+  EarnedValueOptions,
+  EarnedValueReport,
+  EarnedValueTotals,
+  StageEarnedValue,
   PricingBaseline,
   PricingChangeKind,
   PricingCoverage,
@@ -273,6 +331,21 @@ export type {
   CostRateTableUnusedRow,
 } from "@permitzip/bim-kernel";
 export type {
+  CashFlowInput,
+  CashFlowLoanAssumptions,
+  CashFlowLoanInput,
+  CashFlowLoanSummary,
+  CashFlowMonthLoan,
+  CashFlowMonthRow,
+  CashFlowReport,
+  CashFlowStageDateOverride,
+  CashFlowStageSchedule,
+  CashFlowStatus,
+  CashFlowSummary,
+  CashFlowTimingInput,
+  CashFlowUnscheduledStage,
+  CashFlowWarning,
+  IrrSolution,
   ProFormaAreaRow,
   ProFormaColumn,
   ProFormaColumnBy,
@@ -288,7 +361,9 @@ export type {
   ProFormaUseInput,
   ProFormaUseLine,
   ProFormaWarning,
+  SoftCostSpreadMode,
 } from "@permitzip/bim-pack-development";
+export type { UnscheduledStageReason } from "@permitzip/bim-kernel";
 
 /** What `cost.quantityChange` measures and a quantity change block (`cost.quantityChangeBlock`) prints. */
 export interface QuantityChangeSpec {
@@ -326,6 +401,14 @@ export interface QuantityChangeBlock {
 
 /** What `documents.placeCalcBlock` takes to place a live bid package coverage block (`cost.bidPackagesBlock`). */
 export interface BidPackagesBlock {
+  readonly template: string;
+  readonly options: Readonly<Record<string, string>>;
+}
+
+export type { BidPackageScopeBlockOptions } from "@permitzip/bim-kernel/calc-sheets";
+
+/** What `documents.placeCalcBlock` takes to place a live bid package cover-sheet scope block (`cost.bidPackageScopeBlock`). */
+export interface BidPackageScopeBlock {
   readonly template: string;
   readonly options: Readonly<Record<string, string>>;
 }
@@ -474,6 +557,19 @@ const TRIM_STOCK_OPTIONS = knownOptionKeys<TrimStockSpec>({ spaceIds: true, base
 const ROOM_TRIM_OPTIONS = knownOptionKeys<RoomTrimSpec>({ spaceIds: true, baseboardHeight: true, crown: true });
 const CROWN_OPTIONS = knownOptionKeys<NonNullable<RoomTrimSpec["crown"]>>({ top: true, height: true });
 const AREA_ALLOWANCE_OPTIONS = knownOptionKeys<Parameters<typeof cost.areaAllowance>[1]>({ waste: true, packageArea: true, rows: true });
+const CASH_FLOW_INPUT_OPTIONS = knownOptionKeys<CashFlowInput>({
+  currency: true, uses: true, capRate: true, vacancy: true, opex: true, softCostShare: true,
+  land: true, targetProfit: true, ignore: true, groups: true, areaUnit: true,
+  occupancyKey: true, unitTypeKey: true, stallCountKeys: true, timing: true, loan: true,
+});
+const CASH_FLOW_TIMING_OPTIONS = knownOptionKeys<CashFlowTimingInput>({
+  landMonth: true, softCostSpread: true, leaseUpMonths: true, holdMonthsAfterBuild: true,
+  saleMonth: true, sellingCostShare: true, exitCapRate: true, stageDates: true,
+});
+const CASH_FLOW_STAGE_DATE_OPTIONS = knownOptionKeys<CashFlowStageDateOverride>({ start: true, finish: true });
+const CASH_FLOW_LOAN_OPTIONS = knownOptionKeys<CashFlowLoanInput>({
+  maxLtc: true, annualInterestRate: true, originationFeeShare: true, originationFee: true,
+});
 
 const CASEWORK_RUN_OPTIONS = knownOptionKeys<CaseworkRunsSpec>({ elementIds: true, gapsUpTo: true });
 /** The list given, or an empty one for anything else: the takeoff itself refuses what isn't a list. */
@@ -561,6 +657,9 @@ function checkElementIds(ids: readonly string[] | undefined, helper: string): vo
 }
 
 export const cost = {
+  /** Read-only construction discussion, grouped from the caller's priced takeoff. */
+  constructionSummary: constructionCostSummary,
+  constructionAllowances,
   /** Apply a declared repeating pattern to one face, separately from model totals. */
   repeatingAssembly(ctx: ScriptContext, faceId: string, pattern: AssemblyPattern): AssemblyTakeoff {
     return onWorking(ctx, "cost.repeatingAssembly", (model) => repeatingAssemblyTakeoff(model.elements, faceId, pattern));
@@ -890,6 +989,60 @@ export const cost = {
     }
   },
   /**
+   * Earned value from priced installed quantity on a day (#2291): computes planned value (PV), earned value (EV from
+   * elements recorded installed or inspected by `on`), schedule variance (SV = EV − PV), and schedule performance
+   * index (SPI = EV / PV) per construction stage and overall using one party's private price book in memory (never
+   * storing money in the model). Unpriced elements are reported transparently rather than fabricated as $0.
+   * Needs the whole model (`reads: { all: true }`).
+   */
+  earnedValue(
+    ctx: ScriptContext,
+    sourceId: string,
+    reader: ReaderParty,
+    options: Omit<EarnedValueOptions, "stageIds"> & { readonly stages?: readonly string[]; readonly stageIds?: readonly string[] },
+  ): EarnedValueReport {
+    const helper = "cost.earnedValue";
+    if (options === null || typeof options !== "object" || Array.isArray(options)) {
+      throw new ScriptRunError(`${helper}(ctx, sourceId, reader, { on, sources }) takes an options object with \`on\` (YYYY-MM-DD).`);
+    }
+    assertKnownOptions(
+      options,
+      knownOptionKeys<{ on: string; stages?: readonly string[]; stageIds?: readonly string[]; sources?: PriceTakeoffOptions["sources"]; phaseId?: string }>({
+        on: true,
+        stages: true,
+        stageIds: true,
+        sources: true,
+        phaseId: true,
+      }),
+      helper,
+    );
+    if (options.stages !== undefined && options.stageIds !== undefined) {
+      throw new ScriptRunError(`${helper}: pass \`stages\` or \`stageIds\`, not both.`);
+    }
+    const stageIds = options.stages ?? options.stageIds;
+    const kernelOptions: EarnedValueOptions = {
+      on: options.on,
+      ...(stageIds !== undefined ? { stageIds } : {}),
+      ...(options.sources !== undefined ? { sources: options.sources } : {}),
+      ...(options.phaseId !== undefined ? { phaseId: options.phaseId } : {}),
+    };
+    try {
+      return onCompleteWorking(
+        ctx,
+        helper,
+        (model) => {
+          const problem = earnedValueOptionsProblem(model, kernelOptions);
+          if (problem) throw new ScriptRunError(`${helper}: ${problem}.`);
+          return earnedValue(model, sourceId, reader, kernelOptions);
+        },
+        `${helper} prices every element of every scoped construction stage: set reads: { all: true } and run the script again.`,
+      );
+    } catch (err) {
+      if (err instanceof ScriptRunError) throw err;
+      throw new ScriptRunError(err instanceof Error ? err.message : String(err));
+    }
+  },
+  /**
    * Price a change order's quantity lines with one party's private `CostSourceDef`, in memory.
    * A line the book has no general rate for is listed in `noRate`, never priced at $0.
    * A line marked `work: "demolition"` takes the book's demolition rates only.
@@ -904,6 +1057,27 @@ export const cost = {
       );
     } catch (err) {
       throw new ScriptRunError(err instanceof Error ? err.message : String(err));
+    }
+  },
+  /**
+   * Embodied carbon A1-A3 deltas over quantity delta lines (`cost.versionDelta(ctx).lines` or
+   * `cost.quantityChange(ctx, { added }).lines`), evaluated in memory against a caller-supplied
+   * `DeltaCarbonFactorSourceDef` (#2274, #2147). Ships no default factors and stores none in the model.
+   * Each factored line reports its `kgCO2e` delta, declared unit, and factor attribution; unfactored
+   * lines and unit mismatches are listed explicitly in `unfactored` (never silently zeroed).
+   * `totalKgCO2e` is `null` whenever no lines were factored. Scope is cradle-to-gate A1-A3; Module D
+   * and biogenic carbon are never netted into A1-A3 totals.
+   */
+  carbonDelta(deltas: readonly (QuantityDelta | QuantityDeltaEvidence)[], source: DeltaCarbonFactorSourceDef): CarbonDelta {
+    if (!Array.isArray(deltas)) {
+      throw new ScriptRunError(
+        "cost.carbonDelta(deltas, source) expects deltas as a list of quantity delta lines (such as change.lines from cost.versionDelta or cost.quantityChange) and a DeltaCarbonFactorSourceDef ({ id, source, version, factors }).",
+      );
+    }
+    try {
+      return carbonQuantityDeltas(deltas, source);
+    } catch (err) {
+      throw new ScriptRunError(`cost.carbonDelta: ${err instanceof Error ? err.message : String(err)}`);
     }
   },
   /**
@@ -1043,17 +1217,18 @@ export const cost = {
   },
   /**
    * Split the model's work into bid packages by trade (#2284). A package is `{ id, label?, system?, codes?, exclude?,
-   * include? }`: code prefixes in one code system ("03" takes "03 30 00"), elements taken out by id, elements put in
-   * by id. Returns each package's takeoff lines with their quantities and elements, then the lines in no package
-   * (`unassigned`: coded, so a gap; `uncoded`: no code in any package's system), the elements in more than one
-   * package (`doubleAssigned`), the packages with no lines (`empty`), ids named that couldn't be used, and code
-   * prefixes no element matched. Work is what pricing counts (`phaseId`: one phase alone); rooms and spaces are left
-   * out and counted. Packages are inputs: nothing is stored and no money is read. An empty list puts every line in
-   * no package. Needs the complete model (reads: { all: true }).
+   * include?, splitRole?, allowSharedWith? }`: code prefixes in one code system ("03" takes "03 30 00"), elements
+   * taken out by id, elements put in by id, and optional deliberate split markings (`splitRole: "furnish" | "install"`
+   * or mutual `allowSharedWith`). Returns each package's takeoff lines with their quantities and elements, then the
+   * lines in no package (`unassigned`: coded, so a gap; `uncoded`: no code in any package's system), intentional
+   * splits (`deliberateSplits`), unacknowledged overlaps (`doubleAssigned`), the packages with no lines (`empty`),
+   * ids named that couldn't be used, and code prefixes no element matched. Work is what pricing counts (`phaseId`:
+   * one phase alone); rooms and spaces are left out and counted. Packages are inputs: nothing is stored and no money
+   * is read. An empty list puts every line in no package. Needs the complete model (reads: { all: true }).
    */
   bidPackages(ctx: ScriptContext, packages: readonly BidPackageDef[], options: BidPackageOptions = {}): BidPackageSplit {
     const helper = "cost.bidPackages";
-    if (packages === undefined) throw new ScriptRunError(`${helper}(ctx, packages) takes a list of packages: { id, label?, system?, codes?, exclude?, include? }.`);
+    if (packages === undefined) throw new ScriptRunError(`${helper}(ctx, packages) takes a list of packages: { id, label?, system?, codes?, exclude?, include?, splitRole?, allowSharedWith? }.`);
     const problems = bidPackageProblems(packages, options);
     if (problems.length > 0) throw new ScriptRunError(`${helper}: ${problems.join("; ")}.`);
     return onCompleteWorking(ctx, helper, (model) =>
@@ -1069,28 +1244,64 @@ export const cost = {
   /**
    * A live bid package coverage block for a sheet: pass `template` and `options` to `documents.placeCalcBlock`. The
    * block stores only the packages and the options; each time the sheet draws or prints it splits the model again
-   * (`cost.bidPackages`), so a new element, a changed code or a deleted element changes the printed lines. It prints
-   * quantities and element counts, never amounts. At most 40 packages, and each package's codes or ids must fit in
-   * one block option (400 characters).
+   * (`cost.bidPackages`), including any `deliberateSplits` marked with `splitRole` / `allowSharedWith`, so a new
+   * element, a changed code or a deleted element changes the printed lines. It prints quantities and element counts,
+   * never amounts. At most 40 packages, and each package's codes or ids must fit in one block option (400 characters).
    */
   bidPackagesBlock(packages: readonly BidPackageDef[], options: BidPackageOptions = {}): BidPackagesBlock {
     const helper = "cost.bidPackagesBlock";
-    if (packages === undefined) throw new ScriptRunError(`${helper}(packages) takes a list of packages: { id, label?, system?, codes?, exclude?, include? }.`);
+    if (packages === undefined) throw new ScriptRunError(`${helper}(packages) takes a list of packages: { id, label?, system?, codes?, exclude?, include?, splitRole?, allowSharedWith? }.`);
     const flat = bidPackagesSheetOptions({ packages, options });
     if ("refused" in flat) throw new ScriptRunError(`${helper}: ${flat.refused}`);
     return { template: BID_PACKAGES_SHEET_ID, options: flat };
   },
   /**
+   * Read one bid package's complete scope bundle (#2284, step 2): its matched elements and takeoff quantities, the
+   * drawing sheets showing those elements (`sheets`), any package elements not shown on any drawing sheet
+   * (`unshownElementIds`), any open questions referencing those elements, sheets, or (when unanchored) `discipline`,
+   * and an optional in-memory private pricing summary when `options.price` is given (never stored in the model).
+   * Accepts a `BidPackageDef` or one of the packages returned by `cost.bidPackages`. Needs `reads: { all: true }`.
+   */
+  bidPackageScope(ctx: ScriptContext, pkg: BidPackageDef | BidPackageResult, options: BidPackageScopeOptions = {}): BidPackageScope {
+    const helper = "cost.bidPackageScope";
+    if (pkg === undefined) throw new ScriptRunError(`${helper}(ctx, pkg, options?) takes a bid package: { id, label?, system?, codes?, exclude?, include?, splitRole?, allowSharedWith? }.`);
+    const problems = bidPackageScopeProblems(pkg, options);
+    if (problems.length > 0) throw new ScriptRunError(`${helper}: ${problems.join("; ")}.`);
+    return onCompleteWorking(ctx, helper, (model) =>
+      withPackSet(modelPackSet(model.modelId), () => {
+        try {
+          return bidPackageScope(model, pkg, options);
+        } catch (err) {
+          throw new ScriptRunError(`${helper}: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }),
+    );
+  },
+  /**
+   * A live bid package cover-sheet scope block for a sheet: pass `template` and `options` to `documents.placeCalcBlock`.
+   * Stores only the package definition and scope options (never money); each time the sheet draws or prints it reads
+   * `cost.bidPackageScope` again and prints the package's scope summary, quantities, drawings index, unshown elements,
+   * and open questions. Updates automatically when elements, sheets, viewports, or questions change.
+   */
+  bidPackageScopeBlock(pkg: BidPackageDef | BidPackageResult, options: BidPackageScopeBlockOptions = {}): BidPackageScopeBlock {
+    const helper = "cost.bidPackageScopeBlock";
+    if (pkg === undefined) throw new ScriptRunError(`${helper}(pkg, options?) takes a bid package: { id, label?, system?, codes?, exclude?, include?, splitRole?, allowSharedWith? }.`);
+    const flat = bidPackageScopeSheetOptions(pkg, options);
+    if ("refused" in flat) throw new ScriptRunError(`${helper}: ${flat.refused}`);
+    return { template: BID_PACKAGE_SCOPE_SHEET_ID, options: flat };
+  },
+  /**
    * Hot-swap and level 2+ contractor bids or engineer estimates directly against the working model. With
    * `scope: <bid package>` (#2284) the bids are leveled within that package alone: a package as `cost.bidPackages`
    * takes it, or one it returned. The package is split again on this revision, only its elements are priced and
-   * checked for gaps, and the answer's `scope` names the package and its elements. A scope needs reads: { all: true }.
+   * checked for gaps, and the answer's `scope` names the package, its optional `splitRole`, and its elements.
+   * A scope needs reads: { all: true }.
    */
   compareBids(ctx: ScriptContext, sourceIds: readonly string[], reader: ReaderParty, options?: CompareCostSourcesOptions): BidLevelingComparison {
     const helper = "cost.compareBids";
     if (options?.scope !== undefined) {
       const scope = options.scope;
-      if (scope === null || typeof scope !== "object" || Array.isArray(scope)) throw new ScriptRunError(`${helper}: scope must be one bid package, { id, label?, system?, codes?, exclude?, include? }, or one of the packages cost.bidPackages returned.`);
+      if (scope === null || typeof scope !== "object" || Array.isArray(scope)) throw new ScriptRunError(`${helper}: scope must be one bid package, { id, label?, system?, codes?, exclude?, include?, splitRole?, allowSharedWith? }, or one of the packages cost.bidPackages returned.`);
       return onCompleteWorking(ctx, helper, (model) => {
         try {
           return compareCostSources(model, sourceIds, reader, options);
@@ -1127,6 +1338,51 @@ export const cost = {
         }
       },
       "cost.proForma counts every floor, unit and stall in the model: set reads: { all: true } and run the script again.",
+    );
+  },
+  /**
+   * Monthly development cash flow, optional construction loan, and unlevered / levered IRR of the working model:
+   * takes the same pro forma assumptions as `cost.proForma` plus `timing` (land month, soft-cost spread, lease-up
+   * months, hold period or sale month, selling cost share, optional exit cap rate and stage date overrides) and an
+   * optional `loan` (`maxLtc`, `annualInterestRate`, optional `originationFeeShare` or flat `originationFee`).
+   * Spreads each construction stage's hard cost evenly in whole cents across its planned calendar months so monthly
+   * totals reconcile exactly to the pro forma. When `loan` is supplied, equity funds project costs first up to
+   * `totalCost - loanCommitment`, then the loan draws up to `maxLtc * totalCost`, monthly interest at
+   * `annualInterestRate / 12` on the beginning-of-month balance is capitalized into the loan balance, and operating
+   * income and net sale proceeds repay the loan before equity distributions. Stages with cost but no planned dates
+   * are named in `unscheduledStages` instead of guessed; an IRR that does not exist or has multiple roots returns
+   * `null` with its plain-language reason. Nothing about money is stored in the model. Needs `reads: { all: true }`.
+   */
+  cashFlow(ctx: ScriptContext, input: CashFlowInput): CashFlowReport {
+    const helper = "cost.cashFlow";
+    if (Array.isArray(ctx) || !input || typeof input !== "object" || Array.isArray(input)) {
+      throw new ScriptRunError(`${helper}(ctx, input) takes your script's ctx, then pro forma assumptions plus timing: { currency, uses, capRate, timing: { leaseUpMonths, holdMonthsAfterBuild | saleMonth, … }, loan? }.`);
+    }
+    assertKnownOptions(input, CASH_FLOW_INPUT_OPTIONS, helper);
+    if (input.timing && typeof input.timing === "object" && !Array.isArray(input.timing)) {
+      assertKnownOptions(input.timing, CASH_FLOW_TIMING_OPTIONS, `${helper} timing`);
+      if (input.timing.stageDates && typeof input.timing.stageDates === "object" && !Array.isArray(input.timing.stageDates)) {
+        for (const [stageId, win] of Object.entries(input.timing.stageDates)) {
+          if (win && typeof win === "object" && !Array.isArray(win)) {
+            assertKnownOptions(win, CASH_FLOW_STAGE_DATE_OPTIONS, `${helper} timing.stageDates["${stageId}"]`);
+          }
+        }
+      }
+    }
+    if (input.loan && typeof input.loan === "object" && !Array.isArray(input.loan)) {
+      assertKnownOptions(input.loan, CASH_FLOW_LOAN_OPTIONS, `${helper} loan`);
+    }
+    return onCompleteWorking(
+      ctx,
+      helper,
+      (model) => {
+        try {
+          return developmentCashFlow(model, input);
+        } catch (err) {
+          throw new ScriptRunError(err instanceof Error ? err.message : String(err));
+        }
+      },
+      "cost.cashFlow counts every floor, unit, stall and construction stage in the model: set reads: { all: true } and run the script again.",
     );
   },
   /** Capture an immutable estimator-owned `PricingBaseline` from the working model and a `PricedTakeoff`. */

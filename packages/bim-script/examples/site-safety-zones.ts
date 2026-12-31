@@ -11,8 +11,9 @@
  * own bottom and top, otherwise its level's floor up to the next storey.
  *
  * The coordinates are easting and northing in the saved projected coordinate
- * system, never WGS 84: the file names the system, its unit, the vertical
- * datum and the model revision, and its metadata records its SHA-256. A model
+ * system, never WGS 84: the file's `mutinybim` block names the system, its
+ * unit, the vertical datum and the model revision (it carries no digest of its
+ * own; the host's export record carries the file's `sha384` digest). A model
  * with no saved survey basis gets the zones and a sentence saying what to set,
  * and no file.
  *

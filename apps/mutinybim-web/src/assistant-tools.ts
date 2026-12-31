@@ -879,8 +879,11 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
         // A matching save or publication already exists. Reading it again
         // after a lost response needs no second approval and cannot mutate.
         if ((request.action === "save" && preview.id) || (request.action === "publish" && preview.link)) return preview;
-        const summary = request.action === "cover" ? (request.link ? "Change a public showcase cover" : "Change a private snapshot cover")
-          : request.action === "publish" ? "Make this walk, cover and included drawings public"
+        const summary = request.action === "meetingLink" ? "Create a 90-day meeting booking link"
+          : request.action === "revokeMeetingLink" ? "Close this meeting link and its appointment lobbies"
+          : request.action === "cover" ? (request.link ? "Change a public showcase cover" : "Change a private snapshot cover")
+          : request.action === "publish"
+            ? (preview.fileName ? "Make this walk, cover and included drawings public" : "Make this saved walkthrough public, including its cover")
           : request.action === "withdraw" ? "Disable the public walk, drawings, embed and listings"
           : "Save a private showcase snapshot";
         const reasons = [
@@ -889,6 +892,17 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
           ...(preview.description ? ["Description: " + JSON.stringify(preview.description)] : []),
           ...(preview.slug ? ["Project slug: " + JSON.stringify(preview.slug)] : []),
         ];
+        if (request.action === "meetingLink") reasons.unshift(
+          "Anyone with the URL can see the project name and book a time on your calendar. Your assistant receives the URL.",
+          request.preview ? "Share the full current guest view and future changes with everyone who has this link." : "No public 3D model.",
+          ...(request.presentation?.model === "wireframe" ? ["Wireframe changes appearance only. The underlying guest data is shared."] : []),
+          ...(request.presentation?.album ? ["Share staged project images from album " + request.presentation.album + ". Verify image rights and labels before approving."] : []),
+          "Duration in minutes: " + (request.duration ?? "inherited"),
+        );
+        if (request.action === "revokeMeetingLink") reasons.unshift("Link: " + request.id);
+        if (request.action === "save") reasons.unshift(
+          "This snapshot stays private. Publishing it requires separate approval.",
+        );
         if (request.action === "publish") reasons.unshift(
           "Anyone with the link can open or embed this release. Confirm you have permission to publish it.",
           `Mutiny BIM homepage: ${request.listed ? "Yes" : "No"} · Company portfolio: ${request.portfolio ? "Yes" : "No"}`,

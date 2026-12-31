@@ -41,7 +41,7 @@ removes its library.
 | `/models` | Their models and the ones shared with them, each with its drawing. Finds one by name or owner; makes one (blank, the sample or one of their templates); makes templates; renames, forks or deletes from the **⋯** menu (asks first, and deletes the model's stored files with it); answers invitations and ownership offers. |
 | `/models/<model>/share` | Anyone with model access can invite by email up to their own role. The owner manages existing access and pending invitations. |
 | `/models/<model>/files` | The model's printed and issued drawing sets, newest first, each with a Download button. Anyone who can open the model sees the page and can download, view-only included. |
-| `/m/<model>` | The editor. The bar above it has the way back, the theme toggle, **Ask AI** and **Connect an assistant**; "View only" on a model shared to view. |
+| `/m/<model>` | The editor. The bar above it has the way back, the theme toggle and the model menu with **Ask AI** and **Connect an assistant**; "View only" on a model shared to view. |
 | `/settings` | Their name; password; linking a sign-in provider; **Your AI**: their own provider key, kept only in their browser. |
 | `/connect` | The address to paste into Claude, ChatGPT, Grok or Cursor (`<this app>/mcp`), the assistants they have signed in (and Sign out), and agent keys for a tool server on their own computer. |
 | `/oauth/authorize` | "Let “<assistant>” use your models?": Allow or Don't allow. |
@@ -556,12 +556,14 @@ inviter's access leaves those shares in place. Only the link's digest is stored.
   any of them. Other senders can replace their own invitations. Their
   invitations leave existing personal roles unchanged.
 - Owners can see **Who can open this model** on the Share page. The card
-  lists the owner, personal shares and the role and date of each organization
-  grant. It omits organization names and members. It counts stored files and
-  shows the most recent invitation outcome for up to 20 addresses the owner
-  invited. Removed shares and role changes have no history in the records.
-  To try it, share a demo model with another account, then open **Share** as
-  the owner.
+  lists the owner, personal shares (with a **Remove** button for each direct
+  share) and the role and date of each organization grant. It omits
+  organization names and members, and keeps team grants read-only (managed on
+  **Organizations**). It counts stored files, lists up to 20 recent personal
+  share grants, role changes and removals newest first, and shows the most
+  recent invitation outcome for up to 20 addresses the owner invited. To try
+  it, share a demo model with another account, then open **Share** as the
+  owner.
 - Shares made before invitations keep working. Changing a share's role needs
   no invitation.
 
@@ -1326,6 +1328,13 @@ Operator commands run as the app's user:
 
 ### Diagnosing web timeouts
 
+For a slow Approvals page, inspect the `Server-Timing` response header on
+`GET /approvals` in the browser's Network panel. `assistant` measures the
+assistant queue in milliseconds. When configured, `checkpoints` measures the
+host's list call and validation. On a partial 503, `read failed` means the
+call threw and `invalid response` means the returned list failed validation.
+These timings exclude the final session check, page rendering and network transit.
+
 The web process checks its own event loop once a second after it starts listening.
 If a tick runs at least two seconds late, look for `[mutinybim-web] event loop delayed`
 in the web logs. The warning appears **when the loop resumes**. Compare the interval
@@ -2007,3 +2016,164 @@ walkthroughs still work. There is no need to grant access to the source model.
 An unlisted public link works for anyone who has it. Copy the iframe into an HTTPS page. The Mutiny gallery and the organization portfolio are separate opt-ins. Company credit requires a current member with showcase publishing permission and a model share to that organization. A portfolio site can fetch `/api/showcases?organization=<organization UUID>` without credentials and optionally pass a project slug in `slug`. The general gallery uses `/api/showcases`. Both return at most 24 releases, newest first. Build links from the app origin and `/showcase/<id>`. Check authority by organization ID, never by name. Withdrawal retires the URL, including its PDF and shape routes. It cannot recall downloaded copies.
 
 Back up `showcases.sqlite` on the same persistent volume as the single web authority. It holds immutable compressed guest scenes and their shape bytes. The chosen PDF remains in the existing file store, pinned by file ID, revision and content hash. The limits are 32 snapshots and 256 MiB per owner, 64 MiB per walk with shapes, 96 MiB of raw scene JSON and 1 GiB of snapshot payload per installation. Replicated hosts need shared release storage before enabling these routes.
+
+## Scheduled project meetings
+
+Run this on the same single web authority and persistent data volume as the
+project, with the editor enabled. Enable the Google Calendar API and create
+a Google OAuth web application. Register the exact external origin followed
+by `/meet/google/callback` as an authorized redirect URI. Use HTTPS outside
+localhost. Set these server secrets before starting the web app.
+
+| Variable | Purpose |
+| --- | --- |
+| `MUTINYBIM_GOOGLE_CALENDAR_ID` | OAuth web client ID |
+| `MUTINYBIM_GOOGLE_CALENDAR_SECRET` | Its client secret |
+| `MUTINYBIM_WEB_LINK_KEY` | A stable random secret of at least 32 characters. Use the existing value if linked hosts are already configured. |
+
+An operator may need Google verification for a public OAuth app. During
+testing, add the host to the test users. Google sign-in alone gives no
+calendar access. Each host goes to **Meet → Meeting settings and links**,
+connects Google Calendar, and grants free/busy and owned-event permissions.
+This integration queries the primary calendar and creates a primary-calendar
+event with the visitor as an attendee. Google sends the invitation.
+Disconnect removes the stored credential. To withdraw the Google grant
+itself, also remove it from the Google account's third-party connections.
+
+Organization owners and admins open **Organizations → Meeting defaults and
+branding**. Set a name, accent color, logo or photo, time zone, weekly
+windows, days off, duration, start interval, buffers, minimum notice,
+booking horizon and daily limit. Add several ranges to split a day.
+Hosts can override the whole weekly policy in their own settings. A link
+can override the duration alone. Working hours use the host's clock,
+including daylight saving. Guests see slots in their own selected zone.
+The daily limit counts bookings made here, across all of the host's links.
+A missing connection or an error reading busy times closes availability.
+
+As the model owner, choose **Generate meeting link** in Meet or in the
+project's invitation panel. The latter uses the current branch. Select
+an organization, title and duration. Add up to three project images, select a
+3D option, or leave both off for scheduling alone. Only share 3D with
+people who may see all future guest-visible changes. An empty project
+is enough to schedule and share concept images.
+Copy the address when shown. The owner can revoke the link under Meet.
+The address lasts 90 days. Revocation closes its appointment lobbies too.
+Booking and appointment secrets travel after the hash and in POST bodies.
+Keep these addresses private. Never record request bodies or OAuth codes
+in proxy logs.
+
+The optional tour uses the guest projection of the current model and its
+approved mesh files. Open pages check for a change every 30 seconds.
+A visitor can pause, switch views or walk without reserving a time.
+The automatic interior camera needs a visible floor or room. The same
+size limits as a showcase apply. Recipients can retain what they receive.
+Neither the booking link nor its tour admits anyone to a call.
+
+The host opens the Google event's Mutiny Meet address while signed in and
+selects **Start Mutiny Meet** within five minutes of the start or during
+the appointment. This authorizes only that appointment in the project room.
+The guest uses that same address, enters a display
+name and joins only while the host is present, from five minutes before
+the appointment until its end. Treat this as a bearer invitation. Guest
+names are self-entered. Use a dedicated project or branch for meetings
+that need to be isolated from other participants in a project room.
+
+The server keeps schedules, hashed link secrets, encrypted refresh tokens
+and time reservations in `bookings.sqlite` beside the other web records.
+Back it up with the web data. Use the linked-host key rotation procedure.
+There is no independent multi-writer deployment. The server serializes
+reservations by host and rechecks Google at confirmation. Google does not
+provide an atomic free/busy-and-insert operation against other writers.
+Changing or deleting a Google event outside Mutiny does not move or cancel
+the local reservation. For a withdrawn invitation, revoke its booking
+link as well. Existing appointments on that link will need new invitations.
+
+### Choosing the preview for an RFP
+
+Use **Meet → Meeting settings and links → My meeting links → Replace
+preview** to change the images and 3D option together. This preserves
+the original URL, expiry and bookings. The next check refreshes open
+pages. Removing a preview cannot recall copies people have already saved.
+
+| What the firm has ready | What guests see |
+| --- | --- |
+| No material approved for sharing | Booking only |
+| One to three pictures | Swipe or use the arrows. Label each AI concept, rendering or photograph and optionally add a caption. No public scene or revision is requested. |
+| A shell with doors and windows | Optional images followed by an interactive wireframe. Visitors can orbit and zoom. |
+| A detailed model | Optional images followed by a live tour and **Walk through**. Without images, the tour opens immediately. |
+
+**Wireframe is a display setting.** Both 3D options deliver the guest
+projection. Use a dedicated shell model or branch if that is all a visitor
+should receive. Images with 3D keep that scene unloaded until requested.
+Choosing images alone never grants access to the model on the booking page.
+A confirmed appointment still leads to the shared project room.
+
+### Connecting an intake agent
+
+Keep lead scores, contact history, spend limits and source imagery in the
+firm's intake system. A host-side integration can use the pure
+`planPresentation(ceiling, ready, album?)` helper in
+`src/booking-contract.ts`. Both levels are `none`, `wireframe` or `tour`.
+The lower level wins. An optional album precedes the model. For example,
+a high-priority proposal with only images ready uses
+`planPresentation("tour", "none", album)`. When a shell is ready, use
+`planPresentation("tour", "wireframe", album)` after review. A host can
+choose a different presentation manually. A model edit alone never turns
+image sharing into 3D sharing.
+
+The hosted UI calls same-origin `POST /api/booking` as the signed-in owner.
+The integration boundary is the following sequence.
+
+1. Stage images using `{action:"album", model, slides}`. A slide has
+   `image` (a JPEG, PNG or WebP data URL up to 600,000 characters),
+   `caption` (up to 100 characters) and `label` (`AI concept`, `Rendering`
+   or `Photograph`). The browser resizes uploads locally. An integration
+   should also remove location metadata. Use approved sources and retain
+   any required attribution. The server never fetches remote images.
+2. Pass the returned album UUID to the helper. Send the resulting
+   `presentation` with the ordinary `create` request. The explicit
+   `preview` permission must agree with `presentation.model !== "none"`.
+   On hosted Main, the owner's assistant can also propose a
+   `rendering.meetingLink` request with that presentation and a fresh
+   request UUID. Approval is required before the assistant receives a URL.
+3. To replace media in place, send `{action:"present", id, presentation}`
+   as the owner, using the booking link ID. Omitting the album removes
+   the old gallery. To remove all media use `{model:"none"}`.
+   Staged albums are private to the project and owner. Unreferenced
+   albums become eligible for cleanup after one day.
+
+This release supplies the presentation controls and handoff. Sourcing
+pictures from an address, generating concepts, qualifying leads and
+building the model are upstream jobs. Never send session cookies to an
+external agent or put lead details in the public title or caption.
+
+### Construction cost during a review
+
+Click **Add estimate** beside **Meet** in the project editor. Once priced,
+the button shows the included total, even with the panel closed. Click
+the amount to reopen it. The alert icon flags partial scope or a warning. This is a private
+working view. Its allowance entries last while the project stays open.
+The estimate does not appear on the booking link, in the lobby, in the
+saved model or on a sheet.
+
+- With a host price book, choose a readable source. The panel prices
+  work after Existing and groups matching CSI divisions and UniFormat
+  systems. Unmatched quantities are excluded. Unsupported or inconsistent
+  splits stay unallocated. A rate or duplicate-pricing warning blocks sharing.
+- For early scope, enter USD allowances for labor, materials and other
+  costs by trade, either as lump sums or rates per square foot or square
+  metre. The area defaults to gross floors when available. Override it
+  for a partial renovation. Blank cells contribute nothing. Switching
+  the basis keeps separate inputs. Do not add both methods together.
+- Expand **MEP** to see mechanical, electrical and plumbing separately.
+  Expand a trade to review its components. **Show in Meet** sends the
+  current breakdown only to people in the room. The host can refresh
+  or stop the shared view. Closing the private panel does not retract a
+  shared estimate. New arrivals need a fresh share. No price book,
+  unit rates or model references travel with the snapshot. People can
+  keep what they see.
+
+For example, the host might say “This is our early estimate for the
+scope shown. What did you include in your budget that we might have
+missed?” Confirm project location, date, scope and exclusions before
+relying on a figure. No fee or qualification decision is calculated.

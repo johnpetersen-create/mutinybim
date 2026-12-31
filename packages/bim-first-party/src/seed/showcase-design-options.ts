@@ -40,7 +40,7 @@ export function showcaseDesignOptionsSheet(): readonly Command[] {
         { runs: [{ text: "SHOWCASE: DESIGN OPTIONS SIDE BY SIDE", bold: true }] },
         { runs: [{ text: "The model as it stands against two options: triple glazing on every window (U 1.0 W/m²K, SHGC 0.25) and RTU-1 run as a heat pump (cooling COP 4.4, heating COP 3.6)." }] },
         { runs: [{ text: "The table is live. Each column reads the same model: energy from the analytical annual estimate, then the elements and quantities each option changes. Edit a window or RTU-1 and it reprints." }] },
-        { runs: [{ text: "Anything that can't be read for a column says \"not compared\" and why, never zero. First cost: prices are private to each company and this sheet has no reader. Carbon and maintenance: no data yet." }] },
+        { runs: [{ text: "Anything that can't be read for a column says \"not compared\" and why, never zero. First cost, carbon factors and maintenance rates stay private to the caller through checks.compareOptions; handover maintenance reads modeled asset care when compared parts carry it." }] },
         { runs: [{ text: "Ranked per metric only. There is no blended score." }] },
         { runs: [{ text: "IF THE TENDER REQUIRES THESE IN ORDER", bold: true }] },
         { runs: [{ text: `Save Main. Make a copy for ${DESIGN_OPTIONS[0].scenario.label}. From its saved revision make a second copy adding ${DESIGN_OPTIONS[1].scenario.label}.` }] },

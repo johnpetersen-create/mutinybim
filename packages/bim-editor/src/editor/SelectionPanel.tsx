@@ -4,6 +4,7 @@ import { clientOnly as dynamic } from '@permitzip/bim-editor/client-only'
 import { useCallback, useState } from 'react'
 import { toast } from 'sonner'
 import { elementClass, elementKindTable, fieldProviderRegistry, kindNatureOf, quantityText, displayProfileOf, unitSystemOf, type SheetReference, type BimElement, type ModelState, type ParamValue, type PartTypeDefinition, type RunFitting, type RunSegment, type UnitSystem } from '@permitzip/bim-kernel'
+import type { PolicyContext } from '@permitzip/bim-kernel/policy'
 import { Button } from '../ui/button'
 import { Field, FieldGroup, FieldLabel } from '../ui/field'
 import { Input } from '../ui/input'
@@ -103,6 +104,7 @@ export function SelectionPanel({
   onRouteLike,
   onOpenView,
   onPartPositionPreview,
+  policy,
   hiddenServices,
 }: {
   projectId: string
@@ -127,6 +129,8 @@ export function SelectionPanel({
   /** Jump straight to a detail view linked to the selected element. */
   onOpenView?: (viewId: string) => void
   onPartPositionPreview?: (partId: string, preview: PartPositionPreview | null) => void
+  /** Optional read-only firm/project policy snapshot for policy-aware computed fields. */
+  policy?: PolicyContext
   /** "Behind this wall" / hidden-services isolation callbacks for wall, floor, ceiling, and wall-opening selections. */
   hiddenServices?: HiddenServicesCallbacks
 }) {
@@ -332,7 +336,7 @@ export function SelectionPanel({
       )}
       {view && session && <RecordSections model={view} elementId={el.id} elementKind={el.kind} canEdit={canEdit} onCommand={(c) => session.submitCommand(c)} />}
       {view && <ElementLinkedDetails model={view} elementId={el.id} onOpenView={onOpenView} />}
-      {view && <ComputedFieldsSection model={view} element={el} />}
+      {view && <ComputedFieldsSection model={view} element={el} policy={policy} />}
       {view && session && <StructuralWallControls model={view} selectedIds={[el.id]} canEdit={canEdit} onSubmit={(command, label) => session.submitCommand(command, label)} />}
       {view && session && <StructuralAnnotationControls model={view} selectedIds={[el.id]} canEdit={canEdit} onSubmit={(command, label) => session.submitCommand(command, label)} />}
       {view && session && <StructuralMemberDesignSettings model={view} selectedIds={[el.id]} canEdit={canEdit} onSubmit={(command, label) => session.submitCommand(command, label)} />}
@@ -381,11 +385,15 @@ export function SelectionPanel({
 const SKIP_COMPUTED_GROUPS: ReadonlySet<string> = new Set(['Identity', 'Location', 'Quantities'])
 
 /** Read-only computed fields contributed by active field providers for the selected element's class, grouped generically. */
-function ComputedFieldsSection({ model, element }: { readonly model: ModelState; readonly element: BimElement }) {
+function ComputedFieldsSection({ model, element, policy }: { readonly model: ModelState; readonly element: BimElement; readonly policy?: PolicyContext }) {
   const cls = elementClass(model.elements, element)
   if (!cls) return null
   const groups = new Map<string, [string, string][]>()
-  const ctx = { elements: model.elements, connectorToleranceMm: model.settings.connectorToleranceMm }
+  const ctx = {
+    elements: model.elements,
+    connectorToleranceMm: model.settings.connectorToleranceMm,
+    ...(policy !== undefined ? { policy } : {}),
+  }
   for (const f of fieldProviderRegistry().fieldsFor(cls)) {
     if (f.writer.kind !== 'none' || !f.read || !f.group || SKIP_COMPUTED_GROUPS.has(f.group)) continue
     const raw = f.read(element, ctx)

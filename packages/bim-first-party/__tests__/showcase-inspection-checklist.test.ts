@@ -8,11 +8,13 @@
  * time: an edit changes the print and undo restores it exactly.
  */
 import {
-  CHECKLIST_BOX, buildSheetSceneFor, checklist, executeCommand, planCommit, sceneToSvg, sheetProof, withUpgradePolicy,
+  CHECKLIST_BOX, buildSheetSceneFor, checklist, checklistRollup, executeCommand, planCommit, sceneToSvg, sheetDependsOn, sheetProof, withUpgradePolicy,
   type Changeset, type Command, type ModelState,
 } from "@permitzip/bim-kernel";
+import { CHECKLIST_ROLLUP_SHEET_ID } from "@permitzip/bim-kernel/calc-sheets";
 import { createShowcaseDemoModel } from "../src/seed";
 import {
+  CHECKLIST_ROLLUP_BLOCK, CHECKLIST_ROLLUP_ON, CHECKLIST_ROLLUP_SHEET, CHECKLIST_ROLLUP_TEMPLATE,
   INSPECTION_CHECKLIST_SHEET, INSPECTION_CHECKLIST_TEMPLATE, INSPECTION_CHECKLIST_VIEW,
   STAGE_GRID_CHECKLIST_SHEET, STAGE_GRID_CHECKLIST_TEMPLATE, STAGE_GRID_CHECKLIST_VIEW,
 } from "../src/seed/showcase-inspection-checklist";
@@ -118,5 +120,46 @@ describe("Showcase G-967: a checklist by construction stage and grid location", 
     expect(print(moved, STAGE_GRID_CHECKLIST_SHEET)).not.toBe(before);
     const { model: restored } = commit(moved, { type: "undo", revision: changeset.revision }, [changeset]);
     expect(print(restored, STAGE_GRID_CHECKLIST_SHEET)).toBe(before);
+  });
+});
+
+describe("Showcase G-968: inspection checklist rollup by level and construction stage", () => {
+  it("stores only the template and cutoff day, and prints cleanly with zero sheetProof findings", () => {
+    expect(model.elements[CHECKLIST_ROLLUP_SHEET]).toMatchObject({ kind: "sheet", number: "G-968" });
+    const block = model.elements[CHECKLIST_ROLLUP_BLOCK];
+    if (block?.kind !== "drawing_item" || block.shape !== "field_block") throw new Error("G-968 has no live block");
+    expect(block.block?.calc?.template).toBe(CHECKLIST_ROLLUP_SHEET_ID);
+    expect(block.block?.calc?.options?.on).toBe(CHECKLIST_ROLLUP_ON);
+
+    const rollup = checklistRollup(model.elements, CHECKLIST_ROLLUP_TEMPLATE, { on: CHECKLIST_ROLLUP_ON });
+    expect(rollup.overall.elements).toBeGreaterThan(0);
+    expect(rollup.overall.installed).toBeGreaterThan(0);
+    expect(rollup.overall.inspected).toBeGreaterThan(0);
+    expect(rollup.byLevel.length).toBeGreaterThanOrEqual(1);
+    expect(rollup.byStage).toHaveLength(2);
+    expect(rollup.problems).toEqual([]);
+
+    const svg = print(model, CHECKLIST_ROLLUP_SHEET);
+    expect(svg).toContain(`CHECKLIST ROLLUP AS OF ${CHECKLIST_ROLLUP_ON} (LIVE)`);
+    expect(svg).toContain("BY LEVEL");
+    expect(svg).toContain("BY CONSTRUCTION STAGE");
+    expect(svg).not.toMatch(/NaN|undefined/i);
+    expect(sheetProof(model, CHECKLIST_ROLLUP_SHEET, { projectName: "MutinyBIM Showcase" }).findings).toEqual([]);
+  });
+
+  it("redraws when an element is recorded installed, and undo restores the identical print", () => {
+    const before = print(model, CHECKLIST_ROLLUP_SHEET);
+    const list = checklist(model.elements, CHECKLIST_ROLLUP_TEMPLATE);
+    const target = list.elements.find((e) => e.installStatus === "not_started")?.elementId;
+    expect(target).toBeDefined();
+    expect(sheetDependsOn(model, CHECKLIST_ROLLUP_SHEET)(target!, model.elements[target!])).toBe(true);
+
+    const { model: edited, changeset } = commit(model, { type: "set_install_status", elementIds: [target!], status: "installed", on: "2026-12-18", by: "QC test" } as Command);
+    expect(checklistRollup(edited.elements, CHECKLIST_ROLLUP_TEMPLATE, { on: CHECKLIST_ROLLUP_ON }).overall.installed)
+      .toBe(checklistRollup(model.elements, CHECKLIST_ROLLUP_TEMPLATE, { on: CHECKLIST_ROLLUP_ON }).overall.installed + 1);
+    expect(print(edited, CHECKLIST_ROLLUP_SHEET)).not.toBe(before);
+
+    const { model: restored } = commit(edited, { type: "undo", revision: changeset.revision }, [changeset]);
+    expect(print(restored, CHECKLIST_ROLLUP_SHEET)).toBe(before);
   });
 });

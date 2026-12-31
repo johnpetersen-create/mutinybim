@@ -4,7 +4,7 @@
 import { asRevision, DEFAULT_SETTINGS, executeCommand, withUpgradePolicy, type Command, type ModelState, type SiteBenchmark } from "@permitzip/bim-kernel";
 import { PROTOCOL_FEATURES } from "@permitzip/bim-sync";
 import example from "../examples/survey-control";
-import { building, defineScript, runScript, sliceModel, units, type ScriptOutput } from "../src";
+import { building, defineScript, parts, runScript, sliceModel, units, type ScriptOutput } from "../src";
 
 const USFT = 1_200_000 / 3937;
 const FRAME = { crsCode: "EPSG:2283", horizontalDatum: "NAD83", verticalDatum: "NAVD88", linearUnit: "ftUS" } as const;
@@ -121,5 +121,63 @@ describe("building.addSurveyBenchmark", () => {
   it("adds the row while the site is still in the frame it was reviewed in", async () => {
     const edits = siteEdits(await runOn(start, stage(null)));
     expect((edits[0] as { crs: { benchmarks: readonly { id: string }[] } }).crs.benchmarks.map((b) => b.id)).toEqual(["BM-1", "CP-1"]);
+  });
+});
+
+describe("building.reviewSurveyControl owner metadata, digest pin, and placed parts", () => {
+  const start = model([level, crsEdit({ ...FRAME, benchmarks: [ownBenchmark] })]);
+
+  it("refuses unknown nested options in source, tolerance, and parts", async () => {
+    const bad = defineScript({
+      kind: "layout", reads: { kinds: ["site"] }, parameters: {},
+      run(ctx) {
+        building.reviewSurveyControl(ctx, {
+          source: { id: "owner" }, crs: FRAME.crsCode, horizontalDatum: FRAME.horizontalDatum, verticalDatum: FRAME.verticalDatum, units: "ftUS",
+          csv: "id,easting,northing,elevation\nBM-1,5,5,100",
+          tolerance: { horizontal: units.mm(10), vertical: units.mm(5) },
+          parts: [{ partId: "p1", typoKey: "x" } as never],
+        });
+      },
+    });
+    await expect(runOn(start, bad)).rejects.toThrow(/typoKey/);
+  });
+
+  it("hints to add 'part' to reads.kinds when a requested part is missing from an incomplete slice", async () => {
+    const mon = parts.part("Monument", { type: "100 x 100", category: "generic" });
+    mon.box({ length: units.mm(100), width: units.mm(100), height: units.mm(100) });
+    const withPart = model([
+      level,
+      crsEdit({ ...FRAME, benchmarks: [ownBenchmark] }),
+      { type: "save_part_types", types: [{ typeId: "test.mon", definition: mon.build() }] },
+      { type: "place_part", partId: "p-mon-1", typeId: "test.mon", levelId: "L1", position: { x: 0, y: 0 }, offsetMm: 0, rotationDeg: 0, mark: "MON-1", values: {} } as unknown as Command,
+    ]);
+    const missingRead = defineScript({
+      kind: "layout", reads: { levels: true, kinds: ["site"] }, parameters: {},
+      run(ctx) {
+        building.reviewSurveyControl(ctx, {
+          source: { id: "owner" }, crs: FRAME.crsCode, horizontalDatum: FRAME.horizontalDatum, verticalDatum: FRAME.verticalDatum, units: "ftUS",
+          csv: "id,easting,northing,elevation\nBM-1,5,5,100",
+          tolerance: { horizontal: units.mm(10), vertical: units.mm(5) },
+          parts: ["p-mon-1"],
+        });
+      },
+    });
+    await expect(runOn(withPart, missingRead)).rejects.toThrow(/Add "part" to reads\.kinds/);
+  });
+
+  it("fails closed when expectedDigest does not match the CSV text", async () => {
+    const badDigest = defineScript({
+      kind: "layout", reads: { kinds: ["site"] }, parameters: {},
+      run(ctx) {
+        building.reviewSurveyControl(ctx, {
+          source: { id: "owner" }, purpose: "Owner intake", recipient: "Design team",
+          crs: FRAME.crsCode, horizontalDatum: FRAME.horizontalDatum, verticalDatum: FRAME.verticalDatum, units: "ftUS",
+          csv: "id,easting,northing,elevation\nBM-1,5,5,100",
+          expectedDigest: "sha256:" + "0".repeat(64),
+          tolerance: { horizontal: units.mm(10), vertical: units.mm(5) },
+        });
+      },
+    });
+    await expect(runOn(start, badDigest)).rejects.toThrow(/CSV content digest mismatch/);
   });
 });

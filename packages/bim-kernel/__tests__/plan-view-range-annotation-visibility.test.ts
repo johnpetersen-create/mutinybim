@@ -177,7 +177,8 @@ describe("explainPlanVisibility: which setting is the reason", () => {
     const m = withPlan(warehouse(), "v-fnd", FOUNDATION);
     const r = explainPlanVisibility(m, "v-fnd")!;
     const other = r.findings.find((x) => x.code === "other_discipline_drawn");
-    expect(other?.fix).toMatch(/hiddenCategories/);
+    expect(other?.fix).toMatch(/hiddenCategories; `hide` in a script/);
+    expect(other?.fix).toMatch(/hiddenElementIds; `hideElements` in a script/);
     expect(r.elements.filter((e) => e.drawn && e.tone === "halftone").map((e) => e.id)).toEqual(expect.arrayContaining(["sd-1", "sd-2"]));
   });
 

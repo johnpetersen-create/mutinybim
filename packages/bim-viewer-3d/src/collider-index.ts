@@ -546,6 +546,8 @@ export class ColliderSpatialIndex {
   private readonly ahead = new NearestFirst();
   private stamp = 0;
   private meshCount = 0;
+  private lowestY = Infinity;
+  private readonly moverBox = new THREE.Box3();
   /** How many times this index has been built. */
   builds = 0;
   /** Meshes that move between rebuilds. Few: the parts someone has used in this walk. */
@@ -565,6 +567,18 @@ export class ColliderSpatialIndex {
     this.closed.clear();
     this.ahead.clear();
     this.meshCount = 0;
+    this.lowestY = Infinity;
+  }
+
+  /** True only once gravity has taken the feet below every possible landing. */
+  belowModel(y: number): boolean {
+    if (!(y < this.lowestY)) return false;
+    // Moving platforms can be lower than anything in the static index.
+    for (const mover of this.movers) {
+      const bounds = collisionBounds(mover.geometry);
+      if (!bounds || !(y < this.moverBox.copy(bounds).applyMatrix4(mover.matrixWorld).min.y)) return false;
+    }
+    return true;
   }
 
   /** Meshes and instances indexed, and movers. */
@@ -628,6 +642,7 @@ export class ColliderSpatialIndex {
     const pieceBox = new THREE.Box3();
     const instance = new THREE.Matrix4();
     const lookInside = (bundle: Bundle, bounds: THREE.Box3) => {
+      this.lowestY = Math.min(this.lowestY, bounds.min.y);
       // Bounds that aren't numbers can't say who is near, so every query looks inside.
       const known = [bounds.min.x, bounds.min.z, bounds.max.x, bounds.max.z].every(Number.isFinite);
       bundle.include(known ? bounds.min.x : -Infinity, known ? bounds.min.z : -Infinity);
@@ -637,6 +652,7 @@ export class ColliderSpatialIndex {
     };
     const whole = (mesh: THREE.Mesh, at: number, bounds: THREE.Box3, world: THREE.Matrix4) => {
       box.copy(bounds).applyMatrix4(world);
+      this.lowestY = Math.min(this.lowestY, box.min.y);
       const entry = new Entry(mesh, at);
       entry.include(box.min.x, box.min.z);
       entry.include(box.max.x, box.max.z);

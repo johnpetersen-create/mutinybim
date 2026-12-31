@@ -1,4 +1,4 @@
-import { riserBandOf, RISER_GAS_TOLERANCE_MM } from "./riser-bands";
+import { riserBandOf, RISER_GAS_TOLERANCE_MM, trimRiserLevelsBelow } from "./riser-bands";
 import { highPressureCfh, lowPressureCfh, usesHighPressure } from "@permitzip/bim-calc";
 import { nominalInOf, oneLineItemsExtent, oneLineTextHeight, pipeSegmentOf, pipeSpec, specOfSize } from "@permitzip/bim-kernel";
 import type { DiagramEdge, DiagramNode, OneLineItem, OneLineTextLine, RiserLevel, Vec2 } from "@permitzip/bim-kernel";
@@ -405,7 +405,7 @@ function drawGasDripLegSymbol(items: OneLineItem[], s: DiagramNode, c: Vec2, ver
 }
 
 export function layoutGasRiser(roots: readonly DiagramNode[], levels: readonly RiserLevel[], opts: PipingLayoutOptions = {}): PipingLayout {
-  const effectiveLevels = filterRiserLevels(levels, roots);
+  const effectiveLevels = trimRiserLevelsBelow(filterRiserLevels(levels, roots), roots, [], RISER_GAS_TOLERANCE_MM);
   const items: OneLineItem[] = [];
   const pipes: Record<string, PipeRef> = {};
   const ranges: Record<string, readonly [number, number]> = {};

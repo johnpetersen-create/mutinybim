@@ -653,6 +653,12 @@ function prepareShowcase(ctx: ScriptContext) {
   });
 }
 
+type MeetingRequest = Extract<ShowcaseRequest, { action: "meetingLink" | "revokeMeetingLink" }>;
+function meetingLink(ctx: ScriptContext, request: MeetingRequest): void {
+  if (request.action !== "meetingLink" && request.action !== "revokeMeetingLink") throw new ScriptRunError("Choose meetingLink or revokeMeetingLink.");
+  showcaseRelease(ctx, request);
+}
+
 function showcaseRelease(ctx: ScriptContext, request: ShowcaseRequest): void {
   const result = showcaseRequestSchema.safeParse(request);
   if (!result.success) {
@@ -673,6 +679,8 @@ function walkMap(ctx: ScriptContext, elevation: Measure) {
 }
 
 export interface RenderingKit {
+  /** Propose creating or revoking a project booking link. */
+  meetingLink(request: MeetingRequest): void;
   /** Default whole-building entry and facing point in plan millimetres. Requires reads: { all: true }. */
   walkStart(place?: number): ReturnType<typeof walkStart>;
   /** The same plan Walk shows at this elevation. Requires reads: { all: true }. */
@@ -2987,6 +2995,7 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
     walkStart: (place) => walkStart(ctx, place),
     walkMap: (elevation) => walkMap(ctx, elevation),
     showcaseSnapshot: () => prepareShowcase(ctx),
+    meetingLink: (request) => meetingLink(ctx, request),
     showcaseRelease: (request) => showcaseRelease(ctx, request),
     exportGlbSummary,
     visualAssets,
@@ -3015,6 +3024,7 @@ export interface RenderingNamespace {
   walkStart(ctx: ScriptContext, place?: number): ReturnType<typeof walkStart>;
   walkMap(ctx: ScriptContext, elevation: Measure): ReturnType<typeof walkMap>;
   showcaseSnapshot(ctx: ScriptContext): ReturnType<typeof prepareShowcase>;
+  meetingLink(ctx: ScriptContext, request: MeetingRequest): void;
   showcaseRelease(ctx: ScriptContext, request: ShowcaseRequest): void;
   (ctx: ScriptContext): RenderingKit;
   materials(ctx: ScriptContext, filter?: MaterialFilter): readonly RenderingMaterialInfo[];
@@ -3071,6 +3081,7 @@ export const rendering: RenderingNamespace = Object.assign((ctx: ScriptContext) 
   walkMap,
   walkStart,
   showcaseSnapshot(ctx: ScriptContext) { return prepareShowcase(ctx); },
+  meetingLink,
   showcaseRelease,
   materials(ctx: ScriptContext, filter?: MaterialFilter): readonly RenderingMaterialInfo[] {
     return createRenderingKit(ctx).materials(filter);

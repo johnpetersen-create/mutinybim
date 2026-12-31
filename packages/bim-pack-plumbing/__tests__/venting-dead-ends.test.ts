@@ -17,6 +17,7 @@ import { DEFAULT_LINT_CONFIG, LintEngine, linkedIndexesFromSources, type Finding
 import { analyzeVentLayout, plumbingRules } from "../src";
 import { checkTrapVenting } from "../src/checks/trap-venting";
 import { fixtureClassOf, wetVentClassOf } from "../src/checks/vent-layout";
+import { plumbingStarterTypes } from "../src/library/plumbing";
 import { FT, IN, PVC, SAN, VENT, VentBuilding, aavType, fixtureType } from "./issue-1128-fixtures";
 
 const TRAP = "unvented-fixture-trap";
@@ -171,6 +172,61 @@ describe("1. a vent capped at every end is no vent", () => {
     const hits = trap(b);
     expect(hits).toMatchObject([{ subject: CAPPED }]);
     expect(partsOf(b.head, hits[0] as Finding)).toEqual(["sink-1", "sink-2"]);
+  });
+
+  describe("where the drain leaves the building at a drain outfall or a sewer connection", () => {
+    const starter = (role: string): PartTypeDefinition => {
+      const found = plumbingStarterTypes("test").find(({ definition }) => definition.typeValues["drainage_role"] === role);
+      if (!found) throw new Error(`no ${role} in the library`);
+      return found.definition;
+    };
+    /** The library's part with a 3 in. inlet, on its side as in the library or facing up. */
+    const drainEnd = (role: string, up = false): PartTypeDefinition => {
+      const type = starter(role);
+      const [inlet] = type.connectors;
+      if (!inlet) throw new Error("no inlet");
+      return { ...type, connectors: [{ ...inlet, id: "in", position: [0, 0, 0], direction: up ? [0, 0, 1] : [-1, 0, 0], diameter: 3 * IN }] };
+    };
+
+    /** Pipe from the drain's one open low end into the part. */
+    const joinToEnd = (b: VentBuilding, slopeInPerFt?: number): void => {
+      const low = Object.values(b.head.elements).flatMap((el) => (el.kind === "run_segment" && el.systemId === SAN.id ? (["start", "end"] as const).flatMap((end) => (el.links[end] ? [] : [{ id: el.id, end, z: el[end].z }])) : [])).sort((p, q) => p.z - q.z)[0];
+      if (!low) throw new Error("no open drain end");
+      b.ok({ type: "route_run", idPrefix: "out", levelId: "lvl-1", domain: "pipe", size: PVC(3), system: SAN, ...(slopeInPerFt ? { slopeInPerFt } : {}), from: { kind: "run_end", elementId: low.id, port: low.end }, points: [], to: { kind: "part", partId: "poc-1", connectorId: "in" } } as unknown as Command);
+    };
+
+    it("at the low end of the building drain, it changes nothing in what the checks say", () => {
+      const scene = (capped: boolean, role: string | null) => {
+        const b = room((r) => fixture(r, "lav-1", LAV, 5), (r) => vent(r, "lav-1", 5, { capped, topFt: 14 }));
+        if (!role) return b;
+        b.place("poc-1", "pt-poc", drainEnd(role), { x: 32 * FT, y: 0 }, -20 * IN);
+        joinToEnd(b, 0.25);
+        return b;
+      };
+      const said = (b: VentBuilding) => lint(b.head).filter((f) => f.rule === TRAP || f.rule === REVIEW).map((f) => [f.rule, f.subject, f.elementIds]);
+      for (const role of ["drain_outfall", "sewer_connection"]) {
+        const b = scene(true, role);
+        expect(b.head.elements["poc-1"]).toMatchObject({ links: { in: {} } });
+        expect(said(b)).toEqual(said(scene(true, null)));
+        expect(said(b)).toMatchObject([[TRAP, CAPPED, expect.anything()]]);
+        expect(said(scene(false, role))).toEqual([]);
+      }
+    });
+
+    it.each(["drain_outfall", "sewer_connection"])("right under a stack, a %s brings no air to the stack's capped vent", (role) => {
+      const scene = (capEnd: boolean) => {
+        const b = new VentBuilding();
+        b.place("poc-1", "pt-poc", drainEnd(role, true), { x: 0, y: 0 }, -2 * FT);
+        b.ok({ type: "route_run", idPrefix: "stk", levelId: "lvl-1", domain: "pipe", size: PVC(3), elevationMm: 6 * FT, flow: "with_points", system: SAN, points: [{ x: 0, y: 0, elevationMm: 6 * FT }, { x: 0, y: 0, elevationMm: -1 * FT }] } as Command);
+        joinToEnd(b);
+        b.ok({ type: "route_run", idPrefix: "sv", levelId: "lvl-1", domain: "pipe", size: PVC(3), elevationMm: 6 * FT, system: VENT, points: [{ x: 0, y: 0, elevationMm: 6 * FT }, { x: 0, y: 0, elevationMm: 14 * FT }], capEnd });
+        b.place("sink-1", "pt-sink", plain("Kitchen Sink", 2, 1.5), { x: 0, y: 4 * FT }, 3 * FT);
+        b.ok({ type: "route_run", idPrefix: "sink-1-d", levelId: "lvl-1", domain: "pipe", size: PVC(1.5), elevationMm: 2 * FT, slopeInPerFt: 0.25, system: SAN, from: { kind: "part", partId: "sink-1", connectorId: "waste" }, points: [{ x: 0, y: 4 * FT }, { x: 0, y: 0 }], to: { kind: "run_branch", segmentId: "stk-s1" } } as Command);
+        return b;
+      };
+      expect(trap(scene(true))).toMatchObject([{ subject: CAPPED }]);
+      expect(trap(scene(false))).toEqual([]);
+    });
   });
 
   it("a vent going up from the top of a fixture's own drop: capped is reported, open is not", () => {

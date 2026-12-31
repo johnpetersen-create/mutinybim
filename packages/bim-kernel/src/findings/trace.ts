@@ -10,7 +10,8 @@ import { isLiveElement, recordsOfKinds } from "../store";
 import type { ModelState } from "../types";
 import { RETRACTED_ACTION, type FindingDisposition } from "./disposition";
 import { dispositionIndex, type DispositionIndex } from "./record";
-import { findingSourceKindOf, type FindingRef } from "./ref";
+import { findingIdSubjects, findingSourceKindOf, type FindingRef } from "./ref";
+export { findingIdSubjects };
 import "./sources/builtin";
 import { FINDING_SOURCE_POINT, type FindingSourceRow } from "./sources/point";
 import { dispositionActionWords, dispositionInForce, dispositionStanding, MAIN_VIEW, type LineageView, type StandingOptions } from "./standing";
@@ -134,26 +135,6 @@ export function findingSourceIds(model: ModelState): readonly string[] {
 
 function setRows(model: ModelState): readonly FindingSourceRow[] {
   return withModelStatePacks(model, () => activePackSet().items(FINDING_SOURCE_POINT));
-}
-
-/** The model ids a finding id names: the parts of its local id (`<rule>:<a>|<b>`) that are elements in the model, or in `alsoIds`. */
-export function findingIdSubjects(findingId: string, model: Pick<ModelState, "elements">, alsoIds: ReadonlySet<string> = new Set()): string[] {
-  const at = findingId.indexOf(":");
-  if (at < 0) return [];
-  const local = findingId.slice(at + 1);
-  const lint = findingId.slice(0, at) === "lint_rule";
-  const rule = local.indexOf(":");
-  // Long lint IDs have a truncated suffix and hash. Even a valid prefix
-  // could be the start of a longer id, so never infer local references.
-  if (lint && (rule < 1 || /^.{150}#[0-9a-f]{1,8}$/.test(local))) return [];
-  // An empty first place: what the finding is about didn't fit, so the ids that follow would name the wrong thing.
-  if (lint && local[rule + 1] === "|") return [];
-  const out = new Set<string>();
-  for (const part of lint ? local.slice(rule + 1).split("|") : [local]) {
-    if (!part || (lint && (part.startsWith("linked:") || part.startsWith("subject:")))) continue;
-    if (Object.hasOwn(model.elements, part) || alsoIds.has(part)) out.add(part);
-  }
-  return [...out].sort();
 }
 
 /** What a decision is about: the ids its finding id names, and the elements stored with it, that are in the model or in `alsoIds`. */

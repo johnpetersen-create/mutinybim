@@ -4,7 +4,7 @@ import { EditorServiceUnavailableError, isEditorServiceUnavailable, unavailableW
 describe("the standalone app's data host", () => {
   it('serves only what one computer can: the built-in library, title blocks, standalone hub adapters, and preferences kept for this visit', () => {
     const host = createLocalDataHost()
-    expect(Object.keys(host).sort()).toEqual(['changeOrders', 'costSource', 'firmLibrary', 'layoutPrefs', 'responsibilities', 'routeDefaults', 'schedulePrefs', 'signing', 'titleBlocks', 'viewPrefs'])
+    expect(Object.keys(host).sort()).toEqual(['carbonSource', 'changeOrders', 'costSource', 'firmLibrary', 'layoutPrefs', 'responsibilities', 'routeDefaults', 'schedulePrefs', 'signing', 'titleBlocks', 'viewPrefs'])
     for (const absent of ['linkedModels', 'codeStudy', 'drawingSets', 'sheetImages', 'coordination', 'ifcExport'] as const) expect(host[absent]).toBeUndefined()
   })
 

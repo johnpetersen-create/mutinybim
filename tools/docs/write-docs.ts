@@ -7,7 +7,7 @@
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
-import { docFiles, REFERENCE_DIR, REPO_ROOT } from "./generate";
+import { docFiles, REFERENCE_DIR, REPO_ROOT, staleCalcReferenceWarnings } from "./generate";
 
 function onDisk(dir: string): string[] {
   if (!existsSync(dir)) return [];
@@ -51,9 +51,26 @@ export async function staleDocs(): Promise<{ readonly files: Map<string, string>
   return { files, ...staleOf(files, onDisk(join(REPO_ROOT, REFERENCE_DIR)), read) };
 }
 
+/**
+ * Emits a clear, non-silent warning whenever any calc's registered version
+ * differs from a reference case's checked version. Returns the warning count.
+ * The unified calc reference-case Jest test still fails closed on mismatches.
+ */
+export function warnStaleCalcReferences(
+  warnings: readonly string[],
+  write: (text: string) => unknown = (text) => process.stderr.write(text),
+): number {
+  if (warnings.length === 0) return 0;
+  write(
+    `WARNING: ${warnings.length} stale calc reference case${warnings.length === 1 ? "" : "s"} (calc version changed since the case was checked):\n${warnings.map((w) => `  - ${w}`).join("\n")}\n`,
+  );
+  return warnings.length;
+}
+
 async function main(): Promise<void> {
   const check = process.argv.includes("--check");
   const { files, changed, extra } = await staleDocs();
+  warnStaleCalcReferences(staleCalcReferenceWarnings());
   if (check) {
     if (changed.length || extra.length) {
       process.stderr.write(`The generated docs are stale. Run \`npm run docs\` and commit the result.\n${[...changed, ...extra].map((p) => `  ${p}`).join("\n")}\n`);

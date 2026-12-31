@@ -10,7 +10,7 @@
  * lateral keeps its slope, and the plumb piece at the foot takes up the change
  * in height. A move that really would pull the wye off is still refused.
  */
-import { DEFAULT_SETTINGS, collectRiserElements, executeCommand, planCommit, validateModel, withUpgradePolicy, type Command, type ModelState, type Revision, type RunFitting, type RunSegment } from "../src";
+import { DEFAULT_SETTINGS, builtinPartType, collectRiserElements, executeCommand, planCommit, validateModel, withUpgradePolicy, type Command, type ModelState, type Revision, type RunFitting, type RunSegment } from "../src";
 
 const FT = 304.8;
 /** Rounded as the kernel stores lengths, so plan points compare exactly. */
@@ -402,5 +402,137 @@ describe("edges a reviewer asked to pin (#1115)", () => {
       const lowest = seg(before, r.segmentIds[0] ?? "");
       expect(r.position).toEqual({ x: lowest.start.x, y: lowest.start.y });
     }
+  });
+});
+
+describe("slide_branch on a sloped trunk follows the trunk's fall (#1115)", () => {
+  const before = stackModel();
+
+  it("slides the wye downstream and upstream: the lateral drops or rises with the drain, the foot absorbs the height, and stack elevations stay fixed", () => {
+    const startS = fit(before, "lat-f2").host?.s ?? 0;
+    const stepS = Math.round((FT / Math.cos(Math.atan(SLOPE))) * 1000) / 1000;
+    const down = apply(before, [{ type: "slide_branch", tapId: "lat-f2", s: startS + stepS }]);
+    const downX = fit(down, "lat-f2").position.x;
+    expect(downX).toBeCloseTo(ft(11), 2);
+    expectFitted(down, before, { x: downX, y: ft(6) });
+    expect(fit(down, "lat-f2").position.z - fit(before, "lat-f2").position.z).toBeCloseTo(-0.25 * IN, 2);
+    expect(seg(down, "lat-s2").start.z - seg(before, "lat-s2").start.z).toBeCloseTo(-0.25 * IN, 2);
+    expect(seg(down, "lat-s2").end.z).toBe(seg(before, "lat-s2").end.z);
+    expect(seg(down, "stub1-s1").start.z).toBe(seg(before, "stub1-s1").start.z);
+    expect(seg(down, "stub2-s1").start.z).toBe(seg(before, "stub2-s1").start.z);
+    expect(seg(down, "vtr-s1").end.z).toBe(seg(before, "vtr-s1").end.z);
+
+    const up = apply(before, [{ type: "slide_branch", tapId: "lat-f2", s: startS - 2 * stepS }]);
+    const upX = fit(up, "lat-f2").position.x;
+    expect(upX).toBeCloseTo(ft(8), 2);
+    expectFitted(up, before, { x: upX, y: ft(6) });
+    expect(fit(up, "lat-f2").position.z - fit(before, "lat-f2").position.z).toBeCloseTo(0.5 * IN, 2);
+  });
+
+  it("keeps a cleanout hosted on the lateral seated on its sloped centreline and undoes cleanly", () => {
+    const withCo = apply(before, [{ type: "place_run_accessory", accessoryId: "lat-co", segmentId: "lat-s1", atMm: 4.5 * FT, family: "dwv.cleanout_wye" }]);
+    const startS = fit(withCo, "lat-f2").host?.s ?? 0;
+    const stepS = Math.round((FT / Math.cos(Math.atan(SLOPE))) * 1000) / 1000;
+    const actor = { kind: "human" as const, id: "engineer", name: "Engineer" };
+    const now = () => "2026-12-30T00:00:00.000Z";
+    const req = { actor, clientSessionId: "slide-sloped", idempotencyKey: "slide-1", baseRevision: withCo.revision };
+    const edit = planCommit(withCo, [], { ...req, command: { type: "slide_branch", tapId: "lat-f2", s: startS + stepS } }, now, []);
+    if (!edit.ok) throw new Error(edit.error.message);
+    const co = fit(edit.model, "lat-co");
+    const lat = seg(edit.model, "lat-s1");
+    expect(co.host?.segmentId).toBe("lat-s1");
+    expect(co.position.x).toBeCloseTo(lat.start.x, 3);
+    expect(co.position.z - fit(withCo, "lat-co").position.z).toBeCloseTo(-0.25 * IN, 2);
+    expect(validateModel(edit.model)).toEqual([]);
+
+    const undone = planCommit(edit.model, [], { ...req, idempotencyKey: "slide-undo", baseRevision: edit.model.revision, command: { type: "undo", revision: edit.changeset.revision } }, now, [edit.changeset]);
+    if (!undone.ok) throw new Error(undone.error.message);
+    expect(fit(undone.model, "lat-f2").host).toEqual(fit(withCo, "lat-f2").host);
+    expect(fit(undone.model, "lat-co").position).toEqual(fit(withCo, "lat-co").position);
+    expect(seg(undone.model, "lat-s2").start).toEqual(seg(withCo, "lat-s2").start);
+    expect(validateModel(undone.model)).toEqual([]);
+  });
+
+  it("refuses sliding off the drain's end", () => {
+    expect(refusal(before, { type: "slide_branch", tapId: "lat-f2", s: 50 })).toContain("needs 0'-9 1/2\" of straight 4\" PVC sanitary pipe");
+  });
+});
+
+describe("sloped fixture drains anchored to a fixed part follow a moved stack (#1115)", () => {
+  const system = { id: "san-1", kind: "sanitary", name: "Sanitary" } as const;
+  const pipe = (inches: number) => ({ shape: "pipe", nominalMm: inches * IN, material: "pvc" }) as const;
+  const base = { domain: "pipe", system } as const;
+
+  it("moves a stack along a direct horizontal trap arm (no plumb drop): the fixture stays fixed and the sanitary tee slides along the stack", () => {
+    const lav = builtinPartType("builtin:plumbing-lavatory@1");
+    if (!lav) throw new Error("missing builtin lavatory");
+    // Rear horizontal waste connector facing south toward the stack.
+    const wallLav = {
+      ...lav.definition,
+      connectors: lav.definition.connectors.map((c) => (c.id === "w" ? { ...c, position: [0, 0, 500] as [number, number, number], direction: [0, -1, 0] as [number, number, number] } : c)),
+    };
+    const m = apply({ modelId: "wall-trap-arm", revision: 0 as Revision, elements: {}, connections: [], settings: DEFAULT_SETTINGS }, [
+      { type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 },
+      { type: "route_run", ...base, idPrefix: "stk", levelId: "L1", size: pipe(3), elevationMm: -1 * FT, points: [{ x: ft(10), y: ft(6) }, { x: ft(10), y: ft(6), elevationMm: 10 * FT }] },
+      { type: "place_part", partId: "lav-1", typeId: "custom:wall-lav@1", partType: wallLav, levelId: "L1", position: { x: ft(10), y: ft(10) }, mark: "L-1" },
+      { type: "route_run", ...base, idPrefix: "arm", levelId: "L1", size: pipe(2), points: [{ x: ft(10), y: ft(10) }, { x: ft(10), y: ft(6) }], from: { kind: "part", partId: "lav-1", connectorId: "w" }, to: { kind: "run_branch", segmentId: "stk-s1" }, slopeInPerFt: 0.25, flow: "with_points" },
+    ] as Command[]);
+    expect(validateModel(m)).toEqual([]);
+    const ids = [...collectRiserElements(m.elements, "stk-s1" as never).elementIds];
+    const moved = apply(m, [{ type: "move_elements", ids, delta: { x: 0, y: FT } }]);
+    expect(moved.elements["lav-1"]).toEqual(m.elements["lav-1"]);
+    expect(seg(moved, "arm-s1").start).toEqual(seg(m, "arm-s1").start);
+    expect(seg(moved, "arm-s1").end.y).toBeCloseTo(ft(7), 2);
+    // 1 ft shorter at 1/4 in./ft -> stack end rises 1/4 in., sliding the sanitary tee up on the stack.
+    expect(seg(moved, "arm-s1").end.z - seg(m, "arm-s1").end.z).toBeCloseTo(0.25 * IN, 2);
+    expect(fall(seg(moved, "arm-s1"))).toBeCloseTo(-SLOPE, 5);
+    const tee = Object.values(m.elements).find((el): el is RunFitting => el.kind === "run_fitting" && el.host?.segmentId === "stk-s1");
+    if (!tee) throw new Error("missing sanitary tee on stack");
+    expect(fit(moved, tee.id).position.z - tee.position.z).toBeCloseTo(0.25 * IN, 2);
+    expect(validateModel(moved)).toEqual([]);
+    // Sideways move still refuses naming the fixture.
+    expect(refusal(m, { type: "move_elements", ids, delta: { x: FT, y: 0 } })).toBe(
+      "L-1 is connected and stays where it is; this would drag it along. Move it too, or disconnect it first",
+    );
+  });
+
+  it("moves a stack east, north, and diagonally with an L-shaped sloped fixture drain while keeping the fixture fixed and undoing cleanly", () => {
+    const lav = builtinPartType("builtin:plumbing-lavatory@1");
+    if (!lav) throw new Error("missing builtin lavatory");
+    // Stack at (10, 6) on sloped building drain; fixture at (13, 10) connected via L-shaped drain (south to y=6, west to x=10).
+    const initial = apply(stackModel(), [
+      { type: "place_part", partId: "lav-1", typeId: lav.id, partType: lav.definition, levelId: "L1", position: { x: ft(13), y: ft(10) }, offsetMm: 3 * FT, mark: "L-1" },
+      { type: "route_run", ...base, idPrefix: "fdr", levelId: "L1", size: pipe(2), elevationMm: 2 * FT, points: [{ x: ft(13), y: ft(10) }, { x: ft(13), y: ft(6) }, { x: ft(10), y: ft(6) }], from: { kind: "part", partId: "lav-1", connectorId: "w" }, to: { kind: "run_branch", segmentId: "stk1-s2" }, slopeInPerFt: 0.25, flow: "with_points" },
+    ] as Command[]);
+    expect(validateModel(initial)).toEqual([]);
+    const ids = [...collectRiserElements(initial.elements, "stk1-s2" as never).elementIds];
+    const tee = Object.values(initial.elements).find((el): el is RunFitting => el.kind === "run_fitting" && el.id.startsWith("fdr-") && el.host?.segmentId === "stk1-s2");
+    if (!tee) throw new Error("missing fixture drain takeoff on stack");
+    const actor = { kind: "human" as const, id: "engineer", name: "Engineer" };
+    const now = () => "2026-12-30T00:00:00.000Z";
+    const req = { actor, clientSessionId: "move-l-fixture", idempotencyKey: "move-diag", baseRevision: initial.revision };
+    // Move stack 1 ft east and 1 ft north (toward the fixture along both legs) while sliding wye on the sloped building drain.
+    const edit = planCommit(initial, [], { ...req, command: { type: "move_elements", ids, delta: { x: FT, y: FT } } }, now, []);
+    if (!edit.ok) throw new Error(edit.error.message);
+    const m = edit.model;
+    expect(m.elements["lav-1"]).toEqual(initial.elements["lav-1"]);
+    // Both horizontal legs of the fixture drain got 1 ft shorter and kept 1/4 in./ft slope; the sanitary tee rose 1/2 in. on the stack.
+    expect(fit(m, tee.id).position.x).toBeCloseTo(ft(11), 2);
+    expect(fit(m, tee.id).position.y).toBeCloseTo(ft(7), 2);
+    expect(fit(m, tee.id).position.z - tee.position.z).toBeCloseTo(0.5 * IN, 2);
+    // And the foot wye slid 1 ft downstream on the sloped building drain.
+    expect(fit(m, "lat-f2").position.x).toBeCloseTo(ft(11), 2);
+    expect(fit(m, "lat-f2").position.z - fit(initial, "lat-f2").position.z).toBeCloseTo(-0.25 * IN, 2);
+    expect(validateModel(m)).toEqual([]);
+
+    // Shrinking the east-west leg past its fittings refuses cleanly, naming the leg.
+    expect(refusal(initial, { type: "move_elements", ids, delta: { x: 2.9 * FT, y: 0 } })).toContain("fdr-");
+
+    // Undo restores exact prior state.
+    const undo = planCommit(m, [], { ...req, idempotencyKey: "undo-diag", baseRevision: m.revision, command: { type: "undo", revision: edit.changeset.revision } }, now, [edit.changeset]);
+    if (!undo.ok) throw new Error(undo.error.message);
+    expect(fit(undo.model, tee.id).host).toEqual(tee.host);
+    expect(fit(undo.model, "lat-f2").host).toEqual(fit(initial, "lat-f2").host);
+    expect(validateModel(undo.model)).toEqual([]);
   });
 });

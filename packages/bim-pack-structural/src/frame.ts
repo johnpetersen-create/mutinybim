@@ -36,6 +36,10 @@ export const STRUCT_KEYS = {
   /** A beam that states a serviceability limit (L/n, or an absolute length) has asked for its deflection. */
   relativeDeflectionLimit: "struct.serviceability.relative_deflection_limit",
   absoluteDeflectionLimit: "struct.serviceability.absolute_deflection_limit",
+  /** Explicit member application and ceiling condition for policy-driven deflection checks (e.g. floor, roof_plaster). */
+  serviceabilityApplication: "struct.serviceability.member_application",
+  /** Explicit long-term creep factor Kcr for creep-aware deflection checks (0 permitted for steel). */
+  serviceabilityCreepFactor: "struct.serviceability.creep_factor",
   occupancy: "struct.occupancy",
   /** The baseline Structural set's operating weight (bim-library parameter-sets.ts), stored on the part as `weight` in pounds. */
   operatingWeight: "struct.operating_weight",

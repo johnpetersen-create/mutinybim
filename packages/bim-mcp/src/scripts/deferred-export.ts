@@ -2,7 +2,7 @@
 import { BRANCH_SEPARATOR, DEFAULT_SETTINGS, metricSetDigest, parseBranchModelId, type LinkedSurfaceSource, type ModelState } from "@permitzip/bim-kernel";
 import { RENDER_QUALITY_TIER, flythroughFrameCount, type PresentationRenderJob, type ScriptExportRequest } from "@permitzip/bim-script";
 import type { ModelAccess, ModelArgs, PinnedSheetAccess, ScriptExportedFile, ScriptToolHost } from "../host";
-import { defaultExportProjectId, exportScriptRequests } from "./export-files";
+import { defaultExportProjectId, exportFileDigest, exportScriptRequests } from "./export-files";
 
 type ExportTarget = { readonly project_id: string; readonly model_id?: string };
 type ExportBasis = Pick<ModelState, "revision" | "modelId">;
@@ -100,21 +100,25 @@ export function describeScriptExports(requests: readonly ScriptExportRequest[]):
 export function exportedFileFields(files: readonly ScriptExportedFile[]): Record<string, unknown> {
   if (files.length === 0) return {};
   return {
-    exported_files: files.map((f, index) => ({
-      index: index + 1,
-      label: f.label,
-      target: f.target,
-      file_name: f.fileName,
-      mime: f.mime,
-      size_bytes: f.sizeBytes,
-      sha256: f.sha256,
-      revision: f.revision,
-      scope: f.scope,
-      ...(f.downloadUrl ? { download_url: f.downloadUrl } : {}),
-      ...(f.downloadAuth ? { download_auth: f.downloadAuth } : {}),
-      ...(f.filePath ? { file_path: f.filePath } : {}),
-      ...(f.metadata ? { metadata: f.metadata } : {}),
-    })),
+    exported_files: files.map((f, index) => {
+      const digest = exportFileDigest(f);
+      return {
+        index: index + 1,
+        label: f.label,
+        target: f.target,
+        file_name: f.fileName,
+        mime: f.mime,
+        size_bytes: f.sizeBytes,
+        ...(digest ? { digest } : {}),
+        sha256: f.sha256,
+        revision: f.revision,
+        scope: f.scope,
+        ...(f.downloadUrl ? { download_url: f.downloadUrl } : {}),
+        ...(f.downloadAuth ? { download_auth: f.downloadAuth } : {}),
+        ...(f.filePath ? { file_path: f.filePath } : {}),
+        ...(f.metadata ? { metadata: f.metadata } : {}),
+      };
+    }),
   };
 }
 

@@ -8,7 +8,7 @@
  */
 import { DEFAULT_SETTINGS, gatedRecordFeatures, type BimElement, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { PROTOCOL_FEATURES } from "@permitzip/bim-sync";
-import { building, defineScript, documents, equipment, kitDeclarations, parts, runScript, schedule, searchReference, sliceModel, units, type Checklist, type ChecklistTemplate } from "../src";
+import { building, defineScript, documents, equipment, kitDeclarations, parts, runScript, schedule, searchReference, sliceModel, units, type Checklist, type ChecklistRollup, type ChecklistTemplate } from "../src";
 
 // Construction stages are a gated record kind: the test server stores them.
 const FEATURES = [...new Set([...Object.values(PROTOCOL_FEATURES), ...gatedRecordFeatures()])];
@@ -130,11 +130,60 @@ describe("checklists in the kit (#2286)", () => {
       .rejects.toThrow(/finds the grid lines the template names: add "grid" to reads\.kinds/);
   });
 
+  it("rolls up checklists per level and construction stage, and builds a live rollup block", async () => {
+    let rollup: ChecklistRollup | undefined;
+    let asOf: ChecklistRollup | undefined;
+    await run((ctx) => {
+      place(ctx);
+      const stage = schedule.addStage(ctx, { id: "st-rough", name: "Rough-in", plannedStart: "2027-02-01", plannedFinish: "2027-02-20" });
+      const allTemplate: ChecklistTemplate = { ...TEMPLATE, filter: { classes: ["mep.duct_accessory"] } };
+      const all = documents.checklist(ctx, allTemplate);
+      const byTag = new Map(all.elements.map((e) => [e.tag, e.elementId]));
+      schedule.assignElements(ctx, stage, [byTag.get("FD-1")!, byTag.get("FD-2")!]);
+      schedule.setInstallStatus(ctx, [byTag.get("FD-1")!, byTag.get("FD-2")!], { status: "installed", on: "2027-02-05", by: "Crew A" });
+      schedule.setInstallStatus(ctx, [byTag.get("FD-1")!], { status: "inspected", on: "2027-02-08", by: "QC" });
+      schedule.setInstallStatus(ctx, [byTag.get("FD-20")!], { status: "installed", on: "2027-02-15", by: "Crew B" });
+
+      rollup = documents.checklistRollup(ctx, allTemplate);
+      asOf = documents.checklistRollup(ctx, allTemplate, { on: "2027-02-10" });
+
+      const sheet = documents.sheet(ctx, { number: "M-102", name: "CHECKLIST ROLLUP", discipline: "mechanical" });
+      const block = documents.checklistRollupBlock({ template: allTemplate, on: "2027-02-10" });
+      expect(block.template).toBe("kernel.checklist_rollup");
+      expect(block.options.on).toBe("2027-02-10");
+      documents.placeCalcBlock(ctx, sheet, block.template, at(19, 30), { title: "ROLLUP (LIVE)", options: block.options });
+    });
+    expect(rollup!.overall).toMatchObject({ elements: 4, checks: 8, installed: 3, inspected: 1, notInspected: 3, percentInstalled: 75, percentInspected: 25 });
+    expect(rollup!.byLevel.map((l) => [l.level, l.elements, l.installed, l.inspected])).toEqual([
+      ["Level 1", 3, 2, 1],
+      ["Level 2", 1, 1, 0],
+    ]);
+    expect(rollup!.byStage.map((s) => [s.stage, s.elements, s.installed, s.inspected])).toEqual([
+      ["Rough-in", 2, 2, 1],
+      [null, 2, 1, 0],
+    ]);
+    expect(asOf!.overall).toMatchObject({ elements: 4, installed: 2, inspected: 1 });
+    expect(asOf!.recordedAfter).toHaveLength(1);
+  });
+
+  it("refuses unknown options on checklistRollup and checklistRollupBlock and requires full reads", async () => {
+    const room = { id: "r-1", version: 1, authoredRev: {}, kind: "room", number: "1", name: "Room", levelId: "L1", outline: [], areaSqM: 0 } as unknown as BimElement;
+    await expect(run((ctx) => { documents.checklistRollup(ctx, TEMPLATE, { badKey: 1 } as never); })).rejects.toThrow(/badKey/);
+    await expect(run((ctx) => { documents.checklistRollup(ctx, TEMPLATE, { on: "bad" }); })).rejects.toThrow(/is not a date/);
+    await expect(run((ctx) => { documents.checklistRollup(ctx, TEMPLATE); }, { kinds: ["part", "part_type", "level"] }, { "r-1": room })).rejects.toThrow(/set reads: \{ all: true \}/);
+    expect(() => documents.checklistRollupBlock({ template: TEMPLATE, extra: true } as never)).toThrow(/extra/);
+    expect(() => documents.checklistRollupBlock({ template: TEMPLATE, on: "bad" })).toThrow(/is not a date/);
+  });
+
   it("is in the reference and the declarations", () => {
     const decl = kitDeclarations();
     expect(decl).toContain("checklist(ctx: ScriptContext, template: ChecklistTemplate): Checklist");
     expect(decl).toContain("checklistSchedule(ctx: ScriptContext, input: ChecklistScheduleInput): string");
+    expect(decl).toContain("checklistRollup(ctx: ScriptContext, template: ChecklistTemplate, options?: ChecklistRollupOptions): ChecklistRollup");
+    expect(decl).toContain("checklistRollupBlock(spec: ChecklistRollupBlockSpec): ChecklistRollupBlock");
     expect(decl).toContain("export interface ChecklistRow");
+    expect(decl).toContain("export interface ChecklistRollup");
     expect(searchReference("inspection checklist close-in").map((h) => h.name)).toEqual(expect.arrayContaining(["documents.checklist"]));
+    expect(searchReference("inspection checklist rollup level stage").map((h) => h.name)).toEqual(expect.arrayContaining(["documents.checklistRollup"]));
   });
 });

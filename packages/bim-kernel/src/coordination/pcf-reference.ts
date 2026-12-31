@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { contentDigestOfSync } from "../authorship/content-digest";
 import { utf8Bytes } from "../authorship/canonical";
+import { referenceScaleY } from "../spaces/reference-scale";
 import { resolveUnderlayFrame } from "../spaces/underlay-plane";
 import { asElementId, type ElementId, type RunPoint } from "../types";
 import type { RenderedBlock } from "../blocks/types";
@@ -251,7 +252,7 @@ export function pcfUnderlayFrame(
   const frame = resolveUnderlayFrame(elements, underlay);
   if (!frame) return { refused: `Linked drawing ${underlayId}'s host (level, plane or view) can't be found.`, hostMissing: true };
   const ox = cal.sourceOrigin.x * cal.mmPerUnit;
-  const oy = cal.sourceOrigin.y * cal.mmPerUnit;
+  const oy = cal.sourceOrigin.y * referenceScaleY(cal);
   const host = underlay.placement;
   const hostId = host?.kind === "reference_plane" ? host.referencePlaneId : host?.kind === "view_plane" ? host.viewId : host?.kind === "level" ? host.levelId : host ? undefined : underlay.levelId;
   return {

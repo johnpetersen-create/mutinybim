@@ -22,6 +22,7 @@ import {
   type PsychrometricState,
   type PsychrometricStateInput,
 } from "./engine";
+import { PSYCHROMETRIC_STATE_REFERENCES } from "./references";
 
 const ASHRAE_PSYCH_CITE: Citation = methodCite(
   "ASHRAE Handbook—Fundamentals, Ch. 1 (Psychrometrics)",
@@ -206,6 +207,7 @@ export const psychrometricStateCalc = defineCalc({
   needsModel: false,
   input: psychrometricStateInput,
   example: { dry_bulb_c: 20, relative_humidity: 50 },
+  references: PSYCHROMETRIC_STATE_REFERENCES,
   run: (args) => {
     const pressure = toPressureSpec(args);
     const state = resolveState(args, pressure);

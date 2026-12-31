@@ -187,8 +187,9 @@ describe("the catalogue", () => {
       "plumbing.water_meter",
       // Round 14: Structural is first-party.
       "struct.arm_stress",
-      // ASCE 7-22 equivalent lateral force base shear & wind MWFRS (#2318).
+      // ASCE 7-22 equivalent lateral force base shear, vertical distribution & wind MWFRS (#2318).
       "struct.asce7_seismic_base_shear",
+      "struct.asce7_seismic_vertical_distribution",
       "struct.asce7_wind_mwfrs_directional",
       "struct.cfs_bearing",
       "struct.cfs_bracing",
@@ -224,6 +225,8 @@ describe("the catalogue", () => {
       "struct.prestressed_member",
       "struct.rafter_ties",
       "struct.rc_column",
+      // Modeled shear wall check fed from modeled walls (#2318).
+      "struct.shear_wall_from_model",
       "struct.shear_wall_unit_shear",
       "struct.simple_beam",
       "struct.spread_footing",

@@ -25,6 +25,11 @@ describe("checks.compareOptions", () => {
     await expect(cmp({ options: [option("a")], metric: ["cost"] })).rejects.toThrow(/metric/);
     await expect(cmp({ options: [option("a")], cost: { source: { id: "x" } } })).rejects.toThrow(/cost\.source must be a CostSourceDef/);
     await expect(cmp({ options: [option("a")], cost: { source: { id: "x", rates: () => [] }, reader: "" } })).rejects.toThrow(/cost\.reader is a party id/);
+    await expect(cmp({ options: [option("a")], carbon: { bad: 1 } })).rejects.toThrow(/"bad"/);
+    await expect(cmp({ options: [option("a")], carbon: { source: { id: "c", factors: [{ typeId: "w", measure: "qto.count", per: "ea", kgCo2ePerUnit: 10 }] } } })).rejects.toThrow(/\.source is required/);
+    await expect(cmp({ options: [option("a")], maintenance: { currency: "USD" } })).rejects.toThrow(/requires maintenance\.rates/);
+    await expect(cmp({ options: [option("a")], maintenance: { rates: [] } })).rejects.toThrow(/requires maintenance\.currency/);
+    await expect(cmp({ options: [option("a")], maintenance: { bogus: true } })).rejects.toThrow(/"bogus"/);
   });
 
   it("needs the whole model, and says so", async () => {

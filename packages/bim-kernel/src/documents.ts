@@ -10,7 +10,7 @@ import type { ChartDefinition } from "./charts/definition";
 import type { DiagramDefinition } from "./diagrams/definition";
 import type { FieldBlockSpec } from "./blocks/types";
 import type { Discipline, ElementId, ModelElementBase, Partition, Vec2, ViewElement, BimElement } from "./types";
-import type { CropBox3d, View3dCamera, WalkCourse } from "./view3d";
+import type { CropBox3d, View3dCamera, WalkCourse, WalkPhoto } from "./view3d";
 import type { WalkProfile } from "./walk/body";
 import type { WalkGame } from "./walk/game";
 import type { ViewAtmosphere } from "./view-atmosphere";
@@ -19,6 +19,7 @@ import type { FormScheduleDefinition } from "./schedules/forms/types";
 import type { ScheduleDefinition, ScheduleDefinitionV2 } from "./schedules/definition";
 import type { CategoryOverrides } from "./categories/types";
 import type { ViewGraphicsHints } from "./layout/view-graphics-point";
+import type { ViewInstallStatusFilter } from "./construction/install-status-filter";
 import type { GridHeadSettings } from "./annotation/grid-heads";
 import type { TitleBlockRow } from "./drawing/title-block-definition";
 
@@ -307,6 +308,9 @@ export const VIEW_RANGE_AND_BROWSER_FEATURE = "views:range_and_browser";
 /** Peers that store and render reflected ceiling plan floor underlays (`ViewProps.showFloorUnderlay`). */
 export const VIEW_FLOOR_UNDERLAY_FEATURE = "views:floor_underlay";
 
+/** Peers that store and draw a floor plan's own equipment below its bottom (`ViewProps.equipmentBelowBottom`). */
+export const VIEW_EQUIPMENT_BELOW_FEATURE = "views:equipment_below_bottom";
+
 /** Peers that store and draw a plan's site aerial/ortho imagery underlay (`ViewProps.siteImagery`). */
 export const VIEW_SITE_IMAGERY_FEATURE = "views:site_imagery";
 
@@ -375,7 +379,7 @@ export interface PartMarkFilter {
 
 /**
  * Property groups a `view_template` can control and lock across all bound views.
- * - `view_range`: `cutHeightMm`, `viewTopMm`, `viewTopRef`, `viewBottomMm`, `viewDepthMm`, `showFloorUnderlay`
+ * - `view_range`: `cutHeightMm`, `viewTopMm`, `viewTopRef`, `viewBottomMm`, `viewDepthMm`, `showFloorUnderlay`, `equipmentBelowBottom`
  * - `category_overrides`: `categoryOverrides`, `hiddenCategories`, `hiddenDraftingCategories`, `lineWeights`
  * - `detail_level`: `detailLevel`, `scale`, `symbolScale`, `showLineCodes`, `offsetStackedRuns`, `stackedRunSpacingMm`, `stackedRunCallout`, `cutPattern`, `cutFill`, `embeddedBeyond`, `graphicStyleSetId`, `graphicsProfile`
  * - `visual_style`: `visualStyle`, `surfaceColors`, `showHiddenLines`, `hiddenLineCategories`, `atmosphere`, `siteImagery`
@@ -396,7 +400,7 @@ export type ViewTemplateLockKey = (typeof VIEW_TEMPLATE_LOCK_KEYS)[number];
 
 /** Canonical mapping from every `ViewTemplateLockKey` to the kernel `ViewProps` keys it owns (add-on `pack_props` own all keys outside `KNOWN_VIEW_TEMPLATE_KERNEL_KEYS`). */
 export const VIEW_TEMPLATE_LOCK_GROUP_KEYS: Readonly<Record<ViewTemplateLockKey, readonly (keyof ViewProps)[]>> = {
-  view_range: ["cutHeightMm", "viewTopMm", "viewTopRef", "viewBottomMm", "viewDepthMm", "showFloorUnderlay"],
+  view_range: ["cutHeightMm", "viewTopMm", "viewTopRef", "viewBottomMm", "viewDepthMm", "showFloorUnderlay", "equipmentBelowBottom"],
   category_overrides: ["categoryOverrides", "hiddenCategories", "hiddenDraftingCategories", "lineWeights"],
   detail_level: ["detailLevel", "scale", "symbolScale", "showLineCodes", "offsetStackedRuns", "stackedRunSpacingMm", "stackedRunCallout", "cutPattern", "cutFill", "embeddedBeyond", "graphicStyleSetId", "graphicsProfile"],
   visual_style: ["visualStyle", "surfaceColors", "showHiddenLines", "hiddenLineCategories", "atmosphere", "siteImagery"],
@@ -408,7 +412,7 @@ export const VIEW_TEMPLATE_LOCK_GROUP_KEYS: Readonly<Record<ViewTemplateLockKey,
 /** Reusable view settings stored on a `view_template` (including any pack-registered `ViewGraphicsHints`). */
 export type ViewTemplateProps = Omit<
   ViewProps,
-  "level" | "markerLevelId" | "levelElevationMm" | "section" | "profile" | "chart" | "cropView" | "cropPolygon" | "showCropBox" | "camera3d" | "cropBox3d" | "walkProfile" | "walkCourse" | "walkGame" | "flythrough" | "workingFor" | "locked" | "schedule" | "formSchedule" | "scheduleV2" | "diagram" | "viewTemplateId" | "linkedElementIds" | "linkedSystemIds" | "lastReviewedRevision" | "detailSource"
+  "level" | "markerLevelId" | "levelElevationMm" | "section" | "profile" | "chart" | "cropView" | "cropPolygon" | "showCropBox" | "camera3d" | "cropBox3d" | "walkProfile" | "walkCourse" | "walkPhoto" | "walkGame" | "flythrough" | "workingFor" | "locked" | "schedule" | "formSchedule" | "scheduleV2" | "diagram" | "viewTemplateId" | "linkedElementIds" | "linkedSystemIds" | "lastReviewedRevision" | "detailSource"
 >;
 
 /** A saved, reusable view template bound live to any number of views via `ViewProps.viewTemplateId`. */
@@ -458,6 +462,7 @@ const KERNEL_VIEW_KEYS = [
   "viewTopMm",
   "viewTopRef",
   "showFloorUnderlay",
+  "equipmentBelowBottom",
   "siteImagery",
   "surfaceColors",
   "browserGroup",
@@ -467,6 +472,7 @@ const KERNEL_VIEW_KEYS = [
   "hiddenElementIds",
   "halftoneElementIds",
   "hatchedElementIds",
+  "installStatusFilter",
   "detailSource",
   "showClearanceOutlines",
   "showClearanceLabels",
@@ -525,6 +531,7 @@ const KERNEL_VIEW_KEYS = [
   "cropBox3d",
   "walkProfile",
   "walkCourse",
+  "walkPhoto",
   "walkGame",
   "atmosphere",
   "flythrough",
@@ -689,6 +696,9 @@ export function bakeResolvedTemplateProps(
   if (view.viewType !== "ceiling_plan") {
     delete out.showFloorUnderlay;
   }
+  if (view.viewType !== "floor_plan") {
+    delete out.equipmentBelowBottom;
+  }
   if (!isPlan) {
     delete out.cutHeightMm;
     delete out.viewTopMm;
@@ -744,6 +754,11 @@ export interface ViewProps extends ViewGraphicsHints {
   readonly viewTopRef?: ViewTopRef;
   /** Ceiling plans: draw floor-level doors, swings, devices, and casework below the cut plane as a screened coordination underlay. Absent: off. */
   readonly showFloorUnderlay?: boolean;
+  /**
+   * Floor plans: equipment filed on this plan's own level draws even where it stands wholly below `viewBottomMm` and its
+   * depth (a sump under the slab). Other levels' work and everything else still stop at the bottom. Absent: off.
+   */
+  readonly equipmentBelowBottom?: boolean;
   /** Floor plans: draw the site's aerial/ortho imagery (`site.visualContext.imageryDrape`) under the linework, and print it. Absent: off. */
   readonly siteImagery?: ViewSiteImagery;
   /** Optional Project Browser folder/group label for organizing views alongside sheets. */
@@ -759,6 +774,8 @@ export interface ViewProps extends ViewGraphicsHints {
   readonly halftoneElementIds?: readonly string[];
   /** Individual element ids whose seen faces this view hatches (diagonal lines, as drafting regions draw them) in 3D views, sections and elevations, so they read in black and white print; a hidden one stays hidden. Stored only when peers advertise `views:hatched_elements`. */
   readonly hatchedElementIds?: readonly string[];
+  /** Saved installed-status filter and printed monochrome status hatches on this view (#2291). Stored only when peers advertise `views:install_status_filter`. */
+  readonly installStatusFilter?: ViewInstallStatusFilter;
   /** Detail views: the library item and revision this drawing was placed from (`annotation/detail-source`). */
   readonly detailSource?: DetailSource;
   /** Plans and sections: show part clearance outlines. Off also hides their labels. Clearance checks are independent. Absent: on. */
@@ -897,6 +914,8 @@ export interface ViewProps extends ViewGraphicsHints {
   readonly walkProfile?: WalkProfile;
   /** 3D views only. Checkpoint locations and optional guide for a first-person walk. */
   readonly walkCourse?: WalkCourse;
+  /** Project picture with the original walk position, outside personal camera memory. */
+  readonly walkPhoto?: WalkPhoto;
   /** 3D views only: a game to play while walking (`walk/game.ts`). Stored only when peers advertise `views:walk-game_2`. */
   readonly walkGame?: WalkGame;
   /** 3D views only: the 3D crop box; it crops while `cropView` is on and shows while `showCropBox` is on. */
@@ -970,6 +989,8 @@ export const MAX_VIEW_HIDDEN_ELEMENTS = 5000;
 export const VIEW_HALFTONE_ELEMENTS_FEATURE = "views:halftone_elements";
 /** Peers that store per-view hatched element lists (`ViewProps.hatchedElementIds`). */
 export const VIEW_HATCHED_ELEMENTS_FEATURE = "views:hatched_elements";
+/** Peers that store per-view installed-status filters and printed status hatches (`ViewProps.installStatusFilter`). */
+export const VIEW_INSTALL_STATUS_FILTER_FEATURE = "views:install_status_filter";
 
 /** A callout: a box or custom closed polygon around part of a plan, bound to the view that shows it enlarged; its head reads that view's number and sheet, live. */
 export interface CalloutSpec {
@@ -1118,6 +1139,8 @@ export interface DrawingItem {
   readonly category?: DraftingCategory;
   /** Items in one detail group select, move and copy together. */
   readonly detailGroup?: string;
+  /** Explicit view-scoped alignment group for separately editable text notes (shape `"text"` only). Preserves independent selection, editing, width and leaders while aligning wrapped continuation lines to the widest marker in the group. */
+  readonly alignGroup?: string;
   /** Pinned: Move, Rotate, trims, splits and Delete refuse it until it is unpinned. */
   readonly pinned?: boolean;
   readonly text?: string;

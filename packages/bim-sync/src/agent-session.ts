@@ -260,6 +260,11 @@ export class AgentSession {
     return this.client.mergeIntoAvailable();
   }
 
+  /** #2793: the server serves cross-branch coordination (`branches:coordination`). */
+  coordinationAvailable(): boolean {
+    return this.client.coordinationAvailable();
+  }
+
   /** #1488: the server previews and starts reviewed reversal branches for Main merges. */
   reverseMergeAvailable(): boolean {
     return this.client.reverseMergeAvailable();

@@ -110,5 +110,11 @@ export function sha384(bytes: Uint8Array): Uint8Array {
 
 /** `sha384:<hex>` of bytes, synchronously: the same pin `contentDigestOf(bytes, "sha384")` gives. */
 export function sha384Digest(bytes: Uint8Array): ContentDigest {
+  // Large binary exports can exceed 100 MB. Node's native hash consumes
+  // the exact view directly, without a second payload-sized padding buffer.
+  // Keep the synchronous portable path for browsers, sandboxes and older Node.
+  if (bytes.byteLength >= 65536 && typeof process !== "undefined" && typeof process.getBuiltinModule === "function") {
+    return `sha384:${process.getBuiltinModule("node:crypto").createHash("sha384").update(bytes).digest("hex")}`;
+  }
   return `sha384:${toHex(sha384(bytes))}`;
 }

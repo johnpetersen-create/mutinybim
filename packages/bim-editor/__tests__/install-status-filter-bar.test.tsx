@@ -13,6 +13,7 @@ import { DEFAULT_SETTINGS, asRevision, planCommit, withUpgradePolicy, type Comma
 import type { ElementTint } from '@permitzip/bim-viewer-3d'
 import { MutinyThemeProvider, mutinyDarkTheme, mutinyDefaultTheme } from '@permitzip/bim-ui'
 import { InstallStatusFilterBar, installFilterSwatch } from '../src/editor/construction/InstallStatusFilterBar'
+import { InstallStatusFilterSection } from '../src/editor/views-sheets/InstallStatusFilterSection'
 
 function recorded(): ModelState {
   let head: ModelState = { modelId: 'status-filter-bar', revision: asRevision(0), elements: {}, connections: [], settings: { ...DEFAULT_SETTINGS, unitSystem: 'metric' } }
@@ -87,4 +88,56 @@ test('says how to start when nothing is staged or recorded', () => {
   const empty: ModelState = { modelId: 'empty', revision: asRevision(0), elements: {}, connections: [], settings: DEFAULT_SETTINGS }
   render(<MutinyThemeProvider colorScheme="light"><Harness model={empty} start="2027-04-20" onTints={() => {}} /></MutinyThemeProvider>)
   expect(screen.getByRole('region', { name: 'Colour by installed status' }).textContent).toMatch(/No element is in a construction stage/)
+})
+
+test('offers Save to view and Clear from view on a saved view and supports ViewProperties InstallStatusFilterSection', () => {
+  const model = recorded()
+  const savedCalls: unknown[] = []
+  render(
+    <MutinyThemeProvider colorScheme="light">
+      <InstallStatusFilterBar
+        model={model}
+        on="2027-04-20"
+        onDate={() => {}}
+        rightInset={0}
+        onTints={() => {}}
+        onClose={() => {}}
+        savedView={{ id: 'v-1', name: 'Status Plan', filter: null }}
+        canSaveToView
+        onSaveToView={(next) => savedCalls.push(next)}
+      />
+    </MutinyThemeProvider>,
+  )
+  fireEvent.click(screen.getByTestId('install-status-filter-save-view'))
+  expect(savedCalls).toEqual([{ on: '2027-04-20', hatch: true }])
+
+  const sectionCalls: unknown[] = []
+  const { rerender } = render(
+    <MutinyThemeProvider colorScheme="dark">
+      <InstallStatusFilterSection
+        value={undefined}
+        defaultDate="2027-04-20"
+        canEdit
+        onChange={(next, label) => sectionCalls.push([next, label])}
+      />
+    </MutinyThemeProvider>,
+  )
+  fireEvent.click(screen.getByTestId('vp-install-status-enabled'))
+  expect(sectionCalls.at(-1)).toEqual([{ on: '2027-04-20', hatch: true }, 'enable installed-status filter'])
+
+  rerender(
+    <MutinyThemeProvider colorScheme="dark">
+      <InstallStatusFilterSection
+        value={{ on: '2027-04-20', hatch: true }}
+        defaultDate="2027-04-20"
+        canEdit
+        onChange={(next, label) => sectionCalls.push([next, label])}
+      />
+    </MutinyThemeProvider>,
+  )
+  expect(screen.getByTestId('vp-install-status-classes').textContent).toContain('Crosshatch (45° / -45°)')
+  fireEvent.click(screen.getByTestId('vp-install-status-hatch'))
+  expect(sectionCalls.at(-1)).toEqual([{ on: '2027-04-20', hatch: false }, 'disable status print hatches'])
+  fireEvent.click(screen.getByTestId('vp-install-status-clear'))
+  expect(sectionCalls.at(-1)).toEqual([null, 'clear installed-status filter'])
 })

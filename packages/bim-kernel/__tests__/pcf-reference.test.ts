@@ -3,6 +3,7 @@
 import { PCF_MAX_CHARS, PCF_MAX_LISTED, PCF_MAX_PIPES, PcfReadError, pcfUnderlayFrame, readPcfLinework, renderPcfLineworkBlock } from "../src/coordination/pcf-reference";
 import { blockTableInputSchema, blockTableProblem, blockTableSpec, PCF_BLOCK_MAX_CHARS } from "../src/blocks/table-spec";
 import { renderTableBlock } from "../src/drawing/views";
+import { underlayWorldGeometry } from "../src/spaces/underlay-plane";
 import type { BimElement } from "../src/types";
 
 const pcf = (body: string, units = "UNITS-CO-ORDS MM-HUNDREDTHS\nUNITS-BORE INCH-SIXTEENTH") =>
@@ -121,6 +122,31 @@ describe("pcf_linework sheet block", () => {
     placement: { kind: "level", levelId: "L1" },
     calibration: { sourceOrigin: { x: 0, y: 0 }, modelOrigin: { x: dx, y: 0 }, mmPerUnit: 1, rotationDeg: 0, method: "cad_units" },
   }) as unknown as BimElement;
+
+  test("a stretched drawing aligns the pipe origin and transforms text baselines before rotation", () => {
+    const u = {
+      ...drawing(0),
+      calibration: {
+        sourceOrigin: { x: 4, y: 5 }, modelOrigin: { x: 150, y: 240 },
+        mmPerUnit: 10, mmPerUnitY: 15, rotationDeg: 30, method: "two_points",
+      },
+      vectors: {
+        layers: [], segments: [], bounds: { minX: 0, minY: 0, maxX: 20, maxY: 20 },
+        texts: [0, 90, 45].map(rotationDeg => ({ text: "P", x: 4, y: 5, height: 2, rotationDeg, layerIndex: 0 })),
+      },
+    } as BimElement;
+    if (u.kind !== "drawing_underlay") throw new Error("Expected an underlay");
+    const elements = { L1: level, "dwg-1": u };
+    const frame = pcfUnderlayFrame(elements, "dwg-1");
+    if ("refused" in frame) throw new Error(frame.refused);
+    const origin = frame.toModel({ x: 40, y: 75, z: 0 });
+    expect(origin).toEqual({ x: 150, y: 240, z: 3000 });
+    const texts = underlayWorldGeometry(elements, u)?.texts;
+    expect(texts?.[0]).toMatchObject({ at: origin, heightMm: 30, rotationDeg: 30 });
+    expect(texts?.[1]?.heightMm).toBeCloseTo(20);
+    expect(texts?.[2]?.rotationDeg).toBeCloseTo(30 + Math.atan2(15, 10) * 180 / Math.PI);
+    expect(texts?.[2]?.heightMm).toBeCloseTo(300 / Math.sqrt(162.5));
+  });
 
   test("a partial read cannot place an elevated pipe at zero by omitting the host level", () => {
     const read = (underlay: BimElement, extra: Record<string, BimElement> = {}) =>

@@ -256,3 +256,86 @@ it.each(['light', 'dark'] as const)('shows object checks before legacy fields an
   rerender(view(rows[1]))
   expect(screen.queryByRole('table', { name: 'Fields checked at import' })).toBeNull()
 })
+
+it.each(['light', 'dark'] as const)('supports storey-name checks and reviewed wall-base / slab-top repair preview, apply, refusal, and stale review in %s mode', async (colorScheme) => {
+  const wallRow = {
+    ...rows[0],
+    objectChecks: [
+      { field: 'class', label: 'IFC class', sourceField: 'Entity', outcome: 'preserved',
+        sourceValue: { kind: 'ifc-entity', value: 'IfcWall' }, branchValue: { kind: 'ifc-entity', value: 'IfcWall' } },
+      { field: 'storey', label: 'Building storey', sourceField: 'Explicit containment', outcome: 'changed',
+        sourceValue: { kind: 'global-id', value: rows[1].sourceId }, branchValue: { kind: 'storey-name', value: 'Level 2' } },
+    ],
+  }
+  const slabRow = {
+    outcome: 'converted' as const, sourceId: '000000000000000000002A', entity: 'IfcSlab', name: 'Sunken slab',
+    elementId: 'imp.v1.000000000000000000002A', classLabel: 'Slabs',
+  }
+  const preview = jest.fn()
+    .mockResolvedValueOnce({
+      status: 'proposed',
+      field: 'wall_base',
+      elementId: wallRow.elementId,
+      ifcGlobalId: wallRow.sourceId,
+      levelId: 'L1',
+      levelName: 'Level 1',
+      currentOffsetMm: 200,
+      targetOffsetMm: 0,
+      currentElevationMm: 200,
+      targetElevationMm: 0,
+      deltaMm: -200,
+      maxDeltaMm: 1000,
+      basis: {
+        modelId: 'main~converted-copy',
+        baseRevision: 7,
+        elementId: wallRow.elementId,
+        field: 'wall_base',
+        levelId: 'L1',
+        levelElevationMm: 0,
+        elementFingerprint: 'fp-1',
+      },
+      summary: 'Lower wall imp.v1.000000000000000000001A base by 200 mm (from 200 mm to 0 mm on Level 1).',
+    })
+    .mockResolvedValueOnce({
+      status: 'not_offered',
+      field: 'slab_top',
+      elementId: slabRow.elementId,
+      ifcGlobalId: slabRow.sourceId,
+      reason: 'Slab has 1 cut opening; restoring its top automatically is not offered.',
+    })
+  const apply = jest.fn()
+    .mockResolvedValueOnce({ ok: false, reason: 'The branch moved from revision 7 to 8 since this repair was previewed. Preview the repair again.' })
+    .mockResolvedValueOnce({ ok: true, revision: 9 })
+
+  const report = importReportSchema.parse({
+    ...summary,
+    objectEvidence: { rows: [wallRow, slabRow], total: 2, landing: { modelId: 'main~converted-copy', revision: 7 } },
+  })
+  render(
+    <MutinyThemeProvider colorScheme={colorScheme}>
+      <ImportReport report={report} focus={{ branchId: 'converted-copy', inspect: jest.fn() }} repair={{ preview, apply }} />
+    </MutinyThemeProvider>,
+  )
+
+  fireEvent.click(screen.getByRole('button', { name: 'Inspect IFC objects' }))
+  fireEvent.click(screen.getByRole('button', { name: `${wallRow.sourceId} Converted` }))
+  expect(screen.getByRole('row', { name: /Building storey.*Level 2.*Changed/ })).toBeVisible()
+
+  // Preview wall-base repair -> shows structured preview
+  fireEvent.click(screen.getByRole('button', { name: 'Preview restoring wall base' }))
+  expect(await screen.findByRole('region', { name: 'Reviewed placement repair preview' })).toBeVisible()
+  expect(screen.getByText(/Lower wall imp\.v1\.000000000000000000001A base by 200 mm/)).toBeVisible()
+  expect(screen.getByText(/Main and the linked IFC file stay unchanged/)).toBeVisible()
+
+  // First apply fails closed due to stale revision -> prompts fresh review
+  fireEvent.click(screen.getByRole('button', { name: 'Apply repair to proposal' }))
+  expect(await screen.findByText('Fresh review required')).toBeVisible()
+  expect(screen.getByText(/branch moved from revision 7 to 8/)).toBeVisible()
+
+  // Switch to slab row -> preview refusal shows plain-word reason without Apply button
+  fireEvent.click(screen.getByRole('button', { name: `${slabRow.sourceId} Converted` }))
+  fireEvent.click(screen.getByRole('button', { name: 'Preview restoring slab top' }))
+  expect(await screen.findByText('Repair not offered')).toBeVisible()
+  expect(screen.getByText(/Slab has 1 cut opening/)).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Apply repair to proposal' })).toBeNull()
+})

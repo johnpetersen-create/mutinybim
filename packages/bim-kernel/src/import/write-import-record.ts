@@ -183,6 +183,9 @@ export function ifcImportRecord(input: IfcImportRecordInput): BimElement | null 
     north: site?.kind === "site" ? { trueNorthDeg: site.trueNorthDeg, basePoint: site.basePoint, basePointShared: site.basePointShared } : undefined,
     packs: packs?.length ? packs : undefined,
     toleranceMm: main.settings.connectorToleranceMm === DEFAULT_SETTINGS.connectorToleranceMm ? undefined : main.settings.connectorToleranceMm,
+    minStraightMm: main.settings.minStraightMm === DEFAULT_SETTINGS.minStraightMm ? undefined : main.settings.minStraightMm,
+    tapEndClearanceMm: main.settings.tapEndClearanceMm === DEFAULT_SETTINGS.tapEndClearanceMm ? undefined : main.settings.tapEndClearanceMm,
+    minTapSpacingMm: main.settings.minTapSpacingMm === DEFAULT_SETTINGS.minTapSpacingMm ? undefined : main.settings.minTapSpacingMm,
     meshFiles: input.meshFiles || undefined,
     blocked: blocked.length ? blocked : undefined,
   };
