@@ -1,4 +1,4 @@
-import { reconciliationCall, type ReconciliationCall, type ReconciliationRequest } from "./reconciliation";
+import { reconciliationModelId, reconciliationScriptRef, reconciliationCall, type ReconciliationCall, type ReconciliationRequest } from "./reconciliation";
 import type { ScriptContext } from "./context";
 import { z } from "zod";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
@@ -554,7 +554,12 @@ function validateMergeIntoResolutions(raw: BranchMergeIntoSpec["resolutions"]) {
 }
 
 export const branches = {
-  /** Prepare an authorized hosted comparison or branch preview. The script sandbox never opens another model. */
+  /** List accessible sources with personal review markers or accepted matches on destination Main. */
+  reconciliationUpdates(_ctx: ScriptContext, modelId: string): ReconciliationCall {
+    if (!reconciliationModelId.safeParse(modelId).success) throw new ScriptBuildError("Choose a native destination model.");
+    return { model_id: modelId, script: { ...reconciliationScriptRef }, values: { updates: true } };
+  },
+  /** Prepare a hosted comparison, personal review marker or branch preview. Filters affect report rows only. The sandbox never opens another model. */
   reconcileModel(_ctx: ScriptContext, modelId: string, request: ReconciliationRequest): ReconciliationCall {
     return reconciliationCall(modelId, request);
   },
@@ -571,7 +576,8 @@ export const branches = {
     } as BimElement)));
   },
 
-  /** Prepare the arguments for a separate hosted bim_run_script call. No account data enters the sandbox. */
+  /** Prepare the arguments for a separate hosted bim_run_script call. No account data enters the sandbox.
+   * Use forkStatus on your copy to read upstream revisions through the host. */
   modelAccess(_ctx: ScriptContext, request: ModelAccessRequest, modelId = "new"): ModelAccessCall {
     const result = modelAccessRequestSchema.safeParse(request);
     if (!result.success) {

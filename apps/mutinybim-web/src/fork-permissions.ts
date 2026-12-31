@@ -1,5 +1,49 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { DatabaseSync } from "node:sqlite";
+import type { Db } from "./db";
+
+/** A receipt attests to the initial snapshot only. Never infer a source revision from later copy edits. */
+export interface ForkOrigin {
+  readonly modelId: string;
+  readonly revision: number;
+}
+
+interface NamedOrigin extends ForkOrigin {
+  readonly name: string;
+}
+
+export interface ForkUpdate extends NamedOrigin {
+  readonly head: number | null;
+  readonly revisionsSinceFork: number | null;
+}
+
+/** A live link needs the same personal share and both original owners. Ending permission
+ * to make more copies alone does not remove read access or invalidate the initial snapshot. */
+export async function forkOrigin(db: Pick<Db, "forks">, userId: string, copyId: string): Promise<ForkOrigin | null> {
+  const origin = (await db.forks?.origins(userId, copyId))?.get(copyId);
+  return origin ? { modelId: origin.modelId, revision: origin.revision } : null;
+}
+
+/** Shared by My models and forkStatus. Read each distinct Main at most once and recheck
+ * the live grants after the potentially slow reads. A failed head read is never "current". */
+export async function forkUpdates(db: Pick<Db, "forks">, userId: string, readHead: (modelId: string) => Promise<number>, copyId?: string) {
+  const updates = new Map<string, ForkUpdate>();
+  const origins = await db.forks?.origins(userId, copyId);
+  if (!origins?.size) return updates;
+  const heads = new Map<string, number | null>();
+  for (const { modelId } of origins.values()) {
+    if (!heads.has(modelId)) heads.set(modelId, await readHead(modelId).catch(() => null));
+  }
+  const current = await db.forks?.origins(userId, copyId);
+  for (const [id, origin] of origins) {
+    const live = current?.get(id);
+    if (!live || origin.modelId !== live.modelId || origin.revision !== live.revision) continue;
+    const revision = heads.get(origin.modelId);
+    const head = revision != null && revision >= origin.revision ? revision : null;
+    updates.set(id, { ...live, head, revisionsSinceFork: head === null ? null : head - origin.revision });
+  }
+  return updates;
+}
 
 /** Permission to retain a snapshot, independent of the right to edit the source. */
 export interface ForkPin {
@@ -12,6 +56,7 @@ export interface ForkPin {
 }
 
 export interface ForkPermissions {
+  origins(userId: string, copyId?: string): Promise<ReadonlyMap<string, NamedOrigin>>;
   list(userId: string): Promise<readonly ForkPin[] | null>;
   /** A stopped permission prevents an earlier approval from granting the same share again. */
   previous(ownerId: string, modelId: string): Promise<ReadonlyMap<string, string>>;
@@ -42,6 +87,7 @@ export const SQLITE_FORK_SCHEMA = `
     model_id TEXT NOT NULL, owner_id TEXT NOT NULL, recipient_id TEXT NOT NULL,
     revision INTEGER NOT NULL
   );
+  CREATE INDEX IF NOT EXISTS fork_origin_recipient ON model_fork_origins(recipient_id);
 `;
 
 const current = `FROM model_fork_permissions p
@@ -50,6 +96,14 @@ const current = `FROM model_fork_permissions p
 
 export function sqliteForks(db: DatabaseSync, write: <T>(body: () => T) => T): ForkPermissions {
   return {
+    async origins(userId, copyId) {
+      const rows = db.prepare(`SELECT o.copy_id,o.model_id,o.revision,m.name FROM model_fork_origins o
+        JOIN models c ON c.id=o.copy_id AND c.owner_id=o.recipient_id
+        JOIN models m ON m.id=o.model_id AND m.owner_id=o.owner_id
+        JOIN model_shares s ON s.grant_id=o.grant_id AND s.model_id=o.model_id AND s.user_id=o.recipient_id
+        WHERE o.recipient_id=? AND (? IS NULL OR o.copy_id=?)`).all(userId, copyId ?? null, copyId ?? null);
+      return new Map(rows.map(row => [String(row.copy_id), { modelId: String(row.model_id), name: String(row.name), revision: Number(row.revision) }]));
+    },
     async list(userId) {
       return db.prepare(`SELECT p.* ${current} WHERE p.active=1 AND (p.owner_id=? OR p.recipient_id=?)`)
         .all(userId, userId).map(row => ({

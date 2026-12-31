@@ -321,13 +321,13 @@ export default defineScript({
 
 ## plumbing.placeRoofScupper
 
-Puts roof overflow through a wall: a `"scupper"` that empties into a conductor head outside, or the `"nozzle"` an indoor overflow leader ends at. It sits on the outside face with its depth read from the wall, the wall is cut for it (`cutWall: false` when the opening is there), and `leader` is the storm port to start or end a leader on. Moving the wall carries it. Refused off the wall, on anything but a wall, or where the hole can't be cut. It doesn't size the opening, set the overflow height above the primary drains, or detail the flashing.
+Puts roof overflow through a wall: a `"scupper"` that empties into a conductor head outside, or the `"nozzle"` an indoor overflow leader ends at. It sits on the outside face with its depth read from the wall, the wall is cut for it (`cutWall: false` when the opening is there), and `leader` is the storm port to start or end a leader on. Moving the wall carries it. A nozzle can state its own `connection` (a 5 in. leader) and `projection`; left out, it takes its type's, and no other nozzle changes. To change them later, set `own_connection_size` and `own_projection` on the part with `set_parameters` scope "instance" (null goes back to the type's). A nozzle on the earlier `@1` type has one size for all: swap it to `builtin:overflow-downspout-nozzle@2` first. Refused off the wall, on anything but a wall, or where the hole can't be cut. It doesn't size the opening, set the overflow height above the primary drains, or detail the flashing.
 
 ```ts
-placeRoofScupper(ctx: ScriptContext, spec: { level: string; wall: string; along: Measure; outside: PlanPoint; kind?: "scupper" | "nozzle"; height: Measure; type?: string; cutWall?: boolean; mark?: string; id?: string }): PlacedPart & { readonly leader: ReturnType<PlacedPart["connector"]>; readonly opening: string | null }
+placeRoofScupper(ctx: ScriptContext, spec: { level: string; wall: string; along: Measure; outside: PlanPoint; kind?: "scupper" | "nozzle"; height: Measure; type?: string; cutWall?: boolean; connection?: Measure; projection?: Measure; mark?: string; id?: string }): PlacedPart & { readonly leader: ReturnType<PlacedPart["connector"]>; readonly opening: string | null }
 ```
 
-Topics: scupper, overflow scupper, downspout nozzle, overflow nozzle, conductor head, parapet, roof drainage, secondary drainage, storm
+Topics: scupper, overflow scupper, downspout nozzle, overflow nozzle, nozzle size, 5 in. leader, nozzle projection, conductor head, parapet, roof drainage, secondary drainage, storm
 
 <details><summary>Example script</summary>
 

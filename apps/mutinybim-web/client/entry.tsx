@@ -32,7 +32,7 @@ import { registerOptInAddOns } from '../../../packages/bim-editor/demo/opt-in-ad
 
 registerOptInAddOns()
 paintPatternsBesidePage()
-import { Reconciliation } from './Reconciliation'
+import { Reconciliation, UpdateCount } from './Reconciliation'
 import { AskAiOverlay } from './AskAi'
 import { ApprovalNotices } from './ApprovalNotices'
 import { Approvals } from './approvals'
@@ -274,7 +274,7 @@ function HostedBar({ activeCopy, onComparison, dock, model }: { readonly dock?: 
           {data.owner && <p className="px-2 pb-2 text-xs text-(--mutiny-muted)">Owned by {data.owner}</p>}
           <DropdownMenuSeparator />
           <DropdownMenuItem asChild><a href="/models">My models</a></DropdownMenuItem>
-          {data.reconciliation && !activeCopy && <DropdownMenuItem onSelect={() => setReconcile(true)}>Reconcile another model</DropdownMenuItem>}
+          {data.reconciliation && !activeCopy && <DropdownMenuItem onSelect={() => setReconcile(true)}><span>Reconcile another model</span> <UpdateCount destination={data.modelId} /></DropdownMenuItem>}
           <DropdownMenuItem onSelect={() => setAskOpen(true)}>Ask AI</DropdownMenuItem>
           <DropdownMenuItem asChild><a href="/connect">Connect an assistant</a></DropdownMenuItem>
           <DropdownMenuItem asChild><a href={`/models/${encodeURIComponent(data.modelId)}/copy-access`}>Private copies</a></DropdownMenuItem>

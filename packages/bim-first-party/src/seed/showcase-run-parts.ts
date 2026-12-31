@@ -34,7 +34,7 @@ export const RUN_PARTS_STORM_SYSTEM = STORM.id;
 export const RUN_PARTS_FAMILIES: readonly string[] = ["Roof scupper, through wall", "Downspout nozzle, overflow", "Pipe hanger, clevis", "Trapeze hanger, strut and rods", "Domestic water booster pump"];
 
 const SCUPPER = "builtin:roof-scupper-overflow@1";
-const NOZZLE = "builtin:overflow-downspout-nozzle@1";
+const NOZZLE = "builtin:overflow-downspout-nozzle@2";
 const CLEVIS = "builtin:hanger-clevis-4@1";
 const TRAPEZE = "builtin:hanger-trapeze-24@1";
 const BOOSTER = "builtin:plumbing-booster-pump@1";

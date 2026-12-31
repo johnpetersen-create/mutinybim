@@ -16,6 +16,7 @@ import { NewModelAudience, OrganizationInvites } from "./organization-views";
 import { EarlyAccessInvite, type EarlyAccessProvider } from "./early-access";
 import type { LinkedView } from "./linked-hosts";
 import type { LargeModelFile } from "./model-file-size";
+import type { ForkUpdate } from "./fork-permissions";
 import type { InvitationCard } from "./model-invitations";
 import type { Transfer } from "./model-transfers";
 import { DEFAULT_STARTER, HOST_STARTER_ADDONS, previewsOfStarters, TEMPLATE_START, type StarterPreview } from "./models";
@@ -38,6 +39,7 @@ export interface MyModels {
   readonly models: readonly ModelRow[];
   readonly shared: readonly SharedModelRow[];
   readonly forkable?: ReadonlyMap<string, number>;
+  readonly upstream?: ReadonlyMap<string, ForkUpdate>;
   readonly flash?: Flash;
   readonly linked?: LinkedModelsView;
   readonly pending?: readonly ModelCreation[];
@@ -155,7 +157,19 @@ function ShareButton({ model: m }: { model: ModelRow }) {
   return <Button asChild variant="ghost" className={QUIET}><a href={`/models/${m.id}/share`} aria-label={`Share ${m.name}`}>Share</a></Button>;
 }
 
-function OwnModel({ m, organizations }: { m: ModelRow; organizations: string }) {
+function Upstream({ update }: { update: ForkUpdate }) {
+  const { name, modelId, revision, head, revisionsSinceFork } = update;
+  return <span className="mt-1 block">
+    Forked from <a className="underline" href={`/m/${modelId}?view=plan`}>{name}</a> at Rev {revision}
+    {head === null || revisionsSinceFork === null ? " · Latest revision unavailable"
+      : revisionsSinceFork === 0 ? " · Source unchanged"
+        : <span className="block font-medium text-(--mutiny-text)">
+          Source at Rev {head} · {revisionsSinceFork} {revisionsSinceFork === 1 ? "revision" : "revisions"} since fork
+        </span>}
+  </span>;
+}
+
+function OwnModel({ m, organizations, upstream }: { m: ModelRow; organizations: string; upstream: ForkUpdate | undefined }) {
   return (
     <Tile name={m.name} find={organizations ? `${m.name} ${organizations}` : m.name} href={cardHref(m.id)} paper={<Picture id={m.id} />} testid="own-model" actions={<>
       <ShareButton model={m} />
@@ -169,6 +183,7 @@ function OwnModel({ m, organizations }: { m: ModelRow; organizations: string }) 
       </MoreMenu>
     </>}>
       {organizations && `Shared with ${organizations} · `}<MainLink id={m.id} /><Day iso={m.updated_at} relative />
+      {upstream && <Upstream update={upstream} />}
     </Tile>
   );
 }
@@ -555,7 +570,7 @@ export function modelsPage(config: WebConfig, user: UserRow, view: MyModels): st
           {inbox.map((offer) => <OwnershipSheet key={offer.id} offer={offer} atLimit={atLimit} />)}
           {invitations.map((invite) => <InvitationSheet key={invite.id} invite={invite} />)}
           {pending.map((request) => <UnfinishedSheet key={request.model_id} request={request} />)}
-          {listed.map((row) => row.own ? <OwnModel key={row.m.id} m={row.m} organizations={byModel.get(row.m.id)?.join(", ") ?? ""} /> : <SharedModel key={row.m.id} m={row.m as SharedModelRow} forkable={view.forkable?.get(row.m.id)} />)}
+          {listed.map((row) => row.own ? <OwnModel key={row.m.id} m={row.m} upstream={view.upstream?.get(row.m.id)} organizations={byModel.get(row.m.id)?.join(", ") ?? ""} /> : <SharedModel key={row.m.id} m={row.m as SharedModelRow} forkable={view.forkable?.get(row.m.id)} />)}
         </ul>
         <div className="flex flex-wrap items-center gap-3">
           <Button asChild variant="outline"><a href="/organizations">Organizations</a></Button>

@@ -237,6 +237,19 @@ describe("roof overflow through a wall (#322)", () => {
     if (seg?.kind !== "run_segment") throw new Error("not joined");
     expect(Math.min(seg.start.y, seg.end.y)).toBeCloseTo(125, 1);
   });
+  it("a nozzle takes a connection and projection of its own, and its hole fits (#447)", async () => {
+    const five = 5 * 25.4;
+    const m = await run(build(), (ctx) => {
+      parapet(ctx);
+      const n = plumbing.placeRoofScupper(ctx, { ...spec, kind: "nozzle", height: mm(500), id: "nz", connection: inch(5), projection: inch(8) });
+      routes.along(ctx, { level: "L2", domain: "pipe", size: routes.pipe(inch(5), "cast_iron"), system: { id: "ov", kind: "storm", name: "Overflow" }, to: n.leader, points: [at(4000, 3000), at(4000, 125)] });
+    });
+    expect(partOf(m, "nz").values).toMatchObject({ own_connection_size: five, own_projection: 8 * 25.4 });
+    expect(m.elements[linkOf(m, "nz", "in") ?? ""]).toMatchObject({ kind: "run_segment", size: { nominalMm: five } });
+    expect(m.elements["nz-opening"]).toMatchObject({ width: expect.closeTo(five + 12, 3) });
+    const tries: Array<[object, RegExp]> = [[{ kind: "scupper", connection: inch(5) }, /no connection of its own per placement/], [{ kind: "nozzle", type: "builtin:overflow-downspout-nozzle@1", connection: inch(5) }, /Use builtin:overflow-downspout-nozzle@2/], [{ kind: "nozzle", connection: inch(0) }, /more than zero/]];
+    for (const [over, why] of tries) await refused(build(), (ctx) => { parapet(ctx); plumbing.placeRoofScupper(ctx, { ...spec, height: mm(500), ...over }); }).toThrow(why);
+  });
   it("is refused off the wall, over its top, on something else, and changes nothing", async () => {
     const tries: Array<[object, RegExp]> = [[{ along: mm(20_000) }, /isn't on w-1/], [{ height: mm(1050) }, /./], [{ wall: "nope" }, /not a wall/], [{ type: "builtin:plumbing-rpz@1" }, /no wall_depth/]];
     for (const [over, why] of tries) await refused(build(), (ctx) => { parapet(ctx); plumbing.placeRoofScupper(ctx, { ...spec, ...over }); }).toThrow(why);

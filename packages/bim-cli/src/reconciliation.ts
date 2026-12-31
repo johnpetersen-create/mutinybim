@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { parseBranchModelId, planReconciliation, projectModelForAudience } from "@permitzip/bim-kernel";
-import { reconciliationValuesSchema } from "@permitzip/bim-script";
+import { reconciliationReport, reconciliationValuesSchema } from "@permitzip/bim-script";
 import { InMemoryBranchHost } from "@permitzip/bim-sync";
 import { localImportBranches, stageReconciliation } from "@permitzip/bim-sync/import-land";
 import type { MutinyIo, Out, Parsed } from "./cli";
@@ -36,6 +36,7 @@ export async function runReconciliation(io: MutinyIo, p: Parsed, out: Out): Prom
   const input = reconciliationValuesSchema.safeParse({ source: source.model.modelId, ...values });
   if (!input.success) throw new UsageError(input.error.issues[0]?.message ?? "Check the selection.");
   const request = input.data;
+  if (request.markReviewed) throw new UsageError("Personal review markers require a connected account.");
   if (request.source !== source.model.modelId || (request.revision !== null && request.revision !== source.model.revision) ||
       (request.destination !== undefined && request.destination !== main.revision)) {
     throw new PlainError("The source or destination changed. Compare the two files again.");
@@ -44,8 +45,8 @@ export async function runReconciliation(io: MutinyIo, p: Parsed, out: Out): Prom
   if (apply && !request.name) throw new UsageError("Give a branch name and both revision numbers before applying.");
   const plan = planReconciliation(projectModelForAudience(main), projectModelForAudience(source.model), request.choices);
   const report = {
-    source: request.source, revision: source.model.revision, destination: main.revision, total: plan.rows.length,
-    rows: plan.rows.slice(request.offset, request.offset + request.limit), writes: plan.writes.length,
+    source: request.source, revision: source.model.revision, destination: main.revision,
+    ...reconciliationReport(plan.rows, request), writes: plan.writes.length,
     missing: plan.missing, problems: plan.problems, removed: plan.removed,
   };
   if (!request.name || !plan.writes.length || plan.missing.length || plan.problems.length) {

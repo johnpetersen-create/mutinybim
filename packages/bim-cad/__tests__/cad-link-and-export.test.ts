@@ -741,11 +741,13 @@ describe("@permitzip/bim-cad: DWG/DXF export, 3D plane CAD/PDF linking, and alig
       expect(Math.min(wall.start.x, wall.end.x) - wall.thickness / 2).toBeGreaterThan(extents.max.x + searchRadiusMm);
       offCampus.push(wall.id);
     }
-    // The roof overflow example on P-147 stands on a separate parapet east of the survey.
-    const parapet = showcase.elements["p147-parapet-1"];
-    if (parapet?.kind !== "wall" || parapet.groupId !== "group-p147") throw new Error("Missing P-147 parapet");
-    expect(Math.min(parapet.start.x, parapet.end.x) - parapet.thickness / 2).toBeGreaterThan(extents.max.x + searchRadiusMm);
-    offCampus.push(parapet.id);
+    // Both roof overflow studies stand on separate parapets east of the survey.
+    for (const [id, group] of [["p147-parapet-1", "group-p147"], ["p167-parapet-1", "group-p167-nozzles"]] as const) {
+      const parapet = showcase.elements[id];
+      if (parapet?.kind !== "wall" || parapet.groupId !== group) throw new Error(`Missing ${id} parapet`);
+      expect(Math.min(parapet.start.x, parapet.end.x) - parapet.thickness / 2).toBeGreaterThan(extents.max.x + searchRadiusMm);
+      offCampus.push(parapet.id);
+    }
     // The wall in the M-155 busway comparison also lies east of the survey.
     const obstacle = showcase.elements["m155-wall"];
     if (obstacle?.kind !== "wall" || obstacle.groupId !== "group-m155-route-compare") throw new Error("Missing M-155 obstacle");

@@ -4546,6 +4546,7 @@ test("hosted model access lets a viewer approve an independent fork only while t
     expect(prompts[0]).toContain("Architecture");
     const shared = await run(engineer);
     expect(shared).toMatchObject({ modelAccess: { permission: { permissionId: expect.any(String), revision } } });
+    expect(shared.modelAccess).not.toHaveProperty("upstream");
     const { permissionId } = (shared.modelAccess as { permission: { permissionId: string } }).permission;
     expect(await run(engineer, fork)).toMatchObject({ status: "refused" });
     const preview = await run(engineer, { ...fork, permissionId });
@@ -4568,6 +4569,14 @@ test("hosted model access lets a viewer approve an independent fork only while t
     expect(await app.models.head(modelId)).toEqual(before);
     expect(await apply(engineer, preview)).toMatchObject({ status: "refused" });
 
+    expect(await call(engineer, "bim_script_reference", { search: "upstream changes" })).toMatchObject({
+      script, forkStatus: { args: { values: { action: "forkStatus" } } },
+    });
+    const readCopy = () => call(engineer, "bim_run_script", { script, model_id: copy, values: { action: "forkStatus" } });
+    expect(await readCopy()).toMatchObject({ status: "reported", nothing_changed: true, modelAccess: {
+      upstream: { modelId, name: "Architecture", revision, head: revision, revisionsSinceFork: 0 },
+    } });
+
     // Even an approved, unused preview cannot follow a replacement permission on the same share.
     const another = await run(engineer, { ...fork, permissionId, requestId: "b671c1e3-85c4-4d98-82a8-0008ce800adf" });
     expect(await apply(engineer, another)).toMatchObject({ message: expect.stringContaining("/approvals/") });
@@ -4580,6 +4589,8 @@ test("hosted model access lets a viewer approve an independent fork only while t
     expect(await apply(engineer, another)).toMatchObject({ status: "refused" });
     expect(await app.db.countModelsOf(recipientId)).toBe(1);
     expect((await app.db.accessTo(recipientId, copy))?.access).toBe("owner");
+    expect((await post(`/models/${modelId}/share/${recipientId}/delete`, {}, owner)).status).toBe(200);
+    expect(await readCopy()).toMatchObject({ status: "reported", modelAccess: { upstream: null } });
   } finally {
     await engineer.close();
     await architect.close();
@@ -4736,9 +4747,28 @@ test("headless reconciliation pins both models and stages only an approved desti
       script: { source: LEVEL_SCRIPT("roof", "Roof", 7200), reads: { levels: true } } });
     expect(change).toMatchObject({ status: "previewed" });
     expect(await call(client, "bim_apply_output", (change.apply_with as { args: Body }).args)).toMatchObject({ status: "saved" });
+    const tracking = await preview(client, { source, revision: 0, destination: 0, markReviewed: true });
+    expect(tracking).toMatchObject({ status: "previewed", nothing_changed: true });
+    expect(await preview(client, { updates: true })).toMatchObject({ updates: { sources: [] } });
+    const markerArgs = (tracking.apply_with as { args: Body }).args;
+    expect(await call(client, "bim_apply_output", markerArgs)).toMatchObject({ status: "saved", reviewed: 0, models_unchanged: true });
+    expect(await call(client, "bim_apply_output", markerArgs)).toMatchObject({ status: "refused" });
+    expect(await preview(client, { updates: true })).toMatchObject({ updates: { sources: [
+      { id: source, sync: { reviewed: { revision: 0, destinationRevision: 0 }, accepted: null, head: 1, upstreamRevisions: 1, localRevisions: 0 } },
+    ] } });
+    expect(await preview(client, { ...values, markReviewed: true })).toMatchObject({ status: "refused" });
+    expect(await list()).toHaveLength(1);
+    const filtered = await preview(client, { source, revision: 1, destination: 0, query: "ROOF", kind: "level" });
+    expect(filtered).toMatchObject({ status: "reported", reconciliation: { total: 2, filteredTotal: 1,
+      counts: { byKind: { level: 2 } }, filteredCounts: { byKind: { level: 1 } }, rows: [{ id: "roof" }] } });
+    expect(filtered.reconciliation).not.toHaveProperty("next_offset");
+    expect(filtered.reconciliation).toMatchObject({ branchScope: { kind: "mapped", objects: 0 }, branchCheck: "no mapped changes" });
     const next = await preview(client, { source, revision: 1, destination: 0, name: "Roof review",
       "defer.level-1": true, "adopt.roof": false, limit: 1 });
-    expect(next).toMatchObject({ status: "previewed", reconciliation: { next_offset: 1, changes: { creates: 1, edits: 0 } } });
+    expect(next).toMatchObject({ status: "previewed", reconciliation: { next_offset: 1,
+      rows: [{ id: "level-1" }], counts: { byAction: { adopt: 1, defer: 1 } }, changes: { creates: 1, edits: 0 },
+      branchScope: { kind: "adopted", objects: 1, maxBranches: 12, sampleLimit: 20 },
+      branchCheck: "checked", branchImpacts: [{ branchId: saved.branch, revision: 1, total: 0 }] } });
     const staged = await call(client, "bim_apply_output", (next.apply_with as { args: Body }).args);
     expect(staged).toMatchObject({ status: "saved", revision: 1 });
     const newer = (await list()).find(b => b.branchId === staged.branch);

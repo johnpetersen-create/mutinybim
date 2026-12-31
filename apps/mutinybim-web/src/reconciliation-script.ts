@@ -4,7 +4,7 @@ import { z } from "zod";
 import { canonicalJson } from "@permitzip/bim-kernel";
 import { agentActor } from "@permitzip/bim-sync";
 import { approvalIoFromRequest, type ApprovalGate } from "@permitzip/bim-mcp";
-import { reconciliationModelId, reconciliationScriptRef as script, reconciliationValuesSchema } from "@permitzip/bim-script";
+import { reconciliationModelId, reconciliationReport, reconciliationScriptRef as script, reconciliationValuesSchema } from "@permitzip/bim-script";
 import { previewOnly, reconciliationRole, type hostedReconciliation } from "./reconciliation";
 import type { ModelAccess } from "./db";
 import type { modelAccessPreviews } from "./model-access-script";
@@ -50,13 +50,20 @@ export function reconciliationScript(host: ReconciliationHost, session: Session)
     if (!parsed.success || (parsed.data.project_id !== undefined && !["local", projectId].includes(parsed.data.project_id)))
       return refuse("Use host.reconciliation version 1 on a native destination Main.");
     if (tool === "bim_check_output") return reply({ status: "ok", ok: true, findings: [], script,
-      next: "Call bim_run_script on the destination Main with values.source set to a model you own or can edit. Shared sources are preview only. See branches.reconcileModel." });
+      next: "Call bim_run_script on the destination Main with values.source set to a model you own or can edit. Shared sources are preview only for branch creation. Use values.updates=true to list tracked sources or markReviewed with both pins to preview a personal review marker. See branches.reconcileModel." });
     const { model_id: model, values } = parsed.data;
+    if (!apply && model && values?.updates === true && Object.keys(values).length === 1) {
+      if (!host.allow(user)) return refuse("Wait a minute before comparing again.");
+      try {
+        const result = await host.updates(user, model, id => session.access(id));
+        return reply({ status: "reported", updates: result, nothing_changed: true });
+      } catch { return refuse("Check destination access and try again."); }
+    }
     const input = reconciliationValuesSchema.safeParse(values);
     if (!input.success || !model || input.data.source === model)
       return refuse("Choose different native models and check the values. A named branch requires revision and destination pins.");
-    const { offset, limit, ...selection } = input.data;
-    const { source, name } = selection;
+    const { offset, limit, kind, state, query, focus, ...selection } = input.data;
+    const { source, name, markReviewed } = selection;
     const hash = z.looseObject({ output_hash: z.string() }).safeParse(args).data?.output_hash ?? "";
     if (!host.allow(user)) return refuse("Wait a minute before comparing again.");
     const kept = apply ? previews.take(hash, user, grantId, args) : undefined;
@@ -69,22 +76,26 @@ export function reconciliationScript(host: ReconciliationHost, session: Session)
       const plan = await prepare();
       const { review, changes } = plan;
       const { rows, records, removed, problems, missing, ...details } = review;
-      const page = rows.slice(offset, offset + limit);
-      const reconciliation = { ...details, source, total: rows.length, offset, rows: page,
-        ...(offset + limit < rows.length && { next_offset: offset + limit }),
+      const reconciliation = { ...details, source,
+        ...reconciliationReport(rows, { offset, limit, kind, state, query, focus }),
         removed: removed.slice(0, 100), removedCount: removed.length,
         problems: problems.slice(0, 100), problemCount: problems.length,
         missing: missing.slice(0, 100), missingCount: missing.length,
         changes, connections: plan.connections.length };
-      if (!review.canStage || !name || !records.length || problems.length || missing.length) {
+      if (!markReviewed && (!review.canStage || !name || !records.length || problems.length || missing.length)) {
         if (kept) { previews.discard(hash); return refuse(stale); }
         return reply({ status: "reported", reconciliation, nothing_changed: true,
           ...(!review.canStage && { message: previewOnly }) });
       }
-      const summary = "Create review branch " + JSON.stringify(name) + " on Main r" + review.destination;
+      const summary = markReviewed ? "Mark source r" + review.revision + " reviewed against Main r" + review.destination :
+        "Create review branch " + JSON.stringify(name) + " on Main r" + review.destination;
       const selected = rows.filter(row => row.action !== "defer" && row.state !== "accepted" && row.state !== "local edits");
-      const reasons = [
+      const reasons = markReviewed ? [
+        "Save your private review marker for " + (review.upstream?.modelId ?? source) + " r" + (review.upstream?.revision ?? review.revision) + ".",
+        "No model or branch will change. Deferred objects stay open.",
+      ] : [
         "Source " + source + " r" + review.revision + ". Existing branches and both Main models stay unchanged.",
+        ...(review.upstream ? ["Fork snapshot r0 represents upstream revision " + review.upstream.revision + "."] : []),
         changes.creates + " new objects and " + changes.edits + " updates including accepted matches.",
         ...selected.slice(0, 10).map(row => row.action + " " + JSON.stringify(row.id) + " → " +
           (row.target ? JSON.stringify(row.target) : "new object") + " (" + row.state + ")" + (row.caution ? " " + row.caution : "")),
@@ -93,10 +104,10 @@ export function reconciliationScript(host: ReconciliationHost, session: Session)
       ];
       const binding = snapshot(plan);
       if (!kept) {
-        const target = canonicalJson([script.key, model, source, name]);
+        const target = canonicalJson([script.key, model, source, name ?? "mark-reviewed"]);
         const expected = previews.keep(user, grantId, target, {
           project_id: projectId, model_id: model, branch: "main", script, values, base_revision: review.destination,
-          label: "Create a reconciliation branch", steps: 1, changes, approval: "ask_every_time",
+          label: markReviewed ? "Save a personal review marker" : "Create a reconciliation branch", steps: 1, changes, approval: "ask_every_time",
         }, binding);
         if (!expected) return refuse("Too many active previews. Try again later.");
         return reply({ status: "previewed", summary, reasons, reconciliation, nothing_changed: true,
@@ -111,17 +122,22 @@ export function reconciliationScript(host: ReconciliationHost, session: Session)
         if (decision.declined || decision.outdated || decision.reviewFeedback) previews.discard(hash);
         return refuse(decision.message);
       }
-      if (decision.by !== "person") { previews.discard(hash); return refuse("A person must approve this branch."); }
+      if (decision.by !== "person") { previews.discard(hash); return refuse("A person must approve this action."); }
       const latest = await prepare();
       if (kept.expires <= Date.now() || snapshot(latest) !== binding) { previews.discard(hash); return refuse(stale); }
       writing = true;
+      if (markReviewed) {
+        await latest.markReviewed();
+        return reply({ status: "saved", model_id: model, source: review.upstream?.modelId ?? source,
+          reviewed: review.upstream?.revision ?? review.revision, destination: review.destination, models_unchanged: true });
+      }
       const branch = await latest.stage();
       if (await permission() !== latest.role) throw Error(stale);
       return reply({ status: "saved", branch: branch.branchId, model_id: model, destination: review.destination,
         source, revision: review.revision, changes, message: "Open the review branch and propose a merge when ready." });
     } catch {
       if (kept) previews.discard(hash);
-      return writing ? reply({ status: "unconfirmed", message: "Check the destination branch list before trying again." })
+      return writing && markReviewed ? refuse("Check your review marker and compare again.") : writing ? reply({ status: "unconfirmed", message: "Check the destination branch list before trying again." })
         : refuse("Check edit access to both models, both revisions and object choices. Compare again.");
     } finally {
       if (kept) {

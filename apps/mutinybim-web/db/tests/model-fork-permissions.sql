@@ -15,6 +15,7 @@ BEGIN
     ASSERT NOT has_table_privilege(role_name,'public.model_fork_permissions','SELECT,INSERT,UPDATE,DELETE');
     ASSERT NOT has_table_privilege(role_name,'public.model_fork_origins','SELECT,INSERT,UPDATE,DELETE');
     ASSERT NOT has_function_privilege(role_name,'public.web_fork_permissions(text)','EXECUTE');
+    ASSERT NOT has_function_privilege(role_name,'public.web_fork_origins(text,text)','EXECUTE');
     ASSERT NOT has_function_privilege(role_name,'public.web_previous_fork_permissions(text,text)','EXECUTE');
     ASSERT NOT has_function_privilege(role_name,
       'public.web_set_fork_permission(text,text,text,text,text,bigint,boolean,text)','EXECUTE');
@@ -79,6 +80,10 @@ BEGIN
   ASSERT public.web_reserve_model_fork('reader','key','retry','School B','blank',digest,1,
     next_pin,'source','owner','reader',share_id,7) = receipt;
   PERFORM public.web_finish_model_creation('reader','key','ready');
+  ASSERT (SELECT "copyId"='copy' AND "modelId"='source' AND revision=7 AND name='School'
+    FROM public.web_fork_origins('reader',NULL));
+  ASSERT NOT EXISTS (SELECT FROM public.web_fork_origins('owner','copy'));
+  ASSERT NOT EXISTS (SELECT FROM public.web_fork_origins('reader','plain'));
   PERFORM public.web_reserve_model_creation('reader','ordinary','plain','School B','blank',digest,2);
   ASSERT public.web_reserve_model_fork('reader','ordinary','othercopy','School B','blank',digest,3,
     next_pin,'source','owner','reader',share_id,7) = '"conflict"'::jsonb;
@@ -87,11 +92,14 @@ BEGIN
   ASSERT public.web_set_fork_permission(next_pin,'source','owner','reader',share_id,7,false,NULL);
   ASSERT NOT public.web_set_fork_permission('old','source','owner','reader',share_id,8,true,first_pin);
   ASSERT (SELECT "permissionId"=next_pin FROM public.web_previous_fork_permissions('owner','source'));
+  ASSERT EXISTS (SELECT FROM public.web_fork_origins('reader','copy'));
   ASSERT public.web_change_model_share('source','owner','reader',NULL);
+  ASSERT NOT EXISTS (SELECT FROM public.web_fork_origins('reader','copy'));
   ASSERT NOT EXISTS (SELECT FROM public.web_previous_fork_permissions('owner','source'));
   ASSERT public.web_change_model_share('source','owner','reader','edit');
   SELECT grant_id INTO STRICT next_share FROM public.model_shares WHERE model_id='source' AND user_id='reader';
   ASSERT next_share <> share_id;
+  ASSERT NOT EXISTS (SELECT FROM public.web_fork_origins('reader','copy'));
   ASSERT NOT EXISTS (SELECT FROM public.web_fork_permissions('reader'));
   ASSERT public.web_reserve_model_fork('reader','late','late','School C','blank',digest,3,
     next_pin,'source','owner','reader',share_id,7) = '"conflict"'::jsonb;

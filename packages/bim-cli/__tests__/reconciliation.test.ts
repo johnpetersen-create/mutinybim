@@ -32,8 +32,9 @@ test("file reconciliation reports, rehearses and restores a genuine destination 
   const originals = [...files.entries()];
   expect(await run({})).toBe(0);
   expect(JSON.parse(answers[0]!)).toMatchObject({ status: "reported", rows: [{ target: "level-1" }] });
-  expect(await run(request)).toBe(0);
-  expect(JSON.parse(answers[1]!)).toMatchObject({ status: "previewed", writes: 1 });
+  expect(await run({ ...request, focus: "conflicts" })).toBe(0);
+  expect(JSON.parse(answers[1]!)).toMatchObject({ status: "previewed", writes: 1, total: 1, filteredTotal: 0,
+    rows: [], counts: { byAction: { keep: 1 } }, filteredCounts: { byAction: { keep: 0 } } });
   expect(files.size).toBe(2);
   expect(await run(request, "--apply", "--out", "review")).toBe(0);
   const saved = JSON.parse(new TextDecoder().decode(files.get("review"))) as InMemoryHostSnapshot;

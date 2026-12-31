@@ -309,6 +309,26 @@ copy. Send the preview's unchanged `apply_with.args` to `bim_apply_output`
 for personal approval. After a fork, open `modelAccess.url` or target the
 new `modelAccess.modelId`. On retry, reuse the same request UUID and values.
 
+### Check for changes to the source of a shared fork
+
+Run the same read-only `forkStatus` request with `model_id` set to **your copy**.
+The copy owner can see the same source link on **My models**. For example,
+if you forked a shared model at revision 42 and Main reached 45, the
+`modelAccess.upstream` field contains
+
+```json
+{ "modelId": "<source Main ID>", "name": "Studio", "revision": 42, "head": 45, "revisionsSinceFork": 3 }
+```
+
+These three revisions include changes you may already have reconciled.
+Your edits advance the copy independently. Neither model updates automatically.
+If the latest revision is unavailable, `head` and `revisionsSinceFork` are null.
+
+The link requires the original accepted personal share and unchanged ownership
+of both models. Stopping future forks leaves the link in place. Removing the
+share hides the link while you keep the copy. A null `upstream` means no
+visible link. Other people you share your copy with cannot see this field.
+
 ### Publish a read-only walkthrough from hosted Main
 
 Use the model owner's hosted connection. A company cover manager can use

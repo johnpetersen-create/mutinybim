@@ -57,27 +57,54 @@ export function roofScuppers(version: string): LibraryEntry[] {
         ],
       },
     },
-    {
-      id: "builtin:overflow-downspout-nozzle@1",
-      definition: {
-        ...COMMON, familyName: "Downspout nozzle, overflow", typeName: '4"', tagFields: ["mark"], source,
-        description: "Generic nozzle where an overflow leader discharges through an outside wall. The mouth is open by design. Discharge height and location aren't checked.",
-        typeParams: [length("connection_size", "Leader connection", 25), length("flange_diameter", "Wall flange", 50), length("projection", "Projection from the wall", 10), ROLE, ACCESSORY_ROLE, { name: "material_id", label: "Material", kind: "text" }],
-        typeValues: { connection_size: 4 * IN, flange_diameter: 8 * IN, projection: 4 * IN, drain_role: "overflow", accessory_role: "downspout_nozzle", material_id: bronze },
-        instanceParams: [WALL_DEPTH],
-        connectors: [{ id: "in", label: "Overflow leader", domain: "pipe", systemKind: "storm", flowDirection: "in", shape: "round", diameter: p("connection_size"),
-          position: [0, f("-wall_depth"), 0], direction: [0, -1, 0], endType: "plumbing_gas.no_hub" }],
-        geometry: [
-          { kind: "cylinder", center: [0, f("-wall_depth / 2"), 0], radius: f("connection_size / 2"), height: p("wall_depth"), axis: "y", material: bronze },
-          { kind: "cylinder", center: [0, 4, 0], radius: f("flange_diameter / 2"), height: 8, axis: "y", material: bronze },
-          { kind: "cylinder", center: [0, f("projection / 2"), 0], radius: f("connection_size / 2 + 6"), height: p("projection"), axis: "y", material: bronze },
-        ],
-        symbol: [
-          { kind: "rect", center: [0, f("-wall_depth / 2")], size: [p("connection_size"), p("wall_depth")] },
-          { kind: "rect", center: [0, f("projection / 2")], size: [f("connection_size + 12"), p("projection")], fill: "mask", pen: "medium" },
-          { kind: "line", from: [f("-flange_diameter / 2"), 0], to: [f("flange_diameter / 2"), 0], pen: "medium" },
-        ],
-      },
-    },
+    overflowNozzle(version, 2),
   ];
+}
+
+/** The first nozzle, kept readable for models that placed it: its size is its type's alone. */
+export function earlierRoofScuppers(version: string): LibraryEntry[] {
+  return [overflowNozzle(version, 1)];
+}
+
+/**
+ * From version 2 one nozzle can state its own connection and projection
+ * (#447). Zero, shown blank, means the type's. The bore and mouth read the
+ * `nozzle_` values, so the port, the shape and what is printed can't differ.
+ */
+function overflowNozzle(version: string, edition: 1 | 2): LibraryEntry {
+  const own = edition === 2;
+  const bore = own ? "nozzle_connection" : "connection_size";
+  const reach = own ? "nozzle_projection" : "projection";
+  // A pipe wider than the type's flange still has a flange round it.
+  const flange = own ? `max(flange_diameter, ${bore} + ${2 * IN})` : "flange_diameter";
+  const stated = (name: string, label: string): ParamDef => ({ name, label, kind: "length", unit: "mm", min: 0, default: 0, showDefaultAsBlank: true });
+  const used = (name: string, label: string, from: string): ParamDef => ({ name, label, kind: "length", unit: "mm", formula: `if(own_${from} > 0, own_${from}, ${from})` });
+  return {
+    id: `builtin:overflow-downspout-nozzle@${edition}`,
+    definition: {
+      ...COMMON, familyName: "Downspout nozzle, overflow", typeName: own ? '4" unless set' : '4"', tagFields: ["mark"], source: { kind: "builtin", libraryVersion: version },
+      description: `Generic nozzle where an overflow leader discharges through an outside wall. The mouth is open by design.${own ? " A nozzle can state its own connection and projection; left blank, it takes the type's." : ""} Discharge height and location aren't checked.`,
+      typeParams: [length("connection_size", "Leader connection", 25), length("flange_diameter", "Wall flange", 50), length("projection", "Projection from the wall", 10), ROLE, ACCESSORY_ROLE, { name: "material_id", label: "Material", kind: "text" }],
+      typeValues: { connection_size: 4 * IN, flange_diameter: 8 * IN, projection: 4 * IN, drain_role: "overflow", accessory_role: "downspout_nozzle", material_id: bronze },
+      instanceParams: own ? [
+        WALL_DEPTH,
+        stated("own_connection_size", "This nozzle's connection (blank: the type's)"),
+        stated("own_projection", "This nozzle's projection (blank: the type's)"),
+        used("nozzle_connection", "Connection used", "connection_size"),
+        used("nozzle_projection", "Projection used", "projection"),
+      ] : [WALL_DEPTH],
+      connectors: [{ id: "in", label: "Overflow leader", domain: "pipe", systemKind: "storm", flowDirection: "in", shape: "round", diameter: p(bore),
+        position: [0, f("-wall_depth"), 0], direction: [0, -1, 0], endType: "plumbing_gas.no_hub" }],
+      geometry: [
+        { kind: "cylinder", center: [0, f("-wall_depth / 2"), 0], radius: f(`${bore} / 2`), height: p("wall_depth"), axis: "y", material: bronze },
+        { kind: "cylinder", center: [0, 4, 0], radius: f(`${flange} / 2`), height: 8, axis: "y", material: bronze },
+        { kind: "cylinder", center: [0, f(`${reach} / 2`), 0], radius: f(`${bore} / 2 + 6`), height: p(reach), axis: "y", material: bronze },
+      ],
+      symbol: [
+        { kind: "rect", center: [0, f("-wall_depth / 2")], size: [p(bore), p("wall_depth")] },
+        { kind: "rect", center: [0, f(`${reach} / 2`)], size: [f(`${bore} + 12`), p(reach)], fill: "mask", pen: "medium" },
+        { kind: "line", from: [f(`-${flange} / 2`), 0], to: [f(`${flange} / 2`), 0], pen: "medium" },
+      ],
+    },
+  };
 }

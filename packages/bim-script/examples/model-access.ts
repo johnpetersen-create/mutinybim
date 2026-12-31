@@ -5,6 +5,8 @@
 // and use bim_apply_output with its apply_with.args only after approval.
 // Keep the same requestId and values for a creation or fork retry. Use forkStatus
 // on the source Main first. A recipient must supply the permission for that revision.
+// Run forkStatus again on your copy to read modelAccess.upstream. Compare the
+// original revision and latest Main head. Neither model changes in this check.
 // Owners use outgoing on Main. Recipients use inbox with modelId "new".
 // Choose an invitationId from that account's response. Never paste an invitation link.
 import { branches, defineScript } from "@permitzip/bim-script";
@@ -25,7 +27,7 @@ export default defineScript({
         { value: "cancelInvite", label: "Cancel a pending invitation" },
         { value: "inbox", label: "List invitations to my account" },
         { value: "answerInvite", label: "Accept or decline an invitation" },
-        { value: "forkStatus", label: "Check permission to fork this Main" },
+        { value: "forkStatus", label: "Check fork permission or upstream changes" },
         { value: "allowFork", label: "Allow a person to keep an independent copy" },
         { value: "stopFork", label: "Stop future forks for this person" },
         { value: "fork", label: "Make a private copy in My models" },

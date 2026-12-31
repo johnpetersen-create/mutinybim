@@ -2694,6 +2694,12 @@ test("native reconciliation requires source retention, pins both heads and write
   expect(shared.status).toBe(200);
   expect(shared.headers.get("cache-control")).toContain("no-store");
   expect(await shared.json()).toMatchObject({ canStage: false, records: [{ id: "level-1" }] });
+  const pin = { ...selection, choices: [], markReviewed: true };
+  expect((await send(other, pin)).status).toBe(200);
+  const updates = async (cookie: string) => (await fetch(url + "?updates=1", { headers: { cookie } })).json();
+  expect(await updates(other)).toMatchObject({ sources: [{ id: source, sync: { head: 0, reviewed: { revision: 0 }, accepted: null } }] });
+  expect(await updates(owner)).toEqual({ sources: [] });
+  expect((await send(other, { ...selection, markReviewed: true })).status).toBe(409);
   const denied = await send(other, { ...selection, name: "Cannot keep shared records" });
   expect(denied.status).toBe(409);
   expect(await denied.text()).toContain("comparison only");

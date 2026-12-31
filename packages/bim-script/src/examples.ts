@@ -991,6 +991,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["rpz", "backflow preventer", "4 inch", "water service", "balancing valve", "circuit setter", "hot water return", "hwr", "recirculation", "branch system", "discipline", "booster pump", "halftone", "move pipe label", "pipe label overlap", "line code", "plan note"],
   },
   {
+    name: "overflow-nozzle-size",
+    title: "Give one overflow nozzle a 5 in. connection without editing its type",
+    builds: "Two overflow nozzles of one generic type through a parapet. One takes the type's 4 in. connection; the other states its own 5 in. connection and 8 in. projection, and a 5 in. leader joins it. As sheet P-167 shows.",
+    topics: ["overflow nozzle", "downspout nozzle", "nozzle size", "5 in. leader", "instance size", "connection size", "nozzle projection", "roof drainage", "storm"],
+  },
+  {
     name: "roof-drain-and-scupper",
     title: "A roof drain's storm outlet, an overflow scupper and a downspout nozzle",
     builds: "A roof drain type with no pipe port gets a 4 in. storm outlet and a leader from it. A scupper through the parapet drains overflow into an outside leader, and a nozzle ends an indoor overflow leader at the wall. The wall is cut for both. Sizes, overflow height and flashing aren't checked.",

@@ -101,6 +101,7 @@ const EXPECTED: Readonly<Record<string, readonly [string, string]>> = {
   "builtin:hanger-trapeze-36@1": ["IfcDiscreteAccessory", "USERDEFINED"],
   "builtin:roof-scupper-overflow@1": ["IfcWasteTerminal", "ROOFDRAIN"],
   "builtin:overflow-downspout-nozzle@1": ["IfcWasteTerminal", "USERDEFINED"],
+  "builtin:overflow-downspout-nozzle@2": ["IfcWasteTerminal", "USERDEFINED"],
   // Product options and their additional service templates.
   "builtin:plumbing-rpz-zurn-wilkins-375-4-in-nrs-flanged@1": ["IfcValve", "DOUBLECHECK"],
   "builtin:aav-pvc-15-oatey-sure-vent-39228@1": ["IfcValve", "ANTIVACUUM"],

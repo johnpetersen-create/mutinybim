@@ -6,6 +6,7 @@ import path from "node:path";
 import { AgentSession, agentActor, builtinWebSocketFactory } from "@permitzip/bim-sync";
 import { shareByInvitation } from "../__fixtures__/invitation";
 import { createApp } from "../src/app";
+import { forkOrigin, forkUpdates } from "../src/fork-permissions";
 import type { WebConfig } from "../src/config";
 
 function modelIdOf(response: Response) {
@@ -123,8 +124,41 @@ test("an invited editor can keep an independent model only with the owner's spec
     expect(await app.db.sharesOf(copyId)).toEqual([]);
     expect((await get(`/api/hosted/models/${copyId}/summary`, owner)).status).toBe(404);
 
-    // The recipient keeps the design after the owner withdraws the original share.
-    expect((await post(`${share}/${grant.recipient}/delete`, {}, owner)).status).toBe(200);
+    const origin = { modelId, revision: source.revision };
+    expect(await forkOrigin(app.db, grant.recipient, copyId)).toEqual(origin);
+    expect(await forkOrigin(app.db, (await app.db.modelById(modelId))!.owner_id, copyId)).toBeNull();
+    const cards = async () => (await (await get("/models", recipient)).text()).replaceAll("<!-- -->", "");
+    expect(await cards()).toContain("Source unchanged");
+    // Stopping new copies does not erase provenance while the direct share remains.
+    expect((await post(permission, { ...allow, ...replacement, action: "revoke", fork_permission: exact.fork_permission }, owner)).status).toBe(303);
+    const current = await app.models.summaryOf!(modelId);
+    const changed = jest.spyOn(app.models, "summaryOf").mockResolvedValueOnce({ ...current, revision: source.revision + 1 });
+    try {
+      const list = await cards();
+      expect(list).toContain("Forked from");
+      expect(list).toContain("1 revision since fork");
+      changed.mockRejectedValueOnce(new Error("offline"));
+      expect(await cards()).toContain("Latest revision unavailable");
+    } finally { changed.mockRestore(); }
+
+    const destination = modelIdOf(await post("/models", { name: "Existing engineering", start: "blank" }, recipient));
+    const compare = (expectedOrigin: typeof origin | null) => fetch(base + "/api/models/" + destination + "/reconcile", {
+      method: "POST", headers: { origin: base, cookie: recipient, "content-type": "application/json" },
+      body: JSON.stringify({ source: copyId, revision: 0, choices: [], expectedOrigin }),
+    });
+    expect(await (await compare(origin)).json()).toMatchObject({ upstream: origin, canStage: true, revision: 0 });
+    expect((await compare(null)).status).toBe(409);
+
+    // Revocation during the head read hides even an in-flight result. The copy survives.
+    const updates = await forkUpdates(app.db, grant.recipient, async () => {
+      expect((await post(`${share}/${grant.recipient}/delete`, {}, owner)).status).toBe(200);
+      return source.revision + 1;
+    });
+    expect(updates.has(copyId)).toBe(false);
+    expect((await compare(origin)).status).toBe(409);
+    expect(await (await compare(null)).json()).toMatchObject({ upstream: null, canStage: true });
+    expect(await forkOrigin(app.db, grant.recipient, copyId)).toBeNull();
+    expect(await cards()).not.toContain("Forked from");
     expect((await get(`/api/hosted/models/${modelId}/summary`, recipient)).status).toBe(404);
     const keyPage = await (await post("/connect/keys", { label: "Mechanical edits" }, recipient)).text();
     const key = keyPage.match(/data-testid="new-agent-key">(mbk_[A-Za-z0-9_-]+)<\/code>/)?.[1];

@@ -35,6 +35,7 @@ import {
 import type { Fetch } from "./oauth";
 import type { ForkPin } from "./fork-permissions";
 import { withinLimit } from "./answer-limit";
+import { hostedReconciliationReviews } from "./reconciliation-reviews";
 import { hostedPrivateEstimates } from "./private-estimates";
 import { hostedLibrary } from "./organization-library-store";
 import { hostedOrganizations } from "./organizations";
@@ -164,6 +165,10 @@ const forkPins = z.array(z.object({
   revision: z.int().nonnegative(),
 }));
 
+const forkOrigins = z.array(z.object({
+  copyId: z.string(), modelId: z.string(), revision: z.int().nonnegative(), name: z.string(),
+}));
+
 const stoppedForks = z.array(z.object({ grantId: z.string(), permissionId: z.string() }));
 
 function forkArgs(pin: ForkPin) {
@@ -175,8 +180,8 @@ export function openSupabaseStore(options: SupabaseStoreOptions): WebStore {
   const { request, selectRows, selectOne, countRows, rpc } = webRest(options);
   const userById = async (id: string) => toUser(await selectOne("users", { select: "*", id: eq(id) }));
 
-  // Earlier installations can still list their models before the optional fork RPCs are installed.
-  async function forkRpc(name: string, args: Record<string, unknown>): Promise<unknown> {
+  // Earlier installations can still list their models before the optional fork and review RPCs are installed.
+  async function optionalRpc(name: string, args: Record<string, unknown>): Promise<unknown> {
     try { return await rpc(name, args); }
     catch (error) {
       if (error instanceof RestError && error.code === "PGRST202") return null;
@@ -186,21 +191,26 @@ export function openSupabaseStore(options: SupabaseStoreOptions): WebStore {
 
   return {
     forks: {
+      async origins(userId, copyId) {
+        const rows = await optionalRpc("web_fork_origins", { p_user: userId, p_copy: copyId ?? null });
+        return new Map(forkOrigins.parse(rows ?? []).map(row => [row.copyId, { modelId: row.modelId, revision: row.revision, name: row.name }] as const));
+      },
       async list(userId) {
-        const rows = await forkRpc("web_fork_permissions", { p_user: userId });
+        const rows = await optionalRpc("web_fork_permissions", { p_user: userId });
         return rows === null ? null : forkPins.parse(rows);
       },
       async previous(ownerId, modelId) {
-        const rows = await forkRpc("web_previous_fork_permissions", { p_source_owner: ownerId, p_source: modelId });
+        const rows = await optionalRpc("web_previous_fork_permissions", { p_source_owner: ownerId, p_source: modelId });
         return new Map(stoppedForks.parse(rows ?? []).map(row => [row.grantId, row.permissionId] as const));
       },
       async set(pin, allow, previous = null) {
-        return (await forkRpc("web_set_fork_permission", { ...forkArgs(pin), p_allow: allow, p_previous: previous })) === true;
+        return (await optionalRpc("web_set_fork_permission", { ...forkArgs(pin), p_allow: allow, p_previous: previous })) === true;
       },
     },
     organizations: hostedOrganizations(rpc),
     organizationLibrary: hostedLibrary(rpc),
     privateEstimates: hostedPrivateEstimates(rpc),
+    reconciliationReviews: hostedReconciliationReviews(optionalRpc),
     transfers: {
       async forRecipient(id, person) {
         const row = await selectOne("model_transfers", { select: "*", id: eq(id), recipient_id: eq(person) });
@@ -522,7 +532,7 @@ export function openSupabaseStore(options: SupabaseStoreOptions): WebStore {
       const args = { p_owner: input.owner_id, p_key: input.creation_key, p_model: input.model_id, p_name: input.name,
         p_starter: input.starter, p_hash: input.starter_hash, p_limit: limit };
       const result = fork
-        ? await forkRpc("web_reserve_model_fork", { ...args, ...forkArgs(fork) }) ?? "conflict"
+        ? await optionalRpc("web_reserve_model_fork", { ...args, ...forkArgs(fork) }) ?? "conflict"
         : input.audience
           ? await rpc("web_reserve_shared_model", { ...args, p_team: input.audience.organization_id, p_role: input.audience.organization_role })
           : await rpc("web_reserve_model_creation", args);

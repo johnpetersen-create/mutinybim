@@ -5,6 +5,7 @@
  * and an optional quote link.
  * One Node process, no framework; see README.md.
  */
+import { forkUpdates, type ForkUpdate } from "./fork-permissions";
 import { mainDrawing } from "./model-file-store";
 import { renderCover } from "./showcase-render";
 import { drawing, Showcases } from "./showcases";
@@ -17,7 +18,7 @@ import { GuestLinks, guestClosing, type Admission } from "./guest-links";
 import { GUEST_CLOSED, GUEST_LINE, personAsked, shapeAsked } from "./walk-contract";
 import { folderChange } from "./upload-folders";
 import { z } from "zod";
-import { hostedReconciliation, reconcileModels, reconcileRequest, reconciliationRole } from "./reconciliation";
+import { reconciliationSources, hostedReconciliation, reconcileModels, reconcileRequest, reconciliationRole } from "./reconciliation";
 import { byteRange, canReadUpload, mediaType, uploadAudienceChange, uploadInput } from "./uploads";
 import { copyMeshFiles, GUEST_FILE_READS, hasMeshFile, importMeshFiles, MESH_FILE_READS, meshFilesToCopy, MeshFileReads, namedMeshFile, type ModelMeshFiles } from "./model-mesh-files";
 import { showcaseMeshFile } from "@permitzip/bim-first-party/seed";
@@ -624,6 +625,8 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
   const ipOf = (req: IncomingMessage): string => clientIp(req, Boolean(config.trustProxy));
   const syncUrl = `${config.origin.replace(/^http/, "ws")}/sync`;
   const summaryOf = async (modelId: string) => models.summaryOf ? models.summaryOf(modelId) : summarize(await models.head(modelId));
+  const upstreamFor = (userId: string, copyId?: string) =>
+    forkUpdates(db, userId, async id => (await summaryOf(id)).revision, copyId);
   const revisionOf = async (baseModelId: string, modelId: string) => models.revisionOf
     ? models.revisionOf(baseModelId, modelId) : (await models.headFor(baseModelId, modelId))?.revision ?? null;
   const bookingReads = new Throttle(90,60_000);
@@ -1046,7 +1049,11 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
       });
       if (file) large.set(id, file);
     }
-    return { status, body: modelsPage({ ...config, modelLimit: accountModelLimit(config, user.id) }, user, { models: own, shared, directory,
+    const upstream = shared.length && own.length && permissions ? await upstreamFor(user.id).catch(() => {
+      console.error("[mutinybim-web] fork origins unavailable");
+      return new Map<string, ForkUpdate>();
+    }) : new Map<string, ForkUpdate>();
+    return { status, body: modelsPage({ ...config, modelLimit: accountModelLimit(config, user.id) }, user, { models: own, shared, directory, upstream,
       forkable: new Map(permissions?.filter(pin => pin.recipientId === user.id).map(pin => [pin.modelId, pin.revision])), flash: flash ?? notice, linked, pending, inbox, invitations, usage, offer, large, start, templatesAvailable: !!templates, importAvailable: Boolean(creator.importPackage) }) };
   }
 
@@ -1103,8 +1110,9 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
           const shares = (await db.sharesOf(modelId)).map(({ user_id: recipientId, grant_id: grantId, email }) => ({
             recipientId, grantId, email, permission: describe(matching.find(pin => pin.grantId === grantId)),
           }));
+          const upstream = (await upstreamFor(user.id, modelId)).get(modelId) ?? null;
           await ownModel(user, modelId);
-          return { ...status, shares };
+          return { ...status, shares, upstream };
         }
         if (!owner) throw new Refusal(403, "Only the owner can allow or stop forks.");
         const { recipientId, grantId, revision } = request;
@@ -2026,13 +2034,9 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
       if (!access || access.access === "view") throw new Refusal(403, "You need edit access to the destination.");
       res.setHeader("cache-control", "private, no-store");
       if (method === "GET") {
-        const [own, shared] = await Promise.all([db.modelsOf(user.id), db.sharedWith(user.id)]);
-        const sources = [
-          ...own.map(({ id, name }) => ({ id, name, canStage: true })),
-          ...shared.filter(m => reconciliationRole(m.role, access.access) === "preview")
-            .map(({ id, name }) => ({ id, name, canStage: false })),
-        ];
-        return json(res, 200, { sources: sources.filter(m => m.id !== destination) });
+        const readAccess = async (id: string) => (await liveFileGrant(req, user, db.accessTo(user.id, id)))?.access ?? null;
+        const result = await reconciliationSources(models, db, user.id, destination, readAccess, url.searchParams.get("updates") === "1");
+        return json(res, 200, { sources: result.sources });
       }
       if (method !== "POST" || req.headers.origin !== config.origin ||
           req.headers["content-type"]?.split(";")[0]?.trim() !== "application/json") throw new Refusal(403, "Open reconciliation in this app.");
@@ -2043,7 +2047,7 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
       if (!parsed.success) throw new Refusal(400, "Check the source revision and selection.");
       const actor = { id: user.id, name: user.display_name, kind: "human" as const };
       try {
-        const reply = await reconcileModels(models, actor, destination, parsed.data, async () => {
+        const reply = await reconcileModels(models, db, actor, destination, parsed.data, async () => {
           // Reading a shared model alone does not confer permission to retain it.
           const source = await liveFileGrant(req, user, db.accessTo(user.id, parsed.data.source));
           const to = await grant();
@@ -4843,7 +4847,7 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
     modelHead: modelId => models.headFor(baseModelOf(modelId), modelId),
     showcase: releaseActions.run,
     stageCover: releaseActions.stageCover,
-    ...(importLandDeps ? { reconciliation: hostedReconciliation(models, user => proposalStarts.allow(user)) } : {}),
+    ...(importLandDeps ? { reconciliation: hostedReconciliation(models, db, user => proposalStarts.allow(user)) } : {}),
     modelAccess: modelAccessActions({
       fork: forkAction,
       refreshMember: refreshMemberAccess,
