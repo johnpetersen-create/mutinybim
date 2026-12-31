@@ -1,7 +1,6 @@
 import { canonicalJson } from "../canonical";
 import type { BimElement } from "../types";
-import { landingRecord } from "./extension-origins";
-import { hasKeptSets, hostedCuts, keptSetsFingerprint, withoutGroupPhasesAndStage } from "./kept-sets";
+import { hasKeptSets, hostedCuts, landingSetsFingerprint } from "./kept-sets";
 
 /**
  * `next`, which is `planned` without what a refused record gave it: a joint, or its place along a run whose start came
@@ -12,7 +11,7 @@ export function withMarkRenewed(planned: BimElement, next: BimElement, records: 
   if (next === planned || !hasKeptSets(planned) || !("provenance" in planned) || !("provenance" in next) || !next.provenance) return next;
   if (planned.kind === "run_segment" && next.kind === "run_segment" && canonicalJson([planned.start, planned.end]) !== canonicalJson([next.start, next.end])) return next;
   const cuts = hostedCuts(records, planned.id);
-  const mark = (el: BimElement) => keptSetsFingerprint(withoutGroupPhasesAndStage(landingRecord(el)), cuts);
+  const mark = (el: BimElement) => landingSetsFingerprint(el, cuts);
   if (planned.provenance?.ifcSetsOf !== mark(planned)) return next;
   return { ...next, provenance: { ...next.provenance, ifcSetsOf: mark(next) } } as BimElement;
 }

@@ -464,6 +464,6 @@ export function settleDropped(records: readonly BimElement[], dropped: ReadonlyS
     if (next.length === kept.length) break;
     kept = next;
   }
-  const was = new Map(kept.map((r) => [r.id, r]));
-  return { kept: restoreRunEnds(records, kept, gone).map((r) => withMarkRenewed(was.get(r.id) ?? r, unjoined(r, gone), records)), needing };
+  // Restoring run ends preserves order. Compare each record to its own original without a second full index.
+  return { kept: restoreRunEnds(records, kept, gone).map((r, i) => withMarkRenewed(kept[i] ?? r, unjoined(r, gone), records)), needing };
 }
