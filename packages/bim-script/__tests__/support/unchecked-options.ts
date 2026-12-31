@@ -39,7 +39,7 @@ export const UNCHECKED_OPTIONS: Readonly<Record<string, string>> = {
     placeCalcBlock placeChart placeDetailAssembly placeImage placeLegend placePdf placeSpecSheet placeStandardNotes planPicks
     previewPublicationMetadata profileView proofSheet readDrawingSchedule readDrawingTags recordDivergence recordIssuedArtifact recordOpeningReview
     reloadCad renderSheet renderView replyQuestion reviewClarificationEvidence reviewNativeStageDateRebase
-    reviewReferenceMeasurement reviewUnderlayControls reviewUnderlayOpeningImpacts schedule setCircuitGraphics
+    reviewReferenceMeasurement reviewUnderlayOpeningImpacts schedule setCircuitGraphics
     setDiagramLabel setHomeRun setTagStyle setTextStyle sheetContentLibrary sheets
     showLinkedElements stagePublicationMetadata staticTable structuralAnnotation tagStyle takeoffSchedule technicalRoomFit textStyle
     unifiedStorybook updateCalcBlock updateKeynoteList updateLegend updatePlacedDetail updateTag`,

@@ -1974,6 +1974,9 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
                 if (lying?.kind === "lying_extrusion") body = geo.lyingPrism(lying.section.map((q) => ({ x: q.y, y: q.z })), lying.x, lying.length);
               }
               else if (!type.definition.model && !el.mount && solids.length === 1 && only?.kind === "cylinder" && only.axis === "z") body = geo.cylinder({ x: only.center[0], y: only.center[1], z: only.center[2] - only.height / 2 }, only.radius, only.height);
+              else if (schema === IFC4_ARCHITECTURE_SCHEMA && !type.definition.model && solids.length === 1 && (only?.kind === "extrusion" || only?.kind === "cylinder")) {
+                body = geo.solids(mountedGeometry(solids, el.mount));
+              }
               else if (!type.definition.model) {
                 // Straight up, parts.pieceAlong returns an ordinary extrusion. A set of posts still has gaps.
                 const source = type.definition.source.kind;

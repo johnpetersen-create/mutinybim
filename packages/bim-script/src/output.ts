@@ -125,7 +125,7 @@ export interface ScriptExportRequest {
   readonly fileName?: string;
   /** For full saved IFC exports, ask for exact native-record emission by ID. */
   readonly recordEvidenceIds?: readonly string[];
-  /** IFC only. IFC4 requires the whole model and a supported coordination profile. Defaults to IFC4X3_ADD2. */
+  /** IFC only. IFC4 requires the whole model or one level (`scope: { level }`) and a supported coordination profile. Defaults to IFC4X3_ADD2. */
   readonly schema?: "IFC4" | "IFC4X3_ADD2";
   /** IFC only, the whole model in IFC4X3_ADD2: also write the construction stages as a work schedule (tasks, dates, links and assigned elements). `metadata.counts` gains `tasks`, `milestones`, `taskSequences` and `taskAssignments`. */
   readonly include4d?: boolean;
@@ -558,8 +558,8 @@ const exportRequestSchema = z
     image: pngExportOptionsSchema.optional(),
   })
   .strict()
-  .refine((r) => r.schema === undefined || (r.target === "ifc" && (r.schema !== "IFC4" || r.scope.kind === "model")), {
-    message: "schema is for IFC exports only. IFC4 requires the whole model.", path: ["schema"],
+  .refine((r) => r.schema === undefined || (r.target === "ifc" && (r.schema !== "IFC4" || r.scope.kind === "model" || r.scope.kind === "level")), {
+    message: "schema is for IFC exports only. IFC4 requires the whole model or one level.", path: ["schema"],
   })
   .refine((r) => r.recordEvidenceIds === undefined || acceptsRecordEvidence(r.target, r.scope.kind), {
     message: RECORD_EVIDENCE_SCOPE_ERROR, path: ["recordEvidenceIds"],

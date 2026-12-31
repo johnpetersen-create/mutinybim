@@ -91,7 +91,17 @@ export type { MeasurePathOfTravelBlock, MeasurePathOfTravelResult, MeasurePathOf
 export type { DaylightGridPoint, DaylightRoom, DaylightRoomReason, DaylightSky, DaylightSourceKind, DaylightStudy, DaylightStudySpec } from "./kit-daylight";
 export type { RoomConstraintsDoor, RoomConstraintsDoorLeaf, RoomConstraintsKeepOut, RoomConstraintsObstruction, RoomConstraintsResult, RoomConstraintsSpec, RoomConstraintsWindow } from "./kit-room-constraints";
 export type { TurningSpace, TurningSpaceLimit, TurningSpaceSpec } from "./kit-turning-space";
-export type { SurveyControlFrame, SurveyControlPoint, SurveyControlReview, SurveyControlSpec, SurveyControlStatus } from "./kit-survey-control";
+export type {
+  SurveyControlCsvDigest,
+  SurveyControlFrame,
+  SurveyControlPartCheck,
+  SurveyControlPartCheckSpec,
+  SurveyControlPartStatus,
+  SurveyControlPoint,
+  SurveyControlReview,
+  SurveyControlSpec,
+  SurveyControlStatus,
+} from "./kit-survey-control";
 export type { MaterialFlowZone, MaterialFlowRoute, MaterialFlowEquipment, MaterialFlowFootprints, MaterialFlowSpec, MaterialFlowReport } from "./kit-material-flow";
 export type {
   RoofInterfaceCurbInput,

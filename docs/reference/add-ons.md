@@ -93,7 +93,7 @@ Water, drainage, vent and fuel gas networks; fixture units; plumbing and gas siz
 | Lint rules | 45 |
 | Load sections | 3 |
 | Materials | 18 |
-| Measure rules | 1 |
+| Measure rules | 2 |
 | Network adapters | 1 |
 | Network couplings | 1 |
 | Pack reads | 10 |
@@ -152,7 +152,7 @@ Air and hydronic networks served by equipment; ventilation and pressurization.
 | Load save checks | 1 |
 | Load sections | 1 |
 | Materials | 7 |
-| Measure rules | 1 |
+| Measure rules | 2 |
 | Metric reads | 1 |
 | Metrics package sections | 1 |
 | Network adapters | 1 |
