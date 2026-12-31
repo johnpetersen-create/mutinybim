@@ -1,3 +1,4 @@
+import { ipcMinDrainSlope } from "./drain-slopes";
 import { stackRowFor } from "./drain-capacity";
 import { PIPE_DESIGN_DEFAULTS, PIPE_MATERIALS, PIPE_SPEC_IDS, pipeSpec, slopeColumn, slopeMeets } from "@permitzip/bim-kernel";
 import { flowTestSupplyPsi, hazenWilliamsPsiPer100Ft, hunterStyleGpm, interpolateTable } from "../../routing/pipe/hydraulics";
@@ -9,7 +10,7 @@ import { greaseFixturesPipedTo, type PipedGreaseFixture } from "./grease-fixture
 import { curveById, DEMAND_CURVE_IDS } from "./settings";
 import { GREASE_INTERCEPTOR_REFERENCES, PRESSURE_REPORT_REFERENCES, WATER_METER_REFERENCES } from "./code-calc-references";
 
-const { BUILDING_DRAIN_MIN_WITH_WC_IN, DRAIN_MIN_WITH_WC_IN, findFixtureRow, TABLE_1003_3_5_1, TABLE_604_3, TABLE_604_5, TABLE_704_1, TABLE_709_1, TABLE_710_1_1, TABLE_710_1_1_SLOPES, TABLE_710_1_2 } = ipcTables;
+const { BUILDING_DRAIN_MIN_WITH_WC_IN, DRAIN_MIN_WITH_WC_IN, findFixtureRow, TABLE_1003_3_5_1, TABLE_604_3, TABLE_604_5, TABLE_709_1, TABLE_710_1_1, TABLE_710_1_1_SLOPES, TABLE_710_1_2 } = ipcTables;
 
 /**
  * Plumbing and gas sizing calcs on the code packs: Hunter demand by a chosen
@@ -353,10 +354,6 @@ const drainInput = z
   })
   .strict();
 
-function minSlope(nominalIn: number): number {
-  return TABLE_704_1.find((b) => nominalIn <= b.maxNominalIn + 1e-9)?.inPerFt ?? 0.0625;
-}
-
 export const sizeDrainCalc = defineCalc({
   id: "plumbing.size_drain",
   version: "1.0.1",
@@ -400,8 +397,8 @@ export const sizeDrainCalc = defineCalc({
       cite = [ipcCite(ed, "building_drain"), ipcCite(ed, "drain_slope")];
       for (const row of TABLE_710_1_1) {
         if (input.serves_water_closet && row.nominalIn < BUILDING_DRAIN_MIN_WITH_WC_IN) continue;
-        const slope = input.slope_in_per_ft ?? minSlope(row.nominalIn);
-        if (!slopeMeets(slope, minSlope(row.nominalIn))) continue;
+        const slope = input.slope_in_per_ft ?? ipcMinDrainSlope(row.nominalIn);
+        if (!slopeMeets(slope, ipcMinDrainSlope(row.nominalIn))) continue;
         const col = slopeColumn(TABLE_710_1_1_SLOPES, slope);
         const idx = col < 0 ? undefined : col;
         const max = idx === undefined ? null : row.maxDfu[idx];
@@ -441,7 +438,7 @@ export const sizeDrainCalc = defineCalc({
       { key: "dfu", label: "Drainage fixture units", value: dfu, unit: "dfu", cite: input.fixtures ? [ipcCite(ed, "dfu_fixtures")] : [GIVEN] },
       { key: "size_in", label: "Required size", value: size === null ? null : nominalLabel(size), unit: "in", cite },
       { key: "size_nominal_in", label: "Required size (nominal inches)", value: size, unit: "in", cite },
-      ...(size !== null ? [{ key: "min_slope_in_per_ft", label: "Minimum slope", value: minSlope(size), unit: "in_per_ft" as const, cite: [ipcCite(ed, "drain_slope")] }] : []),
+      ...(size !== null ? [{ key: "min_slope_in_per_ft", label: "Minimum slope", value: ipcMinDrainSlope(size), unit: "in_per_ft" as const, cite: [ipcCite(ed, "drain_slope")] }] : []),
       ...(input.actual_in !== undefined ? [{ key: "pass", label: "Drawn size is adequate", value: size !== null && input.actual_in >= size - 1e-9, unit: null, cite }] : []),
     ];
     return { values, steps, issues, detail: { dfu, sizeIn: size, slopeUsed: atSlope } };

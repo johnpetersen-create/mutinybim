@@ -1,3 +1,4 @@
+import { ipcMinDrainSlope } from "./drain-slopes";
 import { z } from "zod";
 import { asElementId, elementsOfKind, outfallOf, slopeMeets } from "@permitzip/bim-kernel";
 // Not re-exported from the kernel's package root yet (k0 owns src/index.ts); the patch is an internal design note.
@@ -5,7 +6,7 @@ import { backwaterVerdict, gravityDrainCapacity, gravityLimit, gravityVerdict, o
 import { ipcCite, isIpcEdition, type IpcEdition, methodCite, defineCalc, round, ipcTables } from "@permitzip/bim-calc";
 import type { CalcIssue, CalcStep, CalcValue, Citation, CodeEdition } from "@permitzip/bim-calc";
 
-const { BUILDING_DRAIN_MIN_WITH_WC_IN, TABLE_704_1, TABLE_710_1_1, TABLE_710_1_1_SLOPES } = ipcTables;
+const { BUILDING_DRAIN_MIN_WITH_WC_IN, TABLE_710_1_1, TABLE_710_1_1_SLOPES } = ipcTables;
 
 /**
  * Building sewer checks below grade (ROADMAP P4, 6144 review `1c289b72`):
@@ -47,10 +48,7 @@ function ipcOf(code: CodeEdition | null): IpcEdition {
 /** IPC Table 710.1(1) in the kernel's table shape: building drains and sewers by size and slope. */
 export const IPC_BUILDING_DRAIN_CAPACITY: GravityCapacityTable = { rows: TABLE_710_1_1, slopes: TABLE_710_1_1_SLOPES };
 
-/** IPC Table 704.1: the least slope of horizontal drainage pipe for its size (in/ft). */
-export function ipcMinDrainSlope(nominalIn: number): number {
-  return TABLE_704_1.find((b) => nominalIn <= b.maxNominalIn + 1e-9)?.inPerFt ?? 0.0625;
-}
+export { ipcMinDrainSlope };
 
 const slopeText = (s: number) => (s === 0.0625 ? "1/16" : s === 0.125 ? "1/8" : s === 0.25 ? "1/4" : s === 0.5 ? "1/2" : String(s));
 const sizeText = (n: number) => (Number.isInteger(n) ? `${n}` : n === 1.25 ? "1-1/4" : n === 1.5 ? "1-1/2" : n === 2.5 ? "2-1/2" : String(n));

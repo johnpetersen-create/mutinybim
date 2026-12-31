@@ -331,7 +331,7 @@ describe("pack → kernel", () => {
     expect(pipeDesignSchema.safeParse(design).success).toBe(true);
     expect(demandCurve?.id).toBe("ashrae_a");
     expect(design.demandMethod).toBe("table");
-    expect(design.slopes).toEqual([{ maxNominalIn: 2.5, inPerFt: 0.25 }, { maxNominalIn: 6, inPerFt: 0.125 }, { maxNominalIn: 1000, inPerFt: 0.0625 }]);
+    expect(design.slopes).toEqual([{ maxNominalIn: 2.5, inPerFt: 0.25 }, { maxNominalIn: 7.873, inPerFt: 0.125 }, { maxNominalIn: 1000, inPerFt: 0.0625 }]);
     expect(design.capacityTable).toEqual(expect.arrayContaining([{ nominalIn: 4, inPerFt: 0.125, maxDfu: 180 }, { nominalIn: 4, maxDfu: 500 }]));
     expect(design.fixtureTable).toEqual([{ fixture: "Lavatory", wsfu: 1, dfu: 1 }]);
     expect(sizingMode).toBe("check");

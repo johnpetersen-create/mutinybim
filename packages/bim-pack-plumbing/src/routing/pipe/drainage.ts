@@ -1,5 +1,5 @@
 import type { BimElement, MepSystem, ModelState, PortRef, RunFitting, RunPoint, RunSegment, FlowTurn, PipeRunCheckDef, PipeSlopeRead, SlopedSystem } from "@permitzip/bim-kernel";
-import { outfallOf, paramValue, resolveConnectors, resolveSegmentFlowSign, fittingFamily, resolveFitting, type FittingFamily, elementsOfKind, nominalSizeText, segmentAxis, runLabel, inPerFtLabel, leastSlopeFor, serviceOf, slopeAssessment, type DirectionAllowance, type DirectionRule, type PipeDesign, TURN_PHRASE, branchOrientation, isPitchedOrLevel, isPumpedRunElement, isVerticalLeg, nominalInOf, slopeInPerFt, slopeMeets, turnOrientation, unitSystemOf } from "@permitzip/bim-kernel";
+import { LAST_NOMINAL_BELOW_DN200_IN, outfallOf, paramValue, resolveConnectors, resolveSegmentFlowSign, fittingFamily, resolveFitting, type FittingFamily, elementsOfKind, nominalSizeText, segmentAxis, runLabel, inPerFtLabel, leastSlopeFor, serviceOf, slopeAssessment, type DirectionAllowance, type DirectionRule, type PipeDesign, TURN_PHRASE, branchOrientation, isPitchedOrLevel, isPumpedRunElement, isVerticalLeg, nominalInOf, slopeInPerFt, slopeMeets, turnOrientation, unitSystemOf } from "@permitzip/bim-kernel";
 import { projectPlumbingSettings } from "./plumbing-catalog";
 import { drainSlopeEditionDefaults, resolvePlumbingCodeRulesFromEntry, type DrainMinSlopeBand } from "./plumbing-settings";
 
@@ -192,7 +192,7 @@ export function drainageFittingIssue(elements: Elements, f: RunFitting): string 
 const GREASE_MIN_SLOPE_IN_PER_FT = 0.25;
 
 /** 8 in. and larger, DN 200 (7.87 in.) included: the sizes IPC Table 704.1 lets lie at 1/16 in. per ft. */
-const LARGE_DRAIN_OVER_IN = 7.5;
+const LARGE_DRAIN_OVER_IN = LAST_NOMINAL_BELOW_DN200_IN;
 /** What a large drain is drawn at unless asked; one laid flatter gets a note (`largeDrainNote`). */
 const LARGE_DRAIN_USUAL_IN_PER_FT = 0.125;
 /** The systems IPC Table 704.1 is read for at 1/16. Storm (IPC 1106.3), condensate and any other add-on's drain keep 1/8. */

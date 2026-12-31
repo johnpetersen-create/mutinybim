@@ -1,3 +1,4 @@
+import { IPC_DRAIN_SLOPES } from "../../calc/plumbing/drain-slopes";
 import { isIpc2021Basis } from "@permitzip/bim-calc";
 import { z } from "zod";
 import { PIPE_DEMAND_CURVES, PIPE_SIZING_MODES, SYSTEM_KINDS, systemKindSchema, type PipeDemandCurve, type PipeSizingMode, type SystemKind } from "@permitzip/bim-kernel";
@@ -371,11 +372,7 @@ export const DEFAULT_PLUMBING_CODE_RULES: ResolvedPlumbingCodeRules = {
     maxStaticPressurePsi: 80,
   },
   drainage: {
-    minSlopes: [
-      { maxNominalIn: 2.5, inPerFt: 0.25 },
-      { maxNominalIn: 6, inPerFt: 0.125 },
-      { maxNominalIn: 1000, inPerFt: 0.0625 },
-    ],
+    minSlopes: IPC_DRAIN_SLOPES,
     vtrIntakeHorizClearanceFt: 10,
     vtrIntakeVertClearanceFt: 3,
   },

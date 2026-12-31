@@ -9,6 +9,7 @@
 import { minSlopeFor, slopeInPerFt, validateModel, withUpgradePolicy, type Command, type ModelState, type RunSize, type SystemKind } from "@permitzip/bim-kernel";
 import { DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
 import { DrainageBuilding, FT } from "../../bim-kernel/__tests__/drainage-fixtures";
+import { ipcMinDrainSlope } from "../src/calc/plumbing/drain-slopes";
 import { drainageRules } from "../src/lint/drainage";
 
 class Building extends DrainageBuilding {
@@ -73,7 +74,7 @@ describe("8 in. and larger drains at 1/16 in. per ft", () => {
     expect(b.try(setSlope(0.06))).toMatch(/flatter than the 1\/16" per ft/);
   });
 
-  it.each([["3 in.", inch(3)], ["6 in.", inch(6)], ["DN 160", 160]])("%s keeps its 1/8", (_size, mm) => {
+  it.each([["3 in.", inch(3)], ["6 in.", inch(6)], ["DN 160", 160], ["199 mm", 199]])("%s keeps its 1/8", (_size, mm) => {
     expect(project().try(run(mm, SIXTEENTH))).toMatch(/flatter than the 1\/8" per ft/);
     expect(notes(project().ok(run(mm, EIGHTH)))).toEqual([]);
   });
@@ -130,6 +131,11 @@ describe("what keeps its own minimum", () => {
     expect(notes(m)).toHaveLength(1);
     // Under 1/16 the IPC's table doesn't allow it either, so the note doesn't name it.
     expect(notes(m)[0]!.message).not.toMatch(/IPC/);
+  });
+
+  it.each([[7.6, EIGHTH], [7.873, EIGHTH], [7.874, SIXTEENTH], [8, SIXTEENTH]])("routing and calculations agree at %s in.", (size, expected) => {
+    expect(minSlopeFor(size, undefined)).toBe(expected);
+    expect(ipcMinDrainSlope(size)).toBe(expected);
   });
 
   it("the kernel's own band, with no add-on asked", () => {
