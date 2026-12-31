@@ -187,3 +187,20 @@ it("shows recorded phase kVA on a partly known circuit without implying a comple
   expect(complete.totals.filter(t => t.label.startsWith("PHASE "))).toEqual(partial.totals.filter(t => t.label.startsWith("PHASE ")));
   expect(complete.totals.map(t => t.label)).toContain("TOTAL DEMAND LOAD");
 });
+
+it("marks partial feeder totals in the chosen units and clears the warning once complete", () => {
+  const b = referenceBuilding();
+  const template = builtinFormTemplate("switchboard");
+  if (template.body.layout !== "rows") throw new Error("Expected feeder rows");
+  const columns = ["load", "load_va", "load_kva"].map(name => ({ heading: name, value: `{${name}}` }));
+  const custom = { ...template, body: { ...template.body, columns } };
+  const feeder = () => evaluateFormSchedule(b.head, { kind: "switchboard", elementId: "mdp", template: custom, rules: "nec-2023" });
+  b.place("extra", "receptacle", { voltage: 120 });
+  b.ok({ type: "create_service_link", linkId: "extra-leg", sourceId: "l1", positions: [17], members: [{ elementId: "extra" }] });
+  expect(feeder().grid.rows[1]).toEqual(["12,240+?", "12,240+?", "12.24+?"]);
+  expect(feeder().summary).toBeNull();
+  expect(feeder().footer).toContain("INCOMPLETE LOADS");
+  b.ok({ type: "set_parameters", id: "extra", scope: "instance", values: { load_va: 100 } });
+  expect(feeder().grid.rows[1]).toEqual(["12,340", "12,340", "12.34"]);
+  expect(feeder().footer).not.toContain("INCOMPLETE LOADS");
+});

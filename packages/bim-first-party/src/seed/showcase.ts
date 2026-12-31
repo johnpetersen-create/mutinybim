@@ -297,6 +297,7 @@ import { showcaseApplianceVent } from "./showcase-appliance-vent";
 import { showcaseCombustionAir } from "./showcase-combustion-air";
 import { showcaseRatedOpenings } from "./showcase-rated-openings";
 import { showcaseFinishSchedule } from "./showcase-finish-schedule";
+import { showcaseAreaGround, showcaseAreaGroundNote } from "./showcase-area-ground";
 import { showcaseHotWaterLoop } from "./showcase-hot-water-loop";
 import { showcaseEmergencySourcePorts, showcaseEmergencySourceRuns, showcaseEmergencySourceSheet } from "./showcase-emergency-source-ports";
 import { showcaseSweepPrecision, showcaseSweepPrecisionSheet } from "./showcase-sweep-precision";
@@ -561,6 +562,7 @@ import { OPEN_ENDS_SYSTEM, showcaseDeleteOpenEnds, showcaseDeleteOpenEndsRuns, s
 import { KEEP_STACKS_AFTER, keepStacksDelete, showcaseKeepStacksRuns, showcaseKeepStacksSheet } from "./showcase-keep-stacks";
 import { showcaseKeepTagsRuns, showcaseKeepTagsSheet } from "./showcase-keep-tags";
 import { showcaseDrainOutfallRuns, showcaseDrainOutfallSheet } from "./showcase-drain-outfall";
+import { showcaseSplitSchedule, showcaseSplitScheduleNotes } from "./showcase-split-schedule";
 import { PIPE_GRADE_SYSTEM, showcasePipeGradeRuns, showcasePipeGradeSheet } from "./showcase-pipe-grade";
 import { RUN_END_MEASURE_SYSTEM, showcaseRunEndMeasureRuns, showcaseRunEndMeasureSheet } from "./showcase-run-end-measure";
 import { showcaseHorizontalBranchRuns, showcaseHorizontalBranchSheet } from "./showcase-horizontal-branches";
@@ -9645,6 +9647,9 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseSweepPrecisionSheet(m));
   // P-148: where the fixtures' supply and drainage units come from (#259).
   m = runCmds(m, showcaseFixtureUnitSources(m));
+  // C-143: two flat planting beds against a sloping bank (#256).
+  m = runCmds(m, showcaseAreaGround());
+  m = runCmds(m, [showcaseAreaGroundNote(m)]);
   m = runCmds(m, airRing());
   m = runCmds(m, airRingSheet(m));
   // P-147: an RPZ, hangers, a balancing valve, a pull box and roof overflow, on runs of their own.
@@ -11520,6 +11525,9 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseRoofInterfaceTable(m));
   m = runCmds(m, showcaseFoundationHandoffTable(m));
   // G-011: Parcel B-1's one-page site summary (zoning fit, yield, cost, carbon). Last, so it reads the finished campus.
+  // A-601 and A-602: one schedule too long for a sheet, in three linked sections that each run from margin to margin.
+  m = runCmds(m, showcaseSplitSchedule());
+  m = runCmds(m, showcaseSplitScheduleNotes(m));
   return runCmds(m, showcaseSiteSummary(m));
 }
 

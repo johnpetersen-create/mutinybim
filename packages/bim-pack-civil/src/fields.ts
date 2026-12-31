@@ -3,7 +3,7 @@ import type { BimElement, FieldProvider, FieldWriter } from "@permitzip/bim-kern
 import { CIVIL_CLASS, STRUCTURE_CLASSES } from "./ids";
 import { solveStormHydraulics, type HglPipeRow, type PipeCapacityRow, type StormHydraulicsResult } from "./hec22";
 import { solveStormNetwork, type StormNetworkResult, type StormPipeResult } from "./network";
-import { decodeGradingRecord, gradingSurfaceStats } from "./surfaces";
+import { decodeGradingRecord, GRADING_SURFACE_KIND, gradingSurfaceStats } from "./surfaces";
 import { decodeFeatureLineRecord, resolveFeatureLinePoints } from "./feature-lines";
 import { UTILITY_CLASS, UTILITY_STRUCTURE_CLASSES } from "./utility-catalog";
 import { analyzeSiteUtilities, type SiteUtilityAnalysis, type SiteUtilityPipeSummary, type SiteUtilityStructureSummary } from "./utility-checks";
@@ -26,7 +26,9 @@ type Elements = Readonly<Record<string, BimElement>>;
 const locked = (reason: string): FieldWriter => ({ kind: "none", reason });
 const finite = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
 
-const READS_STORM = { elementKinds: ["part", "run_segment", "zone", "mep_system"] } as const;
+// Cover and surface elevation are measured from the ground, and a phase can take a ground surface away ("organization").
+// Fittings join the storm runs, and a pipe with no inverts is measured from its level.
+const READS_STORM = { elementKinds: ["part", "run_segment", "run_fitting", "zone", "mep_system", "level", GRADING_SURFACE_KIND, "organization"] } as const;
 
 interface StormIndex {
   readonly solved: StormNetworkResult;
@@ -47,7 +49,7 @@ const UTILITY_PIPE_CLASSES: readonly string[] = [
   UTILITY_CLASS.sanitaryPipe,
   UTILITY_CLASS.dryUtilityConduit,
 ];
-const READS_UTILITIES = { elementKinds: ["part", "run_segment", "mep_system"] } as const;
+const READS_UTILITIES = { elementKinds: ["part", "run_segment", "mep_system", "level", GRADING_SURFACE_KIND, "organization"] } as const;
 
 interface UtilityIndex {
   readonly analysis: SiteUtilityAnalysis;

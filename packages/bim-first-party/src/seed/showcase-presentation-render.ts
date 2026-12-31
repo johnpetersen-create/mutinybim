@@ -77,7 +77,7 @@ export function showcasePresentationRenderSheet(): readonly Command[] {
         p("LIMITS (REFUSED IN WORDS, NOTHING RENDERED)", true),
         p("• Still: 2,560 px a side, 2560 x 1440 in all, 256 samples, 6 bounces, 66.4 million pixel samples."),
         p("• Flythrough: 1280 x 720 frames, 32 samples, 30 fps, 30 s, 360 frames."),
-        p("• Each job: 180 s, 3 million triangles, 2 renders a run."),
+        p("• Each job: 180 s, 3 million triangles, 2 renders a run. A larger model counts only the triangles the view's 3D crop box reaches."),
         p(""),
         p("TRY IT", true),
         p('bim_script_reference({ example: "presentation-render" }), or npm run example -- presentation-render.'),

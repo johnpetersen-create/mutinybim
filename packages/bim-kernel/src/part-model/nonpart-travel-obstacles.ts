@@ -8,8 +8,10 @@ import { kindRowOf } from "../kinds/rows";
 import type { KindSolidShape } from "../registry/kind-row-faces";
 import { activeClassRegistry } from "../registry";
 import { fittingBody, fittingMesh } from "../routing/fittings/geometry";
-import { levelElevationOf } from "../routing/levels-across";
+import { samePoint } from "../routing/geometry";
+import { levelElevationOf, portInfoIn } from "../routing/levels-across";
 import { sizeWidth, sizeHeight } from "../routing/rules";
+import { AIR_RUN_DOMAIN, runSizeSchema, type RunFitting } from "../routing/types";
 import { elementValues } from "../store";
 import type { BimElement, ModelState, Profile, Vec2 } from "../types";
 import type { TravelQuery } from "./travel-instances";
@@ -43,6 +45,27 @@ function planEnvelope(el: BimElement, elements: ModelState["elements"]): { point
   if (f.profile) return { points: at, pad: f.profile.shape === "rect" ? Math.max(f.profile.width, f.profile.height) : f.profile.diameter };
   if (typeof f.size?.x === "number" && typeof f.size.y === "number") return { points: at, pad: Math.hypot(f.size.x, f.size.y) / 2 };
   return { points: at, pad: 300 };
+}
+
+/** How far from its centre a fitting with no shape is taken to reach, in times its largest opening. Its bend radius isn't
+ * stored, so with a loose end it counts as reaching ten times: a usual elbow ends about 1.5 times its size away, the
+ * widest usual bends about 8 times. Runs it is joined to fill its legs, which leaves the inside of the bend: one
+ * opening covers that up to a radius of about 3.9 times the size, more than an air run's elbow has, and three up to
+ * about 9 times. NaN when its size or insulation can't be right: a comparison with it is false, so such a fitting is
+ * never ruled out. */
+function shapelessReach(el: RunFitting, elements: ModelState["elements"]): number {
+  if (!((el.insulation?.thicknessMm ?? 0) >= 0) || !el.ports.every(p => runSizeSchema.safeParse(p.size).success)) return NaN;
+  if (el.fittingType === "transition") return 1;
+  // A stale or one-way link leaves a loose leg. Compare both endpoints in
+  // the fitting's level frame, using the routing layer's port resolution.
+  if (!el.ports.every(p => {
+    if (!p.link) return false;
+    const run = elements[p.link.elementId];
+    if (run?.kind !== "run_segment" || run.domain !== el.domain || ("deleted" in run && run.deleted)) return false;
+    const end = portInfoIn(elements, p.link, el.levelId);
+    return end?.link?.elementId === el.id && end.link.port === p.id && samePoint(end.position, p.position, 0.001);
+  })) return 10;
+  return el.domain === AIR_RUN_DOMAIN ? 1 : 3;
 }
 
 /** Candidate native solids. A rectangular column provides a contact witness.
@@ -98,13 +121,16 @@ export function nonpartTravelObstacles(model: ModelState, queries: readonly Trav
       if (el.kind === "run_segment" || el.kind === "run_fitting") {
         const sizes = el.kind === "run_segment" ? [el.size] : el.ports.map(p => p.size);
         for (const size of sizes) pad = Math.max(pad, sizeWidth(size), sizeHeight(size));
-        pad += el.insulation?.thicknessMm ?? 0;
-        // A point transition with coincident ports and no library body has
-        // no loft rings. Its centre lines still bound the modeled junction
-        // when padded by the largest port dimension and insulation above.
+        // A fitting with coincident ports and no library body, as an import
+        // lands an elbow or a transition, has no loft rings. Its centre lines
+        // still bound the modeled junction when padded by how far such a
+        // fitting reaches, and insulation. One with no port has no known size.
         // Never infer contact from that envelope or ignore a nearby one.
-        if (!cls && el.kind === "run_fitting" && el.fittingType === "transition" && !el.family &&
-            el.ports.length === 2 && solid.pieces.length === 0 && !solid.mesh && solid.centerline?.length === 2) {
+        const shapeless = !cls && el.kind === "run_fitting" && !el.family && el.ports.length > 0 &&
+          solid.pieces.length === 0 && !solid.mesh && solid.centerline?.length === el.ports.length;
+        if (shapeless) pad *= shapelessReach(el, model.elements);
+        pad += el.insulation?.thicknessMm ?? 0;
+        if (shapeless && solid.centerline) {
           for (const ends of solid.centerline) for (const point of ends) grow(point.x, point.y, point.z);
         }
         // Drawing sections only carry the tubes. The live fitting can also

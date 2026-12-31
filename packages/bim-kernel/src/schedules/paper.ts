@@ -21,6 +21,8 @@ export interface SchedulePaperOptions {
   readonly phase?: ScheduleEngineContext["phase"];
   /** Host-neutral resolver for logical cut-sheet / document refs carried in schedule cells. */
   readonly resolveDocumentUrl?: DocumentUrlResolver;
+  /** See `ScheduleTableOptions.titleSuffix`. */
+  readonly titleSuffix?: string;
 }
 
 /**
@@ -184,7 +186,17 @@ export function evaluateScheduleV2(rows: RowSet, def: ScheduleDefinitionV2, unit
   const printed: string[][] = [];
   const ids: (readonly string[])[] = [];
   const styles: ScheduleRowStyle[] = [];
+  // The printed group headings each row sits under, outermost first.
+  const headed = def.groups.some((g) => g.header);
+  const under: (readonly number[])[] = [];
+  let open: readonly { readonly depth: number; readonly row: number }[] = [];
+  let openRows: readonly number[] = [];
+  const setOpen = (next: typeof open): void => {
+    open = next;
+    openRows = next.map((g) => g.row);
+  };
   const push = (cells: string[], style: ScheduleRowStyle, elementIds: readonly string[]): void => {
+    under.push(openRows);
     printed.push(cells);
     styles.push(style);
     ids.push(elementIds);
@@ -206,7 +218,10 @@ export function evaluateScheduleV2(rows: RowSet, def: ScheduleDefinitionV2, unit
 
   for (let i = 0; i < rows.rowCount; i++) {
     for (const g of [...(starts.get(i) ?? [])].sort((a, b) => a.depth - b.depth)) {
-      if (def.groups[g.depth]?.header) push([drawingCaps(g.label)], "group", []);
+      if (!def.groups[g.depth]?.header) continue;
+      setOpen(open.filter((o) => o.depth < g.depth));
+      push([drawingCaps(g.label)], "group", []);
+      setOpen([...open, { depth: g.depth, row: printed.length - 1 }]);
     }
     const key = rows.rowKeys[i] ?? "";
     push(
@@ -235,6 +250,7 @@ export function evaluateScheduleV2(rows: RowSet, def: ScheduleDefinitionV2, unit
       else totalRow(`${g.count} ${g.count === 1 ? "ITEM" : "ITEMS"}`, new Map(), "footer");
     }
   }
+  setOpen([]);
   if (rows.totals && rows.rowCount > 0) totalRow("GRAND TOTAL", rows.totals, "total");
 
   return {
@@ -243,6 +259,7 @@ export function evaluateScheduleV2(rows: RowSet, def: ScheduleDefinitionV2, unit
     rows: printed,
     elementIds: ids,
     rowStyles: styles,
+    ...(headed ? { groupRows: under } : {}),
     widthsMm: columns.map((c) => c.widthMm),
     ...(def.source.kind === "static" || columns.some((c) => c.align) ? { columnAlignments: columns.map((c) => c.align ?? "center") } : {}),
     columnIds: columns.map((c) => (c.child ? null : (c.columnId ?? null))),
@@ -326,6 +343,7 @@ function scheduleV2PaperInScope(model: ScheduleModel, def: ScheduleDefinitionV2,
       ...(def.display.graphics ? { graphics: def.display.graphics } : {}),
       ...(def.footerNotes && def.footerNotes.length > 0 ? { footerNotes: def.footerNotes } : {}),
       ...(opts?.resolveDocumentUrl ? { resolveDocumentUrl: opts.resolveDocumentUrl } : {}),
+      ...(opts?.titleSuffix ? { titleSuffix: opts.titleSuffix } : {}),
     }),
     columnIds: evaluated.columnIds,
   };
@@ -377,7 +395,7 @@ export function schedulePaperCellBoxes(
   const styles = table.evaluated.rowStyles;
   const boxes: SchedulePaperCellBox[] = [];
   let ry = bodyTop;
-  let itemRowIndex = 0;
+  let itemRowIndex = table.before?.itemRows ?? 0;
 
   for (let r = 0; r < table.evaluated.rows.length; r++) {
     const y = ry;

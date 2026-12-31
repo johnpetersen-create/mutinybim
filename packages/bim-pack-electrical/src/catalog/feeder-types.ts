@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { parseConductorSize } from "@permitzip/bim-calc";
 import { conductorSetSchema, catalogEntryOf, catalogKey, catalogRecords, elementValues, linkAdapterId, linkDesign, serviceLinkName, type BimElement, type CatalogEntryTypeRow, type CatalogEntryUse, type ConductorSet, type ElectricalLinkDesign, type ModelState, type ServiceLink } from "@permitzip/bim-kernel";
 
 /**
@@ -62,8 +63,16 @@ export function feederTypeOf(elements: Elements, mark: string): FeederTypeEntry 
 
 export const feederTypes = (model: Pick<ModelState, "elements">) => catalogRecords(model, "feeder_type");
 
+/** Size token for print only. A stored "#2" already contains its prefix. */
+export function feederSizeToken(size: string): string {
+  return parseConductorSize(size) ?? size.replace(/^#(?=.)/, "");
+}
+
 /** As drawings write sizes: "#4/0", "250 kcmil". */
-const wire = (size: string) => (/^\d+$/.test(size) && Number(size) >= 250 ? `${size} kcmil` : `#${size}`);
+function wire(value: string): string {
+  const size = feederSizeToken(value);
+  return /^\d+$/.test(size) && Number(size) >= 250 ? `${size} kcmil` : `#${size}`;
+}
 
 /** Conductors as a feeder schedule prints them: "(2) sets of 4-#350, 1-#2 EGC Cu THHN". `hots` is how many hot conductors (poles). */
 export function conductorText(c: ConductorSet, hots: number, insulation?: string): string {

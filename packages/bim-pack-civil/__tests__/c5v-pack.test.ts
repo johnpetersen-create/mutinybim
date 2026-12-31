@@ -159,6 +159,7 @@ describe("civil pack contract", () => {
       "civil.path_review",
       "civil.plant_shade",
       "civil.plant_spread",
+      "civil.area_ground",
     ]);
     expect(inside.charts).toEqual(["civil.inlet_capacity_curve"]);
 

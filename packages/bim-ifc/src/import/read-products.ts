@@ -24,7 +24,7 @@ import { classificationRefsByObject } from "./classification-refs";
 import { readWorkSchedules } from "./work-schedule";
 import { isLayerMaterial, readMaterialLayers } from "./material-layers";
 import { readOneMaterial } from "./material-style";
-import { namedFlexible, revitNominalMm, revitPipeMaterialOf, revitSystemGroup, revitSystemKey, revitSystemOf, statedRunLengthMm } from "./revit-mep";
+import { namedFlexible, revitNominalMm, revitPipeMaterialOf, revitSystemGroup, revitSystemKey, revitSystemOf, statedRunLengthMm, writtenSizesMm } from "./revit-mep";
 
 /** Read as "its shape is …": a faced box whose stated length names none of its edges, or more than one. */
 const FACED_BOX_UNREAD = "a box of flat faces, and the file states no length that is one of its edges alone, so which way it runs is unknown";
@@ -2046,6 +2046,10 @@ export function readIfcStepSource(file: StepFile, opts: IfcReadOptions): ImportS
     const partExportClass = (evidence || pieces || mesh) && boxSchema && !uncertainType.has(e.id) ? partClassOf(e, entity, type, boxSchema) : undefined;
     const typeFamily = type?.type.endsWith("TYPE") ? str(type.args[TYPE_OWN_START - 1])?.trim() : null;
     const positioningAlignmentId = positioning.get(e.id);
+    // A bend whose surface isn't read: its section and arc, to compare with its openings.
+    const roundArc = !unresolved && shape.unread !== null && shape.points.length === 0 && ports.length === 2 ? geo.readRoundArc(e.args[6], frame) : null;
+    const ownSizes = run || roundArc ? writtenSizesMm(ownRunValues, lengthMetres) : [];
+    const writtenSizes = (run || roundArc) && ownSizes.length === 0 ? writtenSizesMm(typeRunValues, lengthMetres) : ownSizes;
     products.push({
       sourceId,
       entity,
@@ -2091,6 +2095,7 @@ export function readIfcStepSource(file: StepFile, opts: IfcReadOptions): ImportS
         ...(evidence ? { boxEvidence: evidence } : {}),
         ...(pieces ? { pieces } : {}),
         ...(mesh ? { mesh } : {}),
+        ...(roundArc ? { roundArc } : {}),
         unread: shape.unread ?? cutsUnread(shape),
       },
       ...(semanticAlignment ? { alignment: semanticAlignment } : {}),
@@ -2137,6 +2142,7 @@ export function readIfcStepSource(file: StepFile, opts: IfcReadOptions): ImportS
       ...(materialLayers ? { materialLayers } : {}),
       ...(oneMaterial ? { oneMaterial } : {}),
       ...(runSizing ? { runSizing } : {}),
+      ...(writtenSizes.length > 0 ? { writtenSizesMm: writtenSizes } : {}),
       ...(runLength !== undefined ? { runLength } : {}),
       ...(calledFlexible ? { calledFlexible } : {}),
       ...(statedDiameter !== undefined ? { statedDiameter } : {}),
