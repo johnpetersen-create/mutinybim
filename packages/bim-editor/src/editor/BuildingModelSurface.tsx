@@ -366,7 +366,7 @@ interface Props {
   initialSheetNumber?: string
   initialHubSection?: ProjectHubSection
   /** Navigation and actions supplied by a standalone web host. */
-  workspaceActions?: ReactElement
+  workspaceActions?: ReactElement | ((connectedModel: ModelState | null) => ReactElement)
   /** The standalone native host can end the current tab's session. */
   onSignOut?: () => void
   /** Open this view (a schedule from the project tree) as soon as the model shows it; a new id opens that one. */
@@ -5069,7 +5069,9 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
       )}
       <WorkspaceBand>
         {studio ? (
-          <ProjectBar status={hosted ? null : <><OpenTitle className="sr-only" data-testid="open-title">{openTitle}</OpenTitle>{headerStatus}</>} actions={workspaceActions}>
+          <ProjectBar status={hosted ? null : <><OpenTitle className="sr-only" data-testid="open-title">{openTitle}</OpenTitle>{headerStatus}</>} actions={typeof workspaceActions === 'function'
+            ? <ModelFromStore store={measureStore}>{shown => workspaceActions(socketLive && !loadError && !problem ? shown : null)}</ModelFromStore>
+            : workspaceActions}>
             {documents}
           </ProjectBar>
         ) : documents}

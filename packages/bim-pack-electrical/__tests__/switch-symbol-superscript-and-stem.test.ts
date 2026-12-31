@@ -39,7 +39,7 @@ interface Drawn {
   readonly texts: Array<{ text: string; at: Vec2; size: number; rotationDeg?: number; anchor?: string; mask?: boolean }>;
 }
 
-function drawSwitch(typeId: string, rotationDeg: number, symbol?: readonly SymbolPrimitive[]): Drawn {
+function drawSwitch(typeId: string, rotationDeg: number, symbol?: readonly SymbolPrimitive[], symbolScale = 1): Drawn {
   const definition = builtinPartType(typeId)!.definition;
   const model = runCmds({ modelId: "switch-symbols", revision: 0 as Revision, elements: {}, connections: [], settings: DEFAULT_SETTINGS }, [
     { type: "create_level", levelId: "lvl-1", name: "Level 1", elevationMm: 0 },
@@ -54,7 +54,7 @@ function drawSwitch(typeId: string, rotationDeg: number, symbol?: readonly Symbo
     (at, text, size, anchor, style) => drawn.texts.push({ text, at, size, anchor: anchor ?? "middle", mask: style?.mask === true, ...(style?.rotationDeg ? { rotationDeg: style.rotationDeg } : {}) }),
     null,
     "medium",
-    { scale: SCALE, showMark: false },
+    { scale: SCALE, symbolScale, showMark: false },
   );
   return drawn;
 }
@@ -133,12 +133,14 @@ describe("wall switch plan symbols (#831)", () => {
   // Standard PDF Helvetica advance widths per 1000 em. Measure in the
   // lettering frame so a switch on a diagonal wall has the same clearance.
   for (const source of ["wall", "plan"] as const) {
-    it(`keeps the ${source} dimmer D and its linework mask clear of S`, () => {
+    it.each([0.5, 1, 3])(`keeps the ${source} dimmer D and its linework mask clear of S at %sx`, (symbolScale) => {
       const plan = ELECTRICAL_PLAN_SYMBOLS.find((d) => d.id === "electrical.plan_switch_dimmer")!;
       for (const rotation of [0, 45, 90, 180, 270]) {
-        const { texts } = drawSwitch("builtin:switch-dimmer@1", rotation, source === "plan" ? plan.primitives : undefined);
+        const { texts } = drawSwitch("builtin:switch-dimmer@1", rotation, source === "plan" ? plan.primitives : undefined, symbolScale);
         const s = texts.find((t) => t.text === "S")!;
         const d = texts.find((t) => t.text === "D")!;
+        expect(s.size).toBeCloseTo(2.5 * symbolScale);
+        expect(d.size).toBeCloseTo(1.4 * symbolScale);
         const rad = ((s.rotationDeg ?? 0) * Math.PI) / 180;
         const dx = ((d.at.x - s.at.x) * Math.cos(rad) + (d.at.y - s.at.y) * Math.sin(rad)) / SCALE;
         const sEdge = 0.667 * s.size / STANDARD_SHEET_CAP_RATIO / 2;

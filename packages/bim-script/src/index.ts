@@ -335,6 +335,15 @@ export type {
   PlateHeatExchangerFluid,
   PlateHeatExchangerSpec,
 } from "./kit-plate-heat-exchanger";
+export type {
+  DataCenterContainmentType,
+  DataCenterCoolingBlock,
+  DataCenterCoolingBlockSpec,
+  DataCenterCoolingSpec,
+  DataCenterCoolingSystemType,
+  DataCenterRedundancyMode,
+  DataCenterThermalClass,
+} from "./kit-data-center-cooling";
 export type { ClearDuctSize, DuctAcousticsResult, DuctAcousticsSpec, OctaveBandHz, OctaveBandLevels, OctaveBandValues, RoomCrosstalkResult, RoomCrosstalkSpec, SoundAbsorption, SoundIssue, SoundPathPiece, SoundPathResult, SoundRoomSpec, SoundSurfaceSpec } from "./kit-duct-acoustics";
 export type { AirCleanerRemoval, AirCleanerSpec, AreaEmissionUnit, ConcentrationUnit, ContaminantEmission, EmissionUnit, IaqAirResult, IaqOutcome, IaqTable, IndoorAirQualityReport, IndoorAirQualitySpec, IndoorContaminantSpec, KnownContaminantId } from "./kit-indoor-air-quality";
 export type { ScheduledFlowSource, UnitFlowLoadPoint, UnitFlowRow, UnitFlowTerminal, UnitFlowsOptions, UnitFlowsReport } from "./kit-unit-flow";

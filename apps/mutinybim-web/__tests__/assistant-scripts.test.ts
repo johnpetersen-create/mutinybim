@@ -28,7 +28,7 @@ import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { ElicitRequestSchema } from "@modelcontextprotocol/sdk/types.js";
-import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
+import { prepareShowcaseCopies } from "@permitzip/bim-first-party/seed";
 import { outputHash, toolFamily } from "@permitzip/bim-mcp";
 import { KIT_EXAMPLE_SOURCES, parseScriptOutput, starterScriptItems } from "@permitzip/bim-script";
 import { LocalScriptRunner } from "@permitzip/bim-script-runner/local";
@@ -62,6 +62,11 @@ const REDIRECT = "https://assistant.example/oauth/callback";
 const EDIT_FAMILY = toolFamily("bim_create_level") ?? "";
 const runner = new LocalScriptRunner({ repoRoot: REPO_ROOT });
 const scripts: HostedScripts = localScripts(runner);
+// Build the shared local bundle before the first MCP request deadline,
+// even when a single preview or approval test runs on its own.
+beforeAll(async () => {
+  expect(await runner.availability()).toEqual({ ok: true });
+}, 180_000);
 afterAll(() => runner.dispose());
 
 let dataDir = "";
@@ -2949,8 +2954,8 @@ async function cli(access: string | undefined, ...argv: string[]) {
 }
 
 describe("with the sample project", () => {
-  // A run builds the Showcase once, for whichever file asks first. That takes longer than the exports, so it isn't on their clock.
-  beforeAll(() => { createShowcaseDemoModel(); }, 180_000);
+  // Prepare the same sample template the server copies when creating a project.
+  beforeAll(() => { prepareShowcaseCopies(); }, 180_000);
 
   test("a read grant exports Showcase IFC and a sheet from the selected model", async () => {
     const owner = await signUp("exports@example.test", "Exporter");
@@ -3973,8 +3978,6 @@ test("a script lists which elements and fields conflict on a model pull request,
 }, 120_000);
 
 test("showcase releases go through owner approval, reconnect and withdrawal over /mcp", async () => {
-  // Build the real script runner before starting the MCP client request clock.
-  expect(await runner.availability()).toEqual({ ok: true });
   if (!app) throw new Error("Missing host");
   const email = "publisher@example.test";
   const cookie = await signUp(email, "Publisher");
@@ -4042,7 +4045,6 @@ test("showcase releases go through owner approval, reconnect and withdrawal over
 }, 300_000);
 
 test("a company owner with view access approves a public cover on the web without gaining model or release controls", async () => {
-  expect(await runner.availability()).toEqual({ ok: true });
   if (!app) throw new Error("Missing host");
   const { db, models } = app;
   const publisher = await signUp("author@example.test", "Publisher");

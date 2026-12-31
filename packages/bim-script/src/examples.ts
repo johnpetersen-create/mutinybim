@@ -4679,6 +4679,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     builds: "Evaluates CWP Simple Method Water Quality Volume (WQv), multi-layer ponding/media/stone storage, Modified Darcy filter area, native subsoil draindown, perforated underdrain Manning capacity, sharp-crested emergency overflow weir, and seasonal groundwater separation via civil.bioretentionBasin, then places side-by-side live BIO-1 (full infiltration) and BIO-2 (underdrained urban planter) calculation blocks on sheet C-501.",
     topics: ["civil calc", "bioretention", "rain garden", "infiltration basin", "water quality volume", "wqv", "darcy filter", "exfiltration", "draindown", "underdrain", "overflow weir", "groundwater separation", "stormwater bmp", "civil.bioretentionBasin", "civil.bioretentionBasinBlock", "civil.bioretention_basin"],
   },
+  {
+    name: "data-center-cooling-sizing",
+    title: "Data center cooling, CRAC/CRAH redundancy & PUE sizing",
+    builds: "Runs ASHRAE TC 9.9 thermal envelope, containment airflow, Uptime Institute redundancy (N+1 and N+2), and ASHRAE 90.4 MLC/PUE sizing for an enterprise data hall (DH-1) and a high-density AI/HPC pod (DH-2), placing both live calculation blocks side-by-side on sheet M-510.",
+    topics: ["data center", "data hall", "ashrae tc 9.9", "ashrae 90.4", "crac", "crah", "hot aisle containment", "in-row cooling", "pue", "mlc", "redundancy", "calc block", "mech.data_center_cooling"],
+  },
 ];
 
 export const KIT_EXAMPLES: readonly KitExample[] = ABOUT.map((a) => ({ ...a, source: kitExampleSource(a.name) }));

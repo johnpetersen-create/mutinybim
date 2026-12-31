@@ -1091,6 +1091,8 @@ mechanical.condensationRisk :: condensationRisk(ctx: ScriptContext, spec: Conden
 mechanical.condensationRiskBlock :: condensationRiskBlock(spec: CondensationRiskBlockSpec): CondensationRiskBlock
 mechanical.connectDiffusers :: connectDiffusers(ctx: ScriptContext, spec: ConnectDiffusersSpec): ConnectDiffusersResult
 mechanical.createSchematicView :: createSchematicView(ctx: ScriptContext, spec: CreateMechanicalSchematicViewSpec): CreateMechanicalSchematicViewResult
+mechanical.dataCenterCooling :: dataCenterCooling(ctx: ScriptContext, spec: DataCenterCoolingSpec): RunResult
+mechanical.dataCenterCoolingBlock :: dataCenterCoolingBlock(spec: DataCenterCoolingBlockSpec): DataCenterCoolingBlock
 mechanical.designDayLoads :: designDayLoads(ctx: ScriptContext, spec?: DesignDayLoadsSpec): DesignDayLoadsResult
 mechanical.dryerExhaustLength :: dryerExhaustLength(ctx: ScriptContext, spec: DryerExhaustSpec): RunResult
 mechanical.ductAcoustics :: ductAcoustics(ctx: ScriptContext, spec: DuctAcousticsSpec): DuctAcousticsResult

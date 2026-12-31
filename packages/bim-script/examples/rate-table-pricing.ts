@@ -79,5 +79,20 @@ export default defineScript({
       hasBreakdownTotals: priced.breakdownTotals !== undefined,
       total: priced.total,
     });
+
+    // Remove one rate from a private copy of the table without changing any work.
+    // The smaller subtotal cannot be described as a saving.
+    const code = "03 30 00";
+    if (priced.lines.some(line => line.code === code)) {
+      const baseline = cost.captureBaseline(ctx, priced);
+      const rates = imported.source.rates().filter(rate => rate.classification?.code !== code);
+      const current = { ...imported.source, rates: () => rates };
+      const { repriced } = cost.auditIntegrity(ctx, baseline, { sources: [current], reader: READER });
+      ctx.report("Remove the concrete rate", {
+        code, change: repriced?.costDelta ?? "not given",
+        missing: repriced?.notCompared?.map(row => ({ code: row.code, reason: row.reason })),
+        recorded: baseline.covered !== undefined,
+      });
+    }
   },
 });

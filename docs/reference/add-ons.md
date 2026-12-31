@@ -124,8 +124,8 @@ Air and hydronic networks served by equipment; ventilation and pressurization.
 | Add-on library rows | 7 |
 | Block tables | 7 |
 | Built-in part types | 44 |
-| Calculation sheets | 7 |
-| Calculations | 26 |
+| Calculation sheets | 8 |
+| Calculations | 27 |
 | Catalog record types | 3 |
 | Chart coordinate spaces | 1 |
 | Chart data sources | 5 |

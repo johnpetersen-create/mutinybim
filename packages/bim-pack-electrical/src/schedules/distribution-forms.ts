@@ -242,10 +242,13 @@ function distributionBody(model: Pick<ModelState, "elements">, def: FormSchedule
       if (!s || !circuit || s.phase !== name) return "";
       const l = byLink.get(circuit.linkId);
       if (!l) return "";
-      if (l.incomplete) return "?";
       const idx = PHASE_NAMES.indexOf(name);
       const onPhase = circuit.positions.filter((x) => schedule?.slots[x - 1]?.phase === name).length || 1;
-      return kva((l.inventory.perPhase[idx] ?? 0) / onPhase);
+      const recorded = (l.inventory.perPhase[idx] ?? 0) / onPhase;
+      // The phase total includes recorded members even when a sibling has no VA.
+      // Keep their contribution visible without presenting a complete circuit.
+      if (l.incomplete) return recorded > 0 ? `${kva(recorded)}+?` : "?";
+      return kva(recorded);
     });
     return [...texts, ...phaseTexts];
   };

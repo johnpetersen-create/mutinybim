@@ -33039,6 +33039,21 @@ export default defineScript({
       hasBreakdownTotals: priced.breakdownTotals !== undefined,
       total: priced.total,
     });
+
+    // Remove one rate from a private copy of the table without changing any work.
+    // The smaller subtotal cannot be described as a saving.
+    const code = "03 30 00";
+    if (priced.lines.some(line => line.code === code)) {
+      const baseline = cost.captureBaseline(ctx, priced);
+      const rates = imported.source.rates().filter(rate => rate.classification?.code !== code);
+      const current = { ...imported.source, rates: () => rates };
+      const { repriced } = cost.auditIntegrity(ctx, baseline, { sources: [current], reader: READER });
+      ctx.report("Remove the concrete rate", {
+        code, change: repriced?.costDelta ?? "not given",
+        missing: repriced?.notCompared?.map(row => ({ code: row.code, reason: row.reason })),
+        recorded: baseline.covered !== undefined,
+      });
+    }
   },
 });
 ```
@@ -40871,7 +40886,7 @@ const NEC = "2023";
 
 export default defineScript({
   kind: "layout",
-  reads: { levels: true },
+  reads: { levels: true, kinds: ["wall", "opening", "component", "part", "part_type"] },
   parameters: {},
   run(ctx) {
     const level = building.level(ctx, { name: "Level 1", elevation: ft(0) });
@@ -40892,7 +40907,7 @@ export default defineScript({
 
     // One circuit per room, from a room template the script saves into the model.
     ctx.edit({ type: "save_catalog_entry", entry: { type: "circuit_template", name: "One-bedroom unit", description: "Each room's receptacles on their own circuit", rules: [{ room: "bedroom", devices: "receptacles" }, { room: "living", devices: "receptacles" }] } });
-    const circuits = ctx.read<{ command: unknown; message: string }>("electrical.circuit_template_plan", { template: "One-bedroom unit", units: [{ panel: "LP-1", rooms: ["101", "102"] }] });
+    const circuits = ctx.read<{ command: unknown; message: string }>("electrical.circuit_template_plan", { template: "One-bedroom unit", units: [{ panel: panel.id, rooms: ["101", "102"] }] });
     ctx.editSteps(circuits.command);
 
     // The panel's loads with the code's demand factors, and its schedule on a sheet printed by the same rules.
@@ -40900,7 +40915,7 @@ export default defineScript({
     // sum of what is on it. `demand.demandVa` is what the selected rules (`loads.rules.id`, the NEC 220 demand
     // factors for the edition asked for) make of those same loads. Both are VA, and the demand figure is not a
     // second circuit or an extra load to add on top: it is the connected load after the factors.
-    const loads = ctx.read<{ connectedVa: number; demand: { demandVa: number }; rules: { id: string } }>("electrical.loads", { panel: "LP-1", nec_edition: NEC });
+    const loads = ctx.read<{ connectedVa: number; demand: { demandVa: number }; rules: { id: string } }>("electrical.loads", { panel: panel.id, nec_edition: NEC });
     const schedule = documents.formSchedule(ctx, { kind: "panel", name: "Panel LP-1 schedule", element: panel.id, rules: loads.rules.id });
     const sheet = documents.sheet(ctx, { number: "E-601", name: "Panel schedules" });
     documents.place(ctx, sheet, schedule, { x: units.mm(250), y: units.mm(350) });
@@ -41784,7 +41799,7 @@ const BY_AREA = {
 
 export default defineScript({
   kind: "layout",
-  reads: { levels: true },
+  reads: { levels: true, kinds: ["wall", "opening", "component", "part", "part_type"] },
   parameters: {},
   run(ctx) {
     ctx.note({ publicNote: "Work one panel's load three ways: the standard method, a derived project profile and a written one. The project figures are made up." });
@@ -41801,7 +41816,7 @@ export default defineScript({
     const proposal = ctx.propose("electrical.receptacles", { typeId: "builtin:duplex-receptacle@1", roomIds: [lab, office], options: { mode: "dwelling", edition: NEC } });
     ctx.acceptGhosts(proposal.ghosts, proposal.summary);
     ctx.edit({ type: "save_catalog_entry", entry: { type: "circuit_template", name: "Tenant space", description: "Each room's receptacles on their own circuit", rules: [{ room: "lab", devices: "receptacles" }, { room: "office", devices: "receptacles" }] } });
-    const circuits = ctx.read<{ command: unknown }>("electrical.circuit_template_plan", { template: "Tenant space", units: [{ panel: "LP-1", rooms: ["101", "102"] }] });
+    const circuits = ctx.read<{ command: unknown }>("electrical.circuit_template_plan", { template: "Tenant space", units: [{ panel: panel.id, rooms: ["101", "102"] }] });
     ctx.editSteps(circuits.command);
 
     // Record the project's electrical code when the model has none, so schedules and reads without an explicit edition follow it.
@@ -41819,10 +41834,10 @@ export default defineScript({
     }
 
     // The same panel, three sets of rules. Nothing is saved by a read.
-    const standard = ctx.read<Loads>("electrical.loads", { panel: "LP-1" });
-    const derived = ctx.read<Loads>("electrical.loads", { panel: "LP-1", nec_edition: NEC, profile: LAB_BENCHES });
+    const standard = ctx.read<Loads>("electrical.loads", { panel: panel.id });
+    const derived = ctx.read<Loads>("electrical.loads", { panel: panel.id, nec_edition: NEC, profile: LAB_BENCHES });
     const floorAreaM2 = 40 * 20 * 0.092903;
-    const byArea = ctx.read<Loads>("electrical.loads", { panel: "LP-1", nec_edition: NEC, profile: BY_AREA, facts: { floor_area: floorAreaM2 } });
+    const byArea = ctx.read<Loads>("electrical.loads", { panel: panel.id, nec_edition: NEC, profile: BY_AREA, facts: { floor_area: floorAreaM2 } });
 
     // A schedule with no `rules` follows the model's recorded code; a schedule with `rules` pins that edition and notes any mismatch.
     documents.formSchedule(ctx, { kind: "panel", element: panel.id, name: "Panel LP-1: follows project code" });
@@ -41831,7 +41846,7 @@ export default defineScript({
     // Keep the derived profile with the project. The record's name is the profile's id; the edition is the code
     // whose conductor and device tables go with it. Saving it again changes every schedule that names it.
     electrical.saveDemandProfile(ctx, { profile: LAB_BENCHES, edition: NEC, description: "Bench circuits, by metered diversity (example figure)" });
-    const saved = ctx.read<Loads>("electrical.loads", { panel: "LP-1", profile: LAB_BENCHES.id });
+    const saved = ctx.read<Loads>("electrical.loads", { panel: panel.id, profile: LAB_BENCHES.id });
     documents.formSchedule(ctx, { kind: "panel", element: panel.id, name: "Panel LP-1: lab bench demand", rules: LAB_BENCHES.id });
 
     // The panel names the profile as its own, with the reason. A read that asks for no method now follows the panel,
@@ -41839,10 +41854,10 @@ export default defineScript({
     electrical.setDemandProfile(ctx, panel, { profile: LAB_BENCHES.id, reason: "Bench circuits are metered together" });
     // Review the same subtotal without selecting a device or feeder.
     const inventory = ctx.read<{ sizingA: number | null; demand: { demandVa: number; minimumDeviceA: number | null; sizingHold?: { code: string } } }>(
-      "electrical.loads", { panel: "LP-1", nec_edition: NEC, profile: { ...LAB_BENCHES, id: "example.review", inventoryOnly: true } },
+      "electrical.loads", { panel: panel.id, nec_edition: NEC, profile: { ...LAB_BENCHES, id: "example.review", inventoryOnly: true } },
     );
     ctx.report("Inventory only", { subtotalVa: inventory.demand.demandVa, sizingA: inventory.sizingA, deviceA: inventory.demand.minimumDeviceA, hold: inventory.demand.sizingHold });
-    const onPanel = ctx.read<Loads>("electrical.loads", { panel: "LP-1", nec_edition: NEC });
+    const onPanel = ctx.read<Loads>("electrical.loads", { panel: panel.id, nec_edition: NEC });
 
     // The load classes a profile line can name: the eight the standard method has a row for, and any an add-on
     // registers (a range, a dryer, EV charging). The standard method counts a class it has no row for at 100% on
@@ -57328,7 +57343,7 @@ export default defineScript({
   kind: "layout",
   parameters: {},
   // plumbing.sizeSystem runs a calc that reads the model: naming it here brings all it needs.
-  reads: { levels: true, kinds: ["sheet", "view", "part_type"], calc: ["plumbing.size_system"] },
+  reads: { levels: true, kinds: ["sheet", "view", "part", "part_type", "run_segment", "run_fitting", "mep_system", "service_catalog"], calc: ["plumbing.size_system"] },
   notes: { publicNote: "Laid out commercial kitchen sanitary & grease DWV, IPC 708 cleanouts, riser diagram, and plumbing sheet." },
   run(ctx) {
     const L1 = ctx.model.levels()[0]?.id ?? building.level(ctx, { id: "L1", name: "Level 1", elevation: ft(0) });
@@ -63017,7 +63032,7 @@ Run it: `npm run example -- export-ifc`, or paste it to an assistant connected t
  * contractors: levels, spaces, zones, systems, circuits and every building
  * element with its parameters. Walls, slabs, beams and columns carry their
  * standard base quantities (`Qto_WallBaseQuantities`...), as the takeoff
- * measures them.
+ * measures them. Ducts, pipes and conduit carry their length, port to port.
  *
  * The answer's `exported_files[0].metadata` says what is in the file
  * (`counts`, `summary`) and what is not. `counts.elements` is every IfcElement
@@ -75297,6 +75312,139 @@ export default defineScript({
         groundwater_separation_ft: gwtFail.detail.groundwaterSeparationFt,
         failed_checks: gwtFail.detail.failedChecks,
       },
+    });
+  },
+});
+```
+
+## Data center cooling, CRAC/CRAH redundancy & PUE sizing
+
+Runs ASHRAE TC 9.9 thermal envelope, containment airflow, Uptime Institute redundancy (N+1 and N+2), and ASHRAE 90.4 MLC/PUE sizing for an enterprise data hall (DH-1) and a high-density AI/HPC pod (DH-2), placing both live calculation blocks side-by-side on sheet M-510.
+
+Run it: `npm run example -- data-center-cooling-sizing`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/data-center-cooling-sizing.ts`](../../packages/bim-script/examples/data-center-cooling-sizing.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * ASHRAE TC 9.9 / ASHRAE 90.4 / Uptime Institute data center thermal envelope,
+ * CRAC/CRAH containment cooling, redundancy, and design PUE sizing via
+ * `mechanical.dataCenterCooling` and `mechanical.dataCenterCoolingBlock`.
+ *
+ * Places two side-by-side live calculation sheet blocks on sheet M-510:
+ * - DH-1: Tier III enterprise data hall (500 kW IT, Hot Aisle Containment, N+1 CHW CRAH)
+ * - DH-2: High-density AI/HPC pod (1,200 kW IT, 20 kW/rack, In-Row CHW, N+2, PUE <= 1.30)
+ *
+ * Run it: `npm run example -- data-center-cooling-sizing`
+ */
+import { defineScript, documents, mechanical, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { calc: ["mech.data_center_cooling"], kinds: ["sheet"] },
+  parameters: {
+    sheet: { type: "text", label: "Number of the new sheet", default: "M-510", maxLength: 20 },
+  },
+  run(ctx, params) {
+    ctx.label("Data center cooling & PUE sizing blocks (DH-1 & DH-2) on sheet " + params.sheet);
+    ctx.note({
+      publicNote:
+        "Evaluate ASHRAE TC 9.9 thermal envelopes, containment airflow, Uptime Institute redundancy (N+1 and N+2), and ASHRAE 90.4 MLC/PUE for DH-1 (500 kW enterprise hall) and DH-2 (1,200 kW high-density AI/HPC pod), and place both live calculation blocks side-by-side on sheet " +
+        params.sheet +
+        ".",
+    });
+
+    const dh1Spec = {
+      mark: "DH-1",
+      hallName: "DH-1 Enterprise Data Hall",
+      basis: "Tier III enterprise data hall, Hot Aisle Containment, N+1 CHW CRAH, ASHRAE TC 9.9 Recommended",
+      itLoadKw: 500,
+      hallAreaSf: 4000,
+      rackCount: 60,
+      upsLossPct: 6,
+      pduLossPct: 2,
+      lightingWPerSf: 1.0,
+      occupantCount: 4,
+      thermalClass: "recommended" as const,
+      supplyAirTemp: units.of("temperature", 72, "degF"),
+      supplyRhPct: 45,
+      containmentType: "hot_aisle_containment" as const,
+      serverDeltaTF: 22,
+      coolingSystemType: "crah_chw" as const,
+      unitSensibleKw: 150,
+      unitAirflowCfm: 25000,
+      redundancyMode: "N+1" as const,
+      chwDeltaTF: 12,
+      coolingKwPerTon: 0.85,
+      targetPue: 1.4,
+    };
+
+    const dh2Spec = {
+      mark: "DH-2",
+      hallName: "DH-2 High-Density AI/HPC Pod",
+      basis: "High-density 20 kW/rack AI/HPC pod, In-Row CHW coolers, N+2 redundancy, economized CHW",
+      itLoadKw: 1200,
+      hallAreaSf: 3000,
+      rackCount: 60,
+      upsLossPct: 5,
+      pduLossPct: 1.5,
+      lightingWPerSf: 1.0,
+      occupantCount: 2,
+      thermalClass: "recommended" as const,
+      supplyAirTemp: units.of("temperature", 75, "degF"),
+      supplyRhPct: 45,
+      containmentType: "in_row" as const,
+      serverDeltaTF: 30,
+      coolingSystemType: "in_row_chw" as const,
+      unitSensibleKw: 200,
+      unitAirflowCfm: 22000,
+      redundancyMode: "N+2" as const,
+      chwDeltaTF: 14,
+      coolingKwPerTon: 0.65,
+      targetPue: 1.3,
+    };
+
+    const { mark: _m1, ...dh1CalcSpec } = dh1Spec;
+    const { mark: _m2, ...dh2CalcSpec } = dh2Spec;
+    const dh1Run = mechanical.dataCenterCooling(ctx, dh1CalcSpec);
+    const dh2Run = mechanical.dataCenterCooling(ctx, dh2CalcSpec);
+
+    const val = (run: typeof dh1Run, key: string) =>
+      run.ok ? (run.run.values.find((v) => v.key === key)?.value ?? null) : null;
+
+    ctx.report("Data center cooling sizing summary", {
+      dh1: {
+        status: val(dh1Run, "status"),
+        totalSensibleKw: val(dh1Run, "total_sensible_kw"),
+        totalAirflowCfm: val(dh1Run, "total_airflow_cfm"),
+        installedUnits: val(dh1Run, "installed_unit_count"),
+        chwFlowGpm: val(dh1Run, "chw_flow_gpm"),
+        estimatedPue: val(dh1Run, "estimated_pue"),
+      },
+      dh2: {
+        status: val(dh2Run, "status"),
+        totalSensibleKw: val(dh2Run, "total_sensible_kw"),
+        totalAirflowCfm: val(dh2Run, "total_airflow_cfm"),
+        installedUnits: val(dh2Run, "installed_unit_count"),
+        chwFlowGpm: val(dh2Run, "chw_flow_gpm"),
+        estimatedPue: val(dh2Run, "estimated_pue"),
+      },
+    });
+
+    const block1 = mechanical.dataCenterCoolingBlock(dh1Spec);
+    const block2 = mechanical.dataCenterCoolingBlock(dh2Spec);
+    const sheet = documents.sheet(ctx, { number: params.sheet, name: "DATA CENTER COOLING & PUE SIZING" });
+    const graphics = { maxWidthMm: 340, textSizeMm: 3.65 };
+    documents.placeCalcBlock(ctx, sheet, block1.template, { x: units.mm(30), y: units.mm(26) }, {
+      graphics,
+      textSize: units.mm(graphics.textSizeMm),
+      title: block1.title,
+      options: block1.options,
+    });
+    documents.placeCalcBlock(ctx, sheet, block2.template, { x: units.mm(426), y: units.mm(26) }, {
+      graphics,
+      textSize: units.mm(graphics.textSizeMm),
+      title: block2.title,
+      options: block2.options,
     });
   },
 });

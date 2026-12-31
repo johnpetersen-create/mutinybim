@@ -1373,7 +1373,9 @@ and methods are named only when the code lists them, and `other` stands for the 
 A script preview or apply that takes over five seconds, not counting a person's approval,
 writes `[bim-mcp] a slow script call` when it ends, even if the loop was never late:
 
-- `stages` is where its time went: reading the model and linked models, waiting for a script
+- `stages` includes `check script runner readiness`, which measures the availability check.
+  On a local server this can include waiting for the first script bundle to finish building.
+  The hosted image already includes that bundle. Other stages cover reading models, waiting for a script
   turn, handing the script to the script machine and waiting for its answer, waiting for
   another clash check, checking, approval, saving, and comparing the save with its preview.
   Each has its own time, without the stages inside it. Two stages can run at once.

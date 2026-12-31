@@ -341,7 +341,7 @@ function PricingIntegrityBanner({
       <AlertDescription className="flex flex-col gap-1 text-xs">
         <span>
           Baseline digest <code>{audit.baselineDigest.slice(0, 16)}…</code> · Current Rev {audit.currentRevision}
-          {audit.repriced && ` · Live cost delta: ${audit.repriced.costDelta.minor >= 0 ? '+' : ''}${formatMoney(money(audit.repriced.costDelta.minor, audit.repriced.costDelta.currency))}`}
+          {audit.repriced && ` · Live cost delta: ${costDeltaWords(audit.repriced)}`}
         </span>
         {!clean && (
           <ul className="list-disc pl-4">
@@ -356,6 +356,15 @@ function PricingIntegrityBanner({
       </AlertDescription>
     </Alert>
   )
+}
+
+/** The change in cost, or why the two prices can't be compared. */
+function costDeltaWords({ costDelta, notCompared = [], notRecorded }: NonNullable<PricingIntegrityAudit['repriced']>): string {
+  if (costDelta) return `${costDelta.minor >= 0 ? '+' : ''}${formatMoney(money(costDelta.minor, costDelta.currency))}`
+  if (notRecorded) return "not given, because this pinned price doesn't say what it left out. Pin it again"
+  const codes = [...new Set(notCompared.map((s) => s.code))]
+  const named = codes.length > 3 ? `${codes.slice(0, 3).join(', ')} and ${codes.length - 3} more` : codes.join(', ')
+  return `not given, because ${named} ${codes.length === 1 ? "isn't" : "aren't"} fully priced both then and now`
 }
 
 export function BidLevelingTable({ comparison, model }: { readonly comparison: BidLevelingComparison; readonly model: ModelState | null }) {

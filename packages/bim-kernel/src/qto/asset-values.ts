@@ -2,7 +2,7 @@
 import { activePackSet } from "../packs/scope";
 import { levelOf, roomOf } from "../fields/providers/level-room";
 import { summarizePartCommissioning, type AssetCommissioningSummary } from "../commissioning/results";
-import type { PartTypeDefinition } from "../parts";
+import { livePartType, type PartTypeDefinition } from "../parts";
 import type { BimElement, ParamValue, PartInstance, PartTypeElement } from "../types";
 import { assetSupplySystems, type AssetFeedStep } from "./asset-supply";
 
@@ -276,8 +276,8 @@ export function assetValuesOf(elements: Elements, part: PartInstance, trackRead?
   }
   let out = byPart.get(part);
   if (!out) {
-    const type = elements[part.typeId];
-    if (type?.kind !== "part_type") return null;
+    const type = livePartType(elements, part);
+    if (!type) return null;
     const reads = part.served ? new Set<string>() : undefined;
     out = compute(elements, part, type, reads);
     if (reads?.size) supplyReads.set(out, reads);

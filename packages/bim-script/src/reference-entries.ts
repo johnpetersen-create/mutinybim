@@ -126,6 +126,7 @@ const FOLDING_POSITIONS = `${FOLDING_DOOR}
 const EDGE = (x0: number, x1: number) => `[{ x: units.ft(${x0}), y: units.ft(0) }, { x: units.ft(${x1}), y: units.ft(0) }, { x: units.ft(${x1}), y: units.ft(14) }, { x: units.ft(${x0}), y: units.ft(14) }]`;
 const UNIT = `    building.walls(ctx, { level: "L1", points: ${EDGE(0, 32)}, closed: true, thickness: units.in(6), height: units.ft(9) });\n    building.walls(ctx, { level: "L1", points: [{ x: units.ft(14), y: units.ft(0) }, { x: units.ft(14), y: units.ft(14) }], thickness: units.in(4), height: units.ft(9) });\n    const bedroom = building.room(ctx, { level: "L1", number: "101", name: "Bedroom", outline: ${EDGE(0, 14)} });\n    const living = building.room(ctx, { level: "L1", number: "102", name: "Living room", outline: ${EDGE(14, 32)} });`;
 const RECEPTACLES = `    const proposal = ctx.propose("electrical.receptacles", { typeId: "builtin:duplex-receptacle@1", roomIds: [bedroom, living], options: { mode: "dwelling", edition: "2023" } });\n    ctx.acceptGhosts(proposal.ghosts, proposal.summary);`;
+const PROPOSE_READS = '{ levels: true, kinds: ["wall", "opening", "component", "part", "part_type"] }';
 const PANEL = `    equipment.place(ctx, { level: "L1", type: "builtin:panelboard-125-208-1ph@3", at: { x: units.ft(1), y: units.ft(13) }, mark: "LP-1" });`;
 const TEMPLATE = `    ctx.edit({ type: "save_catalog_entry", entry: { type: "circuit_template", name: "Dwelling unit", description: "Bedroom and living room receptacles", rules: [{ room: "bedroom", devices: "receptacles" }, { room: "living", devices: "receptacles" }] } });\n    const circuits = ctx.read<{ command: unknown; message: string }>("electrical.circuit_template_plan", { template: "Dwelling unit", units: [{ panel: "LP-1", rooms: ["101", "102"] }] });\n    ctx.editSteps(circuits.command);`;
 const CIRCUITED = `${UNIT}\n${PANEL}\n${RECEPTACLES}\n${TEMPLATE}`;
@@ -544,7 +545,7 @@ export default defineScript({
   },
   {
     name: "cost.auditIntegrity",
-    summary: "Compare the model with a pinned price in its original phase or across the whole job. Pricing Integrity Lint flags added, modified, deleted, reclassified, rephased and restaged elements with quantity deltas, optional live cost delta and visualDiff IDs.",
+    summary: "Compare the model with a pinned price in its original phase or across the whole job. Pricing Integrity Lint flags added, modified, deleted, reclassified, rephased and restaged elements with quantity deltas, optional live cost delta and visualDiff IDs. If repriced.costDelta is absent, check repriced.notCompared for missing rates or repriced.notRecorded for an incomplete baseline. See rate-table-pricing.",
     signature: "auditIntegrity(ctx: ScriptContext, baseline: PricingBaseline, options?: AuditPricingIntegrityOptions): PricingIntegrityAudit",
     topics: ["cost", "pricing integrity", "lint", "baseline", "drift", "visual diff", "change order", "5d"],
     example: `import { cost, defineScript } from "@permitzip/bim-script";
@@ -564,7 +565,7 @@ export default defineScript({
   },
   {
     name: "cost.captureBaseline",
-    summary: "Capture an immutable, digest-pinned PricingBaseline from the working model and a PricedTakeoff. Stored outside the Designer of Record's model so later edits trigger Pricing Integrity drift findings.",
+    summary: "Capture an immutable, digest-pinned PricingBaseline from the working model and a PricedTakeoff. Store the full baseline, including unpriced, pricedBy and covered, outside the model. The audit needs all three to compare prices.",
     signature: "captureBaseline(ctx: ScriptContext, priced: PricedTakeoff): PricingBaseline",
     topics: ["cost", "baseline", "pricing integrity", "snapshot", "reliance", "5d"],
     example: `import { cost, defineScript } from "@permitzip/bim-script";
@@ -6850,7 +6851,7 @@ export default defineScript({
     name: "ctx.editSteps",
     summary: "Sends a plan's edit as an add-on read or proposer returned it (one edit, or a batch such as a room template's circuits or a rebalance's moves), step by step. One approval still covers them.",
     signature: "editSteps(command: unknown): void",
-    example: layout(CIRCUITED),
+    example: layout(CIRCUITED, PROPOSE_READS),
     topics: ["apply a plan", "send the plan", "batch", "rebalance", "room template"],
   },
   {
@@ -6878,14 +6879,14 @@ export default defineScript({
     name: "ctx.propose",
     summary: "Runs a proposer on rooms: ghost placements, each with the requirement it meets and the code clause, and a summary that says whether the rooms pass. Nothing is placed until ctx.acceptGhosts.",
     signature: "propose(proposerId: string, request: ProposerRequest): ProposerAnswer",
-    example: layout(`${UNIT}\n${RECEPTACLES}`),
+    example: layout(`${UNIT}\n${RECEPTACLES}`, PROPOSE_READS),
     topics: ["receptacles", "receptacle spacing", "outlets", "nec 210.52", "propose devices", "code spacing", "cleanouts"],
   },
   {
     name: "ctx.acceptGhosts",
     summary: "Places the ghosts kept (all, or a filtered list) as one edit on their level, each type pinned from the starter library when the model lacks it. Nothing is circuited or connected.",
     signature: "acceptGhosts(ghosts: readonly GhostPlacement[], label: string): void",
-    example: layout(`${UNIT}\n    const proposal = ctx.propose("electrical.receptacles", { typeId: "builtin:duplex-receptacle@1", roomIds: [bedroom, living], options: { mode: "dwelling", edition: "2023" } });\n    ctx.acceptGhosts(proposal.ghosts.filter((g) => g.roomId === bedroom), "Bedroom receptacles");`),
+    example: layout(`${UNIT}\n    const proposal = ctx.propose("electrical.receptacles", { typeId: "builtin:duplex-receptacle@1", roomIds: [bedroom, living], options: { mode: "dwelling", edition: "2023" } });\n    ctx.acceptGhosts(proposal.ghosts.filter((g) => g.roomId === bedroom), "Bedroom receptacles");`, PROPOSE_READS),
     topics: ["accept", "place proposed", "keep some", "receptacles"],
   },
   {
@@ -9026,7 +9027,7 @@ export default defineScript({
     name: "plumbing.proposeCleanouts",
     summary: "Proposes the cleanouts the project's code asks for on sanitary and grease waste drains, and inserts them in line when `apply: true`. An empty `segments` list is refused. Omit `segments` to check the named system or all eligible drains. It proposes exactly what the `cleanout-required-missing` check flags, from the same rule: spacing (IPC 708.1.1), each change of direction over 45° (708.1.4, where the cleanout at the first change serves the changes in the next 40 ft), and the building drain/sewer junction (708.1.3). It adds the base of a stack (IPC 2015 708.3.4) or a drain's upper end (UPC 707.4) only when `plumbing.getCodeRules(ctx).cleanouts` asks for them. Those spots follow `codeBasis`, and the VPC 2021 asks for neither. Cleanout equivalents count (708.1.6): a water closet's integral trap, and a removable P-trap (a lavatory or sink) for drain piping up to one size larger than the trap (708.1.5 Exception 1). Neither counts at the sewer junction. Confirm removal without disturbing concealed piping on each fixture using `plumbing_gas.cleanout_access` (integral_trap or removable_trap) and verify `plumbing_gas.cleanout_first_turn_mm` along its horizontal drain. Without both, the first change needs a cleanout. The 40 ft grouping begins at that change. Condensate and storm drains are left out, with a note. `passes` is true only when nothing required is unserved. Include `service_catalog` in reads.kinds so the project's code rules are read.",
     signature: "proposeCleanouts(ctx: ScriptContext, spec?: ProposeCleanoutsSpec): ProposeCleanoutsResult",
-    example: route(`    routes.along(ctx, { level: "L1", domain: "pipe", size: routes.pipe(units.in(4), "pvc"), system: { id: "san-1", kind: "sanitary", name: "Sanitary" }, height: units.ft(-2), slope: { rise: units.in(0.125), per: units.ft(1) }, flow: "with_points", points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(120), y: units.ft(0) }] });\n    const res = plumbing.proposeCleanouts(ctx, { system: "san-1", spacing: units.ft(100), apply: true });\n    ctx.report("Cleanouts", { summary: res.summary, placed: res.placedIds.length });`, '{ levels: true, kinds: ["service_catalog"] }'),
+    example: route(`    routes.along(ctx, { level: "L1", domain: "pipe", size: routes.pipe(units.in(4), "pvc"), system: { id: "san-1", kind: "sanitary", name: "Sanitary" }, height: units.ft(-2), slope: { rise: units.in(0.125), per: units.ft(1) }, flow: "with_points", points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(120), y: units.ft(0) }] });\n    const res = plumbing.proposeCleanouts(ctx, { system: "san-1", spacing: units.ft(100), apply: true });\n    ctx.report("Cleanouts", { summary: res.summary, placed: res.placedIds.length });`, '{ levels: true, kinds: ["service_catalog", "mep_system", "run_segment", "run_fitting", "part", "part_type"] }'),
     topics: ["plumbing", "cleanouts", "cleanout spacing", "drainage", "dwv", "ipc 708", "propose cleanouts", "cleanout equivalent", "708.1.6", "708.1.4", "708.1.3", "removable trap", "water closet", "base of stack", "vpc", "virginia"],
   },
   {
@@ -9461,6 +9462,59 @@ export default defineScript({
     ctx.report("Placed plate HX block", { itemId });`, '{ kinds: ["sheet"] }'),
     topics: ["mechanical", "hydronic", "plate heat exchanger", "heat exchanger", "waterside economizer", "ahri 400", "calc block", "live block", "sheet", "placeCalcBlock", "mech.plate_heat_exchanger"],
     searchPhrases: ["place plate heat exchanger calc block on sheet", "plate heat exchanger calculation block AHRI 400"],
+  },
+  {
+    name: "mechanical.dataCenterCooling",
+    summary: "Sizes data center cooling by both sensible load and airflow for N, N+1, N+2 or 2N. Checks ASHRAE TC 9.9 (5th Ed.) A1–A4 limits at site elevation and the recommended range. The recommended RH ceiling rises from 50% to 70% with low corrosion evidence from silverCorrosionAngstromPerMonth or copperCorrosionAngstromPerMonth. Dew point still limits moisture. Reports containment bypass, tile count, surviving CRAC/CRAH capacity and airflow, chilled-water flow or DX heat rejection, design MLC, ELC and PUE. Use coolingKwPerTon or give fanKw, chillerOrDxKw and pumpTowerKw together, with zero for absent components. Edits nothing. Put `mech.data_center_cooling` in reads.calc.",
+    signature: "dataCenterCooling(ctx: ScriptContext, spec: DataCenterCoolingSpec): RunResult",
+    example: route(`    const res = mechanical.dataCenterCooling(ctx, {
+      hallName: "DH-1 Enterprise Data Hall",
+      itLoadKw: 500,
+      hallAreaSf: 4000,
+      rackCount: 60,
+      supplyAirTemp: units.of("temperature", 72, "degF"),
+      supplyRhPct: 45,
+      containmentType: "hot_aisle_containment",
+      serverDeltaTF: 22,
+      coolingSystemType: "crah_chw",
+      unitSensibleKw: 150,
+      unitAirflowCfm: 25000,
+      redundancyMode: "N+1",
+      chwDeltaTF: 12,
+      coolingKwPerTon: 0.85,
+      targetPue: 1.4,
+    });
+    if (res.ok) ctx.report("Data center cooling", res.run.values);`, '{ calc: ["mech.data_center_cooling"] }'),
+    topics: ["mechanical", "hvac", "data center", "data hall", "server room", "ashrae tc 9.9", "ashrae 90.4", "crac", "crah", "hot aisle containment", "cold aisle containment", "in-row cooling", "pue", "mlc", "uptime redundancy", "raised floor tiles", "mech.data_center_cooling"],
+    searchPhrases: ["data center cooling CRAC CRAH sizing ASHRAE TC 9.9", "hot aisle containment airflow and PUE calculation", "size CRAH units with N+1 redundancy for data hall", "data center raised floor perforated tile airflow at altitude"],
+  },
+  {
+    name: "mechanical.dataCenterCoolingBlock",
+    summary: "Builds a live ASHRAE TC 9.9 / ASHRAE 90.4 data center cooling & PUE calculation sheet block (`mech.data_center_cooling`) for `documents.placeCalcBlock`. Validates thermal envelope, airflow, redundancy, and efficiency options upfront and hands back `{ template, title, options }` ready for `documents.placeCalcBlock(ctx, sheet, block.template, at, { title: block.title, options: block.options })`.",
+    signature: "dataCenterCoolingBlock(spec: DataCenterCoolingBlockSpec): DataCenterCoolingBlock",
+    example: layout(`    const sheet = documents.sheet(ctx, { number: "M-510", name: "DATA CENTER COOLING & PUE SIZING" });
+    const block = mechanical.dataCenterCoolingBlock({
+      mark: "DH-1",
+      hallName: "DH-1 Enterprise Data Hall",
+      itLoadKw: 500,
+      hallAreaSf: 4000,
+      rackCount: 60,
+      supplyAirTemp: units.of("temperature", 72, "degF"),
+      supplyRhPct: 45,
+      containmentType: "hot_aisle_containment",
+      serverDeltaTF: 22,
+      coolingSystemType: "crah_chw",
+      unitSensibleKw: 150,
+      unitAirflowCfm: 25000,
+      redundancyMode: "N+1",
+      chwDeltaTF: 12,
+      coolingKwPerTon: 0.85,
+      targetPue: 1.4,
+    });
+    const blockId = documents.placeCalcBlock(ctx, sheet, block.template, { x: units.mm(25), y: units.mm(20) }, { title: block.title, options: block.options });
+    ctx.report("Data center calc block", { blockId, title: block.title });`, '{ kinds: ["sheet"] }'),
+    topics: ["mechanical", "data center", "crac", "crah", "pue", "ashrae tc 9.9", "calc block", "live block", "sheet", "placeCalcBlock", "mech.data_center_cooling"],
+    searchPhrases: ["place data center cooling calc block on sheet", "CRAC CRAH PUE calculation sheet block"],
   },
   {
     name: "mechanical.ductAcoustics",
@@ -11379,7 +11433,7 @@ const authoredRecipes = defineRecipes([
   {
     name: "Electrical panel and panel schedule",
     task: "electrical",
-    example: layout(`${CIRCUITED}\n    const loads = ctx.read<{ connectedVa: number; perPhase: readonly { phase: string; va: number }[] }>("electrical.loads", { panel: "LP-1", nec_edition: "2023" });\n    ctx.label(\`LP-1: \${Math.round(loads.connectedVa)} VA (\${loads.perPhase.map((p) => \`\${p.phase} \${Math.round(p.va)}\`).join(", ")})\`);`),
+    example: layout(`${CIRCUITED}\n    const loads = ctx.read<{ connectedVa: number; perPhase: readonly { phase: string; va: number }[] }>("electrical.loads", { panel: "LP-1", nec_edition: "2023" });\n    ctx.label(\`LP-1: \${Math.round(loads.connectedVa)} VA (\${loads.perPhase.map((p) => \`\${p.phase} \${Math.round(p.va)}\`).join(", ")})\`);`, PROPOSE_READS),
     summary: "A panelboard, receptacles by code spacing, circuits from a room template, and the panel's loads per phase, in one script.",
     steps: [
       "Read supplyFrom?.text on electrical.loads to identify the source and its protective device. For an enclosed breaker disconnect, set mains to e.g. 225A MCB. Use fuse_rating for a fused disconnect. The disconnect-protection example shows the difference between bus and breaker ratings. A static documents.oneLine diagram uses the breaker_disconnect kind for an enclosed breaker.",
@@ -12053,7 +12107,7 @@ const authoredRecipes = defineRecipes([
     steps: ["Rooms (building.room, or the model's); ctx.propose(\"electrical.receptacles\", { typeId, roomIds, options: { mode: \"dwelling\", edition } }); read proposal.summary (passes or not); ctx.acceptGhosts with the ghosts to keep. Circuiting is a separate step."],
     uses: ["building.room", "ctx.propose", "ctx.acceptGhosts"],
     topics: ["receptacles", "outlets", "receptacle spacing", "nec 210.52", "6 ft rule", "devices by code"],
-    example: layout(`${UNIT}\n${RECEPTACLES}`),
+    example: layout(`${UNIT}\n${RECEPTACLES}`, PROPOSE_READS),
   },
   {
     name: "Room and space schedules",
@@ -12108,7 +12162,7 @@ const authoredRecipes = defineRecipes([
     steps: ["ctx.read(\"electrical.rebalance_plan\", { panel }) returns the moves, before and after VA per phase, and the command (null when nothing helps); ctx.editSteps(plan.command) sends it."],
     uses: ["ctx.read", "ctx.editSteps"],
     topics: ["rebalance", "phase balance", "unbalance", "panel phases"],
-    example: layout(`${CIRCUITED}\n    const plan = ctx.read<{ command: unknown; message: string }>("electrical.rebalance_plan", { panel: "LP-1" });\n    ctx.label(plan.message);\n    if (plan.command) ctx.editSteps(plan.command);`),
+    example: layout(`${CIRCUITED}\n    const plan = ctx.read<{ command: unknown; message: string }>("electrical.rebalance_plan", { panel: "LP-1" });\n    ctx.label(plan.message);\n    if (plan.command) ctx.editSteps(plan.command);`, PROPOSE_READS),
   },
   {
     name: "Room circuit templates",
@@ -12117,7 +12171,7 @@ const authoredRecipes = defineRecipes([
     steps: ["Save the template (save_catalog_entry, type circuit_template) or use the model's; ctx.read(\"electrical.circuit_template_plan\", { template, units: [{ panel, rooms }] }); ctx.editSteps(plan.command). The script names each unit's panel: nothing picks one."],
     uses: ["ctx.edit", "ctx.read", "ctx.editSteps"],
     topics: ["circuit template", "room template", "dwelling units", "circuit apartments"],
-    example: layout(CIRCUITED),
+    example: layout(CIRCUITED, PROPOSE_READS),
   },
   {
     name: "Tag and dimension a plan",

@@ -2990,7 +2990,7 @@ function valuesOf(v: Record<string, string | number | boolean> | undefined): Rec
 
 /** The script machine is missing: said before the agent writes a script, and again by any tool that would run one. */
 async function machineWords(helpers: ScriptToolHelpers, extra: unknown): Promise<string | null> {
-  const ready = await helpers.runner(extra).availability();
+  const ready = await stage("check script runner readiness", () => helpers.runner(extra).availability());
   return ready.ok ? null : `Scripts can't run here: ${ready.reason}. Use the other MutinyBIM tools instead.`;
 }
 

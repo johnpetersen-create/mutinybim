@@ -1,4 +1,4 @@
-import type { PartCategory } from "../parts";
+import { livePartType, type PartCategory } from "../parts";
 import { readonlyElementValues, recordsOfKinds } from "../store";
 import type { BimElement, ElementId, ElementKind, ModelState, ParamValue, PartInstance, PartTypeElement } from "../types";
 import { elementTypeValue } from "../elements/types";
@@ -231,8 +231,9 @@ function recognizeElement(r: Recognizer, el: BimElement, type: PartTypeElement |
 }
 
 /** A stored part type that actually carries a definition object (guards against malformed stored records). */
-function partTypeWithDefinition(el: BimElement | undefined): PartTypeElement | undefined {
-  return el?.kind === "part_type" && typeof el.definition === "object" && el.definition !== null ? el : undefined;
+function partTypeWithDefinition(elements: ModelState["elements"], part: PartInstance): PartTypeElement | undefined {
+  const el = livePartType(elements, part);
+  return el && typeof el.definition === "object" && el.definition !== null ? el : undefined;
 }
 
 /** The part type a part is recognized with, looked up once per type id per record. */
@@ -241,7 +242,7 @@ function typeReader(elements: ModelState["elements"]): (el: BimElement) => PartT
   return (el) => {
     if (el.kind !== "part") return undefined;
     if (seen.has(el.typeId)) return seen.get(el.typeId);
-    const type = partTypeWithDefinition(elements[el.typeId]);
+    const type = partTypeWithDefinition(elements, el);
     seen.set(el.typeId, type);
     return type;
   };
@@ -514,7 +515,7 @@ function coldPass(recognizer: Recognizer, elements: ModelState["elements"]): Col
       const tid = el.typeId;
       if (tid !== lastTypeId) {
         lastTypeId = tid;
-        lastPartType = partTypeWithDefinition(elements[tid]);
+        lastPartType = partTypeWithDefinition(elements, el);
         lastCatPlan = lastPartType ? byCategoryPlan.get(lastPartType.definition.category) : undefined;
       }
       type = lastPartType;
@@ -837,7 +838,7 @@ export function carryClassIndexes(from: ModelState["elements"], to: ModelState["
 export function directClassesOf(registry: Registry, elements: ModelState["elements"], el: BimElement): readonly ClassId[] {
   const r = recognizerFor(registry);
   return recognizeElement(r, el,
-    el.kind === "part" ? partTypeWithDefinition(elements[el.typeId]) : undefined,
+    el.kind === "part" ? partTypeWithDefinition(elements, el) : undefined,
     r.systemClasses.size > 0 ? systemIn(elements, el) : undefined,
     r.paramClasses.size > 0 ? coreTypeIn(elements, el) : undefined);
 }
@@ -846,7 +847,7 @@ export function directClassesOf(registry: Registry, elements: ModelState["elemen
 export function recognizes(cls: ObjectClass, el: BimElement, elements: ModelState["elements"]): boolean {
   const rule = cls.recognize;
   if (!rule) return false;
-  const partType = el.kind === "part" ? partTypeWithDefinition(elements[el.typeId]) : undefined;
+  const partType = el.kind === "part" ? partTypeWithDefinition(elements, el) : undefined;
   const kinds = rule.elementKinds ?? [];
   const categories = rule.partCategories ?? [];
   const kindMatch = kinds.includes(el.kind) && !(el.kind === "part" && categories.length > 0);

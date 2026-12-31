@@ -298,7 +298,7 @@ export default defineScript({
 
 ## cost.auditIntegrity
 
-Compare the model with a pinned price in its original phase or across the whole job. Pricing Integrity Lint flags added, modified, deleted, reclassified, rephased and restaged elements with quantity deltas, optional live cost delta and visualDiff IDs.
+Compare the model with a pinned price in its original phase or across the whole job. Pricing Integrity Lint flags added, modified, deleted, reclassified, rephased and restaged elements with quantity deltas, optional live cost delta and visualDiff IDs. If repriced.costDelta is absent, check repriced.notCompared for missing rates or repriced.notRecorded for an incomplete baseline. See rate-table-pricing.
 
 ```ts
 auditIntegrity(ctx: ScriptContext, baseline: PricingBaseline, options?: AuditPricingIntegrityOptions): PricingIntegrityAudit
@@ -347,7 +347,7 @@ export default defineScript({
 
 ## cost.captureBaseline
 
-Capture an immutable, digest-pinned PricingBaseline from the working model and a PricedTakeoff. Stored outside the Designer of Record's model so later edits trigger Pricing Integrity drift findings.
+Capture an immutable, digest-pinned PricingBaseline from the working model and a PricedTakeoff. Store the full baseline, including unpriced, pricedBy and covered, outside the model. The audit needs all three to compare prices.
 
 ```ts
 captureBaseline(ctx: ScriptContext, priced: PricedTakeoff): PricingBaseline
@@ -3582,6 +3582,21 @@ export default defineScript({
       hasBreakdownTotals: priced.breakdownTotals !== undefined,
       total: priced.total,
     });
+
+    // Remove one rate from a private copy of the table without changing any work.
+    // The smaller subtotal cannot be described as a saving.
+    const code = "03 30 00";
+    if (priced.lines.some(line => line.code === code)) {
+      const baseline = cost.captureBaseline(ctx, priced);
+      const rates = imported.source.rates().filter(rate => rate.classification?.code !== code);
+      const current = { ...imported.source, rates: () => rates };
+      const { repriced } = cost.auditIntegrity(ctx, baseline, { sources: [current], reader: READER });
+      ctx.report("Remove the concrete rate", {
+        code, change: repriced?.costDelta ?? "not given",
+        missing: repriced?.notCompared?.map(row => ({ code: row.code, reason: row.reason })),
+        recorded: baseline.covered !== undefined,
+      });
+    }
   },
 });
 ```

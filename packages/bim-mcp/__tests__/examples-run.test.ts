@@ -3358,6 +3358,10 @@ export default defineScript({
       unmatchedModelKeys: ["23 64 26", "27 05 36", "27 11 16"],
       unusedTableRows: ["row 8 (09 91 00)"],
     });
+    expect(report.find((r) => r.label === "Remove the concrete rate")?.value).toMatchObject({
+      code: "03 30 00", recorded: true, change: "not given",
+      missing: expect.arrayContaining([expect.objectContaining({ code: "03 30 00", reason: "no_price_now" })]),
+    });
     expect(report.find((r) => r.label === "Priced with the table")?.value).toMatchObject({
       coverage: "partial",
       priced: ["03 30 00 qto.volume", "05 12 00 qto.length", "22 30 00 qto.count", "23 74 00 qto.count", "26 24 00 qto.count", "26 25 00 qto.length"],

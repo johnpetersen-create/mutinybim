@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { livePartType } from "../../parts";
 import { elementsOfKind } from "../../store";
 import { submittalCoverage, submittalCoverageRefsText, submittalCoverageStatusText, type SubmittalCoverageEntry } from "../../submittals/coverage";
 import type { FieldProvider, FieldReadContext, FieldReader } from "../../registry/types";
@@ -23,7 +24,7 @@ function coverageByType(elements: Elements): ReadonlyMap<string, SubmittalCovera
   const seen = new Set<string>();
   for (const part of elementsOfKind(elements, "part")) {
     if (part.planned !== undefined || seen.has(part.typeId)) continue;
-    if (elements[part.typeId]?.kind !== "part_type") continue;
+    if (!livePartType(elements, part)) continue;
     seen.add(part.typeId);
     typeIds.push(part.typeId);
   }
