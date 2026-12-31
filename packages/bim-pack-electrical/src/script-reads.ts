@@ -225,8 +225,8 @@ function resolveRules(model: Pick<ModelState, "elements">, nec: (typeof NEC_EDIT
   return { rules: CONNECTED_LOAD_ONLY, edition: null, source: "connected_only", note: null };
 }
 
-const LOADS_INPUT = z.object({ panel: z.string().min(1).max(200), nec_edition: edition, occupancy, method, profile, facts, scenarios: loadScenariosSchema.optional() });
-const CHECK_INPUT = z.object({ panel: z.string().min(1).max(200).optional().describe("Check only this panel (mark, panel name or id) and everything it feeds; absent: the whole model."), nec_edition: edition, occupancy, method, profile, facts });
+const LOADS_INPUT = z.strictObject({ panel: z.string().min(1).max(200), nec_edition: edition, occupancy, method, profile, facts, scenarios: loadScenariosSchema.optional() });
+const CHECK_INPUT = z.strictObject({ panel: z.string().min(1).max(200).optional().describe("Check only this panel (mark, panel name or id) and everything it feeds; absent: the whole model."), nec_edition: edition, occupancy, method, profile, facts });
 const CATALOG_INPUT = z.object({ kind: z.enum(["all", "connection_types", "feeder_types", "templates", "demand_profiles", "load_classes"]).optional() });
 const REBALANCE_INPUT = z.object({ panel: z.string().min(1).max(200), keep_circuits: z.array(z.string().min(1)).max(200).optional(), max_moves: z.number().int().min(1).max(84).optional() });
 const TEMPLATE_INPUT = z.object({

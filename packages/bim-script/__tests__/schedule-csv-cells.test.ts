@@ -8,8 +8,9 @@
  * come from the map or a CSV column, a bare length is refused, a type column
  * is refused, and nothing in the text is run as a formula.
  */
+import { contentDigestOfSync, utf8Bytes } from "@permitzip/bim-authorship";
 import { DEFAULT_SETTINGS, type ModelState, type Revision } from "@permitzip/bim-kernel";
-import { scheduleV1ToV2 } from "@permitzip/bim-kernel/schedules";
+import { scheduleCsvHash, scheduleV1ToV2 } from "@permitzip/bim-kernel/schedules";
 import { SERVER_FEATURES } from "@permitzip/bim-sync";
 import { building, checkScriptOutput, defineScript, documents, equipment, parts, runScript, sliceModel, units, type ScheduleCellEditResult, type ScheduleCsvFillSpec, type ScheduleCsvLine, type ScriptDefinition } from "../src";
 
@@ -325,4 +326,84 @@ it("protects the match writer and prevents duplicate writes through aliases", as
     duplicate: expect.stringMatching(/mapped twice/), mark: "B-1", note: "original",
   });
   expect(result.batches).toEqual([]);
+});
+
+describe("expectedCsvHash digest pinning", () => {
+  it("returns a deterministic sha384 csvHash on the receipt and accepts matching sha384 and sha512 pins", async () => {
+    const expectedSha384 = scheduleCsvHash(CSV);
+    expect(expectedSha384).toMatch(/^sha384:[a-f0-9]{96}$/);
+
+    const unpinned = await stage(model, SPEC);
+    expect(unpinned.error).toBeUndefined();
+    expect(unpinned.done?.csv?.csvHash).toBe(expectedSha384);
+
+    const pinned384 = await stage(model, { ...SPEC, expectedCsvHash: expectedSha384 });
+    expect(pinned384.error).toBeUndefined();
+    expect(pinned384.done?.csv?.csvHash).toBe(expectedSha384);
+    expect(pinned384.done?.edited).toBe(2);
+    expect(values(pinned384.after, "p1")).toMatchObject({ run_length: 2500, note: "checked on site" });
+
+    const expectedSha512 = contentDigestOfSync(utf8Bytes(CSV), "sha512");
+    const pinned512 = await stage(model, { ...SPEC, expectedCsvHash: expectedSha512 });
+    expect(pinned512.error).toBeUndefined();
+    expect(pinned512.done?.csv?.csvHash).toBe(expectedSha384);
+    expect(pinned512.done?.edited).toBe(2);
+  });
+
+  it("refuses any 1-byte, cell, whitespace, line-ending or BOM change with zero staged edits", async () => {
+    const pinned = scheduleCsvHash(CSV);
+    const variants: readonly [string, string][] = [
+      ["cell value change", CSV.replace("2.5", "2.6")],
+      ["trailing space", `${CSV} `],
+      ["line ending change", CSV.replace(/\r\n/g, "\n")],
+      ["leading BOM", `\uFEFF${CSV}`],
+      ["swapped headings", "WrongHeading,Other\nX,1\n"],
+    ];
+    for (const [label, altered] of variants) {
+      const actual = scheduleCsvHash(altered);
+      const res = await stage(model, { ...SPEC, csv: altered, expectedCsvHash: pinned });
+      expect(res.error).toBeDefined();
+      expect(res.error).toContain(pinned);
+      expect(res.error).toContain(actual);
+      expect(res.done).toBeUndefined();
+      expect(res.after).toBeUndefined();
+      // Confirm via a script that catches the refusal that zero edits were staged.
+      const script = defineScript({
+        kind: "layout", reads: { kinds: ["part", "part_type", "view"] }, parameters: {},
+        run(ctx) {
+          try {
+            documents.editScheduleCells(ctx, "sched", { ...SPEC, csv: altered, expectedCsvHash: pinned });
+            ctx.report(label, "accepted");
+          } catch (error) {
+            ctx.report(label, error instanceof Error ? error.message : String(error));
+          }
+        },
+      });
+      const out = await execute(model, script);
+      if (out.kind !== "edits") throw new Error("Expected edits result");
+      expect(out.batches).toEqual([]);
+      expect(out.report?.[0]?.value).toContain(pinned);
+    }
+  });
+
+  it("refuses malformed, bare, uppercase, or forbidden-algorithm expectedCsvHash values before staging edits", async () => {
+    const sha256Pin = contentDigestOfSync(utf8Bytes(CSV), "sha256");
+    const sha384Pin = scheduleCsvHash(CSV);
+    const badPins: readonly [string, unknown, RegExp][] = [
+      ["empty string", "", /sha384:<96 hex> or sha512:<128 hex>/],
+      ["bare hex without prefix", sha384Pin.slice("sha384:".length), /sha384:<96 hex> or sha512:<128 hex>/],
+      ["uppercase hex", sha384Pin.toUpperCase(), /sha384:<96 hex> or sha512:<128 hex>/],
+      ["truncated sha384", sha384Pin.slice(0, -2), /sha384:<96 hex> or sha512:<128 hex>/],
+      ["md5 prefix", `md5:${"a".repeat(32)}`, /sha384:<96 hex> or sha512:<128 hex>/],
+      ["sha1 prefix", `sha1:${"a".repeat(40)}`, /sha384:<96 hex> or sha512:<128 hex>/],
+      ["sha256 pin", sha256Pin, /sha256 is not accepted/],
+      ["non-string", 12345, /sha384:<96 hex> or sha512:<128 hex>/],
+    ];
+    for (const [, pin, pattern] of badPins) {
+      const res = await stage(model, { ...SPEC, expectedCsvHash: pin as string });
+      expect(res.error).toMatch(pattern);
+      expect(res.done).toBeUndefined();
+      expect(res.after).toBeUndefined();
+    }
+  });
 });

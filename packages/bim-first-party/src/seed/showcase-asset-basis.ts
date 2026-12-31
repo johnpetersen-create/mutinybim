@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
-  assetDatumCommands, generateAssetBasis, planAssetEnvelopes, planAssetMembers, planAssetRegeneration,
+  assetDatumCommands, generateAssetBasis, planAssetEnvelopes, planAssetEnvelopeWalls, planAssetMembers, planAssetRegeneration,
   type AssetDesignBasis, type Command, type ModelState,
 } from "@permitzip/bim-kernel";
 import { assetCoverSpec } from "@permitzip/bim-pack-architecture";
@@ -42,6 +42,16 @@ export function showcaseAssetBasisPlate(model: ModelState, run: (m: ModelState, 
           { id: "north", outline: [{ x: "xm", y: "ym" }, { x: "x1", y: "ym" }, { x: "x1", y: "y1" }, { x: "xm", y: "y1" }], grade: { axis: "y", toward: "negative", rise: 0.15 } },
         ] },
     ],
+    // Perimeter walls along the west shed cover (south sloped edge + west-south floor edge) and east gable south eave,
+    // keeping the north elevation face along Y1 clear so the regenerated graded member stays unobstructed on G-057.
+    envelopeWalls: [
+      { id: "west-shell", label: "West bay south wall", envelope: "cover", edges: [0], thickness: 0.2,
+        base: { envelope: "floor" }, top: { cover: "cover" }, reference },
+      { id: "west-eave", label: "West bay eave wall", envelope: "floor", edges: [5], thickness: 0.2,
+        top: { cover: "cover" }, reference },
+      { id: "east-shell", label: "East bay south wall", envelope: "east-gable", edges: [0], thickness: 0.2,
+        base: { envelope: "floor" }, top: { cover: "east-gable" }, reference },
+    ],
     members: [
       ...source.members.map((member) => ({ ...member, reference, section: { width: 0.16, depth: 0.22 } })),
       { id: "leg", label: "Held leg", a: { x: "x0", y: "y1", height: 0 }, b: { x: "x0", y: "y1", height: 2.88 },
@@ -52,7 +62,8 @@ export function showcaseAssetBasisPlate(model: ModelState, run: (m: ModelState, 
   const levelId = "L1", groupId = "group-g057-hall";
   const { bodies } = planAssetMembers(model, before, levelId);
   const covers = planAssetEnvelopes(model, before, levelId, assetCoverSpec).commands;
-  const placed = run(model, [...assetDatumCommands(before, levelId), ...bodies, ...covers]);
+  const walls = planAssetEnvelopeWalls(model, before, levelId).commands;
+  const placed = run(model, [...assetDatumCommands(before, levelId), ...bodies, ...covers, ...walls]);
   const regraded = { ...hall, revision: "regraded",
     members: hall.members.map((m) => m.id === "axis" ? { ...m, b: { ...m.b, height: 3.05 } } : m) };
   const after = generateAssetBasis(regraded);
@@ -69,7 +80,7 @@ export function showcaseAssetBasisPlate(model: ModelState, run: (m: ModelState, 
   return run(placed, [
     ...revision.commands,
     { type: "create_group", groupId, name: "G-057 Growing hall", defaultVisibility: "hide" },
-    { type: "assign_elements_to_group", groupId, ids: [...bodies.map((b) => b.partId), ...before.grids.map((g) => g.id), ...covers.map((c) => c.elementId)] },
+    { type: "assign_elements_to_group", groupId, ids: [...bodies.map((b) => b.partId), ...before.grids.map((g) => g.id), ...covers.map((c) => c.elementId), ...walls.map((w) => w.elementId)] },
     { type: "create_view", viewId, name: "Growing hall after regeneration", viewType: "elevation",
       crop: { min: { x: 0, y: -500 }, max: { x: member.runMm + 2000, y: 4500 } },
       props: { scale: 25, discipline: "architecture", groupDisplay: { [groupId]: "show" },
@@ -88,8 +99,8 @@ export function showcaseAssetBasisPlate(model: ModelState, run: (m: ModelState, 
         { runs: [{ text: "The transfer depot remains reference-only. The growing hall uses two specified rectangular profiles." }] },
         { runs: [{ text: "REGENERATE IN PLACE", bold: true }] },
         { runs: [{ text: `Growing hall · The far end now sits at ${member.b.z} mm. The member rises ${member.riseMm} mm. Rebuilt members: ${revision.regenerated.length}. Held legs: ${revision.retained.length}. Both keep their original IDs.` }] },
-        { runs: [{ text: "FLOOR AND ROOF FROM GRID STATIONS", bold: true }] },
-        { runs: [{ text: `A floor stepped around the northwest bay (top ${floorCut.topMm} mm). A shed roof over the west bay rises 5% to the east. The east bay has a gable of two declared roof planes that meet at a ridge on YM. At the X1 section the ridge underside is ${ridge.bottomMm} mm and its top ${ridge.topMm} mm. ${covers.length} native elements in all. The elevation cuts the floor only east of XM, where the notch ends.` }] },
+        { runs: [{ text: "FLOOR, ROOF AND WALLS FROM GRID STATIONS", bold: true }] },
+        { runs: [{ text: `A floor stepped around the northwest bay (top ${floorCut.topMm} mm). A shed roof over the west bay rises 5% to the east. The east bay has a gable of two declared roof planes that meet at a ridge on YM. At the X1 section the ridge underside is ${ridge.bottomMm} mm and its top ${ridge.topMm} mm. ${covers.length} native floor and roof elements and ${walls.length} perimeter envelope walls tied to the cover undersides.` }] },
         { runs: [{ text: "Run the asset-generation script example to regrade a saved member or try moving a locked leg. These studies do not check member strength." }] },
       ],
     },

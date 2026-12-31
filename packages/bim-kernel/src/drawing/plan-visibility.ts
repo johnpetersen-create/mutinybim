@@ -161,7 +161,7 @@ export function explainPlanVisibility(model: ModelState, viewId: string): PlanVi
       code: "other_discipline_drawn",
       severity: "setting",
       message: `${foreign.length} element${foreign.length === 1 ? "" : "s"} of other disciplines (${names}) print as halftone reference. A plan keeps another discipline's equipment on purpose, and leaves out only its runs.`,
-      fix: "Hide those categories in the view (hiddenCategories) or hide single elements (hiddenElementIds).",
+      fix: "Hide those categories in the view (hiddenCategories; `hide` in a script) or hide single elements (hiddenElementIds; `hideElements` in a script).",
     });
   }
   // Only what the setting would bring back: not framing off the crop, or hidden by a group or phase as well.

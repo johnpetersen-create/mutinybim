@@ -8,7 +8,7 @@
  */
 import { DEFAULT_SETTINGS, type BimElement, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { PROTOCOL_FEATURES } from "@permitzip/bim-sync";
-import { defineScript, documents, equipment, kitDeclarations, parts, runScript, searchReference, sliceModel, units, type InstallSequence, type InstallSheetResult } from "../src";
+import { defineScript, documents, equipment, kitDeclarations, parts, routes, runScript, schedule, searchReference, sliceModel, units, type InstallSequence, type InstallSequenceProposal, type InstallSheetResult } from "../src";
 
 const FEATURES = Object.values(PROTOCOL_FEATURES);
 type Ctx = Parameters<Parameters<typeof defineScript>[0]["run"]>[0];
@@ -153,8 +153,94 @@ describe("install sheets in the kit (#2288)", () => {
 
   it("is in the reference and the declarations", () => {
     const decl = kitDeclarations();
+    expect(decl).toContain("proposeInstallSequence(ctx: ScriptContext, spec: ProposeInstallSequenceSpec): InstallSequenceProposal");
     expect(decl).toContain("installSequence(ctx: ScriptContext, spec: InstallSequenceSpec): InstallSequence");
     expect(decl).toContain("installSheet(ctx: ScriptContext, spec: InstallSheetSpec): InstallSheetResult");
+    expect(decl).toContain("spoolInstallSequence(ctx: ScriptContext, spec: SpoolInstallSequenceSpec): InstallSequenceInput");
     expect(searchReference("install sheet steps assembly").map((h) => h.name)).toEqual(expect.arrayContaining(["documents.installSheet"]));
+    expect(searchReference("propose install order connections").map((h) => h.name)).toEqual(expect.arrayContaining(["documents.proposeInstallSequence"]));
+  });
+
+  it("proposes a deterministic connection-based order and links #2286 inspection checkpoints live", async () => {
+    let proposal: InstallSequenceProposal | undefined;
+    let read: InstallSequence | undefined;
+    const out = await run((ctx) => {
+      const box = (name: string, type: string, category: "mechanical_equipment" | "generic", l: number) => {
+        const p = parts.part(name, { category, type });
+        p.box({ length: units.mm(l), width: units.mm(l), height: units.mm(400) });
+        return p;
+      };
+      const unitBuilder = box("Rooftop unit", "6 ton", "mechanical_equipment", 1800);
+      unitBuilder.connector("bottom", { id: "supply", label: "Supply", domain: "duct", systemKind: "supply_air", shape: "rect", width: units.in(20), height: units.in(10), flowDirection: "out" });
+      ctx.edit({
+        type: "save_part_types",
+        types: [
+          { typeId: "t.curb", definition: box("Roof curb", "14 in", "generic", 2000).build() },
+          { typeId: "t.unit", definition: unitBuilder.build() },
+        ],
+      });
+      const curb = equipment.place(ctx, { level: "L1", type: "t.curb", at: { x: units.mm(0), y: units.mm(0) }, mark: "RC-1" });
+      const unit = equipment.place(ctx, { level: "L1", type: "t.unit", at: { x: units.mm(0), y: units.mm(0) }, height: units.mm(400), mark: "RTU-1" });
+      const sa = routes.along(ctx, {
+        id: "sa", level: "L1", domain: "duct", size: routes.rect(units.in(20), units.in(10)), height: units.mm(0),
+        system: { id: "sys-sa", kind: "supply_air", name: "Supply" },
+        from: unit.connector("supply"), points: [{ x: units.mm(2500), y: units.mm(0) }],
+      });
+      const members = [curb.id, unit.id, sa.segment(1)];
+      proposal = documents.proposeInstallSequence(ctx, { assembly: "RTU-1", members });
+
+      const chkId = documents.checklistSchedule(ctx, {
+        name: "RTU-1 checklist",
+        filter: { classes: ["mep.mechanical_equipment"] },
+        items: ["Level verified", "Joints sealed"],
+      });
+      schedule.setInstallStatus(ctx, [curb.id], { status: "installed", on: "2026-12-01", by: "Crew A" });
+      schedule.setInstallStatus(ctx, [curb.id], { status: "inspected", on: "2026-12-02", by: "QA" });
+
+      read = documents.installSequence(ctx, {
+        assembly: "RTU-1",
+        members,
+        steps: [
+          { title: "Set curb", elements: [curb.id], checkpoint: { label: "Curb sign-off" } },
+          { title: "Set unit & connect", elements: [unit.id, sa.segment(1)], checkpoint: { checklistViewId: chkId } },
+        ],
+      });
+    });
+
+    expect(out.kind).toBe("edits");
+    expect(proposal!.reviewRequired).toBe(true);
+    expect(proposal!.disconnected).toEqual([expect.any(String)]);
+    expect(proposal!.steps.length).toBeGreaterThanOrEqual(2);
+    expect(read!.steps[0]!.checkpoint!.status).toBe("inspected");
+    expect(read!.steps[1]!.checkpoint!.status).toBe("open");
+    expect(read!.steps[1]!.checkpoint!.checks).toEqual(["LEVEL VERIFIED", "JOINTS SEALED"]);
+  });
+
+  it("reuses #2288 staged graphics in documents.spoolSheets (stagedContext) and documents.spoolInstallSequence", async () => {
+    let sheet: InstallSheetResult | undefined;
+    const out = await run((ctx) => {
+      const pipe = routes.along(ctx, {
+        id: "chws", level: "L1", domain: "pipe", size: routes.pipe(units.in(4), "steel"), height: units.ft(10),
+        system: { id: "sys-chws", kind: "chilled_water_supply", name: "CHWS" },
+        points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(10), y: units.ft(0) }, { x: units.ft(10), y: units.ft(8) }],
+      });
+      const proposed = routes.proposeSpools(ctx, [pipe.segment(1), pipe.segment(2)], { maxLength: units.ft(12) });
+      const nums = routes.makeSpools(ctx, proposed.spools);
+      expect(nums.length).toBeGreaterThanOrEqual(2);
+      documents.spoolSheets(ctx, { spools: nums, firstSheet: "M-610", stagedContext: true });
+      const seq = documents.spoolInstallSequence(ctx, { assembly: "CHWS Mains", spools: nums });
+      sheet = documents.installSheet(ctx, { ...seq, number: "M-620" });
+    });
+
+    expect(out.kind).toBe("edits");
+    const cmds = (out.kind === "edits" ? out.batches.flatMap((b) => b.commands) : []) as unknown as { type: string; viewId?: string; props?: { halftoneElementIds?: string[]; hatchedElementIds?: string[] } }[];
+    const spoolViews = cmds.filter((c) => c.type === "set_view_properties" && c.viewId?.includes("spool-iso"));
+    expect(spoolViews.length).toBeGreaterThanOrEqual(2);
+    // Spool sheet 1 hatches its own elements; spool sheet 2 greys spool 1 and hatches spool 2.
+    expect(spoolViews[0]!.props?.hatchedElementIds?.length).toBeGreaterThan(0);
+    expect(spoolViews[1]!.props?.halftoneElementIds?.length).toBeGreaterThan(0);
+    expect(spoolViews[1]!.props?.hatchedElementIds?.length).toBeGreaterThan(0);
+    expect(sheet!.sequence.complete).toBe(true);
+    expect(sheet!.viewIds.length).toBeGreaterThanOrEqual(2);
   });
 });

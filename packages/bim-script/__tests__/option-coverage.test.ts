@@ -104,3 +104,14 @@ it("names raceway pricing and inventory typos before reading the model", () => {
   kit.electrical.compareRacewayCosts(script, spec);
   expect(read).toHaveBeenCalledWith("electrical.raceway_cost", spec);
 });
+
+it("refuses misspelled submittal page pin options before reading the model", () => {
+  const script = ctx as unknown as kit.ScriptContext;
+  const badPage = { page: 1, digset: "sha384:" + "1".repeat(96) } as unknown as kit.SubmittalPagePin;
+  expect(() => kit.documents.submittalLineReview(script, { submittalId: "SUB-1", lines: [{ id: "1", typeId: "T-1" }], pages: [badPage] })).toThrow(/"digset".*"digest"/);
+  expect(() => kit.documents.compareSubmittalRevisions(script, {
+    reviewDate: "2027-02-01",
+    previous: { submittalId: "SUB-1", revision: "0", lines: [{ id: "1", typeId: "T-1" }] },
+    current: { submittalId: "SUB-1", revision: "1", lines: [{ id: "1", typeId: "T-1" }], pages: [badPage] },
+  })).toThrow(/"digset".*"digest"/);
+});

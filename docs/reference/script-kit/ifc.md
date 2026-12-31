@@ -18,6 +18,8 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`ifc.flex`](#ifcflex): A flex duct's centreline, as an IFC round trip keeps it: `points` (its start, every sample along its curve, its end; mm, z from its level), `diameterMm`, `lengthMm` along the curve, the file's `ifcGlobalId` (null: drawn here) and `joined.start` / `joined.end` (the element and port each end joins, null when open).
 - [`ifc.profileRun`](#ifcprofilerun): Read a native tray or busway straight after IFC import.
 - [`ifc.importChecks`](#ifcimportchecks): Whether an element brought in from an IFC file kept what the file says of it.
+- [`ifc.previewPlacementRepair`](#ifcpreviewplacementrepair): Preview restoring a raised or lowered base on one plain imported wall (`field: "wall_base"`) or the top face of one plain horizontal imported slab (`field: "slab_top"`), within the 1,000 mm (1 m) review cap.
+- [`ifc.applyPlacementRepair`](#ifcapplyplacementrepair): Stage the single native `set_element_placement` edit from a `"proposed"` `ifc.previewPlacementRepair` result on the active/proposal branch through normal approval and undo.
 - [`ifc.roomBody`](#ifcroombody): A room's floor offset from its level and its height (`{ roomId, floorOffsetMm, heightMm }`, mm): the body an IFC export sweeps its IfcSpace to.
 - [`ifc.imports`](#ifcimports): The IFC files this model was imported from, one entry per import: the linked model's `label` and `referenceId`, the file's `digest` (sha384) and `schema`, `placement` (where the link sat: `dx`, `dy`, `dz` in mm and `rotationDeg`; null when it wasn't moved), `storeys` with the level each one went on and its `state` ("here", "gone", "not read" without `reads.levels`, or "not known"; the whole list is null when the import had too much to keep it), and `objects`, how many imported objects are still in the model (null unless the script reads the whole model). `objects` counts by the import's key, so two imports of one file under the same key report the same objects.
 - [`ifc.convertLinkedParts`](#ifcconvertlinkedparts): 1-for-1 linked IFC to native part converter: reads architectural fixtures and equipment (plumbing fixtures, lighting fixtures, receptacles, switches, panelboards, mechanical units) from linked IFC models and places matching native parts at the exact linked IFC coordinates, elevation, and rotation.
@@ -741,15 +743,15 @@ export default defineScript({
 
 ## ifc.importChecks
 
-Whether an element brought in from an IFC file kept what the file says of it. Pass what the file states (`{ entity, storeyId, systemId, slabBottomMm, slabThicknessMm }`; leave out anything it doesn't say unambiguously). Returns `{ elementId, ifcGlobalId, checks }`, each check `{ field, label, status, file, landed, sourceField }` with status `preserved`, `changed`, `unread` or `not_carried`. Class is checked against the landed class's registered IFC entity; storey only against a level made from that storey (a level matched by name or height carries none); system for a pipe or duct run or fitting; bottom and thickness for a flat slab. Compares one record, not a whole file. Read the level (`levels: true`) and a run's system.
+Whether an element brought in from an IFC file kept what the file says of it. Pass what the file states (`{ entity, storeyId, storeyName, systemId, slabBottomMm, slabThicknessMm }`; leave out anything it doesn't say unambiguously). Returns `{ elementId, ifcGlobalId, checks }`, each check `{ field, label, status, file, landed, sourceField }` with status `preserved`, `changed`, `unread` or `not_carried`. Class is checked against the landed class's registered IFC entity; storey against a level made from that storey (`source`) or explicitly tied to that storey by name (`linkedStoreys` — never guessing when ambiguous or unlinked); system for a pipe or duct run or fitting; bottom and thickness for a flat slab. Compares one record, not a whole file. Read the level (`levels: true`) and a run's system.
 
 ```ts
 importChecks(ctx: ScriptContext, elementId: string, file: IfcImportFileReads): IfcImportChecksRead
 ```
 
-Topics: ifc, import, import report, receipt, fidelity, class, storey, system, slab, IfcBuildingStorey, IfcDistributionSystem, round trip
+Topics: ifc, import, import report, receipt, fidelity, class, storey, storey check, linkedStoreys, system, slab, IfcBuildingStorey, IfcDistributionSystem, round trip
 
-Search phrases: did the import keep the IFC class, check the storey of an imported object, is the imported duct still in its system, import report object checks, slab bottom after IFC import
+Search phrases: did the import keep the IFC class, check the storey of an imported object, ifc storey check, storey check for level tied by name, is the imported duct still in its system, import report object checks, slab bottom after IFC import
 
 <details><summary>Example script</summary>
 
@@ -814,6 +816,178 @@ export default defineScript({
     ctx.report("Not kept as the file says", results.flatMap((r) => r.checks
       .filter((c) => c.status === "changed" || c.status === "not_carried")
       .map((c) => ({ element: r.elementId, field: c.field, status: c.status, file: c.file, landed: c.landed }))));
+  },
+});
+```
+
+</details>
+
+## ifc.previewPlacementRepair
+
+Preview restoring a raised or lowered base on one plain imported wall (`field: "wall_base"`) or the top face of one plain horizontal imported slab (`field: "slab_top"`), within the 1,000 mm (1 m) review cap. Fails closed with `status: "not_offered"` and a plain-word `reason` when the element was not imported from IFC, is locked, has hosted openings or mounted/standing parts, wall cuts/recesses, sloped/stepped profiles, slab holes/slopes/edge thickenings, surface bindings, unknown source units (`unitsKnown: false`), or requires a shift over 1,000 mm. Read-only: makes no edits, and captures the branch revision and element fingerprint (`basis`) so `ifc.applyPlacementRepair` refuses if the branch moves or the element changes. Needs `reads.levels: true` and `reads.kinds` including `"opening"`, `"part"` (and `"wall"` for `slab_top`).
+
+```ts
+previewPlacementRepair(ctx: ScriptContext, spec: IfcPlacementRepairSpec): IfcPlacementRepairPreview
+```
+
+Topics: ifc, import, placement repair, wall base, restore wall base, slab top, restore slab top, preview, wall_base, slab_top, 1 m cap, set_element_placement, proposal branch
+
+Search phrases: ifc placement repair, preview restoring wall base, restore wall base after IFC import, preview restoring slab top, restore slab top after IFC import, fix imported wall height, fix imported slab elevation
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Run with npm run example -- ifc-import-placement-repair --showcase
+ *
+ * Previews and applies a reviewed placement repair for an imported flat slab
+ * whose top landed 300 mm below Level 1 on Showcase sheet G-934 (F-CHK-2),
+ * while demonstrating fail-closed refusals (already at level, unknown source
+ * units, or a native element not imported from IFC).
+ *
+ * `ifc.previewPlacementRepair(ctx, { elementId, field })` checks every safety
+ * guard (imported from IFC, plain straight wall or plain flat slab, no hosted
+ * openings/parts, no cuts/holes, known units, within the 1,000 mm / 1 m cap)
+ * and captures the branch revision and element fingerprint.
+ * `ifc.applyPlacementRepair(ctx, preview)` verifies the preview is still fresh
+ * and stages one native `set_element_placement` edit on the active/proposal
+ * branch through normal approval and undo. Main and the linked IFC stay
+ * untouched.
+ */
+import { defineScript, ifc } from "@permitzip/bim-script";
+
+const SUNKEN_SLAB = "imp.showcase-ifc-checks.0cHeCkSuNkEnSlAb0dQX34";
+const LEVEL_SLAB = "imp.showcase-ifc-checks.0cHeCkFlOoRsLaB0dQX3x3";
+const DRAWN_WALL = "w-l1-core";
+
+export default defineScript({
+  kind: "layout",
+  reads: {
+    levels: true,
+    kinds: ["wall", "slab", "opening", "part"],
+  },
+  parameters: {},
+  run(ctx) {
+    if (!ctx.model.find(SUNKEN_SLAB)) {
+      ctx.report("No G-934 sunken slab", "This model has no G-934 import check slab. Run with --showcase.");
+      return;
+    }
+
+    // 1. Preview restoring the sunken slab top (-300 mm -> 0 mm on Level 1).
+    const preview = ifc.previewPlacementRepair(ctx, { elementId: SUNKEN_SLAB, field: "slab_top" });
+    ctx.report("Preview: sunken slab top", preview);
+
+    // 2. Fail-closed refusal controls: already at target, unknown source units, and drawn element.
+    const refusals: Record<string, unknown> = {
+      unknownUnits: ifc.previewPlacementRepair(ctx, { elementId: SUNKEN_SLAB, field: "slab_top", unitsKnown: false }),
+    };
+    if (ctx.model.find(LEVEL_SLAB)) {
+      refusals.alreadyAtLevel = ifc.previewPlacementRepair(ctx, { elementId: LEVEL_SLAB, field: "slab_top" });
+    }
+    if (ctx.model.find(DRAWN_WALL)) {
+      refusals.notImported = ifc.previewPlacementRepair(ctx, { elementId: DRAWN_WALL, field: "wall_base" });
+    }
+    ctx.report("Refusals (not_offered)", refusals);
+
+    // 3. Stage the single native placement edit when proposed.
+    if (preview.status === "proposed") {
+      const applied = ifc.applyPlacementRepair(ctx, preview);
+      ctx.report("Applied repair", applied);
+      ctx.report("Post-repair check", ifc.importChecks(ctx, SUNKEN_SLAB, {
+        entity: "IfcSlab",
+        slabBottomMm: -200,
+        slabThicknessMm: 200,
+      }));
+      ctx.note({ publicNote: "Restored imported slab F-CHK-2 top to Level 1 after reviewing the placement repair preview." });
+      ctx.label("Restore imported slab F-CHK-2 top to Level 1");
+    }
+  },
+});
+```
+
+</details>
+
+## ifc.applyPlacementRepair
+
+Stage the single native `set_element_placement` edit from a `"proposed"` `ifc.previewPlacementRepair` result on the active/proposal branch through normal approval and undo. Verifies the preview's branch id, base revision, element fingerprint, and plain-element safety guards before editing; refuses with a plain-word error requiring a fresh review if the preview was `not_offered`, if the branch moved, or if the element changed since preview. Main and the linked IFC file stay untouched.
+
+```ts
+applyPlacementRepair(ctx: ScriptContext, preview: IfcPlacementRepairPreview): IfcPlacementRepairApplied
+```
+
+Topics: ifc, import, placement repair, wall base, restore wall base, slab top, restore slab top, apply, proposal branch, set_element_placement, undo
+
+Search phrases: apply ifc placement repair, apply wall base repair, apply slab top repair, restore wall base on proposal branch, restore slab top on proposal branch
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Run with npm run example -- ifc-import-placement-repair --showcase
+ *
+ * Previews and applies a reviewed placement repair for an imported flat slab
+ * whose top landed 300 mm below Level 1 on Showcase sheet G-934 (F-CHK-2),
+ * while demonstrating fail-closed refusals (already at level, unknown source
+ * units, or a native element not imported from IFC).
+ *
+ * `ifc.previewPlacementRepair(ctx, { elementId, field })` checks every safety
+ * guard (imported from IFC, plain straight wall or plain flat slab, no hosted
+ * openings/parts, no cuts/holes, known units, within the 1,000 mm / 1 m cap)
+ * and captures the branch revision and element fingerprint.
+ * `ifc.applyPlacementRepair(ctx, preview)` verifies the preview is still fresh
+ * and stages one native `set_element_placement` edit on the active/proposal
+ * branch through normal approval and undo. Main and the linked IFC stay
+ * untouched.
+ */
+import { defineScript, ifc } from "@permitzip/bim-script";
+
+const SUNKEN_SLAB = "imp.showcase-ifc-checks.0cHeCkSuNkEnSlAb0dQX34";
+const LEVEL_SLAB = "imp.showcase-ifc-checks.0cHeCkFlOoRsLaB0dQX3x3";
+const DRAWN_WALL = "w-l1-core";
+
+export default defineScript({
+  kind: "layout",
+  reads: {
+    levels: true,
+    kinds: ["wall", "slab", "opening", "part"],
+  },
+  parameters: {},
+  run(ctx) {
+    if (!ctx.model.find(SUNKEN_SLAB)) {
+      ctx.report("No G-934 sunken slab", "This model has no G-934 import check slab. Run with --showcase.");
+      return;
+    }
+
+    // 1. Preview restoring the sunken slab top (-300 mm -> 0 mm on Level 1).
+    const preview = ifc.previewPlacementRepair(ctx, { elementId: SUNKEN_SLAB, field: "slab_top" });
+    ctx.report("Preview: sunken slab top", preview);
+
+    // 2. Fail-closed refusal controls: already at target, unknown source units, and drawn element.
+    const refusals: Record<string, unknown> = {
+      unknownUnits: ifc.previewPlacementRepair(ctx, { elementId: SUNKEN_SLAB, field: "slab_top", unitsKnown: false }),
+    };
+    if (ctx.model.find(LEVEL_SLAB)) {
+      refusals.alreadyAtLevel = ifc.previewPlacementRepair(ctx, { elementId: LEVEL_SLAB, field: "slab_top" });
+    }
+    if (ctx.model.find(DRAWN_WALL)) {
+      refusals.notImported = ifc.previewPlacementRepair(ctx, { elementId: DRAWN_WALL, field: "wall_base" });
+    }
+    ctx.report("Refusals (not_offered)", refusals);
+
+    // 3. Stage the single native placement edit when proposed.
+    if (preview.status === "proposed") {
+      const applied = ifc.applyPlacementRepair(ctx, preview);
+      ctx.report("Applied repair", applied);
+      ctx.report("Post-repair check", ifc.importChecks(ctx, SUNKEN_SLAB, {
+        entity: "IfcSlab",
+        slabBottomMm: -200,
+        slabThicknessMm: 200,
+      }));
+      ctx.note({ publicNote: "Restored imported slab F-CHK-2 top to Level 1 after reviewing the placement repair preview." });
+      ctx.label("Restore imported slab F-CHK-2 top to Level 1");
+    }
   },
 });
 ```

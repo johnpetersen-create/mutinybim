@@ -2153,6 +2153,7 @@ describe("createShowcaseDemoModel", () => {
       "P-151",
       "P-153",
       "P-155",
+      "P-157",
       "P-160",
       "P-164",
       "P-501",
@@ -2369,6 +2370,12 @@ describe("createShowcaseDemoModel", () => {
             values: expect.objectContaining({ "architecture.roof_form": "shed", "architecture.slope_rise": 0.15, "architecture.slope_direction_deg": direction, "architecture.base_offset_mm": 3400 }) });
         }
         expect(model.elements["propagation-hall-envelope-east-gable"]).toBeUndefined();
+        // Perimeter envelope walls follow the west shed slope and east gable eave natively.
+        const westSloped = model.elements["propagation-hall-wall-west-shell-edge-0"];
+        expect(westSloped).toMatchObject({ kind: "wall", thickness: 200 });
+        if (westSloped?.kind === "wall") expect(westSloped.bodyProfile).toEqual([{ atMm: 0, baseMm: 100, topMm: 3400 }, { atMm: 6000, baseMm: 100, topMm: 3700 }]);
+        expect(model.elements["propagation-hall-wall-west-eave-edge-5"]).toMatchObject({ kind: "wall", thickness: 200, height: 3300 });
+        expect(model.elements["propagation-hall-wall-east-shell-edge-0"]).toMatchObject({ kind: "wall", thickness: 200, height: 3300 });
         // The revised line rises 50 mm over 12 m, or 2 mm over 480 mm on paper.
         // A bounds box, the original descending grade or a text-only sheet all fail.
         expect(scene.primitives.some((p) => p.kind === "line" && Math.abs(Math.abs(p.b.x - p.a.x) - 480) < 0.01 &&
@@ -3145,6 +3152,9 @@ describe("createShowcaseDemoModel", () => {
         // One short synthetic drain, one branch and one note: a sparse sheet on purpose.
         expect(scene.textBlocks?.some((block) => block.itemId === "note-p153-unequal")).toBe(true);
         expect(sheetProof(model, sh.id).findings).toEqual([]);
+      } else if (sh.number === "P-157") {
+        // Two plans of one room and their note: a sparse sheet on purpose.
+        expect(scene.textBlocks?.some((block) => block.itemId === "note-p157-hide-categories")).toBe(true);
       } else if (sh.number === "P-164") {
         // Three drains, a section and a note: a sparse sheet on purpose.
         expect(scene.textBlocks?.some((block) => block.itemId === "note-p164-cross-level")).toBe(true);
@@ -3717,10 +3727,10 @@ describe("createShowcaseDemoModel", () => {
         expect(plain).toContain("REGENERATE IN PLACE");
         expect(plain).toContain(drawingCaps("3050 mm"));
         expect(plain).toContain(drawingCaps("Rebuilt members: 1. Held legs: 1."));
-        expect(plain).toContain(drawingCaps("FLOOR AND ROOF FROM GRID STATIONS"));
+        expect(plain).toContain(drawingCaps("FLOOR, ROOF AND WALLS FROM GRID STATIONS"));
         // 5 m at 15% lifts the gable's ridge underside from 3400 to 4150 mm.
         expect(plain).toContain(drawingCaps("the ridge underside is 4150 mm and its top 4350 mm"));
-        expect(plain).toContain(drawingCaps("4 native elements in all"));
+        expect(plain).toContain(drawingCaps("4 native floor and roof elements and 3 perimeter envelope walls"));
       }
       if (sh.number === "G-025") {
         expect(scene.textBlocks?.length ?? 0).toBeGreaterThanOrEqual(1);

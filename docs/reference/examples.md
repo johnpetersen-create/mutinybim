@@ -4,6 +4,91 @@
 
 Copy and adapt a script to build, export or check a model.
 
+## Mount a device on a wall's end and on a joined outer corner
+
+Builds an L-corner of two 150 mm walls, places a switch on the free end face (side: "end") and a sensor on the outer corner stretch past the wall's centreline end (along: -40 mm), lengthens the wall to show the wall-end switch follows automatically, and confirms building.hostReview treats both as sound.
+
+Run it: `npm run example -- wall-end-and-corner`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/wall-end-and-corner.ts`](../../packages/bim-script/examples/wall-end-and-corner.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Mount a device on a wall's narrow end face (`side: "end"` / `"start"`) and on
+ * the outer face stretch past a joined corner (`along < 0` or `> length`).
+ * Run with: npm run example -- wall-end-and-corner
+ */
+import { building, defineScript, equipment, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    const { mm, m } = units;
+    ctx.note({ publicNote: "Place a device on a wall's free end and another on the outer face past a joined corner, then lengthen the wall." });
+    const level = building.level(ctx, { name: "Wall end level", elevation: m(0) });
+    // Two 150 mm walls joining at an L-corner at (0, 0). The outer (right, side -1)
+    // face of the east-running wall extends to -75 mm past its centreline start.
+    const eastWall = building.wall(ctx, {
+      level,
+      from: { x: m(0), y: m(0) },
+      to: { x: m(4), y: m(0) },
+      thickness: mm(150),
+      height: m(3),
+    });
+    building.wall(ctx, {
+      level,
+      from: { x: m(0), y: m(0) },
+      to: { x: m(0), y: m(3) },
+      thickness: mm(150),
+      height: m(3),
+    });
+
+    // Switch centred on the free east end face of eastWall (follows the end as the wall lengthens).
+    const endSwitch = equipment.place(ctx, {
+      level,
+      type: "builtin:switch-single-pole@1",
+      onWall: { wall: eastWall, side: "end" },
+      height: mm(1200),
+      mark: "S-END",
+    });
+
+    // Device on eastWall's outer long face (side -1) on the joined corner stretch at -40 mm.
+    const cornerDevice = equipment.place(ctx, {
+      level,
+      type: "builtin:duplex-receptacle@1",
+      onWall: { wall: eastWall, along: mm(-40), side: -1 },
+      height: mm(450),
+      mark: "R-CORNER",
+    });
+
+    // Lengthen eastWall from 4 m to 5 m: S-END moves automatically from x = 4000 to x = 5000.
+    ctx.edit({
+      type: "set_element_placement",
+      elementId: eastWall,
+      placement: {
+        kind: "line",
+        levelId: level,
+        start: { x: 0, y: 0 },
+        end: { x: 5000, y: 0 },
+        startOffsetMm: 0,
+        endOffsetMm: 0,
+        lateral: "center",
+        vertical: "bottom",
+      },
+    });
+
+    const review = building.hostReview(ctx, { parts: [endSwitch.id, cornerDevice.id] });
+    ctx.report("Wall end and corner mounts", {
+      counts: review.counts,
+      soundIds: review.soundIds,
+      items: review.items,
+    });
+    ctx.label("Mount devices on wall end and joined outer corner");
+  },
+});
+```
+
 ## Engineering ontology graph query and wall change impact
 
 Runs a bounded read-only engineering ontology change-impact query (`checks.changeImpact`, `checks.ontologyGraph`, `checks.ontologySchema`) returning portable `mutinybim.ontology-graph/1` JSON with traversal paths, model/branch/revision, recorded vs derived provenance rules, evidence references, affected openings, runs, systems, zones, spaces, candidate requirements, questions, decisions, sheets, coverage, and truncation. Runs offline on a synthetic fixture when started on an empty model, or read-only against an existing model such as Showcase (`--showcase`).
@@ -10318,6 +10403,10 @@ Run it: `npm run example -- plan-visibility-explainer`, or paste it to an assist
  * report counts it, and once `equipment.setClass` makes it a roof part
  * (`arch.roof_part`) the plan leaves it out, as it does a roof.
  *
+ * That plan also prints the column and the tie beam halftone. The report says to
+ * hide their category, so the script does: `documents.setView(…, { hide: ["structure"] })`.
+ * The view stores it as `hiddenCategories`, which is the name `documents.viewSettings` gives.
+ *
  * Run it: paste it to an assistant connected to the MutinyBIM tool server
  * ("run this script"), or `npm run example -- plan-visibility-explainer`.
  */
@@ -10375,6 +10464,11 @@ export default defineScript({
     const unclassed = onPowerPlan();
     equipment.setClass(ctx, { parts: gutter, classId: "arch.roof_part" });
     ctx.report("Gutter on the power plan", { unclassed, classedAsRoofPart: onPowerPlan() });
+
+    const reference = () => documents.planVisibility(ctx, power).elements.filter((e) => e.drawn && e.tone === "halftone").length;
+    const before = reference();
+    documents.setView(ctx, power, { hide: ["structure"] });
+    ctx.report("Structure hidden on the power plan", { before, after: reference(), hiddenCategories: documents.viewSettings(ctx, power).hiddenCategories });
   },
 });
 ```
@@ -13425,7 +13519,7 @@ export default defineScript({
 
 ## Schedule cells from a pasted CSV
 
-Fills run lengths and notes on a schedule from a supplier's CSV pasted as text, matched by mark. Two chosen lines write (one in inches, stored in metres); the third is reported as not chosen. Every line gets a status, a length needs a unit, a blank cell is left alone and the text is never run as a formula. On Showcase it fills sheet G-467's schedule; on a new model it places four markers first.
+Fills run lengths and notes on a schedule from a supplier's CSV pasted as text, matched by mark and pinned to the reviewed copy's `csvHash` via `expectedCsvHash`. Two chosen lines write (one in inches, stored in metres); the third is reported as not chosen. Every line gets a status, a length needs a unit, a blank cell is left alone and the text is never run as a formula. On Showcase it fills sheet G-467's schedule; on a new model it places four markers first.
 
 Run it: `npm run example -- schedule-csv-handoff`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/schedule-csv-handoff.ts`](../../packages/bim-script/examples/schedule-csv-handoff.ts).
 
@@ -13444,7 +13538,11 @@ Run it: `npm run example -- schedule-csv-handoff`, or paste it to an assistant c
  *   is refused, never assumed.
  * - `apply`: the lines to write, by line number in the file (the heading is
  *   line 1). Every other line is only reported.
+ * - `expectedCsvHash`: optional `sha384:<hex>` (or `sha512:<hex>`) digest from
+ *   `documents.previewScheduleCsv` (`csvHash`) that refuses the CSV if even
+ *   one byte changed since review.
  *
+ * `result.csv.csvHash` records the exact UTF-8 SHA-384 digest, and
  * `result.csv.lines` says what each line did: applied, not_selected,
  * blank_key, duplicate_key, no_row, several_rows, invalid or
  * nothing_to_apply. The text is read strictly and never run as a formula.
@@ -13466,12 +13564,15 @@ const csv = [
   "CSV-1,9,m,Not chosen",
 ].join("\n");
 
+const match = { csv: "Mark", column: "mark" };
+const columns = [{ csv: "Length", column: "run_length", unitFrom: "Unit" }, { csv: "Note", column: "supplier_note" }];
+
 export default defineScript({
   kind: "layout",
   reads: { all: true },
   parameters: {},
   run(ctx) {
-    ctx.note({ publicNote: "Fill run lengths and notes from the supplier's CSV, matched by mark. Values are supplied, not measured." });
+    ctx.note({ publicNote: "Fill run lengths and notes from the supplier's CSV, matched by mark and pinned to the reviewed copy's hash. Values are supplied, not measured." });
     let schedule = SHOWCASE_SCHEDULE;
     if (!ctx.model.find(SHOWCASE_SCHEDULE)) {
       // A new model: four proof markers with a run length and a note, listed by mark.
@@ -13492,12 +13593,16 @@ export default defineScript({
         filters: [{ path: "type_name", op: "equals", value: "CSV equipment marker" }],
       });
     }
+    // Pin the fill to the reviewed copy's exact SHA-384 digest so an altered CSV is refused.
+    const reviewed = documents.previewScheduleCsv(ctx, schedule, { csv, match, columns });
     const result = documents.editScheduleCells(ctx, schedule, {
       csv,
-      match: { csv: "Mark", column: "mark" },
-      columns: [{ csv: "Length", column: "run_length", unitFrom: "Unit" }, { csv: "Note", column: "supplier_note" }],
+      expectedCsvHash: reviewed.csvHash,
+      match,
+      columns,
       apply: [2, 3],
     });
+    ctx.report("CSV hash", result.csv?.csvHash);
     ctx.report("Lines", result.csv?.lines.map((l) => `${l.line} ${l.key}: ${l.status}`));
     ctx.report("Counts", result.csv?.counts);
     ctx.label(`${result.edited} CSV lines filled from the supplier's list`);
@@ -13507,7 +13612,7 @@ export default defineScript({
 
 ## Check a pasted CSV before choosing lines
 
-Checks a supplier's CSV against a schedule with documents.previewScheduleCsv, which writes nothing: each line gets a status (ready, invalid, no_row and so on) and `ready` lists the lines that would write. It then fills only those lines with documents.editScheduleCells. A length with no unit and a mark with no row are reported and never chosen. On Showcase it uses sheet G-467's schedule; on a new model it places four markers first.
+Checks a supplier's CSV against a schedule with documents.previewScheduleCsv, which writes nothing: each line gets a status (ready, invalid, no_row and so on), `csvHash` pins the reviewed copy, and `ready` lists the lines that would write. It then fills only those lines with documents.editScheduleCells passing `expectedCsvHash: check.csvHash`. A length with no unit and a mark with no row are reported and never chosen. On Showcase it uses sheet G-467's schedule; on a new model it places four markers first.
 
 Run it: `npm run example -- schedule-csv-dry-run`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/schedule-csv-dry-run.ts`](../../packages/bim-script/examples/schedule-csv-dry-run.ts).
 
@@ -13572,14 +13677,15 @@ export default defineScript({
         filters: [{ path: "type_name", op: "equals", value: "CSV equipment marker" }],
       });
     }
-    // The dry run: every line's status, nothing written.
+    // The dry run: every line's status and csvHash, nothing written.
     const check = documents.previewScheduleCsv(ctx, schedule, { csv, match, columns });
     // An unreadable line says why on the cell that failed: here, the length with no unit.
     const why = (l: (typeof check.lines)[number]) => l.cells.find((c) => c.reason)?.reason ?? l.reason;
     ctx.report("Dry run", check.lines.map((l) => `${l.line} ${l.key || "(no mark)"}: ${l.status}${why(l) ? ` (${why(l)})` : ""}`));
     ctx.report("Ready lines", check.ready);
-    // Choose from the ready lines. Here: all of them.
-    const result = documents.editScheduleCells(ctx, schedule, { csv, match, columns, apply: check.ready });
+    ctx.report("CSV hash", check.csvHash);
+    // Choose from the ready lines and pin to the reviewed copy's csvHash.
+    const result = documents.editScheduleCells(ctx, schedule, { csv, expectedCsvHash: check.csvHash, match, columns, apply: check.ready });
     ctx.report("Counts", result.csv?.counts);
     ctx.label(`${result.edited} of ${check.lines.length} CSV lines filled after a dry run`);
   },
@@ -13656,9 +13762,9 @@ export default defineScript({
     ctx.report("CSV", file.text);
     if (file.protectedCells.length) ctx.report("Formula text made inert", file.protectedCells);
 
-    // Read the file straight back, matched by mark: nothing should change.
+    // Read the file straight back, matched by mark and pinned to file.csvHash: nothing should change.
     if (!file.fill) throw new Error("documents.scheduleCsv gives fill when a key is named.");
-    const check = documents.previewScheduleCsv(ctx, schedule, { csv: file.text, ...file.fill });
+    const check = documents.previewScheduleCsv(ctx, schedule, { csv: file.text, expectedCsvHash: file.csvHash, ...file.fill });
     const changed = check.lines.flatMap((line) => line.cells
       .filter((c) => c.status === "applies" && (typeof c.priorValue === "number" && typeof c.value === "number" ? Math.abs(c.value - c.priorValue) > 1e-9 * Math.max(1, Math.abs(c.priorValue)) : c.value !== c.priorValue))
       .map((c) => `line ${line.line} ${line.key}: ${c.column}`));
@@ -23335,7 +23441,7 @@ Run it: `npm run example -- asset-generation`, or paste it to an assistant conne
 ```ts
 /**
  * One explicit design-basis generator, exercised on two unrelated layouts.
- * Slots, grades, member sections, floor and roof outlines and roof planes are declared inputs, not guesses. These
+ * Slots, grades, member sections, floor and roof outlines, roof planes and envelope walls are declared inputs, not guesses. These
  * synthetic models are coordination candidates, not engineering designs.
  * Run: npm run example -- asset-generation
  */
@@ -23371,6 +23477,11 @@ const greenhouse: Basis = {
       grade: { axis: "x", toward: "positive", rise: 0.05 },
       outline: [{ x: "x0", y: "y0" }, { x: "x3", y: "y0" }, { x: "x3", y: "y2" }, { x: "x0", y: "y2" }] },
   ],
+  // Perimeter walls around the hall cover standing on the hall floor and rising to the sloped shed underside.
+  envelopeWalls: [
+    { id: "hall-shell", label: "Hall perimeter wall", envelope: "hall-cover", edges: "all", thickness: 0.2,
+      base: { envelope: "hall-floor" }, top: { cover: "hall-cover" }, reference: specified },
+  ],
 };
 
 const distribution: Basis = {
@@ -23395,11 +23506,16 @@ const distribution: Basis = {
         { id: "north", outline: [{ x: "x1", y: "y1" }, { x: "x3", y: "y1" }, { x: "x3", y: "y3" }, { x: "x1", y: "y3" }], grade: { axis: "y", toward: "negative", rise: 0.3 } },
       ] },
   ],
+  // Gable perimeter walls along all four depot roof edges: the east and west walls peak at the D-Y2 ridge.
+  envelopeWalls: [
+    { id: "depot-shell", label: "Depot gable wall", envelope: "depot-roof", edges: "all", thickness: 0.75,
+      base: 0, top: { cover: "depot-roof" }, reference: specified },
+  ],
 };
 
 export default defineScript({
   kind: "layout",
-  reads: { levels: true, kinds: ["grid", "part", "part_type", "organization", "slab", "architecture.roof"] },
+  reads: { levels: true, kinds: ["grid", "part", "part_type", "organization", "slab", "architecture.roof", "wall"] },
   parameters: {
     initialOnly: { type: "boolean", label: "Save the initial candidate without regrading it", default: false },
     regenerateOnly: { type: "boolean", label: "Regrade just one member on the saved candidate", default: false },
@@ -23416,8 +23532,11 @@ export default defineScript({
       const slope = proof.members[0]?.slope;
       const cuts = proof.sections.flatMap((cut) => cut.envelopeCuts ?? []);
       if (cuts.length) ctx.report(`${proof.name}: where the section crosses its floors and roofs`, cuts);
+      const wallCuts = proof.sections.flatMap((cut) => cut.envelopeWallCuts ?? []);
+      if (wallCuts.length) ctx.report(`${proof.name}: where the section crosses its envelope walls`, wallCuts);
       const covers = placed.envelopes.length ? `, ${placed.envelopes.length} floors and roofs` : "";
-      return `${proof.name}: ${proof.grids.length} datum lines, ${placed.placed.length} member bodies${covers}, first axis slope ${slope}, ${proof.provisional.length} provisional`;
+      const walls = placed.walls.length ? `, ${placed.walls.length} envelope walls` : "";
+      return `${proof.name}: ${proof.grids.length} datum lines, ${placed.placed.length} member bodies${covers}${walls}, first axis slope ${slope}, ${proof.provisional.length} provisional`;
     });
     if (!initialOnly) {
       // Regrade the stated member only. The leg and annex are explicitly held.
@@ -23443,7 +23562,7 @@ export default defineScript({
       documents.place(ctx, sheet, plan, { x: units.mm(370), y: units.mm(310) });
     }
     ctx.note({ publicNote: regenerateOnly ? "Regenerate only the reviewed candidate member. Retain the datum lines, leg and annex." :
-      "Build the declared datum grids, rectangular member candidates, notched floor, shed roof and two-plane gable roof for two synthetic asset bases." });
+      "Build the declared datum grids, rectangular member candidates, notched floor, shed roof, two-plane gable roof and envelope perimeter walls for two synthetic asset bases." });
     ctx.label(status.join("; "));
   },
 });
@@ -26990,7 +27109,7 @@ export default defineScript({
 
 ## Install sheet for one assembly
 
-Places a rooftop unit on its curb with a supply duct, a disconnect and a condensate trap, writes three install steps (each naming its elements and an instruction), reads them with documents.installSequence (each step's parts list; the trap is reported as in no step) and puts them on a new sheet M-731 with documents.installSheet: a live block and one isometric per step.
+Places a rooftop unit on its curb with a supply duct, a disconnect and a condensate trap, proposes a connection-based starter order with documents.proposeInstallSequence (surfacing disconnected items without guessing), creates a #2286 inspection checklist schedule linked to step checkpoints, reads the reviewed steps with documents.installSequence (parts lists, live checkpoint status, unassigned trap) and puts them on a new sheet M-731 with documents.installSheet: a live block and one isometric per step.
 
 Run it: `npm run example -- install-sheet`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/install-sheet.ts`](../../packages/bim-script/examples/install-sheet.ts).
 
@@ -27000,32 +27119,32 @@ Run it: `npm run example -- install-sheet`, or paste it to an assistant connecte
  * A step-by-step install sheet for one assembly (#2288, Showcase M-730).
  *
  * The script places a rooftop unit on its curb with a supply duct dropping
- * out of it, a disconnect beside it and a condensate trap, then writes the
- * order a crew follows: three steps, each naming the elements it installs and
- * a short instruction. The order is the person's: nothing proposes it.
+ * out of it, a disconnect beside it and a condensate trap, then:
  *
- * - `documents.installSequence` reads the steps against the model: each
- *   step's parts list (parts by type with a count, duct by size with its
- *   length, fittings by name) and what doesn't add up.
- * - `documents.installSheet` puts it on one new sheet: a live block with
- *   each step's parts list and instruction, and one isometric per step
- *   showing the assembly once that step is done: what earlier steps put in
- *   is greyed, the step's own elements are in ink and hatched (so the step
- *   reads on a black and white print) and later steps are hidden.
- *   `documents.viewSettings` reads each picture's greyed and hatched lists
- *   back (`halftoneElementIds`, `hatchedElementIds`);
- *   `documents.setView(ctx, view, { halftoneElements, hatchedElements })`
- *   greys or hatches elements the same way in any view.
+ * 1. Calls `documents.proposeInstallSequence` to propose a deterministic
+ *    connection-based starter order for human review (never auto-applied;
+ *    disconnected items like the curb, disconnect and trap are surfaced
+ *    explicitly in `disconnected` rather than guessed).
+ * 2. Creates a live `#2286` inspection checklist schedule
+ *    (`documents.checklistSchedule`) and links inspection checkpoints to
+ *    install steps, reading live element inspection status honestly
+ *    (`inspected` / `installed` / `open` / `missing`).
+ * 3. Reads the reviewed sequence with `documents.installSequence` and draws
+ *    one new sheet with `documents.installSheet`: a live block with each
+ *    step's parts list, instruction and live checkpoint status, plus one
+ *    isometric per step showing earlier steps greyed (`halftoneElementIds`),
+ *    the current step in ink and hatched (`hatchedElementIds`), and later
+ *    steps hidden.
  *
  * The trap is a member of the assembly that no step names, on purpose: the
  * read lists it as unassigned and the sheet's CHECK rows print it. Add it to
  * a step and the row goes. The block stores the steps only, so resizing the
- * duct or retyping the unit changes the printed parts list.
+ * duct, retyping the unit, or recording an inspection status updates the print.
  *
  * Run it: paste it to an assistant connected to the MutinyBIM tool server
  * ("run this script"), or `npm run example -- install-sheet`.
  */
-import { building, defineScript, documents, equipment, parts, routes, units } from "@permitzip/bim-script";
+import { building, defineScript, documents, equipment, parts, routes, schedule, units } from "@permitzip/bim-script";
 
 const { ft, in: inch } = units;
 // Clear of the Showcase campus.
@@ -27036,7 +27155,7 @@ export default defineScript({
   kind: "layout",
   reads: { all: true },
   parameters: {},
-  notes: { publicNote: "Worked example: a rooftop unit's install steps as data, read against the model and put on a live install sheet." },
+  notes: { publicNote: "Worked example: propose a connection-based install order, link #2286 inspection checkpoints, and put a rooftop unit's install steps on a live install sheet." },
   run(ctx) {
     const level = ctx.model.levels().find((l) => l.name === "Level 1")?.id ?? building.level(ctx, { name: "Level 1", elevation: ft(0) });
 
@@ -27070,20 +27189,61 @@ export default defineScript({
     const duct = [1, 2].map((n) => supply.segment(n)).filter((id) => ctx.model.find(id) !== undefined);
     const elbow = ctx.model.find(`${supply.prefix}-f1`) !== undefined ? [`${supply.prefix}-f1`] : [];
 
+    const members = [curb.id, unit.id, ...duct, ...elbow, disconnect.id, trap.id];
+
+    // 1. Starter proposal from connections for human review (writes nothing; disconnected items stay unassigned).
+    const proposal = documents.proposeInstallSequence(ctx, { assembly: "RTU-1", members });
+
+    // 2. Live #2286 inspection checklist schedule linked to step 1 and step 2 checkpoints.
+    const checklistViewId = documents.checklistSchedule(ctx, {
+      name: "RTU-1 pre-startup inspection checklist",
+      filter: { classes: ["mep.mechanical_equipment"] },
+      items: ["Curb level and flashed", "Gasket seated", "Duct joints sealed"],
+    });
+    // Record the curb installed and inspected so step 1 reads "inspected" while step 2 reads "open".
+    schedule.setInstallStatus(ctx, [curb.id], { status: "installed", on: "2026-12-10", by: "Crew A" });
+    schedule.setInstallStatus(ctx, [curb.id], { status: "inspected", on: "2026-12-11", by: "QA-1" });
+
+    // 3. Human-reviewed sequence with linked inspection checkpoints.
     const sequence = {
       assembly: "RTU-1",
-      members: [curb.id, unit.id, ...duct, ...elbow, disconnect.id, trap.id],
+      members,
       steps: [
-        { title: "Set and fix the curb", elements: [curb.id], note: "Level the curb and fix it to the deck at each corner." },
-        { title: "Set the unit, connect the supply", elements: [unit.id, ...duct, ...elbow], note: "Lift the unit onto the curb and check the gasket. Seal the supply joint and support the duct at the elbow." },
-        { title: "Mount the disconnect", elements: [disconnect.id], note: "Within sight of the unit. Keep 3 ft clear in front." },
+        {
+          title: "Set and fix the curb",
+          elements: [curb.id],
+          note: "Level the curb and fix it to the deck at each corner.",
+          checkpoint: { label: "Curb level & flashing sign-off" },
+        },
+        {
+          title: "Set the unit, connect the supply",
+          elements: [unit.id, ...duct, ...elbow],
+          note: "Lift the unit onto the curb and check the gasket. Seal the supply joint and support the duct at the elbow.",
+          checkpoint: { checklistViewId, label: "Unit & duct seal check" },
+        },
+        {
+          title: "Mount the disconnect",
+          elements: [disconnect.id],
+          note: "Within sight of the unit. Keep 3 ft clear in front.",
+        },
       ],
     };
     const read = documents.installSequence(ctx, sequence);
     const sheet = documents.installSheet(ctx, { ...sequence, number: "M-731", name: "INSTALL SHEET: RTU-1 ON CURB (EXAMPLE)" });
 
+    ctx.report("Proposed install order (for review)", {
+      reviewRequired: proposal.reviewRequired,
+      steps: proposal.steps.map((s) => ({ step: s.number, title: s.title, elements: s.elements, role: s.role })),
+      disconnected: proposal.disconnected,
+      edges: proposal.edges.length,
+    });
     ctx.report("Install sequence", {
-      steps: read.steps.map((s) => ({ step: s.number, title: s.title, parts: s.parts.map((p) => `${p.item}${p.size ? ` ${p.size}` : ""}: ${p.quantity}`) })),
+      steps: read.steps.map((s) => ({
+        step: s.number,
+        title: s.title,
+        parts: s.parts.map((p) => `${p.item}${p.size ? ` ${p.size}` : ""}: ${p.quantity}`),
+        checkpoint: s.checkpoint ? { label: s.checkpoint.label, status: s.checkpoint.status, counts: s.checkpoint.counts } : null,
+      })),
       unassigned: read.unassigned,
       unknown: read.unknown,
       missing: read.missing,
@@ -28124,6 +28284,134 @@ export default defineScript({
     const best = compared.choices.find((c) => c.id === compared.best);
     if (!best) throw new Error("No single choice is ranked first, so nothing is drawn. Pick one and pass its route to routes.along.");
     routes.along(ctx, { ...best.route, id: "example-compare-busway-run" });
+  },
+});
+```
+
+## Compare wrapped pipe and round duct routes, then review catalogue basis
+
+Draws a wall across a straight line and compares routes for a wrapped 2 in. copper water pipe and a 12 in. round supply duct with routes.comparePreview (accounting for real pipe OD plus insulation wrap and 12-sided round clearance). Draws the winning runs alongside an open data tray and an enclosed busway, then runs routes.reviewBasis to report the resolved catalogue row (material, schedule, OD, ID, wall thickness, standard, end types) for the pipe and explicit no_stock_product statements for the duct, tray and busway.
+
+Run it: `npm run example -- route-basis-and-compare`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/route-basis-and-compare.ts`](../../packages/bim-script/examples/route-basis-and-compare.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Compare pipe and round-duct routes past a wall, then review each route's
+ * stock catalogue basis.
+ *
+ * Draws a synthetic wall across a straight line, uses `routes.comparePreview`
+ * to compare direct and detour routes for a wrapped 2 in. copper water pipe
+ * and a 12 in. round supply duct without staging the alternatives, then draws
+ * the winning pipe, the winning duct, an open data tray and a busway envelope
+ * and runs `routes.reviewBasis` to report each member's catalogue row (OD, ID,
+ * wall thickness, standard, end types) or state honestly when no stock product
+ * backs it.
+ */
+import { building, defineScript, routes, units, type RouteBasisMember, type RouteChoiceResult } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "route",
+  notes: { publicNote: "Compare wrapped pipe and round duct routes past a wall, then review stock catalogue basis across pipe, duct, tray and busway." },
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    if (ctx.model.find("example-basis-wall-1")) throw new Error("This model already has the example's wall. Use a fresh model.");
+    const at = (x: number, y: number) => ({ x: units.mm(-95_000 + x), y: units.mm(-95_000 + y) });
+    const detour = (y: number) => [at(1000, 0), at(1000, y), at(5000, y), at(5000, 0)];
+    const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    const wall = building.wall(ctx, { id: "example-basis-wall", level, from: at(3000, -1500), to: at(3000, 1500), height: units.mm(3600), thickness: units.mm(200) });
+
+    // 1. Compare wrapped 2 in. Type L copper water pipe routes (OD 53.975 mm + 25.4 mm wrap each side).
+    const pipeCompare = routes.comparePreview(ctx, {
+      level,
+      system: { id: "example-basis-dcw", kind: "domestic_cold_water", name: "Cold Water (basis example)" },
+      size: routes.pipe(units.in(2), "copper"),
+      insulation: { kind: "wrap", thicknessMm: 25.4 },
+      elevation: units.mm(2800),
+      start: at(0, 0),
+      end: at(6000, 0),
+      minimumClearance: units.mm(150),
+      obstacles: [wall],
+      choices: [
+        { id: "direct", via: [] },
+        { id: "tight", via: detour(1620) },
+        { id: "clear-north", via: detour(2000) },
+      ],
+    });
+
+    // 2. Compare 12 in. (304.8 mm) round supply duct routes past the same wall.
+    const ductCompare = routes.comparePreview(ctx, {
+      level,
+      system: { id: "example-basis-sa", kind: "supply_air", name: "Supply Air (basis example)" },
+      size: routes.round(units.in(12)),
+      elevation: units.mm(3100),
+      start: at(0, 0),
+      end: at(6000, 0),
+      minimumClearance: units.mm(200),
+      obstacles: [wall],
+      choices: [
+        { id: "direct", via: [] },
+        { id: "north", via: detour(2200) },
+        { id: "wide-north", via: detour(2800) },
+      ],
+    });
+
+    const summarizeChoice = (c: RouteChoiceResult) => ({
+      id: c.id,
+      status: c.status,
+      rank: c.rank,
+      lengthM: c.length && Math.round(units.in_(c.length, "m") * 100) / 100,
+      fittings: c.fittings,
+      reasons: c.reasons,
+    });
+    ctx.report("Pipe route options", { best: pipeCompare.best, ranked: pipeCompare.ranked, choices: pipeCompare.choices.map(summarizeChoice) });
+    ctx.report("Round duct route options", { best: ductCompare.best, ranked: ductCompare.ranked, choices: ductCompare.choices.map(summarizeChoice) });
+
+    // 3. Draw the winning pipe and duct plus an open data tray and enclosed busway, then review their catalogue basis.
+    const bestPipe = pipeCompare.choices.find((c) => c.id === pipeCompare.best);
+    const bestDuct = ductCompare.choices.find((c) => c.id === ductCompare.best);
+    if (!bestPipe || !bestDuct) throw new Error("Expected one clear pipe choice and one clear duct choice.");
+    const pipeRun = routes.along(ctx, { ...bestPipe.route, id: "example-basis-pipe" });
+    const ductRun = routes.along(ctx, { ...bestDuct.route, id: "example-basis-duct" });
+    const trayRun = routes.along(ctx, {
+      id: "example-basis-tray",
+      level,
+      domain: "profile",
+      size: routes.openRect(units.mm(300), units.mm(100), units.mm(2)),
+      system: { id: "example-basis-tray-sys", kind: "electrical.data_tray", name: "Data Tray (basis example)" },
+      height: units.mm(2500),
+      points: [at(0, 3200), at(4000, 3200)],
+    });
+    const buswayRun = routes.along(ctx, {
+      id: "example-basis-busway",
+      level,
+      domain: "profile",
+      size: routes.rect(units.mm(200), units.mm(120)),
+      system: { id: "example-basis-busway-sys", kind: "electrical.busway_path", name: "Busway (basis example)" },
+      height: units.mm(2500),
+      points: [at(0, 3800), at(4000, 3800)],
+    });
+
+    const basis = routes.reviewBasis(ctx, {
+      members: [pipeRun.segment(1), `${pipeRun.prefix}-f1`, ductRun.segment(1), trayRun.segment(1), buswayRun.segment(1)],
+    });
+    const row = (m: RouteBasisMember) => ({
+      id: m.id,
+      kind: m.kind,
+      basis: m.basis,
+      product: m.productName,
+      standard: m.standard,
+      material: m.materialName,
+      schedule: m.scheduleLabel,
+      odMm: m.outsideDiameterMm,
+      idMm: m.insideDiameterMm,
+      wallMm: m.wallThicknessMm,
+      insulationMm: m.insulation?.thicknessMm ?? null,
+      endTypes: m.endTypes.map((e) => e.label),
+      reason: m.reason,
+    });
+    ctx.report("Route catalogue basis", { message: basis.message, counts: basis.counts, members: basis.members.map(row), notChecked: basis.notChecked });
   },
 });
 ```
@@ -29914,9 +30202,11 @@ Run it: `npm run example -- submittal-revisions`, or paste it to an assistant co
  * selection and catalog: line 1 is unchanged, line 2 changed its variant and
  * now meets its need, and removing line 3 clears a line that was not in the
  * selection. Revision 0's datasheet had expired by the review date; revision
- * 1's is valid, and the certificate is not valid yet. It reads only and never
- * sets a review state. Sheet M-157 shows the same read for SUB-26-01 in the
- * data hall.
+ * 1's is valid (`renewed`), and the certificate is not valid yet. Optional
+ * `pages` pin each page by its `sha384` digest so unchanged, changed, added,
+ * removed and byte-identical pages across or within revisions are grouped
+ * automatically. It reads only and never sets a review state. Sheet M-157
+ * shows the same read for SUB-26-01 in the data hall.
  *
  * Products, variants, ratings, dates and the catalog are illustrative only.
  *
@@ -29969,6 +30259,11 @@ export default defineScript({
     documents.linkRecords(ctx, rev1, { target: { kind: "submittal", id: rev0 }, relation: "supersedes", note: "Revision 1 of SUB 23-75" });
 
     const need = { metric: "heating_output", atLeast: { value: 22, unit: "kW" } } as const;
+    const coverR0 = "sha384:" + "a".repeat(96);
+    const coverR1 = "sha384:" + "b".repeat(96);
+    const datasheetP1 = "sha384:" + "c".repeat(96);
+    const pumpPage = "sha384:" + "d".repeat(96);
+    const certPage = "sha384:" + "e".repeat(96);
     const delta = documents.compareSubmittalRevisions(ctx, {
       reviewDate: "2027-02-01",
       previous: {
@@ -29979,6 +30274,11 @@ export default defineScript({
           { id: "3", typeId: pumpType, quantity: 1 },
         ],
         documents: [{ id: "datasheet", label: "Air handler datasheet", validUntil: "2026-12-31" }],
+        pages: [
+          { documentId: "cover", page: 1, role: "cover", label: "Cover Rev 0", digest: coverR0 },
+          { documentId: "datasheet", page: 1, role: "datasheet", label: "AHU performance table", digest: datasheetP1 },
+          { documentId: "pump-cut-sheet", page: 1, role: "datasheet", label: "Pump cut sheet", digest: pumpPage },
+        ],
       },
       current: {
         submittalId: rev1,
@@ -29990,6 +30290,12 @@ export default defineScript({
           { id: "datasheet", label: "Air handler datasheet", validUntil: "2027-06-30" },
           { id: "certificate", label: "Low-temperature test certificate", validFrom: "2027-03-01" },
         ],
+        pages: [
+          { documentId: "cover", page: 1, role: "cover", label: "Cover Rev 1", digest: coverR1 },
+          { documentId: "datasheet", page: 1, role: "datasheet", label: "AHU performance table", digest: datasheetP1 },
+          { documentId: "appendix", page: 1, role: "datasheet", label: "Duplicate AHU performance table", digest: datasheetP1 },
+          { documentId: "certificate", page: 1, role: "certificate", label: "Low-temperature test certificate", digest: certPage },
+        ],
       },
       catalog: { catalog, digest: documents.componentCatalogDigest(catalog) },
       condition: design,
@@ -29997,7 +30303,11 @@ export default defineScript({
     ctx.report("Revisions", { previous: delta.previous.revision, current: delta.current.revision, link: delta.link });
     ctx.report("Changes", delta.totals);
     ctx.report("Lines", delta.lines.map((l) => ({ line: l.id, label: l.label, change: l.change, effect: l.effect, meaning: l.meaning })));
-    ctx.report("Documents on the review date", delta.documents.map((d) => ({ id: d.id, change: d.change, previous: d.previous?.atReviewDate ?? null, current: d.current?.atReviewDate ?? null })));
+    ctx.report("Documents on the review date", delta.documents.map((d) => ({ id: d.id, change: d.change, transition: d.validityTransition, previous: d.previous?.atReviewDate ?? null, current: d.current?.atReviewDate ?? null })));
+    if (delta.pageDigests) {
+      ctx.report("Page digests", delta.pageDigests.totals);
+      ctx.report("Identical page groups", delta.pageDigests.identicalGroups);
+    }
   },
 });
 ```
@@ -31835,6 +32145,135 @@ export default defineScript({
 });
 ```
 
+## Development cash flow with a construction loan and levered equity IRR
+
+Draws a 24,000 SF residential building in a dated construction stage and compares unlevered cash flow against a 65% LTC construction loan (8% annual interest capitalized monthly, 1% origination fee) across 12-month and 24-month build schedules using cost.cashFlow: equity funds project costs first, then the loan draws up to commitment, interest accrues on the beginning balance each month, and lease-up NOI plus sale proceeds repay the loan before equity distributions. Reports monthly loan balances, total interest, peak equity needed, levered profit, equity multiple and levered equity IRR. Placeholder assumptions stay in the script; nothing financial is stored in the model.
+
+Run it: `npm run example -- development-cash-flow-loan`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/development-cash-flow-loan.ts`](../../packages/bim-script/examples/development-cash-flow-loan.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Development cash flow with one construction loan and levered equity IRR:
+ * draws a 24,000 SF residential building in a dated construction stage and
+ * compares unlevered cash flow against a 65% LTC construction loan (8% annual
+ * interest capitalized monthly, 1% origination fee) across 12-month and
+ * 24-month build schedules using cost.cashFlow (issue #4441 Slice 2).
+ *
+ * Equity goes in first up to (totalCost - loanCommitment), then the loan draws
+ * for remaining costs up to maxLtc * totalCost. Interest accrues monthly at
+ * annualInterestRate / 12 on the beginning-of-month balance and is capitalized.
+ * Lease-up NOI and net sale proceeds repay the loan before equity distributions.
+ *
+ * The assumptions below are PLACEHOLDERS for illustration only and are never
+ * written to the model. Not for underwriting.
+ *
+ * npm run example -- development-cash-flow-loan
+ */
+import { building, cost, defineScript, schedule, units, type CashFlowInput, type CashFlowLoanInput } from "@permitzip/bim-script";
+
+const { ft } = units;
+const usd = (dollars: number) => ({ minor: Math.round(dollars * 100), currency: "USD" });
+const at = (x: number, y: number) => ({ x: ft(2400 + x), y: ft(2400 + y) });
+const rect = (x0: number, y0: number, x1: number, y1: number) => [at(x0, y0), at(x1, y0), at(x1, y1), at(x0, y1)];
+const GROUP = "group-cf-loan-massing";
+
+// PLACEHOLDER construction loan terms, for illustration only.
+const LOAN: CashFlowLoanInput = {
+  maxLtc: 0.65,
+  annualInterestRate: 0.08,
+  originationFeeShare: 0.01,
+};
+
+// PLACEHOLDER development assumptions, for illustration only. Replace every figure with your own.
+const makeInput = (opts: { stageDates?: CashFlowInput["timing"]["stageDates"]; loan?: CashFlowLoanInput } = {}): CashFlowInput => ({
+  currency: "USD",
+  groups: [GROUP],
+  capRate: 0.06,
+  vacancy: 0,
+  opex: { shareOfIncome: 0 },
+  softCostShare: 0.25,
+  land: usd(1_000_000),
+  uses: {
+    residential: {
+      label: "Residential",
+      hardCost: { amount: usd(200), per: "ft2" },
+      rent: { amount: usd(25), per: "ft2", period: "year" },
+    },
+  },
+  timing: {
+    landMonth: "2026-12",
+    leaseUpMonths: 6,
+    holdMonthsAfterBuild: 18,
+    sellingCostShare: 0,
+    ...(opts.stageDates ? { stageDates: opts.stageDates } : {}),
+  },
+  ...(opts.loan ? { loan: opts.loan } : {}),
+});
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.label("Construction loan cash flow and levered equity IRR (unlevered vs 65% LTC)");
+    ctx.note({ publicNote: "Draw a 24,000 SF sample floor in a dated 12-month construction stage and compare unlevered vs 65% LTC construction loan monthly cash flow and equity IRR from placeholder assumptions." });
+
+    const existing = ctx.model.levels().find((l) => l.kind === "level" && l.name === "Level 1");
+    const level = existing ? existing.id : building.level(ctx, { name: "Level 1", elevation: ft(0) });
+    const slab = building.floor(ctx, {
+      level,
+      points: rect(0, 0, 200, 120),
+      thickness: units.in(10),
+      occupancy: "residential",
+      values: { "development.building": "Building 1" },
+    });
+
+    if (!ctx.model.find(GROUP)) ctx.edit({ type: "create_group", groupId: GROUP, name: "Cash flow loan massing" });
+    ctx.edit({ type: "assign_elements_to_group", groupId: GROUP, ids: [slab] });
+
+    const stageId = schedule.addStage(ctx, {
+      id: "stage-cf-loan-main",
+      name: "Main Build (12 months)",
+      plannedStart: "2027-01-01",
+      plannedFinish: "2027-12-31",
+      elementIds: [slab],
+    });
+
+    const unlevered12 = cost.cashFlow(ctx, makeInput());
+    const levered12 = cost.cashFlow(ctx, makeInput({ loan: LOAN }));
+    const levered24 = cost.cashFlow(ctx, makeInput({
+      stageDates: { [stageId]: { start: "2027-01-01", finish: "2028-12-31" } },
+      loan: LOAN,
+    }));
+
+    const row = (label: string, r: ReturnType<typeof cost.cashFlow>) => ({
+      scenario: label,
+      months: r.months.length,
+      totalCostUsd: r.summary.totalCost.minor / 100,
+      loanCommitmentUsd: r.loan ? r.loan.loanCommitment.minor / 100 : 0,
+      totalInterestUsd: r.loan ? r.loan.totalInterest.minor / 100 : 0,
+      totalFeesUsd: r.loan ? r.loan.totalFees.minor / 100 : 0,
+      maxLoanBalanceUsd: r.loan?.maxLoanBalance ? r.loan.maxLoanBalance.minor / 100 : 0,
+      peakEquityUsd: r.loan?.peakEquityNeeded ? r.loan.peakEquityNeeded.minor / 100 : (r.summary.peakCashNeeded ? r.summary.peakCashNeeded.minor / 100 : null),
+      profitUsd: r.loan?.leveredProfit ? r.loan.leveredProfit.minor / 100 : r.summary.totalProfit.minor / 100,
+      equityMultiple: r.loan
+        ? (r.loan.leveredEquityMultiple !== null ? Number(r.loan.leveredEquityMultiple.toFixed(3)) : null)
+        : (r.summary.equityMultiple !== null ? Number(r.summary.equityMultiple.toFixed(3)) : null),
+      unleveredIrrPct: r.summary.annualIrr !== null ? Number((r.summary.annualIrr * 100).toFixed(1)) : null,
+      leveredIrrPct: r.loan?.leveredIrr !== null && r.loan?.leveredIrr !== undefined ? Number((r.loan.leveredIrr * 100).toFixed(1)) : null,
+    });
+
+    ctx.report("Unlevered vs 65% LTC construction loan (placeholder assumptions — not for underwriting)", [
+      row("12-month build (unlevered)", unlevered12),
+      row("12-month build (65% LTC, 8%, 1% fee)", levered12),
+      row("24-month build (65% LTC, 8%, 1% fee)", levered24),
+    ]);
+    ctx.report("12-month build levered cash flow table", levered12.table);
+  },
+});
+```
+
 ## Water and sewer demand for a utility service-availability letter
 
 Draws eight dwelling units as spaces (Unit 1BR, Unit 2BR, Unit 3BR) with a pool and a clubhouse, saves each unit type's load template, then plumbing.serviceDemand reads the unit mix from the spaces and works total WSFU, peak gpm (ASHRAE Curve C), average-day gpd, the meter and service size, and the sewer flow by bedroom and use with its Harmon peak factor, every rate cited, and prints a preliminary utility demand summary on a sheet.
@@ -32655,21 +33094,23 @@ export default defineScript({
 
 ## Construction stage of elements at saved versions
 
-Reads which construction stage four Showcase E&SC elements were in at the saved versions named Stage plan A and Stage plan B with schedule.stageAt: per element assigned (with the stage's name, order and planned dates as saved then), unassigned, absent or unread, and which elements changed stage. Reads the same rows for the model now with schedule.stageNow and places them on a new sheet G-996 as a live block (schedule.stageBlock, documents.placeCalcBlock). Reports why when the model server keeps no saved versions. Never restores a version.
+Reads which construction stage four Showcase E&SC elements were in at the saved versions named Stage plan A and Stage plan B with schedule.stageAt and compares them with schedule.stageChanges (including onlyChanged: true): per element assigned (with the stage's name, order and planned dates as saved then), unassigned, absent or unread, and which elements changed stage. Reads the same rows for the model now with schedule.stageNow and places them on a new sheet G-996 as a live block (schedule.stageBlock, documents.placeCalcBlock). Reports why when the model server keeps no saved versions. Never restores a version.
 
 Run it: `npm run example -- stage-at`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/stage-at.ts`](../../packages/bim-script/examples/stage-at.ts).
 
 ```ts
 /**
- * Which construction stage some elements were in at two saved versions (#2350).
+ * Which construction stage some elements were in at two saved versions, and
+ * which elements changed stage between them (#2350).
  *
  * Save a version named "Stage plan A" in the Versions panel, move an element
  * to another stage, then save "Stage plan B". This script reads the stage of
- * the Showcase's four E&SC elements at both versions with schedule.stageAt:
+ * the Showcase's four E&SC elements at both versions with schedule.stageAt and
+ * compares them with schedule.stageChanges({ from, to, onlyChanged: true }):
  * the host reads only those elements, and the stages they store, from the
  * model's history before the script runs. Each row says assigned (with the
  * stage as it was saved then), unassigned, absent (not in the model then) or
- * unread. It lists the elements whose stage differs between the two.
+ * unread, and unreadable rows are never silently counted as unchanged.
  *
  * It also reads the same rows for the model as it stands (schedule.stageNow)
  * and puts them on a new sheet G-996 as a live block (schedule.stageBlock with
@@ -32694,24 +33135,23 @@ export default defineScript({
     kinds: ["sheet", "construction_stage"],
     stageAt: { ids: ["esc-lod-1", "esc-ce-1", "esc-ps-1", "fl-esc-sf-south"], at: ["Stage plan A", "Stage plan B"] },
   },
-  notes: { publicNote: "Read which construction stage four elements were in at two saved versions, and place a live stage table." },
+  notes: { publicNote: "Read which construction stage four elements were in at two saved versions, filter stage changes, and place a live stage table." },
   parameters: {},
   run(ctx) {
     const stageWords = (row: { state: string; stageId?: string; stage?: { name: string } | null }) =>
       row.state === "assigned" ? (row.stage?.name ?? `${row.stageId} (stage record unreadable)`) : row.state;
     try {
-      const [a, b] = VERSIONS.map((at) => schedule.stageAt(ctx, { at }));
-      const before = new Map(a!.rows.map((r) => [r.id, r] as const));
-      const changed = b!.rows.filter((r) => {
-        const was = before.get(r.id);
-        return !was || was.state !== r.state || (was.state === "assigned" && r.state === "assigned" && was.stageId !== r.stageId);
-      });
+      const first = schedule.stageAt(ctx, { at: VERSIONS[0]! });
+      const comparison = schedule.stageChanges(ctx, { from: VERSIONS[0]!, to: VERSIONS[1]! });
+      const changedOnly = schedule.stageChanges(ctx, { from: VERSIONS[0]!, to: VERSIONS[1]!, onlyChanged: true });
       ctx.report("Saved stages", {
         read: true,
-        versions: [a!, b!].map((v) => `${v.name ?? v.at} (revision ${v.revision})`),
-        rows: b!.rows.map((r) => ({ element: r.id, [VERSIONS[0]!]: stageWords(before.get(r.id) ?? { state: "unread" }), [VERSIONS[1]!]: stageWords(r) })),
-        changedStage: changed.map((r) => r.id),
-        notAssessed: b!.notAssessed,
+        firstRevision: first.revision,
+        versions: [comparison.from, comparison.to].map((v) => `${v.name ?? v.at} (revision ${v.revision})`),
+        counts: comparison.counts,
+        rows: comparison.rows.map((r) => ({ element: r.id, status: r.status, [VERSIONS[0]!]: stageWords(r.from), [VERSIONS[1]!]: stageWords(r.to) })),
+        changedStage: changedOnly.rows.map((r) => ({ element: r.id, from: stageWords(r.from), to: stageWords(r.to) })),
+        notAssessed: comparison.notAssessed,
       });
     } catch (err) {
       ctx.report("Saved stages", { read: false, reason: err instanceof Error ? err.message : String(err) });
@@ -35418,26 +35858,37 @@ Run it: `npm run example -- design-options-side-by-side`, or paste it to an assi
 // SPDX-License-Identifier: Apache-2.0
 /**
  * Design options side by side: one small office unit as it stands (double
- * glazing) against triple glazing, and against a window type the price book
- * has no rate for.
+ * glazing) against triple glazing, and against a window type the price book,
+ * carbon factor set and maintenance rate book have no entries for.
  *
  * `checks.compareOptions` reads every column from the same model revision:
  * energy is `thermal.compareScenarios` (the analytical annual estimate), the
- * quantity changes come from the model, and first cost prices the baseline
- * and each option's forked model with this script's own book. The book is
- * made up and stays in the script; it is never stored. An option the book
- * can't price reads "not compared" with the reason, never $0. Carbon and
- * maintenance read "not compared" until there is data for them. Ranking is
- * per metric; there is no blended score.
+ * quantity changes come from the model, first cost prices the baseline and
+ * each option's forked model with this script's own book, embodied carbon
+ * applies caller-supplied attributed factors, and annual maintenance applies
+ * caller-supplied maintenance rates (and handover care when present). Prices,
+ * carbon factors and maintenance rates stay in this script; none are stored.
+ * An option missing a rate or factor reads "not compared" with the reason,
+ * never $0 or 0 kgCO2e. Ranking is per metric; there is no blended score.
  *
  * `documents.placeOptionComparison` puts the same comparison on a sheet as a
  * live block: it is drawn from the model each time, so an edit to a window
- * reprints it. First cost reads "not compared" there, since a shared sheet
- * has no reader for a private book.
+ * reprints it. Private first cost, carbon factors and maintenance rates read
+ * "not compared" there, since a shared sheet has no reader for private data.
  *
  * Run it: `npm run example -- design-options-side-by-side`.
  */
-import { building, checks, defineScript, documents, units, type CostSourceDef, type ScenarioOverlay } from "@permitzip/bim-script";
+import {
+  building,
+  checks,
+  defineScript,
+  documents,
+  units,
+  type CostSourceDef,
+  type DesignOptionCarbonSource,
+  type DesignOptionMaintenanceRate,
+  type ScenarioOverlay,
+} from "@permitzip/bim-script";
 
 const { mm } = units;
 // Clear of the building in the Showcase demo.
@@ -35465,6 +35916,24 @@ const book: CostSourceDef = {
     })),
 };
 
+/** Illustrative caller-supplied embodied carbon factors (A1-A3, kgCO2e per window). No factor for the special window. */
+const carbonSource: DesignOptionCarbonSource = {
+  id: "dso-carbon-illustrative",
+  label: "Illustrative synthetic glazing factors",
+  effectiveDate: "2026-12-01",
+  module: "A1-A3",
+  factors: [
+    { id: "epd-double", typeId: DOUBLE, measure: "qto.count", per: "ea", kgCo2ePerUnit: 140, source: "Illustrative synthetic EPD (double glazing)" },
+    { id: "epd-triple", typeId: TRIPLE, measure: "qto.count", per: "ea", kgCo2ePerUnit: 210, source: "Illustrative synthetic EPD (triple glazing)" },
+  ],
+};
+
+/** Illustrative caller-supplied annual maintenance rates per window (minor units/yr). No rate for the special window. */
+const maintenanceRates: readonly DesignOptionMaintenanceRate[] = [
+  { typeId: DOUBLE, annualCostMinor: 6_500, source: "Illustrative synthetic FM schedule (double glazing)" },
+  { typeId: TRIPLE, annualCostMinor: 4_500, source: "Illustrative synthetic FM schedule (triple glazing)" },
+];
+
 const options: ScenarioOverlay[] = [
   { scenario: { id: "triple", label: "Triple glazing", kind: "alternative" }, selectors: [{ where: { typeId: DOUBLE }, typeId: TRIPLE }] },
   { scenario: { id: "special", label: "Special window", kind: "alternative" }, selectors: [{ where: { typeId: DOUBLE }, typeId: SPECIAL }] },
@@ -35475,7 +35944,7 @@ export default defineScript({
   reads: { all: true },
   parameters: {},
   run(ctx) {
-    ctx.note({ publicNote: "Compare a synthetic office unit's double glazing with two window options on energy, quantities and first cost." });
+    ctx.note({ publicNote: "Compare a synthetic office unit's double glazing with two window options on energy, quantities, first cost, embodied carbon and annual maintenance." });
     // Only seed an unlocated model. Station references and coordinates may
     // already determine the climate even without a typed climate zone.
     const site = building.siteLocation(ctx);
@@ -35490,7 +35959,12 @@ export default defineScript({
     for (const along of [1500, 4500, 7500]) building.window(ctx, { wall: walls.element(1), along: mm(along), width: mm(1800), height: mm(1500), sill: mm(900), typeId: DOUBLE });
     building.spaceInWalls(ctx, { level, inside: at(4500, 3500), number: "101", name: "Office" });
 
-    const table = checks.compareOptions(ctx, { options, cost: { source: book } });
+    const table = checks.compareOptions(ctx, {
+      options,
+      cost: { source: book },
+      carbon: { source: carbonSource },
+      maintenance: { currency: "USD", sourceId: "dso-fm-illustrative", rates: maintenanceRates },
+    });
     const usd = (minor: number) => `$${(minor / 100).toLocaleString("en-US")}`;
     ctx.report("Design options side by side", {
       basis: table.basis,
@@ -35500,6 +35974,10 @@ export default defineScript({
         annualEnergyCost: r.energy ? `$${Math.round(r.energy.annualEnergyCostUsd)}` : "not compared",
         firstCost: r.cost ? usd(r.cost.totalMinor) : "not compared",
         costDelta: r.cost ? usd(r.cost.deltaMinor) : "not compared",
+        embodiedCarbonKg: r.carbon ? r.carbon.totalKgCo2e : "not compared",
+        carbonDeltaKg: r.carbon ? r.carbon.deltaKgCo2e : "not compared",
+        annualMaintenance: r.maintenance?.annualCost ? `${usd(r.maintenance.annualCost.totalMinorPerYr)}/yr` : "not compared",
+        maintenanceDelta: r.maintenance?.annualCost ? `${usd(r.maintenance.annualCost.deltaMinorPerYr)}/yr` : "not compared",
         changed: r.changedIds.length,
         notCompared: r.notCompared.map((n) => `${n.metric}: ${n.reason}`),
       })),
@@ -35508,7 +35986,7 @@ export default defineScript({
     const sheet = documents.sheet(ctx, { number: "M-262", name: "Design options side by side" });
     documents.placeOptionComparison(ctx, sheet, { options, at: { x: mm(40), y: mm(30) } });
     const triple = table.rows.find((r) => r.option === "triple");
-    ctx.label(`Triple glazing: ${triple?.cost ? usd(triple.cost.deltaMinor) : "cost not compared"} first cost; special window: cost ${table.rows.find((r) => r.option === "special")?.cost ? "compared" : "not compared"}`);
+    ctx.label(`Triple glazing: ${triple?.cost ? usd(triple.cost.deltaMinor) : "cost not compared"} first cost, ${triple?.carbon ? `+${triple.carbon.deltaKgCo2e} kgCO2e` : "carbon not compared"}, ${triple?.maintenance?.annualCost ? `${usd(triple.maintenance.annualCost.deltaMinorPerYr)}/yr` : "maintenance not compared"}; special window: cost not compared`);
   },
 });
 ```
@@ -35870,28 +36348,31 @@ Run it: `npm run example -- measured-energy`, or paste it to an assistant connec
 ```ts
 // SPDX-License-Identifier: Apache-2.0
 /**
- * Measured energy against predicted, month by month: one small office unit,
- * a named EnergyPlus run's monthly results, and a year of utility bills.
+ * Measured energy against predicted, month by month (#2297):
+ * 1. Save a versioned `mechanical.measured_energy` model record with
+ *    `thermal.saveMeasuredSeries` (preserving every reading's source pointer
+ *    and explicit `null` missing months — never zero) and read it back with
+ *    `thermal.listMeasuredSeries`.
+ * 2. Compare stored + inline series with `thermal.compareMeasured`, including
+ *    opt-in degree-day weather normalization (`weatherNormalization` using
+ *    caller-supplied monthly HDD/CDD) and per-meter / per-`mep_system`
+ *    breakdowns (`byMeter`, `bySystem`, `sharedMeters`, `unlinkedMeters`).
+ * 3. Place a live calculation block bound to the stored record (`recordId`)
+ *    and weather normalization on sheet `M-297` with `documents.placeMeasuredEnergy`.
  *
- * `thermal.compareMeasured` lines each meter up against the prediction per
- * fuel: predicted, measured, difference and percent for each month in kWh
- * (therms and GJ are converted), and the totals of the months both sides
- * have. Every reading carries its source: a bill page, or an export file and
- * its sha384 digest. The run and the bills here are made up and labelled as
- * synthetic.
- *
- * April's electricity bill is missing, so April is skipped and named, never
- * read as zero. The run used typical-year weather and the bills are from
- * 2026, so the report flags the weather mismatch. Nothing is adjusted for
- * weather and nothing is written to the model.
- *
- * `documents.placeMeasuredEnergy` puts the electricity meter on a sheet as a
- * live block against the model's own analytical estimate, drawn from the
- * model each time the sheet is.
- *
+ * All readings, degree days, and predictions here are synthetic.
  * Run it: `npm run example -- measured-energy`.
  */
-import { building, defineScript, documents, thermal, units, type MeasuredSeries, type PredictedRun } from "@permitzip/bim-script";
+import {
+  building,
+  defineScript,
+  documents,
+  thermal,
+  units,
+  type MeasuredSeries,
+  type PredictedRun,
+  type WeatherNormalizationInput,
+} from "@permitzip/bim-script";
 
 const { mm } = units;
 // Clear of the building in the Showcase demo.
@@ -35911,55 +36392,138 @@ const run: PredictedRun = {
 const BILL_DIGEST = `sha384:${"3c".repeat(48)}`;
 const months = (values: readonly (number | null)[]) => Object.fromEntries(values.map((v, i) => [`2026-${String(i + 1).padStart(2, "0")}`, v]));
 
-/** A synthetic year of bills. April's electricity bill is missing. */
-const measured: MeasuredSeries[] = [
-  {
-    meter: "EM-1 (synthetic)",
-    fuel: "electricity",
-    unit: "kWh",
-    source: { ref: "utility-export-2026.csv (synthetic)", digest: BILL_DIGEST },
-    months: { ...months([1250, 1120, 1160, null, 1240, 1530, 1780, 1700, 1390, 1180, 1150, 1260]), "2026-02": { value: 1120, source: "bill-2026-02.pdf#p2 (synthetic)" } },
+/** Caller-supplied monthly degree days (base 65 degF, synthetic NY-area TMY vs 2026). */
+const weatherNormalization: WeatherNormalizationInput = {
+  baseTemp: { value: 65, unit: "degF_day" },
+  source: "NOAA NCEI JFK synthetic 2026 vs TMY3",
+  target: "predicted_weather",
+  predictedHdd: [1010, 880, 720, 410, 145, 18, 0, 0, 42, 285, 555, 895],
+  actualHdd: [1110, 950, 770, 440, 155, 20, 0, 0, 46, 310, 600, 980],
+  predictedCdd: [0, 0, 0, 10, 68, 225, 380, 345, 155, 18, 0, 0],
+  actualCdd: [0, 0, 0, 12, 75, 250, 425, 380, 170, 20, 0, 0],
+  fuels: {
+    electricity: { mode: "cooling", baseloadFraction: 0.65, coolingFraction: 0.35 },
+    natural_gas: { mode: "heating", baseloadFraction: 0.15, heatingFraction: 0.85 },
   },
-  {
-    meter: "GM-1 (synthetic)",
-    fuel: "natural_gas",
-    unit: "therm",
-    source: "gas-bills-2026.pdf (synthetic)",
-    months: months([104, 90, 66, 35, 14, 6, 5, 5, 10, 31, 63, 99]),
+};
+
+/** Synthetic electricity bills. April's bill is missing (`null`, never zero). */
+const electricitySeries: MeasuredSeries = {
+  meter: "EM-1 (synthetic)",
+  fuel: "electricity",
+  unit: "kWh",
+  source: { ref: "utility-export-2026.csv (synthetic)", digest: BILL_DIGEST },
+  months: {
+    ...months([1250, 1120, 1160, null, 1240, 1530, 1780, 1700, 1390, 1180, 1150, 1260]),
+    "2026-02": { value: 1120, source: "bill-2026-02.pdf#p2 (synthetic)" },
   },
-];
+};
+
+/** Synthetic natural gas bills, optionally bound to Showcase gas meter `gm-1` when present. */
+const gasSeries = (hasGm1: boolean): MeasuredSeries => ({
+  meter: hasGm1 ? { element: "gm-1" } : "GM-1 (synthetic)",
+  fuel: "natural_gas",
+  unit: "therm",
+  source: "gas-bills-2026.pdf (synthetic)",
+  months: months([104, 90, 66, 35, 14, 6, 5, 5, 10, 31, 63, 99]),
+});
 
 export default defineScript({
   kind: "layout",
   reads: { all: true },
   parameters: {},
   run(ctx) {
-    ctx.note({ publicNote: "Compare a synthetic year of utility bills with a synthetic energy run, month by month, and put the electricity meter on a sheet against the model's own estimate." });
+    ctx.note({
+      publicNote:
+        "Save versioned synthetic measured-energy series, compare with opt-in degree-day weather normalization and mep_system breakdown, and place a live block bound to the stored record.",
+    });
     // Only seed an unlocated model.
     const site = building.siteLocation(ctx);
     if (!site.climate && !site.location) building.setSiteLocation(ctx, { climate: { climateZone: "4A" } });
     const level = building.level(ctx, { name: "Measured energy level", elevation: mm(0) });
     const outline = [at(0, 0), at(9000, 0), at(9000, 7000), at(0, 7000)];
-    const walls = building.walls(ctx, { level, points: outline, closed: true, thickness: mm(278), height: mm(3000), values: { "material.layer_set": "architecture.ext_wall_stucco_r20", "architecture.is_external": true } });
-    building.roof(ctx, { level, form: "flat", baseOffset: mm(3000), points: outline, values: { "material.layer_set": "architecture.roof_standing_seam_r30" } });
-    for (const along of [1500, 4500, 7500]) building.window(ctx, { wall: walls.element(1), along: mm(along), width: mm(1800), height: mm(1500), sill: mm(900) });
+    const walls = building.walls(ctx, {
+      level,
+      points: outline,
+      closed: true,
+      thickness: mm(278),
+      height: mm(3000),
+      values: { "material.layer_set": "architecture.ext_wall_stucco_r20", "architecture.is_external": true },
+    });
+    building.roof(ctx, {
+      level,
+      form: "flat",
+      baseOffset: mm(3000),
+      points: outline,
+      values: { "material.layer_set": "architecture.roof_standing_seam_r30" },
+    });
+    for (const along of [1500, 4500, 7500]) {
+      building.window(ctx, { wall: walls.element(1), along: mm(along), width: mm(1800), height: mm(1500), sill: mm(900) });
+    }
     building.spaceInWalls(ctx, { level, inside: at(4500, 3500), number: "101", name: "Office" });
 
-    const cmp = thermal.compareMeasured(ctx, { predicted: run, measured });
+    // 1. Save versioned measured-energy records in the model.
+    const hasGm1 = ctx.model.ofKind("part").some((p) => p.id === "gm-1");
+    const savedElec = thermal.saveMeasuredSeries(ctx, {
+      id: "me-example-elec-2026",
+      series: electricitySeries,
+      note: "Initial synthetic 2026 electricity bills (April missing)",
+      recordedAt: "2026-12-31",
+    });
+    const savedGas = thermal.saveMeasuredSeries(ctx, {
+      id: "me-example-gas-2026",
+      series: gasSeries(hasGm1),
+      note: "Initial synthetic 2026 natural gas bills",
+      recordedAt: "2026-12-31",
+    });
+    const stored = thermal.listMeasuredSeries(ctx);
+
+    // 2. Compare stored records with opt-in degree-day weather normalization and mep_system breakdowns.
+    const cmp = thermal.compareMeasured(ctx, {
+      predicted: run,
+      recordIds: [savedElec.id, savedGas.id],
+      weatherNormalization,
+    });
     const kwh = (v: number) => Math.round(v);
     ctx.report("Measured against predicted", {
+      storedRecords: stored.map((r) => ({ id: r.id, recordVersion: r.recordVersion, year: r.year, fuel: r.series.fuel })),
       measuredYear: cmp.measuredYear,
       weatherMismatch: cmp.weatherMismatch?.reason ?? null,
-      annual: cmp.annual.map((a) => ({ fuel: a.fuel, predictedKwh: kwh(a.predictedKwh), measuredKwh: kwh(a.measuredKwh), percent: a.percent, monthsCompared: a.monthsCompared })),
+      annualRaw: cmp.annual.map((a) => ({
+        fuel: a.fuel,
+        predictedKwh: kwh(a.predictedKwh),
+        measuredKwh: kwh(a.measuredKwh),
+        percent: a.percent,
+        monthsCompared: a.monthsCompared,
+      })),
+      annualNormalized: cmp.weatherNormalization?.annual.map((a) => ({
+        fuel: a.fuel,
+        formula: a.formula,
+        normalizedMeasuredKwh: kwh(a.normalizedMeasuredKwh),
+        normalizedPercent: a.normalizedPercent,
+        monthsNormalized: a.monthsNormalized,
+      })),
+      bySystem: cmp.bySystem.map((s) => ({
+        system: s.system.name,
+        fuel: s.fuel,
+        measuredKwh: kwh(s.measuredKwh),
+        meters: s.meters,
+      })),
+      unlinkedMeters: cmp.unlinkedMeters.map((u) => ({ label: u.label, fuel: u.fuel, reason: u.reason })),
       skipped: cmp.skippedMonths.map((s) => `${s.month} ${s.fuel} ${s.meter ?? ""}: ${s.reason}`.replace(/\s+:/, ":")),
-      january: cmp.months.filter((m) => m.month === "2026-01").map((m) => ({ fuel: m.fuel, predictedKwh: kwh(m.predictedKwh), measuredKwh: kwh(m.measuredKwh), percent: m.percent, source: m.sources[0]?.ref })),
     });
 
+    // 3. Place live measured-energy block bound to the stored record + degree-day weather normalization.
     const sheet = documents.sheet(ctx, { number: "M-297", name: "Measured against predicted energy" });
-    const [electricity] = measured;
-    if (electricity) documents.placeMeasuredEnergy(ctx, sheet, { measured: electricity, at: { x: mm(40), y: mm(30) } });
+    documents.placeMeasuredEnergy(ctx, sheet, {
+      recordId: savedElec.id,
+      weatherNormalization,
+      at: { x: mm(40), y: mm(30) },
+    });
     const elec = cmp.annual.find((a) => a.fuel === "electricity");
-    ctx.label(`Electricity ${elec?.percent ?? "—"}% over ${elec?.monthsCompared ?? 0} months; ${cmp.skippedMonths.length} month skipped; weather ${cmp.weatherMismatch ? "differs" : "matches"}`);
+    ctx.label(
+      `Electricity ${elec?.percent ?? "—"}% raw over ${elec?.monthsCompared ?? 0} months; ${cmp.skippedMonths.length} skipped; ${cmp.bySystem.length} linked system(s)`,
+    );
   },
 });
 ```
@@ -56842,7 +57406,7 @@ export default defineScript({
 
 ## Rooms like this one
 
-Ranks the model's other rooms by how like office 219A they are on use, area, aspect, ceiling height, exterior wall length, doors and assemblies (the layer sets of the walls, the slab under and the slab or roof over each room), with weights the script chooses (G-965 on Showcase). Each match lists every property's closeness, names a property a room can't give as missing with the reason, and lists the wall types, part types and open questions it has that 219A hasn't.
+Ranks the model's other rooms (and optionally linked IFC rooms with includeLinked: true) by how like office 219A they are on use, area, aspect, ceiling height, exterior wall length, doors and assemblies (the layer sets of the walls, the slab under, the slab or roof over, and any drawn ceiling over each room), with weights the script chooses (G-965 on Showcase). Each match lists every property's closeness, names a property a room can't give as missing with the reason, and lists the wall types, part types and open questions it has that 219A hasn't.
 
 Run it: `npm run example -- similar-spaces --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/similar-spaces.ts`](../../packages/bim-script/examples/similar-spaces.ts).
 
@@ -56859,8 +57423,11 @@ Run it: `npm run example -- similar-spaces --showcase`, or paste it to an assist
  * can't give is named as missing with the reason and counts as no match:
  * only rooms made from their walls give exterior wall length and doors.
  * `assemblies` compares the layer sets of the walls around each room, the
- * slab under it and the slab or roof over it, by layer order, thickness and
- * materials; a part either room can't give is named with its reason.
+ * slab under it, the slab or roof over it and any drawn ceiling over it, by
+ * layer order, thickness and materials; a part either room can't give is named
+ * with its reason. Pass `includeLinked: true` (with `linked: true` set on
+ * `reads`) to compare rooms from linked IFC models alongside native rooms,
+ * each tagged with `source: "native" | "linked"`.
  * `weighted` is the order, the weighted mean of the closeness figures;
  * there is no hidden score. Each match also lists the wall types, part types
  * and open questions it has that the query hasn't. The read saves nothing.
@@ -56899,6 +57466,86 @@ export default defineScript({
       })),
     );
     ctx.report("Compared", { rooms: like.compared, leftOut: like.excluded });
+  },
+});
+```
+
+## Details like this one
+
+Ranks the model's other drafting detail views (or drafting detail groups) by how like one detail they are on components, categories, shapes, keynotes, tags, linked element/part types, discipline and scale, with weights the script chooses. Every match explains each weighted property's closeness or why it stayed not_compared, and lists components, linked types, keynotes and open questions it has that the query hasn't.
+
+Run it: `npm run example -- similar-details --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/similar-details.ts`](../../packages/bim-script/examples/similar-details.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Details like this one: the model's other drafting detail views (or drafting
+ * detail groups) ranked by how like one detail they are, on properties and
+ * weights the script states (#2265). On Showcase the query is the RTU-1 roof
+ * curb detail (`view-detail-rtu-curb`); on another model it picks the first
+ * drafting detail view.
+ *
+ * Each match lists, property by property, its value beside the query's and
+ * how close it is (1 the same, 0 nothing alike) along with an explanation of
+ * which components, categories, shapes, keynotes, tags or linked element/part
+ * types matched. A property either detail can't give stays `not_compared` with
+ * its side and reason and counts as no match, so sparse details never inflate.
+ * `weighted` is the order, the weighted mean of the closeness figures. Pass
+ * `scope: "groups"` or `scope: "all"` to compare drafting detail groups
+ * (`detailGroup`) too. The read saves nothing.
+ *
+ * Run it: paste it to an assistant connected to the MutinyBIM tool server
+ * ("run this script"), or `npm run example -- similar-details --showcase`.
+ */
+import { building, defineScript } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    const draftingDetails = ctx.model
+      .ofKind("view")
+      .filter((v) => !v.deleted && v.viewType === "detail" && !(v.props as { readonly diagram?: unknown } | undefined)?.diagram);
+    const target =
+      draftingDetails.find((v) => v.id === "view-detail-rtu-curb") ??
+      draftingDetails[0];
+    if (!target) {
+      ctx.report("Details like it", "This model has no drafting detail views to compare.");
+      return;
+    }
+
+    const like = building.similarDetails(ctx, {
+      to: target.id,
+      by: { components: 1, categories: 0.75, shapes: 0.5, discipline: 0.5, scale: 0.5, linkedTypes: 0.5, keynotes: 0.25 },
+      limit: 5,
+    });
+    ctx.report("Query", {
+      detail: like.query.name,
+      id: like.query.detailId,
+      refCode: like.query.refCode,
+      discipline: like.query.discipline,
+      scale: like.query.scale,
+      itemCount: like.query.itemCount,
+      components: like.query.components,
+    });
+    ctx.report(
+      "Details like it",
+      like.results.map((m) => ({
+        detail: m.name,
+        id: m.detailId,
+        refCode: m.refCode,
+        weighted: m.weighted,
+        properties: Object.fromEntries(
+          m.properties.map((p) => [
+            p.name,
+            p.status === "compared" ? { close: p.close, why: p.explanation } : `not_compared (${p.missing?.side}): ${p.missing?.reason}`,
+          ]),
+        ),
+        hasThatQueryHasnt: m.extra,
+      })),
+    );
+    ctx.report("Compared", { details: like.compared, scope: like.scope, leftOut: like.excluded });
   },
 });
 ```
@@ -57262,7 +57909,7 @@ export default defineScript({
 
 ## Find every copy of a PDF symbol on the page or in a room
 
-Searches Showcase G-959's linked E-602 PDF page, or room 102 of it, for every copy of exemplar mark A. Lists each copy's segments, transform and centre in page points and model millimetres, and counts what it compared and left out; tick a box to count turned, scaled or mirrored copies. Counts and places nothing.
+Searches Showcase G-959's linked E-602 PDF page, or room 102 of it, for every copy of exemplar mark A. Lists each copy's segments, transform and centre in page points and model millimetres, and counts what it compared and left out; tick boxes to include copies touching a leader or other linework, or to count turned, scaled or mirrored copies. Counts and places nothing.
 
 Run it: `npm run example -- count-vector-mark-copies --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/count-vector-mark-copies.ts`](../../packages/bim-script/examples/count-vector-mark-copies.ts).
 
@@ -57285,6 +57932,7 @@ export default defineScript({
   reads: { levels: true, kinds: ["drawing_underlay"] },
   parameters: {
     room_102_only: { type: "boolean", label: "Search room 102 only", default: false },
+    include_attached: { type: "boolean", label: "Also find copies touching other linework (such as a leader)", default: false },
     allow_turn: { type: "boolean", label: "Count a mark turned a quarter turn", default: false },
     allow_scale: { type: "boolean", label: "Count a mark scaled uniformly (0.5x to 2x)", default: false },
     allow_mirror: { type: "boolean", label: "Count a mirrored mark", default: false },
@@ -57300,14 +57948,18 @@ export default defineScript({
       ...(values.allow_mirror ? ["mirror" as const] : []),
     ];
     const found = documents.findUnderlayVectorMarks(ctx, {
-      underlayId: UNDERLAY, exemplar: [0, 1, 2, 3, 4], allow, ...(values.room_102_only ? { region: ROOM_102 } : {}),
+      underlayId: UNDERLAY,
+      exemplar: [0, 1, 2, 3, 4],
+      allow,
+      ...(values.room_102_only ? { region: ROOM_102 } : {}),
+      ...(values.include_attached ? { includeAttached: true } : {}),
     });
     if (found.status !== "searched") {
       ctx.report("Vector mark copies", found.reason);
       return;
     }
     const place = (c: (typeof found.copies)[number]) => ({
-      segments: c.segments, transform: c.transform, pageAt: c.at,
+      segments: c.segments, transform: c.transform, ...(c.attached ? { attached: true } : {}), pageAt: c.at,
       modelAtMm: c.modelAt ? { x: Math.round(c.modelAt.x), y: Math.round(c.modelAt.y) } : null,
     });
     ctx.report("Copies of mark A", {
@@ -62597,6 +63249,82 @@ export default defineScript({
     ctx.report("Not kept as the file says", results.flatMap((r) => r.checks
       .filter((c) => c.status === "changed" || c.status === "not_carried")
       .map((c) => ({ element: r.elementId, field: c.field, status: c.status, file: c.file, landed: c.landed }))));
+  },
+});
+```
+
+## Preview and apply a reviewed wall-base or slab-top placement repair after IFC import
+
+Previews restoring the sunken imported slab F-CHK-2 on Showcase G-934 (-300 mm to 0 mm on Level 1) with ifc.previewPlacementRepair, verifies fail-closed refusals (unknown source units, already at level, native non-imported element), and stages the single native placement edit with ifc.applyPlacementRepair.
+
+Run it: `npm run example -- ifc-import-placement-repair --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/ifc-import-placement-repair.ts`](../../packages/bim-script/examples/ifc-import-placement-repair.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Run with npm run example -- ifc-import-placement-repair --showcase
+ *
+ * Previews and applies a reviewed placement repair for an imported flat slab
+ * whose top landed 300 mm below Level 1 on Showcase sheet G-934 (F-CHK-2),
+ * while demonstrating fail-closed refusals (already at level, unknown source
+ * units, or a native element not imported from IFC).
+ *
+ * `ifc.previewPlacementRepair(ctx, { elementId, field })` checks every safety
+ * guard (imported from IFC, plain straight wall or plain flat slab, no hosted
+ * openings/parts, no cuts/holes, known units, within the 1,000 mm / 1 m cap)
+ * and captures the branch revision and element fingerprint.
+ * `ifc.applyPlacementRepair(ctx, preview)` verifies the preview is still fresh
+ * and stages one native `set_element_placement` edit on the active/proposal
+ * branch through normal approval and undo. Main and the linked IFC stay
+ * untouched.
+ */
+import { defineScript, ifc } from "@permitzip/bim-script";
+
+const SUNKEN_SLAB = "imp.showcase-ifc-checks.0cHeCkSuNkEnSlAb0dQX34";
+const LEVEL_SLAB = "imp.showcase-ifc-checks.0cHeCkFlOoRsLaB0dQX3x3";
+const DRAWN_WALL = "w-l1-core";
+
+export default defineScript({
+  kind: "layout",
+  reads: {
+    levels: true,
+    kinds: ["wall", "slab", "opening", "part"],
+  },
+  parameters: {},
+  run(ctx) {
+    if (!ctx.model.find(SUNKEN_SLAB)) {
+      ctx.report("No G-934 sunken slab", "This model has no G-934 import check slab. Run with --showcase.");
+      return;
+    }
+
+    // 1. Preview restoring the sunken slab top (-300 mm -> 0 mm on Level 1).
+    const preview = ifc.previewPlacementRepair(ctx, { elementId: SUNKEN_SLAB, field: "slab_top" });
+    ctx.report("Preview: sunken slab top", preview);
+
+    // 2. Fail-closed refusal controls: already at target, unknown source units, and drawn element.
+    const refusals: Record<string, unknown> = {
+      unknownUnits: ifc.previewPlacementRepair(ctx, { elementId: SUNKEN_SLAB, field: "slab_top", unitsKnown: false }),
+    };
+    if (ctx.model.find(LEVEL_SLAB)) {
+      refusals.alreadyAtLevel = ifc.previewPlacementRepair(ctx, { elementId: LEVEL_SLAB, field: "slab_top" });
+    }
+    if (ctx.model.find(DRAWN_WALL)) {
+      refusals.notImported = ifc.previewPlacementRepair(ctx, { elementId: DRAWN_WALL, field: "wall_base" });
+    }
+    ctx.report("Refusals (not_offered)", refusals);
+
+    // 3. Stage the single native placement edit when proposed.
+    if (preview.status === "proposed") {
+      const applied = ifc.applyPlacementRepair(ctx, preview);
+      ctx.report("Applied repair", applied);
+      ctx.report("Post-repair check", ifc.importChecks(ctx, SUNKEN_SLAB, {
+        entity: "IfcSlab",
+        slabBottomMm: -200,
+        slabThicknessMm: 200,
+      }));
+      ctx.note({ publicNote: "Restored imported slab F-CHK-2 top to Level 1 after reviewing the placement repair preview." });
+      ctx.label("Restore imported slab F-CHK-2 top to Level 1");
+    }
   },
 });
 ```

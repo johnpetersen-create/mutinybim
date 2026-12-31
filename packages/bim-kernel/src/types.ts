@@ -38,6 +38,7 @@ import type { GateElement, StagePlanElement } from "./lifecycle/records";
 import type { MeshFileRecord } from "./part-model/mesh-file";
 import type { QuestionAnswerElement, QuestionReplyElement } from "./questions/records";
 import type { DivergenceElement, SubmittalElement } from "./submittals/types";
+import type { ReviewAssignmentElement } from "./drawing/review-assignment-records";
 
 export type * from "./routing/types";
 
@@ -889,7 +890,7 @@ export type SpatialDesignElement = Space | Zone | DrawingUnderlay | SpaceSeparat
  * Records the kernel keeps through a kind row (`registerKernelKindRows`): never drawn, no shape, no ends. A saved
  * analysis result is one too, but its `values` is a list, not an element's parameter values, so it stays out of the union.
  */
-export type KernelRecordElement = SubmittalElement | DivergenceElement | QuestionAnswerElement | QuestionReplyElement | FindingDispositionElement | GateElement | StagePlanElement | IfcSetRecord | MeshFileRecord | UnderlayVectorsRecord;
+export type KernelRecordElement = SubmittalElement | DivergenceElement | QuestionAnswerElement | QuestionReplyElement | FindingDispositionElement | GateElement | StagePlanElement | IfcSetRecord | MeshFileRecord | UnderlayVectorsRecord | ReviewAssignmentElement;
 
 export type BimElement = AddOnElement | BuildingElement | DocumentElement | PartElement | RunElement | OrganizationElement | SiteElement | ServiceLink | ServiceCatalogElement | LoadPointElement | SpatialDesignElement | Question | GraphElement | ConstructionStageElement | ReferencePlane | KernelRecordElement;
 export type ElementKind = BimElement["kind"];

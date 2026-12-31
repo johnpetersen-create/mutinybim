@@ -666,6 +666,14 @@ describe("@permitzip/bim-cad: DWG/DXF export, 3D plane CAD/PDF linking, and alig
       expect(wall.height / 2 <= 4000).toBe(officeIds.includes(wall.id));
     }
     offCampus.push(...officeIds);
+    // G-057's asset-basis envelope walls stand west and north of the plan (-210 m, +340 m).
+    const g057Walls = Object.values(showcase.elements).filter((el) => el.kind === "wall" && el.groupId === "group-g057-hall");
+    expect(g057Walls).toHaveLength(3);
+    for (const wall of g057Walls) {
+      if (wall.kind !== "wall") throw new Error("Missing G-057 envelope wall");
+      expect(Math.max(wall.start.x, wall.end.x) + wall.thickness / 2).toBeLessThan(extents.min.x - searchRadiusMm);
+      offCampus.push(wall.id);
+    }
     // G-912's imported IFC partition is west of the plan. Verify the full
     // wall clears the search area before expecting this exact ID to miss.
     const partition = showcase.elements["imp.showcase-ifc.2kEpT0dQX3x8vUa1Lr5wQe"];
@@ -725,6 +733,13 @@ describe("@permitzip/bim-cad: DWG/DXF export, 3D plane CAD/PDF linking, and alig
     if (girtWall?.kind !== "wall") throw new Error("Missing S-602 wall W-1");
     expect(Math.min(girtWall.start.x, girtWall.end.x) - girtWall.thickness / 2).toBeGreaterThan(extents.max.x + searchRadiusMm);
     offCampus.push(girtWall.id);
+    // P-157 shows a detached room in two views. All four walls lie beyond the survey.
+    for (const id of ["p157-wall-1", "p157-wall-2", "p157-wall-3", "p157-wall-4"]) {
+      const wall = showcase.elements[id];
+      if (wall?.kind !== "wall" || wall.groupId !== "group-p157-hide-categories") throw new Error(`Missing P-157 wall ${id}`);
+      expect(Math.min(wall.start.x, wall.end.x) - wall.thickness / 2).toBeGreaterThan(extents.max.x + searchRadiusMm);
+      offCampus.push(wall.id);
+    }
     // The roof overflow example on P-147 stands on a separate parapet east of the survey.
     const parapet = showcase.elements["p147-parapet-1"];
     if (parapet?.kind !== "wall" || parapet.groupId !== "group-p147") throw new Error("Missing P-147 parapet");

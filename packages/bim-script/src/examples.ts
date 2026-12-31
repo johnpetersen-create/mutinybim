@@ -24,6 +24,9 @@ export interface KitExample {
 export const KIT_EXAMPLES_PATH = "packages/bim-script/examples";
 
 const ABOUT: readonly Omit<KitExample, "source">[] = [
+  { name: "wall-end-and-corner", title: "Mount a device on a wall's end and on a joined outer corner",
+    builds: "Builds an L-corner of two 150 mm walls, places a switch on the free end face (side: \"end\") and a sensor on the outer corner stretch past the wall's centreline end (along: -40 mm), lengthens the wall to show the wall-end switch follows automatically, and confirms building.hostReview treats both as sound.",
+    topics: ["wall end", "end of wall", "narrow end", "wall start", "joined corner", "outer corner", "past_wall_end", "onWall", "wall_face", "hostReview", "equipment.place", "equipment.hostOnWall", "switch on wall end"] },
   { name: "ontology-change-impact", title: "Engineering ontology graph query and wall change impact",
     builds: "Runs a bounded read-only engineering ontology change-impact query (`checks.changeImpact`, `checks.ontologyGraph`, `checks.ontologySchema`) returning portable `mutinybim.ontology-graph/1` JSON with traversal paths, model/branch/revision, recorded vs derived provenance rules, evidence references, affected openings, runs, systems, zones, spaces, candidate requirements, questions, decisions, sheets, coverage, and truncation. Runs offline on a synthetic fixture when started on an empty model, or read-only against an existing model such as Showcase (`--showcase`).",
     topics: ["ontology", "engineering ontology", "change impact", "move wall", "BIM graph", "portable JSON", "mutinybim.ontology-graph/1", "provenance", "Brick", "Digital Buildings", "PROV-O", "checks.changeImpact", "checks.ontologyGraph", "checks.ontologySchema", "affected sheets", "affected decisions", "missing links"] },
@@ -605,11 +608,11 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     builds: "Sets the zone note on a grouped (itemize: false) schedule row of three markers, one of them locked. documents.editScheduleCells changes the two unlocked markers, leaves the locked one as it is, and returns the confirm text \"Changes 2 of 3 items on this row. 1 is locked and stays as it is.\" On Showcase it edits sheet G-466's schedule; on a new model it builds the markers first.",
     topics: ["grouped schedule", "itemize false", "schedule edit", "editScheduleCells", "locked", "lock", "locked item", "skip locked", "set_element_locks", "partial edit", "confirm"] },
   { name: "schedule-csv-handoff", title: "Schedule cells from a pasted CSV",
-    builds: "Fills run lengths and notes on a schedule from a supplier's CSV pasted as text, matched by mark. Two chosen lines write (one in inches, stored in metres); the third is reported as not chosen. Every line gets a status, a length needs a unit, a blank cell is left alone and the text is never run as a formula. On Showcase it fills sheet G-467's schedule; on a new model it places four markers first.",
-    topics: ["csv", "paste csv", "import values", "spreadsheet", "supplier list", "schedule edit", "editScheduleCells", "match by mark", "unitFrom", "line status", "fill schedule"] },
+    builds: "Fills run lengths and notes on a schedule from a supplier's CSV pasted as text, matched by mark and pinned to the reviewed copy's `csvHash` via `expectedCsvHash`. Two chosen lines write (one in inches, stored in metres); the third is reported as not chosen. Every line gets a status, a length needs a unit, a blank cell is left alone and the text is never run as a formula. On Showcase it fills sheet G-467's schedule; on a new model it places four markers first.",
+    topics: ["csv", "paste csv", "import values", "spreadsheet", "supplier list", "schedule edit", "editScheduleCells", "match by mark", "unitFrom", "line status", "fill schedule", "expectedCsvHash", "csvHash", "csv hash", "csv digest", "pin csv", "reviewed copy"] },
   { name: "schedule-csv-dry-run", title: "Check a pasted CSV before choosing lines",
-    builds: "Checks a supplier's CSV against a schedule with documents.previewScheduleCsv, which writes nothing: each line gets a status (ready, invalid, no_row and so on) and `ready` lists the lines that would write. It then fills only those lines with documents.editScheduleCells. A length with no unit and a mark with no row are reported and never chosen. On Showcase it uses sheet G-467's schedule; on a new model it places four markers first.",
-    topics: ["csv", "paste csv", "dry run", "preview csv", "check csv", "line status", "ready lines", "choose lines", "previewScheduleCsv", "editScheduleCells", "supplier list", "fill schedule"] },
+    builds: "Checks a supplier's CSV against a schedule with documents.previewScheduleCsv, which writes nothing: each line gets a status (ready, invalid, no_row and so on), `csvHash` pins the reviewed copy, and `ready` lists the lines that would write. It then fills only those lines with documents.editScheduleCells passing `expectedCsvHash: check.csvHash`. A length with no unit and a mark with no row are reported and never chosen. On Showcase it uses sheet G-467's schedule; on a new model it places four markers first.",
+    topics: ["csv", "paste csv", "dry run", "preview csv", "check csv", "line status", "ready lines", "choose lines", "previewScheduleCsv", "editScheduleCells", "supplier list", "fill schedule", "expectedCsvHash", "csvHash", "csv hash", "csv digest", "pin csv", "reviewed copy"] },
   { name: "schedule-csv-export", title: "A schedule written as a CSV file",
     builds: "Writes an equipment schedule as CSV with documents.scheduleCsv: a heading line with the unit in brackets for a quantity, one line per row in the schedule's order, RFC 4180 quoting, UTF-8 with no byte-order mark, and formula text made inert. It reads the file straight back through documents.previewScheduleCsv by mark, checks that no value changes, then asks the host for the file with documents.exportModel(ctx, { format: \"csv\", scope: { view } }). On Showcase it writes sheet G-467's schedule (G-475 prints the file); on a new model it places four markers first.",
     topics: ["csv", "export csv", "csv export", "schedule export", "export schedule", "download schedule", "spreadsheet", "excel", "dealer", "ff&e", "round trip", "scheduleCsv", "exportModel", "previewScheduleCsv", "formula injection", "units in headings"] },
@@ -1223,7 +1226,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
     name: "install-sheet",
     title: "Install sheet for one assembly",
-    builds: "Places a rooftop unit on its curb with a supply duct, a disconnect and a condensate trap, writes three install steps (each naming its elements and an instruction), reads them with documents.installSequence (each step's parts list; the trap is reported as in no step) and puts them on a new sheet M-731 with documents.installSheet: a live block and one isometric per step.",
+    builds: "Places a rooftop unit on its curb with a supply duct, a disconnect and a condensate trap, proposes a connection-based starter order with documents.proposeInstallSequence (surfacing disconnected items without guessing), creates a #2286 inspection checklist schedule linked to step checkpoints, reads the reviewed steps with documents.installSequence (parts lists, live checkpoint status, unassigned trap) and puts them on a new sheet M-731 with documents.installSheet: a live block and one isometric per step.",
     topics: ["install sheet", "install sequence", "installation steps", "assembly", "parts list", "staged view", "rooftop unit", "crew", "unassigned", "live block"],
   },
   {
@@ -1328,6 +1331,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Busway routes past a wall, compared before one is drawn",
     builds: "Draws a wall across the straight line between a 200 x 120 mm busway's two ends and asks routes.comparePreview about four routes: straight through (blocked), a tight detour (too close to the wall's end), a wider detour (clear, ranked first) and a diagonal (refused: the busway bend is 90 degrees only). Reports each one's length, straight length and fitting count. The wall is staged in either mode. Set draw_best to also stage the first-ranked busway route.",
     topics: ["busway", "cable tray", "data hall", "profile route", "route options", "compare routes", "detour", "wall", "clearance", "blocked", "too close", "refused", "routes.comparePreview", "M-155"],
+  },
+  {
+    name: "route-basis-and-compare",
+    title: "Compare wrapped pipe and round duct routes, then review catalogue basis",
+    builds: "Draws a wall across a straight line and compares routes for a wrapped 2 in. copper water pipe and a 12 in. round supply duct with routes.comparePreview (accounting for real pipe OD plus insulation wrap and 12-sided round clearance). Draws the winning runs alongside an open data tray and an enclosed busway, then runs routes.reviewBasis to report the resolved catalogue row (material, schedule, OD, ID, wall thickness, standard, end types) for the pipe and explicit no_stock_product statements for the duct, tray and busway.",
+    topics: ["compare pipe routes", "round duct route options", "rect duct", "pipe insulation", "pipe OD", "outside diameter", "inside diameter", "schedule", "end types", "catalogue row", "no stock product", "cable tray", "busway", "routes.comparePreview", "routes.reviewBasis"],
   },
   {
     name: "route-proposals",
@@ -1580,6 +1589,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["cash flow", "monthly cash flow", "irr", "unlevered irr", "equity multiple", "peak cash needed", "lease up", "pro forma", "development", "construction stage", "planned dates", "feasibility"],
   },
   {
+    name: "development-cash-flow-loan",
+    title: "Development cash flow with a construction loan and levered equity IRR",
+    builds: "Draws a 24,000 SF residential building in a dated construction stage and compares unlevered cash flow against a 65% LTC construction loan (8% annual interest capitalized monthly, 1% origination fee) across 12-month and 24-month build schedules using cost.cashFlow: equity funds project costs first, then the loan draws up to commitment, interest accrues on the beginning balance each month, and lease-up NOI plus sale proceeds repay the loan before equity distributions. Reports monthly loan balances, total interest, peak equity needed, levered profit, equity multiple and levered equity IRR. Placeholder assumptions stay in the script; nothing financial is stored in the model.",
+    topics: ["construction loan", "levered irr", "levered equity irr", "loan to cost", "ltc", "capitalized interest", "loan balance", "origination fee", "cash flow", "monthly cash flow", "irr", "equity multiple", "development", "pro forma", "feasibility"],
+  },
+  {
     name: "utility-demand-letter",
     title: "Water and sewer demand for a utility service-availability letter",
     builds: "Draws eight dwelling units as spaces (Unit 1BR, Unit 2BR, Unit 3BR) with a pool and a clubhouse, saves each unit type's load template, then plumbing.serviceDemand reads the unit mix from the spaces and works total WSFU, peak gpm (ASHRAE Curve C), average-day gpd, the meter and service size, and the sewer flow by bedroom and use with its Harmon peak factor, every rate cited, and prints a preliminary utility demand summary on a sheet.",
@@ -1636,8 +1651,8 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
     name: "stage-at",
     title: "Construction stage of elements at saved versions",
-    builds: "Reads which construction stage four Showcase E&SC elements were in at the saved versions named Stage plan A and Stage plan B with schedule.stageAt: per element assigned (with the stage's name, order and planned dates as saved then), unassigned, absent or unread, and which elements changed stage. Reads the same rows for the model now with schedule.stageNow and places them on a new sheet G-996 as a live block (schedule.stageBlock, documents.placeCalcBlock). Reports why when the model server keeps no saved versions. Never restores a version.",
-    topics: ["construction stage", "4D", "saved version", "versions", "revision", "stage history", "stage changed", "playback", "live block", "schedule.stageAt", "schedule.stageNow", "schedule.stageBlock"],
+    builds: "Reads which construction stage four Showcase E&SC elements were in at the saved versions named Stage plan A and Stage plan B with schedule.stageAt and compares them with schedule.stageChanges (including onlyChanged: true): per element assigned (with the stage's name, order and planned dates as saved then), unassigned, absent or unread, and which elements changed stage. Reads the same rows for the model now with schedule.stageNow and places them on a new sheet G-996 as a live block (schedule.stageBlock, documents.placeCalcBlock). Reports why when the model server keeps no saved versions. Never restores a version.",
+    topics: ["construction stage", "4D", "saved version", "versions", "revision", "stage history", "stage changed", "stage changes", "playback", "live block", "schedule.stageAt", "schedule.stageChanges", "schedule.stageNow", "schedule.stageBlock"],
   },
   {
     name: "source-intake-review",
@@ -3377,8 +3392,15 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     name: "similar-spaces",
     title: "Rooms like this one",
     fixture: "showcase",
-    builds: "Ranks the model's other rooms by how like office 219A they are on use, area, aspect, ceiling height, exterior wall length, doors and assemblies (the layer sets of the walls, the slab under and the slab or roof over each room), with weights the script chooses (G-965 on Showcase). Each match lists every property's closeness, names a property a room can't give as missing with the reason, and lists the wall types, part types and open questions it has that 219A hasn't.",
-    topics: ["similar rooms", "similar spaces", "rooms like this one", "find similar rooms", "precedent", "compare rooms", "room comparison", "same use", "like this room", "reuse what worked", "building.similarSpaces", "G-965", "same wall assemblies", "layer sets", "compare assemblies"],
+    builds: "Ranks the model's other rooms (and optionally linked IFC rooms with includeLinked: true) by how like office 219A they are on use, area, aspect, ceiling height, exterior wall length, doors and assemblies (the layer sets of the walls, the slab under, the slab or roof over, and any drawn ceiling over each room), with weights the script chooses (G-965 on Showcase). Each match lists every property's closeness, names a property a room can't give as missing with the reason, and lists the wall types, part types and open questions it has that 219A hasn't.",
+    topics: ["similar rooms", "similar spaces", "rooms like this one", "find similar rooms", "precedent", "compare rooms", "room comparison", "same use", "like this room", "reuse what worked", "building.similarSpaces", "G-965", "same wall assemblies", "layer sets", "compare assemblies", "ceiling assembly", "linked rooms", "linked ifc spaces"],
+  },
+  {
+    name: "similar-details",
+    title: "Details like this one",
+    fixture: "showcase",
+    builds: "Ranks the model's other drafting detail views (or drafting detail groups) by how like one detail they are on components, categories, shapes, keynotes, tags, linked element/part types, discipline and scale, with weights the script chooses. Every match explains each weighted property's closeness or why it stayed not_compared, and lists components, linked types, keynotes and open questions it has that the query hasn't.",
+    topics: ["similar details", "details like this one", "find similar details", "compare details", "detail comparison", "drafting detail", "detail group", "detail components", "linked element types", "keynotes", "tags", "precedent detail", "reuse detail", "building.similarDetails"],
   },
   {
     name: "export-ifc",
@@ -3421,8 +3443,8 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     name: "count-vector-mark-copies",
     title: "Find every copy of a PDF symbol on the page or in a room",
     fixture: "showcase",
-    builds: "Searches Showcase G-959's linked E-602 PDF page, or room 102 of it, for every copy of exemplar mark A. Lists each copy's segments, transform and centre in page points and model millimetres, and counts what it compared and left out; tick a box to count turned, scaled or mirrored copies. Counts and places nothing.",
-    topics: ["pdf", "vector", "symbol", "mark", "copy", "find", "search", "count", "count symbols", "region", "room", "underlay", "G-959"],
+    builds: "Searches Showcase G-959's linked E-602 PDF page, or room 102 of it, for every copy of exemplar mark A. Lists each copy's segments, transform and centre in page points and model millimetres, and counts what it compared and left out; tick boxes to include copies touching a leader or other linework, or to count turned, scaled or mirrored copies. Counts and places nothing.",
+    topics: ["pdf", "vector", "symbol", "mark", "copy", "find", "search", "count", "count symbols", "region", "room", "underlay", "attached", "leader", "subchain", "G-959"],
   },
   {
     name: "fixture-symbols",
@@ -3998,6 +4020,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     builds: "Compares the five imported objects on Showcase G-934 with what their file says: a wall keeps IfcWall (Preserved), an IfcWallStandardCase lands as IfcWall (Changed) and states no storey (Unread), the walls' storey isn't carried by a level matched by name, both slabs keep their bottom and thickness, and the duct keeps its system. Makes no edits.",
     fixture: "showcase",
     topics: ["ifc", "import", "imported", "import report", "receipt", "fidelity", "class", "storey", "system", "slab", "IfcWall", "round trip"],
+  },
+  {
+    name: "ifc-import-placement-repair",
+    title: "Preview and apply a reviewed wall-base or slab-top placement repair after IFC import",
+    builds: "Previews restoring the sunken imported slab F-CHK-2 on Showcase G-934 (-300 mm to 0 mm on Level 1) with ifc.previewPlacementRepair, verifies fail-closed refusals (unknown source units, already at level, native non-imported element), and stages the single native placement edit with ifc.applyPlacementRepair.",
+    fixture: "showcase",
+    topics: ["ifc", "import", "placement repair", "wall base", "slab top", "restore wall base", "restore slab top", "previewPlacementRepair", "applyPlacementRepair", "G-934", "round trip"],
   },
   {
     name: "ifc-member-clash",

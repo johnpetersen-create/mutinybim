@@ -34,10 +34,11 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`routes.serviceRuns`](#routesserviceruns): Read the run segment IDs assigned to a service link, including edits in this script.
 - [`routes.measureEnds`](#routesmeasureends): Measure between two chosen run ends, as the editor's 3D run-end measurement does: the straight 3D distance, its length in plan and the height between them, each end at its own level's height.
 - [`routes.reviewSelection`](#routesreviewselection): Review native route connections.
+- [`routes.reviewBasis`](#routesreviewbasis): Read-only stock catalogue basis review for a route's members (runs and fittings), selected by `system`, explicit `members` ids, or both.
 - [`routes.reviewProposals`](#routesreviewproposals): Several ways to run one service, side by side, before any is drawn.
 - [`routes.useProposal`](#routesuseproposal): Draws the way a person picked from `routes.reviewProposals`.
 - [`routes.suggestConduit`](#routessuggestconduit): Level, square routes for one conduit between two known ends, for a person to choose from.
-- [`routes.comparePreview`](#routescomparepreview): Compare a few routes a person has in mind for one level, rectangular profile run: open cable tray (`electrical.data_tray`) or a busway envelope (`electrical.busway_path`).
+- [`routes.comparePreview`](#routescomparepreview): Compare a few routes a person has in mind for one pipe (`routes.pipe`), duct (`routes.round`, `routes.rect`, `routes.oval`) or rectangular profile run (open cable tray `electrical.data_tray` via `routes.openRect`, or busway envelope `electrical.busway_path` via `routes.rect`).
 - [`routes.along`](#routesalong): Heights are above `level` and may be any number inside the building's reach: from 30 m below its lowest level to 30 m above its highest (example `high-pipe-branch`).
 - [`routes.conduit`](#routesconduit): A conduit size: trade size and type (`"emt" | "rmc" | "imc" | "pvc" | "fmc"`).
 - [`routes.ductBank`](#routesductbank): A duct bank: `rows` x `columns` conduits of one size at `spacing` centre to centre, routed side by side along a level centreline at `height` (negative: below grade).
@@ -1744,6 +1745,144 @@ export default defineScript({
 
 </details>
 
+## routes.reviewBasis
+
+Read-only stock catalogue basis review for a route's members (runs and fittings), selected by `system`, explicit `members` ids, or both. Resolves each member's size against active product tables and reports material id and name, schedule or spec class, nominal size, outside diameter (OD), inside diameter (ID), wall thickness, dimensional standard, available and default end types, fitting joint type, insulation wrap or liner thickness, outer envelope and clear interior opening. Whenever no stock product or catalogue row backs a member—such as an open cable tray, enclosed busway envelope, generic rectangular or round duct, or an uncatalogued nominal size—states that explicitly (`basis: "no_stock_product"` or `"size_not_in_catalogue"`, or `"envelope_only"` for conduit trade-size OD envelopes) with a plain-language reason and null OD/ID instead of guessing. Edits nothing. When selecting by `system` without `members`, declare `reads: { kinds: ["mep_system", "run_segment", "run_fitting"] }` (or `{ all: true }`).
+
+```ts
+reviewBasis(ctx: ScriptContext, input: RouteBasisInput): RouteBasisReview
+```
+
+Topics: routes, reviewBasis, routes.reviewBasis, catalogue, catalog, stock product, no stock product, outside diameter, inside diameter, OD, ID, wall thickness, schedule, type L, type K, schedule 40, end types, joint type, pipe material, pipe basis, duct basis, cable tray, busway, insulation, basis
+
+Search phrases: routes.reviewBasis, catalogue outside inside diameter, check pipe schedule OD ID and end types, is there a stock product behind this tray or duct
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Compare pipe and round-duct routes past a wall, then review each route's
+ * stock catalogue basis.
+ *
+ * Draws a synthetic wall across a straight line, uses `routes.comparePreview`
+ * to compare direct and detour routes for a wrapped 2 in. copper water pipe
+ * and a 12 in. round supply duct without staging the alternatives, then draws
+ * the winning pipe, the winning duct, an open data tray and a busway envelope
+ * and runs `routes.reviewBasis` to report each member's catalogue row (OD, ID,
+ * wall thickness, standard, end types) or state honestly when no stock product
+ * backs it.
+ */
+import { building, defineScript, routes, units, type RouteBasisMember, type RouteChoiceResult } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "route",
+  notes: { publicNote: "Compare wrapped pipe and round duct routes past a wall, then review stock catalogue basis across pipe, duct, tray and busway." },
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    if (ctx.model.find("example-basis-wall-1")) throw new Error("This model already has the example's wall. Use a fresh model.");
+    const at = (x: number, y: number) => ({ x: units.mm(-95_000 + x), y: units.mm(-95_000 + y) });
+    const detour = (y: number) => [at(1000, 0), at(1000, y), at(5000, y), at(5000, 0)];
+    const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    const wall = building.wall(ctx, { id: "example-basis-wall", level, from: at(3000, -1500), to: at(3000, 1500), height: units.mm(3600), thickness: units.mm(200) });
+
+    // 1. Compare wrapped 2 in. Type L copper water pipe routes (OD 53.975 mm + 25.4 mm wrap each side).
+    const pipeCompare = routes.comparePreview(ctx, {
+      level,
+      system: { id: "example-basis-dcw", kind: "domestic_cold_water", name: "Cold Water (basis example)" },
+      size: routes.pipe(units.in(2), "copper"),
+      insulation: { kind: "wrap", thicknessMm: 25.4 },
+      elevation: units.mm(2800),
+      start: at(0, 0),
+      end: at(6000, 0),
+      minimumClearance: units.mm(150),
+      obstacles: [wall],
+      choices: [
+        { id: "direct", via: [] },
+        { id: "tight", via: detour(1620) },
+        { id: "clear-north", via: detour(2000) },
+      ],
+    });
+
+    // 2. Compare 12 in. (304.8 mm) round supply duct routes past the same wall.
+    const ductCompare = routes.comparePreview(ctx, {
+      level,
+      system: { id: "example-basis-sa", kind: "supply_air", name: "Supply Air (basis example)" },
+      size: routes.round(units.in(12)),
+      elevation: units.mm(3100),
+      start: at(0, 0),
+      end: at(6000, 0),
+      minimumClearance: units.mm(200),
+      obstacles: [wall],
+      choices: [
+        { id: "direct", via: [] },
+        { id: "north", via: detour(2200) },
+        { id: "wide-north", via: detour(2800) },
+      ],
+    });
+
+    const summarizeChoice = (c: RouteChoiceResult) => ({
+      id: c.id,
+      status: c.status,
+      rank: c.rank,
+      lengthM: c.length && Math.round(units.in_(c.length, "m") * 100) / 100,
+      fittings: c.fittings,
+      reasons: c.reasons,
+    });
+    ctx.report("Pipe route options", { best: pipeCompare.best, ranked: pipeCompare.ranked, choices: pipeCompare.choices.map(summarizeChoice) });
+    ctx.report("Round duct route options", { best: ductCompare.best, ranked: ductCompare.ranked, choices: ductCompare.choices.map(summarizeChoice) });
+
+    // 3. Draw the winning pipe and duct plus an open data tray and enclosed busway, then review their catalogue basis.
+    const bestPipe = pipeCompare.choices.find((c) => c.id === pipeCompare.best);
+    const bestDuct = ductCompare.choices.find((c) => c.id === ductCompare.best);
+    if (!bestPipe || !bestDuct) throw new Error("Expected one clear pipe choice and one clear duct choice.");
+    const pipeRun = routes.along(ctx, { ...bestPipe.route, id: "example-basis-pipe" });
+    const ductRun = routes.along(ctx, { ...bestDuct.route, id: "example-basis-duct" });
+    const trayRun = routes.along(ctx, {
+      id: "example-basis-tray",
+      level,
+      domain: "profile",
+      size: routes.openRect(units.mm(300), units.mm(100), units.mm(2)),
+      system: { id: "example-basis-tray-sys", kind: "electrical.data_tray", name: "Data Tray (basis example)" },
+      height: units.mm(2500),
+      points: [at(0, 3200), at(4000, 3200)],
+    });
+    const buswayRun = routes.along(ctx, {
+      id: "example-basis-busway",
+      level,
+      domain: "profile",
+      size: routes.rect(units.mm(200), units.mm(120)),
+      system: { id: "example-basis-busway-sys", kind: "electrical.busway_path", name: "Busway (basis example)" },
+      height: units.mm(2500),
+      points: [at(0, 3800), at(4000, 3800)],
+    });
+
+    const basis = routes.reviewBasis(ctx, {
+      members: [pipeRun.segment(1), `${pipeRun.prefix}-f1`, ductRun.segment(1), trayRun.segment(1), buswayRun.segment(1)],
+    });
+    const row = (m: RouteBasisMember) => ({
+      id: m.id,
+      kind: m.kind,
+      basis: m.basis,
+      product: m.productName,
+      standard: m.standard,
+      material: m.materialName,
+      schedule: m.scheduleLabel,
+      odMm: m.outsideDiameterMm,
+      idMm: m.insideDiameterMm,
+      wallMm: m.wallThicknessMm,
+      insulationMm: m.insulation?.thicknessMm ?? null,
+      endTypes: m.endTypes.map((e) => e.label),
+      reason: m.reason,
+    });
+    ctx.report("Route catalogue basis", { message: basis.message, counts: basis.counts, members: basis.members.map(row), notChecked: basis.notChecked });
+  },
+});
+```
+
+</details>
+
 ## routes.reviewProposals
 
 Several ways to run one service, side by side, before any is drawn. Each proposal has a name and a `draw` function that draws it with the usual calls (`routes.along`, `routes.branch`, the `route` from `routes.suggestConduit`). It is drawn on a copy, read, and taken off again, so nothing is left in the model. For each way it gives the length, the bends, every clash, clearance and trade finding that wasn't there without it, and the subjects its service needs answered: fall and vent for a drain, vent for a vent pipe, pressure for a pressure or pumped pipe, airflow and pressure for a duct, electrical for conduit, and supports for all of them. Give a check in `checks` for a subject and it runs with that way drawn, so it can call `plumbing.drainFall`, `plumbing.waterReport` or any other read. A subject with no check stays `not_checked`. `status` is `refused` (can't be drawn, or it changes a wall or other element a route may not), `fails`, `open` (nothing fails and something is unknown or not checked) or `checked`. A way that only clears what is round it reads `open`. A linked model that wasn't read keeps every way open. Ranked by fewest open subjects, then fewest findings, length and bends. State the clearance: it has no default. At most 12 ways, and only the ways you give are looked at. Needs `reads: { all: true }`.
@@ -1962,15 +2101,15 @@ export default defineScript({
 
 ## routes.comparePreview
 
-Compare a few routes a person has in mind for one level, rectangular profile run: open cable tray (`electrical.data_tray`) or a busway envelope (`electrical.busway_path`). Draws nothing. Give the level, system, size (`routes.rect` or `routes.openRect`), elevation, the two ends, the walls and parts to keep clear of (`obstacles`, their ids) and `minimumClearance`: none has a default. Each choice is `{ id, via }`, the points between the ends. The kernel builds each on a copy with the same ends, height, system and section, and its outside is measured against each obstruction named. Each choice gets a status: `refused` (the kernel won't build it, in its own words, such as a bend the busway has no fitting for), `blocked` (it runs into an obstruction), `too_close` (nearer than the clearance), `unknown` (an obstruction isn't in the model, isn't a wall or part, or can't be measured: never `clear`) or `clear`. Each built choice reports `length` along the centreline, `straightLength` and `fittings`. `ranked` lists the clear ones by length, then fitting count; `best` is the one ranked first, or null when none is clear or two tie. Only the obstructions named are measured, and openings aren't taken as a way through a wall. Pass the chosen one's `route` to `routes.along`. Set reads: { all: true }.
+Compare a few routes a person has in mind for one pipe (`routes.pipe`), duct (`routes.round`, `routes.rect`, `routes.oval`) or rectangular profile run (open cable tray `electrical.data_tray` via `routes.openRect`, or busway envelope `electrical.busway_path` via `routes.rect`). Draws nothing. Give the level, system, size, elevation, the two ends, the walls and parts to keep clear of (`obstacles`, their ids) and `minimumClearance`: none has a default. Optional `insulation` (wrap outside or liner inside, or `null` for bare; absent inherits the system's default), `fittings`, and gravity pipe `slope` / `flow` / `pumped` pass through to each trial. Each choice is `{ id, via }`, the points between the ends. The kernel builds each on a copy with the same ends, height, system, section and insulation, and measures its true outer envelope (catalogue pipe OD plus wrap, or duct metal plus wrap; 12-sided round clearance reports `leastGap` when the curve differs from the corners) against each obstruction named. Each choice gets a status: `refused` (the kernel won't build it, in its own words), `blocked` (runs into an obstruction), `too_close` (nearer than the clearance), `unknown` (an obstruction isn't in the model, isn't a wall or part, can't be measured, or a pipe size has no tabulated OD: never `clear`) or `clear`. Each built choice reports `length` along the centreline, `straightLength` and `fittings`. `ranked` lists the clear ones by length, then fitting count; `best` is the one ranked first, or null when none is clear or two tie. Only the obstructions named are measured, and openings aren't taken as a way through a wall. Pass the chosen one's `route` to `routes.along`. Set reads: { all: true }.
 
 ```ts
 comparePreview(ctx: ScriptContext, spec: RouteCompareSpec): RouteComparison
 ```
 
-Topics: routes, cable tray, busway, data hall, profile route, route options, compare routes, alternatives, detour, obstacle, wall, clearance, blocked, too close, rank, preview, M-155
+Topics: routes, comparePreview, routes.comparePreview, pipe, compare pipe routes, round duct, round duct route options, rectangular duct, duct, insulation, pipe OD, cable tray, busway, data hall, profile route, route options, compare routes, alternatives, detour, obstacle, wall, clearance, blocked, too close, rank, preview, M-155
 
-Search phrases: compare route options past a wall, which busway route is clear, try several tray routes before drawing one
+Search phrases: compare route options past a wall, compare pipe routes, round duct route options, which busway route is clear, try several tray routes before drawing one
 
 <details><summary>Example script</summary>
 

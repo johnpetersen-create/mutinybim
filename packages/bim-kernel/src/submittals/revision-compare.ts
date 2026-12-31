@@ -15,6 +15,7 @@ import {
   type SubmittalLineSelection,
   type SubmittalSelectionNotInBill,
 } from "./line-review";
+import { compareSubmittalPages, indexSubmittalPages, type SubmittalPageComparison, type SubmittalPagePin } from "./page-digests";
 import { submittalsIn } from "./records";
 import type { SubmittalElement } from "./types";
 
@@ -38,7 +39,12 @@ import type { SubmittalElement } from "./types";
  * - **Validity dates** of each package's documents (datasheets,
  *   certificates, quotations) are read at the review date: `valid`,
  *   `expired`, `not_yet_valid` or `no_dates`. Dates are YYYY-MM-DD and both
- *   ends count as valid.
+ *   ends count as valid. Each document also reports its `validityTransition`
+ *   between revisions (for example `renewed` or `expired`).
+ * - **Optional page digests** (`pages`, preferring `sha384` or `sha512`) pin
+ *   each page by content digest, compare page slots across revisions
+ *   (`added`, `removed`, `changed`, `unchanged`) and group byte-identical
+ *   pages within and across revisions.
  *
  * Reads only. It never sets a review state, approves a revision or picks
  * equipment.
@@ -65,6 +71,8 @@ export interface SubmittalRevisionSide {
   readonly lines: readonly SubmittalBillLine[];
   readonly cover?: SubmittalLineReviewInput["cover"];
   readonly documents?: readonly SubmittalDocumentDates[];
+  /** Optional pinned page digests (prefer sha384 or sha512) for byte-identical page grouping and cross-revision page comparison. */
+  readonly pages?: readonly SubmittalPagePin[];
 }
 
 export interface SubmittalRevisionCompareInput {
@@ -81,6 +89,15 @@ export interface SubmittalRevisionCompareInput {
 export type SubmittalLineChange = "added" | "removed" | "changed" | "unchanged";
 export type SubmittalChangeEffect = "improves" | "worsens" | "mixed" | "neutral";
 export type SubmittalDocumentStatus = "valid" | "expired" | "not_yet_valid" | "no_dates";
+export type SubmittalDocumentValidityTransition =
+  | "renewed"
+  | "expired"
+  | "became_not_yet_valid"
+  | "dates_added"
+  | "dates_cleared"
+  | "unchanged"
+  | "added"
+  | "removed";
 
 /** One field that differs between the two revisions of a line, as text. */
 export interface SubmittalLineFieldChange {
@@ -118,6 +135,8 @@ export interface SubmittalDocumentDelta {
   readonly id: string;
   readonly label: string;
   readonly change: SubmittalLineChange;
+  /** How this document's validity standing at the review date changed between revisions. */
+  readonly validityTransition: SubmittalDocumentValidityTransition;
   readonly previous: SubmittalDocumentReading | null;
   readonly current: SubmittalDocumentReading | null;
 }
@@ -136,6 +155,8 @@ export interface SubmittalRevisionComparison {
   readonly noLongerBilled: readonly SubmittalSelectionNotInBill[];
   readonly coverDisagrees: { readonly previous: number; readonly current: number };
   readonly documents: readonly SubmittalDocumentDelta[];
+  /** Present when either revision supplies optional `pages`: page slot deltas and byte-identical page groups. */
+  readonly pageDigests?: SubmittalPageComparison;
   readonly reviews: { readonly previous: SubmittalLineReview; readonly current: SubmittalLineReview };
   readonly totals: {
     readonly added: number;
@@ -284,6 +305,23 @@ function lineDelta(id: string, a: { line: SubmittalBillLine; row: SubmittalLineR
 
 const refKey = (s: SubmittalSelectionNotInBill) => ("partId" in s.ref ? `part:${s.ref.partId}` : `type:${s.ref.typeId}`);
 
+function validityTransitionOf(
+  previous: SubmittalDocumentReading | null,
+  current: SubmittalDocumentReading | null,
+): SubmittalDocumentValidityTransition {
+  if (!previous && current) return "added";
+  if (previous && !current) return "removed";
+  if (!previous || !current) return "unchanged";
+  const a = previous.atReviewDate;
+  const b = current.atReviewDate;
+  if (a === b) return "unchanged";
+  if (a === "no_dates") return "dates_added";
+  if (b === "no_dates") return "dates_cleared";
+  if (b === "valid") return "renewed";
+  if (b === "expired") return "expired";
+  return "became_not_yet_valid";
+}
+
 /** Two revisions of one supplier submittal: added, removed and changed lines, what each change means, and document dates at the review date. */
 export function compareSubmittalRevisions(elements: Elements, input: SubmittalRevisionCompareInput): SubmittalRevisionComparison {
   const reviewDate = day(input.reviewDate, "reviewDate");
@@ -314,9 +352,22 @@ export function compareSubmittalRevisions(elements: Elements, input: SubmittalRe
     ...(input.catalog !== undefined ? { catalog: input.catalog } : {}),
     ...(input.condition !== undefined ? { condition: input.condition } : {}),
   };
-  const side = (s: SubmittalRevisionSide) => ({ submittalId: s.submittalId, lines: s.lines, ...(s.cover !== undefined ? { cover: s.cover } : {}) });
+  const side = (s: SubmittalRevisionSide) => ({
+    submittalId: s.submittalId,
+    lines: s.lines,
+    ...(s.cover !== undefined ? { cover: s.cover } : {}),
+    ...(s.pages !== undefined ? { pages: s.pages } : {}),
+  });
   const current = submittalLineReview(elements, { ...side(input.current), ...shared });
   const previous = submittalLineReview(elements, { ...side(input.previous), ...shared, selection: { partIds: current.selection.partIds, typeIds: current.selection.typeIds } });
+
+  const hasPages = input.previous.pages !== undefined || input.current.pages !== undefined;
+  const pageDigests = hasPages
+    ? compareSubmittalPages(
+      previous.pageDigests ?? indexSubmittalPages([], "the previous revision"),
+      current.pageDigests ?? indexSubmittalPages([], "the current revision"),
+    )
+    : undefined;
 
   const pair = (s: SubmittalRevisionSide, r: SubmittalLineReview) => new Map(s.lines.map((line, i) => [line.id, { line, row: r.lines[i] as SubmittalLineReviewRow }]));
   const prevLines = pair(input.previous, previous);
@@ -336,7 +387,16 @@ export function compareSubmittalRevisions(elements: Elements, input: SubmittalRe
     const a = prevDocs.get(id);
     const b = curDocs.get(id);
     const change: SubmittalLineChange = !a ? "added" : !b ? "removed" : a.reading.validFrom !== b.reading.validFrom || a.reading.validUntil !== b.reading.validUntil ? "changed" : "unchanged";
-    return { id, label: (b ?? a)?.label ?? id, change, previous: a?.reading ?? null, current: b?.reading ?? null };
+    const previousReading = a?.reading ?? null;
+    const currentReading = b?.reading ?? null;
+    return {
+      id,
+      label: (b ?? a)?.label ?? id,
+      change,
+      validityTransition: validityTransitionOf(previousReading, currentReading),
+      previous: previousReading,
+      current: currentReading,
+    };
   });
 
   const count = (pred: (l: SubmittalLineDelta) => boolean) => lines.filter(pred).length;
@@ -351,6 +411,7 @@ export function compareSubmittalRevisions(elements: Elements, input: SubmittalRe
     noLongerBilled,
     coverDisagrees: { previous: previous.totals.coverDisagrees, current: current.totals.coverDisagrees },
     documents,
+    ...(pageDigests !== undefined ? { pageDigests } : {}),
     reviews: { previous, current },
     totals: {
       added: count((l) => l.change === "added"),
@@ -367,6 +428,9 @@ export function compareSubmittalRevisions(elements: Elements, input: SubmittalRe
       "Both bills are what the script states, read against one selection, catalog and design condition. Nothing is read from the submittal's files.",
       "Lines match by their id; a line renumbered between revisions reads as one removed and one added.",
       "Document dates are as the script states them, read at the review date. Nothing checks a certificate is genuine.",
+      ...(pageDigests !== undefined
+        ? ["Page digests are as the script states them; identical-page groups match exact recorded digests across and within revisions (use one algorithm such as sha384 or sha512)."]
+        : []),
       "Reads only: it never sets a review state, approves a revision or picks equipment.",
     ],
   };

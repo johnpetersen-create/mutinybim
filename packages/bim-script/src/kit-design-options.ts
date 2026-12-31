@@ -4,10 +4,14 @@ import {
   DESIGN_OPTION_SHEET_ID,
   DESIGN_OPTION_SHEET_KEYS,
   compareDesignOptions,
+  readDesignOptionCarbonInput,
+  readDesignOptionMaintenanceInput,
   readDesignOptionMetrics,
   readDesignOptions,
   type CompareScenariosOptions,
+  type DesignOptionCarbonInput,
   type DesignOptionComparison,
+  type DesignOptionMaintenanceInput,
   type DesignOptionMetric,
 } from "@permitzip/bim-pack-thermal";
 import type { CostSourceDef, ReaderParty, ScenarioOverlay } from "@permitzip/bim-kernel";
@@ -16,9 +20,23 @@ import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import { ScriptBuildError, onCompleteWorking } from "./working";
 
 export type {
+  DesignOptionCarbon,
+  DesignOptionCarbonCoverage,
+  DesignOptionCarbonCoverageStatus,
+  DesignOptionCarbonFactor,
+  DesignOptionCarbonInput,
+  DesignOptionCarbonLine,
+  DesignOptionCarbonSource,
   DesignOptionComparison,
   DesignOptionCost,
   DesignOptionEnergy,
+  DesignOptionMaintenance,
+  DesignOptionMaintenanceCost,
+  DesignOptionMaintenanceCoverage,
+  DesignOptionMaintenanceCoverageStatus,
+  DesignOptionMaintenanceInput,
+  DesignOptionMaintenanceMode,
+  DesignOptionMaintenanceRate,
   DesignOptionMetric,
   DesignOptionNotCompared,
   DesignOptionRow,
@@ -28,14 +46,18 @@ export type {
 export interface CompareOptionsSpec {
   /** One to four `ScenarioOverlay` options, each with its own `scenario.id` (not "baseline"). */
   readonly options: readonly ScenarioOverlay[];
-  /** Default `["energy", "quantities", "cost"]`. `"carbon"` and `"maintenance"` always read "not compared" for now. */
+  /** Default `["energy", "quantities", "cost"]`, plus `"carbon"` when `carbon` is given and `"maintenance"` when `maintenance` is given. */
   readonly metrics?: readonly DesignOptionMetric[];
   /** Your own price book, read in memory only. Without it, cost is "not compared". */
   readonly cost?: { readonly source: CostSourceDef; readonly reader?: ReaderParty };
   /** Passed to `thermal.compareScenarios` as is (tariffs, supplied EnergyPlus reports). */
   readonly energy?: CompareScenariosOptions;
+  /** Your own embodied carbon factor source, read in memory only. Without it, carbon is "not compared". */
+  readonly carbon?: DesignOptionCarbonInput;
+  /** Optional handover asset filter and/or your own maintenance rates (read in memory only, never stored). */
+  readonly maintenance?: DesignOptionMaintenanceInput;
 }
-const COMPARE_OPTIONS = knownOptionKeys<CompareOptionsSpec>({ options: true, metrics: true, cost: true, energy: true });
+const COMPARE_OPTIONS = knownOptionKeys<CompareOptionsSpec>({ options: true, metrics: true, cost: true, energy: true, carbon: true, maintenance: true });
 const COST_OPTIONS = knownOptionKeys<NonNullable<CompareOptionsSpec["cost"]>>({ source: true, reader: true });
 
 /** Where and how `documents.placeOptionComparison` puts the live block. */
@@ -69,6 +91,8 @@ export function compareOptions(ctx: ScriptContext, spec: CompareOptionsSpec): De
   try {
     readDesignOptions(spec.options);
     readDesignOptionMetrics(spec.metrics);
+    readDesignOptionCarbonInput(spec.carbon);
+    readDesignOptionMaintenanceInput(spec.maintenance);
   } catch (err) {
     throw words(helper, err);
   }
@@ -89,8 +113,10 @@ export function compareOptions(ctx: ScriptContext, spec: CompareOptionsSpec): De
       ...(spec.metrics !== undefined ? { metrics: spec.metrics } : {}),
       ...(spec.cost !== undefined ? { cost: spec.cost } : {}),
       ...(spec.energy !== undefined ? { energy: spec.energy } : {}),
+      ...(spec.carbon !== undefined ? { carbon: spec.carbon } : {}),
+      ...(spec.maintenance !== undefined ? { maintenance: spec.maintenance } : {}),
     }),
-  `${helper} compares the whole model: energy, quantities and cost read every space, window and unit. Set reads: { all: true } and run the script again.`);
+  `${helper} compares the whole model: energy, quantities, cost, embodied carbon and maintenance read every space, window, layer and unit. Set reads: { all: true } and run the script again.`);
 }
 
 /** The block options `documents.placeOptionComparison` stores: `option1` … `option4`, each a stored overlay as JSON. */

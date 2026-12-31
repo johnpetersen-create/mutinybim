@@ -18,7 +18,7 @@ import { LINKED_ROOMS_SHOWCASE_PLACEMENT, LINKED_ROOMS_SHOWCASE_SOURCE } from "@
 import { extractLinkedOpenings, extractLinkedSpaces, extractLinkedWalls, type LinkedSurfaceSource } from "@permitzip/bim-kernel";
 import { CORE_TOOL_BUDGET, LOCAL_SCHEMAS, createBimToolServer } from "@permitzip/bim-mcp";
 import { LOCAL_RUNS_WHERE, createLocalHost, startInMemoryModelServer, starterModel } from "@permitzip/bim-mcp/local";
-import { KIT_EXAMPLE_SOURCES, MAX_LINKED_FOOTPRINT_POINTS, modelSliceSchema } from "@permitzip/bim-script";
+import { KIT_EXAMPLE_SOURCES, MAX_LINKED_FOOTPRINT_POINTS, modelSliceSchema, sliceModel, sliceReader } from "@permitzip/bim-script";
 import type { IfcReference } from "@permitzip/bim-script/model-files";
 import { fragmentReader, hostedSurfaces } from "@permitzip/bim-mcp/linked-ifc";
 
@@ -184,6 +184,34 @@ describe("through the script tools", () => {
     return { id: "architect", label: "Architect", currentVersionId: "active", disciplines: ["architecture"], contributor: null, adjustment: none, adjustedAt: null, versions: [version] };
   }
 
+  it("keeps a snapped wall's door, room and slab on its rotated hosted reference", async () => {
+    installFirstPartyAddOns();
+    const original = reference(today.length);
+    const turned = { ...original, id: "turned", adjustment: { x: 20, y: 4, z: 0, rotationDeg: 90 } };
+    const surfaces = hostedSurfaces(async () => [original, turned], reader(today));
+    const { sources } = await surfaces("demo", async () => true);
+    // Hosted IDs belong to registrations. Two registrations of the same file have separate model IDs.
+    expect(sources.map(s => [s.modelId, s.linkId])).toEqual([["architect", "architect"], ["turned", "turned"]]);
+    const model = starterModel("demo");
+    const slice = sliceModel(model, { linked: true }, [], [], {}, { linkedSources: sources });
+    const linked = sliceReader(modelSliceSchema.parse(slice), () => model);
+    const snap = linked.snapToLinkedWall({ x: 17100, y: 8450 }, { maxDistanceMm: 100 });
+    if (!snap) throw new Error("Expected a snap to the rotated partition");
+    const modelId = snap.wall.linkedModelId;
+    expect(modelId).toBe("turned");
+    // Identical IFC GlobalIds in both copies. The door at (4450, 3000) turns to (17000, 8450).
+    const doorCenters = (id?: string) => linked.linkedOpenings({ kind: "door", modelId: id })
+      .filter(o => o.hostGlobalId === snap.wall.globalId).map(o => [Math.round(o.center.x), Math.round(o.center.y)]);
+    expect(doorCenters(modelId)).toEqual([[17000, 8450]]);
+    expect(doorCenters(original.id)).toEqual([[4450, 3000]]);
+    expect(doorCenters()).toEqual([[4450, 3000], [17000, 8450]]);
+    expect(linked.linkedSpaces({ modelId }).filter(s => s.number === "102").map(s => s.box.slice(0, 2).map(Math.round)))
+      .toEqual([[14000, 7000]]);
+    const slabs = linked.linkedElements({ modelId, kind: "slab" });
+    expect(slabs).toHaveLength(2);
+    expect(new Set(slabs.map(e => e.box.slice(0, 2).map(Math.round)))).toEqual(new Set([[14000, 4000], [14000, 12000]]));
+  }, 60_000);
+
   it("the linked-room-schedule example reports the hosted link's rooms, exterior walls and windows", async () => {
     installFirstPartyAddOns();
     const models = startInMemoryModelServer();
@@ -199,6 +227,9 @@ describe("through the script tools", () => {
     const client = new Client({ name: "linked-rooms-test", version: "0.1.0" });
     await client.connect(clientTransport);
     try {
+      // Build the local runner before the first timed MCP request. Keep the
+      // actual script, its limits and the request timeout unchanged.
+      expect(await host.runner(undefined).availability()).toEqual({ ok: true });
       expect((await client.listTools()).tools.length).toBeLessThanOrEqual(CORE_TOOL_BUDGET);
       const summary = bodyOf(await client.callTool({ name: "bim_model_summary", arguments: { model_id: "demo" } }));
       expect(summary.linked_models).toMatchObject([{ id: "architect", element_count: 14, wall_count: 4, opening_count: 4, space_count: 4 }]);

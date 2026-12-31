@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { importIfc } from "@permitzip/bim-ifc";
-import { asElementId, landImport, type ModelState } from "@permitzip/bim-kernel";
+import { asElementId, gatedRecordFeatures, landImport, type ModelState } from "@permitzip/bim-kernel";
 import { architectureAndStructure, hostModel } from "../../bim-ifc/__tests__/i9-fixtures";
 import { READ, segment, start } from "../../bim-ifc/__tests__/revit-mep-fixtures";
 import { defineScript, ifc, runScript, searchReference, sliceModel } from "../src";
@@ -88,4 +88,79 @@ it("ifc.importChecks requires the opening's host even when all levels were read"
   const { model, door, read } = importedObjects();
   await expect(read(model, door.id, [], true)).rejects.toThrow(/host wall/);
   expect(await read(model, door.id, [door.hostId], true)).toContainEqual(["storey", "preserved"]);
+});
+
+it("ifc.importChecks evaluates storeyName against levels tied by linkedStoreys", async () => {
+  const { model, level, column } = importedObjects();
+  const refId = column.provenance?.ifcReferenceId ?? "ref";
+  const tied = { ...level, source: undefined, linkedStoreys: { [refId]: "Level 1" } };
+  const wrongTied = { ...level, source: undefined, linkedStoreys: { [refId]: "Level 2" } };
+  const runCheck = async (lvl: typeof level, file: { storeyId?: string; storeyName?: string }) => {
+    const head: ModelState = { ...model, elements: { ...model.elements, [level.id]: lvl } };
+    const script = defineScript({
+      kind: "layout",
+      reads: { ids: [column.id], levels: true },
+      parameters: {},
+      run(ctx) {
+        ctx.report("Check", ifc.importChecks(ctx, column.id, file).checks.find((c) => c.field === "storey"));
+      },
+    });
+    const out = await runScript(script, { slice: sliceModel(head, script.manifest.reads), values: {}, scriptHash: "sha256:storey-name" });
+    return out.report?.[0]?.value;
+  };
+  expect(await runCheck(tied, { storeyId: level.source!.storeyId, storeyName: "Level 1" })).toMatchObject({ status: "preserved", landed: level.source!.storeyId });
+  expect(await runCheck(wrongTied, { storeyId: level.source!.storeyId, storeyName: "Level 1" })).toMatchObject({ status: "changed", landed: "Level 2" });
+  expect(await runCheck(tied, { storeyId: level.source!.storeyId })).toMatchObject({ status: "unread", landed: null });
+});
+
+it("ifc.previewPlacementRepair and ifc.applyPlacementRepair enforce slice reads, stage one edit, and reject stale previews", async () => {
+  const { model, level, slab } = importedObjects();
+  if (slab.kind !== "slab") throw new Error("Expected slab");
+  const sunkenSlab = {
+    ...slab,
+    placement: { kind: "area" as const, levelId: level.id, outline: slab.outline, offsetMm: -250, vertical: "top" as const },
+  };
+  const head: ModelState = { ...model, elements: { ...model.elements, [slab.id]: sunkenSlab } };
+
+  // Missing hosted kinds fails closed with ScriptReadError.
+  const missingReads = defineScript({
+    kind: "layout",
+    reads: { ids: [slab.id], levels: true },
+    parameters: {},
+    run(ctx) {
+      ifc.previewPlacementRepair(ctx, { elementId: slab.id, field: "slab_top" });
+    },
+  });
+  await expect(runScript(missingReads, { slice: sliceModel(head, missingReads.manifest.reads), values: {}, scriptHash: "sha256:repair-reads" }))
+    .rejects.toThrow(/reads.kinds/);
+
+  // Complete reads preview and apply one single native set_element_placement command.
+  const applyScript = defineScript({
+    kind: "layout",
+    reads: { levels: true, kinds: ["wall", "slab", "opening", "part"] },
+    parameters: {},
+    run(ctx) {
+      const preview = ifc.previewPlacementRepair(ctx, { elementId: slab.id, field: "slab_top" });
+      ctx.report("Preview", preview);
+      const applied = ifc.applyPlacementRepair(ctx, preview);
+      ctx.report("Applied", applied);
+      // Applying the same preview a second time after the first edit mutated the element must fail closed!
+      let staleReason: string | null = null;
+      try {
+        ifc.applyPlacementRepair(ctx, preview);
+      } catch (err) {
+        staleReason = err instanceof Error ? err.message : String(err);
+      }
+      ctx.report("Stale", staleReason);
+    },
+  });
+  const out = await runScript(applyScript, { slice: sliceModel(head, applyScript.manifest.reads, [], gatedRecordFeatures()), values: {}, scriptHash: "sha256:repair-apply" });
+  expect(out.kind).toBe("edits");
+  if (out.kind !== "edits") throw new Error("Expected edits output");
+  expect(out.steps).toBe(1);
+  expect(out.batches[0]?.commands[0]?.type).toBe("set_element_placement");
+  const report = Object.fromEntries((out.report ?? []).map((r) => [r.label, r.value]));
+  expect(report["Preview"]).toMatchObject({ status: "proposed", currentOffsetMm: -250, targetOffsetMm: 0, deltaMm: 250 });
+  expect(report["Applied"]).toMatchObject({ elementId: slab.id, fromOffsetMm: -250, toOffsetMm: 0, deltaMm: 250 });
+  expect(report["Stale"]).toMatch(/changed since this repair was previewed|branch moved/);
 });

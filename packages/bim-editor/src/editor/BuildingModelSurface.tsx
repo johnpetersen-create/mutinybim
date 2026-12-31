@@ -1619,9 +1619,12 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
       setVerticalViewTool(null)
       // Equipment picked on a live diagram stays picked in the plan or 3D (and the other way): the diagram is the model.
       // Keep the selected part and its travel overlay when switching between live model cameras.
+      // Keep the native selection when opening Versions or Schedule hub tabs so Versions saved stage playback sees the selected elements (#2350).
       const travelView = item.kind === 'model' || (nextDisplay === 'model' && (view?.viewType === 'floor_plan' || view?.viewType === 'ceiling_plan' || view?.viewType === 'three_d'))
       const keepTravel = travelView && sessionRef.current?.viewer?.hasTravelGhost()
-      if (!keepSelection && !keepTravel && !view?.props?.diagram && !from?.props?.diagram) setSelection(null)
+      const keepForHub = (item.kind === 'hub' && (item.section === 'versions' || item.section === 'schedule')) ||
+        (requested.kind === 'hub' && (requested.section === 'versions' || requested.section === 'schedule'))
+      if (!keepSelection && !keepTravel && !keepForHub && !view?.props?.diagram && !from?.props?.diagram) setSelection(null)
       setPlaceLevel(null)
       setReturnSheet(null)
     },
@@ -1674,6 +1677,23 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
       if (!confirmed) return "The model changed or edits are still saving. Try again."
       return wallPullRefusal(command, confirmed.revision, session.syncChannel())
         ?? session.editPausedReason() ?? session.submitCommand(command, label, settled)
+    },
+    live: {
+      model: () => modelForWallPull(switchModelId, sessionRef.current, currentModel()) ?? currentModel(),
+      partCatalog: () => sessionRef.current?.partCatalog() ?? [],
+      preview: (command: Parameters<SubmitCommand>[0]) => {
+        const session = sessionRef.current
+        if (!session) return { ok: false as const, message: "Live editing isn't connected, so changes can't be previewed." }
+        return session.previewLiveEdit(command)
+      },
+      clearPreview: () => { sessionRef.current?.clearLiveEditPreview() },
+      submit: (command: Parameters<SubmitCommand>[0], label: string, settled: Settled) => {
+        const session = sessionRef.current
+        if (!session) return "Live editing isn't connected, so changes can't be saved."
+        return session.editPausedReason() ?? session.submitCommand(command, label, settled)
+      },
+      undo: () => (sessionRef.current ? sessionRef.current.undo() : "Live editing isn't connected, so nothing can be undone."),
+      canUndo: () => Boolean(sessionRef.current?.undoState().undo),
     },
   } : null, [mayEditInWalk, switchModelId, currentModel, modelStore])
   // Read once a light that shows lamps is on, or a game, which can bring its own light.
@@ -4250,7 +4270,7 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
     toggleBoxFilter: (c) => setBoxFilter((prev) => ({ ...prev, [c]: !prev[c] })),
     coordination: { open: () => openItem({ kind: 'hub', section: 'coordination' }) },
     history: {
-      openVersions: () => openItem({ kind: 'hub', section: 'versions' }),
+      openVersions: () => openItem({ kind: 'hub', section: 'versions' }, undefined, true, true),
       openResponsibilities: () => openItem({ kind: 'hub', section: 'governance' }),
       ...(syncChannel ? { openCopies: () => setHistoryDialog('copies') } : {}),
       ...(host.data.changeOrders ? { openChangeOrders: () => openItem({ kind: 'hub', section: 'change-orders' }) } : {}),
@@ -5211,11 +5231,48 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
                 void sessionRef.current?.clearSelection()
                 toast.info(`Hidden category "${catInfo.label}" in this view.`)
               }
+              const currentGreyed = openView?.props?.halftoneElementIds ?? []
+              const allSelectedGreyed = authoredIds.length > 0 && authoredIds.every((id) => currentGreyed.includes(id))
+              const greyBlocked =
+                authoredIds.length === 0
+                  ? 'Select a model element to grey it.'
+                  : !openView
+                    ? 'Open a saved view to set greyed (halftone) elements.'
+                    : !canEdit
+                      ? blockedReason
+                      : null
+              const greyElementRun = () => {
+                if (authoredIds.length === 0 || !openView) return
+                const next = allSelectedGreyed
+                  ? currentGreyed.filter((id) => !authoredIds.includes(id))
+                  : [...currentGreyed, ...authoredIds.filter((id) => !currentGreyed.includes(id))]
+                const verb = allSelectedGreyed ? 'restore' : 'grey'
+                const refusal = submitWithUndo(
+                  { type: 'set_view_properties', viewId: openView.id, props: { halftoneElementIds: next } },
+                  `${verb} ${authoredIds.length === 1 ? 'element' : `${authoredIds.length} elements`} in ${openView.name}`,
+                )
+                if (refusal) {
+                  toast.error(refusal)
+                  return
+                }
+                toast.info(
+                  allSelectedGreyed
+                    ? (authoredIds.length === 1 ? 'Restored to ink in this view.' : `Restored ${authoredIds.length} elements to ink in this view.`)
+                    : (authoredIds.length === 1 ? 'Greyed (halftone) in this view.' : `Greyed ${authoredIds.length} elements in this view.`),
+                )
+              }
               return {
                 hideElement: {
                   label: authoredIds.length > 1 ? `Hide ${authoredIds.length} elements in this view` : 'Hide in this view',
                   blocked: hideBlocked,
                   run: hideElementRun,
+                },
+                greyElement: {
+                  label: allSelectedGreyed
+                    ? (authoredIds.length > 1 ? `Restore ${authoredIds.length} greyed elements` : 'Restore from greyed (ink)')
+                    : (authoredIds.length > 1 ? `Grey ${authoredIds.length} elements in this view` : 'Grey in this view (halftone)'),
+                  blocked: greyBlocked,
+                  run: greyElementRun,
                 },
                 hideCategory: {
                   label: catInfo ? `Hide category (${catInfo.label}) in this view` : 'Hide category in this view',
@@ -5581,6 +5638,7 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
                         phaseFields={viewPhaseFields(view)}
                         onOpenTextStyles={() => setTextStylesOpen(true)}
                         elements={shownModel.elements}
+                        selectedElementIds={selectedIds}
                         onSelectElement={(id) => modelEdit?.select(id)}
                         schedule={extra}
                         diagram={
@@ -5623,6 +5681,7 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
                       phaseFields={viewPhaseFields(inspectedView)}
                       onOpenTextStyles={() => setTextStylesOpen(true)}
                       elements={shownModel.elements}
+                      selectedElementIds={selectedIds}
                       onSelectElement={(id) => modelEdit?.select(id)}
                       schedule={workflows.viewProperties(inspectedView)}
                       diagram={
@@ -6277,6 +6336,7 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
                     phaseFields={viewPhaseFields(inspectedView)}
                     crop3d={inspectedView.viewType === 'three_d' ? crop3dControls : undefined}
                     elements={model?.elements}
+                    selectedElementIds={selectedIds}
                     onSelectElement={(id) => void sessionRef.current?.selectElement(id)}
                     schedule={workflows.viewProperties(inspectedView)}
                   />

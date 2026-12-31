@@ -37,6 +37,7 @@ documentsAlignmentGuides = documents:alignment_guides
 documentsPrintBlackOnly = documents:print_black_only
 documentsPrintCapitals = documents:print_capitals
 documentsPrintCapitalsOptOut = documents:print_capitals_opt_out
+documentsReviewAssignments = documents:review_assignments
 documentsSheetInlineImages = documents:sheet_inline_images
 documentsSheetMarkups = documents:sheet_markups
 documentsSheetNumberingScope = documents:sheet_numbering_scope
@@ -135,6 +136,7 @@ partsSchematic = parts:schematic_1
 partsSections = parts:sections_1
 partsSupportSolids = parts:support_solids_1
 partsUnitCodes = parts:unit_codes
+partsWallEndHost = parts:wall_end_host
 partsWallFaceHost = parts:wall_face_host
 pipesAddonProducts = pipes:addon_products
 pipesOpenSpecs = pipes:open_specs
@@ -286,6 +288,7 @@ documents:alignment_guides
 documents:print_black_only
 documents:print_capitals
 documents:print_capitals_opt_out
+documents:review_assignments
 documents:sheet_inline_images
 documents:sheet_markups
 documents:sheet_numbering_scope
@@ -377,6 +380,7 @@ parts:schematic_1
 parts:sections_1
 parts:support_solids_1
 parts:unit_codes
+parts:wall_end_host
 parts:wall_face_host
 pipes:addon_products
 pipes:open_specs
@@ -513,6 +517,7 @@ documents:alignment_guides
 documents:print_black_only
 documents:print_capitals
 documents:print_capitals_opt_out
+documents:review_assignments
 documents:sheet_inline_images
 documents:sheet_markups
 documents:sheet_numbering_scope
@@ -607,6 +612,7 @@ parts:schematic_1
 parts:sections_1
 parts:support_solids_1
 parts:unit_codes
+parts:wall_end_host
 parts:wall_face_host
 pipes:addon_products
 pipes:open_specs

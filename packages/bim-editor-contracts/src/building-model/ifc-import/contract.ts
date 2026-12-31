@@ -80,6 +80,7 @@ const objectCheckValueSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("length"), value: z.number(), unit: z.literal("mm") }),
   z.object({ kind: z.literal("global-id"), value: z.string().regex(/^[0-3][0-9A-Za-z_$]{21}$/) }),
   z.object({ kind: z.literal("ifc-entity"), value: z.string().regex(/^Ifc[A-Za-z0-9]{1,92}$/) }),
+  z.object({ kind: z.literal("storey-name"), value: z.string().min(1).max(120) }),
 ])
 /** Class, storey, system and slab checks (#2339), kept apart so a reader of the older groups never meets the new value kind. */
 const objectCheckSchema = fieldCheckSchema.extend({
@@ -167,6 +168,51 @@ export const importReportSchema = z.object({
 })
 export type ImportReportView = z.infer<typeof importReportSchema>
 export type ImportObjectEvidenceView = NonNullable<ImportReportView["objectEvidence"]>
+
+export const placementRepairFieldSchema = z.enum(["wall_base", "slab_top"])
+export type PlacementRepairField = z.infer<typeof placementRepairFieldSchema>
+
+export const placementRepairBasisSchema = z.object({
+  modelId: z.string().min(1),
+  baseRevision: z.number().int().nonnegative(),
+  elementId: z.string().min(1),
+  field: placementRepairFieldSchema,
+  levelId: z.string().min(1),
+  levelElevationMm: z.number().finite(),
+  elementFingerprint: z.string().min(1),
+})
+
+export const placementRepairPreviewSchema = z.discriminatedUnion("status", [
+  z.object({
+    status: z.literal("proposed"),
+    field: placementRepairFieldSchema,
+    elementId: z.string().min(1),
+    ifcGlobalId: z.string().regex(/^[0-3][0-9A-Za-z_$]{21}$/),
+    levelId: z.string().min(1),
+    levelName: z.string().min(1),
+    currentOffsetMm: z.number().finite(),
+    targetOffsetMm: z.number().finite(),
+    currentElevationMm: z.number().finite(),
+    targetElevationMm: z.number().finite(),
+    deltaMm: z.number().finite(),
+    maxDeltaMm: z.number().positive(),
+    basis: placementRepairBasisSchema,
+    summary: z.string().min(1),
+  }),
+  z.object({
+    status: z.literal("not_offered"),
+    field: placementRepairFieldSchema,
+    elementId: z.string().min(1),
+    ifcGlobalId: z.string().nullable(),
+    reason: z.string().min(1),
+    currentOffsetMm: z.number().finite().optional(),
+    targetOffsetMm: z.number().finite().optional(),
+    currentElevationMm: z.number().finite().optional(),
+    targetElevationMm: z.number().finite().optional(),
+    deltaMm: z.number().finite().optional(),
+  }),
+])
+export type PlacementRepairPreviewView = z.infer<typeof placementRepairPreviewSchema>
 
 export const proposeProgressSchema = z.object({
   status: z.enum(["converting", "landing", "done", "failed", "cancelled"]),

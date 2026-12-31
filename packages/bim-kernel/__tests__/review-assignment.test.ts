@@ -1,7 +1,7 @@
 /** @jest-environment node */
 // SPDX-License-Identifier: Apache-2.0
-import { buildDeliverableMatrix, buildReviewAssignments, type DeliverableArtifact, type DeliverableTemplate,
-  type ReviewArrival, type ReviewAssignment, type ReviewDelegationBinding, type ReviewDelegationLookup, type ReviewResponse,
+import { buildDeliverableMatrix, buildHostedReviewAssignments, buildReviewAssignments, commandSchema, createHostReviewDelegationLookup, executeCommand, REVIEW_ASSIGNMENTS_FEATURE, reviewAssignmentRecordId, storedReviewAssignmentBundle, storedReviewAssignmentsOf, withUpgradePolicy, type DeliverableArtifact, type DeliverableTemplate,
+  type HostReviewDelegationRecord, type ReviewArrival, type ReviewAssignment, type ReviewDelegationBinding, type ReviewDelegationLookup, type ReviewResponse,
   type VerifiedReviewDelegation } from "../src";
 import { threeOffices } from "./q7-fixtures";
 
@@ -197,5 +197,194 @@ describe("a host confirms a delegate with its own approval records", () => {
       expect(() => hosted([delegateAnswer], off(change))).toThrow(/does not match/);
     }
     expect(() => hosted([delegateAnswer], off({ approvalRef: " " }))).toThrow(/approval record/);
+  });
+});
+
+describe("host-supplied delegation approval records (scope, window, revocation, standing)", () => {
+  const delegateAnswer: ReviewResponse = { ...accepted1, id: "delegate-answer", responder: someoneElse, delegationRef: "DLG-100" };
+  const activeRecord: HostReviewDelegationRecord = {
+    approvalRef: "HOST-AP-100",
+    delegationRef: "DLG-100",
+    projectId: "proj-1",
+    modelId: model.modelId,
+    principal: reviewer,
+    delegate: someoneElse,
+    scope,
+    state: "active",
+    validFrom: "2026-03-01",
+    validUntil: "2026-03-15",
+  };
+
+  it("confirms an active in-scope in-window delegation and supports explicit wildcard scope", () => {
+    const exact = createHostReviewDelegationLookup([activeRecord], { projectId: "proj-1", modelId: model.modelId });
+    const report = buildReviewAssignments(matrix(rev1), [assignment], { arrivals: [arrival1], responses: [delegateAnswer] }, exact.lookup);
+    expect(report.delegationsChecked).toBe(true);
+    expect(report.rows[0]).toMatchObject({
+      state: "accepted",
+      response: delegateAnswer,
+      delegated: [{ responseId: delegateAnswer.id, delegationRef: "DLG-100", approvalRef: "HOST-AP-100" }],
+      history: [],
+    });
+    expect(exact.checks()).toEqual([
+      { assignmentId: assignment.id, responseId: delegateAnswer.id, delegationRef: "DLG-100", standing: "confirmed", approvalRef: "HOST-AP-100" },
+    ]);
+
+    const wildcard = createHostReviewDelegationLookup([{ ...activeRecord, scope: { phase: scope.phase, discipline: "*", deliverable: "*" } }]);
+    const wildReport = buildReviewAssignments(matrix(rev1), [assignment], { arrivals: [arrival1], responses: [delegateAnswer] }, wildcard.lookup);
+    expect(wildReport.rows[0]?.state).toBe("accepted");
+  });
+
+  it("distinguishes delegate-revoked, delegate-expired, delegate-out-of-scope, and wrong-record / not-confirmed", () => {
+    const runWith = (records: readonly HostReviewDelegationRecord[], opts?: Parameters<typeof createHostReviewDelegationLookup>[1], response = delegateAnswer) => {
+      const handle = createHostReviewDelegationLookup(records, opts);
+      const report = buildReviewAssignments(matrix(rev1), [assignment], { arrivals: [arrival1], responses: [response] }, handle.lookup);
+      return { row: report.rows[0]!, checks: handle.checks() };
+    };
+
+    const revoked = runWith([{ ...activeRecord, state: "revoked" }]);
+    expect(revoked.row).toMatchObject({ state: "awaiting-response", delegated: [], history: [{ reason: "delegate-revoked" }] });
+    expect(revoked.checks[0]?.standing).toBe("revoked");
+
+    // Revocation fails closed even if a stale active duplicate is also present.
+    const revokedWins = runWith([activeRecord, { ...activeRecord, approvalRef: "HOST-AP-REV", state: "revoked" }]);
+    expect(revokedWins.row.history[0]?.reason).toBe("delegate-revoked");
+
+    const expiredAfter = runWith([{ ...activeRecord, validUntil: "2026-03-02" }]);
+    expect(expiredAfter.row).toMatchObject({ state: "awaiting-response", history: [{ reason: "delegate-expired" }] });
+    expect(expiredAfter.checks[0]?.standing).toBe("expired");
+
+    const notYetValid = runWith([{ ...activeRecord, validFrom: "2026-03-04" }]);
+    expect(notYetValid.row).toMatchObject({ state: "awaiting-response", history: [{ reason: "delegate-expired" }] });
+
+    const outOfScope = runWith([{ ...activeRecord, scope: { ...scope, deliverable: "other-deliverable" } }]);
+    expect(outOfScope.row).toMatchObject({ state: "awaiting-response", history: [{ reason: "delegate-out-of-scope" }] });
+    expect(outOfScope.checks[0]?.standing).toBe("out_of_scope");
+
+    const wrongModel = runWith([{ ...activeRecord, modelId: "other-model" }]);
+    expect(wrongModel.row).toMatchObject({ state: "awaiting-response", history: [{ reason: "delegate-not-confirmed" }] });
+    expect(wrongModel.checks[0]?.standing).toBe("wrong_record");
+
+    const wrongProject = runWith([activeRecord], { projectId: "other-project" });
+    expect(wrongProject.row).toMatchObject({ state: "awaiting-response", history: [{ reason: "delegate-not-confirmed" }] });
+    expect(wrongProject.checks[0]?.standing).toBe("wrong_record");
+
+    const liveRevoked = runWith([activeRecord], { currentStanding: () => "revoked" });
+    expect(liveRevoked.row.history[0]?.reason).toBe("delegate-revoked");
+    expect(liveRevoked.checks[0]?.standing).toBe("revoked");
+
+    const liveDenied = runWith([activeRecord], { currentStanding: () => "not_authorized" });
+    expect(liveDenied.row.history[0]?.reason).toBe("delegate-not-confirmed");
+    expect(liveDenied.checks[0]?.standing).toBe("not_authorized");
+  });
+
+  it("evaluates async hosted approval records via buildHostedReviewAssignments and fails closed on malformed or cross-project records", async () => {
+    const queried: string[] = [];
+    const { report, delegationChecks } = await buildHostedReviewAssignments(
+      matrix(rev1),
+      [assignment],
+      { arrivals: [arrival1], responses: [delegateAnswer] },
+      {
+        projectId: "proj-1",
+        readCurrentDelegation: async ({ binding }) => {
+          queried.push(binding.responseId);
+          return activeRecord;
+        },
+        currentStanding: async () => "authorized" as const,
+      },
+    );
+    expect(queried).toEqual([delegateAnswer.id]);
+    expect(report.delegationsChecked).toBe(true);
+    expect(report.rows[0]).toMatchObject({ state: "accepted", delegated: [{ approvalRef: "HOST-AP-100" }] });
+    expect(delegationChecks).toEqual([
+      { assignmentId: assignment.id, responseId: delegateAnswer.id, delegationRef: "DLG-100", standing: "confirmed", approvalRef: "HOST-AP-100" },
+    ]);
+
+    const crossProject = await buildHostedReviewAssignments(
+      matrix(rev1),
+      [assignment],
+      { arrivals: [arrival1], responses: [delegateAnswer] },
+      {
+        projectId: "proj-2",
+        readCurrentDelegation: async () => activeRecord,
+      },
+    );
+    expect(crossProject.report.rows[0]?.state).toBe("awaiting-response");
+    expect(crossProject.delegationChecks[0]?.standing).toBe("wrong_record");
+
+    const malformed = await buildHostedReviewAssignments(
+      matrix(rev1),
+      [assignment],
+      { arrivals: [arrival1], responses: [delegateAnswer] },
+      {
+        projectId: "proj-1",
+        readCurrentDelegation: async () => ({ ...activeRecord, validFrom: "2026-03-20", validUntil: "2026-03-01" }),
+      },
+    );
+    expect(malformed.report.rows[0]?.state).toBe("awaiting-response");
+    expect(malformed.delegationChecks[0]?.standing).toBe("wrong_record");
+  });
+});
+
+describe("model-stored review_assignment records", () => {
+  const allowFeature = <T,>(fn: () => T) => withUpgradePolicy((f) => f === REVIEW_ASSIGNMENTS_FEATURE, fn);
+
+  it("stores, updates, reads back, removes, and refuses forged approval fields", () => {
+    // Older peer without REVIEW_ASSIGNMENTS_FEATURE is refused cleanly.
+    const blocked = withUpgradePolicy(() => false, () =>
+      executeCommand(model, { type: "set_review_assignment", assignment }),
+    );
+    expect(blocked.ok).toBe(false);
+    if (!blocked.ok) expect(blocked.error.message).toMatch(/older version/i);
+
+    // Strict command schema refuses forged approvalRef on stored responses.
+    const forged = commandSchema.safeParse({
+      type: "set_review_assignment",
+      assignment,
+      arrivals: [arrival1],
+      responses: [{ ...accepted1, delegationRef: "DLG-1", approvalRef: "FORGED" }],
+    });
+    expect(forged.success).toBe(false);
+
+    // Store assignment with arrivals and responses.
+    const saved = allowFeature(() =>
+      executeCommand(model, { type: "set_review_assignment", assignment, arrivals: [arrival1], responses: [accepted1] }),
+    );
+    expect(saved.ok).toBe(true);
+    if (!saved.ok) return;
+    const recId = reviewAssignmentRecordId(assignment.id);
+    expect(saved.model.elements[recId]?.kind).toBe("review_assignment");
+    const stored = storedReviewAssignmentsOf(saved.model.elements);
+    expect(stored).toEqual([{ recordId: recId, assignment, arrivals: [arrival1], responses: [accepted1] }]);
+
+    // Evaluate stored bundle directly through buildReviewAssignments.
+    const bundle = storedReviewAssignmentBundle(saved.model.elements);
+    const report = buildReviewAssignments(matrix(rev1), bundle.assignments, bundle.evidence);
+    expect(report.rows[0]).toMatchObject({ state: "accepted", response: accepted1 });
+
+    // Update with rev2 arrival and verify stale answer moves to history.
+    const updated = allowFeature(() =>
+      executeCommand(saved.model, { type: "set_review_assignment", assignment, arrivals: [arrival1, arrival2], responses: [accepted1] }),
+    );
+    expect(updated.ok).toBe(true);
+    if (!updated.ok) return;
+    const bundle2 = storedReviewAssignmentBundle(updated.model.elements);
+    const report2 = buildReviewAssignments(matrix(rev2), bundle2.assignments, bundle2.evidence);
+    expect(report2.rows[0]).toMatchObject({ state: "awaiting-response", arrival: arrival2, response: null });
+
+    // Remove by assignmentId soft-deletes cleanly; undo / re-set restores.
+    const removed = allowFeature(() =>
+      executeCommand(updated.model, { type: "remove_review_assignment", assignmentId: assignment.id }),
+    );
+    expect(removed.ok).toBe(true);
+    if (!removed.ok) return;
+    expect(storedReviewAssignmentsOf(removed.model.elements)).toEqual([]);
+    expect(removed.model.elements[recId]).toMatchObject({ kind: "review_assignment", deleted: true });
+
+    const restored = allowFeature(() =>
+      executeCommand(removed.model, { type: "set_review_assignment", assignment }),
+    );
+    expect(restored.ok).toBe(true);
+    if (!restored.ok) return;
+    expect(storedReviewAssignmentsOf(restored.model.elements)).toHaveLength(1);
   });
 });

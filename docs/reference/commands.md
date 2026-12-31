@@ -141,6 +141,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 | [`mechanical.create_control_points`](#mechanicalcreate_control_points) | add-on |
 | [`mechanical.create_sequence_steps`](#mechanicalcreate_sequence_steps) | add-on |
 | [`mechanical.record_sequence_test`](#mechanicalrecord_sequence_test) | add-on |
+| [`mechanical.save_measured_energy`](#mechanicalsave_measured_energy) | add-on |
 | [`merge_space_children`](#merge_space_children) | kernel |
 | [`move_elements`](#move_elements) | kernel |
 | [`move_equipment`](#move_equipment) | kernel |
@@ -170,6 +171,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 | [`record_reference_measurement`](#record_reference_measurement) | kernel |
 | [`redraw_spaces_in_region`](#redraw_spaces_in_region) | kernel |
 | [`remove_link_members`](#remove_link_members) | kernel |
+| [`remove_review_assignment`](#remove_review_assignment) | kernel |
 | [`remove_saved_operation`](#remove_saved_operation) | kernel |
 | [`remove_viewport`](#remove_viewport) | kernel |
 | [`rename_view`](#rename_view) | kernel |
@@ -244,6 +246,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 | [`set_question_status`](#set_question_status) | kernel |
 | [`set_record_notes`](#set_record_notes) | kernel |
 | [`set_requirement_state`](#set_requirement_state) | kernel |
+| [`set_review_assignment`](#set_review_assignment) | kernel |
 | [`set_routing_zone_rules`](#set_routing_zone_rules) | kernel |
 | [`set_run_insulation`](#set_run_insulation) | add-on |
 | [`set_run_level`](#set_run_level) | kernel |
@@ -1435,6 +1438,14 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - result: "pass"|"fail"
 - observation: string
 
+## mechanical.save_measured_energy
+
+- id: string
+- expectedVersion?: number | null
+- series: { meter: string | { element: string }; fuel: "electricity"|"natural_gas"|"district_heating"|"district_cooling"|"propane"|"fuel_oil"; unit: "kWh"|"MWh"|"MJ"|"GJ"|"therm"|"kBtu"|"MMBtu"; scope?: string; source?: string | { ref: string; digest?: string }; systemIds?: string[]; months: object }
+- note?: string
+- recordedAt?: string
+
 ## merge_space_children
 
 - spaceId: string
@@ -1531,7 +1542,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - rotationDeg?: number
 - mark?: string
 - values?: object
-- host?: { kind: "slab"; elementId: string } | { kind: "linked_wall_face"; linkedModelId: string; globalId: string; start: { x: number; y: number }; end: { x: number; y: number }; wallAxis?: { start: {…}; end: {…} }; stationMm: number; side: 1 | -1; faceOffsetMm?: number } | { kind: "linked"; referenceId: string; globalId?: string; localId?: number; name: string; surface?: "slab"|"roof"; topMm: number } | { kind: "element"; elementId: string; stationMm: number; followXY?: boolean } | { kind: "wall_face"; elementId: string; stationMm: number; side: 1 | -1; faceOffsetMm?: number } | { kind: "part"; elementId: string; at: { x: number; y: number }; heightMm: number; turnDeg?: number } | { kind: "point_component"; elementId: string; at: { x: number; y: number }; heightMm: number; turnDeg?: number }
+- host?: { kind: "slab"; elementId: string } | { kind: "linked_wall_face"; linkedModelId: string; globalId: string; start: { x: number; y: number }; end: { x: number; y: number }; wallAxis?: { start: {…}; end: {…} }; stationMm: number; side: 1 | -1; faceOffsetMm?: number } | { kind: "linked"; referenceId: string; globalId?: string; localId?: number; name: string; surface?: "slab"|"roof"; topMm: number } | { kind: "element"; elementId: string; stationMm: number; followXY?: boolean } | { kind: "wall_face"; elementId: string; stationMm: number; side: 1 | -1 | "start" | "end"; faceOffsetMm?: number } | { kind: "part"; elementId: string; at: { x: number; y: number }; heightMm: number; turnDeg?: number } | { kind: "point_component"; elementId: string; at: { x: number; y: number }; heightMm: number; turnDeg?: number }
 - curbMm?: number
 - mount?: "turned_over"|"on_side"
 - intakes?: object
@@ -1546,7 +1557,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - offsetMm?: number
 - rotationDeg?: number
 - zone?: string
-- host?: { kind: "slab"; elementId: string } | { kind: "linked_wall_face"; linkedModelId: string; globalId: string; start: { x: number; y: number }; end: { x: number; y: number }; wallAxis?: { start: {…}; end: {…} }; stationMm: number; side: 1 | -1; faceOffsetMm?: number } | { kind: "linked"; referenceId: string; globalId?: string; localId?: number; name: string; surface?: "slab"|"roof"; topMm: number } | { kind: "element"; elementId: string; stationMm: number; followXY?: boolean } | { kind: "wall_face"; elementId: string; stationMm: number; side: 1 | -1; faceOffsetMm?: number } | { kind: "part"; elementId: string; at: { x: number; y: number }; heightMm: number; turnDeg?: number } | { kind: "point_component"; elementId: string; at: { x: number; y: number }; heightMm: number; turnDeg?: number }
+- host?: { kind: "slab"; elementId: string } | { kind: "linked_wall_face"; linkedModelId: string; globalId: string; start: { x: number; y: number }; end: { x: number; y: number }; wallAxis?: { start: {…}; end: {…} }; stationMm: number; side: 1 | -1; faceOffsetMm?: number } | { kind: "linked"; referenceId: string; globalId?: string; localId?: number; name: string; surface?: "slab"|"roof"; topMm: number } | { kind: "element"; elementId: string; stationMm: number; followXY?: boolean } | { kind: "wall_face"; elementId: string; stationMm: number; side: 1 | -1 | "start" | "end"; faceOffsetMm?: number } | { kind: "part"; elementId: string; at: { x: number; y: number }; heightMm: number; turnDeg?: number } | { kind: "point_component"; elementId: string; at: { x: number; y: number }; heightMm: number; turnDeg?: number }
 - curbMm?: number
 - planeId?: string
 
@@ -1694,6 +1705,11 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 
 - linkId: string
 - elementIds: string[]
+
+## remove_review_assignment
+
+- assignmentId?: string
+- recordId?: string
 
 ## remove_saved_operation
 
@@ -2087,7 +2103,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 ## set_part_host
 
 - ids: string[]
-- host: { kind: "slab"; elementId: string } | { kind: "linked_wall_face"; linkedModelId: string; globalId: string; start: { x: number; y: number }; end: { x: number; y: number }; wallAxis?: { start: {…}; end: {…} }; stationMm: number; side: 1 | -1; faceOffsetMm?: number } | { kind: "linked"; referenceId: string; globalId?: string; localId?: number; name: string; surface?: "slab"|"roof"; topMm: number } | { kind: "element"; elementId: string; stationMm: number; followXY?: boolean } | { kind: "wall_face"; elementId: string; stationMm: number; side: 1 | -1; faceOffsetMm?: number } | { kind: "part"; elementId: string; at: { x: number; y: number }; heightMm: number; turnDeg?: number } | { kind: "point_component"; elementId: string; at: { x: number; y: number }; heightMm: number; turnDeg?: number } | null
+- host: { kind: "slab"; elementId: string } | { kind: "linked_wall_face"; linkedModelId: string; globalId: string; start: { x: number; y: number }; end: { x: number; y: number }; wallAxis?: { start: {…}; end: {…} }; stationMm: number; side: 1 | -1; faceOffsetMm?: number } | { kind: "linked"; referenceId: string; globalId?: string; localId?: number; name: string; surface?: "slab"|"roof"; topMm: number } | { kind: "element"; elementId: string; stationMm: number; followXY?: boolean } | { kind: "wall_face"; elementId: string; stationMm: number; side: 1 | -1 | "start" | "end"; faceOffsetMm?: number } | { kind: "part"; elementId: string; at: { x: number; y: number }; heightMm: number; turnDeg?: number } | { kind: "point_component"; elementId: string; at: { x: number; y: number }; heightMm: number; turnDeg?: number } | null
 - curbMm?: number | null
 - seat?: boolean
 
@@ -2096,7 +2112,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - ids: string[]
 - levelId: string
 - keep?: "offset"|"elevation"
-- host?: { kind: "slab"; elementId: string } | { kind: "linked_wall_face"; linkedModelId: string; globalId: string; start: { x: number; y: number }; end: { x: number; y: number }; wallAxis?: { start: {…}; end: {…} }; stationMm: number; side: 1 | -1; faceOffsetMm?: number } | { kind: "linked"; referenceId: string; globalId?: string; localId?: number; name: string; surface?: "slab"|"roof"; topMm: number } | { kind: "element"; elementId: string; stationMm: number; followXY?: boolean } | { kind: "wall_face"; elementId: string; stationMm: number; side: 1 | -1; faceOffsetMm?: number } | { kind: "part"; elementId: string; at: { x: number; y: number }; heightMm: number; turnDeg?: number } | { kind: "point_component"; elementId: string; at: { x: number; y: number }; heightMm: number; turnDeg?: number } | null
+- host?: { kind: "slab"; elementId: string } | { kind: "linked_wall_face"; linkedModelId: string; globalId: string; start: { x: number; y: number }; end: { x: number; y: number }; wallAxis?: { start: {…}; end: {…} }; stationMm: number; side: 1 | -1; faceOffsetMm?: number } | { kind: "linked"; referenceId: string; globalId?: string; localId?: number; name: string; surface?: "slab"|"roof"; topMm: number } | { kind: "element"; elementId: string; stationMm: number; followXY?: boolean } | { kind: "wall_face"; elementId: string; stationMm: number; side: 1 | -1 | "start" | "end"; faceOffsetMm?: number } | { kind: "part"; elementId: string; at: { x: number; y: number }; heightMm: number; turnDeg?: number } | { kind: "point_component"; elementId: string; at: { x: number; y: number }; heightMm: number; turnDeg?: number } | null
 
 ## set_part_position
 
@@ -2172,6 +2188,13 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - privateNote?: string
 - by: string
 - at?: string
+
+## set_review_assignment
+
+- recordId?: string
+- assignment: { id: string; scope: { phase: string; discipline: string; deliverable: string }; reviewerOrganizationId: string; reviewerRole: string; reviewer: { kind: string; provider: string; subject: string; displayName?: string }; assignedOn: string }
+- arrivals?: { id: string; assignmentId: string; artifact: { sourceId: string; revision: string; digest: string }; arrivedOn: string }[]
+- responses?: { id: string; assignmentId: string; arrivalId: string; responder: { kind: string; provider: string; subject: string; displayName?: string }; decidedOn: string; choice: "accepted"|"changes-requested"|"declined"; delegationRef?: string }[]
 
 ## set_routing_zone_rules
 

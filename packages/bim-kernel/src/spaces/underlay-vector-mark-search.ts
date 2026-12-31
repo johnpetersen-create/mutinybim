@@ -5,18 +5,28 @@ import { segmentsProperlyCross } from "./space-geometry";
 import type { UnderlayVectorData } from "./types";
 import { resolveUnderlayFrame, underlayPointToModel3d } from "./underlay-plane";
 import { resolveUnderlayVectors } from "./underlay-vectors";
-import { readVectorMarkChain, reviewVectorMarks, type VectorMarkFit, type VectorMarkTransform } from "./underlay-vector-marks";
+import {
+  orientVectorMarkPoint,
+  readVectorMarkChain,
+  reviewVectorMarks,
+  toVectorMarkPoint,
+  type VectorMarkChain,
+  type VectorMarkFit,
+  type VectorMarkPoint,
+  type VectorMarkReview,
+  type VectorMarkTransform,
+} from "./underlay-vector-marks";
 
 /**
  * Find every copy of a chosen mark on a linked vector PDF page, or in a region of it (#2356, after the single
  * mark review). Read only: it counts and places nothing, it says where the copies are so a script can.
  *
- * A candidate is a run of segments on the exemplar's layer that join end to end with nothing else touching
- * them, and with as many segments as the exemplar. Each one is compared with `reviewVectorMarks`, so the search
- * is exactly as strict as the single review: stored coordinates, no snapping, and a turned, scaled or mirrored
- * copy counts only when the script allows that transform. A copy whose outline touches other linework (a
- * symbol drawn onto a wall line, a leader ending at a corner or part way along an edge) is not a separate
- * mark, so it is counted under `otherShapes`, never guessed.
+ * By default, a candidate is a run of segments on the exemplar's layer that join end to end with nothing else
+ * touching them, and with as many segments as the exemplar. When `includeAttached` is true, the search also
+ * extracts exact non-overlapping sub-chains from larger or branching components (for example, a mark attached
+ * to a boundary line or a leader) and allows marks touched partway along an edge. Every candidate goes through
+ * `reviewVectorMarks`, so the search is always exact: stored coordinates, no snapping, and a turned, scaled or
+ * mirrored copy counts only when the script allows that transform.
  */
 
 export interface VectorMarkRegion {
@@ -35,6 +45,8 @@ export interface VectorMarkSearchSpec {
   readonly allow?: readonly VectorMarkTransform[];
   /** Search only marks lying wholly inside this box. Default the whole page. */
   readonly region?: VectorMarkRegion;
+  /** Also match copies attached to or touched by other linework on the same layer. Default false. */
+  readonly includeAttached?: boolean;
 }
 
 export interface VectorMarkCopy extends VectorMarkFit {
@@ -45,6 +57,8 @@ export interface VectorMarkCopy extends VectorMarkFit {
   readonly bounds: VectorMarkRegion;
   /** The same centre in model millimetres, when the drawing is calibrated and its host can be read. */
   readonly modelAt?: { readonly x: number; readonly y: number; readonly z: number };
+  /** True when the copy came from a larger or branching component, or was touched by other linework. */
+  readonly attached?: boolean;
   readonly reason: string;
 }
 
@@ -64,18 +78,22 @@ export type VectorMarkSearch =
     readonly checked: number;
     /** Compared runs that are not copies. */
     readonly notCopies: number;
-    /** Runs with a different segment count, including marks joined to other linework. */
+    /** Runs with a different segment count, including marks joined to other linework when includeAttached is false. */
     readonly otherShapes: number;
     /** Runs left out because they cross the region's edge. */
     readonly crossingRegion: number;
     /** True when more than MAX_VECTOR_MARK_COPIES were found and the lists stop there. */
     readonly truncated: boolean;
+    /** Connected components skipped because they exceed MAX_ATTACHED_COMPONENT_SEGMENTS when includeAttached is true. */
+    readonly denseSkipped?: number;
     /** Why `modelAt` is missing, when it is. */
     readonly modelNote?: string;
   }
   | { readonly status: "unavailable"; readonly reason: string };
 
 export const MAX_VECTOR_MARK_COPIES = 1000;
+/** Cap on connected component size for sub-chain search so dense meshes are skipped cleanly instead of stalling. */
+export const MAX_ATTACHED_COMPONENT_SEGMENTS = 2000;
 
 const unavailable = (reason: string): VectorMarkSearch => ({ status: "unavailable", reason });
 
@@ -172,6 +190,183 @@ const overlaps = (b: VectorMarkRegion, r: VectorMarkRegion) => b.minX <= r.maxX 
 const centre = (a: number, b: number) => Math.round(((a + b) / 2) * 10000) / 10000;
 
 type Position = (p: { readonly x: number; readonly y: number }) => { readonly x: number; readonly y: number; readonly z: number } | undefined;
+type MatchedReview = Extract<VectorMarkReview, { status: "match" | "needs_opt_in" }>;
+
+const absBigInt = (v: bigint) => (v < 0n ? -v : v);
+const comparePoints = (a: VectorMarkPoint, b: VectorMarkPoint) => (a[0] !== b[0] ? (a[0] < b[0] ? -1 : 1) : a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0);
+const undirectedEdgeKey = (a: VectorMarkPoint, b: VectorMarkPoint) =>
+  comparePoints(a, b) <= 0 ? `${a[0]},${a[1]}|${b[0]},${b[1]}` : `${b[0]},${b[1]}|${a[0]},${a[1]}`;
+
+function compareRuns(a: readonly number[], b: readonly number[]): number {
+  const len = Math.min(a.length, b.length);
+  for (let i = 0; i < len; i++) {
+    const diff = (a[i] ?? 0) - (b[i] ?? 0);
+    if (diff !== 0) return diff;
+  }
+  return a.length - b.length;
+}
+
+/** Precompute the exemplar's edge vectors in all 8 axis-aligned orientations (4 turns × optional mirror). */
+function orientedStepSets(chain: VectorMarkChain): readonly (readonly VectorMarkPoint[])[] {
+  const pts = chain.points;
+  const n = chain.closed ? pts.length : pts.length - 1;
+  const base: VectorMarkPoint[] = [];
+  for (let i = 0; i < n; i++) {
+    const a = pts[i];
+    const b = pts[(i + 1) % pts.length];
+    if (!a || !b) continue;
+    base.push([b[0] - a[0], b[1] - a[1]]);
+  }
+  const sets: VectorMarkPoint[][] = [];
+  for (const mirror of [false, true]) {
+    for (let turns = 0; turns < 4; turns++) {
+      sets.push(base.map((v) => orientVectorMarkPoint(v, turns, mirror)));
+    }
+  }
+  return sets;
+}
+
+interface SubChainCandidate {
+  readonly geomKey: string;
+  readonly edgeKeys: readonly string[];
+  readonly bounds: VectorMarkRegion;
+  readonly at: { readonly x: number; readonly y: number };
+  readonly review: MatchedReview;
+}
+
+interface ClaimedSubChain {
+  readonly run: readonly number[];
+  readonly bounds: VectorMarkRegion;
+  readonly at: { readonly x: number; readonly y: number };
+  readonly review: MatchedReview;
+}
+
+/**
+ * Extract exact, deterministic, non-overlapping sub-chains matching the exemplar inside one connected component.
+ * Because the first matched edge fixes translation, orientation and exact rational scale, every subsequent vertex
+ * is uniquely determined in O(1) via exact integer arithmetic — no backtracking or exponential search.
+ */
+function findAttachedSubChains(
+  vectors: UnderlayVectorData,
+  lines: readonly PageLine[],
+  exemplar: readonly number[],
+  exemplarSet: ReadonlySet<number>,
+  allow: readonly VectorMarkTransform[] | undefined,
+  stepSets: readonly (readonly VectorMarkPoint[])[],
+  closed: boolean,
+  region: VectorMarkRegion | undefined,
+): { readonly matches: readonly ClaimedSubChain[]; readonly crossing: number } {
+  const n = exemplar.length;
+  const lineByIndex = new Map<number, PageLine>();
+  const edgeMap = new Map<string, number[]>();
+  const edges: { readonly index: number; readonly key: string; readonly a: VectorMarkPoint; readonly b: VectorMarkPoint }[] = [];
+  for (const line of lines) {
+    if (exemplarSet.has(line.index)) continue;
+    const a = toVectorMarkPoint(line.outline[0].x, line.outline[0].y);
+    const b = toVectorMarkPoint(line.outline[1].x, line.outline[1].y);
+    if (!a || !b || (a[0] === b[0] && a[1] === b[1])) continue;
+    lineByIndex.set(line.index, line);
+    const k = undirectedEdgeKey(a, b);
+    const bucket = edgeMap.get(k);
+    if (bucket) bucket.push(line.index); else edgeMap.set(k, [line.index]);
+    edges.push({ index: line.index, key: k, a, b });
+  }
+  if (edges.length < n) return { matches: [], crossing: 0 };
+
+  const seen = new Set<string>();
+  const crossingSeen = new Set<string>();
+  const candidates: SubChainCandidate[] = [];
+
+  for (const edge of edges) {
+    for (const [u, v] of [[edge.a, edge.b], [edge.b, edge.a]] as const) {
+      const vx = v[0] - u[0], vy = v[1] - u[1];
+      for (const steps of stepSets) {
+        const s0 = steps[0];
+        if (!s0) continue;
+        if (s0[0] * vy !== s0[1] * vx) continue;
+        if (s0[0] * vx + s0[1] * vy <= 0n) continue;
+        const num = s0[0] !== 0n ? absBigInt(vx) : absBigInt(vy);
+        const den = s0[0] !== 0n ? absBigInt(s0[0]) : absBigInt(s0[1]);
+        if (num * 2n < den || num > den * 2n) continue;
+
+        const picked: number[] = [edge.index];
+        const pickedSet = new Set<number>([edge.index]);
+        const edgeKeys: string[] = [edge.key];
+        let curr = v;
+        let ok = true;
+        for (let k = 1; k < n; k++) {
+          const sk = steps[k];
+          if (!sk) { ok = false; break; }
+          const dxNum = sk[0] * num, dyNum = sk[1] * num;
+          if (dxNum % den !== 0n || dyNum % den !== 0n) { ok = false; break; }
+          const next: VectorMarkPoint = [curr[0] + dxNum / den, curr[1] + dyNum / den];
+          const ek = undirectedEdgeKey(curr, next);
+          const bucket = edgeMap.get(ek);
+          if (!bucket) { ok = false; break; }
+          const idx = bucket.find((id) => !pickedSet.has(id));
+          if (idx === undefined) { ok = false; break; }
+          picked.push(idx);
+          pickedSet.add(idx);
+          edgeKeys.push(ek);
+          curr = next;
+        }
+        if (!ok) continue;
+        if (closed && (curr[0] !== u[0] || curr[1] !== u[1])) continue;
+
+        const geomKey = [...edgeKeys].sort().join(";");
+        if (seen.has(geomKey) || crossingSeen.has(geomKey)) continue;
+        const sampleRun = picked.sort((a, b) => a - b);
+        const subLines = sampleRun.flatMap((idx) => {
+          const found = lineByIndex.get(idx);
+          return found ? [found] : [];
+        });
+        if (subLines.length !== n) continue;
+        const subBounds = boundsOf(subLines);
+        if (region && !inside(subBounds, region)) {
+          if (overlaps(subBounds, region)) crossingSeen.add(geomKey);
+          continue;
+        }
+        seen.add(geomKey);
+        const review = reviewVectorMarks(vectors, { exemplar, candidate: sampleRun, ...(allow ? { allow } : {}) });
+        if (review.status !== "match" && review.status !== "needs_opt_in") continue;
+        candidates.push({
+          geomKey,
+          edgeKeys,
+          bounds: subBounds,
+          at: { x: centre(subBounds.minX, subBounds.maxX), y: centre(subBounds.minY, subBounds.maxY) },
+          review,
+        });
+      }
+    }
+  }
+
+  // Deterministic non-overlapping selection: prefer allowed copies, then reading order, then geometry key.
+  candidates.sort((a, b) =>
+    (a.review.status === "match" ? 0 : 1) - (b.review.status === "match" ? 0 : 1)
+    || b.at.y - a.at.y
+    || a.at.x - b.at.x
+    || (a.geomKey < b.geomKey ? -1 : a.geomKey > b.geomKey ? 1 : 0));
+
+  const claimed = new Set<number>();
+  const matches: ClaimedSubChain[] = [];
+  for (const cand of candidates) {
+    const run: number[] = [];
+    const localClaim = new Set<number>();
+    let available = true;
+    for (const ek of cand.edgeKeys) {
+      const bucket = edgeMap.get(ek);
+      const idx = bucket?.find((id) => !claimed.has(id) && !localClaim.has(id));
+      if (idx === undefined) { available = false; break; }
+      run.push(idx);
+      localClaim.add(idx);
+    }
+    if (!available) continue;
+    run.sort((a, b) => a - b);
+    for (const idx of run) claimed.add(idx);
+    matches.push({ run, bounds: cand.bounds, at: cand.at, review: cand.review });
+  }
+  return { matches, crossing: crossingSeen.size };
+}
 
 /** Search a PDF page's stored vectors for copies of the exemplar. `toModel` adds model positions when given. */
 export function findVectorMarks(
@@ -181,45 +376,104 @@ export function findVectorMarks(
 ): VectorMarkSearch {
   const bad = regionProblem(spec.region);
   if (bad) return unavailable(bad);
+  if (spec.includeAttached !== undefined && typeof spec.includeAttached !== "boolean") {
+    return unavailable("includeAttached must be true or false.");
+  }
   const exemplarSet = new Set(spec.exemplar);
   const exemplar = readVectorMarkChain(vectors, spec.exemplar, "exemplar");
   if (!exemplar.ok) return unavailable(exemplar.reason);
   const layer = exemplar.layer;
   const n = spec.exemplar.length;
   const region = spec.region;
+  const includeAttached = spec.includeAttached === true;
+  const stepSets = includeAttached ? orientedStepSets(exemplar.chain) : undefined;
   const copies: VectorMarkCopy[] = [];
   const needsOptIn: VectorMarkCopy[] = [];
-  let checked = 0, notCopies = 0, otherShapes = 0, crossingRegion = 0, truncated = false;
-  const { runs, grid } = runsOnLayer(vectors, layer);
-  for (const lines of runs) {
-    if (lines.some(({ index }) => exemplarSet.has(index))) continue;
-    const bounds = boundsOf(lines);
-    if (region && !inside(bounds, region)) {
-      if (overlaps(bounds, region)) crossingRegion++;
-      continue;
-    }
-    if (lines.length !== n || touchedMidway(grid, lines)) { otherShapes++; continue; }
-    const run = lines.map(({ index }) => index);
-    checked++;
-    const r = reviewVectorMarks(vectors, { exemplar: spec.exemplar, candidate: run, ...(spec.allow ? { allow: spec.allow } : {}) });
-    if (r.status !== "match" && r.status !== "needs_opt_in") { notCopies++; continue; }
+  let checked = 0, notCopies = 0, otherShapes = 0, crossingRegion = 0, denseSkipped = 0, truncated = false;
+  const recordCopy = (r: MatchedReview, run: readonly number[], bounds: VectorMarkRegion, at: { readonly x: number; readonly y: number }, attached: boolean) => {
     const list = r.status === "match" ? copies : needsOptIn;
-    if (copies.length + needsOptIn.length >= MAX_VECTOR_MARK_COPIES) { truncated = true; continue; }
-    const at = { x: centre(bounds.minX, bounds.maxX), y: centre(bounds.minY, bounds.maxY) };
+    if (copies.length + needsOptIn.length >= MAX_VECTOR_MARK_COPIES) { truncated = true; return; }
     const { status: _s, ...fit } = r;
     const modelAt = toModel?.(at);
-    list.push({ ...fit, segments: run, at, bounds, ...(modelAt ? { modelAt } : {}) });
+    list.push({ ...fit, segments: run, at, bounds, ...(modelAt ? { modelAt } : {}), ...(attached ? { attached: true } : {}) });
+  };
+  const { runs, grid } = runsOnLayer(vectors, layer);
+  for (const lines of runs) {
+    const hasExemplar = lines.some(({ index }) => exemplarSet.has(index));
+    if (!includeAttached) {
+      if (hasExemplar) continue;
+      const bounds = boundsOf(lines);
+      if (region && !inside(bounds, region)) {
+        if (overlaps(bounds, region)) crossingRegion++;
+        continue;
+      }
+      if (lines.length !== n || touchedMidway(grid, lines)) { otherShapes++; continue; }
+      const run = lines.map(({ index }) => index);
+      checked++;
+      const r = reviewVectorMarks(vectors, { exemplar: spec.exemplar, candidate: run, ...(spec.allow ? { allow: spec.allow } : {}) });
+      if (r.status !== "match" && r.status !== "needs_opt_in") { notCopies++; continue; }
+      const at = { x: centre(bounds.minX, bounds.maxX), y: centre(bounds.minY, bounds.maxY) };
+      recordCopy(r, run, bounds, at, false);
+      continue;
+    }
+
+    if (hasExemplar && lines.length === n) continue;
+    const bounds = boundsOf(lines);
+    if (lines.length === n && !hasExemplar) {
+      if (region && !inside(bounds, region)) {
+        if (overlaps(bounds, region)) crossingRegion++;
+        continue;
+      }
+      const run = lines.map(({ index }) => index);
+      checked++;
+      const r = reviewVectorMarks(vectors, { exemplar: spec.exemplar, candidate: run, ...(spec.allow ? { allow: spec.allow } : {}) });
+      if (r.status !== "match" && r.status !== "needs_opt_in") { notCopies++; continue; }
+      const at = { x: centre(bounds.minX, bounds.maxX), y: centre(bounds.minY, bounds.maxY) };
+      recordCopy(r, run, bounds, at, touchedMidway(grid, lines));
+      continue;
+    }
+    if (lines.length < n) {
+      if (region && !inside(bounds, region)) {
+        if (overlaps(bounds, region)) crossingRegion++;
+        continue;
+      }
+      otherShapes++;
+      continue;
+    }
+    if (region && !overlaps(bounds, region)) continue;
+    if (lines.length > MAX_ATTACHED_COMPONENT_SEGMENTS) {
+      denseSkipped++;
+      otherShapes++;
+      continue;
+    }
+    const { matches, crossing } = findAttachedSubChains(
+      vectors, lines, spec.exemplar, exemplarSet, spec.allow, stepSets ?? [], exemplar.chain.closed, region,
+    );
+    crossingRegion += crossing;
+    for (const m of matches) {
+      checked++;
+      recordCopy(m.review, m.run, m.bounds, m.at, true);
+    }
+    if (matches.length === 0 && !hasExemplar) {
+      if (region && !inside(bounds, region)) {
+        if (crossing === 0) crossingRegion++;
+      } else {
+        otherShapes++;
+      }
+    }
   }
-  const order = (a: VectorMarkCopy, b: VectorMarkCopy) => b.at.y - a.at.y || a.at.x - b.at.x;
+  const order = (a: VectorMarkCopy, b: VectorMarkCopy) => b.at.y - a.at.y || a.at.x - b.at.x || compareRuns(a.segments, b.segments);
   copies.sort(order); needsOptIn.sort(order);
   const where = region ? "in the region" : "on the page";
   const optIn = needsOptIn.length ? `; ${needsOptIn.length} more count only with an opt-in` : "";
+  const dense = denseSkipped ? `; ${denseSkipped} dense ${denseSkipped === 1 ? "component was" : "components were"} skipped` : "";
   return {
     status: "searched",
-    reason: `${copies.length} ${copies.length === 1 ? "copy" : "copies"} of the exemplar ${where}${optIn}.`,
+    reason: `${copies.length} ${copies.length === 1 ? "copy" : "copies"} of the exemplar ${where}${optIn}${dense}.`,
     layer: vectors.layers[layer]?.name ?? String(layer),
     corners: exemplar.chain.points.length, closed: exemplar.chain.closed,
     copies, needsOptIn, checked, notCopies, otherShapes, crossingRegion, truncated,
+    ...(denseSkipped ? { denseSkipped } : {}),
   };
 }
 

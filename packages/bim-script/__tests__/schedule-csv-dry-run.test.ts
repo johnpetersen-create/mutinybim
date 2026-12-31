@@ -6,7 +6,7 @@
  * lines that would write so a script can choose from them.
  */
 import { executeCommand, commandSchema, withUpgradePolicy, DEFAULT_SETTINGS, type ModelState, type Revision } from "@permitzip/bim-kernel";
-import { scheduleV1ToV2 } from "@permitzip/bim-kernel/schedules";
+import { scheduleCsvHash, scheduleV1ToV2 } from "@permitzip/bim-kernel/schedules";
 import { SERVER_FEATURES } from "@permitzip/bim-sync";
 import { building, checkScriptOutput, defineScript, documents, equipment, parts, runScript, sliceModel, units, type ScheduleCellEditResult, type ScheduleCsvCheck, type ScheduleCsvCheckSpec, type ScriptDefinition } from "../src";
 
@@ -174,4 +174,24 @@ it("previews only unlocked lines even when the script does not read organization
   expect(check?.ready).toEqual([3]);
   expect(values(after, "p2")).toEqual(values(model, "p2"));
   expect(values(after, "p3")).toMatchObject({ run_length: 3000, note: "free" });
+});
+
+it("returns csvHash on dry runs and verifies expectedCsvHash on both preview and fill", async () => {
+  const { check, done, after, error } = await run(model, SPEC, true);
+  expect(error).toBeUndefined();
+  expect(check?.csvHash).toBe(scheduleCsvHash(CSV));
+  expect(done?.csv?.csvHash).toBe(check?.csvHash);
+  expect(values(after, "p1")).toMatchObject({ run_length: 2500, note: "checked on site" });
+
+  // Pinning previewScheduleCsv itself accepts the exact copy and refuses any change.
+  const verifiedPreview = await run(model, { ...SPEC, expectedCsvHash: check?.csvHash });
+  expect(verifiedPreview.error).toBeUndefined();
+  expect(verifiedPreview.batches).toBe(0);
+  expect(verifiedPreview.check?.csvHash).toBe(check?.csvHash);
+
+  const altered = CSV.replace("checked on site", "edited after review");
+  const refusedPreview = await run(model, { ...SPEC, csv: altered, expectedCsvHash: check?.csvHash });
+  expect(refusedPreview.error).toContain(check?.csvHash);
+  expect(refusedPreview.error).toContain(scheduleCsvHash(altered));
+  expect(refusedPreview.check).toBeUndefined();
 });

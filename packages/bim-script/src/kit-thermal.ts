@@ -135,8 +135,8 @@ import { building, type PlanPoint } from "./kit-building";
 import { documents } from "./kit-documents";
 import type { ScriptAnalysisRequest, ScriptExportRequest } from "./output";
 import { onCompleteWorking, onWorking, onWorkingIfAny, sliceOf } from "./working";
-import { compareMeasured, type CompareMeasuredSpec } from "./kit-measured-energy";
-import type { MeasuredEnergyComparison } from "@permitzip/bim-pack-thermal";
+import { compareMeasured, listMeasuredSeries, saveMeasuredSeries, type CompareMeasuredSpec, type SaveMeasuredSeriesSpec, type SavedMeasuredSeriesResult } from "./kit-measured-energy";
+import type { MeasuredEnergyComparison, MeasuredEnergyRecord } from "@permitzip/bim-pack-thermal";
 
 export type {
   VelocityPlaybackInput,
@@ -1748,18 +1748,31 @@ export const thermal = {
   },
 
   /**
-   * Measured energy against predicted, month by month and per fuel (#2297). `predicted` is a named run's monthly
-   * results per fuel (its weather file and year stated), or `"model_estimate"` for the model's analytical annual
-   * estimate (reads the whole model). Each `measured` series is a meter (a label, or `{ element }` for a meter in the
-   * model), a fuel, a unit (kWh, MWh, MJ, GJ, therm, kBtu, MMBtu) and `"YYYY-MM"` readings of one calendar year, each
-   * with a source (a bill page, or an export file and its sha384 digest). Gives each month's predicted, measured,
-   * difference and percent in kWh, the totals of the months compared, `skippedMonths` with the reason for each (a
-   * missing month is never zero), `withheld` fuels (no prediction, or a meter that measures something other than the
-   * prediction covers) and `weatherMismatch` when a typical-year or other-year run is compared with the measured year.
-   * Nothing is adjusted for weather and nothing is written.
+   * Measured energy against predicted, month by month and per fuel (#2297). Accepts inline `measured` series and/or
+   * stored versioned `mechanical.measured_energy` model records (`recordIds` or `includeStored: true`), optional
+   * opt-in degree-day weather normalization (`weatherNormalization` with caller-supplied HDD/CDD), and reports
+   * per-meter and per-`mep_system` breakdowns (`byMeter`, `bySystem`, `sharedMeters`, `unlinkedMeters`).
+   * Missing months are skipped and named, never counted as zero. Nothing is written.
    */
   compareMeasured(ctx: ScriptContext, spec: CompareMeasuredSpec): MeasuredEnergyComparison {
     return compareMeasured(ctx, spec);
+  },
+
+  /**
+   * Saves or updates a versioned `mechanical.measured_energy` record in the model (#2297).
+   * Increments `recordVersion`, appends a digest entry to `revisionHistory`, preserves every reading's source pointer
+   * and explicit `null` missing months (never converting missing months to zero), and supports `expectedVersion`
+   * optimistic concurrency checks.
+   */
+  saveMeasuredSeries(ctx: ScriptContext, spec: SaveMeasuredSeriesSpec): SavedMeasuredSeriesResult {
+    return saveMeasuredSeries(ctx, spec);
+  },
+
+  /**
+   * Lists all live versioned `mechanical.measured_energy` records stored in the model, in deterministic ID order.
+   */
+  listMeasuredSeries(ctx: ScriptContext): readonly MeasuredEnergyRecord[] {
+    return listMeasuredSeries(ctx);
   },
 
   /**

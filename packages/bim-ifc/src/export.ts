@@ -246,7 +246,7 @@ export interface IfcExportCounts {
    * insulation covering). Spaces, zones, systems and ports are not elements.
    */
   readonly elements: number;
-  /** Every IfcOpeningElement: openings nothing fills, written as the hole, and the voids behind doors and windows. */
+  /** Every IfcOpeningElement: unfilled openings, voids behind doors and windows, and recesses cut into walls. */
   readonly openings: number;
   readonly planned: number;
   readonly ports: number;
@@ -2034,9 +2034,26 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
         )
         : geo.strip(Math.hypot(dx, dy), el.thickness, el.height);
       product = writeElement(el, cls, el.wallType || null, null, placement, body);
-      // The body is the whole wall. A recess is a change to the solid the export doesn't write yet.
-      const recesses = wallCutsOf(els, el).recesses.length;
-      if (recesses > 0) approximate(el.id, "without_recesses", `${el.id}: its ${recesses} recess${recesses === 1 ? "" : "es"} (wall the model leaves out of its volume) ${recesses === 1 ? "is" : "are"} not in the file; the wall is written whole`);
+      // Export each fitted recess as an IfcOpeningElement (PredefinedType = RECESS) voiding the wall.
+      const half = el.thickness / 2;
+      for (const r of wallCutsOf(els, el).recesses) {
+        const yMin = r.side === 1 ? half - r.depthMm : -half;
+        const yMax = r.side === 1 ? half : -half + r.depthMm;
+        const zMin = r.footMm + r.lo - base;
+        const zMax = r.footMm + r.hi - base;
+        const sx = r.b - r.a;
+        const sy = yMax - yMin;
+        const sz = zMax - zMin;
+        const rBody = geo.box({ x: -sx / 2, y: -sy / 2, z: 0 }, { x: sx / 2, y: sy / 2, z: sz });
+        if (!rBody) continue;
+        const rPlace = geo.placement(placement, geo.axis({ x: (r.a + r.b) / 2, y: (yMin + yMax) / 2, z: zMin }));
+        const rGuid = guids.derived(`recess:${el.id}:${r.id}`);
+        const rRef = g.add("IFCOPENINGELEMENT", [str(rGuid), $, opt(r.id), $, $, rPlace, rBody, $, en("RECESS")]);
+        g.add("IFCRELVOIDSELEMENT", [str(guids.rel("IfcRelVoidsElement", [product.guid, rGuid])), $, $, $, product.ref, rRef]);
+        tally("IfcOpeningElement");
+        tally("IfcRelVoidsElement");
+        counts.openings++;
+      }
       layerPlace = wallLayerPlace(el.thickness, elementTypeValue(els, el, MATERIAL_EXTERIOR_SIDE_KEY)) ?? "side";
       const legacy = legacyWallTypeKey(els, el);
       if (cls.typeEntity && el.wallType && legacy) writeType(`${legacy}|${cls.entity}`, cls.typeEntity, cls.predefinedType, el.wallType, null, null, {}, cls.objectType).members.push(product.ref);

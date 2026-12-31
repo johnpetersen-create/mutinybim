@@ -668,6 +668,8 @@ export class ModelSession {
   private accepted: ModelState | null = null
   private view: ModelState | null = null
   private preview: ModelState | null = null
+  /** True when `preview` is an opt-in Walk Live Edit preview rendered with exact materials/geometry without mutating saved state. */
+  private walkLivePreviewExact = false
   private readonly people = new Map<string, Presence>()
   /** The people walking and meeting in this model. Kept through a dropped line and a change of branch. */
   readonly walks = new WalkLine({ viewer: () => this.viewer, line: () => this.client, me: () => this.actor.id })
@@ -983,7 +985,7 @@ export class ModelSession {
     if (active && !this.disposed) this.showPendingSheet?.()
     if (!active && !this.disposed) {
       if (this.accepted && this.view) {
-        this.viewer?.setAuthored(this.accepted, this.preview ?? this.view)
+        this.viewer?.setAuthored(this.walkLivePreviewExact && this.preview ? this.preview : this.accepted, this.preview ?? this.view)
       }
       const viewer = this.viewer
       if (!this.referencesSuspended && viewer && this.viewerModule) {
@@ -1002,6 +1004,39 @@ export class ModelSession {
   /** Element ids touched by the current live route/drag preview (null when none or unknown). */
   getPreviewChangedIds(): readonly string[] | null {
     return this.previewChangedIds
+  }
+
+  /**
+   * Stage a non-mutating 3D preview of an existing kernel command during Walk Live Edit.
+   * Never mutates `accepted`, `view`, or sends anything over the wire; refused in view-only sessions.
+   */
+  previewLiveEdit(command: Command): { readonly ok: true; readonly summary?: readonly string[] } | { readonly ok: false; readonly message: string } {
+    if (this.disposed || !this.kernel || !this.accepted || !this.view) {
+      return { ok: false, message: "Live editing isn't connected, so changes can't be previewed." }
+    }
+    if (this.viewOnly()) {
+      return { ok: false, message: 'Read-only viewers cannot preview or apply model edits.' }
+    }
+    const res = this.decideLikeServer(this.kernel, this.previewViewOf(this.view), command)
+    if (!res.ok) return { ok: false, message: res.error.message }
+    this.preview = res.model
+    this.previewChangedIds = res.changedIds
+    this.walkLivePreviewExact = true
+    if (!this.is2dDrawingActive) {
+      this.viewer?.setAuthored(this.preview, this.preview)
+    }
+    return { ok: true, ...(res.summary ? { summary: res.summary } : {}) }
+  }
+
+  /** Clear any staged Walk Live Edit preview and immediately restore the saved model view. */
+  clearLiveEditPreview(): void {
+    if (!this.walkLivePreviewExact) return
+    this.walkLivePreviewExact = false
+    this.preview = null
+    this.previewChangedIds = null
+    if (this.accepted && this.view && !this.is2dDrawingActive) {
+      this.viewer?.setAuthored(this.accepted, this.view)
+    }
   }
 
   /** The theme's viewer colors (selection, edges, backgrounds, axes). Safe to call before the viewer exists. */
@@ -1440,6 +1475,7 @@ export class ModelSession {
     this.switchedFrom = this.preview ?? this.view
     this.accepted = null
     this.view = null
+    this.walkLivePreviewExact = false
     this.preview = null
     this.previewChangedIds = null
     this.emitted = null
@@ -2068,7 +2104,7 @@ export class ModelSession {
     this.loadMeshFiles(this.accepted)
     const shown = this.preview ?? this.view
     if (!this.is2dDrawingActive) {
-      this.viewer?.setAuthored(this.accepted, shown)
+      this.viewer?.setAuthored(this.walkLivePreviewExact && this.preview ? this.preview : this.accepted, shown)
     }
     this.firstContentReady()
     this.events.onModel(this.accepted, shown, this.changedSinceLastModel(shown))
