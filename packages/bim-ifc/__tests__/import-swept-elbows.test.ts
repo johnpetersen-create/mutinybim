@@ -447,15 +447,16 @@ describe("a drain at its least slope, joined to such an elbow", () => {
     expect(fitting.ports.map((q) => q.link?.elementId)).toEqual([upper?.id, lower?.id]);
   });
 
-  it("leaves the elbow and its other drain joined when the heights are put back", () => {
-    // A loss: while the elbow stayed linked, this drain came in on its own. It takes a joint tolerance of a ten
-    // thousandth of a millimetre, thousands of times finer than a new model's: the elbow and the other drain come in, and the note says why this one didn't.
-    // The corrected end would lie 0.000125 off the elbow, past this tolerance: the drain keeps its heights and is refused.
+  it("stays joined when the heights are put back, the drain a hair under its least slope", () => {
+    // The corrected end would lie 0.000125 off the elbow, past a joint tolerance of a ten thousandth of a millimetre,
+    // thousands of times finer than a new model's: the drain keeps the file's heights, and its slope at import (`flat-drains.ts`).
     const { p, fitting, upper, lower } = drains(0.0001);
     expect(p.report.notes.join()).toContain("Kept the original end heights of one drain to preserve connections");
-    expect(upper).toBeUndefined();
-    expect(lower?.links.start?.elementId).toBe(fitting.id);
-    expect(fitting.ports.map((q) => q.link?.elementId)).toEqual([undefined, lower?.id]);
+    expect([upper?.start.z, upper?.end.z]).toEqual([2900.000333, 2799.998875]);
+    expect(upper?.provenance?.ifcSlopeAtImport).toBeCloseTo(0.25, 6);
+    expect(lower?.provenance?.ifcSlopeAtImport).toBeUndefined();
+    expect([upper?.links.end?.elementId, lower?.links.start?.elementId]).toEqual([fitting.id, fitting.id]);
+    expect(fitting.ports.map((q) => q.link?.elementId)).toEqual([upper?.id, lower?.id]);
   });
 });
 
