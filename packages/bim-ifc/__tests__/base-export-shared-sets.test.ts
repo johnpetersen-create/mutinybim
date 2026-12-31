@@ -117,8 +117,12 @@ describe.each([["without its record", false], ["with its record", true]])("an ol
   it("writes a moved object where it is now", () => {
     const r = back(run(model, { type: "move_elements", ids: [table.id], delta: { x: 500, y: 0 } }));
     expect(r.report.moved).toHaveLength(1);
-    const [was, now] = [text.split("\n"), textOfBytes(r.bytes).split("\n")];
-    expect(was.filter((line) => !now.includes(line)).length).toBeLessThanOrEqual(2);
+    // Read again, the table alone is somewhere else, and by just that.
+    const again = importInto(hostModel(), textOfBytes(r.bytes)).model;
+    const fresh = importInto(hostModel(), text).model;
+    const at = (m: ModelState, name: string) => named(m, name).position as { readonly x: number; readonly y: number };
+    expect([at(again, "Table").x - at(fresh, "Table").x, at(again, "Table").y - at(fresh, "Table").y]).toEqual([500, 0]);
+    for (const name of ["Duct A", "Duct B", "Late"]) expect(named(again, name).start).toEqual(named(fresh, name).start);
   });
 
   it.each<[string, () => ModelState]>([
@@ -146,13 +150,27 @@ describe.each([["without its record", false], ["with its record", true]])("an ol
   });
 });
 
-it("a model that stores apart what this version stores on its object goes back as the same file", () => {
-  const { model } = importInto(hostModel(), text);
-  const shared = Object.values(model.elements).map(rec).filter((el) => el.kind === "ifc_set");
-  expect(shared.length).toBeGreaterThan(0);
-  // The other way round: every shared set put on each object that names it.
-  const sets = new Map(shared.map((el) => [el.id, el.set]));
-  const own = Object.values(model.elements).map(rec).filter((el) => el.provenance?.ifcSets !== undefined);
-  const unshared = own.reduce((m, el) => withSets(m, el, (el.provenance?.ifcSets ?? []).map((s) => ("shared" in s ? (sets.get(s.shared) ?? s) : s))), model);
+describe("a set that reading them together would hide, on a duct with neither a mark nor the import's record", () => {
+  const model = older(false);
+  const ductA = named(model, "Duct A");
+  const stored = ductA.provenance?.ifcSets ?? [];
+  const at = zoneOf(ductA);
+
+  it.each<[string, () => ModelState]>([
+    ["one that isn't a set", () => withSets(model, ductA, [...stored, { shared: named(model, "Table").id }])],
+    ["an edited one that the right one overrides", () => withSets(model, ductA, stored.flatMap((s, i) => (i === at ? [edited(s as KeptSet), s] : [s])))],
+  ])("stops the export: %s", (_what, change) => {
+    const m = change();
+    expect(keptSetsOf(m.elements[ductA.id], m.elements)).toEqual(keptSetsOf(model.elements[ductA.id], model.elements));
+    for (const keepOriginal of [false, true]) expect(refusal(m, keepOriginal)).toContain("Duct A");
+  });
+});
+
+it("a model that stores every set on its objects goes back as the same file, without the import's record", () => {
+  const { landed } = importInto(hostModel(), text);
+  const sets = new Map(Object.values(landed.elements).map(rec).flatMap((el) => (el.kind === "ifc_set" && el.set ? [[el.id, el.set] as const] : [])));
+  expect(sets.size).toBeGreaterThan(0);
+  const own = Object.values(landed.elements).map(rec).filter((el) => el.provenance?.ifcSets !== undefined);
+  const unshared = own.reduce((m, el) => withSets(m, el, (el.provenance?.ifcSets ?? []).map((s) => ("shared" in s ? (sets.get(s.shared) ?? s) : s))), landed);
   expect(textOfBytes(back(unshared).bytes)).toBe(text);
 });
