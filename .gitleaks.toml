@@ -32,6 +32,28 @@ regexes = [
   '''^parkingRatioPer1000Sf$''',
   # A function name imported after linkedIndexesFromSources, which reads as "linkedIn" and an ID. Not a credential.
   '''^readLintConfig$''',
+  # Exact public calc-result identifiers / script names reported by the 2026-12-31 full-history scan.
+  '''^advisory_150_ocpd_a$''',
+  '''^ashrae_90_1_min_gpm_per_hp$''',
+  '''^c57_derating$''',
+  '''^chapter4_compliant$''',
+  '''^electrical\.evseEmsNec625$''',
+  '''^equivalent_collection_area_km2$''',
+  '''^incident_energy_cal_cm2$''',
+  '''^incident_energy_j_cm2$''',
+  '''^j10_1_effective_phi_rn_kip$''',
+  '''^j10_6_effective_phi_rn_kip$''',
+  '''^mechanical\.ashrae621Vrp$''',
+  '''^nominal_incident_energy_cal_cm2$''',
+  '''^peak_collector_omega0_kip$''',
+  '''^reduced_incident_energy_cal_cm2$''',
+  '''^shrinkage_steel_min_in2_ft$''',
+  '''^stage1_neg_moment_capacity$''',
+  '''^stage1_pos_moment_capacity$''',
+  '''^stage1_shear_capacity$''',
+  '''^stage1_wet_deflection_in$''',
+  '''^suction_pressure_150_psi$''',
+  '''^suction_velocity_150_fps$''',
 ]
 paths = [
   # A WebAuthn assertion recorded from a throwaway test authenticator (public test data).

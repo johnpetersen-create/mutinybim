@@ -77,6 +77,7 @@ import { ceilingCommandSchemas, executeCeilingCommand, isCeilingCommand } from "
 import { copyToLevelsCommandSchemas, executeCopyToLevelsCommand, isCopyToLevelsCommand } from "./commands/copy-to-levels";
 import { classificationCommandSchemas, executeClassificationCommand, isClassificationCommand } from "./classification/commands";
 import { constructionCommandSchemas, executeConstructionCommand, isConstructionCommand } from "./construction/commands";
+import { commissioningCommandSchemas, executeCommissioningCommand, isCommissioningCommand } from "./commissioning/commands";
 
 import { describeCommandIssue, strictCommands } from "./strict-commands";
 import { executeMountingPlaneCommand, isMountingPlaneCommand, mountingPlaneCommandSchemas } from "./mounting-plane";
@@ -185,6 +186,7 @@ const editStepOptions = strictCommands([
   ...copyToLevelsCommandSchemas,
   ...classificationCommandSchemas,
   ...constructionCommandSchemas,
+  ...commissioningCommandSchemas,
   ...mountingPlaneCommandSchemas,
   ...flexCommandSchemas,
   ...connectIntoCommandSchemas,
@@ -611,7 +613,7 @@ function executeEditBatch(model: ModelState, command: EditBatchCommand, context:
 }
 
 function isPartCommand(command: Command): command is PartCommand {
-  if (isEditBatchCommand(command) || isBatchCommand(command) || isViewCommand(command) || isRoutingCommand(command) || isConnectCommand(command) || isTrimAlignCommand(command) || isPipeSizeCommand(command) || isFittingCommand(command) || isStretchCommand(command) || isOrganizationCommand(command) || isSiteCommand(command) || isPartModelCommand(command) || isLevelCommand(command) || isServiceLinkCommand(command) || isCatalogCommand(command) || isServiceBatchCommand(command) || isMountingPlaneCommand(command) || isFlexCommand(command) || isConnectIntoCommand(command) || isSheetSetCommand(command) || isReviewAssignmentCommand(command) || isDocumentStepCommand(command) || isSpatialCommand(command) || isSpaceCommand(command) || isBlockCommand(command) || isQuestionCommand(command) || isSubmittalCommand(command) || isGraphCommand(command) || isLifecycleCommand(command) || command.type === "record_finding_disposition" || command.type === "save_analysis_result" || isCeilingCommand(command) || isCopyToLevelsCommand(command) || isClassificationCommand(command) || isConstructionCommand(command) || isLoadPointCommand(command) || isSystemGraphicsCommand(command) || isProposeCommand(command) || !KERNEL_TYPES.has(command.type) || isArchitectureCommand(command) || isRoomCommand(command) || isElementCommand(command)) return false;
+  if (isEditBatchCommand(command) || isBatchCommand(command) || isViewCommand(command) || isRoutingCommand(command) || isConnectCommand(command) || isTrimAlignCommand(command) || isPipeSizeCommand(command) || isFittingCommand(command) || isStretchCommand(command) || isOrganizationCommand(command) || isSiteCommand(command) || isPartModelCommand(command) || isLevelCommand(command) || isServiceLinkCommand(command) || isCatalogCommand(command) || isServiceBatchCommand(command) || isMountingPlaneCommand(command) || isFlexCommand(command) || isConnectIntoCommand(command) || isSheetSetCommand(command) || isReviewAssignmentCommand(command) || isDocumentStepCommand(command) || isSpatialCommand(command) || isSpaceCommand(command) || isBlockCommand(command) || isQuestionCommand(command) || isSubmittalCommand(command) || isGraphCommand(command) || isLifecycleCommand(command) || command.type === "record_finding_disposition" || command.type === "save_analysis_result" || isCeilingCommand(command) || isCopyToLevelsCommand(command) || isClassificationCommand(command) || isConstructionCommand(command) || isCommissioningCommand(command) || isLoadPointCommand(command) || isSystemGraphicsCommand(command) || isProposeCommand(command) || !KERNEL_TYPES.has(command.type) || isArchitectureCommand(command) || isRoomCommand(command) || isElementCommand(command)) return false;
   switch (command.type) {
     case "slide_branch":
     case "resize_run":
@@ -888,6 +890,7 @@ function executeCommandInScope(model: ModelState, command: KernelCommand, contex
   if (isCopyToLevelsCommand(command)) return executeCopyToLevelsCommand(model, command);
   if (isClassificationCommand(command)) return executeClassificationCommand(model, command);
   if (isConstructionCommand(command)) return executeConstructionCommand(model, command);
+  if (isCommissioningCommand(command)) return executeCommissioningCommand(model, command);
   if (isMountingPlaneCommand(command)) return guard(() => executeMountingPlaneCommand(model, command, executeCommand));
   if (isFlexCommand(command)) return guard(() => executeFlexCommand(model, command));
   if (isConnectIntoCommand(command)) return guard(() => executeConnectIntoCommand(model, command, executeCommand));

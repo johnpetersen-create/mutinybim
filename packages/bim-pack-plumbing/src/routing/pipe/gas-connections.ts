@@ -67,7 +67,7 @@ export function gasConnectionRowsOf(network: GasNetwork): GasConnectionRow[] {
       systemName: network.systemName,
       fuel: network.gas,
       elementId: a.elementId,
-      mark: a.mark ?? a.label,
+      mark: a.mark || a.label,
       description: a.description,
       source: a.source,
       inputMbh: a.mbh,

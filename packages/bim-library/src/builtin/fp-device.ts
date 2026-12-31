@@ -16,6 +16,11 @@ export function fpDeviceService(base: PartTypeDefinition) {
 export function fpDeviceType(base: PartTypeDefinition, kind: FpDeviceKind, k?: Measure, pressure?: Measure): PartTypeDefinition {
   if (kind !== "sprinkler" && kind !== "suppression") throw Error("Unknown device kind");
   if (!fpDeviceService(base)) throw Error("Expected FP inlet");
+  // A library head already says what it is and only lacks its ratings. Any other earlier declaration still refuses below.
+  const [said, ...more] = base.typeParams.filter(p => p.name === "fp_device_kind");
+  const declared = said?.kind === "text" && !said.formula && more.length === 0 && base.typeValues.fp_device_kind === kind;
+  const { fp_device_kind: _said, ...values } = base.typeValues;
+  if (declared) base = { ...base, typeParams: base.typeParams.filter(p => p !== said), typeValues: values };
   const typeParams = [...base.typeParams];
   const typeValues: Record<string, PartTypeDefinition["typeValues"][string]> = { ...base.typeValues, fp_device_kind: kind };
   const fields = [["fp_k_gpm_sqrt_psi", "K-factor", k], ["fp_min_psi", "Minimum pressure", pressure]] as const;

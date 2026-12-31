@@ -58,17 +58,18 @@ export function assetRegisterScheduleDefinition(options: AssetRegisterScheduleOp
     name: options.name ?? ASSET_REGISTER_SCHEDULE_NAME,
     source: { kind: "classes", classes: [...new Set(categories.map((c) => PART_CATEGORY_CLASSES[c]))], includeSubclasses: true },
     columns: [
-      { id: "mark", kind: "field", path: "mark", heading: "MARK", widthMm: 16 },
-      { id: "type", kind: "field", path: "family", heading: "EQUIPMENT", widthMm: 36 },
-      missingOr("level", "LEVEL", "level", 16),
-      missingOr("space", "SPACE (BY LOCATION)", "room", 26),
+      { id: "mark", kind: "field", path: "mark", heading: "MARK", widthMm: 15 },
+      { id: "type", kind: "field", path: "family", heading: "EQUIPMENT", widthMm: 34 },
+      missingOr("level", "LEVEL", "level", 15),
+      missingOr("space", "SPACE (BY LOCATION)", "room", 25),
       // Reserve space for a mixed run and supply chain without widening the printed table.
-      missingOr("system", "SYSTEM", "asset_system", 40),
-      missingOr("manufacturer", "MAKE", "asset_manufacturer", 26),
-      missingOr("model", "MODEL", "asset_model", 24),
-      missingOr("warranty_end", "WARRANTY TO", "asset_warranty_end", 24),
+      missingOr("system", "SYSTEM", "asset_system", 38),
+      missingOr("manufacturer", "MAKE", "asset_manufacturer", 24),
+      missingOr("model", "MODEL", "asset_model", 22),
+      missingOr("warranty_end", "WARRANTY TO", "asset_warranty_end", 23),
       missingOr("life", "LIFE (YR)", "asset_expected_life", 17),
-      missingOr("maintenance", "MAINTENANCE", "asset_maintenance", 38),
+      missingOr("maintenance", "MAINTENANCE", "asset_maintenance", 33),
+      { id: "commissioning", kind: "field", path: "asset_commissioning_status", heading: "CX STATUS", widthMm: 20 },
       ...(includeProc
         ? [
             { id: "selection_state", kind: "field" as const, path: "product_selection_state", heading: "SELECTION", widthMm: 22 },

@@ -544,7 +544,7 @@ function formatSummaryLine(
   skippedChecks: number,
 ): string {
   const regionWord = totalRegions === 1 ? 'region' : 'regions'
-  let line = `${seen} of ${totalRegions} ${regionWord} fully checked`
+  let line = `${seen} of ${totalRegions} top-level ${regionWord} fully checked`
 
   const partialParts: string[] = []
   if (partlySeen > 0) partialParts.push(`${partlySeen} partly seen`)
@@ -958,6 +958,24 @@ export function buildVisualQcReport(
   }
 }
 
+/**
+ * Returns true when the report contains any visual QC findings or a failed absence check.
+ */
+export function hasVisualQcFindings(report: VisualQcReport): boolean {
+  if (report.findings.length > 0) return true
+  return report.absenceChecks?.some((check) => check.outcome === 'fail') ?? false
+}
+
+/**
+ * Returns true when coverage is incomplete or any absence verdict is `unknown`
+ * (used by strict `--fail-on-unknown` gates).
+ */
+export function hasUnknownCoverage(report: VisualQcReport): boolean {
+  if (report.absenceChecks?.some((check) => check.outcome === 'unknown')) return true
+  const { totalRegions, partlySeen, notSeen, skippedChecks } = report.coverage.summary
+  return totalRegions === 0 || partlySeen > 0 || notSeen > 0 || skippedChecks > 0
+}
+
 function isVisualQcReport(value: VisualQcReport | VisualQcCoverage): value is VisualQcReport {
   return 'coverage' in value
 }
@@ -968,6 +986,7 @@ function isVisualQcReport(value: VisualQcReport | VisualQcCoverage): value is Vi
  */
 export function formatVisualQcCoverageSummary(reportOrCoverage: VisualQcReport | VisualQcCoverage): string {
   const coverage = isVisualQcReport(reportOrCoverage) ? reportOrCoverage.coverage : reportOrCoverage
+  const findings = isVisualQcReport(reportOrCoverage) ? reportOrCoverage.findings : undefined
   const absenceChecks = isVisualQcReport(reportOrCoverage) ? reportOrCoverage.absenceChecks : undefined
 
   const lines: string[] = []
@@ -988,6 +1007,14 @@ export function formatVisualQcCoverageSummary(reportOrCoverage: VisualQcReport |
     lines.push('Checks not run:')
     for (const skipped of coverage.skippedChecks) {
       lines.push(`  - ${skipped.reason}`)
+    }
+  }
+
+  if (findings && findings.length > 0) {
+    lines.push(`Findings (${findings.length}):`)
+    for (const finding of findings) {
+      const regionSuffix = finding.regionId ? ` [${finding.regionId}]` : ''
+      lines.push(`  - [${finding.severity}] ${finding.checkId}${regionSuffix}: ${finding.message}`)
     }
   }
 

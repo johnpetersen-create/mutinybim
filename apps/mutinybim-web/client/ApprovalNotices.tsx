@@ -37,7 +37,7 @@ export function ApprovalNotices({ approvals, modelId, modelName, onSignedOut }: 
 
   if (waiting.length === 0 && !problem && !result) return null
   return (
-    <div role="region" aria-label="Waiting for your approval" data-testid="approval-notices" className="flex flex-none flex-col gap-1.5 border-b border-(--mutiny-border) bg-(--mutiny-accent-subtle) px-3 py-2 text-sm text-(--mutiny-text)">
+    <div role="region" aria-label="Waiting for your approval" data-testid="approval-notices" data-mutiny-approval="approval-notices" className="flex flex-none flex-col gap-1.5 border-b border-(--mutiny-border) bg-(--mutiny-accent-subtle) px-3 py-2 text-sm text-(--mutiny-text)">
       {waiting.slice(0, APPROVALS_SHOWN).map((item) => (
         <div key={item.id} role="status" className="flex flex-wrap items-center gap-2" data-testid="approval-notice">
           <span className="min-w-0 flex-1 basis-64 break-words">

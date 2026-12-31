@@ -146,7 +146,9 @@ export function reviewBranchWire(model: ModelState, link: ServiceLink): WireRevi
   else if (actual !== baseline) issues.push(larger(actual, baseline) !== actual
     ? "Below project minimum. Check breaker protection and ampacity."
     : "Larger than project default. Confirm voltage drop, derating or equipment requirement.");
-  if (set && (!set.groundSize || larger(set.groundSize, actual) !== set.groundSize)) {
+  if (set?.groundRole === "ssbj") {
+    issues.push("A supply-side bonding jumper is recorded. Verify the equipment grounding path separately.");
+  } else if (set && (!set.groundSize || larger(set.groundSize, actual) !== set.groundSize)) {
     issues.push("Verify equipment grounding path and proportional sizing.");
   }
   const source = elements[link.source.elementId];

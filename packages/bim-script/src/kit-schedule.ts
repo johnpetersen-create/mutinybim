@@ -27,6 +27,7 @@ import { billOfMaterialsRead, longLeadTimelineRead } from "./kit-bill-of-materia
 import { assetHandoverRead, assetRegisterRead } from "./kit-asset-register";
 import { compareAssetRegistersRead } from "./kit-asset-register-diff";
 import { installStatusKit } from "./kit-install-status";
+import { progressVsBaselineRead } from "./kit-progress-baseline";
 import { onWorking, sliceOf, workingSlice } from "./working";
 
 export interface ScheduleStageSummary {
@@ -324,6 +325,14 @@ export const schedule = {
    * late elements. Steps recorded after the day don't count. Needs `reads: { all: true }`.
    */
   progress: installStatusKit.progress,
+
+  /**
+   * Progress against the 4D plan on a day alongside stage reassignment and planned-date drift since a baseline
+   * stage snapshot (`schedule.stageAt` or `StageAtSnapshot`) (#2350 / #2291). Keeps elements moved into or out of
+   * each stage, newly staged, unstaged, deferred-incomplete counts, and stage date shifts honest beside
+   * `schedule.progress`. Strictly read-only; needs `reads: { all: true }`.
+   */
+  progressVsBaseline: progressVsBaselineRead,
 
   /**
    * The installed-status view filter on a day: the classes the editor colours the live model by (inspected,

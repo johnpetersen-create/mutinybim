@@ -818,6 +818,28 @@ export interface ElementTypeElement extends ModelElementBase, ValuedCore {
   readonly size?: ElementTypeSize;
 }
 
+/** Recorded field test status for one commissioning checklist step (#2287). */
+export type CommissioningResultStatus = "pass" | "fail" | "not_tested";
+
+/** Allowed deviation from a design target: percentage of target magnitude, or absolute value (with optional unit). */
+export type CommissioningTolerance =
+  | { readonly percent: number }
+  | { readonly absolute: number; readonly unit?: string };
+
+/** Recorded commissioning test result for a single template step on a part (#2287). */
+export interface CommissioningStepResultRecord {
+  readonly status: CommissioningResultStatus;
+  readonly measured?: number;
+  readonly unit?: string;
+  readonly tolerance?: CommissioningTolerance;
+  readonly recordedBy?: string;
+  readonly recordedOn?: string;
+  readonly note?: string;
+}
+
+/** Recorded commissioning test results on a part, keyed by template id then step key (#2287). */
+export type CommissioningResultsRecord = Readonly<Record<string, Readonly<Record<string, CommissioningStepResultRecord>>>>;
+
 /** A placed instance of a part type, hosted to a level. */
 export interface PartInstance extends ModelElementBase, ClassifiedCore {
   readonly kind: "part";
@@ -825,6 +847,8 @@ export interface PartInstance extends ModelElementBase, ClassifiedCore {
   readonly straightSlider?: StraightSliderAttachment;
   /** Optional ordered 3D straight-line move sequences stored on this part. */
   readonly savedOperations?: readonly SavedOperation[];
+  /** Recorded commissioning test results per template and step (#2287). Not design values. Written only to peers advertising `commissioning:results`. */
+  readonly commissioningResults?: CommissioningResultsRecord;
   readonly typeId: ElementId;
   readonly levelId: ElementId;
   /** Insertion point in plan. Authored. */

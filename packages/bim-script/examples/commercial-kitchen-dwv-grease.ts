@@ -258,6 +258,7 @@ export default defineScript({
     const dwvRiser = documents.diagram(ctx, {
       name: uniqueViewName("Commercial Kitchen DWV & Grease Riser"),
       kind: "plumbing_riser",
+      hints: { showLoads: false }, // Keep fixture marks and the pipe load labels.
     });
     const fixtureSchedule = documents.schedule(ctx, {
       name: uniqueViewName("DWV Fixture & Interceptor Schedule"),

@@ -97,7 +97,10 @@ test("the feeder schedule changes only F225 remarks and leaves individual runs a
     slice: sliceModel(model, feederSchedule.manifest.reads), values: {}, scriptHash: "sha256:feeder-schedule",
   });
   if (out.kind !== "edits") throw new Error("Expected a catalog edit");
-  expect(out.report).toEqual([{ label: "Feeders using F225", value: ["fdr-hp1", "fdr-lp1"] }]);
+  expect(out.report).toEqual([
+    { label: "Feeders using F225", value: ["fdr-hp1", "fdr-lp1"] },
+    { label: "F225 ground role", value: "EGC" },
+  ]);
   const edits = out.batches.flatMap(batch => batch.commands).filter(c => !(c.type === "record_determination" && c.key === "script.change_note"));
   expect(edits).toEqual([{
     type: "save_catalog_entry",

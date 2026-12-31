@@ -41,6 +41,13 @@ import { pointsBesideRoad, type RoadPoints, type RoadPointsSpec } from "./kit-ro
 import { compareRoadWithGround, drawAlignment, gradeRoadSurface, layRoad, reportRoad, type AlignmentSpec, type GradeRoadSpec, type RoadGroundReport, type RoadGroundSpec, type RoadReport, type RoadReportSpec, type RoadSpec, joinRoads, type JunctionSpec, type RoadJunctionReport, type RoadNetwork } from "./kit-roads";
 import { createSafetyZone, markSafetyZone, safetyZoneSeries, safetyZones, type CreateSafetyZoneSpec, type CreatedSafetyZone, type MarkSafetyZoneSpec, type SafetyZoneSeries, type SafetyZoneSeriesSpec, type SafetyZoneSet, type SafetyZonesSpec } from "./kit-site-zones";
 import {
+  sheetPileWall,
+  sheetPileWallBlock,
+  type CivilSheetPileWallBlock,
+  type CivilSheetPileWallBlockSpec,
+  type CivilSheetPileWallSpec,
+} from "./kit-sheet-pile";
+import {
   placeNarrativeBlock,
   placeStandardDetail,
   standardDetails,
@@ -55,6 +62,14 @@ import {
   type CivilStandardNarrativeSummary,
   type CivilStandardNarrativesFilter,
 } from "./kit-civil-library";
+import {
+  bioretentionBasin,
+  bioretentionBasinBlock,
+  type CivilBioretentionBasinBlockResult,
+  type CivilBioretentionBasinBlockSpec,
+  type CivilBioretentionBasinCheckResult,
+  type CivilBioretentionBasinSpec,
+} from "./kit-bioretention-basin";
 
 /**
  * `civil`: site engineering, grading authoring, earthwork, hydrology,
@@ -3733,5 +3748,34 @@ export const civil = {
     options?: CivilPlaceNarrativeBlockOptions,
   ): CivilPlacedNarrativeBlock {
     return placeNarrativeBlock(ctx, sheet, at, narrativeId, options);
+  },
+
+  /** Runs USACE EM 1110-2-2504 / USS Steel Sheet Piling Design Manual cantilever or anchored (free-earth support) sheet pile wall embedment, bending moment, tieback force, section modulus, and hydraulic piping calculation (`civil.sheet_pile_wall`). Read-only. */
+  sheetPileWall(ctx: ScriptContext, spec: CivilSheetPileWallSpec): RunResult {
+    return sheetPileWall(ctx, spec);
+  },
+
+  /** Builds a live USACE EM 1110-2-2504 sheet pile wall calculation sheet block payload (`{ template: "civil.sheet_pile_wall", options }`) for `documents.placeCalcBlock`. */
+  sheetPileWallBlock(spec: CivilSheetPileWallBlockSpec): CivilSheetPileWallBlock {
+    return sheetPileWallBlock(spec);
+  },
+
+  /**
+   * Sizes or checks a stormwater bioretention cell, rain garden, or infiltration basin
+   * per CWP / Maryland & Virginia Stormwater Manuals (Simple Method WQv) and FHWA HEC-22
+   * (Modified Darcy filtration, native subsoil draindown, perforated underdrain Manning
+   * capacity, emergency overflow weir, and seasonal high groundwater separation). Read-only.
+   */
+  bioretentionBasin(ctx: ScriptContext, spec: CivilBioretentionBasinSpec): CivilBioretentionBasinCheckResult {
+    return bioretentionBasin(ctx, spec);
+  },
+
+  /**
+   * Validates stormwater bioretention / infiltration basin inputs and builds flat live
+   * sheet block options (`template: "civil.bioretention_basin"`) ready for
+   * `documents.placeCalcBlock`.
+   */
+  bioretentionBasinBlock(spec: CivilBioretentionBasinBlockSpec): CivilBioretentionBasinBlockResult {
+    return bioretentionBasinBlock(spec);
   },
 };

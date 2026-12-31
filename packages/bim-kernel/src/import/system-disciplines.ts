@@ -96,9 +96,9 @@ export interface StatedSystem {
  * something nobody here recognises leaves it unknown whatever the name says.
  *
  * Not the importer's match (`systemFor`), which must settle on one kind to make
- * a system of: it takes the best fit, and a label found inside a longer word
- * counts. A wrong pick here would hide the object, so only whole words count
- * and every fit is kept. The services are the active add-ons', so call it in
+ * a system of: it takes the best fit, and most labels count inside a longer
+ * word too. A wrong pick here would hide the object, so only
+ * whole words count and every fit is kept. The services are the active add-ons', so call it in
  * the model's own scope.
  */
 export function statedSystemDisciplines({ name = "", objectType = "", predefinedType = "" }: LinkedSystem): StatedSystem {

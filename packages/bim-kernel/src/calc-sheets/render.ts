@@ -46,7 +46,11 @@ export function renderCalcSheet(spec: CalcSheetSpec, ev: CalcSheetEvaluation, op
     const g = byLookup.get(l.key);
     row(l.label, l.key, l.unit, g ? governingText(g) : "not found");
   }
-  for (const s of spec.steps) row(s.label, s.key, s.unit, s.formula.replace(/[{}]/g, ""));
+  let resultDigits: number | undefined;
+  for (const s of spec.steps) {
+    row(s.label, s.key, s.unit, s.formula.replace(/[{}]/g, ""), s.maximumFractionDigits);
+    if (s.key === spec.result.key) resultDigits = s.maximumFractionDigits;
+  }
   if (spec.sections && spec.sections.length > 0) {
     for (const sec of spec.sections) {
       if (sec.headers.length < 2 || sec.rows.length === 0) continue;
@@ -56,7 +60,7 @@ export function renderCalcSheet(spec: CalcSheetSpec, ev: CalcSheetEvaluation, op
     }
   }
   const resultLabel = spec.result.label;
-  lines.push(`Result: ${resultLabel} = ${num(ev.values[spec.result.key])}`);
+  lines.push(`Result: ${resultLabel} = ${num(ev.values[spec.result.key], resultDigits)}`);
   for (const c of ev.checks) lines.push(`${c.pass === true ? "PASS" : c.pass === false ? "FAIL" : "CAN'T CHECK"}: ${c.message}`);
   for (const c of spec.citations) lines.push(`Reference: ${c.section}${c.edition ? ` (${c.edition})` : ""}${c.note ? `, ${c.note}` : ""}`);
   for (const m of ev.missing) lines.push(`Needs: ${m}`);

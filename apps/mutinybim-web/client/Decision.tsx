@@ -37,7 +37,7 @@ export function ReviewChoices({ detail, children }: { detail?: BranchReview, chi
 
 export function Decision({ detail }: { detail: BranchReview }) {
   const draft = useContext(Draft)
-  return <div data-testid="review-decision" className="grid gap-3 border-t border-border py-4 text-sm leading-5">
+  return <div data-testid="review-decision" data-mutiny-approval="review-decision" className="grid gap-3 border-t border-border py-4 text-sm leading-5">
     <div className="grid gap-1">
       {detail.review.request && <div className="mb-2 text-[13px]">
         <p className="text-xs text-muted-foreground">Original request · {detail.review.request.revision}</p>

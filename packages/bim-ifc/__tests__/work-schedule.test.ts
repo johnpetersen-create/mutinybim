@@ -6,7 +6,7 @@
  * the elements built in each stage through IfcRelAssignsToProcess. The file is read back to check each of those.
  */
 import { asElementId, asRevision, constructionStages, landImport, listDisciplines, planIfcImport, plannedProgressAt, stageMembersOf, withUpgradePolicy, type BimElement, type ModelState } from "@permitzip/bim-kernel";
-import { exportIfc, importIfc, readIfcSource, readStep, type StepToken } from "../src";
+import { danglingReferences, exportIfc, exportIfc4Architecture, exportIfcSelection, Ifc4ArchitectureRefusal, importIfc, readIfcSource, readStep, reportIfc, reportIfc4Architecture, type StepToken } from "../src";
 import { ifcDateTime, isoDays } from "../src/work-schedule";
 import { parseIsoLagDays } from "../src/import/work-schedule";
 import { exportReportOf, exportTo } from "@permitzip/bim-kernel/formats";
@@ -203,9 +203,20 @@ describe("through the IFC format point", () => {
     expect(res.row.skipped?.some((s) => s.kind === "construction_stage")).toBe(false);
   });
 
-  it("refuses 4D in an IFC4 or chosen-element export", () => {
-    expect(() => exportTo("ifc", { model: m, project, timeStamp: TIME_STAMP, scope: { kind: "model" }, options: { include4d: true, schema: "IFC4" } })).toThrow(/IFC4X3_ADD2 export only/);
-    expect(() => exportTo("ifc", { model: m, project, timeStamp: TIME_STAMP, scope: { kind: "elements", ids: [asElementId("duct-1")] }, options: { include4d: true } })).toThrow(/whole-model/);
+  it("writes 4D in a chosen-element export, scoping assignments to exported products and reporting unexported members", () => {
+    const res = exportTo("ifc", { model: m, project, timeStamp: TIME_STAMP, scope: { kind: "elements", ids: [asElementId("duct-1")] }, options: { include4d: true } });
+    const preview = exportReportOf("ifc", { model: m, project, timeStamp: TIME_STAMP, scope: { kind: "elements", ids: [asElementId("duct-1")] }, options: { include4d: true } });
+    expect(preview.counts).toEqual(res.row.counts);
+    expect(preview.warnings).toEqual(res.row.warnings);
+    expect(res.row.counts).toMatchObject({ workSchedules: 1, tasks: 5, milestones: 1, taskSequences: 4, taskAssignments: 1 });
+    // 6 members across stages in model: only duct-1 is exported, so 5 are reported as not in the file.
+    expect(res.row.warnings).toEqual(expect.arrayContaining([
+      expect.stringMatching(/^5 elements assigned to a construction stage are not a product in this file/),
+    ]));
+    const stepText = new TextDecoder().decode(res.bytes);
+    expect(danglingReferences(readStep(stepText))).toEqual([]);
+    // Refuses non-compliant IFC4 model with a clear IFC4 refusal (still refuses invalid IFC4 view/elements scopes).
+    expect(() => exportTo("ifc", { model: m, project, timeStamp: TIME_STAMP, scope: { kind: "elements", ids: [asElementId("duct-1")] }, options: { include4d: true, schema: "IFC4" } })).toThrow(/IFC4 requires the whole model or one level/);
   });
 });
 
@@ -580,5 +591,256 @@ describe("later step 3: IFC work schedule import & full round-trip (#2306)", () 
     const source = readIfcSource(t.text(), { sourceId: "ext", label: "External WBS", disciplines: ["architecture"] });
     const plan = planIfcImport(source, { model: hostModel(), referenceId: "ref", sourceKey: "ext" });
     expect(plan.report.workSchedule).toMatchObject({ stages: 26, segments: 0, baselineDates: 0 });
+  });
+});
+
+describe("later step 4: IFC4 Reference-View export, scoped selection, and preflight report (#2306)", () => {
+  function ifc4ScheduledModel(): ModelState {
+    const m = twoLevels("ifc4-rv-4d");
+    m.ok({ type: "create_element", elementId: "w1", levelId: "L1", kind: "wall", size: { thicknessMm: 200, heightMm: 3000 }, placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 6000, y: 0 } } });
+    m.ok({ type: "create_element", elementId: "w2", levelId: "L1", kind: "wall", size: { thicknessMm: 200, heightMm: 3000 }, placement: { kind: "line", start: { x: 0, y: 4000 }, end: { x: 6000, y: 4000 } } });
+    m.ok({ type: "create_element", elementId: "w3", levelId: "L2", kind: "wall", size: { thicknessMm: 200, heightMm: 3000 }, placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 6000, y: 0 } } });
+    m.ok({
+      type: "add_construction_stage",
+      stageId: "st-l1",
+      name: "Level 1 Shell",
+      order: 1,
+      plannedStart: "2027-01-04",
+      plannedFinish: "2027-01-29",
+      baselineStart: "2027-01-01",
+      baselineFinish: "2027-01-25",
+      percentComplete: 100,
+    });
+    m.ok({
+      type: "add_construction_stage",
+      stageId: "st-l2",
+      name: "Level 2 & Split Partitions",
+      order: 2,
+      plannedStart: "2027-02-01",
+      plannedFinish: "2027-03-15",
+      baselineStart: "2027-01-28",
+      baselineFinish: "2027-03-05",
+      percentComplete: 35.5,
+      dependencies: [{ predecessorId: "st-l1", type: "FS", lagDays: 3 }],
+      segments: [
+        { start: "2027-02-01", finish: "2027-02-18", label: "Phase A" },
+        { start: "2027-02-26", finish: "2027-03-15", label: "Phase B" },
+      ],
+    });
+    m.ok({
+      type: "add_construction_stage",
+      stageId: "ms-top",
+      name: "Topping Out",
+      kind: "milestone",
+      order: 3,
+      plannedStart: "2027-03-15",
+      baselineStart: "2027-03-05",
+      dependencies: [{ predecessorId: "st-l2", type: "FF", lagDays: -2 }],
+    });
+    m.ok({
+      type: "add_construction_stage",
+      stageId: "st-tbd",
+      name: "Future Fit-Out",
+      order: 4,
+    });
+    m.ok({ type: "set_construction_stage", elementIds: ["w1", "w2"], stageId: "st-l1" });
+    m.ok({ type: "set_construction_stage", elementIds: ["w3"], stageId: "st-l2" });
+    return m.head;
+  }
+
+  it("refuses construction stages in exportIfc4Architecture unless include4d is enabled, and rejects overlong stage names", () => {
+    const m = ifc4ScheduledModel();
+    expect(() => exportIfc4Architecture({ model: m, project, timeStamp: TIME_STAMP })).toThrow(Ifc4ArchitectureRefusal);
+    expect(() => exportIfc4Architecture({ model: m, project, timeStamp: TIME_STAMP })).toThrow(/include4d/);
+
+    const tooLong: ModelState = {
+      ...m,
+      elements: {
+        ...m.elements,
+        "st-l1": { ...m.elements["st-l1"]!, stage: { ...(m.elements["st-l1"] as Extract<BimElement, { kind: "construction_stage" }>).stage, name: "A".repeat(260) } } as BimElement,
+      },
+    };
+    expect(() => exportIfc4Architecture({ model: tooLong, project, timeStamp: TIME_STAMP, include4d: true })).toThrow(/255 characters/);
+  });
+
+  it("writes valid IFC4 work schedules in exportIfc4Architecture and round-trips every schedule, date, baseline, completion, segment, lag link and assignment", () => {
+    const m = ifc4ScheduledModel();
+    const out = exportIfc4Architecture({ model: m, project, timeStamp: TIME_STAMP, include4d: true });
+    expect(out.report.schema).toBe("IFC4");
+    expect(out.text).toContain("FILE_SCHEMA(('IFC4'))");
+    expect(danglingReferences(readStep(out.text))).toEqual([]);
+    expect(out.report.workSchedule).toMatchObject({
+      workSchedules: 2,
+      stages: 4,
+      milestones: 1,
+      nestedTasks: 2,
+      baselineTasks: 3,
+      tasks: 9,
+      sequences: 2,
+      assignments: 3,
+      membersNotInFile: 0,
+      undated: [{ stageId: "st-tbd", name: "Future Fit-Out", why: "it has no planned dates" }],
+      linksLeftOut: [],
+    });
+    expect(out.report.byEntity).toMatchObject({
+      IfcWorkSchedule: 2,
+      IfcTask: 9,
+      IfcRelSequence: 2,
+      IfcRelAssignsToProcess: 2,
+    });
+    expect(out.report.skipped.construction_stage).toBeUndefined();
+
+    // Preflight reportIfc4Architecture agrees with exportIfc4Architecture without serializing STEP text.
+    const preflight = reportIfc4Architecture({ model: m, project, timeStamp: TIME_STAMP, include4d: true });
+    expect(preflight.report).toEqual(out.report);
+
+    // Format point write & report match identically for schema: "IFC4", include4d: true.
+    const fmtInput = { model: m, project, timeStamp: TIME_STAMP, scope: { kind: "model" }, options: { schema: "IFC4", include4d: true } } as const;
+    const fmtOut = exportTo("ifc", fmtInput);
+    const fmtReport = exportReportOf("ifc", fmtInput);
+    expect(fmtOut.row.schema).toBe("IFC4");
+    expect(fmtReport.counts).toEqual(fmtOut.row.counts);
+    expect(fmtReport.summary).toBe(fmtOut.row.summary);
+    expect(fmtReport.warnings).toEqual(fmtOut.row.warnings);
+    expect(fmtOut.row.counts).toMatchObject({
+      workSchedules: 2,
+      tasks: 9,
+      milestones: 1,
+      nestedTasks: 2,
+      baselineTasks: 3,
+      taskSequences: 2,
+      taskAssignments: 3,
+    });
+
+    // Full round-trip through readWorkSchedules / importIfc + landImport.
+    const empty: ModelState = { modelId: "rt-ifc4", revision: asRevision(0), elements: {}, connections: [], settings: m.settings };
+    const { plan, landed } = withUpgradePolicy(
+      () => true,
+      () => {
+        const p = importIfc(out.text, {
+          model: empty,
+          referenceId: "ref-ifc4-ws",
+          sourceKey: "rt-ifc4",
+          sourceId: "rt-ifc4-v1",
+          label: "IFC4 4D round-trip",
+          disciplines: listDisciplines().map((d) => d.id),
+        });
+        return { plan: p, landed: landImport(empty, p.records) };
+      },
+    );
+    expect(landed.dropped).toEqual([]);
+    expect(landed.dependents).toEqual([]);
+    expect(plan.report.workSchedule).toMatchObject({
+      schedules: 1,
+      baselineSchedules: 1,
+      stages: 4,
+      milestones: 1,
+      segments: 2,
+      baselineDates: 3,
+      completions: 2,
+      sequences: 2,
+      assignments: 3,
+      unmatchedProducts: 0,
+      linksLeftOut: 0,
+    });
+
+    const importedStages = constructionStages(landed.model.elements);
+    expect(importedStages.map((s) => s.stage.name)).toEqual([
+      "Level 1 Shell",
+      "Level 2 & Split Partitions",
+      "Topping Out",
+      "Future Fit-Out",
+    ]);
+    const [s1, s2, ms, s4] = importedStages as [typeof importedStages[0], typeof importedStages[0], typeof importedStages[0], typeof importedStages[0]];
+    expect(s1.stage).toMatchObject({
+      plannedStart: "2027-01-04",
+      plannedFinish: "2027-01-29",
+      baselineStart: "2027-01-01",
+      baselineFinish: "2027-01-25",
+      percentComplete: 100,
+    });
+    expect(s2.stage).toMatchObject({
+      plannedStart: "2027-02-01",
+      plannedFinish: "2027-03-15",
+      baselineStart: "2027-01-28",
+      baselineFinish: "2027-03-05",
+      percentComplete: 35.5,
+      dependencies: [{ predecessorId: s1.id, type: "FS", lagDays: 3 }],
+      segments: [
+        { start: "2027-02-01", finish: "2027-02-18", label: "Phase A" },
+        { start: "2027-02-26", finish: "2027-03-15", label: "Phase B" },
+      ],
+    });
+    expect(ms.stage).toMatchObject({
+      kind: "milestone",
+      plannedStart: "2027-03-15",
+      plannedFinish: "2027-03-15",
+      baselineStart: "2027-03-05",
+      baselineFinish: "2027-03-05",
+      dependencies: [{ predecessorId: s2.id, type: "FF", lagDays: -2 }],
+    });
+    expect(s4.stage.plannedStart).toBeUndefined();
+
+    const members = stageMembersOf(landed.model.elements);
+    const w1Id = plan.converted.get(out.report.globalIds["w1"]!)!;
+    const w2Id = plan.converted.get(out.report.globalIds["w2"]!)!;
+    const w3Id = plan.converted.get(out.report.globalIds["w3"]!)!;
+    expect([...(members.byStage.get(s1.id) ?? [])].sort()).toEqual([w1Id, w2Id].sort());
+    expect([...(members.byStage.get(s2.id) ?? [])]).toEqual([w3Id]);
+  });
+
+  it("honestly scopes element assignments in both exportIfcSelection and level-scoped IFC4 exports", () => {
+    const m = ifc4ScheduledModel();
+    const l1 = m.elements["L1"]!;
+    const w1 = m.elements["w1"]!;
+
+    // Direct exportIfcSelection with include4d: only w1 exported; w2 and w3 reported in membersNotInFile.
+    const sel = exportIfcSelection({ model: m, project, timeStamp: TIME_STAMP, include4d: true }, [l1, w1]);
+    expect(danglingReferences(readStep(sel.text))).toEqual([]);
+    expect(sel.report.workSchedule).toMatchObject({
+      workSchedules: 2,
+      stages: 4,
+      tasks: 9,
+      sequences: 2,
+      assignments: 1,
+      membersNotInFile: 2,
+    });
+    // Task GlobalIds match the whole-model export.
+    const fullReport = reportIfc({ model: m, project, timeStamp: TIME_STAMP, include4d: true }).report;
+    expect(sel.report.globalIds["st-l1"]).toBe(fullReport.globalIds["st-l1"]);
+    expect(sel.report.globalIds["w1"]).toBe(fullReport.globalIds["w1"]);
+
+    // Level-scoped IFC4 export (Level 1 only): w1 & w2 exported, w3 on Level 2 reported honestly as not in file.
+    const l1Ifc4 = exportTo("ifc", {
+      model: m,
+      project,
+      timeStamp: TIME_STAMP,
+      scope: { kind: "level", levelId: asElementId("L1") },
+      options: { schema: "IFC4", include4d: true },
+    });
+    expect(l1Ifc4.row.schema).toBe("IFC4");
+    expect(danglingReferences(readStep(new TextDecoder().decode(l1Ifc4.bytes)))).toEqual([]);
+    expect(l1Ifc4.row.counts).toMatchObject({
+      workSchedules: 2,
+      tasks: 9,
+      milestones: 1,
+      nestedTasks: 2,
+      baselineTasks: 3,
+      taskSequences: 2,
+      taskAssignments: 2,
+    });
+    expect(l1Ifc4.row.warnings).toEqual(expect.arrayContaining([
+      expect.stringMatching(/^1 element assigned to a construction stage is not a product in this file/),
+    ]));
+    // Preflight report matches write identically for level-scoped IFC4.
+    const l1Ifc4Report = exportReportOf("ifc", {
+      model: m,
+      project,
+      timeStamp: TIME_STAMP,
+      scope: { kind: "level", levelId: asElementId("L1") },
+      options: { schema: "IFC4", include4d: true },
+    });
+    expect(l1Ifc4Report.counts).toEqual(l1Ifc4.row.counts);
+    expect(l1Ifc4Report.warnings).toEqual(l1Ifc4.row.warnings);
   });
 });

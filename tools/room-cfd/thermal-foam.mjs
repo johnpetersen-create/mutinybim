@@ -9,6 +9,7 @@ import { ROOM_EXCHANGE_CELL_LIMIT, roomExchangeGrid } from "../../packages/bim-p
 import { boxMesh } from "../../packages/bim-pack-mechanical/src/airflow/room-mesh.ts";
 
 import { faceAxis, patches } from "./room-faces.mjs";
+import { compilePorts, portDictionary, portMonitors, portVelocity, terminalBudget } from "./terminal-ports.mjs";
 export { patches };
 
 const run = promisify(execFile);
@@ -46,8 +47,8 @@ const properties = (initialK, centre) => ({
       executeControl timeStep; writeControl timeStep; log false; }`,
 });
 
-function boundaries(entry) {
-  return "boundaryField {\n"+patches.map((p,i) => p+" { "+entry(p,i)+" }").join("\n")+"\n}\n";
+function boundaries(entry,ports=[],portEntry=entry) {
+  return "boundaryField {\n"+patches.map((p,i) => p+" { "+entry(p,i)+" }").concat(ports.map(p => p.name+" { "+portEntry(p)+" }")).join("\n")+"\n}\n";
 }
 
 function field(name, dimensions, initial, boundary) {
@@ -108,7 +109,14 @@ function graded(mesh, dims, layers) {
     }
     z += dz;
   }
-  return { counts, volumes, centres, blockMeshDict };
+  return { counts, volumes, centres, widths, blockMeshDict };
+}
+
+export function checkTerminals(terminals,mesh) {
+  if (terminals===undefined) return;
+  for (const layers of [4,6]) {
+    compilePorts(terminals,mesh.dimensionsM,graded(mesh,mesh.dimensionsM,layers).widths);
+  }
 }
 
 function meanTemperature(text, volumes) {
@@ -122,7 +130,7 @@ function meanTemperature(text, volumes) {
 }
 
 /** One serial worker per room. A trial always starts from the accepted checkpoint. */
-export async function thermalRoom({ dimensionsM, maxCellM, initialK, symmetry = false, layers = 0 }, signal) {
+export async function thermalRoom({ dimensionsM, maxCellM, initialK, symmetry = false, layers = 0, terminals }, signal) {
   if (process.env.WM_PROJECT_VERSION !== "14") throw Error("Source the OpenFOAM Foundation 14 environment.");
   if (!Array.isArray(dimensionsM) || dimensionsM.length !== 3 ||
       !temperature(initialK)) throw Error("Check the room dimensions and air temperature.");
@@ -131,6 +139,10 @@ export async function thermalRoom({ dimensionsM, maxCellM, initialK, symmetry = 
   if (!mesh) throw Error(refused);
   const grid = graded(mesh,dims,layers);
   const areas = Object.freeze(Object.fromEntries(patches.map((p,i) => [p,product(dims)/dims[faceAxis(i)]])));
+  const ports = compilePorts(terminals,dims,grid.widths);
+  if (symmetry && ports.length) throw Error("No terminals on the reference cavity.");
+  const solidAreas = {...areas};
+  for (const port of ports) solidAreas[port.patch] -= port.areaM2;
   const cwd = await mkdtemp(join(tmpdir(),"mutiny-thermal-"));
   const dispose = () => rm(cwd,{recursive:true,force:true});
   const execute = async tool => (await run(tool,[],{cwd, signal, timeout:120000, maxBuffer:32*1024*1024})).stdout;
@@ -142,17 +154,21 @@ export async function thermalRoom({ dimensionsM, maxCellM, initialK, symmetry = 
   const slip = i => symmetry && (i === 2 || i === 3);
   try {
     for (const folder of ["constant","system","0"]) await mkdir(join(cwd,folder));
-    for (const [path,data] of Object.entries(properties(initialK,grid.counts.reduceRight((a,n) => a*n+Math.floor(n/2),0)))) await write(path,data);
+    for (const [path,data] of Object.entries(properties(initialK,grid.counts.reduceRight((a,n) => a*n+Math.floor(n/2),0)))) await write(path,path==="system/functions" ? data+"\n"+portMonitors(ports) : data);
     await write("system/blockMeshDict",grid.blockMeshDict.replaceAll("type patch;", "type wall;"));
     await control(0,1,1,1);
-    await write("0/U",field("U","velocity","(0 0 0)",boundaries((_,i) => slip(i) ? "type slip;" : "type noSlip;")));
+    await execute("blockMesh");
+    if (ports.length) {
+      await write("system/createPatchDict",header("createPatchDict")+portDictionary(ports));
+      await execute("createPatch");
+    }
+    await write("0/U",field("U","velocity","(0 0 0)",boundaries((_,i) => slip(i) ? "type slip;" : "type noSlip;",ports,portVelocity)));
     // The fluid module derives p_rgh from p at startup. Balance gravity at each cell centre.
     const hydrostatic = grid.centres.map(z => -1.2*9.81*z);
     await write("0/p",header("p","volScalarField")+"dimensions [pressure];\n"+
       `internalField nonuniform List<scalar> ${grid.volumes.length} ( ${hydrostatic.join(" ")} );\n`+
-      boundaries(() => "type calculated; value uniform 0;"));
-    await write("0/p_rgh",field("p_rgh","pressure",0,boundaries(() => "type fixedFluxPressure; value uniform 0;")));
-    await execute("blockMesh");
+      boundaries(() => "type calculated; value uniform 0;",ports));
+    await write("0/p_rgh",field("p_rgh","pressure",0,boundaries(() => "type fixedFluxPressure; value uniform 0;",ports)));
     if (!(await execute("checkMesh")).includes("Mesh OK.")) throw Error("Invalid thermal mesh.");
   } catch (e) {
     await dispose();
@@ -170,7 +186,8 @@ export async function thermalRoom({ dimensionsM, maxCellM, initialK, symmetry = 
     const dt = durationS/steps, end = start+durationS;
     if (end > 172800) throw Error("Limit a study to 48 hours.");
     const bc = boundaries(p => temperatureK[p] === null ? "type zeroGradient;" :
-      "type fixedValue; value uniform "+temperatureK[p]+";");
+      "type fixedValue; value uniform "+temperatureK[p]+";",ports,p => p.kind==="supply"
+        ? "type fixedValue; value uniform "+p.temperatureK+";" : "type zeroGradient;");
     busy = true;
     try {
       // Drop rejected trials and per-substep function output, retaining only
@@ -189,7 +206,8 @@ export async function thermalRoom({ dimensionsM, maxCellM, initialK, symmetry = 
       await writeFile(file,source);
       const log = await execute("foamRun");
       const series = await readFile(join(cwd,"postProcessing","heat",String(start),"wallHeatFlux.dat"),"utf8");
-      const energyJ = integrateHeat(series,areas,start,dt,steps);
+      const energyJ = integrateHeat(series,solidAreas,start,dt,steps);
+      const ventilation = ports.length ? await terminalBudget(cwd,ports,start,dt,steps) : undefined;
       // Decimal substeps can make Foundation write 119.999999999997 for 120.
       // Require one matching endpoint and normalize its clock for the next run.
       const matches = (await readdir(cwd)).filter(n => Math.abs(Number(n)-end) < 1e-7);
@@ -203,10 +221,10 @@ export async function thermalRoom({ dimensionsM, maxCellM, initialK, symmetry = 
       if (matches[0] !== String(end)) await rename(checkpoint,join(cwd,String(end)));
       const meanK = meanTemperature(await readFile(join(cwd,String(end),"T"),"utf8"),grid.volumes);
       const storageJ = product(dims)*1.2*1005*(meanK-airK);
-      const residualJ = storageJ-internalW*durationS-Object.values(energyJ).reduce((a,b) => a+b,0);
+      const residualJ = storageJ-internalW*durationS-(ventilation?.netJ ?? 0)-Object.values(energyJ).reduce((a,b) => a+b,0);
       const courant = [...log.matchAll(/Courant Number mean: .*? max: (\S+)/g)].map(m => Number(m[1]));
       if (!courant.length || !courant.every(Number.isFinite)) throw Error("Missing Courant history.");
-      pending = Object.freeze({start,end,meanK,energyJ,storageJ,residualJ,maxCo:Math.max(...courant)});
+      pending = Object.freeze({start,end,meanK,energyJ,storageJ,residualJ,...(ventilation && {ventilation}),maxCo:Math.max(...courant)});
       return pending;
     } finally {
       busy = false;

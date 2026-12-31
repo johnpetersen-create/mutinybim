@@ -313,7 +313,7 @@ describe("whose an object is, by its class and the systems its file names", () =
     [{ name: "Domestic Cold Water / Fire Protection Wet" }, [P, F]], [{ name: "Domestic Cold Water Hydronic Supply" }, [M, P]],
     // A fire main on the site is civil's to lay and fire protection's to look for. A label found across a separator may be a chance, so it settles nothing.
     [{ name: "Site Fire Water" }, [C, F]], [{ name: "Fire Water (Site) 2" }, [C, F]], [{ objectType: "SITE_FIRE_WATER" }, [C, F]], [{ name: "Site Water" }, [C]],
-    [{ name: "Site Water / Fire Main" }, [C, ...ANY]], [{ name: "Site Water + Fire" }, [C, ...ANY]], 
+    [{ name: "Site Water / Fire Main" }, [C, ...ANY]], [{ name: "Site Water + Fire" }, [C, ...ANY]],
     // A part that only says which way it flows is no system of its own. It explains no other word.
     [{ name: "Chilled Water Supply/Return" }, [M]], [{ name: "Heating Water Supply & Return 2" }, [M]], [{ name: "Domestic Hot Water / Return" }, [P]], [{ name: "Hydronic / Supply" }, [M]],
     [{ name: "Fire Main / Supply" }, ANY], [{ name: "Chilled Water Supply/Return/Sprinkler" }, ANY], [{ name: "Domestic Cold Water / Supply" }, ANY], [{ name: "Site Water / Fire Main / Supply" }, [C, ...ANY]],

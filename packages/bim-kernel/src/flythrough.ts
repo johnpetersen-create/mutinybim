@@ -5,9 +5,12 @@ import {
   sampleCameraPath,
   type CameraKeyframe,
   type CameraPath,
+  type CameraPathEasing,
   type SampledCameraPose,
 } from "./camera-path";
+import { VISUAL_STYLES, type VisualStyle } from "./documents";
 import type { BimElement } from "./types";
+import { cropBox3dSchema, type CropBox3d } from "./view3d";
 
 /**
  * A saved presentation flythrough: a storyboard of camera shots stored on a
@@ -30,6 +33,34 @@ import type { BimElement } from "./types";
 export const VIEW_FLYTHROUGH_FEATURE = "views:flythrough";
 /** Peers that store and read `Flythrough.presentationTheme` (an older peer's strict flythrough schema refuses the field). */
 export const VIEW_FLYTHROUGH_THEME_FEATURE = "views:flythrough-theme";
+/** Peers that store and read per-shot reveal and state-comparison fields (`visualStyle`, `cropBox3d`, `finishReveal`, `stateBadge`). */
+export const VIEW_FLYTHROUGH_REVEAL_FEATURE = "views:flythrough-reveal";
+
+/** Explicit comparison role for state-comparison storyboard shots. */
+export const FLYTHROUGH_STATE_ROLES = ["before", "after", "reference"] as const;
+export type FlythroughStateRole = (typeof FLYTHROUGH_STATE_ROLES)[number];
+
+/** Explicit before/after/reference state badge carried on a comparison shot. */
+export const flythroughStateBadgeSchema = z
+  .object({
+    /** Comparison role shown on the state badge (`"before"`, `"after"`, or `"reference"`). */
+    role: z.enum(FLYTHROUGH_STATE_ROLES),
+    /** Visible human-readable label for the shown state (e.g. "Before — Open Plan" or "Option B"). */
+    label: z.string().trim().min(1).max(80),
+    /** Saved state reference shown alongside the label (e.g. "Rev 12", branch name, or saved view id). */
+    stateRef: z.string().trim().min(1).max(120),
+    /** Optional numeric model revision when referencing a concrete saved revision. */
+    revision: z.number().int().min(0).optional(),
+    /** Optional branch name when comparing saved model branches. */
+    branchName: z.string().trim().min(1).max(120).optional(),
+    /** Optional saved 3D view id whose framing this state shot matches. */
+    viewId: z.string().trim().min(1).max(120).optional(),
+    /** Optional shared viewpoint group id confirming paired shots share matched framing. */
+    viewpointId: z.string().trim().min(1).max(80).optional(),
+  })
+  .strict();
+
+export type FlythroughStateBadge = z.infer<typeof flythroughStateBadgeSchema>;
 
 /** Named presentation theme presets for storyboard overlays and title cards. */
 export const FLYTHROUGH_THEME_PRESETS = ["editorial_light", "editorial_dark", "blueprint_minimal"] as const;
@@ -181,6 +212,50 @@ export function lowerFlythroughThemeForOlderPeer(el: BimElement): BimElement {
   return { ...el, props: { ...el.props, flythrough } };
 }
 
+interface RevealShotLike {
+  readonly visualStyle?: unknown;
+  readonly cropBox3d?: unknown;
+  readonly finishReveal?: unknown;
+  readonly stateBadge?: unknown;
+}
+
+/** True when any shot on the storyboard carries reveal or state-comparison fields (`visualStyle`, `cropBox3d`, `finishReveal`, `stateBadge`). */
+export function flythroughHasRevealFields(flythrough: { readonly shots?: readonly RevealShotLike[] } | undefined | null): boolean {
+  const shots = flythrough?.shots;
+  if (!shots) return false;
+  return shots.some(
+    (s) =>
+      s.visualStyle !== undefined ||
+      s.cropBox3d !== undefined ||
+      s.finishReveal !== undefined ||
+      s.stateBadge !== undefined,
+  );
+}
+
+/** Extract only the reveal/comparison fields from shots so write guards can detect changes cleanly. */
+export function flythroughRevealSnapshot(
+  flythrough: { readonly shots?: readonly RevealShotLike[] } | undefined | null,
+): readonly Record<string, unknown>[] {
+  const shots = flythrough?.shots;
+  if (!shots) return [];
+  return shots.map((s) => ({
+    visualStyle: s.visualStyle ?? null,
+    cropBox3d: s.cropBox3d ?? null,
+    finishReveal: s.finishReveal ?? null,
+    stateBadge: s.stateBadge ?? null,
+  }));
+}
+
+/** A peer from before `views:flythrough-reveal` reads the same storyboard without per-shot cut, reveal, or state-badge fields. */
+export function lowerFlythroughRevealForOlderPeer(el: BimElement): BimElement {
+  if (el.kind !== "view" || !el.props?.flythrough || !flythroughHasRevealFields(el.props.flythrough)) return el;
+  const shots = el.props.flythrough.shots.map((shot) => {
+    const { visualStyle: _vs, cropBox3d: _cb, finishReveal: _fr, stateBadge: _sb, ...rest } = shot;
+    return rest;
+  });
+  return { ...el, props: { ...el.props, flythrough: { ...el.props.flythrough, shots } } };
+}
+
 /** Longest storyboard video, title cards and holds included (30 minutes). */
 export const FLYTHROUGH_MAX_DURATION_SEC = 1800;
 /** Most title cards one flythrough carries. */
@@ -204,7 +279,7 @@ function validSoundtrackUri(uri: string): boolean {
   }
 }
 
-/** One shot: a camera keyframe, plus how long the camera pauses there and the caption shown from it. */
+/** One shot: a camera keyframe, plus how long the camera pauses there, caption, and optional cut/finish reveal or state badge metadata. */
 export const flythroughShotSchema = z
   .object({
     ...cameraKeyframeSchema.shape,
@@ -212,6 +287,14 @@ export const flythroughShotSchema = z
     holdSec: z.number().finite().min(0).max(60).optional(),
     /** Caption burned into the video from this shot until the next one. */
     caption: z.string().trim().min(1).max(FLYTHROUGH_CAPTION_MAX_CHARS).optional(),
+    /** Optional native 3D visual style applied during this shot (e.g. `"hidden_line"` -> `"shaded_edges"` -> `"realistic"`). */
+    visualStyle: z.enum(VISUAL_STYLES).optional(),
+    /** Optional native 3D section/crop box applied during this shot (smoothly interpolated between adjacent shots carrying `cropBox3d`). */
+    cropBox3d: cropBox3dSchema.optional(),
+    /** Optional material finish reveal factor in `[0, 1]` (0 = clean linework drawing, 0.5 = shaded 3D geometry, 1 = full physical finishes). */
+    finishReveal: z.number().finite().min(0).max(1).optional(),
+    /** Optional explicit before/after/reference state badge for revision or option comparison storyboards. */
+    stateBadge: flythroughStateBadgeSchema.optional(),
   })
   .strict();
 
@@ -311,6 +394,14 @@ export interface FlythroughFrameSample {
   readonly caption?: { readonly text: string; readonly opacity: number };
   /** Title card covering the frame at this moment, with its fade (0–1). */
   readonly titleCard?: { readonly title: string; readonly subtitle?: string; readonly opacity: number };
+  /** Optional native 3D visual style active for this frame. */
+  readonly visualStyle?: VisualStyle;
+  /** Optional native 3D section/crop box active for this frame. */
+  readonly cropBox3d?: CropBox3d;
+  /** Optional interpolated finish reveal progress in `[0, 1]` for drawing-to-building reveals. */
+  readonly finishReveal?: number;
+  /** Optional explicit before/after/reference state badge for comparison storyboards. */
+  readonly stateBadge?: FlythroughStateBadge;
 }
 
 /** The storyboard turned into one timeline: sample it once per frame. */
@@ -401,6 +492,71 @@ function fade(t: number, start: number, end: number, fadeIn: boolean, fadeOut: b
   return Math.max(0, Math.min(1, o));
 }
 
+function applyShotEasing(u: number, easing: CameraPathEasing | undefined): number {
+  const t = Math.max(0, Math.min(1, u));
+  if (easing === "smoothstep") return t * t * (3 - 2 * t);
+  if (easing === "ease_in_out") return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+  return t;
+}
+
+function lerpNum(a: number, b: number, u: number): number {
+  return a + (b - a) * u;
+}
+
+function lerpAngleDeg(a: number, b: number, u: number): number {
+  let delta = ((b - a + 540) % 360) - 180;
+  if (delta < -180) delta += 360;
+  return Math.round((a + delta * u) * 1000) / 1000;
+}
+
+function interpolateCropBox3d(a: CropBox3d, b: CropBox3d, u: number): CropBox3d {
+  return {
+    center: {
+      x: Math.round(lerpNum(a.center.x, b.center.x, u) * 10) / 10,
+      y: Math.round(lerpNum(a.center.y, b.center.y, u) * 10) / 10,
+      z: Math.round(lerpNum(a.center.z, b.center.z, u) * 10) / 10,
+    },
+    halfSize: {
+      x: Math.round(lerpNum(a.halfSize.x, b.halfSize.x, u) * 10) / 10,
+      y: Math.round(lerpNum(a.halfSize.y, b.halfSize.y, u) * 10) / 10,
+      z: Math.round(lerpNum(a.halfSize.z, b.halfSize.z, u) * 10) / 10,
+    },
+    rotationDeg: lerpAngleDeg(a.rotationDeg, b.rotationDeg, u),
+  };
+}
+
+function styleForFinishReveal(reveal: number): VisualStyle {
+  if (reveal < 0.25) return "hidden_line";
+  if (reveal < 0.75) return "shaded_edges";
+  return "realistic";
+}
+
+function sameCameraPose(a: FlythroughShot, b: FlythroughShot): boolean {
+  return (
+    Math.abs(a.eyeMm.x - b.eyeMm.x) <= 1e-3 &&
+    Math.abs(a.eyeMm.y - b.eyeMm.y) <= 1e-3 &&
+    Math.abs(a.eyeMm.z - b.eyeMm.z) <= 1e-3 &&
+    Math.abs(a.targetMm.x - b.targetMm.x) <= 1e-3 &&
+    Math.abs(a.targetMm.y - b.targetMm.y) <= 1e-3 &&
+    Math.abs(a.targetMm.z - b.targetMm.z) <= 1e-3 &&
+    Math.abs(a.fovDeg - b.fovDeg) <= 1e-3
+  );
+}
+
+function shotRevealFields(
+  shot: FlythroughShot | undefined,
+  includeStateBadge: boolean,
+): Pick<FlythroughFrameSample, "visualStyle" | "cropBox3d" | "finishReveal" | "stateBadge"> {
+  if (!shot) return {};
+  const visualStyle = shot.visualStyle ?? (shot.finishReveal !== undefined ? styleForFinishReveal(shot.finishReveal) : undefined);
+  return {
+    ...(visualStyle !== undefined ? { visualStyle } : {}),
+    ...(shot.cropBox3d !== undefined ? { cropBox3d: shot.cropBox3d } : {}),
+    ...(shot.finishReveal !== undefined ? { finishReveal: shot.finishReveal } : {}),
+    ...(includeStateBadge && shot.stateBadge !== undefined ? { stateBadge: shot.stateBadge } : {}),
+  };
+}
+
 /**
  * Turn a storyboard into its video timeline. Title cards play in list order
  * before their shot; a shot's hold follows its arrival; then the camera moves
@@ -443,10 +599,12 @@ export function createFlythroughSampler(f: FlythroughLike, options?: FlythroughS
     if (seg.kind === "card") {
       const isFirst = seg.startSec <= 1e-9;
       const isLast = seg.endSec >= durationSec - 1e-9;
+      const shot = f.shots[seg.shotIndex];
       return {
         timeSec: t,
         pose: shotPose(seg.shotIndex, t),
         shotIndex: seg.shotIndex,
+        ...shotRevealFields(shot, false),
         titleCard: {
           title: seg.card.title,
           ...(seg.card.subtitle !== undefined ? { subtitle: seg.card.subtitle } : {}),
@@ -456,25 +614,72 @@ export function createFlythroughSampler(f: FlythroughLike, options?: FlythroughS
     }
     if (seg.kind === "move" && t === durationSec) {
       const shotIndex = path.keyframes.length - 1;
-      return { timeSec: t, shotIndex, pose: shotPose(shotIndex, t) };
+      return {
+        timeSec: t,
+        shotIndex,
+        pose: shotPose(shotIndex, t),
+        ...shotRevealFields(f.shots[shotIndex], true),
+      };
     }
+    const fromShot = f.shots[seg.shotIndex];
+    const nextIdx = Math.min(seg.shotIndex + 1, path.keyframes.length - 1);
+    const toShot = f.shots[nextIdx];
     let pose: SampledCameraPose;
+    let activeShotIndex = seg.shotIndex;
+    let reveal: Pick<FlythroughFrameSample, "visualStyle" | "cropBox3d" | "finishReveal" | "stateBadge">;
+
     if (seg.kind === "hold" || t === seg.startSec) {
       pose = shotPose(seg.shotIndex, t);
+      reveal = shotRevealFields(fromShot, true);
     } else if (reducedMotion) {
-      // Reduced-motion mode avoids continuous sweeping spline motion by stepping cleanly at segment midpoint.
+      // Reduced-motion mode avoids continuous sweeping motion or moving cut planes by stepping cleanly at midpoint.
       const midpoint = (seg.startSec + seg.endSec) / 2;
-      const activeShot = t < midpoint ? seg.shotIndex : Math.min(seg.shotIndex + 1, path.keyframes.length - 1);
-      pose = shotPose(activeShot, t);
+      activeShotIndex = t < midpoint ? seg.shotIndex : nextIdx;
+      pose = shotPose(activeShotIndex, t);
+      reveal = shotRevealFields(f.shots[activeShotIndex], true);
     } else {
-      pose = sampleCameraPath(path, seg.pathFromSec + (t - seg.startSec));
+      const rawU = (t - seg.startSec) / Math.max(1e-9, seg.endSec - seg.startSec);
+      const u = applyShotEasing(rawU, fromShot?.easing);
+      // Matched comparison viewpoints with identical coordinates stay strictly locked (no Catmull-Rom overshoot).
+      pose =
+        fromShot && toShot && sameCameraPose(fromShot, toShot)
+          ? shotPose(seg.shotIndex, t)
+          : sampleCameraPath(path, seg.pathFromSec + (t - seg.startSec));
+
+      const cropBox3d =
+        fromShot?.cropBox3d && toShot?.cropBox3d
+          ? interpolateCropBox3d(fromShot.cropBox3d, toShot.cropBox3d, u)
+          : fromShot?.cropBox3d;
+      const finishReveal =
+        fromShot?.finishReveal !== undefined || toShot?.finishReveal !== undefined
+          ? Math.round(lerpNum(fromShot?.finishReveal ?? (toShot?.finishReveal ?? 1), toShot?.finishReveal ?? (fromShot?.finishReveal ?? 1), u) * 1000) / 1000
+          : undefined;
+      let visualStyle: VisualStyle | undefined;
+      if (finishReveal !== undefined) {
+        visualStyle = styleForFinishReveal(finishReveal);
+      } else if (fromShot?.visualStyle !== undefined || toShot?.visualStyle !== undefined) {
+        visualStyle = u < 0.5 ? (fromShot?.visualStyle ?? toShot?.visualStyle) : (toShot?.visualStyle ?? fromShot?.visualStyle);
+      }
+      const stateBadge =
+        fromShot?.stateBadge && toShot?.stateBadge && sameCameraPose(fromShot, toShot) && u >= 0.5
+          ? toShot.stateBadge
+          : (fromShot?.stateBadge ?? (u >= 0.5 ? toShot?.stateBadge : undefined));
+
+      reveal = {
+        ...(visualStyle !== undefined ? { visualStyle } : {}),
+        ...(cropBox3d !== undefined ? { cropBox3d } : {}),
+        ...(finishReveal !== undefined ? { finishReveal } : {}),
+        ...(stateBadge !== undefined ? { stateBadge } : {}),
+      };
     }
+
     const text = f.shots[seg.shotIndex]?.caption;
     const run = captionRun.get(seg.shotIndex);
     return {
       timeSec: t,
       pose: { ...pose, timeSec: t },
-      shotIndex: seg.shotIndex,
+      shotIndex: activeShotIndex,
+      ...reveal,
       ...(text && run
         ? {
             caption: {

@@ -90,7 +90,7 @@ export function BranchApprovalDialog({ main, pending, submit, submitReviewRules,
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent container={portal} className="max-h-[90dvh] overflow-y-auto">
+      <DialogContent container={portal} data-mutiny-approval="branch-approvals" className="max-h-[90dvh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Branch approvals</DialogTitle>
           <DialogDescription>Applies to all eligible development branches in this model. Main, proposals to Main, closing a branch, exports and sign-offs still require approval.</DialogDescription>

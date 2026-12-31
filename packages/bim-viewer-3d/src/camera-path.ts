@@ -4,9 +4,12 @@ import {
   type CameraKeyframe,
   type CameraPath,
   type CameraPathEasing,
+  type CropBox3d,
+  type FlythroughStateBadge,
   type Point3MmTuple,
   type SampledCameraPose,
   type ViewAtmosphere,
+  type VisualStyle,
 } from "@permitzip/bim-kernel";
 
 /**
@@ -88,6 +91,14 @@ export interface FlythroughHost {
   getCanvas(): HTMLCanvasElement | null;
   /** Optional atmosphere applicator when keyframes define `ViewAtmosphere`. */
   applyAtmosphere?(atmosphere: ViewAtmosphere | undefined): void | Promise<void>;
+  /** Optional visual style applicator when storyboard shots specify `visualStyle` or `finishReveal`. */
+  applyVisualStyle?(style: VisualStyle | undefined): void | Promise<void>;
+  /** Optional visual style reader for clean restore after recording or abort. */
+  getVisualStyle?(): VisualStyle | undefined;
+  /** Optional 3D section/crop box applicator when storyboard shots specify `cropBox3d`. */
+  applyCropBox?(box: CropBox3d | null, opts?: { readonly crop: boolean; readonly show: boolean }): void | Promise<void>;
+  /** Optional 3D section/crop box state reader for clean restore after recording or abort. */
+  getCropBox?(): { readonly box: CropBox3d | null; readonly crop: boolean; readonly show: boolean };
   /** Optional camera pose reader for clean restore after recording or abort. */
   getCameraPose?(): FlythroughCameraSnapshot | null;
   /** Optional atmosphere reader for clean restore after recording or abort. */
@@ -269,9 +280,13 @@ export function buildCameraPathFromViews(
   };
 }
 
-/** One moment of a recorded timeline: the camera pose, plus whatever an overlay draws over it. */
+/** One moment of a recorded timeline: the camera pose, plus reveal state and whatever an overlay draws over it. */
 export interface FlythroughTimelineFrame {
   readonly pose: SampledCameraPose;
+  readonly visualStyle?: VisualStyle;
+  readonly cropBox3d?: CropBox3d;
+  readonly finishReveal?: number;
+  readonly stateBadge?: FlythroughStateBadge;
 }
 
 /** Any timeline the recorder can play: a plain camera path, or a storyboard with cards and captions. */
@@ -374,10 +389,14 @@ export async function recordFlythroughTimeline<F extends FlythroughTimelineFrame
   const origSize = host.getSize ? host.getSize() : null;
   const origCameraPose = host.getCameraPose ? host.getCameraPose() : null;
   const origAtmosphere = host.getAtmosphere ? host.getAtmosphere() : undefined;
+  const origVisualStyle = host.getVisualStyle ? host.getVisualStyle() : undefined;
+  const origCropBox = host.getCropBox ? host.getCropBox() : null;
 
   let sizeChanged = false;
   let cameraChanged = false;
   let atmosphereChanged = false;
+  let visualStyleChanged = false;
+  let cropBoxChanged = false;
   let activeStream: MediaStream | null = null;
   let activeRecorder: MediaRecorder | null = null;
   let firstPose: SampledCameraPose | null = null;
@@ -420,6 +439,18 @@ export async function recordFlythroughTimeline<F extends FlythroughTimelineFrame
       if (pose.atmosphere !== undefined && host.applyAtmosphere) {
         await host.applyAtmosphere(pose.atmosphere);
         atmosphereChanged = true;
+      }
+      if (frame.visualStyle !== undefined && host.applyVisualStyle) {
+        await host.applyVisualStyle(frame.visualStyle);
+        visualStyleChanged = true;
+      } else if (visualStyleChanged && host.applyVisualStyle) {
+        await host.applyVisualStyle(origVisualStyle);
+      }
+      if (frame.cropBox3d !== undefined && host.applyCropBox) {
+        await host.applyCropBox(frame.cropBox3d, { crop: true, show: false });
+        cropBoxChanged = true;
+      } else if (cropBoxChanged && host.applyCropBox) {
+        await host.applyCropBox(null, { crop: false, show: false });
       }
       await host.renderFrame();
       if (overlayCanvas && overlayCtx && sourceCanvas && opts?.drawOverlay) {
@@ -564,6 +595,15 @@ export async function recordFlythroughTimeline<F extends FlythroughTimelineFrame
     }
     if (atmosphereChanged && host.applyAtmosphere) {
       await host.applyAtmosphere(origAtmosphere);
+    }
+    if (visualStyleChanged && host.applyVisualStyle) {
+      await host.applyVisualStyle(origVisualStyle);
+    }
+    if (cropBoxChanged && host.applyCropBox) {
+      await host.applyCropBox(origCropBox?.box ?? null, {
+        crop: origCropBox?.crop ?? false,
+        show: origCropBox?.show ?? false,
+      });
     }
   }
 }
