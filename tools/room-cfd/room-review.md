@@ -15,3 +15,5 @@ The terminal shows the host-derived review summary and input fingerprint on stde
 Stdout returns a JSON receipt. Exit zero means the exact numerical protocol passed for the research window. A nonzero exit may carry a declined, stale, cancelled, failed or one-way result. Never label that as paired evidence. Keep authorized output private and revalidate the fingerprint before reuse. A saved copy cannot be revoked. Share only the approved evidence with the agent for interpretation. Neither the adapter nor the solver writes design changes.
 
 Use regular files. The plan is limited to 16 KiB and the protected case to 64 MB. The host's smaller thermal and weather limits still apply. For regression tests run `node --import tsx --test tools/room-cfd/room-review.test.mjs`.
+
+For prescribed ventilation see [balanced terminal cases](terminal-ports.md). The protected binding owns terminal geometry and flows.

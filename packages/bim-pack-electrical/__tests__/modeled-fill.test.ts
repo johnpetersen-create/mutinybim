@@ -421,6 +421,26 @@ describe("fill of a shared physical raceway", () => {
     expect(findings).toContainEqual(expect.objectContaining({ elementIds: [segmentId], message: expect.stringMatching(/amend/i) }));
   });
 
+  it("a short EMT inventory preserves a supply-side bonding jumper without changing fill", () => {
+    const { model, segment, c1, c3 } = fixture([], { x: 604.8, y: 0 });
+    const conductors = { ...conductorSet("10"), groundRole: "ssbj" as const };
+    const design = { electrical: { feederType: "LT", conductors } };
+    const solo = { ...model, elements: {
+      ...model.elements, c1: { ...c1, design, realizedBy: [segment.id] }, c3: { ...c3, realizedBy: [] },
+    } };
+    const read = activePackSet().items(PACK_READ_POINT).find(r => r.id === "electrical.conduit_fill")!;
+    expect(read.run(solo, { segmentId: id }, WHOLE_MODEL_READ_SCOPE)).toMatchObject({
+      status: "unverified",
+      ordinaryScreen: {
+        exceptionApplied: false, conductors: 3, areaIn2: 0.0633, allowedIn2: 0.122, fillPercent: 40,
+        inventory: [
+          { role: "phase", size: "10", count: 1 }, { role: "neutral", size: "10", count: 1 }, { role: "SSBJ", size: "10", count: 1 },
+        ],
+        adjustment: { status: "screen", currentCarrying: 2, factor: 1 },
+      },
+    });
+  });
+
   it("screens one foot of EMT between two boxes without deciding nipple eligibility", () => {
     const { model, segment, c1, c3 } = fixture([], { x: 604.8, y: 0 });
     expect(segment.end.x - segment.start.x).toBeCloseTo(304.8);

@@ -142,23 +142,33 @@ function closedShell(m: ReturnType<typeof meshOf>): boolean {
 }
 
 describe("exportIfc: grading surface bodies (#258 item 3)", () => {
-  it("writes the civil-site example's existing grade beside its proposed pad, and blames nothing on the model", async () => {
+  it("writes the civil-site example's existing grade beside its proposed grading surface, and blames nothing on the model", async () => {
     const model = await civilSiteModel();
-    const [existing, proposed] = ["gs-existing-grade", "gs-proposed-pad"].map((id) => model.elements[id]);
+    const [existing, proposed] = ["gs-existing-grade", "gs-proposed-grade"].map((id) => model.elements[id]);
     if (!existing || !proposed) throw new Error("the civil-site example has no existing and proposed surfaces");
     const out = exported(model);
 
     expect(out.report.warnings.filter((w) => w.includes("grading surface"))).toEqual([]);
-    // The sloped existing grade: one closed face set per triangle.
-    const sets = faceSets(out.file, byGuid(out.file, out.report.globalIds[existing.id]));
-    expect(sets).toHaveLength(triangles(existing));
-    for (const s of sets) expect(s.args[2]).toEqual({ kind: "enum", value: "T" });
-    // The level pad keeps its extrusions.
+    // Both sloped grading surfaces export as closed triangulated face sets.
+    for (const surface of [existing, proposed]) {
+      const sets = faceSets(out.file, byGuid(out.file, out.report.globalIds[surface.id]));
+      expect(sets).toHaveLength(triangles(surface));
+      for (const s of sets) expect(s.args[2]).toEqual({ kind: "enum", value: "T" });
+    }
+  }, 60_000);
+
+  it("keeps swept-solid extrusions for a flat proposed pad", () => {
+    const m = twoLevels("grading-bodies-flat-pad");
+    const flat = gridSurface("Proposed Pad", 2, 2, () => 102);
+    m.ok({ type: IMPORT_LANDXML_SURFACES, landXml: `<?xml version="1.0"?><LandXML version="1.2"><Units><Imperial linearUnit="foot"/></Units><Surfaces>${flat}</Surfaces></LandXML>`, levelId: "L1" } as never);
+    const proposed = surfaces(m.head)[0];
+    if (!proposed) throw new Error("no flat proposed pad surface");
+    const out = exported(m.head);
     const pad = byGuid(out.file, out.report.globalIds[proposed.id]);
     const rep = out.file.entities.get(refs(out.file.entities.get(ref(pad, 6)) as ReadEntity, 2)[0] ?? -1);
     expect(text(rep, 2)).toBe("SweptSolid");
     expect(refs(rep as ReadEntity, 3)).toHaveLength(triangles(proposed));
-  }, 60_000);
+  });
 
   it("writes every triangle of a sloped surface as a closed prism with faces outward", () => {
     const model = slopedModel();

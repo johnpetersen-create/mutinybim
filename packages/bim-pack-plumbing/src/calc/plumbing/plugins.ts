@@ -4,6 +4,7 @@ import { methodCite, defineCalc, round } from "@permitzip/bim-calc";
 import type { CalcIssue, CalcValue, Citation } from "@permitzip/bim-calc";
 import { PLUMBING_CODE_CALCS } from "./code-calcs";
 import { DRAINAGE_CALCS } from "./drainage-checks";
+import { fireHydraulicsCalc } from "./fire-hydraulics";
 import { gasSystemCalc } from "./gas-system";
 import { sizeSystemCalc } from "./system-sizing";
 import { serviceDemandCalc } from "./service-demand";
@@ -102,4 +103,4 @@ export const pipeSystemCalc = defineCalc({
   },
 });
 
-export const PLUMBING_CALCS = [waterFrictionCalc, pipeSystemCalc, ...PLUMBING_CODE_CALCS, gasSystemCalc, sizeSystemCalc, serviceDemandCalc, ...DRAINAGE_CALCS] as const;
+export const PLUMBING_CALCS = [waterFrictionCalc, pipeSystemCalc, fireHydraulicsCalc, ...PLUMBING_CODE_CALCS, gasSystemCalc, sizeSystemCalc, serviceDemandCalc, ...DRAINAGE_CALCS] as const;

@@ -59,7 +59,7 @@ const COMPARE_SPEC_KEYS = knownOptionKeys<CompareAssetRegistersSpec>({
   limit: true,
 });
 
-const FILTER_KEYS = knownOptionKeys<AssetRegisterReadOptions>({ categories: true, families: true, spaces: true, includeProcurement: true });
+const FILTER_KEYS = knownOptionKeys<AssetRegisterReadOptions>({ categories: true, families: true, spaces: true, includeProcurement: true, commissioningTemplates: true });
 const EXPECT_ROLE_KEYS = knownOptionKeys<AssetRegisterExpectedRoles>({ baseline: true, current: true });
 
 function liveCopyRoleOf(ctx: ScriptContext): string | null {

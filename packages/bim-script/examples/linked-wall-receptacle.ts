@@ -19,6 +19,8 @@ export default defineScript({
       at: { x: units.mm(at.x), y: units.mm(at.y) }, height: units.in(18) });
     const seats = equipment.hostOnLinkedWall(ctx, part.id, {
       linkedModelId: wall.linkedModelId, globalId: wall.globalId,
+      // This family faces +Y. For a recessed box whose front faces local +X, use "+x".
+      frontAxis: "+y",
       toward: { x: units.mm(toward.x), y: units.mm(toward.y) }, maxDistance: units.mm(500),
     });
     // Seated on the face, its box is no clash with the wall it is recessed in. Preview with

@@ -367,6 +367,7 @@ const MAX_MASSING_OPTIONS = 6;
 const UNITS_NOT_GIVEN = "No units are read: a massing option is floor slabs, not dwellings. Pass proForma, and model units (development.unit_type) in the option, to count them.";
 const UNITS_NOT_MODELLED = "The option holds no modelled dwelling units (development.unit_type), so the model gives no unit count.";
 const COST_NOT_GIVEN = "No cost is read: pass proForma with your own assumptions to price each option with cost.proForma.";
+const COST_ALL_EXISTING = "Every floor in this option was there before the job (the Existing phase or an earlier one), so there is no construction to price. If the option is new work, move its floors to a later phase.";
 const COST_NO_AREA = "The pro forma found no floor area with a use it prices (proForma.uses) in this option.";
 const UNITS_PARTIAL = "Not every modelled dwelling unit in the option is counted, so the count would be short:";
 const costUnpriced = (uses: readonly string[]) =>
@@ -451,6 +452,7 @@ export function compareMassing(ctx: ScriptContext, parcelId: string, spec: Compa
         });
         const missing = report.sources.find((s) => s.source === "none" && s.use && needsCount(s.use, s.quantity));
         if (omitted) notAvailable.push({ column: "cost", reason: omitted.message });
+        else if (report.total.gsf.value > 0 && report.total.existing.gsf.value >= report.total.gsf.value) notAvailable.push({ column: "cost", reason: COST_ALL_EXISTING });
         else if (missing) notAvailable.push({ column: "cost", reason: `The hard cost for ${missing.use} needs a count of ${missing.quantity}.` });
         else if (measureIn(report.total.gsf, "mm2") <= 0) notAvailable.push({ column: "cost", reason: COST_NO_AREA });
         else if (unpriced.length > 0) notAvailable.push({ column: "cost", reason: costUnpriced(unpriced) });

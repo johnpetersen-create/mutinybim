@@ -171,3 +171,19 @@ test('an oblique edge resizes in tenths in the note frame', () => {
   drag('note-grip-right', 76)
   expect(drag.saved().width).toBe(93.7)
 })
+
+test('sliding along a side grip does not round a precise note width', () => {
+  expect(sheet(true, 104.725)('note-grip-right', 0, true, 7)).not.toHaveBeenCalled()
+})
+
+test('a left grip keeps the same width when guides are off and only the pointer height changes', () => {
+  expect(sheet(false, 104.725)('note-grip-left', 0, false, 8)).not.toHaveBeenCalled()
+})
+
+test('sliding along the bottom grip leaves automatic height on', () => {
+  expect(sheet()('note-grip-bottom', 8)).not.toHaveBeenCalled()
+})
+
+test('dragging the bottom grip downward still sets a fixed height', () => {
+  expect(sheet()('note-grip-bottom', 0, false, 8)).toHaveBeenCalledWith(expect.objectContaining({ type: 'resize_text_note', height: expect.any(Number) }), expect.anything())
+})

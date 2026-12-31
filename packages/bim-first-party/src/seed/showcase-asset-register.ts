@@ -73,6 +73,6 @@ export function showcaseAssetRegister(model: ModelState): readonly Command[] {
         { runs: [{ text: "Warranty, life and maintenance values are illustrative only, not manufacturer data." }] },
       ],
     },
-    { type: "place_viewport", viewportId: "vp-g970-asset-register", sheetId: SHEET, viewId: ASSET_REGISTER_VIEW, center: { x: 178, y: 150 }, title: "none" },
+    { type: "place_viewport", viewportId: "vp-g970-asset-register", sheetId: SHEET, viewId: ASSET_REGISTER_VIEW, center: { x: 178, y: 158 }, title: "none" },
   ];
 }

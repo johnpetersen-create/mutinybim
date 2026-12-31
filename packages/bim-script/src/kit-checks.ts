@@ -19,7 +19,7 @@ export type { DecisionReview } from "@permitzip/bim-lint";
 import { clashDelta, type ClashDelta } from "./merge-clash-comparison";
 import { layerThicknessRule } from "@permitzip/bim-pack-architecture";
 import {
-  clashComparisonKey, componentAssumedBody, DUPLICATE_PIPE_RULE, STRUCTURAL_PART_RULE, NEARBY_FAMILY_RULE, prepareClashDecision,
+  clashObstaclesNear, ruleNoSolid, clashComparisonKey, componentAssumedBody, DUPLICATE_PIPE_RULE, STRUCTURAL_PART_RULE, NEARBY_FAMILY_RULE, prepareClashDecision,
   evaluateWallSlabContact,
   type DecisionReview, type Steps, ALL_RULES, CHECK_RULE_STAGES, RULE_UNAVAILABLE_SUBJECT, findingId, finish, stepsWithin, findingOnLevel, LintEngine, lintStageProblem, ruleNotChecked, activeLintRules, ruleOverrideProblems, type LintStage, type RuleParamValue, type RuleSettingStagePatch, type StageSeverityFloors, effectiveLintConfig, effectiveRuleParams, evaluateRuleParamBasis, inspectLintRules, linkedIndexesFromSources, notCheckedWords, planRuleSettings, readLintConfig, RULESETS, constructabilityOptionsProblem, constructabilityReview, type ConstructabilityCategory, type ConstructabilityOptions, type ConstructabilityReview, type LintRuleBasisReport, type RuleParamBasisEntry, ruleSettingSources, rulesFor, rulesTurnedOff, type RuleDef, type RuleTurnedOff, type Finding, type LinkedRef, type RuleParamEntry, type RuleSettingPatch, type RuleSettingSource, type Ruleset, type Severity, type VerificationCoverageItem, type VerificationCoverageReport, type VerificationCoverageSummary, type VerificationPoint, type VerificationRuleCoverageCounts, type VerificationStatus,
   type WallSlabContactItem, type WallSlabContactReport, type WallSlabContactRequirement, type WallSlabContactSummary, type WallSlabContactUnsupportedSpan, type WallSlabContactWitness,
@@ -93,6 +93,7 @@ import {
   type RoutingZoneViolationCode,
   type SettingsMergeResult,
   type ThreeWayMerge,
+  type UnitSystem,
 } from "@permitzip/bim-kernel";
 import { placementIndexSteps, previewPlacementFindings } from "./duplicate-preview";
 import { touchedScopeOf, touchedScopeWarning } from "./touched-scope";
@@ -182,7 +183,17 @@ export type {
   RiskTrendUnlocatedPoint,
 } from "./risk-report";
 export { CONSTRUCTABILITY_CATEGORIES, CONSTRUCTABILITY_CATEGORY_WORDS } from "@permitzip/bim-lint";
-export type { ConstructabilityCategory, ConstructabilityFinding, ConstructabilityLevelRow, ConstructabilityNotChecked, ConstructabilityReview, ConstructabilityRuleRow } from "@permitzip/bim-lint";
+export type {
+  ConstructabilityAreaBucket,
+  ConstructabilityAreaRisk,
+  ConstructabilityAreaUnlocated,
+  ConstructabilityCategory,
+  ConstructabilityFinding,
+  ConstructabilityLevelRow,
+  ConstructabilityNotChecked,
+  ConstructabilityReview,
+  ConstructabilityRuleRow,
+} from "@permitzip/bim-lint";
 
 import { checkOperations, listOperations, removeOperation, saveOperation, type CheckOperationsSpec, type SaveOperationSpec, type SavedOperationEntry, type SavedOperationSummary, type SavedOperationsReport } from "./kit-saved-operations";
 export type { CheckOperationsSpec, SaveOperationDestinationSpec, SaveOperationPayloadSpec, SaveOperationSpec, SaveOperationStepSpec, SavedOperationEntry, SavedOperationSummary, SavedOperationsReport } from "./kit-saved-operations";
@@ -1324,30 +1335,33 @@ export interface ClashNotChecked {
 }
 
 /** Whether a check with these options asked about an element (its ids, the touched ones, its level). */
-function askedElements(model: ModelState, options: RawClashReportOptions, touchedIds: readonly string[]): (el: BimElement) => boolean {
+function askedElements(model: ModelState, options: RawClashReportOptions, touchedIds: readonly string[], obstacleRadiusMm?: number): (el: BimElement) => boolean {
   const ids = options.ids && options.ids.length > 0 ? new Set(options.ids) : options.scope === "touched" ? new Set(touchedIds) : null;
+  const near = ids && obstacleRadiusMm !== undefined ? clashObstaclesNear(model, ids, obstacleRadiusMm) : undefined;
   let levelId: string | null = null;
   if (options.level) {
     const q = options.level.trim().toLowerCase();
     const lv = elementValues(model.elements).find((el) => el.kind === "level" && (el.id.toLowerCase() === q || el.name.toLowerCase() === q));
     levelId = lv?.id ?? options.level;
   }
-  return (el) => (!ids || ids.has(el.id)) && (levelId === null || elementLevel(model.elements, el)?.id === levelId);
+  return (el) => (levelId === null || elementLevel(model.elements, el)?.id === levelId) && (!ids || ids.has(el.id) || near?.(el) === true);
 }
 
-/** What the rules this check ran skipped, because the model doesn't say enough about it. A rule that couldn't run skipped everything, so it lists nothing here. */
+/** What the rules this check ran skipped, because the model doesn't say enough about it or it has no solid to measure. A rule that couldn't run skipped everything, so it lists nothing here. */
 function rulesNotChecked(model: ModelState, options: RawClashReportOptions, touchedIds: readonly string[], unavailable: readonly RuleNotRun[]): ClashNotChecked[] {
   const allowed = allowedRules(options.types);
   const asked = askedElements(model, options, touchedIds);
   const config = readLintConfig({ ruleset: options.ruleset ?? (options.onlyRules ? "issue" : "coordination"), ...(options.skipRules ? { disabled_rules: [...options.skipRules] } : {}) });
+  // For a touched or involving report the obstacle has to reach a subject. An id-only
+  // neighbourhood includes nearby pairs too, up to the same radius as the engine.
+  const radius = options.scope === "touched" || options.involving ? 0 : config.scope_radius_ft * MM_PER_FT;
+  const obstacles = askedElements(model, options, touchedIds, radius);
   const reviews = requestedReviews(allowed, options.onlyRules);
   return rulesFor([...activeLintRules(), ...reviews], effectiveLintConfig(model, config)).flatMap((rule) => {
     if ((allowed && !allowed.has(rule.id)) || (options.onlyRules && !options.onlyRules.includes(rule.id))) return [];
     if (unavailable.some((r) => r.rule === rule.id)) return [];
-    const skipped = ruleNotChecked(rule, model, asked);
-    if (!skipped) return [];
     const type = typeOfRule(rule);
-    return [{ ...(type ? { type } : {}), ...skipped }];
+    return [ruleNotChecked(rule, model, asked), ruleNoSolid(rule, model, obstacles)].flatMap((skipped) => skipped ? [{ ...(type ? { type } : {}), ...skipped }] : []);
   });
 }
 
@@ -2086,7 +2100,7 @@ export type { DriveSegmentSpec, JointPathCheckSpec, MoveCheckSpec, MoveSequenceS
 
 /** `checks.riskReport`: which findings to count, how to bucket them, and where to look. */
 export interface RiskReportSpec extends Omit<RiskReportOptions, "changes"> {
-  /** Default `["clashes", "questions:open"]`. `"clashes"` is the coordination check; `"ruleset:documents"` (or `default`, `coordination`, `issue`) one lint rule set. */
+  /** Default `["clashes", "questions:open"]`. `"clashes"` is the coordination check; `"ruleset:documents"` (or `default`, `coordination`, `issue`, `constructability`) one lint rule set. */
   readonly sources?: readonly RiskSource[];
   /** Passed to each clash or rule-set source (default scope "all"): `level`, `ids`, `types`, `minSeverity`, `onlyRules`... */
   readonly clashes?: Omit<ClashCheckSpec, "ruleset" | "maxFindings">;
@@ -2164,23 +2178,27 @@ function riskChangesOf(changes: unknown): RiskChangeInput {
   return { label: label.trim(), elementIds, ...(changedCount !== undefined ? { changedCount } : {}) };
 }
 
-/** `checks.constructability`: which levels and categories to count, and how many findings to list. */
+/** `checks.constructability`: which levels, rooms and categories to count, display units for area-weighted density, and how many findings to list. */
 export interface ConstructabilitySpec {
   /** Level names or ids. Findings on other levels are counted in `outside`. Absent: every level; an empty list is refused. */
   readonly levels?: readonly string[];
+  /** Room or space ids. Findings elsewhere are counted in `outside`. Absent: every room and level; an empty list is refused. */
+  readonly rooms?: readonly string[];
   /** Only these categories (`CONSTRUCTABILITY_CATEGORIES`). Absent: all; an empty list is refused. */
   readonly categories?: readonly ConstructabilityCategory[];
   /** Leave out findings below this severity (default "info": keep all). */
   readonly minSeverity?: Severity;
   /** How many findings to list, 0 to 1000 (default 200). The counts always cover every finding. */
   readonly maxFindings?: number;
+  /** Display unit system for `areaRisk` (`"imperial"` for sf / per 1,000 sf, `"metric"` for m² / per 100 m²). Default: the model's units. */
+  readonly units?: UnitSystem;
   /** Check against attached linked models too (default true when any is attached). */
   readonly includeLinked?: boolean;
   /** Optional check stage ("author", "review", or "issue") to apply per-stage severity floors (raise-only). */
   readonly stage?: CheckStage;
 }
 
-const CONSTRUCTABILITY_OPTIONS = knownOptionKeys<ConstructabilitySpec>({ levels: true, categories: true, minSeverity: true, maxFindings: true, includeLinked: true, stage: true });
+const CONSTRUCTABILITY_OPTIONS = knownOptionKeys<ConstructabilitySpec>({ levels: true, rooms: true, categories: true, minSeverity: true, maxFindings: true, units: true, includeLinked: true, stage: true });
 
 const REGISTER_OPTIONS = knownOptionKeys<CompareRegistersSpec>({ a: true, b: true, key: true, fields: true });
 const REGISTER_SIDE_OPTIONS = knownOptionKeys<RegisterSide>({ name: true, rows: true });
@@ -2698,9 +2716,11 @@ export const checks = {
     return onCompleteWorking(ctx, "checks.constructability", (model) => {
       const options: ConstructabilityOptions = {
         ...(spec.levels !== undefined ? { levels: spec.levels } : {}),
+        ...(spec.rooms !== undefined ? { rooms: spec.rooms } : {}),
         ...(spec.categories !== undefined ? { categories: spec.categories } : {}),
         ...(spec.minSeverity !== undefined ? { minSeverity: spec.minSeverity } : {}),
         ...(spec.maxFindings !== undefined ? { maxFindings: spec.maxFindings } : {}),
+        ...(spec.units !== undefined ? { units: spec.units } : {}),
         ...(spec.stage !== undefined ? { stage: spec.stage } : {}),
       };
       const problem = constructabilityOptionsProblem(model, options);

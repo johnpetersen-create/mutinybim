@@ -228,6 +228,7 @@ function ConnectionTypesTab({ model, canEdit, editBlocked, submit, selectedDevic
 
 const EMPTY_FT = {
   mark: '', ratingA: '', poles: '3', sets: '1', phaseSize: '', neutralSize: '', noNeutral: false, groundSize: '', material: 'cu' as 'cu' | 'al',
+  groundRole: undefined as FeederTypeEntry['conductors']['groundRole'],
   insulation: 'THHN', conduitType: 'emt', conduitSize: '', description: '',
   conduitBelowGrade: null as FeederTypeEntry['conduitBelowGrade'], basis: undefined as FeederTypeEntry['basis'],
 }
@@ -235,7 +236,7 @@ const EMPTY_FT = {
 function formFromFeeder(e: FeederTypeEntry): typeof EMPTY_FT {
   return {
     mark: e.mark, ratingA: String(e.ratingA), poles: String(e.poles), ...e.conductors, sets: String(e.conductors.sets),
-    neutralSize: e.conductors.neutralSize ?? '', noNeutral: e.conductors.neutralCount === 0, groundSize: e.conductors.groundSize ?? '', insulation: e.insulation,
+    neutralSize: e.conductors.neutralSize ?? '', noNeutral: e.conductors.neutralCount === 0, groundSize: e.conductors.groundSize ?? '', groundRole: e.conductors.groundRole, insulation: e.insulation,
     conduitType: e.conduit?.type ?? 'emt', conduitSize: e.conduit?.tradeSize ?? '', description: e.description,
     conduitBelowGrade: e.conduitBelowGrade, basis: e.basis,
   }
@@ -293,14 +294,14 @@ function FeederTypesTab({ model, canEdit, editBlocked, submit, engine, edition, 
     mark: existing?.mark ?? form.mark,
     ratingA: numOrNull(form.ratingA) ?? 0,
     poles: Number(form.poles),
-    conductors: { sets: numOrNull(form.sets) ?? 1, phaseSize: form.phaseSize, ...(form.noNeutral ? { neutralCount: 0 } : form.neutralSize.trim() ? { neutralSize: form.neutralSize } : {}), ...(form.groundSize.trim() ? { groundSize: form.groundSize } : {}), material: form.material },
+    conductors: { sets: numOrNull(form.sets) ?? 1, phaseSize: form.phaseSize, ...(form.noNeutral ? { neutralCount: 0 } : form.neutralSize.trim() ? { neutralSize: form.neutralSize } : {}), ...(form.groundSize.trim() ? { groundSize: form.groundSize, ...(form.groundRole && { groundRole: form.groundRole }) } : {}), material: form.material },
     insulation: form.insulation,
     conduit: form.conduitSize.trim() ? { type: form.conduitType, tradeSize: form.conduitSize } : null,
     conduitBelowGrade: form.conduitBelowGrade,
     description: form.description,
     ...(form.basis ? { basis: form.basis } : {}),
   }
-  const sizeBlocked = !edition ? 'Choose the NEC edition first (in the panel view, or record it in the Code Study).' : sizeFor === '' ? 'Choose the panel the feeder serves.' : null
+  const sizeBlocked = form.groundRole === 'ssbj' ? 'Size the supply-side bonding jumper separately. Automatic feeder sizing chooses an equipment ground.' : !edition ? 'Choose the NEC edition first (in the panel view, or record it in the Code Study).' : sizeFor === '' ? 'Choose the panel the feeder serves.' : null
   const sizeIt = () => {
     const part = model.elements[sizeFor]
     const info = part?.kind === 'part' ? distributionOf(model.elements, part) : null
@@ -400,7 +401,15 @@ function FeederTypesTab({ model, canEdit, editBlocked, submit, engine, edition, 
             </Field>
           )}
         </div>
-        <TextField id="ft-ground" label="Ground size" value={form.groundSize} placeholder="4" onChange={(v) => set({ groundSize: v })} />
+        <div className="flex flex-col gap-1">
+          <TextField id="ft-ground" label="Ground size" value={form.groundSize} placeholder="4"
+            onChange={(v) => set({ groundSize: v })} />
+          {form.groundSize.trim() && (
+            <Choice id="ft-ground-role" label="Ground role" value={form.groundRole ?? 'legacy'}
+              options={[{ value: 'legacy', label: 'G (legacy)' }, { value: 'egc', label: 'EGC – Equipment ground' }, { value: 'ssbj', label: 'SSBJ – Supply-side bonding jumper' }]}
+              onChange={(v) => set({ groundRole: v === 'legacy' ? undefined : v })} />
+          )}
+        </div>
         <Choice id="ft-material" label="Material" value={form.material} options={[{ value: 'cu', label: 'Copper' }, { value: 'al', label: 'Aluminum' }]} onChange={(v) => set({ material: v })} />
         <TextField id="ft-insulation" label="Insulation" value={form.insulation} onChange={(v) => set({ insulation: v })} />
         <Choice id="ft-conduit-type" label="Conduit" value={form.conduitType} options={racewayOptions(form.conduitType)} onChange={(v) => set({ conduitType: v })} />

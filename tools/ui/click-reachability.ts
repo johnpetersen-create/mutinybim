@@ -1987,6 +1987,7 @@ function collectOpenModalLayers(
     '[aria-modal="true"]',
     "dialog[open]",
     '[data-slot="dialog-content"][data-state="open"]',
+    '[data-slot="alert-dialog-content"][data-state="open"]',
     '[data-bim-dialog-layer][data-state="open"]',
     '[data-mutiny-dialog-layer][data-state="open"]',
   ].join(", ");

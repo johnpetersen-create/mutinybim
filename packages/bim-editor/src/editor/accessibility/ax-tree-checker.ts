@@ -37,6 +37,7 @@ export interface AxNode {
 export interface AxTreeSnapshot {
   readonly nodes: readonly AxNode[]
   readonly screen?: string
+  readonly capturedFrom?: string
   readonly truncated?: boolean
 }
 
@@ -67,6 +68,7 @@ export const axNodeSchema: z.ZodType<AxNode> = z.looseObject({
 export const axTreeSnapshotSchema: z.ZodType<AxTreeSnapshot> = z.looseObject({
   nodes: z.array(axNodeSchema),
   screen: z.string().min(1).optional(),
+  capturedFrom: z.string().min(1).optional(),
   truncated: z.boolean().optional(),
 })
 
@@ -156,6 +158,29 @@ export interface AxTreeCheckReport {
   readonly findings: readonly AxFinding[]
   readonly errors: readonly AxFinding[]
   readonly warnings: readonly AxFinding[]
+}
+
+export type AgentReadinessStatus = 'agent_ready' | 'fallback_required'
+
+export interface EvaluateAgentReadinessOptions extends CheckAccessibilityTreeOptions {
+  /**
+   * When true, advisory warnings (`duplicate-sibling-name`, `toggle-missing-state`)
+   * also require fallback in addition to error findings. Defaults to `false`.
+   */
+  readonly strict?: boolean
+}
+
+export interface AgentReadinessResult {
+  readonly status: AgentReadinessStatus
+  readonly agentReady: boolean
+  readonly strict: boolean
+  readonly screen: string
+  /** Deduplicated finding codes that caused `fallback_required` (empty when `agent_ready`). */
+  readonly reasons: readonly AxFindingCode[]
+  readonly findings: readonly AxFinding[]
+  readonly errors: readonly AxFinding[]
+  readonly warnings: readonly AxFinding[]
+  readonly report: AxTreeCheckReport
 }
 
 function readStringValue(axValue: AxValue | undefined): string | null {
@@ -477,6 +502,56 @@ export function checkAccessibilityTree(
   }
 }
 
+/**
+ * Derive an agent-readiness decision from an existing `AxTreeCheckReport` using
+ * the shared rules.
+ *
+ * - Default mode (`strict: false`): falls back on any error finding
+ *   (`empty-tree`, `truncated-tree`, `unnamed-actionable`); stays `agent_ready`
+ *   with advisory warnings (`duplicate-sibling-name`, `toggle-missing-state`).
+ * - Strict mode (`strict: true`): falls back on any error or warning finding.
+ */
+export function agentReadinessFromReport(
+  report: AxTreeCheckReport,
+  options?: { readonly strict?: boolean },
+): AgentReadinessResult {
+  const strict = options?.strict === true
+  const blocking = strict ? report.findings : report.errors
+  const reasons: AxFindingCode[] = []
+  const seen = new Set<AxFindingCode>()
+  for (const finding of blocking) {
+    if (!seen.has(finding.code)) {
+      seen.add(finding.code)
+      reasons.push(finding.code)
+    }
+  }
+  const agentReady = blocking.length === 0
+  return {
+    status: agentReady ? 'agent_ready' : 'fallback_required',
+    agentReady,
+    strict,
+    screen: report.screen,
+    reasons,
+    findings: report.findings,
+    errors: report.errors,
+    warnings: report.warnings,
+    report,
+  }
+}
+
+/**
+ * Shared decision rule read by computer-use agent drivers and offline CI checks
+ * to decide whether a screen's accessibility tree is `agent_ready` or requires
+ * fallback (`fallback_required`).
+ */
+export function evaluateAgentReadiness(
+  tree: AxTreeSnapshot,
+  options?: EvaluateAgentReadinessOptions,
+): AgentReadinessResult {
+  const report = checkAccessibilityTree(tree, options)
+  return agentReadinessFromReport(report, options)
+}
+
 /** Format a report as concise human-readable lines for CLI output. */
 export function formatAxTreeCheckReport(report: AxTreeCheckReport): string {
   const status = report.agentReady ? 'PASS (agent-ready)' : 'FAIL (not agent-ready)'
@@ -486,6 +561,28 @@ export function formatAxTreeCheckReport(report: AxTreeCheckReport): string {
   }
   const lines = [header]
   for (const finding of report.findings) {
+    const label = finding.name ? ` "${finding.name}"` : ''
+    const ancestor = finding.nearestNamedAncestor ?? 'none'
+    lines.push(
+      `  [${finding.severity.toUpperCase()}] ${finding.code} | screen=${finding.screen} | role=${finding.role}${label} | node=${finding.nodeId} | ancestor=${ancestor} — ${finding.message}`,
+    )
+  }
+  return lines.join('\n')
+}
+
+/** Format an `AgentReadinessResult` as concise human-readable lines for CLI output. */
+export function formatAgentReadinessResult(result: AgentReadinessResult): string {
+  const { report } = result
+  const verdict =
+    result.status === 'agent_ready'
+      ? 'PASS (agent_ready)'
+      : `FAIL (fallback_required: ${result.reasons.join(', ')})`
+  const header = `[${result.screen}] ${verdict} — ${report.totalNodes} nodes, ${report.actionableNodes} actionable, ${report.errorCount} error(s), ${report.warningCount} warning(s)`
+  if (result.findings.length === 0) {
+    return header
+  }
+  const lines = [header]
+  for (const finding of result.findings) {
     const label = finding.name ? ` "${finding.name}"` : ''
     const ancestor = finding.nearestNamedAncestor ?? 'none'
     lines.push(

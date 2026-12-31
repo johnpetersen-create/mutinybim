@@ -166,6 +166,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 | [`place_underlay`](#place_underlay) | kernel |
 | [`place_viewport`](#place_viewport) | kernel |
 | [`plan_part`](#plan_part) | kernel |
+| [`record_commissioning_result`](#record_commissioning_result) | kernel |
 | [`record_determination`](#record_determination) | kernel |
 | [`record_divergence`](#record_divergence) | kernel |
 | [`record_finding_disposition`](#record_finding_disposition) | kernel |
@@ -359,7 +360,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - text?: string
 - textSize?: number
 - dim?: { kind: "linear"|"aligned"|"angular"|"radial"|"diameter"|"arc_length"|"spot_elevation"|"spot_coordinate"; direction?: "horizontal"|"vertical"; chain?: "continuous"|"baseline"; refs?: { elementId: string; anchor: "start"|"end"|"mid"|"center"|"insertion"|"edge_left"|"edge_right"|"edge_minx"|"edge_maxx"|"edge_miny"|"edge_maxy"; index?: number } | null[]; offsetMm: number; textOverride?: string; prefix?: string; suffix?: string; style?: { units?: "ft_in"|"ft"|"in"|"mm"|"m"; roundTo?: number; terminator?: "tick"|"arrow"|"dot"; textSizeMm?: number; fixedUnits?: boolean }; anchors3d?: { point: {…}; elementId?: string }[]; axis3d?: "x"|"y"|"z"; textMoves?: { along?: number; off?: number } | null[]; mask?: boolean }
-- tag?: { elementId: string; template: "auto"|"duct_size"|"duct_size_insulation"|"pipe_size"|"pipe_size_insulation"|"mark"|"air_terminal"|"equipment"|"fixture"|"fields"|"gas_pipe"|"name_number"; fields?: string[]; leader: boolean; leaderOverride?: boolean; mask?: boolean; textSizeMm?: number; styleId?: string; elbow?: "auto" | { x: number; y: number }; anchorT?: number; anchorPoint?: { x: number; y: number }; showDetailRef?: boolean; detailViewId?: string; anchor3d?: { x: number; y: number; z: number } }
+- tag?: { elementId: string; template: "auto"|"duct_size"|"duct_size_insulation"|"pipe_size"|"pipe_size_insulation"|"mark"|"air_terminal"|"equipment"|"fixture"|"fields"|"gas_pipe"|"name_number"; fields?: string[]; leader: boolean; leaderOverride?: boolean; mask?: boolean; textSizeMm?: number; styleId?: string; elbow?: "auto" | { x: number; y: number }; anchorT?: number; anchorPoint?: { x: number; y: number }; freeEnd?: { x: number; y: number }; showDetailRef?: boolean; detailViewId?: string; anchor3d?: { x: number; y: number; z: number } }
 - callout?: { viewId: string; label?: string; boundary?: { x: number; y: number }[]; showLabel?: boolean }
 - lineStyle?: { weight?: "thin"|"medium"|"wide"|"heavy"; pattern?: "solid"|"dashed"|"hidden"|"center"|"phantom"|"dotted"; tone?: "ink"|"halftone"|"screened"; colour?: string }
 - closed?: boolean
@@ -904,7 +905,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - positions?: number[]
 - members: { elementId: string; connector?: string }[]
 - description?: string
-- electrical?: { ratingA?: number; frameA?: number; loadClass?: string; conductors?: { sets: number; phaseSize: string; neutralSize?: string; groundSize?: string; material: "cu"|"al" }; lengthFt?: number; feederType?: string }
+- electrical?: { ratingA?: number; frameA?: number; loadClass?: string; conductors?: { sets: number; phaseSize: string; neutralSize?: string; groundSize?: string; groundRole?: "egc"|"ssbj"; material: "cu"|"al" }; lengthFt?: number; feederType?: string }
 - adapter?: string
 - role?: string
 - sourcePort?: string
@@ -1289,7 +1290,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - sourceId?: string
 - positions?: number[]
 - description?: string
-- electrical?: { ratingA?: number | null; frameA?: number | null; loadClass?: string | null; conductors?: { sets: number; phaseSize: string; neutralSize?: string; groundSize?: string; material: "cu"|"al" } | null; lengthFt?: number | null; feederType?: string | null }
+- electrical?: { ratingA?: number | null; frameA?: number | null; loadClass?: string | null; conductors?: { sets: number; phaseSize: string; neutralSize?: string; groundSize?: string; groundRole?: "egc"|"ssbj"; material: "cu"|"al" } | null; lengthFt?: number | null; feederType?: string | null }
 - realizedBy?: string[]
 - sourcePort?: string
 - design?: object
@@ -1568,7 +1569,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - rotationDeg?: number
 - mark?: string
 - values?: object
-- host?: { kind: "slab"; elementId: string } | { kind: "linked_wall_face"; linkedModelId: string; globalId: string; start: { x: number; y: number }; end: { x: number; y: number }; wallAxis?: { start: {…}; end: {…} }; stationMm: number; side: 1 | -1; faceOffsetMm?: number } | { kind: "linked"; referenceId: string; globalId?: string; localId?: number; name: string; surface?: "slab"|"roof"; topMm: number } | { kind: "element"; elementId: string; stationMm: number; followXY?: boolean } | { kind: "wall_face"; elementId: string; stationMm: number; side: 1 | -1 | "start" | "end"; faceOffsetMm?: number } | { kind: "part"; elementId: string; at: { x: number; y: number }; heightMm: number; turnDeg?: number } | { kind: "point_component"; elementId: string; at: { x: number; y: number }; heightMm: number; turnDeg?: number }
+- host?: { kind: "slab"; elementId: string } | { kind: "linked_wall_face"; frontAxis?: "+x"|"-x"|"+y"|"-y"; linkedModelId: string; globalId: string; start: { x: number; y: number }; end: { x: number; y: number }; wallAxis?: { start: {…}; end: {…} }; stationMm: number; side: 1 | -1; faceOffsetMm?: number } | { kind: "linked"; referenceId: string; globalId?: string; localId?: number; name: string; surface?: "slab"|"roof"; topMm: number } | { kind: "element"; elementId: string; stationMm: number; followXY?: boolean } | { kind: "wall_face"; elementId: string; stationMm: number; side: 1 | -1 | "start" | "end"; faceOffsetMm?: number } | { kind: "part"; elementId: string; at: { x: number; y: number }; heightMm: number; turnDeg?: number } | { kind: "point_component"; elementId: string; at: { x: number; y: number }; heightMm: number; turnDeg?: number }
 - curbMm?: number
 - mount?: "turned_over"|"on_side"
 - intakes?: object
@@ -1583,7 +1584,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - offsetMm?: number
 - rotationDeg?: number
 - zone?: string
-- host?: { kind: "slab"; elementId: string } | { kind: "linked_wall_face"; linkedModelId: string; globalId: string; start: { x: number; y: number }; end: { x: number; y: number }; wallAxis?: { start: {…}; end: {…} }; stationMm: number; side: 1 | -1; faceOffsetMm?: number } | { kind: "linked"; referenceId: string; globalId?: string; localId?: number; name: string; surface?: "slab"|"roof"; topMm: number } | { kind: "element"; elementId: string; stationMm: number; followXY?: boolean } | { kind: "wall_face"; elementId: string; stationMm: number; side: 1 | -1 | "start" | "end"; faceOffsetMm?: number } | { kind: "part"; elementId: string; at: { x: number; y: number }; heightMm: number; turnDeg?: number } | { kind: "point_component"; elementId: string; at: { x: number; y: number }; heightMm: number; turnDeg?: number }
+- host?: { kind: "slab"; elementId: string } | { kind: "linked_wall_face"; frontAxis?: "+x"|"-x"|"+y"|"-y"; linkedModelId: string; globalId: string; start: { x: number; y: number }; end: { x: number; y: number }; wallAxis?: { start: {…}; end: {…} }; stationMm: number; side: 1 | -1; faceOffsetMm?: number } | { kind: "linked"; referenceId: string; globalId?: string; localId?: number; name: string; surface?: "slab"|"roof"; topMm: number } | { kind: "element"; elementId: string; stationMm: number; followXY?: boolean } | { kind: "wall_face"; elementId: string; stationMm: number; side: 1 | -1 | "start" | "end"; faceOffsetMm?: number } | { kind: "part"; elementId: string; at: { x: number; y: number }; heightMm: number; turnDeg?: number } | { kind: "point_component"; elementId: string; at: { x: number; y: number }; heightMm: number; turnDeg?: number }
 - curbMm?: number
 - planeId?: string
 
@@ -1653,6 +1654,19 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - levelHint?: string
 - spaceHint?: string
 - discipline?: string
+- note?: string
+
+## record_commissioning_result
+
+- elementId: string
+- templateId: string
+- stepKey: string
+- status: "pass"|"fail"|"not_tested"
+- measured?: number
+- unit?: string
+- tolerance?: { percent: number } | { absolute: number; unit?: string }
+- recordedBy?: string
+- recordedOn?: string
 - note?: string
 
 ## record_determination
@@ -2134,7 +2148,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 ## set_part_host
 
 - ids: string[]
-- host: { kind: "slab"; elementId: string } | { kind: "linked_wall_face"; linkedModelId: string; globalId: string; start: { x: number; y: number }; end: { x: number; y: number }; wallAxis?: { start: {…}; end: {…} }; stationMm: number; side: 1 | -1; faceOffsetMm?: number } | { kind: "linked"; referenceId: string; globalId?: string; localId?: number; name: string; surface?: "slab"|"roof"; topMm: number } | { kind: "element"; elementId: string; stationMm: number; followXY?: boolean } | { kind: "wall_face"; elementId: string; stationMm: number; side: 1 | -1 | "start" | "end"; faceOffsetMm?: number } | { kind: "part"; elementId: string; at: { x: number; y: number }; heightMm: number; turnDeg?: number } | { kind: "point_component"; elementId: string; at: { x: number; y: number }; heightMm: number; turnDeg?: number } | null
+- host: { kind: "slab"; elementId: string } | { kind: "linked_wall_face"; frontAxis?: "+x"|"-x"|"+y"|"-y"; linkedModelId: string; globalId: string; start: { x: number; y: number }; end: { x: number; y: number }; wallAxis?: { start: {…}; end: {…} }; stationMm: number; side: 1 | -1; faceOffsetMm?: number } | { kind: "linked"; referenceId: string; globalId?: string; localId?: number; name: string; surface?: "slab"|"roof"; topMm: number } | { kind: "element"; elementId: string; stationMm: number; followXY?: boolean } | { kind: "wall_face"; elementId: string; stationMm: number; side: 1 | -1 | "start" | "end"; faceOffsetMm?: number } | { kind: "part"; elementId: string; at: { x: number; y: number }; heightMm: number; turnDeg?: number } | { kind: "point_component"; elementId: string; at: { x: number; y: number }; heightMm: number; turnDeg?: number } | null
 - curbMm?: number | null
 - seat?: boolean
 
@@ -2143,7 +2157,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - ids: string[]
 - levelId: string
 - keep?: "offset"|"elevation"
-- host?: { kind: "slab"; elementId: string } | { kind: "linked_wall_face"; linkedModelId: string; globalId: string; start: { x: number; y: number }; end: { x: number; y: number }; wallAxis?: { start: {…}; end: {…} }; stationMm: number; side: 1 | -1; faceOffsetMm?: number } | { kind: "linked"; referenceId: string; globalId?: string; localId?: number; name: string; surface?: "slab"|"roof"; topMm: number } | { kind: "element"; elementId: string; stationMm: number; followXY?: boolean } | { kind: "wall_face"; elementId: string; stationMm: number; side: 1 | -1 | "start" | "end"; faceOffsetMm?: number } | { kind: "part"; elementId: string; at: { x: number; y: number }; heightMm: number; turnDeg?: number } | { kind: "point_component"; elementId: string; at: { x: number; y: number }; heightMm: number; turnDeg?: number } | null
+- host?: { kind: "slab"; elementId: string } | { kind: "linked_wall_face"; frontAxis?: "+x"|"-x"|"+y"|"-y"; linkedModelId: string; globalId: string; start: { x: number; y: number }; end: { x: number; y: number }; wallAxis?: { start: {…}; end: {…} }; stationMm: number; side: 1 | -1; faceOffsetMm?: number } | { kind: "linked"; referenceId: string; globalId?: string; localId?: number; name: string; surface?: "slab"|"roof"; topMm: number } | { kind: "element"; elementId: string; stationMm: number; followXY?: boolean } | { kind: "wall_face"; elementId: string; stationMm: number; side: 1 | -1 | "start" | "end"; faceOffsetMm?: number } | { kind: "part"; elementId: string; at: { x: number; y: number }; heightMm: number; turnDeg?: number } | { kind: "point_component"; elementId: string; at: { x: number; y: number }; heightMm: number; turnDeg?: number } | null
 
 ## set_part_position
 
@@ -2618,7 +2632,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - text?: string
 - textReplace?: { old: string; new: string; all?: boolean }[]
 - dim?: { kind: "linear"|"aligned"|"angular"|"radial"|"diameter"|"arc_length"|"spot_elevation"|"spot_coordinate"; direction?: "horizontal"|"vertical"; chain?: "continuous"|"baseline"; refs?: { elementId: string; anchor: "start"|"end"|"mid"|"center"|"insertion"|"edge_left"|"edge_right"|"edge_minx"|"edge_maxx"|"edge_miny"|"edge_maxy"; index?: number } | null[]; offsetMm: number; textOverride?: string; prefix?: string; suffix?: string; style?: { units?: "ft_in"|"ft"|"in"|"mm"|"m"; roundTo?: number; terminator?: "tick"|"arrow"|"dot"; textSizeMm?: number; fixedUnits?: boolean }; anchors3d?: { point: {…}; elementId?: string }[]; axis3d?: "x"|"y"|"z"; textMoves?: { along?: number; off?: number } | null[]; mask?: boolean }
-- tag?: { elementId: string; template: "auto"|"duct_size"|"duct_size_insulation"|"pipe_size"|"pipe_size_insulation"|"mark"|"air_terminal"|"equipment"|"fixture"|"fields"|"gas_pipe"|"name_number"; fields?: string[]; leader: boolean; leaderOverride?: boolean; mask?: boolean; textSizeMm?: number; styleId?: string; elbow?: "auto" | { x: number; y: number }; anchorT?: number; anchorPoint?: { x: number; y: number }; showDetailRef?: boolean; detailViewId?: string; anchor3d?: { x: number; y: number; z: number } }
+- tag?: { elementId: string; template: "auto"|"duct_size"|"duct_size_insulation"|"pipe_size"|"pipe_size_insulation"|"mark"|"air_terminal"|"equipment"|"fixture"|"fields"|"gas_pipe"|"name_number"; fields?: string[]; leader: boolean; leaderOverride?: boolean; mask?: boolean; textSizeMm?: number; styleId?: string; elbow?: "auto" | { x: number; y: number }; anchorT?: number; anchorPoint?: { x: number; y: number }; freeEnd?: { x: number; y: number }; showDetailRef?: boolean; detailViewId?: string; anchor3d?: { x: number; y: number; z: number } }
 - callout?: { viewId: string; label?: string; boundary?: { x: number; y: number }[]; showLabel?: boolean }
 - lineStyle?: { weight?: "thin"|"medium"|"wide"|"heavy"; pattern?: "solid"|"dashed"|"hidden"|"center"|"phantom"|"dotted"; tone?: "ink"|"halftone"|"screened"; colour?: string }
 - closed?: boolean

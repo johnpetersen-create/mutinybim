@@ -124,3 +124,7 @@ export * from "./condensation-risk-id";
 export * from "./condensation-risk";
 export * from "./condensation-risk-references";
 export * from "./condensation-risk-sheet";
+export * from "./plate-heat-exchanger-id";
+export * from "./plate-heat-exchanger";
+export * from "./plate-heat-exchanger-references";
+export * from "./plate-heat-exchanger-sheet";

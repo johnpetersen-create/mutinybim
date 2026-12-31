@@ -92,17 +92,28 @@ import {
   buildPresentationTemplateStoryboard,
   cameraPathDurationSec,
   cameraPathSchema,
+  cropBox3dSchema,
   flythroughPresentationThemeSchema,
   flythroughSchema,
+  flythroughStateBadgeSchema,
   flythroughSummary,
+  PRESENTATION_CUT_MODES,
   PRESENTATION_TEMPLATE_IDS,
   viewCamera3d,
+  VISUAL_STYLES,
+  type CropBox3d,
   type Flythrough,
   type FlythroughPresentationTheme,
   type FlythroughShot,
+  type FlythroughStateBadge,
+  type PresentationComparisonOptions,
+  type PresentationComparisonSummary,
+  type PresentationCutMode,
+  type PresentationStateReference,
   type PresentationTemplateId,
   type PresentationTemplateTargetRoom,
   type ViewElement,
+  type VisualStyle,
   stillRenderSpecSchema,
   type CameraKeyframe,
   type CameraPath,
@@ -756,9 +767,9 @@ export interface RenderingKit {
   renderStill(spec?: RenderStillSpec): RenderJobInfo;
   /** Render a camera path on the server as a ZIP of PNG frames (path traced), saved as an export file with a download link. */
   renderFlythrough(spec: RenderFlythroughSpec): RenderJobInfo;
-  /** Save a presentation flythrough (shots, captions, title cards, soundtrack, optional presentationTheme) as a 3D view Render Export lists and exports. Returns the view id. */
+  /** Save a presentation flythrough (shots, captions, title cards, soundtrack, optional presentationTheme and per-shot reveal/stateBadge fields) as a 3D view Render Export lists and exports. Returns the view id. */
   saveFlythrough(spec: FlythroughSpecInput): string;
-  /** Generate an editable presentation template storyboard (`"arrival"` or `"plan_to_room"`) from the native model's actual bounds, entrance and rooms, with optional presentationTheme. Saves as a 3D view by default (`save: false` returns an editable draft without writing). Requires `reads: { all: true }`. */
+  /** Generate an editable presentation template storyboard (`"arrival"`, `"plan_to_room"`, `"drawing_to_building"`, or `"design_alternatives"`) from the native model's actual bounds, entrance, saved 3D views and rooms, with optional presentationTheme. Saves as a 3D view by default (`save: false` returns an editable draft without writing). Requires `reads: { all: true }`. */
   presentationTemplate(spec: PresentationTemplateSpecInput): PresentationTemplateInfo;
   /** The model's saved flythroughs, with their shots, captions, title cards, soundtrack and optional presentationTheme. */
   flythroughs(): readonly SavedFlythroughInfo[];
@@ -1000,6 +1011,14 @@ export interface FlythroughShotInput {
   /** Easing of the move that leaves this shot (default `ease_in_out`). */
   readonly easing?: CameraPathEasing;
   readonly atmosphere?: ViewAtmosphere;
+  /** Optional native 3D visual style applied during this shot (`"wireframe"` | `"hidden_line"` | `"shaded"` | `"shaded_edges"` | `"realistic"`). */
+  readonly visualStyle?: VisualStyle;
+  /** Optional native 3D section/crop box applied during this shot (interpolated smoothly between adjacent shots with `cropBox3d`). */
+  readonly cropBox3d?: CropBox3d;
+  /** Optional material finish reveal progress in `[0, 1]` (0 = clean drawing, 0.5 = shaded 3D geometry, 1 = real material finishes). */
+  readonly finishReveal?: number;
+  /** Optional explicit before/after/reference state badge metadata for revision/option comparison shots. */
+  readonly stateBadge?: FlythroughStateBadge;
 }
 
 /** A full-frame title card played before a shot (`atShot`, default 0) or at the end (`"end"`). */
@@ -1042,11 +1061,11 @@ export interface FlythroughSpecInput {
 
 /** Input for `rendering.presentationTemplate(ctx, spec)`. */
 export interface PresentationTemplateSpecInput {
-  /** Native storyboard template: `"arrival"` (exterior overview -> eye-level approach -> interior arrival) or `"plan_to_room"` (plan overview -> room focus -> eye-level interior). */
+  /** Native storyboard template: `"arrival"`, `"plan_to_room"`, `"drawing_to_building"`, or `"design_alternatives"`. */
   readonly template: PresentationTemplateId;
   /** Optional saved 3D view id when `save` is true (default). An existing 3D view with this id is replaced. */
   readonly id?: string;
-  /** Optional saved storyboard name (defaults to `<title> — Arrival` or `<title> — Plan to Room`). */
+  /** Optional saved storyboard name (defaults to `<title> — <Template>`). */
   readonly name?: string;
   /** Opening title card heading. */
   readonly title?: string;
@@ -1056,10 +1075,14 @@ export interface PresentationTemplateSpecInput {
   readonly closingTitle?: string;
   /** Closing title card subtitle. */
   readonly closingSubtitle?: string;
-  /** Target room/space id (for `"plan_to_room"`, or destination room in `"arrival"`). */
+  /** Target room/space id (for `"plan_to_room"`, `"arrival"`, `"drawing_to_building"`, or `"design_alternatives"`). */
   readonly roomId?: string;
   /** Target room/space name or number (case-insensitive; used when `roomId` is omitted). */
   readonly roomName?: string;
+  /** Initial drawing cut mode for `"drawing_to_building"` (`"plan"` default, or `"section"`). */
+  readonly cutMode?: PresentationCutMode;
+  /** Explicit before/after saved state metadata required by `"design_alternatives"`. */
+  readonly comparison?: PresentationComparisonOptions;
   /** Frame rate (10–60 fps, default 30). */
   readonly fps?: number;
   /** Presentation theme (defaults to `{ preset: "editorial_light" }`; pass `null` to preserve classic paper-and-ink styling). */
@@ -1083,6 +1106,8 @@ export interface PresentationTemplateInfo {
   readonly durationSec: number;
   readonly presentationTheme?: FlythroughPresentationTheme;
   readonly targetRoom?: PresentationTemplateTargetRoom;
+  readonly cutMode?: PresentationCutMode;
+  readonly comparisonSummary?: PresentationComparisonSummary;
   readonly shots: SavedFlythroughInfo["shots"];
   readonly titleCards: SavedFlythroughInfo["titleCards"];
   readonly soundtrack?: FlythroughSoundtrackInput;
@@ -1105,6 +1130,10 @@ export interface SavedFlythroughInfo {
     readonly fovDeg: number;
     readonly easing?: CameraPathEasing;
     readonly atmosphere?: ViewAtmosphere;
+    readonly visualStyle?: VisualStyle;
+    readonly cropBox3d?: CropBox3d;
+    readonly finishReveal?: number;
+    readonly stateBadge?: FlythroughStateBadge;
     readonly eyeMm: { readonly x: number; readonly y: number; readonly z: number };
     readonly targetMm: { readonly x: number; readonly y: number; readonly z: number };
   }[];
@@ -1311,11 +1340,28 @@ const PRESENTATION_TEMPLATE_OPTIONS = knownOptionKeys<PresentationTemplateSpecIn
   closingSubtitle: true,
   roomId: true,
   roomName: true,
+  cutMode: true,
+  comparison: true,
   fps: true,
   presentationTheme: true,
   atmosphere: true,
   soundtrack: true,
   save: true,
+});
+
+const PRESENTATION_COMPARISON_OPTIONS = knownOptionKeys<PresentationComparisonOptions>({
+  before: true,
+  after: true,
+  viewpointViewIds: true,
+  changeSummary: true,
+});
+
+const PRESENTATION_STATE_REF_OPTIONS = knownOptionKeys<PresentationStateReference>({
+  label: true,
+  stateRef: true,
+  revision: true,
+  branchName: true,
+  viewId: true,
 });
 
 const FLYTHROUGH_SHOT_OPTIONS = knownOptionKeys<FlythroughShotInput>({
@@ -1329,6 +1375,20 @@ const FLYTHROUGH_SHOT_OPTIONS = knownOptionKeys<FlythroughShotInput>({
   label: true,
   easing: true,
   atmosphere: true,
+  visualStyle: true,
+  cropBox3d: true,
+  finishReveal: true,
+  stateBadge: true,
+});
+
+const FLYTHROUGH_STATE_BADGE_OPTIONS = knownOptionKeys<FlythroughStateBadge>({
+  role: true,
+  label: true,
+  stateRef: true,
+  revision: true,
+  branchName: true,
+  viewId: true,
+  viewpointId: true,
 });
 
 const FLYTHROUGH_CARD_OPTIONS = knownOptionKeys<FlythroughTitleCardInput>({
@@ -2708,6 +2768,34 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
           }
           timeSec = Math.round((timeSec + travel) * 1000) / 1000;
         }
+        if (shot.visualStyle !== undefined && !(VISUAL_STYLES as readonly string[]).includes(shot.visualStyle)) {
+          throw new ScriptRunError(`${where}.visualStyle must be one of: ${VISUAL_STYLES.join(", ")}.`);
+        }
+        let cropBox3d: CropBox3d | undefined;
+        if (shot.cropBox3d !== undefined) {
+          const parsedBox = cropBox3dSchema.safeParse(shot.cropBox3d);
+          if (!parsedBox.success) {
+            const msg = parsedBox.error.issues.map((i) => `${i.path.join(".") || "cropBox3d"}: ${i.message}`).join("; ");
+            throw new ScriptRunError(`${where}.cropBox3d is invalid (${msg}).`);
+          }
+          cropBox3d = parsedBox.data;
+        }
+        if (shot.finishReveal !== undefined && (!Number.isFinite(shot.finishReveal) || shot.finishReveal < 0 || shot.finishReveal > 1)) {
+          throw new ScriptRunError(`${where}.finishReveal must be a finite number between 0 and 1.`);
+        }
+        let stateBadge: FlythroughStateBadge | undefined;
+        if (shot.stateBadge !== undefined) {
+          if (!shot.stateBadge || typeof shot.stateBadge !== "object") {
+            throw new ScriptRunError(`${where}.stateBadge must be an object.`);
+          }
+          assertKnownOptions(shot.stateBadge, FLYTHROUGH_STATE_BADGE_OPTIONS, `${where}.stateBadge`);
+          const parsedBadge = flythroughStateBadgeSchema.safeParse(shot.stateBadge);
+          if (!parsedBadge.success) {
+            const msg = parsedBadge.error.issues.map((i) => `${i.path.join(".") || "stateBadge"}: ${i.message}`).join("; ");
+            throw new ScriptRunError(`${where}.stateBadge is invalid (${msg}).`);
+          }
+          stateBadge = parsedBadge.data;
+        }
         return {
           timeSec,
           eyeMm,
@@ -2718,6 +2806,10 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
           ...(atmosphere !== undefined ? { atmosphere } : {}),
           ...(shot.holdSec !== undefined ? { holdSec: shot.holdSec } : {}),
           ...(shot.caption !== undefined ? { caption: shot.caption } : {}),
+          ...(shot.visualStyle !== undefined ? { visualStyle: shot.visualStyle } : {}),
+          ...(cropBox3d !== undefined ? { cropBox3d } : {}),
+          ...(shot.finishReveal !== undefined ? { finishReveal: shot.finishReveal } : {}),
+          ...(stateBadge !== undefined ? { stateBadge } : {}),
         };
       });
       return { shots, existing: existing && !existing.deleted ? existing : undefined };
@@ -2812,6 +2904,21 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
     if (!(PRESENTATION_TEMPLATE_IDS as readonly string[]).includes(spec.template)) {
       throw new ScriptRunError(`${caller}: unknown template "${String(spec.template)}". Choose one of: ${PRESENTATION_TEMPLATE_IDS.join(", ")}.`);
     }
+    if (spec.cutMode !== undefined && !(PRESENTATION_CUT_MODES as readonly string[]).includes(spec.cutMode)) {
+      throw new ScriptRunError(`${caller}: unknown cutMode "${String(spec.cutMode)}". Choose one of: ${PRESENTATION_CUT_MODES.join(", ")}.`);
+    }
+    if (spec.comparison !== undefined) {
+      if (!spec.comparison || typeof spec.comparison !== "object") {
+        throw new ScriptRunError(`${caller}: comparison must be an object with before and after states.`);
+      }
+      assertKnownOptions(spec.comparison, PRESENTATION_COMPARISON_OPTIONS, `${caller} comparison`);
+      if (spec.comparison.before && typeof spec.comparison.before === "object") {
+        assertKnownOptions(spec.comparison.before, PRESENTATION_STATE_REF_OPTIONS, `${caller} comparison.before`);
+      }
+      if (spec.comparison.after && typeof spec.comparison.after === "object") {
+        assertKnownOptions(spec.comparison.after, PRESENTATION_STATE_REF_OPTIONS, `${caller} comparison.after`);
+      }
+    }
     if (spec.soundtrack) assertKnownOptions(spec.soundtrack, FLYTHROUGH_SOUNDTRACK_OPTIONS, `${caller} soundtrack`);
     const atmosphere = spec.atmosphere !== undefined ? parseViewAtmosphereInput({ atmosphere: spec.atmosphere }, caller) : undefined;
     let presentationTheme: FlythroughPresentationTheme | null | undefined = spec.presentationTheme;
@@ -2835,6 +2942,8 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
           ...(spec.closingSubtitle !== undefined ? { closingSubtitle: spec.closingSubtitle } : {}),
           ...(spec.roomId !== undefined ? { roomId: spec.roomId } : {}),
           ...(spec.roomName !== undefined ? { roomName: spec.roomName } : {}),
+          ...(spec.cutMode !== undefined ? { cutMode: spec.cutMode } : {}),
+          ...(spec.comparison !== undefined ? { comparison: spec.comparison } : {}),
           ...(spec.fps !== undefined ? { fps: spec.fps } : {}),
           ...(presentationTheme !== undefined ? { presentationTheme } : {}),
           ...(atmosphere !== undefined ? { atmosphere } : {}),
@@ -2907,6 +3016,8 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
       durationSec: Math.round(flythroughSummary(f).durationSec * 1000) / 1000,
       ...(f.presentationTheme ? { presentationTheme: { ...f.presentationTheme } } : {}),
       ...(generated.targetRoom ? { targetRoom: generated.targetRoom } : {}),
+      ...(generated.cutMode ? { cutMode: generated.cutMode } : {}),
+      ...(generated.comparisonSummary ? { comparisonSummary: generated.comparisonSummary } : {}),
       shots: f.shots.map((shot) => ({ ...shot })),
       titleCards: (f.titleCards ?? []).map((card) => ({ ...card })),
       ...(f.soundtrack ? { soundtrack: { ...f.soundtrack } } : {}),

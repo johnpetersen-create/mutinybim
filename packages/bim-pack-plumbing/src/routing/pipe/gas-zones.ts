@@ -383,7 +383,8 @@ export function gasNetwork(model: Pick<ModelState, "elements">, systemId: string
       outlet(here, {
         elementId: el.id,
         label: partLabelOf(elements, el),
-        mark: el.mark ?? null,
+        // Keep an empty grouping key for unmarked parts, including stored whitespace.
+        mark: el.mark?.trim() ? el.mark : "",
         description,
         mbh: input.mbh,
         minInletInWc: partPressure(elements, el, ["min_inlet_in_wc", "min_inlet_pressure_in_wc", "min_inlet_pressure_psi"]),
@@ -442,7 +443,7 @@ export function gasNetwork(model: Pick<ModelState, "elements">, systemId: string
     if (elements[id]?.kind === "part" || /^[A-Za-z]{1,5}-?[A-Za-z0-9]{1,6}$/.test(id)) continue;
     const z = zoneOf(reg.zoneId);
     const only = z.regulatorIds.length === 0 && z.applianceIds.length === 1 ? appliances.find((a) => a.elementId === z.applianceIds[0]) : undefined;
-    const name = only ? `${ROLE_WORD[reg.settings.role]} for ${only.mark ?? only.label}` : `${ROLE_WORD[reg.settings.role]} ${++unnamed}`;
+    const name = only ? `${ROLE_WORD[reg.settings.role]} for ${only.mark || only.label}` : `${ROLE_WORD[reg.settings.role]} ${++unnamed}`;
     regulators.set(id, { ...reg, settings: { ...reg.settings, label: name } });
     z.label = name;
   }

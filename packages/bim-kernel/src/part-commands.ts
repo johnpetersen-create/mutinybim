@@ -1,6 +1,7 @@
 import { organizationOf, phasesCoexist } from "./organization/model";
 import { z } from "zod";
 import { withInstallRecord } from "./construction/install-status";
+import { withCommissioningResults } from "./commissioning/results";
 import { PARTS_SAVED_SLIDER_FEATURE, savedSliderStatus, sliderPlacementAt, straightSliderAttachmentSchema } from "./straight-slider";
 import { MAX_SAVED_OPERATIONS_PER_PART, PARTS_SAVED_OPERATIONS_FEATURE, savedOperationReferencedIds, savedOperationSchema } from "./saved-operations";
 import { discardBranchChanges, type BranchBase } from "./discard-branch-changes";
@@ -972,8 +973,8 @@ function copyElements(model: ModelState, command: Extract<PartCommand, { type: "
   const working = draftElements(model.elements);
   const idMap = new Map<string, ElementId>(ids.map((id, i) => [id, newIds[i] as ElementId]));
   ids.forEach((id, i) => {
-    // Installation and inspection belong to the original physical instance.
-    const src = withInstallRecord(reader.get(id), null);
+    // Installation, inspection and commissioning results belong to the original physical instance.
+    const src = withCommissioningResults(withInstallRecord(reader.get(id), null), null);
     const newId = newIds[i] ?? refuse("invalid_value", "Missing new id");
     if (reader.find(newId) || idMap.has(newId)) refuse("already_exists", `${newId} already exists; choose a new id for the copy`, [newId]);
     if (src.kind === "beam" || src.kind === "column" || src.kind === "component") {
