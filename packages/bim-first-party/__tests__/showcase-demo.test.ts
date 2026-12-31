@@ -2651,7 +2651,7 @@ describe("createShowcaseDemoModel", () => {
       } else if (sh.number === "G-471") {
         // The script replay reads the two saved starts on this actual sheet.
         const printed = sceneToSvg(scene).replace(/\u00a0/g, " ");
-        for (const text of ["CHECK THE TWO SAVED STARTS", "CLOCK-A", "CLOCK-B", "check-timed-vehicle-pair"]) expect(printed).toContain(drawingCaps(text));
+        for (const text of ["CHECK THE TWO SAVED STARTS", "CLOCK-A", "CLOCK-B", "check-timed-vehicle-pair", "MIXED UNITS AT THE CROSSING", "76.201", "0.001"]) expect(printed).toContain(drawingCaps(text));
         expect(sheetProof(model, sh.id).findings).toEqual([]);
       } else if (sh.number === "G-473") {
         const printed = sceneToSvg(scene).replace(/\u00a0/g, " ");
