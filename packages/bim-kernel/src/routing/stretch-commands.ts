@@ -300,7 +300,7 @@ function splitRun(model: ModelState, cmd: Extract<StretchCommand, { type: "split
 
 // ------------------------------------------------------------------ resize a stretch
 
-const ELBOW_FITTING_TYPE = "elbow" as const;
+export const ELBOW_FITTING_TYPE = "elbow" as const;
 const BODY_FITTINGS: ReadonlySet<RunFitting["fittingType"]> = new Set([ELBOW_FITTING_TYPE, "offset", "cap"]);
 const TAP_FITTING_TYPE = "tap" as const;
 const TAKEOFFS: ReadonlySet<RunFitting["fittingType"]> = new Set([TAP_FITTING_TYPE, "tee", "wye"]);

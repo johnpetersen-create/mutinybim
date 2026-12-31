@@ -5,6 +5,7 @@ import { leastSlopeFor, pipeSegmentIssues } from "../routing/pipe/run-checks";
 import { sizeWidth } from "../routing/rules";
 import { runOuterSize } from "../routing/run-insulation";
 import { runLabel } from "../routing/run-label";
+import { ELBOW_FITTING_TYPE } from "../routing/stretch-commands";
 import type { RunPoint, RunSegment } from "../routing/types";
 import { draftElements } from "../store";
 import type { BimElement, ElementId, ModelState } from "../types";
@@ -177,7 +178,7 @@ function meetAtJoint(elements: Elements, a: RunSegment, b: RunSegment): boolean 
   // A bend drawn round its corner reaches into the leg it shares with the next fitting.
   const pastBend = (from: readonly ElementId[], to: readonly ElementId[]) => from.some((id) => {
     const bend = elements[id];
-    return bend?.kind === "run_fitting" && bend.fittingType === "elbow" && !!bend.family && bend.ports.every((p) => len3(sub3(bend.position, p.position)) < 1)
+    return bend?.kind === "run_fitting" && bend.fittingType === ELBOW_FITTING_TYPE && !!bend.family && bend.ports.every((p) => len3(sub3(bend.position, p.position)) < 1)
       && joinsOf(bend).some((leg) => fittingsBy(leg).some((f) => to.includes(f)));
   });
   return pastBend(na, nb) || pastBend(nb, na);
