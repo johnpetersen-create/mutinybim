@@ -155,7 +155,7 @@ export function hostedBranchFitTarget(elements: Elements, host: RunSegment, on: 
 function joinedWidthAxis(elements: Elements, seg: RunSegment): RunPoint | null {
   const given = riserWidthAxis(elements, seg) ?? openingWidthAxis(elements, seg, new Set());
   if (given || seg.domain !== AIR_RUN_DOMAIN || (seg.size.shape !== "rect" && seg.size.shape !== "oval")) return given;
-  // A nearly upright duct can still lean across the default riser width. Where nothing it joins sets its width,
+  // A nearly upright run can still lean across the default riser width. Where nothing it joins sets its width,
   // keep its faces square to travel just like any other slope. A true riser keeps the usual fallback.
   const delta = sub3(seg.end, seg.start);
   return isPlumbLeg(delta) || len3(delta) < 0.01 ? null : unit3(cross3(Z, delta));
