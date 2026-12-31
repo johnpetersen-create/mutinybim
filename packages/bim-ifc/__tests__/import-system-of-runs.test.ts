@@ -27,6 +27,7 @@ const HOT: Words = ["DHW 1", "Domestic Hot Water", "Domestic Hot Water"];
 /** In the hot water system by name and type, but classed as cold. */
 const MISCLASSED: Words = ["DHW 1", "Domestic Cold Water", "Domestic Hot Water"];
 const COLD: Words = ["DCW 1", "Domestic Cold Water", "Domestic Cold Water"];
+const RETURN: Words = ["DHW Return 1", "Domestic Hot Water Return", "Domestic Hot Water Return"];
 const NO_SYSTEM: Words = ["", null, null];
 const DIFFERENT_SYSTEM = "the file puts it in a different system from the run it joins";
 
@@ -60,10 +61,10 @@ function bend(t: IfcText, a: Words, b: Words, elbow: Words, y = 0, reversed = fa
   for (const [far, near] of [[p.ports[1], e.ports[0]], [q.ports[0], e.ports[1]]] as const) reversed ? join(t, far!, near!) : join(t, near!, far!);
   return { a: p, b: q, elbow: e };
 }
-/** Two hot pipes with a misclassed valve between them. */
-function valveOnHotPipes(): IfcText {
+/** Two hot pipes with a misclassed valve between them; or pipes and a valve with other words. */
+function valveOnHotPipes(pipes: Words = HOT, said: Words = MISCLASSED): IfcText {
   const t = start();
-  const a = pipe(t, "Pipe A", [0, 0, 3000], [3000, 0, 3000], HOT), v = valve(t, "Valve", 3000, 0, 3000, MISCLASSED), b = pipe(t, "Pipe B", [3100, 0, 3000], [6000, 0, 3000], HOT);
+  const a = pipe(t, "Pipe A", [0, 0, 3000], [3000, 0, 3000], pipes), v = valve(t, "Valve", 3000, 0, 3000, said), b = pipe(t, "Pipe B", [3100, 0, 3000], [6000, 0, 3000], pipes);
   join(t, a.ports[1]!, v.ports[0]!);
   join(t, v.ports[1]!, b.ports[0]!);
   return t;
@@ -171,6 +172,19 @@ describe("a piece Revit classes otherwise than the pipes of its system", () => {
     // Its connection points carry what its system does, so the pipes join it now.
     expect(landedOf(before(source)).joins).toEqual([]);
     expect(landedOf(source).joins).toEqual(["Pipe A > Valve", "Pipe B > Valve", "Valve > Pipe A", "Valve > Pipe B"]);
+  });
+
+  it.each([["Fire Protection Pre-Action", true], ["Fire Protection Pre-Action", false], ["Ventilation", true], ["Ventilation", false]])("moves a valve too when the pipes' system says no kind (%s; the file says its openings are for pipe: %s): it no longer says it carries cold water, and nothing else changes", (said, forPipe) => {
+    const made = read(valveOnHotPipes(["FP 1", said, said], ["FP 1", "Domestic Cold Water", said]).text());
+    const source: ImportSource = forPipe ? made : { ...made, products: made.products.map((p) => ({ ...p, ports: p.ports.map((opening) => ({ ...opening, domain: null })) })) };
+    const openings = (from: ImportSource) => {
+      const { records, report } = planIfcImport(from, { model: hostModel(), referenceId: "ref", sourceKey: "v1" });
+      const carried = records.flatMap((r) => (r.kind === "part_type" ? (r.definition.connectors ?? []).map((c) => c.systemKind) : []));
+      return { carried, unsaid: report.notes.filter((n) => n.includes("nothing in the file says what it connects to")).length };
+    };
+    expect([openings(before(source)), openings(source)]).toEqual([{ carried: ["domestic_cold_water", "domestic_cold_water"], unsaid: 0 }, forPipe ? { carried: ["other", "other"], unsaid: 0 } : { carried: [], unsaid: 1 }]);
+    // The pipes stay linked either way, so there is nothing for the valve to join.
+    expect([landedOf(before(source)), landedOf(source)]).toEqual([{ pieces: ["Valve"], joins: [] }, { pieces: ["Valve"], joins: [] }]);
   });
 
   it("moves a duct's fitting as it does a pipe's", () => {
@@ -418,9 +432,10 @@ describe("a model that holds an import made before", () => {
   const text = oneBend(HOT, HOT, MISCLASSED).text();
   const withValve = valveOnHotPipes().text();
 
-  /** A model with the import of `file` as it was made before, and its import record unless `record` is false. */
-  function olderOf(file: string, record: boolean): ModelState {
-    const source = before(readIfcFile(file, sha384(file), { sourceId: "ver-v1", label: "Sample shell", disciplines: ["architecture"] }));
+  /** A model with the import of `file` as it was made before, and its import record unless `record` is false. `kind`: what the hot water return's name was read as then. */
+  function olderOf(file: string, record: boolean, kind?: string): ModelState {
+    const made = before(readIfcFile(file, sha384(file), { sourceId: "ver-v1", label: "Sample shell", disciplines: ["architecture"] }));
+    const source: ImportSource = kind === undefined ? made : { ...made, groups: made.groups.map((g) => (g.objectType === RETURN[1] ? { ...g, stated: { classId: null, ...g.stated, systemKind: kind } } : g)) };
     return all(() => {
       const host = hostModel();
       const { records } = planIfcImport(source, { model: host, referenceId: "ref", sourceKey: "v1" });
@@ -461,6 +476,23 @@ describe("a model that holds an import made before", () => {
     const model = olderOf(text, true);
     expect(elementsOfKind(model.elements, "run_fitting")).toEqual([]);
     expect(textOfBytes(exportIfcOntoBase({ model, base: bytesOfText(text), ...(keepOriginal ? { keepOriginal } : {}) }).bytes)).toBe(text);
+  });
+
+  it.each([true, false])("a return that was read as hot water, with an elbow that comes in now, writes back byte for byte; without its record only with keepOriginal (import record: %s)", (record) => {
+    const file = oneBend(RETURN, RETURN, [RETURN[0], "Domestic Cold Water", RETURN[2]]).text();
+    const now = importInto(hostModel(), file).model;
+    expect(elementsOfKind(now.elements, "mep_system").map((s) => s.systemKind)).toEqual(["domestic_hot_water_return"]);
+    expect(elementsOfKind(now.elements, "run_fitting").map((e) => e.ports.filter((p) => p.link).length)).toEqual([2]);
+    const model = olderOf(file, record, "domestic_hot_water");
+    expect(elementsOfKind(model.elements, "mep_system").map((s) => s.systemKind)).toEqual(["domestic_hot_water"]);
+    expect(elementsOfKind(model.elements, "run_fitting")).toEqual([]);
+    const back = (keepOriginal: boolean) => exportIfcOntoBase({ model, base: bytesOfText(file), ...(keepOriginal ? { keepOriginal } : {}) });
+    if (!record) expect(() => back(false)).toThrow(expect.objectContaining({ message: expect.stringContaining("--keep-original"), objects: [expect.objectContaining({ object: expect.stringContaining('mep system "DHW Return 1"') })] }));
+    for (const keepOriginal of record ? [false, true] : [true]) {
+      const { bytes, report } = back(keepOriginal);
+      expect(textOfBytes(bytes)).toBe(file);
+      expect(report.warnings.join(" / ")).toContain(`${record ? "reads it otherwise" : "any edit to it isn't in the file"}: mep system "DHW Return 1"`);
+    }
   });
 
   it("writes a new import back to its file byte for byte", () => {
