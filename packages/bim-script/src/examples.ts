@@ -2213,9 +2213,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
     name: "feeder-schedule",
     title: "Feeder schedule",
-    builds: "Lists the two feeders using F225 and updates their shared description on Showcase E-101. Add a remarks column in Edit template to see the change.",
+    builds: "Lists the two feeders using F225 on Showcase E-101, reports the recorded ground role and updates their shared description. Add a remarks column in Edit template to see the change.",
     fixture: "showcase",
-    topics: ["edit feeder type", "feeder schedule", "save_catalog_entry", "electrical catalog", "remarks"],
+    topics: ["edit feeder type", "feeder schedule", "save_catalog_entry", "electrical catalog", "remarks", "ground role", "SSBJ", "EGC"],
   },
   {
     name: "electrical-room",
@@ -3115,6 +3115,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Civil site-plan colour and graphics controls",
     builds: "Two civil site plans of one parcel on sheet C-110: the standard overlay, and coloured parcel and setback lines with contours, fills, hatching and zone labels hidden (civil.setSitePlanGraphics switches and zoneStyles, category overrides for colour and line weight, and a coloured drafting line).",
     topics: ["civil", "site plan", "colour", "color", "line weight", "parcel colour", "contours", "fills", "hatching", "civil graphics", "coloured lines", "drafting colour", "civilSite", "categoryOverrides", "setSitePlanGraphics"],
+  },
+  {
+    name: "sprinkler-head-inlets",
+    title: "Sprinkler heads joined to a wet branch",
+    builds: "Places generic pendent, upright and sidewall heads from the library on a wet main, joins a branch to each inlet, then gives an older head with no port its inlet and joins that too. Generic shapes, no ratings. See Showcase FP-611.",
+    topics: ["sprinkler head", "generic sprinkler", "pendent", "upright", "sidewall", "missing connector", "sprinkler inlet", "FP-611"],
   },
   {
     name: "fp-minimum-demand",

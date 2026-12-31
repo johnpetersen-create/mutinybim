@@ -255,3 +255,8 @@ describe("a load typed in the preview grid", () => {
     expect(loadFromText(nec, "", 208, 3)).toEqual({ va: null, vaBasis: "", problem: null });
   });
 });
+
+it("uses the pasted phase symbol when the schedule default differs", () => {
+  const { rows } = readEquipmentSchedule(nec, "Pump 208V 3Ø 10A", { phases: 1 });
+  expect(rows[0]).toMatchObject({ phases: 3, va: 3603, problem: null });
+});

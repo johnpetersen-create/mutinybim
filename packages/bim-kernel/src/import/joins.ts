@@ -4,6 +4,7 @@ import { connectorDomainOf, sameSize } from "../routing/rules";
 import { endJoinsAcrossSystems } from "../routing/service-branch";
 import type { PortRef, RunDomain, RunFitting, RunPoint, RunSegment, RunSize } from "../routing/types";
 import type { BimElement, ElementId, Level, PartInstance, PartTypeElement } from "../types";
+import { lineFromShape } from "./round-tube";
 import { turnedFromEachOther } from "./run-lie";
 import type { ImportJoin, ImportPoint, ImportPort, ImportProduct, ImportSource } from "./types";
 
@@ -49,6 +50,20 @@ export interface JoinRunsInput {
 
 /** Two straight pieces joined end to end run straight on: within this of 180° apart. */
 const STRAIGHT_DEG = 0.5;
+/** The most a flexible run's end may lean, however sharply it turns next: as for a direction the file states there. */
+const MAX_LEAN_DEG = 30;
+
+/**
+ * How far a flexible run's end may lean from what it is joined to, when its line was read from its shape and the file
+ * gives no direction there. That line is kept as straight pieces, so its first piece points along the curve only
+ * roughly: off by no more than the line turns at its next joint. None for any other run.
+ */
+function leanDeg(seg: RunSegment, end: End, product: ImportProduct, port: ImportPort): number {
+  if (!seg.flex || port.direction || !lineFromShape(product)) return 0;
+  const line = [seg.start, ...seg.flex.path, seg.end];
+  const [at, next, after] = end === "start" ? line : line.reverse();
+  return at && next && after ? Math.min(MAX_LEAN_DEG, angleBetween(sub3(next, at), sub3(after, next))) : 0;
+}
 
 const CROWDED = "the file joins more than one thing to that end of the run";
 const NO_CONNECTOR = "one side is a part, and that connection point of it wasn't brought in";
@@ -237,9 +252,9 @@ function joinSegments(input: JoinRunsInput, aId: ElementId, aProduct: ImportProd
     // it agrees with the first centreline interval, never the end-to-end chord.
     if (!inside || !port.direction) return chord;
     const tangent = { x: -port.direction.x, y: -port.direction.y, z: -port.direction.z };
-    return angleBetween(chord, tangent) <= 30 ? tangent : chord;
+    return angleBetween(chord, tangent) <= MAX_LEAN_DEG ? tangent : chord;
   };
-  if (180 - angleBetween(away(a, aEnd, aPort), away(b, bEnd, far.port)) > STRAIGHT_DEG) return "the file joins them where they turn, with no fitting between them";
+  if (180 - angleBetween(away(a, aEnd, aPort), away(b, bEnd, far.port)) > STRAIGHT_DEG + Math.max(leanDeg(a, aEnd, aProduct, aPort), leanDeg(b, bEnd, far.product, far.port))) return "the file joins them where they turn, with no fitting between them";
   if (!sameSize(a.size, b.size)) return "the file joins them where they change size, with no fitting between them";
   if (turnedFromEachOther(a, b)) return "their sections are turned about their line from each other, with no fitting between them";
   input.replace({ ...a, links: { ...a.links, [aEnd]: { elementId: b.id, port: bEnd } } });

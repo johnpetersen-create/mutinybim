@@ -314,6 +314,35 @@ describe("bim-script linked architectural geometry & wall-face snapping", () => 
     expect(modelSliceSchema.shape.linkedSources.safeParse([{ ...stated, elements: [tooLong] }]).success).toBe(false);
   });
 
+  it("seats a family facing local +X on an IFC wall, preserves that choice on rehost and guards older peers", async () => {
+    installFirstPartyAddOns();
+    const script = defineScript({
+      kind: "layout", reads: { levels: true, linked: true, kinds: ["part", "part_type"] }, parameters: {},
+      run(ctx) {
+        const part = equipment.place(ctx, { type: "builtin:duplex-receptacle@1", level: "L1", height: units.mm(450),
+          at: { x: units.mm(3000), y: units.mm(4100) }, onLinkedWall: { globalId: "w-1", frontAxis: "+x", offset: units.mm(3) } });
+        const opts = { linkedModelId: "studio", globalId: "w-1", maxDistance: units.mm(5) };
+        const position = { x: 3000, y: 4103 };
+        const seat = { stationMm: 3000, side: 1, faceOffsetMm: 3 };
+        expect(ctx.model.get(part.id)).toMatchObject({ position, host: seat });
+        equipment.hostOnLinkedWall(ctx, part.id, opts);
+        expect(ctx.model.get(part.id)).toMatchObject({ position, rotationDeg: 90, host: { ...seat, frontAxis: "+x" } });
+        equipment.hostOnLinkedWall(ctx, part.id, { ...opts, frontAxis: "-x" });
+        expect(ctx.model.get(part.id)).toMatchObject({ position, rotationDeg: 270, host: { ...seat, frontAxis: "-x" } });
+        equipment.hostOnLinkedWall(ctx, part.id, { ...opts, frontAxis: "+y" });
+        expect(ctx.model.get(part.id)).toMatchObject({ position, rotationDeg: 0, host: seat });
+        expect(ctx.model.get(part.id)).not.toHaveProperty("host.frontAxis");
+      },
+    });
+    const source = { ...LINKED_SOURCES[0]!, linkId: "studio" };
+    const model = baseModel();
+    const slice = sliceModel(model, script.manifest.reads, [], [PARTS_LINKED_WALL_FACE_FEATURE, "parts:linked_wall_front"], {}, { linkedSources: [source] });
+    const out = await runScript(script, { slice: modelSliceSchema.parse(slice), values: {}, scriptHash: "front-axis" });
+    if (out.kind !== "edits") throw new Error("Expected a wall seat");
+    const old = withUpgradePolicy(f => f !== "parts:linked_wall_front", () => executeCommand(model, out.batches[0]!));
+    expect(old.ok ? "" : old.error.message).toContain("front axis");
+  });
+
   it("rehosts a batch on the named IFC instance, preserving marks, heights, IDs and finish side", async () => {
     installFirstPartyAddOns();
     const script = defineScript({

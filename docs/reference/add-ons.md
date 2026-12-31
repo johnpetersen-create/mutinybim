@@ -186,6 +186,7 @@ Fire protection and its two disciplines, fire alarm and fire suppression, each w
 
 | What it contributes | Items |
 | --- | --- |
+| Built-in part types | 3 |
 | Disciplines | 3 |
 | Form schedules | 1 |
 | Linked model categories in plans | 1 |

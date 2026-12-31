@@ -213,7 +213,8 @@ interface FreeText {
 function freeText(cells: readonly string[]): FreeText {
   const text = cells.map(plainNumbers).join("\t");
   const v = /(\d{3})\s*v\b/i.exec(text)?.[1];
-  const phase = /\b3\s*(ph|Ø|φ|phase)\b/i.test(text) ? 3 : /\b1\s*(ph|Ø|φ|phase)\b/i.test(text) ? 1 : undefined;
+  // Ø and φ are not word characters, so a trailing word boundary misses them before spaces or end of line.
+  const phase = /\b3\s*(?:-\s*)?(?:ph(?:ase)?|[Øφ])(?!\w)/i.test(text) ? 3 : /\b1\s*(?:-\s*)?(?:ph(?:ase)?|[Øφ])(?!\w)/i.test(text) ? 1 : undefined;
   return { loads: writtenLoads(text), ...(v ? { voltage: Number(v) } : {}), ...(phase ? { phase } : {}) };
 }
 
