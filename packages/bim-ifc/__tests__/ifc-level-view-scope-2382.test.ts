@@ -6,7 +6,7 @@
  *   coverings, storey and site), keeping exact whole-model GlobalIds and zero dangling STEP references.
  * - Exporting `{ kind: "view", viewId }` honours the view's own visibility rules (level, discipline, template,
  *   categoryOverrides, hiddenElementIds, crop box/section cut) and pairs walls with their cut openings.
- * - Refuses missing/empty levels, missing/non-model views (schedules), IFC4, and include4d before writing a byte.
+ * - Refuses missing/empty levels, missing/non-model views (schedules), and non-compliant IFC4 before writing a byte; supports include4d on level and view scopes with honest subset assignment counts.
  */
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
 import { asElementId, elementsOfKind, type ModelState, type ViewElement } from "@permitzip/bim-kernel";
@@ -108,7 +108,7 @@ describe("IFC level and view scopes (#2382)", () => {
     expect(Object.keys(hiddenReport.elementIdentities ?? {}).length).toBeLessThan(Object.keys(baselineReport.elementIdentities ?? {}).length);
   }, 180_000);
 
-  it("refuses missing levels, empty levels, missing views, schedule views, IFC4 and include4d cleanly", () => {
+  it("refuses missing levels, empty levels, missing views, schedule views, and non-compliant IFC4 cleanly, while supporting include4d on level scope", () => {
     expect(() => exportTo("ifc", { model, project, timeStamp: TIME_STAMP, scope: { kind: "level", levelId: asElementId("no-such-level") } }))
       .toThrow(ExportTargetError);
 
@@ -148,7 +148,14 @@ describe("IFC level and view scopes (#2382)", () => {
     }
     expect(() => exportTo("ifc", { model, project, timeStamp: TIME_STAMP, scope: { kind: "level", levelId: l1.id }, options: { schema: "IFC4" } }))
       .toThrow(/IFC4 architecture export stopped:.*No IFC4 file was written/);
-    expect(() => exportTo("ifc", { model, project, timeStamp: TIME_STAMP, scope: { kind: "level", levelId: l1.id }, options: { include4d: true } }))
-      .toThrow(/whole-model IFC4X3_ADD2 export only/);
+    const l1With4d = exportTo("ifc", { model, project, timeStamp: TIME_STAMP, scope: { kind: "level", levelId: l1.id }, options: { include4d: true } });
+    expect(danglingReferences(readStep(decode(l1With4d.bytes)))).toEqual([]);
+    expect(l1With4d.row.counts.workSchedules).toBeGreaterThanOrEqual(1);
+    expect(l1With4d.row.counts.tasks).toBeGreaterThan(0);
+    expect(l1With4d.row.counts.taskAssignments).toBeGreaterThan(0);
+    // Staged elements on other storeys are reported honestly as excluded from this file.
+    expect(l1With4d.row.warnings).toEqual(expect.arrayContaining([
+      expect.stringMatching(/assigned to a construction stage .* not a product in this file/),
+    ]));
   });
 });

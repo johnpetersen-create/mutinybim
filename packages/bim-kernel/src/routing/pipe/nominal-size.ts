@@ -1,7 +1,7 @@
 import { metricStockSizeText, type UnitSystem } from "../../display-units";
 import type { RunSize } from "../types";
 import { pipeMaterialRow } from "./material-rows";
-import { pipeSpec, type PipeProduct, type PipeProductSize } from "./specs";
+import { pipeSpec, specOfSize, type PipeProduct, type PipeProductSize } from "./specs";
 
 /**
  * Metric nominal size (DN, ISO 6708) for the inch nominal sizes below 4".
@@ -66,6 +66,22 @@ export function nominalPipeInches(label: string): number | null {
 }
 
 type PipeSize = Extract<RunSize, { shape: "pipe" }>;
+
+/** How far a size written in millimetres may be from the nominal or DN size it means: 2" is written 50, 50.8 and 51 mm. */
+const WRITTEN_SIZE_MM = 1;
+
+/**
+ * Whether a size written in millimetres means this pipe size: within 1 mm of its nominal or DN size, and no nearer to
+ * another size of the same product or of the DN table. Small sizes lie closer together than 1 mm: 6.35 mm is 1/4",
+ * though 1/8" is DN6, and 16 mm is 5/8" where a product has it, though 1/2" is DN15.
+ */
+export function writtenAsSize(mm: number, size: PipeSize): boolean {
+  const off = (nominalMm: number): number => Math.min(Math.abs(nominalMm - mm), Math.abs(nominalDn(nominalMm) - mm));
+  const own = off(size.nominalMm);
+  if (own > WRITTEN_SIZE_MM) return false;
+  const others = [...DN_BELOW_4_IN.map(([inches]) => inches * IN), ...(specOfSize(size)?.sizes ?? []).map((row) => row.nominalIn * IN)];
+  return others.every((other) => off(other) >= own - 1e-6);
+}
 
 /** Resolve both label parts against the exact material. A fallback for hydraulic
  * dimensions cannot supply a different product's size or dimension ratio. */

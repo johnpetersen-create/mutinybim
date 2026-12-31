@@ -279,3 +279,30 @@ export function revitNominalMm(values: readonly Property[]): number | null | und
   }
   return nominal;
 }
+
+const DIAMETER_MARKS = new RegExp(DIAMETER_SUFFIX.source.slice(0, -1), "gi");
+
+/**
+ * The sizes written on a run or a fitting, mm as written: its `Size` label, which on a fitting has a part for each opening (`15 mmø-15 mmø`), and
+ * a nominal diameter written as a length (`metres` reads one). What can't be read as a size is left out.
+ */
+export function writtenSizesMm<T extends Property>(values: readonly T[], metres: (value: T) => number | undefined): number[] {
+  const out: number[] = [];
+  for (const v of values) {
+    if (!SIZE_SET.test(v.set)) continue;
+    if (v.name === "Nominal Diameter") {
+      const m = metres(v);
+      if (m !== undefined && m > 0) out.push(m * 1000);
+    }
+    if (v.name !== "Size" || typeof v.value !== "string") continue;
+    // A dash parts two sizes only after a whole one: the dash in 1-1/2" doesn't.
+    for (const part of v.value.replace(DIAMETER_MARKS, "ø").split(/(?<=ø|mm|["″]|in\.?|DN\s*\d+)\s*-\s*/i)) {
+      const size = part.replace(/ø/g, "").trim();
+      const mm = /^(?:DN\s*(\d+)|(\d+(?:\.\d+)?)\s*mm)$/i.exec(size);
+      const inches = mm ? null : nominalPipeInches(size);
+      if (mm) out.push(Number(mm[1] ?? mm[2]));
+      else if (inches !== null) out.push(inches * 25.4);
+    }
+  }
+  return out;
+}

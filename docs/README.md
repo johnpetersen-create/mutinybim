@@ -45,6 +45,7 @@ your browser. The hosted app is at [app.mutinybim.com](https://app.mutinybim.com
 - [Release a data pack](PACK-SDK.md): scaffold, test, build, sign and publish with `mutiny pack`
 - [Conformance suite](CONFORMANCE.md): show a pack, a build or an IFC export behaves
 - [Charts](CHARTS.md): how a chart follows the model, and adding a source or an axis system
+- [Anonymised model facts](ANONYMISED-MODEL-FACTS.md): local-only anonymised model fact sheets, withheld categories, and fail-closed re-identification checks
 - [Performance](PERFORMANCE.md): the budgets and how they are measured
 
 ## The project

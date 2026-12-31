@@ -12,6 +12,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`schedule.setInstallStatus`](#schedulesetinstallstatus): Record elements installed or inspected on a day (status, on YYYY-MM-DD, by: who recorded it), through the normal edit spine: synced, merged, in history, one undo step per 500 elements.
 - [`schedule.installStatus`](#scheduleinstallstatus): Each element's recorded installed status (not_started, installed, inspected) with each step's day and recorder, as of on (YYYY-MM-DD) when given: a step recorded after that day doesn't count.
 - [`schedule.progress`](#scheduleprogress): Progress against the 4D plan on a day (on, YYYY-MM-DD; never the clock): per construction stage the plan's state and share of its span, elements installed and inspected by then, % by count and by the stage's measured quantity (the takeoff's measure rules; null with mixed measures, see quantities), the stage's hand-entered percent beside it with disagreement when more than disagreeOver points apart (default 10; exactly that agrees), late elements (due done, not installed) and those recorded after the day. stages omitted reads all, empty none; unknown ids are refused.
+- [`schedule.progressVsBaseline`](#scheduleprogressvsbaseline): Compare installed-status progress on a day (on, YYYY-MM-DD; never the clock) alongside stage-assignment and planned-date drift since a baseline stage snapshot (baseline: from schedule.stageAt at a saved revision, or schedule.stageNow / StageAtSnapshot).
 - [`schedule.installStatusFilter`](#scheduleinstallstatusfilter): The installed-status view filter on a day (on, YYYY-MM-DD; never the clock): the classes the editor colours the live model by, and printed views with a saved `installStatusFilter` hatch by in monochrome, in legend order (inspected, installed, late, not_started, unreadable), each with its element ids.
 - [`schedule.installStatusKeyBlock`](#scheduleinstallstatuskeyblock): A live key for the installed-status filter on a sheet: pass template and options to documents.placeCalcBlock.
 - [`schedule.progressBlock`](#scheduleprogressblock): A live installed-progress block for a sheet: pass template and options to documents.placeCalcBlock.
@@ -571,6 +572,43 @@ export default defineScript({
     const sheet = documents.sheet(ctx, { number: "G-989", name: "EXAMPLE INSTALLED PROGRESS (LIVE)" });
     documents.placeCalcBlock(ctx, sheet, block.template, { x: units.mm(19), y: units.mm(40) }, { title: `INSTALLED AGAINST PLAN ON ${on}`, options: block.options, textSize: units.mm(1.8) });
     ctx.label(`Recorded 2 walls installed; progress on ${on} placed live on G-989`);
+  },
+});
+```
+
+</details>
+
+## schedule.progressVsBaseline
+
+Compare installed-status progress on a day (on, YYYY-MM-DD; never the clock) alongside stage-assignment and planned-date drift since a baseline stage snapshot (baseline: from schedule.stageAt at a saved revision, or schedule.stageNow / StageAtSnapshot). Reuses schedule.progress and compareStageAt so each stage reports baselineCount vs currentCount, reassignedIn, reassignedOut (with deferredIncomplete, movedLater, wasLateUnderBaselineStage), newlyStaged, unstaged, deferredIncompleteCount (elements in the stage at baseline that are not installed by on and were moved to another stage), and plannedDatesShift. Preserves the 40-element assessment cap in notAssessed, fails closed on unread history, and warns when baseline equals current revision or coverage is partial. Read-only; needs reads: { all: true }.
+
+```ts
+progressVsBaseline(ctx: ScriptContext, spec: ProgressVsBaselineSpec): ProgressVsBaselineResult
+```
+
+Topics: progress, installed, 4d, baseline, stage history, reassigned, restaged, re-staged, deferred, late, schedule drift, saved version, stageAt, plan vs actual
+
+Search phrases: install progress baseline, stage history in progress, progress vs baseline, reassigned elements late work, deferred incomplete stage progress, 4d plan shift installed status, stage drift install progress
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, schedule } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: {
+    all: true,
+  },
+  parameters: {},
+  run(ctx) {
+    const baseline = schedule.stageNow(ctx, ["w-1"]);
+    const report = schedule.progressVsBaseline(ctx, { on: "2027-01-31", baseline });
+    ctx.report("Progress vs baseline", {
+      totals: report.progress.totals,
+      drift: report.stageHistory.totals,
+      warnings: report.stageHistory.warnings,
+    });
   },
 });
 ```

@@ -1,7 +1,7 @@
-import { displayContextOf, elementInCrop, elementValues, hostIdOf, hostVoidsOf, isLiveElement, isOpenToStructure, loadAnchorOf, phaseStandingOf, resolveViewProps, roomFloorPlacement, typicalOfGroup, view3dShownElements, visibleViewLevelElements, zoneBoundsOf, type BimElement, type ModelState, type PhaseStanding, type ViewElement, type ViewType } from "@permitzip/bim-kernel";
+import { displayContextOf, elementInCrop, elementValues, hostIdOf, hostVoidsOf, isLiveElement, isOpenToStructure, loadAnchorOf, phaseStandingOf, resolveViewProps, roomFloorPlacement, stageMembersOf, typicalOfGroup, view3dShownElements, visibleViewLevelElements, zoneBoundsOf, type BimElement, type ModelState, type PhaseStanding, type ViewElement, type ViewType } from "@permitzip/bim-kernel";
 import { ExportTargetError, exportRecordEvidenceIds, registerBuiltinExportTarget, registerBuiltinImportSource, type ExportApproximation, type ExportScope, type ExportTargetDef, type ExportTargetInput, type ExportTargetOutput, type ImportSourceDef } from "@permitzip/bim-kernel/formats";
 import { IFC4_ARCHITECTURE_SCHEMA, Ifc4ArchitectureRefusal } from "./schema-ifc4-architecture";
-import { IFC_SCHEMA, exportIfc4Architecture, IfcSelectionIdentityError, IfcSelectionShapeError, exportIfc, reportIfc, exportIfcSelection, ifcSelectionIdentityClash, partitionLevels, skippedKinds, type IfcExportReport } from "./export";
+import { IFC_SCHEMA, exportIfc4Architecture, IfcSelectionIdentityError, IfcSelectionShapeError, exportIfc, reportIfc, reportIfc4Architecture, exportIfcSelection, ifcSelectionIdentityClash, partitionLevels, skippedKinds, type IfcExportReport } from "./export";
 import type { IfcWorkScheduleReport } from "./work-schedule";
 import { readIfcSource } from "./import";
 import { BCF_EXPORT_TARGET } from "./bcf";
@@ -226,7 +226,7 @@ function scopeLabel(model: ModelState, scope: ExportScope): string {
  * that level (including unsupported kinds so the IFC4 gate refuses them rather than dropping
  * them), and the systems, part types and connections referenced by those elements.
  */
-function ifc4LevelModel(model: ModelState, levelId: string): ModelState {
+function ifc4LevelModel(model: ModelState, levelId: string, include4d = false): ModelState {
   const level = model.elements[levelId];
   if (!isLiveElement(level) || level.kind !== "level" || !Number.isFinite(level.elevationMm)) {
     throw new ExportTargetError(`Level "${levelId}" was not found in the model. Nothing was written.`);
@@ -273,7 +273,7 @@ function ifc4LevelModel(model: ModelState, levelId: string): ModelState {
   const wallIds = new Set<string>();
   for (const el of elementValues(model.elements)) {
     if (!isLiveElement(el)) continue;
-    if (el.kind === "organization") {
+    if (el.kind === "organization" || (include4d && el.kind === "construction_stage")) {
       kept[el.id] = el;
       continue;
     }
@@ -302,6 +302,7 @@ function ifc4LevelModel(model: ModelState, levelId: string): ModelState {
 }
 
 type IfcWriteResult = ReturnType<typeof exportIfc> | ReturnType<typeof exportIfc4Architecture>;
+type IfcReportResult = ReturnType<typeof reportIfc> | ReturnType<typeof reportIfc4Architecture>;
 
 /** Runs the writer for one target input, refusing in the target's words; `write` and `report` share it, so they can't disagree. */
 function writeForTarget(input: ExportTargetInput, reportOnly = false) {
@@ -309,17 +310,15 @@ function writeForTarget(input: ExportTargetInput, reportOnly = false) {
   if (schema !== undefined && schema !== IFC4_ARCHITECTURE_SCHEMA && schema !== IFC_SCHEMA) {
     throw new ExportTargetError("IFC schema must be IFC4 or IFC4X3_ADD2.");
   }
+  const include4d = input.options?.include4d === true;
   if (schema === IFC4_ARCHITECTURE_SCHEMA) {
-    if (input.options?.include4d === true) {
-      throw new ExportTargetError("The construction stages (include4d) are written in a whole-model IFC4X3_ADD2 export only. Nothing was written.");
-    }
     if (input.scope.kind !== "model" && input.scope.kind !== "level") {
       throw new ExportTargetError("IFC4 requires the whole model or one level. Nothing was written.");
     }
   }
   const records = schema === IFC4_ARCHITECTURE_SCHEMA ? undefined : selectedRecords(input);
   const targetModel = schema === IFC4_ARCHITECTURE_SCHEMA && input.scope.kind === "level"
-    ? ifc4LevelModel(input.model, input.scope.levelId)
+    ? ifc4LevelModel(input.model, input.scope.levelId, include4d)
     : input.model;
   const opts = {
     model: targetModel,
@@ -329,16 +328,13 @@ function writeForTarget(input: ExportTargetInput, reportOnly = false) {
     ...(input.author !== undefined ? { author: input.author } : {}),
     ...(input.organization !== undefined ? { organization: input.organization } : {}),
     ...(input.options?.recordEvidenceIds !== undefined ? { recordEvidenceIds: exportRecordEvidenceIds(input.options.recordEvidenceIds) } : {}),
-    ...(input.options?.include4d === true ? { include4d: true } : {}),
+    ...(include4d ? { include4d: true } : {}),
   };
-  if (input.options?.include4d === true && records) {
-    throw new ExportTargetError("The construction stages (include4d) are written in a whole-model IFC4X3_ADD2 export only. Nothing was written.");
-  }
   const strictSelection = input.scope.kind === "elements";
-  let result: IfcWriteResult | ReturnType<typeof reportIfc>;
+  let result: IfcWriteResult | IfcReportResult;
   try {
     result = schema === IFC4_ARCHITECTURE_SCHEMA
-      ? exportIfc4Architecture(opts)
+      ? (reportOnly ? reportIfc4Architecture(opts) : exportIfc4Architecture(opts))
       : records ? exportIfcSelection(opts, records, { strictShapes: strictSelection })
       : reportOnly ? reportIfc(opts)
       : exportIfc(opts);
@@ -365,12 +361,30 @@ function writeForTarget(input: ExportTargetInput, reportOnly = false) {
   const summary = records
     ? `${plural(chosen, "chosen product")}${coverings > 0 ? ` and ${plural(coverings, "covering")} they carry` : ""}${pieces > 0 ? `${coverings > 0 ? "," : ""} and ${plural(pieces, "piece")} they are made of` : ""}${scopeLabel(input.model, input.scope)} on ${plural(c.storeys, "storey")}, with the site`
     : `${c.elements} elements${scopeLabel(input.model, input.scope)} on ${c.storeys} storeys, ${c.spaces} spaces, ${c.zones} zones and ${c.systems} systems`;
-  const ws = "workSchedule" in result.report ? result.report.workSchedule : undefined;
+  let report: IfcExportReport<typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SCHEMA> = result.report;
+  let ws = report.workSchedule;
+  // For level-scoped IFC4 exports, `targetModel` was narrowed to one storey before calling `writeWorkSchedule`.
+  // Count any staged elements from the full model that were outside that storey so `membersNotInFile` is honest.
+  if (ws && ws.stages > 0 && targetModel !== input.model) {
+    const fullMembers = stageMembersOf(input.model.elements);
+    let outsideScope = 0;
+    for (const [stageId, ids] of fullMembers.byStage) {
+      if (!Object.hasOwn(report.globalIds, stageId)) continue;
+      for (const id of ids) {
+        if (input.model.elements[id] !== undefined && targetModel.elements[id] === undefined) outsideScope++;
+      }
+    }
+    if (outsideScope > 0) {
+      ws = { ...ws, membersNotInFile: ws.membersNotInFile + outsideScope };
+      report = { ...report, workSchedule: ws };
+    }
+  }
   const fourD = ws ? workScheduleWords(ws) : null;
-  const warnings = fourD ? [...result.report.warnings, ...fourD.warnings] : result.report.warnings;
+  const warnings = fourD ? [...report.warnings, ...fourD.warnings] : report.warnings;
   return {
-    result,
-    skipped: skippedKinds(result.report.skipped),
+    bytes: "bytes" in result && ArrayBuffer.isView(result.bytes) ? new Uint8Array(result.bytes.buffer, result.bytes.byteOffset, result.bytes.byteLength) : undefined,
+    report,
+    skipped: skippedKinds(report.skipped),
     summary: `${summary}${fourD ? `; ${fourD.summary}` : ""}${warnings.length > 0 ? `; ${warnings.length} things to look at` : ""}`,
     warnings,
     counts: {
@@ -409,28 +423,27 @@ export const IFC_EXPORT_TARGET: ExportTargetDef<IfcTargetOutput> = {
       : `IFC can't write "${clash.elementId}": the whole IFC export could not assign it a GlobalId. Check the whole export report. Nothing was written.`);
   },
   write: (input) => {
-    const { result, summary, skipped, warnings, counts } = writeForTarget(input);
-    if (!("bytes" in result)) throw new ExportTargetError("The IFC writer returned no download.");
+    const { bytes, report, summary, skipped, warnings, counts } = writeForTarget(input);
+    if (!bytes) throw new ExportTargetError("The IFC writer returned no download.");
     return {
-      bytes: result.bytes,
+      bytes,
       fileName: defaultIfcFileName(input),
       summary,
       warnings,
       counts,
-      byEntity: { ...result.report.byEntity },
+      byEntity: { ...report.byEntity },
       skipped,
-      schema: result.report.schema,
-      ...(result.report.notes ? { notes: result.report.notes } : {}),
-      coverage: result.report.coverage,
-      approximated: exportApproximations(result.report),
-      report: result.report,
-      ...(result.report.recordEvidence ? { recordEvidence: result.report.recordEvidence } : {}),
+      schema: report.schema,
+      ...(report.notes ? { notes: report.notes } : {}),
+      coverage: report.coverage,
+      approximated: exportApproximations(report),
+      report,
+      ...(report.recordEvidence ? { recordEvidence: report.recordEvidence } : {}),
     };
   },
   // Use the finished graph directly when the requested schema and scope support it.
   report: (input) => {
-    const { result, summary, skipped, warnings, counts } = writeForTarget(input, true);
-    const r = result.report;
+    const { report: r, summary, skipped, warnings, counts } = writeForTarget(input, true);
     return {
       summary,
       warnings,

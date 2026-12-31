@@ -3594,6 +3594,14 @@ export class ModelViewer3D {
           applyAtmosphere: (atm) => {
             if (atm) this.setAtmosphere(atmosphereStateFromView(atm));
           },
+          getVisualStyle: () => this.visualStyle,
+          applyVisualStyle: (style) => {
+            if (style) this.setVisualStyle(style);
+          },
+          getCropBox: () => this.getCropBoxState(),
+          applyCropBox: (box, cropOpts) => {
+            this.setCropBox(box, cropOpts ?? { crop: Boolean(box), show: false });
+          },
           renderFrame: () => {
             const cam = this.camera();
             const sz = this.renderer.getSize(new THREE.Vector2());
@@ -6519,6 +6527,15 @@ export class ModelViewer3D {
     }
     this.cropCaps.update(this.cropBoxPlanes);
     this.renderDirty = true;
+  }
+
+  /** Read the current 3D crop box and its crop/outline visibility switches (for clean preview/export restore). */
+  getCropBoxState(): { readonly box: CropBox3d | null; readonly crop: boolean; readonly show: boolean } {
+    return {
+      box: this.cropBox,
+      crop: this.cropOn,
+      show: this.cropOutline.object.visible,
+    };
   }
 
   /**

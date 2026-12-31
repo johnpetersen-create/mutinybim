@@ -1,4 +1,4 @@
-import { geometryAt, MESH_FILE_LIMITS, MESH_GEOMETRY, OUTLINE_WITH_HOLES, faceTriangles, polygonAreaAndCentroid, sweptDiskArcs, sweptDiskBends, sweptDiskBoundsMm, symmetricISectionOutline, validSweptDiskRadii, type ImportExtrusion, type ImportIndexedMesh, type ImportMesh, type ImportPoint, type ImportSweptDisk, type SweptDiskArc } from "@permitzip/bim-kernel";
+import { geometryAt, MESH_FILE_LIMITS, MESH_GEOMETRY, OUTLINE_WITH_HOLES, faceTriangles, polygonAreaAndCentroid, sweptDiskArcs, sweptDiskBends, sweptDiskBoundsMm, symmetricISectionOutline, validSweptDiskRadii, type ImportExtrusion, type ImportIndexedMesh, type ImportMesh, type ImportPoint, type ImportRoundArc, type ImportSweptDisk, type SweptDiskArc } from "@permitzip/bim-kernel";
 import type { ReadEntity, StepFile, StepToken } from "../read";
 import { indexedLinePath, indexedRun } from "./indexed-path";
 import { IndexedFaces } from "./indexed-faces";
@@ -218,6 +218,9 @@ function diskScale({ x, y, z }: Frame): number | null {
   if (!(xx > 0 && Number.isFinite(xx)) || ![dot(y, y) - xx, dot(z, z) - xx, dot(x, y), dot(y, z), dot(z, x)].every((n) => Math.abs(n) <= tolerance)) return null;
   return Math.sqrt(xx);
 }
+
+/** How far a swept section's middle may lie off its path, mm: writers leave rounding there. */
+const ON_PATH_MM = 0.01;
 
 interface RectangleProfile {
   readonly x: number;
@@ -669,6 +672,80 @@ export class GeometryReader {
     return profile?.type === "IFCCIRCLEPROFILEDEF" && profile.args.length === 4
       && (profile.args[2]?.kind === "null" || this.readsAxisPlacement(profile.args[2], 2))
       && this.positive(profile.args[3]);
+  }
+
+  /**
+   * The body as one round section swept along one arc of a circle (IfcSurfaceCurveSweptAreaSolid), drawn directly or
+   * through maps that keep it round, in world mm. Null: it is anything else, or part of it couldn't be read. A second
+   * item, or a path of more than one piece, could have a branch, so isn't one.
+   */
+  readRoundArc(t: StepToken | undefined, frame: Frame): ImportRoundArc | null {
+    let items = this.bodyItems(t);
+    let placed: Frame = frame;
+    for (let depth = 0; depth <= 8; depth++) {
+      const solid = items.length === 1 ? this.entity(items[0]) : null;
+      const scale = diskScale(placed);
+      if (!solid || !scale) return null;
+      if (solid.type !== "IFCMAPPEDITEM") return this.sweptRoundArc(solid, placed, scale);
+      const mapped = this.mappedBody(solid, placed);
+      if (!mapped) return null;
+      ({ items, frame: placed } = mapped);
+    }
+    return null;
+  }
+
+  private sweptRoundArc(solid: ReadEntity, frame: Frame, scale: number): ImportRoundArc | null {
+    if (solid.type !== "IFCSURFACECURVESWEPTAREASOLID") return null;
+    const own = solid.args[1]?.kind !== "null";
+    if (own && !this.readsAxisPlacement(solid.args[1], 3)) return null;
+    const profile = this.entity(solid.args[0]);
+    const hollow = profile?.type === "IFCCIRCLEHOLLOWPROFILEDEF";
+    if ((!hollow && profile?.type !== "IFCCIRCLEPROFILEDEF") || profile.args[0]?.kind !== "enum" || profile.args[0].value !== "AREA") return null;
+    const radius = diskNumber(profile.args[3]);
+    const wall = hollow ? diskNumber(profile.args[4]) : null;
+    if (radius === null || !(radius > 0) || (hollow && !(wall !== null && wall > 0 && wall < radius))) return null;
+    const mm = this.scale * scale;
+    // The section sits on the path: one set to the side would sweep a different arc.
+    if (profile.args[2]?.kind !== "null") {
+      if (!this.readsAxisPlacement(profile.args[2], 2)) return null;
+      const { o } = this.axis2(profile.args[2]);
+      if (Math.hypot(o.x, o.y) * scale > ON_PATH_MM + 1e-9) return null;
+    }
+    const path = this.entity(solid.args[2]);
+    if (path?.type !== "IFCTRIMMEDCURVE" || this.entity(path.args[0])?.type !== "IFCCIRCLE") return null;
+    // Read about the body's own origin and placed after: far from the world's, two near points lose their direction.
+    const turned = { ...frame, o: { x: 0, y: 0, z: 0 } };
+    const curve = this.readCurve3d(solid.args[2], own ? compose(turned, this.axis2(solid.args[1])) : turned, 0);
+    const sweepRad = curve?.arcs?.[0]?.sweepRad;
+    if (!curve || curve.closed || sweepRad === undefined || !this.sweepsWhole(solid.args[3], solid.args[4], sweepRad)) return null;
+    const { points } = curve;
+    const [p0, p1, p2] = points;
+    const [q2, q1, q0] = points.slice(-3);
+    if (!p0 || !p1 || !p2 || !q0 || !q1 || !q2) return null;
+    // The stations lie at equal steps along the circle, so two chords give its direction at an end exactly.
+    const step = sweepRad / (points.length - 1);
+    const leaving = (a: ImportPoint, b: ImportPoint, c: ImportPoint) => norm(add(mul(add(b, mul(a, -1)), -Math.sin(1.5 * step)), mul(add(c, mul(b, -1)), Math.sin(0.5 * step))));
+    return {
+      ends: [{ at: add(frame.o, p0), out: leaving(p0, p1, p2) }, { at: add(frame.o, q0), out: leaving(q0, q1, q2) }],
+      sweepDeg: (sweepRad * 180) / Math.PI,
+      bendRadiusMm: diskGap(p0, p1) / (2 * Math.sin(step / 2)),
+      radiusMm: radius * mm,
+    };
+  }
+
+  /**
+   * Whether a sweep's own trims leave the whole path: absent, or from 0 to the path's own length as a parameter,
+   * written plainly or named as one (IFC4.3 lets a trim be a length too: that isn't read). To 0.00001 radians, which
+   * takes 1.5708 for a quarter turn: 0.01 mm on a bend of 1 m.
+   */
+  private sweepsWhole(from: StepToken | undefined, to: StepToken | undefined, sweepRad: number): boolean {
+    const scale = this.angleScale();
+    const at = (t: StepToken | undefined, whole: number): boolean => {
+      if (!t || t.kind === "null") return true;
+      const n = diskNumber(t.kind === "typed" && t.type === "IFCPARAMETERVALUE" ? t.value : t);
+      return n !== null && scale !== null && Math.abs(n * scale - whole) <= 1e-5;
+    };
+    return at(from, 0) && at(to, sweepRad);
   }
 
   private extrusionProfile(t: StepToken | undefined): ReadEntity | null {

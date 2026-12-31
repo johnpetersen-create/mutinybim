@@ -6476,6 +6476,46 @@ export default defineScript({ kind: "layout", reads: { all: true }, parameters: 
     expect(summary.preservedClassicCount).toBeGreaterThanOrEqual(1);
   }, 120_000);
 
+  it("presentation-reveal-alternatives generates Drawing-to-Building and Design-Alternatives storyboards on Showcase without modifying native building elements (#4525)", async () => {
+    const start = freshShowcase();
+    const buildingKinds = new Set(["wall", "slab", "column", "beam", "roof", "room", "space", "opening", "part"]);
+    const snapshotBuilding = (m: ModelState) =>
+      Object.values(m.elements)
+        .filter((e) => buildingKinds.has(e.kind))
+        .sort((a, b) => a.id.localeCompare(b.id));
+    const buildingBefore = snapshotBuilding(start);
+    const { model, report } = await runExample(KIT_EXAMPLE_SOURCES["presentation-reveal-alternatives"] ?? "", {
+      repoRoot: REPO_ROOT,
+      start,
+    });
+    expect(snapshotBuilding(model)).toEqual(buildingBefore);
+
+    const revealView = model.elements["view-3d-template-drawing-to-building"];
+    const altView = model.elements["view-3d-template-design-alternatives"];
+    expect(revealView?.kind).toBe("view");
+    expect(altView?.kind).toBe("view");
+    const revealFly = field<{ flythrough?: { presentationTheme?: { preset?: string }; shots?: { visualStyle?: string; finishReveal?: number; cropBox3d?: unknown }[] } }>(revealView, "props")?.flythrough;
+    const altFly = field<{ flythrough?: { presentationTheme?: { preset?: string }; shots?: { stateBadge?: { role?: string; stateRef?: string } }[] } }>(altView, "props")?.flythrough;
+    expect(revealFly?.presentationTheme?.preset).toBe("blueprint_minimal");
+    expect(revealFly?.shots).toHaveLength(4);
+    expect(revealFly?.shots?.[0]?.visualStyle).toBe("hidden_line");
+    expect(revealFly?.shots?.[0]?.cropBox3d).toBeDefined();
+    expect(revealFly?.shots?.[3]?.visualStyle).toBe("realistic");
+    expect(revealFly?.shots?.[3]?.finishReveal).toBe(1);
+    expect(altFly?.presentationTheme?.preset).toBe("editorial_light");
+    expect(altFly?.shots?.length).toBeGreaterThanOrEqual(2);
+    expect(altFly?.shots?.[0]?.stateBadge).toMatchObject({ role: "before", stateRef: "Main · Rev 12" });
+    expect(altFly?.shots?.[1]?.stateBadge).toMatchObject({ role: "after", stateRef: "option-home-office · Rev 15" });
+
+    const summary = report?.find((r) => r.label === "Presentation reveal & alternatives")?.value as {
+      drawingToBuilding: { id: string; cutMode: string };
+      designAlternatives: { id: string; comparisonSummary: { matchedViewpoints: number } };
+    };
+    expect(summary.drawingToBuilding).toMatchObject({ id: "view-3d-template-drawing-to-building", cutMode: "plan" });
+    expect(summary.designAlternatives.id).toBe("view-3d-template-design-alternatives");
+    expect(summary.designAlternatives.comparisonSummary.matchedViewpoints).toBeGreaterThanOrEqual(1);
+  }, 120_000);
+
   it("edit-room renames and swaps room numbers in place while preserving room IDs and room tags (#4526)", async () => {
     const { model, report } = await run("edit-room");
     const rooms = ofKind(model, "room");

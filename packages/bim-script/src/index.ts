@@ -378,6 +378,7 @@ export type { CommissioningApplies, CommissioningChecklist, CommissioningCheckli
 export type { CreateSafetyZoneSpec, CreatedSafetyZone, MarkSafetyZoneSpec, SafetyZone, SafetyZoneCircleSpec, SafetyZoneFallHazardsSpec, SafetyZonePeriod, SafetyZoneSeries, SafetyZoneSeriesSpec, SafetyZoneSet, SafetyZonesSpec } from "./kit-site-zones";
 export { INSTALL_STATUS_HATCHES } from "./kit-install-status";
 export type { InstallFilterClass, InstallFilterGroup, InstallProgress, InstallProgressProblem, InstallStatusFilter, InstallStatusHatchSpec, InstallStatusViewMode, InstallQuantity, InstallStatus, InstallStatusRead, InstallStatusRow, ProgressBlock, ScheduleProgressOptions, SetInstallStatusSpec, StageInstallProgress, ViewInstallStatusFilter } from "./kit-install-status";
+export type { InstallProgressStageHistory, ProgressVsBaselineResult, ProgressVsBaselineSpec, RemovedBaselineStageHistory, StageAtSnapshot, StageBaselineRef, StageHistoryTotals, StageNewlyStagedItem, StagePlannedDatesShift, StageProgressHistory, StageReassignedInItem, StageReassignedOutItem, StageUnstagedItem } from "./kit-progress-baseline";
 export type { EarnedValueOptions, EarnedValueReport, EarnedValueTotals, StageEarnedValue } from "./kit-cost";
 export type {
   DesignValueMetricsExportSpec,
@@ -403,6 +404,29 @@ export type {
   SignedMetricsVerifyInput,
 } from "./kit-metrics-package";
 export type { InstallCheckpointProblem, InstallCheckpointStatus, InstallOrderEdge, InstallOrderEdgeReason, InstallPartLine, InstallSequence, InstallSequenceAmbiguity, InstallSequenceInput, InstallSequenceProposal, InstallSequenceSpec, InstallSheetResult, InstallSheetSpec, InstallStep, InstallStepCheckpoint, InstallStepCheckpointInput, InstallStepInput, InstallUnreadable, ProposeInstallSequenceInput, ProposeInstallSequenceSpec, ProposedInstallStep, ProposedInstallStepRole } from "./kit-install-sheet";
+export {
+  ANONYMISED_AREA_BANDS,
+  ANONYMISED_BUILDING_TYPES,
+  ANONYMISED_COUNT_BANDS,
+  ANONYMISED_EUI_BANDS,
+  ANONYMISED_FACTS_SCHEMA,
+  ANONYMISED_REGIONS,
+  ANONYMISED_STOREY_BANDS,
+  ANONYMISED_WITHHELD_CATEGORIES,
+  type AnonymisedAreaBand,
+  type AnonymisedBuildingType,
+  type AnonymisedBuildingTypeOutput,
+  type AnonymisedCountBand,
+  type AnonymisedEuiBand,
+  type AnonymisedFactsOptions,
+  type AnonymisedFactsPayload,
+  type AnonymisedFactsReport,
+  type AnonymisedFactsWithheldEntry,
+  type AnonymisedFindingsSummary,
+  type AnonymisedRegion,
+  type AnonymisedReidentificationRisk,
+  type AnonymisedStoreyBand,
+} from "./kit-anonymised-facts";
 export * from "./kit-electrical";
 export * from "./kit-fire-alarm";
 export * from "./kit-plumbing";
@@ -560,6 +584,19 @@ export type {
   RcBeamStirrupsSpec,
   RcBeamTensionBarsSpec,
 } from "./kit-rc-beam";
+export type {
+  NdsTimberColumnBearingAdvisory,
+  NdsTimberColumnBlockResult,
+  NdsTimberColumnBlockSpec,
+  NdsTimberColumnCheckResult,
+  NdsTimberColumnCheckSpec,
+  NdsTimberColumnDesignBasis,
+  NdsTimberColumnGoverningAxis,
+  NdsTimberColumnMemberType,
+  NdsTimberColumnPresetId,
+  NdsTimberColumnResult,
+  NdsTimberColumnStatus,
+} from "./kit-nds-timber-column";
 
 // Every ctx-first namespace function says so when a script leaves ctx out (kit-ctx.ts).
 guardKitNamespaces();

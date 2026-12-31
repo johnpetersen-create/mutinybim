@@ -3,8 +3,10 @@ import {
   FLYTHROUGH_THEME_PRESETS,
   createFlythroughSampler,
   flythroughSchema,
+  type CropBox3d,
   type Flythrough,
   type FlythroughPresentationTheme,
+  type VisualStyle,
 } from "@permitzip/bim-kernel";
 import {
   computeFlythroughOverlayLayout,
@@ -163,6 +165,115 @@ describe("flythrough storyboard overlay", () => {
       expect(b.texts).toEqual(a.texts);
       expect(b.fills).toEqual(a.fills);
     }
+  });
+
+  it("paints stateBadge and finishReveal badges strictly inside safe margins at landscape and portrait sizes", () => {
+    const sizes: readonly [number, number][] = [
+      [1920, 1080],
+      [1440, 900],
+      [720, 1280],
+    ];
+    const theme: FlythroughPresentationTheme = { preset: "editorial_dark", safeMarginRatio: 0.07 };
+    const cmpBoard: Flythrough = flythroughSchema.parse({
+      fps: 24,
+      presentationTheme: theme,
+      shots: [
+        {
+          timeSec: 0,
+          eyeMm: { x: 0, y: -12000, z: 5000 },
+          targetMm: { x: 0, y: 0, z: 1600 },
+          holdSec: 2,
+          caption: "Before — Open Living (Main · Rev 12)",
+          stateBadge: { role: "before", label: "Open Living", stateRef: "Main · Rev 12", revision: 12, viewpointId: "vp-1" },
+        },
+        {
+          timeSec: 0.5,
+          eyeMm: { x: 0, y: -12000, z: 5000 },
+          targetMm: { x: 0, y: 0, z: 1600 },
+          holdSec: 2,
+          caption: "After — Home Office (option-office · Rev 15)",
+          stateBadge: { role: "after", label: "Home Office", stateRef: "option-office · Rev 15", revision: 15, viewpointId: "vp-1" },
+        },
+      ],
+    });
+    const sampler = createFlythroughSampler(cmpBoard);
+    for (const [w, h] of sizes) {
+      const layout = computeFlythroughOverlayLayout(w, h, theme);
+      const beforeRec = recordingContext();
+      drawFlythroughOverlay(beforeRec.ctx, sampler.sample(1.0), w, h, { theme });
+      expect(beforeRec.texts).toContain("BEFORE");
+      expect(beforeRec.texts.some((t) => t.includes("Open Living"))).toBe(true);
+      const badgeRect = beforeRec.fills[0]!.rect;
+      expect(badgeRect[0]).toBeGreaterThanOrEqual(layout.safeRect.x);
+      expect(badgeRect[0] + badgeRect[2]).toBeLessThanOrEqual(layout.safeRect.x + layout.safeRect.width);
+      expect(badgeRect[1]).toBeGreaterThanOrEqual(layout.safeRect.y);
+
+      const afterRec = recordingContext();
+      drawFlythroughOverlay(afterRec.ctx, sampler.sample(3.5), w, h, { theme });
+      expect(afterRec.texts).toContain("AFTER");
+      expect(afterRec.texts.some((t) => t.includes("Home Office"))).toBe(true);
+
+      // Finish reveal stage pill
+      const revealRec = recordingContext();
+      drawFlythroughOverlay(
+        revealRec.ctx,
+        { timeSec: 1, shotIndex: 0, pose: sampler.sample(1).pose, finishReveal: 0.4, visualStyle: "shaded_edges" },
+        w,
+        h,
+        { theme },
+      );
+      expect(revealRec.texts).toContain("3D GEOMETRY");
+      expect(revealRec.texts).toContain("Finish 40%");
+    }
+  });
+
+  it("drives host applyVisualStyle and applyCropBox during reveal recording and restores original state", async () => {
+    const cutBox: CropBox3d = { center: { x: 5000, y: 4000, z: 600 }, halfSize: { x: 5500, y: 4500, z: 800 }, rotationDeg: 0 };
+    const fullBox: CropBox3d = { center: { x: 5000, y: 4000, z: 1600 }, halfSize: { x: 5500, y: 4500, z: 2100 }, rotationDeg: 0 };
+    const revealBoard: Flythrough = flythroughSchema.parse({
+      fps: 10,
+      shots: [
+        { timeSec: 0, eyeMm: { x: 5000, y: 3500, z: 18000 }, targetMm: { x: 5000, y: 4000, z: 0 }, visualStyle: "hidden_line", cropBox3d: cutBox, finishReveal: 0 },
+        { timeSec: 0.2, eyeMm: { x: -8000, y: -8000, z: 8000 }, targetMm: { x: 5000, y: 4000, z: 1500 }, visualStyle: "shaded_edges", cropBox3d: fullBox, finishReveal: 0.5 },
+        { timeSec: 0.4, eyeMm: { x: -6000, y: -10000, z: 3000 }, targetMm: { x: 5000, y: 4000, z: 1500 }, visualStyle: "realistic", finishReveal: 1 },
+      ],
+    });
+    const appliedStyles: (VisualStyle | undefined)[] = [];
+    const appliedBoxes: (CropBox3d | null)[] = [];
+    let currentStyle: VisualStyle = "shaded";
+    const origCrop = { box: null as CropBox3d | null, crop: false, show: false };
+    let currentCrop = origCrop;
+
+    const result = await recordFlythroughStoryboard(
+      {
+        getCanvas: () => ({ toDataURL: () => "data:image/png;base64,AA==" } as unknown as HTMLCanvasElement),
+        applyCameraPose() {},
+        renderFrame() {},
+        getVisualStyle: () => currentStyle,
+        applyVisualStyle(style) {
+          appliedStyles.push(style);
+          if (style) currentStyle = style;
+        },
+        getCropBox: () => currentCrop,
+        applyCropBox(box, opts) {
+          appliedBoxes.push(box);
+          currentCrop = { box, crop: opts?.crop ?? false, show: opts?.show ?? false };
+        },
+      },
+      revealBoard,
+      { mode: "frames" },
+    );
+
+    expect(result.mode).toBe("frames");
+    expect(appliedStyles).toContain("hidden_line");
+    expect(appliedStyles).toContain("shaded_edges");
+    expect(appliedStyles).toContain("realistic");
+    // Final restore puts original visualStyle & cropBox back
+    expect(currentStyle).toBe("shaded");
+    expect(currentCrop).toEqual(origCrop);
+    // Saw clipped cut box during reveal and unclipped null on final realistic shot
+    expect(appliedBoxes.some((b) => b !== null && b.halfSize.z < 2000)).toBe(true);
+    expect(appliedBoxes.some((b) => b === null)).toBe(true);
   });
 });
 

@@ -1,27 +1,74 @@
+import { lengthText, unitSystemOf } from "./display-units";
 import {
   flythroughSchema,
   type Flythrough,
   type FlythroughPresentationTheme,
   type FlythroughShot,
   type FlythroughSoundtrack,
+  type FlythroughStateBadge,
   type FlythroughTitleCard,
 } from "./flythrough";
 import { boxOf, outlineAreaMm2, spaceOutlines } from "./spaces/space-geometry";
 import { roomiestPoint, walkStart } from "./spaces/walk-start";
 import { elementsOfKind } from "./store";
 import type { Point3 } from "./math/point-bounds";
-import type { BimElement, ModelState, Vec2 } from "./types";
+import type { BimElement, ModelState, Vec2, ViewElement } from "./types";
 import type { ViewAtmosphere } from "./view-atmosphere";
-import { elementsAabb } from "./view3d";
+import { elementsAabb, viewCamera3d, type CropBox3d } from "./view3d";
 
 /**
  * Native presentation template builder: derives an editable, saved-ready
  * storyboard (`Flythrough`) strictly from a model's actual bounding box,
- * ground-level entrance and spaces without modifying any native model elements.
+ * ground-level entrance, saved 3D views, and spaces without modifying any
+ * native model elements.
  */
 
-export const PRESENTATION_TEMPLATE_IDS = ["arrival", "plan_to_room"] as const;
+export const PRESENTATION_TEMPLATE_IDS = [
+  "arrival",
+  "plan_to_room",
+  "drawing_to_building",
+  "design_alternatives",
+] as const;
 export type PresentationTemplateId = (typeof PRESENTATION_TEMPLATE_IDS)[number];
+
+/** Initial drawing cut orientation for the `drawing_to_building` template. */
+export const PRESENTATION_CUT_MODES = ["plan", "section"] as const;
+export type PresentationCutMode = (typeof PRESENTATION_CUT_MODES)[number];
+
+/** Explicit saved state reference for one side of a `design_alternatives` storyboard. */
+export interface PresentationStateReference {
+  /** Visible human-readable label for this state (e.g. "Before — Open Plan" or "Option A"). */
+  readonly label: string;
+  /** Explicit saved state reference (e.g. "Rev 12", branch name, or saved view id). */
+  readonly stateRef?: string;
+  /** Optional numeric saved revision number. */
+  readonly revision?: number;
+  /** Optional branch name for this saved state. */
+  readonly branchName?: string;
+  /** Optional saved 3D view id in the model whose camera establishes or confirms the viewpoint. */
+  readonly viewId?: string;
+}
+
+/** Paired before/after saved state metadata required by the `design_alternatives` template. */
+export interface PresentationComparisonOptions {
+  /** Baseline / "before" saved state. Must carry a non-empty label and explicit state/revision metadata. */
+  readonly before: PresentationStateReference;
+  /** Alternative / "after" saved state. Must carry a non-empty label and distinct state/revision metadata. */
+  readonly after: PresentationStateReference;
+  /** Optional list of 1–4 saved 3D view ids or names to pair as matched before/after viewpoints. */
+  readonly viewpointViewIds?: readonly string[];
+  /** Optional brief summary of the change shown in the captions and subtitle. */
+  readonly changeSummary?: string;
+}
+
+/** Summary of paired saved states recorded on a `design_alternatives` template result. */
+export interface PresentationComparisonSummary {
+  readonly beforeLabel: string;
+  readonly beforeStateRef: string;
+  readonly afterLabel: string;
+  readonly afterStateRef: string;
+  readonly matchedViewpoints: number;
+}
 
 /** Eye height above finished floor for grounded eye-level shots (1.68 m). */
 const EYE_HEIGHT_MM = 1680;
@@ -62,6 +109,10 @@ export interface PresentationTemplateOptions {
   readonly atmosphere?: ViewAtmosphere;
   /** Optional soundtrack reference carried on the generated storyboard. */
   readonly soundtrack?: FlythroughSoundtrack;
+  /** Initial drawing cut mode for `drawing_to_building` (`"plan"` default, or `"section"`). */
+  readonly cutMode?: PresentationCutMode;
+  /** Explicit before/after saved state metadata required by `design_alternatives`. */
+  readonly comparison?: PresentationComparisonOptions;
 }
 
 export interface PresentationTemplateTargetRoom {
@@ -77,6 +128,8 @@ export interface PresentationTemplateResult {
   readonly name: string;
   readonly flythrough: Flythrough;
   readonly targetRoom?: PresentationTemplateTargetRoom;
+  readonly cutMode?: PresentationCutMode;
+  readonly comparisonSummary?: PresentationComparisonSummary;
 }
 
 interface ResolvedSpaceCandidate {
@@ -313,13 +366,94 @@ function pickInteriorLookTarget(room: ResolvedSpaceCandidate): Vec2 {
   return { x: room.center.x, y: room.center.y + Math.max(2000, spanY * 0.45) };
 }
 
+/** Maximum eye/target difference (mm) allowed when verifying two views share a matched viewpoint. */
+const MATCHED_VIEWPOINT_POS_TOL_MM = 50;
+/** Maximum FOV difference (deg) allowed when verifying two views share a matched viewpoint. */
+const MATCHED_VIEWPOINT_FOV_TOL_DEG = 2;
+
+function resolveStateRefString(ref: PresentationStateReference, side: "before" | "after"): {
+  readonly label: string;
+  readonly stateRef: string;
+  readonly revision?: number;
+  readonly branchName?: string;
+  readonly viewId?: string;
+} {
+  const label = typeof ref.label === "string" ? ref.label.trim() : "";
+  if (!label) {
+    throw new Error(`Design Alternatives requires a non-empty ${side} label.`);
+  }
+  const branchName = ref.branchName?.trim() || undefined;
+  const viewId = ref.viewId?.trim() || undefined;
+  const revision = ref.revision;
+  if (revision !== undefined && (!Number.isInteger(revision) || revision < 0)) {
+    throw new Error(`Design Alternatives ${side}.revision must be a non-negative whole number.`);
+  }
+  let stateRef = ref.stateRef?.trim() || "";
+  if (!stateRef) {
+    if (branchName && revision !== undefined) stateRef = `${branchName} · Rev ${revision}`;
+    else if (revision !== undefined) stateRef = `Rev ${revision}`;
+    else if (branchName) stateRef = branchName;
+    else if (viewId) stateRef = viewId;
+  }
+  if (!stateRef) {
+    throw new Error(
+      `Design Alternatives requires explicit saved state metadata for "${label}" (${side}): provide stateRef, revision, branchName, or viewId.`,
+    );
+  }
+  return {
+    label: label.slice(0, 80),
+    stateRef: stateRef.slice(0, 120),
+    ...(revision !== undefined ? { revision } : {}),
+    ...(branchName ? { branchName: branchName.slice(0, 120) } : {}),
+    ...(viewId ? { viewId: viewId.slice(0, 120) } : {}),
+  };
+}
+
+function findThreeDViewByIdOrName(model: ModelState, ref: string): ViewElement | null {
+  const key = ref.trim();
+  const views = elementsOfKind(model.elements, "view").filter((v) => !v.deleted && v.viewType === "three_d");
+  return (
+    views.find((v) => v.id === key) ??
+    views.find((v) => v.name.trim().toLowerCase() === key.toLowerCase()) ??
+    null
+  );
+}
+
+interface MatchedViewpoint {
+  readonly id: string;
+  readonly label: string;
+  readonly eyeMm: Point3;
+  readonly targetMm: Point3;
+  readonly fovDeg: number;
+}
+
+function pointDistanceMm(a: Point3, b: Point3): number {
+  return Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+}
+
+function buildCropBoxFromBounds(min: Point3, max: Point3): CropBox3d {
+  const halfX = Math.max(100, (max.x - min.x) / 2);
+  const halfY = Math.max(100, (max.y - min.y) / 2);
+  const halfZ = Math.max(100, (max.z - min.z) / 2);
+  return {
+    center: pt3((min.x + max.x) / 2, (min.y + max.y) / 2, (min.z + max.z) / 2),
+    halfSize: {
+      x: roundMm(Math.min(MAX_CAMERA_COORD_MM, halfX)),
+      y: roundMm(Math.min(MAX_CAMERA_COORD_MM, halfY)),
+      z: roundMm(Math.min(MAX_CAMERA_COORD_MM, halfZ)),
+    },
+    rotationDeg: 0,
+  };
+}
+
 /**
  * Generate a native, editable storyboard (`Flythrough`) from the actual saved
- * model geometry (bounding box, ground-level entrance, and rooms/spaces).
+ * model geometry (bounding box, ground-level entrance, saved 3D views, and
+ * rooms/spaces).
  *
  * Pure and read-only: never modifies any model element. Callers can inspect
- * or edit shots, captions, title cards, timing, and `presentationTheme` before
- * saving the storyboard onto a 3D view.
+ * or edit shots, captions, title cards, timing, reveal fields, state badges,
+ * and `presentationTheme` before saving the storyboard onto a 3D view.
  */
 export function buildPresentationTemplateStoryboard(
   model: ModelState,
@@ -472,6 +606,412 @@ export function buildPresentationTemplateStoryboard(
               ...(targetRoom.levelName ? { levelName: targetRoom.levelName } : {}),
               floorMm: targetRoom.floorMm,
               areaM2: targetRoom.areaM2,
+            },
+          }
+        : {}),
+    };
+  }
+
+  if (options.template === "drawing_to_building") {
+    const cutMode: PresentationCutMode = options.cutMode ?? "plan";
+    if (!(PRESENTATION_CUT_MODES as readonly string[]).includes(cutMode)) {
+      throw new Error(`Unknown cutMode "${String(cutMode)}". Choose "plan" or "section".`);
+    }
+    const targetRoom = preTargetRoom;
+    const pad = 500;
+    const fullMin = pt3(bounds.min.x - pad, bounds.min.y - pad, bounds.min.z - pad);
+    const fullMax = pt3(bounds.max.x + pad, bounds.max.y + pad, bounds.max.z + pad);
+    const fullCropBox = buildCropBoxFromBounds(fullMin, fullMax);
+
+    let cutCropBox: CropBox3d;
+    let drawEye: Point3;
+    let drawTarget: Point3;
+
+    if (cutMode === "plan") {
+      // Standard horizontal plan cut 1.2 m above ground floor, clamped within the model height.
+      const cutTopZ = Math.max(
+        bounds.min.z + 600,
+        Math.min(bounds.max.z - 200 > bounds.min.z + 600 ? bounds.max.z - 200 : bounds.max.z, groundFloorMm + 1200),
+      );
+      cutCropBox = buildCropBoxFromBounds(
+        pt3(fullMin.x, fullMin.y, fullMin.z),
+        pt3(fullMax.x, fullMax.y, cutTopZ),
+      );
+      const planHeight = Math.min(MAX_EXTERIOR_DIST_MM, Math.max(14_000, diag * 1.45));
+      drawEye = pt3(center.x - diag * 0.06, center.y - diag * 0.12, bounds.min.z + planHeight);
+      drawTarget = pt3(center.x, center.y, groundFloorMm);
+    } else {
+      // Vertical section cut across the model midpoint along its shorter depth axis.
+      const sliceAlongY = sizeY >= sizeX;
+      cutCropBox = sliceAlongY
+        ? buildCropBoxFromBounds(fullMin, pt3(fullMax.x, center.y, fullMax.z))
+        : buildCropBoxFromBounds(fullMin, pt3(center.x, fullMax.y, fullMax.z));
+      const sectionDist = Math.min(MAX_EXTERIOR_DIST_MM, Math.max(12_000, diag * 1.15));
+      drawEye = sliceAlongY
+        ? pt3(center.x, center.y + sectionDist, midZ + sizeZ * 0.08)
+        : pt3(center.x + sectionDist, center.y, midZ + sizeZ * 0.08);
+      drawTarget = pt3(center.x, center.y, midZ);
+    }
+
+    const orbitDist = Math.min(MAX_EXTERIOR_DIST_MM, Math.max(12_000, diag * 1.1));
+    const revealEye = pt3(
+      center.x - orbitDist * 0.68,
+      center.y - orbitDist * 0.72,
+      bounds.min.z + Math.max(7500, sizeZ * 1.2 + diag * 0.24),
+    );
+    const revealTarget = pt3(center.x, center.y, midZ);
+
+    const assemblyDist = Math.min(MAX_EXTERIOR_DIST_MM, Math.max(9500, diag * 0.82));
+    const assemblyEye = pt3(
+      center.x - assemblyDist * 0.52,
+      center.y - assemblyDist * 0.82,
+      bounds.min.z + Math.max(4800, sizeZ * 0.75 + diag * 0.12),
+    );
+    const assemblyTarget = pt3(center.x, center.y, midZ);
+
+    const finishDist = Math.min(MAX_EXTERIOR_DIST_MM, Math.max(8500, diag * 0.72));
+    const finishEye = pt3(
+      center.x - finishDist * 0.35,
+      center.y - finishDist * 0.88,
+      groundFloorMm + Math.max(EYE_HEIGHT_MM + 400, sizeZ * 0.48),
+    );
+    const finishTarget = pt3(
+      targetRoom ? (center.x + targetRoom.center.x) / 2 : center.x,
+      targetRoom ? (center.y + targetRoom.center.y) / 2 : center.y,
+      midZ,
+    );
+
+    const cutWord = cutMode === "section" ? "Section" : "Plan";
+    const shots: FlythroughShot[] = [
+      {
+        timeSec: 0,
+        eyeMm: drawEye,
+        targetMm: drawTarget,
+        fovDeg: cutMode === "section" ? 36 : 38,
+        easing: "ease_in_out",
+        label: `${cutWord} drawing cut`,
+        holdSec: 2,
+        caption: `Clean ${cutWord.toLowerCase()} cut derived from the native model`,
+        visualStyle: "hidden_line",
+        cropBox3d: cutCropBox,
+        finishReveal: 0,
+        ...withAtm,
+      },
+      {
+        timeSec: 4.5,
+        eyeMm: revealEye,
+        targetMm: revealTarget,
+        fovDeg: 45,
+        easing: "ease_in_out",
+        label: "3D geometry reveal",
+        holdSec: 1.2,
+        caption:
+          cutMode === "section"
+            ? "Sweeping the section cut to reveal full native 3D geometry"
+            : "Rising from the plan cut to reveal full native 3D geometry",
+        visualStyle: "shaded_edges",
+        cropBox3d: fullCropBox,
+        finishReveal: 0.35,
+        ...withAtm,
+      },
+      {
+        timeSec: 8.5,
+        eyeMm: assemblyEye,
+        targetMm: assemblyTarget,
+        fovDeg: 48,
+        easing: "ease_in_out",
+        label: "Massing & assembly",
+        holdSec: 1.2,
+        caption: "Full native 3D geometry before revealing surface finishes",
+        visualStyle: "shaded_edges",
+        cropBox3d: fullCropBox,
+        finishReveal: 0.65,
+        ...withAtm,
+      },
+      {
+        timeSec: 12.5,
+        eyeMm: finishEye,
+        targetMm: finishTarget,
+        fovDeg: 50,
+        easing: "ease_in_out",
+        label: "Material finishes",
+        holdSec: 2.5,
+        caption: "Real model finishes revealed without altering native geometry",
+        visualStyle: "realistic",
+        finishReveal: 1,
+        ...withAtm,
+      },
+    ];
+
+    const title = options.title?.trim() || "Drawing to Building";
+    const subtitle =
+      options.subtitle?.trim() ||
+      `${cutWord} cut to 3D geometry and real material finishes`;
+    const titleCards: FlythroughTitleCard[] = [
+      { title, subtitle, durationSec: 2.5, atShot: 0 },
+      ...(options.closingTitle?.trim()
+        ? [
+            {
+              title: options.closingTitle.trim(),
+              ...(options.closingSubtitle?.trim() ? { subtitle: options.closingSubtitle.trim() } : {}),
+              durationSec: 2,
+              atShot: shots.length,
+            },
+          ]
+        : [{ title, subtitle: "Native cut and finish reveal", durationSec: 2, atShot: shots.length }]),
+    ];
+
+    const flythrough = flythroughSchema.parse({
+      fps,
+      shots,
+      titleCards,
+      ...(options.soundtrack ? { soundtrack: options.soundtrack } : {}),
+      ...(presentationTheme ? { presentationTheme } : {}),
+    });
+
+    return {
+      template: "drawing_to_building",
+      name: options.name?.trim() || `${title} — Drawing to Building`,
+      flythrough,
+      cutMode,
+      ...(targetRoom
+        ? {
+            targetRoom: {
+              id: targetRoom.id,
+              name: targetRoom.name,
+              ...(targetRoom.levelName ? { levelName: targetRoom.levelName } : {}),
+              floorMm: targetRoom.floorMm,
+              areaM2: targetRoom.areaM2,
+            },
+          }
+        : {}),
+    };
+  }
+
+  if (options.template === "design_alternatives") {
+    const cmp = options.comparison;
+    if (!cmp || typeof cmp !== "object" || !cmp.before || !cmp.after) {
+      throw new Error(
+        "The Design Alternatives template requires comparison.before and comparison.after saved states with explicit labels and state/revision metadata.",
+      );
+    }
+    const before = resolveStateRefString(cmp.before, "before");
+    const after = resolveStateRefString(cmp.after, "after");
+    if (
+      before.stateRef.toLowerCase() === after.stateRef.toLowerCase() &&
+      before.revision === after.revision &&
+      (before.branchName ?? "").toLowerCase() === (after.branchName ?? "").toLowerCase() &&
+      (before.viewId ?? "") === (after.viewId ?? "")
+    ) {
+      throw new Error(
+        `Design Alternatives requires two distinct saved states or revisions (both before and after point to "${before.stateRef}").`,
+      );
+    }
+
+    const viewpoints: MatchedViewpoint[] = [];
+    if (cmp.viewpointViewIds && cmp.viewpointViewIds.length > 0) {
+      if (cmp.viewpointViewIds.length > 4) {
+        throw new Error("Design Alternatives supports at most 4 matched viewpointViewIds.");
+      }
+      for (const [idx, ref] of cmp.viewpointViewIds.entries()) {
+        const view = findThreeDViewByIdOrName(model, ref);
+        if (!view) {
+          throw new Error(`Design Alternatives: saved 3D view "${ref}" was not found in this model.`);
+        }
+        const cam = viewCamera3d(model, view);
+        if (!cam) {
+          throw new Error(`Design Alternatives: saved 3D view "${view.name}" has no 3D camera.`);
+        }
+        viewpoints.push({
+          id: `vp-${idx + 1}`,
+          label: view.name,
+          eyeMm: pt3(cam.eye.x, cam.eye.y, cam.eye.z),
+          targetMm: pt3(cam.target.x, cam.target.y, cam.target.z),
+          fovDeg: Math.min(110, Math.max(15, cam.fovDeg)),
+        });
+      }
+    } else if (before.viewId && after.viewId) {
+      const beforeView = findThreeDViewByIdOrName(model, before.viewId);
+      if (!beforeView) {
+        throw new Error(`Design Alternatives: before.viewId "${before.viewId}" was not found as a 3D view.`);
+      }
+      const afterView = findThreeDViewByIdOrName(model, after.viewId);
+      if (!afterView) {
+        throw new Error(`Design Alternatives: after.viewId "${after.viewId}" was not found as a 3D view.`);
+      }
+      const beforeCam = viewCamera3d(model, beforeView);
+      const afterCam = viewCamera3d(model, afterView);
+      if (!beforeCam) throw new Error(`Design Alternatives: before view "${beforeView.name}" has no 3D camera.`);
+      if (!afterCam) throw new Error(`Design Alternatives: after view "${afterView.name}" has no 3D camera.`);
+      const eyeDelta = pointDistanceMm(beforeCam.eye, afterCam.eye);
+      const targetDelta = pointDistanceMm(beforeCam.target, afterCam.target);
+      const fovDelta = Math.abs(beforeCam.fovDeg - afterCam.fovDeg);
+      if (
+        eyeDelta > MATCHED_VIEWPOINT_POS_TOL_MM ||
+        targetDelta > MATCHED_VIEWPOINT_POS_TOL_MM ||
+        fovDelta > MATCHED_VIEWPOINT_FOV_TOL_DEG
+      ) {
+        const units = unitSystemOf(model);
+        throw new Error(
+          `Design Alternatives requires matched viewpoints: before view "${beforeView.name}" and after view "${afterView.name}" differ (eye delta ${lengthText(eyeDelta, units)}, target delta ${lengthText(targetDelta, units)}, FOV delta ${fovDelta.toFixed(1)}°). Align both cameras or specify shared viewpointViewIds.`,
+        );
+      }
+      viewpoints.push({
+        id: "vp-1",
+        label: beforeView.name,
+        eyeMm: pt3(beforeCam.eye.x, beforeCam.eye.y, beforeCam.eye.z),
+        targetMm: pt3(beforeCam.target.x, beforeCam.target.y, beforeCam.target.z),
+        fovDeg: Math.min(110, Math.max(15, beforeCam.fovDeg)),
+      });
+    } else if (before.viewId || after.viewId) {
+      const ref = before.viewId ?? after.viewId;
+      if (!ref) throw new Error("Design Alternatives: missing saved 3D view reference.");
+      const view = findThreeDViewByIdOrName(model, ref);
+      if (!view) {
+        throw new Error(`Design Alternatives: saved 3D view "${ref}" was not found in this model.`);
+      }
+      const cam = viewCamera3d(model, view);
+      if (!cam) {
+        throw new Error(`Design Alternatives: saved 3D view "${view.name}" has no 3D camera.`);
+      }
+      viewpoints.push({
+        id: "vp-1",
+        label: view.name,
+        eyeMm: pt3(cam.eye.x, cam.eye.y, cam.eye.z),
+        targetMm: pt3(cam.target.x, cam.target.y, cam.target.z),
+        fovDeg: Math.min(110, Math.max(15, cam.fovDeg)),
+      });
+    } else {
+      // Derive 2 matched viewpoints strictly from the native model bounds & primary space.
+      const overviewDist = Math.min(MAX_EXTERIOR_DIST_MM, Math.max(11_000, diag * 0.95));
+      viewpoints.push({
+        id: "vp-1",
+        label: "Overview viewpoint",
+        eyeMm: pt3(
+          center.x - overviewDist * 0.65,
+          center.y - overviewDist * 0.72,
+          bounds.min.z + Math.max(6500, sizeZ * 1.05 + diag * 0.2),
+        ),
+        targetMm: pt3(center.x, center.y, midZ),
+        fovDeg: 45,
+      });
+      if (preTargetRoom) {
+        const look = pickInteriorLookTarget(preTargetRoom);
+        viewpoints.push({
+          id: "vp-2",
+          label: `${preTargetRoom.name} viewpoint`,
+          eyeMm: pt3(preTargetRoom.center.x, preTargetRoom.center.y, preTargetRoom.floorMm + EYE_HEIGHT_MM),
+          targetMm: pt3(look.x, look.y, preTargetRoom.floorMm + EYE_HEIGHT_MM - 100),
+          fovDeg: 55,
+        });
+      }
+    }
+
+    const summarySuffix = cmp.changeSummary?.trim() ? ` — ${cmp.changeSummary.trim()}` : "";
+    const shots: FlythroughShot[] = [];
+    for (const [idx, vp] of viewpoints.entries()) {
+      const beforeTime = idx * 4.5;
+      // With >= 2 viewpoints, Before and After share the exact timestamp for an instantaneous matched-viewpoint cut.
+      // With 1 viewpoint, advance timeSec by 0.5 s while holding the exact same camera pose so total path time > 0.
+      const afterTime = viewpoints.length === 1 ? 0.5 : beforeTime;
+      const beforeBadge: FlythroughStateBadge = {
+        role: "before",
+        label: before.label,
+        stateRef: before.stateRef,
+        ...(before.revision !== undefined ? { revision: before.revision } : {}),
+        ...(before.branchName ? { branchName: before.branchName } : {}),
+        ...(before.viewId ? { viewId: before.viewId } : {}),
+        viewpointId: vp.id,
+      };
+      const afterBadge: FlythroughStateBadge = {
+        role: "after",
+        label: after.label,
+        stateRef: after.stateRef,
+        ...(after.revision !== undefined ? { revision: after.revision } : {}),
+        ...(after.branchName ? { branchName: after.branchName } : {}),
+        ...(after.viewId ? { viewId: after.viewId } : {}),
+        viewpointId: vp.id,
+      };
+      shots.push(
+        {
+          timeSec: beforeTime,
+          eyeMm: vp.eyeMm,
+          targetMm: vp.targetMm,
+          fovDeg: vp.fovDeg,
+          easing: "ease_in_out",
+          label: `${vp.label} — ${before.label}`,
+          holdSec: 2.5,
+          caption: `${before.label} (${before.stateRef})${summarySuffix}`,
+          stateBadge: beforeBadge,
+          ...withAtm,
+        },
+        {
+          timeSec: afterTime,
+          eyeMm: vp.eyeMm,
+          targetMm: vp.targetMm,
+          fovDeg: vp.fovDeg,
+          easing: "ease_in_out",
+          label: `${vp.label} — ${after.label}`,
+          holdSec: 2.5,
+          caption: `${after.label} (${after.stateRef})${summarySuffix}`,
+          stateBadge: afterBadge,
+          ...withAtm,
+        },
+      );
+    }
+
+    const title = options.title?.trim() || "Design Alternatives";
+    const subtitle =
+      options.subtitle?.trim() ||
+      `${before.label} (${before.stateRef}) vs ${after.label} (${after.stateRef})`;
+    const titleCards: FlythroughTitleCard[] = [
+      { title, subtitle, durationSec: 2.5, atShot: 0 },
+      ...(options.closingTitle?.trim()
+        ? [
+            {
+              title: options.closingTitle.trim(),
+              ...(options.closingSubtitle?.trim() ? { subtitle: options.closingSubtitle.trim() } : {}),
+              durationSec: 2,
+              atShot: shots.length,
+            },
+          ]
+        : [
+            {
+              title,
+              subtitle: `Matched viewpoints · ${before.stateRef} -> ${after.stateRef}`,
+              durationSec: 2,
+              atShot: shots.length,
+            },
+          ]),
+    ];
+
+    const flythrough = flythroughSchema.parse({
+      fps,
+      shots,
+      titleCards,
+      ...(options.soundtrack ? { soundtrack: options.soundtrack } : {}),
+      ...(presentationTheme ? { presentationTheme } : {}),
+    });
+
+    return {
+      template: "design_alternatives",
+      name: options.name?.trim() || `${title} — ${before.label} vs ${after.label}`,
+      flythrough,
+      comparisonSummary: {
+        beforeLabel: before.label,
+        beforeStateRef: before.stateRef,
+        afterLabel: after.label,
+        afterStateRef: after.stateRef,
+        matchedViewpoints: viewpoints.length,
+      },
+      ...(preTargetRoom
+        ? {
+            targetRoom: {
+              id: preTargetRoom.id,
+              name: preTargetRoom.name,
+              ...(preTargetRoom.levelName ? { levelName: preTargetRoom.levelName } : {}),
+              floorMm: preTargetRoom.floorMm,
+              areaM2: preTargetRoom.areaM2,
             },
           }
         : {}),
