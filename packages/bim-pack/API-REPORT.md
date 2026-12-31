@@ -81,6 +81,8 @@ Contract version: **1.47.0**
 | `kernel.material` | 1 | Materials |
 | `kernel.material_layer_set` | 1 | Material layer sets |
 | `kernel.measure_rule` | 1 | Measure rules |
+| `kernel.metric_read` | 1 | Metric reads |
+| `kernel.metrics_section` | 1 | Metrics package sections |
 | `kernel.network_adapter` | 1 | Network adapters |
 | `kernel.network_coupling` | 1 | Network couplings |
 | `kernel.occupant_density_source` | 1 | Occupant density tables |
@@ -706,6 +708,12 @@ Contract version: **1.47.0**
 - `type MemberRanges`
 - `mergeImportMeshes`
 - `MESH_GEOMETRY`
+- `METRIC_READ_POINT`
+- `type MetricReadProviderDef`
+- `METRICS_SECTION_POINT`
+- `type MetricsPackageSection`
+- `type MetricsSectionProviderDef`
+- `type MetricsSectionRequest`
 - `type MissedWallOpening`
 - `modelIdsOf`
 - `modelPackSet`

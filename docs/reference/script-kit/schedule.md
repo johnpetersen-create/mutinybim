@@ -11,11 +11,11 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`schedule.setInstallStatus`](#schedulesetinstallstatus): Record elements installed or inspected on a day (status, on YYYY-MM-DD, by: who recorded it), through the normal edit spine: synced, merged, in history, one undo step per 500 elements.
 - [`schedule.installStatus`](#scheduleinstallstatus): Each element's recorded installed status (not_started, installed, inspected) with each step's day and recorder, as of on (YYYY-MM-DD) when given: a step recorded after that day doesn't count.
 - [`schedule.progress`](#scheduleprogress): Progress against the 4D plan on a day (on, YYYY-MM-DD; never the clock): per construction stage the plan's state and share of its span, elements installed and inspected by then, % by count and by the stage's measured quantity (the takeoff's measure rules; null with mixed measures, see quantities), the stage's hand-entered percent beside it with disagreement when more than disagreeOver points apart (default 10; exactly that agrees), late elements (due done, not installed) and those recorded after the day. stages omitted reads all, empty none; unknown ids are refused.
-- [`schedule.installStatusFilter`](#scheduleinstallstatusfilter): The installed-status view filter on a day (on, YYYY-MM-DD; never the clock): the classes the editor colours the live model by, in legend order (inspected, installed, late, not_started, unreadable), each with its element ids.
+- [`schedule.installStatusFilter`](#scheduleinstallstatusfilter): The installed-status view filter on a day (on, YYYY-MM-DD; never the clock): the classes the editor colours the live model by, and printed views with a saved `installStatusFilter` hatch by in monochrome, in legend order (inspected, installed, late, not_started, unreadable), each with its element ids.
 - [`schedule.installStatusKeyBlock`](#scheduleinstallstatuskeyblock): A live key for the installed-status filter on a sheet: pass template and options to documents.placeCalcBlock.
 - [`schedule.progressBlock`](#scheduleprogressblock): A live installed-progress block for a sheet: pass template and options to documents.placeCalcBlock.
-- [`schedule.billOfMaterials`](#schedulebillofmaterials): Bill of materials by product type: one row per part type with placed parts, with its count, product (or "Generic, not selected"), cut sheet, selection basis, linked submittals and the lead time stored with parts.setLeadTime. longLeadOver flags a type whose stored lead time, with its source, is over it.
-- [`schedule.longLeadTimeline`](#schedulelongleadtimeline): Long-lead timeline: each long-lead type (its lead time stored with parts.setLeadTime, with its source, over longLeadOver) against the 4D construction stage that first needs it. needBy is the planned start of the earliest dated stage holding one of its parts; orderBy is needBy less the lead time in calendar weeks.
+- [`schedule.billOfMaterials`](#schedulebillofmaterials): Bill of materials by product type: one row per part type with placed parts, with its count, selectionState (selected, allowance, or generic), product (manufacturer model, "Allowance, not selected", or "Generic, not selected"), cut sheet, selection basis, linked submittals and the lead time stored with parts.setLeadTime. longLeadOver flags a type whose stored lead time, with its source, is over it.
+- [`schedule.longLeadTimeline`](#schedulelongleadtimeline): Long-lead timeline: each long-lead part type — and, with runs ({} for every run, or { systemKinds }), each long-lead run system (busway, cable tray, duct, pipe) or (system, size) product — against the 4D construction stage that first needs it. needBy is the planned start of the earliest dated stage holding one of its parts or run segments; orderBy is needBy less the lead time in calendar weeks.
 - [`schedule.playback`](#scheduleplayback): Read a planned 4D playback frame for YYYY-MM-DD.
 - [`schedule.stages`](#schedulestages): List all 4D construction stages and milestones in sequence order with element counts, planned/baseline dates, dependencies, split segments, and recorded % complete.
 - [`schedule.addStage`](#scheduleaddstage): Add a 4D construction stage or zero-duration milestone with optional parent Design Phase, planned/baseline dates, FS/SS/FF/SF dependencies with lag/lead, split work segments, recorded % complete, and element assignment.
@@ -539,13 +539,13 @@ export default defineScript({
 
 ## schedule.installStatusFilter
 
-The installed-status view filter on a day (on, YYYY-MM-DD; never the clock): the classes the editor colours the live model by, in legend order (inspected, installed, late, not_started, unreadable), each with its element ids. Only elements in a construction stage or with an installed record are classed; the rest keep their own look. late: the stage's planned finish has passed by the day (finish day included) with no install counted. A step recorded after the day doesn't count yet. A record it can't read is its own class, named in problems. Needs reads: { all: true }.
+The installed-status view filter on a day (on, YYYY-MM-DD; never the clock): the classes the editor colours the live model by, and printed views with a saved `installStatusFilter` hatch by in monochrome, in legend order (inspected, installed, late, not_started, unreadable), each with its element ids. Save a filter on a view with `documents.setView(ctx, view, { installStatusFilter: { on, display?, other?, hatch? } })`. Only elements in a construction stage or with an installed record are classed; late: the stage's planned finish has passed by the day (finish day included) with no install counted. Needs reads: { all: true }.
 
 ```ts
 installStatusFilter(ctx: ScriptContext, options: { on: string }): InstallStatusFilter
 ```
 
-Topics: installed, install status, view filter, colour by status, color by status, 4d, late, site, progress, legend
+Topics: installed, install status, view filter, saved view filter, printed hatch, status hatch, monochrome hatch, colour by status, color by status, 4d, late, site, progress, legend
 
 <details><summary>Example script</summary>
 
@@ -606,9 +606,18 @@ export default defineScript({
     ctx.report("Whole model", { on: filter.on, classed: filter.classed, unreadable: filter.problems.length });
 
     const key = schedule.installStatusKeyBlock({ on });
+    const plan = documents.planView(ctx, { level, name: `Installed status plan (${on})`, scale: 100 });
+    documents.setView(ctx, plan, {
+      installStatusFilter: { on, display: { not_started: "halftone" }, other: "halftone", hatch: true },
+    });
+    documents.setCrop(ctx, plan, { from: at(-1000, -1000), to: at(10_500, 5000) });
+    const settings = documents.viewSettings(ctx, plan);
+    ctx.report("Saved view filter", settings.installStatusFilter);
+
     const sheet = documents.sheet(ctx, { number: "G-999", name: "EXAMPLE INSTALLED STATUS KEY (LIVE)" });
-    documents.placeCalcBlock(ctx, sheet, key.template, { x: units.mm(19), y: units.mm(40) }, { title: `INSTALLED STATUS ON ${on}`, options: key.options, textSize: units.mm(1.8) });
-    ctx.label(`Colour-by-status classes on ${on} for 4 example walls; key placed live on G-999`);
+    documents.placeCalcBlock(ctx, sheet, key.template, { x: units.mm(19), y: units.mm(30) }, { title: `INSTALLED STATUS ON ${on}`, options: key.options, textSize: units.mm(1.8) });
+    documents.place(ctx, sheet, plan, { x: units.mm(190), y: units.mm(185) }, 100);
+    ctx.label(`Colour-by-status classes on ${on} for 4 example walls; hatched plan & key placed live on G-999`);
   },
 });
 ```
@@ -617,13 +626,13 @@ export default defineScript({
 
 ## schedule.installStatusKeyBlock
 
-A live key for the installed-status filter on a sheet: pass template and options to documents.placeCalcBlock. It prints each class (inspected, installed, late, not installed yet, record can't be read) with its element count on the day, and the late and unreadable ones by id. Paper stays black on white: classes are named, never coloured. It stores only the day and reads the model on every draw, so a status edit or its undo reprints it.
+A live key for the installed-status filter on a sheet: pass template and options to documents.placeCalcBlock. It prints each class (inspected, installed, late, not installed yet, record can't be read) with its monochrome print hatch pattern name, its element count on the day, and the late and unreadable ones by id. Paper stays black on white: classes are named and hatched, never coloured. It stores only the day and reads the model on every draw, so a status edit or its undo reprints it.
 
 ```ts
 installStatusKeyBlock(options: { on: string }): ProgressBlock
 ```
 
-Topics: installed, install status, key, legend, live block, calc block, sheet, colour by status
+Topics: installed, install status, key, legend, print hatch, hatch legend, live block, calc block, sheet, colour by status
 
 <details><summary>Example script</summary>
 
@@ -684,9 +693,18 @@ export default defineScript({
     ctx.report("Whole model", { on: filter.on, classed: filter.classed, unreadable: filter.problems.length });
 
     const key = schedule.installStatusKeyBlock({ on });
+    const plan = documents.planView(ctx, { level, name: `Installed status plan (${on})`, scale: 100 });
+    documents.setView(ctx, plan, {
+      installStatusFilter: { on, display: { not_started: "halftone" }, other: "halftone", hatch: true },
+    });
+    documents.setCrop(ctx, plan, { from: at(-1000, -1000), to: at(10_500, 5000) });
+    const settings = documents.viewSettings(ctx, plan);
+    ctx.report("Saved view filter", settings.installStatusFilter);
+
     const sheet = documents.sheet(ctx, { number: "G-999", name: "EXAMPLE INSTALLED STATUS KEY (LIVE)" });
-    documents.placeCalcBlock(ctx, sheet, key.template, { x: units.mm(19), y: units.mm(40) }, { title: `INSTALLED STATUS ON ${on}`, options: key.options, textSize: units.mm(1.8) });
-    ctx.label(`Colour-by-status classes on ${on} for 4 example walls; key placed live on G-999`);
+    documents.placeCalcBlock(ctx, sheet, key.template, { x: units.mm(19), y: units.mm(30) }, { title: `INSTALLED STATUS ON ${on}`, options: key.options, textSize: units.mm(1.8) });
+    documents.place(ctx, sheet, plan, { x: units.mm(190), y: units.mm(185) }, 100);
+    ctx.label(`Colour-by-status classes on ${on} for 4 example walls; hatched plan & key placed live on G-999`);
   },
 });
 ```
@@ -783,13 +801,13 @@ export default defineScript({
 
 ## schedule.billOfMaterials
 
-Bill of materials by product type: one row per part type with placed parts, with its count, product (or "Generic, not selected"), cut sheet, selection basis, linked submittals and the lead time stored with parts.setLeadTime. longLeadOver flags a type whose stored lead time, with its source, is over it. With runs ({} for every run, or { systemKinds }), runs bought by length (busway, cable tray, duct, pipe) are listed too in runs: one row per system with its centreline length by size and the product stored with routes.setSystemProduct. Nothing is guessed; reads part, part_type and submittal (and run_segment and mep_system with runs).
+Bill of materials by product type: one row per part type with placed parts, with its count, selectionState (selected, allowance, or generic), product (manufacturer model, "Allowance, not selected", or "Generic, not selected"), cut sheet, selection basis, linked submittals and the lead time stored with parts.setLeadTime. longLeadOver flags a type whose stored lead time, with its source, is over it. With runs ({} for every run, or { systemKinds }), runs bought by length (busway, cable tray, duct, pipe) are listed too in runs: one row per system — or per (system, size) when per-size products are stored with routes.setSystemProduct — with its centreline length by size and stored product. Nothing is guessed; reads part, part_type and submittal (and run_segment and mep_system with runs).
 
 ```ts
 billOfMaterials(ctx: ScriptContext, options?: BillOfMaterialsReadOptions): BillOfMaterials
 ```
 
-Topics: bill of materials, bom, procurement, long lead, lead time, cut sheet, submittal, product type, count, quantities, busway, by length
+Topics: bill of materials, bom, procurement, long lead, lead time, cut sheet, submittal, product type, count, quantities, busway, cable tray, by length, allowance, per size, selection state
 
 <details><summary>Example script</summary>
 
@@ -845,68 +863,106 @@ export default defineScript({
 
 ## schedule.longLeadTimeline
 
-Long-lead timeline: each long-lead type (its lead time stored with parts.setLeadTime, with its source, over longLeadOver) against the 4D construction stage that first needs it. needBy is the planned start of the earliest dated stage holding one of its parts; orderBy is needBy less the lead time in calendar weeks. A type in no stage, or only in stages with no planned start, gets no dates and undated says why. With on (YYYY-MM-DD) each dated row says daysToOrder and late; the clock is never read. Reads part, part_type, submittal and construction_stage.
+Long-lead timeline: each long-lead part type — and, with runs ({} for every run, or { systemKinds }), each long-lead run system (busway, cable tray, duct, pipe) or (system, size) product — against the 4D construction stage that first needs it. needBy is the planned start of the earliest dated stage holding one of its parts or run segments; orderBy is needBy less the lead time in calendar weeks. Reports selectionState (selected, allowance, generic), quantity (count or centreline length), undated (no_stage or stage_undated), and with on (YYYY-MM-DD) daysToOrder and late; the clock is never read. Reads part, part_type, submittal and construction_stage (plus run_segment and mep_system with runs).
 
 ```ts
 longLeadTimeline(ctx: ScriptContext, options: LongLeadTimelineReadOptions): LongLeadTimeline
 ```
 
-Topics: long lead, lead time, order by, need by, procurement, 4D, construction stage, timeline, bill of materials, schedule
+Topics: long lead, lead time, order by, need by, procurement, 4D, construction stage, timeline, bill of materials, schedule, busway, cable tray, runs, allowance, per size
 
 <details><summary>Example script</summary>
 
 ```ts
 // SPDX-License-Identifier: Apache-2.0
 /**
- * A long-lead timeline against the 4D construction stages. Three switchboards
- * and a generic fan are placed. An early power stage starts on 4 January 2027
- * and a fit-out stage on 1 March 2027; one switchboard goes in the early
- * stage, two in fit-out, and the fan in none. A person enters the
- * switchboard's lead time with where the figure came from (a synthetic
- * quote). The read sets the switchboard against the stage that first needs
- * it, the early stage, and says it must be ordered 30 weeks before that
- * start. Checked against a status date the script gives, it reports the days
- * left. The fan has no lead time, so it is not long-lead and is not listed;
- * nothing is guessed and the clock is never read. A live schedule prints the
- * same dates.
+ * Long-lead timeline with staged runs (busway and cable tray), per-size run
+ * products, and an explicit "allowance" product selection state.
+ *
+ * A busway system carries two sizes with distinct products (8"x5" selected,
+ * 10"x5" marked as an explicit allowance with its own budgetary quote); a
+ * switchboard part type is also marked as an allowance with a quoted lead
+ * time. Each item is assigned to a 4D construction stage so
+ * `schedule.longLeadTimeline(..., { runs })` and
+ * `documents.longLeadTimelineSchedule(..., { runs })` report earliest
+ * order-by dates, total lengths and counts, and keep allowance items clearly
+ * distinguished from selected and generic items without fabricating vendor
+ * or model numbers.
  */
-import { building, defineScript, documents, equipment, parts, schedule, units } from "@permitzip/bim-script";
+import { building, defineScript, documents, equipment, parts, routes, schedule, units } from "@permitzip/bim-script";
 
 export default defineScript({
   kind: "layout",
-  reads: { levels: true, kinds: ["part", "part_type", "submittal", "construction_stage"] },
+  reads: { levels: true, kinds: ["part", "part_type", "submittal", "construction_stage", "run_segment", "mep_system"] },
   parameters: {},
-  notes: { publicNote: "Worked example: a long-lead type set against the 4D stage that first needs it, with its order-by date." },
+  notes: { publicNote: "Worked example: long-lead timeline including staged busway runs with per-size products and explicit allowance selection states." },
   run(ctx) {
     const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
 
-    const board = parts.part("Switchboard", { category: "electrical_equipment", type: "800 A, synthetic" });
+    // An allowance equipment type: no manufacturer or model is fabricated.
+    const board = parts.part("Switchboard", { category: "electrical_equipment", type: "2500 A, allowance" });
     board.box({ length: units.mm(1500), width: units.mm(600), height: units.mm(2200) });
-    board.param("manufacturer", { label: "Manufacturer", value: "Example Electric" });
-    board.param("model_number", { label: "Model / series", value: "SB-800" });
-    const fan = parts.part("Exhaust fan", { category: "mechanical_equipment", type: "Generic, 500 cfm" });
-    fan.box({ length: units.mm(600), width: units.mm(600), height: units.mm(400) });
-    ctx.edit({ type: "save_part_types", types: [{ typeId: "example.switchboard", definition: board.build() }, { typeId: "example.exhaust-fan", definition: fan.build() }] });
+    ctx.edit({ type: "save_part_types", types: [{ typeId: "example.switchboard-allowance", definition: board.build() }] });
+    parts.setProductSelection(ctx, "example.switchboard-allowance", { state: "allowance" });
+    parts.setLeadTime(ctx, "example.switchboard-allowance", { weeks: 28, source: "Synthetic allowance quote AQ-2285-1 (example)", basis: "rule_of_thumb" });
 
-    const sb1 = equipment.place(ctx, { level, type: "example.switchboard", at: { x: units.mm(0), y: units.mm(0) }, mark: "SB-1" });
-    const sb2 = equipment.place(ctx, { level, type: "example.switchboard", at: { x: units.mm(3000), y: units.mm(0) }, mark: "SB-2" });
-    const sb3 = equipment.place(ctx, { level, type: "example.switchboard", at: { x: units.mm(6000), y: units.mm(0) }, mark: "SB-3" });
-    equipment.place(ctx, { level, type: "example.exhaust-fan", at: { x: units.mm(0), y: units.mm(4000) }, mark: "EF-1" });
+    const sb1 = equipment.place(ctx, { level, type: "example.switchboard-allowance", at: { x: units.mm(0), y: units.mm(0) }, mark: "SB-A1" });
 
-    schedule.addStage(ctx, { name: "Example early power", plannedStart: "2027-01-04", plannedFinish: "2027-02-26", elementIds: [sb1.id] });
-    schedule.addStage(ctx, { name: "Example fit-out", plannedStart: "2027-03-01", plannedFinish: "2027-06-30", elementIds: [sb2.id, sb3.id] });
+    // One busway system with two nominal sizes, each carrying its own product and lead time.
+    ctx.edit({
+      type: "route_run", idPrefix: "example-bus-8", levelId: level, domain: "profile", elevationMm: 3150,
+      system: { id: "example-busway-main", kind: "electrical.busway_path", name: "Main busway" },
+      size: { shape: "rect", width: 203.2, height: 127 },
+      points: [{ x: 0, y: 2_000 }, { x: 12_000, y: 2_000 }],
+    });
+    ctx.edit({
+      type: "route_run", idPrefix: "example-bus-10", levelId: level, domain: "profile", elevationMm: 3150,
+      system: { id: "example-busway-main", kind: "electrical.busway_path", name: "Main busway" },
+      size: { shape: "rect", width: 254, height: 127 },
+      points: [{ x: 0, y: 4_000 }, { x: 8_000, y: 4_000 }],
+    });
 
-    // Entered by a person, with its source. No source: refused.
-    parts.setLeadTime(ctx, "example.switchboard", { weeks: 30, source: "Synthetic quote Q-200 (example)", basis: "selected" });
+    routes.setSystemProduct(ctx, "example-busway-main", {
+      size: '8"x5"',
+      manufacturer: "Example Busway Co",
+      model: "XB-4000",
+      cutSheet: "cut-sheet:example-xb-4000",
+      leadTime: { weeks: 34, source: "Synthetic quote SQ-2285-8 (example)", basis: "selected" },
+    });
+    routes.setSystemProduct(ctx, "example-busway-main", {
+      size: '10"x5"',
+      selectionState: "allowance",
+      leadTime: { weeks: 22, source: "Synthetic allowance quote AQ-2285-10 (example)", basis: "rule_of_thumb" },
+    });
 
-    // The status date comes from the script, never the clock.
-    const timeline = schedule.longLeadTimeline(ctx, { longLeadOver: { weeks: 12 }, on: "2026-05-01" });
+    schedule.addStage(ctx, {
+      name: "Example early power",
+      plannedStart: "2027-01-04",
+      plannedFinish: "2027-02-26",
+      elementIds: [sb1.id, "example-bus-8-s1", "example-bus-10-s1"],
+    });
+
+    const kinds = ["electrical.busway_path", "electrical.data_tray"];
+    const timeline = schedule.longLeadTimeline(ctx, { longLeadOver: { weeks: 12 }, runs: { systemKinds: kinds }, on: "2026-06-01" });
     ctx.report(
-      "Long-lead timeline",
-      timeline.rows.map((r) => ({ type: r.label, leadTimeWeeks: r.leadTime.weeks, stage: r.stage?.name ?? null, needBy: r.needBy, orderBy: r.orderBy, daysToOrder: r.daysToOrder, late: r.late, undated: r.undated })),
+      "Long-lead timeline (parts & runs)",
+      timeline.rows.map((r) => ({
+        kind: r.kind,
+        label: r.label,
+        selectionState: r.selectionState,
+        product: r.product,
+        quantity: r.quantity,
+        unit: r.measure.unit,
+        leadTimeWeeks: r.leadTime.weeks,
+        stage: r.stage?.name ?? null,
+        needBy: r.needBy,
+        orderBy: r.orderBy,
+        daysToOrder: r.daysToOrder,
+        late: r.late,
+      })),
     );
 
-    const view = documents.longLeadTimelineSchedule(ctx, { name: "Long-lead timeline", longLeadOver: { weeks: 12 } });
+    const view = documents.longLeadTimelineSchedule(ctx, { name: "Long-lead timeline (parts & runs)", longLeadOver: { weeks: 12 }, runs: { systemKinds: kinds } });
     ctx.report("Schedule", view);
   },
 });

@@ -506,6 +506,7 @@ cost.coatingQuantities :: coatingQuantities(products: readonly CoatingProduct[])
 cost.compareBids :: compareBids(ctx: ScriptContext, sourceIds: readonly string[], reader: ReaderParty, options?: CompareCostSourcesOptions): BidLevelingComparison
 cost.compareGates :: compareGates(ctx: ScriptContext, spec: CompareGatesSpec): GateRecordComparison
 cost.convertCurrency :: convertCurrency(approvedNative: Money, fx: PinnedCurrencyRate): PinnedCurrencyView
+cost.earnedValue :: earnedValue(ctx: ScriptContext, sourceId: string, reader: ReaderParty, options: EarnedValueOptions): EarnedValueReport
 cost.finishAssembly :: finishAssembly(ctx: ScriptContext, spec: FinishAssemblySpec): FinishAssemblyTakeoff
 cost.fromPricedDelta :: fromPricedDelta(priced: PricedDelta, input: PricedDeltaReportInput): PricedDeltaReport
 cost.fromPricedTakeoff :: fromPricedTakeoff(priced: PricedTakeoff, input: PricedTakeoffReportInput): PinnedCostReport
@@ -684,7 +685,7 @@ documents.linkCad :: linkCad(ctx: ScriptContext, spec: LinkCadUnderlaySpec): str
 documents.linkRecords :: linkRecords(ctx: ScriptContext, recordId: string, link: RecordLink, options?: { readonly remove?: boolean }): string
 documents.linkedDetails :: linkedDetails(ctx: ScriptContext, elementId: string): readonly LinkedDetailRef[]
 documents.listStandardNoteSets :: listStandardNoteSets(discipline?: string): readonly StandardNoteSetSummary[]
-documents.longLeadTimelineSchedule :: longLeadTimelineSchedule(ctx: ScriptContext, input: { longLeadOver: { weeks: number }; families?: string[]; name?: string; id?: string }): string
+documents.longLeadTimelineSchedule :: longLeadTimelineSchedule(ctx: ScriptContext, input: { longLeadOver: { weeks: number }; families?: string[]; runs?: { systemKinds?: string[] }; name?: string; id?: string }): string
 documents.mapConstructionActivities :: mapConstructionActivities(ctx: ScriptContext, input: unknown): ActivityStageMap
 documents.measureDesignOption :: measureDesignOption(ctx: ScriptContext, brief: DesignOptionBrief): DesignOptionEvidence
 documents.metricsPackage :: metricsPackage(ctx: ScriptContext, spec: MetricsPackageSpec): MetricsPackage
@@ -1065,6 +1066,7 @@ parts.setAssetCare :: setAssetCare(ctx: ScriptContext, partTypeRef: string, inpu
 parts.setConnectorDisposition :: setConnectorDisposition(ctx: ScriptContext, partId: string, connectorId: string, disposition: ConnectorDisposition | null): void
 parts.setLeadTime :: setLeadTime(ctx: ScriptContext, partTypeRef: string, input: LeadTimeInput): { readonly typeId: string }
 parts.setPlanSymbol :: setPlanSymbol(ctx: ScriptContext, partTypeRef: string, primitives: readonly PlanSymbolPrimitive[], opts?: { planDisplay?: "symbol" | "model" | "both" }): { typeId: string }
+parts.setProductSelection :: setProductSelection(ctx: ScriptContext, partTypeRef: string, input: ProductSelectionInput): { readonly typeId: string }
 parts.setWarrantyStart :: setWarrantyStart(ctx: ScriptContext, partRef: string, date: string | null): { readonly partId: string }
 parts.skinFiles :: skinFiles(ctx: ScriptContext): readonly SkinFileRead[]
 parts.skinRing :: skinRing(outline: readonly (readonly [Length, Length])[], place: { at: readonly [Length, Length, Length]; facing?: readonly [x: number, y: number, z: number]; toward?: readonly [x: number, y: number, z: number]; follow?: string | Record<string, number | readonly number[]>; sharp?: boolean }): PartSkinRing

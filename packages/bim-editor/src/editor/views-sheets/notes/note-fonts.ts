@@ -20,6 +20,7 @@ const FACES: ReadonlyArray<{ readonly file: string; readonly weight: string; rea
 ]
 
 let loading: Promise<boolean> | null = null
+let settled: 'ready' | 'fallback' | null = null
 
 function loadNoteFonts(): Promise<boolean> {
   if (loading) return loading
@@ -30,9 +31,13 @@ function loadNoteFonts(): Promise<boolean> {
       document.fonts.add(face)
     }),
   )
-    .then(() => true)
+    .then(() => {
+      settled = 'ready'
+      return true
+    })
     .catch((err: unknown) => {
       console.error('[note-fonts] note fonts failed to load; notes draw in the Arial-metric fallback', err)
+      settled = 'fallback'
       return false
     })
   return loading
@@ -40,8 +45,12 @@ function loadNoteFonts(): Promise<boolean> {
 
 /** 'ready' once the note fonts are in the page, 'fallback' if they couldn't load (logged). */
 export function useNoteFonts(): 'loading' | 'ready' | 'fallback' {
-  const [state, setState] = useState<'loading' | 'ready' | 'fallback'>('loading')
+  const [state, setState] = useState<'loading' | 'ready' | 'fallback'>(() => settled ?? 'loading')
   useEffect(() => {
+    if (settled) {
+      setState(settled)
+      return
+    }
     let live = true
     void loadNoteFonts().then((ok) => {
       if (live) setState(ok ? 'ready' : 'fallback')

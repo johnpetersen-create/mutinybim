@@ -153,6 +153,8 @@ Air and hydronic networks served by equipment; ventilation and pressurization.
 | Load sections | 1 |
 | Materials | 7 |
 | Measure rules | 1 |
+| Metric reads | 1 |
+| Metrics package sections | 1 |
 | Network adapters | 1 |
 | Network couplings | 3 |
 | Occupant density tables | 1 |

@@ -27,6 +27,10 @@ import {
   priceQuantityDeltas,
   carbonQuantityDeltas,
   priceTakeoff,
+  earnedValue,
+  earnedValueOptionsProblem,
+  type EarnedValueOptions,
+  type EarnedValueReport,
   reconcileCheckedCostReports,
   procurementPlanDigest,
   reviewProcurementLedger,
@@ -259,6 +263,10 @@ export type {
   PricedTakeoff,
   PricedTakeoffLineMapping,
   PricedTakeoffReportInput,
+  EarnedValueOptions,
+  EarnedValueReport,
+  EarnedValueTotals,
+  StageEarnedValue,
   PricingBaseline,
   PricingChangeKind,
   PricingCoverage,
@@ -964,6 +972,60 @@ export const cost = {
     try {
       return onWorking(ctx, "cost.price", (model) => priceTakeoff(model, sourceId, reader, options));
     } catch (err) {
+      throw new ScriptRunError(err instanceof Error ? err.message : String(err));
+    }
+  },
+  /**
+   * Earned value from priced installed quantity on a day (#2291): computes planned value (PV), earned value (EV from
+   * elements recorded installed or inspected by `on`), schedule variance (SV = EV − PV), and schedule performance
+   * index (SPI = EV / PV) per construction stage and overall using one party's private price book in memory (never
+   * storing money in the model). Unpriced elements are reported transparently rather than fabricated as $0.
+   * Needs the whole model (`reads: { all: true }`).
+   */
+  earnedValue(
+    ctx: ScriptContext,
+    sourceId: string,
+    reader: ReaderParty,
+    options: Omit<EarnedValueOptions, "stageIds"> & { readonly stages?: readonly string[]; readonly stageIds?: readonly string[] },
+  ): EarnedValueReport {
+    const helper = "cost.earnedValue";
+    if (options === null || typeof options !== "object" || Array.isArray(options)) {
+      throw new ScriptRunError(`${helper}(ctx, sourceId, reader, { on, sources }) takes an options object with \`on\` (YYYY-MM-DD).`);
+    }
+    assertKnownOptions(
+      options,
+      knownOptionKeys<{ on: string; stages?: readonly string[]; stageIds?: readonly string[]; sources?: PriceTakeoffOptions["sources"]; phaseId?: string }>({
+        on: true,
+        stages: true,
+        stageIds: true,
+        sources: true,
+        phaseId: true,
+      }),
+      helper,
+    );
+    if (options.stages !== undefined && options.stageIds !== undefined) {
+      throw new ScriptRunError(`${helper}: pass \`stages\` or \`stageIds\`, not both.`);
+    }
+    const stageIds = options.stages ?? options.stageIds;
+    const kernelOptions: EarnedValueOptions = {
+      on: options.on,
+      ...(stageIds !== undefined ? { stageIds } : {}),
+      ...(options.sources !== undefined ? { sources: options.sources } : {}),
+      ...(options.phaseId !== undefined ? { phaseId: options.phaseId } : {}),
+    };
+    try {
+      return onCompleteWorking(
+        ctx,
+        helper,
+        (model) => {
+          const problem = earnedValueOptionsProblem(model, kernelOptions);
+          if (problem) throw new ScriptRunError(`${helper}: ${problem}.`);
+          return earnedValue(model, sourceId, reader, kernelOptions);
+        },
+        `${helper} prices every element of every scoped construction stage: set reads: { all: true } and run the script again.`,
+      );
+    } catch (err) {
+      if (err instanceof ScriptRunError) throw err;
       throw new ScriptRunError(err instanceof Error ? err.message : String(err));
     }
   },

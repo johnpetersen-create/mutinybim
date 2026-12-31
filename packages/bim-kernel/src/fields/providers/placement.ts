@@ -1,7 +1,13 @@
 import { PARAM_UNIT_BINDINGS } from "@permitzip/bim-units";
-import { partOrderBy, partStageNeed } from "../../qto/long-lead-timeline";
-import { productValues } from "../../qto/product-values";
+import { partDisplayName } from "../../part-display-name";
+import { partOrderBy, partStageNeed, runSegmentOrderBy } from "../../qto/long-lead-timeline";
+import { measureElement } from "../../qto/measure";
+import { PRODUCT_SELECTION_STATES, productValues } from "../../qto/product-values";
+import { runSegmentProduct, systemRunLength } from "../../qto/run-bill-of-materials";
+import { BUILTIN_CLASSES } from "../../registry/builtin";
 import type { ClassId, FieldProvider } from "../../registry/types";
+import { segmentAxisLengthMm } from "../../routing/geometry";
+import { sizeLabel } from "../../routing/rules";
 import type { BimElement } from "../../types";
 import { locked, textOrNull } from "./support";
 
@@ -28,6 +34,10 @@ export const PART_CLASSES: readonly ClassId[] = [
   "gen.generic_model",
 ];
 
+/** Every built-in run-segment class, derived from recognition rules so the kernel names no trades. */
+const RUN_CLASSES: readonly ClassId[] = BUILTIN_CLASSES.filter((c) => c.recognize?.elementKinds?.includes("run_segment")).map((c) => c.id);
+const TIMELINE_CLASSES: readonly ClassId[] = [...PART_CLASSES, ...RUN_CLASSES];
+
 const PLACE_IT = "Place it from Not placed yet, or take it off the drawing with Unplace.";
 
 function placementText(el: BimElement): string | null {
@@ -52,6 +62,29 @@ const stageField = {
   deps: { trackedKinds: ["part_type", "construction_stage"] },
   writer: locked("Assign the part to a 4D stage, or edit the stage's planned start or the type's lead time."),
 } as const;
+
+// Unified long-lead timeline fields shared by placed parts and run segments (#2285).
+const timelineProductField = {
+  classes: TIMELINE_CLASSES,
+  group: "Identity",
+  deps: { trackedKinds: ["part_type", "mep_system"] },
+  writer: locked("Edit the part type or run system product information."),
+} as const;
+
+const timelineStageField = {
+  classes: TIMELINE_CLASSES,
+  group: "Construction",
+  deps: { trackedKinds: ["part_type", "mep_system", "construction_stage"] },
+  writer: locked("Assign the element to a 4D stage, or edit the stage's planned start or the stored lead time."),
+} as const;
+
+function segmentLengthM(elements: Readonly<Record<string, BimElement>>, el: BimElement): number | null {
+  if (el.kind !== "run_segment") return null;
+  const m = measureElement(elements, el);
+  const primary = m?.rule.measures.find((d) => d.primary) ?? m?.rule.measures[0];
+  const v = primary ? m?.values[primary.key] : undefined;
+  return typeof v === "number" && Number.isFinite(v) ? v : segmentAxisLengthMm(el) / 1000;
+}
 
 export const PLACEMENT_FIELD_PROVIDER: FieldProvider = {
   id: "placement",
@@ -103,6 +136,20 @@ export const PLACEMENT_FIELD_PROVIDER: FieldProvider = {
       },
     },
     {
+      ...productField, path: "product_selection_state", label: "Product selection", valueType: "choice", choices: PRODUCT_SELECTION_STATES,
+      read: (el, ctx) => {
+        const t = el.kind === "part" && ctx.elements[el.typeId];
+        return t && t.kind === "part_type" ? productValues(t.definition.typeValues).selectionState : null;
+      },
+    },
+    {
+      ...productField, path: "product_display", label: "Product", valueType: "text",
+      read: (el, ctx) => {
+        const t = el.kind === "part" && ctx.elements[el.typeId];
+        return t && t.kind === "part_type" ? productValues(t.definition.typeValues).productSummary : null;
+      },
+    },
+    {
       ...productField, path: "sourced_lead_weeks", label: "Sourced lead time (weeks)", valueType: "quantity", ...PARAM_UNIT_BINDINGS.none,
       read: (el, ctx) => {
         const t = el.kind === "part" && ctx.elements[el.typeId];
@@ -124,6 +171,168 @@ export const PLACEMENT_FIELD_PROVIDER: FieldProvider = {
       ...stageField, path: "lead_order_by", label: "Order by", valueType: "text",
       description: "The stage's planned start less the type's stored lead time, in weeks (YYYY-MM-DD). Empty with no stage date or no sourced lead time.",
       read: (el, ctx) => partOrderBy(ctx.elements, el, ctx.trackRead),
+    },
+    // Unified long-lead timeline fields spanning placed parts and run segments (#2285).
+    {
+      ...timelineProductField, path: "timeline_item_key", label: "Timeline item key", valueType: "text",
+      read: (el, ctx) => {
+        if (el.kind === "part") {
+          if (el.planned !== undefined) return null;
+          ctx.trackRead?.(el.typeId);
+          return ctx.elements[el.typeId]?.kind === "part_type" ? `part:${el.typeId}` : null;
+        }
+        if (el.kind === "run_segment") {
+          const product = runSegmentProduct(ctx.elements, el, ctx.trackRead);
+          if (!product) return null;
+          return product.hasSizeOverrides ? `run:${el.systemId}:${product.size}` : `run:${el.systemId}`;
+        }
+        return null;
+      },
+    },
+    {
+      ...timelineProductField, path: "timeline_family", label: "Family / System", valueType: "text",
+      read: (el, ctx) => {
+        if (el.kind === "part") {
+          ctx.trackRead?.(el.typeId);
+          const t = ctx.elements[el.typeId];
+          return t?.kind === "part_type" ? textOrNull(t.definition.familyName) : null;
+        }
+        if (el.kind === "run_segment") {
+          const product = runSegmentProduct(ctx.elements, el, ctx.trackRead);
+          return product ? textOrNull(product.system.name) : null;
+        }
+        return null;
+      },
+    },
+    {
+      ...timelineProductField, path: "timeline_type", label: "Type / Size", valueType: "text",
+      deps: { trackedKinds: ["part_type", "mep_system"], elementKinds: ["run_segment"] },
+      read: (el, ctx) => {
+        if (el.kind === "part") {
+          ctx.trackRead?.(el.typeId);
+          const t = ctx.elements[el.typeId];
+          return t?.kind === "part_type" ? textOrNull(partDisplayName(t.definition, ctx.unitSystem)) : null;
+        }
+        if (el.kind === "run_segment") {
+          const product = runSegmentProduct(ctx.elements, el, ctx.trackRead);
+          if (!product) return null;
+          if (product.hasSizeOverrides) return textOrNull(sizeLabel(el.size, ctx.unitSystem));
+          const runs = systemRunLength(ctx.elements, el.systemId);
+          return textOrNull(runs ? runs.sizes.map((s) => s.size).join(", ") : sizeLabel(el.size, ctx.unitSystem));
+        }
+        return null;
+      },
+    },
+    {
+      ...timelineProductField, path: "timeline_product_display", label: "Product", valueType: "text",
+      read: (el, ctx) => {
+        if (el.kind === "part") {
+          ctx.trackRead?.(el.typeId);
+          const t = ctx.elements[el.typeId];
+          return t?.kind === "part_type" ? productValues(t.definition.typeValues).productSummary : null;
+        }
+        if (el.kind === "run_segment") {
+          return runSegmentProduct(ctx.elements, el, ctx.trackRead)?.productSummary ?? null;
+        }
+        return null;
+      },
+    },
+    {
+      ...timelineProductField, path: "timeline_product_selection_state", label: "Product selection", valueType: "choice", choices: PRODUCT_SELECTION_STATES,
+      read: (el, ctx) => {
+        if (el.kind === "part") {
+          ctx.trackRead?.(el.typeId);
+          const t = ctx.elements[el.typeId];
+          return t?.kind === "part_type" ? productValues(t.definition.typeValues).selectionState : null;
+        }
+        if (el.kind === "run_segment") {
+          return runSegmentProduct(ctx.elements, el, ctx.trackRead)?.selectionState ?? null;
+        }
+        return null;
+      },
+    },
+    {
+      ...timelineProductField, path: "timeline_lead_weeks", label: "Sourced lead time (weeks)", valueType: "quantity", ...PARAM_UNIT_BINDINGS.none,
+      read: (el, ctx) => {
+        if (el.kind === "part") {
+          ctx.trackRead?.(el.typeId);
+          const t = ctx.elements[el.typeId];
+          return t?.kind === "part_type" ? productValues(t.definition.typeValues).weeks : null;
+        }
+        if (el.kind === "run_segment") {
+          return runSegmentProduct(ctx.elements, el, ctx.trackRead)?.weeks ?? null;
+        }
+        return null;
+      },
+    },
+    {
+      ...timelineProductField, path: "timeline_lead_source", label: "Lead time source", valueType: "text",
+      read: (el, ctx) => {
+        if (el.kind === "part") {
+          ctx.trackRead?.(el.typeId);
+          const t = ctx.elements[el.typeId];
+          if (t?.kind !== "part_type") return null;
+          const p = productValues(t.definition.typeValues);
+          return p.weeks !== null ? p.source : null;
+        }
+        if (el.kind === "run_segment") {
+          const p = runSegmentProduct(ctx.elements, el, ctx.trackRead);
+          return p && p.weeks !== null ? p.source : null;
+        }
+        return null;
+      },
+    },
+    {
+      ...timelineStageField, path: "timeline_stage_name", label: "Construction stage", valueType: "text",
+      read: (el, ctx) => (el.kind === "part" || el.kind === "run_segment" ? partStageNeed(ctx.elements, el, ctx.trackRead)?.stageName ?? null : null),
+    },
+    {
+      ...timelineStageField, path: "timeline_need_by", label: "Need by (stage start)", valueType: "text",
+      read: (el, ctx) => (el.kind === "part" || el.kind === "run_segment" ? partStageNeed(ctx.elements, el, ctx.trackRead)?.plannedStart ?? null : null),
+    },
+    {
+      ...timelineStageField, path: "timeline_order_by", label: "Order by", valueType: "text",
+      read: (el, ctx) => {
+        if (el.kind === "part") {
+          ctx.trackRead?.(el.typeId);
+          return partOrderBy(ctx.elements, el, ctx.trackRead);
+        }
+        if (el.kind === "run_segment") return runSegmentOrderBy(ctx.elements, el, ctx.trackRead);
+        return null;
+      },
+    },
+    {
+      ...timelineProductField, path: "timeline_part_family", label: "Timeline part family", valueType: "text",
+      read: (el, ctx) => {
+        if (el.kind === "part") {
+          ctx.trackRead?.(el.typeId);
+          const t = ctx.elements[el.typeId];
+          return t?.kind === "part_type" ? textOrNull(t.definition.familyName) : null;
+        }
+        return el.kind === "run_segment" ? "__run__" : null;
+      },
+    },
+    {
+      ...timelineProductField, path: "timeline_run_kind", label: "Timeline run system kind", valueType: "text",
+      read: (el, ctx) => {
+        if (el.kind === "run_segment") {
+          const p = runSegmentProduct(ctx.elements, el, ctx.trackRead);
+          return p ? textOrNull(String(p.system.systemKind)) : null;
+        }
+        return el.kind === "part" ? "__part__" : null;
+      },
+    },
+    {
+      path: "timeline_run_length",
+      label: "Run length",
+      classes: TIMELINE_CLASSES,
+      valueType: "quantity",
+      kind: "length",
+      unit: "m",
+      aggregation: "sum",
+      writer: locked("Measured from the run geometry."),
+      group: "Quantities",
+      read: (el, ctx) => segmentLengthM(ctx.elements, el),
     },
   ],
 };

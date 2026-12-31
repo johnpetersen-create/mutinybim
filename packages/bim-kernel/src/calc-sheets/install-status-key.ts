@@ -1,17 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { PackRefusal } from "../packs/points";
 import type { ModelState } from "../types";
-import { installStatusFilter, installStatusFilterProblem } from "../construction/install-status-filter";
+import { INSTALL_STATUS_HATCHES, installStatusFilter, installStatusFilterProblem } from "../construction/install-status-filter";
 import type { CalcSheetBuildRequest, CalcSheetTemplateRow } from "./point";
 import type { CalcSheetSpec } from "./types";
 
 /**
- * The installed-status filter's key as a live block (#2291, Showcase G-988):
- * how many elements each class holds on a day, the same read the editor's
+ * The installed-status filter's key as a live block (#2291, Showcase G-987):
+ * how many elements each class holds on a day, with the monochrome printed
+ * hatch pattern each class uses on drawings, from the same read the editor's
  * Colour by installed status draws with. The block stores only the day;
  * each draw reads every stage and record again, so recording an install, or
  * its undo, changes the print. Paper stays black on white: the classes are
- * named, never coloured.
+ * named and hatched, never coloured.
  */
 
 export const INSTALL_STATUS_KEY_SHEET_ID = "kernel.install_status_key";
@@ -41,14 +42,14 @@ export function installStatusKeySheetSpec(model: Pick<ModelState, "elements">, o
     steps: [],
     checks: [],
     citations: [
-      { section: "On screen", note: "Manage, then Colour by installed status, colours these classes in the live model with the theme's status colours. schedule.installStatusFilter returns the same classes to a script." },
+      { section: "On screen & print", note: "On screen, Manage → Colour by installed status (or a view's saved installed-status filter) colours these classes from the theme. Printed views with an installed-status filter hatch each class in black and white using the patterns below." },
       { section: "Classed", note: "Only elements in a construction stage or with an installed record. Late: the stage's planned finish has passed by the day with no install counted. A step recorded after the day doesn't count yet." },
     ],
     sections: [
       {
         title: "Key",
-        headers: ["Class", "Elements", "Which (late and unreadable)"],
-        rows: f.groups.map((g) => [g.label, String(g.elementIds.length), g.status === "late" || g.status === "unreadable" ? listed(g.elementIds) : ""]),
+        headers: ["Class", "Print hatch", "Elements", "Which (late and unreadable)"],
+        rows: f.groups.map((g) => [g.label, INSTALL_STATUS_HATCHES[g.status].label, String(g.elementIds.length), g.status === "late" || g.status === "unreadable" ? listed(g.elementIds) : ""]),
       },
     ],
     result: { key: "installed", label: `Elements recorded installed by ${f.on}` },

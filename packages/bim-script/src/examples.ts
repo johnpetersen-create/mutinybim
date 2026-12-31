@@ -1201,9 +1201,15 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   },
   {
     name: "install-status-filter",
-    title: "Installed-status view filter: the classes the editor colours by",
-    builds: "Draws four walls, puts three in a construction stage due done by 2027-01-29, records one installed and inspected and the fourth (in no stage) installed, then reads schedule.installStatusFilter on 2027-01-31: one inspected, one installed, two late. The editor's Colour by installed status colours the same classes. Places the key on a new sheet as a live block.",
-    topics: ["installed", "install status", "view filter", "colour by status", "color by status", "late", "4d", "site", "legend"],
+    title: "Installed-status view filter: saved view filter, monochrome printed hatches, and live key",
+    builds: "Draws four walls, puts three in a construction stage due done by 2027-01-29, records one installed and inspected and the fourth (in no stage) installed, reads schedule.installStatusFilter on 2027-01-31, saves an installStatusFilter on a plan view for monochrome status hatches, and places both the hatched plan and live key block on a new sheet.",
+    topics: ["installed", "install status", "view filter", "colour by status", "color by status", "printed hatch", "monochrome hatch", "late", "4d", "site", "legend"],
+  },
+  {
+    name: "earned-value",
+    title: "Earned value (PV, EV, SV, SPI) from priced installed quantity",
+    builds: "Draws walls and a column across two dated construction stages, records installs with schedule.setInstallStatus, imports a synthetic private rate book in memory with cost.sourceFromTable, and computes BAC, planned value (PV), earned value (EV), schedule variance (SV), and schedule performance index (SPI) with cost.earnedValue while reporting unpriced items transparently.",
+    topics: ["earned value", "pv", "ev", "sv", "spi", "planned value", "schedule variance", "schedule performance index", "installed", "progress", "cost", "4d", "5d", "rate table"],
   },
   {
     name: "install-sheet",
@@ -1234,6 +1240,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Long-lead timeline against the 4D stages",
     builds: "Places three switchboards and a generic fan, adds an early power stage and a later fit-out stage with planned starts, puts one switchboard in each, stores the switchboard's lead time with its source, then reads when it must be ordered against the stage that first needs it (checked against a status date) and creates a live long-lead timeline schedule.",
     topics: ["long lead", "lead time", "order by", "need by", "4D", "construction stage", "procurement", "timeline", "schedule"],
+  },
+  {
+    name: "long-lead-timeline-runs",
+    title: "Long-lead timeline with staged runs, per-size products and allowance items",
+    builds: "Places an allowance switchboard and routes one busway system with two nominal sizes carrying distinct products (8\"x5\" selected, 10\"x5\" marked as an explicit allowance), assigns them to a 4D construction stage, then reads schedule.longLeadTimeline with runs and creates a live longLeadTimelineSchedule showing order-by dates, summed lengths and allowance states without fabricating vendor names.",
+    topics: ["long lead", "lead time", "order by", "need by", "4D", "construction stage", "procurement", "timeline", "schedule", "busway", "cable tray", "runs", "per size", "allowance", "selection state"],
   },
   {
     name: "spool-sheets",
@@ -4297,9 +4309,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   },
   {
     name: "daylight-study",
-    title: "Daylight study of three rooms, overcast and sunny",
-    builds: "A 16 m by 5 m block in three rooms: an office with a south window, a store with no glazing and a court with no roof. Under a CIE overcast sky (building.daylight) the office gets its mean and minimum daylight factor and the share of its workplane at or above a 2 % threshold the script supplies; the store and the court are listed as not checked, with why. Then a sunny sky places the sun from the site at noon on 21 March 2027 (a blank model gets a sample site first). A study, not a certification. Sheet A-1125 shows the same study live for Showcase Level 1.",
-    topics: ["daylight", "daylight factor", "daylight study", "overcast sky", "sunny sky", "sun position", "illuminance", "workplane", "window", "no glazing", "open to sky", "threshold", "building.daylight", "A-1125"],
+    title: "Daylight study per room: windows, sloped skylight and borrowed light",
+    builds: "Five rooms in a row: an office with a south window, a windowless alcove borrowing daylight from the office through an open doorway, a studio lit by a skylight with explicit visible transmittance in a sloped shed roof, a closed store with no glazing, and a court with no roof. Under a CIE overcast sky (building.daylight) the office, alcove and studio get mean and minimum daylight factor, source breakdown and share above a 2 % threshold; the store and court are listed as not checked with why. Then a sunny sky places the sun from the site at noon on 21 March 2027. A study, not a certification. Sheet A-1125 shows the live study and DF hatch bands on Showcase Level 1.",
+    topics: ["daylight", "daylight factor", "daylight study", "overcast sky", "sunny sky", "sun position", "illuminance", "workplane", "window", "skylight", "sloped roof", "roof glazing", "borrowed light", "open doorway", "cased opening", "no glazing", "open to sky", "threshold", "building.daylight", "A-1125"],
   },
   {
     name: "staged-unit-run",

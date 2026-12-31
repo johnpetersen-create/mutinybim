@@ -24,6 +24,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`cost.proForma`](#costproforma): A schematic development pro forma of the working model, one column per design phase (phaseCreated), 4D construction stage, building or the whole project: gross floor area by use from each floor's use tag (struct.occupancy, measured as cost.takeoff measures it), dwelling units (elements tagged development.unit_type) and parking stalls (development.parking_stalls or civil.stall_count) from the model when drawn, else from the inputs; then hard cost (per ft2/m2, per unit or per stall), soft cost, land, total development cost, gross potential rent, vacancy, EGI, opex, NOI, yield on cost, value at the cap rate, profit, margin and residual land value. `sources` says whether each count came from the model or an input; `warnings` names untagged or unmapped floors, zero areas, inputs in conflict with the model's counts, and opex, vacancy or soft cost nobody gave (the figures then include none; give 0 to mean none); `table` is a printable summary.
 - [`cost.cashFlow`](#costcashflow): Unlevered monthly development cash flow and annualized IRR worked from the model's construction stage planned dates and one party's private pro forma and timing assumptions (no loan).
 - [`cost.price`](#costprice): Price the working model's QTO quantities in-memory with one party's private CostSourceDef (supports Material, Crew Labor Hours, Equipment, Subcontract, Indirects & OH&P breakdowns).
+- [`cost.earnedValue`](#costearnedvalue): Earned value from priced installed quantities on a day (`on`, YYYY-MM-DD; never reads the clock): combines each element's recorded installed status against the 4D construction stages with one party's private `CostSourceDef` in memory (no money is ever stored in the model).
 - [`cost.priceDelta`](#costpricedelta): Price a change order's quantity lines (`+184 ft of 26 25 00`) with one party's private CostSourceDef, in memory.
 - [`cost.caseworkRuns`](#costcaseworkruns): Total length of casework (cabinet) runs, in mm: pieces that stand end to end on one line with the same depth, height and base become one run, with their element ids in order.
 - [`cost.layerTakeoff`](#costlayertakeoff): Measure each material layer of the walls, slabs and roofs: areaM2 and volumes in m³ by material, layer function, thickness and element kind, with the source elementIds.
@@ -1112,6 +1113,125 @@ export default defineScript({
     };
     const priced = cost.price(ctx, "owner-csi", "owner-1", { sources: [book] });
     ctx.report("Priced takeoff", { total: priced.total, lines: priced.lines.length, laborHours: priced.breakdownTotals?.laborHours ?? 0 });
+  },
+});
+```
+
+</details>
+
+## cost.earnedValue
+
+Earned value from priced installed quantities on a day (`on`, YYYY-MM-DD; never reads the clock): combines each element's recorded installed status against the 4D construction stages with one party's private `CostSourceDef` in memory (no money is ever stored in the model). Computes budget at completion (BAC), planned value (PV), earned value (EV from priced installed/inspected elements), schedule variance (SV = EV - PV), and schedule performance index (SPI = EV / PV) per construction stage and overall. Reports unpriced and no-rate elements transparently in `unpriced`, `noRate`, and `coverage` rather than fabricating $0 amounts, and leaves PV/SV/SPI null for undated stages. Needs `reads: { all: true }`.
+
+```ts
+earnedValue(ctx: ScriptContext, sourceId: string, reader: ReaderParty, options: EarnedValueOptions): EarnedValueReport
+```
+
+Topics: earned value, ev, pv, sv, spi, bac, planned value, schedule variance, schedule performance index, installed, progress, cost, 4d, 5d, priced installed quantity
+
+Search phrases: earned value from installed quantity, compute earned value, planned value and earned value, schedule variance and SPI, schedule performance index
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Earned value from priced installed quantity (#2291, later step 2).
+ *
+ * The script draws four walls in two construction stages, records two walls
+ * installed by 2027-01-20 (one also inspected), builds an illustrative private
+ * rate book in memory with `cost.sourceFromTable` (never stored in the model),
+ * and calls `cost.earnedValue` on 2027-01-20.
+ *
+ * - Stage 1 ("Shell framing", 2027-01-01 to 2027-01-15) is 100% planned done by
+ *   2027-01-20: one of its two 4 m walls is installed, so EV is half of PV
+ *   (SPI = 0.5, negative SV).
+ * - Stage 2 ("Interior partitions", 2027-01-10 to 2027-01-30) is 50% planned
+ *   done on 2027-01-20: one of its two 4 m walls is installed, so EV matches
+ *   PV (SPI = 1.0, SV = 0).
+ *
+ * A column in Stage 2 has no rate in the book, so `cost.earnedValue` lists it
+ * transparently in `noRate` and marks coverage `"partial"` instead of
+ * fabricating a $0 price.
+ *
+ * Run it: paste it to an assistant connected to the MutinyBIM tool server
+ * ("run this script"), or `npm run example -- earned-value`.
+ */
+import { building, cost, defineScript, schedule, units } from "@permitzip/bim-script";
+
+const { m, mm } = units;
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {
+    on: { type: "text", label: "Valuation date (YYYY-MM-DD)", default: "2027-01-20", maxLength: 10 },
+  },
+  notes: { publicNote: "Worked example: earned value (BAC, PV, EV, SV, SPI) from priced installed quantities using a private in-memory rate book." },
+  run(ctx, { on }) {
+    const at = (x: number, y: number) => ({ x: mm(300_000 + x), y: mm(y) });
+    const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: m(0) });
+    const wall = (x: number) => building.wall(ctx, { level, from: at(x, 0), to: at(x, 4000), thickness: mm(150), height: m(3) });
+    const shellWalls = [wall(0), wall(3000)];
+    const interiorWalls = [wall(6000), wall(9000)];
+    const unpricedColumn = building.column(ctx, { level, at: at(12000, 2000), width: mm(300), depth: mm(300), height: m(3) });
+
+    const shellStage = schedule.addStage(ctx, { name: "Shell framing", plannedStart: "2027-01-01", plannedFinish: "2027-01-15", elementIds: shellWalls });
+    const interiorStage = schedule.addStage(ctx, {
+      name: "Interior partitions",
+      plannedStart: "2027-01-10",
+      plannedFinish: "2027-01-30",
+      elementIds: [...interiorWalls, unpricedColumn],
+    });
+
+    schedule.setInstallStatus(ctx, [shellWalls[0]!], { status: "installed", on: "2027-01-10", by: "Framing crew" });
+    schedule.setInstallStatus(ctx, [shellWalls[0]!], { status: "inspected", on: "2027-01-12", by: "Field inspector" });
+    schedule.setInstallStatus(ctx, [interiorWalls[0]!], { status: "installed", on: "2027-01-18", by: "Partitions crew" });
+
+    // Synthetic private rate book held in memory only — never written to the model.
+    const table = [
+      "class,measure,per,rate,description",
+      "arch.wall,qto.length,m,500.00,Illustrative wall rate ($500/m)",
+    ].join("\n");
+    const imported = cost.sourceFromTable(ctx, table, {
+      id: "gc-synthetic-ev",
+      party: { kind: "gc", id: "gc-1", label: "General Contractor (synthetic)" },
+      basis: "estimate",
+      currency: "USD",
+      effectiveDate: on,
+      visibility: { kind: "party_only" },
+      target: { selector: "classId" },
+      columns: { code: "class", measure: "measure", per: "per", rate: "rate", description: "description" },
+    });
+
+    const ev = cost.earnedValue(ctx, imported.source.id, "gc-1", {
+      on,
+      stages: [shellStage, interiorStage],
+      sources: [imported.source],
+    });
+    const dollars = (minor: number | undefined | null) => (minor == null ? "n/a" : `$${(minor / 100).toFixed(2)}`);
+    ctx.report("Earned value by stage", ev.stages.map((s) => ({
+      stage: s.name,
+      plannedPct: s.plannedPercent,
+      bac: dollars(s.bac.minor),
+      pv: dollars(s.pv?.minor),
+      ev: dollars(s.ev.minor),
+      sv: dollars(s.sv?.minor),
+      spi: s.spi,
+      coverage: s.coverage.status,
+      noRateGroups: s.noRate.length,
+    })));
+    ctx.report("Earned value totals", {
+      on: ev.on,
+      bac: dollars(ev.totals.bac.minor),
+      pv: dollars(ev.totals.pv?.minor),
+      ev: dollars(ev.totals.ev.minor),
+      sv: dollars(ev.totals.sv?.minor),
+      spi: ev.totals.spi,
+      coverage: ev.totals.coverage.status,
+      unpricedGroups: ev.unpriced.length + ev.noRate.length,
+    });
+    ctx.label(`Earned value on ${on}: EV ${dollars(ev.totals.ev.minor)} vs PV ${dollars(ev.totals.pv?.minor)} (SPI ${ev.totals.spi ?? "n/a"})`);
   },
 });
 ```

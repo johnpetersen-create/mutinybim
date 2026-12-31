@@ -8,7 +8,7 @@ import { asBuiltDifferencesRead, feedbackLogScheduleRead, type AsBuiltDifference
 import type { DecisionReach } from "@permitzip/bim-kernel/findings";
 import type { ElementCoordinationTrace } from "@permitzip/bim-kernel";
 import { compareSubmittalRevisions, submittalCoverage, submittalLineReview, type SubmittalCoverage, type SubmittalCoverageScope, type SubmittalLineReview, type SubmittalLineReviewInput, type SubmittalRevisionCompareInput, type SubmittalRevisionComparison } from "@permitzip/bim-kernel";
-import { sheetCitationUpdates, isReadonlyArray, explainPlanVisibility, type PlanVisibilityReport } from "@permitzip/bim-kernel";
+import { sheetCitationUpdates, isReadonlyArray, explainPlanVisibility, viewInstallStatusFilterProblem, type PlanVisibilityReport, type ViewInstallStatusFilter } from "@permitzip/bim-kernel";
 import {
   censusSpecReferences,
   changeSummary,
@@ -462,8 +462,8 @@ import { recordSetCheck, recordSetPlanRead, verifyRecordSetRead } from "./kit-re
 import { checklistRead, checklistSchedule } from "./kit-checklists";
 import { installSequenceRead, installSheet } from "./kit-install-sheet";
 import { designMetricsChangeOf, designMetricsRead, designMetricsSchedule } from "./kit-design-metrics";
-import { checkedMetricSet, metricsPackageRead } from "./kit-metrics-package";
-import type { MetricSet } from "@permitzip/bim-kernel";
+import { checkedMetricSections, checkedMetricSet, metricsPackageRead, type DesignValueMetricsExportSpec } from "./kit-metrics-package";
+import type { MetricSet, MetricsSectionRequest } from "@permitzip/bim-kernel";
 export type { DrawingTag, DrawingTagRead, ReadDrawingTagsSpec } from "./underlay-reads";
 
 /**
@@ -2137,6 +2137,12 @@ export interface ViewChanges {
    * step's own elements this way.
    */
   readonly hatchedElements?: readonly string[];
+  /**
+   * Saved installed-status filter on this view (#2291): filters elements by recorded status on `on` (YYYY-MM-DD)
+   * against the 4D plan across both 2D drawings and the live editor, and prints distinct monochrome status hatches
+   * on drawings unless `hatch: false`. Pass `null` to clear.
+   */
+  readonly installStatusFilter?: ViewInstallStatusFilter | null;
   /** Plans and sections: hide clearance outlines and labels with false. Checks still run. Default true. */
   readonly showClearanceOutlines?: boolean;
   /** Show text inside visible clearance zones. Default true. */
@@ -2189,7 +2195,7 @@ const VIEW_CHANGE_OPTIONS = knownOptionKeys<ViewChanges>({
   viewTemplate: true, discipline: true, scale: true, cutHeight: true, viewTop: true, viewTopRef: true, browserGroup: true, sortOrder: true,
   viewBottom: true, viewDepth: true, showFloorUnderlay: true, cutFill: true, embeddedBeyond: true, siteImagery: true, detailLevel: true, visualStyle: true, surfaceColors: true, showLineCodes: true,
   offsetStackedRuns: true, stackedRunSpacingMm: true, stackedRunCallout: true, showReferenceDisciplines: true, showOnly: true, showUnidentified: true, hideUnplacedMarks: true, showInDisciplines: true, symbolScale: true, hide: true,
-  hideElements: true, halftoneElements: true, hatchedElements: true, showClearanceOutlines: true, showClearanceLabels: true, hideDeviceMarks: true, partMarkFilter: true, typeMarkFallback: true, hideDrafting: true, categoryOverrides: true, cropPolygon: true,
+  hideElements: true, halftoneElements: true, hatchedElements: true, installStatusFilter: true, showClearanceOutlines: true, showClearanceLabels: true, hideDeviceMarks: true, partMarkFilter: true, typeMarkFallback: true, hideDrafting: true, categoryOverrides: true, cropPolygon: true,
   diagramHints: true, locked: true, references: true,
 });
 
@@ -3134,7 +3140,7 @@ const REVISION_DOCUMENT_OPTIONS = knownOptionKeys<NonNullable<SubmittalRevisionC
 
 const EXPORT_MODEL_OPTIONS = knownOptionKeys<ExportModelSpec>({
   format: true, scope: true, label: true, fileName: true, detail: true, centerAtOrigin: true, unit: true,
-  upAxis: true, version: true, mode: true, points: true, columns: true, zip: true, questions: true, findings: true, metrics: true, recordEvidenceIds: true, schema: true, include4d: true, zones: true, options: true,
+  upAxis: true, version: true, mode: true, points: true, columns: true, zip: true, questions: true, findings: true, metrics: true, designValue: true, metricSections: true, recordEvidenceIds: true, schema: true, include4d: true, zones: true, options: true,
 });
 const BCF_TOPIC_OPTIONS = knownOptionKeys<Pick<ExportModelSpec, "questions">>({ questions: true });
 const CAD_OPENING_OPTIONS = knownOptionKeys<OpeningFromCadSpec>({
@@ -3813,6 +3819,8 @@ export interface ViewSettingsReport {
   readonly halftoneElementIds: readonly string[];
   /** Elements whose seen faces this view hatches by id (`setView`'s `hatchedElements`). */
   readonly hatchedElementIds: readonly string[];
+  /** Saved installed-status filter on this view (`setView`'s `installStatusFilter`), or null when none is set. */
+  readonly installStatusFilter: ViewInstallStatusFilter | null;
   readonly categoryOverrides: CategoryOverrides;
 }
 
@@ -3872,6 +3880,10 @@ export interface ExportModelSpec {
   readonly findings?: readonly BcfFindingLike[];
   /** `metrics-json` only (and required there): the metric set the file computes on the saved revision, as `documents.metricsPackage` takes it. */
   readonly metrics?: MetricSet;
+  /** `metrics-json` only: optional design value ledger attached as a digested `mech.design_value_ledger` section (#2296). */
+  readonly designValue?: DesignValueMetricsExportSpec;
+  /** `metrics-json` only: optional registered `METRICS_SECTION_POINT` sections attached to the metrics package. */
+  readonly metricSections?: readonly MetricsSectionRequest[];
   /** Optional format-specific settings passed through to `EXPORT_TARGET_POINT` writers (for example LandXML `linearUnit`/`includeSurfaces`/`includeAlignments` or Radiance `skyModel`/`sunAzimuthDeg`/`sunElevationDeg`/`includeLuminaires`/`gridSpacingFt`/`workplaneHeightIn`). */
   readonly options?: Readonly<Record<string, unknown>>;
 }
@@ -5402,6 +5414,10 @@ export const documents = {
     if (typeof changes !== "object" || changes === null || Array.isArray(changes)) throw new ScriptRunError("documents.setView: give the changes as an object, e.g. { scale: 48 }.");
     assertKnownOptions(changes, VIEW_CHANGE_OPTIONS, "documents.setView");
     if (changes.level !== undefined && changes.level !== null) throw new ScriptRunError("documents.setView: use level: null to clear a section or elevation filter. Use markerLevelId to place its marker on one floor.");
+    if (changes.installStatusFilter !== undefined && changes.installStatusFilter !== null) {
+      const filterProblem = viewInstallStatusFilterProblem(changes.installStatusFilter);
+      if (filterProblem) throw new ScriptRunError(`documents.setView: ${filterProblem}`);
+    }
     const linked = changes.references === undefined ? undefined : viewReferencesPatch(ctx, viewId, changes.references);
     const categoryPatch = changes.categoryOverrides === undefined ? undefined : viewCategoryOverridesPatch(ctx, viewId, changes.categoryOverrides);
     const showInDisciplines = changes.showInDisciplines;
@@ -5466,6 +5482,7 @@ export const documents = {
         ...(changes.hideElements !== undefined ? { hiddenElementIds: [...changes.hideElements] } : {}),
         ...(changes.halftoneElements !== undefined ? { halftoneElementIds: [...changes.halftoneElements] } : {}),
         ...(changes.hatchedElements !== undefined ? { hatchedElementIds: [...changes.hatchedElements] } : {}),
+        ...(changes.installStatusFilter !== undefined ? { installStatusFilter: changes.installStatusFilter } : {}),
         ...(changes.showClearanceOutlines !== undefined ? { showClearanceOutlines: changes.showClearanceOutlines } : {}),
         ...(changes.showClearanceLabels !== undefined ? { showClearanceLabels: changes.showClearanceLabels } : {}),
         ...(changes.hideDeviceMarks !== undefined ? { hideDeviceMarks: changes.hideDeviceMarks } : {}),
@@ -5774,6 +5791,7 @@ export const documents = {
         hiddenElementIds: props.hiddenElementIds ?? [],
         halftoneElementIds: props.halftoneElementIds ?? [],
         hatchedElementIds: props.hatchedElementIds ?? [],
+        installStatusFilter: props.installStatusFilter ?? null,
         categoryOverrides: props.categoryOverrides ?? {},
       };
     });
@@ -8502,6 +8520,7 @@ export const documents = {
       ...(read.spec.id !== undefined ? { id: read.spec.id } : {}),
       title: read.spec.title ?? "DESIGN VALUE REPORT",
       options: read.options,
+      graphics: { maxWidthMm: 222 },
     });
   },
   /**
@@ -8860,8 +8879,12 @@ export const documents = {
     if (isScheduleCsv && (!spec.scope || spec.scope === "model" || !("view" in spec.scope))) throw new ScriptRunError('A CSV is written from one schedule: documents.exportModel(ctx, { format: "csv", scope: { view: "<schedule id or name>" } }).');
     const isMetrics = target === "metrics-json";
     if (!isMetrics && spec.metrics !== undefined) throw new ScriptRunError('metrics is for format "metrics-json" only.');
+    if (!isMetrics && (spec.designValue !== undefined || spec.metricSections !== undefined)) throw new ScriptRunError('designValue and metricSections are for format "metrics-json" only.');
     if (isMetrics && spec.scope !== undefined && spec.scope !== "model") throw new ScriptRunError('A metrics package is computed on the whole saved revision: leave scope out.');
     const metrics = isMetrics ? onWorking(ctx, "documents.exportModel", () => checkedMetricSet("documents.exportModel (metrics-json)", spec.metrics)) : undefined;
+    const metricSections = isMetrics && (spec.metricSections !== undefined || spec.designValue !== undefined)
+      ? onWorking(ctx, "documents.exportModel", () => checkedMetricSections("documents.exportModel (metrics-json)", spec.metricSections, spec.designValue))
+      : undefined;
     const req = onWorking(ctx, "documents.exportModel", (model): ScriptExportRequest => {
       let scope: ScriptExportRequest["scope"];
       let defaultLabel: string;
@@ -8993,6 +9016,7 @@ export const documents = {
         ...(questions ? { questions } : {}),
         ...(findings ? { findings } : {}),
         ...(metrics ? { metrics } : {}),
+        ...(metricSections ? { metricSections } : {}),
         ...(spec.options !== undefined ? { options: spec.options } : {}),
       };
     });

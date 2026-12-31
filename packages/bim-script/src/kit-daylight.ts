@@ -35,7 +35,10 @@ export interface DaylightStudySpec {
 
 export type DaylightRoomReason =
   | "not_found" | "ambiguous" | "not_a_room" | "other_level" | "plenum" | "no_outline"
-  | "covered_by_space" | "no_workplane" | "no_glazing" | "open_to_sky";
+  | "covered_by_space" | "no_workplane" | "no_glazing" | "open_to_sky"
+  | "missing_glazing_transmittance" | "unreadable_roof_geometry";
+
+export type DaylightSourceKind = "exterior_wall" | "roof_glazing" | "borrowed_light";
 
 export interface DaylightGridPoint {
   readonly at: PlanPoint;
@@ -55,10 +58,16 @@ export interface DaylightRoom {
   readonly state: "checked" | "not_checked";
   readonly reasons: readonly { readonly code: DaylightRoomReason; readonly message: string }[];
   readonly area: Measure | null;
-  /** Walls with a window or glazing opening into the room. */
+  /** Exterior walls with a window or glazing opening into the room. */
   readonly glazedWallIds: readonly string[];
-  /** Light reaches the workplane from straight above (a roof light). */
+  /** Light reaches the workplane from above (skylight, sloped roof glazing, or overhead opening). */
   readonly roofLight: boolean;
+  /** Number of skylights, glazed sloped roof panels, or roof-light openings reaching the room. */
+  readonly roofApertureCount: number;
+  /** Number of open doorways or glazed interior doors/partitions borrowing light from an adjacent daylit room. */
+  readonly borrowedApertureCount: number;
+  /** Distinct daylight source categories reaching the room: exterior walls, roof glazing, and/or borrowed light. */
+  readonly sources: readonly DaylightSourceKind[];
   readonly meanIlluminance: Measure | null;
   readonly minIlluminance: Measure | null;
   readonly maxIlluminance: Measure | null;
@@ -90,6 +99,7 @@ interface ReadRoom {
   ask: string; roomId: string | null; kind: "space" | "room" | null; number: string; name: string; levelName: string | null;
   state: "checked" | "not_checked"; reasons: { code: DaylightRoomReason; message: string }[];
   areaMm2: number | null; workplaneElevationMm: number | null; glazedWallIds: string[]; roofLight: boolean;
+  roofApertureCount: number; borrowedApertureCount: number; sources: DaylightSourceKind[];
   meanLux: number | null; minLux: number | null; maxLux: number | null; meanDaylightFactor: number | null; minDaylightFactor: number | null;
   shareAboveThreshold: number | null; points: { x: number; y: number; lux: number; daylightFactor: number | null }[];
 }
@@ -199,6 +209,9 @@ export function daylight(ctx: ScriptContext, spec: DaylightStudySpec = {}): Dayl
       area: r.areaMm2 === null ? null : measure("area", r.areaMm2 / 1e6, "m2"),
       glazedWallIds: r.glazedWallIds,
       roofLight: r.roofLight,
+      roofApertureCount: r.roofApertureCount,
+      borrowedApertureCount: r.borrowedApertureCount,
+      sources: r.sources,
       meanIlluminance: lux(r.meanLux),
       minIlluminance: lux(r.minLux),
       maxIlluminance: lux(r.maxLux),

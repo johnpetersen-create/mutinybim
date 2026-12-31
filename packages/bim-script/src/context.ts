@@ -12,6 +12,7 @@ import {
   bcfFindingInputsSchema,
   type BcfFindingInput,
   type SurfaceCoverageConfirmation,
+  metricSectionsProblem,
   metricSetProblem,
   acceptGhostsCommand,
   commandIssueMessage,
@@ -1001,6 +1002,11 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
         const problem = withPackSet(input.packs, () => metricSetProblem(request.metrics));
         if (problem) throw new ScriptRunError(`ctx.export metrics: ${problem}.`);
       }
+      if (request.metricSections !== undefined) {
+        if (target !== "metrics-json") throw new ScriptRunError('ctx.export metricSections is for target "metrics-json" only.');
+        const problem = withPackSet(input.packs, () => metricSectionsProblem(request.metricSections));
+        if (problem) throw new ScriptRunError(`ctx.export metricSections: ${problem}.`);
+      }
       if (target === "bcf" && findings === undefined && !input.slice.complete && !input.slice.reads.all) {
         const plans = bcfTopicPlans(working, request.questions === undefined ? {} : { questions: request.questions });
         checkBcfReferences(input.slice, working, plans, "ctx.export (bcf)");
@@ -1066,6 +1072,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
         ...(request.questions !== undefined ? { questions: request.questions.map((q) => q.trim()) } : {}),
         ...(findings !== undefined ? { findings: structuredClone(findings) } : {}),
         ...(request.metrics !== undefined ? { metrics: structuredClone(request.metrics) } : {}),
+        ...(request.metricSections !== undefined ? { metricSections: structuredClone(request.metricSections) } : {}),
         ...(options !== undefined ? { options: structuredClone(options) } : {}),
         ...(render ? { render } : {}),
         ...(image ? { image } : {}),

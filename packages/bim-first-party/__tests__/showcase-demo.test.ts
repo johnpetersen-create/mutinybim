@@ -4816,7 +4816,8 @@ describe("createShowcaseDemoModel", () => {
     // S-617's coordination plan and the views of S-627, S-649 and S-650 have none on purpose: a view for one discipline leaves out every other trade's runs.
     // G-934's plan has none either: it is the plan an IFC import makes, which shows every trade.
     // Nor have G-972's: what they show only is what they are there to show.
-    expect(missingDisciplineViews).toEqual(["view-s617-plan-l2", "view-s627-plan", "view-s627-sec-1", "view-s627-sec-2", "view-s627-sec-3", "view-s649-plan", "view-s649-drawn", "view-s649-moved", "view-s650-joists", "view-s650-wall", "view-g972-everything", "view-g972-plumbing", "view-g972-mechanical", "view-g972-unclear", "view-g972-unclear-hidden", "view-g934-ifc-import-checks-plan"]);
+    // G-987's Building B installed-status plan shows shell and MEP stages together across trades.
+    expect(missingDisciplineViews).toEqual(["view-s617-plan-l2", "view-s627-plan", "view-s627-sec-1", "view-s627-sec-2", "view-s627-sec-3", "view-s649-plan", "view-s649-drawn", "view-s649-moved", "view-s650-joists", "view-s650-wall", "view-g972-everything", "view-g972-plumbing", "view-g972-mechanical", "view-g972-unclear", "view-g972-unclear-hidden", "view-g934-ifc-import-checks-plan", "view-plan-b-install-status"]);
 
     // Verify new-feature showcase coverage:
     // 1. Live feeder kVA demand load tags enabled on both One-Line diagrams (#168)

@@ -44,7 +44,7 @@ describe("documents.designValue", () => {
     if (out.kind !== "edits") throw new Error("Expected a report.");
     const ledger = out.report?.find((r) => r.label === "Value")?.value as { rows: { record: unknown; notCompared: { column: string }[] }[]; warnings: string[]; totals: { annualEnergy: { leftOut: string[] } } };
     expect(ledger.rows[0]?.record).toEqual({ found: false, id: "dec-1" });
-    expect(ledger.rows[0]?.notCompared.map((n) => n.column)).toEqual(["firstCost", "annualEnergy", "annualEnergyCost", "payback", "carbon"]);
+    expect(ledger.rows[0]?.notCompared.map((n) => n.column)).toEqual(["firstCost", "annualEnergy", "annualEnergyCost", "payback", "carbon", "annualMaintenanceCost"]);
     expect(ledger.totals.annualEnergy.leftOut).toEqual(["dec-1"]);
     expect(ledger.warnings).toEqual(expect.arrayContaining([expect.stringContaining('"dec-1" is not in the model'), 'Decision "dec-1" changes nothing in this model.']));
   });
@@ -81,5 +81,29 @@ describe("documents.placeDesignValue", () => {
     await expect(place({ decisions: [decision("a", long)], at })).rejects.toThrow(/decision "a" is \d+ characters as JSON; a block option holds 400/);
     await expect(place({ decisions: [decision("a")] })).rejects.toThrow(/at is \{ x, y \}/);
     await expect(place({ decisions: [decision("a")], at, colour: "red" })).rejects.toThrow(/colour/);
+    await expect(place({
+      decisions: [decision("a")],
+      at,
+      maintenance: { currency: "USD", source: "O&M", rates: [{ task: "Clean", costPerVisit: 50 }] },
+    })).rejects.toThrow(/maintenance rates are stored on the block.*showAmounts: true/);
+  });
+
+  it("stores carbon factors and opt-in maintenance rates on the live block", async () => {
+    const carbon = {
+      source: {
+        id: "epd-1",
+        label: "Test EPDs",
+        factors: [{ id: "f1", classId: "arch.window", a1a3KgCo2e: 150, declaredUnit: "ea", source: "EPD" }],
+      },
+    };
+    const maintenance = { currency: "USD", source: "O&M", rates: [{ task: "Inspect sealant", costPerVisit: 45 }] };
+    const cmds = commandsOf(await run((ctx) => {
+      const sheet = documents.sheet(ctx, { number: "G-1", name: "Value" });
+      documents.placeDesignValue(ctx, sheet, { decisions: [decision("a")], at, carbon, maintenance, showAmounts: true });
+    }));
+    const opts = (cmds.find((e) => e.type === "add_field_block") as { block: { calc: { options: Record<string, unknown> } } } | undefined)?.block.calc.options ?? {};
+    expect(opts.carbon0).toBeDefined();
+    expect(opts.maintenance0).toBeDefined();
+    expect(opts.showAmounts).toBe(true);
   });
 });

@@ -4119,13 +4119,17 @@ export default defineScript({
     expect(Object.keys(Reflect.get(block ?? {}, "block")?.calc?.options ?? {})).toEqual(["option1", "option2"]);
   });
 
-  it("design-value-report reads what each recorded decision changed, with a payback, and says why a column isn't compared (#2296)", async () => {
-    const { report, model, label } = await run("design-value-report");
-    const value = report?.find((r) => r.label === "Design value report")?.value as { basis: { overlayDigests: Record<string, string> }; rows: { decision: string; firstCost: string; annualKwh: number | string; annualEnergyCost: string; payback: string; notCompared: string[] }[]; totals: { firstCost: string; firstCostLeftOut: string[]; payback: string; paybackLeftOut: string[] } };
-    expect(value.rows.map((r) => [r.decision, r.firstCost])).toEqual([
-      ["Triple glazing on the south windows", "$1,200"],
-      ["Special window on the south wall", "not compared"],
-      ["Shading film instead of new windows", "$0"],
+  it("design-value-report reads what each recorded decision changed, with payback, carbon, maintenance, live sheet and metrics-json export (#2296)", async () => {
+    const { report, model, label, exported } = await run("design-value-report");
+    const value = report?.find((r) => r.label === "Design value report")?.value as {
+      basis: { overlayDigests: Record<string, string> };
+      rows: { decision: string; firstCost: string; annualKwh: number | string; annualEnergyCost: string; payback: string; carbonKgCo2e: number | string; annualMaintenanceCost: string; notCompared: string[] }[];
+      totals: { firstCost: string; firstCostLeftOut: string[]; payback: string; paybackLeftOut: string[]; carbonKgCo2e: number | string; carbonLeftOut: string[]; annualMaintenanceCost: string; annualMaintenanceLeftOut: string[] };
+    };
+    expect(value.rows.map((r) => [r.decision, r.firstCost, r.carbonKgCo2e, r.annualMaintenanceCost])).toEqual([
+      ["Triple glazing on the south windows", "$1,200", 150, "$30/yr"],
+      ["Special window on the south wall", "not compared", "not compared", "not compared"],
+      ["Shading film instead of new windows", "$0", 0, "$0/yr"],
     ]);
     // Triple glazing costs more and saves energy: a payback in years. The film costs nothing extra.
     expect(value.rows[0]?.annualKwh).toBeLessThan(0);
@@ -4133,12 +4137,29 @@ export default defineScript({
     expect(value.rows[1]?.payback).toBe("not compared");
     expect(value.rows[1]?.notCompared[0]).toMatch(/^firstCost: The option changes lines the price book can't price: Special glazed window/);
     expect(value.rows[2]?.payback).toBe("no extra first cost");
-    expect(value.totals).toEqual({ firstCost: "$1,200", firstCostLeftOut: ["dvr-dec-special"], payback: "not compared", paybackLeftOut: ["dvr-dec-special"] });
+    expect(value.totals).toEqual({
+      firstCost: "$1,200",
+      firstCostLeftOut: ["dvr-dec-special"],
+      payback: "not compared",
+      paybackLeftOut: ["dvr-dec-special"],
+      carbonKgCo2e: 150,
+      carbonLeftOut: ["dvr-dec-special"],
+      annualMaintenanceCost: "$30/yr",
+      annualMaintenanceLeftOut: ["dvr-dec-special"],
+    });
     expect(Object.keys(value.basis.overlayDigests)).toEqual(["triple", "special", "film"]);
     expect(label).toMatch(/^Triple glazing: \$1,200 first cost, payback \d+(\.\d)? years$/);
-    // The sheet's block holds the decisions and the opted-in prices, so it is drawn from the model each time.
+    // The sheet's block holds the decisions, carbon factors, and opted-in rates, so it is drawn from the model each time.
     const block = Object.values(model.elements).find((e) => e.kind === "drawing_item" && Reflect.get(e, "block")?.calc?.template === "mech.design_value_ledger");
-    expect(Object.keys(Reflect.get(block ?? {}, "block")?.calc?.options ?? {})).toEqual(["decision1", "decision2", "decision3", "currency", "electricityPerKwh", "fuelPerKwh", "showAmounts"]);
+    const opts = Reflect.get(block ?? {}, "block")?.calc?.options ?? {};
+    expect(Object.keys(opts)).toEqual(expect.arrayContaining(["decision1", "decision2", "decision3", "carbon0", "maintenance0", "currency", "electricityPerKwh", "fuelPerKwh", "showAmounts"]));
+    // Also exports the design value ledger in a metrics-json package.
+    const metricsFile = exported?.find((e) => e.target === "metrics-json" && e.fileName === "design-value-metrics.json");
+    expect(metricsFile?.filePath).toBeDefined();
+    const pkg = JSON.parse(await readFile(metricsFile!.filePath!, "utf8")) as { sections?: { kind: string; data: { rows: unknown[] } }[]; values: { id: string; state: string; value?: number }[] };
+    expect(pkg.sections?.map((s) => s.kind)).toEqual(["mech.design_value_ledger"]);
+    expect(pkg.sections?.[0]?.data.rows).toHaveLength(3);
+    expect(pkg.values.find((v) => v.id === "triple_carbon")).toMatchObject({ state: "computed", value: 150 });
   });
 
   it("measured-energy compares a year of bills with a run month by month, skips the missing month and flags the weather (#2297)", async () => {

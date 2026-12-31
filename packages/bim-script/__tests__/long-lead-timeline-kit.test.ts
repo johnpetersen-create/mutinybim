@@ -11,7 +11,8 @@ import { DEFAULT_SETTINGS, gatedRecordFeatures, longLeadTimeline, type BimElemen
 import { PROTOCOL_FEATURES } from "@permitzip/bim-sync";
 import { commit } from "../../bim-kernel/__tests__/q7-fixtures";
 import example from "../examples/long-lead-timeline";
-import { defineScript, documents, equipment, kitDeclarations, parts, runScript, schedule, searchReference, sliceModel, units, type LongLeadTimeline } from "../src";
+import runsExample from "../examples/long-lead-timeline-runs";
+import { defineScript, documents, equipment, kitDeclarations, parts, routes, runScript, schedule, searchReference, sliceModel, units, type LongLeadTimeline } from "../src";
 
 // Construction stages are a gated record kind: the peer must store them.
 const FEATURES = [...new Set([...Object.values(PROTOCOL_FEATURES), ...gatedRecordFeatures()])];
@@ -127,5 +128,40 @@ describe("long-lead timeline in the kit (#2285)", () => {
     expect(rows).toHaveLength(1);
     expect(rows[0]?.partIds).toHaveLength(3);
     expect(rows[0]?.orderBy).toBe("2026-06-08");
+  });
+
+  it("reads staged runs, per-size products and allowance selection states through the kit and runs the worked example", async () => {
+    const empty = { ...baseModel(), elements: {} };
+    const output = await runScript(runsExample, { slice: sliceModel(empty, runsExample.manifest.reads, [], FEATURES), values: {}, scriptHash: "timeline-runs-example" });
+    if (output.kind !== "edits") throw new Error("Expected a long-lead timeline with runs and allowance items");
+    const report = output.report?.find((entry) => entry.label === "Long-lead timeline (parts & runs)")?.value as Array<Record<string, unknown>>;
+    expect(report).toEqual([
+      expect.objectContaining({ kind: "run", label: 'Main busway (8"x5")', selectionState: "selected", product: "Example Busway Co XB-4000", quantity: 12, unit: "m", orderBy: "2026-05-11", late: true }),
+      expect.objectContaining({ kind: "part", label: "Switchboard: 2500 A, allowance", selectionState: "allowance", product: "Allowance, not selected", quantity: 1, unit: "ea", orderBy: "2026-06-22", late: false }),
+      expect.objectContaining({ kind: "run", label: 'Main busway (10"x5")', selectionState: "allowance", product: "Allowance, not selected", quantity: 8, unit: "m", orderBy: "2026-08-03", late: false }),
+    ]);
+
+    // Refuses longLeadTimeline with runs when run_segment or mep_system is missing from reads.kinds.
+    await expect(run((ctx) => {
+      schedule.longLeadTimeline(ctx, { longLeadOver: { weeks: 12 }, runs: {} });
+    }, { kinds: ["part", "part_type", "submittal", "construction_stage"] })).rejects.toThrow(/add "run_segment", "mep_system" to reads\.kinds/);
+
+    // Refuses marking a part type with a manufacturer as an allowance through parts.setProductSelection.
+    await expect(run((ctx) => {
+      placeStaged(ctx);
+      parts.setProductSelection(ctx, "t.board", { state: "allowance" });
+    })).rejects.toThrow(/parts\.setProductSelection:.*no selected manufacturer/);
+
+    // Refuses marking a run system with a manufacturer as an allowance through routes.setSystemProduct.
+    await expect(run((ctx) => {
+      ctx.edit({
+        type: "route_run", idPrefix: "bus", levelId: "L1", domain: "profile", elevationMm: 3000,
+        system: { id: "sys-bus", kind: "electrical.busway_path", name: "Busway A" },
+        size: { shape: "rect", width: 203.2, height: 127 },
+        points: [{ x: 0, y: 0 }, { x: 10_000, y: 0 }],
+      });
+      routes.setSystemProduct(ctx, "sys-bus", { manufacturer: "Example Busway Co" });
+      routes.setSystemProduct(ctx, "sys-bus", { selectionState: "allowance" });
+    })).rejects.toThrow(/routes\.setSystemProduct: Busway A:.*no selected manufacturer/);
   });
 });

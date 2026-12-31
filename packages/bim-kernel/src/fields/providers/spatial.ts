@@ -1,8 +1,9 @@
 import { PARAM_UNIT_BINDINGS } from "@permitzip/bim-units";
-import { productValues } from "../../qto/product-values";
+import { PRODUCT_SELECTION_STATES, productValues } from "../../qto/product-values";
 import { activePackSet } from "../../packs/scope";
 import { packSetReadsRecorded, type PackSet } from "../../packs/set";
-import { systemRunLength } from "../../qto/run-bill-of-materials";
+import { measureElement } from "../../qto/measure";
+import { runSegmentProduct, systemRunLength } from "../../qto/run-bill-of-materials";
 import { SPOOL_VALUE_KEY, spoolOfSegment } from "../../qto/spools";
 import { partDisplayName } from "../../part-display-name";
 import { locatingSheets as shownOnSheets } from "../../drawing/sheet-lookup";
@@ -497,6 +498,14 @@ const systemRunsField = {
 const SYSTEM_PRODUCT_FIELDS: ProviderField[] = [
   { ...systemProductField, path: "system_product_manufacturer", label: "Product manufacturer", valueType: "text", read: (el) => systemProduct(el)?.manufacturer ?? null },
   {
+    ...systemProductField, path: "system_product_selection_state", label: "Product selection", valueType: "choice", choices: PRODUCT_SELECTION_STATES,
+    read: (el) => systemProduct(el)?.selectionState ?? null,
+  },
+  {
+    ...systemProductField, path: "system_product_display", label: "Product", valueType: "text",
+    read: (el) => systemProduct(el)?.productSummary ?? null,
+  },
+  {
     ...systemProductField, path: "system_product_model", label: "Selected product model", valueType: "text",
     read: (el) => {
       const product = systemProduct(el);
@@ -527,6 +536,83 @@ const SYSTEM_PRODUCT_FIELDS: ProviderField[] = [
     ...systemRunsField, path: "system_run_sizes", label: "Run sizes", valueType: "text",
     description: "The sizes of the system's runs, longest first.",
     read: (el, ctx) => (el.kind === "mep_system" ? textOrNull(runFields(ctx.elements, el.id)?.sizes ?? null) : null),
+  },
+];
+
+// Per-size run product fields on run_segment (#2285): used by per-size run BOM schedules.
+const runProductField = {
+  classes: RUN_CLASSES,
+  group: "Identity",
+  deps: { trackedKinds: ["mep_system"] },
+  writer: locked("Set the product on the system (routes.setSystemProduct)."),
+} as const;
+
+const RUN_PRODUCT_FIELDS: ProviderField[] = [
+  {
+    ...runProductField, path: "run_system_id", label: "System ID", valueType: "text",
+    read: (el, ctx) => (el.kind === "run_segment" && runSegmentProduct(ctx.elements, el, ctx.trackRead) ? el.systemId : null),
+  },
+  {
+    ...runProductField, path: "run_system_kind", label: "System kind", valueType: "text",
+    read: (el, ctx) => {
+      if (el.kind !== "run_segment") return null;
+      const p = runSegmentProduct(ctx.elements, el, ctx.trackRead);
+      return p ? textOrNull(String(p.system.systemKind)) : null;
+    },
+  },
+  {
+    ...runProductField, path: "run_product_manufacturer", label: "Product manufacturer", valueType: "text",
+    read: (el, ctx) => (el.kind === "run_segment" ? runSegmentProduct(ctx.elements, el, ctx.trackRead)?.manufacturer ?? null : null),
+  },
+  {
+    ...runProductField, path: "run_product_selection_state", label: "Product selection", valueType: "choice", choices: PRODUCT_SELECTION_STATES,
+    read: (el, ctx) => (el.kind === "run_segment" ? runSegmentProduct(ctx.elements, el, ctx.trackRead)?.selectionState ?? null : null),
+  },
+  {
+    ...runProductField, path: "run_product_display", label: "Product", valueType: "text",
+    read: (el, ctx) => (el.kind === "run_segment" ? runSegmentProduct(ctx.elements, el, ctx.trackRead)?.productSummary ?? null : null),
+  },
+  {
+    ...runProductField, path: "run_product_model", label: "Selected product model", valueType: "text",
+    read: (el, ctx) => {
+      if (el.kind !== "run_segment") return null;
+      const p = runSegmentProduct(ctx.elements, el, ctx.trackRead);
+      return p?.manufacturer ? p.model : null;
+    },
+  },
+  {
+    ...runProductField, path: "run_cut_sheet", label: "Cut sheet", valueType: "text",
+    read: (el, ctx) => (el.kind === "run_segment" ? runSegmentProduct(ctx.elements, el, ctx.trackRead)?.cutSheet ?? null : null),
+  },
+  {
+    ...runProductField, path: "run_lead_weeks", label: "Sourced lead time (weeks)", valueType: "quantity", ...PARAM_UNIT_BINDINGS.none,
+    read: (el, ctx) => (el.kind === "run_segment" ? runSegmentProduct(ctx.elements, el, ctx.trackRead)?.weeks ?? null : null),
+  },
+  {
+    ...runProductField, path: "run_lead_source", label: "Lead time source", valueType: "text",
+    read: (el, ctx) => {
+      if (el.kind !== "run_segment") return null;
+      const p = runSegmentProduct(ctx.elements, el, ctx.trackRead);
+      return p && p.weeks !== null ? p.source : null;
+    },
+  },
+  {
+    path: "run_length",
+    label: "Run length",
+    classes: RUN_CLASSES,
+    valueType: "quantity",
+    kind: "length",
+    unit: "m",
+    aggregation: "sum",
+    writer: locked("Measured from the run geometry."),
+    group: "Quantities",
+    read: (el, ctx) => {
+      if (el.kind !== "run_segment") return null;
+      const m = measureElement(ctx.elements, el);
+      const primary = m?.rule.measures.find((d) => d.primary) ?? m?.rule.measures[0];
+      const v = primary ? m?.values[primary.key] : undefined;
+      return typeof v === "number" && Number.isFinite(v) ? v : segmentAxisLengthMm(el) / 1000;
+    },
   },
 ];
 
@@ -655,7 +741,7 @@ const systemBaseFields: ProviderField[] = [
 
 export const SPATIAL_FIELD_PROVIDER: FieldProvider = {
   id: "base.spatial",
-  fields: [...buildingFields, ...spaceFields, ...runBaseFields, ...systemBaseFields, ...RISER_FIELDS],
+  fields: [...buildingFields, ...spaceFields, ...runBaseFields, ...RUN_PRODUCT_FIELDS, ...systemBaseFields, ...RISER_FIELDS],
   resolvers: {
     on_level: onLevel,
     in_space: inSpace,

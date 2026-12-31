@@ -3,6 +3,8 @@ import { canonicalBytes } from "../authorship/canonical";
 import { contentDigestOfSync } from "../authorship/content-digest";
 import { analysisResultId, analysisResultStatus, readAnalysisResult } from "../analysis/result-record";
 import { kindRowOf } from "../kinds/rows";
+import { defineExtensionPoint } from "../packs/contract";
+import { activePackSet } from "../packs/scope";
 import { allQuestions, questionsWithStatus } from "../questions/question-index";
 import { QUESTION_STATUSES, type QuestionStatus } from "../questions/types";
 import { takeoffElementLines } from "../qto/takeoff";
@@ -29,9 +31,10 @@ import type { BimElement, ModelState } from "../types";
  * index and saved analysis results.
  */
 
-/** The reads a metric can name. */
+/** The built-in reads a metric can name. Add-ons may contribute further reads via `METRIC_READ_POINT`. */
 export const METRIC_READS = ["quantity.total", "elements.count", "questions.count", "analysis.value"] as const;
-export type MetricReadId = (typeof METRIC_READS)[number];
+export type BuiltinMetricReadId = (typeof METRIC_READS)[number];
+export type MetricReadId = BuiltinMetricReadId | (string & {});
 
 /** One metric: its id, the read it names and that read's options, written beside it. */
 export interface MetricDefinition {
@@ -56,6 +59,8 @@ export interface MetricDefinition {
   readonly key?: string;
   /** `analysis.value`: the value's mode. Omitted: any mode, when only one value matches. */
   readonly mode?: string;
+  /** Add-on metric reads (`METRIC_READ_POINT`): provider-specific plain-data options. */
+  readonly options?: Readonly<Record<string, unknown>>;
 }
 
 /** A metric set: data the parties agree, by id. */
@@ -77,6 +82,64 @@ export type MetricValue =
   | (MetricBase & { readonly state: "computed"; readonly value: number; readonly unit: string })
   | (MetricBase & { readonly state: "not_available"; readonly reason: string });
 
+/** An add-on metric read contributed at `METRIC_READ_POINT`. */
+export interface MetricReadProviderDef {
+  readonly id: string;
+  readonly label: string;
+  /** Check provider-specific options; return a plain-language reason or null. */
+  problem(options: Readonly<Record<string, unknown>> | undefined, where: string): string | null;
+  /** Compute one deterministic `MetricValue` on `model`. */
+  evaluate(model: Pick<ModelState, "elements" | "modelId" | "revision" | "settings">, metric: MetricDefinition, base: { readonly id: string; readonly read: string; readonly label: string }): MetricValue;
+}
+
+export const METRIC_READ_POINT = defineExtensionPoint<MetricReadProviderDef>({
+  id: "kernel.metric_read",
+  version: 1,
+  label: "Metric reads",
+  idOf: (row) => row.id,
+});
+
+/** Request one attached structured section in a `MetricsPackage` (contributed at `METRICS_SECTION_POINT`). */
+export interface MetricsSectionRequest {
+  readonly kind: string;
+  readonly options: Readonly<Record<string, unknown>>;
+}
+
+/** An attached structured section in a `MetricsPackage`, covered by both its own digest and `MetricsPackage.digest`. */
+export interface MetricsPackageSection {
+  readonly kind: string;
+  readonly label: string;
+  readonly data: unknown;
+  /** `sha512:` over canonical `{ kind, label, data }`. */
+  readonly digest: string;
+}
+
+/** A provider that computes a deterministic attached section for `MetricsPackage` (`METRICS_SECTION_POINT`). */
+export interface MetricsSectionProviderDef {
+  readonly id: string;
+  readonly label: string;
+  /** Check `options`; return a plain-language reason or null. */
+  problem(options: Readonly<Record<string, unknown>>): string | null;
+  /** Compute the deterministic section payload on `model`. */
+  evaluate(model: Pick<ModelState, "elements" | "modelId" | "revision" | "settings">, options: Readonly<Record<string, unknown>>): {
+    readonly label: string;
+    readonly data: unknown;
+    readonly warnings?: readonly string[];
+  };
+}
+
+export const METRICS_SECTION_POINT = defineExtensionPoint<MetricsSectionProviderDef>({
+  id: "kernel.metrics_section",
+  version: 1,
+  label: "Metrics package sections",
+  idOf: (row) => row.id,
+});
+
+export interface MetricsPackageOptions {
+  /** Optional attached structured sections computed on the same saved revision. */
+  readonly sections?: readonly MetricsSectionRequest[];
+}
+
 export const METRICS_PACKAGE_FORMAT = "mutinybim.metrics-package";
 
 /** One metric set computed on one saved revision. */
@@ -87,26 +150,39 @@ export interface MetricsPackage {
   readonly revision: number;
   readonly set: { readonly id: string; readonly label: string; readonly digest: string; readonly metrics: number };
   readonly values: readonly MetricValue[];
+  /** Optional attached sections computed on the same saved revision; omitted when none were requested. */
+  readonly sections?: readonly MetricsPackageSection[];
   /** `sha512:` over the set digest and the values alone. */
   readonly valuesDigest: string;
-  /** `sha512:` over everything above: the model id, the revision, the set and the values. */
+  /** `sha512:` over everything above: the model id, the revision, the set, the values and any sections. */
   readonly digest: string;
 }
 
 export const MAX_METRICS = 100;
+export const MAX_METRIC_SECTIONS = 8;
 const MAX_KINDS = 20;
 const MAX_UNNAMED = 10;
 const ID_RE = /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/;
 const NAME_RE = /^[A-Za-z][A-Za-z0-9_.-]*$/;
 
-/** The options each read takes, besides id, read and label. */
-const READ_OPTIONS: Readonly<Record<MetricReadId, readonly string[]>> = {
+/** The options each built-in read takes, besides id, read and label. */
+const READ_OPTIONS: Readonly<Record<BuiltinMetricReadId, readonly string[]>> = {
   "quantity.total": ["kinds", "measure"],
   "elements.count": ["kinds"],
   "questions.count": ["statuses"],
   "analysis.value": ["subject", "analysis", "quantity", "key", "mode"],
 };
 const COMMON = ["id", "read", "label"];
+
+/** Registered add-on metric read providers in the active pack set. */
+export function metricReadProviders(): readonly MetricReadProviderDef[] {
+  return activePackSet().items(METRIC_READ_POINT);
+}
+
+/** Registered add-on metrics section providers in the active pack set. */
+export function metricsSectionProviders(): readonly MetricsSectionProviderDef[] {
+  return activePackSet().items(METRICS_SECTION_POINT);
+}
 
 const isText = (v: unknown, max: number): v is string => typeof v === "string" && v.trim().length > 0 && v.length <= max;
 const words = (list: readonly string[]) => list.map((s) => JSON.stringify(s)).join(", ");
@@ -126,14 +202,26 @@ function metricProblem(m: unknown, index: number): string | null {
   const rec = m as Record<string, unknown>;
   if (typeof rec.id !== "string" || !ID_RE.test(rec.id)) return `${at}: id starts with a letter and has up to 64 letters, digits, ".", "-" or "_"`;
   const where = `metric "${rec.id}"`;
-  if (typeof rec.read !== "string" || !(METRIC_READS as readonly string[]).includes(rec.read)) {
+  const providers = metricReadProviders();
+  const provider = typeof rec.read === "string" ? providers.find((p) => p.id === rec.read) : undefined;
+  const isBuiltin = typeof rec.read === "string" && (METRIC_READS as readonly string[]).includes(rec.read);
+  if (!isBuiltin && !provider) {
     return `${where}: read ${JSON.stringify(rec.read)} isn't known; use ${words(METRIC_READS)}`;
   }
-  const read = rec.read as MetricReadId;
+  if (rec.label !== undefined && !isText(rec.label, 120)) return `${where}: label is words, up to 120 characters`;
+  if (provider) {
+    const allowed = new Set([...COMMON, "options"]);
+    const extra = Object.keys(rec).filter((k) => !allowed.has(k));
+    if (extra.length) return `${where}: ${words(extra)} isn't an option of ${provider.id}; pass provider settings in "options"`;
+    if (rec.options !== undefined && (rec.options === null || typeof rec.options !== "object" || Array.isArray(rec.options))) {
+      return `${where}: options must be an object`;
+    }
+    return provider.problem(rec.options as Readonly<Record<string, unknown>> | undefined, where);
+  }
+  const read = rec.read as BuiltinMetricReadId;
   const allowed = new Set([...COMMON, ...READ_OPTIONS[read]]);
   const extra = Object.keys(rec).filter((k) => !allowed.has(k));
   if (extra.length) return `${where}: ${words(extra)} isn't an option of ${read}; it takes ${words(READ_OPTIONS[read])}`;
-  if (rec.label !== undefined && !isText(rec.label, 120)) return `${where}: label is words, up to 120 characters`;
   switch (read) {
     case "quantity.total":
       if (!isText(rec.measure, 80) || !measureDefs().has(rec.measure)) {
@@ -276,9 +364,44 @@ function analysisValue(model: Pick<ModelState, "elements">, m: MetricDefinition,
   return { ...base, source, state: "computed", value: fixed(hit.value), unit: hit.unit };
 }
 
+/** What is wrong with a list of attached section requests, in words, or null. */
+export function metricSectionsProblem(sections: unknown): string | null {
+  if (sections === undefined) return null;
+  if (!Array.isArray(sections)) return "sections must be a list of { kind, options }";
+  if (sections.length > MAX_METRIC_SECTIONS) return `at most ${MAX_METRIC_SECTIONS} sections can be attached to one metrics package`;
+  const providers = metricsSectionProviders();
+  const seen = new Set<string>();
+  for (const [i, entry] of sections.entries()) {
+    const at = `section ${i + 1}`;
+    if (entry === null || typeof entry !== "object" || Array.isArray(entry)) return `${at} must be { kind, options }`;
+    const rec = entry as Record<string, unknown>;
+    const extra = Object.keys(rec).filter((k) => k !== "kind" && k !== "options");
+    if (extra.length) return `${at} takes kind and options, not ${words(extra)}`;
+    if (typeof rec.kind !== "string" || !rec.kind.trim()) return `${at}: kind must name a registered metrics section provider`;
+    const provider = providers.find((p) => p.id === rec.kind);
+    if (!provider) {
+      const available = providers.map((p) => p.id);
+      return `${at}: section kind ${JSON.stringify(rec.kind)} isn't registered${available.length ? `; available: ${words(available)}` : ""}`;
+    }
+    if (seen.has(provider.id)) return `${at}: section "${provider.id}" is listed twice`;
+    seen.add(provider.id);
+    if (rec.options === null || typeof rec.options !== "object" || Array.isArray(rec.options)) return `${at} ("${provider.id}"): options must be an object`;
+    const problem = provider.problem(rec.options as Readonly<Record<string, unknown>>);
+    if (problem) return `${at} ("${provider.id}"): ${problem}`;
+  }
+  return null;
+}
+
 /** Each metric of the set on these elements, in the set's order. Refuses a set `metricSetProblem` refuses. */
-export function metricValues(model: Pick<ModelState, "elements">, set: MetricSet): readonly MetricValue[] {
+export function metricValues(model: Pick<ModelState, "elements"> & Partial<Pick<ModelState, "modelId" | "revision" | "settings">>, set: MetricSet): readonly MetricValue[] {
   checkedSet(set);
+  const providers = metricReadProviders();
+  const fullModel = {
+    elements: model.elements,
+    modelId: model.modelId ?? "",
+    revision: model.revision ?? (0 as ModelState["revision"]),
+    settings: model.settings ?? ({} as ModelState["settings"]),
+  };
   return set.metrics.map((m) => {
     const base = { id: m.id, read: m.read, label: m.label?.trim() || m.id };
     // A misspelling or an inactive add-on is not evidence of zero records.
@@ -293,6 +416,11 @@ export function metricValues(model: Pick<ModelState, "elements">, set: MetricSet
       case "elements.count": return elementsCount(model.elements, m, base);
       case "questions.count": return questionsCount(model.elements, m, base);
       case "analysis.value": return analysisValue(model, m, base);
+      default: {
+        const provider = providers.find((p) => p.id === m.read);
+        if (!provider) return { ...base, source: m.read, state: "not_available", reason: `Metric read "${m.read}" is not registered.` };
+        return provider.evaluate(fullModel, m, base);
+      }
     }
   });
 }
@@ -302,14 +430,44 @@ export function metricValuesDigest(setDigest: string, values: readonly MetricVal
   return sha512({ set: setDigest, values });
 }
 
-/** The metric set computed on this revision of the model, with its digests. */
-export function metricsPackage(model: Pick<ModelState, "elements" | "modelId" | "revision">, set: MetricSet): MetricsPackage {
+/** The digest over one attached section's canonical content. */
+export function metricSectionDigest(section: Pick<MetricsPackageSection, "kind" | "label" | "data">): string {
+  return sha512({ kind: section.kind, label: section.label, data: section.data });
+}
+
+/** The metric set computed on this revision of the model, with its digests and any attached sections. */
+export function metricsPackage(
+  model: Pick<ModelState, "elements" | "modelId" | "revision"> & Partial<Pick<ModelState, "settings">>,
+  set: MetricSet,
+  options?: MetricsPackageOptions,
+): MetricsPackage {
+  const secProblem = metricSectionsProblem(options?.sections);
+  if (secProblem) throw new Error(`${secProblem}.`);
   const values = metricValues(model, set);
   const setDigest = metricSetDigest(set);
+  const providers = metricsSectionProviders();
+  const fullModel = {
+    elements: model.elements,
+    modelId: model.modelId,
+    revision: model.revision,
+    settings: model.settings ?? ({} as ModelState["settings"]),
+  };
+  const sections: MetricsPackageSection[] | undefined =
+    options?.sections && options.sections.length > 0
+      ? options.sections.map((req) => {
+          const provider = providers.find((p) => p.id === req.kind);
+          if (!provider) throw new Error(`Section provider "${req.kind}" is not registered.`);
+          const out = provider.evaluate(fullModel, req.options);
+          const sec = { kind: provider.id, label: out.label, data: out.data };
+          return { ...sec, digest: metricSectionDigest(sec) };
+        })
+      : undefined;
   const body = {
     format: METRICS_PACKAGE_FORMAT as typeof METRICS_PACKAGE_FORMAT, version: 1 as const, modelId: model.modelId, revision: model.revision,
     set: { id: set.id, label: set.label?.trim() || set.id, digest: setDigest, metrics: set.metrics.length },
-    values, valuesDigest: metricValuesDigest(setDigest, values),
+    values,
+    ...(sections ? { sections } : {}),
+    valuesDigest: metricValuesDigest(setDigest, values),
   };
   return { ...body, digest: sha512(body) };
 }
@@ -317,12 +475,27 @@ export function metricsPackage(model: Pick<ModelState, "elements" | "modelId" | 
 /** Whether a package's digests still match its contents: false for one edited after it was made. */
 export function metricsPackageIntact(pkg: MetricsPackage): boolean {
   const { digest, ...body } = pkg;
-  return sha512(body) === digest && metricValuesDigest(pkg.set.digest, pkg.values) === pkg.valuesDigest;
+  if (sha512(body) !== digest || metricValuesDigest(pkg.set.digest, pkg.values) !== pkg.valuesDigest) return false;
+  if (pkg.sections) {
+    for (const s of pkg.sections) {
+      if (metricSectionDigest(s) !== s.digest) return false;
+    }
+  }
+  return true;
 }
 
-/** The ids of the values that differ between two packages of the same set, or null when the sets differ (nothing to compare). */
+/** The ids of the values (and `section:<kind>` for attached sections) that differ between two packages of the same set, or null when the sets differ. */
 export function metricsPackageDifferences(a: MetricsPackage, b: MetricsPackage): readonly string[] | null {
   if (a.set.digest !== b.set.digest) return null;
   const key = (v: MetricValue) => sha512(v);
-  return a.values.filter((v, i) => !b.values[i] || key(v) !== key(b.values[i])).map((v) => v.id);
+  const diffs = a.values.filter((v, i) => !b.values[i] || key(v) !== key(b.values[i])).map((v) => v.id);
+  if (a.sections || b.sections) {
+    const aMap = new Map((a.sections ?? []).map((s) => [s.kind, s.digest]));
+    const bMap = new Map((b.sections ?? []).map((s) => [s.kind, s.digest]));
+    const kinds = [...new Set([...aMap.keys(), ...bMap.keys()])].sort();
+    for (const kind of kinds) {
+      if (aMap.get(kind) !== bMap.get(kind)) diffs.push(`section:${kind}`);
+    }
+  }
+  return diffs;
 }

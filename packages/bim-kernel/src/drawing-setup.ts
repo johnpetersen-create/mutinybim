@@ -25,7 +25,7 @@ const FIRM_FACT = "firm_name";
 
 /** View settings that name elements, linked models or grids of the building being left behind. */
 const BUILDING_VIEW_PROPS: ReadonlySet<string> = new Set([
-  "hiddenElementIds", "halftoneElementIds", "hatchedElementIds", "linkedElementIds", "linkedSystemIds", "lastReviewedRevision",
+  "hiddenElementIds", "halftoneElementIds", "hatchedElementIds", "installStatusFilter", "linkedElementIds", "linkedSystemIds", "lastReviewedRevision",
   "references", "gridHeads", "gridHeadOffsetsMm", "runLabelMoves", "walkCourse", "flythrough",
 ]);
 
