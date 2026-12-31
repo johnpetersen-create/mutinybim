@@ -128,3 +128,7 @@ export * from "./plate-heat-exchanger-id";
 export * from "./plate-heat-exchanger";
 export * from "./plate-heat-exchanger-references";
 export * from "./plate-heat-exchanger-sheet";
+export * from "./data-center-cooling-id";
+export * from "./data-center-cooling";
+export * from "./data-center-cooling-references";
+export * from "./data-center-cooling-sheet";

@@ -37,6 +37,7 @@ import {
   type PlanImportOptions,
 } from "@permitzip/bim-kernel";
 import { z } from "zod";
+import { agentOnBehalfOf } from "../agent-principal";
 import type { Sequencer } from "../sequencer";
 import { InMemoryBranchHost } from "./in-memory";
 import { StaleLeaseError } from "../store";
@@ -229,7 +230,7 @@ export async function landImportOnBranch(deps: ImportLandDeps, input: ImportLand
     }
   }
   const session = `import-${globalThis.crypto.randomUUID()}`;
-  const chunks = importChunks(plan.records, input.chunkSize ?? IMPORT_CHUNK_SIZE);
+  const chunks = importChunks(plan.records, input.chunkSize ?? IMPORT_CHUNK_SIZE, input.main.elements);
   const dropped: ImportSetAside[] = [];
   const lostLinks: ImportSetAside[] = [];
   const needing: ImportSetAside[] = [];
@@ -383,6 +384,19 @@ async function wroteRecord(sequencer: Pick<Sequencer, "head"> & Partial<Pick<Seq
   }
 }
 
+/** Common branch hooks for a disposable preview or a local model-server snapshot. */
+export function localImportBranches(host: InMemoryBranchHost, baseModelId: string): ImportLandDeps {
+  return {
+    createBranch: (branch) => host.registry.create({ baseModelId, ...branch }),
+    closeBranch: async (id) => void (await host.registry.close(id)),
+    openBranch: async (id) => {
+      const served = await host.open(id);
+      if (!served) throw new Error(`[bim-sync/import-land] the review branch ${id} didn't open`);
+      return served.sequencer;
+    },
+  };
+}
+
 export type ImportPreview =
   | { readonly status: "done"; readonly report: IfcImportReport }
   | { readonly status: "cancelled" };
@@ -399,13 +413,7 @@ export async function previewImport(input: Omit<ImportLandInput, "branchName" | 
   const { meshFiles, ...landing } = input;
   const scratch = await InMemoryBranchHost.start(input.main);
   const result = await landImportOnBranch({
-    createBranch: (branch) => scratch.registry.create({ baseModelId: input.main.modelId, ...branch }),
-    closeBranch: async (id) => void (await scratch.registry.close(id)),
-    openBranch: async (id) => {
-      const served = await scratch.open(id);
-      if (!served) throw new Error(`[bim-sync/import-land] the preview's copy ${id} didn't open`);
-      return served.sequencer;
-    },
+    ...localImportBranches(scratch, input.main.modelId),
     ...(meshFiles ? { meshFiles: { put: async () => undefined } } : {}),
     preview: true,
   }, { ...landing, branchName: "Preview" });
@@ -494,4 +502,38 @@ function withDropped(plan: IfcImportPlan, dropped: readonly ImportSetAside[], lo
     notes: [...report.notes, `${ids.size} converted ${ids.size === 1 ? "item" : "items"} didn't fit the model and stay on the linked model (${first})`, ...needs, ...lostLinks.map((l) => l.reason)],
     summary: importSummary(surviving, lost),
   };
+}
+
+/** Only destination Main supplies ancestry. Never transmit source records as client commands. */
+export async function stageReconciliation(deps: ImportLandDeps, input: {
+  readonly main: ModelState;
+  readonly plan: ReturnType<typeof import("@permitzip/bim-kernel").planReconciliation>;
+  readonly actor: Actor;
+  readonly name: string;
+  readonly sourceRevision: number;
+  readonly recheck: () => Promise<string | null>;
+  readonly managerRequired: boolean;
+}): Promise<BranchRef> {
+  const { main, actor, plan, recheck, managerRequired } = input;
+  if (plan.missing.length || plan.problems.length || !plan.writes.length || plan.writes.length > IMPORT_CHUNK_SIZE)
+    throw Error("Review the dependencies or choose a smaller set of changes.");
+  const refused = await recheck();
+  if (refused) throw Error(refused);
+  const createdBy = actor.kind === "agent" ? agentOnBehalfOf(actor.id) ?? actor.id : actor.id;
+  const branch = await deps.createBranch({ name: input.name, baseRevision: main.revision, createdBy });
+  try {
+    const seq = await deps.openBranch(branch.modelId);
+    const session = "reconcile-" + globalThis.crypto.randomUUID();
+    const outcome = await seq.submit({
+      actor, baseRevision: main.revision, idempotencyKey: session, clientSessionId: session,
+      command: { type: "import_elements", label: "Reconcile native revision " + input.sourceRevision,
+        sourceId: session, chunk: 1, of: 1, startsImport: true },
+    }, { managerRequired: managerRequired || undefined, privateNotesHidden: true, writerReads: thisServerReads, recheck,
+      importLanding: { reconciliation: { writes: plan.writes, add: plan.add }, revision: main.revision } });
+    if (outcome.status !== "committed") throw Error(outcome.error.message);
+    return branch;
+  } catch (error) {
+    await closeQuietly(deps, branch.modelId);
+    throw error;
+  }
 }

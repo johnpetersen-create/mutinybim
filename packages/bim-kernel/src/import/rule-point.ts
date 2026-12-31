@@ -106,6 +106,8 @@ export interface ImportRuleContext {
   readonly depthFills?: readonly ImportProduct[];
   /** Distance from the run face to the source branch end, verified while seating a tap. */
   readonly tapDepthMm?: number;
+  /** The fitting was read from the one arc its body is swept along: the sizes the file writes on it, to compare with its runs'. */
+  readonly arcSizesMm?: readonly number[];
 }
 
 /** What a rule that converts a group is given: the class the group resolved to, and the plan so far. */

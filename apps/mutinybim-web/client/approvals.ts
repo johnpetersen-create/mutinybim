@@ -5,6 +5,7 @@
  * look on the Approvals page.
  */
 import type { EditorApprovalsPort, EditorWaitingApproval } from "@permitzip/bim-editor-host";
+import { baseModelOf } from "@permitzip/bim-kernel";
 import { z } from "zod";
 
 export interface WaitingApproval extends EditorWaitingApproval {
@@ -84,12 +85,17 @@ export interface ApprovalDesk {
   readonly signedOut: boolean;
 }
 
-/** One list of what waits for this person, for everything on the page that shows or answers it. */
+/** The editor banner, tab count and meeting share the open model's requests. */
 export class Approvals implements EditorApprovalsPort {
+  private readonly baseModelId: string;
   private state: ApprovalDesk = { waiting: [], problem: null, busy: null, signedOut: false };
   private readonly listeners = new Set<() => void>();
   // A slow response must not be invalidated by every five-second poll.
   private reading: AbortController | null = null;
+
+  constructor(modelId: string) {
+    this.baseModelId = baseModelOf(modelId);
+  }
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
@@ -126,8 +132,10 @@ export class Approvals implements EditorApprovalsPort {
     if (this.state.signedOut || this.reading || this.state.busy || document.visibilityState !== "visible") return;
     const read = this.reading = new AbortController();
     try {
-      const waiting = await fetchWaitingApprovals(read.signal);
+      const account = await fetchWaitingApprovals(read.signal);
       if (read.signal.aborted) return;
+      // Keep other models and library changes on the account's Approvals page.
+      const waiting = account.filter(item => item.modelId !== "" && baseModelOf(item.modelId) === this.baseModelId);
       const same = JSON.stringify(waiting) === JSON.stringify(this.state.waiting);
       if (!same || this.state.problem) this.set({ waiting: same ? this.state.waiting : waiting, problem: null });
     } catch (err) {

@@ -7,11 +7,11 @@ import type { Command, ScheduleDefinitionV2 } from "@permitzip/bim-kernel";
  * and five posts on Level 2. TP-5 to TP-8 stand over the corner posts. TP-9
  * stands in the middle of beam TB-1.
  *
- * Nothing is reported for the first eight posts. For TP-9,
- * `struct.column_on_beam` warns and names TB-1: the gravity load path doesn't
- * carry TP-9's load into the beam yet. Move or delete TB-1 and that warning
- * gives way to `struct.footing_unsupported`'s error for a post with nothing
- * below it.
+ * The gravity load path places TP-9 at mid-span on TB-1 and transfers
+ * whatever load it counts on TP-9 there as a point load. Only TP-9 triggers
+ * `struct.column_on_beam`, a reminder to check the transfer beam and bearing
+ * seat. Move or delete TB-1 and `struct.footing_unsupported` reports the
+ * missing support instead.
  *
  * The posts are 8 x 8 (7 1/2 in. square), so each beam bears 3 3/4 in. and
  * `struct.bearing_length` has nothing to report here. That rule is for precast
@@ -148,7 +148,7 @@ export function showcasePostOnBeam(): readonly Command[] {
       paragraphs: [
         { runs: [{ text: "WHAT EACH POST STANDS ON (struct.column_on_beam)", bold: true }] },
         { runs: [{ text: "1. TP-1 TO TP-4 STAND ON FOOTINGS. TP-5 TO TP-8 STAND ON TP-1 TO TP-4. NOTHING IS REPORTED FOR THEM." }] },
-        { runs: [{ text: "2. TP-9 STANDS ON BEAM TB-1. THE CHECK WARNS AND NAMES THE BEAM: THE LOAD PATH DOES NOT YET CARRY TP-9'S LOAD INTO TB-1. THE WOOD BEAM CHECK BELOW HAS IT TYPED IN." }] },
+        { runs: [{ text: "2. TP-9 STANDS ON TB-1 AT MID-SPAN. THE LOAD PATH TRANSFERS COUNTED LOADS FROM TP-9 TO TB-1 THERE. THE WARNING REMINDS YOU TO CHECK THE TRANSFER BEAM AND BEARING SEAT." }] },
         { runs: [{ text: "3. MOVE, LOWER OR DELETE TB-1 AND AN ERROR REPLACES THE WARNING (struct.footing_unsupported): NO FOOTING BELOW TP-9." }] },
         { runs: [{ text: "4. \"STANDS ON\" IS POSITION ONLY. IT DOES NOT SAY THE BEAM IS STRONG ENOUGH. THE WOOD BEAM CHECK (struct.wood_beam) USES SAMPLE LOADS AND DESIGN VALUES." }] },
         { runs: [{ text: "5. THE timber-post-and-beam-stages EXAMPLE BUILDS A FRAME LIKE THIS IN FOUR STAGES. SYNTHETIC, NOT FOR CONSTRUCTION." }] },

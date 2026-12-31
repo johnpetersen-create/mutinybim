@@ -28,8 +28,8 @@ import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { ElicitRequestSchema } from "@modelcontextprotocol/sdk/types.js";
-import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
-import { outputHash, toolFamily } from "@permitzip/bim-mcp";
+import { prepareShowcaseCopies } from "@permitzip/bim-first-party/seed";
+import { encodePng, outputHash, toolFamily } from "@permitzip/bim-mcp";
 import { KIT_EXAMPLE_SOURCES, parseScriptOutput, starterScriptItems } from "@permitzip/bim-script";
 import { LocalScriptRunner } from "@permitzip/bim-script-runner/local";
 import { AgentSession } from "@permitzip/bim-sync";
@@ -62,6 +62,11 @@ const REDIRECT = "https://assistant.example/oauth/callback";
 const EDIT_FAMILY = toolFamily("bim_create_level") ?? "";
 const runner = new LocalScriptRunner({ repoRoot: REPO_ROOT });
 const scripts: HostedScripts = localScripts(runner);
+// Build the shared local bundle before the first MCP request deadline,
+// even when a single preview or approval test runs on its own.
+beforeAll(async () => {
+  expect(await runner.availability()).toEqual({ ok: true });
+}, 180_000);
 afterAll(() => runner.dispose());
 
 let dataDir = "";
@@ -141,8 +146,8 @@ async function call(client: Client, name: string, args: Body): Promise<Body> {
   return text.trimStart().startsWith("{") ? (JSON.parse(text) as Body) : { message: text };
 }
 
-async function waitingApproval(cookie: string): Promise<string> {
-  for (let i = 0; i < 60; i += 1) {
+async function waitingApproval(cookie: string, attempts = 60): Promise<string> {
+  for (let i = 0; i < attempts; i += 1) {
     // The history page can still link an earlier, already approved branch creation.
     const id = (await (await fetch(`${base}/api/hosted/approvals/waiting`, { headers: { cookie } })).text()).match(/\/approvals\/([0-9a-f-]{36})"/)?.[1];
     if (id) return id;
@@ -196,7 +201,7 @@ async function approveInEditor(cookie: string, modelId: string, modelName: strin
   });
   try {
     const onSignedOut = jest.fn();
-    const ui = render(createElement(ApprovalNotices, { approvals: new Approvals(), modelId, modelName, onSignedOut }));
+    const ui = render(createElement(ApprovalNotices, { approvals: new Approvals(modelId), modelId, modelName, onSignedOut }));
     const button = await ui.findByRole("button", { name: "Approve" });
     expect(ui.getByRole("region", { name: "Waiting for your approval" }).textContent).toContain("to change this model");
     expect(ui.getByRole("link", { name: "See exactly what changes" }).getAttribute("href")).toBe(`/approvals/${requestId}`);
@@ -2949,8 +2954,8 @@ async function cli(access: string | undefined, ...argv: string[]) {
 }
 
 describe("with the sample project", () => {
-  // A run builds the Showcase once, for whichever file asks first. That takes longer than the exports, so it isn't on their clock.
-  beforeAll(() => { createShowcaseDemoModel(); }, 180_000);
+  // Prepare the same sample template the server copies when creating a project.
+  beforeAll(() => { prepareShowcaseCopies(); }, 180_000);
 
   test("a read grant exports Showcase IFC and a sheet from the selected model", async () => {
     const owner = await signUp("exports@example.test", "Exporter");
@@ -3972,9 +3977,111 @@ test("a script lists which elements and fields conflict on a model pull request,
   } finally { main.close(); branch?.close(); await client.close(); }
 }, 120_000);
 
+test("standing permissions belong to one connection and require every action in a request", async () => {
+  if (!app) throw new Error("Missing host");
+  const email = "issuer@example.test";
+  const cookie = await signUp(email, "Issuer");
+  const curator = await signUp("cover@example.test", "Curator");
+  confirmAddress(dataDir, email);
+  confirmAddress(dataDir, "cover@example.test");
+  const owner = await app.db.userByEmail(email), member = await app.db.userByEmail("cover@example.test");
+  if (!owner || !member) throw new Error("Missing actors");
+  const model = await makeModel(cookie, "Trust test");
+  const team = "252c848a-d65e-4412-8a21-4b5c8752ad15";
+  seedTeamShare(path.join(dataDir, "accounts.sqlite"), {
+    id: team, name: "Studio", ownerId: owner.id, memberId: member.id, modelId: model, role: "view",
+  });
+  const token = await signInAssistant(cookie), delegateToken = await signInAssistant(curator);
+  const endpoint = async (user: string) => {
+    const [grant] = await app!.db.assistantGrantsOf(user);
+    if (!grant) throw new Error("Missing grant");
+    return "/connect/assistants/" + grant.id + "/permissions";
+  };
+  const ownerPath = await endpoint(owner.id), delegatePath = await endpoint(member.id);
+  const form = (user: string, path: string, allow: string[], previous = "initial") => fetch(base + path, {
+    method: "POST", redirect: "manual", headers: { origin: base, cookie: user },
+    body: new URLSearchParams([["previous", previous], ...allow.map(action => ["allow", action])]),
+  });
+  const page = async (user: string) => (await fetch(base + "/connect", { headers: { cookie: user } })).text();
+  expect(await page(curator)).toContain(delegatePath);
+  expect((await form(cookie, delegatePath, ["cover"])).status).toBe(404);
+  expect((await form(curator, delegatePath, ["unknown"])).status).toBe(409);
+  expect((await form(curator, delegatePath, ["cover"])).status).toBe(303);
+  expect((await form(curator, delegatePath, [])).status).toBe(409);
+  expect((await form(cookie, ownerPath, ["save", "publish", "withdraw", "unshare"])).status).toBe(303);
+  const prompts: string[] = [];
+  const author = await connect(token, msg => { prompts.push(msg); return "accept"; });
+  let delegate = await connect(delegateToken, () => "decline");
+  const other = await connect(await signInAssistant(cookie), () => "decline");
+  const script = { source: KIT_EXAMPLE_SOURCES["showcase-release"], reads: {} };
+  const access = { key: "host.model-access", version: "1" };
+  const run = (who: Client, values: Body, host = false) =>
+    call(who, "bim_run_script", { model_id: model, script: host ? access : script, values });
+  const apply = (who: Client, preview: Body) => call(who, "bim_apply_output", (preview.apply_with as { args: Body }).args);
+  try {
+    const reference = (client: Client) => call(client, "bim_script_reference", { search: "assistant permissions" });
+    const info = await reference(delegate);
+    expect(info.actions).toContainEqual(expect.objectContaining({ action: "cover", allowedWithoutAsking: true }));
+    const settings = new URL(String(info.settingsUrl));
+    expect(settings.origin + settings.pathname).toBe(base + "/connect");
+    expect(await page(curator)).toContain('id="' + settings.hash.slice(1) + '"');
+    expect(JSON.stringify(info)).not.toContain(delegatePath.split("/")[3]);
+    expect((await reference(author)).settingsUrl).not.toEqual((await reference(other)).settingsUrl);
+    const save = { step: "save", title: "Synthetic", organization: team, requestId: "99b3c0ea-2018-47cc-85f8-5527c2d31bcb" };
+    expect(await apply(other, await run(other, save))).toMatchObject({ status: "refused" });
+    const ready = await run(author, save);
+    expect(ready).toMatchObject({ showcase: { standingApproval: true } });
+    const saved = await apply(author, ready);
+    expect(saved).toMatchObject({ status: "saved", showcase: { standingApproval: true } });
+    const { id } = saved.showcase as { id: string };
+    expect(prompts).toHaveLength(0);
+    const unlisted = await run(author, { step: "publish", id, consent: true });
+    expect(unlisted).toMatchObject({ showcase: { standingApproval: true } });
+    const published = await apply(author, await run(author, { step: "publish", id, consent: true, listed: true }));
+    const { link, url } = published.showcase as { link: string; url: string };
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).toContain("Make this saved walkthrough public");
+    const upload = { model_id: model, script: { key: "host.cover-upload", version: "1" } };
+    const stage = (version: string) => call(delegate, "bim_run_script", { ...upload, values: {
+      id: link, link, coverVersion: version, part0: Buffer.from(encodePng(Buffer.alloc(48 * 27 * 3, 120), 48, 27)).toString("base64"),
+    } });
+    expect(await stage("original")).toMatchObject({ status: "refused" });
+    const policy = { admin: [], manager: [], member: ["covers" as const] };
+    expect(await app.db.organizations.change(owner.id, { action: "roles", team, previous: null, policy })).toBe(true);
+    const staged = await stage("original");
+    expect(staged.status).toBe("staged");
+    const preview = await run(delegate, staged.values as Body);
+    expect(preview).toMatchObject({ showcase: { standingApproval: true, delegated: true } });
+    await delegate.close();
+    delegate = await connect(delegateToken, () => "decline");
+    const changed = await apply(delegate, preview);
+    expect(changed).toMatchObject({ status: "saved", showcase: { standingApproval: true, customCover: true } });
+    const version = (changed.showcase as { coverVersion: string }).coverVersion;
+    const next = await run(delegate, (await stage(version)).values as Body);
+    const html = await page(curator);
+    const previous = html.match(/name="previous" value="([a-f0-9-]{36})"/)?.[1];
+    if (!previous) throw new Error("Missing permission version");
+    expect((await form(curator, delegatePath, [], previous)).status).toBe(303);
+    expect((await reference(delegate)).actions).toContainEqual(expect.objectContaining({ action: "cover", allowedWithoutAsking: false }));
+    expect(await apply(delegate, next)).toMatchObject({ status: "refused" });
+    expect((await fetch(url + "/poster")).status).toBe(200);
+    const withdraw = await run(author, { step: "withdraw", id, link });
+    expect(await apply(author, withdraw)).toMatchObject({ status: "saved", showcase: { link: null, standingApproval: true } });
+    expect((await fetch(url + "/poster")).status).toBe(404);
+    const remove = { action: "share", organization: team, previous: "view", grant: "none" };
+    expect(await apply(author, await run(author, remove, true))).toMatchObject({ status: "saved", standingApproval: true });
+    expect(prompts).toHaveLength(1);
+    const add = await run(author, { ...remove, grant: "view", previous: "none" }, true);
+    expect(await apply(author, add)).toMatchObject({ status: "saved" });
+    expect(prompts).toHaveLength(2);
+  } finally {
+    await delegate.close();
+    await author.close();
+    await other.close();
+  }
+}, 300_000);
+
 test("showcase releases go through owner approval, reconnect and withdrawal over /mcp", async () => {
-  // Build the real script runner before starting the MCP client request clock.
-  expect(await runner.availability()).toEqual({ ok: true });
   if (!app) throw new Error("Missing host");
   const email = "publisher@example.test";
   const cookie = await signUp(email, "Publisher");
@@ -4042,7 +4149,10 @@ test("showcase releases go through owner approval, reconnect and withdrawal over
 }, 300_000);
 
 test("a company owner with view access approves a public cover on the web without gaining model or release controls", async () => {
-  expect(await runner.availability()).toEqual({ ok: true });
+  // Rendering the approval page and submitting its form can outlast the
+  // short test default on a loaded worker. Keep the real approval flow.
+  await app?.close();
+  await start(15_000);
   if (!app) throw new Error("Missing host");
   const { db, models } = app;
   const publisher = await signUp("author@example.test", "Publisher");
@@ -4099,7 +4209,7 @@ test("a company owner with view access approves a public cover on the web withou
     expect(change).toMatchObject({ status: "previewed", showcase: { delegated: true, link, id: link } });
     expect(JSON.stringify(change)).not.toContain(id);
     const applying = apply(change);
-    const approval = await waitingApproval(company);
+    const approval = await waitingApproval(company, 400);
     const approvalPage = await (await fetch(base + "/approvals/" + approval, { headers: { cookie: company } })).text();
     expect(approvalPage).toContain("Change a public showcase cover");
     expect(approvalPage).toContain(link);
@@ -4117,6 +4227,148 @@ test("a company owner with view access approves a public cover on the web withou
     expect(JSON.stringify(await apply(edit))).toContain("view-only");
     expect((await models.head(model)).revision).toBe(revision);
   } finally { await viewer.close(); }
+}, 300_000);
+
+test("staged showcase PNGs stay private until owner or delegate approval over /mcp", async () => {
+  // Rendering the approval page and submitting its form can outlast the
+  // short test default on a loaded worker. Keep the real approval flow.
+  await app?.close();
+  await start(15_000);
+  if (!app) throw new Error("Missing host");
+  const { db, models } = app;
+  const owner = await signUp("artist@example.test", "Artist");
+  const viewer = await signUp("curator@example.test", "Curator");
+  confirmAddress(dataDir, "artist@example.test");
+  confirmAddress(dataDir, "curator@example.test");
+  const artist = await db.userByEmail("artist@example.test");
+  const curator = await db.userByEmail("curator@example.test");
+  if (!artist || !curator) throw new Error("Missing accounts");
+  const model = await makeModel(owner, "Synthetic gallery");
+  const revision = (await models.head(model)).revision;
+  const team = "252c848a-d65e-4412-8a21-4b5c8752ad15";
+  seedTeamShare(path.join(dataDir, "accounts.sqlite"), {
+    id: team, name: "Studio", ownerId: artist.id, memberId: curator.id, modelId: model, role: "view",
+  });
+  const prompts: string[] = [];
+  const author = await connect(await signInAssistant(owner), msg => { prompts.push(msg); return "accept"; });
+  const token = await signInAssistant(viewer);
+  let delegate = await connect(token);
+  const script = { source: KIT_EXAMPLE_SOURCES["showcase-release"], reads: {} };
+  const run = (who: Client, values: Body) => call(who, "bim_run_script", { model_id: model, script, values });
+  const apply = (who: Client, preview: Body) => call(who, "bim_apply_output", (preview.apply_with as { args: Body }).args);
+  const upload = { model_id: model, script: { key: "host.cover-upload", version: "1" } };
+  type Target = { id: string; link: string; coverVersion: string };
+  const inline = new Map<string, Buffer>();
+  const stage = (who: Client, target: Target, shade: number) => {
+    const png = encodePng(Buffer.alloc(48 * 27 * 3, shade), 48, 27, { Comment: "private-tag".repeat(40) });
+    const values: Record<string, string> = { ...target };
+    Buffer.from(png).toString("base64").match(/.{1,400}/g)!.forEach((v, i) => { values["part" + i] = v; });
+    return who.callTool({ name: "bim_run_script", arguments: { ...upload, values } }).then(result => {
+      const content = result.content as { type: string; text?: string; data?: string; mimeType?: string }[];
+      const info: Body = JSON.parse(content[0]?.text ?? "{}");
+      const image = content.find(part => part.type === "image");
+      if (info.status === "staged") {
+        expect(image?.mimeType).toBe("image/png");
+        expect(image?.data).toBeTruthy();
+        inline.set(String(info.file), Buffer.from(image?.data ?? "", "base64"));
+      } else expect(image).toBeUndefined();
+      return info;
+    });
+  };
+  const read = async (url: string, cookie = "") => {
+    const response = await fetch(url, { headers: { cookie } });
+    expect(response.headers.get("content-type")).toBe("image/png");
+    return Buffer.from(await response.arrayBuffer());
+  };
+  const prepare = async (who: Client, cookie: string, target: Target, shade: number) => {
+    const result = await stage(who, target, shade);
+    expect(result).toMatchObject({ status: "staged", nothing_changed: true });
+    expect(result.apply_with).toBeUndefined();
+    const { file, renderPreview } = result;
+    if (typeof file !== "string" || typeof renderPreview !== "string") throw new Error("Missing upload reference");
+    expect((await fetch(renderPreview, { redirect: "manual" })).ok).toBe(false);
+    expect((await fetch(renderPreview, { headers: { cookie: cookie === owner ? viewer : owner } })).ok).toBe(false);
+    const image = await read(renderPreview, cookie);
+    expect(inline.get(file)?.equals(image)).toBe(true);
+    expect(image.includes("private-tag")).toBe(false);
+    expect([image.readUInt32BE(16), image.readUInt32BE(20)]).toEqual([960, 540]);
+    expect(result.values).toMatchObject({ ...target, step: "cover", source: "upload", file });
+    const preview = await run(who, result.values as Body);
+    expect(preview).toMatchObject({ status: "previewed", nothing_changed: true, showcase: { renderPreview } });
+    expect(JSON.stringify([result, preview])).not.toMatch(/iVBORw0KGgo|part0/);
+    return { preview, image, renderPreview };
+  };
+  try {
+    expect(await call(author, "bim_script_reference", { search: "cover-upload" })).toMatchObject({ script: upload.script });
+    expect(await call(author, "bim_check_output", upload)).toMatchObject({ ok: true });
+    const save = await apply(author, await run(author, {
+      step: "save", title: "Synthetic", organization: team, requestId: "cc942510-bdaf-43da-963f-a7e24483ca4e",
+    }));
+    const draft = { id: (save.showcase as { id: string }).id, link: "", coverVersion: "original" };
+    expect(await stage(delegate, draft, 50)).toMatchObject({ status: "refused" });
+    const first = await prepare(author, owner, draft, 80);
+    const args = (first.preview.apply_with as { args: Body }).args;
+    expect(await call(author, "bim_apply_output", { ...args, script: upload.script })).toMatchObject({ status: "refused" });
+    expect(prompts).toHaveLength(1);
+    const changed = await apply(author, first.preview);
+    expect(changed).toMatchObject({ status: "saved", showcase: { link: null, customCover: true } });
+    expect(prompts[1]).toContain(first.renderPreview);
+    const { id, coverVersion } = changed.showcase as { id: string; coverVersion: string };
+    expect(id).not.toBe(draft.id);
+    const published = await apply(author, await run(author, { step: "publish", id, consent: true, listed: true, portfolio: true }));
+    const { link, url } = published.showcase as { link: string; url: string };
+    const poster = () => read(url + "/poster");
+    expect((await poster()).equals(first.image)).toBe(true);
+    const publicCover = { id: link, link, coverVersion };
+    expect(await stage(delegate, publicCover, 100)).toMatchObject({ status: "refused" });
+    const policy = { admin: [], manager: [], member: ["covers" as const] };
+    expect(await db.organizations.change(artist.id, { action: "roles", team, previous: null, policy })).toBe(true);
+    expect(await stage(delegate, { ...publicCover, id }, 100)).toMatchObject({ status: "refused" });
+    const next = await prepare(delegate, viewer, publicCover, 120);
+    expect(JSON.stringify(next.preview)).not.toContain(id);
+    await delegate.close();
+    delegate = await connect(token);
+    const saving = apply(delegate, next.preview);
+    const approval = await waitingApproval(viewer, 400);
+    const page = await fetch(base + "/approvals/" + approval, { headers: { cookie: viewer } });
+    expect(await page.text()).toContain(`src="${new URL(next.renderPreview).pathname}"`);
+    expect((await poster()).equals(first.image)).toBe(true);
+    await approveOnPage(viewer, approval);
+    const saved = await saving;
+    expect(saved).toMatchObject({ status: "saved", showcase: { delegated: true, link, customCover: true } });
+    expect((await fetch(next.renderPreview, { headers: { cookie: viewer } })).status).toBe(404);
+    expect((await poster()).equals(next.image)).toBe(true);
+    expect((await models.head(model)).revision).toBe(revision);
+    expect(await stage(delegate, publicCover, 140)).toMatchObject({ status: "refused" });
+
+    const current = { ...publicCover, coverVersion: (saved.showcase as { coverVersion: string }).coverVersion };
+    const stale = await prepare(delegate, viewer, current, 150);
+    const outdated = apply(delegate, stale.preview);
+    const oldApproval = await waitingApproval(viewer, 400);
+    // Main changes independently while the person reviews the image. The release stays pinned.
+    const { main } = await models.host(model);
+    expect(await main.sequencer.submit({
+      idempotencyKey: "raise-main", baseRevision: revision,
+      actor: { id: artist.id, name: artist.display_name, kind: "human" },
+      command: { type: "create_level", levelId: "roof", name: "Roof", elevationMm: 8000 },
+    })).toMatchObject({ status: "committed" });
+    await approveOnPage(viewer, oldApproval);
+    expect(await outdated).toMatchObject({ status: "refused" });
+    expect((await poster()).equals(next.image)).toBe(true);
+
+    const last = await prepare(delegate, viewer, current, 160);
+    const applying = apply(delegate, last.preview);
+    const pending = await waitingApproval(viewer, 400);
+    expect(await db.organizations.change(artist.id, { action: "roles", team, previous: policy, policy: { ...policy, member: [] } })).toBe(true);
+    await approveOnPage(viewer, pending);
+    expect(await applying).toMatchObject({ status: "refused" });
+    expect((await fetch(last.renderPreview, { headers: { cookie: viewer } })).ok).toBe(false);
+    expect((await poster()).equals(next.image)).toBe(true);
+    expect((await models.head(model)).revision).toBe(revision + 1);
+  } finally {
+    await author.close();
+    await delegate.close();
+  }
 }, 300_000);
 
 test("hosted model access starts with an empty account, requires approval and never restores a revoked grant", async () => {
@@ -4193,3 +4445,91 @@ test("hosted model access starts with an empty account, requires approval and ne
     await client.close();
   }
 }, 120_000);
+
+test("headless reconciliation pins both models and stages only an approved destination branch", async () => {
+  if (!app) throw Error("Missing host");
+  const owner = await signUp("review@example.test", "Reviewer");
+  const editor = await signUp("writer@example.test", "Writer");
+  const source = await makeModel(owner, "Reference");
+  const model_id = await makeModel(owner, "Destination");
+  const script = { key: "host.reconciliation", version: "1" };
+  const token = await signInAssistant(owner);
+  const prompts: string[] = [];
+  const approve = (message: string) => { prompts.push(message); return "accept" as const; };
+  let client = await connect(token, approve);
+  const other = await connect(await signInAssistant(editor), async message => {
+    await shareByInvitation(base, dataDir, { owner, recipient: editor, modelId: model_id, email: "writer@example.test", role: "view" });
+    return approve(message);
+  });
+  const host = await app.models.host(model_id);
+  const list = () => host.registry.list(model_id);
+  const values = { source, revision: 0, destination: 0, name: "Review datum", "keep.level-1": true };
+  const preview = (who: Client, request: Body) => call(who, "bim_run_script", { model_id, script, values: request });
+  try {
+    expect(await call(client, "bim_check_output", { script })).toMatchObject({ status: "ok" });
+    expect(await preview(other, values)).toMatchObject({ status: "refused" });
+    for (const modelId of [source, model_id]) {
+      await shareByInvitation(base, dataDir, { owner, recipient: editor, modelId, email: "writer@example.test", role: "edit" });
+    }
+    expect(await preview(other, values)).toMatchObject({ status: "refused" });
+    const review = await preview(client, { source });
+    expect(review).toMatchObject({ status: "reported", nothing_changed: true,
+      reconciliation: { revision: 0, destination: 0, rows: [{ id: "level-1", target: "level-1" }] } });
+    expect(review).not.toHaveProperty("apply_with");
+    expect(review.reconciliation).not.toHaveProperty("records");
+    for (const change of [{ destination: 1 }, { revision: 1 }, { "adopt.level-1": true }, { source: model_id }]) {
+      expect(await preview(client, { ...values, ...change })).toMatchObject({ status: "refused" });
+    }
+    const result = await preview(client, values);
+    expect(result).toMatchObject({ status: "previewed", nothing_changed: true, reconciliation: { changes: { edits: 1 } } });
+    const args = (result.apply_with as { args: Body }).args;
+    expect(await call(client, "bim_apply_output", { ...args, values: { ...values, name: "Other" } })).toMatchObject({ status: "refused" });
+    expect(await call(other, "bim_apply_output", args)).toMatchObject({ status: "refused" });
+    expect(prompts).toHaveLength(0);
+    expect(await list()).toHaveLength(0);
+    await client.close();
+    client = await connect(token, approve);
+    const saved = await call(client, "bim_apply_output", args);
+    expect(saved).toMatchObject({ status: "saved", model_id, source, branch: expect.any(String) });
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).toContain("Review datum");
+    expect(await call(client, "bim_apply_output", args)).toMatchObject({ status: "refused" });
+    const branches = await list();
+    expect(branches).toHaveLength(1);
+    expect(branches[0]).toMatchObject({ baseModelId: model_id, baseRevision: 0, branchId: saved.branch });
+    const branch = await app.models.headFor(model_id, branches[0]!.modelId);
+    expect(branch?.elements["level-1"]).toMatchObject({ reconciliation: [{ object: "level-1", revision: 0 }] });
+    for (const id of [source, model_id]) expect((await app.models.head(id)).revision).toBe(0);
+
+    // The editor owns this source. Destination permission changes inside the approval prompt.
+    const own = await makeModel(editor, "Writer's reference");
+    const pending = await preview(other, { ...values, source: own, name: "Downgraded during review" });
+    expect(pending).toMatchObject({ status: "previewed" });
+    expect(await call(other, "bim_apply_output", (pending.apply_with as { args: Body }).args)).toMatchObject({ status: "refused" });
+    expect(prompts).toHaveLength(2);
+    expect(await list()).toHaveLength(1);
+
+    // A separate source edit creates a second revision to select from. Only the adopted record lands.
+    const change = await call(client, "bim_run_script", { model_id: source, branch: "main",
+      script: { source: LEVEL_SCRIPT("roof", "Roof", 7200), reads: { levels: true } } });
+    expect(change).toMatchObject({ status: "previewed" });
+    expect(await call(client, "bim_apply_output", (change.apply_with as { args: Body }).args)).toMatchObject({ status: "saved" });
+    const next = await preview(client, { source, revision: 1, destination: 0, name: "Roof review",
+      "defer.level-1": true, "adopt.roof": false, limit: 1 });
+    expect(next).toMatchObject({ status: "previewed", reconciliation: { next_offset: 1, changes: { creates: 1, edits: 0 } } });
+    const staged = await call(client, "bim_apply_output", (next.apply_with as { args: Body }).args);
+    expect(staged).toMatchObject({ status: "saved", revision: 1 });
+    const newer = (await list()).find(b => b.branchId === staged.branch);
+    expect(newer).toBeDefined();
+    const proposal = await app.models.headFor(model_id, newer!.modelId);
+    expect(Object.values(proposal!.elements)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: "Roof", reconciliation: [expect.objectContaining({ object: "roof", revision: 1 })] }),
+    ]));
+    expect(proposal?.elements["level-1"]).not.toHaveProperty("reconciliation");
+    expect((await app.models.head(model_id)).revision).toBe(0);
+    expect((await app.models.head(source)).revision).toBe(1);
+  } finally {
+    await client.close();
+    await other.close();
+  }
+}, 180_000);

@@ -3,14 +3,14 @@ import { convert, money, unitCandidates, type UnitCode } from "@permitzip/bim-un
 import { canonicalBytes, payloadDigest } from "../authorship/canonical";
 import { constructionStageIdOf, qtoGroupOf } from "../qto/group";
 import { measureClassOf, measureElement } from "../qto/measure";
-import { takeoffTotals, type TakeoffTotal } from "../qto/takeoff";
+import { takeoffElementLines, takeoffTotals, type TakeoffTotal } from "../qto/takeoff";
 import type { CostBasisLevel, Money } from "../qto/types";
 import { elementValues } from "../store";
 import type { ModelState } from "../types";
 import { phaseWorkReader } from "./phase-work";
 import { modelPackSet, withPackSet } from "../packs/scope";
 import { bidPackageSplit, extractBidPackageDef, singleBidPackageProblems, type BidPackageDef, type BidPackageResult } from "./bid-packages";
-import { codeAndStage, elementsOfWork, evaluatePriceTakeoff, nativeLineIdentity, priceTakeoff, pricingTakeoff, scopedPricingTakeoff, type PricedBreakdownTotals, type PricedTakeoff, type PriceTakeoffOptions } from "./price";
+import { codeAndStage, coveredBy, elementsOfWork, evaluatePriceTakeoff, nativeLineIdentity, leftOutOf, priceTakeoff, pricingTakeoff, scopedPricingTakeoff, type PricedBreakdownTotals, type PricedTakeoff, type CoveredWork, type PriceTakeoffOptions } from "./price";
 import type { ReaderParty } from "./sources";
 import { convertPinnedMajorQuote } from "./currency-evidence";
 
@@ -452,7 +452,40 @@ export interface PricingBaseline {
   readonly pricedTotal: Money;
   readonly systems: readonly string[];
   readonly elements: Readonly<Record<string, PricedElementSnapshot>>;
+  /** Work the price left out for want of a rate. Absent on older baselines: not recorded, not "none". */
+  readonly unpriced?: readonly UnpricedScope[];
+  /** What the price did cover, by measure. Recorded with `unpriced`. */
+  readonly pricedBy?: readonly PricedScope[];
+  /** The same, by the elements themselves, whatever code they were priced under. Recorded with `unpriced`. */
+  readonly covered?: readonly CoveredWork[];
   readonly baselineDigest: string;
+}
+
+/** Work in one code and stage that a price list left out. */
+export interface UnpricedScope {
+  readonly work?: "demolition";
+  readonly system: string | null;
+  readonly code: string;
+  readonly stageId: string | null;
+  /** Covers which elements it is and how much each one measures. */
+  readonly digest: string;
+}
+
+/** The measures one group of priced work was priced by. */
+export interface PricedScope {
+  readonly work?: "demolition";
+  readonly system: string;
+  readonly code: string;
+  readonly stageId: string | null;
+  /** Its type, class, size and system. */
+  readonly group: string;
+  readonly measures: readonly string[];
+}
+
+/** Work the two totals don't both cover, so the difference between them isn't a change in cost. */
+export interface PriceNotCompared extends Omit<UnpricedScope, "digest"> {
+  /** "no_price_either": it has no price then or now, and the work itself has changed. */
+  readonly reason: "no_price_now" | "no_price_then" | "no_price_either";
 }
 
 export type PricingChangeKind = "added" | "modified" | "deleted" | "reclassified" | "restaged";
@@ -498,8 +531,128 @@ export interface PricingIntegrityAudit {
   readonly repriced?: {
     readonly previousTotal: Money;
     readonly currentTotal: Money;
-    readonly costDelta: Money;
+    /** Absent when `notCompared` or `notRecorded` says why it can't be given. */
+    readonly costDelta?: Money;
+    readonly notCompared?: readonly PriceNotCompared[];
+    /** The baseline is from before baselines recorded what their price left out. Capture a new one. */
+    readonly notRecorded?: true;
   };
+}
+
+const unpricedScopeKey = (s: { readonly work?: "demolition"; readonly system?: string | null; readonly code: string; readonly stageId?: string | null }): string =>
+  JSON.stringify([s.work ?? null, s.system ?? null, s.code, s.stageId ?? null]);
+
+/**
+ * The work a price left out, one row per code and stage. The digest is over the
+ * very elements left out and their quantities, not a count or a code: one wall
+ * in and one out is a change. Undefined for a copy of a price, which can't say.
+ */
+function unpricedScopes(model: ModelState, priced: PricedTakeoff): UnpricedScope[] | undefined {
+  const leftOut = leftOutOf(priced);
+  if (!leftOut) return undefined;
+  const scopes = new Map<string, { readonly row: Omit<UnpricedScope, "digest">; readonly items: Map<string, readonly [string, string | null]> }>();
+  for (const { elementIds, measure = null, ...row } of leftOut) {
+    const key = unpricedScopeKey(row);
+    let scope = scopes.get(key);
+    if (!scope) scopes.set(key, (scope = { row, items: new Map() }));
+    for (const id of elementIds) scope.items.set(JSON.stringify([id, measure]), [id, measure]);
+  }
+  const quantities = ([id, measure]: readonly [string, string | null]) => [id, measure, takeoffElementLines(model.elements, id).map((l) => [l.key, Math.round(l.value * 1e6) / 1e6])];
+  return [...scopes].sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0)).map(([, { row, items }]) => ({
+    ...row,
+    digest: payloadDigest(canonicalBytes([...items].sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0)).map(([, item]) => quantities(item)))),
+  }));
+}
+
+/** What each priced group was priced by, such as its length and its count. */
+function pricedScopes(priced: PricedTakeoff): PricedScope[] {
+  const groups = new Map<string, { readonly row: Omit<PricedScope, "measures">; readonly measures: Set<string> }>();
+  for (const l of priced.lines) {
+    const group = JSON.stringify([l.typeId ?? null, l.classId ?? null, l.sizeGroup ?? null, l.systemId ?? null]);
+    const row = { ...(l.work ? { work: l.work } : {}), system: l.system, code: l.code, stageId: l.stageId, group };
+    const key = JSON.stringify([unpricedScopeKey(row), group]);
+    const seen = groups.get(key);
+    if (seen) seen.measures.add(l.measure);
+    else groups.set(key, { row, measures: new Set([l.measure]) });
+  }
+  return [...groups].sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0)).map(([, { row, measures }]) => ({ ...row, measures: [...measures].sort() }));
+}
+
+/** The measures of `a` that `b` doesn't have, counting one priced twice as two. */
+function measuresLost(a: readonly string[], b: readonly string[]): string[] {
+  const left = [...b];
+  return a.filter((m) => { const at = left.indexOf(m); if (at >= 0) left.splice(at, 1); return at < 0; });
+}
+
+/**
+ * Why work priced by these measures then and those now can't be compared: a pipe lost its rate per foot and kept its
+ * rate each. Null when it can. One measure in place of one other still covers the work. Anything more can't be told
+ * apart from work that fell out of the price.
+ */
+function coverageChange(then: readonly string[], now: readonly string[]): "no_price_now" | "no_price_then" | null {
+  const lost = measuresLost(then, now).length, gained = measuresLost(now, then).length;
+  if (lost === gained && lost <= 1) return null;
+  return lost >= gained ? "no_price_now" : "no_price_then";
+}
+
+const notComparedKey = (row: PriceNotCompared): string => JSON.stringify([unpricedScopeKey(row), row.reason]);
+
+/** Elements priced both times, but not by the same measures, whatever code or system priced them each time. */
+function elementsNotCompared(then: readonly CoveredWork[], now: readonly CoveredWork[]): PriceNotCompared[] {
+  type Cover = { readonly scope: Omit<UnpricedScope, "digest">; readonly measures: string[] };
+  const byElement = (rows: readonly CoveredWork[]): Map<string, Cover> => {
+    const out = new Map<string, Cover>();
+    for (const { measures, elementIds, ...scope } of rows) for (const id of elementIds) {
+      const key = JSON.stringify([scope.work ?? null, id]), seen = out.get(key);
+      if (seen) seen.measures.push(...measures);
+      else out.set(key, { scope, measures: [...measures] });
+    }
+    return out;
+  };
+  const before = byElement(then);
+  const found = new Map<string, PriceNotCompared>();
+  for (const [key, is] of byElement(now)) {
+    const was = before.get(key);
+    const reason = was ? coverageChange(was.measures, is.measures) : null;
+    if (!was || !reason) continue;
+    const row = { ...(reason === "no_price_now" ? was : is).scope, reason };
+    found.set(notComparedKey(row), row);
+  }
+  return [...found.values()];
+}
+
+/** Groups priced both times, but not by the same measures: covers elements that weren't in the model the first time. */
+function measuresNotCompared(then: readonly PricedScope[], now: readonly PricedScope[]): PriceNotCompared[] {
+  const keyOf = (s: PricedScope): string => JSON.stringify([unpricedScopeKey(s), s.group]);
+  const before = new Map(then.map((s) => [keyOf(s), s]));
+  const found = new Map<string, PriceNotCompared>();
+  for (const s of now) {
+    const was = before.get(keyOf(s));
+    if (!was) continue;
+    const reason = coverageChange(was.measures, s.measures);
+    if (!reason) continue;
+    const { group: _group, measures: _measures, ...scope } = s;
+    const row: PriceNotCompared = { ...scope, reason };
+    found.set(notComparedKey(row), row);
+  }
+  return [...found.values()];
+}
+
+/**
+ * Left-out work that isn't the same then and now. A total that lost a rate is
+ * smaller without anything costing less, so no change in cost is given.
+ */
+function pricesNotCompared(then: readonly UnpricedScope[], now: readonly UnpricedScope[]): PriceNotCompared[] {
+  const before = new Map(then.map((s) => [unpricedScopeKey(s), s]));
+  const after = new Map(now.map((s) => [unpricedScopeKey(s), s]));
+  const row = ({ digest: _digest, ...scope }: UnpricedScope, reason: PriceNotCompared["reason"]): PriceNotCompared => ({ ...scope, reason });
+  return [
+    ...now.flatMap((s) => {
+      const was = before.get(unpricedScopeKey(s));
+      return was?.digest === s.digest ? [] : [row(s, was ? "no_price_either" : "no_price_now")];
+    }),
+    ...then.filter((s) => !after.has(unpricedScopeKey(s))).map((s) => row(s, "no_price_then")),
+  ];
 }
 
 function elementSnapshot(model: ModelState, el: ReturnType<typeof elementValues>[number], systems: ReadonlySet<string>, phaseWorkOf: ReturnType<typeof phaseWorkReader>): PricedElementSnapshot | null {
@@ -540,6 +693,7 @@ export function capturePricingBaseline(model: ModelState, priced: PricedTakeoff)
     const snap = elementSnapshot(model, el, sysSet, phaseWorkOf);
     if (snap) elements[el.id] = snap;
   }
+  const unpriced = unpricedScopes(model, priced);
   const body = {
     schema: "mutiny.pricing-baseline/1" as const,
     modelId: model.modelId,
@@ -551,6 +705,7 @@ export function capturePricingBaseline(model: ModelState, priced: PricedTakeoff)
     pricedTotal: priced.total,
     systems,
     elements,
+    ...(unpriced ? { unpriced, pricedBy: pricedScopes(priced), covered: coveredBy(priced) ?? [] } : {}),
   };
   return { ...body, baselineDigest: payloadDigest(canonicalBytes(body)) };
 }
@@ -665,10 +820,23 @@ export function auditPricingIntegrity(
   if (options.reader) {
     const currentPriced = priceTakeoff(model, options.sourceId ?? baseline.sourceId, options.reader, { ...options, phaseId: baseline.phaseId });
     if (currentPriced.total.currency === baseline.pricedTotal.currency) {
+      const recorded = baseline.unpriced !== undefined && baseline.covered !== undefined && baseline.pricedBy !== undefined;
+      const rows = recorded
+        ? [
+            ...pricesNotCompared(baseline.unpriced, unpricedScopes(model, currentPriced) ?? []),
+            ...measuresNotCompared(baseline.pricedBy, pricedScopes(currentPriced)),
+            ...elementsNotCompared(baseline.covered, coveredBy(currentPriced) ?? []),
+          ]
+        : [];
+      const notCompared = [...new Map(rows.map((row) => [notComparedKey(row), row])).values()];
       repriced = {
         previousTotal: baseline.pricedTotal,
         currentTotal: currentPriced.total,
-        costDelta: { minor: currentPriced.total.minor - baseline.pricedTotal.minor, currency: currentPriced.total.currency },
+        ...(!recorded
+          ? { notRecorded: true as const }
+          : notCompared.length > 0
+            ? { notCompared }
+            : { costDelta: { minor: currentPriced.total.minor - baseline.pricedTotal.minor, currency: currentPriced.total.currency } }),
       };
     }
   }

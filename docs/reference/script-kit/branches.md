@@ -8,6 +8,8 @@ Every example below is a complete script that passes the kit's checks; the kit's
 
 - [`branches.current`](#branchescurrent): Returns the current hosted branch metadata for this script run (`{ id, name, state, revision, baseRevision, parentId, proposal }`: compare `revision` with `proposal.checks.revision` to spot stale source checks. `parentId` is the branch it was started from, `null` when started from Main; `proposal` is a pending merge, without approval decisions, `null` when none, absent when the host can't tell), or `null` when running on Main.
 - [`branches.list`](#brancheslist): Returns visible branches on this model (`readonly SliceBranchInfo[]`): open, merged and closed, each with its `state`, `mine` (started by you or your assistant, absent on older hosts), `parentId` (the branch it was started from, `null` for Main), `baseRevision` on that parent and `proposal`: its pending merge (`{ id, state }`), `null` when none, absent when the host can't tell.
+- [`branches.reconcile`](#branchesreconcile): Compare independent native model objects with this slice before staging a reconciliation branch.
+- [`branches.reconcileModel`](#branchesreconcilemodel): Prepare arguments for hosted bim_run_script.
 - [`branches.compareToBase`](#branchescomparetobase): What each design option changed against the saved base it was branched from (#2353).
 - [`branches.compareToBaseMetrics`](#branchescomparetobasemetrics): Feeds saved design option branches from reads.compareToBase (with metrics: true) into the energy, quantities, first cost and EN 15978 A1–A3 embodied carbon comparison (#2353 / #2262).
 - [`branches.savedVersionGuard`](#branchessavedversionguard): Intervening-editor guard for saved option review sheets (#2353 / #3485).
@@ -101,6 +103,79 @@ export default defineScript({
       open: all.filter((b) => b.state === "open" && !b.proposal).map((b) => b.name),
       ended: all.filter((b) => b.state === "merged" || b.state === "closed").map((b) => ({ name: b.name, state: b.state })),
     });
+  },
+});
+```
+
+</details>
+
+## branches.reconcile
+
+Compare independent native model objects with this slice before staging a reconciliation branch. Supply authorized source records with positions in mm. Returns candidate ids and a suggested target only for clear matches. Use host.reconciliation for hosted preview and approval, or Model menu → Reconcile another model. This matching helper makes no edits and grants no source access.
+
+```ts
+reconcile(ctx: ScriptContext, incoming: readonly BimElement[]): readonly ReconciliationCandidate[]
+```
+
+Topics: branches, reconciliation, cross-model, matching
+
+Search phrases: reconcile models, compare independent models, match objects, cross model reconciliation, match source geometry, find ambiguous matches, native reconciliation branch, import another model
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["column"] },
+  parameters: {},
+  run(ctx) {
+    const source = [{ kind: "column", id: "post", position: { x: 12000, y: 3000 } }];
+    ctx.report("Candidate matches", branches.reconcile(ctx, source));
+  },
+});
+```
+
+</details>
+
+## branches.reconcileModel
+
+Prepare arguments for hosted bim_run_script. Use model_id of an editable destination Main, script { key: "host.reconciliation", version: "1" } and values { source: "owned-model-id" } to compare. Review rows, dependencies, conflicts, branch impacts and missing references. Page with offset and limit (1–50). For a branch preview include revision (source), destination (Main revision), name and up to 2,000 choices. Each values key is adopt.<source id>, keep.<source id> or defer.<source id>. True uses the suggested match, a target ID resolves ambiguity and false on adopt means a new object. Unselected rows stay deferred. Use apply_with.args exactly with bim_apply_output only after approval. This creates a review branch and leaves both Main models unchanged. A scoped CLI login cannot authorize two models. For offline files use mutiny run host.reconciliation --model destination.model.json --source-model source.model.json.
+
+```ts
+reconcileModel(ctx: ScriptContext, modelId: string, request: ReconciliationRequest): ReconciliationCall
+```
+
+Topics: reconciliation, independent models, host.reconciliation, adoption, review branch
+
+Search phrases: host.reconciliation, reconcile model revisions, reconcile into a branch, stage reconciliation branch, import changes into existing model, adopt source changes, headless reconciliation, keep adopt defer, reconcile another model, preview reconciliation branch
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+// Run these arguments separately on the connected account. Compare the actual
+// source first, then use its returned revisions and IDs for a branch preview.
+// Apply only the approved preview's apply_with.args with bim_apply_output.
+import { branches, defineScript } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    const source = "survey-example";
+    const destination = "design-example";
+    ctx.report("Compare hosted Main revisions", branches.reconcileModel(ctx, destination, { source }));
+    ctx.report("Example review branch request", branches.reconcileModel(ctx, destination, {
+      source, revision: 7, destination: 12, name: "Survey review",
+      choices: [
+        { id: "datum", action: "keep", target: "level-1" },
+        { id: "screen", action: "adopt" },
+        { id: "post", action: "adopt", target: null },
+        { id: "routing", action: "defer" },
+      ],
+    }));
   },
 });
 ```
@@ -736,7 +811,7 @@ export default defineScript({
 
 ## branches.dependOn
 
-Record an explicit assumption and model-element dependency (optional specific fields such as `["values.weight"]`, optional `dependentElementIds`, and plain-language `assumption`). When that element changes on another branch or Main, MutinyBIM deterministically emits a structured change notice with previous value, new value, and your recorded assumption—even if you disconnect and return later.
+Record an explicit assumption and model-element dependency (optional specific fields such as `["values.weight"]`, optional `dependentElementIds`, and plain-language `assumption`). Read `branches.coordination(ctx).dependencies` to compare watched values with readable open branches and Main, even if a notice was missed. Each stale dependency lists `differences` by source with previous and current values. Check `unchecked` before relying on a comparison. Preview the edit again if an assumption changes before saving.
 
 ```ts
 dependOn(ctx: ScriptContext, spec: BranchDependOnSpec): void
@@ -1078,7 +1153,7 @@ export default defineScript({
 
 ## branches.modelAccess
 
-Prepare arguments for a separate hosted bim_run_script call. The helper itself reads no account data and changes nothing. Send { model_id: "new", script: { key: "host.model-access", version: "1" }, values: { action: "status" } } to list organizations. To create, use "new" with { action: "create", requestId: freshUUID, name, start: "blank" | "sample" }. Reuse the same UUID and values on retry. Leave the model private or add both organization (UUID) and grant ("view" or "edit"). As owner, use the Main model id for status to see current grants, then { action: "share", organization, previous, grant } with previous from status and grant "none" to remove access. Review each change and apply only with approval. Check status again. Sharing with a company is separate from publishing a showcase.
+Prepare arguments for a separate hosted bim_run_script call. The helper itself reads no account data and changes nothing. Send { model_id: "new", script: { key: "host.model-access", version: "1" }, values: { action: "status" } } to list organizations. To create, use "new" with { action: "create", requestId: freshUUID, name, start: "blank" | "sample" }. Reuse the same UUID and values on retry. Leave the model private or add both organization (UUID) and grant ("view" or "edit"). As owner, use the Main model id for status to see current grants, then { action: "share", organization, previous, grant } with previous from status and grant "none" to remove access. On hosted Connect choose standing permissions per assistant. When standingApproval is true apply the preview unchanged without asking again. Check status again. Sharing with a company is separate from publishing a showcase.
 
 ```ts
 modelAccess(ctx: ScriptContext, request: ModelAccessRequest, modelId?: string): ModelAccessCall

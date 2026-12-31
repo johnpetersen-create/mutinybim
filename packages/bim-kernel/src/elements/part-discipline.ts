@@ -1,6 +1,6 @@
 import { partDisciplines } from "../connections/trades";
 import { disciplineCovers, disciplineLabel } from "../disciplines/registry";
-import { disciplineOfCategory, readPartCategory } from "../parts";
+import { disciplineOfCategory, livePartType, readPartCategory } from "../parts";
 import { partLabelOf } from "../routing/validate";
 import { serviceById } from "../services/registry";
 import type { BimElement, Discipline, PartInstance } from "../types";
@@ -16,8 +16,7 @@ type Elements = Readonly<Record<string, BimElement>>;
 
 /** The discipline the part's category gives it; what null goes back to. */
 export function categoryDisciplineOf(elements: Elements, part: PartInstance): Discipline {
-  const type = elements[part.typeId];
-  const raw = type?.kind === "part_type" ? type.definition.category : undefined;
+  const raw = livePartType(elements, part)?.definition.category;
   return disciplineOfCategory(raw === undefined ? "generic" : readPartCategory(raw)?.behavesAs ?? "generic");
 }
 

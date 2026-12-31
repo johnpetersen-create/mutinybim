@@ -2,7 +2,8 @@ import { memberSectionOutline, type BimElement, type ModelState } from "@permitz
 import { elementPlacementOf, elementTypeValue, type RuleContext } from "@permitzip/bim-pack/runtime";
 import { frameSupportsOf, sectionNameOf, steelSectionOf, STRUCT_KEYS, type FrameSupportColumn } from "./frame";
 import { supportBearings } from "./load-path";
-import { beamsUnderPost, nameOf } from "./member-checks";
+import { beamsUnderPost, nameOf, postOverhangsSingleBeam, solverTransfersAmong } from "./member-checks";
+import { hasResolvedBeamDimensions } from "./post-seat";
 
 /**
  * What a column bears on, as two rules under their own ids, since a finding is
@@ -14,13 +15,15 @@ import { beamsUnderPost, nameOf } from "./member-checks";
  *   under its base, no column whose top meets it and no beam it stands on), so
  *   its load reaches no foundation.
  * - `struct.column_on_beam`: a column that stands on a beam (#1513), naming
- *   the beam. The gravity load path does not carry its load into that beam
- *   yet, so the beam's reactions and the footings beyond it leave it out.
+ *   the beam. The gravity load path transfers counted loads into a single
+ *   supporting beam (and withholds transfer when multiple beams cross at the
+ *   seat), while this warning flags the transfer seat for design review.
  */
 
 export const FOOTING_UNSUPPORTED_RULE_ID = "struct.footing_unsupported";
 export const FOOTING_UNSUPPORTED_RULE_VERSION = 3;
 export const COLUMN_ON_BEAM_RULE_ID = "struct.column_on_beam";
+export const COLUMN_ON_BEAM_RULE_VERSION = 3;
 /** The rule's one severity: its declaration and its findings both read it, so changing it here changes both. */
 export const COLUMN_ON_BEAM_SEVERITY: StructFinding["severity"] = "warning";
 export const BEAM_SECTION_UNRESOLVED_RULE_ID = "struct.beam_section_unresolved";
@@ -94,13 +97,37 @@ export function runColumnOnBeam(ctx: RuleContext, el: BimElement): void {
   const beams = beamsBelow(ctx, column);
   if (beams.length === 0) return;
   const names = beams.length > 2 ? `${beams.length} beams` : beams.map((id) => short(nameOf(ctx, id), 30)).join(" and ");
+  const multiple = beams.length > 1;
+  const singleId = !multiple ? beams[0] : undefined;
+  const singleEl = singleId ? ctx.model.elements[singleId] : undefined;
+  const unmeasuredSingle = singleEl?.kind === "beam" && !hasResolvedBeamDimensions(ctx.model.elements, singleEl);
+  const overhangingSingle = !unmeasuredSingle && singleId !== undefined && postOverhangsSingleBeam(ctx, column, singleId);
+  const transferredToOne = multiple && solverTransfersAmong(ctx, column, beams);
+  const message = multiple
+    ? transferredToOne
+      ? `${short(column.label, 30)} stands near ${names} at the configured gap; check which beam carries the seat`
+      : `${short(column.label, 30)} stands on ${names}; the load path withholds multi-beam transfer`
+    : unmeasuredSingle
+      ? `${short(column.label, 30)} stands on ${names}, which states no dimensions; load transfer is withheld`
+      : overhangingSingle
+        ? `${short(column.label, 30)} stands on ${names} beyond its centreline span; simple-span transfer is withheld`
+        : `${short(column.label, 30)} stands on ${names}; check the transfer beam and bearing seat`;
+  const hint = multiple
+    ? transferredToOne
+      ? "Verify which beam carries this column at the configured gap, or adjust the seat offset"
+      : "Stand the column on one transfer beam, column or footing, or add its load to the beams yourself"
+    : unmeasuredSingle
+      ? "Set the supporting beam's section or width and depth so the load path can measure its top face"
+      : overhangingSingle
+        ? "Extend the beam's supported centreline under this seat or model the cantilever action explicitly"
+        : "Check the transfer beam's strength, bracing and seat under this post, or stand it on a column or footing";
   ctx.emit({
     rule: COLUMN_ON_BEAM_RULE_ID,
     severity: COLUMN_ON_BEAM_SEVERITY,
     elementIds: [column.id, ...beams],
     at,
-    message: `${short(column.label, 30)} stands on ${names}, but the load path does not yet carry its load into ${beams.length > 1 ? "them" : "that beam"}`,
-    fix: { tool: "bim_run_script", hint: "Add this column's load to the beam's design yourself, or stand it on a column or footing" },
+    message: short(message, 160),
+    fix: { tool: "bim_run_script", hint },
   });
 }
 

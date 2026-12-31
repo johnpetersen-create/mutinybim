@@ -44,3 +44,23 @@ it("requests a terminal case without accepting solver inputs from the script", (
   expect(() => thermal.planRoomExchange(ctx, extra)).toThrow(/terminals/);
   expect(thermal.planRoomExchange(ctx, { ...spec, withTerminals: 1 as unknown as boolean })).toHaveProperty("refused");
 });
+
+it("prompts for sampling review and leaves seat selection to the host", () => {
+  for (const withTerminals of [false, true]) {
+    expect(thermal.planRoomExchange(ctx, { ...spec, withTerminals })).toMatchObject({
+      review: expect.arrayContaining([expect.stringContaining("seat locations")]),
+    });
+  }
+  const extra = { ...spec, occupied: { seats: [] } };
+  expect(() => thermal.planRoomExchange(ctx, extra)).toThrow(/occupied/);
+});
+
+it("requires explicit radiant intent without accepting protected clothing inputs", () => {
+  const requested = { ...spec, withRadiation: true, withTerminals: true };
+  expect(thermal.planRoomExchange(ctx, requested)).toMatchObject({
+    spec: requested, review: expect.arrayContaining([expect.stringContaining("clothing")]),
+  });
+  expect(thermal.planRoomExchange(ctx, { ...spec, withRadiation: "yes" as unknown as boolean })).toHaveProperty("refused");
+  const extra = { ...requested, radiation: { clothingSurfaceK: 306 } };
+  expect(() => thermal.planRoomExchange(ctx, extra)).toThrow(/radiation/);
+});

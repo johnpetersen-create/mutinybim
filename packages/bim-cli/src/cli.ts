@@ -91,6 +91,8 @@ export const USAGE = `usage: mutiny <command> [options]   (add --json to any com
     [--frame retained|current --out <new.glb>]   compare retained 3D milestones from exact sources in milestone order
   run <script.ts | example> --model <file> [--values <json>] [--apply]
                                                 check and preview a script on the model; --apply writes the file
+  run host.reconciliation --model <destination> --source-model <source> [--values <json>] [--apply --out <new.server.json>]
+                                                compare two local model files or stage a branch in a new server snapshot
   check <file> [--ruleset ${RULESETS.join("|")}] [--strict] [--max n]
                                                 model checks and the coordination check; exit 1 when something fails
   site-clashes <first.model.json> <second.model.json> --first-sha256 <sha256:hash> --second-sha256 <sha256:hash>
@@ -201,7 +203,7 @@ async function cmdNew(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
     model = run.model;
     made = `${run.label || example.title} (${plural(run.steps, "edit")})`;
   } else {
-    model = (await import("@permitzip/bim-mcp/local")).starterModel(modelId);
+    model = (await import("@permitzip/bim-kernel")).starterModel(modelId);
     made = "one level, Level 1, to start from";
   }
   await io.writeFile(file, encode(modelFileText(model)));
@@ -742,7 +744,7 @@ async function cmdExamples(out: Out): Promise<number> {
 
 /** Local commands that read or make a model after parsing flags. The two
  * servers install before starting. Remote commands first check the grant. */
-const MODEL_COMMANDS: ReadonlySet<string> = new Set(["check", "conformance", "export", "federation", "info", "new", "query", "render", "review", "run", "score", "site-clashes"]);
+const MODEL_COMMANDS: ReadonlySet<string> = new Set(["check", "export", "federation", "info", "new", "query", "render", "review", "run", "score", "site-clashes"]);
 
 // The kernel carries no trade: install the add-ons before reading any model.
 async function prepareModel(): Promise<void> {
@@ -802,6 +804,11 @@ export async function runModelCommand(argv: readonly string[], io: MutinyIo): Pr
     const parsed = parseFlags(rest);
     const json = parsed.on.has("json");
     const out: Out = (body, text) => io.stdout(json || text === undefined ? JSON.stringify(body, null, 2) : text);
+    if (command === "run" && parsed.positional[0] === "host.reconciliation") {
+      if (targetsServer(parsed)) throw new Refusal("A CLI sign-in covers one model. Use the account-authorized reconciliation script in the hosted assistant, or supply two local model files.");
+      await prepareModel();
+      return await (await import("./reconciliation")).runReconciliation(io, parsed, out);
+    }
     if (command === "auth" || command === "files" || command === "model" ||
         (["info", "query", "check", "export"].includes(command) && parsed.named.has("model")) ||
         targetsServer(parsed)) {
@@ -880,6 +887,9 @@ export async function runModelCommand(argv: readonly string[], io: MutinyIo): Pr
       case "score":
         return await (await import("./import-score")).runScoreCommand(io, parsed, out);
       case "conformance":
+        // The protocol probe uses the sync hub and a bare kernel model. Only model
+        // profiles need to install the first-party discipline packs.
+        if (parsed.named.get("profile") !== "protocol") await prepareModel();
         return await (await import("./conformance")).runConformanceCommand(io, parsed, out);
       case "examples":
         return await cmdExamples(out);

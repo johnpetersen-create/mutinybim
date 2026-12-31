@@ -1,0 +1,134 @@
+// SPDX-License-Identifier: Apache-2.0
+import { createHash } from "node:crypto";
+import { z } from "zod";
+import { canonicalJson } from "@permitzip/bim-kernel";
+import { agentActor } from "@permitzip/bim-sync";
+import { approvalIoFromRequest, type ApprovalGate } from "@permitzip/bim-mcp";
+import { reconciliationModelId, reconciliationScriptRef as script, reconciliationValuesSchema } from "@permitzip/bim-script";
+import { reconciliationRole, type hostedReconciliation } from "./reconciliation";
+import type { ModelAccess } from "./db";
+import type { modelAccessPreviews } from "./model-access-script";
+
+export type ReconciliationHost = ReturnType<typeof hostedReconciliation>;
+
+interface Session {
+  projectId: string;
+  grantId: string;
+  user: string;
+  agent: string;
+  runId: string;
+  access: (model: string) => Promise<ModelAccess | null>;
+  approvals: ApprovalGate;
+  previews: ReturnType<typeof modelAccessPreviews>;
+}
+
+const reserved = z.looseObject({ script: z.looseObject({ key: z.literal(script.key) }) });
+const request = z.strictObject({
+  project_id: z.string().optional(),
+  model_id: reconciliationModelId.optional(),
+  branch: z.literal("main").optional(),
+  script: z.strictObject({ key: z.literal(script.key), version: z.literal(script.version) }),
+  values: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional(),
+});
+const reply = (body: object) => ({ isError: false, content: [{ type: "text" as const, text: JSON.stringify(body) }] });
+const refuse = (message: string) => reply({ status: "refused", message, nothing_changed: true });
+const stale = "That preview is stale, unavailable or already used. Check both models and preview again.";
+type Prepared = Awaited<ReturnType<ReconciliationHost["prepare"]>>;
+
+// Bind approval to the complete proposed write set and impact check, independent of the displayed page.
+function snapshot({ role, review, connections }: Prepared) {
+  const { rows, ...proposal } = review;
+  return createHash("sha384").update(canonicalJson({ role, proposal, connections })).digest("hex");
+}
+
+/** Only the hosted account session can authorize both native models. Scoped CLI tokens never enter here. */
+export function reconciliationScript(host: ReconciliationHost, session: Session) {
+  const { projectId, grantId, user, previews, approvals } = session;
+  async function handle(tool: string, args: unknown, extra: unknown) {
+    const apply = tool === "bim_apply_output";
+    const parsed = (apply ? request.strip() : request).safeParse(args);
+    if (!parsed.success || (parsed.data.project_id !== undefined && !["local", projectId].includes(parsed.data.project_id)))
+      return refuse("Use host.reconciliation version 1 on a native destination Main.");
+    if (tool === "bim_check_output") return reply({ status: "ok", ok: true, findings: [], script,
+      next: "Call bim_run_script on the destination Main with values.source set to an owned model ID. See branches.reconcileModel." });
+    const { model_id: model, values } = parsed.data;
+    const input = reconciliationValuesSchema.safeParse(values);
+    if (!input.success || !model || input.data.source === model)
+      return refuse("Choose different native models and check the values. A named branch requires revision and destination pins.");
+    const { offset, limit, ...selection } = input.data;
+    const { source, name } = selection;
+    const hash = z.looseObject({ output_hash: z.string() }).safeParse(args).data?.output_hash ?? "";
+    if (!host.allow(user)) return refuse("Wait a minute before comparing again.");
+    const kept = apply ? previews.take(hash, user, grantId, args) : undefined;
+    if (apply && !kept) return refuse(stale);
+    const actor = agentActor(user, session.runId, session.agent);
+    const permission = async () => reconciliationRole(await session.access(source), await session.access(model));
+    const prepare = () => host.prepare(actor, model, selection, permission);
+    let writing = false;
+    try {
+      const plan = await prepare();
+      const { review, changes } = plan;
+      const { rows, records, removed, problems, missing, ...details } = review;
+      const page = rows.slice(offset, offset + limit);
+      const reconciliation = { ...details, source, total: rows.length, offset, rows: page,
+        ...(offset + limit < rows.length && { next_offset: offset + limit }),
+        removed: removed.slice(0, 100), removedCount: removed.length,
+        problems: problems.slice(0, 100), problemCount: problems.length,
+        missing: missing.slice(0, 100), missingCount: missing.length,
+        changes, connections: plan.connections.length };
+      if (!name || !records.length || problems.length || missing.length) {
+        if (kept) { previews.discard(hash); return refuse(stale); }
+        return reply({ status: "reported", reconciliation, nothing_changed: true });
+      }
+      const summary = "Create review branch " + JSON.stringify(name) + " on Main r" + review.destination;
+      const selected = rows.filter(row => row.action !== "defer" && row.state !== "accepted" && row.state !== "local edits");
+      const reasons = [
+        "Source " + source + " r" + review.revision + ". Existing branches and both Main models stay unchanged.",
+        changes.creates + " new objects and " + changes.edits + " updates including accepted matches.",
+        ...selected.slice(0, 10).map(row => row.action + " " + JSON.stringify(row.id) + " → " +
+          (row.target ? JSON.stringify(row.target) : "new object") + " (" + row.state + ")" + (row.caution ? " " + row.caution : "")),
+        ...(records.length > 10 ? ["Only the first ten decisions are shown. Review the complete selection before approving."] : []),
+        ...review.branches,
+      ];
+      const binding = snapshot(plan);
+      if (!kept) {
+        const target = canonicalJson([script.key, model, source, name]);
+        const expected = previews.keep(user, grantId, target, {
+          project_id: projectId, model_id: model, branch: "main", script, values, base_revision: review.destination,
+          label: "Create a reconciliation branch", steps: 1, changes, approval: "ask_every_time",
+        }, binding);
+        if (!expected) return refuse("Too many active previews. Try again later.");
+        return reply({ status: "previewed", summary, reasons, reconciliation, nothing_changed: true,
+          apply_with: { tool: "bim_apply_output", args: expected } });
+      }
+      if (kept.snapshot !== binding || kept.expires <= Date.now()) { previews.discard(hash); return refuse(stale); }
+      const decision = await approvals.decide(extra, {
+        tool, projectId, modelId: model, summary, reasons, tier: "ask_every_time", previewBinding: hash,
+        outputEvidence: { baseRevision: review.destination, previewHash: hash, outputHash: hash },
+      }, approvalIoFromRequest(extra));
+      if (!decision.approved) {
+        if (decision.declined || decision.outdated || decision.reviewFeedback) previews.discard(hash);
+        return refuse(decision.message);
+      }
+      if (decision.by !== "person") { previews.discard(hash); return refuse("A person must approve this branch."); }
+      const latest = await prepare();
+      if (kept.expires <= Date.now() || snapshot(latest) !== binding) { previews.discard(hash); return refuse(stale); }
+      writing = true;
+      const branch = await latest.stage();
+      if (await permission() !== latest.role) throw Error(stale);
+      return reply({ status: "saved", branch: branch.branchId, model_id: model, destination: review.destination,
+        source, revision: review.revision, changes, message: "Open the review branch and propose a merge when ready." });
+    } catch {
+      if (kept) previews.discard(hash);
+      return writing ? reply({ status: "unconfirmed", message: "Check the destination branch list before trying again." })
+        : refuse("Check source ownership, destination edit access, both revisions and object choices. Compare again.");
+    } finally {
+      if (kept) {
+        if (writing) previews.retire(kept.target);
+        kept.reviewing = false;
+      }
+    }
+  }
+  return (tool: string, args: unknown, extra: unknown) => ["bim_check_output", "bim_run_script", "bim_apply_output"].includes(tool)
+    && reserved.safeParse(args).success ? handle(tool, args, extra) : undefined;
+}

@@ -22,7 +22,7 @@ export async function eligibleRender(_store: Pick<Store, "describe">, file: Mode
  * Limit the decoded size before rasterization. Drop ancillary chunks, even
  * compressed text and profiles, before handing the picture to the decoder. */
 function imageOnly(bytes: Buffer): Buffer | null {
-  if (!signature.equals(bytes.subarray(0, 8)) || bytes.readUInt32BE(8) !== 13 ||
+  if (bytes.length < 57 || bytes.length > maxBytes || !signature.equals(bytes.subarray(0, 8)) || bytes.readUInt32BE(8) !== 13 ||
     bytes.toString("latin1", 12, 16) !== "IHDR") return null;
   const w = bytes.readUInt32BE(16), h = bytes.readUInt32BE(20);
   if (!w || !h || w > 4096 || h > 4096 || w * h > 8388608 ||
@@ -49,9 +49,8 @@ let active = 0;
 
 /** Use only pixels from the recorded export. Never return its original bytes. */
 export async function renderCover(store: Store, file: ModelFile, model: string, revision: number): Promise<Uint8Array | null> {
-  if (!await eligibleRender(store, file, model, revision) || active >= 2) return null;
-  active++;
-  try {
+  if (!await eligibleRender(store, file, model, revision)) return null;
+  return prepareCover(async () => {
     const stored = await store.open(file);
     if (!stored.ok || !stored.value) return null;
     const { body, info } = stored.value;
@@ -71,6 +70,18 @@ export async function renderCover(store: Store, file: ModelFile, model: string, 
       offset += chunk.value.length;
     }
     if (offset !== bytes.length || sha256Hex(bytes) !== file.sha256) return null;
+    return bytes;
+  });
+}
+
+/** Both stored exports and connected uploads use the same two rasterizer slots,
+ * PNG validation, metadata removal and cover crop. */
+export async function prepareCover(read: () => Promise<Buffer | null | undefined>): Promise<Uint8Array | null> {
+  if (active >= 2) return null;
+  active++;
+  try {
+    const bytes = await read();
+    if (!bytes) return null;
     const png = imageOnly(bytes);
     if (!png) return null;
     const image = await renderAsync(

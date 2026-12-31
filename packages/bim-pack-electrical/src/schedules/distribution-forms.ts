@@ -1,9 +1,9 @@
-import { elementValues, type BimElement, type ModelState, type PartInstance, linksFedFrom, type ServiceLink, fieldText, resolveField, roomOf, roomText, type FieldOptions, type FormScheduleDef, formScheduleKindLabel, type FormColumn, type ScheduleSource, type FormNote, type FormScheduleDefinition, type EvaluatedForm, type FormAlign, type FormGrid, formScheduleSupport } from "@permitzip/bim-kernel";
+import { serviceLinkName, elementValues, type BimElement, type ModelState, type PartInstance, linksFedFrom, type ServiceLink, fieldText, resolveField, roomOf, roomText, type FieldOptions, type FormScheduleDef, formScheduleKindLabel, type FormColumn, type ScheduleSource, type FormNote, type FormScheduleDefinition, type EvaluatedForm, type FormAlign, type FormGrid, formScheduleSupport } from "@permitzip/bim-kernel";
 import type { LinkLoad, NodeLoads } from "../connections/engine";
 import { parseLoadClass } from "../catalog/load-classes";
 import { isCircuitableLoad, isSpareBranch, memberName, panelSchedule } from "../connections/panel";
 import { distributionOf, hotConductors, PHASE_NAMES, type DistributionInfo } from "../connections/systems";
-import { feederTypeField } from "../fields/electrical-resolver";
+import { electricalPartValue, feederTypeField } from "../fields/electrical-resolver";
 import { feederTypeRows } from "../fields/feeder-types";
 import { hasIncompleteLoad } from "../connections/engine";
 import { notTheRecordedCode } from "@permitzip/bim-calc";
@@ -11,8 +11,8 @@ import { modelElectricalCodeContext } from "../connections/recorded-code";
 import { electricalEngineForNode, electricalNodeDisplayReport, electricalRulesById } from "../fields/rules-registry";
 import { CONNECTION_TYPES_TEMPLATE, EQUIPMENT_CONNECTIONS_TEMPLATE, FEEDER_TEMPLATE, LIGHTING_CONTROLS_TEMPLATE, PANEL_TEMPLATE, SWITCHBOARD_TEMPLATE } from "./distribution-templates";
 import { PHOTOMETRIC_FORM_ROWS } from "../photometrics/schedules";
-import { isLightingController } from "../controls/switch-groups";
-import { preferZoneProtocol, readControlEmergencyMode, readControlProtocol, switchedLegOf } from "../controls/values";
+import { lightingZonePower, lightingZones } from "../controls/switch-groups";
+import { preferZoneProtocol, readControlEmergencyMode, readControlProtocol } from "../controls/values";
 
 const { COLLATOR, cell, empty, headerOf, listForm, options, partOf, titleOf, typeOf } = formScheduleSupport;
 
@@ -56,6 +56,9 @@ const SWITCHBOARD_VIEW_NAME = {
 type Elements = Readonly<Record<string, BimElement>>;
 
 const kva = (va: number) => (Math.round(va / 10) / 100).toFixed(2);
+// The summary counts recorded members even on an incomplete leg. Mark the
+// subtotal here only. Numeric field reads must still withhold the full load.
+const partialLoad = (va: number, inKva: boolean) => va > 0 ? `${inKva ? kva(va) : Math.round(va).toLocaleString("en-US")}+?` : "?";
 const amps = (a: number) => `${Math.round(a).toLocaleString("en-US")} A`;
 const OFF = new Set(["", "no", "false", "0", "off", "n"]);
 function sameText(a: string, b: string): boolean {
@@ -64,17 +67,17 @@ function sameText(a: string, b: string): boolean {
   return ca !== null && ca === parseLoadClass(b);
 }
 
-/** A member's own parameter as written (instance, else type), for "is it on" note conditions. */
+/** Use the same parameter defaults and overrides as the part fields. */
 function ownParam(elements: Elements, id: string, name: string): string {
   const part = partOf(elements, id);
   if (!part) return "";
-  const v = part.values[name] ?? typeOf(elements, part)?.definition.typeValues[name];
+  const v = electricalPartValue(elements, part, name);
   return v === undefined ? "" : String(v);
 }
 
 /**
  * The legend marks a circuit gets: a note applies when its condition holds on
- * the circuit or any part on it. "gfci" reads the parameter as written (on,
+ * the circuit or any part on it. "gfci" reads the effective parameter (on,
  * yes, true, 1); "load_class=Motor" compares a field.
  */
 function noteMarks(model: Pick<ModelState, "elements">, link: ServiceLink, notes: readonly FormNote[], opts: FieldOptions): string {
@@ -134,7 +137,7 @@ function summaryOf(model: Pick<ModelState, "elements">, def: FormScheduleDefinit
     totals.push({ label: incomplete ? "RECORDED LOAD ONLY" : "TOTAL CONNECTED LOAD", value: `${kva(report.connectedVa)} kVA   ${amps(report.connectedA)}` });
     if (showDemand && separateBasis) totals.push({ label: "PROFILE BASIS", value: `${kva(report.demand.connectedVa)} kVA` });
     if (showDemand) totals.push({ label: hold ? "INVENTORY SUBTOTAL" : "TOTAL DEMAND LOAD", value: `${kva(report.demand.demandVa)} kVA   ${amps(report.demandA)}` });
-    if (showDemand && report.capacity.limitedBy) totals.push({ label: "AVAILABLE CAPACITY", value: `${amps(report.capacity.limitedBy.amps)} (${report.capacity.limitedBy.description})` });
+    if (showDemand && report.capacity.limitedBy) totals.push({ label: "CAPACITY LIMIT", value: `${amps(report.capacity.limitedBy.amps)} (${report.capacity.limitedBy.description})` });
     totals.push({ label: "SPARES / SPACES", value: `${spareCount} / ${spaceCount}` });
   }
   // A saved profile that can't be used keeps its own words (what is wrong with it), not the general no-edition line.
@@ -181,7 +184,12 @@ function evaluateDistribution(model: Pick<ModelState, "elements">, def: FormSche
   const known = bodies.get(def);
   const body = known && loads && known.loads === loads ? known.body : distributionBody(model, def, id, info, loads);
   if (loads) bodies.set(def, { loads, body });
-  const notes = def.template.notes.map((n) => `[${n.mark}] ${n.text}`);
+  const notes = def.template.notes.map((n) => {
+    // Older stock templates are stored inline. A device flag cannot establish
+    // the type of the breaker. Keep all other authored notes as written.
+    const legacy = n.mark === "G" && n.when === "gfci" && n.text === "GFCI breaker";
+    return `[${n.mark}] ${legacy ? "GFCI device" : n.text}`;
+  });
   return { title, header, headerColumns: def.template.header.columns, grid: body.grid, ...summaryOf(model, def, id, body.spareCount, body.spaceCount), notes, problem: null };
 }
 
@@ -201,7 +209,10 @@ function distributionBody(model: Pick<ModelState, "elements">, def: FormSchedule
   const spareCount = links.filter(isSpareBranch).length;
   const linkValue = (link: ServiceLink, path: string): string => {
     if (path === "notes") return noteMarks(model, link, def.template.notes, opts);
-    if ((path === "load" || path === "load_va" || path === "load_kva") && byLink.get(link.id)?.incomplete) return "?";
+    if (path === "load" || path === "load_va" || path === "load_kva") {
+      const load = byLink.get(link.id);
+      if (load?.incomplete) return partialLoad(load.inventory.va, path === "load_kva");
+    }
     if (path === "description") return circuitDescription(elements, link, def.template.body.layout === "slots");
     return resolveField(model.elements, link.id, path, opts).text;
   };
@@ -242,10 +253,13 @@ function distributionBody(model: Pick<ModelState, "elements">, def: FormSchedule
       if (!s || !circuit || s.phase !== name) return "";
       const l = byLink.get(circuit.linkId);
       if (!l) return "";
-      if (l.incomplete) return "?";
       const idx = PHASE_NAMES.indexOf(name);
       const onPhase = circuit.positions.filter((x) => schedule?.slots[x - 1]?.phase === name).length || 1;
-      return kva((l.inventory.perPhase[idx] ?? 0) / onPhase);
+      const recorded = (l.inventory.perPhase[idx] ?? 0) / onPhase;
+      // The phase total includes recorded members even when a sibling has no VA.
+      // Keep their contribution visible without presenting a complete circuit.
+      if (l.incomplete) return partialLoad(recorded, true);
+      return kva(recorded);
     });
     return [...texts, ...phaseTexts];
   };
@@ -280,14 +294,11 @@ function evaluateFeeders(model: Pick<ModelState, "elements">, def: FormScheduleD
 }
 
 function partPseudo(elements: Elements, part: PartInstance, path: string): string | null {
+  if (path !== "designator" && path !== "connection" && path !== "type_description") return null;
   const type = typeOf(elements, part);
   if (!type) return null;
   const d = type.definition;
-  const values = { ...d.typeValues, ...part.values };
-  const text = (name: string) => {
-    const v = values[name];
-    return typeof v === "string" ? v.trim() : typeof v === "number" ? String(v) : "";
-  };
+  const text = (name: string) => fieldText(elements, part.id, `param.${name}`).trim();
   switch (path) {
     case "designator":
       return text("type_mark") || text("designator") || d.typeName;
@@ -332,10 +343,13 @@ function evaluateParts(model: Pick<ModelState, "elements">, def: FormScheduleDef
     parts.sort((a, b) => COLLATOR.compare(a.mark, b.mark) || COLLATOR.compare(a.id, b.id));
     return listForm(model, def, parts.map((p) => ({ ids: [p.id], value: value(p, 1) })));
   }
-  // Connection types: one row per type and the loads it is set to.
+  // A shared family and demand do not imply the same outlet or designation.
+  // Group by the printed electrical distinctions before taking a representative.
+  const fields = formScheduleSupport.listGroupingFields(def.template.body.columns,
+    ["designator", "connection", "load", "voltage_phase", "poles", "load_class"], ["count"]);
   const groups = new Map<string, PartInstance[]>();
   for (const p of parts) {
-    const key = [p.typeId, fieldText(model.elements, p.id, "load", opts), fieldText(model.elements, p.id, "voltage_phase", opts), fieldText(model.elements, p.id, "load_class", opts)].join("|");
+    const key = JSON.stringify([p.typeId, ...fields.map(value(p, 1))]);
     const g = groups.get(key);
     if (g) g.push(p);
     else groups.set(key, [p]);
@@ -355,29 +369,6 @@ const CONTROL_PROTOCOL_NAMES: Readonly<Record<string, string>> = {
 
 function evaluateLightingControls(model: Pick<ModelState, "elements">, def: FormScheduleDefinition): EvaluatedForm {
   const elements = model.elements;
-  const opts = options(def);
-  const byLeg = new Map<string, { controllers: PartInstance[]; loads: PartInstance[] }>();
-  const unswitchedEm: PartInstance[] = [];
-
-  for (const el of elementValues(elements)) {
-    if (el.kind !== "part" || el.planned !== undefined || ("deleted" in el && el.deleted)) continue;
-    const t = typeOf(elements, el);
-    if (!t) continue;
-    const cat = t.definition.category;
-    if (cat !== "lighting_fixture" && cat !== "electrical_device") continue;
-    const leg = switchedLegOf(el, t);
-    if (leg) {
-      const bucket = byLeg.get(leg) ?? { controllers: [], loads: [] };
-      if (isLightingController(el, t)) bucket.controllers.push(el);
-      else bucket.loads.push(el);
-      byLeg.set(leg, bucket);
-    } else if (cat === "lighting_fixture") {
-      if (readControlEmergencyMode(el, t) === "unswitched") {
-        unswitchedEm.push(el);
-      }
-    }
-  }
-
   const partLabel = (p: PartInstance): string => p.mark?.trim() || (typeof p.values.type_mark === "string" ? p.values.type_mark.trim() : "") || p.id;
   const rows: Array<{ readonly ids: readonly string[]; readonly value: (path: string) => string }> = [];
 
@@ -395,7 +386,9 @@ function evaluateLightingControls(model: Pick<ModelState, "elements">, def: Form
           .filter(Boolean),
       ),
     ];
-    const circuits = [...new Set(all.map((p) => fieldText(elements, p.id, "circuit", opts).trim()).filter(Boolean))];
+    const { feeds, controls } = lightingZonePower(elements, controllers, loads, isUnswitchedEm);
+    const circuits = feeds.map(link => serviceLinkName(elements, link)).sort();
+    const power = controls.map(link => serviceLinkName(elements, link)).sort();
     let protocol = "";
     let hasUnswitched = isUnswitchedEm;
     let hasSwitched = false;
@@ -432,7 +425,7 @@ function evaluateLightingControls(model: Pick<ModelState, "elements">, def: Form
     const map: Readonly<Record<string, string>> = {
       zone,
       room: rooms.join(", ") || "—",
-      controllers: controllers.map(partLabel).join(", ") || (isUnswitchedEm ? "Unswitched" : "—"),
+      controllers: [controllers.map(partLabel).join(", "), power.length ? `Power: ${power.join(", ")}` : ""].filter(Boolean).join(" · ") || (isUnswitchedEm ? "Unswitched" : "—"),
       loads: loads.map(partLabel).join(", ") || "—",
       protocol: protocolText,
       circuit: circuits.join(", ") || "—",
@@ -445,12 +438,9 @@ function evaluateLightingControls(model: Pick<ModelState, "elements">, def: Form
     });
   };
 
-  for (const [leg, bucket] of [...byLeg].sort(([a], [b]) => COLLATOR.compare(a, b))) {
-    pushZoneRow(leg.toUpperCase(), bucket.controllers, bucket.loads, false);
-  }
-  if (unswitchedEm.length > 0) {
-    pushZoneRow("EM", [], unswitchedEm, true);
-  }
+  const zones = lightingZones(elements).sort((a, b) =>
+    Number(a.constantHot) - Number(b.constantHot) || COLLATOR.compare(a.leg, b.leg));
+  for (const zone of zones) pushZoneRow(zone.leg.toUpperCase(), zone.controllers, zone.loads, zone.constantHot);
 
   return listForm(model, def, rows);
 }

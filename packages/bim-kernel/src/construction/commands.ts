@@ -17,7 +17,7 @@ import { nativeStageDateRebaseInput, nativeStageDateReviewDigest, reviewNativeSt
 import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 import { isPlannedDate } from "./stage-dates";
 import { MAX_STAGE_NAME, MAX_SEGMENTS, MAX_DEPENDENCIES, MAX_LAG_DAYS } from "./stage-limits";
-import { INSTALL_BY_MAX_LENGTH, INSTALL_STATUSES, INSTALL_STATUS_FEATURE, nextInstallRecord, readInstallRecord, withInstallRecord } from "./install-status";
+import { INSTALL_BY_MAX_LENGTH, INSTALL_NOTE_MAX_LENGTH, INSTALL_STATUSES, INSTALL_STATUS_FEATURE, nextInstallRecord, readInstallRecord, withInstallRecord } from "./install-status";
 
 /**
  * Construction stages (KERNEL-FOUNDATION §3.9): add, edit, reorder and delete
@@ -117,6 +117,8 @@ export const constructionCommandSchemas = [
       on: z.string().trim().optional(),
       /** Who recorded it (a person, crew or role). The change history also keeps the account that saved it. */
       by: z.string().trim().min(1).max(INSTALL_BY_MAX_LENGTH).optional(),
+      /** Optional concise provenance note (for example, the checklist and check count). */
+      note: z.string().trim().min(1).max(INSTALL_NOTE_MAX_LENGTH).optional(),
       /** Change a step already recorded with another day or name, or go back to not started. */
       replace: z.boolean().optional(),
     })
@@ -282,7 +284,7 @@ function labelOf(el: BimElement): string {
 
 function setInstallStatus(e: Edit, command: Extract<ConstructionCommand, { type: "set_install_status" }>): ExecuteResult {
   if (!peerReads(INSTALL_STATUS_FEATURE)) refuse("invalid_value", `Installed status ${OLDER_PEER}`);
-  if (command.status === "not_started" && (command.on !== undefined || command.by !== undefined)) refuse("invalid_value", "Not started has no day or recorder. Leave on and by out");
+  if (command.status === "not_started" && (command.on !== undefined || command.by !== undefined || command.note !== undefined)) refuse("invalid_value", "Not started has no day, recorder or note. Leave on, by and note out");
   if (command.status !== "not_started" && (command.on === undefined || !isPlannedDate(command.on))) refuse("invalid_value", `${command.status === "installed" ? "Installed" : "Inspected"} needs the day it happened, written YYYY-MM-DD (for example 2026-11-14)`);
   let changed = 0;
   for (const raw of new Set(command.elementIds)) {
@@ -300,7 +302,13 @@ function setInstallStatus(e: Edit, command: Extract<ConstructionCommand, { type:
       changed++;
       continue;
     }
-    const next = nextInstallRecord(held.record, { status: command.status, ...(command.on !== undefined ? { on: command.on } : {}), ...(command.by !== undefined ? { by: command.by } : {}), ...(command.replace !== undefined ? { replace: command.replace } : {}) });
+    const next = nextInstallRecord(held.record, {
+      status: command.status,
+      ...(command.on !== undefined ? { on: command.on } : {}),
+      ...(command.by !== undefined ? { by: command.by } : {}),
+      ...(command.note !== undefined ? { note: command.note } : {}),
+      ...(command.replace !== undefined ? { replace: command.replace } : {}),
+    });
     if ("refused" in next) refuse("invalid_value", `${labelOf(el)}: ${next.refused}`, [key]);
     if (!next.changed) continue;
     e.working[key] = withInstallRecord(el, next.record);

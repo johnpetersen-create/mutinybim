@@ -2640,3 +2640,30 @@ test("only the named model owner can create beyond the default slot limit", asyn
   expect(await page.text()).toContain("models · unlimited");
   expect((await post("/models", { name: "Second", start: "blank" }, other)).status).toBe(409);
 });
+
+test("native reconciliation requires source retention, pins both heads and writes only a new destination branch", async () => {
+  await start();
+  const owner = await signUp("survey@example.test");
+  const other = await signUp("writer@example.test");
+  const source = await makeModel(owner, "Reference");
+  const destination = await makeModel(owner, "Base");
+  await shareByInvitation(base, dataDir, { owner, recipient: other, modelId: destination, email: "writer@example.test", role: "edit" });
+  await shareByInvitation(base, dataDir, { owner, recipient: other, modelId: source, email: "writer@example.test", role: "edit" });
+  const url = base + "/api/models/" + destination + "/reconcile";
+  const send = (cookie: string, body: object) => fetch(url, { method: "POST", headers: { origin: base, cookie, "content-type": "application/json" }, body: JSON.stringify(body) });
+  const selection = { source, revision: 0, destination: 0, choices: [{ id: "level-1", action: "keep" }] };
+  expect((await send(other, selection)).status).toBe(409);
+  expect((await send(owner, { ...selection, destination: 2 })).status).toBe(409);
+  expect((await send(owner, { ...selection, revision: 2 })).status).toBe(409);
+  const preview = await send(owner, selection);
+  expect(preview.status).toBe(200);
+  expect(await preview.json()).toMatchObject({ destination: 0, revision: 0, records: [{ id: "level-1" }] });
+  const host = await app!.models.host(destination);
+  expect(await host.registry.list(destination)).toHaveLength(0);
+  const staged = await send(owner, { ...selection, name: "Review survey" });
+  expect(staged.status).toBe(200);
+  const [branch] = await host.registry.list(destination);
+  expect(branch).toMatchObject({ baseModelId: destination, baseRevision: 0, name: "Review survey" });
+  expect((await app!.models.headFor(destination, branch!.modelId))?.elements["level-1"]).toMatchObject({ reconciliation: [{ object: "level-1", revision: 0 }] });
+  for (const id of [destination, source]) expect((await app!.models.head(id)).revision).toBe(0);
+}, 60_000);

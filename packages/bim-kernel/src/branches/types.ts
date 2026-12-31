@@ -72,6 +72,12 @@ export function parseBranchModelId(id: string): { readonly baseModelId: string; 
   return isBranchId(branchId) ? { baseModelId, branchId } : null;
 }
 
+/** Family identifier for notices and project grouping. Unrecognized IDs
+ * stay distinct. This does not grant access to a parent or sibling. */
+export function baseModelOf(modelId: string): string {
+  return parseBranchModelId(modelId)?.baseModelId ?? modelId;
+}
+
 /** Tolerant reader: a state this release does not know reads as closed (never writable). */
 export function readBranchState(value: unknown): BranchState {
   return BRANCH_STATES.find((s) => s === value) ?? "closed";

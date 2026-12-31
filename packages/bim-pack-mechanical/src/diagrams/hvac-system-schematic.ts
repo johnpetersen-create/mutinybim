@@ -55,7 +55,7 @@ import { controlsIndexOf } from "../controls/resolve";
 import { airflowText, airPressureText, isReturnAirStream } from "../connections/air-link-flow";
 import { drawnRunSelects } from "./air-schematic";
 import { drawControlTags, laneSpace, linksDrawnByTags, railNotesHeight, taggedPoints, tagRailsOf, type TagRail } from "./control-tags";
-import { appendSchematicLinks, visibleSchematicLinks } from "./schematic-links";
+import { appendSchematicLinks, schematicServiceCode, visibleSchematicLinks } from "./schematic-links";
 import {
   EDGE_LABEL_CHAR_MM,
   edgeLabelTopY,
@@ -91,24 +91,6 @@ const NO_STORED_SPEC: PackRefusal = {
 const cmp = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 const r2 = (v: number): number => Math.round(v * 100) / 100;
 const pt = (x: number, y: number): Vec2 => ({ x: r2(x), y: r2(y) });
-
-const STREAM_CODE: Readonly<Record<string, string>> = {
-  supply_air: "SA",
-  return_air: "RA",
-  exhaust_air: "EA",
-  outside_air: "OA",
-  relief_air: "RLA",
-  transfer_air: "TA",
-  "mechanical.transfer_air": "TA",
-  chilled_water_supply: "CWS",
-  chilled_water_return: "CWR",
-  heating_water_supply: "HWS",
-  heating_water_return: "HWR",
-  hydronic_supply: "HYS",
-  hydronic_return: "HYR",
-  condensate: "CD",
-  refrigerant: "REF",
-};
 
 const AIR_HANDLER_ROLES: ReadonlySet<string> = new Set([
   "intake",
@@ -157,10 +139,6 @@ const BAND_ORDER: Readonly<Record<HvacBandKind, number>> = {
   hydronic_dist: 4,
   controls: 5,
 };
-
-function streamCode(systemKind: string): string {
-  return STREAM_CODE[systemKind] ?? systemKind.toUpperCase().slice(0, 4);
-}
 
 function gpmText(gpm: number): string {
   return `${Math.round(gpm * 10) / 10} GPM`;
@@ -649,7 +627,7 @@ export function hvacSystemSchematicGraph(elements: Elements, hints: DiagramHints
             ? sizeLabel(firstSeg.size, context.units)
             : `${sizeLabel(firstSeg.size, context.units)} to ${sizeLabel(lastSeg.size, context.units)}`
           : "";
-      const code = streamCode(sys.systemKind);
+      const code = schematicServiceCode(sys.systemKind);
       const label = sizeStr ? `${code} ${sizeStr}` : code;
       const load = !re.sharedHeader && re.flow > 0 ? (isAir ? airflowText(re.flow, context.units) : gpmText(re.flow)) : undefined;
       const isReturn = isHydronicReturnKind(sys.systemKind) || isReturnAirStream(sys.systemKind);
@@ -721,7 +699,7 @@ export function hvacSystemSchematicGraph(elements: Elements, hints: DiagramHints
 
   // 3. Follow equipment links and their connected control networks.
   appendSchematicLinks(logical, {
-    elements, partIds, reads, edges: rawEdges, routedKeySet, serviceCode: streamCode,
+    elements, partIds, reads, edges: rawEdges, routedKeySet, serviceCode: schematicServiceCode,
     includesService: (entry) => {
       if (wantKinds && !wantKinds.has(entry.service)) return false;
       if (drains) return condensateLink(elements, entry);

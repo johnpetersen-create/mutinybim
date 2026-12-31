@@ -342,11 +342,11 @@ describe('Propose changes in the local demo', () => {
     }
   })
 
-  /** Sanitary drains sloped 100 mm in 3 m until levelFrom, each [outside diameter, the file's material word]. */
-  function drains(pipes: readonly (readonly [number, string])[], levelFrom = Infinity): typeof IFC {
+  /** Sanitary drains sloped 100 mm in 3 m until levelFrom, each [outside diameter, the file's material word], apartMm between them. */
+  function drains(pipes: readonly (readonly [number, string])[], levelFrom = Infinity, apartMm = 1000): typeof IFC {
     const t = startIfc()
     pipes.forEach(([od, word], i) => {
-      const drain = segment(t, 'IFCPIPESEGMENT', `Drain ${i}`, [0, i * 1000, i >= levelFrom ? 3000 : 3100], [3000, i * 1000, 3000], { r: od / 2 })
+      const drain = segment(t, 'IFCPIPESEGMENT', `Drain ${i}`, [0, i * apartMm, i >= levelFrom ? 3000 : 3100], [3000, i * apartMm, 3000], { r: od / 2 })
       t.pset('Mechanical', [drain.id], { 'System Classification': 'Sanitary', 'System Name': 'Sanitary 1', Material: word })
     })
     return Buffer.from(t.text())
@@ -368,10 +368,10 @@ describe('Propose changes in the local demo', () => {
     return { referenceId, materials, id, choose }
   }
 
-  it('counts only landed pipes when a chosen drain is refused for its slope', async () => {
+  it('counts only landed pipes when a chosen level drain is left out for overlapping another', async () => {
     const s = await serve(dir, inProcessReader)
     try {
-      const { referenceId, id, choose } = await firstReport(s, drains([[48.26, 'Plastic'], [48.26, 'Plastic'], [15.875, 'Plastic']], 1))
+      const { referenceId, id, choose } = await firstReport(s, drains([[48.26, 'Plastic'], [48.26, 'Plastic'], [15.875, 'Plastic']], 1, 40))
       const { runId } = proposeStartedSchema.parse((await choose([id('PVC DWV, schedule 40')])).body)
       const done = await finished(s, referenceId, runId)
       const branch = (await s.host.registry.list(projectId)).find(b => b.branchId === done.branchId)

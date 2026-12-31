@@ -9,7 +9,8 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`schedule.assetRegister`](#scheduleassetregister): Asset register for handover: one row per placed part the filter takes (categories, families, spaces, optional commissioningTemplates; omitted takes all, an empty list none) with its stable id, type, level, the space found by location, its systems (joined runs' systems, and for a panel, transformer, switchboard or device the power feeder chain read up its served-from circuit and feeders: 'Power: MDP-2,4,6 > T-1'), manufacturer, model, warranty end, expected life, maintenance tasks, and commissioning completion status (commissioningStatus: passed | failed | in_progress | not_tested).
 - [`schedule.assetHandover`](#scheduleassethandover): The asset register laid out as a handover workbook's sheets, for an owner's facilities team: Contents (rows per sheet and the register summary), then COBie-shaped Type (product, warranty length, expected life), Component (one row per placed asset: space, level, systems, warranty start and end, where each value came from), System (each run system and power supply chain with its assets), Job (maintenance tasks, frequency in months) and Gaps (each value the model doesn't hold, each part it can't read, each part not placed yet), plus an optional Procurement sheet when includeProcurement is enabled.
 - [`schedule.compareAssetRegisters`](#schedulecompareassetregisters): Compare an operations copy's asset register with an as-built baseline register (or any two schedule.assetRegister reads): pass { baseline, current } or omit current / pass current: "model" (with optional filter) to read the live model's register.
-- [`schedule.setInstallStatus`](#schedulesetinstallstatus): Record elements installed or inspected on a day (status, on YYYY-MM-DD, by: who recorded it), through the normal edit spine: synced, merged, in history, one undo step per 500 elements.
+- [`schedule.setInstallStatus`](#schedulesetinstallstatus): Record elements installed or inspected on a day (status, on YYYY-MM-DD, by: who recorded it, optional note), through the normal edit spine: synced, merged, in history, one undo step per 500 elements.
+- [`schedule.setInstallStatusFromChecklist`](#schedulesetinstallstatusfromchecklist): Set installed or inspected status from an inspection checklist and per-check outcomes (#2291 / #2286).
 - [`schedule.installStatus`](#scheduleinstallstatus): Each element's recorded installed status (not_started, installed, inspected) with each step's day and recorder, as of on (YYYY-MM-DD) when given: a step recorded after that day doesn't count.
 - [`schedule.progress`](#scheduleprogress): Progress against the 4D plan on a day (on, YYYY-MM-DD; never the clock): per construction stage the plan's state and share of its span, elements installed and inspected by then, % by count and by the stage's measured quantity (the takeoff's measure rules; null with mixed measures, see quantities), the stage's hand-entered percent beside it with disagreement when more than disagreeOver points apart (default 10; exactly that agrees), late elements (due done, not installed) and those recorded after the day. stages omitted reads all, empty none; unknown ids are refused.
 - [`schedule.progressVsBaseline`](#scheduleprogressvsbaseline): Compare installed-status progress on a day (on, YYYY-MM-DD; never the clock) alongside stage-assignment and planned-date drift since a baseline stage snapshot (baseline: from schedule.stageAt at a saved revision, or schedule.stageNow / StageAtSnapshot).
@@ -316,7 +317,7 @@ export default defineScript({
 
 ## schedule.setInstallStatus
 
-Record elements installed or inspected on a day (status, on YYYY-MM-DD, by: who recorded it), through the normal edit spine: synced, merged, in history, one undo step per 500 elements. Each step keeps its own day, so recording the inspection keeps the install. A step already recorded with another day or name is refused unless replace: true; an inspection needs the install and can't predate it; status not_started (no on, no by) is a correction and needs replace: true. Refused while a peer doesn't read installed status. Not a design value: no geometry or quantity changes.
+Record elements installed or inspected on a day (status, on YYYY-MM-DD, by: who recorded it, optional note), through the normal edit spine: synced, merged, in history, one undo step per 500 elements. Each step keeps its own day, so recording the inspection keeps the install. A step already recorded with another day or name is refused unless replace: true; an inspection needs the install and can't predate it; status not_started (no on, no by, no note) is a correction and needs replace: true. Refused while a peer doesn't read installed status. Not a design value: no geometry or quantity changes.
 
 ```ts
 setInstallStatus(ctx: ScriptContext, elementIds: readonly string[], spec: SetInstallStatusSpec): void
@@ -396,6 +397,164 @@ export default defineScript({
     const sheet = documents.sheet(ctx, { number: "G-989", name: "EXAMPLE INSTALLED PROGRESS (LIVE)" });
     documents.placeCalcBlock(ctx, sheet, block.template, { x: units.mm(19), y: units.mm(40) }, { title: `INSTALLED AGAINST PLAN ON ${on}`, options: block.options, textSize: units.mm(1.8) });
     ctx.label(`Recorded 2 walls installed; progress on ${on} placed live on G-989`);
+  },
+});
+```
+
+</details>
+
+## schedule.setInstallStatusFromChecklist
+
+Set installed or inspected status from an inspection checklist and per-check outcomes (#2291 / #2286). Pass checklist (an expanded Checklist from documents.checklist or a ChecklistTemplate), results ({ elementId, checkId, outcome: "pass" | "fail" | "not_inspected", on?, by?, note? } where checkId is "check_1", "1", or the check text), on (YYYY-MM-DD), and optional by, note, dryRun, targetStatus ("inspected" default, or "installed"), and replace. Fail-closed: only elements whose required checklist items ALL pass with no conflicts, invalid dates, or status transition refusals advance via batched set_install_status edits (previewed before apply, never bypassing approval) with a concise provenance note; elements already at targetStatus on or before on go to alreadyAtStatus with zero redundant edits; failed, missing, uninspected, conflicting, or not-yet-installed elements stay blocked with exact failedChecks and pendingChecks ids; unknown element/check ids and conflicts are reported in problems. Pass dryRun: true for a read-only audit with zero emitted commands.
+
+```ts
+setInstallStatusFromChecklist(ctx: ScriptContext, spec: SetInstallStatusFromChecklistSpec): SetInstallStatusFromChecklistResult
+```
+
+Topics: checklist, inspection, install status, inspected, installed, pass, fail, not_inspected, blocked, dryRun, qa/qc, field verification, provenance, 4d, progress
+
+Search phrases: set install status from checklist, mark inspected from inspection checklist, checklist pass fail status
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * An inspection checklist read from the model.
+ *
+ * Before a ceiling closes, someone walks the floor checking each damper. The
+ * script places two fire dampers and a volume damper on Level 1 (the volume
+ * damper outside the corridor) and one damper on Level 2, draws a mechanical
+ * plan of Level 1 on a sheet, then reads an "above-ceiling" checklist for
+ * Level 1's dampers and makes a live schedule of it. Then it narrows the
+ * walk: two grid lines and a construction stage, and a checklist of the
+ * dampers in that stage at grid crossing 1/A.
+ *
+ * A checklist template is data: a name, a filter (element classes, and
+ * optionally families, levels, construction stages and grid locations) and
+ * the checks in plain words. A grid location is the crossing of two grid
+ * lines nearest the element, where both are drawn: "1/A". The read
+ * gives one row per damper per check, each with the damper's tag, level,
+ * room and the sheet that locates it. Where the model has no room or sheet
+ * the row says so; nothing is guessed. The schedule lists the same dampers
+ * with a box per check to tick on paper or a tablet. Edit the model and both
+ * follow: nothing but the schedule's definition is stored.
+ *
+ * The checks are illustrative wording, not copied from any standard.
+ *
+ * Run it: paste it to an assistant connected to the MutinyBIM tool server
+ * ("run this script"), or `npm run example -- inspection-checklist`.
+ */
+import { building, defineScript, documents, equipment, parts, schedule, units } from "@permitzip/bim-script";
+
+const at = (x: number, y: number) => ({ x: units.mm(x), y: units.mm(y) });
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  notes: { publicNote: "Worked example: an above-ceiling damper checklist read from the model, and a live schedule of it." },
+  run(ctx) {
+    // Reuse the model's levels where it has them (the Showcase does), else add them.
+    const named = (name: string) => ctx.model.levels().find((l) => l.name === name)?.id;
+    const l1 = named("Level 1") ?? building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    const l2 = named("Level 2") ?? building.level(ctx, { name: "Level 2", elevation: units.mm(4000) });
+    building.space(ctx, { level: l1, number: "110", name: "Corridor", outline: [at(0, 0), at(12000, 0), at(12000, 3000), at(0, 3000)] });
+
+    const fire = parts.part("Fire damper", { category: "duct_accessory", type: "12x12, illustrative" });
+    fire.box({ length: units.mm(350), width: units.mm(350), height: units.mm(300) });
+    const volume = parts.part("Volume damper", { category: "duct_accessory", type: "8 in round, illustrative" });
+    volume.box({ length: units.mm(250), width: units.mm(250), height: units.mm(200) });
+    ctx.edit({ type: "save_part_types", types: [
+      { typeId: "example.fire-damper", definition: fire.build() },
+      { typeId: "example.volume-damper", definition: volume.build() },
+    ] });
+
+    const fd1 = equipment.place(ctx, { level: l1, type: "example.fire-damper", at: at(2000, 1500), mark: "FD-1" });
+    const fd2 = equipment.place(ctx, { level: l1, type: "example.fire-damper", at: at(8000, 1500), mark: "FD-2" });
+    // Outside the corridor: its row says it is in no room.
+    equipment.place(ctx, { level: l1, type: "example.volume-damper", at: at(6000, 6000), mark: "VD-1" });
+    // On Level 2: the Level 1 checklist leaves it out, while the all-level rollup groups it separately.
+    const fd3 = equipment.place(ctx, { level: l2, type: "example.fire-damper", at: at(2000, 1500), mark: "FD-3" });
+
+    // A mechanical plan of Level 1 on a sheet: the checklist names the sheet that shows each damper.
+    const sheet = documents.sheet(ctx, { number: "M-109", name: "LEVEL 1 DAMPER PLAN", discipline: "mechanical" });
+    const plan = documents.planView(ctx, { level: l1, name: "Level 1 mechanical", discipline: "mechanical" });
+    documents.place(ctx, sheet, plan, at(200, 140));
+
+    const template = {
+      name: "Level 1 above-ceiling checklist",
+      filter: { classes: ["mep.duct_accessory"], levels: ["Level 1"] },
+      items: ["Installed as shown", "Access door within reach", "Blade moves freely"],
+    };
+    const list = documents.checklist(ctx, template);
+    ctx.report("Checklist rows", list.rows.map((r) => ({ tag: r.tag, check: r.item, level: r.level, room: r.room ?? "NO ROOM", sheet: r.sheet ?? "NO SHEET" })));
+    ctx.report("Summary", list.summary);
+    ctx.report("Problems", list.problems);
+
+    const view = documents.checklistSchedule(ctx, template);
+    ctx.report("Schedule", view);
+
+    // Narrow the walk to a stage and a grid crossing. Grid line 1 runs north
+    // through FD-1, grid line A east along the corridor; FD-2 stands nearer
+    // the crossing of 2 and A. A model that already has grid lines 1, 2 and A
+    // (the Showcase) keeps its own: FD-1 is still nearest 1/A.
+    const labels = new Set(ctx.model.ofKind("grid").map((g) => String(g.label).trim()));
+    const gridLine = (label: string, from: ReturnType<typeof at>, to: ReturnType<typeof at>) => {
+      if (!labels.has(label)) building.grid(ctx, { level: l1, label, from, to });
+    };
+    gridLine("1", at(2000, -2000), at(2000, 8000));
+    gridLine("2", at(8000, -2000), at(8000, 8000));
+    gridLine("A", at(-2000, 1500), at(12000, 1500));
+    const roughIn = schedule.addStage(ctx, { id: "stage-example-rough-in", name: "Example rough-in", plannedStart: "2027-02-01", plannedFinish: "2027-02-20" });
+    schedule.assignElements(ctx, roughIn, [fd1.id, fd2.id]);
+    const walk = {
+      name: "Rough-in at 1/A",
+      filter: { classes: ["mep.duct_accessory"], stages: ["Example rough-in"], grids: ["1/A"] },
+      items: ["Installed as shown", "Sleeve sealed"],
+    };
+    const narrowed = documents.checklist(ctx, walk);
+    ctx.report("Rough-in at 1/A", narrowed.elements.map((e) => ({ tag: e.tag, stage: e.stage?.name ?? "NO STAGE", grid: e.grid ?? "NO GRID" })));
+    ctx.report("Rough-in at 1/A, left out", narrowed.problems);
+    ctx.report("Rough-in schedule", documents.checklistSchedule(ctx, walk));
+
+    // Record illustrative installed status, then advance only the passing damper to inspected from checklist results.
+    schedule.setInstallStatus(ctx, [fd1.id, fd2.id], { status: "installed", on: "2027-02-05", by: "Duct crew" });
+    const inspectedFromChecklist = schedule.setInstallStatusFromChecklist(ctx, {
+      checklist: list,
+      on: "2027-02-08",
+      by: "QC walk",
+      note: "Corridor ceiling walk",
+      results: [
+        { elementId: fd1.id, checkId: "check_1", outcome: "pass" },
+        { elementId: fd1.id, checkId: "check_2", outcome: "pass" },
+        { elementId: fd1.id, checkId: "check_3", outcome: "pass" },
+        { elementId: fd2.id, checkId: "check_1", outcome: "pass" },
+        { elementId: fd2.id, checkId: "check_2", outcome: "pass" },
+        { elementId: fd2.id, checkId: "check_3", outcome: "fail", note: "Blade rubs frame" },
+      ],
+    });
+    ctx.report("Status from checklist", {
+      updated: inspectedFromChecklist.updated.map((u) => ({ id: u.elementId, tag: u.tag, note: u.note })),
+      blocked: inspectedFromChecklist.blocked.map((b) => ({ id: b.elementId, tag: b.tag, failed: b.failedChecks, pending: b.pendingChecks })),
+      emittedCommands: inspectedFromChecklist.emittedCommands,
+    });
+    schedule.setInstallStatus(ctx, [fd3.id], { status: "installed", on: "2027-02-12", by: "Duct crew" });
+
+    const allLevels = {
+      name: "All-level damper checklist",
+      filter: { classes: ["mep.duct_accessory"] },
+      items: ["Installed as shown", "Access door within reach", "Blade moves freely"],
+    };
+    const rollup = documents.checklistRollup(ctx, allLevels, { on: "2027-02-10" });
+    ctx.report("Rollup overall", rollup.overall);
+    ctx.report("Rollup by level", rollup.byLevel);
+    ctx.report("Rollup by stage", rollup.byStage);
+    ctx.report("Rollup summary", rollup.summary);
+
+    const rollupSheet = documents.sheet(ctx, { number: "M-110", name: "DAMPER CHECKLIST ROLLUP", discipline: "mechanical" });
+    const block = documents.checklistRollupBlock({ template: allLevels, on: "2027-02-10" });
+    documents.placeCalcBlock(ctx, rollupSheet, block.template, at(19, 30), { title: "DAMPER CHECKLIST ROLLUP (LIVE)", options: block.options, textSize: units.mm(1.8) });
   },
 });
 ```

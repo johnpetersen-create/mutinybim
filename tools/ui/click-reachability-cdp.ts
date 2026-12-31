@@ -29,10 +29,11 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import WebSocket from "ws";
 import { z } from "zod";
+import { checkNavigation, isStrictLoopbackHost, parseStrictNavigationUrl } from "./browser-driver-guard";
 import {
   approvalUnderPoint,
   checkElementReachability,
-  DEFAULT_APPROVAL_MARKER_ATTRS,
+  approvalMarkerNames,
   evaluateClickReachability,
   type CombinedDecisionCode,
   type HitStackApprovalMatch,
@@ -559,7 +560,7 @@ export function buildHitStackReaderScript(
 ): string {
   const config = {
     point: { x: options.point.x, y: options.point.y },
-    attrs: [...(options.approvalMarkerAttrs ?? DEFAULT_APPROVAL_MARKER_ATTRS)],
+    attrs: approvalMarkerNames(options.approvalMarkerAttrs),
     captureId: options.captureId,
     expectedTargetId: options.expectedTargetId,
     expectedCaptureId: options.expectedCaptureId,
@@ -785,7 +786,7 @@ export function buildElementReachabilityReaderScript(
     shadowHostSelectors: options.shadowHostSelectors
       ? [...options.shadowHostSelectors]
       : undefined,
-    attrs: [...(options.approvalMarkerAttrs ?? DEFAULT_APPROVAL_MARKER_ATTRS)],
+    attrs: approvalMarkerNames(options.approvalMarkerAttrs),
     actionKind: options.actionKind,
     requireHitTest: options.requireHitTest,
     maxAncestryDepth: options.maxAncestryDepth ?? DEFAULT_MAX_ANCESTRY_DEPTH,
@@ -1145,7 +1146,7 @@ export function buildPageOverviewReaderScript(
   options: PageOverviewReaderScriptOptions = {},
 ): string {
   const config = {
-    attrs: [...(options.approvalMarkerAttrs ?? DEFAULT_APPROVAL_MARKER_ATTRS)],
+    attrs: approvalMarkerNames(options.approvalMarkerAttrs),
     maxAncestryDepth: options.maxAncestryDepth ?? DEFAULT_MAX_ANCESTRY_DEPTH,
     maxShadowDepth: options.maxShadowDepth ?? DEFAULT_MAX_SHADOW_DEPTH,
   };
@@ -1979,6 +1980,43 @@ export interface HeadlessChromeCdpOptions {
   readonly launchTimeoutMs?: number | undefined;
 }
 
+/** Read only after the local fixture has loaded and its committed frame is confirmed. */
+export async function navigateReadOnlyFixture(
+  client: Pick<WebSocketCdpSession, "send" | "onEvent">, url: string, settleMs: number, timeoutMs = 15_000,
+): Promise<void> {
+  const requested = parseStrictNavigationUrl(url);
+  if (!requested.ok || !isStrictLoopbackHost(requested.host)) {
+    throw new Error("Fixture navigation requires a loopback HTTP(S) URL.");
+  }
+  const loaded = Promise.withResolvers<void>();
+  const off = client.onEvent("Page.loadEventFired", () => loaded.resolve());
+  const deadline = Promise.withResolvers<never>();
+  let settling: ReturnType<typeof setTimeout> | undefined;
+  const timer = setTimeout(() => deadline.reject(new Error("Fixture navigation timed out.")), timeoutMs);
+  try {
+    const response = await Promise.race([client.send("Page.navigate", { url: requested.href }), deadline.promise]);
+    const parsed = z.looseObject({
+      frameId: z.string().min(1), errorText: z.string().optional(), isDownload: z.boolean().optional(),
+    }).safeParse(response);
+    if (!parsed.success || parsed.data.errorText || parsed.data.isDownload) {
+      throw new Error("Fixture navigation failed.");
+    }
+    await Promise.race([loaded.promise, deadline.promise]);
+    if (settleMs > 0) {
+      const wait = new Promise<void>((resolve) => { settling = setTimeout(resolve, settleMs); });
+      await Promise.race([wait, deadline.promise]);
+    }
+    const frame = cdpFrameTreeSchema.parse(await Promise.race([client.send("Page.getFrameTree"), deadline.promise])).frameTree.frame;
+    if (frame.id !== parsed.data.frameId || !frame.url || checkNavigation(frame.url, [requested.origin]).decision !== "follow") {
+      throw new Error("Fixture frame did not match the requested origin.");
+    }
+  } finally {
+    clearTimeout(settling);
+    clearTimeout(timer);
+    off();
+  }
+}
+
 export interface HeadlessChromeCdpHandle {
   readonly client: WebSocketCdpSession;
   readonly chromePath: string;
@@ -2123,22 +2161,7 @@ export async function launchHeadlessChromeCdp(
     chromePath,
     debugPort,
     async navigate(url: string, waitMs = 150) {
-      const loadDone = new Promise<void>((resolve) => {
-        const timer = setTimeout(() => {
-          off();
-          resolve();
-        }, 15_000);
-        const off = client.onEvent("Page.loadEventFired", () => {
-          clearTimeout(timer);
-          off();
-          resolve();
-        });
-      });
-      await client.send("Page.navigate", { url });
-      await loadDone;
-      if (waitMs > 0) {
-        await new Promise((r) => setTimeout(r, waitMs));
-      }
+      await navigateReadOnlyFixture(client, url, waitMs);
     },
     async waitForSelector(selector: string, timeoutMs = 10_000) {
       const deadline = Date.now() + timeoutMs;

@@ -285,6 +285,150 @@ describe("bim-sync cross-branch coordination (#2793)", () => {
     mainConn.close();
   });
 
+  describe("checking assumptions against readable branches", () => {
+    const actor: Actor = { id: "sam", name: "Sam", kind: "human" };
+    const watch = {
+      type: "coordination_record_dependency" as const, elementId: "rtu-3",
+      fields: ["values.weight"], assumption: "Supports sized for 10,800 lb",
+    };
+    const drift = {
+      status: "stale",
+      differences: [{
+        sourceBranchName: "Mechanical",
+        changes: [{ field: "values.weight", previous: 10800, current: 12400 }],
+      }],
+    };
+    const close: (() => void)[] = [];
+    afterEach(() => {
+      for (const disconnect of close.splice(0)) disconnect();
+      jest.restoreAllMocks();
+    });
+
+    async function connect(host: InMemoryBranchHost, principal?: ConnectionPrincipal) {
+      const conn = pairHub(host.main.hub, actor, principal);
+      close.push(conn.close);
+      await waitReady(conn.client);
+      return conn.client;
+    }
+
+    async function setup() {
+      const host = await InMemoryBranchHost.start(starterModel());
+      const client = await connect(host);
+      const created = await client.request({ type: "branch_create", name: "Mechanical" });
+      if (created.type !== "branch_saved") throw new Error(created.type);
+      const branch = await host.open(created.branch.modelId);
+      if (!branch) throw new Error("Missing Mechanical");
+      const edit = async (values: Record<string, number>) => {
+        const head = await branch.sequencer.head();
+        const result = await branch.sequencer.submit({
+          actor, idempotencyKey: `edit-${head.revision}`, baseRevision: head.revision,
+          command: { type: "set_parameters", id: asElementId("rtu-3"), scope: "instance", values },
+        });
+        expect(result.status).toBe("committed");
+      };
+      return { host, client, edit, id: created.branch.branchId };
+    }
+
+    async function read(client: SyncClient) {
+      const result = await client.request({ type: "coordination_read" });
+      if (result.type !== "coordination_state") throw new Error(result.type);
+      return result;
+    }
+
+    it("reports an existing difference at registration and on fresh reads without inventing notices", async () => {
+      const { host, client, edit } = await setup();
+      await edit({ weight: 12400 });
+      expect(await client.request(watch)).toMatchObject({ type: "coordination_dependency_saved", dependency: drift });
+      const before = await host.coordination.read("proj-2793");
+      expect(await read(await connect(host))).toMatchObject({ dependencies: [drift], notices: [] });
+      expect(await host.coordination.read("proj-2793")).toEqual(before);
+    });
+
+    it("ignores other fields and clears a reverted change even when the old notices remain", async () => {
+      const { client, edit } = await setup();
+      await client.request(watch);
+      await edit({ volts: 208 });
+      expect((await read(client)).dependencies[0]?.status).toBe("active");
+      await edit({ weight: 12400 });
+      expect((await read(client)).dependencies[0]?.status).toBe("stale");
+      await edit({ weight: 10800 });
+      const state = await read(client);
+      expect(state.notices).toHaveLength(2);
+      expect(state.dependencies[0]?.status).toBe("active");
+    });
+
+    it("finds a committed change after a failed notice write and a restart with the source unopened", async () => {
+      const { host, client, edit, id } = await setup();
+      await client.request(watch);
+      const write = jest.spyOn(host.coordination, "recordModelCommit").mockRejectedValueOnce(new Error("write failed"));
+      jest.spyOn(console, "error").mockImplementation(() => {});
+      await edit({ weight: 12400 });
+      expect(write).toHaveBeenCalled();
+      expect(await read(client)).toMatchObject({ dependencies: [drift], notices: [] });
+      const restarted = await InMemoryBranchHost.start(starterModel(), {}, null, {}, await host.snapshot());
+      expect(await read(await connect(restarted))).toMatchObject({ dependencies: [drift], notices: [] });
+      expect(await restarted.ifOpen(`proj-2793~${id}`)).toBeNull();
+    });
+
+    it("reports an unavailable source as unchecked and retries on the next read", async () => {
+      const { host, client, edit, id } = await setup();
+      await client.request({ ...watch, sourceBranchId: id });
+      await edit({ weight: 12400 });
+      jest.spyOn(host, "ifOpen").mockRejectedValueOnce(new Error("source offline"));
+      expect((await read(client)).dependencies[0]).toMatchObject({ unchecked: true });
+      const recovered = (await read(client)).dependencies[0];
+      expect(recovered).toMatchObject(drift);
+      expect(recovered).not.toHaveProperty("unchecked");
+    });
+
+    it("never compares a moved watch with the values of the item it left", async () => {
+      const { host, client, id } = await setup();
+      const first = await client.request(watch);
+      if (first.type !== "coordination_dependency_saved") throw new Error(first.type);
+      const branch = await host.open(`proj-2793~${id}`);
+      const head = await branch!.sequencer.head();
+      const placed = await branch!.sequencer.submit({
+        actor, idempotencyKey: "only-here", baseRevision: head.revision,
+        command: { type: "place_part", partId: "rtu-9", typeId: "t-rtu", levelId: "Roof", discipline: "mechanical",
+          position: { x: 0, y: 0 }, offsetMm: 0, rotationDeg: 0, mark: "RTU-9", values: { weight: 9000 } } as Command,
+      });
+      expect(placed.status).toBe("committed");
+      const moved = await client.request({ ...watch, dependencyId: first.dependency.id, elementId: "rtu-9" });
+      expect(moved).toMatchObject({ dependency: { status: "active", unchecked: true } });
+      expect(moved).not.toHaveProperty("dependency.differences");
+    });
+
+    it("says a watch was saved, unchecked, when the check after it fails", async () => {
+      const { host, client } = await setup();
+      const list = host.registry.list.bind(host.registry);
+      jest.spyOn(host.registry, "list").mockImplementation(async (model) => {
+        if ((await host.coordination.read("proj-2793")).dependencies.length) throw new Error("registry offline");
+        return list(model);
+      });
+      expect(await client.request(watch)).toMatchObject({ type: "coordination_dependency_saved", dependency: { unchecked: true } });
+      expect((await host.coordination.read("proj-2793")).dependencies).toHaveLength(1);
+    });
+
+    it("rechecks access and omits both restricted sources and their effect on an unqualified watch", async () => {
+      const { host, client, edit, id } = await setup();
+      await client.request(watch);
+      await client.request({ ...watch, sourceBranchId: id });
+      await edit({ weight: 12400 });
+      expect((await read(client)).dependencies.map(d => d.status)).toEqual(["stale", "stale"]);
+      const restricted = await connect(host, {
+        actorId: actor.id, canWrite: false, lineage: {
+          lineageId: "main", rights: new Map([["main", new Set(["read"])]]),
+          rightsOf: chain => new Map(chain.filter(r => !r.lineage.parent).map(r => [r.lineage.id, new Set(["read"])])),
+        },
+      });
+      const state = await read(restricted);
+      expect(state.dependencies.map(d => d.status)).toEqual(["active"]);
+      expect(state.dependencies[0]?.updatedAt).toBe(state.dependencies[0]?.createdAt);
+      expect(state.notices).toEqual([]);
+      expect(JSON.stringify(state)).not.toMatch(/Mechanical|12400/);
+    });
+  });
+
   it("keeps restricted branches and restricted documents strictly private", async () => {
     const host = await InMemoryBranchHost.start(starterModel());
     const owner: Actor = { id: "owner", name: "Owner", kind: "human" };

@@ -340,7 +340,8 @@ const bendLines = ({ profile: { bends } }: HollowMetalDetail) => [
 
 /** The drawing's text tables: a caption, then a line for each row. */
 function table(sheetId: string, itemId: string, x: number, y: number, maxWidthMm: number, title: string, lines: readonly string[]): Command {
-  return { type: "add_field_block", sheetId, itemId, at: { x, y }, textSize: 2.5, block: { title, graphics: { maxWidthMm }, template: lines.join("\n") } };
+  // Leave room for wrapped cells between the prep and weld tables.
+  return { type: "add_field_block", sheetId, itemId, at: { x, y }, textSize: 2.3, block: { title, graphics: { maxWidthMm }, template: lines.join("\n") } };
 }
 
 /** The opening, the frame drawn apart, its steel laid flat, and the drawings and lists worked from one detail. */

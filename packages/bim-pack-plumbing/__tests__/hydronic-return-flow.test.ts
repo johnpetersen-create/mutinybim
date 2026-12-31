@@ -7,6 +7,7 @@
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { asElementId, DEFAULT_SETTINGS, executeCommand, withUpgradePolicy, type Command, type ModelState, type PartTypeDefinition, type SystemKind } from "@permitzip/bim-kernel";
+import { partTypeSnapshots } from "../../bim-kernel/__tests__/fixtures/part-type-snapshots";
 import { PIPE_VELOCITY_MEASURE, pipeSystemReportOf, PlumbingNetworkEngine } from "../src";
 
 beforeAll(() => installFirstPartyAddOns());
@@ -120,6 +121,23 @@ describe("flows on a hydronic return", () => {
     const model = loop(PLANT, COILS, { service });
     for (const port of PORTS) expect(flows(model, port)).toEqual(everywhere({ "main-s1": 50, "C-1-s1": 5, "C-2-s1": 15 }));
     expect(waterReport(model, "return")).toMatchObject({ rootLabel: "P-1", peakGpm: 50 });
+  });
+
+  it("counts only known coil loads and never roots either main at a deleted plant type", () => {
+    const model = loop(PLANT, COILS);
+    const coil = partTypeSnapshots(model, "C-2");
+    const plant = partTypeSnapshots(model, PLANT.id);
+    for (const port of PORTS) {
+      for (const snapshot of [model, coil.restored, plant.restored]) {
+        expect(waterReport(snapshot, port)).toMatchObject({ rootLabel: "P-1", peakGpm: 50 });
+      }
+      for (const snapshot of [coil.deleted, coil.missing]) {
+        expect(waterReport(snapshot, port)).toMatchObject({ rootLabel: "P-1", peakGpm: 35 });
+      }
+      for (const snapshot of [plant.deleted, plant.missing]) {
+        expect(waterReport(snapshot, port).warnings.map(w => w.message)).toContainEqual(expect.stringMatching(/^No water source is connected/));
+      }
+    }
   });
 
   it("checks the return at the supply's speeds, and still flags a return pipe that is too small", () => {

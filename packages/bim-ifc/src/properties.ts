@@ -121,6 +121,8 @@ export type PropertyInput =
   | {
       readonly kind: "number";
       readonly name: string;
+      /** IfcPhysicalQuantity.Description, including any assumption behind the value. */
+      readonly description?: string;
       readonly value: number;
       readonly unit?: string;
       readonly measure?: "IFCPOSITIVELENGTHMEASURE" | "IFCNONNEGATIVELENGTHMEASURE" | "IFCRATIOMEASURE" | "IFCNORMALISEDRATIOMEASURE" | "IFCPOSITIVERATIOMEASURE" | "IFCCOUNTMEASURE";
@@ -257,13 +259,13 @@ function quantityEntity(g: StepGraph, units: UnitSet, q: PropertyInput & { reado
   const m = measureOf(q.value, q.unit);
   const known = QUANTITY_OF_MEASURE[m.measure];
   units.note(m.unitType);
-  if (known && m.measure !== COUNT_MEASURE) return g.add(known.entity, [str(q.name), $, $, real(m.value), $]);
+  if (known && m.measure !== COUNT_MEASURE) return g.add(known.entity, [str(q.name), opt(q.description), $, real(m.value), $]);
   // IfcQuantityCount's value is an integer, and not below zero; a count that isn't whole is written as a number below
   // instead of being rounded, and so is a negative one.
   const whole = known ? wholeCount(m.value) : null;
-  if (known && whole !== null && whole >= 0) return g.add(known.entity, [str(q.name), $, $, int(whole), $]);
+  if (known && whole !== null && whole >= 0) return g.add(known.entity, [str(q.name), opt(q.description), $, int(whole), $]);
   // IfcQuantityNumber (new in 4.3): a code's own units (fixture units) and any other number, in the project unit of its type.
-  return g.add("IFCQUANTITYNUMBER", [str(q.name), $, $, real(m.value), $]);
+  return g.add("IFCQUANTITYNUMBER", [str(q.name), opt(q.description), $, real(m.value), $]);
 }
 
 export interface WrittenSet {

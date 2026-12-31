@@ -1,3 +1,5 @@
+import { areaGround, type CivilAreaGroundReview, type CivilAreaGroundSpec } from "./kit-area-ground";
+import { readIrrigationPlan, type IrrigationPlan, type IrrigationPlanSpec } from "./kit-irrigation";
 import { ELEMENT_LABEL_MAX_LENGTH, elementsOfKind, explicitGroupMemberIds, isReadonlyArray, optionPieces, type Command, type PackCommand, type Vec2, type ViewElement, type ViewProps } from "@permitzip/bim-kernel";
 import { valueBasisProblem } from "@permitzip/bim-kernel/basis";
 import { compareMassing, massingCompareReadInput, massingFitReadInput, readMassingFit, type CompareMassingSpec, type MassingComparison, type MassingFit, type MassingFitSpec } from "./kit-massing";
@@ -362,7 +364,7 @@ export interface CivilClearVisionReview {
   readonly bandMm: { readonly bottom: number; readonly top: number };
   readonly findings: readonly CivilClearVisionFinding[];
   readonly unassessed: readonly { readonly id: string; readonly kind: string; readonly mark: string | null; readonly reason: CivilClearVisionGap }[];
-  /** Elements whose body couldn't be read, wherever they stand. */
+  /** Elements whose body couldn't be read, wherever they stand, except a fitting with no shape too far from the triangle for its size to reach it. */
   readonly unread: readonly string[];
   /** Standard trees and shrubs standing outside the triangle with no stored spread, so whether they reach in isn't known. They don't change the status. */
   readonly outsideNoSpread: readonly string[];
@@ -432,6 +434,8 @@ export interface CivilPlantSpreadReview {
   readonly boundary: { readonly status: "checked" | "no_parcel"; readonly parcelIds: readonly string[]; readonly crossings: readonly CivilPlantBoundaryCrossing[] };
   readonly touchMm: number;
 }
+
+export type { CivilAreaFaceHeights, CivilAreaGroundReview, CivilAreaGroundSpec } from "./kit-area-ground";
 
 export interface CivilPlantSpreadSpec {
   /** Only these plants. Default: every plant. */
@@ -3370,6 +3374,23 @@ export const civil = {
   plantSpread(ctx: ScriptContext, spec: CivilPlantSpreadSpec = {}): CivilPlantSpreadReview {
     assertKnownOptions(spec, PLANT_SPREAD_OPTIONS, "civil.plantSpread");
     return ctx.read<CivilPlantSpreadReview>("civil.plant_spread", spec);
+  },
+
+  /**
+   * How a flat area, such as `civil.groundcover`, sits on a terrain surface: how much has ground under it, that ground's
+   * area in plan and on the slope, where ground is missing, and how far the top and underside are above or below it.
+   * The area stays flat. Changes nothing.
+   */
+  areaGround(ctx: ScriptContext, spec: CivilAreaGroundSpec): CivilAreaGroundReview {
+    return areaGround(ctx, spec);
+  },
+
+  /**
+   * An irrigation plan from the pipes and parts in the model and the product figures you state: what each valve feeds,
+   * each zone's flow, where the throw lands, the controller's times, and pipes too near what you name. Changes nothing.
+   */
+  irrigationPlan(ctx: ScriptContext, spec: IrrigationPlanSpec): IrrigationPlan {
+    return readIrrigationPlan(ctx, spec);
   },
 
   /** Runs kinematic swept-path analysis for a preset or custom vehicle (`civil.swept_path`). */

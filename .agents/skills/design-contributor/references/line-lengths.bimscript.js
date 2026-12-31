@@ -3,6 +3,9 @@
 // Opt into the field bend assumption only after checking the installation detail.
 import { defineScript, routes } from "@permitzip/bim-script";
 
+// Suction, liquid and discharge are separate lines. Plain refrigerant doesn't say which.
+const REFRIGERANT_LINES = new Set(["refrigerant", "mechanical.refrigerant_suction", "mechanical.refrigerant_liquid", "mechanical.refrigerant_discharge"]);
+
 export default defineScript({
   kind: "layout",
   reads: { levels: true, kinds: ["level", "run_segment", "run_fitting", "part", "part_type", "mep_system"] },
@@ -20,7 +23,7 @@ export default defineScript({
     const first = v.first.trim() && ctx.model.find(v.first.trim());
     if (!first || first.kind !== "run_segment") return stop("Choose a routed segment at an end. A service link alone has no measurable path.");
     const system = ctx.model.find(first.systemId);
-    if (system?.kind !== "mep_system" || system.systemKind !== "refrigerant") return stop("Select a refrigerant line.");
+    if (system?.kind !== "mep_system" || !REFRIGERANT_LINES.has(system.systemKind)) return stop("Select a refrigerant line.");
     const members = [], ends = [], open = [];
     const seen = new Set();
     const turns = new Map();

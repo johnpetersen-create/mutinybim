@@ -2898,13 +2898,13 @@ export default defineScript({
 
 ## routes.slope
 
-Grade level pipe already drawn, in place (`set_slope`, one per piece): a vent header drawn level, which has to drain back to the drainage pipe by gravity (IPC 905.2), or a drain re-sloped. Start at the stack, drain or trunk. List straight pieces in drain order. Vertical links stretch. Use `slope: { rise, per }` (e.g. 1/8 in per ft, or `{ rise: units.mm(1), per: units.mm(100) }` for 1%). Default `keep: "downstream"` holds the drain and raises the far end. `"upstream"` does the reverse. Set `toward` to the first piece's low end if slope or a trunk/fixture can't identify it. Joined level pipes move, verticals stretch and fixed parts refuse with a reason. Tees, wyes and double vent tees keep their station and carry all branches. Returns graded IDs, skipping unchanged slopes. Preview both end inverts with `plumbing.previewPipeGrade` and the same options. `drag_run` with `grip` moves joined ends together and can fail on a header fixed at both ends. For new vents use `slope` on `routes.along` or `routes.branch`.
+Grade level pipe already drawn, in place (`set_slope`, one per piece): a vent header drawn level, which has to drain back to the drainage pipe by gravity (IPC 905.2), or a drain re-sloped. Start at the stack, drain or trunk. List straight pieces in drain order. Vertical links stretch. Use `slope: { rise, per }` (e.g. 1/8 in per ft, or `{ rise: units.mm(1), per: units.mm(100) }` for 1%). Default `keep: "downstream"` holds the drain and raises the far end. `"upstream"` does the reverse. A drain goes the way it is connected: into the pipe it branches into, away from an outlet. One that falls the other way is turned round, even at the grade you give (see drain-direction). Read `run_fitting`, `part`, `part_type` and `mep_system` too so it can see that. Set `toward` to the first piece's low end when nothing it joins says, or its ends disagree. Joined level pipes move, verticals stretch and fixed parts refuse with a reason. Tees, wyes and double vent tees keep their station and carry all branches. Returns graded IDs, skipping unchanged slopes. Preview both end inverts with `plumbing.previewPipeGrade` and the same options. `drag_run` with `grip` moves joined ends together and can fail on a header fixed at both ends. For new vents use `slope` on `routes.along` or `routes.branch`.
 
 ```ts
 slope(ctx: ScriptContext, opts: SlopeRunOptions): readonly string[]
 ```
 
-Topics: slope, regrade, re-grade, grade, pitch, set_slope, set slope, slope existing pipe, vent slope, vent grade, vent header, dry vent, horizontal vent, drain back, IPC 905.2, 905.2, vent pipe grade, level vent, drag_run, grip, re-slope, fall, 1/8 in per ft, percent slope, drain, branch vent, double vent tee, hosted tee, header with branches
+Topics: slope, regrade, re-grade, grade, pitch, set_slope, set slope, backward slope, falls the wrong way, reverse slope, slope existing pipe, vent slope, vent grade, vent header, dry vent, horizontal vent, drain back, IPC 905.2, 905.2, vent pipe grade, level vent, drag_run, grip, re-slope, fall, 1/8 in per ft, percent slope, drain, branch vent, double vent tee, hosted tee, header with branches
 
 <details><summary>Example script</summary>
 
@@ -3732,13 +3732,13 @@ export default defineScript({
 
 ## routes.connectInto
 
-Join open ends (part connectors, run segment ends, or open fitting ports) to a run with its fittings and slope. For a drawn path, give one end, a named run and up to 100 points. Heights are above the run's level. The last leg meets it squarely (duct-dogleg). Name the run or vertical riser/stack to cross levels — true heights are compared, nothing moves or changes level, including a multi-story stack cut at floor boundaries (cross-level-branch, riser-datum-taps, pumped-condensate-outfall). An outlet that faces up goes up, turns and goes over, and joins the open foot of a riser that starts above it (upward-outlets). Nearest stays on the source level, and never joins one outlet into another's riser; name that riser to do it. Automatic routing can tap a level trunk above or below. Pump discharges and pumped runs skip gravity slope automatically, or set pumped: true.
+Join open ends (part connectors, run segment ends, or open fitting ports) to a run with its fittings and slope. For a drawn path, give one end, a named run and up to 100 points. Heights are above the run's level. The last leg meets it squarely (duct-dogleg). Name the run or vertical riser/stack to cross levels — true heights are compared, nothing moves or changes level, including a multi-story stack cut at floor boundaries (cross-level-branch, riser-datum-taps, pumped-condensate-outfall). An outlet that faces up goes up, turns and goes over, and joins the open foot of a riser that starts above it (upward-outlets). Nearest stays on the source level, and never joins one outlet into another's riser; name that riser to do it. An end level with the trunk goes into its side. Above or below, change height with square elbows or, on pressure pipe short of room, two 45° bends (horizontal-branches). A gravity branch cannot rise into a drain. Pump discharges and pumped runs skip gravity slope automatically, or set pumped: true.
 
 ```ts
 connectInto(ctx: ScriptContext, spec: { from: readonly { elementId: string; port: string }[]; into: string; id?: string; pumped?: boolean; points?: readonly { x: Measure; y: Measure; height?: Measure }[] }): string
 ```
 
-Topics: connect fixtures, connect to riser, connect to stack, cross level, vertical riser, another level, level to level, open end, drain, into, auto connect, many fixtures, bottom tap, top tap, rooftop duct, pumped, force main, sump pump, condensate pump, lifted discharge, drawn path, dog-leg
+Topics: connect fixtures, connect to riser, connect to stack, cross level, vertical riser, another level, level to level, open end, drain, into, auto connect, many fixtures, bottom tap, top tap, rooftop duct, pumped, force main, sump pump, condensate pump, lifted discharge, drawn path, dog-leg, horizontal branch, same height, from below
 
 <details><summary>Example script</summary>
 

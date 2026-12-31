@@ -12,10 +12,12 @@ const link = "40000000-1111-4000-8000-000000000002";
 const save = { action: "save", title: "Pavilion", requestId: id } as const;
 const publish = { action: "publish", id, listed: false, portfolio: true, consent: true } as const;
 const cover = { action: "cover", id, link: null, source: "render", file: "exterior", coverVersion: "original" } as const;
+const upload = { ...cover, source: "upload", file: "40000000-1111-4000-8000-000000000003" } as const;
 const withdraw = { action: "withdraw", id, link } as const;
 const requests: ShowcaseRequest[] = [
   { action: "status" }, save, { ...save, description: "Guest walk", organization: link, slug: "sample", file: "plan" },
   cover, { ...cover, link, coverVersion: id, consent: true },
+  upload, { ...upload, link, consent: true }, { ...upload, id: link, link, consent: true },
   { action: "cover", id, link: null, source: "auto", coverVersion: id },
   publish, { ...publish, listed: true, portfolio: false }, { ...publish, portfolio: false }, withdraw,
 ];
@@ -43,6 +45,8 @@ it("requires explicit destinations, consent, identities and strict request field
     { ...cover, link }, { ...cover, link, consent: false }, { ...cover, link: undefined },
     { ...cover, coverVersion: "current" }, { ...cover, coverVersion: undefined },
     { ...cover, source: "url" }, { ...cover, image: "private" },
+    { ...upload, link }, { ...upload, file: undefined }, { ...upload, file: "https://example.test/image.png" },
+    { ...upload, file: "/tmp/cover.png" }, { ...upload, file: "data:image/png;base64,AAAA" }, { ...upload, pixels: [0] },
     { ...save, requestId: "" }, { ...save, sceneJson: "{}" }, { action: "status", owner: id },
   ]) {
     expect(showcaseRequestSchema.safeParse(request).success).toBe(false);
@@ -76,10 +80,12 @@ it("refuses mixed or duplicate requests regardless of order", async () => {
 it("documents each operation and finds the release helper in the first three hits", () => {
   for (const words of ["publish showcase", "unpublish showcase", "withdraw release", "embed code",
     "company portfolio", "save private snapshot", "make public", "release status", "showcase iframe",
-    "list on homepage", "show on homepage", "feature on homepage", "showcase cover", "showcase thumbnail", "cover image"]) {
+    "list on homepage", "show on homepage", "feature on homepage", "showcase cover", "showcase thumbnail", "cover image",
+    "upload cover", "cover-upload", "custom showcase image"]) {
     expect(searchReference(words, 3).map(h => h.name)).toContain("rendering.showcaseRelease");
   }
   const example = kitExample("showcase-release");
   if (!example) throw new Error("Missing showcase-release");
+  expect(example.source).toContain("host.cover-upload");
   expect(typeCheck(new Map([["/kit/bim-script.d.ts", kitDeclarations()], ["/ex/showcase-release.ts", example.source]]))).toEqual([]);
 }, 120_000);

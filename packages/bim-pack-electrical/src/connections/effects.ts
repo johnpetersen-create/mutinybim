@@ -1,5 +1,6 @@
 import {
   linkAdapterId,
+  livePartType,
   playInteractions,
   roomOf,
   serviceLinkName,
@@ -29,10 +30,7 @@ import { distributionOf, electricalName, hasPositions, isGeneratorAccessory } fr
 type Elements = Readonly<Record<string, BimElement>>;
 
 const isElectrical = (link: ServiceLink) => linkAdapterId(link) === "electrical";
-const typeOf = (elements: Elements, part: PartInstance): PartTypeElement | null => {
-  const type = elements[part.typeId];
-  return type?.kind === "part_type" ? type : null;
-};
+const typeOf = (elements: Elements, part: PartInstance): PartTypeElement | null => livePartType(elements, part) ?? null;
 const inputOf = (partId: string) => `electrical:in:${partId}`;
 const outputOf = (partId: string) => `electrical:out:${partId}`;
 const wayOf = (linkId: string) => `electrical:way:${linkId}`;

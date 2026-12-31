@@ -4,6 +4,7 @@ import { formatScheduleCell, isCutSheetColumn } from "../cell-links";
 import { fieldProviderRegistry } from "../../fields/providers";
 import { fieldText, type FieldOptions } from "../../fields/resolver";
 import { fillTemplate, parseFieldTemplate } from "../../fields/template";
+import { livePartType } from "../../parts";
 import type { BimElement, ModelState, PartInstance, PartTypeElement } from "../../types";
 import type { FormColumn, FormScheduleDefinition } from "./types";
 
@@ -55,8 +56,7 @@ export function partOf(elements: Elements, id: string): PartInstance | null {
 }
 
 export function typeOf(elements: Elements, part: PartInstance): PartTypeElement | null {
-  const t = elements[part.typeId];
-  return t?.kind === "part_type" ? t : null;
+  return livePartType(elements, part) ?? null;
 }
 
 export function options(def: FormScheduleDefinition): FieldOptions {
@@ -104,6 +104,19 @@ export function empty(def: FormScheduleDefinition, title: string, problem: strin
   return { title, header: [], headerColumns: def.template.header.columns, grid: EMPTY_GRID, summary: null, totals: [], notes: [], footer: "", problem };
 }
 
+
+/** Fields that distinguish rows before aggregation. Parse each column once,
+ * including fields in optional groups, and keep the form's identity fields
+ * even if the user hides those columns. Totals are calculated after grouping. */
+export function listGroupingFields(columns: readonly FormColumn[], required: readonly string[], aggregates: readonly string[]): readonly string[] {
+  const fields = new Set(required);
+  for (const column of columns) {
+    const parsed = parseFieldTemplate(column.value);
+    if (parsed.ok) for (const path of parsed.fields) fields.add(path);
+  }
+  for (const path of aggregates) fields.delete(path);
+  return [...fields];
+}
 
 export function listGrid(cols: readonly FormColumn[], rows: Array<{ ids: readonly string[]; value: (path: string) => string }>): FormGrid {
   return {

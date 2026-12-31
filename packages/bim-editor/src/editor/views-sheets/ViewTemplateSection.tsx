@@ -44,6 +44,7 @@ import {
   VISUAL_STYLE_LABEL,
   viewDisciplineChoices,
   type QuickProps,
+  ROOM_LABEL_FORMAT_LABELS,
 } from './ViewPropertyFields'
 import { ShowOnlyField, showOnlyLabel, UnidentifiedField } from './ShowOnlyField'
 import { VIEW_TYPE_LABEL, newId, type SubmitCommand } from './types'
@@ -284,6 +285,7 @@ function summarizeGroupProps(props: ViewProps, group: ViewTemplateLockKey, units
       if (props.hideDeviceMarks) parts.push('Hide device marks')
       if (props.partMarkFilter) parts.push('Some parts marked')
       if (props.typeMarkFallback === false) parts.push('Blank marks stay blank')
+      if (props.roomLabelFormat && props.roomLabelFormat !== 'two_lines') parts.push(`Room labels: ${ROOM_LABEL_FORMAT_LABELS[props.roomLabelFormat].toLowerCase()}`)
       if (props.hideUnplacedMarks) parts.push('Hide unplaced marks')
       if (props.showClearanceOutlines === false) parts.push('No clearance outlines')
       else if (props.showClearanceLabels === false) parts.push('No clearance labels')

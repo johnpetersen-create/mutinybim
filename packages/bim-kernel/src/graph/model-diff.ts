@@ -130,6 +130,11 @@ function collectFieldDiffs(
     return;
   }
   if (rawValueEqual(before, after)) return;
+  if (prefix === "reconciliation") {
+    const versions = (v: unknown) => Array.isArray(v) ? v.map((item: unknown) => item && typeof item === "object" && "revision" in item ? "r" + String(item.revision) : "unknown").join(", ") : "(none)";
+    out.push({ path: "Source baseline", before: versions(before), after: versions(after) });
+    return;
+  }
   const bStr = formatValue(before);
   const aStr = formatValue(after);
   out.push({ path: prefix || "record", before: bStr, after: aStr === bStr ? `${aStr} (updated)` : aStr });

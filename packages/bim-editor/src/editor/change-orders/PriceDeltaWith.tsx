@@ -171,6 +171,7 @@ function PickAndPrice({ projectId, deltas, priceBooksApi }: { readonly projectId
             {priced.priced.lines.map((l, i) => (
               <li key={`${i}|${l.group}|${l.measure}`}>
                 {l.label}: {show(l.amount)}
+                {l.assumed?.map((a) => ` (${a.elementCount} ${a.elementCount === 1 ? 'element' : 'elements'}: ${a.basis})`)}
               </li>
             ))}
             {priced.priced.noRate.map((l, i) => (

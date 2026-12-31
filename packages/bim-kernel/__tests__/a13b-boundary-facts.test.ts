@@ -13,7 +13,7 @@
  * Fails on round 12's code: `spaceBoundaryFacts` refuses as not built and no
  * space has `qto.boundary.*` quantities.
  */
-import { asElementId, bindRequirementsSnapshot, requirementsAt, unbindRequirementsSnapshot, type BimElement, type ElementId, type RequirementsSnapshot, type RuleRecord } from "../src";
+import { asElementId, bindRequirementsSnapshot, requirementsAt, unbindRequirementsSnapshot, validateModel, type BimElement, type ElementId, type RequirementsSnapshot, type RuleRecord } from "../src";
 import { isPackRefusal } from "../src/packs";
 import { measuredValue } from "../src/qto/measure";
 import { spaceBoundaryFacts } from "../src/spaces/boundary-facts";
@@ -96,6 +96,57 @@ describe("a13b boundary facts", () => {
     const b = (key: string) => measuredValue(m.head.elements, "s-b", `qto.boundary.${key}`);
     expect(b("window_area")).toBe(0);
     expect(b("door_count")).toBe(1);
+  });
+
+  it("counts a door once when two edges of one face meet at its centre", () => {
+    const m = twoRooms();
+    const space = m.head.elements["s-a"];
+    if (space?.kind !== "space" || space.bounds.kind !== "bounded") throw new Error("s-a is bounded");
+    const { boundary } = space.bounds;
+    const i = boundary.findIndex((b) => b.elementId === "W-mid"), edge = boundary[i];
+    if (!edge) throw new Error("s-a meets W-mid");
+    const at = { x: edge.start.x, y: 2000 };
+    const split = [...boundary.slice(0, i), { ...edge, end: at }, { ...edge, start: at }, ...boundary.slice(i + 1)];
+    // Whichever edge the outline starts with.
+    for (const edges of [split, [...split.slice(i + 1), ...split.slice(0, i + 1)]]) {
+      const elements = { ...m.head.elements, "s-a": { ...space, bounds: { ...space.bounds, boundary: edges } } } as typeof m.head.elements;
+      const facts = spaceBoundaryFacts({ ...m.head, elements }, asElementId("s-a"));
+      if (isPackRefusal(facts)) throw new Error(facts.refused);
+      expect(facts.flatMap((f) => f.openings.map((o) => o.elementId)).sort()).toEqual(["D-1", "WIN-1"]);
+      expect(measuredValue(elements, "s-a", "qto.boundary.door_count")).toBe(1);
+    }
+  });
+
+  /** Office A with its edge along `wallId` split at the given heights up the plan (both walls' openings are centred on y = 2000). */
+  const splitAt = (m: Log, wallId: string, cuts: readonly number[]) => {
+    const space = m.head.elements["s-a"];
+    if (space?.kind !== "space" || space.bounds.kind !== "bounded") throw new Error("s-a is bounded");
+    const { boundary, outline } = space.bounds;
+    const i = boundary.findIndex((b) => b.elementId === wallId), edge = boundary[i];
+    if (!edge) throw new Error(`s-a meets ${wallId}`);
+    const way = Math.sign(edge.end.y - edge.start.y);
+    const points = [...cuts].sort((a, b) => way * (a - b)).map((y) => ({ x: edge.start.x, y }));
+    const corners = [edge.start, ...points, edge.end];
+    const edges = corners.slice(1).map((end, n) => ({ ...edge, start: corners[n] ?? end, end }));
+    const bounds = { ...space.bounds, boundary: [...boundary.slice(0, i), ...edges, ...boundary.slice(i + 1)], outline: [...outline.slice(0, i + 1), ...points, ...outline.slice(i + 1)] };
+    const elements = { ...m.head.elements, "s-a": { ...space, bounds } } as typeof m.head.elements;
+    expect(validateModel({ ...m.head, elements })).toEqual([]);
+    return elements;
+  };
+  const CUTS: [string, readonly number[]][] = [
+    ["at the door's centre", [2000]], ["either side of its centre", [1999, 2000]], ["with a 1 mm edge above its centre", [2000, 2001]],
+    ["off centre", [1700]], ["at one side of it", [1550]], ["into slivers", [1600, 1700, 2000, 2001, 2300]],
+  ];
+
+  it.each(CUTS)("keeps the wall area when an edge is split %s", (_where, cuts) => {
+    const m = twoRooms();
+    const read = (elements: typeof m.head.elements, key: string) => measuredValue(elements, "s-a", `qto.boundary.${key}`);
+    const door = splitAt(m, "W-mid", cuts), window = splitAt(m, "W-w", cuts);
+    expect(read(m.head.elements, "interior_wall_area")).toBeCloseTo(9.51, 6);
+    for (const key of ["interior_wall_area", "exterior_wall_area", "window_area", "door_count"]) {
+      expect([key, read(door, key)]).toEqual([key, expect.closeTo(read(m.head.elements, key) ?? NaN, 6)]);
+      expect([key, read(window, key)]).toEqual([key, expect.closeTo(read(m.head.elements, key) ?? NaN, 6)]);
+    }
   });
 
   it("a requirement reads the window area like any other input", () => {

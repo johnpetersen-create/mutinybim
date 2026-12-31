@@ -47,7 +47,7 @@ removes its library.
 | `/settings` | Their name; password; linking a sign-in provider; **Your AI**: their own provider key, kept only in their browser. |
 | `/connect` | The address to paste into Claude, ChatGPT, Grok or Cursor (`<this app>/mcp`), the assistants they have signed in (and Sign out), and agent keys for a tool server on their own computer. |
 | `/oauth/authorize` | "Let “<assistant>” use your models?": Allow or Don't allow. |
-| `/approvals`, `/approvals/<id>` | Changes an assistant proposed when it couldn't ask the person itself: exactly what changes, Approve or Decline. The header's Approvals link counts what is waiting; every signed-in page and the editor show a notice with Approve / Decline while any wait. The editor and the header re-check `/api/hosted/approvals/waiting`, the signed-in person's own requests, every few seconds. A notice without Approve says why: the change is approved on its review page, or a later change touched the same items. Then nothing is saved, the assistant's `bim_apply_output` answers `stale_preview`, and only a new preview can be approved. Once a newer preview of the same script is saved, its older requests close and say so with the revision. |
+| `/approvals`, `/approvals/<id>` | Review the changes an assistant proposed and approve or decline them. The Approvals page and the account header cover all your requests. The editor, meeting and editor tab count show only requests for the open model and its branches. The editor and the header re-check `/api/hosted/approvals/waiting`, the signed-in person's own requests, every few seconds. Notices explain when to open the review page for approval. If a later edit touched the same items, nothing is saved, the assistant's `bim_apply_output` answers `stale_preview`, and only a new preview can be approved. Once a newer preview of the same script is saved, its older requests close and say so with the revision. |
 
 ### Bring your own AI
 
@@ -66,7 +66,7 @@ The app pays for no AI and has no AI account. Two ways to use one:
   the assistant (below). Or run the tool server on your own computer with
   an agent key (`mbk_…`, shown once, stored as a digest):
   `node packages/bim-mcp/bin/mutinybim-mcp.mjs --model-server "wss://<this app>/sync?key=mbk_…" --model <model id>`.
-  Every change the assistant proposes asks the person first.
+  By default, changes ask the person first.
 
 ### Outside assistants over the internet
 
@@ -96,7 +96,13 @@ by address and the person signs in; there is no key to paste.
   or working copy. This does not grant access to a named copy. A personal or
   team view/edit grant still cannot reveal internal notes. External model
   exports do not include them.
-- **Approval.** Every change asks the person: in the assistant's own approval
+- **Approval.** Under `/connect#assistant-permissions` a signed-in person
+  can authorize individual showcase, model access and booking actions for
+  one assistant connection. Each choice starts off. The hosted authority
+  stores these preferences in `assistant-permissions.sqlite` in the same
+  persistent data directory as showcases. Disconnecting ends the permission.
+  See [the rules and examples](../../docs/CONNECT-AN-AGENT.md#choose-when-a-hosted-assistant-asks).
+  When review is needed the host asks the person in the assistant's own approval
   box (MCP elicitation) when it has one; otherwise on `/approvals/<id>`
   (an assistant that can open links is asked to show it). The call waits
   about a minute; after that the change stays on the page for 30 minutes and
@@ -620,7 +626,16 @@ They have seven days to accept. With email off, tell them to check My models.
 
 In **Roles and permissions**, everyone can compare the four roles. A confirmed
 owner can change the checkboxes and save for current and future members.
-Each organization has its own settings. The owner always has full access.
+Each organization has its own settings. Owners always have full organization access.
+
+On hosted PostgreSQL, a database operator can designate another owner by
+adding an existing membership to `organization_co_owners` using the exact
+`team_id` and `user_id`. Both owners can configure roles and appoint admins.
+The primary owner remains the contact shown on invitations. This does not
+transfer models, change model access, or duplicate the membership. Only a
+database operator can revoke that designation. Deleting the matching row
+restores the underlying role and individual permissions. Removing a membership
+also clears its designation, so rejoining never restores ownership.
 
 | Permission | Admin by default | Manager by default | Member by default |
 | --- | --- | --- | --- |
@@ -630,7 +645,7 @@ Each organization has its own settings. The owner always has full access.
 | Publish showcases for the organization | No | Yes | No |
 | Manage covers for published company showcases | No | No | No |
 
-Only the owner appoints, demotes or removes admins. Owners and admins manage
+Only owners can appoint, demote or remove admins. Owners and admins manage
 other role assignments and can revise library items. All members can add new items. With removal enabled,
 admins can remove non-admins. Others with removal can remove ordinary members
 without extra permissions. Losing invitation rights cancels pending invitations
@@ -1364,7 +1379,9 @@ and methods are named only when the code lists them, and `other` stands for the 
 A script preview or apply that takes over five seconds, not counting a person's approval,
 writes `[bim-mcp] a slow script call` when it ends, even if the loop was never late:
 
-- `stages` is where its time went: reading the model and linked models, waiting for a script
+- `stages` includes `check script runner readiness`, which measures the availability check.
+  On a local server this can include waiting for the first script bundle to finish building.
+  The hosted image already includes that bundle. Other stages cover reading models, waiting for a script
   turn, handing the script to the script machine and waiting for its answer, waiting for
   another clash check, checking, approval, saving, and comparing the save with its preview.
   Each has its own time, without the stages inside it. Two stages can run at once.
@@ -1919,6 +1936,21 @@ The owner can let people without an account walk, play and talk in a building. I
 - **Voice.** It is encrypted as it is for members ([CRYPTOGRAPHY.md](../../docs/CRYPTOGRAPHY.md#exception-project-meeting-voice)). With a relay ([Meetings](#meetings)), a guest and the people they talk to never learn each other's internet address. With no connection settings, voice connects browsers directly and the pages say so. If the server has only STUN discovery addresses or cannot provision its configured relay, guests keep chat access while voice waits for TURN.
 - **Where they start.** The 3D view the owner has open, else a view with the ID `guest-start` (`rendering.walkthroughPreset` can make one), else the 3D model as everyone opens it. A link tied to a view stops sending copies if the view disappears, becomes private or loses its template. Choose a shared 3D view and open a new link. While a link is open, copying it from a plan or a sheet gives the same link. Copying it from another 3D view is refused, so nobody shares one view and sends another: end the link first.
 
+### Upload a showcase cover through hosted MCP
+
+Call `bim_script_reference({search:"cover-upload"})` and follow the
+[custom cover example](../../docs/CONNECT-AN-AGENT.md#upload-a-custom-showcase-cover).
+This works with the existing showcase store, including on hosts without shared
+file uploads. Model owners can change their own releases. People with the
+company cover permission can change an active listing using its public ID.
+
+One request carries up to 2 MiB of PNG data. The web host keeps only the
+960 × 540 crop in memory for up to 30 minutes, with three previews per person
+and 16 per host. Restarting the host clears these previews. A reconnect using
+the same grant can still use the file ID. The approval page loads the picture
+through an authenticated route. Applying checks the grant, release, permissions
+and current versions again, then saves the approved image beside the walk.
+
 ### Share a PDF through hosted MCP
 
 On hosts with file uploads enabled, call `bim_script_reference({topic:"pdf-upload"})`.
@@ -2002,7 +2034,7 @@ the pinned guest model again. If the scene cannot be rendered the release
 will have no image. After changing a private cover, refresh the release ID
 before publishing. An earlier approval no longer applies to the new picture.
 
-For the connected assistant workflow, use [showcase-release](../../docs/CONNECT-AN-AGENT.md#publish-a-read-only-walkthrough-from-hosted-main). The owner can inspect status and approve saving, changing a cover, publishing or withdrawing one release at a time through the hosted script API.
+For the connected assistant workflow, use [showcase-release](../../docs/CONNECT-AN-AGENT.md#publish-a-read-only-walkthrough-from-hosted-main). Use Connect to grant standing permission for individual actions such as replacing covers. Model and company rights still apply.
 
 For a gallery, load one active walkthrough in a lazy iframe. Switch its
 source when a visitor picks another project. When a feed row includes

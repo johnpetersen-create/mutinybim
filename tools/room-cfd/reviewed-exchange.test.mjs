@@ -5,6 +5,7 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { reviewedExchange, sensitivity } from "./reviewed-exchange.mjs";
 import { DEFAULT_SETTINGS } from "@permitzip/bim-kernel";
+import { qty } from "@permitzip/bim-units";
 
 function fixture() {
   const levelId = "story";
@@ -58,6 +59,60 @@ test("withdraw approval on revision, case, weather, access or model changes",asy
   }
 });
 
+test("only the approved host binding can select live HVAC nodes",async () => {
+  const active = {...plan,spec:{...spec,withTerminals:true}};
+  const liveHVAC = {supplyNode:"In",returnNode:"Out"};
+  const terminals = [
+    {id:"s",kind:"supply",patch:"zMax",fromM:[1.04,1.04],toM:[1.96,1.96],flowM3s:0.01,temperatureK:294},
+    {id:"r",kind:"return",patch:"zMin",fromM:[1.04,1.04],toM:[1.96,1.96],flowM3s:0.01},
+  ];
+  const current = () => ({...binding(),terminals,liveHVAC});
+  assert.throws(() => reviewedExchange({...active,liveHVAC},{current}));
+  assert.throws(() => reviewedExchange(plan,{current:() => ({...binding(),liveHVAC})}));
+  let shown;
+  const job = reviewedExchange(active,{current,review:receipt => {
+    shown = receipt;
+    liveHVAC.returnNode = "Changed";
+    return receipt.fingerprint;
+  }});
+  assert.deepEqual(await job.done,{status:"stale"});
+  assert.equal(shown.liveHVAC.returnNode,"Out");
+  assert.equal(shown.protocol.version,3);
+});
+
+test("review the exact host-selected probes and revoke when a seat moves",async () => {
+  const data = binding();
+  const current = () => data;
+  const seat = {id:"window",localM:[1,1,0.6]};
+  data.occupied = {seats:[seat]};
+  assert.throws(() => reviewedExchange({...plan,occupied:data.occupied},{current}));
+  const job = reviewedExchange(plan,{current,review:receipt => {
+    assert.deepEqual(receipt.occupied,[seat]);
+    seat.localM[2] = 1.1;
+    return receipt.fingerprint;
+  }});
+  assert.deepEqual(await job.done,{status:"stale"});
+});
+
+test("only matching host and plan requests can review radiation, then recheck the assumptions",async () => {
+  const request = {...plan,spec:{...spec,withRadiation:true}};
+  const data = {...binding(),radiation:{clothingSurfaceK:306}};
+  const current = () => data;
+  assert.throws(() => reviewedExchange(request,{current:binding}),/radiation request/);
+  assert.throws(() => reviewedExchange(plan,{current}),/radiation request/);
+  assert.throws(() => reviewedExchange({...request,radiation:data.radiation},{current}));
+  let shown;
+  const job = reviewedExchange(request,{current,review:receipt => {
+    shown = receipt.radiation;
+    data.radiation.clothingSurfaceK++;
+    return receipt.fingerprint;
+  }});
+  assert.deepEqual(await job.done,{status:"stale"});
+  assert.equal(shown.clothingSurfaceK,306);
+  assert.match(shown.weighting,/12.1/);
+  assert.match(shown.enclosure,/grilles/);
+});
+
 test("completion access rechecks authorization even after a previous read",async () => {
   const data = binding();
   const job = reviewedExchange(plan,{current:() => data,review:() => "decline"});
@@ -97,7 +152,9 @@ test("reference cavity, occupied room and post-run revocation", {skip:process.en
   data.epJSON = JSON.parse(execFileSync("python3",["-B","-c",
     "from test_energyplus_exchange import room; import json; print(json.dumps(room()))"],
   {cwd:fileURLToPath(new URL(".",import.meta.url)),encoding:"utf8",timeout:10000}));
-  const job = reviewedExchange(plan,{current:() => data,review:r => r.fingerprint});
+  data.radiation = {clothingSurfaceK:306};
+  const request = {...plan,spec:{...spec,withRadiation:true}};
+  const job = reviewedExchange(request,{current:() => data,review:r => r.fingerprint});
   const {status,result,reason} = await job.done;
   assert.equal(status,"complete",reason);
   console.log(result.diagnostics ?? result.reason);
@@ -106,6 +163,18 @@ test("reference cavity, occupied room and post-run revocation", {skip:process.en
   assert.equal(result.steps.length,spec.intervals);
   assert.equal(result.ledger.intervals.length,spec.intervals);
   for (const [i,row] of result.ledger.intervals.entries()) {
+    const {occupied} = result.steps[i].air;
+    const estimates = result.radiation.intervals[i];
+    assert.equal(estimates.stepId,row.stepId);
+    assert.equal(estimates.samples.length,36);
+    assert.ok(estimates.samples.every((s,j) => s.id === occupied[j].id &&
+      Number.isFinite(s.operativeC) && s.speedMps === occupied[j].speedMps));
+    assert.equal(occupied.length,36);
+    assert.deepEqual(occupied[0].positionM,[0.5,0.5,0.1]);
+    assert.deepEqual(occupied[0].cell,[6,6,5]);
+    assert.ok(occupied.some(s => s.speedMps > 0));
+    assert.ok(occupied.every(s => s.airK >= 260 && s.airK <= 340 &&
+      s.speedMps === Math.hypot(...s.velocityMps) && !("operativeC" in s)));
     assert.equal(row.gainsJ,result.steps[i].appliedGainsJ);
     assert.equal(new Set(row.faces.map(f => f.id)).size,6);
     assert.ok(Math.abs(row.unexplainedJ+result.steps[i].air.residualJ)<=1e-5);
@@ -136,4 +205,37 @@ test("a terminal run requires explicit intent and a fresh host-owned flow schedu
   assert.match(shown.protocol.scope,/balanced/);
   data.terminals[0].fromM[0] = 0.93;
   assert.throws(()=>reviewedExchange(active,{current}),/Align/);
+});
+
+test("recheck jet evidence and the live connector before starting the reviewed job",async () => {
+  const active = {...plan,spec:{...spec,withTerminals:true}};
+  const flowM3s = qty("flow_air",100,"cfm");
+  const data = {...binding(),terminals:[
+    {id:"s",kind:"supply",patch:"zMax",fromM:[1.04,1.04],toM:[1.96,1.96],flowM3s,temperatureK:294},
+    {id:"r",kind:"return",patch:"zMin",fromM:[1.04,1.04],toM:[1.96,1.96],flowM3s},
+  ],jets:[{
+    profile:{elementId:"unit",typeId:"type",connectorId:"neck",manufacturer:"Test",product:"Synthetic",source:"A",
+      minM3s:0.01,maxM3s:0.1,jets:[{fraction:1,localDirection:[0,0,-1],effectiveAreaM2:0.92**2}]},
+    rotationDeg:0,observationSource:"B",outlets:[{portId:"s",turbulenceIntensity:0.05,lengthScaleM:0.05,
+      observations:[{distanceM:0.5,axialMps:0.04},{distanceM:1.5,axialMps:0.03}]}],
+  }]};
+  const {elements} = data.model;
+  const base = {version:1,authoredRev:{}};
+  const neck = {id:"neck",domain:"duct",systemKind:"supply_air",position:[0,0,100],direction:[0,0,1],
+    shape:"round",diameter:200,flow:100};
+  elements.type = {...base,id:"type",kind:"part_type",definition:{category:"air_terminal",typeParams:[],
+    typeValues:{},instanceParams:[],geometry:[],connectors:[neck]}};
+  elements.unit = {...base,id:"unit",kind:"part",typeId:"type",levelId:"story",position:{x:1500,y:1500},
+    offsetMm:2500,rotationDeg:0,values:{}};
+  const current = () => data;
+  const job = reviewedExchange(active,{current,review:receipt => {
+    assert.equal(receipt.protocol.jetTolerance,0.2);
+    assert.equal(receipt.jets[0].observationSource,"B");
+    data.jets[0].observationSource = "C";
+    return receipt.fingerprint;
+  }});
+  assert.equal((await job.done).status,"stale");
+  assert.throws(() => reviewedExchange({...active,jets:data.jets},{current}));
+  neck.flow = 120;
+  assert.throws(() => reviewedExchange(active,{current}),/Match each diffuser/);
 });

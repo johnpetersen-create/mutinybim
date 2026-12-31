@@ -88,6 +88,7 @@
       "@permitzip/bim-pack-fire-sprinkler": ["./bim-pack-fire-sprinkler/src/index.ts"],
       "bim-pack-openings": ["./bim-pack-openings/src/index.ts"],
       "bim-pack-pid": ["./bim-pack-pid/src/index.ts"],
+      "bim-pack-residential": ["./bim-pack-residential/src/index.ts"],
       "bim-pack-door-detailer": ["./bim-pack-door-detailer/src/index.ts"],
       "@permitzip/bim-first-party": ["./bim-first-party/src/index.ts"],
       "@permitzip/bim-first-party/seed": ["./bim-first-party/src/seed/index.ts"],

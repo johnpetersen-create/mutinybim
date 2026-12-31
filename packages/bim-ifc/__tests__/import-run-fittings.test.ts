@@ -11,7 +11,7 @@
  * model with its reason, and a join that can't be made is listed in the
  * report.
  */
-import { DEFAULT_SETTINGS, asRevision, gatedRecordFeatures, importChunks, isDoubleBranch, landImport, planIfcImport, validateModel, type BimElement, type IfcImportPlan, type ImportPort, type ImportProduct, type ImportSource, type ModelState, type PortRef, type RunSegment } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, asRevision, gatedRecordFeatures, importChunks, isDoubleBranch, landImport, planIfcImport, validateModel, withUpgradePolicy, type BimElement, type IfcImportPlan, type ImportPort, type ImportProduct, type ImportSource, type ModelState, type PortRef, type RunSegment } from "@permitzip/bim-kernel";
 import { building, defineScript, equipment, parts, routes, runScript, sliceModel, units, type ScriptDefinition } from "@permitzip/bim-script";
 import { PROTOCOL_FEATURES } from "@permitzip/bim-sync";
 import { exportIfc, importIfc, readIfcSource } from "../src";
@@ -186,7 +186,7 @@ describe("importIfc: run fittings and the joins through them (#59, #66)", () => 
     }
   });
 
-  it("lands the kitchen's modeled drainage slopes only for individually reviewed groups", async () => {
+  it("takes the kitchen's own slope rules only for individually reviewed groups, and marks the drains the destination's rules find too flat", async () => {
     const model = (await build(commercialKitchen)).head;
     const { ifc, globalIds, plan: unreviewed, segments } = roundTrip(model);
     const groups = ["san-1", "gw-1"];
@@ -195,14 +195,15 @@ describe("importIfc: run fittings and the joins through them (#59, #66)", () => 
       if (!guid) throw new Error(`Fixture did not export ${id}`);
       return guid;
     });
-    // Two drains the destination's slope rule refuses, and the reducer pitched along one of them, which now lands as a
-    // fitting (#2332) and so goes with its only run.
-    const slopeRefused = (dropped: readonly { readonly reason: string }[]) => dropped.filter((d) => /slopes .* drains need at least/.test(d.reason));
+    // Two drains are flatter than the destination's slope rule asks for. They land with their slope at import.
+    const marked = (landed: ReturnType<typeof landImport>) => ofKind(Object.values(landed.model.elements), "run_segment").filter((run) => run.provenance?.ifcSlopeAtImport !== undefined);
     expect(landImport(empty(), unreviewed.records).dropped).toEqual([]);
     const destination = strictDrainSlopeHost(empty());
-    const unreviewedDropped = landImport(destination, unreviewed.records).dropped;
-    expect(slopeRefused(unreviewedDropped)).toHaveLength(2);
-    expect(unreviewedDropped.filter((d) => !slopeRefused([d]).length).map((d) => d.reason)).toEqual(["Orphaned Reducer is only linked to other fittings with no live run segment"]);
+    const strict = importIfc(ifc, { model: destination, ...PLAN, ...READ });
+    const landHere = (records: Parameters<typeof landImport>[1]) => withUpgradePolicy(() => true, () => landImport(destination, records));
+    const unreviewedLanded = landHere(strict.records);
+    expect(unreviewedLanded.dropped).toEqual([]);
+    expect(marked(unreviewedLanded)).toHaveLength(2);
     expect(unreviewed.report.notes).toContain("Reviewed slope criteria not supplied for 2 file system(s). Destination slope rules still apply.");
     expect(unreviewed.report.pipeSlopeReview).toEqual({ total: 2, groups: expect.arrayContaining(reviewedPipeSlopeGroups.map((sourceGroupId) =>
       expect.objectContaining({ sourceGroupId, status: "not_reviewed", bands: [
@@ -210,7 +211,7 @@ describe("importIfc: run fittings and the joins through them (#59, #66)", () => 
       ] }),
     )) });
     const one = importIfc(ifc, { model: destination, ...PLAN, ...READ, reviewedPipeSlopeGroups: reviewedPipeSlopeGroups.slice(0, 1) });
-    expect(slopeRefused(landImport(destination, one.records).dropped)).toHaveLength(1);
+    expect(marked(landHere(one.records))).toHaveLength(1);
     expect(Object.fromEntries(one.report.pipeSlopeReview?.groups.map((row) => [row.sourceGroupId, row.status]) ?? [])).toEqual({
       [reviewedPipeSlopeGroups[0]!]: "planned",
       [reviewedPipeSlopeGroups[1]!]: "not_reviewed",
@@ -218,19 +219,19 @@ describe("importIfc: run fittings and the joins through them (#59, #66)", () => 
     const invalid = ifc.replace('"inPerFt":0.125', '"inPerFt":-0.125');
     expect(invalid).not.toBe(ifc);
     const malformed = importIfc(invalid, { model: destination, ...PLAN, ...READ, reviewedPipeSlopeGroups });
-    expect(slopeRefused(landImport(destination, malformed.records).dropped)).toHaveLength(1);
+    expect(marked(landHere(malformed.records))).toHaveLength(1);
     expect(malformed.report.pipeSlopeReview?.total).toBe(1);
     const source = readIfcSource(ifc, READ);
     const noRuns = planIfcImport({ ...source, products: [] }, { model: destination, ...PLAN, reviewedPipeSlopeGroups });
     expect(noRuns.report.pipeSlopeReview?.groups.map((row) => row.status)).toEqual(["not_planned", "not_planned"]);
     const plan = importIfc(ifc, { model: destination, ...PLAN, ...READ, reviewedPipeSlopeGroups });
     const { twin } = twins(model, globalIds, plan);
-    const landed = landImport(destination, plan.records);
+    const landed = landHere(plan.records);
     const missingRuns = segments.flatMap((original) => {
       const imported = twin(original.id);
       return imported && landed.model.elements[imported.id]?.kind === "run_segment" ? [] : [original.id];
     });
-    expect({ missingRuns, dropped: landed.dropped }).toEqual({ missingRuns: [], dropped: [] });
+    expect({ missingRuns, dropped: landed.dropped, marked: marked(landed) }).toEqual({ missingRuns: [], dropped: [], marked: [] });
     for (const id of groups) {
       const original = model.elements[id];
       const imported = ofKind(Object.values(landed.model.elements), "mep_system").find((system) => system.provenance?.ifcGlobalId === globalIds[id]);

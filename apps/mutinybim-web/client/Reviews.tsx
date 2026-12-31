@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import type { PublishedModelReview } from '@permitzip/bim-editor/editor/proposals/published-comparison'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { branchModelId, type ModelState } from '@permitzip/bim-kernel'
+import type { ModelComparisonReview } from '@permitzip/bim-editor/editor/proposals/published-comparison'
 import type { EditorRouter } from '@permitzip/bim-editor-host'
 import { BRANCH_PARAM, branchIdFromHref } from '@permitzip/bim-editor/contracts/building-model/branch-href'
-import { Badge, Button, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Spinner } from '@permitzip/bim-ui'
+import { Badge, Button, Spinner } from '@permitzip/bim-ui'
 import { usePublicationReview, type PublicationAccess, type PublicationComparison } from './PublishReview'
 import { SharedSheet, useAlternative, type AlternativeAccess } from './SharedSheet'
 import { watchReview } from '../src/review-watch'
@@ -10,9 +12,11 @@ import { parseReviewListRequest, type ReviewListRequest, parseModelReviews, pars
 
 export type ActiveCopy = { readonly branchId: string; readonly name: string } | null
 
-export interface ReviewComparisonSession { readonly review: PublishedModelReview; readonly close: () => void; readonly details: () => void; readonly detailsLabel?: string }
+export interface ReviewComparisonSession { readonly review: ModelComparisonReview; readonly close: () => void; readonly details: () => void; readonly detailsLabel?: string }
 
 interface Props {
+  readonly dock?: HTMLElement | null
+  readonly model?: ModelState | null
   readonly onComparison?: (session: ReviewComparisonSession | null) => void
   readonly activeCopy?: ActiveCopy
   readonly router: EditorRouter
@@ -32,7 +36,7 @@ export function Reviews({ router, modelId, activeCopy, ...props }: Props) {
   // An ambiguous or malformed copy selection must never fall back to Main's reviews.
   if (values.length && (values.length !== 1 || !branch)) return null
   const url = `/api/hosted/models/${model}/reviews${branch ? `?branch=${encodeURIComponent(branch)}` : ''}`
-  return <ReviewDialog key={JSON.stringify([props.userId, url])} {...props} modelId={modelId} branchId={branch} url={url} copy={copyLabel(branch, activeCopy)} />
+  return <ReviewPanel key={JSON.stringify([props.userId, url])} {...props} modelId={modelId} branchId={branch} url={url} copy={copyLabel(branch, activeCopy)} />
 }
 
 // The address selects a copy. Only the connected editor can supply its display name.
@@ -140,12 +144,14 @@ function FirmChoices({ context, choose }: { context: ReviewContext; choose: (sel
   )
 }
 
-function ReviewDialog({ modelName, modelId, branchId, userId, onOpen, onComparison, url, copy }: Omit<Props, 'router' | 'activeCopy'> & { readonly url: string; readonly copy: string; readonly branchId: string | null }) {
+function ReviewPanel({ dock, model, modelName, modelId, branchId, userId, onOpen, onComparison, url, copy }: Omit<Props, 'router' | 'activeCopy'> & { readonly url: string; readonly copy: string; readonly branchId: string | null }) {
   const [open, setOpen] = useState(false)
   const [showComparison, setShowComparison] = useState(false)
   const [result, setResult] = useState<Result | null>(null)
   const [publicationComparison, setPublicationComparison] = useState<PublicationComparison | null>(null)
-  const publication = usePublicationReview({ access: result?.publication,
+  const expectedModelId = branchId ? branchModelId(modelId, branchId) : modelId
+  const acceptedCopy = model?.modelId === expectedModelId ? model : null
+  const publication = usePublicationReview({ access: result?.publication, model: acceptedCopy,
     fallback: result && 'error' in result ? result.error : undefined,
     onComparison: onComparison ? setPublicationComparison : undefined })
   const trigger = useRef<HTMLButtonElement>(null)
@@ -257,72 +263,91 @@ function ReviewDialog({ modelName, modelId, branchId, userId, onOpen, onComparis
   }
 
   const selectedFirm = result?.context?.choices.find(choice => choice.key === result.context?.selected)?.name
-  return (
-    <Dialog open={open && !showComparison && !publicationComparison} onOpenChange={close}>
-      <Button ref={trigger} type="button" variant="outline" size="sm" aria-haspopup="dialog" aria-expanded={open} onClick={() => {
+  const panelId = useId()
+  const heading = useRef<HTMLHeadingElement>(null)
+  const visible = open && !showComparison && !publicationComparison
+  useEffect(() => {
+    if (visible) heading.current?.focus()
+  }, [visible])
+
+  function dismiss() {
+    close()
+    trigger.current?.focus()
+  }
+
+  const panel = visible && (
+    <aside id={panelId} aria-labelledby={panelId + '-title'} aria-describedby={panelId + '-copy'}
+      className="flex max-h-[58dvh] min-h-0 w-full shrink-0 flex-col gap-3 overflow-y-auto overscroll-contain border-t border-(--mutiny-border) bg-(--mutiny-surface) px-4 pb-4 text-sm lg:max-h-none lg:w-[min(40vw,36rem)] lg:border-t-0 lg:border-l"
+      onKeyDown={event => {
+        // The editor listens on window, including when the sketch has focus.
+        event.stopPropagation()
+        if (event.key === 'Escape' && !event.defaultPrevented && !event.nativeEvent.isComposing) dismiss()
+      }}>
+      <header className="sticky top-0 z-10 flex items-start justify-between gap-2 border-b border-(--mutiny-border) bg-(--mutiny-surface) py-3">
+        <div className="min-w-0 wrap-anywhere">
+          <h2 ref={heading} id={panelId + '-title'} tabIndex={-1} className="text-base font-semibold outline-none">Shared reviews</h2>
+          <p id={panelId + '-copy'} className="text-(--mutiny-muted)">{modelName} · <bdi>{copy}</bdi></p>
+        </div>
+        <Button size="sm" variant="ghost" type="button" onClick={dismiss} aria-label="Close shared reviews">Close</Button>
+      </header>
+      {result?.context && <FirmChoices context={result.context} choose={selection => void refresh(selection)} />}
+      <div className="flex items-center justify-between gap-3 text-sm">
+        <span role="status" className="flex items-center gap-2 text-(--mutiny-muted)">
+          {!result ? <><Spinner /> Loading reviews…</> : 'reviews' in result && result.detail ? 'Shared sheet' : 'reviews' in result && result.context?.selected !== null ? (
+            result.reviews.length === 0 ? 'No incoming reviews.' : `${result.reviews.length} ${result.reviews.length === 1 ? 'review' : 'reviews'}`
+          ) : null}
+        </span>
+        <Button type="button" size="sm" variant="outline" disabled={!result} onClick={() => void refresh()}>
+          {result && 'reviews' in result && result.detail ? 'Back to reviews' : 'Refresh'}
+        </Button>
+      </div>
+      {publication}
+      {result && !result.publication && 'error' in result ? <p role="alert" className="text-sm text-(--mutiny-danger)">{result.error}</p> : null}
+      {result && 'reviews' in result && result.reviews.length > 0 ? (
+        <ul className="min-w-0 divide-y divide-(--mutiny-border) border-t border-(--mutiny-border) text-sm wrap-anywhere">
+          {result.reviews.map((review, index) => (
+            <li key={review.detailKey ? `card-${review.detailKey}` : index} className="space-y-2 py-4 last:pb-0">
+              <div className="flex items-start justify-between gap-2">
+                <h3 className="font-semibold">{review.title}</h3>
+                <Badge variant="secondary">Revision {review.revision}</Badge>
+              </div>
+              <p className="text-(--mutiny-muted)">{selectedFirm === review.firm ? `Shared with ${review.firm}` : review.firm}</p>
+              <p className="whitespace-pre-wrap">{review.summary}</p>
+              {result.detail ? (
+                <>
+                  {result.detail.comparison && result.watch && onComparison && <Button type="button" onClick={() => setShowComparison(true)}>
+                    Compare in model
+                  </Button>}
+                  <SharedSheet model={result.watch ? acceptedCopy : null} detail={result.detail} title={review.title} alternative={alternative} />
+                </>
+              ) : review.detailKey && result.context?.selected ? (
+                <Button type="button" variant="outline" size="sm"
+                  aria-label={`Open review for ${review.title} · ${review.firm}`}
+                  aria-description={summaryDescription(review.summary)}
+                  onClick={() => {
+                    if (review.detailKey && result.context) {
+                      void refresh({ detailKey: review.detailKey, version: result.context.version, revision: review.revision })
+                    }
+                  }}>Open review</Button>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </aside>
+  )
+  return <>
+    <Button ref={trigger} type="button" variant="outline" size="sm" disabled={!!publicationComparison} aria-expanded={visible}
+      aria-controls={visible ? panelId : undefined} onClick={() => {
+        if (visible) return dismiss()
         onOpen()
         setShowComparison(false)
-        // Behind a comparison the sheet is still open and watched, with any draft in it.
         if (open && showComparison && pending.current?.signal.aborted === false) return
         setOpen(true)
         void refresh()
       }}>Reviews</Button>
-      <DialogContent
-        onCloseAutoFocus={(event) => { event.preventDefault(); trigger.current?.focus() }}
-        // Keep the editor’s window shortcuts out of the review, including on the focusable SVG.
-        onKeyDown={event => { if (event.key !== 'Escape') event.stopPropagation() }}
-      >
-        <DialogHeader>
-          <DialogTitle>Shared reviews</DialogTitle>
-          <DialogDescription className="wrap-anywhere">{modelName} · <bdi>{copy}</bdi></DialogDescription>
-        </DialogHeader>
-        {result?.context && <FirmChoices context={result.context} choose={selection => void refresh(selection)} />}
-        <div className="flex items-center justify-between gap-3 text-sm">
-          <span role="status" className="flex items-center gap-2 text-(--mutiny-muted)">
-            {!result ? <><Spinner /> Loading reviews…</> : 'reviews' in result && result.detail ? 'Shared sheet' : 'reviews' in result && result.context?.selected !== null ? (
-              result.reviews.length === 0 ? 'No incoming reviews.' : `${result.reviews.length} ${result.reviews.length === 1 ? 'review' : 'reviews'}`
-            ) : null}
-          </span>
-          <Button type="button" size="sm" variant="outline" disabled={!result} onClick={() => void refresh()}>
-            {result && 'reviews' in result && result.detail ? 'Back to reviews' : 'Refresh'}
-          </Button>
-        </div>
-        {publication}
-        {result && !result.publication && 'error' in result ? <p role="alert" className="text-sm text-(--mutiny-danger)">{result.error}</p> : null}
-        {result && 'reviews' in result && result.reviews.length > 0 ? (
-          <ul className="min-w-0 divide-y divide-(--mutiny-border) border-t border-(--mutiny-border) text-sm wrap-anywhere">
-            {result.reviews.map((review, index) => (
-              <li key={review.detailKey ? `card-${review.detailKey}` : index} className="space-y-2 py-4 last:pb-0">
-                <div className="flex items-start justify-between gap-2">
-                  <h3 className="font-semibold">{review.title}</h3>
-                  <Badge variant="secondary">Revision {review.revision}</Badge>
-                </div>
-                <p className="text-(--mutiny-muted)">{selectedFirm === review.firm ? `Shared with ${review.firm}` : review.firm}</p>
-                <p className="whitespace-pre-wrap">{review.summary}</p>
-                {result.detail ? (
-                  <>
-                    {result.detail.comparison && result.watch && onComparison && <Button type="button" onClick={() => setShowComparison(true)}>
-                      Compare in model
-                    </Button>}
-                    <SharedSheet detail={result.detail} title={review.title} alternative={alternative} />
-                  </>
-                ) : review.detailKey && result.context?.selected ? (
-                  <Button type="button" variant="outline" size="sm"
-                    aria-label={`Open review for ${review.title} · ${review.firm}`}
-                    aria-description={summaryDescription(review.summary)}
-                    onClick={() => {
-                      if (review.detailKey && result.context) {
-                        void refresh({ detailKey: review.detailKey, version: result.context.version, revision: review.revision })
-                      }
-                    }}>Open review</Button>
-                ) : null}
-              </li>
-            ))}
-          </ul>
-        ) : null}
-      </DialogContent>
-    </Dialog>
-  )
+    {dock ? createPortal(panel, dock) : panel}
+  </>
 }
 
 function summaryDescription(summary: string) {

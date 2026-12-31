@@ -8,8 +8,12 @@ import { promisify } from "node:util";
 import { ROOM_EXCHANGE_CELL_LIMIT, roomExchangeGrid } from "../../packages/bim-pack-thermal/src/airflow/room-exchange-grid.ts";
 import { boxMesh } from "../../packages/bim-pack-mechanical/src/airflow/room-mesh.ts";
 
+import { occupiedCells, sampleOccupied } from "./occupied-sampling.mjs";
 import { faceAxis, patches } from "./room-faces.mjs";
-import { compilePorts, portDictionary, portMonitors, portVelocity, terminalBudget } from "./terminal-ports.mjs";
+import { compilePorts, operatingPorts, portDictionary, portMonitors, portVelocity, terminalBudget } from "./terminal-ports.mjs";
+import { velocityCells } from "./openfoam.mjs";
+import { verifyRans } from "./jet-rans.mjs";
+import { compileJets, jetComparison } from "./jet-profile.mjs";
 export { patches };
 
 const run = promisify(execFile);
@@ -17,7 +21,7 @@ const header = (object, kind="dictionary") =>
   `FoamFile { version 2.0; format ascii; class ${kind}; object ${object}; }\n`;
 const temperature = v => Number.isFinite(v) && v >= 260 && v <= 340;
 const product = values => values.reduce((a,b) => a*b, 1);
-const properties = (initialK, centre) => ({
+const properties = (initialK, centre, rans) => ({
   "constant/g": header("g","uniformDimensionedVectorField")+"dimensions [acceleration]; value (0 0 -9.81);",
   "constant/momentumTransport": header("momentumTransport")+"simulationType laminar;",
   "constant/physicalProperties": header("physicalProperties")+`
@@ -30,12 +34,14 @@ const properties = (initialK, centre) => ({
   "system/fvSchemes": header("fvSchemes")+`
     ddtSchemes { default Euler; }
     gradSchemes { default Gauss linear; }
-    divSchemes { default Gauss linear; div(phi,U) Gauss limitedLinearV 1; div(phi,e) Gauss limitedLinear 1; }
+    divSchemes { default Gauss linear; div(phi,U) Gauss limitedLinearV 1; div(phi,e) Gauss limitedLinear 1;
+      ${rans?.divSchemes ?? ""} }
     laplacianSchemes { default Gauss linear orthogonal; }
     interpolationSchemes { default linear; }
     snGradSchemes { default orthogonal; }`,
   "system/fvSolution": header("fvSolution")+`
     solvers {
+      ${rans?.solvers ?? ""}
       "rho.*" { solver diagonal; }
       "p_rgh.*" { solver PCG; preconditioner DIC; tolerance 1e-10; relTol 0; }
       "(U|e).*" { solver PBiCGStab; preconditioner DILU; tolerance 1e-10; relTol 0; }
@@ -45,6 +51,7 @@ const properties = (initialK, centre) => ({
   "system/functions": header("functions")+`
     heat { type wallHeatFlux; libs ("libfieldFunctionObjects.so");
       executeControl timeStep; writeControl timeStep; log false; }`,
+  ...rans?.files,
 });
 
 function boundaries(entry,ports=[],portEntry=entry) {
@@ -112,25 +119,25 @@ function graded(mesh, dims, layers) {
   return { counts, volumes, centres, widths, blockMeshDict };
 }
 
-export function checkTerminals(terminals,mesh) {
-  if (terminals===undefined) return;
+export function checkTerminals(terminals,mesh,jets,model) {
+  if (terminals===undefined && jets===undefined) return;
   for (const layers of [4,6]) {
-    compilePorts(terminals,mesh.dimensionsM,graded(mesh,mesh.dimensionsM,layers).widths);
+    const {widths} = graded(mesh,mesh.dimensionsM,layers);
+    compileJets(jets,compilePorts(terminals,mesh.dimensionsM,widths),widths,300,model);
   }
 }
 
-function meanTemperature(text, volumes) {
-  const cells = volumes.length;
-  const uniform = /internalField\s+uniform\s+([^;]+);/.exec(text);
-  if (uniform && temperature(Number(uniform[1]))) return Number(uniform[1]);
-  const match = /internalField\s+nonuniform\s+List<scalar>\s+(\d+)\s*\(([^()]*)\)\s*;/.exec(text);
+export function temperatureCells(text, cells) {
+  const uniform = /\binternalField\s+uniform\s+([^;]+);/.exec(text);
+  if (uniform && temperature(Number(uniform[1]))) return Array(cells).fill(Number(uniform[1]));
+  const match = /\binternalField\s+nonuniform\s+List<scalar>\s+(\d+)\s*\(([^()]*)\)\s*;/.exec(text);
   const values = match?.[2].trim().split(/\s+/).map(Number);
   if (Number(match?.[1]) !== cells || values?.length !== cells || !values.every(temperature)) throw Error("Invalid air field.");
-  return values.reduce((s,v,i) => s+v*volumes[i],0)/volumes.reduce((a,b) => a+b,0);
+  return values;
 }
 
 /** One serial worker per room. A trial always starts from the accepted checkpoint. */
-export async function thermalRoom({ dimensionsM, maxCellM, initialK, symmetry = false, layers = 0, terminals }, signal) {
+export async function thermalRoom({ dimensionsM, maxCellM, initialK, symmetry = false, layers = 0, terminals, jets, occupied, originM = [0,0,0] }, signal) {
   if (process.env.WM_PROJECT_VERSION !== "14") throw Error("Source the OpenFOAM Foundation 14 environment.");
   if (!Array.isArray(dimensionsM) || dimensionsM.length !== 3 ||
       !temperature(initialK)) throw Error("Check the room dimensions and air temperature.");
@@ -138,8 +145,9 @@ export async function thermalRoom({ dimensionsM, maxCellM, initialK, symmetry = 
   const { mesh, refused } = boxMesh({ spaceId: "air", maxCellM, maxCells: ROOM_EXCHANGE_CELL_LIMIT },[0,0,0],dims);
   if (!mesh) throw Error(refused);
   const grid = graded(mesh,dims,layers);
+  const probes = occupied === undefined ? undefined : occupiedCells(occupied,grid.widths,originM,dims);
   const areas = Object.freeze(Object.fromEntries(patches.map((p,i) => [p,product(dims)/dims[faceAxis(i)]])));
-  const ports = compilePorts(terminals,dims,grid.widths);
+  const {ports,rans} = compileJets(jets,compilePorts(terminals,dims,grid.widths),grid.widths,initialK);
   if (symmetry && ports.length) throw Error("No terminals on the reference cavity.");
   const solidAreas = {...areas};
   for (const port of ports) solidAreas[port.patch] -= port.areaM2;
@@ -154,7 +162,7 @@ export async function thermalRoom({ dimensionsM, maxCellM, initialK, symmetry = 
   const slip = i => symmetry && (i === 2 || i === 3);
   try {
     for (const folder of ["constant","system","0"]) await mkdir(join(cwd,folder));
-    for (const [path,data] of Object.entries(properties(initialK,grid.counts.reduceRight((a,n) => a*n+Math.floor(n/2),0)))) await write(path,path==="system/functions" ? data+"\n"+portMonitors(ports) : data);
+    for (const [path,data] of Object.entries(properties(initialK,grid.counts.reduceRight((a,n) => a*n+Math.floor(n/2),0),rans))) await write(path,path==="system/functions" ? data+"\n"+portMonitors(ports) : data);
     await write("system/blockMeshDict",grid.blockMeshDict.replaceAll("type patch;", "type wall;"));
     await control(0,1,1,1);
     await execute("blockMesh");
@@ -176,7 +184,7 @@ export async function thermalRoom({ dimensionsM, maxCellM, initialK, symmetry = 
   }
 
   let start = 0, airK = initialK, pending, busy = false;
-  async function trial({ temperatureK, internalW, durationS, steps }) {
+  async function trial({ temperatureK, internalW, durationS, steps, hvac }) {
     if (busy) throw Error("One trial at a time.");
     pending = undefined;
     if (!Number.isSafeInteger(durationS) || durationS < 1 || durationS > 3600 ||
@@ -185,8 +193,10 @@ export async function thermalRoom({ dimensionsM, maxCellM, initialK, symmetry = 
         !patches.every(p => temperatureK[p] === null || temperature(temperatureK[p]))) throw Error("Check thermal boundaries.");
     const dt = durationS/steps, end = start+durationS;
     if (end > 172800) throw Error("Limit a study to 48 hours.");
+    if (rans && hvac !== undefined) throw Error("A live flow cannot reuse fixed-flow jet observations.");
+    const operating = operatingPorts(ports,hvac);
     const bc = boundaries(p => temperatureK[p] === null ? "type zeroGradient;" :
-      "type fixedValue; value uniform "+temperatureK[p]+";",ports,p => p.kind==="supply"
+      "type fixedValue; value uniform "+temperatureK[p]+";",operating,p => p.kind==="supply" && p.flowM3s>0
         ? "type fixedValue; value uniform "+p.temperatureK+";" : "type zeroGradient;");
     busy = true;
     try {
@@ -204,10 +214,19 @@ export async function thermalRoom({ dimensionsM, maxCellM, initialK, symmetry = 
       const source = start ? (await readFile(file,"utf8")).split("boundaryField")[0]+bc :
         field("T","temperature",initialK,bc);
       await writeFile(file,source);
+      if (hvac !== undefined) {
+        // Replace the boundary values on every retry. Preserve the exact
+        // accepted interior velocity field, including on a restart.
+        const velocity = join(cwd,String(start),"U");
+        const parts = (await readFile(velocity,"utf8")).split("boundaryField");
+        if (parts.length !== 2) throw Error("Invalid velocity checkpoint.");
+        await writeFile(velocity,parts[0]+boundaries(() => "type noSlip;",operating,portVelocity));
+      }
       const log = await execute("foamRun");
+      if (rans) verifyRans(log);
       const series = await readFile(join(cwd,"postProcessing","heat",String(start),"wallHeatFlux.dat"),"utf8");
       const energyJ = integrateHeat(series,solidAreas,start,dt,steps);
-      const ventilation = ports.length ? await terminalBudget(cwd,ports,start,dt,steps) : undefined;
+      const ventilation = ports.length ? await terminalBudget(cwd,operating,start,dt,steps) : undefined;
       // Decimal substeps can make Foundation write 119.999999999997 for 120.
       // Require one matching endpoint and normalize its clock for the next run.
       const matches = (await readdir(cwd)).filter(n => Math.abs(Number(n)-end) < 1e-7);
@@ -219,12 +238,17 @@ export async function thermalRoom({ dimensionsM, maxCellM, initialK, symmetry = 
       await writeFile(join(checkpoint,"uniform/time"),clock.replace(/^value\s+[^;]+;/m,"value "+end+";")
         .replace(/^name\s+[^;]+;/m,'name "'+end+'";'));
       if (matches[0] !== String(end)) await rename(checkpoint,join(cwd,String(end)));
-      const meanK = meanTemperature(await readFile(join(cwd,String(end),"T"),"utf8"),grid.volumes);
+      const temperatures = temperatureCells(await readFile(join(cwd,String(end),"T"),"utf8"),grid.volumes.length);
+      const meanK = temperatures.reduce((s,v,i) => s+v*grid.volumes[i],0)/grid.volumes.reduce((a,b) => a+b,0);
+      const velocities = (rans || probes) && velocityCells(await readFile(join(cwd,String(end),"U"),"utf8"),grid.volumes.length);
+      const jetValidation = rans && jetComparison(ports,velocities);
+      const samples = probes && sampleOccupied(probes,temperatures,velocities);
       const storageJ = product(dims)*1.2*1005*(meanK-airK);
       const residualJ = storageJ-internalW*durationS-(ventilation?.netJ ?? 0)-Object.values(energyJ).reduce((a,b) => a+b,0);
       const courant = [...log.matchAll(/Courant Number mean: .*? max: (\S+)/g)].map(m => Number(m[1]));
       if (!courant.length || !courant.every(Number.isFinite)) throw Error("Missing Courant history.");
-      pending = Object.freeze({start,end,meanK,energyJ,storageJ,residualJ,...(ventilation && {ventilation}),maxCo:Math.max(...courant)});
+      pending = Object.freeze({start,end,meanK,energyJ,storageJ,residualJ,...(ventilation && {ventilation}),
+        ...(samples && {occupied:samples}),...(jetValidation && {jetValidation}),maxCo:Math.max(...courant)});
       return pending;
     } finally {
       busy = false;

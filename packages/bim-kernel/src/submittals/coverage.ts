@@ -167,7 +167,7 @@ const SENT_BACK: ReadonlySet<string> = new Set(["revise_and_resubmit", "rejected
 function categoryOf(elements: Elements, el: BimElement): string | null {
   const typeId = typeIdOf(el);
   const type = typeId ? elements[typeId] : undefined;
-  if (type?.kind === "part_type") return type.definition.category;
+  if (type?.kind === "part_type") return isLiveElement(type) ? type.definition.category : null;
   return text((el as { readonly category?: unknown }).category);
 }
 
@@ -198,7 +198,7 @@ function leadTimeForEntry(elements: Elements, ref: SubmittalCoverageRef): BillLe
   const typeId = "typeId" in ref ? ref.typeId : typeIdOf(live(elements, ref.elementId));
   if (!typeId) return null;
   const type = elements[typeId];
-  return type?.kind === "part_type" ? readLeadTime(type.definition.typeValues) : null;
+  return type?.kind === "part_type" && isLiveElement(type) ? readLeadTime(type.definition.typeValues) : null;
 }
 
 /** Plain status text for one coverage entry (shared by live schedules and reports). */

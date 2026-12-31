@@ -232,7 +232,7 @@ export function gasSizingSpec(model: Pick<ModelState, "elements">, request: Calc
     const zInletPsi = z.inletInWc / IN_WC_PER_PSI;
     const zDropPsi = z.allowableDropInWc / IN_WC_PER_PSI;
     const zHighP = usesHighPressure({ value: zInletPsi, unit: "psi", lessThan: false });
-    const zTableLen = IFGC_FALLBACK_LENGTHS_FT.find((l) => l >= zLenFt) ?? Math.max(...IFGC_FALLBACK_LENGTHS_FT);
+    const zTableLen = IFGC_FALLBACK_LENGTHS_FT.find((l) => l >= zLenFt) ?? zLenFt;
     const capCfh = drawnEntry
       ? Math.max(
           0,

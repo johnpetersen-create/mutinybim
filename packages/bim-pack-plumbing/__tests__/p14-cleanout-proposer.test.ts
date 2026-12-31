@@ -70,6 +70,20 @@ describe("p14-cleanout-proposer", () => {
     expect(a.ghosts.filter((g) => g.spot === "spacing").length).toBeGreaterThanOrEqual(2);
   });
 
+  it("keeps a repeated preview stable and rechecks changed spacing and changed model records", () => {
+    const s = site();
+    const m = s.model();
+    const ids = [s.segments[0] as string];
+    const first = answer(m, ids);
+    expect(answer(m, ids)).toEqual(first);
+    const tighter = answer(m, ids, 10);
+    expect(tighter.ghosts.some((g) => g.spot === "spacing")).toBe(true);
+    expect(answer(m, ids)).toEqual(first);
+    const changed = { ...m, elements: { ...m.elements } };
+    delete changed.elements[ids[0] as string];
+    expect(proposeCleanouts(changed, { roomIds: ids })).toHaveProperty("refused");
+  });
+
   it("Approve all puts every cleanout in line on its pipe, as one undo step", () => {
     const s = site(false);
     const before = s.model();

@@ -66,6 +66,25 @@ import { placeRoofScupper as placeRoofScupperImpl, type PlacedRoofScupper, type 
 export type { PlacedRoofScupper, PlaceRoofScupperSpec } from "./kit-roof-scupper";
 import { serviceDemand, type ServiceDemandReport, type ServiceDemandSpec } from "./kit-service-demand";
 import {
+  acidNeutralization,
+  acidNeutralizationBlock,
+  type AcidNeutralizationBlockResult,
+  type AcidNeutralizationBlockSpec,
+  type AcidNeutralizationResult,
+  type AcidNeutralizationSpec,
+} from "./kit-acid-neutralization";
+export type {
+  AcidNeutralizationBlockResult,
+  AcidNeutralizationBlockSpec,
+  AcidNeutralizationComplianceOutput,
+  AcidNeutralizationFlowOutput,
+  AcidNeutralizationLimestoneOutput,
+  AcidNeutralizationMode,
+  AcidNeutralizationResult,
+  AcidNeutralizationSizingOutput,
+  AcidNeutralizationSpec,
+} from "./kit-acid-neutralization";
+import {
   fireHydraulics,
   fireHydraulicsBlock,
   type FireHydraulicsBlockResult,
@@ -1704,6 +1723,8 @@ export interface DrainFallReport {
   readonly planMm: number;
   readonly modelledDropMm: number;
   readonly modelledRatio: number | null;
+  /** The slope its IFC file drew a drain at (fall over plan), when that is under what its system asks for; else null. An edit can change its slope, but never to flatter than this. */
+  readonly importedRatio: number | null;
   readonly design: { readonly ratio: number; readonly source: string } | null;
   readonly minimum: { readonly ratio: number; readonly source: string } | null;
   readonly designAgainstMinimum: "meets" | "short" | "unknown";
@@ -3505,7 +3526,7 @@ export const plumbing = {
       }
       const fall = compareDrainFall(pipe[spec.upstream], pipe[spec.downstream], design, minimum);
       if (!fall) throw new ScriptRunError("The pipe endpoints must have finite coordinates.");
-      return { segment: pipe.id, upstream: spec.upstream, downstream: spec.downstream, ...fall };
+      return { segment: pipe.id, upstream: spec.upstream, downstream: spec.downstream, ...fall, importedRatio: pipe.provenance?.ifcSlopeAtImport === undefined ? null : pipe.provenance.ifcSlopeAtImport / 12 };
     });
   },
 
@@ -3547,6 +3568,27 @@ export const plumbing = {
    * and explicit backflow/device losses, and compares total demand against a
    * hydrant flow test supply curve. Tree/remote-branch scope only (no looped grids).
    */
+  /**
+   * Sizes and verifies a laboratory acid waste neutralization basin or
+   * point-of-use trap per IPC §803.2, ASPE Vol. 2, NFPA 45, and EPA 40 CFR
+   * 403.5(b)(2) (`plumbing.acid_neutralization`): peak flow, required HRT and
+   * limestone-displaced gross tank volume, CaCO3 stoichiometry and recharge
+   * interval, estimated effluent pH, vent diameter, and piping compliance.
+   */
+  acidNeutralization(ctx: ScriptContext, spec: AcidNeutralizationSpec): AcidNeutralizationResult {
+    return acidNeutralization(ctx, spec);
+  },
+
+  /**
+   * Validates and places a live IPC §803.2 laboratory acid waste neutralization
+   * calculation block (`plumbing.acid_neutralization`) on a sheet: design basis,
+   * hydraulic retention and basin sizing, limestone stoichiometry and recharge
+   * schedule, and code/POTW discharge compliance summary.
+   */
+  acidNeutralizationBlock(ctx: ScriptContext, spec: AcidNeutralizationBlockSpec): AcidNeutralizationBlockResult {
+    return acidNeutralizationBlock(ctx, spec);
+  },
+
   fireHydraulics(ctx: ScriptContext, spec: FireHydraulicsSpec): FireHydraulicsResult {
     return fireHydraulics(ctx, spec);
   },

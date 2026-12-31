@@ -2,8 +2,10 @@ import { CALC_CODE_OF_RECORD_DISCIPLINES, supportedCodeOfRecordEditions } from "
 import { COMMAND_POINT, MARKUP_KINDS, LEGACY_PART_GEOMETRY_LIMIT, PART_GEOMETRY_LIMIT, PARTS_EXTENDED_GEOMETRY_FEATURE, LOCKABLE_CATEGORIES, MAX_MERGE_INTO_CHOICES, MAX_MERGE_RESOLUTIONS, commandSchema } from "@permitzip/bim-kernel";
 import { MAX_SCRIPT_SOURCE_CHARS, scriptParameterSchema } from "@permitzip/bim-library";
 import { z } from "zod";
-import type { Json, ReferenceSource } from "./lookup-catalog";
+import type { Json, LookupCatalog, ReferenceSource } from "./lookup-catalog";
 import { notOffered } from "./output";
+
+export const PREBUILT_LOOKUP_CATALOG: LookupCatalog | null = null;
 
 /**
  * The one place the reference reads the kernel's commands, bim-calc and the

@@ -20,15 +20,31 @@ function blockWithPaving(distance: number) {
     if (!result.ok) throw new Error(result.error.message);
     model = result.model;
   }
-  return showcasePoster({ model });
+  return { model };
 }
 
 test("distant paving does not shrink the building, nearby paving stays in the overview", async () => {
   installFirstPartyAddOns();
-  const building = await blockWithPaving(100_000);
+  const building = await showcasePoster(blockWithPaving(100_000));
   expect(building).toBeDefined();
-  expect(await blockWithPaving(800_000)).toEqual(building);
-  const nearby = await blockWithPaving(8000);
+  expect(await showcasePoster(blockWithPaving(800_000))).toEqual(building);
+  const nearby = await showcasePoster(blockWithPaving(8000));
   expect(nearby).toBeDefined();
   expect(nearby).not.toEqual(building);
+});
+
+test("an explicit regeneration can outlast the snapshot deadline but remains bounded", async () => {
+  installFirstPartyAddOns();
+  const copy = blockWithPaving(8000);
+  const clock = jest.spyOn(performance, "now");
+  try {
+    clock.mockReturnValueOnce(0).mockReturnValue(3000);
+    expect(await showcasePoster(copy)).toBeUndefined();
+    clock.mockReturnValueOnce(0).mockReturnValue(3000);
+    expect(await showcasePoster(copy, "requested")).toBeDefined();
+    clock.mockReturnValueOnce(0).mockReturnValue(21000);
+    expect(await showcasePoster(copy, "requested")).toBeUndefined();
+  } finally {
+    clock.mockRestore();
+  }
 });

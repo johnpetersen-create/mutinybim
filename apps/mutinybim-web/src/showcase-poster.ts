@@ -170,7 +170,16 @@ class Print {
   }
 }
 
-async function render({ model }: Pick<PlayCopy, "model">) {
+// Snapshot saves include a best-effort thumbnail. A person explicitly
+// requesting a cover can wait longer on a shared CPU. Both paths still
+// yield, serialize renders and cap geometry, memory and raster work.
+const deadlines = {
+  snapshot: { geometry: 1500, total: 2000 },
+  requested: { geometry: 15000, total: 20000 },
+};
+
+async function render({ model }: Pick<PlayCopy, "model">, mode: keyof typeof deadlines) {
+  const limit = deadlines[mode];
   if (elementCount(model.elements) > 16_000) return;
   const start = performance.now();
   const ids = elementValues(model.elements).filter(e => e.kind !== "part_type").map(e => e.id);
@@ -178,7 +187,7 @@ async function render({ model }: Pick<PlayCopy, "model">) {
   let triangles = 0, vertices = 0;
   for (let i = 0; i < ids.length; i += 64) {
     await breathe();
-    if (performance.now() - start > 1500) return;
+    if (performance.now() - start > limit.geometry) return;
     const scene = extractExportScene(model, { kind: "elements", ids: ids.slice(i, i + 64) },
       { centerAtOrigin: false, detail: "coarse", physicalFinishes: true, separatePartMaterials: true, doublePrecision: true });
     triangles += scene.triangleCount;
@@ -208,7 +217,7 @@ async function render({ model }: Pick<PlayCopy, "model">) {
       }
       if (image.shouldYield(++count)) {
         await breathe();
-        if (performance.now() - start > 2000) return;
+        if (performance.now() - start > limit.total) return;
       }
       if (!image.triangle(vertex(k), vertex(k + 1), vertex(k + 2), color)) return;
     }
@@ -219,10 +228,10 @@ async function render({ model }: Pick<PlayCopy, "model">) {
 let drawing = false;
 /** Best effort only. A missing add-on, unsupported geometry, or an already
  * busy renderer must not prevent saving the actual walk. */
-export async function showcasePoster(copy: Pick<PlayCopy, "model">) {
+export async function showcasePoster(copy: Pick<PlayCopy, "model">, mode: keyof typeof deadlines = "snapshot") {
   if (drawing) return;
   drawing = true;
-  try { return await render(copy); }
+  try { return await render(copy, mode); }
   catch { return undefined; }
   finally { drawing = false; }
 }

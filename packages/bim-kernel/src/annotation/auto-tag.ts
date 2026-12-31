@@ -1,4 +1,3 @@
-import { drawingCaps } from "./drawing-caps";
 import { documentIndex } from "../commands/views";
 import { effectiveCrop } from "../crop";
 import { automaticSpaceLabelsShown, graphicsForPlan, planPrintedText, spaceLabelAnchorInView, spaceLabelLines, view3dShownElements, viewCropAndWindow, visibleViewLevelElements } from "../drawing/views";
@@ -574,12 +573,12 @@ export function planAutoTags(model: ModelState, viewId: string, opts: AutoTagOpt
     for (const space of labelLevel ? spacesOnLevel(model.elements, labelLevel.id) : []) {
       if (tagged.has(space.id) || taggedNow.has(space.id)) continue;
       const anchor = spaceLabelAnchorInView(model, view, space);
-      if (anchor && inCrop(anchor)) named.push({ id: space.id, lines: spaceLabelLines(model, space, anchor, scale, viewRotationDeg(siteOf(model), view)) });
+      if (anchor && inCrop(anchor)) named.push({ id: space.id, lines: spaceLabelLines(model, space, anchor, scale, viewRotationDeg(siteOf(model), view), view.props?.roomLabelFormat) });
     }
     for (const el of levelEls) {
       if (el.kind !== "room" || tagged.has(el.id) || taggedNow.has(el.id) || el.outline.length < 3) continue;
       const anchor = anchorInView(model, view, { elementId: el.id, anchor: "mid" });
-      if (anchor && inCrop(anchor)) named.push({ id: el.id, lines: [{ text: drawingCaps(`${el.name} ${el.number}`.trim()), at: anchor, sizeMm: 2.5 }] });
+      if (anchor && inCrop(anchor)) named.push({ id: el.id, lines: spaceLabelLines(model, el, anchor, scale, viewRotationDeg(siteOf(model), view), view.props?.roomLabelFormat) });
     }
     for (const { id, lines } of named)
       for (const line of lines) {

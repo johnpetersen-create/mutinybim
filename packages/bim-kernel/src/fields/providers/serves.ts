@@ -4,7 +4,7 @@ import { linkAdapterId, SERVICE_TRADES } from "../../connections/types";
 import { componentBeyond, isCouplerPart, isCouplingOutlet, networkCouplings, type NetworkCouplingDef } from "../../load-points/walk-loads";
 import { defineExtensionPoint } from "../../packs/contract";
 import { activePackSet } from "../../packs/scope";
-import { resolveConnectors, type SystemKind } from "../../parts";
+import { livePartType, resolveConnectors, type SystemKind } from "../../parts";
 import type { FieldProvider, RelationshipResolver } from "../../registry/types";
 import { isSourceConnector, runNeighbours } from "../../routing/derive";
 import { loadIndexOf } from "../../requirements/load-index";
@@ -72,14 +72,14 @@ function partOf(elements: Elements, id: string): PartInstance | null {
 }
 
 const isAccessory = (elements: Elements, part: PartInstance): boolean => {
-  const t = elements[part.typeId];
-  return t?.kind === "part_type" && (t.definition.category === "pipe_accessory" || t.definition.category === "duct_accessory");
+  const category = livePartType(elements, part)?.definition.category;
+  return category === "pipe_accessory" || category === "duct_accessory";
 };
 
 /** Connectors a part supplies water through: a heater's hot outlets, a pump's or meter's discharge. A kind a serves rule walks itself (gas) is skipped. */
 function supplyConnectors(elements: Elements, part: PartInstance): string[] {
-  const type = elements[part.typeId];
-  if (type?.kind !== "part_type") return [];
+  const type = livePartType(elements, part);
+  if (!type) return [];
   const connectors = resolveConnectors(type.definition, part.values);
   // Which way flow goes through a connector doesn't depend on parameters: read the definition.
   const declared = type.definition.connectors;

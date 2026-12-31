@@ -69,7 +69,7 @@ export function gravityTransferReportSections(read: GravityTransferRead, units: 
     ...(read.result.missing.length ? [{ title: "Reaching NO support", headers: ["From", "Why", ...heads], rows: read.result.missing.slice(0, ROWS).map((m) => [m.from, printableCalcText(m.why), ...row(m.load)]) }] : []),
     {
       title: "Equilibrium (applied = foundations + other analyses + no support)",
-      headers: ["", ...heads],
+      headers: ["Total", ...heads],
       rows: [["Applied", ...row(eq.applied)], ["At foundations", ...row(eq.atFoundations)], ["Other analyses", ...row(eq.handedOff)], ["No support", ...row(eq.missing)], ["Residual", ...row(eq.residual)]],
     },
     { title: "Review", headers: ["State", "Verified bearings"], rows: [[reviewed, read.review.state === "current" ? String(read.edges.filter((e) => e.basis === "verified").length) + ` of ${read.edges.length}` : `0 of ${read.edges.length}`]] },

@@ -23,6 +23,8 @@ export type InstallStatus = (typeof INSTALL_STATUSES)[number];
 
 /** Longest "recorded by" text kept. */
 export const INSTALL_BY_MAX_LENGTH = 80;
+/** Longest provenance note text kept on a status step. */
+export const INSTALL_NOTE_MAX_LENGTH = 200;
 
 /** What a status write asks for, as `set_install_status` carries it. */
 export interface InstallStatusWrite {
@@ -30,6 +32,8 @@ export interface InstallStatusWrite {
   /** The day (YYYY-MM-DD). Required for installed and inspected; not taken for not_started. */
   readonly on?: string;
   readonly by?: string;
+  /** Optional concise provenance note (for example, the checklist and check count). */
+  readonly note?: string;
   /** Replace a step already recorded with another day or name, or go back to not started. */
   readonly replace?: boolean;
 }
@@ -40,6 +44,7 @@ export type InstallRecordRead = { readonly record: InstallStatusRecord | null } 
 const stepSchema = z.looseObject({
   on: z.string().refine(isPlannedDate),
   by: z.string().max(INSTALL_BY_MAX_LENGTH).refine(value => value.trim() !== "").optional(),
+  note: z.string().max(INSTALL_NOTE_MAX_LENGTH).refine(value => value.trim() !== "").optional(),
 });
 const recordSchema: z.ZodType<InstallStatusRecord> = z.looseObject({ installed: stepSchema.optional(), inspected: stepSchema.optional() });
 
@@ -52,6 +57,7 @@ export function readInstallRecord(el: BimElement): InstallRecordRead {
     if (step !== "installed" && step !== "inspected") return { problem: "its installed status is not a record" };
     if (field === "on") return { problem: `its ${step} day is not a date` };
     if (field === "by") return { problem: `its ${step} "recorded by" is not a name` };
+    if (field === "note") return { problem: `its ${step} note is not text` };
     return { problem: `its ${step} step is not a record` };
   }
   const { installed, inspected } = result.data;
@@ -68,7 +74,8 @@ export function installStatusOn(record: InstallStatusRecord | null, on?: string)
   return "not_started";
 }
 
-const sameStep = (a: InstallStepRecord, b: InstallStepRecord): boolean => a.on === b.on && (b.by === undefined || a.by === b.by);
+const sameStep = (a: InstallStepRecord, b: InstallStepRecord): boolean =>
+  a.on === b.on && (b.by === undefined || a.by === b.by) && (b.note === undefined || a.note === b.note);
 
 /** Plain words for a step already held: "installed on 2026-11-14 by Crew A". */
 export function stepWords(name: string, step: InstallStepRecord): string {
@@ -84,6 +91,7 @@ export function nextInstallRecord(prior: InstallStatusRecord | null, write: Inst
   if (write.status === "not_started") {
     if (write.on !== undefined) return { refused: "Not started has no day. Leave on out" };
     if (write.by !== undefined) return { refused: "Not started has no recorder. Leave by out" };
+    if (write.note !== undefined) return { refused: "Not started has no note. Leave note out" };
     if (!prior) return { record: null, changed: false };
     if (!replace) {
       const held = [prior.installed ? stepWords("installed", prior.installed) : null, prior.inspected ? stepWords("inspected", prior.inspected) : null].filter(Boolean).join(" and ");
@@ -92,8 +100,19 @@ export function nextInstallRecord(prior: InstallStatusRecord | null, write: Inst
     return { record: null, changed: true };
   }
   if (write.on === undefined || !isPlannedDate(write.on)) return { refused: `${write.status === "installed" ? "Installed" : "Inspected"} needs the day, written YYYY-MM-DD` };
-  const { by: _previousRecorder, ...kept } = prior?.[write.status] ?? {};
-  const step: InstallStepRecord = { ...kept, on: write.on, ...(write.by !== undefined ? { by: write.by.trim() } : {}) };
+  if (write.by !== undefined && (write.by.trim() === "" || write.by.trim().length > INSTALL_BY_MAX_LENGTH)) {
+    return { refused: `by must be 1 to ${INSTALL_BY_MAX_LENGTH} characters` };
+  }
+  if (write.note !== undefined && (write.note.trim() === "" || write.note.trim().length > INSTALL_NOTE_MAX_LENGTH)) {
+    return { refused: `note must be 1 to ${INSTALL_NOTE_MAX_LENGTH} characters` };
+  }
+  const { by: _previousRecorder, note: _previousNote, ...kept } = prior?.[write.status] ?? {};
+  const step: InstallStepRecord = {
+    ...kept,
+    on: write.on,
+    ...(write.by !== undefined ? { by: write.by.trim() } : {}),
+    ...(write.note !== undefined ? { note: write.note.trim() } : {}),
+  };
   if (write.status === "installed") {
     const held = prior?.installed;
     if (held && sameStep(held, step)) return { record: prior, changed: false };

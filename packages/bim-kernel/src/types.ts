@@ -102,6 +102,8 @@ export interface Partition {
 export type NetworkService = "air" | "water" | "sprinkler" | "power" | (string & {});
 
 export interface ModelElementBase {
+  /** Accepted independent design comparisons, carried with the reviewed object through undo and partial merges. */
+  readonly reconciliation?: readonly { readonly source: string; readonly object: string; readonly revision: number; readonly incoming: string; readonly local: string }[];
   /** Attribution and usage notice supplied by the source of an imported element. */
   readonly sourceNotice?: string;
   readonly id: ElementId;
@@ -265,6 +267,8 @@ export interface ImportProvenance {
   readonly ifcSetsOf?: string;
   /** A run's derived flow when its joined records landed. Older imports have no baseline. */
   readonly ifcFlowAtImport?: number;
+  /** The slope, in/ft, of a drain that came in flatter than its system asks for: it may stay that flat, and no flatter (`import/flat-drains.ts`). */
+  readonly ifcSlopeAtImport?: number;
   /** What the person chose at import where the file was unclear; absent when nothing was. */
   readonly importChoices?: readonly ImportDecision[];
 }
@@ -385,10 +389,11 @@ export interface ElementCore extends ClassifiedCore {
   readonly installStatus?: InstallStatusRecord;
 }
 
-/** One step of an element's installed status: the day (YYYY-MM-DD) and, when given, who recorded it. */
+/** One step of an element's installed status: the day (YYYY-MM-DD), optional recorder, and optional concise provenance note. */
 export interface InstallStepRecord {
   readonly on: string;
   readonly by?: string;
+  readonly note?: string;
 }
 
 /** An element's installed status: each step keeps its own day, so recording the inspection never erases the install. No record: not started. */

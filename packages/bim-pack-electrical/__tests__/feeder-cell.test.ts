@@ -1,5 +1,6 @@
 /** @jest-environment node */
 import { feederCellEdit, feederTypeField, feederTypeOf, type FeederTypeEntry } from "@permitzip/bim-pack-electrical";
+import { builtinFormTemplate, evaluateFormSchedule, fieldText } from "@permitzip/bim-kernel";
 import { referenceDistribution } from "../../bim-kernel/__tests__/fixtures/electrical-building";
 
 const type: FeederTypeEntry = {
@@ -34,6 +35,17 @@ describe("feeder schedule cells", () => {
     expect(cell("feeders")).toBeNull();
     expect(cell("breaker")).toBeNull();
     expect(feederCellEdit(b.head.elements, "F100T", "mark")).toBeNull();
+  });
+
+  it("reads a feeder remarks column through the same field the editor writes", () => {
+    const { b, cell, edit } = fixture();
+    const read = (field: string) => feederTypeField(b.head.elements, type.mark, field).text;
+    expect(read("remarks")).toBe(cell("remarks").rawValue);
+    edit("remarks", "  North distribution  ");
+    expect(read("remarks")).toBe("North distribution");
+    expect(read("description")).toBe(read("remarks"));
+    b.ok({ type: "undo", revision: b.head.revision });
+    expect(read("remarks")).toBe(type.description);
   });
 
   it("keeps the set count outside a complete bracketed group through a schedule edit", () => {
@@ -111,6 +123,15 @@ describe("feeder schedule cells", () => {
     expect(edit("conductors", "3#4, #8 G")?.conductors).toEqual({ sets: 1, phaseSize: "4", neutralSize: "4", groundSize: "8", material: "cu" });
   });
 
+  it("does not mistake a trailing fraction for a raceway type", () => {
+    const { cell, edit } = fixture();
+    for (const draft of ["2 1/2", "2 1/0 EMT", "2 1/2 in.", "2 1/2″"]) {
+      expect(cell("conduit").command(draft)).toEqual(expect.any(String));
+    }
+    expect(edit("conduit", "2 1/2 in EMT")?.conduit).toEqual({ tradeSize: "2 1/2", type: "EmT" });
+    expect(edit("conduit_below_grade", "1 1/4 PVC Sch 80")?.conduitBelowGrade).toEqual({ tradeSize: "1 1/4", type: "pvc80" });
+  });
+
   it("rejects malformed drafts and ambiguous counts without changing the model", () => {
     const { b, cell } = fixture();
     const model = b.head;
@@ -124,4 +145,37 @@ describe("feeder schedule cells", () => {
     }
     expect(b.head).toBe(model);
   });
+});
+
+it("keeps switchboard conductors consistent with feeder types across edits and overrides", () => {
+  const { b, edit } = fixture({ ...type, conductors: { sets: 2, phaseSize: "250", groundSize: "4", material: "al", neutralCount: 0 } });
+  const def = { kind: "switchboard" as const, elementId: "mdp", template: builtinFormTemplate("switchboard"), rules: "nec-2023" };
+  const wire = () => evaluateFormSchedule(b.head, def).grid.rows[0]?.[7];
+  const field = (path: string) => fieldText(b.head.elements, "f-h1", path, { rules: "nec-2023" });
+  expect(field("material")).toBe("AL");
+  expect(field("wire_size")).toBe("#250");
+  expect(field("wire")).toBe("2 sets of 3#250, #4 G");
+  expect(wire()).toBe(field("wire"));
+  expect(fieldText(b.head.elements, "h1", "supply.conductors")).toBe("(2) SETS 3#250 AL, 1#4 G");
+  edit("conductors", "3#350, #4 G");
+  expect(wire()).toBe("2 sets of 3#350, #4 G");
+  b.ok({ type: "undo", revision: b.head.revision });
+  expect(wire()).toBe("2 sets of 3#250, #4 G");
+  b.ok({ type: "edit_service_link", linkId: "f-h1", electrical: { ratingA: 225, feederType: type.mark,
+    conductors: { sets: 1, phaseSize: "4/0", neutralSize: "1", groundSize: "2", material: "cu" } } });
+  expect(wire()).toBe("3#4/0, #1 N, #2 G");
+  expect(field("material")).toBe("CU");
+});
+
+it("does not add a fourth conductor when the catalog leaves the neutral unrecorded", () => {
+  const { b } = fixture({ ...type, conductors: { sets: 2, phaseSize: "250", groundSize: "4", material: "al" } });
+  const wire = () => fieldText(b.head.elements, "f-h1", "wire", { rules: "nec-2023" });
+  const typeWire = () => feederTypeField(b.head.elements, type.mark, "conductors").text;
+  expect(wire()).toBe("2 sets of 3#250, #4 G");
+  expect(wire()).toBe(typeWire());
+  expect(fieldText(b.head.elements, "h1", "supply.conductors")).toBe("(2) SETS 3#250 AL, 1#4 G");
+  expect(feederTypeOf(b.head.elements, type.mark)?.conductors.neutralCount).toBeUndefined();
+  b.ok({ type: "save_catalog_entry", entry: type });
+  expect(wire()).toBe("2 sets of 4#4/0, #4 G");
+  expect(wire()).toBe(typeWire());
 });

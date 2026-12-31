@@ -13,6 +13,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import {
   buildElementReachabilityReaderScript,
+  buildPageOverviewReaderScript,
   buildHitStackReaderScript,
   checkClickPointViaCdp,
   checkElementReachabilityViaCdp,
@@ -22,6 +23,7 @@ import {
   inspectPageReachabilityViaCdp,
   ISOLATED_WORLD_NAME,
   launchHeadlessChromeCdp,
+  navigateReadOnlyFixture,
   type CdpClient,
   type HeadlessChromeCdpHandle,
 } from "../click-reachability-cdp";
@@ -185,6 +187,59 @@ describe("click-reachability-cdp isolated-world helpers (unit)", () => {
       expect(elRes.trace.readFailed).toBe(true);
       expect(elRes.result.code).toBe("missing_reachability_evidence");
     }
+  });
+
+  it("passes mandatory and additional approval labels to each isolated reader", () => {
+    const approvalMarkerAttrs = ["data-team-approval"];
+    const scripts = [
+      buildHitStackReaderScript({ point: { x: 10, y: 20 }, approvalMarkerAttrs }),
+      buildElementReachabilityReaderScript({ selector: "button", approvalMarkerAttrs }),
+      buildPageOverviewReaderScript({ approvalMarkerAttrs }),
+    ];
+    for (const script of scripts) {
+      for (const attr of ["data-mutiny-approval", "data-bim-approval", ...approvalMarkerAttrs]) {
+        expect(script).toContain(JSON.stringify(attr));
+      }
+    }
+  });
+
+  it("rejects a failed or timed-out navigation without reading a stale page", async () => {
+    const url = "http://127.0.0.1:3505/m/showcase-demo";
+    const cleanup = jest.fn();
+    const session = {
+      onEvent: () => cleanup,
+      async send<T = Record<string, unknown>>() {
+        return { frameId: "demo-frame", errorText: "Navigation failed" } as T;
+      },
+    };
+    await expect(navigateReadOnlyFixture(session, url, 0)).rejects.toThrow(/navigation/i);
+    const stalled = { ...session, async send<T = Record<string, unknown>>() { return { frameId: "demo-frame" } as T; } };
+    await expect(navigateReadOnlyFixture(stalled, url, 0, 10)).rejects.toThrow(/timed out/i);
+    expect(cleanup).toHaveBeenCalledTimes(2);
+  });
+
+  it("checks the committed fixture frame and cleans up synchronous load events", async () => {
+    const url = "http://127.0.0.1:3505/m/showcase-demo";
+    let notify = () => {};
+    const off = jest.fn();
+    let frameId = "demo-frame";
+    const session = {
+      onEvent: (_: string, handler: (params: Record<string, unknown>) => void) => {
+        notify = () => handler({});
+        return off;
+      },
+      async send<T = Record<string, unknown>>(method: string) {
+        if (method === "Page.navigate") {
+          notify();
+          return { frameId: "demo-frame" } as T;
+        }
+        return { frameTree: { frame: { id: frameId, url } } } as T;
+      },
+    };
+    await expect(navigateReadOnlyFixture(session, url, 0)).resolves.toBeUndefined();
+    frameId = "other-frame";
+    await expect(navigateReadOnlyFixture(session, url, 0)).rejects.toThrow(/frame/i);
+    expect(off).toHaveBeenCalledTimes(2);
   });
 
   it("generated reader scripts are valid standalone IIFEs with no external imports", () => {

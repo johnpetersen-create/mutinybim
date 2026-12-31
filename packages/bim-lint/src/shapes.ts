@@ -5,9 +5,8 @@ import {
   isLiveElement,
   kindBodyBox,
   levelOf,
-  beamDimensions,
-  beamVerticalDepthMm,
   beamSectionPieces,
+  rectangularBeamPrism,
   rolledBeamLoft,
   columnSectionPieces,
   classMissingBodyOf,
@@ -1482,36 +1481,14 @@ export function elementShape(elements: Elements, el: BimElement, levelElevationB
         const piece = loftConvex(rolled.r0, rolled.r1);
         return { role: "structure", ...(named === null ? { layer: el.partition?.level ?? "" } : {}), box: aabbOfPoints(piece.points), pieces: () => [piece] };
       }
-      const { widthMm, depthMm } = beamDimensions(elements, el);
-      const depth = beamVerticalDepthMm(el, depthMm);
-      const halfW = widthMm / 2;
-      const vAlign = p?.vertical ?? "top";
-      const zShift = vAlign === "bottom" ? depth : vAlign === "center" ? depth / 2 : 0;
-      const zTopStart = floor + (p?.startOffsetMm ?? 0) + zShift;
-      const zTopEnd = floor + (p?.endOffsetMm ?? 0) + zShift;
-      const nx = (-dy / l) * halfW;
-      const ny = (dx / l) * halfW;
-      const startLeft = { x: el.start.x + nx, y: el.start.y + ny };
-      const endLeft = { x: el.end.x + nx, y: el.end.y + ny };
-      const endRight = { x: el.end.x - nx, y: el.end.y - ny };
-      const startRight = { x: el.start.x - nx, y: el.start.y - ny };
-      const piece =
-        Math.abs(zTopEnd - zTopStart) > 1e-6
-          ? loftConvex(
-              [
-                p3(startLeft.x, startLeft.y, zTopStart - depth),
-                p3(endLeft.x, endLeft.y, zTopEnd - depth),
-                p3(endRight.x, endRight.y, zTopEnd - depth),
-                p3(startRight.x, startRight.y, zTopStart - depth),
-              ],
-              [
-                p3(startLeft.x, startLeft.y, zTopStart),
-                p3(endLeft.x, endLeft.y, zTopEnd),
-                p3(endRight.x, endRight.y, zTopEnd),
-                p3(startRight.x, startRight.y, zTopStart),
-              ],
-            )
-          : prismConvex([startLeft, endLeft, endRight, startRight], zTopStart - depth, zTopStart);
+      const prism = rectangularBeamPrism(el, { elements, floorMm: floor });
+      if (!prism) return null;
+      const piece = prism.tilt0 || prism.tilt1
+        ? loftConvex(
+            prism.outline.map((q) => p3(q.x, q.y, tiltedZAt(prism.z0, prism.tilt0, q))),
+            prism.outline.map((q) => p3(q.x, q.y, tiltedZAt(prism.z1, prism.tilt1, q))),
+          )
+        : prismConvex(prism.outline, prism.z0, prism.z1);
       return { role: "structure", ...(named === null ? { layer: el.partition?.level ?? "" } : {}), box: aabbOfPoints(piece.points), pieces: () => [piece] };
     }
     case "slab": {

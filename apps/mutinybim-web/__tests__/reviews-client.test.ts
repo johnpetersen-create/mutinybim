@@ -1,5 +1,6 @@
 import { createElement } from 'react'
 import { act, fireEvent, render, screen } from '@testing-library/react'
+import { asRevision, branchModelId, commandSchema, DEFAULT_SETTINGS, planCommit, type ModelState } from '@permitzip/bim-kernel'
 import { historyRouter } from '@permitzip/bim-editor/host/local'
 import { Reviews, type ActiveCopy, type ReviewComparisonSession } from '../client/Reviews'
 
@@ -21,7 +22,30 @@ afterEach(() => {
   historyRouter.replace('/')
 })
 
-test('only the open dialog reads reviews, scoped to the person and current copy, and a denied refresh clears them', async () => {
+test('shared reviews dock beside the editor without blocking it and return focus on Escape', async () => {
+  historyRouter.replace(main)
+  globalThis.fetch = jest.fn().mockResolvedValue(reply([]))
+  const dock = document.createElement('div')
+  document.body.append(dock)
+  try {
+    render(createElement(Reviews, { ...reviews().props, dock }))
+    await act(async () => open())
+    const panel = screen.getByRole('complementary', { name: 'Shared reviews' })
+    const trigger = screen.getByRole('button', { name: 'Reviews' })
+    expect(dock).toContainElement(panel)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.getByRole('heading', { name: 'Shared reviews' })).toHaveFocus()
+    expect(trigger).toHaveAttribute('aria-expanded', 'true')
+    fireEvent.keyDown(panel, { key: 'Escape' })
+    expect(trigger).toHaveFocus()
+    expect(trigger).toHaveAttribute('aria-expanded', 'false')
+    expect(panel).not.toBeInTheDocument()
+  } finally {
+    dock.remove()
+  }
+})
+
+test('only the open panel reads reviews, scoped to the person and current copy, and a denied refresh clears them', async () => {
   historyRouter.replace(main + '?branch=option-2')
   const request = jest.fn().mockResolvedValueOnce(reply([review])).mockResolvedValueOnce(reply([review], 404))
   globalThis.fetch = request
@@ -40,29 +64,29 @@ test('only the open dialog reads reviews, scoped to the person and current copy,
   expect(request).toHaveBeenCalledTimes(2)
 })
 
-test('the dialog names only a matching connected copy and drops the name on disconnect or navigation', async () => {
+test('the panel names only a matching connected copy and drops the name on disconnect or navigation', async () => {
   const active = { branchId: 'private-west', name: 'West lobby option' }
   historyRouter.replace(main + '?branch=private-west&name=Forged')
   const request = jest.fn().mockResolvedValue(reply([]))
   globalThis.fetch = request
   const { rerender } = render(reviews())
   await act(async () => open())
-  const dialog = screen.getByRole('dialog')
-  expect(dialog).toHaveAccessibleDescription('Community Hall · Current copy')
+  const panel = screen.getByRole('complementary')
+  expect(panel).toHaveAccessibleDescription('Community Hall · Current copy')
   rerender(reviews(active))
-  expect(dialog).toHaveAccessibleDescription('Community Hall · Copy · West lobby option')
-  expect(dialog).not.toHaveTextContent(/private-west|Forged/)
+  expect(panel).toHaveAccessibleDescription('Community Hall · Copy · West lobby option')
+  expect(panel).not.toHaveTextContent(/private-west|Forged/)
   rerender(reviews(null))
-  expect(dialog).toHaveAccessibleDescription('Community Hall · Current copy')
+  expect(panel).toHaveAccessibleDescription('Community Hall · Current copy')
   rerender(reviews(active))
   act(() => historyRouter.replace(main + '?branch=east'))
-  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(screen.queryByRole('complementary')).toBeNull()
   await act(async () => open())
-  expect(screen.getByRole('dialog')).toHaveAccessibleDescription('Community Hall · Current copy')
+  expect(screen.getByRole('complementary')).toHaveAccessibleDescription('Community Hall · Current copy')
   expect(screen.queryByText(/West lobby/)).toBeNull()
   act(() => historyRouter.replace(main))
   await act(async () => open())
-  expect(screen.getByRole('dialog')).toHaveAccessibleDescription('Community Hall · Main')
+  expect(screen.getByRole('complementary')).toHaveAccessibleDescription('Community Hall · Main')
   expect(request).toHaveBeenCalledTimes(3)
 })
 
@@ -73,7 +97,7 @@ test('a copy named after an identifier or Main keeps a generic copy label', asyn
   await act(async () => open())
   for (const name of ['option-west', 'Main', '7d5df3cc', '12345678-1234-1234-1234-123456789012', '  ']) {
     rerender(reviews({ branchId: 'option-west', name }))
-    expect(screen.getByRole('dialog')).toHaveAccessibleDescription('Community Hall · Current copy')
+    expect(screen.getByRole('complementary')).toHaveAccessibleDescription('Community Hall · Current copy')
   }
 })
 
@@ -86,7 +110,7 @@ test('switching copies aborts the prior read and a late reply cannot appear on M
   open()
   act(() => historyRouter.replace(main + '?view=plan'))
   expect(request.mock.calls[0][1].signal.aborted).toBe(true)
-  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(screen.queryByRole('complementary')).toBeNull()
   open()
   expect(await screen.findByText('No incoming reviews.')).toBeVisible()
   expect(request.mock.calls[1][0]).toBe('/api/hosted/models/sample/reviews')
@@ -125,7 +149,7 @@ test('leaving the page discards displayed reviews before a restored page can be 
   open()
   expect(await screen.findByText(review.title)).toBeVisible()
   fireEvent(window, new Event('pagehide'))
-  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(screen.queryByRole('complementary')).toBeNull()
   open()
   expect(await screen.findByRole('alert')).toHaveTextContent('Sign in again')
   expect(screen.queryByText(review.title)).toBeNull()
@@ -157,7 +181,7 @@ test('same-title cards open exactly the selected sheet and discard it on a denie
   expect(screen.getAllByText(review.title)).toHaveLength(1)
   expect(sheet.querySelector('rect')).toHaveAttribute('width', '300')
   expect(sheet.querySelector('line')).toHaveAttribute('x2', '500')
-  expect(screen.getByRole('dialog')).not.toHaveTextContent(/first-card|second-card/)
+  expect(screen.getByRole('complementary')).not.toHaveTextContent(/first-card|second-card/)
   expect(request.mock.calls[1][0]).toBe('/api/hosted/models/sample/reviews/detail?branch=west')
   expect(JSON.parse(request.mock.calls[1][1].body)).toEqual({ detailKey: second.detailKey, revision: 8, version: 'current' })
   fireEvent.click(screen.getByRole('button', { name: 'Back to reviews' }))
@@ -221,7 +245,7 @@ test('leaving a shared sheet cancels its live connection', async () => {
   await act(async () => stream.enqueue(Uint8Array.of(1)))
   expect(await screen.findByRole('img')).toBeVisible()
   act(() => historyRouter.replace(main))
-  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(screen.queryByRole('complementary')).toBeNull()
   expect(request.mock.calls[1][1].signal.aborted).toBe(true)
   expect(cancel).toHaveBeenCalled()
 })
@@ -373,7 +397,8 @@ function queueSheet(request: jest.Mock, { read = noneSaved, flags = live, compar
   const context = { ...activeList.context, version }
   const card = { ...review, firm: 'Studio', detailKey, revision }
   const detail = {
-    detailKey, revision, sheet: { name: 'Entry plan', width: 1000, height: 600 },
+    detailKey, revision, sheet: { name: 'Entry plan', width: 1000, height: 600,
+      ...(comparison ? { referenceSheetId: 'entry', height: 666 } : {}) },
     markups: [{ shape: 'rect', x1: 400, x2: 100, y1: 60, y2: 160 }], ...(comparison ? { comparison } : {}),
   }
   request
@@ -441,7 +466,7 @@ test('alternatives use the watched copy, compare geometry and require a fresh co
   await act(async () => clickButton('Review alternative'))
   expect(JSON.parse(request.mock.calls[4][1].body)).toEqual({ ...token, method: 'preview', proposal })
   expect(screen.getByText('Studio · Entry plan · Revision 8')).toBeVisible()
-  expect(screen.getByRole('dialog')).not.toHaveTextContent(confirmation)
+  expect(screen.getByRole('complementary')).not.toHaveTextContent(confirmation)
   expect(screen.getByRole('img').querySelector('rect')).toBeTruthy()
   expect(screen.getByRole('img').querySelector('line')).toHaveAttribute('x2', '510')
   clickButton('Edit alternative')
@@ -591,22 +616,30 @@ test.each(['headers', 'body'])('a stalled submission with live access permits on
 })
 
 /** Open a sheet that includes model changes, which shows the model first, then go to the details to respond. */
-async function openCompared() {
+function connectedModel() {
+  const model: ModelState = { modelId: branchModelId('sample', 'west'), revision: asRevision(7), elements: {}, connections: [], settings: DEFAULT_SETTINGS }
+  const commit = planCommit(model, [], { idempotencyKey: 'sheet', baseRevision: model.revision,
+    actor: { id: 'reader', name: 'Reader', kind: 'human' },
+    command: commandSchema.parse({ type: 'create_sheet', sheetId: 'entry', number: 'A-101', name: 'Entry plan' }) }, () => '2026-12-01T00:00:00.000Z')
+  if (!commit.ok) throw new Error(commit.error.message)
+  return commit.model
+}
+
+async function openCompared(model = connectedModel()) {
   const request = jest.fn()
   const onComparison = jest.fn()
   const session = () => onComparison.mock.calls.at(-1)![0] as ReviewComparisonSession | null
-  const client = (userId: string) => createElement(Reviews, { router: historyRouter, modelId: 'sample', modelName: 'Community Hall', userId, onOpen: () => {}, onComparison })
+  const client = (userId: string) => createElement(Reviews, { model, router: historyRouter, modelId: 'sample', modelName: 'Community Hall', userId, onOpen: () => {}, onComparison })
   const respond = () => act(async () => session()!.details())
   const enter = async (stream: ReadableStreamDefaultController<Uint8Array>) => {
     fireEvent.click(await screen.findByRole('button', { name: /Open review for/ }))
     await act(async () => stream.enqueue(Uint8Array.of(1)))
-    expect(screen.queryByRole('dialog')).toBeNull()
-    request.mockResolvedValueOnce(noneSaved) // The sheet checks once as it opens and again when the details do.
+    expect(screen.queryByRole('complementary')).toBeNull()
     await respond()
   }
   const compare = async () => {
     await act(async () => clickButton('Compare in model'))
-    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.queryByRole('complementary')).toBeNull()
     expect(session()!.review).toMatchObject({ revision: 8, comparison })
   }
   let opened = 0
@@ -624,6 +657,29 @@ async function openCompared() {
 }
 const summary = () => screen.getByRole('textbox', { name: 'Alternative summary' })
 const sketch = () => screen.getByRole('button', { name: 'Sketch your alternative' })
+
+test('a reference sheet stays behind the marks and is removed on access loss', async () => {
+  const { stream } = await openCompared()
+  expect(screen.getByText('A-101 · Entry plan · Reference revision 8')).toBeVisible()
+  sketchLine()
+  expect(sketch().querySelector('image')?.getAttribute('href')).toMatch(/^data:image\/svg\+xml/)
+  expect(screen.queryByRole('dialog')).toBeNull()
+  await act(async () => stream.close())
+  expect(document.querySelector('svg image')).toBeNull()
+  expect(screen.queryByText('A-101 · Entry plan · Reference revision 8')).toBeNull()
+})
+
+test.each(['copy', 'revision', 'sheet'])('no sketch on the wrong %s', async wrong => {
+  const model = connectedModel()
+  await openCompared({ ...model, ...(wrong === 'copy' ? { modelId: 'another' }
+    : wrong === 'sheet' ? { elements: {} } : { revision: asRevision(9) }) })
+  expect(screen.getByText(/reference drawing could not be verified/)).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Propose an alternative' })).toBeNull()
+  expect(screen.getByRole('button', { name: 'Compare in model' })).toBeVisible()
+})
+
+const drawnProposal = { ...proposal, markups: proposal.markups.map(mark => ({ ...mark, y1: 333, y2: 333 })) }
+const drawnOffer = { ...offer, proposal: drawnProposal }
 
 test('comparing in the model keeps the summary, marks, chosen shape and a half-placed point', async () => {
   const { request, compare, respond, sent } = await openCompared()
@@ -643,10 +699,10 @@ test('comparing in the model keeps the summary, marks, chosen shape and a half-p
   fireEvent.keyDown(sketch(), { key: 'ArrowRight', shiftKey: true })
   fireEvent.keyDown(sketch(), { key: 'ArrowDown', shiftKey: true })
   fireEvent.keyDown(sketch(), { key: 'Enter' })
-  request.mockResolvedValueOnce(result(offer))
+  request.mockResolvedValueOnce(result(drawnOffer))
   await act(async () => clickButton('Review alternative'))
   expect(JSON.parse(request.mock.calls.at(-1)![1].body)).toEqual({ ...token, method: 'preview', proposal: {
-    ...proposal, markups: [...proposal.markups, { shape: 'rect', x1: 510, y1: 310, x2: 520, y2: 320 }],
+    ...drawnProposal, markups: [...drawnProposal.markups, { shape: 'rect', x1: 510, y1: 343, x2: 520, y2: 353 }],
   } })
   expect(sent()).toEqual(['preview'])
 })
@@ -669,16 +725,16 @@ test.each(['before', 'during'])('an alternative reviewed %s a comparison still w
   let answer!: (value: unknown) => void
   request.mockImplementationOnce(() => new Promise(done => { answer = done }))
   clickButton('Review alternative')
-  if (moment === 'before') await act(async () => answer(result(offer)))
+  if (moment === 'before') await act(async () => answer(result(drawnOffer)))
   await compare()
-  if (moment === 'during') await act(async () => answer(result(offer)))
+  if (moment === 'during') await act(async () => answer(result(drawnOffer)))
   await respond()
   expect(screen.getByText('Review your alternative')).toBeVisible()
   expect(screen.getByText(proposal.summary)).toBeVisible()
   expect(sent()).toEqual(['preview'])
-  request.mockResolvedValueOnce(result({ alternative: proposal }))
+  request.mockResolvedValueOnce(result({ alternative: drawnProposal }))
   await act(async () => clickButton('Submit alternative'))
-  expect(JSON.parse(request.mock.calls.at(-1)![1].body)).toEqual({ ...token, method: 'submit', proposal, confirmation })
+  expect(JSON.parse(request.mock.calls.at(-1)![1].body)).toEqual({ ...token, method: 'submit', proposal: drawnProposal, confirmation })
   expect(screen.getByText('Submitted alternative')).toBeVisible()
   await compare()
   await respond()
@@ -690,7 +746,7 @@ test.each(['before', 'during'])('a reply lost %s a comparison still asks to chec
   const { request, compare, respond, sent } = await openCompared()
   sketchLine()
   let lose!: (error: Error) => void
-  request.mockResolvedValueOnce(result(offer)).mockImplementationOnce(() => new Promise((_, reject) => { lose = reject }))
+  request.mockResolvedValueOnce(result(drawnOffer)).mockImplementationOnce(() => new Promise((_, reject) => { lose = reject }))
   await act(async () => clickButton('Review alternative'))
   clickButton('Submit alternative')
   if (moment === 'before') await act(async () => lose(new Error('reply lost')))
@@ -709,7 +765,7 @@ test('a sheet with no draft checks again for a saved alternative after a compari
   const { request, compare, respond, sent } = await openCompared()
   expect(screen.getByRole('button', { name: 'Propose an alternative' })).toBeVisible()
   await compare()
-  request.mockResolvedValueOnce(result({ alternative: proposal }))
+  request.mockResolvedValueOnce(result({ alternative: drawnProposal }))
   await respond()
   expect(sent()).toEqual(['read'])
   expect(screen.getByText('Submitted alternative')).toBeVisible()
@@ -802,8 +858,8 @@ test('the acting firm previews exactly the selected marks, summary and audience 
   expect(screen.getByText(recorded.summary)).toBeVisible()
   expect(screen.getByText('Example Survey').closest('li')).toHaveTextContent('View only')
   expect(screen.getByText('Example Lighting').closest('li')).toHaveTextContent('Can submit an alternative')
-  expect(screen.getByRole('dialog')).not.toHaveTextContent(confirmation)
-  expect(screen.getByRole('dialog')).not.toHaveTextContent(recorded.key)
+  expect(screen.getByRole('complementary')).not.toHaveTextContent(confirmation)
+  expect(screen.getByRole('complementary')).not.toHaveTextContent(recorded.key)
   expect(request).toHaveBeenCalledTimes(3)
   clickButton('Publish review')
   expect(screen.queryByText(recorded.summary)).toBeNull()
@@ -825,8 +881,8 @@ async function lostPublication() {
   expect(screen.queryByText('Example Survey')).toBeNull()
   expect(screen.queryByText(recorded.summary)).toBeNull()
   expect(screen.queryByRole('img')).toBeNull()
-  expect(screen.getByRole('dialog')).not.toHaveTextContent(recorded.key)
-  expect(screen.getByRole('dialog')).not.toHaveTextContent(confirmation)
+  expect(screen.getByRole('complementary')).not.toHaveTextContent(recorded.key)
+  expect(screen.getByRole('complementary')).not.toHaveTextContent(confirmation)
   return request
 }
 
@@ -965,7 +1021,7 @@ test('idle withdrawal removes the private preview and stops further checks', asy
   }
 })
 
-test('published model comparison retains its live watch outside the dialog and clears on withdrawal', async () => {
+test('published model comparison retains its live watch outside the panel and clears on withdrawal', async () => {
   const context = { selected: 'here', choices: [{ key: 'here', name: 'Studio' }], version: 'current' }
   const card = { ...review, detailKey: 'selected' }
   const detail = { detailKey: card.detailKey, revision: card.revision, sheet: { name: 'Plan', width: 100, height: 100 },
@@ -980,7 +1036,7 @@ test('published model comparison retains its live watch outside the dialog and c
   open()
   fireEvent.click(await screen.findByRole('button', { name: /Open review for/ }))
   await act(async () => live.stream.enqueue(Uint8Array.of(1)))
-  expect(screen.queryByRole('dialog', { name: 'Shared reviews' })).toBeNull()
+  expect(screen.queryByRole('complementary', { name: 'Shared reviews' })).toBeNull()
   expect(onComparison).toHaveBeenLastCalledWith({ review: { modelId: 'sample', branchId: 'west', revision: 8, comparison }, close: expect.any(Function), details: expect.any(Function) })
   expect(live.cancel).not.toHaveBeenCalled()
   await act(async () => live.stream.close())
@@ -993,7 +1049,8 @@ test.each([false, true])('publication requires native comparison review and keep
     const comparison = { title: 'Additional equipment', summary: 'Review the proposed location.', changes: [{ id: 'unit-b',
       label: 'Unit B', rationale: 'Review service access.', after: { kind: 'part', typeId: 'catalog:type', levelId: 'L1',
         position: { x: 1, y: 2 }, offsetMm: 0, rotationDeg: 0, mark: 'B', values: {} } }] }
-    const shown = { ...preview, detail: { ...preview.detail, comparison } }
+    const shown = { ...preview, detail: { ...preview.detail, comparison,
+      sheet: { ...preview.detail.sheet, height: 666, ...(!changed && { referenceSheetId: 'entry' }) } } }
     const onComparison = jest.fn()
     const request = jest.fn()
       .mockResolvedValueOnce(result({ context: activeList.context, publication: true, reviews: [] }))
@@ -1002,12 +1059,20 @@ test.each([false, true])('publication requires native comparison review and keep
       .mockResolvedValueOnce(result(changed ? { ...shown, confirmation: 'Z'.repeat(43) } : { published: true }))
     globalThis.fetch = request
     historyRouter.replace(main + '?branch=west')
-    render(createElement(Reviews, { router: historyRouter, modelId: 'sample', modelName: 'Community Hall', userId: 'reader', onOpen: () => {}, onComparison }))
+    render(createElement(Reviews, { router: historyRouter, model: connectedModel(), modelId: 'sample', modelName: 'Community Hall', userId: 'reader', onOpen: () => {}, onComparison }))
     await act(async () => open())
     await act(async () => clickButton('Preview publication'))
+    if (changed) {
+      expect(screen.getByText(/reference drawing could not be verified/)).toBeVisible()
+      expect(screen.queryByText(/Only selected marks/)).toBeNull()
+    } else {
+      expect(screen.getByText('A-101 · Entry plan · Reference revision 8')).toBeVisible()
+      expect(document.querySelector('svg image')?.getAttribute('href')).toMatch(/^data:image\/svg\+xml/)
+    }
     expect(screen.getByRole('button', { name: 'Publish review' })).toBeDisabled()
     await act(async () => clickButton('Review selected changes in model'))
-    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Reviews' })).toBeDisabled()
+    expect(screen.queryByRole('complementary')).toBeNull()
     const session = onComparison.mock.calls.at(-1)![0]
     expect(JSON.parse(request.mock.calls[2]![1].body)).toMatchObject({ method: 'preview', previewComparison: true })
     expect(session.review.comparison).toEqual(comparison)
@@ -1020,6 +1085,7 @@ test.each([false, true])('publication requires native comparison review and keep
       expect(screen.queryByRole('button', { name: 'Publish review' })).toBeNull()
     } else {
       await act(async () => session.details())
+      expect(screen.getByText('A-101 · Entry plan · Reference revision 8')).toBeVisible()
       expect(screen.getByRole('button', { name: 'Publish review' })).toBeEnabled()
       expect(request).toHaveBeenCalledTimes(3) // returning never confirms
       await act(async () => clickButton('Publish review'))

@@ -6,6 +6,7 @@ import {
   DEFAULT_CUT_HEIGHT_MM,
   DRAFTING_CATEGORIES,
   LAYER_JOINT_MAX_SCALE,
+  ROOM_LABEL_FORMATS,
   SURFACE_COLORS,
   VISUAL_STYLES,
   activeCategoryRegistry,
@@ -21,6 +22,7 @@ import {
   type DraftingCategory,
   type Level,
   type ModelState,
+  type RoomLabelFormat,
   type SurfaceColors,
   type ViewElement,
   type ViewProps,
@@ -114,6 +116,13 @@ export const DRAFTING_LABEL: Record<DraftingCategory, string> = {
   clouds: 'Revision clouds',
 }
 
+export const ROOM_LABEL_FORMAT_LABELS: Record<RoomLabelFormat, string> = {
+  two_lines: 'Name, number below',
+  one_line: 'Name and number on one line',
+  name_only: 'Name only',
+  number_only: 'Number only',
+}
+
 /** The on/off settings that tick at once: they show the new value before the view redraws. */
 export type QuickProps = Partial<
   Pick<
@@ -126,6 +135,7 @@ export type QuickProps = Partial<
     | 'hideDeviceMarks'
     | 'partMarkFilter'
     | 'typeMarkFallback'
+    | 'roomLabelFormat'
     | 'hideUnplacedMarks'
     | 'embeddedBeyond'
     | 'hiddenDraftingCategories'
@@ -807,6 +817,35 @@ export function AnnotationsFields({
           <FieldDescription className="text-xs">Show text inside visible clearance outlines.</FieldDescription>
         </FieldContent>
       </Field>
+      {showDeviceMarks && (
+        <Field>
+          <FieldLabel htmlFor={`${idPrefix}-room-labels`} className="font-normal">
+            Room labels
+          </FieldLabel>
+          <Select
+            value={props.roomLabelFormat ?? 'two_lines'}
+            disabled={!canEdit}
+            onValueChange={(v) => {
+              const roomLabelFormat = ROOM_LABEL_FORMATS.find((f) => f === v)
+              if (roomLabelFormat) setQuick({ roomLabelFormat }, `set room labels to ${ROOM_LABEL_FORMAT_LABELS[roomLabelFormat].toLowerCase()}`)
+            }}
+          >
+            <SelectTrigger id={`${idPrefix}-room-labels`} size="sm" data-testid={`${idPrefix}-room-labels`}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                {ROOM_LABEL_FORMATS.map((f) => (
+                  <SelectItem key={f} value={f}>
+                    {ROOM_LABEL_FORMAT_LABELS[f]}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+          <FieldDescription className="text-xs">How this plan prints each room&apos;s own name and number. Placed tags keep their own format.</FieldDescription>
+        </Field>
+      )}
       {showDeviceMarks && (
         <Field orientation="horizontal">
           <Checkbox

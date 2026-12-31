@@ -159,12 +159,15 @@ describe("civil pack contract", () => {
       "civil.path_review",
       "civil.plant_shade",
       "civil.plant_spread",
+      "civil.area_ground",
+      "civil.irrigation_plan",
     ]);
     expect(inside.charts).toEqual(["civil.inlet_capacity_curve"]);
 
     // First-party: Civil is always active beside Electrical, Architecture and Structural.
     expect(activePackSet().has("civil")).toBe(true);
     expect(activeClassRegistry().getClass("civil.manhole")?.ifc).toEqual({ entity: "IfcDistributionChamberElement", predefinedType: "MANHOLE", import: { rule: "kernel.part", options: { nativeRoundPartCategory: "pipe_accessory", nativeRoundPartSystem: "civil.storm" } } });
+    expect(activeClassRegistry().getClass("civil.irrigation_zone")?.ifc).toEqual({ entity: "IfcSpatialZone", predefinedType: "USERDEFINED", objectType: "SITE_IRRIGATION_ZONE" });
     expect(serviceById("civil.storm")?.id).toBe("civil.storm");
     expect(pipeMaterialRow("civil.rcp")?.fallback).toBe("pe");
     expect(withPackSet(set, () => serviceById("storm"))).toBe(serviceById("storm"));
@@ -187,7 +190,7 @@ describe("civil pack contract", () => {
       { packId: "mechanical", packName: "Mechanical", version: "1.0.0", count: classesIn("mechanical").length },
       { packId: "architecture", packName: "Architecture", version: "1.0.0", count: classesIn("arch").length },
       { packId: "struct", packName: "Structural", version: "0.1.0", count: classesIn("struct").length },
-      { packId: "civil", packName: "Civil", version: "0.1.0", count: 56 },
+      { packId: "civil", packName: "Civil", version: "0.1.0", count: 57 },
     ]);
   });
 

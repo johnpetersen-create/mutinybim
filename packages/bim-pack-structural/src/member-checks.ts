@@ -1,10 +1,12 @@
 import { extendChain, PLATE_REACH_MM, sameStructureAs } from "./support-chain";
-import { clipPolygonToConvex, convexHullCcw, fineLengthText, isAnalyticalStandIn, lengthText, organizationOf, phaseCoversOverlap, signedPolygonArea, unitSystemOf, wallBaseAtMm, wallSpan, type UnitSystem } from "@permitzip/bim-kernel";
+import { elementsOfKind, fineLengthText, hasBeamEndCuts, isAnalyticalStandIn, lengthText, memberSectionOutline, organizationOf, phaseCoversOverlap, unitSystemOf, wallBaseAtMm, wallSpan, type UnitSystem } from "@permitzip/bim-kernel";
 import type { BimElement, Wall } from "@permitzip/bim-kernel/types";
 import { infer, nearly, reaches, reachTo, WALL_LAP_MM, type AnalyticalSupport, type Reach } from "./analytical";
 import { aabbOfPoints, aabbOverlap, deepestOverlap, distance, effectiveRuleParams, elementPlacementOf, elementShape, elementTypeReadIssue, elementTypeValue, engagedInterval, fitInStudSpace, frameBox, framePoint, frameStations, growAabb, memberFrame, penetration, piecesTouch, solidInWallOpening, stationRange, studOverrunWords, type BodyRecord, type Convex, type MemberAxis, type MemberFrame, type MemberRanges, type MissedWallOpening, type RuleContext, type RuleDef, type StudOverrun } from "@permitzip/bim-pack/runtime";
-import type { FrameSupportColumn } from "./frame";
+import { memberSectionOf, type FrameSupportColumn } from "./frame";
+import { isPrecastSection } from "./sections";
 import { beamEndColumn, beamEndColumnFit, beamEndSupports, conflictingPlateStuds, BEARING_SLACK_MM, type ColumnFit } from "./load-path";
+import { beamSeatShapeOf, DEFAULT_POST_SEAT_TOLERANCES, hasResolvedBeamDimensions, isEligiblePostCarrierBeam, meetsBeamTop, postContactPiecesOf, seatTouchesSimpleSpan, type BeamTopShape } from "./post-seat";
 import { endPieces, supportsThroughParts } from "./part-support";
 import { memberMaterial, type MemberMaterial } from "./member-material";
 import { openingsOf } from "./wood-framing/wall-framing-from-model";
@@ -1164,38 +1166,8 @@ function runSteelConnectivity(ctx: RuleContext, el: BimElement): void {
 }
 
 /**
- * Only the beam's top face can carry the post here. Keep each solid separate:
- * an inverted tee's ledges are wider than its web but far below the web top.
- * On a slope the gap varies linearly, so its extrema occur at corners of the
- * actual contact patch, never on an extension past a plumb beam end.
- */
-function meetsBeamTop(post: readonly Convex[], z: number, beam: readonly Convex[], f: MemberFrame, at: FrameSupportColumn["position"], slack: number, settings: SeatSettings): boolean {
-  const top = f.ranges[2][1];
-  return beam.some((piece) => {
-    const points = piece.points.filter((q) => top - frameStations(f, q)[2] <= EPS_MM);
-    if (points.length < 3) return false;
-    const face = convexHullCcw(points);
-    if (face.length < 3) return false;
-    // Check the post centre against each edge of the actual top in plan.
-    // A rotated end can lie beyond the placement line in either direction.
-    for (const [i, a] of face.entries()) {
-      const b = face[(i + 1) % face.length];
-      if (!b) return false;
-      const dx = b.x - a.x, dy = b.y - a.y;
-      if (dx * (at.y - a.y) - dy * (at.x - a.x) < -slack * Math.hypot(dx, dy)) return false;
-    }
-    return post.some((part) => {
-      const patch = clipPolygonToConvex(convexHullCcw(part.points), face);
-      if (patch.length < 3 || signedPolygonArea(patch) <= EPS_MM * EPS_MM) return false;
-      const gaps = patch.map(({ x, y }) => (frameStations(f, { x, y, z })[2] - top) / (f.stationAxes ?? f.axes)[2].z);
-      return Math.min(...gaps) <= settings.seatGapMm + EPS_MM && Math.max(...gaps) >= -settings.tolMm - EPS_MM;
-    });
-  });
-}
-
-/**
- * The beams a post stands on, by name order; empty when there is none. For a column the load path finds bearing on
- * nothing: its bearings name footings and columns only, and stay as they are, since it carries no load into a beam.
+ * The beams a post stands on, by name order; empty when there is none. For a column with no footing or lower column
+ * under its base (`supportBearings`): shares `meetsBeamTop` with the gravity load path's column-on-beam transfer.
  *
  * - In plan, the post's centre is on the beam or within the load path's bearing slack of it, and never past the
  *   post's own edge, so a small post clear of the beam does not count. The two outlines must also overlap in plan:
@@ -1205,28 +1177,116 @@ function meetsBeamTop(post: readonly Convex[], z: number, beam: readonly Convex[
  *   depth between two columns; here it would call a post a foot above a beam one that stands on it.
  * - On a sloped beam the post may be cut to the high or the low side of that overlap.
  */
+function isPlainBeamWithBeamSection(elements: RuleContext["model"]["elements"], beam: Extract<BimElement, { kind: "beam" }>): boolean {
+  if ((beam.classId && beam.classId !== "struct.beam") || memberSectionOutline(beam) || hasBeamEndCuts(beam)) return false;
+  const sec = memberSectionOf(elements, beam);
+  return sec !== null && (!isPrecastSection(sec) || sec.member === "beam");
+}
+
+function plainNamedBeamSeatOf(ctx: RuleContext, beam: Extract<BimElement, { kind: "beam" }>): BeamTopShape | null {
+  if (!isPlainBeamWithBeamSection(ctx.model.elements, beam)) return null;
+  const cache = ctx.once("struct.plain_named_beam_seats", () => {
+    const byName = new Map<string, number>();
+    for (const lvl of elementsOfKind(ctx.model.elements, "level")) {
+      if (!byName.has(lvl.name)) byName.set(lvl.name, lvl.elevationMm);
+    }
+    return { levelByName: (name: string) => byName.get(name) ?? null, shapes: new Map<string, BeamTopShape | null>() };
+  });
+  if (cache.shapes.has(beam.id)) return cache.shapes.get(beam.id) ?? null;
+  const built = beamSeatShapeOf(ctx.model.elements, beam, cache.levelByName);
+  cache.shapes.set(beam.id, built);
+  return built;
+}
+
+function postSeatGeometryOf(ctx: RuleContext, beam: Extract<BimElement, { kind: "beam" }>): { readonly pieces: readonly Convex[]; readonly frame: MemberFrame } | null {
+  const plain = plainNamedBeamSeatOf(ctx, beam);
+  if (plain) return plain;
+  const member = memberOf(ctx, beam.id);
+  return member?.frame ? { pieces: member.pieces, frame: member.frame } : null;
+}
+
 export function beamsUnderPost(ctx: RuleContext, post: FrameSupportColumn): string[] {
   const body = ctx.body(post.id);
   const el = ctx.model.elements[post.id];
   if (!body || el?.kind !== "column") return [];
+  const postPieces = postContactPiecesOf(ctx.model.elements, el, body.pieces());
+  if (postPieces.length === 0) return [];
   const settings = seatSettings(ctx);
   const { seatGapMm, tolMm } = settings;
   const slack = Math.min(BEARING_SLACK_MM, el.size.x / 2, el.size.y / 2);
   const { position: at, baseZMm: z } = post;
   // The slack is along and across each beam, so a beam running diagonally can be up to its diagonal away in x or y.
-  const far = slack * Math.SQRT2;
+  const far = slack * Math.SQRT2 + EPS_MM;
   const reach = { min: { x: at.x - far, y: at.y - far, z: z - seatGapMm - EPS_MM }, max: { x: at.x + far, y: at.y + far, z: z + tolMm + EPS_MM } };
   const found = new Set<string>();
+  const plainNamedIds = ctx.once("struct.plain_named_beam_ids", () =>
+    elementsOfKind(ctx.model.elements, "beam")
+      .filter((b) => isPlainBeamWithBeamSection(ctx.model.elements, b))
+      .map((b) => b.id),
+  );
+  const candidateIds = new Set<string>();
   for (const near of ctx.obstaclesNear(reach)) {
-    const id = near.elementId;
-    const beam = id ? ctx.model.elements[id] : undefined;
-    if (!id || beam?.kind !== "beam" || !comparable(body, near) || !ctx.coexists(post.id, id)) continue;
-    const member = memberOf(ctx, id);
-    if (!member?.frame) continue;
-    const f = member.frame;
-    if (meetsBeamTop(body.pieces(), z, member.pieces, f, at, slack, settings)) found.add(id);
+    if (near.elementId && comparable(body, near)) candidateIds.add(near.elementId);
+  }
+  for (const id of plainNamedIds) {
+    const near = ctx.body(id);
+    if (!near || comparable(body, near)) candidateIds.add(id);
+  }
+  for (const id of candidateIds) {
+    const beam = ctx.model.elements[id];
+    if (!isEligiblePostCarrierBeam(ctx.model, post.id, beam) || !ctx.coexists(post.id, id)) continue;
+    const seatGeom = postSeatGeometryOf(ctx, beam);
+    if (!seatGeom) continue;
+    if (meetsBeamTop(postPieces, z, seatGeom.pieces, seatGeom.frame, at, slack, settings)) found.add(id);
   }
   return [...found].sort();
+}
+
+/**
+ * O(1) local check across `candidateBeamIds`: true iff exactly one measured beam among the post's
+ * local candidates satisfies the gravity load path's default seat tolerances within its supported simple span.
+ */
+export function solverTransfersAmong(ctx: RuleContext, post: FrameSupportColumn, candidateBeamIds: readonly string[]): boolean {
+  const body = ctx.body(post.id);
+  const el = ctx.model.elements[post.id];
+  if (!body || el?.kind !== "column") return false;
+  const slack = Math.min(BEARING_SLACK_MM, el.size.x / 2, el.size.y / 2);
+  const pieces = postContactPiecesOf(ctx.model.elements, el, body.pieces());
+  if (pieces.length === 0) return false;
+  let inSpanMatches = 0;
+  let overhangingMatches = 0;
+  for (const id of candidateBeamIds) {
+    const beam = ctx.model.elements[id];
+    const near = ctx.body(id);
+    if ((near && !comparable(body, near)) || !isEligiblePostCarrierBeam(ctx.model, post.id, beam) || !ctx.coexists(post.id, id)) continue;
+    if (!hasResolvedBeamDimensions(ctx.model.elements, beam)) continue;
+    const seatGeom = postSeatGeometryOf(ctx, beam);
+    if (!seatGeom) continue;
+    if (meetsBeamTop(pieces, post.baseZMm, seatGeom.pieces, seatGeom.frame, post.position, slack, DEFAULT_POST_SEAT_TOLERANCES)) {
+      if (seatTouchesSimpleSpan(pieces, post.baseZMm, seatGeom.pieces, seatGeom.frame, beam.start, beam.end, post.position, slack, DEFAULT_POST_SEAT_TOLERANCES)) {
+        inSpanMatches++;
+      } else {
+        overhangingMatches++;
+      }
+      if (inSpanMatches + overhangingMatches > 1) return false;
+    }
+  }
+  return inSpanMatches === 1 && overhangingMatches === 0;
+}
+
+/** Whether a single measured beam under `post` carries it only on a projecting overhang beyond the simple-beam span. */
+export function postOverhangsSingleBeam(ctx: RuleContext, post: FrameSupportColumn, beamId: string): boolean {
+  const body = ctx.body(post.id);
+  const el = ctx.model.elements[post.id];
+  const beam = ctx.model.elements[beamId];
+  if (!body || el?.kind !== "column" || beam?.kind !== "beam") return false;
+  const slack = Math.min(BEARING_SLACK_MM, el.size.x / 2, el.size.y / 2);
+  const pieces = postContactPiecesOf(ctx.model.elements, el, body.pieces());
+  const seatGeom = postSeatGeometryOf(ctx, beam);
+  if (pieces.length === 0 || !seatGeom) return false;
+  const settings = seatSettings(ctx);
+  return meetsBeamTop(pieces, post.baseZMm, seatGeom.pieces, seatGeom.frame, post.position, slack, settings)
+    && !seatTouchesSimpleSpan(pieces, post.baseZMm, seatGeom.pieces, seatGeom.frame, beam.start, beam.end, post.position, slack, settings);
 }
 
 /** A partial script read must hold every member kind a seat or a clash could be with. */

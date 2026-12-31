@@ -32,6 +32,8 @@ export const ROUTING_PROFILE_FEATURE = "routing:profile_paths";
 export const ROUTING_PIPE_HEADINGS_FEATURE = "routing:pipe_plan_headings";
 /** Peers take an air run at any slope, not only the listed ones: an older app lists such a run as an open issue and refuses edits that move it. */
 export const ROUTING_ANY_SLOPE_FEATURE = "routing:any_slope";
+/** Peers take a drain an import brought in level or too flat, at the slope it came in with (`ifcSlopeAtImport`): an older app refuses edits to one. */
+export const ROUTING_IMPORT_SLOPE_FEATURE = "routing:import_slope";
 
 export const PIPE_MATERIALS = ["copper", "pex", "cpvc", "cast_iron", "pvc", "abs", "steel", "black_steel", "galvanized", "pp_r", "csst", "pe"] as const;
 export type PipeMaterial = (typeof PIPE_MATERIALS)[number];

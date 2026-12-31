@@ -5,6 +5,7 @@
  * deployment has one, the quote link. Package imports only.
  */
 import { StrictMode, useCallback, useState, type ReactNode } from 'react'
+import type { ModelState } from '@permitzip/bim-kernel'
 import { createRoot } from 'react-dom/client'
 import { Toaster } from 'sonner'
 import { Button, MutinyThemeProvider, isMutinyColorScheme, useMutinyPortalContainer, type ColorSchemeAdapter, type MutinyColorScheme } from '@permitzip/bim-ui'
@@ -31,6 +32,7 @@ import { registerOptInAddOns } from '../../../packages/bim-editor/demo/opt-in-ad
 
 registerOptInAddOns()
 paintPatternsBesidePage()
+import { Reconciliation } from './Reconciliation'
 import { AskAiOverlay } from './AskAi'
 import { ApprovalNotices } from './ApprovalNotices'
 import { Approvals } from './approvals'
@@ -57,6 +59,7 @@ interface PageData {
   readonly canShareSavedVersions: boolean
   readonly accountReviewMarkers: boolean
   readonly accountBranchReviewMarkers: boolean
+  readonly reconciliation: boolean
   readonly reviewsEnabled?: boolean
   /** owner, edit or view (view: the model server refuses edits). */
   readonly access: 'owner' | 'edit' | 'view'
@@ -92,6 +95,7 @@ function readPageData(): PageData {
     canShareSavedVersions: p.canShareSavedVersions === true,
     accountReviewMarkers: p.accountReviewMarkers === true,
     accountBranchReviewMarkers: p.accountBranchReviewMarkers === true,
+    reconciliation: p.reconciliation === true,
     reviewsEnabled: p.reviewsEnabled === true,
     access,
     mergeReviews: p.mergeReviews === true,
@@ -158,7 +162,7 @@ const uploadPorts: Partial<EditorDataHost> = data.uploads ? {
   },
 } : {}
 const localHost = { ...editor, data: { ...withoutUnsavedRecords(editor.data), ...ifcBackgrounds, ...uploadPorts } }
-const approvals = new Approvals()
+const approvals = new Approvals(data.modelId)
 const host = {
   ...localHost,
   data: {
@@ -213,10 +217,11 @@ const branchReview = request?.model.branchId ? {
 // A background tab or a reconnected editor must qualify again before display.
 const reviewUrl = window.location.href
 /** Use the existing session check even when cross-window messaging is unavailable.
- * Unmount the dialog and any pending decisions together on a confirmed sign-out. */
+ * Unmount the review panel and any pending decisions together on a confirmed sign-out. */
 function HostedEditor() {
   // Undefined until the first connection. Null means the copy was left.
   const [activeCopy, setActiveCopy] = useState<ActiveCopy>()
+  const [dock, setDock] = useState<HTMLDivElement | null>(null)
   const [comparison, setComparison] = useState<ReviewComparisonSession | null>(null)
   const [signedOut, setSignedOut] = useState(false)
   const route = host.router.useLocation()
@@ -231,18 +236,24 @@ function HostedEditor() {
       <ReviewProgress connecting={activeCopy === undefined} state={reviewState} />}
     <ReviewChoices detail={reviewState === 'current' || reviewState === 'retrying' ? request : undefined}>
       <EditorHostProvider host={host}>
-        <BuildingModelSurface compareMergeItems projectId={data.modelId} projectName={data.modelName} projectNumber="" userId={data.userId} userName={data.displayName} initialView={initialView} preferInitial3D={initialView === '3d' && params.get('opening') === '1'} initialSheetNumber={new URLSearchParams(location.search).get('sheet') ?? undefined}
-          branchReview={reviewState === 'current' ? branchReview : undefined}
-          workspaceActions={<HostedBar activeCopy={activeCopy ?? null} onComparison={setComparison} />}
-          publishedReview={comparison?.review} onClosePublishedReview={comparison?.close} onPublishedReviewDetails={comparison?.details}
-          publishedReviewDetailsLabel={comparison?.detailsLabel}
-          onBranchChange={(data.reviewsEnabled || branchReview) ? setActiveCopy : undefined} />
+        <div className={data.reviewsEnabled ? 'flex min-h-0 min-w-0 flex-1 flex-col lg:flex-row' : 'contents'}>
+          <BuildingModelSurface compareMergeItems projectId={data.modelId} projectName={data.modelName} projectNumber="" userId={data.userId} userName={data.displayName} initialView={initialView} preferInitial3D={initialView === '3d' && params.get('opening') === '1'} initialSheetNumber={new URLSearchParams(location.search).get('sheet') ?? undefined}
+            branchReview={reviewState === 'current' ? branchReview : undefined}
+            workspaceActions={data.reviewsEnabled
+              ? model => <HostedBar dock={dock} model={model} activeCopy={activeCopy ?? null} onComparison={setComparison} />
+              : <HostedBar activeCopy={activeCopy ?? null} onComparison={setComparison} />}
+            publishedReview={comparison?.review} onClosePublishedReview={comparison?.close} onPublishedReviewDetails={comparison?.details}
+            publishedReviewDetailsLabel={comparison?.detailsLabel}
+            onBranchChange={(data.reconciliation || data.reviewsEnabled || branchReview) ? setActiveCopy : undefined} />
+          {data.reviewsEnabled && <div className="contents" ref={setDock} />}
+        </div>
       </EditorHostProvider>
     </ReviewChoices>
   </>
 }
 
-function HostedBar({ activeCopy, onComparison }: { readonly activeCopy: ActiveCopy; readonly onComparison: (session: ReviewComparisonSession | null) => void }) {
+function HostedBar({ activeCopy, onComparison, dock, model }: { readonly dock?: HTMLElement | null; readonly model?: ModelState | null; readonly activeCopy: ActiveCopy; readonly onComparison: (session: ReviewComparisonSession | null) => void }) {
+  const [reconcile, setReconcile] = useState(false)
   const [askOpen, setAskOpen] = useState(false)
   const close = useCallback(() => setAskOpen(false), [])
   return (
@@ -256,13 +267,15 @@ function HostedBar({ activeCopy, onComparison }: { readonly activeCopy: ActiveCo
           {data.owner && <p className="px-2 pb-2 text-xs text-(--mutiny-muted)">Owned by {data.owner}</p>}
           <DropdownMenuSeparator />
           <DropdownMenuItem asChild><a href="/models">My models</a></DropdownMenuItem>
+          {data.reconciliation && !activeCopy && <DropdownMenuItem onSelect={() => setReconcile(true)}>Reconcile another model</DropdownMenuItem>}
           <DropdownMenuItem onSelect={() => setAskOpen(true)}>Ask AI</DropdownMenuItem>
           <DropdownMenuItem asChild><a href="/connect">Connect an assistant</a></DropdownMenuItem>
           <DropdownMenuItem asChild><a href={`/models/${encodeURIComponent(data.modelId)}/copy-access`}>Private copies</a></DropdownMenuItem>
           {data.quoteLabel && <DropdownMenuItem asChild><a href={`/quote?model=${encodeURIComponent(data.modelId)}`}>{data.quoteLabel}</a></DropdownMenuItem>}
         </DropdownMenuContent>
       </DropdownMenu>
-      {data.reviewsEnabled ? <Reviews onComparison={onComparison} activeCopy={activeCopy} router={host.router} modelId={data.modelId} modelName={data.modelName} userId={data.userId} onOpen={close} /> : null}
+      {data.reviewsEnabled ? <Reviews dock={dock} model={model} onComparison={onComparison} activeCopy={activeCopy} router={host.router} modelId={data.modelId} modelName={data.modelName} userId={data.userId} onOpen={close} /> : null}
+      {reconcile && !activeCopy && <Reconciliation destination={data.modelId} onComparison={onComparison} close={() => setReconcile(false)} />}
       {askOpen && <AskAiOverlay model={data} onClose={close} />}
     </div>
   )

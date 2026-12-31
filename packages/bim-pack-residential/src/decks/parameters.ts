@@ -1,0 +1,256 @@
+// SPDX-License-Identifier: Apache-2.0
+import type { PackParameterSet } from "@permitzip/bim-pack/runtime";
+
+export const DECK_PARAM_SET_ID = "residential.deck_porch" as const;
+
+export const DECK_ATTACHMENTS = ["ledger", "freestanding"] as const;
+export type DeckAttachment = (typeof DECK_ATTACHMENTS)[number];
+
+export const DECKING_MATERIALS = ["wood", "composite"] as const;
+export type DeckingMaterial = (typeof DECKING_MATERIALS)[number];
+
+export const DECK_PARAM = {
+  isWoodDeck: "residential.is_wood_deck",
+  deckAttachment: "residential.deck_attachment",
+  deckHeightAboveGradeMm: "residential.deck_height_above_grade_mm",
+  deckJoistSpacingMm: "residential.deck_joist_spacing_mm",
+  deckJoistStockLengthMm: "residential.deck_joist_stock_length_mm",
+  deckBeamPlies: "residential.deck_beam_plies",
+  deckPostCount: "residential.deck_post_count",
+  deckPostHeightMm: "residential.deck_post_height_mm",
+  deckFootingDiameterMm: "residential.deck_footing_diameter_mm",
+  deckFootingDepthMm: "residential.deck_footing_depth_mm",
+  deckingBoardWidthMm: "residential.decking_board_width_mm",
+  deckingGapMm: "residential.decking_gap_mm",
+  deckingStockLengthMm: "residential.decking_stock_length_mm",
+  deckingPictureFrame: "residential.decking_picture_frame",
+  deckingAngleDeg: "residential.decking_angle_deg",
+  deckingMaterial: "residential.decking_material",
+  deckWastePct: "residential.deck_waste_pct",
+  ledgerFlashingSpecified: "residential.ledger_flashing_specified",
+  stairStringerSpacingMm: "residential.stair_stringer_spacing_mm",
+  stairMaxTreadSpanMm: "residential.stair_max_tread_span_mm",
+  stairTreadBoardsPerStep: "residential.stair_tread_boards_per_step",
+} as const;
+
+const DECK_SLAB_CLASSES = ["arch.slab"] as const;
+const DECK_STAIR_CLASSES = ["arch.stair"] as const;
+const DECK_SLAB_AND_ROOF_CLASSES = ["arch.slab", "arch.roof"] as const;
+const DECK_SLAB_AND_STAIR_CLASSES = ["arch.slab", "arch.stair"] as const;
+const ALL_DECK_CLASSES = ["arch.slab", "arch.stair", "arch.roof"] as const;
+
+/**
+ * Wood & composite decks, porches, and exterior stair parameters registered on
+ * `arch.slab` (deck platform), `arch.stair` (exterior deck stair), and
+ * `arch.roof` (porch cover). Distinct from commercial `metal_deck`.
+ */
+export const DECK_PARAMETER_SETS: readonly PackParameterSet[] = [
+  {
+    id: DECK_PARAM_SET_ID,
+    label: "Decks, porches & exterior stairs",
+    parameters: [
+      {
+        key: DECK_PARAM.isWoodDeck,
+        label: "Wood or composite deck element",
+        classes: ALL_DECK_CLASSES,
+        valueType: "boolean",
+        group: "Deck & porch",
+        description: "Marks a slab as a wood/composite deck, a stair as an exterior deck stair, or a roof as a porch cover.",
+      },
+      {
+        key: DECK_PARAM.deckAttachment,
+        label: "Deck attachment",
+        classes: DECK_SLAB_CLASSES,
+        valueType: "choice",
+        choices: [...DECK_ATTACHMENTS],
+        group: "Deck & porch",
+        description: "Whether the deck attaches to the structure via a ledger or stands freestanding on two beam lines.",
+      },
+      {
+        key: DECK_PARAM.deckHeightAboveGradeMm,
+        label: "Height above grade",
+        classes: DECK_SLAB_AND_STAIR_CLASSES,
+        valueType: "quantity",
+        kind: "length",
+        unit: "mm",
+        group: "Deck & porch",
+        description: "Finish deck surface height above finished grade (used for guard screening and default post height).",
+      },
+      {
+        key: DECK_PARAM.deckJoistSpacingMm,
+        label: "Joist spacing (o.c.)",
+        classes: DECK_SLAB_CLASSES,
+        valueType: "quantity",
+        kind: "length",
+        unit: "mm",
+        group: "Deck & porch",
+        description: "On-center spacing of pressure-treated deck joists (commonly 16 in. / 406.4 mm or 12 in. / 304.8 mm).",
+      },
+      {
+        key: DECK_PARAM.deckJoistStockLengthMm,
+        label: "Joist stock length",
+        classes: DECK_SLAB_CLASSES,
+        valueType: "quantity",
+        kind: "length",
+        unit: "mm",
+        group: "Deck & porch",
+        description: "Nominal purchased stick length for joists, rim boards, and framing cut-stock planning.",
+      },
+      {
+        key: DECK_PARAM.deckBeamPlies,
+        label: "Beam plies",
+        classes: DECK_SLAB_AND_ROOF_CLASSES,
+        valueType: "quantity",
+        kind: "count",
+        unit: "ea",
+        group: "Deck & porch",
+        description: "Number of framing plies in each deck or porch support beam.",
+      },
+      {
+        key: DECK_PARAM.deckPostCount,
+        label: "Post / pier count",
+        classes: DECK_SLAB_AND_ROOF_CLASSES,
+        valueType: "quantity",
+        kind: "count",
+        unit: "ea",
+        group: "Deck & porch",
+        description: "Optional explicit count of support posts and pier footings; derived from bay spacing when omitted.",
+      },
+      {
+        key: DECK_PARAM.deckPostHeightMm,
+        label: "Post height",
+        classes: DECK_SLAB_AND_ROOF_CLASSES,
+        valueType: "quantity",
+        kind: "length",
+        unit: "mm",
+        group: "Deck & porch",
+        description: "Cut height of each support post from pier base to beam bearing.",
+      },
+      {
+        key: DECK_PARAM.deckFootingDiameterMm,
+        label: "Pier footing diameter",
+        classes: DECK_SLAB_AND_ROOF_CLASSES,
+        valueType: "quantity",
+        kind: "length",
+        unit: "mm",
+        group: "Deck & porch",
+        description: "Diameter of cylindrical concrete pier footings for volume and bag-count takeoff.",
+      },
+      {
+        key: DECK_PARAM.deckFootingDepthMm,
+        label: "Pier footing depth",
+        classes: DECK_SLAB_AND_ROOF_CLASSES,
+        valueType: "quantity",
+        kind: "length",
+        unit: "mm",
+        group: "Deck & porch",
+        description: "Concrete embedment depth of cylindrical pier footings below grade.",
+      },
+      {
+        key: DECK_PARAM.deckingMaterial,
+        label: "Decking material",
+        classes: DECK_SLAB_AND_STAIR_CLASSES,
+        valueType: "choice",
+        choices: [...DECKING_MATERIALS],
+        group: "Deck & porch",
+        description: "Wood or composite decking (affects hidden clip vs screw counts and stair stringer screening default).",
+      },
+      {
+        key: DECK_PARAM.deckingBoardWidthMm,
+        label: "Decking board width",
+        classes: DECK_SLAB_AND_STAIR_CLASSES,
+        valueType: "quantity",
+        kind: "length",
+        unit: "mm",
+        group: "Deck & porch",
+        description: "Actual face width of one decking board (e.g. 5.5 in. / 139.7 mm for 5/4x6 or composite).",
+      },
+      {
+        key: DECK_PARAM.deckingGapMm,
+        label: "Decking board gap",
+        classes: DECK_SLAB_AND_STAIR_CLASSES,
+        valueType: "quantity",
+        kind: "length",
+        unit: "mm",
+        group: "Deck & porch",
+        description: "Clear drainage gap between adjacent decking boards.",
+      },
+      {
+        key: DECK_PARAM.deckingStockLengthMm,
+        label: "Decking stock length",
+        classes: DECK_SLAB_AND_STAIR_CLASSES,
+        valueType: "quantity",
+        kind: "length",
+        unit: "mm",
+        group: "Deck & porch",
+        description: "Purchased stick length for decking, picture-frame border, stair treads, and riser fascia boards.",
+      },
+      {
+        key: DECK_PARAM.deckingPictureFrame,
+        label: "Picture-frame border",
+        classes: DECK_SLAB_CLASSES,
+        valueType: "boolean",
+        group: "Deck & porch",
+        description: "Adds perimeter mitered border boards and double-joist ladder blocking along deck sides.",
+      },
+      {
+        key: DECK_PARAM.deckingAngleDeg,
+        label: "Decking angle",
+        classes: DECK_SLAB_CLASSES,
+        valueType: "quantity",
+        kind: "angle",
+        unit: "deg",
+        group: "Deck & porch",
+        description: "Field decking board orientation relative to the ledger/primary edge (0 deg perpendicular to joists, 45 deg diagonal).",
+      },
+      {
+        key: DECK_PARAM.deckWastePct,
+        label: "Deck waste allowance",
+        classes: ALL_DECK_CLASSES,
+        valueType: "quantity",
+        kind: "dimensionless",
+        unit: "%",
+        group: "Deck & porch",
+        description: "Percentage allowance applied to cut-stock stick counts and concrete volume for ordering.",
+      },
+      {
+        key: DECK_PARAM.ledgerFlashingSpecified,
+        label: "Ledger flashing specified",
+        classes: DECK_SLAB_CLASSES,
+        valueType: "boolean",
+        group: "Deck & porch",
+        description: "Confirms flashing and drainage membrane are specified at an attached deck ledger.",
+      },
+      {
+        key: DECK_PARAM.stairStringerSpacingMm,
+        label: "Stair stringer spacing (o.c.)",
+        classes: DECK_STAIR_CLASSES,
+        valueType: "quantity",
+        kind: "length",
+        unit: "mm",
+        group: "Deck & porch",
+        description: "On-center spacing of exterior stair stringers (e.g. 12 in. / 304.8 mm for composite, 16 in. / 406.4 mm for wood).",
+      },
+      {
+        key: DECK_PARAM.stairMaxTreadSpanMm,
+        label: "Stated max tread span",
+        classes: DECK_STAIR_CLASSES,
+        valueType: "quantity",
+        kind: "length",
+        unit: "mm",
+        group: "Deck & porch",
+        description: "Optional stated maximum stair tread span from manufacturer guidance; overrides screening default.",
+      },
+      {
+        key: DECK_PARAM.stairTreadBoardsPerStep,
+        label: "Tread boards per step",
+        classes: DECK_STAIR_CLASSES,
+        valueType: "quantity",
+        kind: "count",
+        unit: "ea",
+        group: "Deck & porch",
+        description: "Number of decking boards forming each stair tread (e.g. 2 for two 5.5 in. boards).",
+      },
+    ],
+  },
+];

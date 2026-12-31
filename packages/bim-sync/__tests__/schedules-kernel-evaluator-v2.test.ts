@@ -6,7 +6,7 @@
  * only `props.schedule`, so a builder-saved schedule reopened as "This view
  * has no schedule yet".
  */
-import { builtinRegistryBuilder, commandSchema, executeCommand, planCommit, withUpgradePolicy, type ModelState, type ScheduleDefinitionV2 } from "@permitzip/bim-kernel";
+import { asRevision, builtinRegistryBuilder, commandSchema, executeCommand, planCommit, withUpgradePolicy, type ModelState, type ScheduleDefinitionV2 } from "@permitzip/bim-kernel";
 import { scheduleV1ToV2 } from "@permitzip/bim-kernel/schedules";
 import { createDemoModel } from "@permitzip/bim-pack-mechanical/seed";
 import { kernelScheduleEvaluator } from "../src/schedules/kernel-evaluator";
@@ -20,6 +20,51 @@ function run(model: ModelState, command: unknown): ModelState {
 const TERMINALS = { category: "air_terminal" as const, columns: [{ field: "mark" }, { field: "cfm" }] };
 
 describe("kernelScheduleEvaluator on a v2 schedule view", () => {
+  it("restores rows and numeric parameter units when only the missing type arrives", () => {
+    const start = run(createDemoModel(), { type: "create_level", levelId: "lights", name: "Lights", elevationMm: 90_000 });
+    const placed = planCommit(start, [], {
+      idempotencyKey: "lamp", baseRevision: start.revision, actor: { id: "a", name: "A", kind: "agent" },
+      command: commandSchema.parse({
+        type: "place_part", partId: "lamp", typeId: "troffer", levelId: "lights", position: { x: 0, y: 0 }, offsetMm: 2500,
+        partType: {
+          familyName: "Troffer", typeName: "LED", category: "lighting_fixture", typeValues: {}, instanceParams: [],
+          typeParams: [{ name: "lamp_width", label: "Width", kind: "length", default: 600 }],
+          geometry: [{ kind: "box", center: [0, 0, 0], size: [600, 600, 100] }], connectors: [], symbol: [{ kind: "rect", center: [0, 0], size: [600, 600] }], tagFields: [],
+          source: { kind: "builtin", libraryVersion: "1.0.0" },
+        },
+      }),
+    }, () => "2026-12-09T00:00:00.000Z");
+    if (!placed.ok) throw new Error(placed.error.message);
+    const { troffer, ...elements } = placed.model.elements;
+    if (troffer?.kind !== "part_type") throw new Error("Missing lamp type");
+    const softDeleted = { ...troffer, deleted: true };
+    const modes = [
+      { mode: "hard", elements, removedIds: [troffer.id], changed: [troffer] },
+      { mode: "soft", elements: { ...elements, [troffer.id]: softDeleted }, removedIds: [] as typeof troffer.id[], changed: [troffer] },
+    ] as const;
+    for (const { elements: startElements, changed } of modes) {
+      const partial = { ...placed.model, elements: startElements };
+      const revision = asRevision(partial.revision + 1);
+      const restored = { ...placed.model, revision };
+      const change = { ...placed.changeset, revision, baseRevision: partial.revision, elements: [...changed] };
+      for (const field of ["mark", "lamp_width"]) {
+        const definition = scheduleV1ToV2({ category: "lighting_fixture", columns: [{ field }] });
+        const opened = kernelScheduleEvaluator().open(partial, { definition: { ...definition } });
+        if (!opened.ok) throw new Error(opened.message);
+        const { instance } = opened;
+        expect(instance.rows().rowKeys).toEqual([]);
+        const result = instance.apply(restored, [change]);
+        expect(instance.rows().rowKeys).toEqual(["lamp"]);
+        if (field === "mark") {
+          expect(result.kind).toBe("patch");
+        } else {
+          expect(result.kind).toBe("reset");
+          expect(instance.rows().values.get(field)?.values[0]).toBeCloseTo(0.6);
+        }
+      }
+    }
+  });
+
   it("opens props.scheduleV2 with the v2 definition's own columns", () => {
     const v2: ScheduleDefinitionV2 = { ...scheduleV1ToV2(TERMINALS), name: "Terminals by type", columns: [{ id: "type", kind: "field", path: "type" }, { id: "cfm", kind: "field", path: "cfm" }] };
     const m = run(createDemoModel(), { type: "create_view", viewId: "sched-v2", name: "Terminals (v2)", viewType: "schedule", props: { scheduleV2: v2 } });

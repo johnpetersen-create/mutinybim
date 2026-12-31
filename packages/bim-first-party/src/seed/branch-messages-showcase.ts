@@ -33,6 +33,10 @@ export function branchMessagesShowcaseCommands(): readonly Command[] {
         paragraph("4. Read the summary on the branch that asked. The reply is waiting there. Its revision has not changed, and its open previews still apply."),
         paragraph("5. Answer the question on its own branch to close it. Neither branch lists it after that."),
         paragraph("6. Every read uses the reader's own access. A branch they can't open is never read. Asking and replying need the same approval as any edit."),
+        paragraph(""),
+        paragraph("CHECK THE SUPPORT ASSUMPTION BEFORE SAVING", true),
+        paragraph('Run branch-coordination on "Unified construction set". Compare the CRAH-1 cooling loop with "GC busway coordination", even after acknowledging notices.'),
+        paragraph("If a watched value changes after preview, the edit stays unsaved. Review the old and new values and preview the edit again."),
       ],
     },
   ];

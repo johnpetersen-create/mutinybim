@@ -33,8 +33,7 @@ export function boundaryQuantities(elements: Elements, space: Space): Record<str
   for (const f of boundaryFactsIn(elements, space)) {
     if (f.virtual) continue;
     const lengthM = f.lengthMm / 1000;
-    const openings = f.openings.reduce((s, o) => s + o.areaM2, 0);
-    const net = Math.max(0, lengthM * (f.heightMm / 1000) - openings);
+    const net = Math.max(0, lengthM * (f.heightMm / 1000) - f.cutAreaM2);
     if (f.otherSide.kind === "outside") {
       add(K.exteriorLength, lengthM);
       add(K.exteriorWallArea, net);

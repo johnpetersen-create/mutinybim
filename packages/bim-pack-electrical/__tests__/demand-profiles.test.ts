@@ -448,7 +448,7 @@ describe("a demand profile saved in the project", () => {
     expect(fieldText(b.head.elements, "h1", "rules", { rules: entry.name })).toContain("whole count");
     expect(form.footer).toContain("Connected loads only");
     // Keep the physical totals, never imply a rejected profile sized a feeder.
-    expect(form.totals).toEqual(schedule(b, "").totals.filter((row) => row.label !== "TOTAL DEMAND LOAD" && row.label !== "AVAILABLE CAPACITY"));
+    expect(form.totals).toEqual(schedule(b, "").totals.filter((row) => row.label !== "TOTAL DEMAND LOAD" && row.label !== "CAPACITY LIMIT"));
     expect(form.summary).toBeNull();
     save(b, { ...entry, facts: { floor_area: 100, laundry_circuits: 1 } });
     const defaultOnly = schedule(b, entry.name);
@@ -639,7 +639,7 @@ describe("a panel that names its own demand profile", () => {
     const form = schedule(b);
     expect(form.footer).toContain("Inventory only");
     expect(form.totals.map(t => t.label)).toContain("INVENTORY SUBTOTAL");
-    expect(form.totals.map(t => t.label)).not.toContain("AVAILABLE CAPACITY");
+    expect(form.totals.map(t => t.label)).not.toContain("CAPACITY LIMIT");
     expect(read(b, "electrical.check", { nec_edition: "2023" })).toMatchObject({ items: expect.arrayContaining([expect.objectContaining({ says: expect.stringContaining("Inventory only") })]) });
     set(b, { "electrical.demand_profile": null, "electrical.demand_profile_reason": null });
     expect(read(b, "electrical.feeder_proposal", args)).toHaveProperty("entry");
@@ -759,7 +759,7 @@ describe("a panel that names its own demand profile", () => {
     const downstream = electricalNodeDisplayReport(b.head, "h1", "nec-2023");
     expect(downstream.refused).toContain("Upstream MDP");
     expect(downstream.report?.connectedVa).toBe(ordinary.report?.connectedVa);
-    expect(schedule(b).totals.some((row) => row.label === "AVAILABLE CAPACITY")).toBe(false);
+    expect(schedule(b).totals.some((row) => row.label === "CAPACITY LIMIT")).toBe(false);
     expect(read(b, "electrical.feeder_proposal", { panel: "H1", nec_edition: "2023" })).toMatchObject({ refused: expect.stringContaining("missing.base") });
   });
 
@@ -902,7 +902,7 @@ describe("a panel that names its own demand profile", () => {
     expect(loads.capacity.limitedBy?.amps).toBeCloseTo(h1.report!.capacity.limitedBy!.amps, 6);
     const totals = schedule(b).totals;
     expect(totals.find((row) => row.label === "TOTAL DEMAND LOAD")!.value).toContain(`${(h1.report!.demand.demandVa / 1000).toFixed(2)} kVA`);
-    expect(totals.find((row) => row.label === "AVAILABLE CAPACITY")!.value).toContain(h1.report!.capacity.limitedBy!.description);
+    expect(totals.find((row) => row.label === "CAPACITY LIMIT")!.value).toContain(h1.report!.capacity.limitedBy!.description);
   });
 
   it("is the panel's alone: the board upstream keeps its own rules", () => {
@@ -1325,7 +1325,7 @@ describe("load evidence in printed demand schedules", () => {
     expect(fieldText(b.head.elements, "h1", "capacity_a", { rules: "nec-2023" })).toBe("");
     const labels = form().totals.map(t => t.label);
     expect(labels).toContain("TOTAL DEMAND LOAD");
-    expect(labels).not.toContain("AVAILABLE CAPACITY");
+    expect(labels).not.toContain("CAPACITY LIMIT");
     b.ok({ type: "set_parameters", id: "unknown", scope: "instance", values: { load_va: 0 } });
     expect(sibling().capacity).toEqual(before.capacity);
   });
@@ -1379,16 +1379,21 @@ describe("load evidence in printed demand schedules", () => {
     b.place("unknown", "receptacle", { voltage: 120 });
     b.ok({ type: "create_service_link", linkId: "c-extra", sourceId: "l1", positions: [17], members: [{ elementId: "unknown" }] });
     expect(form("panel", "l1").grid.rows[8]).toContain("?");
-    for (const schedule of [form("panel", "l1"), form("switchboard", "mdp")]) {
-      expect(schedule.grid.rows.flat()).toContain("?");
+    // The transformer still contributes its recorded load to MDP's subtotal.
+    const board = form("switchboard", "mdp");
+    expect(board.grid.rows.find(row => row.includes("T1"))).toContain("12.24+?");
+    expect(board.grid.rows.find(row => row.includes("H1"))).toContain("60.50");
+    expect(board.totals.find(row => row.label === "RECORDED LOAD ONLY")?.value).toContain("72.74 kVA");
+    for (const schedule of [form("panel", "l1"), board]) {
       expect(schedule.footer).toContain("INCOMPLETE LOADS");
       const labels = schedule.totals.map((t) => t.label);
       expect(labels).toContain("RECORDED LOAD ONLY");
       expect(labels).not.toContain("TOTAL DEMAND LOAD");
-      expect(labels).not.toContain("AVAILABLE CAPACITY");
+      expect(labels).not.toContain("CAPACITY LIMIT");
     }
     b.ok({ type: "set_parameters", id: "unknown", scope: "instance", values: { load_va: 0 } });
     expect(form("panel", "l1").grid.rows[8]).toContain("0.00");
+    expect(form("switchboard", "mdp").grid.rows.find(row => row.includes("T1"))).toContain("12.24");
     for (const schedule of [form("panel", "l1"), form("switchboard", "mdp")]) {
       expect(schedule.footer).not.toContain("INCOMPLETE LOADS");
       expect(schedule.totals.map((t) => t.label)).toContain("TOTAL DEMAND LOAD");

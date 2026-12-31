@@ -2,15 +2,21 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { branchModelId, compareModelSnapshots, type BimElement, type ModelState, type PartInstance } from '@permitzip/bim-kernel'
 import { AgentProposalQueueDrawer, type AgentProposalQueueDrawerProps, type QueuedAgentProposal } from './AgentProposalQueue'
 import { Button } from '@permitzip/bim-ui'
-import type { PublishedModelReview } from './published-comparison'
+import type { ModelComparisonReview } from './published-comparison'
 
 /** All context and referenced catalogs come from this connected authorized model.
  * Only selected fields change. Never hydrate a seller's private branch here. */
-export function publishedProposal(model: ModelState, review: PublishedModelReview): QueuedAgentProposal | null {
+export function publishedProposal(model: ModelState, review: ModelComparisonReview): QueuedAgentProposal | null {
   const expected = review.branchId ? branchModelId(review.modelId, review.branchId) : review.modelId
   if (model.modelId !== expected || model.revision !== review.revision) return null
   const before: Record<string, BimElement | null> = {}, after: Record<string, BimElement | null> = {}
-  for (const change of review.comparison.changes) {
+  if ('native' in review.comparison) {
+    for (const change of review.comparison.changes) {
+      if (change.after.id !== change.id) return null
+      before[change.id] = model.elements[change.id] ?? null
+      after[change.id] = change.after
+    }
+  } else for (const change of review.comparison.changes) {
     const current = model.elements[change.id]
     const part = change.after
     const type = model.elements[part.typeId], level = model.elements[part.levelId]
@@ -30,8 +36,8 @@ export function publishedProposal(model: ModelState, review: PublishedModelRevie
   const labels = new Map(review.comparison.changes.map(change => [change.id, change.label]))
   const rows = (items: typeof diff.added) => items.map(item => ({ ...item, label: labels.get(item.id) ?? item.label }))
   return {
-    id: 'published-comparison', title: review.comparison.title, summary: review.comparison.summary,
-    agent: review.publicationPreview ? 'Publication preview' : 'Published review', modelId: review.modelId, baseRevision: review.revision, currentRevision: review.revision,
+    id: 'native' in review.comparison ? 'native-reconciliation' : 'published-comparison', title: review.comparison.title, summary: review.comparison.summary,
+    agent: 'native' in review.comparison ? 'Reconciliation' : review.publicationPreview ? 'Publication preview' : 'Published review', modelId: review.modelId, baseRevision: review.revision, currentRevision: review.revision,
     stale: false, createdAt: '', status: 'pending', stepCount: 0,
     diff: { ...diff, added: rows(diff.added), modified: rows(diff.modified), removed: rows(diff.removed) },
     beforeElements: before, afterElements: after,
@@ -39,7 +45,7 @@ export function publishedProposal(model: ModelState, review: PublishedModelRevie
 }
 
 type Props = Omit<AgentProposalQueueDrawerProps, 'queue' | 'readOnly' | 'rationales' | 'open' | 'onOpenChange'> & {
-  readonly review: PublishedModelReview
+  readonly review: ModelComparisonReview
   readonly connected: boolean
   readonly branchId: string | null
   readonly onClose: () => void
@@ -54,7 +60,7 @@ export function PublishedModelReviewPanel({ review, connected, branchId, onClose
   const queue = useMemo(() => ({ available: !!proposal, proposals: proposal ? [proposal] : [], pendingCount: proposal ? 1 : 0,
     loading: false, error: null, refresh: async () => {}, isCurrent: () => true }), [proposal])
   const { onShowInModel } = props
-  const opened = useRef<PublishedModelReview | null>(null)
+  const opened = useRef<ModelComparisonReview | null>(null)
   useEffect(() => {
     if (!proposal || opened.current === review) return
     opened.current = review

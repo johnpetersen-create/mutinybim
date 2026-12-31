@@ -1,5 +1,6 @@
 /**
  * @jest-environment node
+ * @mutinybim-bare-kernel
  *
  * `mutiny conformance --profile protocol` (#2269): scripted WebSocket peer
  * checking handshake, feature negotiation, tolerant extra-field reads,
@@ -12,7 +13,7 @@ import { readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import path from "node:path";
 import type { Duplex } from "node:stream";
-import { starterModel } from "@permitzip/bim-mcp/local";
+import { starterModel } from "@permitzip/bim-kernel";
 import { PROTOCOL_FEATURES, PROTOCOL_VERSION, serverProtocol } from "@permitzip/bim-sync";
 import { runMutiny, type MutinyIo } from "../src/cli";
 import {
@@ -190,6 +191,14 @@ describe("conformance: the protocol profile", () => {
       skipped: 0,
     });
     expect(report.results).toEqual(PROTOCOL_CONFORMANCE_CHECKS.map((id) => ({ id, status: "passed" })));
+  });
+
+  it("probes the bare sync server without loading other profiles or a host", async () => {
+    const result = await mutiny("conformance", "--profile", "protocol", "--json");
+    expect(result.code).toBe(0);
+    const loaded = Object.keys(require.cache).map((file) => file.split(path.sep).join("/"));
+    expect(loaded.some((file) => file.includes("/bim-sync/src/"))).toBe(true);
+    expect(loaded.filter((file) => /\/bim-(?:mcp|first-party|script|ifc|pack-[^/]+)\/src\//.test(file))).toEqual([]);
   });
 
   it("passes via the real CLI subprocess with --json and exits 0", () => {

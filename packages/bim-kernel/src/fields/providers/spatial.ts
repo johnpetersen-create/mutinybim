@@ -2,6 +2,7 @@ import { PARAM_UNIT_BINDINGS } from "@permitzip/bim-units";
 import { PRODUCT_SELECTION_STATES, productValues } from "../../qto/product-values";
 import { activePackSet } from "../../packs/scope";
 import { packSetReadsRecorded, type PackSet } from "../../packs/set";
+import { livePartType } from "../../parts";
 import { measureElement } from "../../qto/measure";
 import { runSegmentProduct, systemRunLength } from "../../qto/run-bill-of-materials";
 import { SPOOL_VALUE_KEY, isSpoolDomain, spoolOfSegment } from "../../qto/spools";
@@ -149,8 +150,8 @@ export const markOf = (el: BimElement): string | null => {
 
 export function typeNameOf(elements: Elements, el: BimElement, units?: "imperial" | "metric"): string | null {
   if (el.kind === "part") {
-    const t = elements[el.typeId];
-    return t?.kind === "part_type" ? textOrNull(partDisplayName(t.definition, units)) : null;
+    const t = livePartType(elements, el);
+    return t ? textOrNull(partDisplayName(t.definition, units)) : null;
   }
   if (el.kind === "wall") return textOrNull(el.wallType);
   if (el.kind === "beam") return textOrNull(el.sectionName);
@@ -167,14 +168,14 @@ export function typeNameOf(elements: Elements, el: BimElement, units?: "imperial
 
 function typeMarkOf(elements: Elements, el: BimElement): string | null {
   if (el.kind !== "part") return null;
-  const t = elements[el.typeId];
-  return t?.kind === "part_type" ? textOrNull(t.definition.typeMark) : null;
+  const t = livePartType(elements, el);
+  return t ? textOrNull(t.definition.typeMark) : null;
 }
 
 export function familyOf(elements: Elements, el: BimElement): string | null {
   if (el.kind === "part") {
-    const t = elements[el.typeId];
-    return t?.kind === "part_type" ? textOrNull(t.definition.familyName) : null;
+    const t = livePartType(elements, el);
+    return t ? textOrNull(t.definition.familyName) : null;
   }
   if (el.kind === "run_segment") return el.domain === "pipe" ? "Pipe" : textOrNull(el.domain.charAt(0).toUpperCase() + el.domain.slice(1));
   if (el.kind === "riser_segment") return "Riser";
@@ -224,9 +225,9 @@ function baseFields(registry: Registry, roots: readonly ClassId[]): ProviderFiel
         description: "The model group’s stable ID. Renaming the group keeps schedule filters intact.",
         read: read((elements, el) => isOrganized(el) ? groupIdOf(organizationOf({ elements, connections: [] }), el) : null),
       },
-      { path: "type_mark", label: "Type Mark", classes, valueType: "text", writer: locked("Edit the part type to change its Type Mark."), deps: { elementKinds: ["part_type"] }, group: "Identity", read: read(typeMarkOf) },
-      { path: "type_name", label: "Type", classes, valueType: "text", writer: locked("Change its type to change this."), deps: { elementKinds: ["part_type"] }, group: "Identity", read: (el, ctx) => typeNameOf(ctx.elements, el, ctx.unitSystem) },
-      { path: "family", label: "Family", classes, valueType: "text", writer: locked("Change its type to change this."), deps: { elementKinds: ["part_type"] }, group: "Identity", read: read(familyOf) },
+      { path: "type_mark", label: "Type Mark", classes, valueType: "text", writer: locked("Edit the part type to change its Type Mark."), deps: { trackedKinds: ["part_type"] }, group: "Identity", read: read(typeMarkOf) },
+      { path: "type_name", label: "Type", classes, valueType: "text", writer: locked("Change its type to change this."), deps: { trackedKinds: ["part_type"] }, group: "Identity", read: (el, ctx) => typeNameOf(ctx.elements, el, ctx.unitSystem) },
+      { path: "family", label: "Family", classes, valueType: "text", writer: locked("Change its type to change this."), deps: { trackedKinds: ["part_type"] }, group: "Identity", read: read(familyOf) },
       {
         path: "level_id",
         label: "Level ID",

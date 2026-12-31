@@ -170,7 +170,7 @@ export function showcaseSheetScripting(): readonly Command[] {
         { runs: [{ text: "This note: drafting.note on the sheet, at its top-left corner (238, 150)." }] },
         { runs: [{ text: "Try the sheet-layout-edits example." }] },
         { runs: [{ text: "Match this set with documents.titleBlocksInUse (sheet-matching-set)." }] },
-        { runs: [{ text: "Try model-access to create or share. Print G-061 on Main. Use showcase-release for company covers, publish or withdraw." }] },
+        { runs: [{ text: "Try model-access. Print G-061 on Main. Stage a PNG with host.cover-upload. Use showcase-release to publish or withdraw. Set cover approvals on Connect." }] },
       ],
     },
   ];

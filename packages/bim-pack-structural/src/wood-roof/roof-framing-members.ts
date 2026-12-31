@@ -553,7 +553,11 @@ export function frameRoof(input: RoofFramingInput): RoofFramingResult {
       }
       if (span && span[1] - span[0] >= MIN_SEAT_MM) out.push({ support: pu.id, s0: span[0], seat: span[1] - span[0], heel: Math.max(0, pu.z - (planeZ(top, add(a, mul(dir, span[0]))) - drop)), centre: (span[0] + span[1]) / 2 });
     }
-    return out.sort((x, y) => x.s0 - y.s0);
+    // At a corner, two full-width seats can start at the same station.
+    // The member endpoints are drawn to 0.1 mm. Smaller differences from
+    // their projection must not move a whole reaction to the other wall.
+    // Keep the listed order at a tie, without rounding any bearing checks.
+    return out.sort((x, y) => r1(x.s0) - r1(y.s0));
   };
 
   /** The top of a member across the slope: the roof's own plane, or in steel a level top under that plane's low side. */

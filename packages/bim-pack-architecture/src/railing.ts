@@ -513,6 +513,7 @@ export const RAILING_KIND_ROW: ElementKindItem = {
   validateValues: (el, incoming) => creationOnlyValueRefusal(el, incoming, "railing"),
   create: {
     placements: ["line", "polyline"],
+    placeValues: [RAILING_PATH_KEY],
     make(input, elements) {
       const placement = input.placement;
       if (placement.kind !== "line" && placement.kind !== "polyline") return { refused: "A railing is drawn along a path: click its start, then each corner" };

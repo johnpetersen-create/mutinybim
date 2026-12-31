@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { isRefrigerantLine } from "../services/rows";
 import { clearanceBounds, intakeOf, isNonStandingHosting, mountBox, mountedConnectors, partBaseMm, partClearances, partHosting, resolveConnectors, resolveGeometry, type BimElement, type ClearanceFace, type ModelState, type PartInstance, type PartTypeDefinition, type PartTypeElement, type PlacedClearance, type ResolvedConnector } from "@permitzip/bim-kernel";
 import { clip, elementTypeReadIssue, feet, mountingOf, type RuleDef } from "@permitzip/bim-lint";
 import { isHydronicSystemKind } from "../connections/couplings";
@@ -47,12 +48,12 @@ function opensOutdoors(part: PartInstance, c: ResolvedConnector): Answer {
 function rejectsHeat(def: PartTypeDefinition, connectors: readonly ResolvedConnector[], openIntake: boolean): Answer {
   const pipes = connectors.filter((c) => c.domain === "pipe");
   const ducts = connectors.filter((c) => c.domain === "duct");
-  const lines = pipes.filter((c) => c.systemKind === "refrigerant");
+  const lines = pipes.filter((c) => isRefrigerantLine(c.systemKind));
   const condenser = def.sections?.find((s) => s.role === "condenser");
   if (condenser) {
     if (condenser.params?.medium === "air") return "yes";
     // Chilled water leaves the evaporator. Any other loop may cool the condenser.
-    return pipes.every((c) => NO_HEAT_PIPES.has(c.systemKind) || c.systemKind === "refrigerant" || c.systemKind.startsWith("chilled_water_")) ? "yes" : "unknown";
+    return pipes.every((c) => NO_HEAT_PIPES.has(c.systemKind) || isRefrigerantLine(c.systemKind) || c.systemKind.startsWith("chilled_water_")) ? "yes" : "unknown";
   }
   if (lines.length > 0) {
     if (ducts.length > 0) return "no";

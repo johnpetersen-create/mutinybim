@@ -24,7 +24,7 @@ import { hasOpeningCut, openingHolesOverlap, openingHoleSpan, openingsCombine } 
 import { translatedFlatLine, translatedPlacement } from "./placement/line-face";
 import { partsStandingOnSlabs, refuseStrandedBodies, translatedSlab } from "./placement/slab-move";
 import type { SurfaceCoverageConfirmation } from "./placement/surface-coverage-types";
-import { draftElements, elementValues, elementsOfKind } from "./store";
+import { draftElements, elementValues, elementsOfKind, isLiveElement } from "./store";
 import type { PlannedPlacement } from "./placement/types";
 import { plannedForSpaces, plannedRoomGone, withPlannedSpace } from "./placement/planned-index";
 import { isAttached, type PlacementAnchor } from "./placement/anchor";
@@ -326,7 +326,7 @@ export interface CommandContext {
    */
   readonly mergeLanding?: MergeLanding;
   /** `import_elements` only: one chunk of a linked model's converted records, from the model server's own conversion (import/apply.ts). */
-  readonly importLanding?: { readonly records: readonly BimElement[] };
+  readonly importLanding?: { readonly records: readonly BimElement[] } | { readonly records?: never; readonly reconciliation: Pick<MergeLanding, "writes" | "add">; readonly revision: number };
   /** The files the deciding server has put beside the model for this edit, by digest (`part-model/brought-files.ts`). A client can't send them. */
   readonly storedFiles?: ReadonlyMap<string, StoredFileInfo>;
   /** Exact determination input read by the host after its human publication approval. */
@@ -1407,6 +1407,7 @@ function compatibleParamDef(def: ParamDef, value: ParamValue): boolean {
 function peerTypeParamDef(elements: ModelState["elements"], category: string, name: string, value: ParamValue): ParamDef | null {
   let fallback: ParamDef | null = null;
   for (const pt of elementsOfKind(elements, "part_type")) {
+    if (!isLiveElement(pt)) continue;
     const found = pt.definition.typeParams.find((p) => p.name === name);
     if (!found || !compatibleParamDef(found, value)) continue;
     const copy: ParamDef = {
@@ -1447,6 +1448,8 @@ function setParameters(model: ModelState, command: Extract<PartCommand, { type: 
     if (command.mark !== undefined) refuse("invalid_value", "Mark belongs to each part, not its type; change it on the part");
     if (command.mount !== undefined || command.intakes !== undefined || command.connectorDispositions !== undefined) refuse("invalid_value", "Mount, hoods and connector dispositions are set on each part, not its type; change them with scope instance");
     const type = el.kind === "part" ? requireKind(reader.get(el.typeId), "part_type") : requireKind(el, "part_type");
+    const typeId = type.id;
+    if (!isLiveElement(type)) refuse("element_not_found", `${typeId} is deleted. Restore this part type or assign another type before editing.`, [typeId]);
     const changes: Record<string, ParamValue | null> = { ...rawValues };
     for (const [k, ops] of Object.entries(textReplace)) {
       const paramDef = type.definition.typeParams.find((p) => p.name === k);
@@ -1485,6 +1488,8 @@ function setParameters(model: ModelState, command: Extract<PartCommand, { type: 
   switch (el.kind) {
     case "part": {
       const type = requireKind(reader.get(el.typeId), "part_type");
+      const typeId = type.id;
+      if (!isLiveElement(type)) refuse("element_not_found", `${el.mark || el.id}'s part type ${typeId} is deleted. Restore it or assign another type before editing.`, [el.id, typeId]);
       const changes: Record<string, ParamValue | null> = { ...rawValues };
       for (const [k, ops] of Object.entries(textReplace)) {
         const paramDef = type.definition.instanceParams.find((p) => p.name === k);

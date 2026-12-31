@@ -1,5 +1,5 @@
 import { RISER_DEFAULT_WIDTH_AXIS } from "../routing/fittings/geometry";
-import { dir3, dot3, sub3 } from "../routing/geometry";
+import { dir3, dot3, isPlumbLeg, sub3 } from "../routing/geometry";
 import { hasSides, levelWidthAxis, onItsSide } from "../routing/orientation";
 import { sameSize } from "../routing/rules";
 import type { RunPoint, RunSegment, RunSize } from "../routing/types";
@@ -22,7 +22,7 @@ export function uprightWidthAxis(sweep: StraightSweep, size: RunSize): RunPoint 
   const { across } = sweep;
   if (!across || Math.hypot(across.x, across.y) < 0.5) return "which way its section is turned couldn't be read from its shape";
   const axis = dir3({ x: across.x, y: across.y, z: 0 });
-  if (!hasSides(size) && Math.min(Math.abs(axis.x), Math.abs(axis.y)) < 1e-3) return null;
+  if (!hasSides(size) && isPlumbLeg(sub3(sweep.end, sweep.start)) && Math.min(Math.abs(axis.x), Math.abs(axis.y)) < 1e-3) return null;
   // One way round for the same line, so the same run always reads the same.
   return axis.y < 0 ? { x: -axis.x + 0, y: -axis.y, z: 0 } : axis;
 }

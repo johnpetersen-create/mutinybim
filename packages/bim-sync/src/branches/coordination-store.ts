@@ -8,6 +8,7 @@
  * hosts (`InMemoryCoordinationStore`) and hosted Postgres (`PgCoordinationStore`).
  */
 import {
+  canonicalJson,
   coordinationOwnerKey,
   coordinationOwnerLabel,
   detectCoordinationImpacts,
@@ -273,8 +274,12 @@ export function applyRecordDependency(
 
   let saved: CoordinationDependency;
   if (existing) {
+    // Accepted values belong to the item and fields they were read from.
+    const { baseline: kept, ...rest } = existing;
+    const watched = (t: CoordinationDependency["target"]) => canonicalJson([t.elementId, t.fields ?? []]);
     saved = {
-      ...existing,
+      ...rest,
+      ...(kept && watched(existing.target) === watched(input.target) ? { baseline: kept } : {}),
       owner: input.owner,
       ...(input.assignmentId !== undefined ? { assignmentId: input.assignmentId } : {}),
       target: input.target,
@@ -298,7 +303,7 @@ export function applyRecordDependency(
       target: input.target,
       ...(input.dependentElementIds && input.dependentElementIds.length > 0 ? { dependentElementIds: [...new Set(input.dependentElementIds)] } : {}),
       assumption: input.assumption,
-      ...(input.baseline && Object.keys(input.baseline).length > 0 ? { baseline: input.baseline } : {}),
+      ...(input.baseline !== undefined ? { baseline: input.baseline } : {}),
       status: "active",
       createdAt: now,
       updatedAt: now,
@@ -479,8 +484,9 @@ export function applyRecordModelCommit(
     return notice;
   });
   const staleSet = new Set(detected.staleDependencyIds);
+  // `updatedAt` stays the owner's own: moving it would tell a reader that a branch they can't see changed.
   const dependencies = staleSet.size > 0
-    ? record.dependencies.map((d) => (staleSet.has(d.id) && d.status === "active" ? { ...d, status: "stale" as const, updatedAt: now } : d))
+    ? record.dependencies.map((d) => (staleSet.has(d.id) && d.status === "active" ? { ...d, status: "stale" as const } : d))
     : record.dependencies;
   const combinedNotices = [...record.notices, ...createdNotices];
   const trimmedNotices = combinedNotices.length > MAX_COORDINATION_NOTICES ? combinedNotices.slice(-MAX_COORDINATION_NOTICES) : combinedNotices;

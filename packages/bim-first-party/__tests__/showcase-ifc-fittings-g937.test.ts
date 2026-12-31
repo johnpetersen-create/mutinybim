@@ -4,12 +4,14 @@
  * Showcase G-937: duct fittings from an IFC file that leaves their kind unsaid. A 25 mm plate on the supply trunk's
  * end and a disc on a round duct's end come in as caps, each original duct length retained; a takeoff out of
  * the trunk's side above its centre line and one out of its top off it come in as taps set that far across the face.
- * A drain at exactly 1/4 in. per ft comes in too.
+ * An elbow whose surface isn't read comes in because the arc its section is swept along runs from one of its openings to
+ * the other.
+ * A drain at exactly 1/4 in. per ft comes in too, and one at 1/16 as the file draws it.
  * Shown only on G-937, far east and clear of every other sheet.
  */
 import { segmentRings, sheetProof, slopeAssessment, validateModel, type ModelState, type RunFitting, type RunSegment } from "@permitzip/bim-kernel";
 import { createShowcaseDemoModel } from "../src/seed";
-import { IFC_FITTINGS_DRAIN_ID, IFC_FITTINGS_DRAIN_SYSTEM_ID, IFC_FITTINGS_IDS, IFC_FITTINGS_ORIGIN, IFC_FITTINGS_ROUND_ID, IFC_FITTINGS_SHOWCASE_GROUP, IFC_FITTINGS_SHOWCASE_SHEET, IFC_FITTINGS_TRUNK_ID, IFC_FITTINGS_UPRIGHT_ID, IFC_FITTINGS_UPRIGHT_TURNED_ID, ifcFittingsSource } from "../src/seed/showcase-ifc-fittings";
+import { IFC_FITTINGS_DRAIN_ID, IFC_FITTINGS_DRAIN_SYSTEM_ID, IFC_FITTINGS_ELBOW_ID, IFC_FITTINGS_FLAT_DRAIN_ID, IFC_FITTINGS_IDS, IFC_FITTINGS_ORIGIN, IFC_FITTINGS_ROUND_ID, IFC_FITTINGS_SHOWCASE_GROUP, IFC_FITTINGS_SHOWCASE_SHEET, IFC_FITTINGS_TRUNK_ID, IFC_FITTINGS_UPRIGHT_ID, IFC_FITTINGS_UPRIGHT_TURNED_ID, ifcFittingsSource } from "../src/seed/showcase-ifc-fittings";
 
 const model: ModelState = createShowcaseDemoModel("showcase-g937");
 const demoIds = new Set(IFC_FITTINGS_IDS);
@@ -34,6 +36,14 @@ it("lands the round duct at its joint, level though the file draws it rising 0.0
   expect(fitting(round?.links.end?.elementId)).toMatchObject({ fittingType: "cap", position: { x: X0 + 6020, y: Y0 - 3000, z: 3150 } });
 });
 
+it("lands the elbow at its ducts' corner, with both drawn on to it", () => {
+  const corner = { x: X0 + 2000, y: Y0 + 1200, z: 3150 };
+  const elbow = fitting(IFC_FITTINGS_ELBOW_ID);
+  expect(elbow).toMatchObject({ fittingType: "elbow", position: corner });
+  const ducts = elbow?.ports.map((p) => (p.link ? model.elements[p.link.elementId] : undefined)) as RunSegment[];
+  expect(ducts.map((d) => [d.start, d.end])).toEqual([[{ x: X0 + 800, y: Y0 + 1200, z: 3150 }, corner], [corner, { x: X0 + 2000, y: Y0 + 2850, z: 3150 }]]);
+});
+
 it.each([[IFC_FITTINGS_UPRIGHT_ID, 0], [IFC_FITTINGS_UPRIGHT_TURNED_ID, 30]])("draws the upright duct %s with its 600 side turned %d° from east-west, as the file has it", (riserId, deg) => {
   const riser = model.elements[riserId] as RunSegment;
   const { a, b } = segmentRings(model.elements, riser).start;
@@ -51,6 +61,14 @@ it("lands the drain at exactly its least slope, its end heights on the grid a dr
   const along = read!.geometry.extrusions[0]!.along;
   expect(-along.z / along.x).toBeCloseTo(1 / 48, 12);
   expect(slopeAssessment(drain, 0.25)).not.toBe("below");
+});
+
+it("lands the flat drain as drawn, with its slope at import", () => {
+  const flat = model.elements[IFC_FITTINGS_FLAT_DRAIN_ID] as RunSegment;
+  expect(flat).toMatchObject({ kind: "run_segment", systemId: IFC_FITTINGS_DRAIN_SYSTEM_ID, start: { x: X0 + 1200, y: Y0 - 2200, z: 2900 } });
+  expect(flat.start.z - flat.end.z).toBeCloseTo(4800.07 / 192, 5);
+  expect(flat.provenance?.ifcSlopeAtImport).toBeCloseTo(1 / 16, 6);
+  expect((model.elements[IFC_FITTINGS_DRAIN_ID] as RunSegment).provenance?.ifcSlopeAtImport).toBeUndefined();
 });
 
 it("puts G-937 in the sheet list once, with its plans and elevation showing only the demo", () => {

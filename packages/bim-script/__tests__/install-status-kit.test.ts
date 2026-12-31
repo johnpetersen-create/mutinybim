@@ -10,7 +10,7 @@
 import { DEFAULT_SETTINGS, gatedRecordFeatures, type BimElement, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { wallRecord } from "../../bim-kernel/__tests__/q7-fixtures";
 import { PROTOCOL_FEATURES } from "@permitzip/bim-sync";
-import { building, cost, defineScript, documents, kitDeclarations, runScript, schedule, searchReference, sliceModel, units, type EarnedValueReport, type InstallProgress, type InstallStatusFilter, type InstallStatusRead, type ViewInstallStatusFilter } from "../src";
+import { building, cost, defineScript, documents, kitDeclarations, runScript, schedule, searchReference, sliceModel, units, type ChecklistTemplate, type EarnedValueReport, type InstallProgress, type InstallStatusFilter, type InstallStatusRead, type SetInstallStatusFromChecklistResult, type ViewInstallStatusFilter } from "../src";
 
 const FEATURES = [...new Set([...Object.values(PROTOCOL_FEATURES), ...gatedRecordFeatures()])];
 
@@ -204,5 +204,139 @@ describe("installed status in the kit (#2291)", () => {
     await expect(run((ctx) => {
       cost.earnedValue(ctx, "gc-kit-ev", "gc-1", { on: "2027-01-31" });
     }, { levels: true, kinds: ["wall", "construction_stage"] })).rejects.toThrow(/reads: \{ all: true \}/);
+  });
+
+  it("advances only fully-passed elements with schedule.setInstallStatusFromChecklist, supports dryRun and targetStatus, and reads back through progress", async () => {
+    const template: ChecklistTemplate = {
+      name: "East wall QC",
+      filter: { classes: ["arch.wall"], stages: ["East"] },
+      items: ["Plumb", "Fastened", "Tagged"],
+    };
+
+    // 1. Dry-run audit emits zero set_install_status commands after initial setup.
+    let dryReport: SetInstallStatusFromChecklistResult | undefined;
+    let liveReport: SetInstallStatusFromChecklistResult | undefined;
+    let installRead: InstallStatusRead | undefined;
+    let progressAfter: InstallProgress | undefined;
+    const out = await run((ctx) => {
+      const { east } = walls(ctx);
+      schedule.setInstallStatus(ctx, [east[0]!, east[1]!], { status: "installed", on: "2027-01-10", by: "Framing crew" });
+      const list = documents.checklist(ctx, template);
+
+      const results = [
+        // east[0]: all 3 checks pass -> eligible for inspected
+        { elementId: east[0]!, checkId: "check_1", outcome: "pass" as const },
+        { elementId: east[0]!, checkId: "check_2", outcome: "pass" as const },
+        { elementId: east[0]!, checkId: "check_3", outcome: "pass" as const },
+        // east[1]: fails check_2 -> blocked
+        { elementId: east[1]!, checkId: "check_1", outcome: "pass" as const },
+        { elementId: east[1]!, checkId: "check_2", outcome: "fail" as const },
+        { elementId: east[1]!, checkId: "check_3", outcome: "pass" as const },
+        // east[2]: missing checks (and not installed) -> blocked
+      ];
+
+      dryReport = schedule.setInstallStatusFromChecklist(ctx, {
+        checklist: list,
+        results,
+        on: "2027-01-15",
+        by: "QC walk",
+        note: "Pre-cover audit",
+        dryRun: true,
+      });
+      // Dry run must NOT have changed east[0]'s status.
+      expect(schedule.installStatus(ctx, [east[0]!]).rows[0]?.status).toBe("installed");
+
+      // Now run in edit mode: only east[0] advances to inspected.
+      liveReport = schedule.setInstallStatusFromChecklist(ctx, {
+        checklist: list,
+        results,
+        on: "2027-01-15",
+        by: "QC walk",
+        note: "Pre-cover audit",
+      });
+
+      // Running a second time on the same day puts east[0] into alreadyAtStatus and emits 0 commands.
+      const secondPass = schedule.setInstallStatusFromChecklist(ctx, {
+        checklist: template,
+        results,
+        on: "2027-01-15",
+        by: "QC walk",
+      });
+      expect(secondPass.updated).toEqual([]);
+      expect(secondPass.alreadyAtStatus.map((a) => a.elementId)).toEqual([east[0]!]);
+      expect(secondPass.emittedCommands).toBe(0);
+
+      // targetStatus: "installed" advances east[2] when all checks pass.
+      const installChecklist = schedule.setInstallStatusFromChecklist(ctx, {
+        checklist: template,
+        results: [
+          { elementId: east[2]!, checkId: "check_1", outcome: "pass" },
+          { elementId: east[2]!, checkId: "check_2", outcome: "pass" },
+          { elementId: east[2]!, checkId: "check_3", outcome: "pass" },
+        ],
+        on: "2027-01-16",
+        by: "Crew lead",
+        targetStatus: "installed",
+      });
+      expect(installChecklist.updated.map((u) => u.elementId)).toEqual([east[2]!]);
+      expect(installChecklist.emittedCommands).toBe(1);
+
+      installRead = schedule.installStatus(ctx, east);
+      progressAfter = schedule.progress(ctx, { on: "2027-01-31", stages: ["st-east"] });
+    });
+
+    expect(dryReport!.dryRun).toBe(true);
+    expect(dryReport!.emittedCommands).toBe(0);
+    expect(dryReport!.updated).toHaveLength(1);
+    expect(dryReport!.blocked).toHaveLength(2);
+
+    expect(liveReport!.dryRun).toBe(false);
+    expect(liveReport!.emittedCommands).toBe(1);
+    expect(liveReport!.updated).toHaveLength(1);
+    expect(liveReport!.updated[0]?.note).toBe("East wall QC (3/3 passed) — Pre-cover audit");
+    expect(liveReport!.blocked.find((b) => b.failedChecks.includes("check_2"))).toBeDefined();
+
+    // Verify readback via schedule.installStatus and schedule.progress.
+    expect(installRead!.rows[0]).toMatchObject({
+      status: "inspected",
+      inspected: { on: "2027-01-15", by: "QC walk", note: "East wall QC (3/3 passed) — Pre-cover audit" },
+    });
+    expect(installRead!.rows[1]?.status).toBe("installed");
+    expect(installRead!.rows[2]).toMatchObject({
+      status: "installed",
+      installed: { on: "2027-01-16", by: "Crew lead", note: "East wall QC (3/3 passed)" },
+    });
+    expect(progressAfter!.stages[0]).toMatchObject({ elementCount: 3, installed: 3, inspected: 1, late: [] });
+
+    if (out.kind !== "edits") throw new Error(`expected edits, got ${out.kind}`);
+    // 1 initial installed + 1 inspected from checklist + 1 installed from checklist = 3 set_install_status commands (0 from dryRun & 0 from secondPass).
+    const sent = JSON.stringify(out.batches).match(/"set_install_status"/g) ?? [];
+    expect(sent).toHaveLength(3);
+  });
+
+  it("refuses unknown options, bad dates, invalid targetStatus, and partial slices for template input on setInstallStatusFromChecklist", async () => {
+    const template: ChecklistTemplate = {
+      name: "Wall QC",
+      filter: { classes: ["arch.wall"] },
+      items: ["Plumb"],
+    };
+    await expect(run((ctx) => {
+      schedule.setInstallStatusFromChecklist(ctx, { checklist: template, results: [], on: "2027-01-15", badOpt: 1 } as never);
+    })).rejects.toThrow(/badOpt/);
+    await expect(run((ctx) => {
+      schedule.setInstallStatusFromChecklist(ctx, { checklist: template, results: [{ elementId: "w-1", checkId: "check_1", outcome: "pass", extraKey: 1 } as never], on: "2027-01-15" });
+    })).rejects.toThrow(/extraKey/);
+    await expect(run((ctx) => {
+      schedule.setInstallStatusFromChecklist(ctx, { checklist: template, results: [], on: "2027-02-30" });
+    })).rejects.toThrow(/YYYY-MM-DD/);
+    await expect(run((ctx) => {
+      schedule.setInstallStatusFromChecklist(ctx, { checklist: template, results: [], on: "2027-01-15", targetStatus: "not_started" as never });
+    })).rejects.toThrow(/inspected or installed/);
+    await expect(run((ctx) => {
+      schedule.setInstallStatusFromChecklist(ctx, { checklist: template, results: [], on: "2027-01-15" });
+    }, { levels: true, kinds: ["wall"] })).rejects.toThrow(/reads: \{ all: true \}/);
+
+    expect(kitDeclarations()).toContain("setInstallStatusFromChecklist(ctx: ScriptContext, spec: SetInstallStatusFromChecklistSpec): SetInstallStatusFromChecklistResult");
+    expect(searchReference("set install status from checklist").map((h) => h.name)).toEqual(expect.arrayContaining(["schedule.setInstallStatusFromChecklist"]));
   });
 });

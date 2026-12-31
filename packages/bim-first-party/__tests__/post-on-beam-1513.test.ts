@@ -4,9 +4,9 @@
  * A post standing on a beam (#1513). `struct.footing_unsupported` looked for
  * a footing or a column below and never for a beam, so it called such a post
  * an error with "no footing below it". `struct.column_on_beam` names the beam
- * in a warning instead: the gravity load path still does not carry the post's
- * load into that beam. Each rule id keeps one severity, so accepting the
- * warning can't hide the error.
+ * in a warning to check the transfer beam and bearing seat. The gravity load
+ * path transfers counted loads to a single beam. Each rule id keeps one
+ * severity, so accepting the warning can't hide the error.
  *
  * The frame, synthetic, mm (posts 105 x 105, beams 105 wide x 240 deep, tops
  * on Level 2 at 2,800):
@@ -20,6 +20,7 @@
  */
 import { asElementId, asRevision, DEFAULT_SETTINGS, type Beam, type BimElement, type Column, type Component, type ElementTypeElement, type Level, type ModelState, type Vec2 } from "@permitzip/bim-kernel/types";
 import { installFirstPartyAddOns } from "../src";
+import { to } from "@permitzip/bim-units";
 import { DEFAULT_LINT_CONFIG, lintEdit, LintEngine, type Finding } from "@permitzip/bim-lint";
 import { COLUMN_ON_BEAM_RULE, COLUMN_ON_BEAM_RULE_ID, columnBearings, FOOTING_UNSUPPORTED_RULE, FOOTING_UNSUPPORTED_RULE_ID, frameOf, structuralLoadPath } from "@permitzip/bim-pack-structural";
 
@@ -103,7 +104,7 @@ const standsOn = (beams: readonly string[], names = beams.join(" and "), column 
   rule: COLUMN_ON_BEAM_RULE_ID,
   severity: "warning",
   ids: [...beams, column].sort(),
-  message: `${column} stands on ${names}, but the load path does not yet carry its load into ${beams.length > 1 ? "them" : "that beam"}`,
+  message: `${column} stands on ${names}; ${beams.length > 1 ? "the load path withholds multi-beam transfer" : "check the transfer beam and bearing seat"}`,
 });
 const noSupport = (column = "U5") => ({ rule: FOOTING_UNSUPPORTED_RULE_ID, severity: "error", ids: [column], message: `${column} has no footing below it, so its load reaches no foundation` });
 
@@ -291,7 +292,7 @@ describe("both rules follow the beam, not only the post", () => {
   ];
 
   it.each(cases)("a beam $name: the saved edit's check swaps the warning for the error, and back", ({ before: was, after: now, changed }) => {
-    const ids = (fs: readonly Finding[]) => fs.filter((f) => f.elementIds.includes("U5" as never)).map((f) => f.id);
+    const ids = (fs: readonly Finding[]) => fs.filter((f) => f.elementIds.includes(asElementId("U5"))).map((f) => f.id);
     const engine = new LintEngine();
     const warned = ids(check(was));
     expect(said(check(was))).toContainEqual(standsOn(["BS"]));
@@ -324,15 +325,61 @@ describe("a script that brought only part of the model", () => {
   });
 });
 
-describe("the load path's answers do not move", () => {
-  it("a post on a beam still bears on nothing there, and the beam's reactions leave it out", () => {
-    const model = timberFrame();
-    expect(columnBearings(frameOf(model)).get("U5")).toBeNull();
-    const withPost = structuralLoadPath(model);
-    const without = structuralLoadPath(edited(model, [], ["U5"]));
-    expect(withPost.columns.find((c) => c.id === "U5")?.bearsOn).toBeNull();
-    expect(withPost.beams).toEqual(without.beams);
-    expect(withPost.footings).toEqual(without.footings);
-    expect(withPost.columns.filter((c) => c.id !== "U5")).toEqual(without.columns);
+describe("the gravity load path through U5", () => {
+  const model = timberFrame();
+  const steel: Column = { ...post("U5", BAY / 2, 0), material: "steel", classId: "struct.column_steel", values: { mark: "U5", "struct.section": "W8X31" } };
+
+  it("locates the timber post without inventing a weight for it", () => {
+    const bearing = { kind: "beam", id: "BS", station: expect.closeTo(1.82, 6) };
+    expect(columnBearings(frameOf(model)).get("U5")).toEqual(bearing);
+    const path = structuralLoadPath(model);
+    expect(path.columns.find((c) => c.id === "U5")).toMatchObject({ bearsOn: bearing, loadCounted: false, load: { total: 0 } });
+    expect(path.beams.find((b) => b.id === "BS")).toMatchObject({
+      loadCounted: false, pointLoads: [], startReaction: { total: 0 }, endReaction: { total: 0 },
+    });
+    expect(path.footings).toHaveLength(4);
+    for (const f of path.footings) expect(f).toMatchObject({ loadCounted: false, load: { total: 0 } });
+  });
+
+  it("withholds U5's weight when two beams meet its base", () => {
+    const crossing = beam("BX", { x: BAY / 2, y: -900 }, { x: BAY / 2, y: BAY });
+    const path = structuralLoadPath(edited(model, [steel, crossing]));
+    expect(path.columns.find((c) => c.id === "U5")?.bearsOn).toBeNull();
+    expect(path.problems).toContain("U5 stands on multiple beams (BS, BX), so its load isn't transferred");
+    for (const b of path.beams) expect(b.pointLoads).toEqual([]);
+  });
+
+  it("does not claim multi-beam transfer is withheld when a widened seat_gap_in override includes a lower crossing beam", () => {
+    const lowerCross = beam("BX", { x: BAY / 2, y: -900 }, { x: BAY / 2, y: BAY }, { startOffsetMm: -40 });
+    const withLower = edited(model, [steel, lowerCross]);
+    expect(structuralLoadPath(withLower).columns.find((c) => c.id === "U5")?.bearsOn).toEqual({
+      kind: "beam", id: "BS", station: expect.closeTo(1.82, 6),
+    });
+    const engine = new LintEngine();
+    engine.build(withLower);
+    const config = { ...DEFAULT_LINT_CONFIG, rule_overrides: { "struct.bearing_length": { params: { seat_gap_in: 2 } } } };
+    expect(said(engine.check({ config, onlyRules: [FOOTING_UNSUPPORTED_RULE_ID, COLUMN_ON_BEAM_RULE_ID] }))).toEqual([{
+      rule: COLUMN_ON_BEAM_RULE_ID,
+      severity: "warning",
+      ids: ["BS", "BX", "U5"],
+      message: "U5 stands near BS and BX at the configured gap; check which beam carries the seat",
+    }]);
+  });
+
+  it("splits the 2.6 m post's 31 lb/ft equally through BS and P1/P2 to F1/F2", () => {
+    const path = structuralLoadPath(edited(model, [steel]));
+    const weight = 31 * 2.6 / 0.3048;
+    const bs = path.beams.find((b) => b.id === "BS")!;
+    expect(bs.pointLoads).toEqual([expect.objectContaining({ sourceMemberId: "U5", loadCase: "dead", at: expect.closeTo(1.82, 6) })]);
+    expect(to(bs.pointLoads[0]!.load, "lbf")).toBeCloseTo(weight, 6);
+    for (const end of [bs.startReaction, bs.endReaction]) expect(to(end.dead, "lbf")).toBeCloseTo(weight / 2, 6);
+    for (const i of [1, 2, 3, 4]) {
+      const column = path.columns.find((c) => c.id === `P${i}`)!;
+      const pad = path.footings.find((f) => f.id === `F${i}`)!;
+      for (const row of [column, pad]) {
+        expect(row.loadCounted).toBe(i <= 2);
+        expect(to(row.load.dead, "lbf")).toBeCloseTo(i <= 2 ? weight / 2 : 0, 6);
+      }
+    }
   });
 });
