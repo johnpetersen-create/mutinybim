@@ -157,7 +157,7 @@ export default defineScript({
 
 ## ctx.model.linkedWalls
 
-Lists wall centerlines, thicknesses, and local room-facing normals extracted from linked IFC/architectural models attached to the run. Each wall carries what the file states: `name`, `typeName`, `isExternal` (Pset_WallCommon) and `uValueWPerM2K` (ThermalTransmittance, W/(m²·K)); a field the file does not state is absent, which is not "interior". Use `cutZMm` to require an exact mesh cut. Filter by `levelId` (level id or exact name), `elevationMm`, `toleranceMm`, or `modelId`.
+Lists wall centerlines, thicknesses, and local room-facing normals extracted from linked IFC/architectural models attached to the run. Each wall carries what the file states: `name`, `typeName`, `isExternal` (Pset_WallCommon) and `uValueWPerM2K` (ThermalTransmittance, W/(m²·K)); a field the file does not state is absent, which is not "interior". Use `cutZMm` to require an exact mesh cut. Filter by `levelId` (level id or exact name), `elevationMm`, `toleranceMm`, or `modelId`. To query openings, spaces and elements in the same placement, filter by `modelId: wall.linkedModelId`. A source model ID matches all placements that share it. Hosted IFC references each have their own model ID.
 
 ```ts
 model.linkedWalls(filter?: LinkedWallsFilter): readonly LinkedWallSegment[]

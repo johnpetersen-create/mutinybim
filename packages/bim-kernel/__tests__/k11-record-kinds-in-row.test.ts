@@ -144,7 +144,7 @@ describe("k11 the four record kinds are rows of the one registry", () => {
     expect(KERNEL_KIND_ROWS.map((r) => r.kind).sort()).toEqual([...KERNEL_ELEMENT_KINDS].sort());
     // Kernel modules declare their own record rows through the same registry (F11 dispositions, G11 gates and stage
     // plans, saved analysis results), and the import its shared IFC sets (`ifc_set`) mesh files (`mesh_file`) and its own record (`ifc_import`), beside the four in `kinds/records/rows.ts`.
-    const moduleRecordKinds = [FINDING_DISPOSITION_KIND_ROW, ANALYSIS_RESULT_KIND_ROW, ...LIFECYCLE_KIND_ROWS].map((r) => r.kind).concat("ifc_set", "mesh_file", "ifc_import", "underlay_vectors");
+    const moduleRecordKinds = [FINDING_DISPOSITION_KIND_ROW, ANALYSIS_RESULT_KIND_ROW, ...LIFECYCLE_KIND_ROWS].map((r) => r.kind).concat("ifc_set", "mesh_file", "ifc_import", "underlay_vectors", "review_assignment");
     expect([...kernelKindRowKinds()].sort()).toEqual([...KERNEL_ELEMENT_KINDS, ...RECORD_KINDS, ...moduleRecordKinds].sort());
     for (const r of [...KERNEL_KIND_ROWS, ...RECORD_KIND_ROWS]) expect(elementKindRowProblems([{ ...r, kind: `k11.${r.kind}` }], new Set<string>())).toEqual([]);
   });

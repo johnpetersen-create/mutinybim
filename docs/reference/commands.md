@@ -171,6 +171,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 | [`record_reference_measurement`](#record_reference_measurement) | kernel |
 | [`redraw_spaces_in_region`](#redraw_spaces_in_region) | kernel |
 | [`remove_link_members`](#remove_link_members) | kernel |
+| [`remove_review_assignment`](#remove_review_assignment) | kernel |
 | [`remove_saved_operation`](#remove_saved_operation) | kernel |
 | [`remove_viewport`](#remove_viewport) | kernel |
 | [`rename_view`](#rename_view) | kernel |
@@ -245,6 +246,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 | [`set_question_status`](#set_question_status) | kernel |
 | [`set_record_notes`](#set_record_notes) | kernel |
 | [`set_requirement_state`](#set_requirement_state) | kernel |
+| [`set_review_assignment`](#set_review_assignment) | kernel |
 | [`set_routing_zone_rules`](#set_routing_zone_rules) | kernel |
 | [`set_run_insulation`](#set_run_insulation) | add-on |
 | [`set_run_level`](#set_run_level) | kernel |
@@ -1704,6 +1706,11 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - linkId: string
 - elementIds: string[]
 
+## remove_review_assignment
+
+- assignmentId?: string
+- recordId?: string
+
 ## remove_saved_operation
 
 - partId: string
@@ -2181,6 +2188,13 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - privateNote?: string
 - by: string
 - at?: string
+
+## set_review_assignment
+
+- recordId?: string
+- assignment: { id: string; scope: { phase: string; discipline: string; deliverable: string }; reviewerOrganizationId: string; reviewerRole: string; reviewer: { kind: string; provider: string; subject: string; displayName?: string }; assignedOn: string }
+- arrivals?: { id: string; assignmentId: string; artifact: { sourceId: string; revision: string; digest: string }; arrivedOn: string }[]
+- responses?: { id: string; assignmentId: string; arrivalId: string; responder: { kind: string; provider: string; subject: string; displayName?: string }; decidedOn: string; choice: "accepted"|"changes-requested"|"declined"; delegationRef?: string }[]
 
 ## set_routing_zone_rules
 

@@ -134,6 +134,7 @@ import {
   developmentCashFlow,
   schematicProForma,
   type CashFlowInput,
+  type CashFlowLoanInput,
   type CashFlowReport,
   type CashFlowStageDateOverride,
   type CashFlowTimingInput,
@@ -329,6 +330,10 @@ export type {
 } from "@permitzip/bim-kernel";
 export type {
   CashFlowInput,
+  CashFlowLoanAssumptions,
+  CashFlowLoanInput,
+  CashFlowLoanSummary,
+  CashFlowMonthLoan,
   CashFlowMonthRow,
   CashFlowReport,
   CashFlowStageDateOverride,
@@ -553,13 +558,16 @@ const AREA_ALLOWANCE_OPTIONS = knownOptionKeys<Parameters<typeof cost.areaAllowa
 const CASH_FLOW_INPUT_OPTIONS = knownOptionKeys<CashFlowInput>({
   currency: true, uses: true, capRate: true, vacancy: true, opex: true, softCostShare: true,
   land: true, targetProfit: true, ignore: true, groups: true, areaUnit: true,
-  occupancyKey: true, unitTypeKey: true, stallCountKeys: true, timing: true,
+  occupancyKey: true, unitTypeKey: true, stallCountKeys: true, timing: true, loan: true,
 });
 const CASH_FLOW_TIMING_OPTIONS = knownOptionKeys<CashFlowTimingInput>({
   landMonth: true, softCostSpread: true, leaseUpMonths: true, holdMonthsAfterBuild: true,
   saleMonth: true, sellingCostShare: true, exitCapRate: true, stageDates: true,
 });
 const CASH_FLOW_STAGE_DATE_OPTIONS = knownOptionKeys<CashFlowStageDateOverride>({ start: true, finish: true });
+const CASH_FLOW_LOAN_OPTIONS = knownOptionKeys<CashFlowLoanInput>({
+  maxLtc: true, annualInterestRate: true, originationFeeShare: true, originationFee: true,
+});
 
 const CASEWORK_RUN_OPTIONS = knownOptionKeys<CaseworkRunsSpec>({ elementIds: true, gapsUpTo: true });
 /** The list given, or an empty one for anything else: the takeoff itself refuses what isn't a list. */
@@ -1328,18 +1336,22 @@ export const cost = {
     );
   },
   /**
-   * Unlevered monthly development cash flow and IRR of the working model: takes the same pro forma assumptions
-   * as `cost.proForma` plus `timing` (land month, soft-cost spread, lease-up months, hold period or sale month,
-   * selling cost share, optional exit cap rate and stage date overrides). Spreads each construction stage's hard
-   * cost evenly in whole cents across its planned calendar months so monthly totals reconcile exactly to the pro
-   * forma. Stages with cost but no planned dates are named in `unscheduledStages` instead of guessed; an IRR that
-   * does not exist or has multiple roots returns `null` with `summary.irrReason`. Nothing about money is stored in
-   * the model. Needs `reads: { all: true }`.
+   * Monthly development cash flow, optional construction loan, and unlevered / levered IRR of the working model:
+   * takes the same pro forma assumptions as `cost.proForma` plus `timing` (land month, soft-cost spread, lease-up
+   * months, hold period or sale month, selling cost share, optional exit cap rate and stage date overrides) and an
+   * optional `loan` (`maxLtc`, `annualInterestRate`, optional `originationFeeShare` or flat `originationFee`).
+   * Spreads each construction stage's hard cost evenly in whole cents across its planned calendar months so monthly
+   * totals reconcile exactly to the pro forma. When `loan` is supplied, equity funds project costs first up to
+   * `totalCost - loanCommitment`, then the loan draws up to `maxLtc * totalCost`, monthly interest at
+   * `annualInterestRate / 12` on the beginning-of-month balance is capitalized into the loan balance, and operating
+   * income and net sale proceeds repay the loan before equity distributions. Stages with cost but no planned dates
+   * are named in `unscheduledStages` instead of guessed; an IRR that does not exist or has multiple roots returns
+   * `null` with its plain-language reason. Nothing about money is stored in the model. Needs `reads: { all: true }`.
    */
   cashFlow(ctx: ScriptContext, input: CashFlowInput): CashFlowReport {
     const helper = "cost.cashFlow";
     if (Array.isArray(ctx) || !input || typeof input !== "object" || Array.isArray(input)) {
-      throw new ScriptRunError(`${helper}(ctx, input) takes your script's ctx, then pro forma assumptions plus timing: { currency, uses, capRate, timing: { leaseUpMonths, holdMonthsAfterBuild | saleMonth, … } }.`);
+      throw new ScriptRunError(`${helper}(ctx, input) takes your script's ctx, then pro forma assumptions plus timing: { currency, uses, capRate, timing: { leaseUpMonths, holdMonthsAfterBuild | saleMonth, … }, loan? }.`);
     }
     assertKnownOptions(input, CASH_FLOW_INPUT_OPTIONS, helper);
     if (input.timing && typeof input.timing === "object" && !Array.isArray(input.timing)) {
@@ -1351,6 +1363,9 @@ export const cost = {
           }
         }
       }
+    }
+    if (input.loan && typeof input.loan === "object" && !Array.isArray(input.loan)) {
+      assertKnownOptions(input.loan, CASH_FLOW_LOAN_OPTIONS, `${helper} loan`);
     }
     return onCompleteWorking(
       ctx,

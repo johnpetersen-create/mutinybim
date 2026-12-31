@@ -34,6 +34,7 @@ import {
   sub3,
   supportAnchorPoints,
   unitSystemOf,
+  reviewRouteBasis,
   reviewRouteSelection,
   previewRunDelete,
   runEndIsOpen,
@@ -64,6 +65,8 @@ import {
   type RunDeletePreview,
   type RunDomain,
   type RunSize,
+  type RouteBasisInput,
+  type RouteBasisReview,
   type RouteReviewInput,
   type SystemLinePattern,
   type SystemLineWeight,
@@ -78,7 +81,7 @@ import { reviewRouteProposals, useRouteProposal, type RouteProposalResult, type 
 import { suggestConduitRoutes, type ConduitRouteSuggestions, type ConduitRouteSuggestionSpec } from "./kit-conduit-routes";
 import { compareRoutePreview, type RouteCompareSpec, type RouteComparison } from "./kit-route-compare";
 import { onCompleteWorking, onUneditedInput, onWorking, sliceOf } from "./working";
-import { ScriptReadError } from "./slice";
+import { ScriptReadError, sliceHoldsAll } from "./slice";
 import { slopeCommand, slopeOrder } from "./slope-steps";
 import { partTypeRef } from "./part-type-ref";
 import { resolveSheetElement } from "./sheet-reference";
@@ -729,6 +732,7 @@ export interface SetBranchSystemSpec {
 }
 
 const SET_BRANCH_SYSTEM_OPTIONS = knownOptionKeys<SetBranchSystemSpec>({ takeoff: true, system: true });
+const ROUTE_BASIS_OPTIONS = knownOptionKeys<RouteBasisInput>({ system: true, members: true });
 
 export const routes = {
   /**
@@ -967,6 +971,38 @@ export const routes = {
     return onWorking(ctx, "routes.reviewSelection", (model) => reviewRouteSelection(model, input, (id) => { ctx.model.get(id); }));
   },
   /**
+   * Read-only catalogue basis review for a route's members (by `system`, explicit `members`, or both).
+   * Reports the stock product row each member's size resolves to (material, schedule, nominal size,
+   * outside and inside diameters, wall thickness, end types, fitting joint and insulation), or states
+   * explicitly when no stock product or catalogue row backs it (open tray, busway envelope, generic duct,
+   * or an unlisted size). Never guesses diameters or edits the model.
+   */
+  reviewBasis(ctx: ScriptContext, input: RouteBasisInput): RouteBasisReview {
+    if (!input || typeof input !== "object" || Array.isArray(input)) {
+      throw new ScriptRunError("routes.reviewBasis needs { system }, { members }, or { system, members }.");
+    }
+    assertKnownOptions(input, ROUTE_BASIS_OPTIONS, "routes.reviewBasis");
+    if (input.system === undefined && input.members === undefined) {
+      throw new ScriptRunError("routes.reviewBasis needs { system }, { members }, or { system, members }.");
+    }
+    if (input.system !== undefined && (typeof input.system !== "string" || !input.system.trim())) {
+      throw new ScriptRunError("routes.reviewBasis: system must be an existing system id.");
+    }
+    if (input.members !== undefined && (!Array.isArray(input.members) || input.members.some((id) => typeof id !== "string" || !id))) {
+      throw new ScriptRunError("routes.reviewBasis: members must be a list of route segment or fitting ids.");
+    }
+    if (input.members === undefined) {
+      const slice = sliceOf(ctx);
+      if (slice) {
+        const missing = (["mep_system", "run_segment", "run_fitting"] as const).filter((k) => !sliceHoldsAll(slice, k));
+        if (missing.length > 0) {
+          throw new ScriptReadError(`routes.reviewBasis by system inspects every piece on it: add ${missing.map((k) => `"${k}"`).join(", ")} to reads.kinds (or set reads: { all: true }).`);
+        }
+      }
+    }
+    return onWorking(ctx, "routes.reviewBasis", (model) => reviewRouteBasis(model, input, (id) => { ctx.model.get(id); }));
+  },
+  /**
    * The fitting library routing places (the model's add-ons' families
    * included): each family's id, what it fits, its shapes and parameters, and
    * for pipe its services, joints and take-out. Use the id in `swap_fitting`
@@ -1090,7 +1126,7 @@ export const routes = {
     return suggestConduitRoutes(ctx, spec, (route) => command(ctx, route));
   },
 
-  /** A few level tray or busway routes a person has in mind, each built on a copy and measured against the walls and parts named. Draws nothing: pass the chosen one's `route` to `routes.along`. */
+  /** A few level pipe, duct (round, rectangular or oval) or profile (tray/busway) routes a person has in mind, each built on a copy with its real OD and insulation and measured against the walls and parts named. Draws nothing: pass the chosen one's `route` to `routes.along`. */
   comparePreview(ctx: ScriptContext, spec: RouteCompareSpec): RouteComparison {
     return compareRoutePreview(ctx, spec, (route) => command(ctx, route));
   },

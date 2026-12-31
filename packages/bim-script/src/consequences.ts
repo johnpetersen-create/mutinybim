@@ -162,6 +162,8 @@ export const OPERATION_FAMILIES: Readonly<Record<string, OperationFamily>> = {
   "merge_branch_part": "property", "publish_private_note": "property", "import_elements": "create",
   // Sheet sets (not a single script step; reached through the document kit's batches)
   "create_sheet_set": "create", "update_sheet_set": "property", "delete_sheet_set": "delete",
+  // Model-stored deliverable review assignments
+  "set_review_assignment": "property", "remove_review_assignment": "delete",
 };
 
 /** The family of one operation, or null when none is mapped. A pack's namespaced type is looked up whole. */

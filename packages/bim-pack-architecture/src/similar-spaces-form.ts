@@ -37,11 +37,14 @@ const SHORT: Readonly<Record<SimilarSpaceProperty, string>> = {
 };
 
 /** Each assembly part's short name on the sheet. */
-const PART_SHORT = { walls: "walls", floor: "floor", above: "above" } as const;
+const PART_SHORT: Readonly<Record<(typeof SPACE_ASSEMBLY_PARTS)[number], string>> = { walls: "walls", floor: "floor", above: "above", ceiling: "ceiling" };
+
+/** Active parts for a query room: always walls/floor/above, plus ceiling when a ceiling exists over it. */
+const queryParts = (a: SpaceAssemblies) => SPACE_ASSEMBLY_PARTS.filter((p) => p !== "ceiling" || !a.ceiling.absent);
 
 /** The query's assemblies: each part's build-up names, or MISSING. */
 function queryAssembliesText(a: SpaceAssemblies): string {
-  return SPACE_ASSEMBLY_PARTS.map((p) => {
+  return queryParts(a).map((p) => {
     const r = a[p];
     return `${PART_SHORT[p]} ${r.assemblies === null ? "MISSING" : few(r.assemblies.map((x) => x.name), 1)}`;
   }).join("; ");
@@ -91,7 +94,7 @@ export const SIMILAR_SPACES_FORM: FormScheduleDef = {
       ...Object.fromEntries((Object.keys(SHORT) as SimilarSpaceProperty[]).map((n) => [n, traitText(read.query, n)])),
       missing: [
         ...(Object.keys(SHORT) as SimilarSpaceProperty[]).filter((n) => read.query.traits[n].value === null).map((n) => SHORT[n]),
-        ...(read.query.traits.assemblies.value === null ? [] : SPACE_ASSEMBLY_PARTS.filter((p) => read.query.assemblies[p].assemblies === null).map((p) => `${PART_SHORT[p]} assembly`)),
+        ...(read.query.traits.assemblies.value === null ? [] : queryParts(read.query.assemblies).filter((p) => read.query.assemblies[p].assemblies === null).map((p) => `${PART_SHORT[p]} assembly`)),
       ].join(", "),
       extra: [read.query.wallTypes.length ? `walls: ${few(read.query.wallTypes)}` : "", read.query.partTypes.length ? `parts: ${few(families(read.query.partTypes))}` : ""].filter(Boolean).join("; "),
     };

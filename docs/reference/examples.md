@@ -10318,6 +10318,10 @@ Run it: `npm run example -- plan-visibility-explainer`, or paste it to an assist
  * report counts it, and once `equipment.setClass` makes it a roof part
  * (`arch.roof_part`) the plan leaves it out, as it does a roof.
  *
+ * That plan also prints the column and the tie beam halftone. The report says to
+ * hide their category, so the script does: `documents.setView(…, { hide: ["structure"] })`.
+ * The view stores it as `hiddenCategories`, which is the name `documents.viewSettings` gives.
+ *
  * Run it: paste it to an assistant connected to the MutinyBIM tool server
  * ("run this script"), or `npm run example -- plan-visibility-explainer`.
  */
@@ -10375,6 +10379,11 @@ export default defineScript({
     const unclassed = onPowerPlan();
     equipment.setClass(ctx, { parts: gutter, classId: "arch.roof_part" });
     ctx.report("Gutter on the power plan", { unclassed, classedAsRoofPart: onPowerPlan() });
+
+    const reference = () => documents.planVisibility(ctx, power).elements.filter((e) => e.drawn && e.tone === "halftone").length;
+    const before = reference();
+    documents.setView(ctx, power, { hide: ["structure"] });
+    ctx.report("Structure hidden on the power plan", { before, after: reference(), hiddenCategories: documents.viewSettings(ctx, power).hiddenCategories });
   },
 });
 ```
@@ -28077,6 +28086,134 @@ export default defineScript({
 });
 ```
 
+## Compare wrapped pipe and round duct routes, then review catalogue basis
+
+Draws a wall across a straight line and compares routes for a wrapped 2 in. copper water pipe and a 12 in. round supply duct with routes.comparePreview (accounting for real pipe OD plus insulation wrap and 12-sided round clearance). Draws the winning runs alongside an open data tray and an enclosed busway, then runs routes.reviewBasis to report the resolved catalogue row (material, schedule, OD, ID, wall thickness, standard, end types) for the pipe and explicit no_stock_product statements for the duct, tray and busway.
+
+Run it: `npm run example -- route-basis-and-compare`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/route-basis-and-compare.ts`](../../packages/bim-script/examples/route-basis-and-compare.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Compare pipe and round-duct routes past a wall, then review each route's
+ * stock catalogue basis.
+ *
+ * Draws a synthetic wall across a straight line, uses `routes.comparePreview`
+ * to compare direct and detour routes for a wrapped 2 in. copper water pipe
+ * and a 12 in. round supply duct without staging the alternatives, then draws
+ * the winning pipe, the winning duct, an open data tray and a busway envelope
+ * and runs `routes.reviewBasis` to report each member's catalogue row (OD, ID,
+ * wall thickness, standard, end types) or state honestly when no stock product
+ * backs it.
+ */
+import { building, defineScript, routes, units, type RouteBasisMember, type RouteChoiceResult } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "route",
+  notes: { publicNote: "Compare wrapped pipe and round duct routes past a wall, then review stock catalogue basis across pipe, duct, tray and busway." },
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    if (ctx.model.find("example-basis-wall-1")) throw new Error("This model already has the example's wall. Use a fresh model.");
+    const at = (x: number, y: number) => ({ x: units.mm(-95_000 + x), y: units.mm(-95_000 + y) });
+    const detour = (y: number) => [at(1000, 0), at(1000, y), at(5000, y), at(5000, 0)];
+    const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    const wall = building.wall(ctx, { id: "example-basis-wall", level, from: at(3000, -1500), to: at(3000, 1500), height: units.mm(3600), thickness: units.mm(200) });
+
+    // 1. Compare wrapped 2 in. Type L copper water pipe routes (OD 53.975 mm + 25.4 mm wrap each side).
+    const pipeCompare = routes.comparePreview(ctx, {
+      level,
+      system: { id: "example-basis-dcw", kind: "domestic_cold_water", name: "Cold Water (basis example)" },
+      size: routes.pipe(units.in(2), "copper"),
+      insulation: { kind: "wrap", thicknessMm: 25.4 },
+      elevation: units.mm(2800),
+      start: at(0, 0),
+      end: at(6000, 0),
+      minimumClearance: units.mm(150),
+      obstacles: [wall],
+      choices: [
+        { id: "direct", via: [] },
+        { id: "tight", via: detour(1620) },
+        { id: "clear-north", via: detour(2000) },
+      ],
+    });
+
+    // 2. Compare 12 in. (304.8 mm) round supply duct routes past the same wall.
+    const ductCompare = routes.comparePreview(ctx, {
+      level,
+      system: { id: "example-basis-sa", kind: "supply_air", name: "Supply Air (basis example)" },
+      size: routes.round(units.in(12)),
+      elevation: units.mm(3100),
+      start: at(0, 0),
+      end: at(6000, 0),
+      minimumClearance: units.mm(200),
+      obstacles: [wall],
+      choices: [
+        { id: "direct", via: [] },
+        { id: "north", via: detour(2200) },
+        { id: "wide-north", via: detour(2800) },
+      ],
+    });
+
+    const summarizeChoice = (c: RouteChoiceResult) => ({
+      id: c.id,
+      status: c.status,
+      rank: c.rank,
+      lengthM: c.length && Math.round(units.in_(c.length, "m") * 100) / 100,
+      fittings: c.fittings,
+      reasons: c.reasons,
+    });
+    ctx.report("Pipe route options", { best: pipeCompare.best, ranked: pipeCompare.ranked, choices: pipeCompare.choices.map(summarizeChoice) });
+    ctx.report("Round duct route options", { best: ductCompare.best, ranked: ductCompare.ranked, choices: ductCompare.choices.map(summarizeChoice) });
+
+    // 3. Draw the winning pipe and duct plus an open data tray and enclosed busway, then review their catalogue basis.
+    const bestPipe = pipeCompare.choices.find((c) => c.id === pipeCompare.best);
+    const bestDuct = ductCompare.choices.find((c) => c.id === ductCompare.best);
+    if (!bestPipe || !bestDuct) throw new Error("Expected one clear pipe choice and one clear duct choice.");
+    const pipeRun = routes.along(ctx, { ...bestPipe.route, id: "example-basis-pipe" });
+    const ductRun = routes.along(ctx, { ...bestDuct.route, id: "example-basis-duct" });
+    const trayRun = routes.along(ctx, {
+      id: "example-basis-tray",
+      level,
+      domain: "profile",
+      size: routes.openRect(units.mm(300), units.mm(100), units.mm(2)),
+      system: { id: "example-basis-tray-sys", kind: "electrical.data_tray", name: "Data Tray (basis example)" },
+      height: units.mm(2500),
+      points: [at(0, 3200), at(4000, 3200)],
+    });
+    const buswayRun = routes.along(ctx, {
+      id: "example-basis-busway",
+      level,
+      domain: "profile",
+      size: routes.rect(units.mm(200), units.mm(120)),
+      system: { id: "example-basis-busway-sys", kind: "electrical.busway_path", name: "Busway (basis example)" },
+      height: units.mm(2500),
+      points: [at(0, 3800), at(4000, 3800)],
+    });
+
+    const basis = routes.reviewBasis(ctx, {
+      members: [pipeRun.segment(1), `${pipeRun.prefix}-f1`, ductRun.segment(1), trayRun.segment(1), buswayRun.segment(1)],
+    });
+    const row = (m: RouteBasisMember) => ({
+      id: m.id,
+      kind: m.kind,
+      basis: m.basis,
+      product: m.productName,
+      standard: m.standard,
+      material: m.materialName,
+      schedule: m.scheduleLabel,
+      odMm: m.outsideDiameterMm,
+      idMm: m.insideDiameterMm,
+      wallMm: m.wallThicknessMm,
+      insulationMm: m.insulation?.thicknessMm ?? null,
+      endTypes: m.endTypes.map((e) => e.label),
+      reason: m.reason,
+    });
+    ctx.report("Route catalogue basis", { message: basis.message, counts: basis.counts, members: basis.members.map(row), notChecked: basis.notChecked });
+  },
+});
+```
+
 ## Three ways past a column, compared before drawing
 
 Draws a 24 in. column and compares three ways to run one 3 in. drain past it with routes.reviewProposals: straight through it, round it at 1/4 in. per ft and round it at 1/8. Reports what stops each and what is still open. Draws no drain until a person gives the name of the way to use.
@@ -29863,9 +30000,11 @@ Run it: `npm run example -- submittal-revisions`, or paste it to an assistant co
  * selection and catalog: line 1 is unchanged, line 2 changed its variant and
  * now meets its need, and removing line 3 clears a line that was not in the
  * selection. Revision 0's datasheet had expired by the review date; revision
- * 1's is valid, and the certificate is not valid yet. It reads only and never
- * sets a review state. Sheet M-157 shows the same read for SUB-26-01 in the
- * data hall.
+ * 1's is valid (`renewed`), and the certificate is not valid yet. Optional
+ * `pages` pin each page by its `sha384` digest so unchanged, changed, added,
+ * removed and byte-identical pages across or within revisions are grouped
+ * automatically. It reads only and never sets a review state. Sheet M-157
+ * shows the same read for SUB-26-01 in the data hall.
  *
  * Products, variants, ratings, dates and the catalog are illustrative only.
  *
@@ -29918,6 +30057,11 @@ export default defineScript({
     documents.linkRecords(ctx, rev1, { target: { kind: "submittal", id: rev0 }, relation: "supersedes", note: "Revision 1 of SUB 23-75" });
 
     const need = { metric: "heating_output", atLeast: { value: 22, unit: "kW" } } as const;
+    const coverR0 = "sha384:" + "a".repeat(96);
+    const coverR1 = "sha384:" + "b".repeat(96);
+    const datasheetP1 = "sha384:" + "c".repeat(96);
+    const pumpPage = "sha384:" + "d".repeat(96);
+    const certPage = "sha384:" + "e".repeat(96);
     const delta = documents.compareSubmittalRevisions(ctx, {
       reviewDate: "2027-02-01",
       previous: {
@@ -29928,6 +30072,11 @@ export default defineScript({
           { id: "3", typeId: pumpType, quantity: 1 },
         ],
         documents: [{ id: "datasheet", label: "Air handler datasheet", validUntil: "2026-12-31" }],
+        pages: [
+          { documentId: "cover", page: 1, role: "cover", label: "Cover Rev 0", digest: coverR0 },
+          { documentId: "datasheet", page: 1, role: "datasheet", label: "AHU performance table", digest: datasheetP1 },
+          { documentId: "pump-cut-sheet", page: 1, role: "datasheet", label: "Pump cut sheet", digest: pumpPage },
+        ],
       },
       current: {
         submittalId: rev1,
@@ -29939,6 +30088,12 @@ export default defineScript({
           { id: "datasheet", label: "Air handler datasheet", validUntil: "2027-06-30" },
           { id: "certificate", label: "Low-temperature test certificate", validFrom: "2027-03-01" },
         ],
+        pages: [
+          { documentId: "cover", page: 1, role: "cover", label: "Cover Rev 1", digest: coverR1 },
+          { documentId: "datasheet", page: 1, role: "datasheet", label: "AHU performance table", digest: datasheetP1 },
+          { documentId: "appendix", page: 1, role: "datasheet", label: "Duplicate AHU performance table", digest: datasheetP1 },
+          { documentId: "certificate", page: 1, role: "certificate", label: "Low-temperature test certificate", digest: certPage },
+        ],
       },
       catalog: { catalog, digest: documents.componentCatalogDigest(catalog) },
       condition: design,
@@ -29946,7 +30101,11 @@ export default defineScript({
     ctx.report("Revisions", { previous: delta.previous.revision, current: delta.current.revision, link: delta.link });
     ctx.report("Changes", delta.totals);
     ctx.report("Lines", delta.lines.map((l) => ({ line: l.id, label: l.label, change: l.change, effect: l.effect, meaning: l.meaning })));
-    ctx.report("Documents on the review date", delta.documents.map((d) => ({ id: d.id, change: d.change, previous: d.previous?.atReviewDate ?? null, current: d.current?.atReviewDate ?? null })));
+    ctx.report("Documents on the review date", delta.documents.map((d) => ({ id: d.id, change: d.change, transition: d.validityTransition, previous: d.previous?.atReviewDate ?? null, current: d.current?.atReviewDate ?? null })));
+    if (delta.pageDigests) {
+      ctx.report("Page digests", delta.pageDigests.totals);
+      ctx.report("Identical page groups", delta.pageDigests.identicalGroups);
+    }
   },
 });
 ```
@@ -31784,6 +31943,135 @@ export default defineScript({
 });
 ```
 
+## Development cash flow with a construction loan and levered equity IRR
+
+Draws a 24,000 SF residential building in a dated construction stage and compares unlevered cash flow against a 65% LTC construction loan (8% annual interest capitalized monthly, 1% origination fee) across 12-month and 24-month build schedules using cost.cashFlow: equity funds project costs first, then the loan draws up to commitment, interest accrues on the beginning balance each month, and lease-up NOI plus sale proceeds repay the loan before equity distributions. Reports monthly loan balances, total interest, peak equity needed, levered profit, equity multiple and levered equity IRR. Placeholder assumptions stay in the script; nothing financial is stored in the model.
+
+Run it: `npm run example -- development-cash-flow-loan`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/development-cash-flow-loan.ts`](../../packages/bim-script/examples/development-cash-flow-loan.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Development cash flow with one construction loan and levered equity IRR:
+ * draws a 24,000 SF residential building in a dated construction stage and
+ * compares unlevered cash flow against a 65% LTC construction loan (8% annual
+ * interest capitalized monthly, 1% origination fee) across 12-month and
+ * 24-month build schedules using cost.cashFlow (issue #4441 Slice 2).
+ *
+ * Equity goes in first up to (totalCost - loanCommitment), then the loan draws
+ * for remaining costs up to maxLtc * totalCost. Interest accrues monthly at
+ * annualInterestRate / 12 on the beginning-of-month balance and is capitalized.
+ * Lease-up NOI and net sale proceeds repay the loan before equity distributions.
+ *
+ * The assumptions below are PLACEHOLDERS for illustration only and are never
+ * written to the model. Not for underwriting.
+ *
+ * npm run example -- development-cash-flow-loan
+ */
+import { building, cost, defineScript, schedule, units, type CashFlowInput, type CashFlowLoanInput } from "@permitzip/bim-script";
+
+const { ft } = units;
+const usd = (dollars: number) => ({ minor: Math.round(dollars * 100), currency: "USD" });
+const at = (x: number, y: number) => ({ x: ft(2400 + x), y: ft(2400 + y) });
+const rect = (x0: number, y0: number, x1: number, y1: number) => [at(x0, y0), at(x1, y0), at(x1, y1), at(x0, y1)];
+const GROUP = "group-cf-loan-massing";
+
+// PLACEHOLDER construction loan terms, for illustration only.
+const LOAN: CashFlowLoanInput = {
+  maxLtc: 0.65,
+  annualInterestRate: 0.08,
+  originationFeeShare: 0.01,
+};
+
+// PLACEHOLDER development assumptions, for illustration only. Replace every figure with your own.
+const makeInput = (opts: { stageDates?: CashFlowInput["timing"]["stageDates"]; loan?: CashFlowLoanInput } = {}): CashFlowInput => ({
+  currency: "USD",
+  groups: [GROUP],
+  capRate: 0.06,
+  vacancy: 0,
+  opex: { shareOfIncome: 0 },
+  softCostShare: 0.25,
+  land: usd(1_000_000),
+  uses: {
+    residential: {
+      label: "Residential",
+      hardCost: { amount: usd(200), per: "ft2" },
+      rent: { amount: usd(25), per: "ft2", period: "year" },
+    },
+  },
+  timing: {
+    landMonth: "2026-12",
+    leaseUpMonths: 6,
+    holdMonthsAfterBuild: 18,
+    sellingCostShare: 0,
+    ...(opts.stageDates ? { stageDates: opts.stageDates } : {}),
+  },
+  ...(opts.loan ? { loan: opts.loan } : {}),
+});
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.label("Construction loan cash flow and levered equity IRR (unlevered vs 65% LTC)");
+    ctx.note({ publicNote: "Draw a 24,000 SF sample floor in a dated 12-month construction stage and compare unlevered vs 65% LTC construction loan monthly cash flow and equity IRR from placeholder assumptions." });
+
+    const existing = ctx.model.levels().find((l) => l.kind === "level" && l.name === "Level 1");
+    const level = existing ? existing.id : building.level(ctx, { name: "Level 1", elevation: ft(0) });
+    const slab = building.floor(ctx, {
+      level,
+      points: rect(0, 0, 200, 120),
+      thickness: units.in(10),
+      occupancy: "residential",
+      values: { "development.building": "Building 1" },
+    });
+
+    if (!ctx.model.find(GROUP)) ctx.edit({ type: "create_group", groupId: GROUP, name: "Cash flow loan massing" });
+    ctx.edit({ type: "assign_elements_to_group", groupId: GROUP, ids: [slab] });
+
+    const stageId = schedule.addStage(ctx, {
+      id: "stage-cf-loan-main",
+      name: "Main Build (12 months)",
+      plannedStart: "2027-01-01",
+      plannedFinish: "2027-12-31",
+      elementIds: [slab],
+    });
+
+    const unlevered12 = cost.cashFlow(ctx, makeInput());
+    const levered12 = cost.cashFlow(ctx, makeInput({ loan: LOAN }));
+    const levered24 = cost.cashFlow(ctx, makeInput({
+      stageDates: { [stageId]: { start: "2027-01-01", finish: "2028-12-31" } },
+      loan: LOAN,
+    }));
+
+    const row = (label: string, r: ReturnType<typeof cost.cashFlow>) => ({
+      scenario: label,
+      months: r.months.length,
+      totalCostUsd: r.summary.totalCost.minor / 100,
+      loanCommitmentUsd: r.loan ? r.loan.loanCommitment.minor / 100 : 0,
+      totalInterestUsd: r.loan ? r.loan.totalInterest.minor / 100 : 0,
+      totalFeesUsd: r.loan ? r.loan.totalFees.minor / 100 : 0,
+      maxLoanBalanceUsd: r.loan?.maxLoanBalance ? r.loan.maxLoanBalance.minor / 100 : 0,
+      peakEquityUsd: r.loan?.peakEquityNeeded ? r.loan.peakEquityNeeded.minor / 100 : (r.summary.peakCashNeeded ? r.summary.peakCashNeeded.minor / 100 : null),
+      profitUsd: r.loan?.leveredProfit ? r.loan.leveredProfit.minor / 100 : r.summary.totalProfit.minor / 100,
+      equityMultiple: r.loan
+        ? (r.loan.leveredEquityMultiple !== null ? Number(r.loan.leveredEquityMultiple.toFixed(3)) : null)
+        : (r.summary.equityMultiple !== null ? Number(r.summary.equityMultiple.toFixed(3)) : null),
+      unleveredIrrPct: r.summary.annualIrr !== null ? Number((r.summary.annualIrr * 100).toFixed(1)) : null,
+      leveredIrrPct: r.loan?.leveredIrr !== null && r.loan?.leveredIrr !== undefined ? Number((r.loan.leveredIrr * 100).toFixed(1)) : null,
+    });
+
+    ctx.report("Unlevered vs 65% LTC construction loan (placeholder assumptions — not for underwriting)", [
+      row("12-month build (unlevered)", unlevered12),
+      row("12-month build (65% LTC, 8%, 1% fee)", levered12),
+      row("24-month build (65% LTC, 8%, 1% fee)", levered24),
+    ]);
+    ctx.report("12-month build levered cash flow table", levered12.table);
+  },
+});
+```
+
 ## Water and sewer demand for a utility service-availability letter
 
 Draws eight dwelling units as spaces (Unit 1BR, Unit 2BR, Unit 3BR) with a pool and a clubhouse, saves each unit type's load template, then plumbing.serviceDemand reads the unit mix from the spaces and works total WSFU, peak gpm (ASHRAE Curve C), average-day gpd, the meter and service size, and the sewer flow by bedroom and use with its Harmon peak factor, every rate cited, and prints a preliminary utility demand summary on a sheet.
@@ -32604,21 +32892,23 @@ export default defineScript({
 
 ## Construction stage of elements at saved versions
 
-Reads which construction stage four Showcase E&SC elements were in at the saved versions named Stage plan A and Stage plan B with schedule.stageAt: per element assigned (with the stage's name, order and planned dates as saved then), unassigned, absent or unread, and which elements changed stage. Reads the same rows for the model now with schedule.stageNow and places them on a new sheet G-996 as a live block (schedule.stageBlock, documents.placeCalcBlock). Reports why when the model server keeps no saved versions. Never restores a version.
+Reads which construction stage four Showcase E&SC elements were in at the saved versions named Stage plan A and Stage plan B with schedule.stageAt and compares them with schedule.stageChanges (including onlyChanged: true): per element assigned (with the stage's name, order and planned dates as saved then), unassigned, absent or unread, and which elements changed stage. Reads the same rows for the model now with schedule.stageNow and places them on a new sheet G-996 as a live block (schedule.stageBlock, documents.placeCalcBlock). Reports why when the model server keeps no saved versions. Never restores a version.
 
 Run it: `npm run example -- stage-at`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/stage-at.ts`](../../packages/bim-script/examples/stage-at.ts).
 
 ```ts
 /**
- * Which construction stage some elements were in at two saved versions (#2350).
+ * Which construction stage some elements were in at two saved versions, and
+ * which elements changed stage between them (#2350).
  *
  * Save a version named "Stage plan A" in the Versions panel, move an element
  * to another stage, then save "Stage plan B". This script reads the stage of
- * the Showcase's four E&SC elements at both versions with schedule.stageAt:
+ * the Showcase's four E&SC elements at both versions with schedule.stageAt and
+ * compares them with schedule.stageChanges({ from, to, onlyChanged: true }):
  * the host reads only those elements, and the stages they store, from the
  * model's history before the script runs. Each row says assigned (with the
  * stage as it was saved then), unassigned, absent (not in the model then) or
- * unread. It lists the elements whose stage differs between the two.
+ * unread, and unreadable rows are never silently counted as unchanged.
  *
  * It also reads the same rows for the model as it stands (schedule.stageNow)
  * and puts them on a new sheet G-996 as a live block (schedule.stageBlock with
@@ -32643,24 +32933,23 @@ export default defineScript({
     kinds: ["sheet", "construction_stage"],
     stageAt: { ids: ["esc-lod-1", "esc-ce-1", "esc-ps-1", "fl-esc-sf-south"], at: ["Stage plan A", "Stage plan B"] },
   },
-  notes: { publicNote: "Read which construction stage four elements were in at two saved versions, and place a live stage table." },
+  notes: { publicNote: "Read which construction stage four elements were in at two saved versions, filter stage changes, and place a live stage table." },
   parameters: {},
   run(ctx) {
     const stageWords = (row: { state: string; stageId?: string; stage?: { name: string } | null }) =>
       row.state === "assigned" ? (row.stage?.name ?? `${row.stageId} (stage record unreadable)`) : row.state;
     try {
-      const [a, b] = VERSIONS.map((at) => schedule.stageAt(ctx, { at }));
-      const before = new Map(a!.rows.map((r) => [r.id, r] as const));
-      const changed = b!.rows.filter((r) => {
-        const was = before.get(r.id);
-        return !was || was.state !== r.state || (was.state === "assigned" && r.state === "assigned" && was.stageId !== r.stageId);
-      });
+      const first = schedule.stageAt(ctx, { at: VERSIONS[0]! });
+      const comparison = schedule.stageChanges(ctx, { from: VERSIONS[0]!, to: VERSIONS[1]! });
+      const changedOnly = schedule.stageChanges(ctx, { from: VERSIONS[0]!, to: VERSIONS[1]!, onlyChanged: true });
       ctx.report("Saved stages", {
         read: true,
-        versions: [a!, b!].map((v) => `${v.name ?? v.at} (revision ${v.revision})`),
-        rows: b!.rows.map((r) => ({ element: r.id, [VERSIONS[0]!]: stageWords(before.get(r.id) ?? { state: "unread" }), [VERSIONS[1]!]: stageWords(r) })),
-        changedStage: changed.map((r) => r.id),
-        notAssessed: b!.notAssessed,
+        firstRevision: first.revision,
+        versions: [comparison.from, comparison.to].map((v) => `${v.name ?? v.at} (revision ${v.revision})`),
+        counts: comparison.counts,
+        rows: comparison.rows.map((r) => ({ element: r.id, status: r.status, [VERSIONS[0]!]: stageWords(r.from), [VERSIONS[1]!]: stageWords(r.to) })),
+        changedStage: changedOnly.rows.map((r) => ({ element: r.id, from: stageWords(r.from), to: stageWords(r.to) })),
+        notAssessed: comparison.notAssessed,
       });
     } catch (err) {
       ctx.report("Saved stages", { read: false, reason: err instanceof Error ? err.message : String(err) });
@@ -56877,7 +57166,7 @@ export default defineScript({
 
 ## Rooms like this one
 
-Ranks the model's other rooms by how like office 219A they are on use, area, aspect, ceiling height, exterior wall length, doors and assemblies (the layer sets of the walls, the slab under and the slab or roof over each room), with weights the script chooses (G-965 on Showcase). Each match lists every property's closeness, names a property a room can't give as missing with the reason, and lists the wall types, part types and open questions it has that 219A hasn't.
+Ranks the model's other rooms (and optionally linked IFC rooms with includeLinked: true) by how like office 219A they are on use, area, aspect, ceiling height, exterior wall length, doors and assemblies (the layer sets of the walls, the slab under, the slab or roof over, and any drawn ceiling over each room), with weights the script chooses (G-965 on Showcase). Each match lists every property's closeness, names a property a room can't give as missing with the reason, and lists the wall types, part types and open questions it has that 219A hasn't.
 
 Run it: `npm run example -- similar-spaces --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/similar-spaces.ts`](../../packages/bim-script/examples/similar-spaces.ts).
 
@@ -56894,8 +57183,11 @@ Run it: `npm run example -- similar-spaces --showcase`, or paste it to an assist
  * can't give is named as missing with the reason and counts as no match:
  * only rooms made from their walls give exterior wall length and doors.
  * `assemblies` compares the layer sets of the walls around each room, the
- * slab under it and the slab or roof over it, by layer order, thickness and
- * materials; a part either room can't give is named with its reason.
+ * slab under it, the slab or roof over it and any drawn ceiling over it, by
+ * layer order, thickness and materials; a part either room can't give is named
+ * with its reason. Pass `includeLinked: true` (with `linked: true` set on
+ * `reads`) to compare rooms from linked IFC models alongside native rooms,
+ * each tagged with `source: "native" | "linked"`.
  * `weighted` is the order, the weighted mean of the closeness figures;
  * there is no hidden score. Each match also lists the wall types, part types
  * and open questions it has that the query hasn't. The read saves nothing.
@@ -56934,6 +57226,86 @@ export default defineScript({
       })),
     );
     ctx.report("Compared", { rooms: like.compared, leftOut: like.excluded });
+  },
+});
+```
+
+## Details like this one
+
+Ranks the model's other drafting detail views (or drafting detail groups) by how like one detail they are on components, categories, shapes, keynotes, tags, linked element/part types, discipline and scale, with weights the script chooses. Every match explains each weighted property's closeness or why it stayed not_compared, and lists components, linked types, keynotes and open questions it has that the query hasn't.
+
+Run it: `npm run example -- similar-details --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/similar-details.ts`](../../packages/bim-script/examples/similar-details.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Details like this one: the model's other drafting detail views (or drafting
+ * detail groups) ranked by how like one detail they are, on properties and
+ * weights the script states (#2265). On Showcase the query is the RTU-1 roof
+ * curb detail (`view-detail-rtu-curb`); on another model it picks the first
+ * drafting detail view.
+ *
+ * Each match lists, property by property, its value beside the query's and
+ * how close it is (1 the same, 0 nothing alike) along with an explanation of
+ * which components, categories, shapes, keynotes, tags or linked element/part
+ * types matched. A property either detail can't give stays `not_compared` with
+ * its side and reason and counts as no match, so sparse details never inflate.
+ * `weighted` is the order, the weighted mean of the closeness figures. Pass
+ * `scope: "groups"` or `scope: "all"` to compare drafting detail groups
+ * (`detailGroup`) too. The read saves nothing.
+ *
+ * Run it: paste it to an assistant connected to the MutinyBIM tool server
+ * ("run this script"), or `npm run example -- similar-details --showcase`.
+ */
+import { building, defineScript } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    const draftingDetails = ctx.model
+      .ofKind("view")
+      .filter((v) => !v.deleted && v.viewType === "detail" && !(v.props as { readonly diagram?: unknown } | undefined)?.diagram);
+    const target =
+      draftingDetails.find((v) => v.id === "view-detail-rtu-curb") ??
+      draftingDetails[0];
+    if (!target) {
+      ctx.report("Details like it", "This model has no drafting detail views to compare.");
+      return;
+    }
+
+    const like = building.similarDetails(ctx, {
+      to: target.id,
+      by: { components: 1, categories: 0.75, shapes: 0.5, discipline: 0.5, scale: 0.5, linkedTypes: 0.5, keynotes: 0.25 },
+      limit: 5,
+    });
+    ctx.report("Query", {
+      detail: like.query.name,
+      id: like.query.detailId,
+      refCode: like.query.refCode,
+      discipline: like.query.discipline,
+      scale: like.query.scale,
+      itemCount: like.query.itemCount,
+      components: like.query.components,
+    });
+    ctx.report(
+      "Details like it",
+      like.results.map((m) => ({
+        detail: m.name,
+        id: m.detailId,
+        refCode: m.refCode,
+        weighted: m.weighted,
+        properties: Object.fromEntries(
+          m.properties.map((p) => [
+            p.name,
+            p.status === "compared" ? { close: p.close, why: p.explanation } : `not_compared (${p.missing?.side}): ${p.missing?.reason}`,
+          ]),
+        ),
+        hasThatQueryHasnt: m.extra,
+      })),
+    );
+    ctx.report("Compared", { details: like.compared, scope: like.scope, leftOut: like.excluded });
   },
 });
 ```
@@ -62640,6 +63012,82 @@ export default defineScript({
     // What the import made of the system's name.
     const system = ctx.model.find(RETURN_ID);
     if (system?.kind === "mep_system") ctx.report("What the pipe's system came in as", { name: system.name, kind: system.systemKind });
+  },
+});
+```
+
+## Preview and apply a reviewed wall-base or slab-top placement repair after IFC import
+
+Previews restoring the sunken imported slab F-CHK-2 on Showcase G-934 (-300 mm to 0 mm on Level 1) with ifc.previewPlacementRepair, verifies fail-closed refusals (unknown source units, already at level, native non-imported element), and stages the single native placement edit with ifc.applyPlacementRepair.
+
+Run it: `npm run example -- ifc-import-placement-repair --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/ifc-import-placement-repair.ts`](../../packages/bim-script/examples/ifc-import-placement-repair.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Run with npm run example -- ifc-import-placement-repair --showcase
+ *
+ * Previews and applies a reviewed placement repair for an imported flat slab
+ * whose top landed 300 mm below Level 1 on Showcase sheet G-934 (F-CHK-2),
+ * while demonstrating fail-closed refusals (already at level, unknown source
+ * units, or a native element not imported from IFC).
+ *
+ * `ifc.previewPlacementRepair(ctx, { elementId, field })` checks every safety
+ * guard (imported from IFC, plain straight wall or plain flat slab, no hosted
+ * openings/parts, no cuts/holes, known units, within the 1,000 mm / 1 m cap)
+ * and captures the branch revision and element fingerprint.
+ * `ifc.applyPlacementRepair(ctx, preview)` verifies the preview is still fresh
+ * and stages one native `set_element_placement` edit on the active/proposal
+ * branch through normal approval and undo. Main and the linked IFC stay
+ * untouched.
+ */
+import { defineScript, ifc } from "@permitzip/bim-script";
+
+const SUNKEN_SLAB = "imp.showcase-ifc-checks.0cHeCkSuNkEnSlAb0dQX34";
+const LEVEL_SLAB = "imp.showcase-ifc-checks.0cHeCkFlOoRsLaB0dQX3x3";
+const DRAWN_WALL = "w-l1-core";
+
+export default defineScript({
+  kind: "layout",
+  reads: {
+    levels: true,
+    kinds: ["wall", "slab", "opening", "part"],
+  },
+  parameters: {},
+  run(ctx) {
+    if (!ctx.model.find(SUNKEN_SLAB)) {
+      ctx.report("No G-934 sunken slab", "This model has no G-934 import check slab. Run with --showcase.");
+      return;
+    }
+
+    // 1. Preview restoring the sunken slab top (-300 mm -> 0 mm on Level 1).
+    const preview = ifc.previewPlacementRepair(ctx, { elementId: SUNKEN_SLAB, field: "slab_top" });
+    ctx.report("Preview: sunken slab top", preview);
+
+    // 2. Fail-closed refusal controls: already at target, unknown source units, and drawn element.
+    const refusals: Record<string, unknown> = {
+      unknownUnits: ifc.previewPlacementRepair(ctx, { elementId: SUNKEN_SLAB, field: "slab_top", unitsKnown: false }),
+    };
+    if (ctx.model.find(LEVEL_SLAB)) {
+      refusals.alreadyAtLevel = ifc.previewPlacementRepair(ctx, { elementId: LEVEL_SLAB, field: "slab_top" });
+    }
+    if (ctx.model.find(DRAWN_WALL)) {
+      refusals.notImported = ifc.previewPlacementRepair(ctx, { elementId: DRAWN_WALL, field: "wall_base" });
+    }
+    ctx.report("Refusals (not_offered)", refusals);
+
+    // 3. Stage the single native placement edit when proposed.
+    if (preview.status === "proposed") {
+      const applied = ifc.applyPlacementRepair(ctx, preview);
+      ctx.report("Applied repair", applied);
+      ctx.report("Post-repair check", ifc.importChecks(ctx, SUNKEN_SLAB, {
+        entity: "IfcSlab",
+        slabBottomMm: -200,
+        slabThicknessMm: 200,
+      }));
+      ctx.note({ publicNote: "Restored imported slab F-CHK-2 top to Level 1 after reviewing the placement repair preview." });
+      ctx.label("Restore imported slab F-CHK-2 top to Level 1");
+    }
   },
 });
 ```

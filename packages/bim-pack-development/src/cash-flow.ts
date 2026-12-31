@@ -21,9 +21,10 @@ import {
 } from "./schematic-pro-forma";
 
 /**
- * Unlevered monthly development cash flow and IRR worked from the model's
- * construction stage planned dates and one party's private assumptions, in the
- * reader's process only. Nothing about money is ever stored in the model.
+ * Monthly development cash flow, optional construction loan, and unlevered /
+ * levered IRR worked from the model's construction stage planned dates and one
+ * party's private assumptions, in the reader's process only. Nothing about
+ * money is ever stored in the model.
  *
  * Hard cost is read per construction stage via `schematicProForma` and spread
  * evenly in whole cents across each stage's planned calendar months using the
@@ -32,6 +33,18 @@ import {
  * cost, soft cost and land in whole minor units (cents). Stages with cost but
  * no planned dates (and no script-supplied override) are explicitly named as
  * unscheduled rather than guessed.
+ *
+ * When `loan` is supplied, one construction loan is layered on top:
+ * - Loan principal commitment is `maxLtc * totalCost` (before interest & fees).
+ * - Equity funds project costs first up to `totalCost - loanCommitment`, then
+ *   the loan draws up to `loanCommitment`.
+ * - Optional origination fee (`originationFeeShare` of commitment or flat
+ *   `originationFee`) is added to the loan balance on the first draw month.
+ * - Monthly interest accrues at `annualInterestRate / 12` on the beginning-of-
+ *   month loan balance (rounded half away from zero to whole cents) and is
+ *   capitalized into the loan balance each month.
+ * - Operating income and net sale proceeds repay the loan first; remaining cash
+ *   goes to equity. Any unpaid balance at sale is reported as `loan.shortfall`.
  */
 
 export type CashFlowStatus = "complete" | "incomplete";
@@ -61,8 +74,57 @@ export interface CashFlowTimingInput {
   readonly stageDates?: Readonly<Record<string, CashFlowStageDateOverride>>;
 }
 
+export interface CashFlowLoanInput {
+  /**
+   * Maximum loan principal as a share of total development cost before interest
+   * and fees, more than 0 and up to 1 (0.65 is 65% loan-to-cost).
+   */
+  readonly maxLtc: number;
+  /**
+   * Nominal annual interest rate, 0 or more (0.08 is 8%/yr).
+   * Accrues monthly at `annualInterestRate / 12` on the beginning-of-month
+   * loan balance (rounded half away from zero to whole cents) and is
+   * capitalized into the loan balance each month.
+   */
+  readonly annualInterestRate: number;
+  /**
+   * Optional origination / commitment fee as a share of the loan commitment,
+   * from 0 to less than 1 (0.01 is 1%). Mutually exclusive with `originationFee`.
+   * Absent: 0.
+   */
+  readonly originationFeeShare?: number;
+  /**
+   * Optional flat origination / commitment fee in the report's currency (>= 0).
+   * Mutually exclusive with `originationFeeShare`. Absent: 0.
+   */
+  readonly originationFee?: MoneyAmount;
+}
+
 export interface CashFlowInput extends Omit<ProFormaInput, "columns"> {
   readonly timing: CashFlowTimingInput;
+  /** Optional single construction loan. Omitted: unlevered cash flow only. */
+  readonly loan?: CashFlowLoanInput;
+}
+
+export interface CashFlowMonthLoan {
+  /** Cash contributed by equity this month (non-negative). */
+  readonly equityIn: MoneyAmount;
+  /** Cash distributed to equity this month after debt service / payoff (non-negative). */
+  readonly equityOut: MoneyAmount;
+  /** Construction loan principal drawn for project costs this month (non-negative). */
+  readonly draw: MoneyAmount;
+  /** Origination / commitment fee added to the loan balance this month (non-negative). */
+  readonly fee: MoneyAmount;
+  /** Monthly interest accrued on the beginning loan balance and capitalized (non-negative). */
+  readonly interest: MoneyAmount;
+  /** Loan repayment applied from operating income and net sale proceeds this month (non-negative). */
+  readonly repayment: MoneyAmount;
+  /** Ending construction loan balance at month end (non-negative). */
+  readonly endingBalance: MoneyAmount;
+  /** Net levered cash flow to equity this month (`equityOut - equityIn`). */
+  readonly leveredCashFlow: MoneyAmount;
+  /** Cumulative net levered cash flow to equity through this month. */
+  readonly cumulativeLeveredCashFlow: MoneyAmount;
 }
 
 export interface CashFlowMonthRow {
@@ -78,6 +140,8 @@ export interface CashFlowMonthRow {
   readonly sellingCost: MoneyAmount;
   readonly netCashFlow: MoneyAmount;
   readonly cumulativeCashFlow: MoneyAmount;
+  /** Monthly construction loan and levered equity figures; present only when `input.loan` is given. */
+  readonly loan?: CashFlowMonthLoan;
 }
 
 export interface CashFlowStageSchedule {
@@ -99,10 +163,54 @@ export interface CashFlowUnscheduledStage {
 }
 
 export interface CashFlowWarning {
-  readonly code: ProFormaWarning["code"] | "unscheduled_stage" | "no_selling_cost" | "no_scheduled_build" | "unused_stage_date";
+  readonly code: ProFormaWarning["code"] | "unscheduled_stage" | "no_selling_cost" | "no_scheduled_build" | "unused_stage_date" | "loan_shortfall";
   readonly quantity?: "units" | "stalls";
   readonly message: string;
   readonly ids?: readonly string[];
+}
+
+export interface CashFlowLoanSummary {
+  /** Maximum loan principal commitment (`maxLtc * totalCost` before interest and fees). */
+  readonly loanCommitment: MoneyAmount;
+  /** Required equity contribution for project costs (`totalCost - loanCommitment`). */
+  readonly requiredEquity: MoneyAmount;
+  /** Total loan principal drawn for project costs. */
+  readonly totalDrawn: MoneyAmount;
+  /** Total origination / commitment fees. */
+  readonly totalFees: MoneyAmount;
+  /** Total monthly capitalized interest accrued over the loan life. */
+  readonly totalInterest: MoneyAmount;
+  /** Total loan repayments applied from operating income and net sale proceeds. */
+  readonly totalRepayments: MoneyAmount;
+  /** Unpaid loan balance remaining after sale proceeds (0 when fully repaid). */
+  readonly shortfall: MoneyAmount;
+  /** Highest month-end loan balance; null when schedule is incomplete. */
+  readonly maxLoanBalance: MoneyAmount | null;
+  /** Total cash contributed by equity across all months. */
+  readonly totalEquityIn: MoneyAmount;
+  /** Total cash distributed to equity across all months. */
+  readonly totalEquityOut: MoneyAmount;
+  /** Peak cumulative equity out of pocket (non-negative); null when schedule is incomplete. */
+  readonly peakEquityNeeded: MoneyAmount | null;
+  /** Net levered profit to equity (`totalEquityOut - totalEquityIn`); null when schedule is incomplete. */
+  readonly leveredProfit: MoneyAmount | null;
+  /** Total equity inflows divided by total equity outflows; null when outflows are zero or schedule is incomplete. */
+  readonly leveredEquityMultiple: number | null;
+  /** Monthly levered equity IRR; null when undefined, non-existent, multi-root or incomplete. */
+  readonly leveredMonthlyIrr: number | null;
+  /** Effective annualized levered equity IRR: `(1 + leveredMonthlyIrr)^12 - 1`; null when leveredMonthlyIrr is null. */
+  readonly leveredIrr: number | null;
+  /** Plain-language reason whenever leveredIrr is null; null when leveredIrr is present. */
+  readonly leveredIrrReason: string | null;
+}
+
+export interface CashFlowLoanAssumptions {
+  readonly maxLtc: number;
+  readonly annualInterestRate: number;
+  readonly monthlyInterestRate: number;
+  readonly originationFeeShare: number | null;
+  readonly originationFee: MoneyAmount;
+  readonly interestConvention: "beginning_balance_capitalized";
 }
 
 export interface CashFlowSummary {
@@ -138,6 +246,8 @@ export interface CashFlowReport {
   readonly stages: readonly CashFlowStageSchedule[];
   readonly unscheduledStages: readonly CashFlowUnscheduledStage[];
   readonly summary: CashFlowSummary;
+  /** Construction loan summary and levered equity returns; null when `input.loan` is omitted. */
+  readonly loan: CashFlowLoanSummary | null;
   readonly proForma: ProFormaReport;
   readonly warnings: readonly CashFlowWarning[];
   readonly assumptions: {
@@ -152,6 +262,7 @@ export interface CashFlowReport {
     readonly saleMonth: string | null;
     readonly sellingCostShare: number;
     readonly targetProfit: { readonly share: number; readonly of: "cost" | "value" } | null;
+    readonly loan: CashFlowLoanAssumptions | null;
   };
   readonly table: { readonly header: readonly string[]; readonly rows: readonly (readonly string[])[] };
 }
@@ -165,6 +276,7 @@ export interface IrrSolution {
 const MAX_LEASE_UP_MONTHS = 600;
 const MAX_HOLD_MONTHS = 600;
 const MAX_HORIZON_MONTHS = 1200;
+const MAX_ANNUAL_INTEREST_RATE = 10;
 
 const roundMinor = (x: number): number => Math.sign(x) * Math.round(Math.abs(x));
 const sub = (a: MoneyAmount, b: MoneyAmount): MoneyAmount => addMoney(a, money(-b.minor, b.currency));
@@ -176,12 +288,55 @@ function checkShare(name: string, v: unknown, open = false): number {
   return v;
 }
 
-/** Validates timing and pro forma inputs before running the cash flow. */
+function checkLoanInput(loan: CashFlowLoanInput, currency: string): void {
+  if (!loan || typeof loan !== "object" || Array.isArray(loan)) {
+    throw new ProFormaInputError("loan must be { maxLtc, annualInterestRate, originationFeeShare? | originationFee? }.");
+  }
+  if (typeof loan.maxLtc !== "number" || !Number.isFinite(loan.maxLtc) || loan.maxLtc <= 0 || loan.maxLtc > 1) {
+    throw new ProFormaInputError(`loan.maxLtc is a share more than 0 and up to 1 (0.65 is 65% loan-to-cost); got ${String(loan.maxLtc)}.`);
+  }
+  if (
+    typeof loan.annualInterestRate !== "number" ||
+    !Number.isFinite(loan.annualInterestRate) ||
+    loan.annualInterestRate < 0 ||
+    loan.annualInterestRate > MAX_ANNUAL_INTEREST_RATE
+  ) {
+    throw new ProFormaInputError(
+      `loan.annualInterestRate is an annual rate from 0 to ${MAX_ANNUAL_INTEREST_RATE} (0.08 is 8%/yr); got ${String(loan.annualInterestRate)}.`,
+    );
+  }
+  const hasFeeShare = loan.originationFeeShare !== undefined;
+  const hasFlatFee = loan.originationFee !== undefined;
+  if (hasFeeShare && hasFlatFee) {
+    throw new ProFormaInputError("Give either loan.originationFeeShare or loan.originationFee, not both.");
+  }
+  if (hasFeeShare) {
+    if (
+      typeof loan.originationFeeShare !== "number" ||
+      !Number.isFinite(loan.originationFeeShare) ||
+      loan.originationFeeShare < 0 ||
+      loan.originationFeeShare >= 1
+    ) {
+      throw new ProFormaInputError(`loan.originationFeeShare is a share from 0 to less than 1 (0.01 is 1%); got ${String(loan.originationFeeShare)}.`);
+    }
+  }
+  if (hasFlatFee) {
+    const f = loan.originationFee as { minor?: unknown; currency?: unknown } | null;
+    if (!f || typeof f !== "object" || typeof f.minor !== "number" || !Number.isSafeInteger(f.minor) || f.minor < 0 || typeof f.currency !== "string") {
+      throw new ProFormaInputError(`loan.originationFee is non-negative money: { minor, currency } in whole minor units (cents), like { minor: 50_000_00, currency: "${currency}" }.`);
+    }
+    if (f.currency !== currency) {
+      throw new ProFormaInputError(`loan.originationFee is in ${f.currency}; every amount must be in ${currency}.`);
+    }
+  }
+}
+
+/** Validates timing, optional loan, and pro forma inputs before running the cash flow. */
 export function checkCashFlowInput(input: CashFlowInput): void {
   if (!input || typeof input !== "object" || Array.isArray(input)) {
-    throw new ProFormaInputError("Give the cash flow its assumptions and timing: { currency, uses, capRate, timing: { leaseUpMonths, holdMonthsAfterBuild | saleMonth, … } }.");
+    throw new ProFormaInputError("Give the cash flow its assumptions and timing: { currency, uses, capRate, timing: { leaseUpMonths, holdMonthsAfterBuild | saleMonth, … }, loan? }.");
   }
-  const { timing, ...proFormaRest } = input;
+  const { timing, loan, ...proFormaRest } = input;
   checkProFormaInput({ ...proFormaRest, columns: "stage" });
 
   if (!timing || typeof timing !== "object" || Array.isArray(timing)) {
@@ -237,6 +392,9 @@ export function checkCashFlowInput(input: CashFlowInput): void {
         throw new ProFormaInputError(`timing.stageDates["${stageId}"].start (${win.start}) cannot be after finish (${win.finish}).`);
       }
     }
+  }
+  if (loan !== undefined) {
+    checkLoanInput(loan, input.currency);
   }
 }
 
@@ -429,18 +587,69 @@ export function solveMonthlyIrr(netCashFlows: readonly number[]): IrrSolution {
 
 const pct = (x: number | null) => (x === null ? "—" : `${(x * 100).toFixed(2)}%`);
 
-function buildTable(months: readonly CashFlowMonthRow[], summary: CashFlowSummary): { readonly header: readonly string[]; readonly rows: readonly (readonly string[])[] } {
-  const header = ["Month", "Land", "Hard cost", "Soft cost", "Operating income", "Net sale", "Net cash flow", "Cumulative"];
-  const rows: string[][] = months.map((r) => [
-    r.month,
-    formatMoney(r.land),
-    formatMoney(r.hardCost),
-    formatMoney(r.softCost),
-    formatMoney(r.operatingIncome),
-    formatMoney(sub(r.saleProceeds, r.sellingCost)),
-    formatMoney(r.netCashFlow),
-    formatMoney(r.cumulativeCashFlow),
-  ]);
+function buildTable(
+  months: readonly CashFlowMonthRow[],
+  summary: CashFlowSummary,
+  loanSummary: CashFlowLoanSummary | null,
+): { readonly header: readonly string[]; readonly rows: readonly (readonly string[])[] } {
+  if (!loanSummary) {
+    const header = ["Month", "Land", "Hard cost", "Soft cost", "Operating income", "Net sale", "Net cash flow", "Cumulative"];
+    const rows: string[][] = months.map((r) => [
+      r.month,
+      formatMoney(r.land),
+      formatMoney(r.hardCost),
+      formatMoney(r.softCost),
+      formatMoney(r.operatingIncome),
+      formatMoney(sub(r.saleProceeds, r.sellingCost)),
+      formatMoney(r.netCashFlow),
+      formatMoney(r.cumulativeCashFlow),
+    ]);
+    rows.push([
+      "Total",
+      formatMoney(summary.land),
+      formatMoney(summary.hardCost),
+      formatMoney(summary.softCost),
+      formatMoney(summary.totalIncome),
+      formatMoney(summary.netSaleProceeds),
+      formatMoney(summary.totalProfit),
+      summary.annualIrr === null ? "IRR: —" : `IRR: ${pct(summary.annualIrr)}`,
+    ]);
+    return { header, rows };
+  }
+
+  const header = [
+    "Month",
+    "Land",
+    "Hard cost",
+    "Soft cost",
+    "Operating income",
+    "Net sale",
+    "Unlevered net",
+    "Loan draw",
+    "Interest & fee",
+    "Repayment",
+    "Loan balance",
+    "Levered cash flow",
+    "Cum. equity",
+  ];
+  const rows: string[][] = months.map((r) => {
+    const l = r.loan;
+    return [
+      r.month,
+      formatMoney(r.land),
+      formatMoney(r.hardCost),
+      formatMoney(r.softCost),
+      formatMoney(r.operatingIncome),
+      formatMoney(sub(r.saleProceeds, r.sellingCost)),
+      formatMoney(r.netCashFlow),
+      l ? formatMoney(l.draw) : "—",
+      l ? formatMoney(addMoney(l.interest, l.fee)) : "—",
+      l ? formatMoney(l.repayment) : "—",
+      l ? formatMoney(l.endingBalance) : "—",
+      l ? formatMoney(l.leveredCashFlow) : "—",
+      l ? formatMoney(l.cumulativeLeveredCashFlow) : "—",
+    ];
+  });
   rows.push([
     "Total",
     formatMoney(summary.land),
@@ -449,24 +658,89 @@ function buildTable(months: readonly CashFlowMonthRow[], summary: CashFlowSummar
     formatMoney(summary.totalIncome),
     formatMoney(summary.netSaleProceeds),
     formatMoney(summary.totalProfit),
-    summary.annualIrr === null ? "IRR: —" : `IRR: ${pct(summary.annualIrr)}`,
+    formatMoney(loanSummary.totalDrawn),
+    formatMoney(addMoney(loanSummary.totalInterest, loanSummary.totalFees)),
+    formatMoney(loanSummary.totalRepayments),
+    formatMoney(loanSummary.shortfall),
+    loanSummary.leveredProfit === null ? "—" : formatMoney(loanSummary.leveredProfit),
+    loanSummary.leveredIrr === null ? "Levered IRR: —" : `Levered IRR: ${pct(loanSummary.leveredIrr)}`,
   ]);
   return { header, rows };
 }
 
+interface ResolvedLoanTerms {
+  readonly commitmentMinor: number;
+  readonly requiredEquityMinor: number;
+  readonly originationFeeMinor: number;
+  readonly monthlyInterestRate: number;
+  readonly assumptions: CashFlowLoanAssumptions;
+}
+
+function resolveLoanTerms(loan: CashFlowLoanInput, totalCost: MoneyAmount, currency: string): ResolvedLoanTerms {
+  const totalCostMinor = totalCost.minor;
+  const rawCommit = multiplyMoney(totalCost, loan.maxLtc).minor;
+  const commitmentMinor = Math.max(0, Math.min(totalCostMinor, rawCommit));
+  const requiredEquityMinor = totalCostMinor - commitmentMinor;
+  const originationFeeMinor =
+    loan.originationFeeShare !== undefined
+      ? multiplyMoney(money(commitmentMinor, currency), loan.originationFeeShare).minor
+      : loan.originationFee !== undefined
+        ? loan.originationFee.minor
+        : 0;
+  const monthlyInterestRate = loan.annualInterestRate / 12;
+  return {
+    commitmentMinor,
+    requiredEquityMinor,
+    originationFeeMinor,
+    monthlyInterestRate,
+    assumptions: {
+      maxLtc: loan.maxLtc,
+      annualInterestRate: loan.annualInterestRate,
+      monthlyInterestRate,
+      originationFeeShare: loan.originationFeeShare ?? null,
+      originationFee: money(originationFeeMinor, currency),
+      interestConvention: "beginning_balance_capitalized",
+    },
+  };
+}
+
+function incompleteLoanSummary(terms: ResolvedLoanTerms, currency: string, reason: string): CashFlowLoanSummary {
+  const zeroM = zeroMoney(currency);
+  return {
+    loanCommitment: money(terms.commitmentMinor, currency),
+    requiredEquity: money(terms.requiredEquityMinor, currency),
+    totalDrawn: zeroM,
+    totalFees: money(terms.originationFeeMinor, currency),
+    totalInterest: zeroM,
+    totalRepayments: zeroM,
+    shortfall: zeroM,
+    maxLoanBalance: null,
+    totalEquityIn: zeroM,
+    totalEquityOut: zeroM,
+    peakEquityNeeded: null,
+    leveredProfit: null,
+    leveredEquityMultiple: null,
+    leveredMonthlyIrr: null,
+    leveredIrr: null,
+    leveredIrrReason: reason,
+  };
+}
+
 /**
- * Unlevered monthly cash flow and IRR for the model as it stands.
+ * Monthly development cash flow, optional construction loan, and unlevered /
+ * levered IRR for the model as it stands.
  * Reads only; nothing about money is stored in the model.
  */
 export function developmentCashFlow(model: ModelState, input: CashFlowInput): CashFlowReport {
   checkCashFlowInput(input);
-  const { timing, ...proFormaRest } = input;
+  const { timing, loan, ...proFormaRest } = input;
   const proForma = schematicProForma(model, { ...proFormaRest, columns: "stage" });
   const currency = proForma.currency;
   const zeroM = zeroMoney(currency);
   const softCostSpread: SoftCostSpreadMode = timing.softCostSpread ?? "with_hard_cost";
   const exitCapRate = timing.exitCapRate ?? input.capRate;
   const sellingCostShare = timing.sellingCostShare ?? 0;
+  const loanTerms = loan ? resolveLoanTerms(loan, proForma.total.totalDevelopmentCost, currency) : null;
 
   if (proForma.total.land.minor !== 0 && !timing.landMonth) {
     throw new ProFormaInputError('timing.landMonth ("YYYY-MM") is required when land cost is non-zero; land timing is never guessed.');
@@ -540,6 +814,7 @@ export function developmentCashFlow(model: ModelState, input: CashFlowInput): Ca
     saleMonth: timing.saleMonth ?? null,
     sellingCostShare,
     targetProfit: proForma.assumptions.targetProfit,
+    loan: loanTerms ? loanTerms.assumptions : null,
   };
 
   if (unscheduledStages.length > 0) {
@@ -564,6 +839,7 @@ export function developmentCashFlow(model: ModelState, input: CashFlowInput): Ca
       annualIrr: null,
       irrReason,
     };
+    const loanSummary = loanTerms ? incompleteLoanSummary(loanTerms, currency, irrReason) : null;
     return {
       basis: proForma.basis,
       currency,
@@ -575,10 +851,11 @@ export function developmentCashFlow(model: ModelState, input: CashFlowInput): Ca
       stages,
       unscheduledStages,
       summary,
+      loan: loanSummary,
       proForma,
       warnings,
       assumptions,
-      table: buildTable([], summary),
+      table: buildTable([], summary, loanSummary),
     };
   }
 
@@ -601,6 +878,7 @@ export function developmentCashFlow(model: ModelState, input: CashFlowInput): Ca
       annualIrr: null,
       irrReason,
     };
+    const loanSummary = loanTerms ? incompleteLoanSummary(loanTerms, currency, irrReason) : null;
     return {
       basis: proForma.basis,
       currency,
@@ -612,10 +890,11 @@ export function developmentCashFlow(model: ModelState, input: CashFlowInput): Ca
       stages,
       unscheduledStages: [],
       summary,
+      loan: loanSummary,
       proForma,
       warnings,
       assumptions,
-      table: buildTable([], summary),
+      table: buildTable([], summary, loanSummary),
     };
   }
 
@@ -677,6 +956,22 @@ export function developmentCashFlow(model: ModelState, input: CashFlowInput): Ca
   let totalInvestedMinor = 0;
   let totalReturnedMinor = 0;
 
+  // Construction loan state (used only when loanTerms !== null).
+  let loanBalanceMinor = 0;
+  let remainingEquityMinor = loanTerms ? loanTerms.requiredEquityMinor : 0;
+  let remainingCommitmentMinor = loanTerms ? loanTerms.commitmentMinor : 0;
+  let feeApplied = false;
+  let totalDrawnMinor = 0;
+  let totalFeesMinor = 0;
+  let totalInterestMinor = 0;
+  let totalRepaymentsMinor = 0;
+  let maxLoanBalanceMinor = 0;
+  let totalEquityInMinor = 0;
+  let totalEquityOutMinor = 0;
+  let cumulativeEquityMinor = 0;
+  let peakEquityMinor = 0;
+  const leveredSeries: number[] = [];
+
   allMonths.forEach((month, index) => {
     const landMinor = timing.landMonth === month ? proForma.total.land.minor : 0;
     const hardMinor = hardByMonth.get(month) ?? 0;
@@ -708,6 +1003,72 @@ export function developmentCashFlow(model: ModelState, input: CashFlowInput): Ca
     else if (netMinor > 0) totalReturnedMinor += netMinor;
     netSeries.push(netMinor);
 
+    let monthLoan: CashFlowMonthLoan | undefined;
+    if (loanTerms) {
+      // 1. Capitalize monthly interest on beginning-of-month balance.
+      const interestMinor =
+        loanBalanceMinor > 0 && loanTerms.monthlyInterestRate > 0
+          ? roundMinor(loanBalanceMinor * loanTerms.monthlyInterestRate)
+          : 0;
+      loanBalanceMinor += interestMinor;
+
+      // 2. Fund project costs: equity goes in first up to requiredEquity, then loan draws up to commitment.
+      const costMinor = landMinor + hardMinor + softMinor;
+      const equityForCostMinor = Math.min(costMinor, remainingEquityMinor);
+      remainingEquityMinor -= equityForCostMinor;
+      const remainingCostMinor = costMinor - equityForCostMinor;
+      const drawMinor = Math.min(remainingCostMinor, remainingCommitmentMinor);
+      remainingCommitmentMinor -= drawMinor;
+      const extraEquityForCostMinor = remainingCostMinor - drawMinor;
+
+      // 3. Apply origination fee once on the first draw month (or month 0 if commitment is 0 with a flat fee).
+      let feeMinor = 0;
+      if (!feeApplied && loanTerms.originationFeeMinor > 0 && (drawMinor > 0 || (loanTerms.commitmentMinor === 0 && index === 0))) {
+        feeMinor = loanTerms.originationFeeMinor;
+        feeApplied = true;
+      }
+      loanBalanceMinor += drawMinor + feeMinor;
+
+      // 4. Repay loan first from operating income and net sale proceeds; remaining cash goes to equity.
+      const inflowMinor = opIncMinor + saleMinor - sellCostMinor;
+      let repaymentMinor = 0;
+      let equityOutMinor = 0;
+      let operatingDeficitMinor = 0;
+      if (inflowMinor >= 0) {
+        repaymentMinor = Math.min(loanBalanceMinor, inflowMinor);
+        loanBalanceMinor -= repaymentMinor;
+        equityOutMinor = inflowMinor - repaymentMinor;
+      } else {
+        operatingDeficitMinor = -inflowMinor;
+      }
+
+      const equityInMinor = equityForCostMinor + extraEquityForCostMinor + operatingDeficitMinor;
+      const leveredNetMinor = equityOutMinor - equityInMinor;
+      cumulativeEquityMinor += leveredNetMinor;
+      if (-cumulativeEquityMinor > peakEquityMinor) peakEquityMinor = -cumulativeEquityMinor;
+      if (loanBalanceMinor > maxLoanBalanceMinor) maxLoanBalanceMinor = loanBalanceMinor;
+
+      totalDrawnMinor += drawMinor;
+      totalFeesMinor += feeMinor;
+      totalInterestMinor += interestMinor;
+      totalRepaymentsMinor += repaymentMinor;
+      totalEquityInMinor += equityInMinor;
+      totalEquityOutMinor += equityOutMinor;
+      leveredSeries.push(leveredNetMinor);
+
+      monthLoan = {
+        equityIn: money(equityInMinor, currency),
+        equityOut: money(equityOutMinor, currency),
+        draw: money(drawMinor, currency),
+        fee: money(feeMinor, currency),
+        interest: money(interestMinor, currency),
+        repayment: money(repaymentMinor, currency),
+        endingBalance: money(loanBalanceMinor, currency),
+        leveredCashFlow: money(leveredNetMinor, currency),
+        cumulativeLeveredCashFlow: money(cumulativeEquityMinor, currency),
+      };
+    }
+
     rows.push({
       index,
       month,
@@ -719,6 +1080,7 @@ export function developmentCashFlow(model: ModelState, input: CashFlowInput): Ca
       sellingCost: money(sellCostMinor, currency),
       netCashFlow: money(netMinor, currency),
       cumulativeCashFlow: money(cumulativeMinor, currency),
+      ...(monthLoan ? { loan: monthLoan } : {}),
     });
   });
 
@@ -741,6 +1103,36 @@ export function developmentCashFlow(model: ModelState, input: CashFlowInput): Ca
     irrReason: irr.reason,
   };
 
+  let loanSummary: CashFlowLoanSummary | null = null;
+  if (loanTerms) {
+    const shortfallMinor = loanBalanceMinor;
+    if (shortfallMinor > 0) {
+      warnings.push({
+        code: "loan_shortfall",
+        message: `Operating income and net sale proceeds left ${formatMoney(money(shortfallMinor, currency))} of the construction loan unpaid at sale.`,
+      });
+    }
+    const leveredIrr = solveMonthlyIrr(leveredSeries);
+    loanSummary = {
+      loanCommitment: money(loanTerms.commitmentMinor, currency),
+      requiredEquity: money(loanTerms.requiredEquityMinor, currency),
+      totalDrawn: money(totalDrawnMinor, currency),
+      totalFees: money(totalFeesMinor, currency),
+      totalInterest: money(totalInterestMinor, currency),
+      totalRepayments: money(totalRepaymentsMinor, currency),
+      shortfall: money(shortfallMinor, currency),
+      maxLoanBalance: money(maxLoanBalanceMinor, currency),
+      totalEquityIn: money(totalEquityInMinor, currency),
+      totalEquityOut: money(totalEquityOutMinor, currency),
+      peakEquityNeeded: money(peakEquityMinor, currency),
+      leveredProfit: money(cumulativeEquityMinor, currency),
+      leveredEquityMultiple: totalEquityInMinor === 0 ? null : totalEquityOutMinor / totalEquityInMinor,
+      leveredMonthlyIrr: leveredIrr.monthlyIrr,
+      leveredIrr: leveredIrr.annualIrr,
+      leveredIrrReason: leveredIrr.reason,
+    };
+  }
+
   return {
     basis: proForma.basis,
     currency,
@@ -752,9 +1144,10 @@ export function developmentCashFlow(model: ModelState, input: CashFlowInput): Ca
     stages,
     unscheduledStages: [],
     summary,
+    loan: loanSummary,
     proForma,
     warnings,
     assumptions: { ...assumptions, saleMonth: resolvedSaleMonth },
-    table: buildTable(rows, summary),
+    table: buildTable(rows, summary, loanSummary),
   };
 }

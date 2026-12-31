@@ -16,7 +16,7 @@ import {
   type StageDependency,
   type StageSegment,
 } from "@permitzip/bim-kernel";
-import { stageAtRowsInModel } from "@permitzip/bim-kernel";
+import { compareStageAt, stageAtRowsInModel, type StageChangeCounts, type StageChangeRow, type StageChangeStatus } from "@permitzip/bim-kernel";
 import { STAGE_MEMBERSHIP_SHEET_ID, stageMembershipIdsFromOptions, stageMembershipSheetOptions } from "@permitzip/bim-kernel/calc-sheets";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
@@ -341,37 +341,52 @@ export const schedule = {
     const helper = "schedule.stageAt";
     if (spec === null || typeof spec !== "object" || Array.isArray(spec)) throw new ScriptRunError(`${helper}(ctx, { at, ids? }) takes one saved revision your script declares in reads.stageAt.`);
     assertKnownOptions(spec, STAGE_AT_OPTIONS, helper);
-    const slice = workingSlice(ctx, helper);
-    const declared = slice?.reads.stageAt;
-    const at = spec.at;
-    if (at === undefined || (typeof at !== "string" && typeof at !== "number")) throw new ScriptRunError(`${helper}: pass at, a saved version's id or exact name, or a revision number.`);
-    if (spec.ids !== undefined && !isStageIdList(spec.ids)) throw new ScriptRunError(`${helper}: ids must be a list of element ids.`);
-    const declare = (ids: readonly string[], revisions: readonly (string | number)[]) =>
-      `declare reads: { stageAt: { ids: ${JSON.stringify(ids)}, at: ${JSON.stringify(revisions)} } } so the host reads them from the model's history before the script runs.`;
-    if (!declared) throw new ScriptRunError(`${helper}: ${declare(spec.ids ?? ["<element id>"], [at])}`);
-    if (!declared.at.includes(at)) throw new ScriptRunError(`${helper}: this script reads ${JSON.stringify(declared.at)}, not ${JSON.stringify(at)}. To read it, ${declare(declared.ids, [...declared.at, at])}`);
-    const asked = spec.ids === undefined ? declared.ids : spec.ids.map((id) => id.trim()).filter((id) => id !== "");
-    if (spec.ids !== undefined && asked.length === 0) throw new ScriptRunError(`${helper}: ids is empty. Leave it out to read every declared element.`);
-    const declaredIds = new Set(declared.ids.map((id) => id.trim()));
-    const missing = asked.filter((id) => !declaredIds.has(id));
-    if (missing.length > 0) throw new ScriptRunError(`${helper}: ${JSON.stringify(missing)} ${missing.length === 1 ? "isn't" : "aren't"} declared. To read ${missing.length === 1 ? "it" : "them"}, ${declare([...new Set([...declared.ids, ...missing])], declared.at)}`);
-    const read = slice?.stageAt;
-    if (!read) throw new ScriptRunError(`${helper}: this host didn't read saved revisions. Run the script through a model server that keeps saved versions (the Versions panel).`);
-    if ("refused" in read) throw new ScriptRunError(`${helper}: ${read.refused}`);
-    const index = declared.at.indexOf(at);
-    const revision = read.revisions[index];
-    if (!revision) throw new ScriptRunError(`${helper}: the host's answer has no revision for ${JSON.stringify(at)}. Run the script again.`);
-    const byId = new Map(revision.rows.map((r) => [r.id, r] as const));
-    const notAssessed = new Set(read.notAssessed);
-    const wanted = [...new Set(asked)];
+    return readStageAtRevision(ctx, spec, helper);
+  },
+
+  /**
+   * Compare which construction stage some elements were in between two saved revisions of this model (#2350),
+   * without restoring either version. Declare both revisions in `reads: { stageAt: { ids, at: [from, to] } }`.
+   * Classifies each assessed element as `changed` (different stage id, assigned <-> unassigned, or absent <-> present),
+   * `unchanged`, or `unread` (history unreadable at either revision — never silently counted as unchanged).
+   * Pass `onlyChanged: true` to return only changed rows while keeping full `counts` across all assessed elements.
+   */
+  stageChanges(ctx: ScriptContext, spec: StageChangesSpec): StageChangesResult {
+    const helper = "schedule.stageChanges";
+    if (spec === null || typeof spec !== "object" || Array.isArray(spec)) {
+      throw new ScriptRunError(`${helper}(ctx, { from, to, ids?, onlyChanged? }) takes two saved revisions your script declares in reads.stageAt.`);
+    }
+    assertKnownOptions(spec, STAGE_CHANGES_OPTIONS, helper);
+    const { from, to, ids, onlyChanged } = spec;
+    if (from === undefined || (typeof from !== "string" && typeof from !== "number")) {
+      throw new ScriptRunError(`${helper}: pass from, a saved version's id or exact name, or a revision number.`);
+    }
+    if (to === undefined || (typeof to !== "string" && typeof to !== "number")) {
+      throw new ScriptRunError(`${helper}: pass to, a saved version's id or exact name, or a revision number.`);
+    }
+    if (onlyChanged !== undefined && typeof onlyChanged !== "boolean") {
+      throw new ScriptRunError(`${helper}: onlyChanged must be true or false.`);
+    }
+    const fromResult = readStageAtRevision(ctx, { at: from, ...(ids !== undefined ? { ids } : {}) }, helper);
+    const toResult = readStageAtRevision(ctx, { at: to, ...(ids !== undefined ? { ids } : {}) }, helper);
+    const comparison = compareStageAt(fromResult, toResult, { onlyChanged: onlyChanged === true });
     return {
-      at,
-      revision: revision.revision,
-      ...(revision.versionId ? { versionId: revision.versionId } : {}),
-      ...(revision.name !== undefined ? { name: revision.name } : {}),
-      // A declared id the host neither read nor set aside isn't assumed: it is unread.
-      rows: wanted.filter((id) => !notAssessed.has(id)).map((id) => byId.get(id) ?? { id, state: "unread" as const }),
-      notAssessed: wanted.filter((id) => notAssessed.has(id)),
+      from: {
+        at: fromResult.at,
+        revision: fromResult.revision,
+        ...(fromResult.versionId ? { versionId: fromResult.versionId } : {}),
+        ...(fromResult.name !== undefined ? { name: fromResult.name } : {}),
+      },
+      to: {
+        at: toResult.at,
+        revision: toResult.revision,
+        ...(toResult.versionId ? { versionId: toResult.versionId } : {}),
+        ...(toResult.name !== undefined ? { name: toResult.name } : {}),
+      },
+      onlyChanged: onlyChanged === true,
+      rows: comparison.rows,
+      counts: comparison.counts,
+      notAssessed: comparison.notAssessed,
     };
   },
 
@@ -432,11 +447,77 @@ export interface StageAtResult {
   readonly notAssessed: readonly string[];
 }
 
+/** Saved revision header carried on `schedule.stageChanges` results. */
+export interface StageRevisionRef {
+  readonly at: string | number;
+  readonly revision: number;
+  readonly versionId?: string;
+  readonly name?: string;
+}
+
+/** What `schedule.stageChanges` compares: two declared saved revisions, optional subset of ids, and optional change filter. */
+export interface StageChangesSpec {
+  /** Earlier saved revision: a saved version's id or exact name, or a revision number declared in `reads.stageAt.at`. */
+  readonly from: string | number;
+  /** Later saved revision: a saved version's id or exact name, or a revision number declared in `reads.stageAt.at`. */
+  readonly to: string | number;
+  /** Some of `reads.stageAt.ids`. Default: all of them. */
+  readonly ids?: readonly string[];
+  /** When true, `rows` includes only elements whose stage changed between `from` and `to`. */
+  readonly onlyChanged?: boolean;
+}
+
+/** Comparison of element stages between two saved revisions (`schedule.stageChanges`). */
+export interface StageChangesResult {
+  readonly from: StageRevisionRef;
+  readonly to: StageRevisionRef;
+  readonly onlyChanged: boolean;
+  readonly rows: readonly StageChangeRow[];
+  readonly counts: StageChangeCounts;
+  readonly notAssessed: readonly string[];
+}
+
 /** The model-now stage rows (`schedule.stageNow`). */
 export interface StageNowResult {
   readonly rows: readonly ScriptStageAtRow[];
   readonly notAssessed: readonly string[];
 }
 
+function readStageAtRevision(ctx: ScriptContext, spec: StageAtSpec, helper: string): StageAtResult {
+  const slice = workingSlice(ctx, helper);
+  const declared = slice?.reads.stageAt;
+  const at = spec.at;
+  if (at === undefined || (typeof at !== "string" && typeof at !== "number")) throw new ScriptRunError(`${helper}: pass at, a saved version's id or exact name, or a revision number.`);
+  if (spec.ids !== undefined && !isStageIdList(spec.ids)) throw new ScriptRunError(`${helper}: ids must be a list of element ids.`);
+  const declare = (ids: readonly string[], revisions: readonly (string | number)[]) =>
+    `declare reads: { stageAt: { ids: ${JSON.stringify(ids)}, at: ${JSON.stringify(revisions)} } } so the host reads them from the model's history before the script runs.`;
+  if (!declared) throw new ScriptRunError(`${helper}: ${declare(spec.ids ?? ["<element id>"], [at])}`);
+  if (!declared.at.includes(at)) throw new ScriptRunError(`${helper}: this script reads ${JSON.stringify(declared.at)}, not ${JSON.stringify(at)}. To read it, ${declare(declared.ids, [...declared.at, at])}`);
+  const asked = spec.ids === undefined ? declared.ids : spec.ids.map((id) => id.trim()).filter((id) => id !== "");
+  if (spec.ids !== undefined && asked.length === 0) throw new ScriptRunError(`${helper}: ids is empty. Leave it out to read every declared element.`);
+  const declaredIds = new Set(declared.ids.map((id) => id.trim()));
+  const missing = asked.filter((id) => !declaredIds.has(id));
+  if (missing.length > 0) throw new ScriptRunError(`${helper}: ${JSON.stringify(missing)} ${missing.length === 1 ? "isn't" : "aren't"} declared. To read ${missing.length === 1 ? "it" : "them"}, ${declare([...new Set([...declared.ids, ...missing])], declared.at)}`);
+  const read = slice?.stageAt;
+  if (!read) throw new ScriptRunError(`${helper}: this host didn't read saved revisions. Run the script through a model server that keeps saved versions (the Versions panel).`);
+  if ("refused" in read) throw new ScriptRunError(`${helper}: ${read.refused}`);
+  const index = declared.at.indexOf(at);
+  const revision = read.revisions[index];
+  if (!revision) throw new ScriptRunError(`${helper}: the host's answer has no revision for ${JSON.stringify(at)}. Run the script again.`);
+  const byId = new Map(revision.rows.map((r) => [r.id, r] as const));
+  const notAssessed = new Set(read.notAssessed);
+  const wanted = [...new Set(asked)];
+  return {
+    at,
+    revision: revision.revision,
+    ...(revision.versionId ? { versionId: revision.versionId } : {}),
+    ...(revision.name !== undefined ? { name: revision.name } : {}),
+    // A declared id the host neither read nor set aside isn't assumed: it is unread.
+    rows: wanted.filter((id) => !notAssessed.has(id)).map((id) => byId.get(id) ?? { id, state: "unread" as const }),
+    notAssessed: wanted.filter((id) => notAssessed.has(id)),
+  };
+}
+
 const STAGE_AT_OPTIONS = knownOptionKeys<StageAtSpec>({ at: true, ids: true });
-export type { CascadeShiftPreview, ConstructionStageBody, PlannedStageState, StageDependency, StageSegment };
+const STAGE_CHANGES_OPTIONS = knownOptionKeys<StageChangesSpec>({ from: true, to: true, ids: true, onlyChanged: true });
+export type { CascadeShiftPreview, ConstructionStageBody, PlannedStageState, StageChangeCounts, StageChangeRow, StageChangeStatus, StageDependency, StageSegment };

@@ -37,11 +37,15 @@ export function nearestOf<T extends string>(given: string, options: readonly T[]
  * and the closest real one ("did you mean"), then every option the helper takes.
  * Throws the kit's `ScriptRunError`, so the run reports the script line.
  * An option set to `undefined` is left alone: it says nothing.
+ * `known` gives the answer for names people bring from somewhere else, such as
+ * the stored property an option writes: the option to use, or a sentence when
+ * this helper has none.
  */
 export function assertKnownOptions<T extends object>(
   spec: T,
   allowed: ReadonlySet<string>,
   label: string,
+  known: Readonly<Record<string, string>> = {},
 ): void {
   // Reading a value here could run a getter twice, or mask the typo with a
   // getter's own error. Only an explicitly undefined data property is absent.
@@ -55,8 +59,10 @@ export function assertKnownOptions<T extends object>(
   if (!unknown.length) return;
   const options = [...allowed];
   const each = unknown.map((key) => {
-    const near = nearestOf(key, options);
     const name = JSON.stringify(key);
+    const told = Object.hasOwn(known, key) ? known[key] : undefined;
+    if (told !== undefined && !allowed.has(told)) return `${name} (${told})`;
+    const near = told ?? nearestOf(key, options);
     return near ? `${name} (did you mean ${JSON.stringify(near)}?)` : name;
   });
   throw new ScriptRunError(

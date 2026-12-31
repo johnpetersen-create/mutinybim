@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
+import { ceilingsAlong } from "../ceilings/ceiling-index";
+import { ceilingPlanPieces, isOpenToStructure } from "../ceilings/read";
 import { MATERIAL_LAYER_SET_KEY } from "../elements/material-layers";
 import { elementTypeValue } from "../elements/types";
 import { layerSetIn } from "../materials/registry";
+import { areaConvexPieces, convexIntersectionArea } from "../placement/area-pieces";
 import { surfacesAt, type SurfaceAt } from "../surfaces/surfaces-at";
 import type { BimElement, ElementId, MaterialLayerSet, ModelState } from "../types";
 import { pointInside } from "./boundaries/face-walk";
@@ -12,17 +15,18 @@ import type { Space } from "./types";
 
 /**
  * The assemblies around a room (#2265, assemblies slice): the layer sets of
- * the walls along its edges, of the slab under it and of the slab or roof
- * over it, and how alike two rooms' assemblies are. A layer set is compared
- * by its layers' order, total thickness and materials, nothing else. A read:
- * it saves nothing.
+ * the walls along its edges, of the slab under it, of the slab or roof over
+ * it, and of any drawn ceiling over it, and how alike two rooms' assemblies
+ * are. A layer set is compared by its layers' order, total thickness and
+ * materials, nothing else. A read: it saves nothing.
  *
- * Nothing is guessed. A wall, slab or roof that names no layer set, or one
- * the model and its add-ons don't have, makes that part missing, with the
- * element named, so a room is never compared on only some of its walls.
+ * Nothing is guessed. A wall, slab, roof or ceiling that names no layer set,
+ * or one the model and its add-ons don't have, makes that part missing, with
+ * the element named, so a room is never compared on only some of its walls or
+ * ceilings.
  */
 
-export const SPACE_ASSEMBLY_PARTS = ["walls", "floor", "above"] as const;
+export const SPACE_ASSEMBLY_PARTS = ["walls", "floor", "above", "ceiling"] as const;
 export type SpaceAssemblyPart = (typeof SPACE_ASSEMBLY_PARTS)[number];
 
 /** What a person calls each part. */
@@ -30,6 +34,7 @@ export const SPACE_ASSEMBLY_PART_LABELS: Readonly<Record<SpaceAssemblyPart, stri
   walls: "walls",
   floor: "floor",
   above: "slab or roof above",
+  ceiling: "ceiling",
 };
 
 /** One layer as compared: its material and thickness (layers of 0 mm are left out). */
@@ -52,10 +57,10 @@ export interface SpaceAssembly {
   readonly share: number;
 }
 
-/** One part of a room's assemblies, or why it can't be read. */
+/** One part of a room's assemblies, or why it can't be read. `absent` marks an optional part (such as a ceiling) that no element defines over the room. */
 export type SpaceAssemblyRead =
-  | { readonly assemblies: readonly SpaceAssembly[]; readonly missing?: undefined }
-  | { readonly assemblies: null; readonly missing: string };
+  | { readonly assemblies: readonly SpaceAssembly[]; readonly missing?: undefined; readonly absent?: undefined }
+  | { readonly assemblies: null; readonly missing: string; readonly absent?: true };
 
 export type SpaceAssemblies = Readonly<Record<SpaceAssemblyPart, SpaceAssemblyRead>>;
 
@@ -117,6 +122,7 @@ function assembliesOf(entries: readonly { readonly set: MaterialLayerSet; readon
 }
 
 const missingPart = (reason: string): SpaceAssemblyRead => ({ assemblies: null, missing: reason });
+const absentPart = (reason: string): SpaceAssemblyRead => ({ assemblies: null, missing: reason, absent: true });
 
 /** The layer sets of the walls along a bounded room's edges, by share of wall length. Separation lines carry none and are skipped. */
 function wallAssemblies(elements: Elements, space: Space, facts: readonly BoundaryFact[]): SpaceAssemblyRead {
@@ -179,16 +185,70 @@ function surfaceAssemblies(elements: Elements, space: Space, part: Pick2): Space
   return { assemblies: assembliesOf(entries) };
 }
 
+/** The layer sets of drawn ceilings over a room, by share of covered plan area. Open-to-structure areas carry no ceiling assembly. */
+function ceilingAssemblies(elements: Elements, space: Space): SpaceAssemblyRead {
+  const b = space.bounds;
+  if (b.kind === "bounded" && b.open) return absentPart("room boundary is open");
+  if (b.kind === "none") return absentPart("not drawn yet");
+  if (b.kind === "rooms" && b.roomIds.some((id) => elements[id]?.kind !== "room")) return absentPart("a room it follows is gone");
+  const levelId = space.levelId;
+  if (!levelId || elements[levelId]?.kind !== "level") return absentPart(levelId ? `its level ${levelId} is gone` : "it is on no level");
+  const outlines = spaceOutlines(elements, space);
+  if (!outlines.length) return absentPart("not drawn yet");
+
+  const entries: { set: MaterialLayerSet; elementId: ElementId; amount: number }[] = [];
+  const problems: string[] = [];
+  let foundCeiling = false;
+  let sawOpenToStructure = false;
+
+  for (const outline of outlines) {
+    if (outline.length < 3 || outlineFault(outline, 0)) return missingPart("its outline can't be read");
+    const xs = outline.map((p) => p.x);
+    const ys = outline.map((p) => p.y);
+    const left = Math.min(...xs);
+    const right = Math.max(...xs);
+    const low = Math.min(...ys);
+    const high = Math.max(...ys);
+    const y = (low + high) / 2;
+    const nearby = ceilingsAlong(elements, levelId, { x: left, y }, { x: right, y }, (high - low) / 2);
+    if (!nearby.length) continue;
+    const floor = areaConvexPieces(outline);
+    for (const ceiling of nearby) {
+      let overlap = 0;
+      for (const { ring } of ceilingPlanPieces(ceiling)) {
+        for (const piece of floor) overlap += convexIntersectionArea(piece, ring);
+      }
+      if (overlap <= 1e-6) continue;
+      if (isOpenToStructure(ceiling)) {
+        sawOpenToStructure = true;
+        continue;
+      }
+      foundCeiling = true;
+      const read = elementLayerSet(elements, ceiling);
+      if ("missing" in read) {
+        if (!problems.includes(read.missing)) problems.push(read.missing);
+        continue;
+      }
+      entries.push({ set: read.set, elementId: ceiling.id, amount: overlap });
+    }
+  }
+
+  if (!foundCeiling) return absentPart(sawOpenToStructure ? "open to structure (no ceiling)" : "no ceiling over it");
+  if (problems.length) return missingPart(problems.length > 2 ? `${problems.slice(0, 2).join("; ")}; and ${problems.length - 2} more` : problems.join("; "));
+  return { assemblies: assembliesOf(entries) };
+}
+
 /**
  * The assemblies around one room: its walls' (bounded rooms only), the slab
- * under it and the slab or roof over it. Pass the room's boundary facts when
- * they are already read.
+ * under it, the slab or roof over it, and any drawn ceiling over it. Pass the
+ * room's boundary facts when they are already read.
  */
 export function spaceAssemblies(elements: Elements, space: Space, facts: readonly BoundaryFact[]): SpaceAssemblies {
   return {
     walls: wallAssemblies(elements, space, facts),
     floor: surfaceAssemblies(elements, space, "floor"),
     above: surfaceAssemblies(elements, space, "above"),
+    ceiling: ceilingAssemblies(elements, space),
   };
 }
 

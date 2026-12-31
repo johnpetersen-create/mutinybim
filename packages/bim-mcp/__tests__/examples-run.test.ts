@@ -431,9 +431,24 @@ describe("examples: every showcase script runs through the core tools", () => {
       ["1", "unchanged", "neutral"], ["2", "changed", "improves"], ["3", "removed", "improves"],
     ]);
     expect(report["Documents on the review date"]).toEqual([
-      { id: "datasheet", change: "changed", previous: "expired", current: "valid" },
-      { id: "certificate", change: "added", previous: null, current: "not_yet_valid" },
+      { id: "datasheet", change: "changed", transition: "renewed", previous: "expired", current: "valid" },
+      { id: "certificate", change: "added", transition: "added", previous: null, current: "not_yet_valid" },
     ]);
+    expect(report["Page digests"]).toEqual({
+      previousPages: 3,
+      currentPages: 4,
+      added: 2,
+      removed: 1,
+      changed: 1,
+      unchanged: 1,
+      reusedFromPrevious: 2,
+      uniqueDigestsPrevious: 3,
+      uniqueDigestsCurrent: 3,
+      duplicatePagesWithinPrevious: 0,
+      duplicatePagesWithinCurrent: 1,
+      identicalGroups: 1,
+    });
+    expect(report["Identical page groups"]).toHaveLength(1);
   }, 120_000);
 
   // #2326: the preview's after is what routes.slope with the same options writes; the drainage end holds.
@@ -2868,6 +2883,34 @@ describe("examples: every showcase script runs through the core tools", () => {
     ]);
     expect(report["What the pipe's system came in as"]).toEqual({ name: "Domestic Hot Water Return", kind: "domestic_hot_water_return" });
     expect(report["Not kept as the file says"]).toContainEqual({ element: id("0cHeCkWaLlTwIcE0dQX3x2"), field: "class", status: "changed", file: "IfcWallStandardCase", landed: "IfcWall" });
+  }, 120_000);
+
+  it("ifc-import-placement-repair previews and applies restoring sunken slab F-CHK-2 on Showcase G-934 as one edit, with fail-closed refusals", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["ifc-import-placement-repair"] ?? "", { repoRoot: REPO_ROOT, start: freshShowcase() });
+    // 1 native set_element_placement edit + 1 strict-provenance Storybook note
+    expect(result.steps).toBe(2);
+    const report = Object.fromEntries((result.report ?? []).map((r) => [r.label, r.value]));
+    expect(report["Preview: sunken slab top"]).toMatchObject({
+      status: "proposed",
+      field: "slab_top",
+      currentOffsetMm: -300,
+      targetOffsetMm: 0,
+      deltaMm: 300,
+    });
+    expect(report["Refusals (not_offered)"]).toMatchObject({
+      unknownUnits: { status: "not_offered" },
+      alreadyAtLevel: { status: "not_offered" },
+      notImported: { status: "not_offered" },
+    });
+    expect(report["Applied repair"]).toMatchObject({
+      field: "slab_top",
+      fromOffsetMm: -300,
+      toOffsetMm: 0,
+      deltaMm: 300,
+    });
+    const postChecks = (report["Post-repair check"] as { checks: { field: string; status: string; landed: number | string | null }[] }).checks;
+    expect(postChecks.find((c) => c.field === "slab_bottom")).toMatchObject({ status: "preserved", landed: -200 });
+    expect(postChecks.find((c) => c.field === "slab_thickness")).toMatchObject({ status: "preserved", landed: 200 });
   }, 120_000);
 
   it("ifc-member-clash finds the imported rafter on Showcase S-604 clear of its walls and hit by the duct, without edits", async () => {
@@ -6047,11 +6090,27 @@ export default defineScript({ kind: "layout", reads: { all: true }, parameters: 
     const script = (reads: string, call: string) => `import { building, defineScript } from "@permitzip/bim-script";
       export default defineScript({ kind: "layout", reads: ${reads}, parameters: {}, run(ctx) { ctx.report("r", building.similarSpaces(ctx, ${call})); } });`;
     await expect(runExample(script(`{ kinds: ["space"] }`, `{ to: "219A", by: { use: 1 } }`), { repoRoot: REPO_ROOT, start: freshShowcase() })).rejects.toThrow(/needs the whole model: set reads: \{ all: true \}/);
+    await expect(runExample(script("{ all: true }", `{ to: "219A", by: { use: 1 }, includeLinked: true }`), { repoRoot: REPO_ROOT, start: freshShowcase() })).rejects.toThrow(/reads: \{ all: true, linked: true \}/);
     await expect(runExample(script("{ all: true }", `{ to: "219A", by: {} }`), { repoRoot: REPO_ROOT, start: freshShowcase() })).rejects.toThrow(/at least one weight above 0/);
     await expect(runExample(script("{ all: true }", `{ to: "219A" }`), { repoRoot: REPO_ROOT, start: freshShowcase() })).rejects.toThrow(/Give the weights/);
     await expect(runExample(script("{ all: true }", `{ to: "999Z", by: { use: 1 } }`), { repoRoot: REPO_ROOT, start: freshShowcase() })).rejects.toThrow(/there is no space .{0,4}999Z/);
     await expect(runExample(script("{ all: true }", `{ to: "219A", by: { use: 1 }, weights: { use: 1 } }`), { repoRoot: REPO_ROOT, start: freshShowcase() })).rejects.toThrow(/weights/);
   }, 240_000);
+
+  it("similar-details ranks Showcase's drafting details like view-detail-rtu-curb, explains each property and refuses bad inputs", async () => {
+    const { report, model } = await runExample(KIT_EXAMPLE_SOURCES["similar-details"] ?? "", { repoRoot: REPO_ROOT, start: freshShowcase() });
+    expect(model.revision).toBe(freshShowcase().revision);
+    const query = report?.find((r) => r.label === "Query")?.value as Record<string, unknown>;
+    expect(query).toMatchObject({ id: "view-detail-rtu-curb", discipline: "mechanical", scale: 16 });
+    const rows = report?.find((r) => r.label === "Details like it")?.value as { id: string; weighted: number; properties: Record<string, unknown> }[];
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows.map((r) => r.weighted)).toEqual([...rows.map((r) => r.weighted)].sort((a, b) => b - a));
+    const script = (reads: string, call: string) => `import { building, defineScript } from "@permitzip/bim-script";
+      export default defineScript({ kind: "layout", reads: ${reads}, parameters: {}, run(ctx) { ctx.report("r", building.similarDetails(ctx, ${call})); } });`;
+    await expect(runExample(script(`{ kinds: ["view"] }`, `{ to: "view-detail-rtu-curb", by: { components: 1 } }`), { repoRoot: REPO_ROOT, start: freshShowcase() })).rejects.toThrow(/needs the whole model: set reads: \{ all: true \}/);
+    await expect(runExample(script("{ all: true }", `{ to: "view-detail-rtu-curb", by: {} }`), { repoRoot: REPO_ROOT, start: freshShowcase() })).rejects.toThrow(/at least one weight above 0/);
+    await expect(runExample(script("{ all: true }", `{ to: "no-such-detail", by: { components: 1 } }`), { repoRoot: REPO_ROOT, start: freshShowcase() })).rejects.toThrow(/there is no detail .{0,4}no-such-detail/);
+  }, 180_000);
 
   it("schedule-footer-notes: sets, patches, and removes list schedule footer notes in one undo step (#1334)", async () => {
     const { model: m, report, label } = await run("schedule-footer-notes");

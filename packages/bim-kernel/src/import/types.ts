@@ -787,7 +787,8 @@ export type ImportFieldValue =
   | { readonly kind: "angle"; readonly value: number; readonly unit: Extract<UnitFor<"angle">, "deg"> }
   | { readonly kind: "boolean"; readonly value: boolean }
   | { readonly kind: "global-id"; readonly value: string }
-  | { readonly kind: "ifc-entity"; readonly value: string };
+  | { readonly kind: "ifc-entity"; readonly value: string }
+  | { readonly kind: "storey-name"; readonly value: string };
 export interface ImportFieldCheck {
   readonly label: string;
   readonly sourceField: string;
@@ -809,7 +810,16 @@ export type ImportFieldProbe = Pick<ImportFieldCheck, "label" | "sourceField" | 
 
 /** Identity and slab checks for any converted object (#2339): its IFC class, storey, distribution system, and a plain slab's bottom and thickness. */
 export type ImportObjectCheckField = "class" | "storey" | "system" | "slab_bottom" | "slab_thickness";
-export type ImportObjectCheckProbe = { readonly kind: "object-check"; readonly field: ImportObjectCheckField; readonly referenceId: string; readonly sourceVersion: string };
+export type ImportObjectCheckProbe = {
+  readonly kind: "object-check";
+  readonly field: ImportObjectCheckField;
+  readonly referenceId: string;
+  readonly sourceVersion: string;
+  /** Exact building-storey name -> unique IFC GlobalId (`null` when multiple storeys share the name or the entry is not a building storey). */
+  readonly storeyIdsByName?: Readonly<Record<string, string | null>>;
+  /** Unique name of the explicit building storey when supplied alongside or instead of a storey GlobalId. */
+  readonly sourceStoreyName?: string | null;
+};
 
 export type ImportObjectEvidenceRow = ImportUnreadableObject | (ImportObjectIdentity & (
   | {

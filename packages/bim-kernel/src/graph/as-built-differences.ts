@@ -144,6 +144,7 @@ const NON_PHYSICAL_KINDS = new Set<string>([
   "ifc_set",
   "mesh_file",
   "underlay_vectors",
+  "review_assignment",
   "part_type",
   "element_type",
   "level",
