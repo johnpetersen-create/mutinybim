@@ -2088,9 +2088,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   },
   {
     name: "drain-least-slope",
-    title: "3 in. drain at its least slope",
-    builds: "A 3 in. sanitary drain at 1/8 in. per ft, the least IPC Table 704.1 allows, beside one drawn at the usual 1/4, with the project's code basis and minimum slopes.",
-    topics: ["plumbing", "drain slope", "minimum slope", "704.1", "3 inch drain", "sanitary"],
+    title: "3 in. and 8 in. drains at their least slope",
+    builds: "A 3 in. sanitary drain at 1/8 in. per ft, the least IPC Table 704.1 allows, beside one drawn at the usual 1/4, and an 8 in. drain at 1/16 beside one at the usual 1/8, with the project's code basis and minimum slopes.",
+    topics: ["plumbing", "drain slope", "minimum slope", "704.1", "3 inch drain", "8 inch drain", "large drain", "1/16 in. per ft", "sanitary"],
   },
   {
     name: "drainage-angles",

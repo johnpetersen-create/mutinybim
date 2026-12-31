@@ -1,7 +1,7 @@
-import type { BimElement, MepSystem, PortRef, RunFitting, RunPoint, RunSegment, FlowTurn, PipeRunCheckDef, PipeSlopeRead, SlopedSystem } from "@permitzip/bim-kernel";
-import { outfallOf, paramValue, resolveConnectors, resolveSegmentFlowSign, fittingFamily, resolveFitting, type FittingFamily, segmentAxis, runLabel, inPerFtLabel, leastSlopeFor, serviceOf, slopeAssessment, type DirectionAllowance, type DirectionRule, type PipeDesign, TURN_PHRASE, branchOrientation, isPitchedOrLevel, isVerticalLeg, nominalInOf, slopeInPerFt, turnOrientation } from "@permitzip/bim-kernel";
+import type { BimElement, MepSystem, ModelState, PortRef, RunFitting, RunPoint, RunSegment, FlowTurn, PipeRunCheckDef, PipeSlopeRead, SlopedSystem } from "@permitzip/bim-kernel";
+import { outfallOf, paramValue, resolveConnectors, resolveSegmentFlowSign, fittingFamily, resolveFitting, type FittingFamily, segmentAxis, runLabel, inPerFtLabel, leastSlopeFor, serviceOf, slopeAssessment, type DirectionAllowance, type DirectionRule, type PipeDesign, TURN_PHRASE, branchOrientation, isPitchedOrLevel, isPumpedRunElement, isVerticalLeg, nominalInOf, slopeInPerFt, slopeMeets, turnOrientation, unitSystemOf } from "@permitzip/bim-kernel";
 import { projectPlumbingSettings } from "./plumbing-catalog";
-import { resolvePlumbingCodeRulesFromEntry, type DrainMinSlopeBand } from "./plumbing-settings";
+import { drainSlopeEditionDefaults, resolvePlumbingCodeRulesFromEntry, type DrainMinSlopeBand } from "./plumbing-settings";
 
 /**
  * Drainage rules: slope on horizontal drains, which fittings may change the
@@ -191,6 +191,15 @@ export function drainageFittingIssue(elements: Elements, f: RunFitting): string 
 /** IPC 704.1 (2018, 2021 and 2024 editions): drainage pipe upstream of a grease interceptor falls at least 1/4 in. per ft, whatever its size. */
 const GREASE_MIN_SLOPE_IN_PER_FT = 0.25;
 
+/** 8 in. and larger, DN 200 (7.87 in.) included: the sizes IPC Table 704.1 lets lie at 1/16 in. per ft. */
+const LARGE_DRAIN_OVER_IN = 7.5;
+/** What a large drain is drawn at unless asked; one laid flatter gets a note (`largeDrainNote`). */
+const LARGE_DRAIN_USUAL_IN_PER_FT = 0.125;
+/** The systems IPC Table 704.1 is read for at 1/16. Storm (IPC 1106.3), condensate and any other add-on's drain keep 1/8. */
+const LARGE_DRAIN_KINDS: ReadonlySet<string> = new Set(["sanitary", "indirect_waste"]);
+
+const bandFor = (bands: readonly DrainMinSlopeBand[], nominalIn: number): number | null => bands.find((b) => nominalIn <= b.maxNominalIn + 1e-6)?.inPerFt ?? null;
+
 /** A settings record's slope bands, smallest size first; worked out once per record, as every drain asks. */
 const BANDS = new WeakMap<object, readonly DrainMinSlopeBand[]>();
 function minSlopeBands(entry: ReturnType<typeof projectPlumbingSettings>): readonly DrainMinSlopeBand[] {
@@ -202,12 +211,17 @@ function minSlopeBands(entry: ReturnType<typeof projectPlumbingSettings>): reado
 /**
  * Unless the system specifies its own slope bands, use the project's plumbing rules: its `codeRules.drainage.minSlopes`, else its code
  * basis's own (`drainSlopeEditionDefaults`), and never under 1/4 in. per ft in a grease waste system, which is
- * the pipe upstream of the interceptor. Null for a system that isn't drainage, or a size past the last band.
+ * the pipe upstream of the interceptor. Only sanitary and indirect waste may go under 1/8, and only from 8 in. up.
+ * Project slopes that stop short of a large drain leave it to the code basis. Null for a system that isn't
+ * drainage, or a smaller size past the last band.
  */
 export function drainMinSlope(read: PipeSlopeRead, system: SlopedSystem, nominalIn: number): number | null {
   if (serviceOf(system.systemKind) !== "drainage") return null;
-  const byCode = minSlopeBands(projectPlumbingSettings(read)).find((b) => nominalIn <= b.maxNominalIn + 1e-6)?.inPerFt ?? null;
-  return system.systemKind === "grease_waste" ? Math.max(byCode ?? 0, GREASE_MIN_SLOPE_IN_PER_FT) : byCode;
+  const entry = projectPlumbingSettings(read);
+  const large = nominalIn > LARGE_DRAIN_OVER_IN;
+  const byCode = bandFor(minSlopeBands(entry), nominalIn) ?? (large ? bandFor(drainSlopeEditionDefaults(resolvePlumbingCodeRulesFromEntry(entry).codeBasis), nominalIn) : null);
+  if (system.systemKind === "grease_waste") return Math.max(byCode ?? 0, GREASE_MIN_SLOPE_IN_PER_FT);
+  return large && !LARGE_DRAIN_KINDS.has(system.systemKind) ? Math.max(byCode ?? 0, LARGE_DRAIN_USUAL_IN_PER_FT) : byCode;
 }
 
 /** Slope a gravity drain needs, or the reason it falls short. */
@@ -226,6 +240,32 @@ export function slopeIssue(elements: Elements, seg: RunSegment): string | null {
   return has < 1e-3
     ? `The ${name} is level; ${inches}" ${system.name} drains need at least ${inPerFtLabel(need)}. Slope it (set_slope), or change the system's slope rule`
     : `The ${name} slopes ${inPerFtLabel(has)}; ${inches}" ${system.name} drains need at least ${inPerFtLabel(need)}`;
+}
+
+/** A drain of 8 in. or more (DN 200 included). */
+export const isLargeDrain = (seg: RunSegment): boolean => seg.domain === "pipe" && seg.size.shape === "pipe" && nominalInOf(seg.size) > LARGE_DRAIN_OVER_IN;
+
+/**
+ * What to tell the person about a drain of 8 in. or more laid flatter than 1/8 in. per ft where that is allowed, or
+ * null. It is a note to check the local code: not every code allows it. The IPC is named only where the project is on
+ * it and its table covers the drain. A drain the slope check refuses has that message instead.
+ */
+export function largeDrainNote(model: Pick<ModelState, "elements" | "settings">, seg: RunSegment): string | null {
+  if (!isLargeDrain(seg) || !isPitchedOrLevel(seg)) return null;
+  const { elements } = model;
+  const system = systemOf(elements, seg);
+  if (!system || serviceOf(system.systemKind) !== "drainage" || isPumpedRunElement(elements, seg)) return null;
+  if (slopeAssessment(seg, LARGE_DRAIN_USUAL_IN_PER_FT) !== "below" || slopeIssue(elements, seg)) return null;
+  const label = (inPerFt: number) => inPerFtLabel(inPerFt, unitSystemOf(model));
+  const has = slopeInPerFt(seg);
+  const entry = projectPlumbingSettings(elements);
+  const { codeBasis } = resolvePlumbingCodeRulesFromEntry(entry);
+  const byTable = LARGE_DRAIN_KINDS.has(system.systemKind) && /\bIPC\b|international plumbing/i.test(codeBasis)
+    && slopeMeets(seg, bandFor(drainSlopeEditionDefaults(codeBasis), nominalInOf(seg.size)) ?? Infinity);
+  const table = !byTable ? "" : entry.codeRules?.codeBasis
+    ? ` The IPC allows it from 8" up (Table 704.1).`
+    : ` No plumbing code is set, so the IPC's Table 704.1 is used, which allows it from 8" up.`;
+  return `The ${runLabel(elements, seg)} ${has < 1e-3 ? "is level" : `falls ${label(has)}`}, flatter than ${label(LARGE_DRAIN_USUAL_IN_PER_FT)}.${table} Check that the local code allows it`;
 }
 
 /** Drainage's pipe run checks (`PIPE_RUN_CHECK_POINT`): slope on a drain, direction and flow through its fittings. */

@@ -428,6 +428,9 @@
   "packages/bim-pack-plumbing/__tests__/issue-1128-venting-scans-once.test.ts": [
     "unvented-fixture-trap"
   ],
+  "packages/bim-pack-plumbing/__tests__/large-drain-slope.test.ts": [
+    "large-drain-flat-slope"
+  ],
   "packages/bim-pack-plumbing/__tests__/p12-394-dfu-over-180.test.ts": [
     "drain-over-drainage-units"
   ],

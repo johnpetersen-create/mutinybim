@@ -1,10 +1,12 @@
 import { ipcTables } from "@permitzip/bim-calc";
-import { lengthText, loadIndexOf, questionsOnElements, unitSystemOf, type BimElement } from "@permitzip/bim-kernel";
+import { catalogElementId, elementsOfKind, lengthText, loadIndexOf, questionsOnElements, unitSystemOf, type BimElement } from "@permitzip/bim-kernel";
 import { dfuAtSewerConnection, floorsAgainstSewer, gravityDrainCapacity, sewagePumpCheck, smallestGravityDrain, type GravityCapacityTable } from "../drainage/gravity";
 import { indirectWasteSolidJoints } from "../drainage/indirect";
 import { drainageLoadsByFloor, drainageParts, drainageProtectionOf, drainageRoleOf, sewerConnectionOf } from "../drainage/read";
 import { drainOverDrainageUnits } from "../drainage/walk";
 import { outfallWalkFindingsAt, type OutfallWalkFindingCode } from "../drainage/outfall";
+import { isLargeDrain, largeDrainNote } from "../routing/pipe/drainage";
+import { PLUMBING_SETTINGS_NAME } from "../routing/pipe/plumbing-settings";
 import { clip, feet, type RuleContext, type RuleDef } from "@permitzip/bim-lint";
 
 /**
@@ -20,6 +22,7 @@ import { clip, feet, type RuleContext, type RuleDef } from "@permitzip/bim-lint"
  *   sewer-elevation-unverified    an assumed or field-verify invert with no question asking for it
  *   sewage-pump-inflow-unknown    a pump with no inflow, head or rating typed (fixture units become a flow only through a cited firm flow table, on the pump sheet)
  *   drain-over-drainage-units     a drawn drain carrying more drainage units than the firm's table allows at its size and slope
+ *   large-drain-flat-slope        a drain of 8 in. or more laid flatter than 1/8 in. per ft where the slope rule allows it: check the local code
  *   sewage-pump-undersized        a pump rated below the inflow or head typed for it (712.4.2)
  *   indirect-waste-no-air-gap     an indirect waste line joined solid to a floor sink or a drain, with no air gap (IPC 802.2)
  *
@@ -308,6 +311,35 @@ export const drainageRules: readonly RuleDef[] = [
         at: { level: ctx.levelNameOf(el), x_ft: feet(el.start.x), y_ft: feet(el.start.y), z_ft: feet(el.start.z) },
         message: clip(`${over.dfu} drainage units, over ${over.maxDfu} for ${over.nominalIn} in at ${over.slopeText} per ft (the firm's drain capacity table)`),
         fix: { tool: "bim_resize_run", hint: "make this drain larger, or steeper if its size must stay" },
+      });
+    },
+  },
+  {
+    id: "large-drain-flat-slope",
+    version: 1,
+    pack: "systems",
+    severity: "info",
+    title: "A drain of 8 in. or more laid flatter than 1/8 in. per ft: check that the local code allows it",
+    scope: "element",
+    kinds: ["run_segment"],
+    // The project's plumbing code and a system's own slopes decide what is allowed and what the note says.
+    readersOf({ model: elements }, changed) {
+      const ids = new Set<string>(changed);
+      const settings = ids.has(catalogElementId("plumbing_settings", PLUMBING_SETTINGS_NAME));
+      if (!settings && !changed.some((id) => elements[id]?.kind === "mep_system")) return [];
+      return elementsOfKind(elements, "run_segment").filter((el) => isLargeDrain(el) && (settings || ids.has(el.systemId)));
+    },
+    run: (ctx, el) => {
+      if (el.kind !== "run_segment") return;
+      const note = largeDrainNote(ctx.model, el);
+      if (!note) return;
+      ctx.emit({
+        rule: "large-drain-flat-slope",
+        severity: "info",
+        elementIds: [el.id],
+        at: { level: ctx.levelNameOf(el), x_ft: feet(el.start.x), y_ft: feet(el.start.y), z_ft: feet(el.start.z) },
+        message: clip(note, 260),
+        fix: { tool: "bim_set_slope", hint: "steepen it to 1/8 in. per ft if the local code doesn't allow it" },
       });
     },
   },
