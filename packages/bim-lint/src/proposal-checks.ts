@@ -199,6 +199,7 @@ export const SHEET_PROOF_SEVERITY: Readonly<Record<SheetProofKind, Severity>> = 
   unit_leak: "warning",
   viewport_overhang: "warning",
   viewport_overlap: "warning",
+  schedule_overflow: "warning",
   note_overhang: "warning",
   faces_unordered: "warning",
   tight: "info",

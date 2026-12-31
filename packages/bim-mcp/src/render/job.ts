@@ -18,7 +18,7 @@ import {
   resolveViewLighting,
   solarClockLabel,
 } from "@permitzip/bim-kernel";
-import { extractExportScene } from "@permitzip/bim-kernel/formats";
+import { extractExportScene, type ExportMeshScene } from "@permitzip/bim-kernel/formats";
 import { withModelPacks } from "@permitzip/bim-kernel/packs";
 import {
   PRESENTATION_RENDER_LIMITS,
@@ -31,6 +31,7 @@ import {
   type ScriptExportRequest,
 } from "@permitzip/bim-script";
 import type { TraceCamera, TraceCropBox, TraceLighting, TraceMesh } from "./path-tracer";
+import { retainedBoundary } from "./triangle-slots";
 import { finishSamples } from "./finish-atlas";
 import { solidEngineFor } from "./solid-engine";
 import { startRenderThread } from "./thread";
@@ -260,36 +261,96 @@ function withoutTerrain(model: ModelState, view: ViewElement): ModelState {
   return { ...model, elements };
 }
 
-/** The saved model's triangles as the trace mesh, on shared memory when threads share it. */
+/** Kept outside the crop box, mm: more than the ground drop and a shadow ray's start offset. The tracer clips to the box itself. */
+const CROP_MARGIN_MM = 10;
+
+/**
+ * Tests a triangle of `positions` (three vertex numbers) against a crop box: false when it lies wholly
+ * past one of the box's faces, so no clipped ray can meet it. One that spans the box from outside is kept.
+ */
+function reachesCrop(box: TraceCropBox): (positions: ArrayLike<number>, a: number, b: number, c: number) => boolean {
+  const r = (box.rotationDeg * Math.PI) / 180;
+  const cos = Math.cos(r), sin = Math.sin(r);
+  const [cx, cy, cz] = box.center;
+  const hx = box.halfSize[0] + CROP_MARGIN_MM, hy = box.halfSize[1] + CROP_MARGIN_MM, hz = box.halfSize[2] + CROP_MARGIN_MM;
+  /** The faces a vertex is past, one bit each. */
+  const past = (positions: ArrayLike<number>, vertex: number): number => {
+    const dx = (positions[vertex * 3] ?? NaN) - cx, dy = (positions[vertex * 3 + 1] ?? NaN) - cy, z = (positions[vertex * 3 + 2] ?? NaN) - cz;
+    const x = dx * cos + dy * sin, y = -dx * sin + dy * cos;
+    return (x < -hx ? 1 : 0) | (x > hx ? 2 : 0) | (y < -hy ? 4 : 0) | (y > hy ? 8 : 0) | (z < -hz ? 16 : 0) | (z > hz ? 32 : 0);
+  };
+  return (positions, a, b, c) => (past(positions, a) & past(positions, b) & past(positions, c)) === 0;
+}
+
+/** One element's triangles that a render traces: all of them, or those that reach the crop box. `slots` numbers each kept triangle in the element's mesh. */
+interface TracedNode {
+  readonly node: ExportMeshScene["nodes"][number];
+  readonly slots: Uint32Array | null;
+  readonly count: number;
+}
+
+function tracedNodes(nodes: ExportMeshScene["nodes"], crop: TraceCropBox | undefined): readonly TracedNode[] {
+  if (!crop) return nodes.map((node) => ({ node, slots: null, count: node.indices.length / 3 }));
+  const reaches = reachesCrop(crop);
+  const kept: TracedNode[] = [];
+  for (const node of nodes) {
+    const { indices, positions } = node;
+    const slots = new Uint32Array(indices.length / 3);
+    let count = 0;
+    for (let i = 0; i < slots.length; i += 1) {
+      if (reaches(positions, indices[i * 3] ?? NaN, indices[i * 3 + 1] ?? NaN, indices[i * 3 + 2] ?? NaN)) slots[count++] = i;
+    }
+    if (count > 0) kept.push({ node, slots: count === slots.length ? null : slots.slice(0, count), count });
+  }
+  return kept;
+}
+
+/**
+ * The saved model's triangles as the trace mesh, on shared memory when threads share it. A model over
+ * the limit keeps only those that reach the view's crop box, so a small area of a large model still renders.
+ * One within the limit keeps them all: which of two faces in one plane a ray meets first depends on the whole mesh.
+ */
 function traceMeshOf(model: ModelState, view: ViewElement | null, shared: boolean, maxTriangles: number): { readonly mesh: TraceMesh; readonly bounds: Bounds | null; readonly warnings: readonly string[]; readonly skippedNoGeometry: number; readonly glowingTriangles: number } {
   // Each part's own surface materials (a light's glowing lens apart from its housing), as the GLB export and the 3D viewer read them.
   const scene = extractExportScene(model, view ? { kind: "view", viewId: view.id } : { kind: "model" }, { detail: "fine", separatePartMaterials: true, physicalFinishes: true });
-  if (scene.triangleCount > maxTriangles) {
-    throw new RenderJobError(`The saved model is ${scene.triangleCount.toLocaleString("en-US")} triangles; a render job traces at most ${maxTriangles.toLocaleString("en-US")}. Cropping the picture does not lower the triangle count. Nothing was rendered.`);
+  const crop = scene.triangleCount > maxTriangles ? cropOf(model, view) : undefined;
+  const traced = tracedNodes(scene.nodes, crop);
+  const triangleCount = traced.reduce((n, { count }) => n + count, 0);
+  if (triangleCount > maxTriangles) {
+    const smaller = crop
+      ? "That counts only what the view's 3D crop box reaches: make the box smaller, or hide elements in the view."
+      : "Render a saved 3D view with a tighter 3D crop box, or hide elements in the view. A smaller picture does not lower the count.";
+    throw new RenderJobError(`The saved model is ${triangleCount.toLocaleString("en-US")} triangles; a render job traces at most ${maxTriangles.toLocaleString("en-US")}. ${smaller} Nothing was rendered.`);
   }
   const f32 = (n: number) => (shared ? new Float32Array(new SharedArrayBuffer(n * 4)) : new Float32Array(n));
-  const vertexCount = scene.nodes.reduce((n, node) => n + node.positions.length / 3, 0);
+  const vertexCount = traced.reduce((n, { node }) => n + node.positions.length / 3, 0);
   const positions = f32(vertexCount * 3);
   const normals = f32(vertexCount * 3);
-  const indices = shared ? new Uint32Array(new SharedArrayBuffer(scene.triangleCount * 12)) : new Uint32Array(scene.triangleCount * 3);
+  const indices = shared ? new Uint32Array(new SharedArrayBuffer(triangleCount * 12)) : new Uint32Array(triangleCount * 3);
   // Placed UV offsets may give one material many distinct transforms.
-  const slots = Math.max(1, scene.triangleCount);
+  const slots = Math.max(1, triangleCount);
   const triMaterials = scene.materials.length > 65536
-    ? (shared ? new Uint32Array(new SharedArrayBuffer(slots * Uint32Array.BYTES_PER_ELEMENT)) : new Uint32Array(scene.triangleCount))
-    : (shared ? new Uint16Array(new SharedArrayBuffer(slots * Uint16Array.BYTES_PER_ELEMENT)) : new Uint16Array(scene.triangleCount));
-  const kinds = new Set(scene.nodes.map((node) => node.kind));
+    ? (shared ? new Uint32Array(new SharedArrayBuffer(slots * Uint32Array.BYTES_PER_ELEMENT)) : new Uint32Array(triangleCount))
+    : (shared ? new Uint16Array(new SharedArrayBuffer(slots * Uint16Array.BYTES_PER_ELEMENT)) : new Uint16Array(triangleCount));
+  const kinds = new Set(traced.map(({ node }) => node.kind));
   const groundKinds = withModelPacks(model.modelId, () => new Set([...kinds].filter((kind) => kindRowOf(kind)?.surfaceQuery)));
   let v = 0;
   let t = 0;
-  for (const node of scene.nodes) {
+  for (const { node, slots: keptSlots, count: tris } of traced) {
     positions.set(node.positions, v * 3);
     normals.set(node.normals, v * 3);
     if (groundKinds.has(node.kind)) for (let i = 2; i < node.positions.length; i += 3) positions[v * 3 + i] = (node.positions[i] ?? 0) - STILL_GROUND_DROP_MM;
-    for (let i = 0; i < node.indices.length; i += 1) indices[t * 3 + i] = (node.indices[i] ?? NaN) + v;
-    const tris = node.indices.length / 3;
+    if (keptSlots) {
+      for (let i = 0; i < tris; i += 1) for (let k = 0; k < 3; k += 1) indices[(t + i) * 3 + k] = (node.indices[(keptSlots[i] ?? NaN) * 3 + k] ?? NaN) + v;
+    } else {
+      for (let i = 0; i < node.indices.length; i += 1) indices[t * 3 + i] = (node.indices[i] ?? NaN) + v;
+    }
     triMaterials.fill(node.materialIndex, t, t + tris);
     // Surfaces of one element with their own finishes (a light's lens and its housing).
-    for (const group of node.materialGroups ?? []) triMaterials.fill(group.materialIndex, t + group.indexStart / 3, t + (group.indexStart + group.indexCount) / 3);
+    for (const group of node.materialGroups ?? []) {
+      const from = group.indexStart / 3, to = (group.indexStart + group.indexCount) / 3;
+      triMaterials.fill(group.materialIndex, t + retainedBoundary(keptSlots, from), t + retainedBoundary(keptSlots, to));
+    }
     v += node.positions.length / 3;
     t += tris;
   }
@@ -310,10 +371,12 @@ function traceMeshOf(model: ModelState, view: ViewElement | null, shared: boolea
       if (g) radiance.set(g, i * 3);
     });
     emission = radiance;
-    for (let i = 0; i < triMaterials.length && i < scene.triangleCount; i += 1) if (glowing[triMaterials[i] ?? NaN]) glowingTriangles += 1;
+    for (let i = 0; i < triMaterials.length && i < triangleCount; i += 1) if (glowing[triMaterials[i] ?? NaN]) glowingTriangles += 1;
   }
+  const whole = crop ? scene.boundsMm : null;
+  const wholeDiagonalMm = whole ? Math.hypot(whole.max[0] - whole.min[0], whole.max[1] - whole.min[1], whole.max[2] - whole.min[2]) : undefined;
   return {
-    mesh: { positions, normals, indices, triMaterials, materials, ...(scans ? { scans } : {}), ...(optics ? { optics } : {}), ...(emission && glowingTriangles > 0 ? { emission } : {}) },
+    mesh: { positions, normals, indices, triMaterials, materials, ...(scans ? { scans } : {}), ...(optics ? { optics } : {}), ...(emission && glowingTriangles > 0 ? { emission } : {}), ...(wholeDiagonalMm !== undefined ? { wholeDiagonalMm } : {}) },
     bounds: scene.boundsMm,
     warnings: scene.warnings,
     skippedNoGeometry: scene.skipped.noGeometry + scene.skipped.noProvider,
@@ -322,6 +385,8 @@ function traceMeshOf(model: ModelState, view: ViewElement | null, shared: boolea
 }
 
 const round = (v: number) => Math.round(v * 10) / 10;
+
+const EMPTY_CROP_WORDS = "Nothing in the model reaches the view's 3D crop box, so the picture shows only sky and ground colour. Move or enlarge the box (documents.setCrop3d), then render again.";
 
 /** Below this mean luma (of 255) a picture reads as black. */
 const DARK_LUMA = 12;
@@ -422,7 +487,7 @@ export async function renderPresentation(model: ModelState, request: ScriptExpor
   const stillLook = job.kind === "still" ? mergeViewAtmosphere(base, job.atmosphere) : undefined;
   const sceneModel = view && stillLook?.siteContext?.terrain === false ? withoutTerrain(model, view) : model;
   const { mesh, bounds, warnings, skippedNoGeometry, glowingTriangles: emitters } = traceMeshOf(sceneModel, view, threads > 1, maxTriangles);
-  if (!bounds || mesh.indices.length === 0) {
+  if (!bounds || (mesh.indices.length === 0 && mesh.wholeDiagonalMm === undefined)) {
     if (view) throw new RenderJobError(`3D view "${view.name}" has no visible geometry. Check its visibility settings. Nothing was rendered.`);
     throw new RenderJobError("The saved model has nothing to render: no element has 3D geometry. Nothing was rendered.");
   }
@@ -497,6 +562,7 @@ export async function renderPresentation(model: ModelState, request: ScriptExpor
   const renderWarnings = [
     ...(engineWords ? [engineWords] : []),
     ...warnings,
+    ...(triangles === 0 ? [EMPTY_CROP_WORDS] : []),
     ...(starved ? [starved] : []),
     ...(answer.meanLuma < DARK_LUMA ? [DARK_WORDS] : []),
     ...(skippedNoGeometry > 0 ? [`${skippedNoGeometry} element(s) have no 3D mesh this renderer can draw and are left out.`] : []),

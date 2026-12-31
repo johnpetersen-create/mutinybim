@@ -1379,8 +1379,12 @@ describe("load evidence in printed demand schedules", () => {
     b.place("unknown", "receptacle", { voltage: 120 });
     b.ok({ type: "create_service_link", linkId: "c-extra", sourceId: "l1", positions: [17], members: [{ elementId: "unknown" }] });
     expect(form("panel", "l1").grid.rows[8]).toContain("?");
-    for (const schedule of [form("panel", "l1"), form("switchboard", "mdp")]) {
-      expect(schedule.grid.rows.flat()).toContain("?");
+    // The transformer still contributes its recorded load to MDP's subtotal.
+    const board = form("switchboard", "mdp");
+    expect(board.grid.rows.find(row => row.includes("T1"))).toContain("12.24+?");
+    expect(board.grid.rows.find(row => row.includes("H1"))).toContain("60.50");
+    expect(board.totals.find(row => row.label === "RECORDED LOAD ONLY")?.value).toContain("72.74 kVA");
+    for (const schedule of [form("panel", "l1"), board]) {
       expect(schedule.footer).toContain("INCOMPLETE LOADS");
       const labels = schedule.totals.map((t) => t.label);
       expect(labels).toContain("RECORDED LOAD ONLY");
@@ -1389,6 +1393,7 @@ describe("load evidence in printed demand schedules", () => {
     }
     b.ok({ type: "set_parameters", id: "unknown", scope: "instance", values: { load_va: 0 } });
     expect(form("panel", "l1").grid.rows[8]).toContain("0.00");
+    expect(form("switchboard", "mdp").grid.rows.find(row => row.includes("T1"))).toContain("12.24");
     for (const schedule of [form("panel", "l1"), form("switchboard", "mdp")]) {
       expect(schedule.footer).not.toContain("INCOMPLETE LOADS");
       expect(schedule.totals.map((t) => t.label)).toContain("TOTAL DEMAND LOAD");

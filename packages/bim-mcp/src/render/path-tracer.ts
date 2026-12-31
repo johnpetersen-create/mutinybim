@@ -54,6 +54,11 @@ export interface TraceMesh {
    * material glows.
    */
   readonly emission?: Float32Array;
+  /**
+   * The diagonal of the whole model these triangles were taken from, mm, when some were left out.
+   * Rays start off a surface by a share of it, so a cropped mesh shades as the whole one does.
+   */
+  readonly wholeDiagonalMm?: number;
 }
 
 export interface TraceCropBox {
@@ -326,7 +331,7 @@ export function buildTraceScene(mesh: TraceMesh, options: { readonly shared?: bo
     triGeom[o + 3] = (pos[b] ?? NaN) - ax; triGeom[o + 4] = (pos[b + 1] ?? NaN) - ay; triGeom[o + 5] = (pos[b + 2] ?? NaN) - az;
     triGeom[o + 6] = (pos[c] ?? NaN) - ax; triGeom[o + 7] = (pos[c + 1] ?? NaN) - ay; triGeom[o + 8] = (pos[c + 2] ?? NaN) - az;
   }
-  const diagonalMm = triCount > 0 ? Math.hypot(sMaxX - sMinX, sMaxY - sMinY, sMaxZ - sMinZ) : 1;
+  const diagonalMm = mesh.wholeDiagonalMm ?? (triCount > 0 ? Math.hypot(sMaxX - sMinX, sMaxY - sMinY, sMaxZ - sMinZ) : 1);
   return { mesh, nodeBounds, nodeData, nodeCount: triCount > 0 ? nodeCount : 0, triGeom, triOrder: order, diagonalMm, lights: buildLights(mesh, triGeom, order, cMin, cMax, options.shared === true) };
 }
 

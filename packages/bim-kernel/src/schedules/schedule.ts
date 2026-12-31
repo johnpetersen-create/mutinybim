@@ -47,6 +47,11 @@ export {
 
 const ROW_TEXT_MM = 2.5;
 const PAD_MM = 1.5;
+
+/** Space either side of a cell's text, paper mm, kept within what prints legibly. */
+export function scheduleCellPadding(graphics: SheetTableGraphics | undefined): number {
+  return graphics?.cellPaddingMm !== undefined ? Math.max(0.4, Math.min(6, graphics.cellPaddingMm)) : PAD_MM;
+}
 const MIN_COL_MM = 12;
 const MAX_COL_MM = 120;
 /** Text widths come from the note font's metrics; the printed Helvetica runs a few percent wider. */
@@ -70,6 +75,8 @@ export interface EvaluatedSchedule {
   readonly elementIds: readonly (readonly string[])[];
   /** Per row; absent: every row is an element row (v1 schedules). */
   readonly rowStyles?: readonly ScheduleRowStyle[];
+  /** Per row, the printed group headings it sits under (row indexes, outermost first). Absent: no group prints a heading. */
+  readonly groupRows?: readonly (readonly number[])[];
   /** Field path or column key per printed column (used to recognize explicit cut-sheet / document link columns). */
   readonly columnKeys?: readonly (string | null)[];
   /** Body cell alignment in printed column order. Defaults to centered. */
@@ -304,11 +311,15 @@ export interface ScheduleTable {
   readonly footerNoteLines?: readonly (readonly string[])[];
   /** Total height occupied by the footer notes block (paper mm). */
   readonly footerNotesHeight?: number;
+  /** Title text height, paper mm. Absent: 1.2 times `textSize`. */
+  readonly titleSize?: number;
+  /** This table is one section of a split schedule: how many item rows, and how many rows zebra stripes count, print in the sections before it. */
+  readonly before?: { readonly itemRows: number; readonly stripedRows: number };
   /** Paper mm. */
   readonly size: Vec2;
 }
 
-function measure(text: string, size: number, bold: boolean): number {
+export function measureScheduleText(text: string, size: number, bold: boolean): number {
   return textWidth(bold ? "bold" : "regular", text, emForCapHeight(size)) * WIDTH_SAFETY;
 }
 
@@ -318,16 +329,16 @@ const HEADING_LINES = 2;
 const MAX_CELL_LINES = 7;
 
 /** Word-wrap already-formatted cell text into lines fitting `width`, never truncating unless a single unbroken token exceeds the column. */
-function wrapCellText(shown: string, width: number, size: number, bold: boolean, maxLines = MAX_CELL_LINES, padMm = PAD_MM): string[] {
+export function wrapCellText(shown: string, width: number, size: number, bold: boolean, maxLines = MAX_CELL_LINES, padMm = PAD_MM): string[] {
   const room = width - padMm * 2 + 0.01;
-  if (!shown || measure(shown, size, bold) <= room) return [shown];
+  if (!shown || measureScheduleText(shown, size, bold) <= room) return [shown];
   const words = shown.split(/\s+/).filter(Boolean);
   if (words.length <= 1) return [shown];
   const lines: string[] = [];
   let line = "";
   for (const w of words) {
     const next = line ? `${line} ${w}` : w;
-    if (line && measure(next, size, bold) > room && lines.length < maxLines - 1) {
+    if (line && measureScheduleText(next, size, bold) > room && lines.length < maxLines - 1) {
       lines.push(line);
       line = w;
     } else {
@@ -350,20 +361,21 @@ export function scheduleHeadingsCut(model: RecordModel, def: ScheduleDefinition)
   const out: string[] = [];
   table.headingLines.forEach((lines, i) => {
     const w = table.columnWidths[i] ?? MIN_COL_MM;
-    const widest = Math.max(...lines.map((l) => measure(l, table.textSize, true)));
+    const widest = Math.max(...lines.map((l) => measureScheduleText(l, table.textSize, true)));
     if (widest > w - padMm * 2) out.push(`"${table.evaluated.headings[i] ?? ""}" needs a column about ${Math.ceil(((widest + padMm * 2) / 25.4) * 100) / 100} in wide (it is ${Math.round((w / 25.4) * 100) / 100} in), so it prints cut off`);
   });
   return out;
 }
 
 /** Column widths and the table's paper size (the smallest a viewport frame may be is 1 in a side). */
-export function scheduleTable(model: RecordModel, def: ScheduleDefinition, opts?: Pick<ScheduleTableOptions, "resolveDocumentUrl"> & { readonly phase?: SchedulePhase }): ScheduleTable {
+export function scheduleTable(model: RecordModel, def: ScheduleDefinition, opts?: Pick<ScheduleTableOptions, "resolveDocumentUrl" | "titleSuffix"> & { readonly phase?: SchedulePhase }): ScheduleTable {
   return layoutScheduleTable(evaluateSchedule(model, def, opts?.phase), {
     textSizeMm: def.textSizeMm,
     emptyText: def.emptyText,
     widthsMm: def.columns.map((c) => c.widthMm),
     ...(def.graphics ? { graphics: def.graphics } : {}),
     ...(opts?.resolveDocumentUrl ? { resolveDocumentUrl: opts.resolveDocumentUrl } : {}),
+    ...(opts?.titleSuffix ? { titleSuffix: opts.titleSuffix } : {}),
   });
 }
 
@@ -380,13 +392,15 @@ export interface ScheduleTableOptions {
   readonly graphics?: SheetTableGraphics;
   /** Optional general notes rendered below the table / grand totals. */
   readonly footerNotes?: readonly string[];
+  /** Text a split schedule adds after its title on a later section: every section is made wide enough for it, so their columns line up. */
+  readonly titleSuffix?: string;
 }
 
 /** Lay out evaluated rows as a printed table (v1 and v2 schedules share it). */
 export function layoutScheduleTable(evaluated: EvaluatedSchedule, opts: ScheduleTableOptions): ScheduleTable {
   const g = opts.graphics;
   const textSize = g?.textSizeMm ?? opts.textSizeMm ?? ROW_TEXT_MM;
-  const padMm = g?.cellPaddingMm !== undefined ? Math.max(0.4, Math.min(6, g.cellPaddingMm)) : PAD_MM;
+  const padMm = scheduleCellPadding(g);
   const rowHeight = Math.max(4, textSize * 2.6 + Math.max(0, padMm - PAD_MM) * 0.8);
   const titleHeight = rowHeight * 1.3;
   const resolveDocumentUrl = opts.resolveDocumentUrl;
@@ -436,7 +450,7 @@ export function layoutScheduleTable(evaluated: EvaluatedSchedule, opts: Schedule
     if (fixed !== undefined) return fixed;
     // Most cells repeat (types, levels); measure each distinct value once.
     const seen = new Set<string>();
-    let longest = measure(heading, textSize, true);
+    let longest = measureScheduleText(heading, textSize, true);
     for (let r = 0; r < formattedRows.length; r++) {
       const style = evaluated.rowStyles?.[r];
       if (style === "group") continue;
@@ -445,11 +459,11 @@ export function layoutScheduleTable(evaluated: EvaluatedSchedule, opts: Schedule
       const key = bold ? `\u0001${display}` : display;
       if (seen.has(key)) continue;
       seen.add(key);
-      longest = Math.max(longest, measure(display, textSize, bold));
+      longest = Math.max(longest, measureScheduleText(display, textSize, bold));
     }
     return Math.min(MAX_COL_MM, Math.max(MIN_COL_MM, longest + padMm * 2));
   });
-  const titleWidth = measure(evaluated.title, textSize * 1.2, true) + padMm * 2;
+  const titleWidth = measureScheduleText(`${evaluated.title}${opts.titleSuffix ?? ""}`, textSize * 1.2, true) + padMm * 2;
   let width = Math.max(25.4, titleWidth, columnWidths.reduce((a, b) => a + b, 0));
   if (g?.maxWidthMm !== undefined && width > g.maxWidthMm) {
     width = Math.max(25.4, g.maxWidthMm);
@@ -518,9 +532,9 @@ export function layoutScheduleTable(evaluated: EvaluatedSchedule, opts: Schedule
 
 /** Clip a single line to its column as a final guard for unbroken tokens. */
 function fit(text: string, width: number, size: number, bold: boolean, padMm = PAD_MM): string {
-  if (measure(text, size, bold) <= width - padMm * 2 + 0.01) return text;
+  if (measureScheduleText(text, size, bold) <= width - padMm * 2 + 0.01) return text;
   let out = text;
-  while (out.length > 1 && measure(`${out}…`, size, bold) > width - padMm * 2 + 0.01) out = out.slice(0, -1);
+  while (out.length > 1 && measureScheduleText(`${out}…`, size, bold) > width - padMm * 2 + 0.01) out = out.slice(0, -1);
   return `${out}…`;
 }
 
@@ -533,7 +547,7 @@ export function drawScheduleTable(prims: Primitive[], table: ScheduleTable, topL
   const headerFill: SheetTableHeaderFill = graphics?.headerFill ?? "none";
   const zebraStripe = graphics?.zebraStripe === true;
   const titleAlign: SheetTableTitleAlign = graphics?.titleAlign ?? "center";
-  const padMm = graphics?.cellPaddingMm !== undefined ? Math.max(0.4, Math.min(6, graphics.cellPaddingMm)) : PAD_MM;
+  const padMm = scheduleCellPadding(graphics);
   const rowPen = resolveTableDividerPen(rowDivider);
   const colPen = resolveTableDividerPen(columnDivider);
   const titleGrey = resolveTableHeaderGrey(headerFill, "title");
@@ -554,7 +568,7 @@ export function drawScheduleTable(prims: Primitive[], table: ScheduleTable, topL
 
   const titleAnchor = titleAlign === "left" ? "start" : "middle";
   const titleX = titleAlign === "left" ? x0 + padMm : x0 + width / 2;
-  prims.push({ kind: "text", at: { x: titleX, y: y0 + titleHeight * 0.68 }, text: evaluated.title, size: textSize * 1.2, anchor: titleAnchor, bold: true });
+  prims.push({ kind: "text", at: { x: titleX, y: y0 + titleHeight * 0.68 }, text: evaluated.title, size: table.titleSize ?? textSize * 1.2, anchor: titleAnchor, bold: true });
   if (border !== "none" || rowDivider !== "none") {
     prims.push({ kind: "line", a: { x: x0, y: gridTop }, b: { x: x0 + width, y: gridTop }, pen: "medium" });
   }
@@ -570,7 +584,7 @@ export function drawScheduleTable(prims: Primitive[], table: ScheduleTable, topL
   const lead = textSize * 1.38;
   const rowTops: number[] = [];
   let ry = bodyTop;
-  let itemRowIdx = 0;
+  let itemRowIdx = table.before?.stripedRows ?? 0;
   evaluated.rows.forEach((cells, r) => {
     const y = ry;
     rowTops.push(y);

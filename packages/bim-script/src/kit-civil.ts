@@ -1,3 +1,4 @@
+import { areaGround, type CivilAreaGroundReview, type CivilAreaGroundSpec } from "./kit-area-ground";
 import { ELEMENT_LABEL_MAX_LENGTH, elementsOfKind, explicitGroupMemberIds, isReadonlyArray, optionPieces, type Command, type PackCommand, type Vec2, type ViewElement, type ViewProps } from "@permitzip/bim-kernel";
 import { valueBasisProblem } from "@permitzip/bim-kernel/basis";
 import { compareMassing, massingCompareReadInput, massingFitReadInput, readMassingFit, type CompareMassingSpec, type MassingComparison, type MassingFit, type MassingFitSpec } from "./kit-massing";
@@ -432,6 +433,8 @@ export interface CivilPlantSpreadReview {
   readonly boundary: { readonly status: "checked" | "no_parcel"; readonly parcelIds: readonly string[]; readonly crossings: readonly CivilPlantBoundaryCrossing[] };
   readonly touchMm: number;
 }
+
+export type { CivilAreaFaceHeights, CivilAreaGroundReview, CivilAreaGroundSpec } from "./kit-area-ground";
 
 export interface CivilPlantSpreadSpec {
   /** Only these plants. Default: every plant. */
@@ -3370,6 +3373,15 @@ export const civil = {
   plantSpread(ctx: ScriptContext, spec: CivilPlantSpreadSpec = {}): CivilPlantSpreadReview {
     assertKnownOptions(spec, PLANT_SPREAD_OPTIONS, "civil.plantSpread");
     return ctx.read<CivilPlantSpreadReview>("civil.plant_spread", spec);
+  },
+
+  /**
+   * How a flat area, such as `civil.groundcover`, sits on a terrain surface: how much has ground under it, that ground's
+   * area in plan and on the slope, where ground is missing, and how far the top and underside are above or below it.
+   * The area stays flat. Changes nothing.
+   */
+  areaGround(ctx: ScriptContext, spec: CivilAreaGroundSpec): CivilAreaGroundReview {
+    return areaGround(ctx, spec);
   },
 
   /** Runs kinematic swept-path analysis for a preset or custom vehicle (`civil.swept_path`). */

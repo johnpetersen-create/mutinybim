@@ -324,7 +324,7 @@ describe('Wave 8 (#838.2): Inline schedule editing directly on sheets', () => {
     const view = model.elements[SCHEDULE_VIEW_ID] as ViewElement
     const viewportRect = { min: { x: 42.5, y: 18.25 }, max: { x: 242.5, y: 140 } }
 
-    const grid = resolveSheetScheduleGrid(model, view, viewportRect)
+    const grid = resolveSheetScheduleGrid(model, view, [{ viewportId: 'vp-door-sched', rect: viewportRect }])
     expect(grid).not.toBeNull()
     if (!grid) return
 

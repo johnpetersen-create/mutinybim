@@ -170,6 +170,7 @@ routingTeeRunOn = routing:tee_run_on
 saveReceipts = model:save_receipts
 savedSnapshotReceipts = model:saved_snapshot_receipts
 scheduleAutoCount = schedules:auto_count
+scheduleSections = documents:schedule_sections
 schedulesColumnAlign = schedules:column_align
 schedulesColumnWidths = schedules:column_widths
 schedulesEditSteps = schedules:edit_steps
@@ -302,6 +303,7 @@ documents:print_black_only
 documents:print_capitals
 documents:print_capitals_opt_out
 documents:review_assignments
+documents:schedule_sections
 documents:sheet_inline_images
 documents:sheet_markups
 documents:sheet_numbering_scope
@@ -542,6 +544,7 @@ documents:print_black_only
 documents:print_capitals
 documents:print_capitals_opt_out
 documents:review_assignments
+documents:schedule_sections
 documents:sheet_inline_images
 documents:sheet_markups
 documents:sheet_numbering_scope

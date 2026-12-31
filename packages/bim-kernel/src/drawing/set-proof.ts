@@ -50,7 +50,7 @@ export interface SetProofResult {
   readonly findings: readonly SetProofFinding[];
 }
 
-const SET_PROOF_KINDS: readonly SetProofKind[] = ["collision", "tight", "label_off_host", "value_mismatch", "part_mark_omitted", "unit_leak", "title_block_overflow", "viewport_overhang", "viewport_overlap", "note_overhang", "faces_unordered", "callout_unresolved"];
+const SET_PROOF_KINDS: readonly SetProofKind[] = ["collision", "tight", "label_off_host", "value_mismatch", "part_mark_omitted", "unit_leak", "title_block_overflow", "viewport_overhang", "viewport_overlap", "schedule_overflow", "note_overhang", "faces_unordered", "callout_unresolved"];
 
 const zeroCounts = (): Record<SetProofKind, number> => Object.fromEntries(SET_PROOF_KINDS.map((k) => [k, 0])) as Record<SetProofKind, number>;
 

@@ -164,6 +164,12 @@ import {
   generatedBoundScheduleName,
   fieldText,
   documentIndex,
+  inSectionOrder,
+  scheduleSectionPlan,
+  scheduleSectionProblems,
+  scheduleSectionSpot,
+  scheduleSplitStart,
+  type ScheduleSectionSpot,
   projectFieldsEdit,
   titleBlockProjectFields,
   viewPlacement,
@@ -3293,6 +3299,8 @@ const SHEET_CHANGE_OPTIONS = knownOptionKeys<SetSheetSpec>({
 const PLACE_OPTIONS = knownOptionKeys<Exclude<NonNullable<Parameters<typeof documents.place>[5]>, string>>({
   offset: true, ruleLength: true, northArrowOffset: true, title: true,
 });
+const SCHEDULE_SECTION_OPTIONS = knownOptionKeys<ScheduleSectionSpec>({ sheet: true, at: true, maxHeight: true });
+const SET_SCHEDULE_SECTION_OPTIONS = knownOptionKeys<Parameters<typeof documents.setScheduleSection>[2]>({ maxHeight: true, at: true });
 const FIT_DIAGRAM_OPTIONS = knownOptionKeys<Parameters<typeof documents.fitDiagram>[2]>({ width: true, height: true });
 const VIEWPORT_TITLE_OPTIONS = knownOptionKeys<Parameters<typeof documents.setViewportTitle>[2]>({ offset: true, ruleLength: true, title: true });
 const NORTH_ARROW_OPTIONS = knownOptionKeys<Parameters<typeof documents.setViewportNorthArrow>[2]>({ show: true, offset: true });
@@ -4393,6 +4401,34 @@ export interface PrintedSize {
   } | null;
 }
 
+/** Where a schedule carries on, and how tall it may print there. */
+export interface ScheduleSectionSpec {
+  /** Sheet id or number. */
+  readonly sheet: string;
+  /** Its top-left corner, from the sheet's top-left corner, y down. Left out: the first free column. */
+  readonly at?: SheetPoint;
+  /** The tallest it may print, title and headings included. Left out: down to the bottom of the drawing area. */
+  readonly maxHeight?: Measure;
+}
+
+export interface ScheduleSectionsReport {
+  readonly viewId: string;
+  readonly sections: readonly {
+    readonly viewportId: string;
+    readonly sheetId: string;
+    readonly sheetNumber: string;
+    /** Printed rows, counting group headings and totals but not a heading repeated from the section before. */
+    readonly rows: number;
+    readonly heightMm: number;
+    /** The tallest it may print. */
+    readonly roomMm: number;
+    /** How far past that it prints; only the last section can. */
+    readonly overMm: number;
+  }[];
+  /** What doesn't fit, and what to do about it. */
+  readonly problems: readonly string[];
+}
+
 function measurePrint(model: ModelState, view: ViewElement, scale?: number) {
   const ownSize = printsAtOwnSize(view);
   const vp = viewPlacement(documentIndex(model), view.id);
@@ -5054,7 +5090,8 @@ export const documents = {
    * a finding) and `viewport_overhang` (a viewport whose printed frame runs past the drawing area, inside the border
    * and left of the title block: the same rule and words as the warning an edit gets, and as
    * `documents.inspectSheetLayout`'s `outOfBounds`) and `viewport_overlap` (two viewports whose printed frames
-   * overlap, a schedule's frame taking in its group and grand totals and footer notes). `note_overhang` flags sheet notes,
+   * overlap, a schedule's frame taking in its group and grand totals and footer notes) and `schedule_overflow` (a split schedule with more rows
+   * than its sections have room for: the last one prints them past its height). `note_overhang` flags sheet notes,
    * notes inside fitting detail frames, keynote lists, tables and blocks printing across the border or into the title strip. `faces_unordered` is a shaded 3D view with too many
    * surfaces passing through each other to put in order, so some may print over nearer ones. `labelsOnly` skips these
    * layout checks. Both modes report one `collision` per solid horizontal sheet line crossing at least 1 mm
@@ -7259,6 +7296,96 @@ export const documents = {
       if (m.elements[viewportId]?.kind !== "viewport") throw new ScriptRunError(`"${viewportId}" isn't a placed viewport: give the id documents.place returned, or one from documents.inspectSheetLayout.`);
     });
     ctx.edit({ type: "remove_viewport", viewportId });
+  },
+  /**
+   * Carries a list schedule on in another column or on another sheet; returns the new section's viewport id. A
+   * schedule already on a sheet becomes section 1. When it is too tall from where it stands it moves up to
+   * the top margin and fills its column to the bottom margin, clear of anything else there, before the next one starts.
+   * One that isn't placed yet gets its first section here. Call again for as many sections as it needs.
+   *
+   * Every section prints the one live schedule: its headings repeat, its totals and notes print once at the end, and
+   * its rows move along by themselves when some are added, removed or grow taller. Without `at` it takes the first
+   * free column on the sheet, beside the schedule's last section when that is there (this needs
+   * `reads: { all: true }`). A form schedule prints whole, so
+   * it is refused. Check the result with `documents.scheduleSections`.
+   */
+  continueSchedule(ctx: ScriptContext, view: string, spec: ScheduleSectionSpec): string {
+    assertKnownOptions(spec, SCHEDULE_SECTION_OPTIONS, "documents.continueSchedule");
+    const maxHeightMm = spec.maxHeight === undefined ? undefined : mm(spec.maxHeight, "Section height");
+    const { viewId, sheetId, spot, start } = (spec.at ? onWorking : onCompleteWorking)(ctx, "documents.continueSchedule", (model) => {
+      const schedule = viewIn(model, view, "schedule view");
+      const sheet = resolveSheetElement(ctx, model, spec.sheet);
+      const last = inSectionOrder(documentIndex(model).placementsByView.get(schedule.id) ?? []).findLast((vp) => vp.sheetId === sheet.id);
+      const found: ScheduleSectionSpot | null = spec.at
+        ? { topLeft: { x: mm(spec.at.x, "Section x"), y: mm(spec.at.y, "Section y") } }
+        : schedule.viewType === "schedule" ? scheduleSectionSpot(model, schedule, sheet.id, last?.id) : { topLeft: { x: 0, y: 0 } };
+      if (!found) throw new ScriptRunError(`Sheet ${sheet.number} has no free column wide enough for "${schedule.name}". Give \`at\`, move something on it, or use another sheet.`);
+      return { viewId: schedule.id, sheetId: sheet.id, spot: found, start: schedule.viewType === "schedule" ? scheduleSplitStart(model, schedule) : null };
+    });
+    if (start) ctx.edit({ type: "set_schedule_section", ...start });
+    const viewportId = ctx.id("vp");
+    const room = Math.min(spot.maxHeightMm ?? Infinity, maxHeightMm ?? Infinity);
+    ctx.edit({ type: "add_schedule_section", viewportId, viewId, sheetId, topLeft: spot.topLeft, ...(Number.isFinite(room) ? { maxHeightMm: room } : {}) });
+    return viewportId;
+  },
+  /**
+   * Changes how tall one section of a schedule may print (`maxHeight: null` lets it run to the bottom of the drawing
+   * area), or moves its top-left corner to `at`. On a schedule that isn't split yet it sets the first section's height.
+   */
+  setScheduleSection(ctx: ScriptContext, viewportId: string, spec: { readonly maxHeight?: Measure | null; readonly at?: SheetPoint }): void {
+    assertKnownOptions(spec, SET_SCHEDULE_SECTION_OPTIONS, "documents.setScheduleSection");
+    ctx.edit({
+      type: "set_schedule_section",
+      viewportId,
+      ...(spec.maxHeight !== undefined ? { maxHeightMm: spec.maxHeight === null ? null : mm(spec.maxHeight, "Section height") } : {}),
+      ...(spec.at ? { topLeft: { x: mm(spec.at.x, "Section x"), y: mm(spec.at.y, "Section y") } } : {}),
+    });
+  },
+  /** Prints a split schedule in one piece again, where its first section is (or the section `keep` names). The others come off their sheets. Read all views, sheets and viewports. */
+  joinSchedule(ctx: ScriptContext, view: string, keep?: string): void {
+    const viewportId = onWorking(ctx, "documents.joinSchedule", (model) => {
+      const schedule = viewIn(model, view, "schedule view");
+      const slice = sliceOf(ctx);
+      if (slice?.areaOnly) throw new ScriptReadError("Join the schedule without a level or zone filter so every section is visible.");
+      if (!slice || !["view", "sheet", "viewport"].every((kind) => sliceHoldsAll(slice, kind))) {
+        throw new ScriptReadError('Include "view", "sheet" and "viewport" in reads.kinds to see all sections before joining them.');
+      }
+      const placements = documentIndex(model).placementsByView.get(schedule.id) ?? [];
+      const [first] = inSectionOrder(placements);
+      if (!first) throw new ScriptRunError(`"${schedule.name}" isn't on a sheet, so there is nothing to join.`);
+      if (keep !== undefined && !placements.some((vp) => vp.id === keep)) {
+        throw new ScriptRunError(`"${keep}" isn't a section of "${schedule.name}". Choose one of its viewport IDs from documents.scheduleSections.`);
+      }
+      return keep ?? first.id;
+    });
+    ctx.edit({ type: "join_schedule", viewportId });
+  },
+  /**
+   * How a schedule's rows fall across its sections now, in order, and what to do when they don't fit. Empty `sections`
+   * means it isn't split. Read-only; needs `reads: { all: true }`. A section with `rows: 0` prints nothing and keeps its place for when rows reach it.
+   */
+  scheduleSections(ctx: ScriptContext, view: string): ScheduleSectionsReport {
+    return onCompleteWorking(ctx, "documents.scheduleSections", (model) => {
+      const schedule = viewIn(model, view, "schedule view");
+      const plan = scheduleSectionPlan(model, schedule);
+      const r2 = (n: number) => Math.round(n * 100) / 100;
+      return {
+        viewId: schedule.id,
+        sections: (plan?.sections ?? []).map((s) => {
+          const sheet = model.elements[s.viewport.sheetId];
+          return {
+            viewportId: s.viewport.id,
+            sheetId: s.viewport.sheetId,
+            sheetNumber: sheet?.kind === "sheet" ? sheet.number : "",
+            rows: s.rows.to - s.rows.from,
+            heightMm: s.paper ? r2(s.paper.table.size.y) : 0,
+            roomMm: r2(s.roomMm),
+            overMm: r2(s.overMm),
+          };
+        }),
+        problems: scheduleSectionProblems(model, schedule).map((p) => p.message),
+      };
+    });
   },
   /** Edits a schedule view, one undo step per call: add / move / remove columns, filter, sort, group, totals, footer notes. */
   editSchedule(ctx: ScriptContext, viewId: string, steps: EditSchedule["steps"]): void {

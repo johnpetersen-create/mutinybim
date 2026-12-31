@@ -84,7 +84,7 @@ describe("Showcase P-109: pipes and fixtures in front of doors", () => {
     expect(on(shutter)).toEqual([expect.objectContaining({
       rule: DOOR_CLEARANCE_RULE, severity: "warning",
       elementIds: expect.arrayContaining([shutter, cabinetInApproach]),
-      message: expect.stringContaining("rolling door approach"),
+      message: expect.stringContaining("60 in. rolling door approach"),
     })]);
   });
 
@@ -118,6 +118,7 @@ describe("Showcase P-109: pipes and fixtures in front of doors", () => {
     const known = KNOWN.map((pair) => [...pair].sort().join(" + "));
     expect(others.filter((pair) => !known.includes(pair))).toEqual([]);
     // Wall-mounted items allowed as protruding objects (a dimmer beside D201) and a wall light above 80 in. are not among them.
+    expect(on("site-cr-1")).toEqual([]); // The low curb ramp in front of D107 is not a rack.
     expect(found.some((f) => f.elementIds.includes("sw-e1") || f.elementIds.includes("lt-dh-ext-3"))).toBe(false);
   });
 

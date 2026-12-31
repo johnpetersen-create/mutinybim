@@ -402,11 +402,14 @@ test("a company can delegate listed covers to viewers and revoke permission duri
       fileStore: { describe: async () => new Map(), open: async () => { throw new Error("Unexpected render"); } },
       meshFiles: async () => null, allowSave: () => true,
     });
-    await expect(run(actor, model, revision, { action: "cover", id: link, link, coverVersion: saved.coverVersion!,
-      source: "auto", consent: true }, true, async () => {
+    const request = { action: "cover", id: link, link, coverVersion: saved.coverVersion!,
+      source: "auto", consent: true } as const;
+    await expect(run(actor, model, revision, request, true, async () => {
       expect(await change(owner.id, { action: "roles", team, previous: policy, policy: { ...policy, member: [] } })).toBe(true);
     })).rejects.toMatchObject({ status: 409 });
     expect(listed().coverVersion).toBe(saved.coverVersion);
+    // A new request after revocation has no prior lookup to confirm.
+    await expect(run(actor, model, revision, request, false, async () => {})).rejects.toMatchObject({ status: 404 });
     expect((await read()).status).toBe(403);
     expect((await upload()).status).toBe(404);
   } finally { releases.close(); }

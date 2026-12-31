@@ -1067,7 +1067,35 @@ export interface SheetProps {
   readonly sortOrder?: number;
 }
 
-/** A view placed on a sheet at a scale: at most once on a sheet, and on one sheet unless its type says otherwise (`MAY_BE_ON_SEVERAL_SHEETS`). */
+/** Peers that keep one schedule's linked sections (`Viewport.scheduleSection`). An older one would print the whole schedule in every section. */
+export const SCHEDULE_SECTIONS_FEATURE = "documents:schedule_sections";
+
+/** The least height a schedule's section may be given, paper mm (1 in). */
+export const SCHEDULE_SECTION_MIN_HEIGHT_MM = 25.4;
+export const SCHEDULE_SECTION_MAX_HEIGHT_MM = 3000;
+
+/**
+ * One part of a schedule split across columns or sheets. It holds only where this part comes and how tall it may
+ * be. Which rows it prints is worked out from the live schedule each time it is drawn (`schedules/sections.ts`),
+ * so adding a row never edits a viewport.
+ */
+export interface ScheduleSectionPlacement {
+  /** Its place in the reading order: lowest first. Any numbers, not necessarily whole or in a run. */
+  readonly order: number;
+  /** The tallest it may print, paper mm. Absent: down to the bottom of the sheet's drawing area. */
+  readonly maxHeightMm?: number;
+}
+
+/** A schedule's viewports in reading order. One placed before the schedule was split has no order of its own and comes first. */
+export function inSectionOrder<T extends Pick<Viewport, "id" | "scheduleSection">>(placements: readonly T[]): readonly T[] {
+  if (placements.length < 2) return placements;
+  return [...placements].sort((a, b) => (a.scheduleSection?.order ?? 0) - (b.scheduleSection?.order ?? 0) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+}
+
+/**
+ * A view placed on a sheet at a scale: at most once on a sheet, and on one sheet unless its type says otherwise
+ * (`MAY_BE_ON_SEVERAL_SHEETS`). A split schedule has one viewport for each of its sections, on any sheets.
+ */
 export interface Viewport {
   readonly id: ElementId;
   readonly version: number;
@@ -1096,6 +1124,8 @@ export interface Viewport {
   readonly titleRuleMm?: number;
   /** Which title prints under this view. Absent: `with_line`. `none` prints no title. */
   readonly title?: ViewportTitle;
+  /** One section of a split schedule. Absent: the viewport shows the whole view. */
+  readonly scheduleSection?: ScheduleSectionPlacement;
   /** Removed (kept so undo can bring it back). */
   readonly deleted?: boolean;
 }
