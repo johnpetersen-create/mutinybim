@@ -1,16 +1,18 @@
 /** @jest-environment node */
-import { diagramHintsSchema } from "@permitzip/bim-kernel";
+import { diagramHintsSchema, oneLineTextHeight, ONE_LINE_TEXT_MM } from "@permitzip/bim-kernel";
+import { isLowVoltageControl, lightingZones } from "../src/controls/switch-groups";
+import { partTypeSnapshots } from "../../bim-kernel/__tests__/fixtures/part-type-snapshots";
 import { Building, loadType } from "../../bim-kernel/__tests__/fixtures/electrical-building";
 import { layoutLightingControlsDiagram, lightingControlsDiagramGraph } from "../src/diagrams/controls-diagram";
 
-function controls(withFeeds = true, shared = false) {
+function controls(withFeeds = true, shared = false, prefix = "") {
   const b = new Building();
   for (const leg of ["a", "b", "c"]) {
     b.place("light-" + leg, "light", { voltage: 120, load_va: 30, "electrical.switch_leg": leg });
   }
   // Deliberately reverse the panel and zone ordering. Zone C has no circuit.
   if (withFeeds) for (const [leg, panel] of [["a", "LP-2"], ["b", "LP-1"]] as const) {
-    b.place(panel, "panel208", { panel_name: panel });
+    b.place(panel, "panel208", { panel_name: prefix + panel });
     b.ok({ type: "create_service_link", linkId: "branch-" + leg, sourceId: panel, positions: [1], members: [{ elementId: "light-" + leg }] });
   }
   if (shared) {
@@ -77,7 +79,7 @@ function separatelyPowered() {
   const hints = diagramHintsSchema.parse({});
   const graph = lightingControlsDiagramGraph(elements, hints);
   const drawing = layoutLightingControlsDiagram({ elements, graph, hints, roots: graph.roots });
-  return { graph, drawing };
+  return { graph, drawing, model: b.head };
 }
 
 it("prints only the load circuit on a zone supplied separately from its sensor", () => {
@@ -97,4 +99,41 @@ it("keeps the supply serving only a low-voltage controller off the lighting home
   const taps = drawing.items.flatMap(item => item.shape === "line" && item.nodeId === card?.id && item.points[1].y === feed.y
     ? [item.points[0].x] : []);
   expect(taps).toEqual([feed.x]);
+});
+
+it.each(["ctrl", "lamp"])("omits unavailable %s types on the switching diagram and restores them", id => {
+  const { model, graph, drawing } = separatelyPowered();
+  const { part, missing, deleted, restored } = partTypeSnapshots(model, id);
+  // An instance-level signal cannot supply a type that is no longer available.
+  for (const absent of [missing, deleted]) {
+    expect(isLowVoltageControl(absent.elements, part)).toBe(false);
+    expect(lightingZones(absent.elements).flatMap(z => [...z.controllers, ...z.loads])).not.toContain(part);
+  }
+  expect(isLowVoltageControl(restored.elements, part)).toBe(true);
+  expect(lightingZones(restored.elements)).toEqual(lightingZones(model.elements));
+  const hints = diagramHintsSchema.parse({});
+  function render({ elements }: typeof model) {
+    const graph = lightingControlsDiagramGraph(elements, hints);
+    return { graph, drawing: layoutLightingControlsDiagram({ elements, graph, hints, roots: graph.roots }) };
+  }
+  const hidden = render(deleted);
+  expect(hidden).toEqual(render(missing));
+  expect(hidden.graph.reads).not.toContain(id);
+  const labels = hidden.drawing.items.flatMap(item => item.shape === "text" ? item.lines.map(line => line.text) : []).join(" ");
+  expect(labels).not.toContain(id === "ctrl" ? "OS-1" : "F-1");
+  if (id === "ctrl") {
+    expect(labels).toContain("NO CONTROLLER");
+    expect(hidden.graph.roots[0]?.children[0]?.lines).toContainEqual({ text: "CTRL: NONE ASSIGNED" });
+    expect(labels).not.toMatch(/UNSWITCHED|CONSTANT HOT/);
+  }
+  expect(render(restored)).toEqual({ graph, drawing });
+});
+
+it("keeps a wrapped circuit list above the zone card", () => {
+  const { drawing } = controls(true, true, "NORTH-BUILDING-");
+  const badge = drawing.items.find(item => item.nodeId === "zone:a" && item.shape === "text" && item.mask);
+  if (badge?.shape !== "text") throw new Error("Missing circuit list");
+  const height = oneLineTextHeight(badge.lines, badge.widthMm, ONE_LINE_TEXT_MM);
+  expect(height).toBeGreaterThan(oneLineTextHeight([{ text: "LP-1" }], badge.widthMm, ONE_LINE_TEXT_MM));
+  expect(badge.at.y - height).toBeGreaterThan(drawing.entries!["zone:a"]!.y);
 });

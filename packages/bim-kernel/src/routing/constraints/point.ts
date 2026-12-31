@@ -13,7 +13,7 @@ import type { BoundarySegment } from "../../spaces/boundaries/rows";
 import { boundingElementWords } from "../../spaces/boundaries/preview";
 import { editBatchCommandSchemas, isEditBatchCommand, MAX_EDIT_BATCH_STEPS, type Command, type EditBatchCommand } from "../../commands";
 import { lineJoinsOf } from "../../joins/solve";
-import { partFootprint } from "../../parts";
+import { livePartType, partFootprint } from "../../parts";
 import { convexIntersectionArea } from "../../placement/area-pieces";
 import { flatOvalSection } from "../geometry";
 import { insertPartOnRun } from "../insert-part";
@@ -279,8 +279,8 @@ function crossingMatch(model: ModelState, span: RouteSpan, hosts: readonly Route
       if (Math.hypot(host.at.x - part.position.x, host.at.y - part.position.y) <= radius) nearby.push(host.hostId);
     }
     if (nearby.length <= 1) return nearby[0] ?? null;
-    const type = model.elements[part.typeId];
-    if (type?.kind !== "part_type") return null;
+    const type = livePartType(model.elements, part);
+    if (!type) return null;
     const body = partFootprint(type, part);
     let found: ElementId | null = null;
     for (const id of nearby) {

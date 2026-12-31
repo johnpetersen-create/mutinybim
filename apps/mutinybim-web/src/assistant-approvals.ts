@@ -19,6 +19,7 @@
  * Nothing here can be approved by the assistant: only the signed-in person
  * on the page, or the person in the assistant's own approval box.
  */
+import { z } from "zod";
 import { reviewPictureSchema } from "@permitzip/bim-kernel";
 import { randomUUID } from "node:crypto";
 import type { ScriptReviewFeedback } from "@permitzip/bim-mcp";
@@ -94,19 +95,32 @@ export function approvalTitle(item: Pick<PendingApproval, "summary" | "modelId" 
 }
 
 /** Never include the bytes in notices. Validate only on the detail page. */
-export function hasPullPicture(item: Pick<PendingApproval, "kind" | "landing">) {
+function hasPullPicture(item: Pick<PendingApproval, "kind" | "landing">) {
   const value = item.landing;
   return item.kind === "retry" && !!value && typeof value === "object" && "format" in value && value.format === "pull-picture/v1";
 }
 
+const coverPreview = z.looseObject({ format: z.literal("cover-preview/v1"), file: z.uuid() });
+/** Cover managers may have view-only access. Their preview route checks
+ * the live cover grant separately from private model review access. */
+export function hasReviewPicture(item: PendingApproval) {
+  return hasPullPicture(item) || (item.kind === "retry" && item.state === "waiting" && coverPreview.safeParse(item.landing).success);
+}
+
 export function approvalPicture(item: PendingApproval) {
   const value = item.landing;
+  if (item.kind === "retry" && item.state === "waiting" && /^[a-z0-9-]+$/.test(item.modelId)) {
+    const staged = coverPreview.safeParse(value);
+    if (staged.success) return {
+      dataUrl: `/models/${item.modelId}/cover-preview/${staged.data.file}`, alt: "Proposed showcase cover",
+    };
+  }
   if (!hasPullPicture(item) || !value || typeof value !== "object" || !("image" in value)) return undefined;
   return reviewPictureSchema.safeParse(value.image).data;
 }
 
 export function toWaiting(item: PendingApproval, outdated?: string): WaitingApproval {
-  return { id: item.id, assistant: item.clientName, modelId: item.modelId, modelName: item.modelName, title: approvalTitle(item), askedAt: item.createdAt, href: `/approvals/${item.id}`, ...(item.kind === "retry" && approvalPlanEvidence(item.landing) ? { hasPlan: true } : {}), ...(hasPullPicture(item) ? { hasPicture: true } : {}), ...(outdated ? { outdated } : {}) };
+  return { id: item.id, assistant: item.clientName, modelId: item.modelId, modelName: item.modelName, title: approvalTitle(item), askedAt: item.createdAt, href: `/approvals/${item.id}`, ...(item.kind === "retry" && approvalPlanEvidence(item.landing) ? { hasPlan: true } : {}), ...(hasReviewPicture(item) ? { hasPicture: true } : {}), ...(outdated ? { outdated } : {}) };
 }
 
 /** How an approved change ended: whether it is in the model now, and the words the person reads. */

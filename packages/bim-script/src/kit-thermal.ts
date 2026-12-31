@@ -28,6 +28,7 @@ import {
   mapRoomBoundaries, type MapRoomBoundariesSpec, type MapRoomBoundariesResult,
   EPJSON_VERSION,
   motorHeatBalance, type MotorHeatBalanceSpec, type MotorHeatBalanceResult,
+  rackHeatBalance, type RackHeatBalanceSpec, type RackHeatBalanceResult,
   designDayImport,
   designDayImportKeys,
   type VelocityPlaybackInput,
@@ -623,6 +624,12 @@ export type { MotorHeatBalanceSpec, MotorHeatBalanceResult };
 const motorHeatBalanceKeys = knownOptionKeys<MotorHeatBalanceSpec>({
   equipmentId: true, source: true, interval: true, shaftW: true, efficiency: true, casingTo: true, shaftTo: true, roomId: true,
 });
+export type { RackHeatBalanceSpec, RackHeatBalanceResult };
+const rackHeatBalanceKeys = {
+  input: knownOptionKeys<RackHeatBalanceSpec>({ rackId: true, source: true, interval: true, cases: true, compressorW: true, casing: true, condenserTo: true, roomId: true }),
+  cases: knownOptionKeys<RackHeatBalanceSpec["cases"][number]>({ id: true, roomId: true, loadW: true }),
+  casing: knownOptionKeys<NonNullable<RackHeatBalanceSpec["casing"]>>({ watts: true, roomId: true }),
+};
 const TRACER_PASSAGE_OPTIONS = new Set(tracerPassagesKeys);
 const rankThermostatsKeys = {
   input: knownOptionKeys<RankThermostatsSpec>({ maxBiasK: true, cases: true, sites: true }),
@@ -1020,7 +1027,7 @@ export const thermal = {
     });
   },
 
-  /** Prepare a read-only EnergyPlus and OpenFOAM two-way coupling request. Set withTerminals to request balanced supply, return or exhaust in the host case. The host verifies the mesh and needs human approval to run either solver. */
+  /** Prepare a read-only EnergyPlus and OpenFOAM two-way coupling request. Set withTerminals to request balanced supply, return or exhaust in the host case. Review occupied-zone air temperature and velocity sample locations with the operator before approving the mesh and solver run. */
   planRoomExchange(ctx: ScriptContext, spec: RoomExchangeSpec): RoomExchangePlan {
     assertKnownOptions(spec, roomExchangeOptions, "thermal.planRoomExchange");
     const { spaceId, caseId, maxCellM, start, intervals, substeps, withTerminals } = spec;
@@ -1050,6 +1057,7 @@ export const thermal = {
         withTerminals
           ? "Verify terminal IDs, locations, supply temperatures, balanced return and exhaust flows in the trusted case."
           : "Confirm a closed, passive room and uniform sensible gains. Exclude openings, HVAC and moisture.",
+        "Check the occupied-zone grid or seat locations with the operator. Samples report air temperature and velocity only.",
         "Review the host limits and case fingerprint before starting. Keep failed trials out of design results."],
     };
   },
@@ -1275,6 +1283,14 @@ export const thermal = {
   motorHeatBalance(spec: MotorHeatBalanceSpec): MotorHeatBalanceResult {
     assertKnownOptions(spec, motorHeatBalanceKeys, "thermal.motorHeatBalance");
     return motorHeatBalance(spec);
+  },
+
+  /** Balance the heat of a refrigeration rack at a stated operating point. The condenser gives off the case loads plus the compressor input, less any casing loss. Reports the watts into the selected room, below zero where the cases take out more than comes back. The room gain stays unknown until you say where the condenser gives its heat off. */
+  rackHeatBalance(spec: RackHeatBalanceSpec): RackHeatBalanceResult {
+    assertKnownOptions(spec, rackHeatBalanceKeys.input, "thermal.rackHeatBalance");
+    for (const row of spec.cases) assertKnownOptions(row, rackHeatBalanceKeys.cases, "thermal.rackHeatBalance cases");
+    if (spec.casing) assertKnownOptions(spec.casing, rackHeatBalanceKeys.casing, "thermal.rackHeatBalance casing");
+    return rackHeatBalance(spec);
   },
 
   /**

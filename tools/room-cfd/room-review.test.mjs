@@ -46,6 +46,16 @@ test("the local operator receives the exact approved live node names",t => {
   assert.throws(() => currentCase(file));
 });
 
+test("accept occupied probes only as data on the trusted binding", t => {
+  const {file,data,save} = fixture(t);
+  data.occupied = {columns:1,rows:2,heightsM:[0.1,1.1]};
+  save();
+  assert.deepEqual(currentCase(file).occupied,data.occupied);
+  data.occupied.path = "outside";
+  save();
+  assert.throws(() => currentCase(file));
+});
+
 test("reject missing, damaged, linked or oversized exports and script approval fields",async t => {
   const {file,plan} = fixture(t);
   await assert.rejects(localStudy(plan,file));

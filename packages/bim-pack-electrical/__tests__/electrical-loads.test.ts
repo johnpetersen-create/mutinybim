@@ -8,8 +8,12 @@
  * proposals from the old free-text circuit / fed-from values. The NEC
  * demand and capacity figures are in packages/bim-calc/__tests__.
  */
-import { accumulateBelow, resolveField, sumMonoid, type Command } from "@permitzip/bim-kernel";
+import { accumulateBelow, executeCommand, resolveField, sumMonoid, type Command, type PartInstance } from "@permitzip/bim-kernel";
 import { CONNECTED_LOAD_ONLY, demandLoads, ELECTRICAL_SCRIPT_READS, electricalConnections, ElectricalLoadEngine, proposeLinksFromText, type ElectricalNodeReport } from "@permitzip/bim-pack-electrical";
+import { electricalAdapter } from "../src/connections/adapter";
+import { electricalLoadOf } from "../src/connections/loads";
+import { distributionEquipment } from "../src/connections/panel";
+import { partTypeSnapshots } from "../../bim-kernel/__tests__/fixtures/part-type-snapshots";
 import { Building, referenceBuilding, referenceDistribution } from "../../bim-kernel/__tests__/fixtures/electrical-building";
 
 function report(engine: ElectricalLoadEngine, b: Building, id: string): ElectricalNodeReport {
@@ -75,6 +79,47 @@ describe("electrical loads: the reference building, connected", () => {
     expect(r.rules.placeholder).toBe(true);
     expect(r.demand.notes.join(" ")).toMatch(/not a code calculation/);
   });
+});
+
+it("requires an available device type to interpret the power connector and its load", () => {
+  const b = new Building();
+  b.place("device", "receptacle", { voltage: 120, load_va: 180 });
+  const { missing, deleted, restored } = partTypeSnapshots(b.head, "device");
+  const load = (model: Building["head"]) => electricalLoadOf(model.elements, {}, { elementId: "device", connector: "power" }, "Device");
+  for (const model of [b.head, restored]) expect(load(model)).toMatchObject({ va: 180, from: "connector", loadClass: "receptacle" });
+  for (const model of [deleted, missing]) expect(load(model)).toMatchObject({ va: 0, from: "none", loadClass: "other" });
+});
+
+it("ignores soft-deleted panel and device types across adapter, engine, distributionEquipment, and circuit commands", () => {
+  const b = new Building();
+  b.place("lp", "panel208");
+  b.place("device", "receptacle", { voltage: 120, load_va: 180 });
+  b.ok({ type: "create_service_link", linkId: "ckt", sourceId: "lp", members: [{ elementId: "device" }] });
+  const engine = new ElectricalLoadEngine(CONNECTED_LOAD_ONLY);
+  const panel = b.head.elements["lp"] as PartInstance;
+  const device = b.head.elements["device"] as PartInstance;
+  const panelSnaps = partTypeSnapshots(b.head, "lp");
+  const deviceSnaps = partTypeSnapshots(b.head, "device");
+
+  for (const model of [b.head, panelSnaps.restored, deviceSnaps.restored]) {
+    expect(electricalAdapter.source(model.elements, panel)).not.toBeNull();
+    expect(electricalAdapter.connectors(model.elements, device)).toEqual(["power"]);
+    expect(distributionEquipment(model.elements).map((d) => d.id)).toEqual(["lp"]);
+    expect(engine.report(model, "lp")?.connectedVa).toBe(180);
+  }
+  for (const model of [deviceSnaps.deleted, deviceSnaps.missing]) {
+    expect(electricalAdapter.connectors(model.elements, device)).toEqual([]);
+    expect(engine.report(model, "lp")?.connectedVa).toBe(0);
+    const res = executeCommand(model, { type: "create_service_link", linkId: "ckt-2", sourceId: "lp", members: [{ elementId: "device" }] });
+    expect(res.ok).toBe(false);
+  }
+  for (const model of [panelSnaps.deleted, panelSnaps.missing]) {
+    expect(electricalAdapter.source(model.elements, panel)).toBeNull();
+    expect(distributionEquipment(model.elements)).toEqual([]);
+    expect(engine.report(model, "lp")).toBeNull();
+    const res = executeCommand(model, { type: "create_service_link", linkId: "ckt-2", sourceId: "lp", members: [{ elementId: "device" }] });
+    expect(res.ok).toBe(false);
+  }
 });
 
 it.each([false, true])("keeps an entered zero distinct from an unknown load (connected: %s)", (connected) => {

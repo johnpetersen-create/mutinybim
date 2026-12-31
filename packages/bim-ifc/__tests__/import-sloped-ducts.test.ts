@@ -8,7 +8,7 @@
  *
  * Fails before the change: only the ducts at 0° and 45° come in.
  */
-import { landImport, planIfcImport, validateModel, withUpgradePolicy, type BimElement, type ModelState, type RunSegment } from "@permitzip/bim-kernel";
+import { landImport, planIfcImport, segmentWidthAxis, validateModel, withUpgradePolicy, type BimElement, type ModelState, type RunSegment } from "@permitzip/bim-kernel";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { settleDropped } from "../../bim-kernel/src/import/apply";
 import { exportIfc, exportIfcOntoBase, readIfcSource } from "../src";
@@ -92,6 +92,54 @@ describe("a duct the file draws at a slope", () => {
     const first = bringIn(file([at(20), at(0.3), rising(0.11)]));
     const again = bringIn(exportIfc({ model: first.landed.model, project: { id: "slopes", name: "Slopes" }, timeStamp: "2026-12-30T00:00:00" }).text);
     expect(slopes(again.landed.model)).toEqual(slopes(first.landed.model).map((s) => expect.closeTo(s, 4)));
+  });
+
+  it("keeps the section direction of a square duct leaning 1.6° north-east from the IFC file", () => {
+    const len = 3000;
+    const horiz = len * Math.sin(1.6 * RAD);
+    const dxy = horiz / Math.SQRT2;
+    const dz = len * Math.cos(1.6 * RAD);
+    const t = start();
+    // segment() sets RefDirection = [1, 0, 0] for near-plumb pieces, so faces run along world X and Y (NOT 45° NE).
+    const sq = segment(t, "IFCDUCTSEGMENT", "Leaning Square", [0, 0, 0], [dxy, dxy, dz], { w: 400, h: 400 });
+    t.pset("Mechanical", [sq.id], SUPPLY);
+    const { landed } = bringIn(t.text());
+    expect(landed.dropped).toEqual([]);
+    const [seg] = runs(landed.model);
+    if (!seg) throw new Error("missing imported square duct");
+    expect(seg.size).toEqual({ shape: "rect", width: 400, height: 400 });
+    const w = segmentWidthAxis(landed.model.elements, seg);
+    // Width axis stays along world Y (or X), NOT turned 45° to (-1/√2, 1/√2, 0).
+    expect(Math.abs(w.y)).toBeGreaterThan(0.999);
+    expect(Math.abs(w.x)).toBeLessThan(0.01);
+    // Export and re-import round-trip preserves the same world-axis orientation.
+    const again = bringIn(exportIfc({ model: landed.model, project: { id: "sq-lean", name: "SqLean" }, timeStamp: "2026-12-30T00:00:00" }).text);
+    const [seg2] = runs(again.landed.model);
+    if (!seg2) throw new Error("missing round-tripped square duct");
+    const w2 = segmentWidthAxis(again.landed.model.elements, seg2);
+    expect(Math.abs(w2.y)).toBeGreaterThan(0.999);
+    expect(Math.abs(w2.x)).toBeLessThan(0.01);
+  });
+
+  it("keeps a 45°-turned square duct leaning 1.6° north-east turned 45° as drawn", () => {
+    const len = 3000;
+    const horiz = len * Math.sin(1.6 * RAD);
+    const dxy = horiz / Math.SQRT2;
+    const dz = len * Math.cos(1.6 * RAD);
+    const u: P3 = [dxy / len, dxy / len, dz / len];
+    const t = start();
+    const profile = t.rect(400, 400);
+    // Extrude with RefDirection = [-1/√2, 1/√2, 0] (faces turned 45° to match the NE lean).
+    const shape = t.body([t.extrude(profile, len, t.axis3([0, 0, 0], u, [-Math.SQRT1_2, Math.SQRT1_2, 0]))]);
+    const id = t.product("Level 1", "IFCDUCTSEGMENT", "Leaning Square 45", [0, 0, 0], shape, "$");
+    t.pset("Mechanical", [id], SUPPLY);
+    const { landed } = bringIn(t.text());
+    expect(landed.dropped).toEqual([]);
+    const [seg] = runs(landed.model);
+    if (!seg) throw new Error("missing imported 45° square duct");
+    const w = segmentWidthAxis(landed.model.elements, seg);
+    expect(Math.abs(w.x)).toBeCloseTo(Math.SQRT1_2, 3);
+    expect(Math.abs(w.y)).toBeCloseTo(Math.SQRT1_2, 3);
   });
 });
 

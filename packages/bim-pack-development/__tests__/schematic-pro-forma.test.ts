@@ -278,6 +278,8 @@ describe("floors, units and stalls that were there before the job", () => {
     expect([r.total.hardCost, r.total.softCost, r.total.totalDevelopmentCost, r.total.grossPotentialRent, r.total.noi].map(minor)).toEqual([200_000_000, 40_000_000, 240_000_000, 60_000_000, 42_000_000]);
     expect(r.total.yieldOnCost).toBeCloseTo(420_000 / 2_400_000, 12);
     expect(r.total.existing.gsf.value).toBeCloseTo(r.total.gsf.value / 2, 6);
+    // The existing floor's own 10,000 SF × $30, less 30% opex.
+    expect(minor(r.total.existing.noi)).toBe(21_000_000);
     expect(existingWarning(r)).toEqual([{
       code: "existing", ids: ["old"],
       message: '1 floor was there before the job (phase "Existing"), so it counts toward area, units, stalls and rent and adds no hard cost. If the job builds it, move it to a later phase.',
@@ -311,6 +313,9 @@ describe("floors, units and stalls that were there before the job", () => {
     const parking: ProFormaInput = { ...office, columns: "none", uses: { parking_garage: { hardCost: { amount: usd(20_000), per: "stall" }, rent: { amount: usd(100), per: "stall", period: "month" } } } };
     const r = schematicProForma(pair("parking_garage", { "development.parking_stalls": 30 }), parking);
     expect([r.total.stalls, r.total.existing.stalls, minor(r.total.hardCost), minor(r.total.grossPotentialRent)]).toEqual([60, 30, 60_000_000, 7_200_000]);
+    // 30 stalls × $100 × 12, less 30% opex; with opex per area instead, less 10,000 SF × $1.
+    expect(minor(r.total.existing.noi)).toBe(2_520_000);
+    expect(minor(schematicProForma(pair("parking_garage", { "development.parking_stalls": 30 }), { ...parking, opex: { amount: usd(1), per: "ft2", period: "year" } }).total.existing.noi)).toBe(2_600_000);
     // The deck is one thing, though it holds both an area and a count.
     expect(existingWarning(r)[0]!.message).toMatch(/^1 floor was there/);
   });

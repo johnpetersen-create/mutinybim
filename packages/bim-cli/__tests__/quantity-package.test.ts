@@ -286,3 +286,25 @@ test("quantity packages preserve simplified-geometry warnings with the exported 
     load.mockImplementation(jest.requireActual("@permitzip/bim-mcp").solidEngineFor);
   }
 }, 120_000);
+
+test("the measured-from words say which footings have an assumed thickness", async () => {
+  const source = `import { building, defineScript, documents, units } from "@permitzip/bim-script";
+const mm = units.mm;
+export default defineScript({ kind: "layout", reads: { levels: true }, parameters: {}, run(ctx) {
+  const level = building.level(ctx, { name: "Level 1", elevation: mm(0) });
+  const pad = (id: string, x: number, values: Record<string, number>) => ctx.edit({ type: "create_element", elementId: id, levelId: level, kind: "component", category: "footing",
+    classId: "struct.footing_pad", placement: { kind: "point", position: { x, y: 0 } }, size: { widthMm: 2000, depthMm: 2000 }, values });
+  pad("pad-a", 0, {});
+  pad("pad-b", 5000, { "struct.footing_thickness_mm": 600 });
+  const sheet = documents.sheet(ctx, { id: "s", number: "Q-1", name: "Footings" });
+  const schedule = documents.schedule(ctx, { id: "footings", name: "Footings", classes: ["struct.footing_pad"], totals: true,
+    columns: ["qto.group", { id: "v", kind: "field", path: "qto.volume", heading: "VOLUME", total: true, unit: "m3" }] });
+  documents.place(ctx, sheet, schedule, { x: mm(400), y: mm(265) });
+} });`;
+  const { model: footings } = await runExample(source, { repoRoot, modelId: "assumed-footings" });
+  const { bytes } = await makeQuantityPackage(footings, { sheet: "Q-1", viewId: "footings", revision: footings.revision });
+  const lines = json(unzipSync(bytes), "report.json").lines.filter((l: { measure: string }) => l.measure === "qto.volume");
+  const assumed = lines.filter((l: { basis: string }) => l.basis.endsWith("; for 1 of 1, no thickness stated, so 18 in. (457 mm) is assumed"));
+  expect(assumed.flatMap((l: { contributors: { elementId: string }[] }) => l.contributors.map((c) => c.elementId))).toEqual(["pad-a"]);
+  expect(lines).toHaveLength(2);
+}, 120_000);

@@ -173,9 +173,9 @@ import { RC_BEAM_TORSION_SHEET } from "./rc-beam-torsion-sheet";
 import { PRESTRESSED_MEMBER_SHEET } from "./prestressed-sheet";
 import { STRUCTURAL_LINKED_PLAN_DISPLAY } from "./linked-plan-display";
 import { STRUCTURAL_LINKED_REFERENCE } from "./linked-reference";
-import { BEAM_SECTION_UNRESOLVED_RULE_ID, BEAM_SECTION_UNRESOLVED_RULE_VERSION, beamSectionUnresolved, COLUMN_ON_BEAM_RULE_ID, COLUMN_ON_BEAM_SEVERITY, FOOTING_UNSUPPORTED_RULE_ID, FOOTING_UNSUPPORTED_RULE_VERSION, runColumnOnBeam, runFootingUnsupported } from "./lint";
+import { BEAM_SECTION_UNRESOLVED_RULE_ID, BEAM_SECTION_UNRESOLVED_RULE_VERSION, beamSectionUnresolved, COLUMN_ON_BEAM_RULE_ID, COLUMN_ON_BEAM_RULE_VERSION, COLUMN_ON_BEAM_SEVERITY, FOOTING_UNSUPPORTED_RULE_ID, FOOTING_UNSUPPORTED_RULE_VERSION, runColumnOnBeam, runFootingUnsupported } from "./lint";
 import { LIVE_LOAD_RATE_TARGET, STRUCT_RATE_VALUES, STRUCT_SPACE_USES } from "./live-loads";
-import { LOAD_PATH_ADAPTER } from "./load-path";
+import { LOAD_PATH_ADAPTER, needsPhaseOrganization } from "./load-path";
 import { STRUCTURAL_READS } from "./reads";
 import { BEARING_LENGTH_RULE_ID, beamEndUnsupportedRule, beamTypeReadIssue, bearingLengthRule, memberClashRule, steelConnectivityRule } from "./member-checks";
 import { STRUCTURAL_MEASURE_RULES } from "./measure";
@@ -272,8 +272,22 @@ const FOOTING_BUTT_INACTIVE_RULE: RuleDef = {
 /** A script that brought columns without what is under them would get an answer from part of the model. */
 const columnSupportsReadIssue = (rule: string): RuleDef["partialModelReadIssue"] => (model, scope) => {
   const missing: string[] = (["component", "column", "beam", "level"] as const).filter((k) => !scope.holdsAll(k));
-  if (!scope.holdsAll("element_type") && elementsOfKind(model.elements, "component").some(c => (c.category === "pedestal" || c.classId === "struct.pedestal") && c.typeId)) {
+  const supportKinds = ["beam", "column", "component"] as const;
+  if (!scope.holdsAll("element_type") && supportKinds.some((k) => elementsOfKind(model.elements, k).some((el) => el.typeId !== undefined))) {
     missing.push("element_type");
+  }
+  const needsPartType = supportKinds.some((k) =>
+    elementsOfKind(model.elements, k).some((el) => {
+      if (el.typeId === undefined) return false;
+      const t = model.elements[el.typeId];
+      return t?.kind === "part_type" || (t === undefined && scope.holdsAll("element_type"));
+    }),
+  );
+  if (!scope.holdsAll("part_type") && needsPartType) {
+    missing.push("part_type");
+  }
+  if (!scope.holdsAll("organization") && needsPhaseOrganization(model.elements, supportKinds)) {
+    missing.push("organization");
   }
   return missing.length ? `To run ${rule}, include ${missing.join(", ")} in reads.kinds or set reads.all to true.` : null;
 };
@@ -289,24 +303,24 @@ export const FOOTING_UNSUPPORTED_RULE: RuleDef = {
   // A footing or level removed or moved changes this rule's answer for a column nowhere near the edit.
   // Beams are left out: a post stands on its beam, so an edit's scope, which covers the beam before and after, holds
   // the post. Naming them would rerun every column on each beam edit, past the 50 ms check on a large frame.
-  reads: ["component", "column", "level", "element_type"],
-  limits: `A column standing on a beam is reported by ${COLUMN_ON_BEAM_RULE_ID}, not here: run both to see every column the load path stops at.`,
+  reads: ["component", "column", "level", "element_type", "part_type", "organization"],
+  limits: `A column standing on a beam is reported by ${COLUMN_ON_BEAM_RULE_ID}, not here: run both to see transfer-beam seats as well as columns with nothing below them.`,
   partialModelReadIssue: columnSupportsReadIssue(FOOTING_UNSUPPORTED_RULE_ID),
   run: runFootingUnsupported,
 };
 
-/** A column standing on a beam: a warning under its own id, since something is below it but the load path stops there (#1513). */
+/** A column standing on a beam: a warning under its own id so transfer seats are reviewed separately from missing supports (#1513). */
 export const COLUMN_ON_BEAM_RULE: RuleDef = {
   id: COLUMN_ON_BEAM_RULE_ID,
-  version: 2,
+  version: COLUMN_ON_BEAM_RULE_VERSION,
   pack: STRUCT_PACK_ID,
   severity: COLUMN_ON_BEAM_SEVERITY,
-  title: "Column standing on a beam: the gravity load path does not yet carry its load into that beam",
+  title: "Column standing on a beam: review the transfer beam, bracing and bearing seat",
   scope: "element",
   kinds: ["column"],
   // As for FOOTING_UNSUPPORTED_RULE, beams left out included.
-  reads: ["component", "column", "level", "element_type"],
-  limits: `Position only: it does not say the beam is strong enough. The column's base may be above the beam by up to ${BEARING_LENGTH_RULE_ID}'s seat_gap_in, or below its top by up to the check's clash tolerance.`,
+  reads: ["component", "column", "level", "element_type", "part_type", "organization"],
+  limits: `Position only: it does not say the beam is strong enough. The gravity load path transfers counted loads into a single supporting beam with resolved dimensions (using the default 1 in. seat gap and 1/2 in. clash tolerance) and withholds transfer when multiple measured beams cross at the seat (noting and ignoring unmeasured beams without stated dimensions). This rule's positional check follows ${BEARING_LENGTH_RULE_ID}'s seat_gap_in and the check's clash tolerance.`,
   partialModelReadIssue: columnSupportsReadIssue(COLUMN_ON_BEAM_RULE_ID),
   run: runColumnOnBeam,
 };

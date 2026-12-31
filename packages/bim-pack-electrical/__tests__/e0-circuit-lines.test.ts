@@ -12,6 +12,7 @@
 import { lightingControlsDiagramGraph, layoutLightingControlsDiagram } from "../src/diagrams/controls-diagram";
 import { rotatePlanVector, builtinFormTemplate, diagramHintsSchema, evaluateFormSchedule, builtinPartType, drawPartSymbol, type PartLabelBox, visiblePlanParts, withUpgradePolicy, type ModelState, type PartInstance, type Primitive, type Vec2, type ViewElement, ONE_LINE_TEXT_MM, oneLineTextHeight } from "@permitzip/bim-kernel";
 import { circuitGraphicsSchema, circuitHomeRunsOnPaper, circuitJoinNear, circuitJoinsOnPaper, circuitSwitchLegLabelsOnPaper, layoutCircuitGraphics, deriveCircuitGraphics, drawCircuitGraphics, type CircuitGraphic, type CircuitGraphicsProps } from "../src/annotation/circuit-graphics";
+import { partTypeSnapshots } from "../../bim-kernel/__tests__/fixtures/part-type-snapshots";
 import { lightingZones } from "../src/controls/switch-groups";
 import { Building, TYPES } from "../../bim-kernel/__tests__/fixtures/electrical-building";
 import { EffectGraph, effectReads, EffectRun } from "@permitzip/bim-kernel";
@@ -527,6 +528,17 @@ describe("power and switched lighting on the same plan", () => {
     }
     return { ...base, elements };
   }
+
+  it.each(["sw", "f1"])("uses only live %s types to draw switch legs", id => {
+    const m = keypadPlan();
+    const { missing, deleted, restored } = partTypeSnapshots(m, id);
+    const legs = (model: ModelState) => deriveCircuitGraphics(model, view(model), shownParts(model), SCALE)
+      .filter(g => g.kind === "switch_leg").flatMap(g => g.joins.flat());
+    expect(legs(m)).toContain(id);
+    expect(legs(deleted)).toEqual(legs(missing));
+    expect(legs(deleted)).not.toContain(id);
+    expect(legs(restored)).toEqual(legs(m));
+  });
 
   it("requires matching, low-voltage signal declarations to operate loads on more than one circuit", () => {
     const model = keypadPlan("Scene keypad", "", "low_voltage", true);

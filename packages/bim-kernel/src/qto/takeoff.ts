@@ -3,11 +3,12 @@ import type { PackSet } from "../packs/set";
 import { registerRevisionCarry } from "../revision-carry";
 import { elementValues } from "../store";
 import type { BimElement } from "../types";
+import { sumAssumed, withAssumed } from "./assumed";
 import { priceScopeOf, qtoGroupOf, type QtoGroup } from "./group";
 import { carryHostedIndex } from "./hosted";
 import { measureClassOf, measureElement } from "./measure";
 import { carryReaders, elementsToRemeasure, warmReaders } from "./readers";
-import type { MeasureDef } from "./types";
+import type { AssumedQuantity, MeasureDef } from "./types";
 
 /**
  * The model's takeoff: every measured quantity totalled by classification
@@ -40,6 +41,8 @@ export interface TakeoffTotal {
   readonly value: number;
   /** Elements contributing. */
   readonly elementCount: number;
+  /** The contributing elements whose quantity rests on a value nobody stated, by what was assumed. Present only when there are some. */
+  readonly assumed?: readonly AssumedQuantity[];
 }
 
 interface Contribution {
@@ -100,7 +103,8 @@ function contribute(elements: Elements, el: BimElement, set: PackSet, system: st
         ? [group.key, m.sizeGroup ?? "", stageId ?? "", typeId ?? "", ruleDef.key, systemId].join("\u0000")
         : [group.key, m.sizeGroup ?? "", stageId ?? "", typeId ?? "", ruleDef.key].join("\u0000");
     lineKeys.push(key);
-    lines.push({ key, group, classId, sizeGroup: m.sizeGroup, stageId, typeId, systemId, systemKind, measure, value });
+    const basis = m.assumed?.[ruleDef.key];
+    lines.push({ key, group, classId, sizeGroup: m.sizeGroup, stageId, typeId, systemId, systemKind, measure, value, ...(basis !== undefined ? { assumed: [{ basis, elementCount: 1 }] } : {}) });
   }
   return lines.length === 0 ? null : { lineKeys, lines };
 }
@@ -113,7 +117,7 @@ function apply(totals: Map<string, TakeoffTotal>, c: Contribution | null, sign: 
     const elementCount = (prior?.elementCount ?? 0) + sign;
     if (elementCount <= 0) totals.delete(line.key);
     else {
-      totals.set(line.key, {
+      const total: TakeoffTotal = {
         ...(prior ?? line),
         group: sign > 0 ? line.group : (prior?.group ?? line.group),
         classId: sign > 0 ? line.classId : (prior?.classId ?? line.classId),
@@ -121,7 +125,8 @@ function apply(totals: Map<string, TakeoffTotal>, c: Contribution | null, sign: 
         measure: line.measure,
         value,
         elementCount,
-      });
+      };
+      totals.set(line.key, withAssumed(total, sumAssumed(prior?.assumed, line.assumed, sign)));
     }
   }
 }
@@ -263,15 +268,16 @@ export function takeoffContribution(elements: Elements, elementId: string, key: 
 
 /** Requested evidence only: materialize the contributors without adding work to ordinary schedule reads. */
 export function takeoffWithContributors(elements: Elements): readonly (TakeoffTotal & {
-  readonly contributors: readonly { readonly elementId: string; readonly value: number }[];
+  readonly contributors: readonly { readonly elementId: string; readonly value: number; readonly assumed?: string }[];
 })[] {
   const index = indexFor(elements);
-  const byLine = new Map<string, { elementId: string; value: number }[]>();
+  const byLine = new Map<string, { elementId: string; value: number; assumed?: string }[]>();
   const contributions = index.lines.parent ? fold(index.lines).own : index.lines.own;
   for (const [elementId, contribution] of contributions) {
     for (const line of contribution?.lines ?? []) {
       const entries = byLine.get(line.key) ?? [];
-      entries.push({ elementId, value: line.value });
+      const basis = line.assumed?.[0]?.basis;
+      entries.push({ elementId, value: line.value, ...(basis !== undefined ? { assumed: basis } : {}) });
       byLine.set(line.key, entries);
     }
   }

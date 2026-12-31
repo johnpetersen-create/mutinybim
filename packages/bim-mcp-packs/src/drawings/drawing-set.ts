@@ -81,6 +81,7 @@ function findViewport(model: ModelState, ref: string, sheet: string | undefined)
   const placements = viewId ? (documentIndex(model).placementsByView.get(viewId) ?? []) : [];
   const [first, ...more] = sheetId ? placements.filter((vp) => vp.sheetId === sheetId) : placements;
   if (!first) return none;
+  if (more.length > 0 && more.every((vp) => vp.sheetId === first.sheetId)) return { problem: `"${ref}" is a schedule split into ${more.length + 1} sections on sheet ${numberOf(first.sheetId)}. Give the section's viewport id: ${listed([first, ...more].map((vp) => vp.id))}.` };
   if (more.length > 0) return { problem: `"${ref}" is on sheets ${listed([first, ...more].map((vp) => numberOf(vp.sheetId)))}. Give the sheet too, so the right one changes.` };
   return { id: first.id };
 }

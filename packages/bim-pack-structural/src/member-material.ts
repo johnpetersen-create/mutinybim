@@ -1,5 +1,5 @@
 import { isSteelJoist } from "./steel-joist";
-import { assignedMaterialId, materialIn, type MaterialDef } from "@permitzip/bim-kernel";
+import { assignedMaterialId, materialIn, registeredMaterialById, type MaterialDef } from "@permitzip/bim-kernel";
 import type { BimElement, ModelState } from "@permitzip/bim-kernel/types";
 import { memberSectionOf, sectionNameOf } from "./frame";
 import { isPrecastSection, type MemberSection } from "./sections";
@@ -58,6 +58,15 @@ function materialFamily(text: string): { readonly family: Family; readonly preca
 }
 
 const UNREGISTERED_WORDS = new Set(["steel", "concrete", "precast", "precast concrete", "timber", "wood", "masonry"]);
+
+/** Whether `el` (or its type) names a non-builtin project material ID that must be resolved from `service_catalog`. */
+export function referencesProjectMaterial(elements: ModelState["elements"], el: BimElement): boolean {
+  const raw = assignedMaterialId(elements, el) ?? (el as { readonly material?: unknown }).material;
+  if (typeof raw !== "string" || !raw.trim()) return false;
+  const trimmed = raw.trim();
+  if (UNREGISTERED_WORDS.has(trimmed.toLowerCase())) return false;
+  return registeredMaterialById(trimmed) === null;
+}
 
 /** The material as stated on the member, its type or its own `material` field. An unregistered word ("steel") still counts. */
 function statedMaterial(elements: ModelState["elements"], el: BimElement): { readonly text: string; readonly shown: string } | null {

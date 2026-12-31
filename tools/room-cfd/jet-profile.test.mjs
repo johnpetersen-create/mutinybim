@@ -61,7 +61,8 @@ test("reject incomplete profiles, impossible normal flux, out-of-room stations a
 });
 
 test("native oblique supply survives a rejected trial and a warm restart", {skip:process.env.WM_PROJECT_VERSION!=="14"},async () => {
-  const room = await thermalRoom({dimensionsM,maxCellM:0.25,initialK:293,terminals,jets});
+  const occupied = [{id:"seat",localM:[0.5,1,1.1]}];
+  const room = await thermalRoom({dimensionsM,maxCellM:0.25,initialK:293,terminals,jets,occupied});
   try {
     const input = {durationS:1,steps:20,temperatureK:Object.fromEntries(patches.map(p => [p,293])),internalW:0};
     const first = await room.trial(input);
@@ -73,6 +74,8 @@ test("native oblique supply survives a rejected trial and a warm restart", {skip
     const next = await room.trial(input);
     assert.equal(next.jetValidation.passed,true);
     assert.equal(next.start,1);
+    assert.equal(next.occupied[0].id,"seat");
+    assert.ok(next.occupied[0].speedMps>0);
     assert.ok(Math.abs(next.ventilation.records[0].massKg+0.3)<1e-6);
     assert.ok(next.jetValidation.results[0].samples[0].predictedMps>0);
   } finally {

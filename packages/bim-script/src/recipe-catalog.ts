@@ -62,6 +62,7 @@ const CLASSIFICATIONS: Readonly<Record<string, RecipePlanning>> = {
   "Stack DFU schedule": { stage: "document", packs: ["plumbing_gas"] },
   "Vent stack, vent header & VTR schedule": { stage: "document", packs: ["plumbing_gas"] },
   "Read a schedule's numbers": { stage: "document" },
+  "Split a schedule too tall for its sheet": { stage: "document" },
   "Piece-mark schedule with summed quantities": { stage: "document", packs: ["struct"] },
   "Footing concrete volume": { stage: "document", packs: ["struct"] },
   "Rebalance a panel": { stage: "model", packs: ["electrical"] },

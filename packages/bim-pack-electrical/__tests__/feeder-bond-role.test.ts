@@ -3,7 +3,7 @@ import { strict as assert } from "node:assert";
 import { referenceDistribution } from "../../bim-kernel/__tests__/fixtures/electrical-building";
 import { conductorText, feederTypeOf, feederTypeSchema } from "../src/catalog/feeder-types";
 import { feederCellEdit } from "../src/fields/feeder-cell";
-import { oneLineConductorText } from "../src/fields/electrical-resolver";
+import { feederTypeField, oneLineConductorText, scheduleConductorText } from "../src/fields/electrical-resolver";
 
 test("a feeder keeps its explicit bonding role through schedule edits and labels", () => {
   const b = referenceDistribution();
@@ -44,4 +44,22 @@ test("a feeder keeps its explicit bonding role through schedule edits and labels
   assert.equal(cleared.groundRole, undefined);
   assert.equal(cleared.groundSize, undefined);
   assert(!feederTypeSchema.safeParse({ ...entry, conductors: { ...cleared, groundRole: "ssbj" } }).success);
+});
+
+test("feeder fields, the ground editor and diagram print a single size prefix", () => {
+  const b = referenceDistribution();
+  const entry = feederTypeSchema.parse({
+    type: "feeder_type", mark: "FTEST", poles: 3, ratingA: 200, description: "",
+    conductors: { sets: 1, phaseSize: "#4/0", neutralSize: "#1", groundSize: "#2", groundRole: "ssbj", material: "cu" },
+    insulation: "THHN", conduit: null, conduitBelowGrade: null,
+  });
+  b.ok({ type: "save_catalog_entry", entry });
+  const set = entry.conductors;
+  assert.equal(oneLineConductorText(set, 3), "3#4/0 CU, 1#1 N, 1#2 SSBJ");
+  assert.equal(scheduleConductorText(set, 3, false), "3#4/0, #1 N, #2 SSBJ");
+  assert.equal(conductorText(set, 3), "3-#4/0, 1-#1 N, 1-#2 SSBJ Cu");
+  assert.equal(feederTypeField(b.head.elements, entry.mark, "ground").text, "#2");
+  assert.equal(feederCellEdit(b.head.elements, entry.mark, "ground")?.rawValue, "#2");
+  assert.equal(feederTypeOf(b.head.elements, entry.mark)?.conductors.groundSize, "#2");
+  assert.equal(conductorText({ ...set, phaseSize: "250 kcmil", groundSize: "2 AWG" }, 3), "3-250 kcmil, 1-#1 N, 1-#2 SSBJ Cu");
 });

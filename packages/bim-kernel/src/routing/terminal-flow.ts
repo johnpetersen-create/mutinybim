@@ -1,5 +1,5 @@
 import type { ModelState, PartInstance } from "../types";
-import { resolveConnectors } from "../parts";
+import { livePartType, resolveConnectors } from "../parts";
 import { connectorLoadOf, declaredConnectorDemand, isSourceConnector, partNode, runLoadTree } from "./derive";
 import { declaredLoadPointDemand, loadPointLabel } from "../load-points/model";
 import { partLabelOf } from "./validate";
@@ -51,8 +51,8 @@ export function terminalFlowOf(elements: ModelState["elements"], unit: PartInsta
   const loads = [...terminals, ...loadPoints];
   const connectedFlow = Math.round(loads.reduce((s, t) => s + (t.flow ?? 0), 0) * 1000) / 1000;
   const unknownTerminals = loads.filter((t) => t.flow === null).length;
-  const type = elements[unit.typeId];
-  const own = type?.kind === "part_type" ? resolveConnectors(type.definition, unit.values).find((c) => c.id === connector)?.flow : undefined;
+  const type = livePartType(elements, unit);
+  const own = type ? resolveConnectors(type.definition, unit.values).find((c) => c.id === connector)?.flow : undefined;
   const scheduledFlow = given ?? own ?? declaredConnectorDemand(elements, unit, connector);
   const scheduledFrom: ScheduledFlowSource = given !== undefined ? "given" : own !== undefined ? "connector" : scheduledFlow !== null ? "part_value" : "not_set";
   const complete = !incomplete && unknownTerminals === 0 && !sharedWith.length && unit.links?.[connector] && isSourceConnector(elements, unit, connector);

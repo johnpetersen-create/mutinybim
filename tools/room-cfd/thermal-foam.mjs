@@ -8,6 +8,7 @@ import { promisify } from "node:util";
 import { ROOM_EXCHANGE_CELL_LIMIT, roomExchangeGrid } from "../../packages/bim-pack-thermal/src/airflow/room-exchange-grid.ts";
 import { boxMesh } from "../../packages/bim-pack-mechanical/src/airflow/room-mesh.ts";
 
+import { occupiedCells, sampleOccupied } from "./occupied-sampling.mjs";
 import { faceAxis, patches } from "./room-faces.mjs";
 import { compilePorts, operatingPorts, portDictionary, portMonitors, portVelocity, terminalBudget } from "./terminal-ports.mjs";
 import { velocityCells } from "./openfoam.mjs";
@@ -126,18 +127,17 @@ export function checkTerminals(terminals,mesh,jets,model) {
   }
 }
 
-function meanTemperature(text, volumes) {
-  const cells = volumes.length;
-  const uniform = /internalField\s+uniform\s+([^;]+);/.exec(text);
-  if (uniform && temperature(Number(uniform[1]))) return Number(uniform[1]);
-  const match = /internalField\s+nonuniform\s+List<scalar>\s+(\d+)\s*\(([^()]*)\)\s*;/.exec(text);
+export function temperatureCells(text, cells) {
+  const uniform = /\binternalField\s+uniform\s+([^;]+);/.exec(text);
+  if (uniform && temperature(Number(uniform[1]))) return Array(cells).fill(Number(uniform[1]));
+  const match = /\binternalField\s+nonuniform\s+List<scalar>\s+(\d+)\s*\(([^()]*)\)\s*;/.exec(text);
   const values = match?.[2].trim().split(/\s+/).map(Number);
   if (Number(match?.[1]) !== cells || values?.length !== cells || !values.every(temperature)) throw Error("Invalid air field.");
-  return values.reduce((s,v,i) => s+v*volumes[i],0)/volumes.reduce((a,b) => a+b,0);
+  return values;
 }
 
 /** One serial worker per room. A trial always starts from the accepted checkpoint. */
-export async function thermalRoom({ dimensionsM, maxCellM, initialK, symmetry = false, layers = 0, terminals, jets }, signal) {
+export async function thermalRoom({ dimensionsM, maxCellM, initialK, symmetry = false, layers = 0, terminals, jets, occupied, originM = [0,0,0] }, signal) {
   if (process.env.WM_PROJECT_VERSION !== "14") throw Error("Source the OpenFOAM Foundation 14 environment.");
   if (!Array.isArray(dimensionsM) || dimensionsM.length !== 3 ||
       !temperature(initialK)) throw Error("Check the room dimensions and air temperature.");
@@ -145,6 +145,7 @@ export async function thermalRoom({ dimensionsM, maxCellM, initialK, symmetry = 
   const { mesh, refused } = boxMesh({ spaceId: "air", maxCellM, maxCells: ROOM_EXCHANGE_CELL_LIMIT },[0,0,0],dims);
   if (!mesh) throw Error(refused);
   const grid = graded(mesh,dims,layers);
+  const probes = occupied === undefined ? undefined : occupiedCells(occupied,grid.widths,originM,dims);
   const areas = Object.freeze(Object.fromEntries(patches.map((p,i) => [p,product(dims)/dims[faceAxis(i)]])));
   const {ports,rans} = compileJets(jets,compilePorts(terminals,dims,grid.widths),grid.widths,initialK);
   if (symmetry && ports.length) throw Error("No terminals on the reference cavity.");
@@ -237,15 +238,17 @@ export async function thermalRoom({ dimensionsM, maxCellM, initialK, symmetry = 
       await writeFile(join(checkpoint,"uniform/time"),clock.replace(/^value\s+[^;]+;/m,"value "+end+";")
         .replace(/^name\s+[^;]+;/m,'name "'+end+'";'));
       if (matches[0] !== String(end)) await rename(checkpoint,join(cwd,String(end)));
-      const meanK = meanTemperature(await readFile(join(cwd,String(end),"T"),"utf8"),grid.volumes);
-      const velocities = rans && velocityCells(await readFile(join(cwd,String(end),"U"),"utf8"),grid.volumes.length);
+      const temperatures = temperatureCells(await readFile(join(cwd,String(end),"T"),"utf8"),grid.volumes.length);
+      const meanK = temperatures.reduce((s,v,i) => s+v*grid.volumes[i],0)/grid.volumes.reduce((a,b) => a+b,0);
+      const velocities = (rans || probes) && velocityCells(await readFile(join(cwd,String(end),"U"),"utf8"),grid.volumes.length);
       const jetValidation = rans && jetComparison(ports,velocities);
+      const samples = probes && sampleOccupied(probes,temperatures,velocities);
       const storageJ = product(dims)*1.2*1005*(meanK-airK);
       const residualJ = storageJ-internalW*durationS-(ventilation?.netJ ?? 0)-Object.values(energyJ).reduce((a,b) => a+b,0);
       const courant = [...log.matchAll(/Courant Number mean: .*? max: (\S+)/g)].map(m => Number(m[1]));
       if (!courant.length || !courant.every(Number.isFinite)) throw Error("Missing Courant history.");
       pending = Object.freeze({start,end,meanK,energyJ,storageJ,residualJ,...(ventilation && {ventilation}),
-        ...(jetValidation && {jetValidation}),maxCo:Math.max(...courant)});
+        ...(samples && {occupied:samples}),...(jetValidation && {jetValidation}),maxCo:Math.max(...courant)});
       return pending;
     } finally {
       busy = false;

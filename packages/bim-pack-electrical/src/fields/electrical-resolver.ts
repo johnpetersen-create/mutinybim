@@ -1,10 +1,9 @@
 import { assemblyRatingKA, deviceRating } from "../calc/equipment-ratings";
-import { parseConductorSize } from "@permitzip/bim-calc";
 import { projectBranchMinimum } from "../circuiting/wire-settings";
 import { faultCurrentKA } from "../calc/fault-current";
 import { equipmentRole } from "../connections/equipment-role";
 import { hasIncompleteLoad } from "../connections/engine";
-import { electricalLinkDesign, linkConstruction } from "../catalog/feeder-types";
+import { electricalLinkDesign, feederSizeToken, linkConstruction } from "../catalog/feeder-types";
 import { linkServing, serviceLinkName, paperLengthText, type ConductorSet, type ServiceLink, formatParam, paramValue, type BimElement, type ElementId, type ParamValue, type PartInstance, type PartTypeElement, formatFieldTemplateAt, type FieldOptions, type FieldPathInfo, type FieldResolverDef, type FieldScalar, type ResolvedField } from "@permitzip/bim-kernel";
 import { circuitThroughHost, deviceSupplyLink } from "../connections/host-supply";
 import { circuitLoadClassOverride, electricalLoadOf } from "../connections/loads";
@@ -188,8 +187,8 @@ function groundLabel(c: ConductorSet): string {
 /** Only a matching neutral joins the phase-size count. A different wire
  * gets its own quantity on schedules, one-lines and equipment tags. */
 function phaseGroup(c: ConductorSet, hots: number, neutral: boolean) {
-  const phase = parseConductorSize(c.phaseSize) ?? c.phaseSize;
-  const n = c.neutralSize ? parseConductorSize(c.neutralSize) ?? c.neutralSize : neutral ? phase : undefined;
+  const phase = feederSizeToken(c.phaseSize);
+  const n = c.neutralSize ? feederSizeToken(c.neutralSize) : neutral ? phase : undefined;
   const count = Math.max(1, hots) + (n && n === phase ? 1 : 0);
   return { group: `${count}#${phase}`, separateNeutral: n !== phase ? n : undefined };
 }
@@ -200,7 +199,7 @@ export function scheduleConductorText(c: ConductorSet, hots: number, neutral: bo
   const { group: phase, separateNeutral } = phaseGroup(c, hots, neutral);
   const parts = [phase];
   if (separateNeutral) parts.push(`#${separateNeutral} N`);
-  if (c.groundSize) parts.push(`#${parseConductorSize(c.groundSize) ?? c.groundSize} ${groundLabel(c)}`);
+  if (c.groundSize) parts.push(`#${feederSizeToken(c.groundSize)} ${groundLabel(c)}`);
   const group = parts.join(", ");
   return `${sets > 1 ? `${sets} sets of ` : ""}${bracketed ? `[${group}]` : group}`;
 }
@@ -215,7 +214,7 @@ export function oneLineConductorText(c: ConductorSet, hots: number): string {
   const { group, separateNeutral } = phaseGroup(c, hots, false);
   const phase = `${group} ${c.material.toUpperCase()}`;
   const neutral = separateNeutral ? `, 1#${separateNeutral} N` : "";
-  const ground = c.groundSize ? `, 1#${c.groundSize} ${groundLabel(c)}` : "";
+  const ground = c.groundSize ? `, 1#${feederSizeToken(c.groundSize)} ${groundLabel(c)}` : "";
   return `${c.sets > 1 ? `(${c.sets}) SETS ` : ""}${phase}${neutral}${ground}`;
 }
 
@@ -574,7 +573,7 @@ function linkField(elements: Elements, link: ServiceLink, field: string, opts: F
     }
     case "wire_size": {
       const c = linkConductors(elements, link, opts);
-      return c ? { text: `#${parseConductorSize(c.set.phaseSize) ?? c.set.phaseSize}` } : EMPTY;
+      return c ? { text: `#${feederSizeToken(c.set.phaseSize)}` } : EMPTY;
     }
     case "material": {
       const c = linkConductors(elements, link, opts);
@@ -753,7 +752,7 @@ function ftypeField(elements: Elements, r: FeederTypeRow, field: string): FieldV
     case "sets":
       return r.conductors ? numbered(String(r.conductors.sets), r.conductors.sets) : EMPTY;
     case "ground":
-      return r.conductors?.groundSize ? { text: `#${r.conductors.groundSize}` } : EMPTY;
+      return r.conductors?.groundSize ? { text: `#${feederSizeToken(r.conductors.groundSize)}` } : EMPTY;
     case "conduit_below_grade":
       return { text: r.conduitBelowGrade ?? "" };
     case "conduit_above_grade":

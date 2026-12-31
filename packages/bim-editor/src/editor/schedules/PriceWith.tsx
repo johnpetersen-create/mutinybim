@@ -509,6 +509,24 @@ export function PricedTwiceNotice({ items }: { readonly items: PricedTakeoff['pr
   )
 }
 
+/** Elements priced by a quantity nobody fully stated, such as a footing with no thickness. The total includes them; null when none. */
+export function AssumedQuantitiesNotice({ items }: { readonly items: PricedTakeoff['assumed'] }) {
+  if (!items || items.length === 0) return null
+  return (
+    <Alert data-testid="price-with-assumed">
+      <AlertTriangle className="size-4" aria-hidden />
+      <AlertTitle>Some prices use an assumed quantity</AlertTitle>
+      <AlertDescription className="flex flex-col gap-1 text-xs">
+        {items.map((a) => (
+          <span key={`${a.work ?? ''}-${a.system}-${a.code}-${a.classId ?? ''}-${a.measure}-${a.basis}`} data-testid="price-with-assumed-item">
+            {a.message}
+          </span>
+        ))}
+      </AlertDescription>
+    </Alert>
+  )
+}
+
 /** Elements built and demolished in one phase count both ways; often they were there before the job and nobody said so. Null when none. */
 export function TemporaryWorkNotice({ temporary }: { readonly temporary: PricedTakeoff['temporary'] }) {
   if (!temporary) return null
@@ -536,6 +554,7 @@ export function PricedTable({ model, readable, priced }: { readonly model: Model
     <div className="flex flex-col gap-2">
       <BreakdownGapsNotice gaps={priced.breakdownGaps} />
       <PricedTwiceNotice items={priced.pricedTwice} />
+      <AssumedQuantitiesNotice items={priced.assumed} />
       <TemporaryWorkNotice temporary={priced.temporary} />
       {priced.breakdownTotals && (
         <div className="grid grid-cols-2 gap-2 rounded-md border bg-muted/30 p-2 text-xs sm:grid-cols-6" data-testid="price-with-breakdown-summary">
@@ -590,6 +609,11 @@ export function PricedTable({ model, readable, priced }: { readonly model: Model
               <TableCell>{stageName(model, l.stageId)}</TableCell>
               <TableCell className="text-right tabular-nums" title={`${l.quantityFrom.from}, ${l.quantityFrom.elementCount} element${l.quantityFrom.elementCount === 1 ? '' : 's'}`}>
                 {l.quantity.toLocaleString('en-US', { maximumFractionDigits: 2 })} {l.per}
+                {l.quantityFrom.assumed?.map((a) => (
+                  <div key={a.basis} className="text-[11px] font-normal text-muted-foreground" title={a.basis} data-testid="price-with-line-assumed">
+                    Assumed for {a.elementCount} of {l.quantityFrom.elementCount}
+                  </div>
+                ))}
               </TableCell>
               {hasBreakdown && <TableCell className="text-right tabular-nums text-muted-foreground">{l.breakdown ? fmt(l.breakdown.material.minor) : '—'}</TableCell>}
               {hasBreakdown && (

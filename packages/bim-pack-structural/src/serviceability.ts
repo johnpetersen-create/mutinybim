@@ -12,11 +12,11 @@ import {
   type PolicyContext,
   type PolicyLookupTableResult,
 } from "@permitzip/bim-kernel/policy";
-import { elementTypeValue, type PackReadDef, type PackReadScope, type PackRefusal, type RuleDef } from "@permitzip/bim-pack/runtime";
+import { activePackSet, elementTypeValue, type PackReadDef, type PackReadScope, type PackRefusal, type RuleDef } from "@permitzip/bim-pack/runtime";
 import { fromSI, isUnitCode, kindsOfUnit, to, toSI, type UnitCode } from "@permitzip/bim-units";
 import { z } from "zod";
 import { STRUCT_KEYS } from "./frame";
-import { combinedBeamDeflection, LOAD_PATH_READ_KINDS, structuralLoadPath, type BeamLoadResult } from "./load-path";
+import { combinedBeamDeflection, LOAD_PATH_READ_KINDS, missingLoadPathReadKinds, structuralLoadPath, type BeamLoadResult } from "./load-path";
 
 /**
  * Policy-driven structural beam serviceability evaluation (#1009).
@@ -107,13 +107,19 @@ const VALID_LOAD_CASES = new Set<string>(SERVICEABILITY_LOAD_CASES);
 const MM_PER_IN = 25.4;
 const FT_MM = 304.8;
 
-const loadPathMemo = new WeakMap<Elements, Map<number, ReadonlyMap<string, BeamLoadResult>>>();
+const loadPathMemo = new WeakMap<Elements, WeakMap<object, Map<number, ReadonlyMap<string, BeamLoadResult>>>>();
 
 function beamLoadMap(elements: Elements, connectorToleranceMm = DEFAULT_SETTINGS.connectorToleranceMm): ReadonlyMap<string, BeamLoadResult> {
-  let byTol = loadPathMemo.get(elements);
+  const packSet = activePackSet();
+  let bySet = loadPathMemo.get(elements);
+  if (!bySet) {
+    bySet = new WeakMap();
+    loadPathMemo.set(elements, bySet);
+  }
+  let byTol = bySet.get(packSet);
   if (!byTol) {
     byTol = new Map();
-    loadPathMemo.set(elements, byTol);
+    bySet.set(packSet, byTol);
   }
   const hit = byTol.get(connectorToleranceMm);
   if (hit) return hit;
@@ -669,7 +675,7 @@ export const STRUCTURAL_SERVICEABILITY_READ: PackReadDef = {
     if (!scope) {
       return refuse("The host must confirm the model read scope before evaluating structural serviceability.");
     }
-    const missing = STRUCTURAL_SERVICEABILITY_READ_KINDS.filter((kind) => !scope.holdsAll(kind) && kind !== "organization");
+    const missing = missingLoadPathReadKinds(model.elements, scope, STRUCTURAL_SERVICEABILITY_READ_KINDS);
     if (missing.length > 0) {
       return refuse(
         `To evaluate structural serviceability, include ${missing.map((k) => `"${k}"`).join(", ")} in reads.kinds or set reads.all to true.`,

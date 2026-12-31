@@ -166,6 +166,8 @@ export interface ProFormaExisting {
   readonly gsf: Measure;
   readonly units: number;
   readonly stalls: number;
+  /** Its part of the net operating income, a year. */
+  readonly noi: MoneyAmount;
 }
 
 export interface ProFormaUseLine {
@@ -733,6 +735,12 @@ export function schematicProForma(model: ModelState, input: ProFormaInput): ProF
     if (rate.per === "stall") return countOf(stalls, col, use);
     return convert(gsfOf(col, use) * areaShare, "m2", rate.per as UnitCode);
   };
+  /** The same, for only what was there before the job. */
+  const existingFor: typeof qtyFor = (rate, col, use, areaShare) => {
+    if (rate.per === "unit") return existingCountOf(units, col, use);
+    if (rate.per === "stall") return existingCountOf(stalls, col, use);
+    return convert(existingGsfOf(col, use) * areaShare, "m2", rate.per as UnitCode);
+  };
   /** What a hard cost rate multiplies: only what the job builds. */
   const builtFor = (rate: ProFormaRate, col: string, use: string): number => {
     if (rate.per === "unit") return countOf(units, col, use) - existingCountOf(units, col, use);
@@ -742,27 +750,28 @@ export function schematicProForma(model: ModelState, input: ProFormaInput): ProF
   const perYear = (r: ProFormaIncomeRate) => (r.period === "month" ? 12 : 1);
   const vacancyShare = input.vacancy ?? 0;
   const softShare = input.softCostShare ?? 0;
-  const useLine = (col: string, use: string): ProFormaUseLine => {
+  /** A year's income from what `qty` counts: all of a use, or only its existing part. */
+  const incomeOf = (col: string, use: string, qty: typeof qtyFor) => {
     const u = useOf(use);
-    const hardCost = u.hardCost ? multiplyMoney(checkMoney("hardCost", u.hardCost.amount, currency), builtFor(u.hardCost, col, use)) : zeroM;
-    const grossPotentialRent = u.rent ? multiplyMoney(checkMoney("rent", u.rent.amount, currency), qtyFor(u.rent, col, use, u.efficiency ?? 1) * perYear(u.rent)) : zeroM;
+    const grossPotentialRent = u.rent ? multiplyMoney(checkMoney("rent", u.rent.amount, currency), qty(u.rent, col, use, u.efficiency ?? 1) * perYear(u.rent)) : zeroM;
     const vacancy = multiplyMoney(grossPotentialRent, u.vacancy ?? vacancyShare);
     const effectiveGrossIncome = sub(grossPotentialRent, vacancy);
     const opex = u.opex ?? input.opex;
-    const operatingExpenses = !opex ? zeroM : "shareOfIncome" in opex ? multiplyMoney(effectiveGrossIncome, opex.shareOfIncome) : multiplyMoney(checkMoney("opex", opex.amount, currency), qtyFor(opex, col, use, 1) * perYear(opex));
+    const operatingExpenses = !opex ? zeroM : "shareOfIncome" in opex ? multiplyMoney(effectiveGrossIncome, opex.shareOfIncome) : multiplyMoney(checkMoney("opex", opex.amount, currency), qty(opex, col, use, 1) * perYear(opex));
+    return { grossPotentialRent, vacancy, effectiveGrossIncome, operatingExpenses, noi: sub(effectiveGrossIncome, operatingExpenses) };
+  };
+  const useLine = (col: string, use: string): ProFormaUseLine => {
+    const u = useOf(use);
+    const hardCost = u.hardCost ? multiplyMoney(checkMoney("hardCost", u.hardCost.amount, currency), builtFor(u.hardCost, col, use)) : zeroM;
     return {
       use,
       label: u.label ?? use,
       gsf: measure("area", gsfOf(col, use), "m2"),
       units: countOf(units, col, use),
       stalls: countOf(stalls, col, use),
-      existing: { gsf: measure("area", existingGsfOf(col, use), "m2"), units: existingCountOf(units, col, use), stalls: existingCountOf(stalls, col, use) },
+      existing: { gsf: measure("area", existingGsfOf(col, use), "m2"), units: existingCountOf(units, col, use), stalls: existingCountOf(stalls, col, use), noi: incomeOf(col, use, existingFor).noi },
       hardCost,
-      grossPotentialRent,
-      vacancy,
-      effectiveGrossIncome,
-      operatingExpenses,
-      noi: sub(effectiveGrossIncome, operatingExpenses),
+      ...incomeOf(col, use, qtyFor),
     };
   };
   const cap = input.capRate;
@@ -780,6 +789,7 @@ export function schematicProForma(model: ModelState, input: ProFormaInput): ProF
     gsf: measure("area", lines.reduce((a, l) => a + l.existing.gsf.value, 0), "m2"),
     units: lines.reduce((a, l) => a + l.existing.units, 0),
     stalls: lines.reduce((a, l) => a + l.existing.stalls, 0),
+    noi: lines.reduce((a, l) => addMoney(a, l.existing.noi), zeroM),
   });
   const figures = (lines: readonly ProFormaUseLine[], land: MoneyAmount): ProFormaFigures => {
     const sum = (pick: (l: ProFormaUseLine) => MoneyAmount) => lines.reduce((a, l) => addMoney(a, pick(l)), zeroM);

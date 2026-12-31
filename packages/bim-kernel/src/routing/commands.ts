@@ -2,7 +2,7 @@ import { canonicalJson } from "../canonical";
 import { z } from "zod";
 import { DEFAULT_UNIT_SYSTEM, fineLengthText, lengthText, unitSystemOf, type UnitSystem } from "../display-units";
 import { finish, guard, refuse, registerEditHook, type AuthoredWrite, type ExecuteResult, type IntentPredicate } from "../command-core";
-import { KernelError, TrackedReader, requireKind } from "../model";
+import { KernelError, TrackedReader, requireKind, requireLivePartType } from "../model";
 import { systemKindSchema, type SystemKind } from "../parts";
 import { DISCIPLINES_REGISTRY_FEATURE } from "../disciplines/types";
 import { GLOBAL_PARTITION, PARTITION_DISCIPLINES_FEATURE, storedDiscipline } from "../partition";
@@ -25,6 +25,7 @@ import {
   hostHalfWidth,
   hostedPoints,
   isPlumbLeg,
+  isRiserDirection,
   isVertical,
   leanDeg,
   leansTooLittle,
@@ -311,7 +312,7 @@ class RouteBuilder {
         }
         const part = requireKind(target, "part");
         const name = partLabelOf(this.working, part);
-        const type = requireKind(this.reader.get(part.typeId), "part_type");
+        const type = requireLivePartType(this.reader.get(part.typeId), `routing from ${name}`);
         const w = this.inFrame(partConnector(part, type, ep.connectorId), part.levelId, level);
         if (!w) refuse("element_not_found", `${name} has no connector ${ep.connectorId}`, [part.id]);
         const conn = w.connector;
@@ -1081,10 +1082,10 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
   const sided = cmd.domain === "duct" && (cmd.size.shape === "rect" || cmd.size.shape === "oval");
   const onSideAfter = new Map<number, number>();
   if (sided) {
-    const startWidth = start?.ref && isVertical(firstLeg) ? portWidthAxis(b.working, start.ref) : null;
+    const startWidth = start?.ref && isRiserDirection(firstLeg) ? portWidthAxis(b.working, start.ref) : null;
     const frames = planDuctFrames(legs, cmd.size, startWidth);
     if (!frames.ok) refuse("unsupported_geometry", frames.reason);
-    const joining = end?.ref && isVertical(lastLeg) && hasSides(cmd.size) ? portWidthAxis(b.working, end.ref) : null;
+    const joining = end?.ref && isRiserDirection(lastLeg) && hasSides(cmd.size) ? portWidthAxis(b.working, end.ref) : null;
     if (joining && Math.abs(dot3(joining, frames.widthAtEnd)) < 0.999) {
       refuse("unsupported_geometry", `${end?.label ?? "That riser"} is turned the other way; this ${sizeLabel(cmd.size)} riser would meet it twisted. Rise from a leg running the same way, or join it with square or round duct`);
     }

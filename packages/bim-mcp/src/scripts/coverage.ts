@@ -111,7 +111,7 @@ export const LEGACY_TOOL_SCRIPT_EQUIVALENTS: Readonly<Record<string, string>> = 
   bim_set_sheet_properties: "documents.setSheet (or ctx.edit: set_sheet_properties)",
   bim_delete_sheet: "ctx.edit: delete_sheet",
   bim_place_viewport: "documents.place (or ctx.edit: place_viewport)",
-  bim_edit_viewport: "documents.setViewportTitle, documents.moveViewport (or ctx.edit: move_viewport); ctx.edit: resize_viewport, set_viewport_scale, set_viewport_north_arrow, set_viewport_title, remove_viewport",
+  bim_edit_viewport: "documents.setViewportTitle, documents.moveViewport (or ctx.edit: move_viewport); documents.continueSchedule for a schedule too tall for its sheet; ctx.edit: resize_viewport, set_viewport_scale, set_viewport_north_arrow, set_viewport_title, remove_viewport",
   bim_preview_sheet_layout: "documents.packSheet in bim_run_script",
   bim_auto_layout_sheet: "documents.packSheet(ctx, sheet, { mode, fitScales })",
   bim_add_sheet_note: "drafting.note with view: the sheet id (or ctx.edit: create_text_note)",

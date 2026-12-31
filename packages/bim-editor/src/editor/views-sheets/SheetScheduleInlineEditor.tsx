@@ -2,16 +2,14 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
-  evaluateScheduleV2,
-  layoutScheduleTable,
   schedulePaperCellBoxes,
-  scheduleTable,
+  scheduleSectionPlan,
+  scheduleViewportPaper,
   unitSystemOf,
   type Command,
   type ModelState,
   type Rect,
   type ScheduleDefinitionV2,
-  type ScheduleV2Paper,
   type Vec2,
   type ViewElement,
 } from '@permitzip/bim-kernel'
@@ -35,8 +33,8 @@ import type { SubmitCommand } from './types'
 /**
  * Inline cell editor for a list schedule placed on a drawing sheet (#838.2).
  *
- * Reuses the kernel's exact paper cell geometry (`schedulePaperCellBoxes` over
- * `evaluateScheduleV2` + `layoutScheduleTable` / `scheduleTable`) for cell hit-testing
+ * Reuses the kernel's exact paper cell geometry (`schedulePaperCellBoxes` over what
+ * each viewport prints, `scheduleViewportPaper`) for cell hit-testing
  * and `KernelCellPlanner` (`session.planEdit`) for command generation, so sheet inline
  * edits, the full schedule grid, and scripts all share one authoritative writer and
  * one undoable command path.
@@ -152,15 +150,22 @@ function defaultReadOnlyReason(column: RowSetColumn): string {
   return `"${column.heading}" is read-only and cannot be edited directly.`
 }
 
+/** Where one of a schedule's viewports prints on the sheet. */
+export interface PlacedSchedule {
+  readonly viewportId: string
+  readonly rect: Rect
+}
+
 /**
- * Resolve every interactive body cell of a list schedule viewport placed on a sheet,
- * in exact paper-mm coordinates matching `drawScheduleTable`. Returns `null` for
- * form schedules, non-schedule views, or schedules with no rows.
+ * Resolve every interactive body cell of a list schedule placed on a sheet, in exact
+ * paper-mm coordinates matching `drawScheduleTable`. A schedule split into sections takes
+ * each of its sections on the sheet, so a cell is the same cell whichever one prints it.
+ * Returns `null` for form schedules, non-schedule views, or schedules with no rows.
  */
 export function resolveSheetScheduleGrid(
   model: ModelState,
   view: ViewElement,
-  viewportRect: Rect,
+  placed: readonly PlacedSchedule[],
 ): SheetScheduleGridLayout | null {
   if (view.viewType !== 'schedule') return null
   if (view.props?.formSchedule && !view.props?.schedule && (!view.props?.scheduleV2 || view.props.scheduleV2.presentation.kind === 'form')) {
@@ -182,97 +187,80 @@ export function resolveSheetScheduleGrid(
     const unitSystem = unitSystemOf(model)
     const units = scheduleGridUnits(definition, unitSystem)
 
-    const paperLayout: ScheduleV2Paper | null = view.props?.scheduleV2
-      ? (() => {
-          const evaluated = evaluateScheduleV2(rows, definition, model.settings?.unitSystem)
-          const table = layoutScheduleTable(evaluated, {
-            textSizeMm: definition.display.textSizeMm,
-            emptyText: definition.display.emptyText,
-            widthsMm: evaluated.widthsMm,
-            ...(definition.display.graphics ? { graphics: definition.display.graphics } : {}),
-            ...(definition.footerNotes && definition.footerNotes.length > 0 ? { footerNotes: definition.footerNotes } : {}),
-          })
-          return { kind: 'list', table, columnIds: evaluated.columnIds }
-        })()
-      : view.props?.schedule
-        ? {
-            kind: 'list',
-            table: scheduleTable(model, view.props.schedule, { phase: view.props }),
-            columnIds: definition.columns.map((c): string | null => c.id),
-          }
-        : null
-
-    if (!paperLayout || paperLayout.kind !== 'list') return null
-
-    const paperBoxes = schedulePaperCellBoxes(paperLayout, { x: viewportRect.min.x, y: viewportRect.min.y })
-    if (paperBoxes.length === 0) return null
-
+    const cells: SheetScheduleCell[] = []
     const columnById = new Map<string, RowSetColumn>()
     for (const col of rows.columns) columnById.set(col.id, col)
 
-    // Map v1 printed item rows to RowSet item indices by elementId when needed, or use box.rowIndex directly for v2.
+    // A first-generation schedule prints rows of elements, so its rows are found by element; a v2 one prints the RowSet's own rows in order.
+    const isV2 = Boolean(view.props?.scheduleV2)
     const rowIndexByElementId = new Map<string, number>()
-    const v1ItemFirstElementIds: Array<string | undefined> = []
-    if (!view.props?.scheduleV2) {
+    if (!isV2) {
       rows.elementIds.forEach((eid, idx) => {
         if (eid && !rowIndexByElementId.has(eid)) rowIndexByElementId.set(eid, idx)
       })
-      for (let r = 0; r < paperLayout.table.evaluated.rows.length; r++) {
-        const style = paperLayout.table.evaluated.rowStyles?.[r]
-        if (style !== undefined && style !== 'item') continue
-        v1ItemFirstElementIds.push(paperLayout.table.evaluated.elementIds[r]?.[0])
-      }
     }
+    const v1ColumnIds = definition.columns.map((c): string | null => c.id)
 
-    const cells: SheetScheduleCell[] = []
     const seenRows = new Set<number>()
     const seenCols = new Set<number>()
 
-    for (const box of paperBoxes) {
-      // Skip nested expand child columns or v1 auto-count columns (null/undefined in columnIds).
-      const explicitColumnId = paperLayout.columnIds ? (paperLayout.columnIds[box.colIndex] ?? null) : box.columnId
-      if (!explicitColumnId) continue
-      const col = columnById.get(box.columnId)
-      if (!col) continue
-
-      let sourceRowIdx = box.rowIndex
-      if (!view.props?.scheduleV2) {
-        const firstElId = v1ItemFirstElementIds[box.rowIndex]
-        const mapped = firstElId !== undefined ? rowIndexByElementId.get(firstElId) : undefined
-        if (mapped !== undefined) sourceRowIdx = mapped
-      }
-      if (sourceRowIdx < 0 || sourceRowIdx >= rows.rowCount) continue
-
-      const rowKey = rows.rowKeys[sourceRowIdx]
-      if (!rowKey) continue
-
-      const rawValue = readCellValue(rows.values.get(box.columnId), sourceRowIdx)
-      const varying = rows.varying?.get(box.columnId)?.has(rowKey) === true
-      const editable = col.writer !== null && col.kind !== 'expand'
-      const readOnlyReason = editable ? null : defaultReadOnlyReason(col)
-      seenRows.add(box.rowIndex)
-      seenCols.add(box.colIndex)
-      cells.push({
-        rowIndex: box.rowIndex,
-        colIndex: box.colIndex,
-        rowKey,
-        columnId: box.columnId,
-        column: col,
-        heading: col.heading,
-        initialText: formatEditableText(col, rawValue, varying, units),
-        displayText: formatDisplayText(col, rawValue, varying, units),
-        rawValue,
-        varying,
-        editable,
-        readOnlyReason,
-        rect: {
-          min: { x: box.xMm, y: box.yMm },
-          max: { x: box.xMm + box.widthMm, y: box.yMm + box.heightMm },
-        },
+    for (const { viewportId, rect } of placed) {
+      const paper = scheduleViewportPaper(model, view, viewportId)
+      if (paper?.kind !== 'list') continue
+      const { table } = paper
+      const columnIds = isV2 ? paper.columnIds : v1ColumnIds
+      const rowsBefore = table.before?.itemRows ?? 0
+      const itemElementIds = table.evaluated.rows.flatMap((_, r) => {
+        const style = table.evaluated.rowStyles?.[r]
+        return style === undefined || style === 'item' ? [table.evaluated.elementIds[r]?.[0]] : []
       })
+      for (const box of schedulePaperCellBoxes({ ...paper, columnIds }, { x: rect.min.x, y: rect.min.y })) {
+        // Skip nested expand child columns or v1 auto-count columns (null/undefined in columnIds).
+        const explicitColumnId = columnIds ? (columnIds[box.colIndex] ?? null) : box.columnId
+        if (!explicitColumnId) continue
+        const col = columnById.get(box.columnId)
+        if (!col) continue
+
+        let sourceRowIdx = box.rowIndex
+        if (!isV2) {
+          const firstElId = itemElementIds[box.rowIndex - rowsBefore]
+          const mapped = firstElId !== undefined ? rowIndexByElementId.get(firstElId) : undefined
+          if (mapped !== undefined) sourceRowIdx = mapped
+        }
+        if (sourceRowIdx < 0 || sourceRowIdx >= rows.rowCount) continue
+
+        const rowKey = rows.rowKeys[sourceRowIdx]
+        if (!rowKey) continue
+
+        const rawValue = readCellValue(rows.values.get(box.columnId), sourceRowIdx)
+        const varying = rows.varying?.get(box.columnId)?.has(rowKey) === true
+        const editable = col.writer !== null && col.kind !== 'expand'
+        const readOnlyReason = editable ? null : defaultReadOnlyReason(col)
+        seenRows.add(box.rowIndex)
+        seenCols.add(box.colIndex)
+        cells.push({
+          rowIndex: box.rowIndex,
+          colIndex: box.colIndex,
+          rowKey,
+          columnId: box.columnId,
+          column: col,
+          heading: col.heading,
+          initialText: formatEditableText(col, rawValue, varying, units),
+          displayText: formatDisplayText(col, rawValue, varying, units),
+          rawValue,
+          varying,
+          editable,
+          readOnlyReason,
+          rect: {
+            min: { x: box.xMm, y: box.yMm },
+            max: { x: box.xMm + box.widthMm, y: box.yMm + box.heightMm },
+          },
+        })
+      }
     }
 
     if (cells.length === 0) return null
+    const lastSection = scheduleSectionPlan(model, view)?.sections.findLast((section) => section.paper)?.paper
     return {
       viewId: view.id,
       viewName: view.name,
@@ -280,7 +268,8 @@ export function resolveSheetScheduleGrid(
       rows,
       units,
       cells,
-      rowCount: seenRows.size,
+      // Of the whole schedule, though this sheet may print only some of its sections.
+      rowCount: lastSection?.kind === 'list' ? (schedulePaperCellBoxes(lastSection).at(-1)?.rowIndex ?? 0) + 1 : seenRows.size,
       colCount: seenCols.size,
     }
   })

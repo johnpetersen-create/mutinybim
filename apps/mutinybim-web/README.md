@@ -1930,6 +1930,21 @@ The owner can let people without an account walk, play and talk in a building. I
 - **Voice.** It is encrypted as it is for members ([CRYPTOGRAPHY.md](../../docs/CRYPTOGRAPHY.md#exception-project-meeting-voice)). With a relay ([Meetings](#meetings)), a guest and the people they talk to never learn each other's internet address. With no connection settings, voice connects browsers directly and the pages say so. If the server has only STUN discovery addresses or cannot provision its configured relay, guests keep chat access while voice waits for TURN.
 - **Where they start.** The 3D view the owner has open, else a view with the ID `guest-start` (`rendering.walkthroughPreset` can make one), else the 3D model as everyone opens it. A link tied to a view stops sending copies if the view disappears, becomes private or loses its template. Choose a shared 3D view and open a new link. While a link is open, copying it from a plan or a sheet gives the same link. Copying it from another 3D view is refused, so nobody shares one view and sends another: end the link first.
 
+### Upload a showcase cover through hosted MCP
+
+Call `bim_script_reference({search:"cover-upload"})` and follow the
+[custom cover example](../../docs/CONNECT-AN-AGENT.md#upload-a-custom-showcase-cover).
+This works with the existing showcase store, including on hosts without shared
+file uploads. Model owners can change their own releases. People with the
+company cover permission can change an active listing using its public ID.
+
+One request carries up to 2 MiB of PNG data. The web host keeps only the
+960 × 540 crop in memory for up to 30 minutes, with three previews per person
+and 16 per host. Restarting the host clears these previews. A reconnect using
+the same grant can still use the file ID. The approval page loads the picture
+through an authenticated route. Applying checks the grant, release, permissions
+and current versions again, then saves the approved image beside the walk.
+
 ### Share a PDF through hosted MCP
 
 On hosts with file uploads enabled, call `bim_script_reference({topic:"pdf-upload"})`.

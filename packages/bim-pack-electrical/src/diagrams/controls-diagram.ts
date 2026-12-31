@@ -1,4 +1,5 @@
 import {
+  livePartType,
   ONE_LINE_TEXT_MM,
   oneLineItemsExtent,
   oneLineTextHeight,
@@ -61,8 +62,7 @@ const PROTOCOL_WIRE_LABELS: Readonly<Record<string, string>> = {
 };
 
 function partTypeOf(elements: Elements, part: PartInstance): PartTypeElement | null {
-  const t = elements[part.typeId];
-  return t?.kind === "part_type" ? t : null;
+  return livePartType(elements, part) ?? null;
 }
 
 function partMark(part: PartInstance): string {

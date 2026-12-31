@@ -11,6 +11,8 @@ import { landImport, planIfcImport, type Command, type ImportExtrusion, type Imp
  *   it: each comes in as a tap set that far across the face it leaves through.
  * - A round duct with a round end cap on its east end, drawn rising 0.05 mm over its 5 m: it comes in level.
  * - Two upright 600 x 300 ducts, one 600 along x and one turned 30°: each keeps the turn the file draws.
+ * - An elbow between two 200 round ducts, its body one round section swept along one arc, whose surface isn't read:
+ *   it comes in because the arc runs from one of its openings to the other, on the ducts' ends.
  * - A 2 in. PVC drain falling exactly 1/4 in. per ft, the least its system takes, with every digit the file has: it
  *   comes in, its end heights put on the grid a drawn drain is stored on.
  *
@@ -41,6 +43,9 @@ const G = {
   roundCap: "3fItTiNgRoUnDcAp0dQX3x",
   upright: "3fItTiNgUpRiGhT0dQX3x8",
   uprightTurned: "3fItTiNgUpRiGhT30dQX3x",
+  elbowIn: "3fItTiNgElBoWiN0dQX3x8",
+  elbow: "3fItTiNgElBoW0dQX3x8vU",
+  elbowOut: "3fItTiNgElBoWoUt0dQX3x",
   drain: "3fItTiNgDrAiN0dQX3x8vU",
 } as const;
 const id = (g: string) => `imp.${SOURCE_KEY}.${g}`;
@@ -48,11 +53,12 @@ export const IFC_FITTINGS_TRUNK_ID = id(G.trunk);
 export const IFC_FITTINGS_ROUND_ID = id(G.round);
 export const IFC_FITTINGS_UPRIGHT_ID = id(G.upright);
 export const IFC_FITTINGS_UPRIGHT_TURNED_ID = id(G.uprightTurned);
+export const IFC_FITTINGS_ELBOW_ID = id(G.elbow);
 /** The supply system the import lands the ducts in: kept off the Showcase's air schematics, as other demo systems are. */
 export const IFC_FITTINGS_SYSTEM_ID = id(SYSTEM);
 export const IFC_FITTINGS_DRAIN_ID = id(G.drain);
 export const IFC_FITTINGS_DRAIN_SYSTEM_ID = id(DRAIN_SYSTEM);
-/** Every element the sheet's import lands: the four ducts and their four fittings, the two upright ducts and the drain. */
+/** Every element the sheet's import lands: the four ducts and their four fittings, the two upright ducts, the elbow and its two ducts, and the drain. */
 export const IFC_FITTINGS_IDS = Object.values(G).map(id);
 
 /** Far east, north of G-917's walls and slab. */
@@ -116,6 +122,19 @@ function product(globalId: string, entity: "IfcDuctSegment" | "IfcDuctFitting", 
   };
 }
 
+/** The elbow's corner and how far its openings are from it (local mm). */
+const CORNER = [2000, 1200] as const;
+const BEND = 150;
+
+/** An elbow the reader knows only as one round section swept along one arc, with an opening placed on each duct's end and facing into it. */
+function elbowProduct(): ImportProduct {
+  const [x, y] = CORNER;
+  const ends = [{ position: pt(x - BEND, y, Z), direction: { x: -1, y: 0, z: 0 } }, { position: pt(x, y + BEND, Z), direction: { x: 0, y: 1, z: 0 } }] as const;
+  const ports: ImportPort[] = [{ ...port(`${G.elbow}-p1`, `${G.elbowIn}-p2`), ...ends[0] }, { ...port(`${G.elbow}-p2`, `${G.elbowOut}-p1`), ...ends[1] }];
+  const elbow = product(G.elbow, "IfcDuctFitting", "Elbow 200", tube([x, y, Z], { x: 1, y: 0, z: 0 }, 100), ports);
+  return { ...elbow, geometry: { extrusions: [], bounds: null, roundArc: { ends: [{ at: ends[0].position, out: ends[0].direction }, { at: ends[1].position, out: ends[1].direction }], sweepDeg: 90, bendRadiusMm: BEND, radiusMm: 100 }, unread: "a surfacecurvesweptareasolid shape" }, placement: { origin: pt(x, y, Z), xAxis: { x: 1, y: 0, z: 0 }, zAxis: { x: 0, y: 0, z: 1 }, bounds: null } };
+}
+
 /** The drain's ends (local mm): 4.8 m of plan at 1/4 in. per ft, the high end at a height no grid of a thousandth holds. */
 const DRAIN_HIGH = [1200, -1700, 2900.000333] as const;
 const DRAIN_PLAN_MM = 4800.07;
@@ -149,6 +168,10 @@ export function ifcFittingsSource(): ImportSource {
     // Two upright ducts north of the trunk: one with its 600 side along x, one turned 30°.
     product(G.upright, "IfcDuctSegment", "Riser 600x300", upright(5400, 1900, 0), []),
     product(G.uprightTurned, "IfcDuctSegment", "Riser 600x300 turned 30", upright(6700, 1900, 30), []),
+    // An elbow north-west of the trunk, between two 200 round ducts that stop at its openings.
+    product(G.elbowIn, "IfcDuctSegment", "Supply 200", tube([800, CORNER[1], Z], { x: CORNER[0] - BEND - 800, y: 0, z: 0 }, 100), [port(p(G.elbowIn, 1), null), port(p(G.elbowIn, 2), p(G.elbow, 1))]),
+    elbowProduct(),
+    product(G.elbowOut, "IfcDuctSegment", "Supply 200 north", tube([CORNER[0], CORNER[1] + BEND, Z], { x: 0, y: 1500, z: 0 }, 100), [port(p(G.elbowOut, 1), p(G.elbow, 2)), port(p(G.elbowOut, 2), null)]),
   ];
   const system: ImportGroup = { sourceId: SYSTEM, entity: "IfcDistributionSystem", name: "Mechanical Supply Air 1", predefinedType: null, objectType: "Supply Air", memberIds: ducts.map((x) => x.sourceId), madeFrom: "the system name its pieces carry in their Revit property sets" };
   const sanitary: ImportGroup = { sourceId: DRAIN_SYSTEM, entity: "IfcDistributionSystem", name: "Sanitary 937", predefinedType: "WASTEWATER", objectType: null, memberIds: [G.drain], stated: { systemKind: "sanitary", classId: null } };
@@ -171,7 +194,7 @@ export function showcaseIfcFittingsSheet(model: ModelState): Command[] {
   const landed = IFC_FITTINGS_IDS.filter((elementId) => model.elements[elementId]);
   const at = (x: number, y: number) => ({ x: X0 + x, y: Y0 + y });
   return [
-    { type: "create_group", groupId: GROUP, name: "G-937 Imported Duct Fittings", description: "Ducts, end caps, off-centre takeoffs, risers and a drain from a synthetic IFC file; shown only on G-937.", defaultVisibility: "hide" },
+    { type: "create_group", groupId: GROUP, name: "G-937 Imported Duct Fittings", description: "Ducts, end caps, off-centre takeoffs, risers, an elbow and a drain from a synthetic IFC file; shown only on G-937.", defaultVisibility: "hide" },
     { type: "assign_elements_to_group", groupId: GROUP, ids: landed },
     {
       type: "create_view", viewId: PLAN, name: "Imported duct fittings: plan", viewType: "floor_plan",
@@ -196,11 +219,12 @@ export function showcaseIfcFittingsSheet(model: ModelState): Command[] {
         { runs: [{ text: "End caps: a 25 mm plate on the 600x300 trunk's west end and a 20 mm disc on the 250 round duct's east end come in as caps, with the original duct lengths preserved. The file draws the round duct 0.05 higher at its east end; it comes in level." }] },
         { runs: [{ text: "Takeoffs: the 150 branch out of the trunk's north side 60 above its centre line, and the one up out of its top 150 south of it, come in as taps set that far across the face. A takeoff that would stand past the face's edge, or a cap that isn't a thin plate the duct's own size, stays linked and says why." }] },
         { runs: [{ text: "Upright ducts: the two 600x300 risers north of the trunk, one with its 600 side east-west and one turned 30\u00b0, keep the turn the file draws." }] },
+        { runs: [{ text: "Elbow: the 200 round elbow north-west of the trunk, one section swept along an arc, comes in because the arc runs from one of its openings to the other at the ducts' own size, and both ducts are drawn on to its corner." }] },
         { runs: [{ text: "Run ifc-fittings to list them with ifc.fittings(ctx, id), and a riser's turn with routes.section(ctx, id)." }] },
       ],
     },
     { type: "place_viewport", viewportId: "vp-g937-ifc-fittings-plan", sheetId: SHEET, viewId: PLAN, center: { x: 250, y: 164 }, scale: 50, title: "none" },
-    { type: "place_viewport", viewportId: "vp-g937-ifc-fittings-elev", sheetId: SHEET, viewId: ELEVATION, center: { x: 100, y: 82 }, scale: 50, title: "none" },
+    { type: "place_viewport", viewportId: "vp-g937-ifc-fittings-elev", sheetId: SHEET, viewId: ELEVATION, center: { x: 100, y: 95 }, scale: 50, title: "none" },
     {
       type: "create_text_note", itemId: "note-g937-ifc-fittings-drain", ownerId: SHEET, at: { x: 19, y: 184 }, width: 118, textSize: 2.6,
       paragraphs: [

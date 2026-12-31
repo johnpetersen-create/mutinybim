@@ -9,6 +9,7 @@ import { ROOM_EXCHANGE_CELL_LIMIT, roomExchangeGrid } from "../../packages/bim-p
 import { roomMesh } from "../../packages/bim-pack-mechanical/src/airflow/room-mesh.ts";
 import { extractRoomShell } from "../../packages/bim-pack-mechanical/src/airflow/room-shell.ts";
 import { checkLiveCase } from "./live-hvac.mjs";
+import { occupiedPoints } from "./occupied-sampling.mjs";
 import { faceLedger } from "./face-ledger.mjs";
 import { cavityBenchmark } from "./cavity.mjs";
 import { solveWindow } from "./coupled-window.mjs";
@@ -27,12 +28,13 @@ const request = z.strictObject({
 const protocol = {
   version:1, engines:["EnergyPlus 26.1","OpenFOAM Foundation 14"],
   scope:"Dry sealed opaque box, passive zone, laminar air, uniform sensible gains, initially still. Research only.",
+  sampling:"Room-local points in metres. End-of-interval cell air temperature (K) and velocity (m/s).",
   budget:"Reference cavity then three room runs. 12 trials per interval, 300 seconds per interval, 30 minutes total.",
   meshFraction:0.15, timeFraction:0.05, refinementK:0.1, airDifferenceK:0.2,
 };
 
 function snapshot(plan,current) {
-  const {model,spaceId,caseId,epJSON,terminals,liveHVAC,jets,epw = null} = current();
+  const {model,spaceId,caseId,epJSON,terminals,liveHVAC,jets,occupied:selection,epw = null} = current();
   const {spec} = plan;
   if (spaceId !== spec.spaceId || caseId !== spec.caseId || model.revision !== plan.revision ||
       !model.elements[spaceId] || !epJSON || Buffer.byteLength(JSON.stringify(epJSON)) > 2_000_000 ||
@@ -49,6 +51,7 @@ function snapshot(plan,current) {
   const {counts,cells} = grid;
   if (cells !== plan.cells || counts.some((n,i) => n !== plan.counts[i] ||
       dimensionsM[i] !== plan.dimensionsM[i] || originM[i] !== plan.originM[i])) throw Error("Rebuild the room plan.");
+  const occupied = occupiedPoints(selection,dimensionsM);
   if ((spec.withTerminals ?? false) !== (terminals !== undefined)) throw Error("Terminal mode differs from the plan.");
   checkTerminals(terminals,mesh,jets,model);
   checkLiveCase(liveHVAC,terminals,jets);
@@ -58,7 +61,7 @@ function snapshot(plan,current) {
   }} : terminals === undefined ? {} : {terminals,protocol:{...protocol,version:2,
     scope:"Dry opaque room with balanced prescribed terminals, laminar air. Passive parent excludes terminal heat. Research only."}};
   const receipt = {modelId:model.modelId,revision:model.revision,spec,originM,dimensionsM,counts,cells,
-    protocol,epJSON,epw,...active,
+    protocol,epJSON,epw,occupied,...active,
     ...(jets && {jets,protocol:{...protocol,version:4,jetTolerance,
       budget:"Also run the 5,400-cell round jet for 1,400 iterations. "+protocol.budget,
       scope:"Prescribed dry-air jets, realizable k-epsilon. Check measured axial decay at the final endpoint on all three runs. Research only."}})};
@@ -129,12 +132,12 @@ async function verifyWindow(input,signal) {
 }
 
 async function run(receipt,signal) {
-  const {epJSON:model,epw,spec,dimensionsM,originM,terminals,liveHVAC,jets} = receipt;
+  const {epJSON:model,epw,spec,dimensionsM,originM,occupied,terminals,liveHVAC,jets} = receipt;
   const dir = await mkdtemp(join(tmpdir(),"mutiny-weather-"));
   try {
     const weather = epw === null ? undefined : join(dir,"case.epw");
     if (weather) await writeFile(weather,epw,{mode:0o600});
-    return await verifyWindow({model,weather,spec,dimensionsM,originM,terminals,liveHVAC,jets,protocol:receipt.protocol},signal);
+    return await verifyWindow({model,weather,spec,dimensionsM,originM,occupied,terminals,liveHVAC,jets,protocol:receipt.protocol},signal);
   } finally {
     await rm(dir,{recursive:true,force:true});
   }

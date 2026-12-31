@@ -259,15 +259,19 @@ export function decodeHandoverDurationYears(value: ParamValue, unitSettled: bool
  * Fill any undeclared handover values directly from `values` into `bag` without
  * overwriting properties already placed by `partValues`, then write the derived
  * `Pset_Warranty.WarrantyEndDate` when valid start and duration resolve.
+ * Returns the keys it settled: each one written, or blank.
  */
-function fillUndeclaredHandoverValues(bag: PropertyBag, values: Readonly<Record<string, ParamValue>>, scope: "type" | "instance"): void {
+function fillUndeclaredHandoverValues(bag: PropertyBag, values: Readonly<Record<string, ParamValue>>, scope: "type" | "instance"): string[] {
+  const settled: string[] = [];
   const mfr = nonBlank(values.manufacturer);
   if (mfr !== null && !bag.psets.get(MANUFACTURER_TYPE_PSET)?.has("Manufacturer")) {
     bag.set(MANUFACTURER_TYPE_PSET, { kind: "text", name: "Manufacturer", value: mfr, measure: "IFCLABEL" });
+    settled.push("manufacturer");
   }
   const model = nonBlank(values.model);
   if (model !== null && model.toLowerCase() !== "generic" && !bag.psets.get(MANUFACTURER_TYPE_PSET)?.has("ModelLabel")) {
     bag.set(MANUFACTURER_TYPE_PSET, { kind: "text", name: "ModelLabel", value: model, measure: "IFCLABEL" });
+    settled.push("model");
   }
   for (const [paramName, spec] of Object.entries(HANDOVER_PARAM_SPECS)) {
     if (spec.occurrenceOnly && scope !== "instance") continue;
@@ -276,7 +280,9 @@ function fillUndeclaredHandoverValues(bag: PropertyBag, values: Readonly<Record<
     if (bag.psets.get(spec.set)?.has(spec.property)) continue;
     const mapped = buildPropertyInput(spec, raw);
     if (mapped.kind === "mapped") bag.set(mapped.set, mapped.input);
+    if (mapped.kind !== "invalid") settled.push(paramName);
   }
+  return settled;
 }
 
 /**
@@ -308,9 +314,16 @@ export function writeTypeHandoverPsets(bag: PropertyBag, def: PartTypeDefinition
  * `Pset_Warranty.WarrantyEndDate` whenever the instance provides or overrides
  * `warranty_start` or `warranty_years` and the effective pair resolves cleanly
  * (instance values taking precedence over type values, matching `assetValuesOf`).
+ * Returns the undeclared keys it settled, so the export doesn't report them as left out.
  */
-export function writeInstanceHandoverPsets(bag: PropertyBag, def: PartTypeDefinition, instanceValues: Readonly<Record<string, ParamValue>>): void {
-  fillUndeclaredHandoverValues(bag, instanceValues, "instance");
+export function writeInstanceHandoverPsets(bag: PropertyBag, def: PartTypeDefinition, instanceValues: Readonly<Record<string, ParamValue>>): readonly string[] {
+  const settled = fillUndeclaredHandoverValues(bag, instanceValues, "instance");
+  writeOccurrenceWarrantyEnd(bag, def, instanceValues);
+  return settled;
+}
+
+/** The occurrence's own `WarrantyEndDate`, when its start and length resolve. */
+function writeOccurrenceWarrantyEnd(bag: PropertyBag, def: PartTypeDefinition, instanceValues: Readonly<Record<string, ParamValue>>): void {
   if (bag.psets.get(WARRANTY_PSET)?.has(WARRANTY_END_PROPERTY)) return;
   const startPerUnit = def.instanceParams.some((p) => p.name === WARRANTY_START_PARAM);
   const yearsPerUnit = def.instanceParams.some((p) => p.name === WARRANTY_YEARS_PARAM);

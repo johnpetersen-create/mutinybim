@@ -6,16 +6,16 @@ The calculations a script runs with `ctx.calc({ calc: "<id>", inputs })`. Each r
 
 ## Coverage by domain
 
-Reference case coverage: **38/141 calcs** (111 cases, 33 edge-of-range) — `civil`: 6/19 (16 cases, 6 edge), `electrical`: 5/13 (9 cases, 4 edge), `mechanical`: 7/27 (21 cases, 10 edge), `plumbing`: 5/17 (12 cases, 6 edge), `struct`: 15/65 (53 cases, 7 edge).
+Reference case coverage: **39/142 calcs** (115 cases, 34 edge-of-range) — `civil`: 6/19 (16 cases, 6 edge), `electrical`: 5/13 (9 cases, 4 edge), `mechanical`: 7/27 (21 cases, 10 edge), `plumbing`: 6/18 (16 cases, 7 edge), `struct`: 15/65 (53 cases, 7 edge).
 
 | Domain | Calcs covered | Reference cases | Edge-of-range cases |
 | --- | --- | --- | --- |
 | `civil` | 6 / 19 | 16 | 6 |
 | `electrical` | 5 / 13 | 9 | 4 |
 | `mechanical` | 7 / 27 | 21 | 10 |
-| `plumbing` | 5 / 17 | 12 | 6 |
+| `plumbing` | 6 / 18 | 16 | 7 |
 | `struct` | 15 / 65 | 53 | 7 |
-| **Total** | **38 / 141** | **111** | **33** |
+| **Total** | **39 / 142** | **115** | **34** |
 
 ## Calculations
 
@@ -80,6 +80,7 @@ Reference case coverage: **38/141 calcs** (111 cases, 33 edge-of-range) — `civ
 | `nec.size_circuit` | Size a branch circuit or feeder (NEC) | electrical | From the load (continuous at 125%), length and voltage: overcurrent device (240.6(A)), smallest conductor with the ampacity at the terminations' temperature and the installation's ambient and conductor count (310.16, 310.15, 110.14(C)) and protected by the device (240.4(B)/(D)), voltage drop by Chapter 9 Table 9 upsized to the design target, the EGC from 250.122 grown in proportion when the phase conductors grow, and the conduit (Chapter 9 Tables 1, 4, 5). Every value cites its clause. | none yet |
 | `nec.voltage_drop` | Voltage drop (NEC Chapter 9 Table 9) | electrical | Effective impedance Ze = R x PF + XL x sin(arccos PF) from Chapter 9 Table 9 (75°C, by raceway), then 2 x I x Ze x L single-phase or √3 x I x Ze x L three-phase; percent of the nominal voltage, against the design target. | 2 (2 hand; 1 edge) |
 | `nec.wireway_fill` | Metal wireway or auxiliary gutter fill | electrical | Check one clear rectangular section under NEC 376 or 366. Count all conductors for 20% and include extra splice or tap area for 75%. Flag over 30 current-carrying conductors. Check pull space, bend room, ampacity and listing separately. | 1 (1 hand) |
+| `plumbing.acid_neutralization` | Laboratory acid waste neutralization basin & limestone bed sizing (IPC §803.2 / ASPE Vol. 2) | plumbing | Sizes laboratory acid waste neutralization basins and point-of-use traps per IPC §803.2, ASPE Vol. 2, NFPA 45, and EPA 40 CFR 403.5(b)(2): computes peak lab waste flow, required hydraulic retention time (HRT) and limestone-displaced gross tank volume, CaCO3 stoichiometry and recharge interval, estimated effluent pH, vent diameter, and corrosion-resistant piping compliance. | 4 (4 hand; 1 edge) |
 | `plumbing.building_sewer` | Building sewer: gravity, backwater valves and drain capacity | plumbing | Which floors drain to the sewer by gravity (712.1: the rest need a sewage pump or ejector), which sit below the next upstream manhole cover and need a backwater valve (715.1), and the fixture units at the connection against the building drain's size and slope (Table 710.1(1)). | none yet |
 | `plumbing.fire_hydraulics` | Fire sprinkler hydraulics (NFPA 13 Hazen-Williams) | plumbing | NFPA 13 (2022) Hazen-Williams remote branch-line K-factor balancing, fitting equivalent lengths with C-value adjustment, feed-main and riser friction/elevation losses, and water supply curve margin check for tree sprinkler systems. | 4 (4 hand; 2 edge) |
 | `plumbing.gas_system` | Gas system sizing by pressure zone (IFGC 402.4) | plumbing | Sizes a drawn gas system zone by zone (each regulator starts a zone at its outlet pressure and allowable drop) from the Table 402.4(n) for the gas, material and pressure, by longest or branch length. Returns each pipe's needed size against the drawn size, findings (undersized pipe, regulator missing between zones, appliance below its minimum inlet), the gas equipment schedule, each outlet's developed length and sizing basis, and total input. Proposes only; bim_size_pipes applies it. | none yet |

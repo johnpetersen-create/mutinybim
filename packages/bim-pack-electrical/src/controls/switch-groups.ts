@@ -1,5 +1,5 @@
 import { isPlanSwitchLoad } from "./plan-switch-load";
-import { elementsOfKind, isLiveElement, linkServing, paramValue, type BimElement, type PartInstance, type PartTypeElement } from "@permitzip/bim-kernel";
+import { elementsOfKind, isLiveElement, linkServing, livePartType, paramValue, type BimElement, type PartInstance, type PartTypeElement } from "@permitzip/bim-kernel";
 import { circuitThroughHost } from "../connections/host-supply";
 import { ELECTRICAL_CONTROL_ZONE_PARAM_KEYS, CONTROL_ZONE_PROTOCOLS, readControlEmergencyMode, readControlProtocol, readSwitchLeg, switchedLegOf } from "./values";
 
@@ -27,8 +27,9 @@ export function isLightingController(part: PartInstance, type: PartTypeElement |
 }
 
 function lowVoltageProtocol(elements: Elements, part: PartInstance) {
-  const type = elements[part.typeId];
-  const proto = readControlProtocol(part, type?.kind === "part_type" ? type : null);
+  const type = livePartType(elements, part);
+  if (!type) return undefined;
+  const proto = readControlProtocol(part, type);
   return proto === "0-10v" || proto === "dali" || proto === "low_voltage" ? proto : undefined;
 }
 
@@ -143,8 +144,8 @@ export function lightingZones(elements: Elements, excluded: ReadonlySet<string> 
   const emergency = new Map<string, PartInstance[]>();
   for (const part of elementsOfKind(elements, "part")) {
     if (!isLiveElement(part) || part.planned !== undefined) continue;
-    const type = elements[part.typeId];
-    if (type?.kind !== "part_type" || !isLiveElement(type)) continue;
+    const type = livePartType(elements, part);
+    if (!type) continue;
     const category = type.definition.category;
     if (category !== "lighting_fixture" && category !== "electrical_device" && category !== "mechanical_equipment") continue;
     const leg = switchedLegOf(part, type);

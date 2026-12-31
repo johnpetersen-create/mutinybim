@@ -174,6 +174,7 @@ describe("the catalogue", () => {
       "nec.size_circuit",
       "nec.voltage_drop",
       "nec.wireway_fill",
+      "plumbing.acid_neutralization",
       "plumbing.building_sewer",
       "plumbing.fire_hydraulics",
       "plumbing.gas_system",

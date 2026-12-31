@@ -1,16 +1,17 @@
 import type { BlockDependencyDef } from "@permitzip/bim-pack/runtime";
+import { activePackSet } from "@permitzip/bim-pack/runtime";
 import { printableCalcText } from "./calc-words";
 import { asElementId } from "@permitzip/bim-kernel";
 import { PAD_CALC_RECORD } from "./pad-calc-record";
 import type { CalcSheetCitation, CalcSheetInput, CalcSheetSpec, CalcSheetTemplateRow } from "@permitzip/bim-kernel/calc-sheets";
-import { elementValueSource, recordsOfKinds, unitSystemOf, type BimElement, type ModelState } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, elementValueSource, recordsOfKinds, unitSystemOf, type BimElement, type ModelState } from "@permitzip/bim-kernel";
 import { to } from "@permitzip/bim-units";
 import { barSizeSchema, fmt, passes, round, type BarSize } from "./aci-concrete";
 import { footingThicknessMm } from "./bodies";
 import { readFootingOutline } from "./footing-outline";
 import { frameOf } from "./frame";
 import { allAnchorFindings, readAnchorAssembly, ANCHOR_ASSEMBLY_CLASS } from "./anchorage";
-import { LOAD_PATH_DEAD_LOAD_COMPLETE, LOAD_PATH_DEAD_LOAD_GAP, structuralLoadPath, type LoadPathResult } from "./load-path";
+import { LOAD_PATH_DEAD_LOAD_COMPLETE, LOAD_PATH_DEAD_LOAD_GAP, LOAD_PATH_READ_KINDS, structuralLoadPath, type LoadPathResult } from "./load-path";
 import { SPREAD_FOOTING_CALC_ID, spreadFooting, spreadFootingInputSchema } from "./spread-footing";
 
 /**
@@ -46,12 +47,24 @@ export const SPREAD_FOOTING_SHEET_ID = SPREAD_FOOTING_CALC_ID;
 
 type Elements = Readonly<Record<string, BimElement>>;
 const N_PER_KIP = 4448.2216152605;
-const loadPaths = new WeakMap<Elements, LoadPathResult>();
+const loadPaths = new WeakMap<Elements, WeakMap<object, Map<number, LoadPathResult>>>();
 function loadPathOf(model: ModelState): LoadPathResult {
-  const hit = loadPaths.get(model.elements);
+  const packSet = activePackSet();
+  const tol = model.settings?.connectorToleranceMm ?? DEFAULT_SETTINGS.connectorToleranceMm;
+  let bySet = loadPaths.get(model.elements);
+  if (!bySet) {
+    bySet = new WeakMap();
+    loadPaths.set(model.elements, bySet);
+  }
+  let byTol = bySet.get(packSet);
+  if (!byTol) {
+    byTol = new Map();
+    bySet.set(packSet, byTol);
+  }
+  const hit = byTol.get(tol);
   if (hit) return hit;
   const r = structuralLoadPath(model);
-  loadPaths.set(model.elements, r);
+  byTol.set(tol, r);
   return r;
 }
 
@@ -272,7 +285,7 @@ export const SPREAD_FOOTING_SHEET: CalcSheetTemplateRow = {
   build: (model, request) => spreadFootingSheetSpec(model, request),
 };
 
-const FRAME_KINDS = new Set(["level", "column", "beam", "slab", "component", "part", "part_type", "element_type"]);
+const FRAME_KINDS: ReadonlySet<string> = new Set(LOAD_PATH_READ_KINDS);
 
 /**
  * A block about a footing (a calculation sheet, a field block reading its

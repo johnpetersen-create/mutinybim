@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { lengthText, unitSystemOf } from "../display-units";
 import { finish, refuse, type ExecuteResult } from "../command-core";
-import { TrackedReader, requireKind } from "../model";
+import { TrackedReader, requireKind, requireLivePartType } from "../model";
 import { draftElements } from "../store";
 import { asElementId, type ElementId, type ModelState } from "../types";
 import { flexCurve, flexLengthMm } from "./flex-path";
@@ -69,8 +69,8 @@ function routeFlex(model: ModelState, cmd: FlexCommand): ExecuteResult {
   if (!from) refuse("element_not_found", `${runLabel(working, fromEl)} has no end called ${cmd.from.port}`, [fromEl.id]);
   if (from.link) refuse("already_exists", `That end of ${runLabel(working, fromEl)} is already connected`, [fromEl.id]);
   const part = requireKind(reader.get(asElementId(cmd.to.partId)), "part");
-  const type = requireKind(reader.get(part.typeId), "part_type");
   const name = partLabelOf(working, part);
+  const type = requireLivePartType(reader.get(part.typeId), `routing flex to ${name}`);
   const neck = partConnector(part, type, cmd.to.connectorId);
   if (!neck) refuse("element_not_found", `${name} has no connector ${cmd.to.connectorId}`, [part.id]);
   const neckName = `${name}'s ${neck.connector.label.toLowerCase()}`;

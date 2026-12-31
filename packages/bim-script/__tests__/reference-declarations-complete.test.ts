@@ -274,6 +274,12 @@ const CHECKS: readonly (readonly [string, string])[] = [
   ["StarterRuleTableResolution", "Same<K.StarterRuleTableResolution, R.StarterRuleTableResolution>"],
   ["ApplyStarterRuleTableSpec", "Same<K.ApplyStarterRuleTableSpec, R.ApplyStarterRuleTableSpec>"],
   ["ApplyStarterRuleTableResult", "Same<K.ApplyStarterRuleTableResult, R.ApplyStarterRuleTableResult>"],
+  ["BrandNeutralSpecDraftInput", "Same<K.BrandNeutralSpecDraftInput, G.BrandNeutralSpecDraftInput>"],
+  ["BrandNeutralSpecDraft", "Same<K.BrandNeutralSpecDraft, G.BrandNeutralSpecDraft>"],
+  ["SubstitutionCheckInput", 'Same<Omit<K.SubstitutionCheckInput, "proposed">, Omit<G.SubstitutionCheckInput, "proposed">>'],
+  ["ProposedSubstituteInput", 'Same<Omit<K.ProposedSubstituteInput, "catalog">, Omit<G.ProposedSubstituteInput, "catalog">>'],
+  ["ProposedConnectionInput", "Same<K.ProposedConnectionInput, G.ProposedConnectionInput>"],
+  ["SubstitutionCheckResult", "Same<K.SubstitutionCheckResult, G.SubstitutionCheckResult>"],
   ["AnonymisedFactsOptions", "Same<K.AnonymisedFactsOptions, R.AnonymisedFactsOptions>"],
   ["AnonymisedFactsPayload", "Same<K.AnonymisedFactsPayload, R.AnonymisedFactsPayload>"],
   ["AnonymisedFactsReport", "Same<K.AnonymisedFactsReport, R.AnonymisedFactsReport>"],
@@ -309,6 +315,10 @@ const CHECKS: readonly (readonly [string, string])[] = [
   ["WallSlabContactRequirementSpec", "Same<K.WallSlabContactRequirementSpec, R.WallSlabContactRequirementSpec>"],
   ["WallSlabContactReport", "Same<K.WallSlabContactReport, R.WallSlabContactReport>"],
   ["WallSlabContactItem", "Same<K.WallSlabContactItem, R.WallSlabContactItem>"],
+  ["AcidNeutralizationSpec", "Same<K.AcidNeutralizationSpec, R.AcidNeutralizationSpec>"],
+  ["AcidNeutralizationResult", "Same<K.AcidNeutralizationResult, R.AcidNeutralizationResult>"],
+  ["AcidNeutralizationBlockSpec", "Same<K.AcidNeutralizationBlockSpec, R.AcidNeutralizationBlockSpec>"],
+  ["AcidNeutralizationBlockResult", "Same<K.AcidNeutralizationBlockResult, R.AcidNeutralizationBlockResult>"],
 ];
 
 describe("kitDeclarations() types the helpers' options and results (#289)", () => {

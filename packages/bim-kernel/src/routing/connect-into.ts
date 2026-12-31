@@ -5,7 +5,7 @@ import { refuse, refuseMissing, type ExecuteResult } from "../command-core";
 import { KernelError } from "../model";
 import { peerReads } from "../elements/feature";
 import type { ConnectFace, SourceCandidate, SourceEndRef, SourcesForFace } from "../connections/faces";
-import type { SystemKind } from "../parts";
+import { livePartType, type SystemKind } from "../parts";
 import { asElementId, type BimElement, type ElementId, type ModelState, type Vec2 } from "../types";
 import { workAxes, workingAngleOf } from "../work-frame";
 import { Chain } from "./command-chain";
@@ -198,8 +198,8 @@ function sourceEnd(elements: Elements, source: ConnectIntoSource): SourceEnd | M
   if (!el) return { missing: source.elementId, words: `There is no ${source.elementId} in the model` };
   if (el.kind === "part") {
     const name = partLabelOf(elements, el);
-    const type = elements[el.typeId];
-    if (type?.kind !== "part_type") return `${name} has no part type to read its connectors from`;
+    const type = livePartType(elements, el);
+    if (!type) return `${name} has no part type to read its connectors from`;
     const w = partConnector(el, type, source.port);
     if (!w) return `${name} has no connector ${source.port}`;
     const label = `${name}'s ${w.connector.label.toLowerCase()}`;
@@ -621,8 +621,8 @@ function plumbRiserChain(elements: Elements, seed: RunSegment, end: SourceEnd): 
 /** A connector that feeds its run (a discharge), whichever service it is on. */
 function isOutlet(elements: Elements, partId: ElementId, connectorId: string): boolean {
   const part = elements[partId];
-  const type = part?.kind === "part" ? elements[part.typeId] : undefined;
-  return type?.kind === "part_type" && type.definition.connectors.some((c) => c.id === connectorId && c.flowDirection === "out");
+  const type = part?.kind === "part" ? livePartType(elements, part) : undefined;
+  return type !== undefined && type.definition.connectors.some((c) => c.id === connectorId && c.flowDirection === "out");
 }
 
 /** The most pieces followed from a riser to the equipment under or over it. */
@@ -846,8 +846,8 @@ function gripPort(elements: Elements, ref: SourceEndRef): string | null {
   if (ref.end !== undefined) return ref.end;
   const el = elements[ref.elementId];
   if (el?.kind !== "part") return null;
-  const type = elements[el.typeId];
-  if (type?.kind !== "part_type") return null;
+  const type = livePartType(elements, el);
+  if (!type) return null;
   for (const c of type.definition.connectors) {
     if (!ROUTED_CONNECTOR_DOMAINS.has(c.domain) || el.links?.[c.id]) continue;
     return c.id;

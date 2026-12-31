@@ -641,6 +641,8 @@ export function findDuplicateOrOverlappingViewport(
   if (candidate.deleted) return null;
   for (const existing of existingViewports) {
     if (existing.id === candidate.id || existing.deleted) continue;
+    // Sections of one split schedule belong together, on one sheet or several.
+    if (existing.viewId === candidate.viewId && candidateView?.viewType === "schedule" && (existing.scheduleSection ?? candidate.scheduleSection)) continue;
     if (existing.viewId === candidate.viewId && (existing.sheetId === candidate.sheetId || !candidateView || !MAY_BE_ON_SEVERAL_SHEETS[candidateView.viewType])) {
       return { viewport: existing, reason: "same_view" };
     }

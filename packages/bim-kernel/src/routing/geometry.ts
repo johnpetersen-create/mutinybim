@@ -1,5 +1,6 @@
+import { isLiveElement } from "../store";
 import { withoutOpenEndMark } from "../connections/open-end-keys";
-import { partToWorld, resolveConnectors, type ResolvedConnector } from "../parts";
+import { livePartType, partToWorld, resolveConnectors, type ResolvedConnector } from "../parts";
 import { mountPoint } from "../part-mount";
 import type { BimElement, ElementId, PartInstance, PartTypeElement } from "../types";
 import type { HostedOn, PortRef, RunFitting, RunPoint, RunPort, RunSegment, RunSize } from "./types";
@@ -53,6 +54,10 @@ export function angleBetween(a: RunPoint, b: RunPoint): number {
 }
 
 export const isVertical = (d: RunPoint): boolean => Math.abs(d.x) < 1e-6 && Math.abs(d.y) < 1e-6 && Math.abs(d.z) > 0;
+
+/** Orientation tolerance for carrying a cross-section through a near-vertical
+ * run or fitting. Use isPlumbLeg for physical plan displacement in mm. */
+export const isRiserDirection = (direction: RunPoint): boolean => Math.abs(unit3(direction).z) >= 0.999;
 
 /** Test an unnormalized leg in millimetres. The plan residual allowed for a
  * plumb piece is independent of the tolerance between mating connectors. */
@@ -130,7 +135,7 @@ export interface WorldConnector {
 
 export function partConnector(part: PartInstance, type: PartTypeElement, connectorId: string): WorldConnector | null {
   // An omitted filter resolves every connector. A failed ID lookup must never select the first one.
-  if (typeof connectorId !== "string" || !connectorId) return null;
+  if (!isLiveElement(type) || typeof connectorId !== "string" || !connectorId) return null;
   const c = resolveConnectors(type.definition, part.values, connectorId)[0];
   if (!c) return null;
   return worldConnector(part, c);
@@ -226,8 +231,8 @@ export function portInfo(elements: Elements, ref: PortRef): PortInfo | null {
       return p ? { position: p.position, direction: p.direction, size: p.size, link: p.link } : null;
     }
     case "part": {
-      const type = elements[el.typeId];
-      if (!type || type.kind !== "part_type") return null;
+      const type = livePartType(elements, el);
+      if (!type) return null;
       const w = partConnector(el, type, ref.port);
       if (!w) return null;
       return { position: w.position, direction: w.direction, size: null, link: el.links?.[ref.port] };

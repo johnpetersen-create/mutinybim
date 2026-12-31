@@ -4,7 +4,7 @@ import { costSourceFor, type ReaderCostSources, type ReaderParty } from "../cost
 import type { QuantityDelta } from "../graph/types";
 import type { PackSet } from "../packs/set";
 import type { QuantityDeltaEvidence, QuantityDeltaPart } from "./delta";
-import type { ClassificationAssignment, CostBasis, CostParty, CostRate, Money } from "./types";
+import type { AssumedQuantity, ClassificationAssignment, CostBasis, CostParty, CostRate, Money } from "./types";
 
 /**
  * A quantity change priced with one party's own price list, in the reader's
@@ -43,6 +43,8 @@ export interface PricedDeltaLine {
   readonly per: string;
   readonly unitRate: Money;
   readonly amount: Money;
+  /** The changed elements whose quantity rests on a value nobody stated, by what was assumed. Present only when the row says so (`explain`). */
+  readonly assumed?: readonly AssumedQuantity[];
 }
 
 export interface PricedDelta {
@@ -186,6 +188,7 @@ export function priceQuantityDeltas(deltas: readonly Row[], set: PackSet, source
     }
     const amount = multiplyMoney(money(rate.unitRate.minor, rate.unitRate.currency), quantity);
     total = addMoney(total, amount);
+    const assumed = part ? part.assumed : "assumed" in d ? d.assumed : undefined;
     const classification = rate.classification ?? d.classification;
     lines.push({
       ...work,
@@ -197,6 +200,7 @@ export function priceQuantityDeltas(deltas: readonly Row[], set: PackSet, source
       per: rate.per,
       unitRate: { minor: rate.unitRate.minor, currency: rate.unitRate.currency },
       amount: { minor: amount.minor, currency: amount.currency },
+      ...(assumed ? { assumed } : {}),
     });
   };
 

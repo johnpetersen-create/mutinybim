@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import {
-  ambiguousSheetReferenceMessage, buildSheetSceneFor, canonicalJson, elementsOfKind, modelSetupOf, resolveModelSetup, scheduleV2Paper, sheetReferenceMatches, sheetViewportOverhangs,
+  ambiguousSheetReferenceMessage, buildSheetSceneFor, canonicalJson, elementsOfKind, modelSetupOf, resolveModelSetup, scheduleSectionPlan, scheduleV2Paper, sheetReferenceMatches, sheetViewportOverhangs,
   sheetViewports, takeoffWithContributors, type ModelState,
 } from "@permitzip/bim-kernel";
 import { installedFirstPartyPacks, withPackSet } from "@permitzip/bim-kernel/packs";
@@ -85,6 +85,7 @@ function prepareQuantityPackage(model: ModelState, options: QuantityPackageSelec
     throw new QuantityPackageError("Name a schedule view placed exactly once on the selected sheet.");
   }
   const { view, viewport } = selected;
+  if (scheduleSectionPlan(model, view)) throw new QuantityPackageError("The takeoff schedule is split into sections, so no one place prints all its rows. Join it before exporting.");
   const def = view.props?.scheduleV2;
   if (view.props?.schedule || view.props?.formSchedule || def?.presentation.kind !== "list" ||
       def.source.kind !== "classes" || def.source.scope?.links ||
@@ -116,9 +117,12 @@ function prepareQuantityPackage(model: ModelState, options: QuantityPackageSelec
     }
     contributors.forEach(({ elementId }) => counted.add(elementId));
     const value = contributors.reduce((sum, item) => sum + item.value, 0);
+    const assumed = new Map<string, number>();
+    for (const { assumed: basis } of contributors) if (basis !== undefined) assumed.set(basis, (assumed.get(basis) ?? 0) + 1);
+    const notes = [...assumed].sort(([a], [b]) => a < b ? -1 : 1).map(([basis, n]) => `; for ${n} of ${contributors.length}, ${basis}`);
     return [{
       label: line.group.label, group: line.group.key, size: line.sizeGroup ?? "", stageId: line.stageId ?? "", typeId: line.typeId ?? "",
-      measure: line.measure.key, kind: line.measure.kind, unit: line.measure.unit, basis: line.measure.from, value, contributors,
+      measure: line.measure.key, kind: line.measure.kind, unit: line.measure.unit, basis: `${line.measure.from}${notes.join("")}`, value, contributors,
     }];
   });
   if (counted.size === 0) throw new QuantityPackageError("The selected schedule rows are not backed by native takeoff measurements.");

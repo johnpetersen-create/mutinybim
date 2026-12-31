@@ -80,6 +80,20 @@ test("only the approved host binding can select live HVAC nodes",async () => {
   assert.equal(shown.protocol.version,3);
 });
 
+test("review the exact host-selected probes and revoke when a seat moves",async () => {
+  const data = binding();
+  const current = () => data;
+  const seat = {id:"window",localM:[1,1,0.6]};
+  data.occupied = {seats:[seat]};
+  assert.throws(() => reviewedExchange({...plan,occupied:data.occupied},{current}));
+  const job = reviewedExchange(plan,{current,review:receipt => {
+    assert.deepEqual(receipt.occupied,[seat]);
+    seat.localM[2] = 1.1;
+    return receipt.fingerprint;
+  }});
+  assert.deepEqual(await job.done,{status:"stale"});
+});
+
 test("completion access rechecks authorization even after a previous read",async () => {
   const data = binding();
   const job = reviewedExchange(plan,{current:() => data,review:() => "decline"});
@@ -128,6 +142,13 @@ test("reference cavity, occupied room and post-run revocation", {skip:process.en
   assert.equal(result.steps.length,spec.intervals);
   assert.equal(result.ledger.intervals.length,spec.intervals);
   for (const [i,row] of result.ledger.intervals.entries()) {
+    const {occupied} = result.steps[i].air;
+    assert.equal(occupied.length,36);
+    assert.deepEqual(occupied[0].positionM,[0.5,0.5,0.1]);
+    assert.deepEqual(occupied[0].cell,[6,6,5]);
+    assert.ok(occupied.some(s => s.speedMps > 0));
+    assert.ok(occupied.every(s => s.airK >= 260 && s.airK <= 340 &&
+      s.speedMps === Math.hypot(...s.velocityMps) && !("operativeC" in s)));
     assert.equal(row.gainsJ,result.steps[i].appliedGainsJ);
     assert.equal(new Set(row.faces.map(f => f.id)).size,6);
     assert.ok(Math.abs(row.unexplainedJ+result.steps[i].air.residualJ)<=1e-5);

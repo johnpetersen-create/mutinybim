@@ -116,6 +116,7 @@ for details. To change the code, work in this workspace.
 | `packages/bim-pack-openings` | Unofficial, opt-in: door hardware sets, a door hardware schedule and checks on doors, using made-up openings. |
 | `packages/bim-pack-door-detailer` | Unofficial, opt-in: wires a hardware set into an electrified opening and checks every state it can reach. |
 | `packages/bim-pack-pid` | Unofficial, opt-in: live piping and instrument diagrams (P&IDs) whose tags, pipe sizes and valve positions are read from the model. |
+| `packages/bim-pack-residential` | Unofficial, opt-in: residential exterior cladding/WRB/trim, wood and composite decks, interiors, roofing and crawlspaces, remodel demolition/tie-ins, unified takeoff manifest and parameterized IRC 2021 screening checks. |
 | `packages/bim-pack-tutorial` | Minimal reference add-on demonstrating the pack extension points end to end. |
 
 **Viewers and UI**
