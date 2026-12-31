@@ -19,6 +19,7 @@ import { hasGlazedLeaf, stylesByItem } from "./glazed-leaf";
 import { buildAlignmentNestsIndex, readSemanticAlignment, resolveLinearStation, type AlignmentCurveCache } from "./alignment-reader";
 import { refs, str } from "./step-values";
 import { classificationRefsByObject } from "./classification-refs";
+import { readWorkSchedules } from "./work-schedule";
 import { isLayerMaterial, readMaterialLayers } from "./material-layers";
 import { readOneMaterial } from "./material-style";
 import { revitNominalMm, revitPipeMaterialOf, revitSystemGroup, revitSystemKey, revitSystemOf, statedRunLengthMm } from "./revit-mep";
@@ -2137,7 +2138,9 @@ export function readIfcStepSource(file: StepFile, opts: IfcReadOptions): ImportS
   }
   for (const [entity, count] of shapeless) unreadable.push({ entity, count, reason: noShape });
   for (const { system, members } of madeSystems.values()) groups.push(revitSystemGroup(system, members));
+  const workSchedules = readWorkSchedules(file, all, gid);
   return { id: opts.sourceId, label: opts.label, disciplines: opts.disciplines, storeys, groups, products, unreadable,
+    ...(workSchedules.length > 0 ? { workSchedules } : {}),
     ...(unreadableObjects ? { unreadableObjects } : {}), ...(duplicateSourceIds ? { duplicateSourceIds: [...duplicateSourceIds] } : {}) };
 }
 

@@ -3373,9 +3373,14 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
       };
     };
     if (user && pathname === "/approvals" && method === "GET") {
+      const started = performance.now();
       const { pending, waiting } = await approvals.forPage(user.id);
+      const queueTiming = `assistant;dur=${Math.round(performance.now() - started)}`;
       setWaitingApprovals(user.id, waiting);
-      if (!options.approvalProvider) return html(res, 200, approvalsPage(config, user, pending));
+      if (!options.approvalProvider) {
+        res.setHeader("Server-Timing", queueTiming);
+        return html(res, 200, approvalsPage(config, user, pending));
+      }
       try {
         const login = await checkpointSession();
         const provider = options.approvalProvider;
@@ -3385,19 +3390,34 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
         }
         const after = provider.listPage && position.data?.[0];
         let hosted: ReturnType<typeof parseHostedApprovalPage>;
+        const reading = performance.now();
+        // Only expose durations and fixed labels, never provider text or account data.
+        let failure = "read failed";
+        const timings = () => `${queueTiming}, checkpoints;dur=${Math.round(performance.now() - reading)}`;
         try {
-          hosted = provider.listPage
-            ? parseHostedApprovalPage(await provider.listPage(login.target, after), after)
-            : { items: parseHostedApprovalList(await provider.list(login.target)) };
+          if (provider.listPage) {
+            const page = await provider.listPage(login.target, after);
+            failure = "invalid response";
+            hosted = parseHostedApprovalPage(page, after);
+          } else {
+            const list = await provider.list(login.target);
+            failure = "invalid response";
+            hosted = { items: parseHostedApprovalList(list) };
+          }
         } catch {
+          const timing = timings();
           await login.recheck();
+          res.setHeader("Server-Timing", `${timing};desc="${failure}"`);
           return html(res, 503, approvalsPage(config, user, pending, [], true), { "cache-control": "no-store" });
         }
+        const timing = timings();
         await login.recheck();
-        const cards = hosted.items.filter(item => !pending.some(existing => existing.id === item.id));
+        res.setHeader("Server-Timing", timing);
+        const pendingIds = new Set(pending.map(item => item.id));
+        const cards = hosted.items.filter(item => !pendingIds.has(item.id));
         return html(res, 200, approvalsPage(config, user, after ? [] : pending, cards, false, { back: !!after, next: hosted.next }), { "cache-control": "no-store" });
       } catch {
-        return html(res, 503, messagePage(config, user, "Approvals unavailable", "Your project checkpoints could not be read. Reload this page to try again.", { href: "/approvals", label: "Reload approvals" }), { "cache-control": "no-store" });
+        return html(res, 503, messagePage(config, null, "Approvals unavailable", "Your project checkpoints could not be read. Reload this page to try again.", { href: "/approvals", label: "Reload approvals" }), { "cache-control": "no-store" });
       }
     }
     if (user && approvalRoute?.[1]) {

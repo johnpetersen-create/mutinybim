@@ -583,6 +583,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "vent-dead-leg-trim", title: "Vent dead leg trim",
     builds: "Draws a 3 in. PVC vent-through-roof riser with a header tee and a capped dead leg below it, trims the leg back to the tee along the riser's own axis (the tee becomes a 90 degree elbow and the cap goes), then raises the terminal 12 in. above the roof.",
     topics: ["vent", "VTR", "vent through roof", "riser", "dead leg", "trim", "extend", "vertical run", "trim back to tee", "tee to elbow", "IPC 905.2", "axis", "routes.trimExtend"] },
+  { name: "cross-level-branch", title: "Drain joined to a trunk on another level",
+    builds: "A 4 in. trunk on level B2 and two drains on B1 joined to it: one drawn from the trunk with routes.branch and no height given, one already there and joined with routes.connectInto by naming the trunk. Neither moves or changes level, and the report shows the trunk's height from B1.",
+    topics: ["cross level", "another level", "different level", "level below", "B1", "B2", "basement", "trunk on another floor", "connect across levels", "branch", "drain", "routes.branch", "routes.connectInto"] },
   { name: "vent-header-slope", title: "Vent header slope",
     builds: "Draws a 3 in. PVC vent stack with two 2 in. dry-vent headers. One is routed graded at 1/8 in. per ft with routes.branch and slope; the other is drawn level, as found, then re-graded in place with routes.slope so it falls back to the stack while the lavatory vent riser at its far end stretches (IPC 905.2).",
     topics: ["vent", "vent header", "dry vent", "horizontal vent", "slope", "grade", "regrade", "set_slope", "drain back", "IPC 905.2", "routes.slope", "level vent", "drag_run", "grip"] },
@@ -2108,9 +2111,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
     name: "electrical-plan-symbols",
     title: "Review electrical symbols against the drawing legend",
-    builds: "Checks for wall receptacles that have no host or look like floor boxes, boxed disconnect labels and overlapping downlight symbols. Check the project GFI mark and preserve protection. Compare wall GFCI-M1 with floor box FB-1 on Showcase E-101. Compare the plan and live legend with the reference PDF. Showcase E-101 has both fused and non-fused switches.",
+    builds: "Checks for wall switches, dimmers and receptacles without hosts, wall outlets that look like floor boxes, boxed disconnect labels and overlapping downlight symbols. Check the project GFI mark and preserve protection. Compare wall GFCI-M1 with floor box FB-1 on Showcase E-101. Compare the plan and live legend with the reference PDF. Showcase E-101 has both fused and non-fused switches.",
     fixture: "showcase",
-    topics: ["wall-receptacle-host", "floating outlet", "unhosted receptacle", "electrical-plan-symbol-review", "wall receptacle", "boxed duplex", "floor box symbol", "GFCI symbol", "GFI dot", "square around outlet", "wall outlet symbol", "disconnect symbol", "boxed DS", "fixture symbols", "overlapping downlights", "reference legend", "checks.clashReport"],
+    topics: ["wall-control-host", "floating switch", "unhosted dimmer", "wall-receptacle-host", "floating outlet", "unhosted receptacle", "electrical-plan-symbol-review", "wall receptacle", "boxed duplex", "floor box symbol", "GFCI symbol", "GFI dot", "square around outlet", "wall outlet symbol", "disconnect symbol", "boxed DS", "fixture symbols", "overlapping downlights", "reference legend", "checks.clashReport"],
   },
   {
     name: "lighting-control-symbols",
@@ -3356,8 +3359,8 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
     name: "ifc-work-schedule",
     title: "Construction stages in an IFC file as a work schedule",
-    builds: "Export the saved model as IFC 4.3 with include4d: one IfcWorkSchedule, an IfcTask per construction stage with its planned dates, the stage links as IfcRelSequence with their lag, and the elements built in each stage. The counts come back in metadata.counts.",
-    topics: ["ifc", "export ifc", "4d", "4d schedule", "include4d", "work schedule", "IfcWorkSchedule", "IfcTask", "IfcRelSequence", "construction stages", "gantt", "contractor", "sequence"],
+    builds: "Export the saved model as IFC 4.3 with include4d: planned and baseline IfcWorkSchedules, an IfcTask per construction stage with planned dates and Completion, split segments as nested IfcTasks via IfcRelNests, links as IfcRelSequence with lag, and assigned elements. The counts come back in metadata.counts.",
+    topics: ["ifc", "export ifc", "4d", "4d schedule", "include4d", "work schedule", "IfcWorkSchedule", "IfcTask", "IfcRelSequence", "IfcRelNests", "baseline schedule", "Completion", "construction stages", "gantt", "contractor", "sequence"],
   },
   {
     name: "ifc-check-ids",

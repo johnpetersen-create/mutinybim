@@ -224,6 +224,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 | [`set_model_addon`](#set_model_addon) | kernel |
 | [`set_model_unit_system`](#set_model_unit_system) | kernel |
 | [`set_mounting_plane`](#set_mounting_plane) | kernel |
+| [`set_note_align_group`](#set_note_align_group) | kernel |
 | [`set_opening_size`](#set_opening_size) | kernel |
 | [`set_parameters`](#set_parameters) | kernel |
 | [`set_part_clearances`](#set_part_clearances) | kernel |
@@ -362,6 +363,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - batt?: { thicknessMm: number }
 - category?: "detail_lines"|"hatching"|"masking"|"components"|"insulation"|"text"|"dimensions"|"tags"|"callouts"|"clouds"
 - detailGroup?: string
+- alignGroup?: string
 - pinned?: boolean
 - figure?: { kind: "pdf"; pdf: { name: string; page: number; originalPage?: number; fileId?: string; uri: string; aspect: number; crop: {…} } } | { kind: "chart"; chart: string; params?: object; title?: string } | { kind: "image"; image: { fileId?: string; uri?: string; name: string; mime: "image/png"|"image/jpeg" } }
 - aboutElementIds?: string[]
@@ -961,6 +963,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - leader?: { x: number; y: number } | null
 - leaders?: { to: { x: number; y: number }; elbow?: { x: number; y: number }; arrow?: "arrow"|"filled_arrow"|"dot"|"filled_dot"|"tick"|"none"; anchor?: { point: {…}; elementId?: string }; ref?: { elementId: string; anchor: string; index?: number }; route?: "auto" }[]
 - detailGroup?: string
+- alignGroup?: string
 - aboutElementIds?: string[]
 
 ## create_text_style
@@ -1305,6 +1308,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - textSize?: number
 - lineSpacing?: number
 - mask?: boolean
+- alignGroup?: string | null
 - aboutElementIds?: string[] | null
 
 ## edit_underlay
@@ -1763,7 +1767,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 
 ## restore_document_elements
 
-- items: { elementId: string; before: { id: string; version: number; authoredRev: object; partition?: {…}; deleted?: boolean; kind: "view"; name: string; viewType: "floor_plan"|"ceiling_plan"|"section"|"elevation"|"three_d"|"schedule"|"detail"|"profile"|"chart"; cropMin: {…}; cropMax: {…}; props?: {…} } | { id: string; version: number; authoredRev: object; partition?: {…}; deleted?: boolean; kind: "view_template"; name: string; description?: string; viewTypes?: "floor_plan"|"ceiling_plan"|"section"|"elevation"|"three_d"|"detail"|"schedule"|"profile"|"chart"[]; locks: "view_range"|"category_overrides"|"detail_level"|"visual_style"|"discipline"|"annotations"|"pack_props"[]; props: {…}; sourceLibraryId?: string } | { id: string; version: number; authoredRev: object; partition?: {…}; deleted?: boolean; kind: "sheet"; number: string; title: string; viewIds: string[]; props?: {…} } | { id: string; version: number; authoredRev: object; partition?: {…}; deleted?: boolean; kind: "sheet_set"; name: string; sheetIds: string[]; purpose?: string } | { id: string; version: number; authoredRev: object; partition?: {…}; deleted?: boolean; kind: "viewport"; sheetId: string; viewId: string; center: {…}; size: {…}; scale: number; northArrow?: boolean; northArrowOffsetMm?: {…}; titleOffsetMm?: {…}; titleRuleMm?: number; title?: "with_line"|"no_scale"|"no_line"|"number_only"|"none" } | { id: string; version: number; authoredRev: object; partition?: {…}; deleted?: boolean; kind: "drawing_item"; ownerId: string; shape: "text"|"line"|"rect"|"cloud"|"dimension"|"tag"|"arc"|"circle"|"polyline"|"spline"|"region"|"component"|"repeat"|"batt"|"callout"|"figure"|"field_block"|"markup"; points: {…}[]; text?: string; lengthLabel?: {…}; textSize?: number; note?: {…}; aboutElementIds?: string[]; dim?: {…}; tag?: {…}; callout?: {…}; lineStyle?: {…}; closed?: boolean; ccw?: boolean; fill?: {…}; styleRef?: string; component?: {…}; batt?: {…}; category?: "detail_lines"|"hatching"|"masking"|"components"|"insulation"|"text"|"dimensions"|"tags"|"callouts"|"clouds"; detailGroup?: string; pinned?: boolean; figure?: {…} | {…} | {…}; block?: {…}; markup?: {…} } | null; expectedVersion: number }[]
+- items: { elementId: string; before: { id: string; version: number; authoredRev: object; partition?: {…}; deleted?: boolean; kind: "view"; name: string; viewType: "floor_plan"|"ceiling_plan"|"section"|"elevation"|"three_d"|"schedule"|"detail"|"profile"|"chart"; cropMin: {…}; cropMax: {…}; props?: {…} } | { id: string; version: number; authoredRev: object; partition?: {…}; deleted?: boolean; kind: "view_template"; name: string; description?: string; viewTypes?: "floor_plan"|"ceiling_plan"|"section"|"elevation"|"three_d"|"detail"|"schedule"|"profile"|"chart"[]; locks: "view_range"|"category_overrides"|"detail_level"|"visual_style"|"discipline"|"annotations"|"pack_props"[]; props: {…}; sourceLibraryId?: string } | { id: string; version: number; authoredRev: object; partition?: {…}; deleted?: boolean; kind: "sheet"; number: string; title: string; viewIds: string[]; props?: {…} } | { id: string; version: number; authoredRev: object; partition?: {…}; deleted?: boolean; kind: "sheet_set"; name: string; sheetIds: string[]; purpose?: string } | { id: string; version: number; authoredRev: object; partition?: {…}; deleted?: boolean; kind: "viewport"; sheetId: string; viewId: string; center: {…}; size: {…}; scale: number; northArrow?: boolean; northArrowOffsetMm?: {…}; titleOffsetMm?: {…}; titleRuleMm?: number; title?: "with_line"|"no_scale"|"no_line"|"number_only"|"none" } | { id: string; version: number; authoredRev: object; partition?: {…}; deleted?: boolean; kind: "drawing_item"; ownerId: string; shape: "text"|"line"|"rect"|"cloud"|"dimension"|"tag"|"arc"|"circle"|"polyline"|"spline"|"region"|"component"|"repeat"|"batt"|"callout"|"figure"|"field_block"|"markup"; points: {…}[]; text?: string; lengthLabel?: {…}; textSize?: number; note?: {…}; aboutElementIds?: string[]; dim?: {…}; tag?: {…}; callout?: {…}; lineStyle?: {…}; closed?: boolean; ccw?: boolean; fill?: {…}; styleRef?: string; component?: {…}; batt?: {…}; category?: "detail_lines"|"hatching"|"masking"|"components"|"insulation"|"text"|"dimensions"|"tags"|"callouts"|"clouds"; detailGroup?: string; alignGroup?: string; pinned?: boolean; figure?: {…} | {…} | {…}; block?: {…}; markup?: {…} } | null; expectedVersion: number }[]
 
 ## review_reference_measurement
 
@@ -2038,6 +2042,12 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - heightMm?: number
 - corner1?: { x: number; y: number }
 - corner2?: { x: number; y: number }
+
+## set_note_align_group
+
+- itemIds: string[]
+- alignGroup: string | null
+- ownerId?: string
 
 ## set_opening_size
 
@@ -2559,6 +2569,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - batt?: { thicknessMm: number }
 - category?: "detail_lines"|"hatching"|"masking"|"components"|"insulation"|"text"|"dimensions"|"tags"|"callouts"|"clouds"
 - detailGroup?: string | null
+- alignGroup?: string | null
 - pinned?: boolean
 - figure?: { kind: "pdf"; pdf: { name: string; page: number; originalPage?: number; fileId?: string; uri: string; aspect: number; crop: {…} } } | { kind: "chart"; chart: string; params?: object; title?: string } | { kind: "image"; image: { fileId?: string; uri?: string; name: string; mime: "image/png"|"image/jpeg" } }
 - aboutElementIds?: string[] | null

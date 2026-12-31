@@ -7,6 +7,7 @@ import { readIfcSource, type IfcReadOptions } from "./read-products";
  * import rules. What the products become is never decided here.
  */
 export { IfcReadCancelled, lengthScale, readIfcSource, schemaEntity, type IfcReadOptions } from "./read-products";
+export { parseIsoLagDays, readWorkSchedules } from "./work-schedule";
 export { GeometryReader, boundsOf, hostFrame, type Frame } from "./geometry";
 
 export interface IfcImportInput extends IfcReadOptions {

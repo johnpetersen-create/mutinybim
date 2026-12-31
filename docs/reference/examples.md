@@ -12820,6 +12820,69 @@ export default defineScript({
 });
 ```
 
+## Drain joined to a trunk on another level
+
+A 4 in. trunk on level B2 and two drains on B1 joined to it: one drawn from the trunk with routes.branch and no height given, one already there and joined with routes.connectInto by naming the trunk. Neither moves or changes level, and the report shows the trunk's height from B1.
+
+Run it: `npm run example -- cross-level-branch`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/cross-level-branch.ts`](../../packages/bim-script/examples/cross-level-branch.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Join a drain on one level to a trunk on the level below.
+ *
+ * Heights are stored above each pipe's own level, so two pipes that meet can
+ * carry very different numbers. A branch compares true heights: draw it on its
+ * own level, at the trunk's height as measured from that level, and it joins.
+ * Neither pipe moves or changes level, and the branch fitting is filed with the
+ * trunk. Leave the height out and the branch takes the trunk's.
+ *
+ * `routes.connectInto` does the same for an open end that is already there,
+ * when you name the trunk. "nearest" keeps to the end's own level.
+ *
+ * The script draws its own levels and trunk first. In your own model read the
+ * trunk (`run_segment`), its `mep_system` and the levels, and keep the two joins.
+ *
+ * Run it: `npm run example -- cross-level-branch`.
+ */
+import { building, defineScript, routes, units } from "@permitzip/bim-script";
+
+const { ft, inches } = { ft: units.ft, inches: units.in };
+// Clear of the building in the Showcase demo, on its own synthetic system.
+const at = (x: number, y: number) => ({ x: ft(4600 + x), y: ft(5600 + y) });
+
+export default defineScript({
+  kind: "route",
+  notes: { publicNote: "Join two B1 drains to a trunk on B2 without moving it or changing its level." },
+  reads: { levels: true, kinds: ["run_segment", "run_fitting", "mep_system"] },
+  parameters: {},
+  run(ctx) {
+    const b1 = building.level(ctx, { id: "cross-level-b1", name: "B1 (cross-level demo)", elevation: ft(-12) });
+    const b2 = building.level(ctx, { id: "cross-level-b2", name: "B2 (cross-level demo)", elevation: ft(-24) });
+    const slope = { rise: inches(0.125), per: ft(1) };
+    const drain = { domain: "pipe", system: { id: "cross-level-san", kind: "sanitary", name: "Drains (cross-level demo)" }, size: routes.pipe(inches(4), "pvc"), slope } as const;
+    const trunk = routes.along(ctx, { ...drain, id: "cross-level-trunk", level: b2, height: ft(10), points: [at(0, 40), at(0, 0)] }).segment(1);
+    const before = ctx.model.get(trunk);
+
+    // Drawn from the trunk, on B1. No height: it takes the trunk's there.
+    const branch = routes.branch(ctx, { ...drain, id: "cross-level-branch", level: b1, trunk, points: [at(0, 15), at(12, 27)] }).segment(1);
+
+    // An open end already on B1, joined by naming the trunk. Its height is what the slope needs: the trunk is 15/96 ft
+    // below its start where they meet, and the drain falls 20/96 ft over its 14 ft and the last 6.
+    const loose = routes.along(ctx, { ...drain, id: "cross-level-loose", level: b1, height: ft(-2 + 5 / 96), points: [at(-20, 25), at(-6, 25)] }).segment(1);
+    routes.connectInto(ctx, { id: "cross-level-join", from: [{ elementId: loose, port: "end" }], into: trunk });
+
+    const after = ctx.model.get(trunk);
+    const own = ctx.model.get(branch);
+    if (before?.kind !== "run_segment" || after?.kind !== "run_segment" || own?.kind !== "run_segment") throw new Error("The drains were not made.");
+    ctx.report("joined across levels", {
+      trunk: { level: after.levelId, moved: before.start.z !== after.start.z || before.end.z !== after.end.z, branches: after.branches.length },
+      branch: { level: own.levelId, aboveItsLevelMm: Math.round(own.start.z) },
+    });
+  },
+});
+```
+
 ## Vent header slope
 
 Draws a 3 in. PVC vent stack with two 2 in. dry-vent headers. One is routed graded at 1/8 in. per ft with routes.branch and slope; the other is drawn level, as found, then re-graded in place with routes.slope so it falls back to the stack while the lavatory vent riser at its far end stretches (IPC 905.2).
@@ -26375,8 +26438,8 @@ export default defineScript({
     const fd2 = equipment.place(ctx, { level: l1, type: "example.fire-damper", at: at(8000, 1500), mark: "FD-2" });
     // Outside the corridor: its row says it is in no room.
     equipment.place(ctx, { level: l1, type: "example.volume-damper", at: at(6000, 6000), mark: "VD-1" });
-    // On Level 2: the Level 1 checklist leaves it out.
-    equipment.place(ctx, { level: l2, type: "example.fire-damper", at: at(2000, 1500), mark: "FD-3" });
+    // On Level 2: the Level 1 checklist leaves it out, while the all-level rollup groups it separately.
+    const fd3 = equipment.place(ctx, { level: l2, type: "example.fire-damper", at: at(2000, 1500), mark: "FD-3" });
 
     // A mechanical plan of Level 1 on a sheet: the checklist names the sheet that shows each damper.
     const sheet = documents.sheet(ctx, { number: "M-109", name: "LEVEL 1 DAMPER PLAN", discipline: "mechanical" });
@@ -26418,6 +26481,26 @@ export default defineScript({
     ctx.report("Rough-in at 1/A", narrowed.elements.map((e) => ({ tag: e.tag, stage: e.stage?.name ?? "NO STAGE", grid: e.grid ?? "NO GRID" })));
     ctx.report("Rough-in at 1/A, left out", narrowed.problems);
     ctx.report("Rough-in schedule", documents.checklistSchedule(ctx, walk));
+
+    // Record illustrative installed/inspected status and roll up progress per level and construction stage.
+    schedule.setInstallStatus(ctx, [fd1.id, fd2.id], { status: "installed", on: "2027-02-05", by: "Duct crew" });
+    schedule.setInstallStatus(ctx, [fd1.id], { status: "inspected", on: "2027-02-08", by: "QC walk" });
+    schedule.setInstallStatus(ctx, [fd3.id], { status: "installed", on: "2027-02-12", by: "Duct crew" });
+
+    const allLevels = {
+      name: "All-level damper checklist",
+      filter: { classes: ["mep.duct_accessory"] },
+      items: ["Installed as shown", "Access door within reach", "Blade moves freely"],
+    };
+    const rollup = documents.checklistRollup(ctx, allLevels, { on: "2027-02-10" });
+    ctx.report("Rollup overall", rollup.overall);
+    ctx.report("Rollup by level", rollup.byLevel);
+    ctx.report("Rollup by stage", rollup.byStage);
+    ctx.report("Rollup summary", rollup.summary);
+
+    const rollupSheet = documents.sheet(ctx, { number: "M-110", name: "DAMPER CHECKLIST ROLLUP", discipline: "mechanical" });
+    const block = documents.checklistRollupBlock({ template: allLevels, on: "2027-02-10" });
+    documents.placeCalcBlock(ctx, rollupSheet, block.template, at(19, 30), { title: "DAMPER CHECKLIST ROLLUP (LIVE)", options: block.options, textSize: units.mm(1.8) });
   },
 });
 ```
@@ -37063,7 +37146,7 @@ export default defineScript({
 
 ## Review electrical symbols against the drawing legend
 
-Checks for wall receptacles that have no host or look like floor boxes, boxed disconnect labels and overlapping downlight symbols. Check the project GFI mark and preserve protection. Compare wall GFCI-M1 with floor box FB-1 on Showcase E-101. Compare the plan and live legend with the reference PDF. Showcase E-101 has both fused and non-fused switches.
+Checks for wall switches, dimmers and receptacles without hosts, wall outlets that look like floor boxes, boxed disconnect labels and overlapping downlight symbols. Check the project GFI mark and preserve protection. Compare wall GFCI-M1 with floor box FB-1 on Showcase E-101. Compare the plan and live legend with the reference PDF. Showcase E-101 has both fused and non-fused switches.
 
 Run it: `npm run example -- electrical-plan-symbols --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/electrical-plan-symbols.ts`](../../packages/bim-script/examples/electrical-plan-symbols.ts).
 
@@ -37080,8 +37163,8 @@ export default defineScript({
   reads: { all: true },
   parameters: {},
   run(ctx) {
-    const review = checks.clashReport(ctx, { scope: "all", onlyRules: ["electrical-plan-symbol-review", "wall-receptacle-host"], maxFindings: 20 });
-    ctx.report("Electrical symbols and receptacle hosts", {
+    const review = checks.clashReport(ctx, { scope: "all", onlyRules: ["electrical-plan-symbol-review", "wall-receptacle-host", "wall-control-host"], maxFindings: 20 });
+    ctx.report("Electrical symbols and wall device hosts", {
       total: review.total, findings: review.findings, notChecked: review.not_checked, warning: review.warning,
     });
   },
@@ -56285,7 +56368,7 @@ export default defineScript({
 
 ## Construction stages in an IFC file as a work schedule
 
-Export the saved model as IFC 4.3 with include4d: one IfcWorkSchedule, an IfcTask per construction stage with its planned dates, the stage links as IfcRelSequence with their lag, and the elements built in each stage. The counts come back in metadata.counts.
+Export the saved model as IFC 4.3 with include4d: planned and baseline IfcWorkSchedules, an IfcTask per construction stage with planned dates and Completion, split segments as nested IfcTasks via IfcRelNests, links as IfcRelSequence with lag, and assigned elements. The counts come back in metadata.counts.
 
 Run it: `npm run example -- ifc-work-schedule`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/ifc-work-schedule.ts`](../../packages/bim-script/examples/ifc-work-schedule.ts).
 
@@ -56293,20 +56376,25 @@ Run it: `npm run example -- ifc-work-schedule`, or paste it to an assistant conn
 // SPDX-License-Identifier: Apache-2.0
 /**
  * Send the 4D schedule out with the model: an IFC 4.3 file with the
- * construction stages as a work schedule.
+ * construction stages as IFC work schedules.
  *
- * With `include4d: true` the export writes one IfcWorkSchedule, an IfcTask
- * per stage (a milestone is a task with IsMilestone true, on its start date)
- * with its planned start, finish and duration, each stage link as an
- * IfcRelSequence (FS, SS, FF or SF, with its lag in calendar days) and the
- * elements built in each stage through IfcRelAssignsToProcess. A contractor's
- * 4D tool, or anyone who opens the file, gets the sequence with the building.
+ * With `include4d: true` the export writes:
+ * - A `.PLANNED.` `IfcWorkSchedule` with one top-level `IfcTask` per stage
+ *   (a milestone is a task with `IsMilestone` true, on its start date) carrying
+ *   planned dates, duration, and recorded progress (`IfcTaskTime.Completion`),
+ *   each stage link as an `IfcRelSequence` (FS, SS, FF or SF, with calendar-day
+ *   lag), split work `segments` as nested child `IfcTask`s via `IfcRelNests`,
+ *   and assigned elements through `IfcRelAssignsToProcess`.
+ * - A second `.BASELINE.` `IfcWorkSchedule` (`Purpose = 'baseline'`) whenever
+ *   any stage carries baseline dates, paired by task `Identification`.
  *
- * The answer's `exported_files[0].metadata.counts` adds `tasks`,
- * `milestones`, `taskSequences` and `taskAssignments`; `by_entity` counts the
- * same IFC entities, so a reader can check the file. A stage with no planned
- * dates is still a task, with no task time, and `warnings` names it. Baseline
- * dates, progress and split segments are not written yet.
+ * The answer's `exported_files[0].metadata.counts` adds `workSchedules`,
+ * `tasks`, `milestones`, `nestedTasks`, `baselineTasks`, `taskSequences` and
+ * `taskAssignments`; `by_entity` counts the same IFC entities, so a reader can
+ * check the file. A stage with no planned dates is still a task, with no
+ * planned task time, and `warnings` names it. Importing an IFC file containing
+ * `IfcWorkSchedule` and `IfcTask` restores construction stages, planned and
+ * baseline dates, completion, split segments, links, and element assignments.
  *
  * This script only reads: it lists the stages, then exports the saved
  * revision. On Showcase, sheet C-116 shows what the export wrote.

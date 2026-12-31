@@ -615,6 +615,8 @@ documents.changeSummarySheet :: changeSummarySheet(ctx: ScriptContext, spec: Cha
 documents.checkKeynoteConsistency :: checkKeynoteConsistency(ctx: ScriptContext, input: KeynoteConsistencyOptions): KeynoteConsistencyReport
 documents.checkUnderlayAlignment :: checkUnderlayAlignment(ctx: ScriptContext, underlayRef: string, opts?: { elementIds?: readonly string[]; kinds?: readonly string[]; tolerance?: Measure; searchRadius?: Measure; angleToleranceDeg?: number; planeThickness?: Measure }): UnderlayAlignmentReport
 documents.checklist :: checklist(ctx: ScriptContext, template: ChecklistTemplate): Checklist
+documents.checklistRollup :: checklistRollup(ctx: ScriptContext, template: ChecklistTemplate, options?: ChecklistRollupOptions): ChecklistRollup
+documents.checklistRollupBlock :: checklistRollupBlock(spec: ChecklistRollupBlockSpec): ChecklistRollupBlock
 documents.checklistSchedule :: checklistSchedule(ctx: ScriptContext, input: ChecklistScheduleInput): string
 documents.codeReferences :: codeReferences(ctx: ScriptContext, options?: { readonly discipline?: string; readonly elementId?: string }): readonly CodeReferenceSummary[]
 documents.commissioningChecklist :: commissioningChecklist(ctx: ScriptContext, options: CommissioningChecklistReadOptions): CommissioningChecklist
@@ -841,6 +843,7 @@ documents.view3d :: view3d(ctx: ScriptContext, spec: View3dSpec): string
 documents.viewSettings :: viewSettings(ctx: ScriptContext, viewRef: string): ViewSettingsReport
 documents.viewTemplate :: viewTemplate(ctx: ScriptContext, spec: ViewTemplateSpec): string
 documents.viewTemplates :: viewTemplates(ctx: ScriptContext): readonly ViewTemplateSummary[]
+drafting.alignNotes :: alignNotes(ctx: ScriptContext, spec: DraftAlignNotesSpec): void
 drafting.anchorState :: anchorState(ctx: ScriptContext, view: string, target: string, anchor?: string, index?: number): ReferenceResolution
 drafting.annotationConflicts :: annotationConflicts(ctx: ScriptContext, view: string, options?: AnnotationConflictOptions): AnnotationConflictReport
 drafting.applyComposition :: applyComposition(ctx: ScriptContext, proposal: ViewComposition): number
@@ -874,6 +877,7 @@ drafting.leaderRouting :: leaderRouting(ctx: ScriptContext, spec: { view: string
 drafting.line :: line(ctx: ScriptContext, spec: DraftStyleSpec & { view: string; from: PlanPoint; to: PlanPoint; id?: string }): string
 drafting.modify :: modify(ctx: ScriptContext, spec: { view: string; items: readonly string[]; op: DraftModifyOp }): void
 drafting.note :: note(ctx: ScriptContext, spec: DraftNoteSpec): string
+drafting.noteAlignGroups :: noteAlignGroups(ctx: ScriptContext, view: string): readonly DraftNoteAlignGroupInfo[]
 drafting.path :: path(ctx: ScriptContext, spec: DraftPathSpec): DraftPlaced
 drafting.polygon :: polygon(ctx: ScriptContext, spec: DraftStyleSpec & { view: string; center: PlanPoint; radius: Measure; sides: number; inscribed?: boolean; rotationDeg?: number; id?: string }): string[]
 drafting.rect :: rect(ctx: ScriptContext, spec: DraftStyleSpec & DraftRectGeometry & { view: string; id?: string }): string[]
@@ -1720,6 +1724,7 @@ set_load_allocation_policy (kernel)
 set_model_addon (kernel)
 set_model_unit_system (kernel)
 set_mounting_plane (kernel)
+set_note_align_group (kernel)
 set_opening_size (kernel)
 set_parameters (kernel)
 set_part_clearances (kernel)

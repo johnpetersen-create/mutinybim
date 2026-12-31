@@ -9,7 +9,7 @@ import { TextStyle } from '@tiptap/extension-text-style'
 import { Plugin } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { AlignCenter, AlignJustify, AlignLeft, AlignRight, Bold, Check, Italic, List, ListOrdered, Underline, Undo2 } from 'lucide-react'
-import { NOTE_LINE_HEIGHT, NOTE_LIST_INDENT_EM, NOTE_SIZE_CHOICES, NOTE_SVG_FONT_FAMILY, emForCapHeight, unitSymbolRanges, type NoteParagraph, type Vec2 } from '@permitzip/bim-kernel'
+import { NOTE_LINE_HEIGHT, NOTE_LIST_INDENT_EM, NOTE_SIZE_CHOICES, NOTE_SVG_FONT_FAMILY, emForCapHeight, noteMarkerColumns, unitSymbolRanges, type NoteParagraph, type Vec2 } from '@permitzip/bim-kernel'
 import { Button } from '../../../ui/button'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '../../../ui/select'
 import { Separator } from '../../../ui/separator'
@@ -54,22 +54,59 @@ const NoteSize = Extension.create({
 })
 
 /** The letters are in capitals here as they print. A unit symbol prints as typed (30 mA), so it keeps its case, and its width, here too. */
-const UnitCase = Extension.create({
+const UnitCase = Extension.create<{ size: number; getAlignColumn: () => number | undefined }>({
+  addOptions: () => ({ size: 0, getAlignColumn: () => undefined }),
   name: 'unitCase',
   addProseMirrorPlugins() {
+    const { size, getAlignColumn } = this.options
+    // Selection changes reuse the immutable document. Avoid converting and
+    // measuring every paragraph again on each caret move, while invalidating
+    // immediately if the document or view-scoped alignment column changes.
+    let last: { doc: object; alignColumn: number | undefined; marks: DecorationSet } | undefined
     return [
       new Plugin({
         props: {
           decorations: ({ doc }) => {
+            const alignColumn = getAlignColumn()
+            if (last && doc === last.doc && alignColumn === last.alignColumn) return last.marks
             const found: Decoration[] = []
+            const json: unknown = doc.toJSON()
+            if (!isNoteDocument(json)) return DecorationSet.empty
+            const paragraphs = docToParagraphs(json)
+            const columns = noteMarkerColumns(paragraphs, size, undefined, alignColumn)
+            let index = 0
             doc.descendants((node, pos) => {
               if (!node.isTextblock) return true
+              const column = columns[index++]
+              if (column && !column.length) {
+                const level = paragraphs[index - 1]?.list?.level ?? 0
+                const extra = column.indent - (level + 1) * NOTE_LIST_INDENT_EM * emForCapHeight(size)
+                const prop = extra >= 0 ? 'padding-left' : 'margin-left'
+                found.push(Decoration.node(pos, pos + node.nodeSize, {
+                  style: `${prop}:calc(var(--note-px-mm) * ${extra})!important`,
+                }))
+              } else if (column) {
+                // Keep the underlying text and selection offsets intact. Replace
+                // only the delimiter's advance with the measured remaining gap.
+                const indent = 'calc(var(--note-px-mm) * ' + column.indent + ')'
+                const gap = 'calc(var(--note-px-mm) * ' + (column.indent - column.width) + ')'
+                found.push(Decoration.node(pos, pos + node.nodeSize, {
+                  style: 'padding-left:' + indent + '!important;text-indent:calc(-1 * ' + indent + ')!important',
+                }))
+                found.push(Decoration.inline(pos + 1 + column.length, pos + 1 + column.body, {
+                  style: 'font-size:0;letter-spacing:0;tab-size:0',
+                }))
+                found.push(Decoration.inline(pos + column.body, pos + 1 + column.body, {
+                  style: 'padding-right:' + gap,
+                }))
+              }
               // One character for a line break, so offsets in the words are offsets in the document.
               const words = node.textBetween(0, node.content.size, undefined, '\n')
               for (const [from, to] of unitSymbolRanges(words)) found.push(Decoration.inline(pos + 1 + from, pos + 1 + to, { style: 'text-transform: none' }))
               return false
             })
-            return DecorationSet.create(doc, found)
+            last = { doc, alignColumn, marks: DecorationSet.create(doc, found) }
+            return last.marks
           },
         },
       }),
@@ -90,6 +127,8 @@ export interface NoteEditorProps {
   /** The note's default cap height, paper mm. */
   readonly size: number
   readonly lineSpacing: number
+  /** Shared paper-mm marker column when this note belongs to a view-scoped alignment group. */
+  readonly alignColumnMm?: number
   readonly initial: readonly NoteParagraph[]
   /** True while text overflows a fixed-height box (it won't print). */
   readonly overflow: boolean
@@ -106,8 +145,10 @@ function isNoteDocument(value: unknown): value is JSONContent {
 
 const SIZE_LABEL = (mm: number) => NOTE_SIZE_CHOICES.find((c) => Math.abs(c.mm - mm) < 0.01)?.label ?? `${mm.toFixed(2)} mm`
 
-export function NoteEditor({ printCapitals = false, origin, rotation, width, height, paper, pxPerMm, size, lineSpacing, initial, overflow, onDraft, onCommit, onDiscard }: NoteEditorProps) {
+export function NoteEditor({ printCapitals = false, origin, rotation, width, height, paper, pxPerMm, size, lineSpacing, alignColumnMm, initial, overflow, onDraft, onCommit, onDiscard }: NoteEditorProps) {
   const latest = useRef({ onDraft, onCommit, onDiscard })
+  const alignColumnRef = useRef(alignColumnMm)
+  alignColumnRef.current = alignColumnMm
   useLayoutEffect(() => {
     latest.current = { onDraft, onCommit, onDiscard }
   })
@@ -119,7 +160,7 @@ export function NoteEditor({ printCapitals = false, origin, rotation, width, hei
       StarterKit.configure({ heading: false, blockquote: false, code: false, codeBlock: false, horizontalRule: false, strike: false, link: false, dropcursor: false, gapcursor: false, trailingNode: false }),
       TextStyle,
       NoteSize,
-      UnitCase,
+      UnitCase.configure({ size, getAlignColumn: () => alignColumnRef.current }),
       TextAlign.configure({ types: ['paragraph'], alignments: ['left', 'center', 'right', 'justify'], defaultAlignment: 'left' }),
     ],
     content,
@@ -162,6 +203,13 @@ export function NoteEditor({ printCapitals = false, origin, rotation, width, hei
   useEffect(() => {
     if (editor) latest.current.onDraft(docToParagraphs(editor.getJSON()))
   }, [editor])
+
+  // Refresh caret/selection marker decorations whenever the shared view-scoped group column changes.
+  useEffect(() => {
+    if (editor && !editor.isDestroyed) {
+      editor.view.dispatch(editor.state.tr.setMeta('alignColumn', alignColumnMm))
+    }
+  }, [editor, alignColumnMm])
 
   const em = emForCapHeight(size)
   const style: React.CSSProperties & Record<'--note-px-mm' | '--note-indent', string> = {

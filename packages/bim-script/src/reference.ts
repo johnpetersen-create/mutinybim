@@ -2148,7 +2148,8 @@ function aliasesOf(type: string): readonly string[] {
 /** One field a command takes: its name, and the words of its name and of its description. */
 interface CommandOption {
   readonly name: string;
-  readonly words: ReadonlySet<string>;
+  // words() already returns unique terms. Most fields need just one or two.
+  readonly words: readonly string[];
   readonly doc: string;
 }
 
@@ -2167,7 +2168,7 @@ function commandOptions(entry: CommandEntry): readonly CommandOption[] {
   }
   const out = Object.entries(props)
     .filter(([k]) => k !== "type")
-    .map(([k, v]) => ({ name: k, words: new Set(words(k)), doc: isJson(v) && typeof v.description === "string" ? v.description : "" }));
+    .map(([k, v]) => ({ name: k, words: words(k), doc: isJson(v) && typeof v.description === "string" ? v.description : "" }));
   OPTIONS.set(entry.schema, out);
   return out;
 }
@@ -2396,14 +2397,14 @@ export function searchCommands(query: string, limit = 6): readonly CommandEntry[
       } else if (!GENERIC_COMMAND_VERBS.has(w) && w.length >= 4 && cmdWords.some((cw) => cw.includes(w) || (cw.length >= 4 && w.includes(cw)))) {
         total += 2;
         nounMatches += 1;
-      } else if (!GENERIC_COMMAND_VERBS.has(w) && fields.some((f) => f.words.has(w))) {
+      } else if (!GENERIC_COMMAND_VERBS.has(w) && fields.some((f) => f.words.includes(w))) {
         // A field adds weight to a command its name already matched; alone, it names no command.
         total += 1;
       }
     }
     if (nouns.length > 0 && nounMatches === 0) continue;
     // The guess spells one of the command's fields (`cap_run_end` → capEnd): more than a word a field happens to share.
-    if (fields.some((f) => nouns.filter((w) => f.words.has(w)).length >= 2)) total += 3;
+    if (fields.some((f) => nouns.filter((w) => f.words.includes(w)).length >= 2)) total += 3;
     if (headNoun && have.has(headNoun)) total += 2;
     // The guess's own verb is the command's (`rotate_part` → rotate_elements): that says more than a shared noun.
     if (verb && !GENERIC_COMMAND_VERBS.has(verb) && cmdWords[0] === verb) total += 4;
@@ -12222,9 +12223,9 @@ export interface DraftLeaderSpec {
 }
 export interface DraftNoteSpec {
   view: string; at: PlanPoint; text?: string;
-  paragraphs?: readonly { align?: NoteAlign; list?: "bullet" | "number"; runs: readonly { text: string; bold?: boolean; italic?: boolean; underline?: boolean; size?: number }[] }[];
-  width?: Measure; textHeight?: Measure; align?: NoteAlign; bold?: boolean; italic?: boolean; underline?: boolean;
-  mask?: boolean; textStyleId?: string; leaders?: readonly DraftLeaderSpec[]; about?: readonly string[]; id?: string;
+  paragraphs?: readonly { align?: NoteAlign; list?: { kind: "bullet" | "numbered"; level: number; start?: number }; runs: readonly { text: string; bold?: boolean; italic?: boolean; underline?: boolean; size?: number; color?: string }[] }[];
+  width?: Measure; height?: Measure | null; textHeight?: Measure; align?: NoteAlign; bold?: boolean; italic?: boolean; underline?: boolean;
+  mask?: boolean; textStyleId?: string; leaders?: readonly DraftLeaderSpec[]; alignGroup?: string; about?: readonly string[]; id?: string;
 }
 export interface TextReplaceOp { old: string; new: string; all?: boolean }
 export interface DraftEditNoteSpec {
@@ -12235,7 +12236,14 @@ export interface DraftEditNoteSpec {
   insertAt?: { at: number; text?: string; paragraphs?: DraftNoteSpec["paragraphs"] };
   removeParagraphs?: readonly number[];
   textHeight?: Measure; align?: NoteAlign; bold?: boolean; italic?: boolean; underline?: boolean; mask?: boolean;
+  alignGroup?: string | null;
   about?: readonly string[] | null;
+}
+export interface DraftAlignNotesSpec {
+  view: string; notes: readonly string[]; group: string | null;
+}
+export interface DraftNoteAlignGroupInfo {
+  readonly group: string; readonly notes: readonly string[]; readonly columnMm: number | null;
 }
 export interface CalloutStackEntry { text: string | readonly (string | Measure)[]; to?: PlanPoint | readonly PlanPoint[]; arrow?: NoteLeaderArrow; bold?: boolean; id?: string }
 export interface DraftCalloutStackSpec {
@@ -12404,7 +12412,7 @@ export interface ScriptExportRequest {
   readonly recordEvidenceIds?: readonly string[];
   /** IFC only. IFC4 requires the whole model and a supported coordination profile. Defaults to IFC4X3_ADD2. */
   readonly schema?: "IFC4" | "IFC4X3_ADD2";
-  /** IFC only, the whole model in IFC4X3_ADD2: also write the construction stages as a work schedule (tasks, dates, links and assigned elements). metadata.counts gains tasks, milestones, taskSequences and taskAssignments. */
+  /** IFC only, the whole model in IFC4X3_ADD2: also write the construction stages as IFC work schedules (planned + baseline, dates, Completion, nested split segments, links and assigned elements). metadata.counts gains workSchedules, tasks, milestones, nestedTasks, baselineTasks, taskSequences and taskAssignments. */
   readonly include4d?: boolean;
   readonly detail?: "fine" | "medium" | "coarse";
   readonly centerAtOrigin?: boolean;
@@ -12622,7 +12630,7 @@ export interface ExportModelSpec {
   readonly recordEvidenceIds?: readonly string[];
   /** IFC only. IFC4 requires the whole model and a supported coordination profile. Defaults to IFC4X3_ADD2. */
   readonly schema?: "IFC4" | "IFC4X3_ADD2";
-  /** IFC only, the whole model in IFC4X3_ADD2: also write the construction stages as a work schedule (tasks, dates, links and assigned elements). metadata.counts gains tasks, milestones, taskSequences and taskAssignments. */
+  /** IFC only, the whole model in IFC4X3_ADD2: also write the construction stages as IFC work schedules (planned + baseline, dates, Completion, nested split segments, links and assigned elements). metadata.counts gains workSchedules, tasks, milestones, nestedTasks, baselineTasks, taskSequences and taskAssignments. */
   readonly include4d?: boolean;
   readonly version?: "AC1015" | "AC1018" | "AC1024" | "AC1032";
   readonly mode?: "3d" | "2d";
@@ -18376,12 +18384,13 @@ export interface ChecklistTemplate { readonly name: string; readonly filter: Che
 export type ChecklistScheduleInput = ChecklistTemplate & { readonly id?: string };
 /** A sheet that locates an element: a plan that shows it, a detail linked to it, or the sheet itself. */
 export interface ShownOnSheet { readonly sheetId: string; readonly number: string; readonly title: string }
-/** One element a checklist covers. tag/type/level/room/sheet/stage/grid null: the model has none (never guessed). sheets: every locating sheet, own discipline first. grid: the grid crossing nearest it, as drawn ("1/A"); null past the ends of the grid lines. */
+/** One element a checklist covers. tag/type/level/room/sheet/stage/grid null: the model has none (never guessed). sheets: every locating sheet, own discipline first. grid: the grid crossing nearest it, as drawn ("1/A"); null past the ends of the grid lines. installStatus: recorded installed/inspected status (not_started when unrecorded or unreadable). */
 export interface ChecklistElement {
   readonly elementId: string; readonly tag: string | null; readonly classId: string; readonly type: string | null;
   readonly level: { readonly id: string; readonly name: string } | null; readonly room: { readonly id: string; readonly label: string } | null;
   readonly sheet: ShownOnSheet | null; readonly sheets: readonly ShownOnSheet[];
   readonly stage: { readonly id: string; readonly name: string } | null; readonly grid: string | null;
+  readonly installStatus: InstallStatus;
 }
 /** One check on one element. itemNumber: 1 for the template's first check. */
 export interface ChecklistRow {
@@ -18389,6 +18398,7 @@ export interface ChecklistRow {
   readonly levelId: string | null; readonly level: string | null; readonly roomId: string | null; readonly room: string | null;
   readonly sheetId: string | null; readonly sheet: string | null;
   readonly stageId: string | null; readonly stage: string | null; readonly grid: string | null;
+  readonly installStatus: InstallStatus;
 }
 export interface ChecklistProblem { readonly elementId: string; readonly message: string }
 /** elements in print order (level, room, tag, model order); rows: one per element per check. problems: elements on no level while the filter names levels, or with no plan point while it names grids. notPlaced: parts not placed yet. */
@@ -18396,6 +18406,31 @@ export interface Checklist {
   readonly name: string; readonly items: readonly string[]; readonly elements: readonly ChecklistElement[]; readonly rows: readonly ChecklistRow[];
   readonly summary: readonly string[]; readonly problems: readonly ChecklistProblem[]; readonly notPlaced: readonly string[];
 }
+/** documents.checklistRollup options. on: optional YYYY-MM-DD day; steps recorded after it don't count yet. Omitted counts every recorded step. */
+export interface ChecklistRollupOptions { readonly on?: string }
+/** Element and check counts for one rollup bucket. percentInstalled/percentInspected are null when elements is 0. */
+export interface ChecklistRollupCounts {
+  readonly elements: number; readonly checks: number; readonly installed: number; readonly installedOnly: number;
+  readonly inspected: number; readonly notStarted: number; readonly notInspected: number; readonly unreadable: number;
+  readonly percentInstalled: number | null; readonly percentInspected: number | null;
+}
+export interface ChecklistLevelRollup extends ChecklistRollupCounts { readonly levelId: string | null; readonly level: string | null }
+export interface ChecklistStageRollup extends ChecklistRollupCounts { readonly stageId: string | null; readonly stage: string | null }
+export interface ChecklistLevelStageRollup extends ChecklistRollupCounts {
+  readonly levelId: string | null; readonly level: string | null; readonly stageId: string | null; readonly stage: string | null;
+}
+/** Per-level, per-stage, and level × stage inspection rollup for a checklist template (#2286, feeding #2291). Per-check pass/fail records are not stored yet; counts reflect element installed/inspected status. */
+export interface ChecklistRollup {
+  readonly name: string; readonly on: string | null; readonly items: readonly string[];
+  readonly overall: ChecklistRollupCounts; readonly byLevel: readonly ChecklistLevelRollup[];
+  readonly byStage: readonly ChecklistStageRollup[]; readonly byLevelAndStage: readonly ChecklistLevelStageRollup[];
+  readonly recordedAfter: readonly string[]; readonly problems: readonly ChecklistProblem[];
+  readonly notPlaced: readonly string[]; readonly summary: readonly string[];
+}
+/** documents.checklistRollupBlock input: one template and an optional YYYY-MM-DD status cutoff day. */
+export interface ChecklistRollupBlockSpec { readonly template: ChecklistTemplate; readonly on?: string }
+/** Hand template and options to documents.placeCalcBlock. */
+export interface ChecklistRollupBlock { readonly template: string; readonly options: Readonly<Record<string, string>> }
 /** documents.designMetrics. Areas are Measures (units.in_(m, "ft2")). listed groups: count, area, up to 50 ids, message. */
 export interface DesignMetricsListed { readonly count: number; readonly area: Measure; readonly elementIds: readonly string[]; readonly message: string }
 export interface DesignMetrics {

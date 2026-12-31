@@ -1111,7 +1111,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       return withPackSet(input.packs, () => scriptCalcs.list()).map((c) => ({
         id: c.id, title: c.title, domain: c.domain, summary: c.summary, readsModel: c.needsModel || c.readsGivenModel === true,
         // Keep both levels of the registered summary private to the registry.
-        references: { count: c.references?.count ?? 0, kinds: { ...c.references?.kinds } },
+        references: { count: c.references?.count ?? 0, kinds: { ...c.references?.kinds }, ...(c.references?.edges ? { edges: c.references.edges } : {}) },
       }));
     },
     calc(asked) {

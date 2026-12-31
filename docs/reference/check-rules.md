@@ -213,6 +213,7 @@ Built in.
 | `lighting-control-plan-symbol` | warning | 1 | `default`, `coordination`, `issue` | none | A lighting control with no plan symbol at any detail level |
 | `electrical-plan-symbol-review` | warning | 2 | `default`, `coordination`, `issue` | none | A wall outlet resembling a floor box, a boxed disconnect label or a fixture drawn over a downlight |
 | `wall-receptacle-host` | warning | 1 | `default`, `coordination`, `issue` | none | A wall receptacle with no attached host |
+| `wall-control-host` | warning | 1 | `default`, `coordination`, `issue` | none | A wall lighting control with no attached host |
 | `client-layout-drift` | warning | 1 | `default`, `coordination`, `issue` | none | Room layout differs from the client review or cannot be verified |
 
 ## process

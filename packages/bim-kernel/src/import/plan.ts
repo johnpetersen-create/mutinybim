@@ -17,6 +17,7 @@ import { elementLevel } from "../surfaces/faces";
 import { GLOBAL_PARTITION } from "../partition";
 import type { BimElement, ElementId, IfcKeptSet, IfcKeptSetEntry, ImportDecision, Level, ModelState, ParamValue, Vec2 } from "../types";
 import { storeImportedClassification } from "./classification-codes";
+import { storeImportedWorkSchedule } from "./work-schedule";
 import { IFC_SET_KIND, ifcSetRecord, keptSetKey, withKeptSets } from "./kept-sets";
 import { IFC_IMPORT_RULE_POINT, type ImportGroupContext, type ImportRuleContext, type ImportRuleDef, type ImportWrittenValue } from "./rule-point";
 import { reverseClassMap } from "./reverse-map";
@@ -81,6 +82,8 @@ export interface PlanImportOptions {
   readonly blockedPartDisciplines?: ReadonlyMap<string, string>;
   /** The destination can't store classification codes yet, in words: the file's codes are all left out with this reason (#2145). */
   readonly classificationBlocked?: string;
+  /** The destination can't store construction stages yet, in words: the file's work schedule is left out with this reason (#2306). */
+  readonly stagesBlocked?: string;
   /** The destination can't store recesses in walls yet, in words: a wall that needs one stays linked with this reason. */
   readonly wallCutsBlocked?: string;
   /**
@@ -1133,8 +1136,21 @@ export function planInScope(given: ImportSource, opts: PlanImportOptions, asDraw
       },
     } : {}),
   };
-  // Store codes before stamping the records, so a coded wall's kept quantities are current on arrival.
+  // Store codes and work-schedule stage assignments before stamping kept sets, so kept quantities stay current on arrival.
   const codes = storeImportedClassification({ records, products: source.products, converted, sharedIds, ...(opts.classificationBlocked ? { blocked: opts.classificationBlocked } : {}) });
+  const workSchedule = source.workSchedules?.length
+    ? storeImportedWorkSchedule({
+        records,
+        workSchedules: source.workSchedules,
+        converted,
+        sharedIds,
+        model: opts.model,
+        referenceId: opts.referenceId,
+        sourceId: source.id,
+        sourceKey: opts.sourceKey,
+        ...(opts.stagesBlocked ? { blocked: opts.stagesBlocked } : {}),
+      })
+    : null;
   // Each converted element keeps every set its own product came with, stamped as it is once the plan has joined it.
   // A set two or more of them carry alike (its type's, or one the file relates to many) is stored once, on an
   // `ifc_set` record, and named from each.
@@ -1176,7 +1192,14 @@ export function planInScope(given: ImportSource, opts: PlanImportOptions, asDraw
       records.splice(firstElement === -1 ? records.length : firstElement, 0, ...shared.values());
     }
   }
-  const finalReport: IfcImportReport = codes ? { ...report, notes: [...report.notes, ...codes.notes], classification: codes.report } : report;
+  const finalReport: IfcImportReport = codes || workSchedule
+    ? {
+        ...report,
+        notes: [...report.notes, ...(codes ? codes.notes : []), ...(workSchedule ? workSchedule.notes : [])],
+        ...(codes ? { classification: codes.report } : {}),
+        ...(workSchedule ? { workSchedule: workSchedule.report } : {}),
+      }
+    : report;
   const objectEvidence = source.unreadableObjects && convertedRows && linkedRows
     ? { total: source.products.length + source.unreadable.reduce((total, entry) => total + entry.count, 0), rows: [...convertedRows, ...linkedRows, ...source.unreadableObjects] }
     : undefined;

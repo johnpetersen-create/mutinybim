@@ -677,6 +677,57 @@ export interface ImportGroupStated {
   readonly pipePlanHeadings?: "any" | null;
 }
 
+/** One predecessor link between imported work-schedule tasks. */
+export interface ImportTaskSequence {
+  /** Predecessor task's `sourceId` (GlobalId). */
+  readonly predecessorId: string;
+  /** Standard sequence relation (`FS`, `SS`, `FF`, `SF`); null when the file wrote another or none. */
+  readonly type: "FS" | "SS" | "FF" | "SF" | null;
+  /** Raw sequence type word when `type` is null, for reporting. */
+  readonly rawType?: string;
+  /** Calendar-day lag (negative for lead); null when the file gave an unreadable or non-day lag. */
+  readonly lagDays: number | null;
+}
+
+/** One task in an imported work schedule, with its optional dates, completion, links, nested children, and assigned products. */
+export interface ImportWorkTask {
+  /** The file's stable id for it (an IFC GlobalId). */
+  readonly sourceId: string;
+  /** Task identification (the stage id on round-trip); null when absent. */
+  readonly identification: string | null;
+  /** Task name; null when absent. */
+  readonly name: string | null;
+  readonly isMilestone: boolean;
+  /** Predefined task type (`CONSTRUCTION`, `SAFETY`, ...), upper case; null when absent. */
+  readonly predefinedType: string | null;
+  /** Calendar start date (YYYY-MM-DD); null when absent or unreadable. */
+  readonly start: string | null;
+  /** Calendar finish date (YYYY-MM-DD); null when absent or unreadable. */
+  readonly finish: string | null;
+  /** Recorded completion ratio in `[0, 1]`; null when absent or unreadable. */
+  readonly completion: number | null;
+  /** Raw completion number when present in the file but outside `[0, 1]`, for reporting. */
+  readonly invalidCompletion?: number;
+  /** Direct nested child tasks (ordered). */
+  readonly nestedTasks: readonly ImportWorkTask[];
+  /** Predecessor links ending on this task. */
+  readonly predecessors: readonly ImportTaskSequence[];
+  /** Products assigned to this task, by product `sourceId` (GlobalId), in file order. */
+  readonly assignedProductIds: readonly string[];
+}
+
+/** One work schedule read from an imported file. */
+export interface ImportWorkSchedule {
+  /** The file's stable id for it (an IFC GlobalId). */
+  readonly sourceId: string;
+  readonly name: string | null;
+  readonly purpose: string | null;
+  /** Predefined schedule type (`PLANNED`, `ACTUAL`, `BASELINE`, ...), upper case; null when absent. */
+  readonly predefinedType: string | null;
+  /** Top-level tasks controlled by this schedule, in file order. */
+  readonly tasks: readonly ImportWorkTask[];
+}
+
 export interface ImportSource {
   /** What the elements remember they came from (`provenance.source`): the linked model version. */
   readonly id: string;
@@ -686,6 +737,8 @@ export interface ImportSource {
   readonly storeys: readonly ImportStorey[];
   readonly groups: readonly ImportGroup[];
   readonly products: readonly ImportProduct[];
+  /** Work schedules read from the file, when present (#2306). */
+  readonly workSchedules?: readonly ImportWorkSchedule[];
   /** Products the reader could not read. A class hint puts a skipped occurrence on its usual report line. */
   readonly unreadable: readonly {
     readonly entity: string;
@@ -849,6 +902,51 @@ export interface IfcImportReport {
   };
   /** Classification codes the file ties to its objects, and what became of them (#2145). Absent: the file ties none. */
   readonly classification?: ImportClassificationReport;
+  /** Work schedules and tasks read from the file as construction stages (#2306). Absent: the file holds none. */
+  readonly workSchedule?: ImportWorkScheduleReport;
+}
+
+/** One product assigned to an imported task that could not be matched to a converted element. */
+export interface ImportWorkScheduleUnmatchedProduct {
+  readonly taskId: string;
+  readonly productId: string;
+  readonly reason: string;
+}
+
+/** One task sequence link that could not be stored as a stage dependency. */
+export interface ImportWorkScheduleLeftOutLink {
+  readonly taskId: string;
+  readonly predecessorId: string;
+  readonly reason: string;
+}
+
+/** What an import did with the work schedules and tasks in its file (#2306). */
+export interface ImportWorkScheduleReport {
+  /** Primary work schedules read (planned / actual). */
+  readonly schedules: number;
+  /** Baseline work schedules paired with primary tasks. */
+  readonly baselineSchedules: number;
+  /** Construction stages created. */
+  readonly stages: number;
+  /** Milestones among the created stages. */
+  readonly milestones: number;
+  /** Split work segments restored from nested child tasks. */
+  readonly segments: number;
+  /** Stages that received baseline dates from a baseline schedule. */
+  readonly baselineDates: number;
+  /** Stages that received a recorded completion percentage. */
+  readonly completions: number;
+  /** Stage dependency links restored. */
+  readonly sequences: number;
+  /** Converted elements assigned to an imported stage. */
+  readonly assignments: number;
+  /** Assigned products in the file that could not be matched to a converted element. */
+  readonly unmatchedProducts: number;
+  /** First unmatched products, each with the reason (bounded). */
+  readonly unmatchedProductDetails: readonly ImportWorkScheduleUnmatchedProduct[];
+  /** Sequence links left out, each with the reason (bounded in `linksLeftOutDetails`). */
+  readonly linksLeftOut: number;
+  readonly linksLeftOutDetails: readonly ImportWorkScheduleLeftOutLink[];
 }
 
 /** One code an import didn't store, and why. */

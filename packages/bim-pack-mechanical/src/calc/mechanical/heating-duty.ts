@@ -2,6 +2,7 @@
 import { z } from "zod";
 import { defineCalc, methodCite, type CalcValue } from "@permitzip/bim-calc";
 import { convert } from "@permitzip/bim-units";
+import { HEAT_PUMP_ELECTRICAL_REFERENCES, SPACE_HEATING_LOAD_REFERENCES } from "./heating-duty-references";
 
 const source = z.string().trim().min(1).max(500);
 const fraction = z.number().min(0).max(1);
@@ -56,6 +57,7 @@ export const spaceHeating = defineCalc({
     surfaces: [{ assembly: "Exercise wall A", net_area_m2: 20, u_w_m2k: 0.5 }],
     air_capacity_j_m3k: 1200, infiltration_m3_s: 0.01, outdoor_air_m3_s: 0.05, erv_effectiveness: 0.8, defrost_bypass_fraction: 0.25,
   },
+  references: SPACE_HEATING_LOAD_REFERENCES,
   run(input) {
     const h = heating(input);
     const values: CalcValue[] = [
@@ -78,6 +80,7 @@ export const heatPumpElectrical = defineCalc({
   codeFamily: null, needsModel: false,
   input: dutyInput.refine((v) => Number.isFinite(v.heating_w / v.cop + v.fan_w), { message: "Check heating watts and COP. Electrical demand exceeds the numeric range." }),
   example: { heating_w: 1380, cop: 3, fan_w: 90, basis: "Synthetic winter selection" },
+  references: HEAT_PUMP_ELECTRICAL_REFERENCES,
   run(input) {
     const coil = input.heating_w / input.cop;
     const total = coil + input.fan_w;

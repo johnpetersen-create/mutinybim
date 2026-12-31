@@ -138,6 +138,9 @@
   "packages/bim-lint/__tests__/electrical-plan-symbol.test.ts": [
     "electrical-plan-symbol-review"
   ],
+  "packages/bim-lint/__tests__/wall-control-host.test.ts": [
+    "wall-control-host"
+  ],
   "packages/bim-lint/__tests__/wall-receptacle-host.test.ts": [
     "wall-receptacle-host"
   ],

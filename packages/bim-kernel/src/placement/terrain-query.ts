@@ -83,6 +83,13 @@ function candidateRecords(
   return filter ? records.filter(el => isLiveElement(el) && filter(el)) : records.filter(isLiveElement);
 }
 
+/** Live terrain records exposed by the active surface providers. Keep display
+ * and export consumers on the same indexed selection as elevation queries. */
+export function terrainRecords(elements: Elements): readonly BimElement[] {
+  const { kinds, faces } = queryableSurfaceFaces();
+  return candidateRecords(elements, faces, kinds, undefined);
+}
+
 /** Compare the gap itself. Adding the allowance to a large survey
  * coordinate can round it up beyond the one-nanometre cap. */
 function greaterBeyondRoundoffMm(a: number, b: number): boolean {
@@ -152,11 +159,12 @@ export function querySurfaceElevation(
  * Query a batch against one immutable elements map and the current pack scope.
  * Keep the same overlap/tie/empty semantics as querySurfaceElevation; reuse
  * candidate selection only for this synchronous call, not across edits.
+ * A filter acts on records once for the batch, before individual samples.
  */
 export function querySurfaceElevations(
   elements: Elements,
   points: readonly Vec2[],
-  opts?: Omit<SurfaceQueryOptions, "filter">,
+  opts?: SurfaceQueryOptions,
 ): (SurfaceSample | null)[] {
   if (points.length === 0) return [];
   const { kinds, faces } = queryableSurfaceFaces();

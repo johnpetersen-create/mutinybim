@@ -282,7 +282,20 @@ function writeForTarget(input: ExportTargetInput, reportOnly = false) {
     skipped: skippedKinds(result.report.skipped),
     summary: `${summary}${fourD ? `; ${fourD.summary}` : ""}${warnings.length > 0 ? `; ${warnings.length} things to look at` : ""}`,
     warnings,
-    counts: { ...c, ...(ws ? { workSchedules: ws.workSchedules, tasks: ws.tasks, milestones: ws.milestones, taskSequences: ws.sequences, taskAssignments: ws.assignments } : {}) },
+    counts: {
+      ...c,
+      ...(ws
+        ? {
+            workSchedules: ws.workSchedules,
+            tasks: ws.tasks,
+            milestones: ws.milestones,
+            ...(ws.nestedTasks > 0 ? { nestedTasks: ws.nestedTasks } : {}),
+            ...(ws.baselineTasks > 0 ? { baselineTasks: ws.baselineTasks } : {}),
+            taskSequences: ws.sequences,
+            taskAssignments: ws.assignments,
+          }
+        : {}),
+    },
   };
 }
 
@@ -347,12 +360,18 @@ function exportApproximations(report: IfcExportReport<string>): ExportApproximat
   return report.approximated.map((a) => ({ elementId: a.elementId, entity: a.ifcClass, kind: a.kind, why: a.why }));
 }
 
-/** The work schedule in a sentence, and each stage or link it could not write in full as a thing to look at. */
+/** The work schedule(s) in a sentence, and each stage or link they could not write in full as a thing to look at. */
 function workScheduleWords(ws: IfcWorkScheduleReport): { readonly summary: string; readonly warnings: readonly string[] } {
   const n = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
+  const detail = [
+    n(ws.milestones, "milestone"),
+    ...(ws.nestedTasks > 0 ? [n(ws.nestedTasks, "nested segment task")] : []),
+    ...(ws.baselineTasks > 0 ? [n(ws.baselineTasks, "baseline task")] : []),
+  ].join(", ");
+  const head = ws.workSchedules > 1 ? `${ws.workSchedules} work schedules (planned and baseline)` : "a work schedule";
   const summary = ws.workSchedules === 0
     ? "no construction stages to write as a work schedule"
-    : `a work schedule of ${n(ws.tasks, "task")} (${n(ws.milestones, "milestone")}), ${n(ws.sequences, "link")} and ${n(ws.assignments, "assigned product")}`;
+    : `${head} of ${n(ws.tasks, "task")} (${detail}), ${n(ws.sequences, "link")} and ${n(ws.assignments, "assigned product")}`;
   const warnings = [
     ...ws.undated.map((t) => `${t.stageId}: construction stage "${t.name}" is written as a task with no task time because ${t.why}. Give it planned dates, then export again.`),
     ...ws.linksLeftOut.map((l) => `${l.stageId}: its link to "${l.predecessorId}" is left out of the work schedule because ${l.why}.`),

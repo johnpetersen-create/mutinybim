@@ -3,6 +3,7 @@ import { isNecEdition, necCite, type NecEdition, CONDUCTOR_SIZES, parseConductor
 import { wirewayExample, wirewayFill, wirewayReference } from "./wireway-fill";
 import { boxFillInput, boxFillOutput } from "./box-fill";
 import { BOX_FILL_REFERENCES } from "./box-fill-references";
+import { CONDUCTOR_AMPACITY_REFERENCES, EGC_REFERENCES, VOLTAGE_DROP_REFERENCES } from "./nec-references";
 import { demandInput, demandLoad } from "./demand";
 import { conductorAmpacity, conduitFill, conduitLabel, effectiveImpedance, equipmentGround, meetsVoltageDropTarget, voltageDrop } from "./nec";
 import { motorCircuit, motorCircuitInput } from "./motor";
@@ -90,6 +91,7 @@ export const conductorAmpacityCalc = defineCalc({
   needsModel: false,
   input: ampacityInput,
   example: { size: "1", material: "copper", insulation_temp_c: 90, terminal_temp_c: 75, ambient_c: 40, current_carrying_conductors: 6 },
+  references: CONDUCTOR_AMPACITY_REFERENCES,
   run: (input, ctx) => {
     const n = nec(ctx);
     const a = conductorAmpacity(n, { size: input.size, material: input.material, insulationTempC: input.insulation_temp_c, terminalTempC: input.terminal_temp_c, ambientC: input.ambient_c, currentCarrying: input.current_carrying_conductors });
@@ -130,6 +132,7 @@ export const voltageDropCalc = defineCalc({
   needsModel: false,
   input: vdInput,
   example: { size: "10", material: "copper", conduit: "emt", system: "1ph_2w", voltage_v: 277, load_a: 16, length_ft: 300 },
+  references: VOLTAGE_DROP_REFERENCES,
   run: (input, ctx) => {
     const n = nec(ctx);
     const pf = input.power_factor ?? ctx.criteria.electrical.powerFactor;
@@ -174,6 +177,7 @@ export const egcCalc = defineCalc({
   needsModel: false,
   input: egcInput,
   example: { ocpd_a: 20, material: "copper", minimum_phase_size: "12", phase_size: "8" },
+  references: EGC_REFERENCES,
   run: (input, ctx) => {
     const n = nec(ctx);
     const min = input.minimum_phase_size ?? input.phase_size ?? "2000";

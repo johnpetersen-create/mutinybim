@@ -158,6 +158,25 @@ export function disciplineOnDrawings(id: string, set?: PackSet): string {
   return disciplineLabel(id, set).replace(/(ect|uct)ure$/, "$1ural");
 }
 
+/** A drawing may name the discipline, its group, or a subject it publishes.
+ * Preserve class names on older models that lack an add-on's display rows. */
+export function isDrawingSubject(subject: string, set: PackSet = activePackSet()): boolean {
+  const key = (s: string) => s.trim().replace(/\s+/g, " ").toLowerCase();
+  const subjects = set.memo("kernel.discipline#drawingSubjects", () => {
+    const names = new Set(CLASS_DISCIPLINES.map((id) => key(disciplineOnDrawings(id, set))));
+    for (const row of listDisciplines(set)) {
+      names.add(key(row.label));
+      names.add(key(disciplineOnDrawings(row.id, set)));
+      if (row.group) names.add(key(row.group.label));
+      if (Array.isArray(row.drawingSubjects)) {
+        for (const name of row.drawingSubjects) if (typeof name === "string" && name.trim()) names.add(key(name));
+      }
+    }
+    return names;
+  });
+  return subjects.has(key(subject));
+}
+
 /** The disciplines a stored id is part of, nearest first (`fire_alarm` → [`fire_protection`]). Empty for an unknown id. */
 export function disciplineAncestors(id: string, set?: PackSet): readonly string[] {
   return table(set).ancestors.get(id) ?? [];
