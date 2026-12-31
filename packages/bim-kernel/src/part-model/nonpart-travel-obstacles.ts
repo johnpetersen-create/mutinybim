@@ -8,7 +8,8 @@ import { kindRowOf } from "../kinds/rows";
 import type { KindSolidShape } from "../registry/kind-row-faces";
 import { activeClassRegistry } from "../registry";
 import { fittingBody, fittingMesh } from "../routing/fittings/geometry";
-import { levelElevationOf } from "../routing/levels-across";
+import { samePoint } from "../routing/geometry";
+import { levelElevationOf, portInfoIn } from "../routing/levels-across";
 import { sizeWidth, sizeHeight } from "../routing/rules";
 import { AIR_RUN_DOMAIN, runSizeSchema, type RunFitting } from "../routing/types";
 import { elementValues } from "../store";
@@ -55,7 +56,15 @@ function planEnvelope(el: BimElement, elements: ModelState["elements"]): { point
 function shapelessReach(el: RunFitting, elements: ModelState["elements"]): number {
   if (!((el.insulation?.thicknessMm ?? 0) >= 0) || !el.ports.every(p => runSizeSchema.safeParse(p.size).success)) return NaN;
   if (el.fittingType === "transition") return 1;
-  if (!el.ports.every(p => p.link && elements[p.link.elementId]?.kind === "run_segment")) return 10;
+  // A stale or one-way link leaves a loose leg. Compare both endpoints in
+  // the fitting's level frame, using the routing layer's port resolution.
+  if (!el.ports.every(p => {
+    if (!p.link) return false;
+    const run = elements[p.link.elementId];
+    if (run?.kind !== "run_segment" || run.domain !== el.domain || ("deleted" in run && run.deleted)) return false;
+    const end = portInfoIn(elements, p.link, el.levelId);
+    return end?.link?.elementId === el.id && end.link.port === p.id && samePoint(end.position, p.position, 0.001);
+  })) return 10;
   return el.domain === AIR_RUN_DOMAIN ? 1 : 3;
 }
 

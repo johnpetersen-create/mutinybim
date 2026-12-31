@@ -84,16 +84,27 @@ describe.each<[string, (p: ImportProduct) => ImportProduct]>([
       const position = { x: door.position.x, y: door.position.y - mm, z: door.offsetMm + 1000 };
       const ports = elbow.ports.map(({ link, ...port }) => ({
         ...port, position, size,
-        ...(link && links !== "nothing" ? { link: links === "runs" ? link : { ...link, elementId: asElementId(links) } } : {}),
+        ...(link && links !== "nothing" ? { link: ["runs", "stale", "moved"].includes(links) ? link : { ...link, elementId: asElementId(links) } } : {}),
       }));
       const near: RunFitting = { ...elbow, id: asElementId("near-elbow"), levelId: door.levelId, position, ports, ...more };
-      return partTravelContact({ ...model, elements: { ...rest, [near.id]: near } }, door, sweep, 1).kind;
+      const elements: Record<string, BimElement> = { ...rest, [near.id]: near };
+      if (links === "runs" || links === "moved") for (const port of ports) {
+        const ref = port.link;
+        const run = ref && elements[ref.elementId];
+        if (!ref || run?.kind !== "run_segment") throw Error("Expected a connected run");
+        const joint = links === "runs" ? position : { ...position, y: position.y - 500 };
+        const away = { ...joint, y: joint.y - 1000 };
+        elements[run.id] = { ...run, levelId: near.levelId, domain: near.domain, size,
+          start: ref.port === "start" ? joint : away, end: ref.port === "end" ? joint : away,
+          links: { [ref.port]: { elementId: near.id, port: port.id } } };
+      }
+      return partTravelContact({ ...model, elements }, door, sweep, 1).kind;
     };
     const edge = (mm: number, ...how: [RunSize, string, Partial<RunFitting>?]) => [at(mm - 10, ...how), at(mm + 10, ...how)];
     const HERE = ["not-checked", "clear"];
     expect(edge(80 + 400, round(400), "runs")).toEqual(HERE);
     // Its bend radius isn't known, so a loose end counts as far away as the widest usual bend. One joined to a run that has gone, or to a part, has no leg there either.
-    for (const links of ["nothing", "gone", door.id]) expect(edge(80 + 4_000, round(400), links)).toEqual(HERE);
+    for (const links of ["nothing", "gone", "stale", "moved", door.id]) expect(edge(80 + 4_000, round(400), links)).toEqual(HERE);
     expect(edge(80 + 2_000, pipe(200), "nothing", { domain: "pipe" })).toEqual(HERE);
     expect(edge(80 + 2_000, conduit(200), "nothing", { domain: "conduit" })).toEqual(HERE);
     // Joined, the inside of a wide bend is all its runs leave.
