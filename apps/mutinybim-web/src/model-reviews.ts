@@ -183,7 +183,7 @@ export interface ReviewDetail {
   readonly comparison?: PublishedComparison;
   readonly detailKey: string;
   readonly revision: number;
-  readonly sheet: { readonly name: string; readonly width: number; readonly height: number };
+  readonly sheet: { readonly name: string; readonly referenceSheetId?: string; readonly width: number; readonly height: number };
   readonly markups: readonly {
     readonly shape: "line" | "rect";
     readonly x1: number; readonly y1: number; readonly x2: number; readonly y2: number;
@@ -206,7 +206,9 @@ export function parseReviewDetail(value: unknown, expected: Pick<ReviewDetail, "
   const width = grid(value.sheet.width, 1000, 1);
   const height = grid(value.sheet.height, 1000, 1);
   const markups = parseMarks(value.markups, width, height, false);
-  return { detailKey: value.detailKey, revision: value.revision, sheet: { name: text(value.sheet.name, 160), width, height }, markups,
+  // A reference names a sheet on the connected model only. Never accept a host image or URL.
+  const reference = "referenceSheetId" in value.sheet ? { referenceSheetId: opaque(value.sheet.referenceSheetId) } : {};
+  return { detailKey: value.detailKey, revision: value.revision, sheet: { name: text(value.sheet.name, 160), width, height, ...reference }, markups,
     ...("comparison" in value && value.comparison !== undefined ? { comparison: parseReviewComparison(value.comparison) } : {}) };
 }
 

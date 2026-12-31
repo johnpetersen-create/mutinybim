@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { Command, ModelState } from "@permitzip/bim-kernel";
-import { schematicProForma, type ProFormaInput, type ProFormaReport } from "@permitzip/bim-pack-development";
+import { developmentCashFlow, schematicProForma, type CashFlowReport, type ProFormaInput, type ProFormaReport } from "@permitzip/bim-pack-development";
+import { formatMoney, money } from "@permitzip/bim-units";
 
 /**
  * G-908: a schematic development pro forma worked from a massing in the model.
@@ -10,7 +11,8 @@ import { schematicProForma, type ProFormaInput, type ProFormaReport } from "@per
  * there before the job, so its floor earns rent and adds no hard cost. The sheet's figures are
  * `schematicProForma` (the script kit's `cost.proForma`) over those floors, with
  * PLACEHOLDER assumptions that live here, never in the model: the floors carry
- * only their use, building and stall count.
+ * only their use, building and stall count. One line gives what the existing
+ * building earns while the others are built (`cost.cashFlow`).
  */
 const FT = 304.8;
 export const PRO_FORMA_GROUP = "group-g908-pro-forma";
@@ -110,6 +112,18 @@ export function showcaseProForma(model: ModelState): ProFormaReport {
   return schematicProForma(model, SHOWCASE_PRO_FORMA_ASSUMPTIONS);
 }
 
+/** The same assumptions by month: stage 1 is built in 2027 and stage 2 in 2028. PLACEHOLDER dates, kept here too. */
+export function showcaseCashFlow(model: ModelState): CashFlowReport {
+  const { columns: _columns, ...assumptions } = SHOWCASE_PRO_FORMA_ASSUMPTIONS;
+  return developmentCashFlow(model, {
+    ...assumptions,
+    timing: {
+      landMonth: "2027-01", leaseUpMonths: 6, holdMonthsAfterBuild: 18, sellingCostShare: 0.02,
+      stageDates: { [PRO_FORMA_STAGES[0]]: { start: "2027-01-01", finish: "2027-12-31" }, [PRO_FORMA_STAGES[1]]: { start: "2028-01-01", finish: "2028-12-31" } },
+    },
+  });
+}
+
 /** The sheet: the massing plan and the pro forma worked from it. */
 export function showcaseProFormaSheet(model: ModelState): readonly Command[] {
   const r = showcaseProForma(model);
@@ -118,6 +132,9 @@ export function showcaseProFormaSheet(model: ModelState): readonly Command[] {
   const counts = r.sources.filter((s) => s.quantity === "units" || s.quantity === "stalls");
   const pct = (x: number) => `${(x * 100).toFixed(1)}%`;
   const a = r.assumptions;
+  const cash = showcaseCashFlow(model);
+  const building = cash.months.filter((m) => cash.buildEndMonth !== null && m.month <= cash.buildEndMonth);
+  const keptIncome = money(building.reduce((sum, m) => sum + m.operatingIncome.minor, 0), cash.currency);
   return [
     { type: "create_sheet", sheetId: SHEET, number: "G-908", name: "SCHEMATIC DEVELOPMENT PRO FORMA", discipline: "general", group: "General", sortOrder: 908 },
     { type: "place_viewport", viewportId: "vp-g908-pro-forma-massing", sheetId: SHEET, viewId: VIEW, center: { x: 385, y: 140 } },
@@ -130,7 +147,8 @@ export function showcaseProFormaSheet(model: ModelState): readonly Command[] {
         p(`Worked live from the massing at model revision ${r.basis.revision} with cost.proForma: GSF from each floor's use tag; units and stalls from the model where drawn, else the assumptions. Rents, costs, cap rate and land are the reader's own and are never saved in the model. Not for underwriting.`),
         p(`Assumptions: cap rate ${pct(a.capRate)} · vacancy ${pct(a.vacancy)} (parking 10.0%) · opex 35.0% of EGI · soft cost ${pct(a.softCostShare)} of hard · land $2.5M spread by GSF · target profit ${a.targetProfit ? `${pct(a.targetProfit.share)} on ${a.targetProfit.of}` : "none"}`),
         p(`Sources: ${counts.map((s) => `${label(s.column)} ${s.quantity} ${s.count} from ${s.source === "model" ? "the model" : "the assumptions"}`).join(" · ")}`),
-        ...r.warnings.map((w) => p(`WARNING: ${w.message}`)),
+        p(`By month (cost.cashFlow), built ${cash.buildStartMonth} to ${cash.buildEndMonth}: the existing building brings in ${formatMoney(keptIncome)} of net operating income over those ${building.length} months.`),
+        ...[...r.warnings, ...cash.warnings.filter((w) => w.code === "existing_income")].map((w) => p(`WARNING: ${w.message}`)),
       ],
     },
   ];

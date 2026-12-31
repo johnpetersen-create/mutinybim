@@ -1,4 +1,4 @@
-import type { Command, RunSegment } from "@permitzip/bim-kernel";
+import { pipeSlopeMatches, type Command, type RunSegment } from "@permitzip/bim-kernel";
 import { ScriptRunError } from "./context";
 
 /** One level piece of a run to grade, with its downstream end when the plan decides it. */
@@ -36,10 +36,12 @@ export function slopeOrder(segments: readonly string[], read: Read, toward: "sta
   return keep === "downstream" ? order : [...order].reverse();
 }
 
-/** The `set_slope` for one step against the piece as it stands now, or null when it already has the slope. */
-export function slopeCommand(seg: RunSegment, step: SlopeStep, inPerFt: number, keep: "downstream" | "upstream"): Extract<Command, { type: "set_slope" }> | null {
-  const run = plan(seg.start, seg.end);
-  const fall = step.toward === "end" ? seg.start.z - seg.end.z : step.toward === "start" ? seg.end.z - seg.start.z : Math.abs(seg.start.z - seg.end.z);
-  if (Math.abs((fall / run) * 12 - inPerFt) < 1e-3) return null;
+/**
+ * The `set_slope` for one step against the piece as it stands now, or null when it already falls that much that way.
+ * `downstream` is the piece's low end where the step doesn't say (`pipeSlopeDownstream`); null leaves it to the kernel to ask.
+ */
+export function slopeCommand(seg: RunSegment, step: SlopeStep, inPerFt: number, keep: "downstream" | "upstream", downstream: "start" | "end" | null, toleranceMm: number): Extract<Command, { type: "set_slope" }> | null {
+  const low = step.toward ?? downstream;
+  if (low && pipeSlopeMatches(seg, low, inPerFt, toleranceMm)) return null;
   return { type: "set_slope", segmentId: step.id, inPerFt, keep, ...(step.toward ? { flow: step.toward === "end" ? "toward_end" as const : "toward_start" as const } : {}) };
 }

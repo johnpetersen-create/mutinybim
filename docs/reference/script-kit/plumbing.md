@@ -38,6 +38,8 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`plumbing.outfallReport`](#plumbingoutfallreport): Audits every gravity drainage branch reaching one or all sewer outfalls (`plumbing.outfall_audit`): slope, invert clearance (IPC 712.1), per-branch fixture flood-level rim vs. manhole rim, and IPC 715.1 backwater valve protection (excluding vents and cleanout/VTR terminals).
 - [`plumbing.requiredFixtures`](#plumbingrequiredfixtures): Required plumbing fixtures for an occupant load, from a table the person supplies with its source, against the fixtures modelled.
 - [`plumbing.serviceDemand`](#plumbingservicedemand): Water and sewer demand for a utility service-availability letter (`plumbing.service_demand`) from a unit mix (`{ "1BR": 120, "2BR": 80 }`, or the model's unit spaces) and amenities (pool, clubhouse, fitness, retail): total WSFU, peak gpm on a demand curve, average-day gpd, meter and service size, sewer average gpd by bedroom and use, peak factor and peak flow, every rate cited and overridable (the utility's rates govern). `table` places a Utility demand summary on a sheet.
+- [`plumbing.acidNeutralization`](#plumbingacidneutralization): IPC §803.2 / ASPE Vol. 2 / NFPA 45 laboratory acid waste neutralization basin and point-of-use trap calculator (`plumbing.acid_neutralization`).
+- [`plumbing.acidNeutralizationBlock`](#plumbingacidneutralizationblock): Places a live IPC §803.2 laboratory acid waste neutralization calculation sheet block (`plumbing.acid_neutralization`) on a sheet: design basis, hydraulic retention and basin sizing schedule, limestone bed stoichiometry and recharge interval, and POTW effluent pH / vent compliance summary (`PASS`/`FAIL`).
 - [`plumbing.fireHydraulics`](#plumbingfirehydraulics): NFPA 13 (2022) Hazen-Williams fire sprinkler remote branch-line and feed-main hydraulic demand calculator (`plumbing.fire_hydraulics`).
 - [`plumbing.fireHydraulicsBlock`](#plumbingfirehydraulicsblock): Places a live NFPA 13 (2022) fire sprinkler hydraulic demand calculation sheet block (`plumbing.fire_hydraulics`) on a sheet: design basis, remote branch and main segment friction/elevation/velocity schedule, and water supply margin summary (`PASS`/`FAIL`).
 - [`plumbing.connectCombustionVent`](#plumbingconnectcombustionvent): Routes combustion exhaust (flue) and optional combustion-air intake from a gas-fired water heater, boiler, or furnace to a roof or sidewall termination point.
@@ -1232,7 +1234,7 @@ Topics: plumbing, cleanouts, cleanout spacing, drainage, dwv, ipc 708, propose c
 import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "route",
-  reads: { levels: true, kinds: ["service_catalog"] },
+  reads: { levels: true, kinds: ["service_catalog", "mep_system", "run_segment", "run_fitting", "part", "part_type"] },
   parameters: {},
   run(ctx) {
     routes.along(ctx, { level: "L1", domain: "pipe", size: routes.pipe(units.in(4), "pvc"), system: { id: "san-1", kind: "sanitary", name: "Sanitary" }, height: units.ft(-2), slope: { rise: units.in(0.125), per: units.ft(1) }, flow: "with_points", points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(120), y: units.ft(0) }] });
@@ -1717,6 +1719,89 @@ export default defineScript({
       amenities: [{ kind: "pool", persons: 40, fixtures: { HB: 1 } }, { kind: "retail", area: 2400, fixtures: { "WC-FT": 1, LAV: 1 } }],
     });
     ctx.report("Utility demand", { peakGpm: demand.water.peakGpm, meter: demand.water.meter?.size, service: demand.water.service?.size, sewerGpd: demand.sewer.averageGpd, peakSewerGpd: demand.sewer.peakGpd, notes: demand.notes });
+  },
+});
+```
+
+</details>
+
+## plumbing.acidNeutralization
+
+IPC §803.2 / ASPE Vol. 2 / NFPA 45 laboratory acid waste neutralization basin and point-of-use trap calculator (`plumbing.acid_neutralization`). Sizes peak lab waste flow (explicit gpm or fixture counts with simultaneous-use diversity), required hydraulic retention time (15/30/60 min by influent pH), limestone-displaced gross tank volume and standard HDPE basin selection, CaCO3 chip charge weight and 30%-depletion recharge interval, estimated effluent pH vs EPA 40 CFR 403.5(b)(2) discharge limits, acid-resistant vent diameter, and sampling port compliance.
+
+```ts
+acidNeutralization(ctx: ScriptContext, spec: AcidNeutralizationSpec): AcidNeutralizationResult
+```
+
+Topics: acid neutralization, neutralization basin, limestone chip, lab acid waste, corrosive waste, ipc 803.2, effluent ph, hydraulic retention time, calcium carbonate, laboratory waste, aspe special waste, plumbing.acid_neutralization
+
+Search phrases: acid waste neutralization basin sizing, limestone chip neutralization tank, laboratory corrosive waste ipc 803.2
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, calc: ["plumbing.acid_neutralization"] },
+  parameters: {},
+  run(ctx) {
+    const calc = plumbing.acidNeutralization(ctx, {
+      system_mode: "central_basin",
+      lab_sink_count: 16,
+      fume_hood_sink_count: 4,
+      diversity_factor: 0.35,
+      influent_ph: 2.5,
+      target_min_effluent_ph: 5.5,
+      limestone_purity_pct: 95,
+      chip_size_in: 2.0,
+      provided_tank_gal: 500,
+      vent_diameter_in: 2.0,
+    });
+    ctx.report("Acid neutralization", { status: calc.status, designFlowGpm: calc.designFlowGpm, requiredGrossTankGal: calc.requiredGrossTankGal, actualContactTimeMin: calc.actualContactTimeMin, estimatedEffluentPh: calc.estimatedEffluentPh, rechargeIntervalMonths: calc.rechargeIntervalMonths });
+  },
+});
+```
+
+</details>
+
+## plumbing.acidNeutralizationBlock
+
+Places a live IPC §803.2 laboratory acid waste neutralization calculation sheet block (`plumbing.acid_neutralization`) on a sheet: design basis, hydraulic retention and basin sizing schedule, limestone bed stoichiometry and recharge interval, and POTW effluent pH / vent compliance summary (`PASS`/`FAIL`). Validates all inputs through `plumbing.acid_neutralization` before placing.
+
+```ts
+acidNeutralizationBlock(ctx: ScriptContext, spec: AcidNeutralizationBlockSpec): AcidNeutralizationBlockResult
+```
+
+Topics: acid neutralization, acid neutralization calc block, neutralization basin sheet, limestone bed calc block, placeCalcBlock, plumbing.acid_neutralization, lab waste sheet
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["sheet"], calc: ["plumbing.acid_neutralization"] },
+  parameters: {},
+  run(ctx) {
+    const sheet = documents.sheet(ctx, { number: "P-512", name: "LAB ACID WASTE NEUTRALIZATION CALCS" });
+    const placed = plumbing.acidNeutralizationBlock(ctx, {
+      sheet,
+      at: { x: units.mm(25), y: units.mm(25) },
+      mark: "ANT-1 Teaching Chem Lab",
+      inputs: {
+        system_mode: "central_basin",
+        lab_sink_count: 16,
+        fume_hood_sink_count: 4,
+        diversity_factor: 0.35,
+        influent_ph: 2.5,
+        target_min_effluent_ph: 5.5,
+        limestone_purity_pct: 95,
+        provided_tank_gal: 500,
+        vent_diameter_in: 2.0,
+      },
+    });
+    ctx.report("Placed acid neutralization block", { itemId: placed.itemId, status: placed.result.status, effluentPh: placed.result.estimatedEffluentPh });
   },
 });
 ```

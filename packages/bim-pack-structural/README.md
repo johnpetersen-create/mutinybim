@@ -531,8 +531,11 @@ and criteria records.
   `Live incomplete`: part of the live load is unknown, so the total covers only
   the known loads and there is no live value. `Live unavailable` and `Total
   unavailable`: that one couldn't be calculated. `Unavailable`: neither could,
-  or no load was counted. `Modeled` does not mean the loads are complete: deck
-  self-weight is never counted.
+  or no load was counted. `Modeled` does not mean the loads are complete:
+  one-way deck self-weight and superimposed dead load count where stated
+  (`struct.metal_deck` warns when either is left unstated; unstated dead weights
+  on other one-way decks are omitted without warning), and foundation weights are
+  omitted.
 - A beam end bears on a column whose top, with its offsets, comes up to the
   beam's underside or within 50 mm below it, or a column that runs on past it.
   Only a beam that states no depth is given more: 600 mm below its height.
@@ -570,7 +573,8 @@ and criteria records.
   plate, ends the path. Each must also be one structure with the beam and the
   members between: no two different `struct.separation_group` names, and phases
   that stand at the same time. The load path and the bearing checks share this
-  test. It stops at the first column: what that column stands on isn't tested.
+  test, and columns carry their compatible loads down to footings, pedestals,
+  lower columns or transfer beams.
 - The column's base also has to be at least 100 mm
   below the beam end's height (exactly 100 mm counts), so a post standing on the
   beam doesn't carry it. The 100 mm is a modelling guard, not a code requirement,
@@ -578,14 +582,20 @@ and criteria records.
   is not a bearing: the end is reported in `unsupportedBeamEnds` and no load
   passes down.
 - One-way rectangular decks; beams square to the span; simple spans only.
-- Footing and deck self-weight are not counted.
-- A post standing on a beam: the load path carries none of its load into the
-  beam. `struct.column_on_beam` warns and names the beam when the post's
-  centre is on it in plan (within 50 mm, never past the post's edge) and its
-  base is at the beam's top: up to `struct.bearing_length`'s seat gap above
-  (1 in by default), up to the clash tolerance below (1/2 in by default). The
-  warning is about position, not strength. A post on a slab over a beam, or
-  set deeper into one, still gets the `struct.footing_unsupported` error.
+- Footing and pedestal self-weight are not counted; one-way deck self-weight and
+  superimposed dead load are counted where stated on the deck or its type
+  (`struct.metal_deck` warns when either is left unstated).
+- A post standing on a beam: when a column's base meets a single measured beam's
+  top face (centre within 50 mm and never past the post's edge, outlines
+  overlapping in plan, base within 1 in. above or 1/2 in. below the beam top),
+  the gravity load path transfers the post's counted loads into that beam as
+  point loads at its plan station before solving the beam. When multiple beams
+  with resolved dimensions cross under the post, transfer is withheld and
+  reported in `problems` (an unmeasured crossing beam without stated dimensions
+  is noted and ignored in favour of a measured carrier). `struct.column_on_beam`
+  still warns and names the beam(s): the warning is about position and transfer
+  review, not strength. A post on a slab over a beam, or set deeper into one,
+  still gets the `struct.footing_unsupported` error.
 - `struct.prestressed_member`: gross (uncracked) sections; a lump-sum
   long-term loss with elastic shortening computed; one depression point at
   midspan or straight strands; normalweight concrete; no Vci / Vcw, stirrup

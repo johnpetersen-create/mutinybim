@@ -675,3 +675,114 @@ describe("a floor that was there before the job", () => {
     expect(report.warnings.filter((w) => w.code === "existing").map((w) => w.ids)).toEqual([["res-old"]]);
   });
 });
+
+describe("income from what was there before the job", () => {
+  /** An existing and a new office floor of 10,000 SF each. The new one is built over 2027 and 2028. */
+  function halfExisting({ build = true }: { build?: boolean } = {}): ModelState {
+    let m: ModelState = { modelId: "cf-existing", revision: 0 as Revision, elements: {}, connections: [], settings: DEFAULT_SETTINGS };
+    const run = (c: Record<string, unknown>) => {
+      const r = withUpgradePolicy(() => true, () => executeCommand(m, c as unknown as Command));
+      if (!r.ok) throw new Error(r.error.message);
+      m = r.model;
+    };
+    run({ type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 });
+    const floor = (elementId: string, x: number) =>
+      run({ type: "create_element", elementId, kind: "slab", levelId: "L1", placement: { kind: "area", outline: rect(x, 0, x + 100, 100) }, size: { thicknessMm: 250 }, values: { "struct.occupancy": "office" } });
+    floor("old", 0);
+    run({ type: "set_element_phases", ids: ["old"], phaseCreated: "phase-existing" });
+    if (build) {
+      floor("new", 200);
+      run({ type: "add_construction_stage", stageId: "st", name: "Build", order: 1, plannedStart: "2027-01-01", plannedFinish: "2028-12-31" });
+      run({ type: "set_construction_stage", stageId: "st", elementIds: ["new"] });
+    }
+    return m;
+  }
+
+  /** $30/SF a year on 10,000 SF is $300,000 a floor, $25,000 a month. The new floor costs $2,000,000. */
+  const input = (timing: Partial<CashFlowInput["timing"]> = {}, more: Partial<CashFlowInput> = {}): CashFlowInput => ({
+    currency: "USD", capRate: 0.06, vacancy: 0, opex: { shareOfIncome: 0 }, softCostShare: 0,
+    uses: { office: { hardCost: { amount: usd(200), per: "ft2" }, rent: { amount: usd(30), per: "ft2", period: "year" } } },
+    timing: { leaseUpMonths: 12, holdMonthsAfterBuild: 12, sellingCostShare: 0, ...timing },
+    ...more,
+  });
+  const income = (r: ReturnType<typeof developmentCashFlow>) => r.months.map((m) => m.operatingIncome.minor / 100);
+  const warned = (r: ReturnType<typeof developmentCashFlow>) => r.warnings.filter((w) => w.code === "existing_income").map((w) => w.message);
+
+  it("counts it through the build, leases up only the new floor, and says so with the amount", () => {
+    const r = developmentCashFlow(halfExisting(), input());
+    expect(r.proForma.total.existing.noi).toEqual(usd(300_000));
+    // 24 build months at $25,000, then $25,000 plus the new floor's $25,000 over 12 months of lease-up.
+    expect(income(r).slice(0, 24)).toEqual(Array(24).fill(25_000));
+    expect(income(r)[24]).toBeCloseTo(25_000 + 25_000 / 12, 2);
+    expect(income(r)[35]).toBe(50_000);
+    // $600,000 in the build, then 12 × $25,000 + $25,000 × (1 + … + 12) / 12.
+    expect(r.summary.totalIncome.minor / 100).toBeCloseTo(600_000 + 300_000 + 162_500, 0);
+    expect(r.assumptions.existingIncomeShare).toBe(1);
+    expect(warned(r)).toEqual([expect.stringMatching(/^No timing\.existingIncomeShare given.* let from 2027-01, through construction: \$25,000\.00 a month/)]);
+  });
+
+  it("takes the share that stays let, and leases up the rest with the new floors", () => {
+    const empty = developmentCashFlow(halfExisting(), input({ existingIncomeShare: 0 }));
+    // Both floors lease up together: $50,000 × 6.5.
+    expect(income(empty).slice(0, 24)).toEqual(Array(24).fill(0));
+    expect(empty.summary.totalIncome.minor / 100).toBeCloseTo(325_000, 0);
+    const some = developmentCashFlow(halfExisting(), input({ existingIncomeShare: 0.4 }));
+    expect(income(some).slice(0, 24)).toEqual(Array(24).fill(10_000));
+    expect(income(some)[24]).toBeCloseTo(10_000 + 40_000 / 12, 2);
+    expect(income(some)[35]).toBe(50_000);
+    // A share that was given is an answer, not something to warn about.
+    expect([empty, some].map((r) => [r.assumptions.existingIncomeShare, warned(r)])).toEqual([[0, []], [0.4, []]]);
+    // Rent during the build raises the return and lowers the cash needed.
+    const full = developmentCashFlow(halfExisting(), input());
+    expect(full.summary.annualIrr!).toBeGreaterThan(some.summary.annualIrr!);
+    expect(some.summary.annualIrr!).toBeGreaterThan(empty.summary.annualIrr!);
+    expect([full, empty].map((r) => r.summary.peakCashNeeded!.minor / 100)).toEqual([1_400_000, 2_000_000]);
+  });
+
+  it("starts with the land, before or during the build", () => {
+    const early = developmentCashFlow(halfExisting(), input({ landMonth: "2026-10" }, { land: usd(1_000_000) }));
+    expect([early.months[0]!.month, income(early).slice(0, 27)]).toEqual(["2026-10", Array(27).fill(25_000)]);
+    const late = developmentCashFlow(halfExisting(), input({ landMonth: "2027-03" }, { land: usd(1_000_000) }));
+    expect(income(late).slice(0, 4)).toEqual([0, 0, 25_000, 25_000]);
+    expect(warned(late)[0]).toContain("from 2027-03");
+    // Paid for after the build: nothing was assumed about the build, so there is nothing to say.
+    const after = developmentCashFlow(halfExisting(), input({ landMonth: "2029-02" }, { land: usd(1_000_000) }));
+    expect([income(after).slice(0, 24), warned(after)]).toEqual([Array(24).fill(0), []]);
+    // January is after construction, but the existing floor is acquired in February.
+    expect(income(after)[24]).toBeCloseTo(25_000 / 12, 2);
+    expect(income(after)[25]).toBeCloseTo(25_000 + 2 * 25_000 / 12, 2);
+    const instant = developmentCashFlow(halfExisting(), input({ landMonth: "2029-02", leaseUpMonths: 0, existingIncomeShare: 0.4 }));
+    expect(income(instant).slice(24, 26)).toEqual([25_000, 50_000]);
+  });
+
+  it("earns from the purchase to the sale when nothing is built", () => {
+    const r = developmentCashFlow(halfExisting({ build: false }), input({ landMonth: "2027-01", saleMonth: "2028-12", holdMonthsAfterBuild: undefined }, { land: usd(4_000_000) }));
+    expect(income(r)).toEqual(Array(24).fill(25_000));
+    expect(warned(r)).toEqual([expect.stringContaining("from 2027-01: $25,000.00 a month")]);
+  });
+
+  it("repays the loan with it once the loan is drawn, and nets each month in the levered multiple", () => {
+    const r = developmentCashFlow(halfExisting(), input({}, { loan: { maxLtc: 0.6, annualInterestRate: 0.08 } }));
+    const loan = r.loan!;
+    // Equity pays the first $800,000 of cost, and the rent of those months goes back to it.
+    expect(r.months[0]!.loan).toMatchObject({ draw: usd(0), equityOut: usd(25_000), repayment: usd(0) });
+    const drawn = r.months.filter((m) => m.loan!.draw.minor > 0 && m.loan!.equityIn.minor === 0);
+    expect(drawn.length).toBeGreaterThan(0);
+    expect(drawn.every((m) => m.loan!.repayment.minor === usd(25_000).minor)).toBe(true);
+    expect(loan.totalEquityIn.minor + loan.totalDrawn.minor).toBe(r.summary.totalCost.minor);
+    expect(loan.totalRepayments.minor).toBe(loan.totalDrawn.minor + loan.totalInterest.minor);
+    expect(loan.leveredProfit!.minor).toBe(r.summary.totalProfit.minor - loan.totalInterest.minor);
+    const empty = developmentCashFlow(halfExisting(), input({ existingIncomeShare: 0 }, { loan: { maxLtc: 0.6, annualInterestRate: 0.08 } }));
+    expect(loan.totalInterest.minor).toBeLessThan(empty.loan!.totalInterest.minor);
+    // A loan too small to draw a cent leaves equity with the project's own cash flow, so the same multiple.
+    const none = developmentCashFlow(halfExisting(), input({}, { loan: { maxLtc: 1e-12, annualInterestRate: 0 } }));
+    expect(none.loan!.totalDrawn.minor).toBe(0);
+    expect(none.loan!.leveredEquityMultiple).toBe(none.summary.equityMultiple);
+  });
+
+  it("changes nothing when the job builds everything, and refuses a share that isn't one", () => {
+    const r = developmentCashFlow(makeSingleStageModel("2027-01-01", "2027-12-31"), WORKED_4441);
+    expect([r.proForma.total.existing.noi, warned(r), r.summary.totalIncome]).toEqual([usd(0), [], usd(775_000)]);
+    expect(() => developmentCashFlow(halfExisting(), input({ existingIncomeShare: 1.5 }))).toThrow(/timing\.existingIncomeShare is a share from 0 to 1/);
+  });
+});

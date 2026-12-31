@@ -44,6 +44,7 @@ export { onTimedWork, timedSteps, timedWork, type WorkPiece } from "./work-clock
 export * from "./validate-state";
 export * from "./solver";
 export * from "./commands";
+export { starterModel } from "./starter-model";
 export * from "./parts";
 export * from "./straight-slider";
 export * from "./saved-operations";

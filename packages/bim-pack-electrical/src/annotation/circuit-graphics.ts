@@ -3,6 +3,7 @@ import { isPlanSwitchLoad } from "../controls/plan-switch-load";
 import { electricalLinkDesign, linkConstruction } from "../catalog/feeder-types";
 import { readBranchWireSettings, DEFAULT_BRANCH_WIRE_SETTINGS } from "../circuiting/wire-settings";
 import {
+  livePartType,
   drawingCaps,
   estimateTextWidthMm,
   peerReads,
@@ -595,8 +596,8 @@ function trimPolylineEnds(pts: readonly Vec2[], startOutline: readonly Outline[]
 
 /** The connector's plan position, the symbol's connection point (the insertion point when the part has none). */
 export function connectionPoint(model: ModelState, part: PartInstance, connector: string): Vec2 {
-  const type = model.elements[part.typeId];
-  if (type?.kind !== "part_type") return part.position;
+  const type = livePartType(model.elements, part);
+  if (!type) return part.position;
   const c = resolveConnectors(type.definition, part.values).find((x) => x.id === connector);
   return c ? partToWorld(part, { x: c.position[0], y: c.position[1] }) : part.position;
 }
@@ -1307,9 +1308,9 @@ function wireAnchorPoint(model: ModelState, base: Vec2, part: PartInstance, outl
   if (circleCount > 0 && allOutside) {
     return { x: sx / circleCount, y: sy / circleCount };
   }
-  const type = model.elements[part.typeId];
+  const type = livePartType(model.elements, part);
   if (bounds && (part.host?.kind === "wall_face" || part.host?.kind === "linked_wall_face" ||
-      (type?.kind === "part_type" && isWallFaceMountable(type.definition)))) {
+      (type && isWallFaceMountable(type.definition)))) {
     const cx = (bounds.min.x + bounds.max.x) * 0.5;
     const cy = (bounds.min.y + bounds.max.y) * 0.5;
     if (
@@ -1332,8 +1333,8 @@ function nodeOf(model: ModelState, part: PartInstance, connector: string, scale:
 }
 
 export function isLocalDisconnectPart(model: Pick<ModelState, "elements">, part: PartInstance): boolean {
-  const type = model.elements[part.typeId];
-  return type?.kind === "part_type" && distributionKindOf(type, part) === "disconnect";
+  const type = livePartType(model.elements, part);
+  return type !== undefined && distributionKindOf(type, part) === "disconnect";
 }
 
 /** Find the upstream feeder/branch link feeding a local disconnect switch so plan wiring runs `equipment -> disconnect -> home run (upstream panel circuit)`. */
@@ -1382,8 +1383,8 @@ function linkGraphic(model: ModelState, view: ViewElement, link: ServiceLink, sh
     for (const m of link.members) {
       const part = shown.get(m.elementId);
       if (!part || !legOf(part)) continue;
-      const type = model.elements[part.typeId];
-      if (type?.kind === "part_type" && isLightingController(part, type) && isWallFaceMountable(type.definition)) stations.set(part.id, legOf(part));
+      const type = livePartType(model.elements, part);
+      if (type && isLightingController(part, type) && isWallFaceMountable(type.definition)) stations.set(part.id, legOf(part));
     }
   }
   const legs = new Set(stations.values());
@@ -1393,9 +1394,9 @@ function linkGraphic(model: ModelState, view: ViewElement, link: ServiceLink, sh
   for (const m of link.members) {
     const part = shown.get(m.elementId);
     if (!part) continue;
-    const type = model.elements[part.typeId];
-    const leg = legs.size && type?.kind === "part_type" ? switchedLegOf(part, type) : "";
-    if (legs.has(leg) && type?.kind === "part_type" && type.definition.category === "lighting_fixture" &&
+    const type = livePartType(model.elements, part);
+    const leg = legs.size && type ? switchedLegOf(part, type) : "";
+    if (legs.has(leg) && type && type.definition.category === "lighting_fixture" &&
         m.connector !== "unswitched") {
       switched.add(leg);
       // Honor a manually placed arrow without reintroducing solid spans to that fixture.
@@ -1418,9 +1419,7 @@ function linkGraphic(model: ModelState, view: ViewElement, link: ServiceLink, sh
   if (localDisconnect) {
     const shownDisc = shown.get(localDisconnect.id);
     if (shownDisc && !nodes.some((n) => n.id === shownDisc.id)) {
-      const discConn = model.elements[shownDisc.typeId]?.kind === "part_type"
-        ? (model.elements[shownDisc.typeId] as { definition: { connectors: readonly { id: string }[] } }).definition.connectors[0]?.id ?? "line"
-        : "line";
+      const discConn = livePartType(model.elements, shownDisc)?.definition.connectors[0]?.id ?? "line";
       discNode = nodeOf(model, shownDisc, discConn, scale, detail, symbolScale);
       nodes.push(discNode);
     }
@@ -1569,8 +1568,8 @@ function switchLegLabelPoint(model: ModelState, node: Node, scale: number, symbo
 }
 
 function hasSymbolSubscript(model: ModelState, part: PartInstance): boolean {
-  const type = model.elements[part.typeId];
-  if (type?.kind !== "part_type") return false;
+  const type = livePartType(model.elements, part);
+  if (!type) return false;
   return type.definition.symbol.some((p) => p.kind === "text" && p.uprightOffset !== undefined);
 }
 
@@ -1636,8 +1635,8 @@ function switchLegs(model: ModelState, shown: ReadonlyMap<string, PartInstance>,
   const controllersByLeg = new Map<string, PartInstance[]>();
   const loadsByLeg = new Map<string, PartInstance[]>();
   for (const part of shown.values()) {
-    const type = model.elements[part.typeId];
-    if (type?.kind !== "part_type") continue;
+    const type = livePartType(model.elements, part);
+    if (!type) continue;
     const leg = switchedLegOf(part, type);
     if (!leg) continue;
     if (isLightingController(part, type)) {
@@ -1672,8 +1671,8 @@ function switchLegs(model: ModelState, shown: ReadonlyMap<string, PartInstance>,
       if (link?.kind === "service_link") for (const m of link.members) {
         const p = model.elements[m.elementId];
         if (p?.kind !== "part" || shown.has(p.id)) continue;
-        const type = model.elements[p.typeId];
-        if (type?.kind === "part_type") letters.add(switchedLegOf(p, type));
+        const type = livePartType(model.elements, p);
+        if (type) letters.add(switchedLegOf(p, type));
       }
       hiddenLegs.set(branch, letters);
     }
@@ -1828,8 +1827,8 @@ export function deriveCircuitGraphics(model: ModelState, view: ViewElement, show
   const drawn = new DrawnRuns(RUN_CELL_MM * scale, (SQUARE_RUN_OFFSET_MM / 2) * scale);
   if ((settings.style === "orthogonal" || settings.style === "chamfered") && (settings.showCircuits || settings.switchLegs)) {
     for (const part of shown.values()) {
-      const type = model.elements[part.typeId];
-      if (type?.kind !== "part_type" || type.definition.category !== "lighting_fixture") continue;
+      const type = livePartType(model.elements, part);
+      if (type?.definition.category !== "lighting_fixture") continue;
       const { bounds } = symbolOutline(model, part, scale, detail, symbolScale);
       if (bounds) drawn.addFixture(part.id, bounds);
     }

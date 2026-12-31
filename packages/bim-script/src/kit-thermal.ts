@@ -1020,7 +1020,7 @@ export const thermal = {
     });
   },
 
-  /** Prepare a read-only EnergyPlus and OpenFOAM two-way coupling request. Set withTerminals to request balanced supply, return or exhaust in the host case. The host verifies the mesh and needs human approval to run either solver. */
+  /** Prepare a read-only EnergyPlus and OpenFOAM two-way coupling request. Set withTerminals to request balanced supply, return or exhaust in the host case. Review occupied-zone air temperature and velocity sample locations with the operator before approving the mesh and solver run. */
   planRoomExchange(ctx: ScriptContext, spec: RoomExchangeSpec): RoomExchangePlan {
     assertKnownOptions(spec, roomExchangeOptions, "thermal.planRoomExchange");
     const { spaceId, caseId, maxCellM, start, intervals, substeps, withTerminals } = spec;
@@ -1050,6 +1050,7 @@ export const thermal = {
         withTerminals
           ? "Verify terminal IDs, locations, supply temperatures, balanced return and exhaust flows in the trusted case."
           : "Confirm a closed, passive room and uniform sensible gains. Exclude openings, HVAC and moisture.",
+        "Check the occupied-zone grid or seat locations with the operator. Samples report air temperature and velocity only.",
         "Review the host limits and case fingerprint before starting. Keep failed trials out of design results."],
     };
   },

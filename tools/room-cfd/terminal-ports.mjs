@@ -92,6 +92,7 @@ export function operatingPorts(ports, hvac) {
 
 export function portVelocity(p) {
   if (p.flowM3s === 0) return "type fixedValue; value uniform (0 0 0);";
+  if (p.jet) return "type fixedValue; value uniform ("+p.velocityMps.join(" ")+");";
   const type = supply(p) ? "Inlet" : "Outlet";
   return "type flowRate"+type+"Velocity; massFlowRate "+(1.2*p.flowM3s)+
     "; rho"+type+" 1.2; value uniform ("+p.velocityMps.join(" ")+");";

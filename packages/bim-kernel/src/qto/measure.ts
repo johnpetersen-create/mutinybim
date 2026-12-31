@@ -435,6 +435,8 @@ export interface ElementMeasure {
   readonly sizeGroup: string | null;
   /** Records the measure read beyond the element (its type, hosted openings). */
   readonly reads: readonly string[];
+  /** The measures in `values` that rest on a value nobody stated, by key, with what was assumed. Present only when there is one. */
+  readonly assumed?: Readonly<Record<string, string>>;
   /** The rule threw, so `values` is empty because nobody knows them, not because there is nothing to measure. */
   readonly failed?: true;
 }
@@ -495,6 +497,18 @@ function finiteValues(raw: Readonly<Record<string, number>>, rule: MeasureRuleDe
   return out;
 }
 
+/** What the rule assumed for the measures it took. A rule that can't say loses its note, not its quantities. */
+function assumedValues(rule: MeasureRuleDef, el: BimElement, elements: Elements, values: Readonly<Record<string, number>>): Readonly<Record<string, string>> | undefined {
+  if (!rule.assumed) return undefined;
+  try {
+    const kept = Object.entries(rule.assumed(el, elements)).filter(([key]) => values[key] !== undefined);
+    return kept.length > 0 ? Object.freeze(Object.fromEntries(kept)) : undefined;
+  } catch (err) {
+    console.error("[qto] a measure rule's assumed threw; its quantities are kept without a note", { ruleId: rule.id, elementId: el.id, err });
+    return undefined;
+  }
+}
+
 /** An element's measured quantities in the set in force, or null when no rule measures it. Cached per record. */
 export function measureElement(elements: Elements, el: BimElement, set: PackSet = activePackSet()): ElementMeasure | null {
   const hit = cache.get(el);
@@ -513,7 +527,8 @@ export function measureElement(elements: Elements, el: BimElement, set: PackSet 
     } catch (err) {
       console.error("[qto] a measure rule threw; the element reads as unmeasured", { ruleId: rule.id, elementId: el.id, err });
     }
-    measure = { elementId: el.id, rule, values: Object.freeze(values), sizeGroup, reads: Object.freeze(reads), ...(failed ? { failed } : {}) };
+    const assumed = assumedValues(rule, el, elements, values);
+    measure = { elementId: el.id, rule, values: Object.freeze(values), sizeGroup, reads: Object.freeze(reads), ...(assumed ? { assumed } : {}), ...(failed ? { failed } : {}) };
   }
   cache.set(el, { set, measure, readRecords: reads.map((id) => [id, elements[id]] as const) });
   return measure;

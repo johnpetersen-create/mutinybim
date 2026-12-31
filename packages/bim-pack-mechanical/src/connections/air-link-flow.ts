@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { BimElement, ElementId, PartConnector, ServiceLink, UnitSystem } from "@permitzip/bim-kernel";
+import { livePartType, type BimElement, type ElementId, type PartConnector, type ServiceLink, type UnitSystem } from "@permitzip/bim-kernel";
 import { convert, formatQuantity, PROFILE_METRIC_MM, PROFILE_US_FEET_INCHES, qty } from "@permitzip/bim-units";
 
 /** Routed duct, equipment and logical link labels share the model's airflow profile. */
@@ -36,8 +36,7 @@ export function isReturnAirStream(kind: string): boolean {
 
 function connectorsOf(elements: Elements, id: ElementId): readonly PartConnector[] {
   const part = elements[id];
-  const type = part?.kind === "part" ? elements[part.typeId] : undefined;
-  return type?.kind === "part_type" ? type.definition.connectors : [];
+  return part?.kind === "part" ? (livePartType(elements, part)?.definition.connectors ?? []) : [];
 }
 
 const isDuct = (c: PartConnector | undefined): c is PartConnector => c?.domain === "duct";

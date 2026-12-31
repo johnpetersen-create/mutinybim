@@ -245,6 +245,8 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`documents.submittalCoverageSchedule`](#documentssubmittalcoverageschedule): Create a live submittal coverage schedule view (#2303): one row per in-scope placed product type, printing its count, coverage status (SUBMITTED, APPROVED / SUBMITTED, OPEN / NOT SUBMITTED / APPROVED SUBSTITUTION), and current submittals with revisions and review states directly from the live model.
 - [`documents.submittalLineReview`](#documentssubmittallinereview): One supplier submittal's bill lines against the selected parts and types, and each line's catalog variant against its design need (#2346).
 - [`documents.compareSubmittalRevisions`](#documentscomparesubmittalrevisions): Two revisions of one supplier submittal, line by line (#2346). previous and current each give submittalId, lines (as documents.submittalLineReview takes them), an optional cover, optional documents ({ id, label, validFrom, validUntil }, YYYY-MM-DD, both ends inclusive) and optional pages ({ page, digest, documentId, label, role } with sha384 or sha512 content digests).
+- [`documents.specDraft`](#documentsspecdraft): Draft a brand-neutral technical specification from selected model elements and/or part/element types (#2346).
+- [`documents.checkSubstitution`](#documentschecksubstitution): Evaluate a proposed substitute against a brand-neutral specification draft or directly against selected model elements/types (#2346).
 - [`documents.recordDivergence`](#documentsrecorddivergence): Record a divergence between an approved submittal product / cut sheet and the contract design basis.
 - [`documents.coordinationTrace`](#documentscoordinationtrace): Trace every drawing sheet, RFI/question, submittal, divergence, and Storybook determination linked to `elementIds`, and the findings about them (#2261): each with its standing on this copy (`open`, `accepted_known`, `waived`, `deferred_to_stage`, `override`, `earlier_version`, `lapsed`), who decided, when and why, a `retracted` field when the decision was taken back, and the questions and determinations it links to (as `checks.findingLedger` gives them).
 - [`documents.decisionReach`](#documentsdecisionreach): What else one decision touched, read-only (#2261): from a question (by id or number) or a determination, the elements it and the records linked to it point at, every finding whose decision cites it (or that it links to by a typed link to `{ kind: "finding", id }`) with that finding's standing, the determinations answering a question (or the questions a determination answers), and the sheets showing those elements.
@@ -12590,6 +12592,75 @@ export default defineScript({
       previous: { submittalId: sub, revision: "0", lines: [{ id: "1", typeId: "pump-type", variantId: "pump-a", quantity: 1 }], documents: [{ id: "datasheet", validUntil: "2026-12-31" }] },
       current: { submittalId: sub, revision: "1", lines: [{ id: "1", typeId: "pump-type", variantId: "pump-b", quantity: 1 }], documents: [{ id: "datasheet", validUntil: "2027-12-31" }] } });
     ctx.report("Changes", delta.totals);
+  },
+});
+```
+
+</details>
+
+## documents.specDraft
+
+Draft a brand-neutral technical specification from selected model elements and/or part/element types (#2346). Reads model-stored performance parameters, envelope dimensions, service connections/ports, classifications and referenced project requirements. Strips proprietary brand/vendor/model/catalog/SKU/cut-sheet fields into strippedFields without leaking proprietary values into neutral requirement lines or neutralText. Preserves honest source provenance (type, instance, requirement_record, explicit, unstated), flags missing or expected performance fields in gaps, and isolates source ids, revision and contentDigest in basisOfDesign. Never invents ratings or code requirements. Reads only; set reads: { all: true }.
+
+```ts
+specDraft(ctx: ScriptContext, spec: BrandNeutralSpecDraftInput): BrandNeutralSpecDraft
+```
+
+Topics: brand-neutral specification, spec draft, vendor-neutral, basis of design, strip manufacturer, or equal, procurement spec
+
+Search phrases: brand-neutral specification draft, strip manufacturer and model from specification, draft vendor-neutral spec from model equipment, basis of design neutral specification, unstated performance fields in spec draft
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    const ids = ctx.model.ofKind("part").slice(0, 1).map((p) => p.id);
+    if (ids.length) {
+      const draft = documents.specDraft(ctx, { elementIds: ids, expectedFields: [{ key: "cooling_output", direction: "min", unit: "kW" }] });
+      ctx.report("Brand-neutral spec", { title: draft.title, totals: draft.totals, stripped: draft.strippedFields, gaps: draft.gaps });
+    } else {
+      ctx.report("Brand-neutral spec", { note: "No parts in model" });
+    }
+  },
+});
+```
+
+</details>
+
+## documents.checkSubstitution
+
+Evaluate a proposed substitute against a brand-neutral specification draft or directly against selected model elements/types (#2346). Performs strict directional comparison (min, max, exact, tolerance, enum, connection) with physical unit conversion and optional pinned component catalog lookup. Classifies each requirement as meets, exceeds, shortfall, incompatible or unverified (omitted ratings, unstated spec fields or incompatible units never guess equivalence). Computes overallStatus (equivalent, shortfalls, unverified, incompatible) and a ready-to-review divergenceDraft (with recordDivergenceSpec compatible with documents.recordDivergence) for human review. Reads only; never auto-approves or modifies the model. Set reads: { all: true } when checking model elements/types.
+
+```ts
+checkSubstitution(ctx: ScriptContext, spec: SubstitutionCheckInput): SubstitutionCheckResult
+```
+
+Topics: substitution, substitution check, equivalence, or equal, alternate product, shortfall, divergence draft, submittal
+
+Search phrases: check substitution equivalence, compare proposed substitute against specification, or-equal substitution check, evaluate product substitution shortfalls, substitution divergence draft
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    const ids = ctx.model.ofKind("part").slice(0, 1).map((p) => p.id);
+    if (ids.length) {
+      const draft = documents.specDraft(ctx, { elementIds: ids, requirements: [{ key: "cooling_output", direction: "min", value: 150, unit: "kW" }] });
+      const check = documents.checkSubstitution(ctx, { specDraft: draft, proposed: { label: "Alternate Unit B", values: { cooling_output: { value: 155, unit: "kW" } } } });
+      ctx.report("Substitution check", { overallStatus: check.overallStatus, totals: check.totals, divergenceDraft: check.divergenceDraft });
+    } else {
+      ctx.report("Substitution check", { note: "No parts in model" });
+    }
   },
 });
 ```

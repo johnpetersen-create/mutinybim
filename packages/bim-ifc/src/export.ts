@@ -102,7 +102,6 @@ import {
   resolveGeometry,
   type ResolvedPrimitive,
   riserWidthAxis,
-  segmentLength3,
   segmentWidthAxis,
   serviceRoutingRules,
   siteMapConversion,
@@ -171,6 +170,7 @@ import { PROXY, primaryClass, refinedComponentCategory, resolveIfcClass, type Re
 import { putFittingMake } from "./fitting-params";
 import { putParameterKey } from "./parameter-keys";
 import { baseQuantities } from "./base-quantities";
+import { isRunLengthSet, runLengthQuantity } from "./run-length";
 import { CONNECTOR_KIND, CONNECTOR_SET, ParameterHomes, PropertyBag, RATED_VOLTAGES, UNMAPPED_PARAMETER_SET, baselinePartParameter, baselineParameterHomes, isHomedPartParameter, keptSetWithoutSizes, keptValuesLeftOut, registryParameterHomes, writeSets, type ParameterHome, type PropertyInput } from "./properties";
 import { ENVELOPE_THERMAL_PSET, GLAZING_AUXILIARY, GLAZING_PSET, LEGACY_GLAZING_PSET, OPENING_GLAZING_AREA, OPENING_GLAZING_AREA_HOME, OPTICAL_PROPERTIES, SEASONAL_U_PROPERTIES, SHGC_PROPERTY, THERMAL_TRANSMITTANCE, glassLabel, glassLayerCount, glazingEntity, openingThermalPset, opticalFraction, positiveGlassLength, shgcFraction } from "./glazing-pset";
 import { handoverPartParameter, handoverPropertyFor, writeInstanceHandoverPsets, writeTypeHandoverPsets } from "./warranty-pset";
@@ -1458,6 +1458,9 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
     // The IFC4 architecture profile has no area or volume quantities.
     const current = element && kept.length > 0 && schema !== IFC4_ARCHITECTURE_SCHEMA && keptQuantitiesHold(element, els);
     if (element && entity && schema !== IFC4_ARCHITECTURE_SCHEMA) baseQuantities(bag, els, element, entity, current ? kept : [], warn);
+    if (element?.kind === "run_segment" && entity && schema !== IFC4_ARCHITECTURE_SCHEMA) {
+      runLengthQuantity(bag, { ...element, ...segmentEnds.get(element.id) }, entity, current ? kept : []);
+    }
     if (element && kept.length > 0 && schema === IFC4_ARCHITECTURE_SCHEMA) keptSetsOutOfProfile += kept.length;
     else if (element && kept.length > 0) {
       const warning = keptFlowWarning(element);
@@ -1466,14 +1469,8 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
       for (const set of kept) {
         if (current) bag.keep(set);
         else if (set.kind === "quantities") {
-          // Use the swept straight length, excluding a measured collar. Recompute its standard
-          // Length after a join or edit. The chord of a flex run is not its length.
-          if (element.kind === "run_segment" && !element.flex &&
-              (entity === "IfcDuctSegment" || entity === "IfcPipeSegment") &&
-              set.name === `Qto_${entity.slice(3)}BaseQuantities` && set.properties.some((p) => p.name === "Length")) {
-            bag.quantity(set.name, { kind: "number", name: "Length", value: segmentLength3(measuredRunPiece(els, element)), unit: "mm" });
-            if (set.properties.length === 1) continue;
-          }
+          // A run's standard length is written anew above (`runLengthQuantity`), so a set of that alone isn't left out.
+          if (element.kind === "run_segment" && isRunLengthSet(set, entity)) continue;
           staleQuantitySets += 1;
         } else {
           const left = keptSetWithoutSizes(set, sizes);

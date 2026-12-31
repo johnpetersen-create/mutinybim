@@ -1,7 +1,8 @@
-import type { Vec2 } from "@permitzip/bim-kernel";
+import { beamPlanOutline, clipPolygonToConvex, convexHullCcw, signedPolygonArea, type Vec2 } from "@permitzip/bim-kernel";
 import type { BeamBody, FrameSupportColumn } from "./frame";
 import { memberMaterial } from "./member-material";
-import { chainsCoexist, CONTACT_MM, extendChain, momentsOf, NEAR_MISS_MM, PLATE_REACH_MM, PLATE_THICKEST_MM, type StructureModel, type SupportChain } from "./support-chain";
+import { columnPlanPolygonsOf } from "./post-seat";
+import { chainsCoexist, CONTACT_MM, extendChain, mergeChains, momentsOf, NEAR_MISS_MM, PLATE_REACH_MM, PLATE_THICKEST_MM, type StructureModel, type SupportChain } from "./support-chain";
 
 /** One stud's part of a beam end's load; the parts of an end add up to 1. */
 export interface ColumnShare {
@@ -16,6 +17,8 @@ export interface PlateShares {
    * structure has one answer and another a different one, and "ambiguous" when studs overlap or stand at one station.
    */
   readonly columns: readonly ColumnShare[] | "differs" | "ambiguous" | null;
+  /** Resolved support chains (including intermediate plates across coexisting or phased replacement paths) reaching each stud id in `columns`. */
+  readonly chains?: ReadonlyMap<string, readonly SupportChain[]>;
   /** When "ambiguous", the studs there is no telling between. */
   readonly tied?: readonly string[];
   /** The phases of the beam in which neither a pair nor a stud in `taking` carries the end, by name. Empty where phases make no difference. */
@@ -86,6 +89,9 @@ export function plateShares(
     if (!here || seen.has(`${on.id}|${here.key}`)) return;
     seen.add(`${on.id}|${here.key}`);
     const underside = on.startZMm - on.dropMm;
+    const onEl = model.elements[on.id];
+    const onRawPoly = onEl?.kind === "beam" ? beamPlanOutline(onEl, model.elements, on.widthMm) : null;
+    const onPoly = onRawPoly && onRawPoly.length >= 3 ? convexHullCcw(onRawPoly) : null;
     const [a, b] = [station(on.start), station(on.end)];
     const [from, to, side] = [Math.min(a, b), Math.max(a, b), offset(on.start)];
     let platedBelow = false;
@@ -95,33 +101,57 @@ export function plateShares(
       if (!joined) continue;
       const top = next.startZMm - next.dropMm + next.depthMm;
       if (Math.abs(top - underside) > CONTACT_MM) continue;
-      const [c, d, e, f] = [station(next.start), station(next.end), offset(next.start), offset(next.end)];
-      const reach = (on.widthMm + next.widthMm) / 2;
+      const nextEl = model.elements[next.id];
+      const nextRawPoly = nextEl?.kind === "beam" ? beamPlanOutline(nextEl, model.elements, next.widthMm) : null;
+      const nextPoly = nextRawPoly && nextRawPoly.length >= 3 ? convexHullCcw(nextRawPoly) : null;
       let span: readonly [number, number];
-      if (Math.abs(e - f) < 0.02 * Math.abs(d - c)) {
-        if (Math.abs((e + f) / 2 - side) >= reach) continue;
-        span = [Math.max(from, Math.min(c, d)), Math.min(to, Math.max(c, d))];
+      if (onPoly && nextPoly) {
+        const patch = clipPolygonToConvex(nextPoly, onPoly);
+        if (patch.length < 3 || signedPolygonArea(patch) <= 0.05 * 0.05) continue;
+        const xs = patch.map(station);
+        span = [Math.min(...xs), Math.max(...xs)];
         if (span[1] <= span[0]) continue;
-        if (isPlate(model, next)) {
+        const [c, d, e, f] = [station(next.start), station(next.end), offset(next.start), offset(next.end)];
+        if (Math.abs(e - f) < 0.02 * Math.abs(d - c) && isPlate(model, next)) {
           if (span[0] <= s && span[1] >= s) platedBelow = true;
           walk(next, here);
           continue;
         }
       } else {
-        // It crosses under: where its line meets the plate's, if it comes that far.
-        const t = (side - e) / (f - e);
-        const beyond = reach / Math.abs(f - e);
-        const meets = c + (d - c) * Math.min(1, Math.max(0, t));
-        if (t < -beyond || t > 1 + beyond || meets < from - next.widthMm / 2 || meets > to + next.widthMm / 2) continue;
-        span = [meets - next.widthMm / 2, meets + next.widthMm / 2];
+        const [c, d, e, f] = [station(next.start), station(next.end), offset(next.start), offset(next.end)];
+        const reach = (on.widthMm + next.widthMm) / 2;
+        if (Math.abs(e - f) < 0.02 * Math.abs(d - c)) {
+          if (Math.abs((e + f) / 2 - side) >= reach) continue;
+          span = [Math.max(from, Math.min(c, d)), Math.min(to, Math.max(c, d))];
+          if (span[1] <= span[0]) continue;
+          if (isPlate(model, next)) {
+            if (span[0] <= s && span[1] >= s) platedBelow = true;
+            walk(next, here);
+            continue;
+          }
+        } else {
+          // It crosses under: where its line meets the plate's, if it comes that far.
+          const t = (side - e) / (f - e);
+          const beyond = reach / Math.abs(f - e);
+          const meets = c + (d - c) * Math.min(1, Math.max(0, t));
+          if (t < -beyond || t > 1 + beyond || meets < from - next.widthMm / 2 || meets > to + next.widthMm / 2) continue;
+          span = [meets - next.widthMm / 2, meets + next.widthMm / 2];
+        }
       }
       others.push({ span, chain: joined });
     }
     for (const c of columns) {
       const x = station(c.position);
       const half = halfSizeMm(model, c);
-      // It must stand under the plate itself, not just past its end.
+      // It must stand under the plate's actual cut footprint, not just past its end or under a cut-away mitre corner.
       if (Math.abs(offset(c.position) - side) > on.widthMm / 2 || x + half <= from || x - half >= to) continue;
+      if (onPoly) {
+        const colPolys = columnPlanPolygonsOf(model.elements, c);
+        if (!colPolys.some((cp) => {
+          const patch = clipPolygonToConvex(cp, onPoly);
+          return patch.length >= 3 && signedPolygonArea(patch) > 0.05 * 0.05;
+        })) continue;
+      }
       const joined = c.baseZMm < underside && c.topZMm >= underside - NEAR_MISS_MM ? extendChain(model, c.id, here) : null;
       if (!joined) continue;
       if (c.topZMm >= underside - CONTACT_MM) studs.push({ id: c.id, x, half, chain: joined });
@@ -143,8 +173,15 @@ export function plateShares(
   const open: string[] = [];
   const differs: PlateShares = { columns: "differs", open: [] };
   const ambiguous = (among: readonly Stud[]): PlateShares => ({ columns: "ambiguous", tied: [...new Set(among.map((c) => c.id))], open: [] });
+  const addStudChain = (map: Map<string, SupportChain[]>, studId: string, studChain: SupportChain) => {
+    const list = map.get(studId);
+    if (!list) map.set(studId, [studChain]);
+    else if (!list.some((c) => c.key === studChain.key)) list.push(studChain);
+  };
   let centred: Stud | null = null;
+  const centredChains = new Map<string, SupportChain[]>();
   let pair: readonly [Stud, Stud] | null = null;
+  const pairChains = new Map<string, SupportChain[]>();
   for (const { phase, stands } of momentsOf(model, chain, [root, ...[...studs, ...others].map((x) => x.chain), ...short, ...takers])) {
     const bare = phase !== null && !takers.some(stands) && !others.some((o) => stands(o.chain));
     if (short.some(stands)) {
@@ -161,6 +198,9 @@ export function plateShares(
       if (onAxis.some((c) => c.id !== direct.id)) return ambiguous(onAxis);
       if (pair || (centred && centred.id !== direct.id)) return differs;
       centred = direct;
+      for (const hit of onAxis.length > 0 ? onAxis : beneath) {
+        if (hit.id === direct.id) addStudChain(centredChains, direct.id, hit.chain);
+      }
       continue;
     }
     const left = here.filter((c) => c.x < s && c.x >= s - PLATE_REACH_MM);
@@ -180,10 +220,21 @@ export function plateShares(
     if (tied.length > 0) return ambiguous(tied);
     if (pair && (pair[0].id !== nearest[0].id || pair[1].id !== nearest[1].id)) return differs;
     pair = nearest;
+    for (const [ra, rb] of rivals) {
+      const pairChain = mergeChains(model, ra.chain, rb.chain);
+      if (pairChain) {
+        addStudChain(pairChains, ra.id, pairChain);
+        addStudChain(pairChains, rb.id, pairChain);
+      }
+    }
   }
-  if (centred) return { columns: [{ id: centred.id, share: 1 }], open };
+  if (centred) return { columns: [{ id: centred.id, share: 1 }], chains: centredChains, open };
   if (!pair) return { columns: null, open };
   const [a, b] = pair;
   const share = (s - a.x) / (b.x - a.x);
-  return { columns: [{ id: a.id, share: 1 - share }, { id: b.id, share }], open };
+  return {
+    columns: [{ id: a.id, share: 1 - share }, { id: b.id, share }],
+    chains: pairChains,
+    open,
+  };
 }

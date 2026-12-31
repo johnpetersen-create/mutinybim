@@ -3200,13 +3200,38 @@ export default defineScript({
           onPosts: 4,
           onBeams: 1,
           onNothing: 0,
-          findings: ["warning: U-5 stands on B-S, but the load path does not yet carry its load into that beam"],
+          findings: ["warning: U-5 stands on B-S; check the transfer beam and bearing seat"],
         },
       },
       // Four beams, two ends each, half a 105 mm post: short by the precast rule the example warns about.
       { label: "Beam seats, by a precast concrete rule (not timber)", value: { findings: 8, messages: expect.arrayContaining([expect.stringContaining('B-S bears 2.063" on P-1')]) } },
     ]);
   }, 180_000);
+
+  it("timber-post-and-beam-stages with loadPathStudy transfers U-5's counted weight across B-S to TF-1 and TF-2", async () => {
+    const result = await runScriptThroughCoreTools(starterModel("timber-transfer-study"), KIT_EXAMPLE_SOURCES["timber-post-and-beam-stages"] ?? "", {
+      repoRoot: REPO_ROOT,
+      apply: true,
+      acceptReports: true,
+      values: { loadPathStudy: true },
+    });
+    expect(result.ok).toBe(true);
+    const reports = (result.preview?.report ?? []) as { label: string; value: unknown }[];
+    const transfer = reports.find((r) => r.label === "Transfer load path (U-5 on B-S)");
+    // 2.6 m (= 8.53018 ft) of W8x31 (31 plf) weighs 264.44 lbf, split 132.22 lbf to each end of B-S and onto TF-1 and TF-2.
+    expect(transfer?.value).toEqual({
+      bearsOn: { kind: "beam", member: "B-S", stationM: 1.82 },
+      postLoadLbf: 264.44,
+      beamPointLoads: [{ from: "U-5 reaction", loadCase: "dead", loadLbf: 264.44, atM: 1.82 }],
+      beamReactionsLbf: { start: 132.22, end: 132.22 },
+      footingLoadsLbf: [
+        { footing: "TF-1", totalLbf: 132.22 },
+        { footing: "TF-2", totalLbf: 132.22 },
+        { footing: "TF-3", totalLbf: null },
+        { footing: "TF-4", totalLbf: null },
+      ],
+    });
+  }, 60_000);
 
   it("footing-concrete-volume runs on the Showcase, beside S-505's own footing takeoff", async () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["footing-concrete-volume"] ?? "", { repoRoot: REPO_ROOT, start: freshShowcase() });
@@ -3356,6 +3381,10 @@ export default defineScript({
       breakdownGaps: ["22 30 00: gap 25000 minor"],
       unmatchedModelKeys: ["23 64 26", "27 05 36", "27 11 16"],
       unusedTableRows: ["row 8 (09 91 00)"],
+    });
+    expect(report.find((r) => r.label === "Remove the concrete rate")?.value).toMatchObject({
+      code: "03 30 00", recorded: true, change: "not given",
+      missing: expect.arrayContaining([expect.objectContaining({ code: "03 30 00", reason: "no_price_now" })]),
     });
     expect(report.find((r) => r.label === "Priced with the table")?.value).toMatchObject({
       coverage: "partial",

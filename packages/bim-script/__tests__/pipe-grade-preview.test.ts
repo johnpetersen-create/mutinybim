@@ -176,3 +176,23 @@ it("follows native links through both halves of a split riser", async () => {
     expect(mm(piece.after.centreline.end)).toBeCloseTo(height(after, piece.segmentId, "end"), 3);
   }
 });
+
+it("a small grade adjustment over a long piece still reaches its requested end height", async () => {
+  let head: ModelState | undefined;
+  const seed = defineScript({ kind: "route", reads: { levels: true }, parameters: {}, run(ctx) {
+    const level = building.level(ctx, { name: "Base", elevation: units.m(0) });
+    routes.along(ctx, { id: "long", level, domain: "pipe", size: routes.pipe(units.in(1), "copper"), height: units.ft(5),
+      system: { id: "water", kind: "domestic_cold_water" }, points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(120), y: units.ft(0) }] });
+  } });
+  const built = checkScriptOutput(empty, await exec(empty, seed), { features, pictures: false, onAfterEdits(next) { head = next; } });
+  if (!built.ok || !head) throw new Error("The long pipe did not build.");
+  const opts: SlopeRunOptions = { segments: ["long-s1"], slope: quarter, toward: "start" };
+  const before = await graded(head, opts);
+  const fine = { ...opts, slope: { rise: units.in(0.2509), per: units.ft(1) } };
+  const { report } = await preview(before, fine);
+  if (report.status !== "previewed") throw new Error(JSON.stringify(report));
+  expect(report.gradedIds).toEqual(["long-s1"]);
+  const after = await graded(before, fine);
+  expect(height(after, "long-s1", "end") - height(before, "long-s1", "end")).toBeCloseTo(2.76, 1);
+  expect(mm(report.chain.free.centreline.after)).toBeCloseTo(height(after, "long-s1", "end"), 2);
+});

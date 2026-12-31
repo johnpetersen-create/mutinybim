@@ -159,7 +159,8 @@ public release separately before removing the share.
 
 ### Publish a read-only walkthrough from hosted Main
 
-Use the model owner's hosted connection. Search for **publish showcase** or
+Use the model owner's hosted connection. A company cover manager can use
+their own connection for public covers. Search for **publish showcase** or
 load `bim_script_reference({ example: "showcase-release" })`. Send the example
 source with `reads: {}` to `bim_check_output`, then `bim_run_script` with the
 model ID and one of these `values` objects. The example calls
@@ -170,6 +171,7 @@ model ID and one of these `values` objects. The example calls
 | Inspect eligible companies, PDFs, cover images and releases | `{ "step": "status" }` |
 | Save a private snapshot of the current saved revision | `{ "step": "save", "title": "Sample building", "requestId": "<new UUID>" }` |
 | Choose a saved image for a private release | `{ "step": "cover", "id": "<private release UUID>", "coverVersion": "<version from status>", "source": "render", "file": "<PNG id>" }` |
+| Apply a staged PNG to a public release | `{ "step": "cover", "id": "<id from status>", "coverVersion": "<version from status>", "source": "upload", "file": "<staged UUID>", "link": "<public link UUID>", "consent": true }` |
 | Restore the automatic preview on a public release | `{ "step": "cover", "id": "<private release UUID>", "coverVersion": "<version from status>", "source": "auto", "link": "<public link UUID>", "consent": true }` |
 | Make an unlisted, embeddable link | `{ "step": "publish", "id": "<private release UUID>", "consent": true, "listed": false, "portfolio": false }` |
 | Disable the link and remove both listings | `{ "step": "withdraw", "id": "<private release UUID>", "link": "<public link UUID>" }` |
@@ -184,24 +186,56 @@ Main revision. Check the PDF for names and other information before sharing.
 For a shared company project, run status on Main. When `delegated: true`,
 only active company listings are returned. The organization owner can enable
 **Manage covers for published company showcases** for a role in Organizations.
-Use `step: "cover"`, `source: "auto"`, `consent: true`, the returned
-`coverVersion` and the same public UUID for both `id` and `link`. The
-connected person approves each change. The web form also accepts a local
-image. Private drafts, stored files and publication controls stay with the
-model owner.
+Use `step: "cover"` with source `auto` or `upload`, `consent: true`, the current
+`coverVersion` and the same public UUID for both `id` and `link`. Private drafts,
+stored files and publication controls stay with the model owner. Owners may
+also choose `source: "render"` with a file ID from `showcase.covers` at the
+snapshot revision. Review the render at `showcase.renderPreview` before
+approving.
 
-For a custom cover, choose an exported render or view from `showcase.covers`
-at the snapshot revision. To upload an image from your computer, open
-**Share → Manage releases**. Copy the release's current `id` and `coverVersion`
-from status. For a public release also pass its `link` UUID and `consent: true`.
-For a render, review the picture at `showcase.renderPreview` before approving.
+#### Upload a custom showcase cover
+
+An agent can stage a generated image with the hosted connection. Search
+`bim_script_reference({ search: "cover-upload" })` for the host limits.
+Start with a non-interlaced 8-bit RGB or RGBA PNG up to 2 MiB, 4,096 pixels
+per side and 8,388,608 pixels total. Send the bytes directly to the host in
+one call. Scripts only receive a temporary file ID.
+
+For example, given a Node Buffer `png`, a Main model ID `model_id` and the
+`release` from status, build these tool arguments outside the script box.
+
+```js
+const check = { model_id, script: { key: "host.cover-upload", version: "1" } };
+const { id, link, coverVersion } = release;
+const values = { id, link: link ?? "", coverVersion };
+const encoded = png.toString("base64");
+for (let i = 0; i < encoded.length; i += 400) {
+  values["part" + i / 400] = encoded.slice(i, i + 400);
+}
+const stage = { ...check, values };
+```
+
+Send `check` to `bim_check_output`, then `stage` to `bim_run_script`. Show
+the returned 960 × 540 PNG directly in chat. The authenticated `renderPreview`
+URL serves the same image for clients without inline images. Staging leaves
+the release unchanged. Run `bim_run_script` again with the `showcase-release`
+example and the returned `values`. Check that these specify `step: "cover"`,
+`source: "upload"`, the temporary `file` UUID and the same `id`, `link` and
+`coverVersion`. Only request a public cover with permission to share the
+image. This requires `consent: true`.
+The file ID is bound to this release, user and connection grant. If 30
+minutes pass, the host restarts or the cover changes, read status and stage
+a new preview.
+
+#### Approve and verify a change
+
 The cover changes on approval without a new public link or a new walk.
 Choosing `auto` removes the custom image even if the pinned walk cannot
 generate a preview. Changing a private cover rotates its private release ID.
 Read status again before publishing or making another change.
 
 Status only reads. For each change, review the preview and send the returned
-`apply_with.args` unchanged to `bim_apply_output` for owner approval. Check the
+`apply_with.args` unchanged to `bim_apply_output` for personal approval. Check the
 private walk at `showcase.previewUrl` before publishing. Anyone can open or
 embed a public release, including its PDF. Choose `listed` for the Mutiny BIM
 homepage and `portfolio` for the company's feed independently. The result

@@ -104,6 +104,11 @@ export function showcaseBudgetReview(model: ModelState): readonly Command[] {
   // 1. Live in-memory 5D pricing directly from the Showcase 3D model's QTO
   const livePriced = priceTakeoff(model, campusPriceBook.id, party.id, { sources: [campusPriceBook] });
 
+  // Hypothetical only: a pad footing without the type that states its thickness. It is priced at an assumed one, and the price says so.
+  const [pad] = active.flatMap((el) => (el.id === "ftg-1a" && el.kind === "component" ? [{ ...el, typeId: undefined, classification: [{ system: "firm:csi_2018", code: "03 30 00" }] }] : []));
+  const padPrice = pad && priceTakeoff({ ...model, elements: { [pad.id]: pad } }, campusPriceBook.id, party.id, { sources: [campusPriceBook] });
+  const padAssumed = padPrice?.assumed?.[0];
+
   // Hypothetical removal only. Measure this header without changing the campus estimate.
   const headerId = "show-hall-supply-s1";
   const withoutHeader = { ...model.elements };
@@ -280,6 +285,7 @@ export function showcaseBudgetReview(model: ModelState): readonly Command[] {
           "Section: Live 5D Pipeline Governance Summary",
           "Approved Budget | Live QTO Estimate | Live Priced Total | Pricing Coverage | Variances | Net Scope Ruling",
           `${report.budget.id} (${report.budget.revision}) | ${report.estimate.id} (${report.estimate.revision}) | ${fmtUsd(livePriced.total.minor)} | ${livePriced.coverage.status.toUpperCase()} (${livePriced.coverage.pricedCount} priced / ${livePriced.coverage.unpricedCount} unpriced) | ${report.overall.materialLines} | ${report.overall.netStatus === "incomplete" ? "INCOMPLETE SCOPE — NET WITHHELD" : statusLabel[report.overall.netStatus]}`,
+          `Assumed quantity example — Price a 5 ft pad footing with no thickness 03 30 00 · ${padPrice && padAssumed ? `${fmtUsd(padPrice.total.minor)}, ASSUMED: ${padAssumed.basis}` : "footing unavailable"} · Excluded from the budget above`,
           `Change order example — Remove chilled-water header (${removal[0]?.label ?? "quantity unavailable"}) · ${credit} · Excluded from the budget above`,
           `Change order example — Remove cold-water main (${mainPipe.what}) · ${mainPipe.credit} at the book's domestic cold water rate · Excluded from the budget above`,
           `Fitting example — The tees on that main go with it (${mainFittings.what}) · ${mainFittings.credit} at ${fmtUsd(4_500)} a fitting · Excluded from the budget above`,

@@ -341,11 +341,13 @@ export const showcaseRequestSchema = z.discriminatedUnion("action", [
     id: z.uuid(),
     link: z.uuid().nullable(),
     coverVersion: z.union([z.literal("original"), z.uuid()]),
-    source: z.enum(["auto", "render"]),
+    source: z.enum(["auto", "render", "upload"]),
     file: z.string().trim().min(1).max(200).optional(),
     consent: z.literal(true).optional(),
-  }).refine(r => (r.source === "render") === (r.file !== undefined), {
-    path: ["file"], message: "Pass a saved PNG id only when using a render.",
+  }).refine(r => (r.source !== "auto") === (r.file !== undefined), {
+    path: ["file"], message: "Pass a saved PNG id for render, a staged UUID for upload or no file for auto.",
+  }).refine(r => r.source !== "upload" || z.uuid().safeParse(r.file).success, {
+    path: ["file"], message: "Use the file UUID returned by host.cover-upload.",
   }).refine(r => r.link === null || r.consent === true, {
     path: ["consent"], message: "Confirm permission to change the public cover.",
   }),

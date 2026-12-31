@@ -38,6 +38,7 @@ const terminals = [
 
 test("refuse missing geometry, exhaust substitutions, excessive speed and inconsistent heat", () => {
   assert.throws(() => checkLiveCase(nodes,undefined));
+  assert.throws(() => checkLiveCase(nodes,terminals,[{}]),/fixed-flow/);
   assert.throws(() => checkLiveCase(nodes,[terminals[0],{...terminals[1],kind:"exhaust"}]));
   const ports = terminals.map(p => ({...p,velocityMps:[0.1,0,0]}));
   assert.throws(() => operatingPorts(ports,{...measured,massFlowKgS:2}));
@@ -56,7 +57,8 @@ test("both engines iterate on live conditions and restart with the system off",{
   ].map(field => ({field}))}};
   model["ZoneHVAC:IdealLoadsAirSystem"].Fan.availability_schedule_name = "available";
   const spec = {start:0,intervals:2,substeps:120,maxCellM:0.5,layers:0,withTerminals:true};
-  const input = {dimensionsM:[3,3,2.5],spec,model,terminals,liveHVAC:nodes};
+  const occupied = [{id:"desk",localM:[1.5,1.5,1.1]}];
+  const input = {dimensionsM:[3,3,2.5],spec,model,terminals,liveHVAC:nodes,occupied,originM:[5,8,2]};
   const study = await solveWindow(input);
   assert.equal(study.mode,"two-way",study.reason);
   const [on,off] = study.steps;
@@ -68,6 +70,9 @@ test("both engines iterate on live conditions and restart with the system off",{
   assert.ok(Math.abs(supply.massKg+on.appliedHVAC.massFlowKgS*60)<1e-6);
   assert.ok(Math.abs(supply.temperatureK-286.15)<1e-6);
   assert.ok(Math.abs(supply.massKg+outlet.massKg)<1e-6);
+  assert.deepEqual(on.air.occupied[0].positionM,[6.5,9.5,3.1]);
+  assert.deepEqual(off.air.occupied[0].positionM,on.air.occupied[0].positionM);
+  assert.notEqual(off.air.occupied[0].airK,on.air.occupied[0].airK);
   assert.equal(off.air.start,60);
   assert.equal(off.appliedHVAC.massFlowKgS,0);
   assert.equal(off.air.ventilation.netJ,0);

@@ -28,7 +28,7 @@ export function footingCandidates(model: Pick<ModelState, "elements">, columnId:
   const supports = frameSupportsOf(model);
   const col = supports.columnById.get(columnId);
   if (!col) return [];
-  return foundationCandidates(supports.footings, col);
+  return foundationCandidates(supports.footings, col, model);
 }
 
 export function footingFor(model: Pick<ModelState, "elements">, column: BimElement): FootingChoice {

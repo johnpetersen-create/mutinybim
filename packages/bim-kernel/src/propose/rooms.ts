@@ -180,8 +180,8 @@ function geometryOf(elements: Readonly<Record<string, BimElement>>, room: Room, 
 }
 
 /**
- * A proposer's view of our rooms, in the order asked (ids that aren't rooms
- * are left out). Each level's walls, doors, casework and parts are read once
+ * A proposer's view of our rooms, in the order asked, each once (ids that aren't
+ * rooms are left out). Each level's walls, doors, casework and parts are read once
  * from the shared level index, however many of its rooms are asked for. The
  * add-on says which parts are its own devices (`options.isExistingDevice`).
  */
@@ -189,7 +189,7 @@ export function roomGeometriesFromModel(model: Pick<ModelState, "elements" | "co
   const marks = new Set((options.applianceMarks ?? []).map((m) => m.toUpperCase()));
   const pools = new Map<string, Pool>();
   const out: RoomGeometry[] = [];
-  for (const id of roomIds) {
+  for (const id of new Set(roomIds)) {
     const room = model.elements[id];
     if (room?.kind !== "room") continue;
     const level = room.partition?.level ?? null;

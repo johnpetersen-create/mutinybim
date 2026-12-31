@@ -161,6 +161,9 @@ const CHECKS: readonly (readonly [string, string])[] = [
   ["RcBeamTorsionCheckResult", 'Same<Omit<K.RcBeamTorsionCheckResult, "calculation">, Omit<R.RcBeamTorsionCheckResult, "calculation">>'],
   ["RcBeamTorsionBlockSpec", "Same<Parameters<typeof K.structural.rcBeamTorsionBlock>[0], R.RcBeamTorsionBlockSpec>"],
   ["RcBeamTorsionBlockResult", "Same<ReturnType<typeof K.structural.rcBeamTorsionBlock>, R.RcBeamTorsionBlockResult>"],
+  ["DataCenterCoolingSpec", "Same<Parameters<typeof K.mechanical.dataCenterCooling>[1], R.DataCenterCoolingSpec>"],
+  ["DataCenterCoolingBlockSpec", "Same<Parameters<typeof K.mechanical.dataCenterCoolingBlock>[0], R.DataCenterCoolingBlockSpec>"],
+  ["DataCenterCoolingBlock", "Same<ReturnType<typeof K.mechanical.dataCenterCoolingBlock>, R.DataCenterCoolingBlock>"],
   // What a script draws and moves a character with.
   ["PartAvatarSpec", "Same<K.PartAvatarSpec, NonNullable<Parameters<R.PartBuilder[\"avatar\"]>[0]>>"],
   ["PartSkinSpec", "Same<K.PartSkinSpec, Parameters<R.PartBuilder[\"skin\"]>[0]>"],
@@ -197,6 +200,7 @@ const CHECKS: readonly (readonly [string, string])[] = [
   ["DraftingCategory", "SameUnion<K.DraftingCategory, G.DraftingCategory>"],
   ["CivilSanitaryHydraulicsSpec", "Same<K.CivilSanitaryHydraulicsSpec, R.CivilSanitaryHydraulicsSpec>"],
   ["PricingBaseline", "Same<K.PricingBaseline, R.PricingBaseline>"],
+  ["PricingBaselineCovered", 'Same<K.PricingBaseline["covered"], R.PricingBaseline["covered"]>'],
   ["PricingBaselineElement", 'Same<K.PricingBaseline["elements"][string], R.PricingBaseline["elements"][string]>'],
   ["AuditPricingIntegrityOptions", 'Same<Omit<K.AuditPricingIntegrityOptions, "sources">, Omit<R.AuditPricingIntegrityOptions, "sources">>'],
   ["CostRate", "Same<K.CostRate, G.CostRate>"],
@@ -270,6 +274,12 @@ const CHECKS: readonly (readonly [string, string])[] = [
   ["StarterRuleTableResolution", "Same<K.StarterRuleTableResolution, R.StarterRuleTableResolution>"],
   ["ApplyStarterRuleTableSpec", "Same<K.ApplyStarterRuleTableSpec, R.ApplyStarterRuleTableSpec>"],
   ["ApplyStarterRuleTableResult", "Same<K.ApplyStarterRuleTableResult, R.ApplyStarterRuleTableResult>"],
+  ["BrandNeutralSpecDraftInput", "Same<K.BrandNeutralSpecDraftInput, G.BrandNeutralSpecDraftInput>"],
+  ["BrandNeutralSpecDraft", "Same<K.BrandNeutralSpecDraft, G.BrandNeutralSpecDraft>"],
+  ["SubstitutionCheckInput", 'Same<Omit<K.SubstitutionCheckInput, "proposed">, Omit<G.SubstitutionCheckInput, "proposed">>'],
+  ["ProposedSubstituteInput", 'Same<Omit<K.ProposedSubstituteInput, "catalog">, Omit<G.ProposedSubstituteInput, "catalog">>'],
+  ["ProposedConnectionInput", "Same<K.ProposedConnectionInput, G.ProposedConnectionInput>"],
+  ["SubstitutionCheckResult", "Same<K.SubstitutionCheckResult, G.SubstitutionCheckResult>"],
   ["AnonymisedFactsOptions", "Same<K.AnonymisedFactsOptions, R.AnonymisedFactsOptions>"],
   ["AnonymisedFactsPayload", "Same<K.AnonymisedFactsPayload, R.AnonymisedFactsPayload>"],
   ["AnonymisedFactsReport", "Same<K.AnonymisedFactsReport, R.AnonymisedFactsReport>"],
@@ -305,6 +315,10 @@ const CHECKS: readonly (readonly [string, string])[] = [
   ["WallSlabContactRequirementSpec", "Same<K.WallSlabContactRequirementSpec, R.WallSlabContactRequirementSpec>"],
   ["WallSlabContactReport", "Same<K.WallSlabContactReport, R.WallSlabContactReport>"],
   ["WallSlabContactItem", "Same<K.WallSlabContactItem, R.WallSlabContactItem>"],
+  ["AcidNeutralizationSpec", "Same<K.AcidNeutralizationSpec, R.AcidNeutralizationSpec>"],
+  ["AcidNeutralizationResult", "Same<K.AcidNeutralizationResult, R.AcidNeutralizationResult>"],
+  ["AcidNeutralizationBlockSpec", "Same<K.AcidNeutralizationBlockSpec, R.AcidNeutralizationBlockSpec>"],
+  ["AcidNeutralizationBlockResult", "Same<K.AcidNeutralizationBlockResult, R.AcidNeutralizationBlockResult>"],
 ];
 
 describe("kitDeclarations() types the helpers' options and results (#289)", () => {

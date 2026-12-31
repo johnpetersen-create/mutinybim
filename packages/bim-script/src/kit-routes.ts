@@ -41,6 +41,7 @@ import {
   runPrefixMatches,
   reviewPipeBody,
   measureRunEnds,
+  pipeSlopeDownstream,
   routeFittingSlotsFor,
   segmentWidthAxis,
   collectHeightChange,
@@ -650,7 +651,9 @@ export interface SlopeRunOptions {
   readonly segments: readonly string[];
   /** The fall: `{ rise: units.in(0.125), per: units.ft(1) }` is 1/8 in per foot, `{ rise: units.mm(1), per: units.mm(100) }` is 1%. */
   readonly slope: Slope;
-  /** Which end of the first piece is its low (downstream) end. Absent: the way it already slopes, else the end that meets a trunk or fixture, else its start. */
+  /** Which end of the first piece is its low (downstream) end. Absent: a drain goes the way it is
+   * connected (into the pipe it branches into, away from a fixture's outlet), whatever way it falls now; otherwise the way it
+   * already slopes. Reading fittings, parts and systems as well as pipe lets it see those connections. */
   readonly toward?: "start" | "end";
   /**
    * Which end of each piece holds its height: `downstream` (default: the end at the stack or drain stays,
@@ -1370,7 +1373,8 @@ export const routes = {
     };
     const graded: string[] = [];
     for (const step of slopeOrder(opts.segments, piece, opts.toward, keep)) {
-      const command = slopeCommand(piece(step.id), step, inPerFt, keep);
+      const seg = piece(step.id);
+      const command = onWorking(ctx, "routes.slope", (m) => slopeCommand(seg, step, inPerFt, keep, step.toward ?? pipeSlopeDownstream(m.elements, seg), m.settings.connectorToleranceMm));
       if (!command) continue;
       ctx.edit(command);
       graded.push(step.id);

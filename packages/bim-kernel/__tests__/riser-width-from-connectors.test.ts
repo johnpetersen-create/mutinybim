@@ -20,6 +20,7 @@ import {
   segmentRings,
   segmentWidthAxis,
   validateModel,
+  withUpgradePolicy,
   type Command,
   type ModelState,
   type PartTypeDefinition,
@@ -248,5 +249,33 @@ describe("a drop between two part connectors takes its width from the openings",
   it("where the two openings disagree, the one the drop starts from decides", () => {
     const m = drop(unitOverFitting({ fittingAxis: [0, 1, 0] }), WIDE);
     expectAxis(segmentWidthAxis(m.elements, onlySegment(m)), X);
+  });
+
+  it("carries a unit opening's width through a near-upright bend into a 1° leaning segment", () => {
+    const base = unitOverFitting();
+    const rad = Math.PI / 180;
+    const dx = 2000 * Math.sin(1 * rad);
+    const dz = 2000 * Math.cos(1 * rad);
+    let m = withUpgradePolicy(() => true, () => commit(base, {
+      type: "route_run",
+      idPrefix: "d",
+      levelId: "lvl-1",
+      domain: "duct",
+      size: WIDE,
+      elevationMm: 12 * FT,
+      riseStyle: "vertices",
+      system: SA,
+      points: [
+        { x: 0, y: 0, elevationMm: 12 * FT },
+        { x: 0, y: 0, elevationMm: 10 * FT },
+        { x: dx, y: 0, elevationMm: 10 * FT - dz },
+      ],
+    }));
+    m = withUpgradePolicy(() => true, () => commit(m, { type: "connect_runs", a: { elementId: "d-s1", port: "start" }, b: { elementId: "rtu", port: "supply" } }));
+    const segs = segments(m);
+    expect(segs).toHaveLength(2);
+    // Leaning east has cross(Z, delta) = Y, so getting X proves the unit opening's width propagated through the bend.
+    for (const seg of segs) expectAxis(segmentWidthAxis(m.elements, seg), X);
+    expect(validateModel(m)).toEqual([]);
   });
 });

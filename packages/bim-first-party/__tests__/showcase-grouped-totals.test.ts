@@ -92,6 +92,24 @@ describe("Showcase: grouped schedule rows show the aggregate of their total colu
     expect(metricPaper.table.evaluated.rows.map((row) => row[5])).toEqual(["44 092 mm", "124 409 mm", "168 501 mm"]);
   });
 
+  it("E-202 drops both troffer rows and their watts when a snapshot marks its type deleted", () => {
+    const lamp = model.elements["lt-4"];
+    const type = lamp?.kind === "part" ? model.elements[lamp.typeId] : undefined;
+    if (type?.kind !== "part_type") throw new Error("Expected the shared troffer type");
+    const snapshot = { ...model, elements: { ...model.elements, [type.id]: { ...type, deleted: true } } };
+    const before = rowsOf(model, "view-sched-ltg").rows;
+    const { view, rows } = rowsOf(snapshot, "view-sched-ltg");
+    // The two model groups list 118 and 12 fixtures of this type. Four more are outside the schedule filter.
+    expect(rows.rowCount).toBe(before.rowCount - 2);
+    expect(rows.rowElementIds?.flat()).not.toContain("lt-4");
+    expect(rows.rowElementIds?.flat()).not.toContain("lt-5");
+    expect(rows.rowElementIds?.flat()).toContain("lt-1");
+    expect(rows.totals?.get("total_watts")?.value).toBeCloseTo(Number(before.totals?.get("total_watts")?.value) - (118 + 12) * 29.83, 6);
+    const paper = scheduleV2Paper(snapshot, view.props!.scheduleV2!);
+    if (paper.kind !== "list") throw new Error("expected a list schedule");
+    expect(paper.table.evaluated.rows.flat()).not.toContain("Lithonia 2GTL4 40L LP835");
+  });
+
   it("E-202's fixture schedule keeps each fixture's WATTS and shows QTY × WATTS in TOTAL W", () => {
     const { rows } = rowsOf(model, "view-sched-ltg");
     const count = quantities(rows, "count");

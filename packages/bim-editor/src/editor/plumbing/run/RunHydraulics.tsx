@@ -4,7 +4,9 @@ import { useState } from 'react'
 import {
   fittingFamilies,
   familyMismatch,
+  drainDirection,
   inPerFtLabel,
+  isPumpedSegment,
   pipeSlopeRule,
   nominalInOf,
   resolveFitting,
@@ -244,15 +246,39 @@ function PipeTypePicker({ fitting, model, canEdit, onCommand, onError }: { fitti
   )
 }
 
+const COMPASS = ['East', 'Northeast', 'North', 'Northwest', 'West', 'Southwest', 'South', 'Southeast'] as const
+
+/** One end of a pipe as it lies on a plan with north up: "West end (start)". */
+function endLabel(segment: RunSegment, end: 'start' | 'end'): string {
+  const from = end === 'end' ? segment.start : segment.end
+  const to = segment[end]
+  const turn = Math.round(Math.atan2(to.y - from.y, to.x - from.x) / (Math.PI / 4))
+  return `${COMPASS[(turn + 8) % 8] ?? ''} end (${end})`
+}
+
+function drainHint(known: ReturnType<typeof drainDirection>, falls: 'start' | 'end' | null): string {
+  if (known === 'unclear') return 'What its two ends join disagrees about which way it drains.'
+  if (known === null) return falls ? 'This is the way it falls now. Nothing it joins says which way it should drain.' : 'It is level, and nothing it joins says which way it should drain.'
+  return falls !== null && falls !== known ? 'By what it joins. It falls the other way now, and Set slope turns it round.' : 'By what it joins.'
+}
+
 function SlopeForm({ segment, model, canEdit, onCommand, onError }: { segment: RunSegment; model: ModelState; canEdit: boolean; onCommand: (command: Command) => string | null; onError: (message: string | null) => void }) {
   const system = model.elements[segment.systemId]
   const plan = Math.hypot(segment.end.x - segment.start.x, segment.end.y - segment.start.y)
   const service = system?.kind === 'mep_system' ? serviceOf(system.systemKind) : null
   const has = slopeInPerFt(segment)
   const [value, setValue] = useState(has > 0 ? String(Math.round(has * 1000) / 1000) : '')
+  // What it is connected to says which way it should drain; the way it falls now is only a guess, and the hint says so.
+  const known = drainDirection(model.elements, segment)
+  const falls = has < 1e-3 ? null : segment.start.z > segment.end.z ? 'end' : 'start'
+  // The connection can change without this piece changing version. Only a
+  // designer's explicit choice may override the latest inferred direction.
+  const [chosen, setChosen] = useState<'start' | 'end'>()
+  const low = chosen ?? (known === 'unclear' ? '' : (known ?? falls ?? ''))
   if (system?.kind !== 'mep_system' || service !== 'drainage' || plan < 1 || has > 1.001) return null
+  const pumped = isPumpedSegment(segment)
   const inches = nominalInOf(segment.size)
-  const { least: need, usual } = pipeSlopeRule(id => model.elements[id], system, inches)
+  const { least: need, usual } = pumped ? { least: 0, usual: has } : pipeSlopeRule(id => model.elements[id], system, inches)
   const submit = (e: React.FormEvent) => {
     e.preventDefault()
     const v = value.trim() === '' ? undefined : Number(value)
@@ -260,7 +286,11 @@ function SlopeForm({ segment, model, canEdit, onCommand, onError }: { segment: R
       onError('Enter the fall in inches per foot, for example 0.25.')
       return
     }
-    onError(onCommand({ type: 'set_slope', segmentId: segment.id, ...(v !== undefined ? { inPerFt: v } : {}) }))
+    if (low === '' && !pumped) {
+      onError('Choose which end it drains toward.')
+      return
+    }
+    onError(onCommand({ type: 'set_slope', segmentId: segment.id, ...(v !== undefined ? { inPerFt: v } : {}), ...(pumped || low === '' ? {} : { flow: low === 'end' ? 'toward_end' as const : 'toward_start' as const }) }))
   }
   return (
     <form onSubmit={submit} className="flex flex-col gap-2" data-testid="pipe-slope">
@@ -268,9 +298,28 @@ function SlopeForm({ segment, model, canEdit, onCommand, onError }: { segment: R
         <FieldLabel htmlFor="bm-pipe-slope">Slope (in per ft)</FieldLabel>
         <Input id="bm-pipe-slope" inputMode="decimal" value={value} onChange={(e) => setValue(e.target.value)} disabled={!canEdit} placeholder={String(usual)} />
         <FieldDescription>
-          Now {inPerFtLabel(has)}. This system needs at least {inPerFtLabel(need)}. Leave blank for {inPerFtLabel(usual)}. The far end moves and what is connected follows.
+          Now {inPerFtLabel(has)}. {pumped ? 'Pumped discharge. Leave blank to keep the current grade.' : <>This system needs at least {inPerFtLabel(need)}. Leave blank for {inPerFtLabel(usual)}.</>} The far end moves and what is connected follows.
         </FieldDescription>
       </Field>
+      {!pumped && (
+        <Field>
+          <FieldLabel htmlFor="bm-pipe-drains-toward">Drains toward</FieldLabel>
+          <Select value={low} onValueChange={(end) => setChosen(end === 'start' || end === 'end' ? end : undefined)} disabled={!canEdit}>
+            <SelectTrigger id="bm-pipe-drains-toward" data-testid="pipe-drains-toward" title={canEdit ? undefined : NOT_LIVE}>
+              <SelectValue placeholder="Choose an end" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                <SelectItem value="start">{endLabel(segment, 'start')}</SelectItem>
+                <SelectItem value="end">{endLabel(segment, 'end')}</SelectItem>
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+          <FieldDescription>{chosen && (known === 'start' || known === 'end') && chosen !== known
+            ? 'The selected end disagrees with the connections. Verify the direction before setting the slope.'
+            : drainHint(known, falls)}</FieldDescription>
+        </Field>
+      )}
       <Button type="submit" size="sm" disabled={!canEdit} title={canEdit ? undefined : NOT_LIVE}>
         Set slope
       </Button>

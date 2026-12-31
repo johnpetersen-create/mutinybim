@@ -1,8 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { Duplex } from "node:stream";
-import { canonicalJson, type Actor, type ModelState } from "@permitzip/bim-kernel";
-import { starterModel } from "@permitzip/bim-mcp/local";
+import { canonicalJson, starterModel, type Actor, type ModelState } from "@permitzip/bim-kernel";
 import {
   clientProtocol,
   InMemoryCommitStore,

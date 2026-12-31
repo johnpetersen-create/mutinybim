@@ -11,7 +11,33 @@ import { readDecisionReach, traceFindings, type CoordinationTraceOptions, type D
 import { asBuiltDifferencesRead, feedbackLogScheduleRead, type AsBuiltDifferencesResult, type AsBuiltDifferencesSpec, type FeedbackLogScheduleResult, type FeedbackLogScheduleSpec } from "./kit-as-built";
 import type { DecisionReach } from "@permitzip/bim-kernel/findings";
 import type { ElementCoordinationTrace } from "@permitzip/bim-kernel";
-import { compareSubmittalRevisions, submittalCoverage, submittalCoverageScheduleDefinition, submittalLineReview, type PartCategory, type SubmittalCoverage, type SubmittalCoverageOptions, type SubmittalCoverageScheduleOptions, type SubmittalCoverageScope, type SubmittalLineReview, type SubmittalLineReviewInput, type SubmittalPagePin, type SubmittalRevisionCompareInput, type SubmittalRevisionComparison } from "@permitzip/bim-kernel";
+import {
+  compareSubmittalRevisions,
+  submittalCoverage,
+  submittalCoverageScheduleDefinition,
+  submittalLineReview,
+  type PartCategory,
+  type SubmittalCoverage,
+  type SubmittalCoverageOptions,
+  type SubmittalCoverageScheduleOptions,
+  type SubmittalCoverageScope,
+  type SubmittalLineReview,
+  type SubmittalLineReviewInput,
+  type SubmittalPagePin,
+  type SubmittalRevisionCompareInput,
+  type SubmittalRevisionComparison,
+  checkSubstitution,
+  draftBrandNeutralSpec,
+  type BrandNeutralSpecDraft,
+  type BrandNeutralSpecDraftInput,
+  type ProposedConnectionInput,
+  type ProposedSubstituteInput,
+  type SpecExpectedField,
+  type SpecExplicitRequirement,
+  type SpecTolerance,
+  type SubstitutionCheckInput,
+  type SubstitutionCheckResult,
+} from "@permitzip/bim-kernel";
 import { sheetCitationUpdates, isReadonlyArray, explainPlanVisibility, viewInstallStatusFilterProblem, type PlanVisibilityReport, type ViewInstallStatusFilter } from "@permitzip/bim-kernel";
 import {
   censusSpecReferences,
@@ -3657,6 +3683,65 @@ const PAGE_PIN_OPTIONS = knownOptionKeys<SubmittalPagePin>({ page: true, digest:
 const REVISION_COMPARE_OPTIONS = knownOptionKeys<SubmittalRevisionCompareInput>({ previous: true, current: true, reviewDate: true, selection: true, catalog: true, condition: true });
 const REVISION_SIDE_OPTIONS = knownOptionKeys<SubmittalRevisionCompareInput["previous"]>({ submittalId: true, revision: true, lines: true, cover: true, documents: true, pages: true });
 const REVISION_DOCUMENT_OPTIONS = knownOptionKeys<NonNullable<SubmittalRevisionCompareInput["previous"]["documents"]>[number]>({ id: true, label: true, validFrom: true, validUntil: true });
+
+const SPEC_DRAFT_OPTIONS = knownOptionKeys<BrandNeutralSpecDraftInput>({
+  elementIds: true, typeIds: true, title: true, requirements: true, expectedFields: true,
+  directions: true, tolerances: true, requirementRefs: true, basisOfDesignNotes: true, revision: true,
+});
+const SPEC_EXPLICIT_REQ_OPTIONS = knownOptionKeys<SpecExplicitRequirement>({
+  key: true, label: true, category: true, direction: true, value: true, unit: true,
+  allowedValues: true, tolerance: true, connection: true, notes: true,
+});
+const SPEC_EXPECTED_FIELD_OPTIONS = knownOptionKeys<SpecExpectedField>({
+  key: true, label: true, category: true, direction: true, unit: true,
+});
+const SPEC_TOLERANCE_OPTIONS = knownOptionKeys<SpecTolerance>({ plusMinus: true, percent: true });
+const SUBSTITUTION_CHECK_OPTIONS = knownOptionKeys<SubstitutionCheckInput>({
+  specDraft: true, elementIds: true, typeIds: true, title: true, requirements: true, expectedFields: true,
+  directions: true, tolerances: true, requirementRefs: true, basisOfDesignNotes: true, revision: true, proposed: true,
+});
+const PROPOSED_SUBSTITUTE_OPTIONS = knownOptionKeys<ProposedSubstituteInput>({
+  label: true, submittalId: true, itemId: true, values: true, connections: true, catalog: true, variantId: true, condition: true, notes: true,
+});
+const PROPOSED_CONNECTION_OPTIONS = knownOptionKeys<ProposedConnectionInput>({
+  portId: true, label: true, domain: true, systemKind: true, shape: true, widthMm: true, heightMm: true, diameterMm: true,
+  width: true, height: true, diameter: true, flow: true, flowDirection: true, role: true, endType: true,
+  poles: true, continuous: true, loadClass: true, attributes: true,
+});
+
+function validateSpecDraftNestedOptions(spec: Partial<BrandNeutralSpecDraftInput>, helper: string): void {
+  if (spec.requirements !== undefined) {
+    if (!Array.isArray(spec.requirements)) throw new ScriptRunError(`${helper}: requirements must be a list.`);
+    for (let i = 0; i < spec.requirements.length; i++) {
+      const r: unknown = spec.requirements[i];
+      if (typeof r !== "object" || r === null || Array.isArray(r)) throw new ScriptRunError(`${helper}: requirements[${i}] must be an object.`);
+      assertKnownOptions(r, SPEC_EXPLICIT_REQ_OPTIONS, `${helper} requirements[${i}]`);
+      const tol = (r as SpecExplicitRequirement).tolerance;
+      if (tol !== undefined) {
+        if (typeof tol !== "object" || tol === null || Array.isArray(tol)) throw new ScriptRunError(`${helper}: requirements[${i}].tolerance must be an object.`);
+        assertKnownOptions(tol, SPEC_TOLERANCE_OPTIONS, `${helper} requirements[${i}].tolerance`);
+      }
+    }
+  }
+  if (spec.expectedFields !== undefined) {
+    if (!Array.isArray(spec.expectedFields)) throw new ScriptRunError(`${helper}: expectedFields must be a list.`);
+    for (let i = 0; i < spec.expectedFields.length; i++) {
+      const f: unknown = spec.expectedFields[i];
+      if (typeof f === "string") continue;
+      if (typeof f !== "object" || f === null || Array.isArray(f)) throw new ScriptRunError(`${helper}: expectedFields[${i}] must be a string or object.`);
+      assertKnownOptions(f, SPEC_EXPECTED_FIELD_OPTIONS, `${helper} expectedFields[${i}]`);
+    }
+  }
+  if (spec.tolerances !== undefined) {
+    if (typeof spec.tolerances !== "object" || spec.tolerances === null || Array.isArray(spec.tolerances)) {
+      throw new ScriptRunError(`${helper}: tolerances must be a record.`);
+    }
+    for (const [k, tol] of Object.entries(spec.tolerances)) {
+      if (typeof tol !== "object" || tol === null || Array.isArray(tol)) throw new ScriptRunError(`${helper}: tolerances.${k} must be an object.`);
+      assertKnownOptions(tol, SPEC_TOLERANCE_OPTIONS, `${helper} tolerances.${k}`);
+    }
+  }
+}
 
 function validatePagePins(pages: unknown, where: string): void {
   if (pages === undefined) return;
@@ -7755,6 +7840,72 @@ export const documents = {
         throw new ScriptRunError(`${helper}: ${error instanceof Error ? error.message : String(error)}`);
       }
     });
+  },
+  /**
+   * Draft a brand-neutral specification from selected model elements and/or part/element types (#2346).
+   * Reads model-stored performance parameters, envelope dimensions, service connections/ports, classifications
+   * and referenced project requirements. Strips proprietary/brand identifiers (`manufacturer`, `model`,
+   * `modelNumber`, `catalogNumber`, `vendor`, `sku`, `cutSheetUrl`, `brand`) into `strippedFields` without
+   * leaking them into the neutral requirement lines or `neutralText`. Preserves source provenance
+   * (`type`, `instance`, `requirement_record`, `explicit`, `unstated`), a separate `basisOfDesign` trace
+   * (ids, revision, content digest), and explicit `gaps` for unstated fields. Reads only. Needs `reads: { all: true }`.
+   */
+  specDraft(ctx: ScriptContext, spec: BrandNeutralSpecDraftInput): BrandNeutralSpecDraft {
+    const helper = "documents.specDraft";
+    if (typeof spec !== "object" || spec === null || Array.isArray(spec)) throw new ScriptRunError(`${helper} takes an options object.`);
+    assertKnownOptions(spec, SPEC_DRAFT_OPTIONS, helper);
+    validateSpecDraftNestedOptions(spec, helper);
+    const input = structuredClone(spec);
+    return onCompleteWorking(ctx, helper, (model) => {
+      try {
+        return draftBrandNeutralSpec(model.elements, {
+          ...input,
+          revision: input.revision ?? Number(model.revision),
+        });
+      } catch (error) {
+        throw new ScriptRunError(`${helper}: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    });
+  },
+  /**
+   * Check a proposed substitute against a brand-neutral specification draft (or directly against selected model
+   * elements/types) using strict directional comparison (`min`, `max`, `exact`, `tolerance`, `enum`, `connection`)
+   * and physical unit conversion (#2346). Classifies each requirement as `meets`, `exceeds`, `shortfall`,
+   * `incompatible`, or `unverified` (omitted values, unstated requirements or incompatible units never guess
+   * equivalence). Returns an overall status (`equivalent`, `shortfalls`, `unverified`, `incompatible`) plus a
+   * read-only `divergenceDraft` summary for human review (never auto-approves or modifies the model).
+   * Needs `reads: { all: true }` when deriving from model elements/types.
+   */
+  checkSubstitution(ctx: ScriptContext, spec: SubstitutionCheckInput): SubstitutionCheckResult {
+    const helper = "documents.checkSubstitution";
+    if (typeof spec !== "object" || spec === null || Array.isArray(spec)) throw new ScriptRunError(`${helper} takes an options object.`);
+    assertKnownOptions(spec, SUBSTITUTION_CHECK_OPTIONS, helper);
+    validateSpecDraftNestedOptions(spec, helper);
+    if (typeof spec.proposed !== "object" || spec.proposed === null || Array.isArray(spec.proposed)) {
+      throw new ScriptRunError(`${helper} takes proposed: { label, values, connections, ... }.`);
+    }
+    assertKnownOptions(spec.proposed, PROPOSED_SUBSTITUTE_OPTIONS, `${helper} proposed`);
+    if (spec.proposed.connections !== undefined) {
+      if (!Array.isArray(spec.proposed.connections)) throw new ScriptRunError(`${helper}: proposed.connections must be a list.`);
+      for (let i = 0; i < spec.proposed.connections.length; i++) {
+        const c: unknown = spec.proposed.connections[i];
+        if (typeof c !== "object" || c === null || Array.isArray(c)) throw new ScriptRunError(`${helper}: proposed.connections[${i}] must be an object.`);
+        assertKnownOptions(c, PROPOSED_CONNECTION_OPTIONS, `${helper} proposed.connections[${i}]`);
+      }
+    }
+    const input = structuredClone(spec);
+    const needsModel = input.specDraft === undefined || (input.elementIds?.length ?? 0) > 0 || (input.typeIds?.length ?? 0) > 0;
+    const runCheck = (model: Parameters<Parameters<typeof onWorking>[2]>[0]) => {
+      try {
+        return checkSubstitution(model.elements, {
+          ...input,
+          revision: input.revision ?? Number(model.revision),
+        });
+      } catch (error) {
+        throw new ScriptRunError(`${helper}: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    };
+    return needsModel ? onCompleteWorking(ctx, helper, runCheck) : onWorking(ctx, helper, runCheck);
   },
   /** Record an approved product / cut-sheet divergence from the contract design basis (never infers responsibility). */
   recordDivergence(

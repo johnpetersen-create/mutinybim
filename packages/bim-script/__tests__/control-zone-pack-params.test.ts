@@ -204,6 +204,7 @@ describe("equipment.controlZone pack-parameter fallback and downstream electrica
           controllers: ["sw-1"],
           loads: ["cust-lt-1"],
           protocol: "0-10v",
+          signal: " Hall lighting ",
           emergencyMode: "switched",
         });
       },
@@ -223,7 +224,11 @@ describe("equipment.controlZone pack-parameter fallback and downstream electrica
     expect(customLt.values["electrical.switch_leg"]).toBe("a");
     expect(customLt.values["electrical.control_type"]).toBe("0-10v");
     expect(customLt.values["electrical.control_emergency_mode"]).toBe("switched");
+    const controller = m.elements["sw-1"];
+    expect(controller?.kind === "part" && controller.values["electrical.control_signal"]).toBe("Hall lighting");
+    expect(customLt.values["electrical.control_signal"]).toBe("Hall lighting");
     const queried = queryElements(m, { ids: ["cust-lt-1"] });
+    expect(queried.rows[0]?.facts["electrical.control_signal"]).toBe("Hall lighting");
     expect(queried.rows[0]?.facts["electrical.switch_leg"]).toBe("a");
     expect(queried.rows[0]?.facts["electrical.control_type"]).toBe("0-10v");
     expect(queried.rows[0]?.facts["electrical.control_emergency_mode"]).toBe("switched");
@@ -264,6 +269,20 @@ describe("equipment.controlZone pack-parameter fallback and downstream electrica
         scriptHash: "empty-ctrl",
       }),
     ).rejects.toThrow("at least one controller or load");
+
+    const lineVoltage = defineScript({
+      kind: "layout",
+      reads: { levels: true, kinds: ["part", "part_type"] },
+      parameters: {},
+      run(ctx) {
+        equipment.controlZone(ctx, { leg: "a", controllers: ["sw-1"], loads: [], protocol: "line_voltage", signal: "Hall" });
+      },
+    });
+    await expect(runScript(lineVoltage, {
+      slice: { ...sliceModel(m, lineVoltage.manifest.reads), features: Object.values(PROTOCOL_FEATURES) },
+      values: {},
+      scriptHash: "line-voltage-ctrl",
+    })).rejects.toThrow("0-10v, dali or low_voltage");
 
     const missingId = defineScript({
       kind: "layout",

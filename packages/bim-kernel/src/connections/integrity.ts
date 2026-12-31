@@ -1,5 +1,5 @@
 import { partConnectorWarnings } from "../part-model/connector-placement";
-import { resolveConnectors, type PartTypeDefinition, type ResolvedConnector } from "../parts";
+import { livePartType, resolveConnectors, type PartTypeDefinition, type ResolvedConnector } from "../parts";
 import type { PackSet } from "../packs/set";
 import { dist3, dot3, worldConnector } from "../routing/geometry";
 import { levelElevationOf } from "../routing/levels-across";
@@ -158,8 +158,8 @@ function connectorsOf(def: PartTypeDefinition, values: PartInstance["values"]): 
 /** Throws when the part's connectors can't be resolved (a formula reads a parameter it doesn't have). */
 function resolvedPartPorts(elements: Elements, part: PartInstance): IntegrityPort[] {
   if (part.planned !== undefined) return [];
-  const type = elements[part.typeId];
-  if (type?.kind !== "part_type") return [];
+  const type = livePartType(elements, part);
+  if (!type) return [];
   const connectors = connectorsOf(type.definition, part.values);
   const name = partLabelOf(elements, part);
   return connectors.map((c) => {

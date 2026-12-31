@@ -88,7 +88,7 @@ describe("a beam bears on a column only where the column reaches it", () => {
   });
 
   it("lets a girder deeper than the bearing height sit on its cap", () => {
-    const deep = beamValues(twoBayFrame(), { "struct.section": "PC24X36" });
+    const deep = beamValues(twoBayFrame(), { "struct.section": "RB36/24" });
     expect(beam(columnTop(deep, "C2A", -910), "B2").startColumnId).toBe("C2A");
     expect(beam(columnTop(deep, "C2A", -1500), "B2").startColumnId).toBeNull();
   });

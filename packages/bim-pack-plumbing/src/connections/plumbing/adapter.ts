@@ -1,4 +1,4 @@
-import { activeServiceRegistry, paramValue, resolveConnectors, systemKindsServedBy, systemKindsWithAdapter, runNeighbours } from "@permitzip/bim-kernel";
+import { activeServiceRegistry, livePartType, paramValue, resolveConnectors, systemKindsServedBy, systemKindsWithAdapter, runNeighbours } from "@permitzip/bim-kernel";
 import type { BimElement, ElementId, PartInstance, MemberCandidate, ServiceRegistry, SourceInfo, TradeAdapter } from "@permitzip/bim-kernel";
 
 type Elements = Readonly<Record<string, BimElement>>;
@@ -51,8 +51,7 @@ function pipedKinds(): ReadonlySet<string> {
 }
 
 function typeOf(elements: Elements, part: PartInstance) {
-  const type = elements[part.typeId];
-  return type?.kind === "part_type" ? type.definition : null;
+  return livePartType(elements, part)?.definition ?? null;
 }
 
 export function plumbingSourceRole(elements: Elements, part: PartInstance): PlumbingSourceRole | null {

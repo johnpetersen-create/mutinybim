@@ -2,7 +2,7 @@ import { loadPointsOfPart } from "../load-points/model";
 import { endMarkedOpen } from "./open-end-values";
 import { endHasLoadPoint } from "../load-points/walk-loads";
 import { intakeOf } from "../part-model/intake-hood";
-import { resolveConnectors, type ConnectorDispositionStatus } from "../parts";
+import { livePartType, resolveConnectors, type ConnectorDispositionStatus } from "../parts";
 import { connectorRoleOf } from "../routing/derive";
 import { worldConnector } from "../routing/geometry";
 import { runLabel } from "../routing/run-label";
@@ -67,8 +67,8 @@ export function partOpenConnectors(
   options: { readonly domains?: readonly string[]; readonly includeIntentional?: boolean } = {},
 ): OpenEnd[] {
   if (part.planned !== undefined) return [];
-  const type = elements[part.typeId];
-  if (!type || type.kind !== "part_type") return [];
+  const type = livePartType(elements, part);
+  if (!type) return [];
   const domains = options.domains && options.domains.length > 0 ? new Set(options.domains) : null;
   const includeIntentional = options.includeIntentional === true;
   let connectors;

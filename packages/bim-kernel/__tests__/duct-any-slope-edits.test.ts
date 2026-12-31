@@ -6,7 +6,7 @@
  * every connected app takes it. What else can be done to such a duct keeps its slope.
  */
 import { FIRST_PARTY_ADDONS } from "../../bim-first-party/src";
-import { DEFAULT_SETTINGS, ROUTING_ANY_SLOPE_FEATURE, planCommit, validateModel, withUpgradePolicy, type Changeset, type Command, type ModelState, type PartTypeDefinition, type RunSegment, type RunSize } from "../src";
+import { DEFAULT_SETTINGS, ROUTING_ANY_SLOPE_FEATURE, planCommit, segmentRings, segmentWidthAxis, validateModel, withUpgradePolicy, type Changeset, type Command, type ModelState, type PartTypeDefinition, type RunSegment, type RunSize } from "../src";
 import { PackSet, withPackSet } from "../src/packs";
 
 const PACKS = PackSet.create(FIRST_PARTY_ADDONS);
@@ -412,5 +412,68 @@ describe("moving an upright duct that has a branch", () => {
         expect(said).toBeNull();
       }
     }
+  });
+});
+
+describe("leaning rectangular duct orientation invariants across branches and splits", () => {
+  const SIZE_500_300: RunSize = { shape: "rect", width: 500, height: 300 };
+
+  it("keeps an upright duct with a 150 mm side branch untouched and editable when joined to a 1° leaning north duct", () => {
+    const m = new Model();
+    const dy = 3000 * Math.sin(1 * RAD);
+    const dz = 3000 * Math.cos(1 * RAD);
+    m.duct("d", SIZE_500_300, [[0, 0, 0], [0, 0, 3000], [0, dy, 3000 + dz]]);
+    // Add a 150 mm round side branch leaving the upright duct's east (+x) face (half-height 150 mm because widthAxis is (0, 1, 0)).
+    m.ok({
+      type: "route_run",
+      idPrefix: "b",
+      levelId: "L",
+      domain: "duct",
+      size: SMALL,
+      elevationMm: 1500,
+      system: { id: "sa", kind: "supply_air", name: "Supply" },
+      from: { kind: "run_branch", segmentId: "d-s1" },
+      points: [{ x: 0, y: 0 }, { x: 1800, y: 0 }],
+    });
+    // Verify neither segment stored widthAxis (simulating an already-saved model) and both align on (0, 1, 0).
+    expect(m.run("d-s1").widthAxis).toBeUndefined();
+    expect(m.run("d-s2").widthAxis).toBeUndefined();
+    expect(segmentWidthAxis(m.head.elements, m.run("d-s1"))).toEqual({ x: 0, y: 1, z: 0 });
+    expect(segmentWidthAxis(m.head.elements, m.run("d-s2"))).toEqual({ x: 0, y: 1, z: 0 });
+    const [upRings, leanRings] = withPackSet(PACKS, () => [
+      segmentRings(m.head.elements, m.run("d-s1")),
+      segmentRings(m.head.elements, m.run("d-s2")),
+    ]);
+    expect(upRings.end.a).toEqual({ x: 0, y: 250, z: 0 });
+    expect(leanRings.start.a).toEqual({ x: 0, y: 250, z: 0 });
+    // Branch starts at x = 150 mm (the narrow face), and subsequent edits on the branch succeed cleanly.
+    expect(m.run("b-s1").start.x).toBeCloseTo(150, 3);
+    m.ok({ type: "drag_run", elementId: "b-s1", grip: "end", delta: { x: 500, y: 0, z: 0 } });
+    expect(m.run("b-s1").end.x).toBeCloseTo(2300, 3);
+    m.ok({ type: "resize_run", segmentId: "b-s1", profile: { shape: "round", diameter: 200 } });
+    expect(validateModel(m.head)).toEqual([]);
+  });
+
+  it.each([1, 2.4])("does not turn a lone %s° leaning duct when split", (leanDeg) => {
+    const m = new Model();
+    const dy = 4000 * Math.sin(leanDeg * RAD);
+    const dz = 4000 * Math.cos(leanDeg * RAD);
+    m.duct("d", SIZE_500_300, [[0, 0, 0], [0, dy, dz]]);
+    const before = segmentWidthAxis(m.head.elements, m.run("d-s1"));
+    expect(Math.abs(before.x)).toBeCloseTo(1, 9);
+    m.ok({ type: "split_run", idPrefix: "sp", segmentId: "d-s1", atMm: 2000 });
+    expect(segmentWidthAxis(m.head.elements, m.run("d-s1"))).toEqual(before);
+    expect(segmentWidthAxis(m.head.elements, m.run("sp-s1"))).toEqual(before);
+  });
+
+  it("does not turn a joined leaning duct when split", () => {
+    const m = new Model();
+    const dy = 4000 * Math.sin(1 * RAD);
+    const dz = 4000 * Math.cos(1 * RAD);
+    m.duct("d", SIZE_500_300, [[0, 0, 0], [0, 0, 3000], [0, dy, 3000 + dz]]);
+    expect(segmentWidthAxis(m.head.elements, m.run("d-s2"))).toEqual({ x: 0, y: 1, z: 0 });
+    m.ok({ type: "split_run", idPrefix: "sp", segmentId: "d-s2", atMm: 2000 });
+    expect(segmentWidthAxis(m.head.elements, m.run("d-s2"))).toEqual({ x: 0, y: 1, z: 0 });
+    expect(segmentWidthAxis(m.head.elements, m.run("sp-s1"))).toEqual({ x: 0, y: 1, z: 0 });
   });
 });

@@ -1,4 +1,4 @@
-import { paramValue, resolveConnectors, resolveDim, type ConnectorRole, type PartConnector } from "../parts";
+import { livePartType, paramValue, resolveConnectors, resolveDim, type ConnectorRole, type PartConnector } from "../parts";
 import { sectionFlowConnectedConnectors } from "../part-model/sections";
 import type { BimElement, ElementId, ModelState, PartInstance } from "../types";
 import { partConnectionTypeLoad } from "../load-points/model";
@@ -90,8 +90,8 @@ function isEquipmentInputPort(c: PartConnector): boolean {
  * `"load"` draws from a system, `"passthrough"` continues one system inline.
  */
 export function connectorRoleOf(elements: Readonly<Elements>, part: PartInstance, connectorId: string): ConnectorRole {
-  const type = elements[part.typeId];
-  if (!type || type.kind !== "part_type") return "load";
+  const type = livePartType(elements, part);
+  if (!type) return "load";
   const def = type.definition;
   const c = def.connectors.find((x) => x.id === connectorId);
   if (!c) return "load";
@@ -177,8 +177,8 @@ export function isSourceConnector(elements: Readonly<Elements>, part: PartInstan
  * @deprecated Prefer `connectorRoleOf`, `isSourceConnector`, or `isSourceNode`.
  */
 export function isSource(elements: Readonly<Elements>, part: PartInstance): boolean {
-  const type = elements[part.typeId];
-  if (!type || type.kind !== "part_type") return false;
+  const type = livePartType(elements, part);
+  if (!type) return false;
   const conns = type.definition.connectors;
   if (conns.length > 0) return conns.some((c) => connectorRoleOf(elements, part, c.id) === "source");
   const c = type.definition.category;
@@ -195,8 +195,8 @@ export function connectorLoadOf(elements: Readonly<Elements>, part: PartInstance
 
 /** Look up the demand declared for a connector without inferring its network role. */
 export function declaredConnectorDemand(elements: Readonly<Elements>, part: PartInstance, connectorId: string): number | null {
-  const type = elements[part.typeId];
-  if (!type || type.kind !== "part_type") return null;
+  const type = livePartType(elements, part);
+  if (!type) return null;
   const c = resolveConnectors(type.definition, part.values).find((x) => x.id === connectorId);
   if (c?.flow !== undefined) return c.flow;
   const fromType = partConnectionTypeLoad(elements, part, c?.systemKind ?? null);
@@ -254,8 +254,8 @@ export function rederiveHosted(elements: Readonly<Elements>, f: RunFitting): Run
  * transforms or consumes flow does not pass through implicitly.
  */
 function inlineThrough(elements: Readonly<Elements>, part: PartInstance, connectorId: string): string[] {
-  const type = elements[part.typeId];
-  if (type?.kind !== "part_type") return [];
+  const type = livePartType(elements, part);
+  if (!type) return [];
   const connectors = type.definition.connectors;
   const me = connectors.find((c) => c.id === connectorId);
   if (!me) return [];
@@ -595,8 +595,8 @@ function inlineSupplyInlets(elements: Readonly<Elements>, nodes: readonly Node[]
     if (hash < 0) continue;
     const part = elements[node.slice(0, hash)];
     if (part?.kind !== "part") continue;
-    const type = elements[part.typeId];
-    if (type?.kind !== "part_type") continue;
+    const type = livePartType(elements, part);
+    if (!type) continue;
     const port = type.definition.connectors.find((c) => c.id === node.slice(hash + 1));
     if (port?.systemKind !== kind || port.flowDirection !== "in") continue;
     const through = inlineThrough(elements, part, port.id);
@@ -747,9 +747,9 @@ function readableRunNode(elements: Readonly<Elements>, node: Node, requireLinks 
   if (hash >= 0) {
     const part = elements[node.slice(0, hash)];
     if (part?.kind !== "part") return false;
-    const type = elements[part.typeId];
+    const type = livePartType(elements, part);
     const port = node.slice(hash + 1);
-    return type?.kind === "part_type" && type.definition.connectors.some(c => c.id === port)
+    return type !== undefined && type.definition.connectors.some(c => c.id === port)
       && returnsTo(elements, part.id, port, part.links?.[port], requireLinks);
   }
   const el = elements[node];
@@ -841,8 +841,8 @@ export function parallelSupplyBalance(elements: Readonly<Elements>, tree: Return
     }
     const hash = n.indexOf("#");
     const part = elements[n.slice(0, hash)];
-    const type = part?.kind === "part" ? elements[part.typeId] : null;
-    if (hash < 0 || part?.kind !== "part" || type?.kind !== "part_type" || isCouplerPart(elements, part)) {
+    const type = part?.kind === "part" ? livePartType(elements, part) : undefined;
+    if (hash < 0 || part?.kind !== "part" || !type || isCouplerPart(elements, part)) {
       complete = false;
       continue;
     }
