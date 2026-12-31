@@ -123,8 +123,8 @@ function product(globalId: string, entity: "IfcDuctSegment" | "IfcDuctFitting", 
 /** The drain's ends (local mm): 4.8 m of plan at 1/4 in. per ft, the high end at a height no grid of a thousandth holds. */
 const DRAIN_HIGH = [1200, -1700, 2900.000333] as const;
 const DRAIN_PLAN_MM = 4800.07;
-/** The flat drain's high end, 250 mm south of the other's. */
-const FLAT_DRAIN_HIGH = [1200, -1950, 2900] as const;
+/** The flat drain's high end, 500 mm south of the other's: room for the size label between them. */
+const FLAT_DRAIN_HIGH = [1200, -2200, 2900] as const;
 
 function drainProduct(globalId: string, name: string, high: readonly [number, number, number], fall: number): ImportProduct {
   const drain = product(globalId, "IfcDuctSegment", name, tube(high, { x: DRAIN_PLAN_MM, y: 0, z: -DRAIN_PLAN_MM * fall }, 30.1625), []);
@@ -190,7 +190,7 @@ export function showcaseIfcFittingsSheet(model: ModelState): Command[] {
     },
     {
       type: "create_view", viewId: DRAIN_PLAN, name: "Imported drains: plan", viewType: "floor_plan",
-      crop: { min: at(800, -2225), max: at(6400, -1425) },
+      crop: { min: at(800, -2450), max: at(6400, -1450) },
       props: { level: "Level 1", scale: 50, discipline: "plumbing", groupDisplay: { [GROUP]: "show" } },
     },
     { type: "create_sheet", sheetId: SHEET, number: "G-937", name: "IMPORTED DUCT FITTINGS", discipline: "general", group: "Coordination", sortOrder: 937, titleBlock: "ansi_b_mutinybim" },

@@ -55,7 +55,7 @@ it("lands the drain at exactly its least slope, its end heights on the grid a dr
 
 it("lands the flat drain as drawn, with its slope at import", () => {
   const flat = model.elements[IFC_FITTINGS_FLAT_DRAIN_ID] as RunSegment;
-  expect(flat).toMatchObject({ kind: "run_segment", systemId: IFC_FITTINGS_DRAIN_SYSTEM_ID, start: { x: X0 + 1200, y: Y0 - 1950, z: 2900 } });
+  expect(flat).toMatchObject({ kind: "run_segment", systemId: IFC_FITTINGS_DRAIN_SYSTEM_ID, start: { x: X0 + 1200, y: Y0 - 2200, z: 2900 } });
   expect(flat.start.z - flat.end.z).toBeCloseTo(4800.07 / 192, 5);
   expect(flat.provenance?.ifcSlopeAtImport).toBeCloseTo(1 / 16, 6);
   expect((model.elements[IFC_FITTINGS_DRAIN_ID] as RunSegment).provenance?.ifcSlopeAtImport).toBeUndefined();
