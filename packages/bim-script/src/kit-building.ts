@@ -209,6 +209,7 @@ import {
   unitSystemOf,
   isWallEndSide,
   linkedWallFrame,
+  withLinkedWallMount,
   wallFaceFrame,
   wallFaceSideToward,
   wallStationOf,
@@ -242,6 +243,7 @@ import {
   type NativeSubsystemRecipe,
   type ParsedThermalValue,
   type PartHost,
+  type LinkedWallHost,
   type OccupantsBasis,
   type PinnedSpaceUse,
   type SpaceOccupancy,
@@ -6776,9 +6778,9 @@ export interface PlaceSpec {
    */
   readonly onWall?: WallMountSpec | "nearest";
   /**
-   * Mounts flush on a linked IFC wall finish face (`{ linkedModelId?, globalId?, toward?, maxDistance?, offset? }`
+   * Mounts flush on a linked IFC wall finish face (`{ linkedModelId?, globalId?, toward?, maxDistance?, offset?, frontAxis? }`
    * or `"nearest"` to snap `at` to the closest linked IFC wall on this level). Orients the part perpendicular to
-   * the linked wall face (`+Y` into the room) and stores a `linked_wall_face` host.
+   * the linked wall face (family front into the room, normally `+Y`) and stores a `linked_wall_face` host.
    */
   readonly onLinkedWall?: LinkedWallPlaceSpec | "nearest";
   /**
@@ -6905,6 +6907,8 @@ function resolveWallMount(
 }
 
 export interface LinkedWallPlaceSpec {
+  /** Local family direction that faces the room. Defaults to +y. */
+  readonly frontAxis?: LinkedWallHost["frontAxis"];
   /** Linked model placement id (or modelId) from `ctx.model.linkedModels()` / `ctx.model.linkedWalls()`. Omit to search all loaded linked models. */
   readonly linkedModelId?: string;
   /** Specific linked wall IFC GlobalId to host on; omit to snap to the nearest linked wall face. */
@@ -6918,13 +6922,13 @@ export interface LinkedWallPlaceSpec {
 }
 
 const LINKED_WALL_PLACE_OPTIONS = knownOptionKeys<LinkedWallPlaceSpec>({
-  linkedModelId: true, globalId: true, toward: true, maxDistance: true, offset: true,
+  linkedModelId: true, globalId: true, toward: true, maxDistance: true, offset: true, frontAxis: true,
 });
 
 function checkLinkedWallMount(onLinkedWall: LinkedWallPlaceSpec | "nearest"): void {
   if (onLinkedWall === "nearest") return;
   if (typeof onLinkedWall !== "object" || onLinkedWall === null) {
-    throw new ScriptRunError(`onLinkedWall must be "nearest" or an object ({ linkedModelId?, globalId?, toward?, maxDistance?, offset? }); got ${JSON.stringify(onLinkedWall)}.`);
+    throw new ScriptRunError(`onLinkedWall must be "nearest" or an object ({ linkedModelId?, globalId?, toward?, maxDistance?, offset?, frontAxis? }); got ${JSON.stringify(onLinkedWall)}.`);
   }
   assertKnownOptions(onLinkedWall, LINKED_WALL_PLACE_OPTIONS, "onLinkedWall");
   if (onLinkedWall.linkedModelId !== undefined && !onLinkedWall.linkedModelId.trim()) {
@@ -6966,18 +6970,23 @@ function resolveLinkedWallMount(
     const scope = spec.linkedModelId ? ` in "${spec.linkedModelId}"` : "";
     throw new ScriptRunError(`No linked wall face${scope} within ${lengthText(maxDistanceMm, onWorkingIfAny(ctx, unitSystemOf))} of the placement point. Include linked: true in reads and check the level, wall, and maxDistance.`);
   }
-  const host: Extract<PartHost, { kind: "linked_wall_face" }> = faceOffsetMm
-    ? { ...snap.host, faceOffsetMm }
-    : snap.host;
+  const host = linkedMount(snap.host, spec.frontAxis, faceOffsetMm);
   const frame = linkedWallFrame(host);
   return { host, position: frame.position, rotationDeg: frame.rotationDeg };
 }
 
-interface LinkedMountOptions { readonly linkedModelId: string; readonly globalId?: string; readonly toward?: PlanPoint; readonly maxDistance?: Measure }
-const LINKED_MOUNT_OPTIONS = knownOptionKeys<LinkedMountOptions>({ linkedModelId: true, globalId: true, toward: true, maxDistance: true });
+function linkedMount(host: LinkedWallHost, axis: LinkedWallHost["frontAxis"], faceOffsetMm: number | undefined): LinkedWallHost {
+  if (axis !== undefined && axis !== "+y" && axis !== "+x" && axis !== "-x" && axis !== "-y") {
+    throw new ScriptRunError("Choose the family’s front axis (+x, -x, +y or -y) for the side that faces the room.");
+  }
+  return withLinkedWallMount(host, { frontAxis: axis, faceOffsetMm });
+}
+
+interface LinkedMountOptions extends Omit<LinkedWallPlaceSpec, "offset" | "linkedModelId"> { readonly linkedModelId: string }
+const LINKED_MOUNT_OPTIONS = knownOptionKeys<LinkedMountOptions>({ frontAxis: true, linkedModelId: true, globalId: true, toward: true, maxDistance: true });
 
 const HOST_ON_WALL_OPTIONS = knownOptionKeys<NonNullable<Parameters<typeof equipment.hostOnWall>[3]>>({ maxDistance: true });
-const CONTROL_ZONE_OPTIONS = knownOptionKeys<Parameters<typeof equipment.controlZone>[1]>({ leg: true, controllers: true, loads: true, protocol: true, emergencyMode: true });
+const CONTROL_ZONE_OPTIONS = knownOptionKeys<Parameters<typeof equipment.controlZone>[1]>({ leg: true, controllers: true, loads: true, protocol: true, signal: true, emergencyMode: true });
 
 export const equipment = {
   /** Put placed parts in a named position of their respective types. */
@@ -7301,7 +7310,9 @@ export const equipment = {
       const snap = snapToLinkedWallFace(part.position, walls.filter(w => w.baseMm <= z && z < w.topMm),
         { maxDistanceMm, ...(preferred ? { preferRoomSidePoint: preferred } : {}) });
       if (!snap) throw new ScriptRunError(`No linked wall face in "${opts.linkedModelId}" within ${lengthText(maxDistanceMm, onWorkingIfAny(ctx, unitSystemOf))} of "${partId}" at its mounting height. Check the link instance, wall and room side.`);
-      return { partId, host: snap.host, distanceMm: snap.distanceMm };
+      const previous = part.host?.kind === "linked_wall_face" ? part.host : undefined;
+      const host = linkedMount(snap.host, opts.frontAxis ?? previous?.frontAxis, previous?.faceOffsetMm);
+      return { partId, host, distanceMm: snap.distanceMm };
     });
     return seats.map(({ partId, host, distanceMm }) => {
       ctx.edit({ type: "set_part_host", ids: [partId], host, seat: true });
@@ -7326,6 +7337,8 @@ export const equipment = {
       readonly loads: readonly (string | PlacedPart)[];
       /** Wiring protocol: `"line_voltage"` (default dashed switch leg), `"0-10v"` / `"dali"` / `"low_voltage"` (dash-dot control wiring), or `"wireless"`. */
       readonly protocol?: "line_voltage" | "0-10v" | "dali" | "low_voltage" | "wireless";
+      /** A shared signal for low-voltage devices on separate power circuits. Empty clears the assignment. */
+      readonly signal?: string;
       /** Optional emergency lighting mode (`"none"`, `"unswitched"`, or `"switched"` for UL 924 shunt/relay) applied to loads in this zone. */
       readonly emergencyMode?: "none" | "unswitched" | "switched";
     },
@@ -7336,6 +7349,14 @@ export const equipment = {
     if (spec.controllers.length === 0 && spec.loads.length === 0) {
       throw new ScriptRunError("equipment.controlZone needs at least one controller or load.");
     }
+    const canWritePackValues = hasSliceFeature(ctx, ELEMENT_TYPES_FEATURE) && hasSliceFeature(ctx, PARTS_PACK_VALUES_FEATURE);
+    const signal = spec.signal?.trim();
+    if (signal !== undefined && !canWritePackValues) {
+      throw new ScriptRunError("equipment.controlZone requires a host with part pack values to set a shared signal.");
+    }
+    if (signal && spec.protocol !== "0-10v" && spec.protocol !== "dali" && spec.protocol !== "low_voltage") {
+      throw new ScriptRunError("equipment.controlZone requires 0-10v, dali or low_voltage for a shared signal.");
+    }
     const idOf = (x: string | PlacedPart) => (typeof x === "string" ? x : x.id);
     const PACK_CONTROL_KEYS: Readonly<Record<string, string>> = {
       switch_leg: "electrical.switch_leg",
@@ -7345,7 +7366,6 @@ export const equipment = {
     // A script can catch a refusal. Validate the whole zone before staging
     // the first change so a later override cannot leave an earlier switch reassigned.
     const edits: Command[] = [];
-    const canWritePackValues = hasSliceFeature(ctx, ELEMENT_TYPES_FEATURE) && hasSliceFeature(ctx, PARTS_PACK_VALUES_FEATURE);
     const planControlValues = (partId: string, candidate: Record<string, string | number | boolean>): void => {
       const split = onWorkingIfAny(ctx, (m) => {
         const part = m.elements[partId];
@@ -7375,6 +7395,7 @@ export const equipment = {
         throw new ScriptRunError(`equipment.controlZone could not write control parameters to "${partId}".`);
       }
       if (Object.keys(split.instance).length > 0) edits.push({ type: "set_parameters", id: partId, scope: "instance", values: split.instance });
+      if (signal !== undefined) split.pack["electrical.control_signal"] = signal;
       const needsPackForSwitchLeg = split.instance.switch_leg === undefined && split.pack["electrical.switch_leg"] !== undefined;
       if (Object.keys(split.pack).length > 0 && (canWritePackValues || needsPackForSwitchLeg)) {
         edits.push({ type: "set_element_values", elementIds: [partId], values: split.pack });

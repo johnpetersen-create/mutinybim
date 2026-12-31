@@ -1,4 +1,4 @@
-import { activeServiceRegistry, serviceById, FormulaError, linkAdapterId, linkServing, paramValue, resolveConnectors, type ResolvedConnector, type BimElement, type PartInstance, type PartTypeElement, type ServiceLink, connectionTypeOf, partConnectionTypeName, type ConnectionTypeEntry } from "@permitzip/bim-kernel";
+import { activeServiceRegistry, livePartType, serviceById, FormulaError, linkAdapterId, linkServing, paramValue, resolveConnectors, type ResolvedConnector, type BimElement, type PartInstance, type PartTypeElement, type ServiceLink, connectionTypeOf, partConnectionTypeName, type ConnectionTypeEntry } from "@permitzip/bim-kernel";
 import { DISCONNECT_STOCK, DISCONNECT_VOLTAGES } from "../library/disconnect-stock";
 import { electricalFieldsOf } from "../catalog/connection-fields";
 import { DEFAULT_SUPPLY_STANDARD, supplyStandardOf, type SupplyStandard } from "../catalog/supply-standard";
@@ -136,8 +136,7 @@ export interface DistributionInfo {
 }
 
 function typeOf(elements: Elements, part: PartInstance): PartTypeElement | null {
-  const t = elements[part.typeId];
-  return t?.kind === "part_type" ? t : null;
+  return livePartType(elements, part) ?? null;
 }
 
 function num(type: PartTypeElement, part: PartInstance, ...names: string[]): number | null {

@@ -83,7 +83,7 @@ export const MAX_SCRIPT_BCF_TOPICS = MAX_BCF_TOPICS;
 /** At most this many points in one layout point file. */
 export const MAX_SCRIPT_LAYOUT_POINTS = 5000;
 
-/** One site safety zone of a `site-zones-geojson` file (`civil.safetyZones`): closed outlines (`polygons`) or open polylines (`lines`) in model millimetres, floor range as project elevations in mm. */
+/** One site safety zone of a `site-zones-geojson` or `kml-zones` file (`civil.safetyZones`): closed outlines (`polygons`) or open polylines (`lines`) in model millimetres, floor range as project elevations in mm. */
 export type ScriptSiteZone = SiteZoneFeature;
 
 /** At most this many zones in one site zone file. */
@@ -150,7 +150,7 @@ export interface ScriptExportRequest {
   readonly points?: readonly ScriptLayoutPoint[];
   /** Coordinate column order of a `layout-points-csv` file (default `"northing_easting"`). */
   readonly columns?: "northing_easting" | "easting_northing";
-  /** The zones of a `site-zones-geojson` file (`civil.safetyZones`). */
+  /** The zones of a `site-zones-geojson` or `kml-zones` file (`civil.safetyZones`). */
   readonly zones?: readonly ScriptSiteZone[];
   /** The questions a `bcf` file writes as topics, by id or number (`documents.exportModel` format `"bcf"`). Absent: every question. */
   readonly questions?: readonly string[];
@@ -341,11 +341,13 @@ export const showcaseRequestSchema = z.discriminatedUnion("action", [
     id: z.uuid(),
     link: z.uuid().nullable(),
     coverVersion: z.union([z.literal("original"), z.uuid()]),
-    source: z.enum(["auto", "render"]),
+    source: z.enum(["auto", "render", "upload"]),
     file: z.string().trim().min(1).max(200).optional(),
     consent: z.literal(true).optional(),
-  }).refine(r => (r.source === "render") === (r.file !== undefined), {
-    path: ["file"], message: "Pass a saved PNG id only when using a render.",
+  }).refine(r => (r.source !== "auto") === (r.file !== undefined), {
+    path: ["file"], message: "Pass a saved PNG id for render, a staged UUID for upload or no file for auto.",
+  }).refine(r => r.source !== "upload" || z.uuid().safeParse(r.file).success, {
+    path: ["file"], message: "Use the file UUID returned by host.cover-upload.",
   }).refine(r => r.link === null || r.consent === true, {
     path: ["consent"], message: "Confirm permission to change the public cover.",
   }),
@@ -498,10 +500,12 @@ export const RECORD_EVIDENCE_SCOPE_ERROR = "Record evidence applies only to a fu
 export function acceptsRecordEvidence(target: string, scope: string): boolean {
   return target === "ifc" && (scope === "model" || scope === "elements");
 }
-export const WORK_SCHEDULE_SCOPE_ERROR = "include4d writes the construction stages into a whole-model IFC4X3_ADD2 export only.";
-/** The construction stages go out as an IFC work schedule in a whole-model IFC 4.3 export only (#2306). */
+export const WORK_SCHEDULE_SCOPE_ERROR = "include4d writes the construction stages into an IFC export only (model, level, view, or elements for IFC4X3_ADD2; model or level for IFC4).";
+/** The construction stages go out as an IFC work schedule in any valid IFC export (#2306). */
 export function acceptsWorkSchedule(target: string, scope: string, schema?: string): boolean {
-  return target === "ifc" && scope === "model" && schema !== "IFC4";
+  if (target !== "ifc") return false;
+  if (schema === "IFC4") return scope === "model" || scope === "level";
+  return scope === "model" || scope === "level" || scope === "view" || scope === "elements";
 }
 
 const exportOptionPrimitiveSchema = z.union([

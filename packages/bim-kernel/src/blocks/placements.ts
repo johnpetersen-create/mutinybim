@@ -81,7 +81,8 @@ export interface BlockTextTable {
  * (a report): the first line holding " | " is the header; following lines
  * with as many cells are rows; every other line is a note, in order. A text
  * block has no header and comes back as notes only, so the host prints it as
- * paragraphs. The text itself is what hashes and freezes; this only splits it.
+ * paragraphs. A one-column section's row loses the separator that ends it.
+ * The text itself is what hashes and freezes; this only splits it.
  */
 export function blockTextTable(text: string): BlockTextTable {
   const lines = text.split("\n");
@@ -97,7 +98,7 @@ export function blockTextTable(text: string): BlockTextTable {
     }
     const cells = line.split(BLOCK_TABLE_SEPARATOR);
     if (notes.length === 0 && cells.length === header.length) rows.push(cells);
-    else notes.push(line);
+    else notes.push(line.replace(/ \|$/, ""));
   }
   return header === null ? { lead: [], header: null, rows: [], notes: lead } : { lead, header, rows, notes };
 }

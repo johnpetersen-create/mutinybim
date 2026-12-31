@@ -1,21 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
-import { importObjectCheckRows, landImport, lengthText, levelFloorPlans, modelLevels, planIfcImport, type Command, type ImportExtrusion, type ImportFieldValue, type ImportGroup, type ImportPoint, type ImportProduct, type ImportSource, type ModelState } from "@permitzip/bim-kernel";
+import { activeServiceRegistry, importObjectCheckRows, landImport, lengthText, levelFloorPlans, modelLevels, planIfcImport, type Command, type ImportExtrusion, type ImportFieldValue, type ImportGroup, type ImportPoint, type ImportProduct, type ImportSource, type ModelState } from "@permitzip/bim-kernel";
 
 /**
- * G-934 (#2339): the import report's object checks. Five objects come in through the kernel's own import path
+ * G-934 (#2339): the import report's object checks. Six objects come in through the kernel's own import path
  * (`planIfcImport` → `landImport`), as the IFC reader hands them over with its object receipt on, and the sheet lists
  * what the receipt compares for each: its IFC class, its storey, its distribution system (a duct), and a plain flat
  * slab's bottom and thickness. Each check is Preserved, Changed, Unread or Not carried.
  *
  * - W-CHK-1, a wall in one explicit storey: the class is Preserved. Its storey is Not carried: the file's "Level 1"
  *   lands on the Showcase's own Level 1, matched by name and height, which carries no storey GlobalId.
+ * - W-CHK-3, a hollow wall read only to its outside size, stays linked. Its reason comes from the same import receipt.
  * - W-CHK-2, an IFC2X3 IfcWallStandardCase the file puts in two storeys: its class is Changed (a wall here is
  *   registered to IfcWall, which an export writes) and its storey stays Unread.
  * - F-CHK-1, a 200 slab with its top on Level 1: bottom and thickness Preserved.
  * - F-CHK-2, a slab sunk 300 below Level 1: it keeps that offset, so its bottom and thickness are Preserved.
  * - D-CHK-1, a duct in one supply system: its system is Preserved.
+ * - P-CHK-1, a copper pipe in "Domestic Hot Water Return": its system is Preserved, and it comes in as a hot water return.
+ *   The name also says "Domestic hot water"; the service whose label says that and more wins.
  *
- * The plan beside the checks is the floor plan the import makes for the file's own floor (`levelFloorPlans`): asked of the five
+ * The plan beside the checks is the floor plan the import makes for the file's own floor (`levelFloorPlans`): asked of the six
  * objects alone, because the Showcase's Level 1 has a floor plan and so gets no second one.
  *
  * Synthetic, in its own hidden group, west of the campus and clear of every other sheet's demo.
@@ -32,6 +35,7 @@ const SOURCE_KEY = "showcase-ifc-checks";
 export const IFC_IMPORT_CHECKS_STOREY = "0cHeCkStOrEyL1dQX3x8v1";
 const STOREY_2 = "0cHeCkStOrEyL2dQX3x8v2";
 export const IFC_IMPORT_CHECKS_SYSTEM = "0cHeCkSuPpLyAiRdQX3x81";
+const RETURN_SYSTEM = "0cHeCkHoTrEtUrNdQX3x82";
 
 const G = {
   wall: "0cHeCkWaLlOnE0dQX3x8v1",
@@ -39,12 +43,15 @@ const G = {
   floor: "0cHeCkFlOoRsLaB0dQX3x3",
   sunken: "0cHeCkSuNkEnSlAb0dQX34",
   duct: "0cHeCkDuCtSuPpLy0dQX35",
+  pipe: "0cHeCkPiPeReTuRn0dQX36",
 } as const;
 const id = (g: string) => `imp.${SOURCE_KEY}.${g}`;
-/** The five landed objects, by name on the sheet. */
-export const IFC_IMPORT_CHECKS_IDS = { wall: id(G.wall), wallTwice: id(G.wallTwice), floor: id(G.floor), sunken: id(G.sunken), duct: id(G.duct) } as const;
+/** The six landed objects, by name on the sheet. */
+export const IFC_IMPORT_CHECKS_IDS = { wall: id(G.wall), wallTwice: id(G.wallTwice), floor: id(G.floor), sunken: id(G.sunken), duct: id(G.duct), pipe: id(G.pipe) } as const;
 /** The supply system the duct lands in: kept off the Showcase's air schematics, as other demo systems are. */
 export const IFC_IMPORT_CHECKS_SYSTEM_ID = id(IFC_IMPORT_CHECKS_SYSTEM);
+/** The hot water return the pipe lands in: kept off the building's plumbing diagrams. */
+export const IFC_IMPORT_CHECKS_RETURN_SYSTEM_ID = id(RETURN_SYSTEM);
 
 /** Where it all is: 80 m north of G-916's rooms (clear of their 30 m margin), well west of the campus. */
 export const IFC_IMPORT_CHECKS_ORIGIN = { x: -300_000, y: 400_000 } as const;
@@ -66,7 +73,13 @@ function upright(x0: number, y0: number, x1: number, y1: number, z0: number, z1:
   return { base: [pt(x0, y0, z0), pt(x1, y0, z0), pt(x1, y1, z0), pt(x0, y1, z0)], along: { x: 0, y: 0, z: z1 - z0 } };
 }
 
-type Extra = Partial<Pick<ImportProduct, "verifiedStoreyId" | "verifiedSystemId" | "measuredSlabBody" | "groupIds" | "typeName" | "generalEntities">>;
+/** A round pipe 6 m along x at `y`, `z`: one circle pushed along its line. */
+function roundPipe(y: number, z: number, radius: number): ImportExtrusion {
+  const base = Array.from({ length: 12 }, (_, i) => pt(0, y + radius * Math.cos((i * Math.PI) / 6), z + radius * Math.sin((i * Math.PI) / 6)));
+  return { base, along: { x: 6000, y: 0, z: 0 }, circle: { centre: pt(0, y, z), radius } };
+}
+
+type Extra = Partial<Pick<ImportProduct, "verifiedStoreyId" | "verifiedSystemId" | "measuredSlabBody" | "groupIds" | "typeName" | "generalEntities" | "material">>;
 
 function product(globalId: string, entity: string, name: string, predefinedType: string | null, body: ImportExtrusion, extra: Extra = {}): ImportProduct {
   const points = body.base.flatMap((p) => [p, { x: p.x + body.along.x, y: p.y + body.along.y, z: p.z + body.along.z }]);
@@ -83,13 +96,16 @@ function product(globalId: string, entity: string, name: string, predefinedType:
   };
 }
 
-/** The five objects as the IFC reader hands them over with its object receipt on (`collectObjectEvidence`). */
+/** Six converted objects and one retained link as the IFC reader hands them over with its object receipt on (`collectObjectEvidence`). */
 export function ifcImportChecksSource(): ImportSource {
   const products = [
     // Contained in Level 1 by one relationship: the reader states that storey.
     product(G.wall, "IfcWall", "W-CHK-1", "STANDARD", upright(0, -THICK / 2, 6000, THICK / 2, 0, 2800), { verifiedStoreyId: IFC_IMPORT_CHECKS_STOREY, typeName: "Wall" }),
     // An IFC2X3 IfcWallStandardCase, contained in Level 1 and in Level 2: two containments, so the reader states no storey.
     product(G.wallTwice, "IfcWallStandardCase", "W-CHK-2", "STANDARD", upright(0, 1500 - THICK / 2, 6000, 1500 + THICK / 2, 0, 2800), { typeName: "Wall", generalEntities: ["IfcWall"] }),
+    // Same size as the first wall. The IFC reader recovered only the profile bounds.
+    product("0cHeCkWaLlBoUnD0dQX3x7", "IfcWall", "W-CHK-3", "STANDARD",
+      { ...upright(0, -1500 - THICK / 2, 6000, -1500 + THICK / 2, 0, 2800), outerBound: true }, { verifiedStoreyId: IFC_IMPORT_CHECKS_STOREY, typeName: "Wall" }),
     // 200 thick, its top on Level 1.
     product(G.floor, "IfcSlab", "F-CHK-1", "FLOOR", upright(0, 3000, 4000, 6000, -200, 0), { verifiedStoreyId: IFC_IMPORT_CHECKS_STOREY, measuredSlabBody: true }),
     // 200 thick, its top 300 below Level 1.
@@ -98,12 +114,16 @@ export function ifcImportChecksSource(): ImportSource {
     product(G.duct, "IfcDuctSegment", "D-CHK-1", "RIGIDSEGMENT",
       { base: [pt(0, 7800, 2650), pt(0, 8200, 2650), pt(0, 8200, 2950), pt(0, 7800, 2950)], along: { x: 6000, y: 0, z: 0 }, rectangle: { x: 300, y: 400 } },
       { verifiedStoreyId: IFC_IMPORT_CHECKS_STOREY, verifiedSystemId: IFC_IMPORT_CHECKS_SYSTEM, groupIds: [IFC_IMPORT_CHECKS_SYSTEM] }),
+    // A 1 in type L copper pipe along x, 28.575 across, 2.8 m up, assigned to one system.
+    product(G.pipe, "IfcPipeSegment", "P-CHK-1", "RIGIDSEGMENT", roundPipe(-3200, 2800, 28.575 / 2),
+      { verifiedStoreyId: IFC_IMPORT_CHECKS_STOREY, verifiedSystemId: RETURN_SYSTEM, groupIds: [RETURN_SYSTEM], material: "Copper" }),
   ];
+  const returns: ImportGroup = { sourceId: RETURN_SYSTEM, entity: "IfcDistributionSystem", name: "Domestic Hot Water Return", predefinedType: "NOTDEFINED", objectType: null, memberIds: [G.pipe] };
   const system: ImportGroup = { sourceId: IFC_IMPORT_CHECKS_SYSTEM, entity: "IfcDistributionSystem", name: "Check Supply Air", predefinedType: "AIRCONDITIONING", objectType: null, memberIds: [G.duct] };
   return {
     id: SOURCE_KEY, label: "G-934 import checks (synthetic IFC)", disciplines: ["architecture", "mechanical"],
     storeys: [{ sourceId: IFC_IMPORT_CHECKS_STOREY, name: "Level 1", elevationMm: 0 }, { sourceId: STOREY_2, name: "Level 2", elevationMm: 3500 }],
-    groups: [system], products, unreadable: [],
+    groups: [system, returns], products, unreadable: [],
     // The reader's object receipt: on, with nothing unreadable.
     unreadableObjects: [],
   };
@@ -127,10 +147,10 @@ function shown(value: ImportFieldValue | null, missing: string): string {
   return String(value.value);
 }
 
-/** The Showcase with the five objects landed, and the receipt's object checks for them. */
-export function showcaseIfcImportChecks(model: ModelState): { readonly model: ModelState; readonly rows: readonly IfcImportCheckRow[] } {
+/** The Showcase with the six objects landed, and the receipt's object checks for them. */
+export function showcaseIfcImportChecks(model: ModelState): { readonly model: ModelState; readonly rows: readonly IfcImportCheckRow[]; readonly linkedReason: string } {
   const plan = planIfcImport(ifcImportChecksSource(), { model, referenceId: "showcase-ifc-checks", sourceKey: SOURCE_KEY });
-  for (const elementId of [...Object.values(IFC_IMPORT_CHECKS_IDS), IFC_IMPORT_CHECKS_SYSTEM_ID]) {
+  for (const elementId of [...Object.values(IFC_IMPORT_CHECKS_IDS), IFC_IMPORT_CHECKS_SYSTEM_ID, IFC_IMPORT_CHECKS_RETURN_SYSTEM_ID]) {
     if (!plan.records.some((r) => r.id === elementId)) throw new Error(`G-934: ${elementId} didn't convert (${JSON.stringify(plan.report.classes)})`);
   }
   const landed = landImport(model, plan.records);
@@ -147,10 +167,12 @@ export function showcaseIfcImportChecks(model: ModelState): { readonly model: Mo
       result: RESULT[check.outcome],
     })));
   if (rows.length === 0) throw new Error("G-934: the receipt made no object checks");
-  return { model: landed.model, rows };
+  const linkedWall = plan.report.classes.find((line) => line.classId === "arch.wall")?.linked[0];
+  if (plan.report.stayLinked !== 1 || linkedWall?.count !== 1) throw new Error("G-934: W-CHK-3 should stay linked");
+  return { model: landed.model, rows, linkedReason: linkedWall.reason };
 }
 
-/** The `create_view` the import makes for the file's floor, asked of the five objects and the levels alone. */
+/** The `create_view` the import makes for the file's floor, asked of the six objects and the levels alone. */
 export function ifcImportFloorPlan(model: ModelState): Extract<Command, { type: "create_view" }> {
   const ids = Object.values(IFC_IMPORT_CHECKS_IDS);
   const elements = Object.fromEntries([...modelLevels(model).map((l) => l.id), ...ids].flatMap((elementId) => {
@@ -162,8 +184,15 @@ export function ifcImportFloorPlan(model: ModelState): Extract<Command, { type: 
   return plan;
 }
 
-/** Sheet G-934: the receipt's object checks for the five objects, a plan of them, and what the checks prove. */
-export function showcaseIfcImportChecksSheet(model: ModelState, rows: readonly IfcImportCheckRow[]): Command[] {
+/** What a system of the file came in as, in the service's own words. */
+function cameInAs(model: ModelState, systemId: string): string {
+  const system = model.elements[systemId];
+  if (system?.kind !== "mep_system") throw new Error(`G-934: ${systemId} is no system`);
+  return `"${system.name}" came in as: ${activeServiceRegistry().byId.get(system.systemKind)?.label ?? system.systemKind}.`;
+}
+
+/** Sheet G-934: the receipt's object checks for the six objects, a plan of them, and what the checks prove. */
+export function showcaseIfcImportChecksSheet(model: ModelState, rows: readonly IfcImportCheckRow[], linkedReason: string): Command[] {
   const landed = Object.values(IFC_IMPORT_CHECKS_IDS).filter((elementId) => model.elements[elementId]);
   const columns = [
     { key: "object", label: "OBJECT" },
@@ -175,7 +204,7 @@ export function showcaseIfcImportChecksSheet(model: ModelState, rows: readonly I
   ];
   const floorPlan = ifcImportFloorPlan(model);
   return [
-    { type: "create_group", groupId: GROUP, name: "G-934 IFC Import Checks", description: "Two walls, two slabs and a duct from a synthetic IFC file; shown only on G-934.", defaultVisibility: "hide" },
+    { type: "create_group", groupId: GROUP, name: "G-934 IFC Import Checks", description: "Two walls, two slabs, a duct and a pipe from a synthetic IFC file; shown only on G-934.", defaultVisibility: "hide" },
     { type: "assign_elements_to_group", groupId: GROUP, ids: landed },
     {
       type: "create_view", viewId: TABLE, name: "IFC import report: object checks", viewType: "schedule",
@@ -199,8 +228,10 @@ export function showcaseIfcImportChecksSheet(model: ModelState, rows: readonly I
       type: "create_text_note", itemId: "note-g934-ifc-import-checks", ownerId: SHEET, at: { x: 19, y: 21 }, width: 290, textSize: 2.5,
       paragraphs: [
         { runs: [{ text: "DID EACH OBJECT KEEP ITS IFC CLASS, STOREY AND SYSTEM ON IMPORT?", bold: true }] },
-        { runs: [{ text: "For each sampled object, the import receipt compares the file's IFC entity with the landed class's registered entity, the storey of one explicit containment with the level used, the one directly assigned system with a run's system, and a plain flat slab's bottom and thickness." }] },
+        { runs: [{ text: "The table compares six imported objects with their source. It also checks the bottom and thickness of plain flat slabs." }] },
+        { runs: [{ text: `W-CHK-3 stays linked because ${linkedReason}. Making it solid would overstate the material.` }] },
         { runs: [{ text: "Preserved: kept. Changed: another value. Unread: the file doesn't say it unambiguously (two storeys, two systems, a sloped or cut slab), so nothing is guessed from height or name. Not carried: a level matched to the storey only by name and height carries no storey GlobalId." }] },
+        { runs: [{ text: `Where a system's name says two services, the one whose label says the other's and more wins. ${cameInAs(model, IFC_IMPORT_CHECKS_RETURN_SYSTEM_ID)}` }] },
         { runs: [{ text: "The receipt samples up to 60 objects per outcome. It is not a whole-file fidelity check. Run ifc-import-checks to make the same comparison with ifc.importChecks(ctx, id, file)." }] },
         { runs: [{ text: "The plan is the one the import makes for the file's Level 1: every trade, with 3 m clear round the work. A floor that already has a floor plan gets no second one; documents.floorPlans(ctx) does the same in a script." }] },
       ],

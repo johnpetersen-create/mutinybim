@@ -265,6 +265,15 @@ function DiagramInteractions({ model, view, toPaper, toDrawing, paperOf, selecte
   const index = useMemo(() => (evaluation ? diagramSelectionIndex(evaluation) : null), [evaluation])
   const lit = useMemo(() => new Set(index ? index.entriesFor(selectedIds).flatMap((e) => e.boxes) : []), [index, selectedIds])
 
+  const snapEnd = (leader: NonNullable<DiagramTextBox['leader']>, at: Vec2): Vec2 => {
+    if (leader.hostSegments?.length) {
+      const segments = leader.hostSegments.map(([a, b]) => [toPaper(a), toPaper(b)] as const)
+      return snapPaperToSegments(segments, at) ?? at
+    }
+    return leader.hostBox ? snapPaperToBoxPerimeter(rectOf(leader.hostBox, toPaper), at) : at
+  }
+  const hasFreeEnd = (key: string) => !!view.props?.diagram?.hints?.textOffsets?.[key]?.freeEnd
+  const resetEnd = (key: string) => textLeaderCommand(view, key, hasFreeEnd(key) ? { freeEnd: null } : { anchor: null })
   const finish = (d: Drag, snappedDelta?: Vec2) => {
     const rawDelta = { x: d.to.x - d.from.x, y: d.to.y - d.from.y }
     const effective = snappedDelta ?? rawDelta
@@ -288,6 +297,7 @@ function DiagramInteractions({ model, view, toPaper, toDrawing, paperOf, selecte
     const b = toDrawing({ x: d.from.x + effective.x, y: d.from.y + effective.y })
     if (d.textKey && d.leaderHandle) {
       const targetText = evaluation?.texts.find((t) => t.key === d.textKey)
+      const freeEnd = d.leaderHandle === 'anchor' && (d.free || hasFreeEnd(d.textKey))
       let finalPaper = d.to
       let nextElbowDrawing: Vec2 | undefined
       if (targetText?.leader) {
@@ -295,13 +305,8 @@ function DiagramInteractions({ model, view, toPaper, toDrawing, paperOf, selecte
         const anchorPaper = toPaper(targetText.leader.end)
         if (d.leaderHandle === 'elbow') {
           finalPaper = snapDiagramElbowPaper(box, anchorPaper, d.to, d.free === true).elbow
-        } else {
-          if (targetText.leader.hostSegments && targetText.leader.hostSegments.length > 0) {
-            const pSegs = targetText.leader.hostSegments.map(([sa, sb]) => [toPaper(sa), toPaper(sb)] as const)
-            finalPaper = snapPaperToSegments(pSegs, d.to) ?? d.to
-          } else if (targetText.leader.hostBox) {
-            finalPaper = snapPaperToBoxPerimeter(rectOf(targetText.leader.hostBox, toPaper), d.to)
-          }
+        } else if (!freeEnd) {
+          finalPaper = snapEnd(targetText.leader, d.to)
           // Keep any 90°-aligned custom elbow moving smartly with the anchor dot as it slides along the pipe!
           if (targetText.leader.customElbow) {
             const oldAnchor = targetText.leader.end
@@ -324,7 +329,7 @@ function DiagramInteractions({ model, view, toPaper, toDrawing, paperOf, selecte
         d.textKey,
         d.leaderHandle === 'elbow'
           ? { elbow: targetDrawing }
-          : { anchor: targetDrawing, ...(nextElbowDrawing ? { elbow: nextElbowDrawing } : {}) },
+          : freeEnd ? { freeEnd: targetDrawing } : { anchor: targetDrawing, ...(nextElbowDrawing ? { elbow: nextElbowDrawing } : {}) },
       )
       if (!command) return
       const refusal = submit(command, `adjust the leader ${d.leaderHandle} for "${d.name}" on ${view.name}`)
@@ -448,17 +453,10 @@ function DiagramInteractions({ model, view, toPaper, toDrawing, paperOf, selecte
     const baseLeaderEnd = t.leader ? toPaper(t.leader.end) : null
     const snappedElbowDrag =
       liveElbow && drag && baseLeaderEnd ? snapDiagramElbowPaper(r, baseLeaderEnd, drag.to, drag.free === true) : null
-    const snappedAnchorDrag =
-      liveAnchor && drag && t.leader
-        ? t.leader.hostSegments && t.leader.hostSegments.length > 0
-          ? (snapPaperToSegments(
-              t.leader.hostSegments.map(([sa, sb]) => [toPaper(sa), toPaper(sb)] as const),
-              drag.to,
-            ) ?? drag.to)
-          : t.leader.hostBox
-            ? snapPaperToBoxPerimeter(rectOf(t.leader.hostBox, toPaper), drag.to)
-            : drag.to
-        : null
+    const freeDrag = liveAnchor && (drag?.free || hasFreeEnd(t.key))
+    const snappedAnchorDrag = liveAnchor && drag && t.leader
+      ? (freeDrag ? drag.to : snapEnd(t.leader, drag.to))
+      : null
     const leaderStart = snappedElbowDrag
       ? snappedElbowDrag.start
       : live && baseLeaderStart
@@ -468,14 +466,13 @@ function DiagramInteractions({ model, view, toPaper, toDrawing, paperOf, selecte
       ? snappedElbowDrag.elbow
       : live && baseLeaderElbow
         ? { x: baseLeaderElbow.x + offset.x, y: baseLeaderElbow.y + offset.y }
-        : liveAnchor && snappedAnchorDrag && baseLeaderElbow && baseLeaderEnd && t.leader?.customElbow
+        : liveAnchor && !freeDrag && snappedAnchorDrag && baseLeaderElbow && baseLeaderEnd && t.leader?.customElbow
           ? {
               x: Math.abs(baseLeaderElbow.x - baseLeaderEnd.x) <= 1.5 ? snappedAnchorDrag.x : baseLeaderElbow.x,
               y: Math.abs(baseLeaderElbow.y - baseLeaderEnd.y) <= 1.5 ? snappedAnchorDrag.y : baseLeaderElbow.y,
             }
           : baseLeaderElbow
     const leaderEnd = snappedAnchorDrag ?? baseLeaderEnd
-    const canSlideAnchor = Boolean(t.leader && ((t.leader.hostSegments && t.leader.hostSegments.length > 0) || t.leader.hostBox))
     const showLeaderHandles = Boolean(canEdit && t.leader && (isHovered || isOwnerSelected || liveElbow || liveAnchor || t.moved || t.leader.customElbow || t.leader.customAnchor))
     const gripSq = liveElbow ? 2.4 : isHovered || isOwnerSelected ? 2.0 : 1.6
     return (
@@ -575,35 +572,32 @@ function DiagramInteractions({ model, view, toPaper, toDrawing, paperOf, selecte
             >
               <title>{`${t.text} leader elbow: drag to bend (snaps horizontal, 90°, 45°; Alt for freehand; double-click to reset)`}</title>
             </rect>
-            {/* Host-constrained leader anchor dot (slides smoothly along the pipe/equipment it labels; double-click resets) */}
-            {canSlideAnchor ? (
-              <circle
-                cx={leaderEnd.x}
-                cy={leaderEnd.y}
-                r={liveAnchor ? 1.35 : isHovered || isOwnerSelected ? 1.05 : 0.8}
-                fill={liveAnchor || t.leader?.customAnchor ? PRIMARY : '#fff'}
-                fillOpacity={liveAnchor || isHovered || isOwnerSelected ? 0.95 : 0.55}
-                stroke={PRIMARY}
-                strokeWidth={0.35}
-                strokeOpacity={liveAnchor || isHovered || isOwnerSelected ? 0.95 : 0.6}
-                style={{ cursor: 'grab' }}
-                data-testid="diagram-leader-anchor"
-                data-text-key={t.key}
-                onPointerEnter={() => setHoverText(t.key)}
-                onPointerLeave={() => setHoverText((cur) => (cur === t.key ? null : cur))}
-                onPointerDown={(e) => startDrag(e, { id: t.elementId ?? '', name: t.text, pipe: true, textKey: t.key, leaderHandle: 'anchor' })}
-                onDoubleClick={(e) => {
-                  e.stopPropagation()
-                  const command = textLeaderCommand(view, t.key, { anchor: null })
-                  if (command) {
-                    const refusal = submit(command, `reset leader anchor for "${t.text}" on ${view.name}`)
-                    if (refusal) toast.error(refusal)
-                  }
-                }}
-              >
-                <title>{`${t.text} leader anchor: drag to slide along its pipe or equipment (double-click to reset)`}</title>
-              </circle>
-            ) : null}
+            <circle
+              cx={leaderEnd.x}
+              cy={leaderEnd.y}
+              r={liveAnchor ? 1.35 : isHovered || isOwnerSelected ? 1.05 : 0.8}
+              fill={liveAnchor || t.leader?.customAnchor ? PRIMARY : '#fff'}
+              fillOpacity={liveAnchor || isHovered || isOwnerSelected ? 0.95 : 0.55}
+              stroke={PRIMARY}
+              strokeWidth={0.35}
+              strokeOpacity={liveAnchor || isHovered || isOwnerSelected ? 0.95 : 0.6}
+              style={{ cursor: 'grab' }}
+              data-testid="diagram-leader-anchor"
+              data-text-key={t.key}
+              onPointerEnter={() => setHoverText(t.key)}
+              onPointerLeave={() => setHoverText((cur) => (cur === t.key ? null : cur))}
+              onPointerDown={(e) => startDrag(e, { id: t.elementId ?? '', name: t.text, pipe: true, textKey: t.key, leaderHandle: 'anchor' })}
+              onDoubleClick={(e) => {
+                e.stopPropagation()
+                const command = resetEnd(t.key)
+                if (command) {
+                  const refusal = submit(command, `reset leader anchor for "${t.text}" on ${view.name}`)
+                  if (refusal) toast.error(refusal)
+                }
+              }}
+            >
+              <title>{hasFreeEnd(t.key) ? 'Drag the free end. Double-click to reattach.' : 'Drag the leader end. Hold Alt to place it freely. Double-click to reset.'}</title>
+            </circle>
           </>
         ) : null}
       </g>
@@ -745,7 +739,7 @@ function DiagramInteractions({ model, view, toPaper, toDrawing, paperOf, selecte
                 role="menuitem"
                 className="w-full justify-start rounded-sm px-2 font-normal hover:bg-accent hover:text-accent-foreground"
                 onClick={() => {
-                  const command = textLeaderCommand(view, labelMenu.textKey, { anchor: null })
+                  const command = resetEnd(labelMenu.textKey)
                   setLabelMenu(null)
                   if (command) {
                     const refusal = submit(command, `reset leader anchor for "${labelMenu.text}" on ${view.name}`)

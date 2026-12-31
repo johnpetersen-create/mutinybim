@@ -2,7 +2,7 @@ import { declaredConnectionType } from "../catalog/key";
 export { declaredConnectionType } from "../catalog/key";
 import { catalogKey, connectionTypeOf, loadTemplateOf } from "../catalog/model";
 import type { ConnectionTypeEntry } from "../catalog/types";
-import type { SystemKind } from "../parts";
+import { livePartType, type SystemKind } from "../parts";
 import { isQuantityKey, mergeBags, totalsOf, type QuantityBag, type QuantityKey, type QuantityTotals } from "../quantities";
 import type { RunPoint } from "../routing/types";
 import { devicePartOf, legacyLoadId, runEndOf, type LoadRecord } from "../requirements/anchor";
@@ -131,8 +131,8 @@ export function loadPointSystemKind(elements: Elements, lp: LoadRecord): SystemK
 function joinedSystemKind(elements: Elements, lp: LoadRecord): SystemKind | null {
   const by = lp.joinedTo;
   const part = by ? elements[by.elementId] : undefined;
-  const type = part?.kind === "part" ? elements[part.typeId] : undefined;
-  if (!by || type?.kind !== "part_type") return null;
+  const type = part?.kind === "part" ? livePartType(elements, part) : undefined;
+  if (!by || !type) return null;
   return type.definition.connectors.find((c) => c.id === by.port)?.systemKind ?? null;
 }
 
@@ -242,7 +242,7 @@ export function loadPointsNaming(elements: Elements, designator: string): LoadPo
  * Null when it names none or the type has no such quantity, so the part's own
  * parameters apply. Electrical devices read the same record (connections/electrical).
  */
-export function partConnectionTypeLoad(elements: Elements, part: { readonly typeId: string; readonly values: Readonly<Record<string, unknown>> }, connectorKind: SystemKind | null): number | null {
+export function partConnectionTypeLoad(elements: Elements, part: { readonly typeId: ElementId; readonly values: Readonly<Record<string, unknown>> }, connectorKind: SystemKind | null): number | null {
   const name = partConnectionTypeName(elements, part);
   if (name === null) return null;
   const q = primaryQuantity(connectorKind);
@@ -252,10 +252,10 @@ export function partConnectionTypeLoad(elements: Elements, part: { readonly type
 }
 
 /** The connection type a part names: its own value, else its type's starter (`default_connection_type`) once the project catalog has it. */
-export function partConnectionTypeName(elements: Elements, part: { readonly typeId: string; readonly values: Readonly<Record<string, unknown>> }): string | null {
+export function partConnectionTypeName(elements: Elements, part: { readonly typeId: ElementId; readonly values: Readonly<Record<string, unknown>> }): string | null {
   const own = declaredConnectionType(part.values.connection_type, null);
   if (own) return own;
-  const type = elements[part.typeId];
-  const starter = type?.kind === "part_type" ? declaredConnectionType(undefined, type.definition.typeValues.default_connection_type) : null;
+  const type = livePartType(elements, part);
+  const starter = type ? declaredConnectionType(undefined, type.definition.typeValues.default_connection_type) : null;
   return starter && connectionTypeOf(elements, starter) ? starter : null;
 }

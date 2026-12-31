@@ -38,6 +38,10 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`mechanical.dryerExhaustLength`](#mechanicaldryerexhaustlength): Checks one clothes dryer exhaust duct's developed length against the length your basis allows: the dryer maker's instructions, the adopted code or a power ventilator maker's instructions.
 - [`mechanical.condensationRisk`](#mechanicalcondensationrisk): ISO 13788 / ASHRAE Handbook—Fundamentals Ch. 25 steady-state Glaser interstitial condensation, interior surface mold risk (`f_Rsi`, `φ_si >= 80%`), and dew-point profile across an ordered multi-layer wall or roof assembly (interior to exterior).
 - [`mechanical.condensationRiskBlock`](#mechanicalcondensationriskblock): Builds a live Glaser condensation & dew-point profile calculation sheet block (`mech.condensation_risk`) for `documents.placeCalcBlock`.
+- [`mechanical.plateHeatExchanger`](#mechanicalplateheatexchanger): AHRI Standard 400 / ASHRAE HVAC Systems & Equipment Ch. 44 / ASHRAE 90.1 §6.5.1.2 counterflow plate-and-frame liquid-to-liquid heat exchanger thermal and hydraulic sizing.
+- [`mechanical.plateHeatExchangerBlock`](#mechanicalplateheatexchangerblock): Builds a live AHRI 400 / ASHRAE Ch. 44 plate-and-frame heat exchanger sizing calculation sheet block payload (`{ template: "mech.plate_heat_exchanger", options }`) for `documents.placeCalcBlock`.
+- [`mechanical.dataCenterCooling`](#mechanicaldatacentercooling): Sizes data center cooling by both sensible load and airflow for N, N+1, N+2 or 2N.
+- [`mechanical.dataCenterCoolingBlock`](#mechanicaldatacentercoolingblock): Builds a live ASHRAE TC 9.9 / ASHRAE 90.4 data center cooling & PUE calculation sheet block (`mech.data_center_cooling`) for `documents.placeCalcBlock`.
 - [`mechanical.ductAcoustics`](#mechanicalductacoustics): What a duct path takes off a sound per octave band (63 to 8000 Hz): duct, lined duct, 90° elbows, branch splits, end reflection, a plenum, or a manufacturer's insertion loss.
 - [`mechanical.roomCrosstalk`](#mechanicalroomcrosstalk): How much sound passes from one room to another by a return opening, its duct and the ceiling plenum: the level difference per octave band and its mean over 500 to 4000 Hz.
 - [`mechanical.outdoorAirDelivery`](#mechanicaloutdoorairdelivery): One modeled room on one site summer day, 08–17 solar time.
@@ -2509,6 +2513,179 @@ export default defineScript({
       ],
     });
     documents.placeCalcBlock(ctx, sheet, block.template, { x: units.mm(25), y: units.mm(25) }, { options: block.options });
+  },
+});
+```
+
+</details>
+
+## mechanical.plateHeatExchanger
+
+AHRI Standard 400 / ASHRAE HVAC Systems & Equipment Ch. 44 / ASHRAE 90.1 §6.5.1.2 counterflow plate-and-frame liquid-to-liquid heat exchanger thermal and hydraulic sizing. Supports waterside economizer (2–3 degF approach), hydronic isolation, district energy, domestic hot water, and custom loops with water, ethylene glycol, and propylene glycol (0–60% ASHRAE Fundamentals Ch. 31 cp/SG/viscosity derating). Solves exact energy balance, refuses Second-Law temperature crossovers, computes counterflow LMTD (with L'Hopital limit), epsilon-NTU effectiveness, clean vs fouled overall U-value, required thermal and total plate counts, port nozzle sizing (<= 15 fps), and chevron channel hydraulic head loss (<= 25 ft default). Read-only. Put `mech.plate_heat_exchanger` in `reads.calc`.
+
+```ts
+plateHeatExchanger(ctx: ScriptContext, spec: PlateHeatExchangerSpec): RunResult
+```
+
+Topics: mechanical, hydronic, plate heat exchanger, heat exchanger, plate and frame, waterside economizer, ahri 400, ashrae 44, lmtd, ntu, effectiveness, glycol, propylene glycol, ethylene glycol, fouling, approach temperature, plate count, head loss, mech.plate_heat_exchanger
+
+Search phrases: size a plate and frame heat exchanger AHRI 400, waterside economizer heat exchanger approach temperature LMTD, glycol to water heat exchanger sizing and plate count, counterflow plate heat exchanger NTU effectiveness and head loss, fouling factor plate heat exchanger surface area
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { calc: ["mech.plate_heat_exchanger"] },
+  parameters: {},
+  run(ctx) {
+    const res = mechanical.plateHeatExchanger(ctx, {
+      application: "waterside_economizer",
+      mark: "HX-1",
+      dutyTons: 500,
+      hotFluid: "water",
+      hotEnteringTemp: units.of("temperature", 56, "degF"),
+      hotLeavingTemp: units.of("temperature", 44, "degF"),
+      coldFluid: "water",
+      coldEnteringTemp: units.of("temperature", 42, "degF"),
+      coldLeavingTemp: units.of("temperature", 54, "degF"),
+      hotFoulingRf: 0.0001,
+      coldFoulingRf: 0.00025,
+    });
+    ctx.report("Plate HX sizing", res.ok ? res.run.values : res.reason);
+  },
+});
+```
+
+</details>
+
+## mechanical.plateHeatExchangerBlock
+
+Builds a live AHRI 400 / ASHRAE Ch. 44 plate-and-frame heat exchanger sizing calculation sheet block payload (`{ template: "mech.plate_heat_exchanger", options }`) for `documents.placeCalcBlock`. Validates entering/leaving temperatures, Second-Law crossover rules, fluid properties, and duty upfront so sheet output matches `mechanical.plateHeatExchanger` identically. Hand the returned `{ template, options }` to `documents.placeCalcBlock(ctx, sheet, block.template, at, { options: block.options })`.
+
+```ts
+plateHeatExchangerBlock(spec: PlateHeatExchangerBlockSpec): PlateHeatExchangerBlock
+```
+
+Topics: mechanical, hydronic, plate heat exchanger, heat exchanger, waterside economizer, ahri 400, calc block, live block, sheet, placeCalcBlock, mech.plate_heat_exchanger
+
+Search phrases: place plate heat exchanger calc block on sheet, plate heat exchanger calculation block AHRI 400
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["sheet"] },
+  parameters: {},
+  run(ctx) {
+    const sheet = documents.sheet(ctx, { number: "M-505", name: "PLATE HEAT EXCHANGER SIZING", discipline: "mechanical" });
+    const block = mechanical.plateHeatExchangerBlock({
+      application: "waterside_economizer",
+      mark: "HX-1",
+      dutyTons: 500,
+      hotEnteringTemp: 56,
+      hotLeavingTemp: 44,
+      coldEnteringTemp: 42,
+      coldLeavingTemp: 54,
+    });
+    const itemId = documents.placeCalcBlock(ctx, sheet, block.template, { x: units.mm(25), y: units.mm(25) }, { options: block.options });
+    ctx.report("Placed plate HX block", { itemId });
+  },
+});
+```
+
+</details>
+
+## mechanical.dataCenterCooling
+
+Sizes data center cooling by both sensible load and airflow for N, N+1, N+2 or 2N. Checks ASHRAE TC 9.9 (5th Ed.) A1–A4 limits at site elevation and the recommended range. The recommended RH ceiling rises from 50% to 70% with low corrosion evidence from silverCorrosionAngstromPerMonth or copperCorrosionAngstromPerMonth. Dew point still limits moisture. Reports containment bypass, tile count, surviving CRAC/CRAH capacity and airflow, chilled-water flow or DX heat rejection, design MLC, ELC and PUE. Use coolingKwPerTon or give fanKw, chillerOrDxKw and pumpTowerKw together, with zero for absent components. Edits nothing. Put `mech.data_center_cooling` in reads.calc.
+
+```ts
+dataCenterCooling(ctx: ScriptContext, spec: DataCenterCoolingSpec): RunResult
+```
+
+Topics: mechanical, hvac, data center, data hall, server room, ashrae tc 9.9, ashrae 90.4, crac, crah, hot aisle containment, cold aisle containment, in-row cooling, pue, mlc, uptime redundancy, raised floor tiles, mech.data_center_cooling
+
+Search phrases: data center cooling CRAC CRAH sizing ASHRAE TC 9.9, hot aisle containment airflow and PUE calculation, size CRAH units with N+1 redundancy for data hall, data center raised floor perforated tile airflow at altitude
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "route",
+  reads: { calc: ["mech.data_center_cooling"] },
+  parameters: {},
+  run(ctx) {
+    const res = mechanical.dataCenterCooling(ctx, {
+      hallName: "DH-1 Enterprise Data Hall",
+      itLoadKw: 500,
+      hallAreaSf: 4000,
+      rackCount: 60,
+      supplyAirTemp: units.of("temperature", 72, "degF"),
+      supplyRhPct: 45,
+      containmentType: "hot_aisle_containment",
+      serverDeltaTF: 22,
+      coolingSystemType: "crah_chw",
+      unitSensibleKw: 150,
+      unitAirflowCfm: 25000,
+      redundancyMode: "N+1",
+      chwDeltaTF: 12,
+      coolingKwPerTon: 0.85,
+      targetPue: 1.4,
+    });
+    if (res.ok) ctx.report("Data center cooling", res.run.values);
+  },
+});
+```
+
+</details>
+
+## mechanical.dataCenterCoolingBlock
+
+Builds a live ASHRAE TC 9.9 / ASHRAE 90.4 data center cooling & PUE calculation sheet block (`mech.data_center_cooling`) for `documents.placeCalcBlock`. Validates thermal envelope, airflow, redundancy, and efficiency options upfront and hands back `{ template, title, options }` ready for `documents.placeCalcBlock(ctx, sheet, block.template, at, { title: block.title, options: block.options })`.
+
+```ts
+dataCenterCoolingBlock(spec: DataCenterCoolingBlockSpec): DataCenterCoolingBlock
+```
+
+Topics: mechanical, data center, crac, crah, pue, ashrae tc 9.9, calc block, live block, sheet, placeCalcBlock, mech.data_center_cooling
+
+Search phrases: place data center cooling calc block on sheet, CRAC CRAH PUE calculation sheet block
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["sheet"] },
+  parameters: {},
+  run(ctx) {
+    const sheet = documents.sheet(ctx, { number: "M-510", name: "DATA CENTER COOLING & PUE SIZING" });
+    const block = mechanical.dataCenterCoolingBlock({
+      mark: "DH-1",
+      hallName: "DH-1 Enterprise Data Hall",
+      itLoadKw: 500,
+      hallAreaSf: 4000,
+      rackCount: 60,
+      supplyAirTemp: units.of("temperature", 72, "degF"),
+      supplyRhPct: 45,
+      containmentType: "hot_aisle_containment",
+      serverDeltaTF: 22,
+      coolingSystemType: "crah_chw",
+      unitSensibleKw: 150,
+      unitAirflowCfm: 25000,
+      redundancyMode: "N+1",
+      chwDeltaTF: 12,
+      coolingKwPerTon: 0.85,
+      targetPue: 1.4,
+    });
+    const blockId = documents.placeCalcBlock(ctx, sheet, block.template, { x: units.mm(25), y: units.mm(20) }, { title: block.title, options: block.options });
+    ctx.report("Data center calc block", { blockId, title: block.title });
   },
 });
 ```

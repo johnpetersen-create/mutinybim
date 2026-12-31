@@ -128,7 +128,7 @@ export const OPERATION_FAMILIES: Readonly<Record<string, OperationFamily>> = {
   "rename_view": "property", "save_analysis_result": "property", "reorder_construction_stages": "property", "replace_reference_pdf": "property",
   "reply_question": "property", "review_reference_measurement": "property", "decide_reference_duplicate": "property", "calibrate_reference_region": "property", "set_3d_crop_box": "property",
   "set_3d_view_camera": "property", "set_active_group": "property", "set_active_phase": "property",
-  "set_classification": "property", "set_construction_stage": "property", "set_install_status": "property", "set_element_class": "property", "set_element_basis": "property",
+  "set_classification": "property", "set_construction_stage": "property", "set_install_status": "property", "record_commissioning_result": "property", "set_element_class": "property", "set_element_basis": "property",
   "set_element_linked_copy": "property", "set_element_phases": "property", "set_element_supports": "property",
   "set_element_type": "property", "set_part_discipline": "property", "set_element_values": "property", "set_fitting_coefficient": "property",
   "set_group_typical": "property", "set_level_linked_storey": "property", "set_load_allocation_policy": "property",

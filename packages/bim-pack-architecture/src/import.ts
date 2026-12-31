@@ -1,4 +1,4 @@
-import { areaRingsProblem, asElementId, IFC_IMPORT_RULE_POINT, isMeshOnlyBody, joinPlanPieces, rectangleAxis, roundPlan, OUTLINE_WITH_HOLES, signedPolygonArea, verticalPrism, withoutPointsOnEdges, type BimElement, type ImportExtrusion, type ImportProduct, type ImportRuleContext, type ImportRuleDef, type ImportRuleResult, type Level, type Vec2 } from "@permitzip/bim-kernel";
+import { areaRingsProblem, asElementId, IFC_IMPORT_RULE_POINT, isMeshOnlyBody, joinPlanPieces, rectangleAxis, roundPlan, OUTLINE_WITH_HOLES, OUTSIDE_EDGE_ONLY, outsideEdgeOnly, signedPolygonArea, verticalPrism, withoutPointsOnEdges, type BimElement, type ImportExtrusion, type ImportProduct, type ImportRuleContext, type ImportRuleDef, type ImportRuleResult, type Level, type Vec2 } from "@permitzip/bim-kernel";
 import { measureIn } from "@permitzip/bim-units";
 import type { ImportSource } from "@permitzip/bim-kernel";
 import { RAILING_KIND } from "./railing";
@@ -66,6 +66,7 @@ const SLOPED_ROOF = "its roof isn't made of flat pieces (a sloped or curved surf
 function blocksOf(p: ImportProduct, what: string): Block[] | string {
   if (p.geometry.unread && !(what === "roof" && p.geometry.unread === OUTLINE_WITH_HOLES)) return `its shape is ${p.geometry.unread}`;
   if (p.geometry.extrusions.length === 0) return `it has no ${what} body of its own to read`;
+  if (outsideEdgeOnly(p)) return OUTSIDE_EDGE_ONLY;
   const blocks: Block[] = [];
   for (const x of p.geometry.extrusions) {
     const b = blockOf(x);

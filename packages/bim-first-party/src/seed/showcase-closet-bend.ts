@@ -141,7 +141,9 @@ export function showcaseClosetBendSheet(model: ModelState): readonly Command[] {
       { id: "wc-1b", element: level(CLOSET_BEND_RUN_LONG), at: pt(X0 + 9.6 * FT, Y0 - 3.5 * FT) },
     ].map(({ id, element, at }): Command => ({
       type: "add_drawing_item", itemId: `tag-p107-${id}`, ownerId: CLOSET_BEND_VIEW, shape: "tag", points: [at],
-      tag: { elementId: element, template: "fields", fields: ["pipe.size", "pipe.slope"], leader: true, anchorT: 0.6, mask: true },
+      tag: { elementId: element, template: "fields", fields: ["pipe.size", "pipe.slope"], leader: true, anchorT: 0.6, mask: true,
+        // WC-1A: bend squarely to the near edge of the pipe. WC-1B keeps its attached leader.
+        ...(id === "wc-1a" ? { elbow: "auto" as const, freeEnd: pt(X0 + 1.35 * FT, Y0 - Math.round(CLOSET_BEND_LEG_IN * IN) - 1.75 * IN) } : {}) },
     })),
     ...[
       { id: "mark-1a", element: CLOSET_BEND_WC, at: pt(X0 - 2.2 * FT, Y0 + 1.6 * FT) },

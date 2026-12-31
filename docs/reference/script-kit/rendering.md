@@ -37,9 +37,9 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`rendering.cameraPath`](#renderingcamerapath): Validates and builds a smooth multi-keyframe Catmull-Rom `CameraPath` with typed eye/target coordinates, FOV, easing, and optional solar/atmosphere transitions for flythrough previews and video export.
 - [`rendering.renderStill`](#renderingrenderstill): For a local screenshot in Walk, press 4 to save the current view with its cutaway and measurement.
 - [`rendering.renderFlythrough`](#renderingrenderflythrough): Renders a camera path on the server as a ZIP of path-traced PNG frames (with `flythrough.json` and an ffmpeg line), saved as an export row with `download_url`.
-- [`rendering.saveFlythrough`](#renderingsaveflythrough): Saves a presentation flythrough video in the model: shots (saved 3D views or eye/target), travel and hold seconds, a caption per shot, full-frame title cards, an optional `presentationTheme` (preset `editorial_light` | `editorial_dark` | `blueprint_minimal`, typography, palette, title/caption placement, safe margins, reduced-motion mode) and a soundtrack address.
-- [`rendering.presentationTemplate`](#renderingpresentationtemplate): Generates a reusable, editable presentation storyboard from the native model's actual bounding box, entrance and rooms (`"arrival"` or `"plan_to_room"`) with an optional `presentationTheme` (`editorial_light`, `editorial_dark`, `blueprint_minimal`, typography, palette, placement, safe margins, reduced-motion mode).
-- [`rendering.flythroughs`](#renderingflythroughs): Lists the model's saved presentation flythroughs with their video length, optional `presentationTheme`, shots (label, caption, time, hold, camera), title cards and soundtrack.
+- [`rendering.saveFlythrough`](#renderingsaveflythrough): Saves a presentation flythrough video in the model: shots (saved 3D views or eye/target, plus optional `visualStyle`, `cropBox3d`, `finishReveal` 0–1, and before/after `stateBadge` metadata), travel and hold seconds, a caption per shot, full-frame title cards, an optional `presentationTheme` (preset `editorial_light` | `editorial_dark` | `blueprint_minimal`, typography, palette, title/caption placement, safe margins, reduced-motion mode) and a soundtrack address.
+- [`rendering.presentationTemplate`](#renderingpresentationtemplate): Generates a reusable, editable presentation storyboard from the native model's actual bounding box, entrance, saved 3D views and rooms (`"arrival"`, `"plan_to_room"`, `"drawing_to_building"` with plan/section cut + 3D + finish reveal, or `"design_alternatives"` with matched viewpoints and explicit before/after state badges) with an optional `presentationTheme` (`editorial_light`, `editorial_dark`, `blueprint_minimal`, typography, palette, placement, safe margins, reduced-motion mode).
+- [`rendering.flythroughs`](#renderingflythroughs): Lists the model's saved presentation flythroughs with their video length, optional `presentationTheme`, shots (label, caption, time, hold, camera, optional visualStyle/cropBox3d/finishReveal/stateBadge), title cards and soundtrack.
 - [`rendering.setMaterialUv`](#renderingsetmaterialuv): Sets or clears per-element texture UV scale, offset, and rotation overrides (`material.uv_*`) to align brick courses, tile joints, or wood grain in 3D rendering.
 - [`rendering.importSiteBuildingsGeoJson`](#renderingimportsitebuildingsgeojson): Ingests a WGS84 GeoJSON FeatureCollection of up to 2,000 surrounding building footprints (`maxFootprints`, default 250) into `site.visualContext.surroundingMassing`, parsing OSM height/levels tags, anchoring to `site.location` + `trueNorthDeg`, and automatically simplifying distant footprints (`lod`, default on above 256 buildings) while distant massing batches into GPU InstancedMesh in 3D.
 - [`rendering.importSiteDemGrid`](#renderingimportsitedemgrid): Import one WGS84 DEM grid or an array of adjacent/overlapping DEM tiles as a Civil grading surface.
@@ -701,7 +701,7 @@ export default defineScript({
 
 ## rendering.showcaseRelease
 
-On hosted Main, the owner can inspect status, save a private snapshot, publish or unpublish it. Use one request per layout script. Save with a fresh requestId UUID (reuse for retries), title and optional description, organization UUID, project slug and same-revision PDF file id. Set a cover with action cover, id, link (null for private) and coverVersion from status. Use source render with a same-revision PNG file id from covers, or auto without a file. Public covers require consent set to true. With company cover permission, delegated status shows only active company listings. Use the public UUID for both id and link and source auto. Only the owner can choose a stored render or change publication. Publish with the release id and explicit consent. Set listed for the Mutiny homepage and portfolio for the credited company feed independently. Both false still makes a public embed. Withdraw with the release id and current public link UUID. Preview saves nothing. Apply only after checking the release, drawings and destinations. See the showcase-release example for each step.
+On hosted Main, the owner can inspect status, save a private snapshot, publish or unpublish it. Use one request per layout script. Save with a fresh requestId UUID (reuse for retries), title and optional description, organization UUID, project slug and same-revision PDF file id. Set a cover with action cover, id, link (null for private) and coverVersion from status. Use source render with a same-revision PNG file id from covers, or auto without a file. For a custom PNG, search bim_script_reference for cover-upload. Stage the image with host.cover-upload, review renderPreview, then use source upload with the returned file UUID. Public covers require consent set to true. With company cover permission, delegated status shows only active company listings. Use the public UUID for both id and link and source auto or upload. Only the owner can choose a stored render or change publication. Publish with the release id and explicit consent. Set listed for the Mutiny homepage and portfolio for the credited company feed independently. Both false still makes a public embed. Withdraw with the release id and current public link UUID. Preview saves nothing. Apply only after checking the release, drawings and destinations. See the showcase-release example for each step.
 
 ```ts
 showcaseRelease(ctx: ScriptContext, request: ShowcaseRequest): void
@@ -709,7 +709,7 @@ showcaseRelease(ctx: ScriptContext, request: ShowcaseRequest): void
 
 Topics: publish showcase, unpublish showcase, withdraw release, embed code, company portfolio, save private snapshot, make public, release status, walkthrough, homepage, iframe, drawings, public link
 
-Search phrases: list on homepage, show on homepage, feature on homepage, showcase cover, cover image, showcase thumbnail, showcase poster
+Search phrases: list on homepage, show on homepage, feature on homepage, showcase cover, cover image, showcase thumbnail, showcase poster, upload cover, cover-upload, custom showcase image
 
 <details><summary>Example script</summary>
 
@@ -1292,13 +1292,13 @@ export default defineScript({
 
 ## rendering.saveFlythrough
 
-Saves a presentation flythrough video in the model: shots (saved 3D views or eye/target), travel and hold seconds, a caption per shot, full-frame title cards, an optional `presentationTheme` (preset `editorial_light` | `editorial_dark` | `blueprint_minimal`, typography, palette, title/caption placement, safe margins, reduced-motion mode) and a soundtrack address. Stored on a 3D view that Render Export previews and exports with identical framing and overlays. Omit `presentationTheme` to preserve classic styling. Returns the view id; the same id replaces it.
+Saves a presentation flythrough video in the model: shots (saved 3D views or eye/target, plus optional `visualStyle`, `cropBox3d`, `finishReveal` 0–1, and before/after `stateBadge` metadata), travel and hold seconds, a caption per shot, full-frame title cards, an optional `presentationTheme` (preset `editorial_light` | `editorial_dark` | `blueprint_minimal`, typography, palette, title/caption placement, safe margins, reduced-motion mode) and a soundtrack address. Stored on a 3D view that Render Export previews and exports with identical framing and overlays. Omit `presentationTheme` to preserve classic styling. Returns the view id; the same id replaces it.
 
 ```ts
 saveFlythrough(ctx: ScriptContext, spec: FlythroughSpecInput): string
 ```
 
-Topics: rendering, flythrough, fly-through, fly through, presentation, presentation theme, presentationTheme, editorial_light, editorial_dark, blueprint_minimal, safe margin, reduced motion, video, movie, animation, walkthrough, tour, storyboard, shots, caption, captions, subtitle, title card, soundtrack, music, audio, webm, render video, export video, county, planning
+Topics: rendering, flythrough, fly-through, fly through, presentation, presentation theme, presentationTheme, editorial_light, editorial_dark, blueprint_minimal, safe margin, reduced motion, finishReveal, cropBox3d, stateBadge, before after, video, movie, animation, walkthrough, tour, storyboard, shots, caption, captions, subtitle, title card, soundtrack, music, audio, webm, render video, export video, county, planning
 
 Search phrases: save flythrough, storyboard presentation theme, flythrough theme, editorial_dark storyboard, reduced motion flythrough
 
@@ -1331,15 +1331,15 @@ export default defineScript({
 
 ## rendering.presentationTemplate
 
-Generates a reusable, editable presentation storyboard from the native model's actual bounding box, entrance and rooms (`"arrival"` or `"plan_to_room"`) with an optional `presentationTheme` (`editorial_light`, `editorial_dark`, `blueprint_minimal`, typography, palette, placement, safe margins, reduced-motion mode). Saves onto a 3D view by default without modifying any native building elements, or pass `save: false` to inspect and edit shots/captions before saving with `rendering.saveFlythrough`. Requires `reads: { all: true }`.
+Generates a reusable, editable presentation storyboard from the native model's actual bounding box, entrance, saved 3D views and rooms (`"arrival"`, `"plan_to_room"`, `"drawing_to_building"` with plan/section cut + 3D + finish reveal, or `"design_alternatives"` with matched viewpoints and explicit before/after state badges) with an optional `presentationTheme` (`editorial_light`, `editorial_dark`, `blueprint_minimal`, typography, palette, placement, safe margins, reduced-motion mode). Saves onto a 3D view by default without modifying any native building elements, or pass `save: false` to inspect and edit shots/captions before saving with `rendering.saveFlythrough`. Requires `reads: { all: true }`.
 
 ```ts
 presentationTemplate(ctx: ScriptContext, spec: PresentationTemplateSpecInput): PresentationTemplateInfo
 ```
 
-Topics: rendering, presentation, presentation template, architectural presentation, storytelling, arrival, plan to room, plan_to_room, storyboard, flythrough, presentationTheme, editorial_light, editorial_dark, blueprint_minimal, title card, caption, safe margin, portrait, landscape, reduced motion
+Topics: rendering, presentation, presentation template, architectural presentation, storytelling, arrival, plan to room, plan_to_room, drawing to building, drawing_to_building, section cut reveal, material reveal, finish reveal, design alternatives, design_alternatives, before after, before and after, compare revisions, matched viewpoints, storyboard, flythrough, presentationTheme, editorial_light, editorial_dark, blueprint_minimal, title card, caption, safe margin, portrait, landscape, reduced motion
 
-Search phrases: presentation template, arrival template, plan to room template, model storytelling, generate storyboard from model, themed presentation storyboard
+Search phrases: presentation template, arrival template, plan to room template, drawing to building template, design alternatives template, before and after comparison storyboard, material finish reveal storyboard, model storytelling, generate storyboard from model, themed presentation storyboard
 
 <details><summary>Example script</summary>
 
@@ -1352,14 +1352,13 @@ export default defineScript({
   run(ctx) {
     const walls = building.walls(ctx, { level: "L1", points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(30), y: units.ft(0) }, { x: units.ft(30), y: units.ft(20) }, { x: units.ft(0), y: units.ft(20) }], closed: true, thickness: units.in(8), height: units.ft(10) });
     building.room(ctx, { level: "L1", number: "101", name: "Reception", outline: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(30), y: units.ft(0) }, { x: units.ft(30), y: units.ft(20) }, { x: units.ft(0), y: units.ft(20) }] });
-    const arrival = rendering.presentationTemplate(ctx, {
-      template: "arrival",
+    const reveal = rendering.presentationTemplate(ctx, {
+      template: "drawing_to_building",
+      cutMode: "plan",
       title: "Showcase Campus",
-      subtitle: "Exterior approach to Reception",
-      roomName: "Reception",
-      presentationTheme: { preset: "editorial_dark", safeMarginRatio: 0.07 },
+      presentationTheme: { preset: "blueprint_minimal", safeMarginRatio: 0.06 },
     });
-    ctx.report("Arrival template", { id: arrival.id, durationSec: arrival.durationSec, shots: arrival.shots.length });
+    ctx.report("Drawing to building", { id: reveal.id, durationSec: reveal.durationSec, shots: reveal.shots.length });
   },
 });
 ```
@@ -1368,7 +1367,7 @@ export default defineScript({
 
 ## rendering.flythroughs
 
-Lists the model's saved presentation flythroughs with their video length, optional `presentationTheme`, shots (label, caption, time, hold, camera), title cards and soundtrack.
+Lists the model's saved presentation flythroughs with their video length, optional `presentationTheme`, shots (label, caption, time, hold, camera, optional visualStyle/cropBox3d/finishReveal/stateBadge), title cards and soundtrack.
 
 ```ts
 flythroughs(ctx: ScriptContext): readonly SavedFlythroughInfo[]

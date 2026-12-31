@@ -102,7 +102,6 @@ import {
   resolveGeometry,
   type ResolvedPrimitive,
   riserWidthAxis,
-  segmentLength3,
   segmentWidthAxis,
   serviceRoutingRules,
   siteMapConversion,
@@ -171,6 +170,7 @@ import { PROXY, primaryClass, refinedComponentCategory, resolveIfcClass, type Re
 import { putFittingMake } from "./fitting-params";
 import { putParameterKey } from "./parameter-keys";
 import { baseQuantities } from "./base-quantities";
+import { isRunLengthSet, runLengthQuantity } from "./run-length";
 import { CONNECTOR_KIND, CONNECTOR_SET, ParameterHomes, PropertyBag, RATED_VOLTAGES, UNMAPPED_PARAMETER_SET, baselinePartParameter, baselineParameterHomes, isHomedPartParameter, keptSetWithoutSizes, keptValuesLeftOut, registryParameterHomes, writeSets, type ParameterHome, type PropertyInput } from "./properties";
 import { ENVELOPE_THERMAL_PSET, GLAZING_AUXILIARY, GLAZING_PSET, LEGACY_GLAZING_PSET, OPENING_GLAZING_AREA, OPENING_GLAZING_AREA_HOME, OPTICAL_PROPERTIES, SEASONAL_U_PROPERTIES, SHGC_PROPERTY, THERMAL_TRANSMITTANCE, glassLabel, glassLayerCount, glazingEntity, openingThermalPset, opticalFraction, positiveGlassLength, shgcFraction } from "./glazing-pset";
 import { handoverPartParameter, handoverPropertyFor, writeInstanceHandoverPsets, writeTypeHandoverPsets } from "./warranty-pset";
@@ -228,9 +228,12 @@ export interface IfcExportOptions {
   readonly organization?: string;
   readonly recordEvidenceIds?: readonly string[];
   /**
-   * Write the construction stages as an IFC work schedule (#2306): one IfcWorkSchedule, an IfcTask per stage with its
-   * planned dates, the links as IfcRelSequence and the elements built in each through IfcRelAssignsToProcess. IFC 4.3
-   * whole-model exports only; absent or false: the file holds no 4D and the stages are listed in `skipped`.
+   * Write the construction stages as IFC work schedule(s) (#2306): a `.PLANNED.` IfcWorkSchedule (and optional
+   * `.BASELINE.` IfcWorkSchedule when baseline dates exist), an IfcTask per stage with planned dates and Completion,
+   * nested child IfcTasks via IfcRelNests for split segments, links as IfcRelSequence with lag, and exported elements
+   * built in each stage through IfcRelAssignsToProcess. Supported for whole-model, level, view, and element-selection
+   * IFC4X3_ADD2 exports and for IFC4 Reference-View (`exportIfc4Architecture`) exports. Absent or false: no 4D is
+   * written and the stages are listed in `skipped` (or refused by the bounded IFC4 profile).
    */
   readonly include4d?: boolean;
 }
@@ -1083,7 +1086,13 @@ export function reportIfc(opts: IfcExportOptions): Pick<IfcExportResult, "report
   return withModelInForce(opts.model.modelId, () => writeIfc(opts, IFC_SCHEMA, undefined, "report"));
 }
 
-function writeIfc(opts: IfcExportOptions, schema: typeof IFC_SCHEMA, pass: undefined, output: "report"): Pick<IfcExportResult, "report">;
+/** Build and check the same bounded IFC4 architecture graph as `exportIfc4Architecture`, without serializing STEP text. */
+export function reportIfc4Architecture(opts: IfcExportOptions): Pick<IfcExportResult<typeof IFC4_ARCHITECTURE_SCHEMA>, "report"> {
+  if (opts.facility && opts.facility.kind !== "building") throw new Ifc4ArchitectureRefusal("This profile only supports building facilities.");
+  return withModelInForce(opts.model.modelId, () => writeIfc(opts, IFC4_ARCHITECTURE_SCHEMA, undefined, "report"));
+}
+
+function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SCHEMA>(opts: IfcExportOptions, schema: Schema, pass: undefined, output: "report"): Pick<IfcExportResult<Schema>, "report">;
 function writeIfc(opts: IfcExportOptions, schema: typeof IFC_SCHEMA, pass: IdentityPass): IdentityPlan;
 function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SCHEMA>(opts: IfcExportOptions, schema: Schema, pass?: SelectionPass): IfcExportResult<Schema>;
 function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SCHEMA>(opts: IfcExportOptions, schema: Schema, pass?: SelectionPass | IdentityPass, output?: "report"): IfcExportResult<Schema> | IdentityPlan | Pick<IfcExportResult<Schema>, "report"> {
@@ -1093,7 +1102,7 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
   const plan = pass?.mode === "selection" ? pass.plan : undefined;
   const projectName = opts.project.name || "Project";
   const buildingName = [opts.project.number, opts.project.name].filter((s): s is string => !!s && s.trim() !== "").join(" ") || "Building";
-  if (schema === IFC4_ARCHITECTURE_SCHEMA) assertIfc4ArchitectureSource(model, projectName, opts.project.number, buildingName);
+  if (schema === IFC4_ARCHITECTURE_SCHEMA) assertIfc4ArchitectureSource(model, projectName, opts.project.number, buildingName, opts.include4d === true);
   const evidenceIds = opts.recordEvidenceIds === undefined ? undefined : exportRecordEvidenceIds(opts.recordEvidenceIds);
   const registry = opts.registry ?? activeClassRegistry();
   const fields = opts.registry ?? fieldProviderRegistry();
@@ -1449,6 +1458,9 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
     // The IFC4 architecture profile has no area or volume quantities.
     const current = element && kept.length > 0 && schema !== IFC4_ARCHITECTURE_SCHEMA && keptQuantitiesHold(element, els);
     if (element && entity && schema !== IFC4_ARCHITECTURE_SCHEMA) baseQuantities(bag, els, element, entity, current ? kept : [], warn);
+    if (element?.kind === "run_segment" && entity && schema !== IFC4_ARCHITECTURE_SCHEMA) {
+      runLengthQuantity(bag, { ...element, ...segmentEnds.get(element.id) }, entity, current ? kept : []);
+    }
     if (element && kept.length > 0 && schema === IFC4_ARCHITECTURE_SCHEMA) keptSetsOutOfProfile += kept.length;
     else if (element && kept.length > 0) {
       const warning = keptFlowWarning(element);
@@ -1457,14 +1469,8 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
       for (const set of kept) {
         if (current) bag.keep(set);
         else if (set.kind === "quantities") {
-          // Use the swept straight length, excluding a measured collar. Recompute its standard
-          // Length after a join or edit. The chord of a flex run is not its length.
-          if (element.kind === "run_segment" && !element.flex &&
-              (entity === "IfcDuctSegment" || entity === "IfcPipeSegment") &&
-              set.name === `Qto_${entity.slice(3)}BaseQuantities` && set.properties.some((p) => p.name === "Length")) {
-            bag.quantity(set.name, { kind: "number", name: "Length", value: segmentLength3(measuredRunPiece(els, element)), unit: "mm" });
-            if (set.properties.length === 1) continue;
-          }
+          // A run's standard length is written anew above (`runLengthQuantity`), so a set of that alone isn't left out.
+          if (element.kind === "run_segment" && isRunLengthSet(set, entity)) continue;
           staleQuantitySets += 1;
         } else {
           const left = keptSetWithoutSizes(set, sizes);
@@ -3628,7 +3634,7 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
   // ---------------------------------------------------------------- construction stages as a work schedule (#2306)
   let workSchedule: IfcWorkScheduleReport | undefined;
   const stageTaskRefs = new Map<string, { readonly ref: StepRef; readonly guid: string }>();
-  if (opts.include4d === true && schema === IFC_SCHEMA && pass === undefined) {
+  if (opts.include4d === true) {
     workSchedule = writeWorkSchedule(els, {
       g, guids, tally, name: projectName, timeStamp: opts.timeStamp,
       project: { ref: projectHandle, guid: projectGuid },
@@ -3747,7 +3753,7 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
     authorization: "",
     schemas: [schema],
   };
-  if (schema === IFC4_ARCHITECTURE_SCHEMA) assertIfc4ArchitectureGraph(model, g, warnings, guids.byRecord, header);
+  if (schema === IFC4_ARCHITECTURE_SCHEMA) assertIfc4ArchitectureGraph(model, g, warnings, guids.byRecord, header, opts.include4d === true);
   // Count what was actually written. A chosen hole is a product, but is not
   // counted in elements; a chosen covering is not extra insulation either.
   const carried = () => {

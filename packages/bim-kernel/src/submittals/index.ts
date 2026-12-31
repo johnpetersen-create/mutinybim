@@ -8,3 +8,5 @@ export * from "../schedules/templates/submittal-coverage";
 export * from "./page-digests";
 export * from "./line-review";
 export * from "./revision-compare";
+export * from "./spec-draft";
+export * from "./substitution";

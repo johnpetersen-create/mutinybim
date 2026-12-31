@@ -538,6 +538,9 @@ function partName(elements: Elements, partId: string): string {
 
 /** The root the report counted from, as a walk node; for a system the report doesn't calculate (vent), its roof terminal. */
 function rootNode(elements: Elements, system: MepSystem, report: PipeSystemReport, nodes: readonly Node[]): Node | null {
+  // The report counts condensate from the unit that makes it (its connector is a source). The riser runs down to where it drains.
+  const drainsTo = system.systemKind === "condensate" ? gravityOutfallNode(elements, nodes) : undefined;
+  if (drainsTo) return drainsTo;
   const rootId = report.rootId;
   if (rootId) {
     const el = elements[rootId];

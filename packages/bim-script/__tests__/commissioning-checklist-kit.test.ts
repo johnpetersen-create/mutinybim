@@ -9,7 +9,7 @@
  */
 import { DEFAULT_SETTINGS, type BimElement, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { PROTOCOL_FEATURES } from "@permitzip/bim-sync";
-import { defineScript, documents, equipment, kitDeclarations, parts, runScript, searchReference, sliceModel, units, type CommissioningChecklist, type CommissioningTemplate } from "../src";
+import { defineScript, documents, equipment, kitDeclarations, parts, runScript, schedule, searchReference, sliceModel, units, type AssetRegister, type CommissioningChecklist, type CommissioningSystemSummary, type CommissioningTemplate } from "../src";
 
 const FEATURES = Object.values(PROTOCOL_FEATURES);
 type Ctx = Parameters<Parameters<typeof defineScript>[0]["run"]>[0];
@@ -79,5 +79,63 @@ describe("commissioning checklist in the kit (#2287)", () => {
     expect(searchReference("commissioning checklist").map((r) => r.name)).toEqual(expect.arrayContaining(["documents.commissioningChecklist", "documents.commissioningChecklistBlock"]));
     const d = kitDeclarations();
     for (const name of ["CommissioningTemplate", "CommissioningChecklist", "CommissioningChecklistBlock"]) expect(d).toContain(`interface ${name}`);
+  });
+});
+
+describe("commissioning results, system summary and asset register handover in the kit (#2287 Later Steps 1-3)", () => {
+  it("records results, reads system summary, places live summary block and surfaces status in assetRegister", async () => {
+    let cx: CommissioningChecklist | undefined;
+    let summary: CommissioningSystemSummary | undefined;
+    let reg: AssetRegister | undefined;
+    let scheduleCx: string | undefined;
+    const out = await run((ctx) => {
+      place(ctx);
+      const res = documents.recordCommissioningResult(ctx, {
+        element: "F-1", templateId: FAN.id, stepKey: "airflow", status: "pass",
+        measured: 490, unit: "cfm", tolerance: { percent: 10 },
+        recordedBy: "TAB Tech", recordedOn: "2026-12-28",
+      });
+      expect(res.elementId).toBeTruthy();
+      cx = documents.commissioningChecklist(ctx, { template: FAN });
+      summary = documents.commissioningSummary(ctx, { template: FAN });
+      reg = schedule.assetRegister(ctx, { commissioningTemplates: [FAN] });
+      const view = documents.assetRegisterSchedule(ctx, { id: "v-reg" });
+      scheduleCx = documents.scheduleRows(ctx, view).rows[0]?.display.commissioning;
+      const sumBlock = documents.commissioningSummaryBlock({ templates: [FAN] });
+      const sheet = documents.sheet(ctx, { number: "M-798", name: "SUMMARY" });
+      documents.placeCalcBlock(ctx, sheet, sumBlock.template, at(10, 10), { options: sumBlock.options, id: "blk-sum" });
+    });
+    const airRow = cx!.rows.find((r) => r.step.key === "airflow")!;
+    expect(airRow.result).toMatchObject({ status: "pass", measured: 490, unit: "cfm", deviation: -10, withinTolerance: true, passConflictsWithTolerance: false });
+    expect(summary!.systems).toHaveLength(1);
+    expect(summary!.systems[0]).toMatchObject({ systemName: "Unassigned", equipmentCount: 1, totalSteps: 2, passed: 1, failed: 0, notTested: 1, completionPercent: 50 });
+    expect(reg!.rows[0]).toMatchObject({ mark: "F-1", commissioningStatus: "in_progress", commissioning: { status: "in_progress", passed: 1, failed: 0, notTested: 1, total: 2, lastRecordedOn: "2026-12-28" } });
+    expect(scheduleCx).toBe("Passed (1/1)");
+    const commands = out.kind === "edits" ? out.batches.flatMap((b) => b.commands as readonly { readonly type: string }[]) : [];
+    expect(commands.some((c) => c.type === "record_commissioning_result")).toBe(true);
+    expect(commands.some((c) => c.type === "add_field_block" && JSON.stringify(c).includes("kernel.commissioning_summary"))).toBe(true);
+  });
+
+  it("refuses missing system kinds or one-area slices for commissioningSummary and invalid inputs for recordCommissioningResult", async () => {
+    await expect(run((ctx) => documents.commissioningSummary(ctx, { template: FAN }), { kinds: ["part", "part_type"] })).rejects.toThrow('add "run_segment"');
+    await expect(run((ctx) => documents.commissioningSummary(ctx, { template: FAN }), { all: true }, true)).rejects.toThrow("read one area only");
+    await expect(run((ctx) => {
+      place(ctx);
+      documents.recordCommissioningResult(ctx, { element: "F-1", templateId: FAN.id, stepKey: "airflow", status: "pass", unit: "cfm" });
+    })).rejects.toThrow("unit goes with measured");
+    await expect(run((ctx) => {
+      place(ctx);
+      documents.recordCommissioningResult(ctx, { element: "MISSING-99", templateId: FAN.id, stepKey: "airflow", status: "pass" });
+    })).rejects.toThrow('no placed part matches "MISSING-99"');
+  });
+
+  it("is discoverable in reference search and kit declarations", () => {
+    expect(searchReference("record commissioning result measured tolerance").map((r) => r.name)).toContain("documents.recordCommissioningResult");
+    expect(searchReference("commissioning summary by system unassigned").map((r) => r.name)).toContain("documents.commissioningSummary");
+    expect(searchReference("commissioning summary block sheet").map((r) => r.name)).toContain("documents.commissioningSummaryBlock");
+    const d = kitDeclarations();
+    for (const name of ["CommissioningResultInput", "CommissioningRowResult", "CommissioningSystemSummary", "CommissioningSummaryBlockSpec", "AssetCommissioningSummary"]) {
+      expect(d).toContain(`interface ${name}`);
+    }
   });
 });

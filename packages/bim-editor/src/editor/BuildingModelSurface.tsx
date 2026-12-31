@@ -366,7 +366,7 @@ interface Props {
   initialSheetNumber?: string
   initialHubSection?: ProjectHubSection
   /** Navigation and actions supplied by a standalone web host. */
-  workspaceActions?: ReactElement
+  workspaceActions?: ReactElement | ((connectedModel: ModelState | null) => ReactElement)
   /** The standalone native host can end the current tab's session. */
   onSignOut?: () => void
   /** Open this view (a schedule from the project tree) as soon as the model shows it; a new id opens that one. */
@@ -3110,6 +3110,21 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
     }
   }, [viewer])
 
+  // Whether the 3D/plan viewer still has unrendered scene geometry, deferred draws, outlines, or shader compilation pending.
+  const [viewerDrawing, setViewerDrawing] = useState(false)
+  useEffect(() => {
+    if (!viewer || typeof viewer.isDrawing !== 'function' || typeof viewer.onDrawingChange !== 'function') {
+      setViewerDrawing(false)
+      return undefined
+    }
+    setViewerDrawing(Boolean(viewer.isDrawing()))
+    const off = viewer.onDrawingChange((drawing) => setViewerDrawing(Boolean(drawing)))
+    return () => {
+      off()
+      setViewerDrawing(false)
+    }
+  }, [viewer])
+
   const pendingChunks = usePendingClientOnly()
   const fontsReady = useFontsReady()
   const [sheetPreviewBusy, setSheetPreviewBusy] = useState(false)
@@ -4875,7 +4890,7 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
                         return next
                       })
                     }}
-                    aria-label="Compare" title="Compare" className="gap-1.5 px-1.5 text-xs"
+                    aria-label="Compare" aria-pressed={reviewDrawer === 'branch_diff'} title="Compare" className="gap-1.5 px-1.5 text-xs"
                     data-testid="visual-branch-diff-toggle"
                   >
                     <GitCompare className="size-4" aria-hidden />
@@ -4896,6 +4911,7 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
                         })
                       }}
                       aria-label={branchCoordination.unreadCount > 0 ? `Coordination ${branchCoordination.unreadCount} waiting` : 'Coordination'}
+                      aria-pressed={reviewDrawer === 'coordination'}
                       title="Cross-branch coordination"
                       className="gap-1.5 px-1.5 text-xs"
                       data-testid="branch-coordination-toggle"
@@ -4935,7 +4951,7 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
                           return next
                         })
                       }}
-                      aria-label={proposalQueue.pendingCount > 0 ? `Review queue ${proposalQueue.pendingCount} waiting` : 'Review queue'} title="Review queue" className="gap-1.5 px-1.5 text-xs"
+                      aria-label={proposalQueue.pendingCount > 0 ? `Review queue ${proposalQueue.pendingCount} waiting` : 'Review queue'} aria-pressed={reviewDrawer === 'proposals'} title="Review queue" className="gap-1.5 px-1.5 text-xs"
                       data-testid="agent-proposal-queue-toggle"
                     >
                       <Inbox className="size-4" aria-hidden />
@@ -5010,7 +5026,7 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
     loadingPanel: pendingChunks.panel > 0,
     drawing:
       (showDrawing && open.kind !== 'sheet' && sheetPreviewBusy) ||
-      (canvasVisible && (!cameraStill || cameraPlacingBusy || loadingReferenceIds.size > 0)),
+      (canvasVisible && (!cameraStill || cameraPlacingBusy || viewerDrawing || loadingReferenceIds.size > 0)),
     fontsLoading: !fontsReady || (showDrawing && sheetNoteFontsLoading),
   })
 
@@ -5053,7 +5069,9 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
       )}
       <WorkspaceBand>
         {studio ? (
-          <ProjectBar status={hosted ? null : <><OpenTitle className="sr-only" data-testid="open-title">{openTitle}</OpenTitle>{headerStatus}</>} actions={workspaceActions}>
+          <ProjectBar status={hosted ? null : <><OpenTitle className="sr-only" data-testid="open-title">{openTitle}</OpenTitle>{headerStatus}</>} actions={typeof workspaceActions === 'function'
+            ? <ModelFromStore store={measureStore}>{shown => workspaceActions(socketLive && !loadError && !problem ? shown : null)}</ModelFromStore>
+            : workspaceActions}>
             {documents}
           </ProjectBar>
         ) : documents}

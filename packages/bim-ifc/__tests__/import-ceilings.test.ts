@@ -192,10 +192,10 @@ describe("importIfc: ceilings (#59)", () => {
   });
 
   it.each([
-    ["a hollow rectangle", (t: IfcText) => t.add("IFCRECTANGLEHOLLOWPROFILEDEF", `.AREA.,$,#${t.axis2([2000, 1500])},4000.,3000.,500.,$,$`), "its shape is a hollow or rolled section, and only the outside edge of those is read from the file"],
+    ["a hollow rectangle", (t: IfcText) => t.add("IFCRECTANGLEHOLLOWPROFILEDEF", `.AREA.,$,#${t.axis2([2000, 1500])},4000.,3000.,500.,$,$`), "only the outside size of its hollow, rounded or rolled profile was read from the file"],
     ["a hollow circle", (t: IfcText) => t.add("IFCCIRCLEHOLLOWPROFILEDEF", `.AREA.,$,#${t.axis2([2000, 2000])},2000.,500.`), "its outline is a circle, and a ceiling here has straight edges"],
-    ["a rounded rectangle", (t: IfcText) => t.add("IFCROUNDEDRECTANGLEPROFILEDEF", `.AREA.,$,#${t.axis2([2000, 1500])},4000.,3000.,400.`), "its shape is a hollow or rolled section, and only the outside edge of those is read from the file"],
-    ["a rolled I section", (t: IfcText) => t.add("IFCISHAPEPROFILEDEF", `.AREA.,$,#${t.axis2([2000, 1500])},4000.,3000.,100.,150.,$,$,$`), "its shape is a hollow or rolled section, and only the outside edge of those is read from the file"],
+    ["a rounded rectangle", (t: IfcText) => t.add("IFCROUNDEDRECTANGLEPROFILEDEF", `.AREA.,$,#${t.axis2([2000, 1500])},4000.,3000.,400.`), "only the outside size of its hollow, rounded or rolled profile was read from the file"],
+    ["a rolled I section", (t: IfcText) => t.add("IFCISHAPEPROFILEDEF", `.AREA.,$,#${t.axis2([2000, 1500])},4000.,3000.,100.,150.,$,$,$`), "only the outside size of its hollow, rounded or rolled profile was read from the file"],
     ["a circle", (t: IfcText) => t.circle(2000), "its outline is a circle, and a ceiling here has straight edges"],
   ] as const)("leaves a ceiling drawn from %s on the linked model, and says why", (_name, profile, reason) => {
     const t = IfcText.start();

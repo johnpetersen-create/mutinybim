@@ -1,0 +1,558 @@
+{
+  "screen": "showcase-render-export-dialog",
+  "capturedFrom": "http://127.0.0.1:3491/m/showcase-demo?view=3d (Render & Export dialog)",
+  "truncated": false,
+  "nodes": [
+    {
+      "nodeId": "8035",
+      "ignored": false,
+      "role": {
+        "type": "internalRole",
+        "value": "RootWebArea"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "MutinyBIM editor (local demo)"
+      },
+      "childIds": [
+        "8038"
+      ]
+    },
+    {
+      "nodeId": "8038",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "8035",
+      "childIds": [
+        "8036"
+      ]
+    },
+    {
+      "nodeId": "8036",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "8038",
+      "childIds": [
+        "8068"
+      ]
+    },
+    {
+      "nodeId": "8068",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "8036",
+      "childIds": [
+        "8072",
+        "8515",
+        "8913"
+      ]
+    },
+    {
+      "nodeId": "8072",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "banner"
+      },
+      "parentId": "8068",
+      "childIds": [
+        "8051"
+      ]
+    },
+    {
+      "nodeId": "8515",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "region"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Notifications alt+T"
+      },
+      "parentId": "8068"
+    },
+    {
+      "nodeId": "8913",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "dialog"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Render & Export"
+      },
+      "description": {
+        "type": "computedString",
+        "value": "Capture progressive high-resolution stills or record smooth camera flythroughs from the active 3D scene."
+      },
+      "properties": [
+        {
+          "name": "modal",
+          "value": {
+            "type": "boolean",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "8068",
+      "childIds": [
+        "8914",
+        "8915",
+        "8945",
+        "8911",
+        "8990"
+      ]
+    },
+    {
+      "nodeId": "8051",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "8072",
+      "childIds": [
+        "9312",
+        "9319",
+        "8053"
+      ]
+    },
+    {
+      "nodeId": "8914",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "heading"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Render & Export"
+      },
+      "properties": [
+        {
+          "name": "level",
+          "value": {
+            "type": "integer",
+            "value": 2
+          }
+        }
+      ],
+      "parentId": "8913"
+    },
+    {
+      "nodeId": "8915",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "paragraph"
+      },
+      "parentId": "8913"
+    },
+    {
+      "nodeId": "8945",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "tablist"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Render export mode"
+      },
+      "parentId": "8913",
+      "childIds": [
+        "8909",
+        "8910"
+      ]
+    },
+    {
+      "nodeId": "8911",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "tabpanel"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Still Image"
+      },
+      "parentId": "8913",
+      "childIds": [
+        "8948",
+        "8956",
+        "8963",
+        "8984"
+      ]
+    },
+    {
+      "nodeId": "8990",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Close"
+      },
+      "parentId": "8913"
+    },
+    {
+      "nodeId": "9312",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Meet"
+      },
+      "parentId": "8051"
+    },
+    {
+      "nodeId": "9319",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "status"
+      },
+      "parentId": "8051"
+    },
+    {
+      "nodeId": "8053",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Live editing: Connected. All changes saved. Show details"
+      },
+      "description": {
+        "type": "computedString",
+        "value": "Connected. All changes saved"
+      },
+      "properties": [
+        {
+          "name": "hasPopup",
+          "value": {
+            "type": "token",
+            "value": "dialog"
+          }
+        },
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "8051",
+      "childIds": [
+        "8111"
+      ]
+    },
+    {
+      "nodeId": "8909",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "tab"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Still Image"
+      },
+      "properties": [
+        {
+          "name": "selected",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": true
+          }
+        }
+      ],
+      "parentId": "8945"
+    },
+    {
+      "nodeId": "8910",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "tab"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Flythrough"
+      },
+      "properties": [
+        {
+          "name": "selected",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "8945"
+    },
+    {
+      "nodeId": "8948",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "group"
+      },
+      "parentId": "8911",
+      "childIds": [
+        "8949",
+        "8916"
+      ]
+    },
+    {
+      "nodeId": "8956",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "group"
+      },
+      "parentId": "8911",
+      "childIds": [
+        "8957",
+        "8918"
+      ]
+    },
+    {
+      "nodeId": "8963",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "group"
+      },
+      "parentId": "8911",
+      "childIds": [
+        "8964",
+        "8920"
+      ]
+    },
+    {
+      "nodeId": "8984",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "button"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Render & Download Still"
+      },
+      "parentId": "8911"
+    },
+    {
+      "nodeId": "8111",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "status"
+      },
+      "parentId": "8053"
+    },
+    {
+      "nodeId": "8949",
+      "ignored": false,
+      "role": {
+        "type": "internalRole",
+        "value": "LabelText"
+      },
+      "parentId": "8948"
+    },
+    {
+      "nodeId": "8916",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "combobox"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Resolution preset"
+      },
+      "value": {
+        "type": "string",
+        "value": "Full HD (1920×1080)"
+      },
+      "properties": [
+        {
+          "name": "hasPopup",
+          "value": {
+            "type": "token",
+            "value": "listbox"
+          }
+        },
+        {
+          "name": "required",
+          "value": {
+            "type": "boolean",
+            "value": false
+          }
+        },
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "8948",
+      "childIds": [
+        "8951"
+      ]
+    },
+    {
+      "nodeId": "8957",
+      "ignored": false,
+      "role": {
+        "type": "internalRole",
+        "value": "LabelText"
+      },
+      "parentId": "8956"
+    },
+    {
+      "nodeId": "8918",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "combobox"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Still image format"
+      },
+      "value": {
+        "type": "string",
+        "value": "PNG (Lossless)"
+      },
+      "properties": [
+        {
+          "name": "hasPopup",
+          "value": {
+            "type": "token",
+            "value": "listbox"
+          }
+        },
+        {
+          "name": "required",
+          "value": {
+            "type": "boolean",
+            "value": false
+          }
+        },
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "8956",
+      "childIds": [
+        "8959"
+      ]
+    },
+    {
+      "nodeId": "8964",
+      "ignored": false,
+      "role": {
+        "type": "internalRole",
+        "value": "LabelText"
+      },
+      "parentId": "8963"
+    },
+    {
+      "nodeId": "8920",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "combobox"
+      },
+      "name": {
+        "type": "computedString",
+        "value": "Render quality and backend"
+      },
+      "value": {
+        "type": "string",
+        "value": "Path-Traced (32 spp · Balanced)"
+      },
+      "properties": [
+        {
+          "name": "hasPopup",
+          "value": {
+            "type": "token",
+            "value": "listbox"
+          }
+        },
+        {
+          "name": "required",
+          "value": {
+            "type": "boolean",
+            "value": false
+          }
+        },
+        {
+          "name": "expanded",
+          "value": {
+            "type": "booleanOrUndefined",
+            "value": false
+          }
+        }
+      ],
+      "parentId": "8963",
+      "childIds": [
+        "8966"
+      ]
+    },
+    {
+      "nodeId": "8951",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "8916"
+    },
+    {
+      "nodeId": "8959",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "8918"
+    },
+    {
+      "nodeId": "8966",
+      "ignored": false,
+      "role": {
+        "type": "role",
+        "value": "generic"
+      },
+      "parentId": "8920"
+    }
+  ]
+}

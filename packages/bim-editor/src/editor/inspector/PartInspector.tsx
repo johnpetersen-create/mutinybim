@@ -88,7 +88,7 @@ function ParameterInput({ p, id, text, onText, disabled, why }: { p: InspectorPa
   if (p.valueType === 'boolean') {
     return (
       <Field orientation="horizontal" data-testid={`inspector-param-${p.name}`}>
-        <Checkbox id={id} checked={text === 'true'} onCheckedChange={(v) => onText(v === true ? 'true' : 'false')} disabled={disabled} />
+        <Checkbox id={id} aria-label={p.label} checked={text === 'true'} onCheckedChange={(v) => onText(v === true ? 'true' : 'false')} disabled={disabled} />
         <FieldLabel htmlFor={id} className="font-normal">
           {p.label}
         </FieldLabel>
@@ -101,7 +101,7 @@ function ParameterInput({ p, id, text, onText, disabled, why }: { p: InspectorPa
       <Field data-testid={`inspector-param-${p.name}`}>
         <FieldLabel htmlFor={id}>{p.label}</FieldLabel>
         <Select value={text || undefined} onValueChange={onText} disabled={disabled}>
-          <SelectTrigger id={id} size="sm">
+          <SelectTrigger id={id} aria-label={p.label} size="sm">
             <SelectValue placeholder="Choose" />
           </SelectTrigger>
           <SelectContent>
@@ -343,7 +343,7 @@ function PartInspectorFields(props: PartInspectorProps) {
                 }}
                 disabled={!canEdit}
               >
-                <SelectTrigger id="bm-part-type" size="sm" data-testid="part-type-select">
+                <SelectTrigger id="bm-part-type" aria-label="Type" size="sm" data-testid="part-type-select">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>

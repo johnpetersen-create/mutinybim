@@ -79,7 +79,7 @@ function measuredFrom(elements: Elements, el: BimElement): string | null {
   const m = measureElement(elements, el);
   if (!m) return null;
   const present = m.rule.measures.filter((d) => m.values[d.key] !== undefined);
-  return textOrNull(present.map((d) => `${d.label ?? d.key}: ${d.from}`).join("; "));
+  return textOrNull(present.map((d) => `${d.label ?? d.key}: ${d.from}${m.assumed?.[d.key] === undefined ? "" : ` (${m.assumed[d.key]})`}`).join("; "));
 }
 
 function codeText(elements: Elements, el: BimElement): string | null {

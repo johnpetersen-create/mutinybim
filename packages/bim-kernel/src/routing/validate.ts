@@ -1,7 +1,8 @@
 import { fineLengthText, lengthText, unitSystemOf, type UnitSystem } from "../display-units";
+import { isLiveElement } from "../store";
 import type { ValidationCoverage } from "../validate";
 import type { KernelErrorCode } from "../model";
-import { resolveConnectors } from "../parts";
+import { livePartType, resolveConnectors } from "../parts";
 import type { BimElement, ElementId, ModelSettings, PartInstance } from "../types";
 import { angleBetween, connectorRunFit, dist3, isPlumbLeg, len3, linkAt, partConnector, segmentAxis, segmentLength3 } from "./geometry";
 import { hostedBranchFitTarget, straightPiece, transitionSeat } from "./fittings/geometry";
@@ -43,9 +44,9 @@ export function branchClearance(domain: RunSegment["domain"], settings: ModelSet
 
 /** A part as people name it: its mark, else what it is ("Ceiling diffuser", from the family name). */
 export function partLabelOf(elements: Elements, part: PartInstance): string {
-  if (part.mark) return part.mark;
-  const type = elements[part.typeId];
-  return type?.kind === "part_type" ? (type.definition.familyName.split(",")[0] ?? type.definition.familyName).trim() : part.id;
+  if (part.mark?.trim()) return part.mark;
+  const type = livePartType(elements, part);
+  return type ? (type.definition.familyName.split(",")[0] ?? type.definition.familyName).trim() : part.id;
 }
 
 function systemOf(elements: Elements, el: RunSegment | RunFitting, issues: RunIssue[]): MepSystem | null {
@@ -83,7 +84,14 @@ function linkIssues(elements: Elements, el: BimElement, port: string, link: Port
   }
   const name = el.kind === "part" ? partLabelOf(elements, el) : el.kind === "run_segment" || el.kind === "run_fitting" ? runLabel(elements, el) : el.id;
   if (!here || !there || !other) {
-    issues.push({ code: "disconnected", message: `${name} is connected to ${link.elementId}, which is no longer there`, elementIds: [el.id] });
+    const missingType = other?.kind === "part" && !livePartType(elements, other);
+    issues.push({
+      code: "disconnected",
+      message: missingType
+        ? `${name} is connected to ${link.elementId}, whose part type is unavailable. Restore the part type or reconnect the run.`
+        : `${name} is connected to ${link.elementId}, which is no longer there`,
+      elementIds: [el.id],
+    });
     return;
   }
   if (there.link?.elementId !== el.id || there.link.port !== port) {
@@ -104,8 +112,8 @@ function linkIssues(elements: Elements, el: BimElement, port: string, link: Port
   const mine = here.size;
   if (!mine) return;
   if (other.kind === "part") {
-    const type = elements[other.typeId];
-    if (!type || type.kind !== "part_type") return;
+    const type = livePartType(elements, other);
+    if (!type) return;
     const conn = resolveConnectors(type.definition, other.values).find((c) => c.id === link.port);
     const system = elements[el.systemId];
     if (!conn || system?.kind !== "mep_system") return;
@@ -201,8 +209,8 @@ function joinedFacings(elements: Elements, el: RunSegment): { x: number; y: numb
     seen.add(link.elementId);
     const other = elements[link.elementId];
     if (other?.kind === "part") {
-      const type = elements[other.typeId];
-      const w = type?.kind === "part_type" ? partConnector(other, type, link.port) : null;
+      const type = livePartType(elements, other);
+      const w = type ? partConnector(other, type, link.port) : null;
       if (w) out.push(w.direction);
     } else if (other?.kind === "run_fitting") {
       for (const p of other.ports) {
@@ -473,7 +481,7 @@ export function transitionSeatIssue(elements: Elements, el: RunFitting, settings
 function partLinkIssues(elements: Elements, el: PartInstance, settings: ModelSettings, issues: RunIssue[], coverage: ValidationCoverage): void {
   const type = elements[el.typeId];
   const unloaded = coverage === "visible-slice" && el.provenance && type === undefined;
-  if (!unloaded && type?.kind !== "part_type") return;
+  if (!unloaded && (type?.kind !== "part_type" || !isLiveElement(type))) return;
   for (const [connector, link] of Object.entries(el.links ?? {})) {
     if (type?.kind === "part_type" && !partConnector(el, type, connector)) {
       issues.push({ code: "disconnected", message: `${partLabelOf(elements, el)} has no connector ${connector} any more, but a run is connected to it`, elementIds: [el.id] });

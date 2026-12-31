@@ -1,5 +1,5 @@
 import { spaceOf } from "@permitzip/bim-kernel/spaces";
-import { roomOf, paramValue, resolveConnectors, elementsOfKind, type BimElement, type ModelState, type PartInstance, type PartTypeElement, type PartTypeDefinition, type ResolvedConnector, linkServing, linksFedFrom, occupiedPositions, serviceLinkName, type ServiceLink, type ServiceRole, typicalMultiplier, organizationOf, phaseCreatedOf } from "@permitzip/bim-kernel";
+import { isLiveElement, livePartType, roomOf, paramValue, resolveConnectors, elementsOfKind, type BimElement, type ModelState, type PartInstance, type PartTypeElement, type PartTypeDefinition, type ResolvedConnector, linkServing, linksFedFrom, occupiedPositions, serviceLinkName, type ServiceLink, type ServiceRole, typicalMultiplier, organizationOf, phaseCreatedOf } from "@permitzip/bim-kernel";
 import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import { electricalLinkDesign } from "../catalog/feeder-types";
 import { deviceSupplyLink } from "./host-supply";
@@ -87,8 +87,7 @@ export interface PanelSchedule {
 }
 
 function typeOf(elements: Elements, part: PartInstance): PartTypeElement | null {
-  const t = elements[part.typeId];
-  return t?.kind === "part_type" ? t : null;
+  return livePartType(elements, part) ?? null;
 }
 
 function partOf(elements: Elements, id: string): PartInstance | null {
@@ -284,7 +283,7 @@ export function distributionEquipment(elements: Elements): DistributionSummary[]
   const out: DistributionSummary[] = [];
   // distributionOf answers null for any part whose type isn't electrical equipment; skip those without a store read each.
   const equipmentTypes = new Set<string>();
-  for (const el of elementsOfKind(elements, "part_type")) if (el.definition.category === "electrical_equipment") equipmentTypes.add(el.id);
+  for (const el of elementsOfKind(elements, "part_type")) if (isLiveElement(el) && el.definition.category === "electrical_equipment") equipmentTypes.add(el.id);
   for (const el of elementsOfKind(elements, "part")) {
     if (!equipmentTypes.has(el.typeId)) continue;
     const d = distributionOf(elements, el);

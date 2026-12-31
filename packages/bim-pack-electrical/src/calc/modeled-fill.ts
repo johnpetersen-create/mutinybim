@@ -67,7 +67,7 @@ function inventory(elements: Elements, link: ServiceLink): FillConductor[] | str
   if (!neutral && declared !== 0) return "Confirm the neutral size or specify zero neutrals on a two- or three-pole feeder type without a conductor override.";
   const wires: FillConductor[] = [{ role: "phase", size: phase, insulation, count: positions.length }];
   if (neutral) wires.push({ role: "neutral", size: neutral, insulation, count: 1 });
-  wires.push({ role: "EGC", size: ground, insulation, count: 1 });
+  wires.push({ role: conductors.groundRole === "ssbj" ? "SSBJ" : "EGC", size: ground, insulation, count: 1 });
   return wires;
 }
 

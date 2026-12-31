@@ -1,5 +1,6 @@
 import { add, scale, sub, unit } from "./geometry";
 import { QUERY_READ, storyReadKey, type StoryRead } from "./story-reads";
+import { isLiveElement } from "./store";
 import { networkOf } from "./network";
 import { connectorEndsTable, endsKeptAsStored } from "./kinds/ends";
 import { kindAnchorOf } from "./kinds/anchor";
@@ -106,6 +107,15 @@ export function requireKind<K extends BimElement["kind"]>(
 ): Extract<BimElement, { kind: K }> {
   if (isKind(el, kind)) return el;
   throw new KernelError("wrong_kind", `${el.id} is a ${el.kind}, expected ${kind}`, [el.id]);
+}
+
+/** Commands pass the tracked read (or current batch value) so restoring a type invalidates the preview. */
+export function requireLivePartType(element: BimElement, action: string, code: "element_not_found" | "invalid_value" = "element_not_found") {
+  const type = requireKind(element, "part_type");
+  if (!isLiveElement(type)) {
+    throw new KernelError(code, `Part type ${element.id} was deleted. Restore it before ${action}.`, [element.id]);
+  }
+  return type;
 }
 
 export function otherEnd(connection: Connection, ref: ConnectorRef): ConnectorRef {

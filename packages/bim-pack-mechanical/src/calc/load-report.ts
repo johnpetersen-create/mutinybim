@@ -297,7 +297,7 @@ export function buildLoadCalculationReport(model: ModelState, options: LoadRepor
   const basis = env.simulationBasis;
   const metric = unitSystemOf(model) === "metric";
   const difference = (deltaF: number): string => (metric ? `${round((deltaF * 5) / 9, 1)} K` : `${deltaF} °F`);
-  if (basis.locationAssumed) add("site", `The site has no location, so ${basis.latitudeDeg.toFixed(2)}, ${basis.longitudeDeg.toFixed(2)} is assumed. Set the site's location: it sets the sun and the air pressure.`);
+  if (basis.locationAssumed) add("site", `The site has no location, so ${basis.latitudeDeg.toFixed(2)}, ${basis.longitudeDeg.toFixed(2)} at sea level is assumed. Set the site's location: it sets the sun and the air pressure.`);
   if (env.compiled.defaultDesignDays) add("weather", "The site has no design conditions, so generic summer and winter days are used. Add the published design conditions for the nearest station.");
   if (basis.climateZoneSource === "assumed_default") add("weather", `The site has no climate zone and no known weather station is near it, so ${basis.climateZone} is assumed. Set the climate zone from the code's county table.`);
   if (basis.climateZoneSource === "nearest_reference_station" || basis.climateZoneSource === "weather_station") {

@@ -19,6 +19,7 @@ export {
   elementTypeReadIssue,
   ruleInRuleset,
   ruleNotChecked,
+  ruleNoSolid,
   type RuleNotChecked,
   clashComparisonKey,
   findingId,
@@ -57,7 +58,7 @@ export { isSiteSlabName, mountingOf, type Mounting } from "./rules/packs/placeme
 export { voidBase } from "./geometry/wall-cuts";
 export { wallCrossing, isAccessoryOfOpening, solidInWallOpening, type MissedWallOpening, type WallOpeningMatch } from "./rules/packs/coordination";
 export { castInHost, inBoreOf, seatOf, type SeatedSleeve, type UnseatedSleeve } from "./cast-in";
-export { clashSize } from "./shapes";
+export { clashObstaclesNear, clashSize } from "./shapes";
 export { fitInStudSpace, studOverrunWords, type StudOverrun, type StudSpaceFit } from "./stud-space";
 export { pointsInBand, pointsInHeightBand, measurePair, penetration, piecesTouch, closestVector, distance, loftConvex, prismConvex, boxConvex, growAabb, verticalSpan, type Aabb, type Convex, type P3, type PairMeasure } from "./geometry/convex";
 export { convexBoundary, plateSolid, plateSolids, type CutPlate, planarGap, type PlanarPlate, type PlanarGap } from "./geometry/planar-fit";
@@ -156,19 +157,28 @@ export {
 export {
   RISK_BUCKETS,
   RISK_SOURCES,
+  createRiskSpatialIndex,
   evaluateRiskReport,
   openQuestionsOf,
+  riskAreaDisplay,
+  riskDensity,
   riskSpatialSnapshotOf,
+  riskUnitsMeta,
+  type RiskAreaDisplay,
   type RiskBucket,
   type RiskBucketKind,
   type RiskChangeInput,
   type RiskChanges,
   type RiskFindingInput,
+  type RiskFindingLocation,
   type RiskLocatedBy,
   type RiskReport,
   type RiskReportOptions,
+  type RiskRoomInfo,
   type RiskSource,
+  type RiskSpatialIndex,
   type RiskSpatialSnapshot,
+  type RiskUnitsMeta,
 } from "./risk-report";
 export {
   MAX_RISK_TREND_VERSIONS,

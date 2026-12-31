@@ -8,10 +8,10 @@
  * The plan prints on the sheet and the model validates.
  */
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
-import { drawingCaps, buildSheetSceneFor, partConnector, sceneToSvg, validateModel, withUpgradePolicy, type PartInstance, type PartTypeElement, type RunSegment } from "@permitzip/bim-kernel";
+import { drawingCaps, buildSheetSceneFor, evaluateDiagram, frameForViewport, partConnector, sheetDrawingArea, sceneToSvg, validateModel, withUpgradePolicy, type PartInstance, type PartTypeElement, type RunSegment } from "@permitzip/bim-kernel";
 import { WHOLE_MODEL_READ_SCOPE } from "@permitzip/bim-kernel/packs";
 import { reviewIndirectWaste } from "@permitzip/bim-pack-plumbing";
-import { CONNECTOR_FRAME_PLAN, CONNECTOR_FRAME_SHEET, CONNECTOR_FRAME_UNITS } from "../src/seed/showcase-connector-frame";
+import { CONNECTOR_FRAME_PLAN, CONNECTOR_FRAME_RISER, CONNECTOR_FRAME_SHEET, CONNECTOR_FRAME_UNITS } from "../src/seed/showcase-connector-frame";
 
 const heading = (s: RunSegment) => (((Math.atan2(s.end.y - s.start.y, s.end.x - s.start.x) * 180) / Math.PI) + 360) % 360;
 const onSteps = (deg: number, step: number) => {
@@ -69,5 +69,27 @@ describe("Showcase M-210: pipe square to a turned unit", () => {
     expect(svg).toContain("PIPE SQUARE TO A TURNED UNIT");
     expect(svg).toMatch(/nominal\s+pipe\s+diameter/i);
     expect(svg.length).toBeGreaterThan(2000);
+  });
+
+  it("draws only these two drains on the condensate riser, from each unit down to its drain (#1120)", () => {
+    const view = m.elements[CONNECTOR_FRAME_RISER];
+    const sheet = m.elements[CONNECTOR_FRAME_SHEET];
+    const viewport = m.elements["vp-m210-condensate-riser"];
+    if (view?.kind !== "view" || sheet?.kind !== "sheet" || viewport?.kind !== "viewport") throw new Error("M-210 has no riser");
+    const riser = evaluateDiagram(m.elements, view, "imperial");
+    const words = (riser?.texts ?? []).map((t) => t.text);
+    expect(words.filter((w) => /^FCU-/.test(w)).sort()).toEqual(["FCU-A", "FCU-B"]);
+    expect(words.filter((w) => w.startsWith("CONDENSATE (M-"))).toEqual(["CONDENSATE (M-210 DEMO)", "CONDENSATE (M-210 DEMO)"]);
+    expect(riser && riser.extent.max.x - riser.extent.min.x).toBeLessThanOrEqual(240.5);
+    const { center, size } = frameForViewport(m, viewport, view);
+    const plan = m.elements[CONNECTOR_FRAME_PLAN];
+    const planViewport = m.elements["vp-m210-connector-frame"];
+    if (plan?.kind !== "view" || planViewport?.kind !== "viewport") throw new Error("M-210 has no plan");
+    const lower = frameForViewport(m, planViewport, plan);
+    expect(center.y + size.y / 2).toBeLessThan(lower.center.y - lower.size.y / 2);
+    expect(words.some((word) => /^AHU-/.test(word))).toBe(false);
+    const area = sheetDrawingArea(sheet);
+    expect(center.x + size.x / 2).toBeLessThan(area.max.x);
+    expect(center.y + size.y / 2).toBeLessThan(area.max.y);
   });
 });

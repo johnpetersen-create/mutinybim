@@ -4,6 +4,7 @@ import { formatScheduleCell, isCutSheetColumn } from "../cell-links";
 import { fieldProviderRegistry } from "../../fields/providers";
 import { fieldText, type FieldOptions } from "../../fields/resolver";
 import { fillTemplate, parseFieldTemplate } from "../../fields/template";
+import { livePartType } from "../../parts";
 import type { BimElement, ModelState, PartInstance, PartTypeElement } from "../../types";
 import type { FormColumn, FormScheduleDefinition } from "./types";
 
@@ -55,8 +56,7 @@ export function partOf(elements: Elements, id: string): PartInstance | null {
 }
 
 export function typeOf(elements: Elements, part: PartInstance): PartTypeElement | null {
-  const t = elements[part.typeId];
-  return t?.kind === "part_type" ? t : null;
+  return livePartType(elements, part) ?? null;
 }
 
 export function options(def: FormScheduleDefinition): FieldOptions {

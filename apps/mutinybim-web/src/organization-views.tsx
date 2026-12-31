@@ -42,7 +42,7 @@ export function Organizations({ directory, actor, confirmed, mail }: {
       return <Card key={g.id} id={`org-${g.id}`}>
         <CardHeader>
           <CardTitle className="[overflow-wrap:anywhere]">{g.name}</CardTitle>
-          <CardDescription>{count(g)} · You’re {g.role === "owner" ? "the owner" : can(g, "admin") ? "an admin" : g.role === "manager" ? "a manager" : "a member"}</CardDescription>
+          <CardDescription>{count(g)} · You’re {g.role === "owner" ? "an owner" : can(g, "admin") ? "an admin" : g.role === "manager" ? "a manager" : "a member"}</CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-5">
           {can(g, "admin") && <Button asChild variant="outline" size="sm"><a href={`/meet/settings?team=${g.id}`}>Meeting defaults and branding</a></Button>}
@@ -90,7 +90,7 @@ export function Organizations({ directory, actor, confirmed, mail }: {
                 </div>}
             </div>)}
             {g.policy === undefined && <p className={muted}>Managers invite people and remove ordinary members. {g.delegation !== undefined &&
-              "Admins can also assign individual permissions and manage delegated shares. Only the owner can appoint or remove admins."}</p>}
+              "Admins can also assign individual permissions and manage delegated shares. Only owners can appoint or remove admins."}</p>}
             <p className={muted}>Leaving ends your access through this organization. You keep your models and personal shares.</p>
           </div>
           {delegated.length > 0 && <div className={list}>
@@ -138,7 +138,7 @@ const extras = ["invite", "remove", "share"] as const;
 
 const explanations = {
   invite: "Losing this permission cancels pending invitations sent by that person.",
-  remove: "Only the owner can remove admins. Only the owner or an admin can remove managers or people with extra permissions.",
+  remove: "Only owners can remove admins. Only owners or admins can remove managers or people with extra permissions.",
   share: "Change or stop access to models whose owners delegated sharing.",
   publish: "Publish models you own and have shared with this company. Turning this off hides existing company showcases. Restoring it can make them public again.",
   covers: "Change the cover image on publicly listed company showcases, even with view-only access to the shared model. This does not grant editing, publishing or withdrawal rights.",
@@ -156,7 +156,7 @@ function RoleSettings({ group, confirmed, hybrid }: { group: Organization; confi
   const content = <>
     <div className={row}>
       <h3 className="font-semibold">Roles and permissions</h3>
-      {!editable && <Badge variant="secondary">{group.role === "owner" ? "Confirm your email to edit" : "Only the owner can edit"}</Badge>}
+      {!editable && <Badge variant="secondary">{group.role === "owner" ? "Confirm your email to edit" : "Only owners can edit"}</Badge>}
     </div>
     <div className="overflow-hidden rounded-(--mutiny-radius) border border-(--mutiny-border)">
       <table aria-label={`Permissions by role in ${group.name}`} className="w-full text-sm">
@@ -192,7 +192,7 @@ function RoleSettings({ group, confirmed, hybrid }: { group: Organization; confi
         ))}</tbody>
       </table>
     </div>
-    <p className={muted}>Only the owner can edit this table and appoint admins. All members can add new library items. Owners and admins can update existing items, assign other roles and grant extra permissions. Individual grants stay in place when roles change here.</p>
+    <p className={muted}>Only owners can edit this table and appoint admins. All members can add new library items. Owners and admins can update existing items, assign other roles and grant extra permissions. Individual grants stay in place when roles change here.</p>
     {hybrid && <NoticeRow>Some admins can also publish as managers. Saving these settings replaces that exception. Check “Publish” for admins to keep their showcases visible.</NoticeRow>}
   </>;
   if (!editable) return <div className={list}>{content}</div>;

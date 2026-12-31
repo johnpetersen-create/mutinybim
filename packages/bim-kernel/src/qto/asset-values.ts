@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import { activePackSet } from "../packs/scope";
 import { levelOf, roomOf } from "../fields/providers/level-room";
-import type { PartTypeDefinition } from "../parts";
+import { summarizePartCommissioning, type AssetCommissioningSummary } from "../commissioning/results";
+import { livePartType, type PartTypeDefinition } from "../parts";
 import type { BimElement, ParamValue, PartInstance, PartTypeElement } from "../types";
 import { assetSupplySystems, type AssetFeedStep } from "./asset-supply";
 
@@ -225,6 +226,8 @@ export interface AssetValues {
   readonly warrantyEnd: AssetValue<string>;
   readonly expectedLifeYears: AssetValue<number>;
   readonly maintenance: AssetValue<readonly MaintenanceTask[]>;
+  /** Recorded commissioning test rollup on this part (#2287). */
+  readonly commissioning: AssetCommissioningSummary;
   /** Stored values that could not be used, in words. */
   readonly problems: readonly string[];
 }
@@ -248,8 +251,8 @@ function runSystemsOf(elements: Elements, part: PartInstance): readonly AssetSys
   return [...byId].map(([id, e]) => ({ id, name: e.name, connectors: e.connectors, via: "run" as const }));
 }
 
-/** Joined runs' systems and served-from power systems, by name. Problems reading links are pushed onto `problems`. */
-function systemsOf(elements: Elements, part: PartInstance, problems: string[], reads?: Set<string>): { readonly systems: readonly AssetSystem[]; readonly from: string } {
+/** Joined runs' systems and served-from supply systems, by name. Shared by the asset register and commissioning summary. */
+export function assetSystemsOf(elements: Elements, part: PartInstance, problems: string[], reads?: Set<string>): { readonly systems: readonly AssetSystem[]; readonly from: string } {
   const runs = runSystemsOf(elements, part);
   const { systems: links, bases } = assetSupplySystems(elements, part, problems, reads);
   const supplies: AssetSystem[] = links.map((p) => ({ ...p, via: "served_from" as const }));
@@ -273,8 +276,8 @@ export function assetValuesOf(elements: Elements, part: PartInstance, trackRead?
   }
   let out = byPart.get(part);
   if (!out) {
-    const type = elements[part.typeId];
-    if (type?.kind !== "part_type") return null;
+    const type = livePartType(elements, part);
+    if (!type) return null;
     const reads = part.served ? new Set<string>() : undefined;
     out = compute(elements, part, type, reads);
     if (reads?.size) supplyReads.set(out, reads);
@@ -318,7 +321,7 @@ function compute(elements: Elements, part: PartInstance, type: PartTypeElement, 
     ? { value: { id: room.id, kind: roomKind === "space" ? "space" : "room", number: nonBlank(room.number), name: room.name }, basis: "inferred", from: SPACE_FROM }
     : MISSING;
   const linkProblems: string[] = [];
-  const { systems, from } = systemsOf(elements, part, linkProblems, reads);
+  const { systems, from } = assetSystemsOf(elements, part, linkProblems, reads);
   problems.push(...linkProblems);
   // A link it can't read is said on the value too, as a stored value it can't read is.
   const systemProblem = linkProblems.length ? { problem: linkProblems.join("; ") } : {};
@@ -365,7 +368,8 @@ function compute(elements: Elements, part: PartInstance, type: PartTypeElement, 
         : { ...MISSING, ...(read.problems.length ? { problem: read.problems.join("; ") } : {}) };
     }
   }
-  return { level, space, system, manufacturer, model, warrantyStart, warrantyYears, warrantyEnd, expectedLifeYears, maintenance, problems };
+  const commissioning = summarizePartCommissioning(part);
+  return { level, space, system, manufacturer, model, warrantyStart, warrantyYears, warrantyEnd, expectedLifeYears, maintenance, commissioning, problems };
 }
 
 /** The register fields this asset has no value for, in register order. */

@@ -2,6 +2,7 @@
 import { addCalendarDays, isoToDayIndex } from "../construction/gantt-cpm";
 import { isConstructionStage } from "../construction/members";
 import { isPlannedDate } from "../construction/stage-dates";
+import { livePartType } from "../parts";
 import type { BimElement } from "../types";
 import { billOfMaterials, type BillLeadTime, type BillOfMaterialsProblem, type ProductSelectionState } from "./bill-of-materials";
 import { constructionStageIdOf } from "./group";
@@ -51,8 +52,8 @@ export function orderByDate(needBy: string, weeks: number): string {
 /** A part's order-by date: its stage's planned start less its type's stored lead time. Null when either is missing. */
 export function partOrderBy(elements: Elements, el: BimElement, trackRead?: (id: string) => void): string | null {
   if (el.kind !== "part") return null;
-  const type = elements[el.typeId];
-  if (type?.kind !== "part_type") return null;
+  const type = livePartType(elements, el);
+  if (!type) return null;
   const { weeks, source } = productValues(type.definition.typeValues);
   if (weeks === null || source === null) return null;
   const need = partStageNeed(elements, el, trackRead);

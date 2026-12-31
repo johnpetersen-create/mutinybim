@@ -73,6 +73,7 @@ import { isBearerExport, laterIssues, modelExportKind } from "./model-files";
 import type { SaveModelExportInput, SavedModelExport } from "./model-file-store";
 import type { HostedScripts } from "./script-sandbox";
 import { uploadFolderScript, uploadFolderHelp, type UploadFolderHost } from "./upload-folder-script";
+import { coverUploadScript, coverHelp } from "./cover-upload-script";
 import { pdfUploads, pdfHelp, type PdfHost } from "./pdf-upload-script";
 import { placementScript, placementHelp, type PlacementHost } from "./ifc-placement-script";
 import { ifcLinks, ifcLinkHelp, type IfcLinkHost } from "./ifc-link-script";
@@ -120,6 +121,7 @@ export interface AssistantToolsOptions {
   /** Where scripts run (the sealed box on the hosted server). */
   readonly scripts: HostedScripts;
   readonly modelAccess?: ReturnType<typeof modelAccessActions>;
+  readonly stageCover?: ReturnType<typeof showcaseActions>["stageCover"];
   readonly showcase?: ReturnType<typeof showcaseActions>["run"];
   readonly ifcPlans?: HostedPlans;
   readonly ifcRegistrationEmpty?: (modelId: string) => Promise<boolean>;
@@ -633,7 +635,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
    * otherwise the approvals page (shown by the assistant as a link when it
    * can open links), waiting a little under a minute.
    */
-  async function askPerson(server: McpServer, extraValue: unknown, person: UserRow, clientName: string, spec: { readonly modelId: string; readonly modelName: string; readonly summary: string; readonly details: readonly string[]; readonly elicitationDetails?: readonly string[]; readonly kind: PendingApproval["kind"]; readonly key: string | null; readonly landing?: Landing | ForwardLanding | { format: "pull-picture/v1"; image: ReviewPicture }; readonly plan?: RequestedPlanReview; readonly provenance?: ApprovalProvenance; readonly includeDetailsInPrompt?: boolean; readonly browserOnly?: boolean; readonly waiting?: ApprovalIo["waiting"]; readonly answeredPending?: ApprovalIo["answeredPending"] }): Promise<{ readonly answer: "approved"; readonly item?: PendingApproval } | { readonly answer: "declined" } | { readonly answer: "waiting"; readonly item: PendingApproval; readonly outdated?: true; readonly saved?: true }> {
+  async function askPerson(server: McpServer, extraValue: unknown, person: UserRow, clientName: string, spec: { readonly modelId: string; readonly modelName: string; readonly summary: string; readonly details: readonly string[]; readonly elicitationDetails?: readonly string[]; readonly kind: PendingApproval["kind"]; readonly key: string | null; readonly landing?: Landing | ForwardLanding | { format: "cover-preview/v1"; file: string } | { format: "pull-picture/v1"; image: ReviewPicture }; readonly plan?: RequestedPlanReview; readonly provenance?: ApprovalProvenance; readonly includeDetailsInPrompt?: boolean; readonly browserOnly?: boolean; readonly waiting?: ApprovalIo["waiting"]; readonly answeredPending?: ApprovalIo["answeredPending"] }): Promise<{ readonly answer: "approved"; readonly item?: PendingApproval } | { readonly answer: "declined" } | { readonly answer: "waiting"; readonly item: PendingApproval; readonly outdated?: true; readonly saved?: true }> {
     const extra = asExtra(extraValue);
     const elicitation = server.server.getClientCapabilities()?.elicitation;
     const canForm = Boolean(elicitation) && (Boolean(elicitation?.form) || !elicitation?.url);
@@ -862,7 +864,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
       // The release authority checks the company permission and its public listing.
       // A delegate can only use the public link as the release id, never a private render.
       const publicCover = request.action === "cover" && request.id === request.link &&
-        request.consent === true && request.source === "auto";
+        request.consent === true && (request.source === "auto" || request.source === "upload");
       const denied = new ReleaseRefusal(403, "Only the model owner can manage showcases on Main.");
       try {
         if (parseBranchModelId(modelId) || isLinkedAlias(modelId)) throw denied;
@@ -876,7 +878,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
           if (!await db.assistantGrantExists(grant.grantId)) throw new ReleaseRefusal(403, DISCONNECTED);
         };
         await recheck();
-        const preview = await release(person, modelId, revision, request, false, recheck);
+        const preview = await release(person, modelId, revision, request, false, recheck, grant.grantId);
         if (delegated && (preview.delegated !== true || (publicCover &&
             (preview.action !== "cover" || preview.id !== request.id || preview.link !== request.link)))) throw denied;
         if (!apply || request.action === "status") return preview;
@@ -914,14 +916,16 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
         );
         if (request.action === "cover") reasons.unshift(
           request.link ? "The new image will be public immediately at " + String(preview.url) : "The snapshot stays private.",
-          request.source === "render" ? `Use ${JSON.stringify(preview.renderName)}. Review the picture at ${preview.renderPreview}`
+          request.source === "upload" ? `Use the uploaded image. Review the exact 960 × 540 cover at ${preview.renderPreview}`
+            : request.source === "render" ? `Use ${JSON.stringify(preview.renderName)}. Review the picture at ${preview.renderPreview}`
             : "Restore the automatic view of the pinned model. If unavailable, remove the custom cover.",
         );
         if (request.action === "withdraw") reasons.unshift("Retire this link permanently: " + String(preview.url));
         const binding = digestSha512(canonicalJson({ grant: grant.grantId, modelId, revision, request, preview }));
         // Only this verified preview gets a separate gate. No script-supplied
         // proposal can opt into the exception for a view-only model.
-        const gate = delegated ? makeApprovalsGate(binding) : approvalsGate;
+        const upload = request.action === "cover" && request.source === "upload" ? request.file : undefined;
+        const gate = delegated || upload ? makeApprovalsGate(delegated ? binding : undefined, upload) : approvalsGate;
         const decision = await gate.decide(extra, {
           tool: "bim_apply_output", projectId: HOSTED_PROJECT_ID, modelId, summary, reasons,
           tier: "ask_every_time", previewBinding: binding,
@@ -929,16 +933,16 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
         }, io);
         if (!decision.approved) throw new ReleaseRefusal(403, decision.message);
         await recheck();
-        const current = await release(person, modelId, revision, request, false, recheck);
+        const current = await release(person, modelId, revision, request, false, recheck, grant.grantId);
         if (canonicalJson(current) !== canonicalJson(preview)) throw new ReleaseRefusal(409, "The release changed. Review a new preview.");
-        return await release(person, modelId, revision, request, true, recheck);
+        return await release(person, modelId, revision, request, true, recheck, grant.grantId);
       } catch (err) {
         if (err instanceof ReleaseRefusal) throw err;
         console.error("[mutinybim-web] showcase action failed", err);
         throw new Error("Could not confirm the release. Check showcase status before retrying.");
       }
     };
-    const makeApprovalsGate = (companyCoverBinding?: string): ApprovalGate => ({
+    const makeApprovalsGate = (companyCoverBinding?: string, coverFile?: string): ApprovalGate => ({
       mode: "elicitation",
       pinBaseRevision: true,
       // #1401: a waiting approval survives disjoint work by others on the same model or branch; overlaps stay stale.
@@ -1001,6 +1005,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
             ...(proposal.verifiedScriptRun ? { work: proposal.outputEvidence.previewHash } : {}),
             ...(proposal.touchedIds ? { touchedIds: proposal.touchedIds } : {}),
           } } : {}),
+          ...(coverFile ? { landing: { format: "cover-preview/v1" as const, file: coverFile } } : {}),
           ...(proposal.pullComment && proposal.pullPicture ? { landing: { format: "pull-picture/v1" as const, image: proposal.pullPicture } } : {}),
           ...(() => {
             const prov = sessionProvenance?.snapshot(proposal.outputEvidence?.outputHash, extra, modelId);
@@ -1622,11 +1627,12 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
     }) : undefined;
     const placement = shared && options.ifcPlacement ? placementScript({ ...options.ifcPlacement, ...shared, person }) : undefined;
     const linkIfc = shared && ifcLink ? ifcLink({ ...shared, person }) : undefined;
+    const coverUpload = !cli && options.stageCover ? coverUploadScript(options.stageCover, person, grant.grantId, HOSTED_PROJECT_ID) : undefined;
     const upload = shared && pdf ? pdf({ ...shared, user: person.id }) : undefined;
     const folders = shared && options.uploadFolders ? uploadFolderScript(options.uploadFolders, {
       ...shared, user: person.id, previews: accessPreviews,
     }) : undefined;
-    const hostedHelp = [folders && uploadFolderHelp, modelAccess && modelAccessHelp, placement && placementHelp, linkIfc && ifcLinkHelp, upload && pdfHelp].filter(Boolean).join(" ");
+    const hostedHelp = [folders && uploadFolderHelp, modelAccess && modelAccessHelp, placement && placementHelp, linkIfc && ifcLinkHelp, upload && pdfHelp, coverUpload && coverHelp].filter(Boolean).join(" ");
     const instructions = cli ? "Use the authorized model ID. Script edits require approval in the browser." :
       `Hosted MutinyBIM at ${origin}, signed in as ${person.display_name}. ${await modelsLine(person)}${linkedWords ? ` ${linkedWords}` : ""} This app has no projects: leave project_id out where you can, and where a tool needs one pass ${HOSTED_PROJECT_ID}. ` +
       `Scripts run ${options.scripts.where}: preview with bim_run_script, then land the result with bim_apply_output. ` +
@@ -1638,6 +1644,9 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
       const routed = !cli && linkedTool ? linkedTool(name, next) : next;
       // A change approved on the approvals page while this call waited is marked applied (or not) when the call ends.
       const inner = async (args: unknown, extra: unknown): Promise<unknown> => {
+        // Staged bytes must never reach the runner, script history or provenance.
+        const staging = coverUpload?.(name, args);
+        if (staging) return staging;
         const approved = new Set<string>();
         const settle = async (why: ReturnType<typeof notApplied>, revision?: number) => {
           const words = why === null

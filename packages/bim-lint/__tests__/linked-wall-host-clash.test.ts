@@ -60,6 +60,12 @@ describe("a part on a linked wall face and its host wall", () => {
     expect(clashes(m, [link()])).toEqual([]);
   });
 
+  it("checks the declared local front against the finish face without changing its normal", () => {
+    const m = mounted({ ...southFace(4000), frontAxis: "+x" });
+    expect(m.head.elements["r-1"]).toMatchObject({ position: { x: 4000, y: 3000 }, rotationDeg: 270 });
+    expect(clashes(m, [link()])).toEqual([]);
+  });
+
   it("reads the host by the link's stable id or, without one, by the model id", () => {
     expect(clashes(mounted(southFace(4000, "arch-v2")), [link()])).toEqual([]);
     expect(clashes(mounted(southFace(4000, "arch-v2")), [link({ linkId: undefined })])).toEqual([]);

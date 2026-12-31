@@ -201,7 +201,7 @@ async function cmdNew(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
     model = run.model;
     made = `${run.label || example.title} (${plural(run.steps, "edit")})`;
   } else {
-    model = (await import("@permitzip/bim-mcp/local")).starterModel(modelId);
+    model = (await import("@permitzip/bim-kernel")).starterModel(modelId);
     made = "one level, Level 1, to start from";
   }
   await io.writeFile(file, encode(modelFileText(model)));
@@ -742,7 +742,7 @@ async function cmdExamples(out: Out): Promise<number> {
 
 /** Local commands that read or make a model after parsing flags. The two
  * servers install before starting. Remote commands first check the grant. */
-const MODEL_COMMANDS: ReadonlySet<string> = new Set(["check", "conformance", "export", "federation", "info", "new", "query", "render", "review", "run", "score", "site-clashes"]);
+const MODEL_COMMANDS: ReadonlySet<string> = new Set(["check", "export", "federation", "info", "new", "query", "render", "review", "run", "score", "site-clashes"]);
 
 // The kernel carries no trade: install the add-ons before reading any model.
 async function prepareModel(): Promise<void> {
@@ -880,6 +880,9 @@ export async function runModelCommand(argv: readonly string[], io: MutinyIo): Pr
       case "score":
         return await (await import("./import-score")).runScoreCommand(io, parsed, out);
       case "conformance":
+        // The protocol probe uses the sync hub and a bare kernel model. Only model
+        // profiles need to install the first-party discipline packs.
+        if (parsed.named.get("profile") !== "protocol") await prepareModel();
         return await (await import("./conformance")).runConformanceCommand(io, parsed, out);
       case "examples":
         return await cmdExamples(out);

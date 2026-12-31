@@ -1,5 +1,5 @@
 import { pipeRootElevationMm, pipeStationMm } from "./pressure-path";
-import { fittingFamily, slopeMeets, connectionTypeOf, connectorRoleOf, paramValue, resolveCoefficient, tableSource, type CoefficientQuery, type CoefficientSource, type CoefficientValue, resolveFitting, type ResolvedFitting, len3, segmentAxis, sub3, isSourceNode, isHydronicReturnKind, isCouplingOutlet, runHeightMm, runNeighbours, type RunGraphNode, gravityOutfallNode, loadPointLoads, loadPointLabel, loadPointQuantities, primaryQuantity, QUANTITIES, frictionFactor, partLabelOf, runLabel, PIPE_DESIGN_DEFAULTS, gasProperties, mergePipeDesign, serviceOf, type PipeDesign, isVerticalLeg, nominalInOf, slopeInPerFt, pipeDims, pipeSizeIssue, specOfSize, accumulateBelow, sumMonoid, typicalEdgeFactor, elementsOfKind, pipeComponent as component, pipeNodeId as idOf, pipePositionOn as positionOn, pipeWalkTree as tree, type PipeWalk as Walk } from "@permitzip/bim-kernel";
+import { fittingFamily, slopeMeets, connectionTypeOf, connectorRoleOf, livePartType, paramValue, resolveCoefficient, tableSource, type CoefficientQuery, type CoefficientSource, type CoefficientValue, resolveFitting, type ResolvedFitting, len3, segmentAxis, sub3, isSourceNode, isHydronicReturnKind, isCouplingOutlet, runHeightMm, runNeighbours, type RunGraphNode, gravityOutfallNode, loadPointLoads, loadPointLabel, loadPointQuantities, primaryQuantity, QUANTITIES, frictionFactor, partLabelOf, runLabel, PIPE_DESIGN_DEFAULTS, gasProperties, mergePipeDesign, serviceOf, type PipeDesign, isVerticalLeg, nominalInOf, slopeInPerFt, pipeDims, pipeSizeIssue, specOfSize, accumulateBelow, sumMonoid, typicalEdgeFactor, elementsOfKind, pipeComponent as component, pipeNodeId as idOf, pipePositionOn as positionOn, pipeWalkTree as tree, type PipeWalk as Walk } from "@permitzip/bim-kernel";
 import type { BimElement, ElementId, ModelState, PartInstance, MepSystem, RunFitting, RunSegment, RunSize } from "@permitzip/bim-kernel";
 import { ipcTables } from "@permitzip/bim-calc";
 import { fixtureLoad } from "../../load-points/fixture-load";
@@ -627,15 +627,14 @@ export function fixtureNameOf(elements: Elements, n: RunGraphNode): string | nul
   const el = elements[n];
   if (el?.kind === "load_point") {
     const attached = el.attachedPartId ? elements[el.attachedPartId] : undefined;
-    const type = attached?.kind === "part" ? elements[attached.typeId] : undefined;
-    if (type?.kind === "part_type") return type.definition.familyName;
+    const type = attached?.kind === "part" ? livePartType(elements, attached) : undefined;
+    if (type) return type.definition.familyName;
     return connectionTypeOf(elements, el.connectionType)?.description ?? null;
   }
   if (!n.includes("#")) return null;
   const part = elements[idOf(n)];
   if (part?.kind !== "part") return null;
-  const type = elements[part.typeId];
-  return type?.kind === "part_type" ? type.definition.familyName : null;
+  return livePartType(elements, part)?.definition.familyName ?? null;
 }
 
 /**
@@ -712,15 +711,15 @@ const NON_CONSUMING_TEXT_RE =
 const NON_CONSUMING_MARK_RE = /^(ET|MTR|RPZ|DCVA|PVB|PRV|RP|BP|BT|TMV|WS|CN|FCO|WCO|CO|VTR|GR|ST|GM|GI|WHA|BV|CV|GV|SOV|STR)(?:[-_\s]|\d|$)/i;
 
 function partStarterCode(elements: Elements, part: PartInstance): string {
-  const type = elements[part.typeId];
-  if (type?.kind !== "part_type") return "";
+  const type = livePartType(elements, part);
+  if (!type) return "";
   const raw = paramValue(type.definition, part.values, "default_connection_type") ?? type.definition.typeValues.default_connection_type;
   return typeof raw === "string" ? raw.trim().toUpperCase() : "";
 }
 
 function isWaterMeterPart(elements: Elements, part: PartInstance): boolean {
-  const type = elements[part.typeId];
-  if (type?.kind !== "part_type") return false;
+  const type = livePartType(elements, part);
+  if (!type) return false;
   const src = paramValue(type.definition, part.values, "plumbing_source");
   if (src === "water_meter") return true;
   if (partStarterCode(elements, part) === "MTR") return true;
@@ -729,8 +728,8 @@ function isWaterMeterPart(elements: Elements, part: PartInstance): boolean {
 }
 
 function isWaterBackflowOrServicePart(elements: Elements, part: PartInstance): boolean {
-  const type = elements[part.typeId];
-  if (type?.kind !== "part_type") return false;
+  const type = livePartType(elements, part);
+  if (!type) return false;
   const starter = partStarterCode(elements, part);
   if (starter === "RPZ" || starter === "DCVA" || starter === "PVB" || starter === "PRV" || starter === "BP") return true;
   const text = `${part.typeId} ${type.definition.familyName} ${type.definition.typeName}`;
@@ -746,8 +745,8 @@ function isWaterBackflowOrServicePart(elements: Elements, part: PartInstance): b
 export function isNonConsumingPlumbingAccessory(elements: Elements, part: PartInstance, connectorId?: string): boolean {
   if (connectorId !== undefined && connectorRoleOf(elements, part, connectorId) !== "load") return true;
   if (isWaterMeterPart(elements, part) || isWaterBackflowOrServicePart(elements, part)) return true;
-  const type = elements[part.typeId];
-  if (type?.kind !== "part_type") return false;
+  const type = livePartType(elements, part);
+  if (!type) return false;
   const def = type.definition;
   if (paramValue(def, part.values, "expansion_tank") === true || paramValue(def, part.values, "non_consuming") === true) return true;
   const starter = partStarterCode(elements, part);
@@ -772,8 +771,8 @@ function waterSourceNode(elements: Elements, nodes: readonly RunGraphNode[], sys
     // Only the discharge of a return check appears in the cold component. It
     // feeds back into the service, so neither outlet nor source inference applies.
     const part = elements[n.slice(0, hash)];
-    const type = part?.kind === "part" ? elements[part.typeId] : undefined;
-    if (type?.kind !== "part_type") return true;
+    const type = part?.kind === "part" ? livePartType(elements, part) : undefined;
+    if (!type) return true;
     const connectors = type.definition.connectors;
     if (!connectors.some((c) => c.domain === "pipe" && c.systemKind === "domestic_hot_water_return" && c.flowDirection === "in")) return true;
     const pipes = connectors.filter((c) => c.domain === "pipe");
@@ -790,8 +789,8 @@ function waterSourceNode(elements: Elements, nodes: readonly RunGraphNode[], sys
       const hash = n.indexOf("#");
       const p = elements[n.slice(0, hash)];
       if (p?.kind !== "part") return false;
-      const type = elements[p.typeId];
-      if (type?.kind !== "part_type") return false;
+      const type = livePartType(elements, p);
+      if (!type) return false;
       const portId = n.slice(hash + 1);
       const c = type.definition.connectors.find((x) => x.id === portId);
       return c?.flowDirection === "out" || portId === "out" || portId === "hw";
@@ -808,8 +807,8 @@ function waterSourceNode(elements: Elements, nodes: readonly RunGraphNode[], sys
       const hash = n.indexOf("#");
       const p = elements[n.slice(0, hash)];
       if (p?.kind !== "part" || !isRecircPumpPart(elements, p)) return false;
-      const type = elements[p.typeId];
-      if (type?.kind !== "part_type") return false;
+      const type = livePartType(elements, p);
+      if (!type) return false;
       const c = type.definition.connectors.find((x) => x.id === n.slice(hash + 1));
       return c?.flowDirection === "out";
     });
@@ -818,8 +817,8 @@ function waterSourceNode(elements: Elements, nodes: readonly RunGraphNode[], sys
       const hash = n.indexOf("#");
       const p = elements[n.slice(0, hash)];
       if (p?.kind !== "part") return false;
-      const type = elements[p.typeId];
-      if (type?.kind !== "part_type") return false;
+      const type = livePartType(elements, p);
+      if (!type) return false;
       const portId = n.slice(hash + 1);
       const c = type.definition.connectors.find((x) => x.id === portId);
       return c?.systemKind === "domestic_hot_water_return" && (connectorRoleOf(elements, p, portId) === "source" || isHeaterInlet(elements, p, "cw") || type.definition.category === "mechanical_equipment");
@@ -839,8 +838,8 @@ function waterSourceNode(elements: Elements, nodes: readonly RunGraphNode[], sys
       const hash = n.indexOf("#");
       const p = elements[n.slice(0, hash)];
       if (p?.kind !== "part") return false;
-      const type = elements[p.typeId];
-      if (type?.kind !== "part_type") return false;
+      const type = livePartType(elements, p);
+      if (!type) return false;
       const isWh =
         paramValue(type.definition, p.values, "heater_kind") !== undefined ||
         paramValue(type.definition, p.values, "plumbing_source") === "water_heater" ||
@@ -867,8 +866,8 @@ function waterSourceNode(elements: Elements, nodes: readonly RunGraphNode[], sys
     if ((partNodesByPart.get(pId) ?? 0) > 1) return false;
     const p = elements[pId];
     if (p?.kind !== "part" || isHeaterInlet(elements, p, n.slice(hash + 1))) return false;
-    const type = elements[p.typeId];
-    if (type?.kind !== "part_type") return false;
+    const type = livePartType(elements, p);
+    if (!type) return false;
     const c = type.definition.connectors.find((x) => x.id === n.slice(hash + 1));
     return c?.flowDirection === "out";
   });

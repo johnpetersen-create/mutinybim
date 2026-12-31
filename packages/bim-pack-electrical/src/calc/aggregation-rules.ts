@@ -173,10 +173,15 @@ function inventoryLimit(profile: DemandProfile, rule: DemandRule): string | null
 }
 
 export interface ProfileRulesOptions extends NecRulesOptions {
-  /** Facts about the project the profile reads (`floor_area` in m2, `small_appliance_circuits`); absent: the profile's own fallbacks. */
+  /** Facts about the project the profile reads (`floor_area` in m2, `small_appliance_circuits`); absent: the profile's own fallbacks. One the profile doesn't declare is refused. */
   readonly facts?: Readonly<Record<string, number>>;
-  /** Facts saved with the profile's record. The node's own facts (`electrical.demand_facts`) win over these; `facts` wins over both. */
+  /** Facts saved with the profile's record. The node's own facts (`electrical.demand_facts`) win over these; `facts` wins over both. One the profile doesn't declare is noted. */
   readonly savedFacts?: Readonly<Record<string, number>>;
+}
+
+function unreadFacts(profile: DemandProfile, facts: Readonly<Record<string, number>> | undefined): string[] {
+  const declared = new Set((profile.facts ?? []).map((f) => f.name));
+  return Object.keys(facts ?? {}).filter((name) => !declared.has(name));
 }
 
 /**
@@ -193,6 +198,9 @@ export function profileElectricalRules(edition: NecEdition | NecEditionYear, pro
   if (profile.loadUnit.unit !== "VA" || out.unit !== "VA") {
     throw new DemandProfileError(`${profile.label} works in ${profile.loadUnit.unit}${out.unit === profile.loadUnit.unit ? "" : ` and gives ${out.unit}`}. An electrical panel's loads and its calculated load are in VA: choose a profile whose load unit is VA.`);
   }
+  // Left out in silence, a misspelled fact would leave a default or a saved value in its place.
+  const unread = unreadFacts(profile, options.facts);
+  if (unread.length > 0) throw new DemandProfileError(`${profile.label} doesn't read ${unread.join(", ")}. It reads ${(profile.facts ?? []).map((f) => f.name).join(", ") || "no facts"}.`);
   // This limit belongs to the compact panel inventory, which keeps the
   // largest loads of each class and the rest as their average. The evaluator
   // itself applies these rules exactly to individual loads.
@@ -241,7 +249,8 @@ function profileDemand(nec: NecEdition, profile: DemandProfile, input: DemandInp
   // Nearest wins: what the caller gave, then what the node says about itself, then what was saved with the profile.
   const declared = new Set((profile.facts ?? []).map((f) => f.name));
   const own = input.nodeFacts ? parseNodeDemandFacts(input.nodeFacts) : null;
-  const ownNotes: string[] = [];
+  // A note, not a refusal: a model that already holds one keeps its schedules.
+  const ownNotes = unreadFacts(profile, options.savedFacts).map((name) => `${name} is saved with ${profile.label}, which doesn't read it.`);
   const ownFacts: Record<string, number> = {};
   if (own) {
     // A fact the profile reads that can't be read would change the printed

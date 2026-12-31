@@ -122,7 +122,7 @@ export type ToolHandler = (...args: never[]) => unknown;
 /** Wraps one tool's handler; return `next` to leave the tool as it is. */
 export type ToolCallWrapper = (name: string, next: ToolHandler) => ToolHandler;
 
-export const BIM_TOOL_SERVER_VERSION = "0.1.0";
+export const BIM_TOOL_SERVER_VERSION = "0.2.0";
 
 const coreInstructions = () =>
   "MutinyBIM tool server: read and change a MutinyBIM building model by writing scripts with the open-source kit. " +
@@ -171,7 +171,7 @@ function listedSchema(schema: unknown): unknown {
 }
 
 /** Wrap only the SDK's listing. tools/call still parses the original Zod schemas. */
-function compactToolList(server: McpServer): McpServer {
+function compactToolList(server: McpServer, onListed: () => void): McpServer {
   // SAFETY: The SDK has no public handler getter. After registration its tools/list handler
   // returns a tool list. Forward the request and extra unchanged and preserve all other fields.
   type Listed = { readonly tools: readonly { readonly inputSchema?: unknown }[] };
@@ -181,6 +181,7 @@ function compactToolList(server: McpServer): McpServer {
   if (typeof original !== "function") return server;
   handlers.set("tools/list", async (request: unknown, extra: unknown) => {
     const answer = await original(request, extra);
+    onListed();
     return { ...answer, tools: answer.tools.map((tool) => ({ ...tool, inputSchema: listedSchema(tool.inputSchema) })) };
   });
   return server;
@@ -283,7 +284,14 @@ async function notifyToolListChangedOnce(rawServer: McpServer, extra: unknown): 
       // Fall back to server-level broadcast when the request context cannot send notifications.
     }
   }
-  rawServer.sendToolListChanged();
+  // McpServer.sendToolListChanged() drops the transport's promise. Await
+  // the SDK server directly so a disconnected stream can't crash the host.
+  if (!rawServer.isConnected()) return;
+  try {
+    await rawServer.server.sendToolListChanged();
+  } catch {
+    // A connector with no notification channel must explicitly list tools.
+  }
 }
 
 function registerPackControlTool(server: McpServer, rawServer: McpServer, tools: ReadonlyMap<string, FamilyTool>, here: readonly FamilyHere[]): void {
@@ -361,8 +369,24 @@ export function createBimToolServer(options: BimToolServerOptions): McpServer {
     { name: options.name ?? "mutinybim", version: options.version ?? BIM_TOOL_SERVER_VERSION },
     { instructions: `${coreInstructions()}${packLine}${options.instructions ? ` ${options.instructions}` : ""}` },
   );
+  // A reconnecting client can skip tools/list and validate against an older
+  // source-or-library-only form. That rejects script.id before apply reaches
+  // this server. Invite a refresh once per connection, before the first
+  // script result. A current client (or a host without kept scripts) is quiet.
+  let needsList = Boolean(options.host.previews);
+  const listed = () => { needsList = false; };
   const target = options.aroundTool ? wrappingTools(server, options.aroundTool) : server;
-  registerBimCoreTools(target, options.host, options);
+  const core = wrappingTools(target, (name, next) => {
+    if (name !== "bim_script_reference" && name !== "bim_check_output" && name !== "bim_run_script") return next;
+    return async (...args: never[]) => {
+      if (needsList) {
+        needsList = false;
+        await notifyToolListChangedOnce(server, args[args.length - 1]);
+      }
+      return next(...args);
+    };
+  });
+  registerBimCoreTools(core, options.host, options);
   const packTarget = withLegacyToolNudge(target);
   const tools = new Map<string, FamilyTool>();
   for (const pack of packs) {
@@ -370,7 +394,7 @@ export function createBimToolServer(options: BimToolServerOptions): McpServer {
     pack.register(recordingTools(packTarget, handles), options.host);
     for (const [name, handle] of handles) tools.set(name, { handle, family: toolFamily(name) ?? pack.id });
   }
-  if (options.families === "all") return compactToolList(server);
+  if (options.families === "all") return compactToolList(server, listed);
   const here = familiesHere(tools, packs);
   const on = new Set<string>();
   for (const name of options.families ?? []) {
@@ -380,5 +404,5 @@ export function createBimToolServer(options: BimToolServerOptions): McpServer {
   }
   for (const tool of tools.values()) if (!on.has(tool.family)) tool.handle.disable();
   if (tools.size > 0) registerPackControlTool(target, server, tools, here);
-  return compactToolList(server);
+  return compactToolList(server, listed);
 }

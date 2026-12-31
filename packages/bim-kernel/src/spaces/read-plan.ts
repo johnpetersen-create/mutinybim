@@ -1165,11 +1165,23 @@ function readPlanCore(vectors: UnderlayVectorData, options: ReadPlanOptions, sou
   return { walls, doors, windows, notes };
 }
 
+export interface PlanCrop {
+  readonly minX: number;
+  readonly minY: number;
+  readonly maxX: number;
+  readonly maxY: number;
+}
+
+export interface PlanControl {
+  readonly sheet: PlanReadPoint;
+  readonly modelMm: PlanReadPoint;
+}
+
 /** Drawing coordinates are sheet points (PDF) or CAD units (DWG/DXF), with Y up. Model coordinates are mm.
  * The first two controls set the scale and bearing. The others independently check them. */
 export interface PlanFrame {
-  readonly crop: { readonly minX: number; readonly minY: number; readonly maxX: number; readonly maxY: number };
-  readonly controls: readonly { readonly sheet: PlanReadPoint; readonly modelMm: PlanReadPoint }[];
+  readonly crop: PlanCrop;
+  readonly controls: readonly PlanControl[];
   readonly toleranceMm: number;
   /** Layer names whose lines may be walls. Absent: every layer. */
   readonly layers?: readonly string[];
@@ -1195,9 +1207,24 @@ export interface RegisteredPlan extends PlanRead {
   readonly labels: readonly { readonly text: string; readonly at: PlanReadPoint }[];
 }
 
+export interface RegisteredLevelPlan extends RegisteredPlan {
+  readonly underlayId: string;
+  readonly levelId: string;
+}
+
 /** Register a single plan window without guessing the page scale or importing insets.
  * Wall, door and window coordinates are in the checked frame. Notes retain sheet-relative distances. */
 export function readRegisteredPlan(vectors: UnderlayVectorData, frame: PlanFrame, units?: UnitSystem): RegisteredPlan {
+  return registerPlanVectors(vectors, frame, units, true);
+}
+
+/** Shared registration core used by `readRegisteredPlan` (fail on residual) and `readPlanSet` (report per-level residual). */
+export function registerPlanVectors(
+  vectors: UnderlayVectorData,
+  frame: PlanFrame,
+  units: UnitSystem | undefined,
+  throwOnResidual: boolean,
+): RegisteredPlan {
   const { controls, crop: { minX, minY, maxX, maxY }, toleranceMm } = frame;
   if (![minX, minY, maxX, maxY, toleranceMm].every(Number.isFinite) || minX >= maxX || minY >= maxY || toleranceMm <= 0)
     throw new Error("Give a finite plan window with positive area and a positive check tolerance in mm.");
@@ -1225,7 +1252,7 @@ export function readRegisteredPlan(vectors: UnderlayVectorData, frame: PlanFrame
   const residualsMm = controls.map(({sheet, modelMm}, i) => {
     const p = at(sheet.x, sheet.y);
     const error = Math.hypot(p.x - modelMm.x, p.y - modelMm.y);
-    if (error > toleranceMm) throw new Error(`Grid control ${i + 1} misses by ${fineLengthText(error, units)}. Check the scale and orientation of this plan.`);
+    if (throwOnResidual && error > toleranceMm) throw new Error(`Grid control ${i + 1} misses by ${fineLengthText(error, units)}. Check the scale and orientation of this plan.`);
     return error;
   });
   const kept: number[] = [];

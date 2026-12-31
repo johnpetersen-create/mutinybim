@@ -5,6 +5,7 @@ import {
   linkedElementPose,
   linkedSurfaceCopyStampOf,
   linkedWallFrame,
+  withLinkedWallMount,
   resolveLinkedWallHost,
   snapToLinkedWallFace,
   unitSystemOf,
@@ -403,7 +404,11 @@ export function convertLinkedPartsImpl(ctx: ScriptContext, spec: ConvertLinkedPa
           continue;
         }
         if (existing.kind === "part") {
-          const targetHost = wallSnap ? (faceOffsetMm ? { ...wallSnap.host, faceOffsetMm } : wallSnap.host) : null;
+          const previous = existing.host?.kind === "linked_wall_face" ? existing.host : undefined;
+          const targetHost = wallSnap ? withLinkedWallMount(wallSnap.host, {
+            frontAxis: previous?.frontAxis,
+            faceOffsetMm: faceOffsetMm ?? previous?.faceOffsetMm,
+          }) : null;
           const targetFrame = targetHost ? linkedWallFrame(targetHost) : null;
           const targetPos = targetFrame ? targetFrame.position : pose.center;
           const targetRot = targetFrame ? targetFrame.rotationDeg : baseRotationDeg;
@@ -467,7 +472,7 @@ export function convertLinkedPartsImpl(ctx: ScriptContext, spec: ConvertLinkedPa
         ...(rule.values ? { values: rule.values } : {}),
       });
 
-      const placedFrame = wallSnap ? linkedWallFrame(faceOffsetMm ? { ...wallSnap.host, faceOffsetMm } : wallSnap.host) : null;
+      const placedFrame = wallSnap ? linkedWallFrame(withLinkedWallMount(wallSnap.host, { faceOffsetMm })) : null;
       stampsToWrite.push({ elementId: placed.id, stamp });
       created += 1;
       if (wallSnap) hostedOnWall += 1;
@@ -654,7 +659,7 @@ export function syncLinkedPartsImpl(ctx: ScriptContext, spec: SyncLinkedPartsSpe
       if (!nextHost || row.changes.includes("moved")) {
         const snap = snapToLinkedWallFace(row.currentPose.center, walls, { maxDistanceMm: wallSnapMaxMm });
         if (snap) {
-          nextHost = part.host.faceOffsetMm !== undefined ? { ...snap.host, faceOffsetMm: part.host.faceOffsetMm } : snap.host;
+          nextHost = withLinkedWallMount(snap.host, part.host);
         }
       }
       if (nextHost) {

@@ -3,7 +3,7 @@ import { rectangularTube } from "./hss-designation";
 import { beamDepthScale, catalogueSectionOf, columnVerticalSpan, lineLengthsMm, elementsOfKind, memberSectionAreaMm2, QTO_MASS_PER_LENGTH_KEY, QTO_UNIT_MASS_KEY, sectionProperties, type BimElement, type MeasureDef, type MeasureRuleDef } from "@permitzip/bim-kernel";
 import { elementTypeValue } from "@permitzip/bim-pack/runtime";
 import { to } from "@permitzip/bim-units";
-import { footingButtReads, footingFootprintMm2, footingMeasuredAreaMm2, footingThicknessMm, footingVolumeMm3, pedestalHeightMm, pedestalIsRound, pileLengthMm, precastBlockoutsOf, precastSectionOf, statedFootingThicknessMm } from "./bodies";
+import { assumedFootingVolume, footingButtReads, footingFootprintMm2, footingMeasuredAreaMm2, footingThicknessMm, footingVolumeMm3, pedestalHeightMm, pedestalIsRound, pileLengthMm, precastBlockoutsOf, precastSectionOf, statedFootingThicknessMm } from "./bodies";
 import { blockedOutVolumeMm3 } from "./blockouts";
 import { sectionNameOf, steelSectionOf, STANDARD_GRAVITY } from "./frame";
 import { wideFlangeOutline } from "./sections-stated";
@@ -24,7 +24,7 @@ import { wideFlangeOutline } from "./sections-stated";
  * - Precast beams and columns: volume = catalogue profile area × plan span or height (the
  *   same outline the 3D body extrudes), weight = volume × the row's unit weight. A
  *   precast beam's blockouts (`struct.blockouts`) come off both, as the body leaves them out.
- * - Pad footings: volume = width × depth × thickness.
+ * - Pad footings: volume = width × depth × thickness, said to be assumed when no thickness is stated.
  * - Other footings: the same, from a stated thickness only.
  *
  * A type's own `qto.mass_per_length` / `qto.unit_mass` still wins for weight.
@@ -158,6 +158,11 @@ export const SECTIONED_COLUMN_MEASURE_RULE: MeasureRuleDef = {
   },
 };
 
+function assumedFootingQuantities(el: BimElement, elements: Elements): Readonly<Record<string, string>> {
+  const basis = assumedFootingVolume(elements, el);
+  return basis === null ? {} : { "qto.volume": basis };
+}
+
 export const PAD_FOOTING_MEASURE_RULE: MeasureRuleDef = {
   id: "struct.pad_footing",
   label: "Pad footings",
@@ -165,10 +170,11 @@ export const PAD_FOOTING_MEASURE_RULE: MeasureRuleDef = {
   measures: [
     { ...COUNT, primary: true },
     { key: "qto.area", kind: "area", unit: "m2", from: "plan footprint", label: "Footprint" },
-    { key: "qto.volume", kind: "volume", unit: "m3", from: `plan footprint (width × depth, or the exact outline area) × thickness (struct.footing_thickness_mm, else 18 in.); a stepped bottom is the sum of its depth slabs; a strip that butts to pads counts only the concrete outside them`, label: "Volume" },
+    { key: "qto.volume", kind: "volume", unit: "m3", from: `plan footprint (width × depth, or the exact outline area) × thickness (struct.footing_thickness_mm, else an assumed 18 in.); a stepped bottom is the sum of its depth slabs; a strip that butts to pads counts only the concrete outside them`, label: "Volume" },
     { key: "qto.mass", kind: "mass", unit: "kg", from: `count × the type's unit weight (${QTO_UNIT_MASS_KEY})`, label: "Weight" },
   ],
   reads: (el, elements) => footingButtReads(elements, el),
+  assumed: assumedFootingQuantities,
   measure(el, elements) {
     if (el.kind !== "component") return {};
     const footprint = footingFootprintMm2(el);
@@ -246,6 +252,7 @@ export const FOOTING_MEASURE_RULE: MeasureRuleDef = {
     { key: "qto.mass", kind: "mass", unit: "kg", from: `count × the type's unit weight (${QTO_UNIT_MASS_KEY})`, label: "Weight" },
   ],
   reads: (el, elements) => footingButtReads(elements, el),
+  assumed: assumedFootingQuantities,
   measure(el, elements) {
     if (el.kind !== "component") return {};
     const footprint = footingFootprintMm2(el);

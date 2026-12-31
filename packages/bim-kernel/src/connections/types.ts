@@ -47,6 +47,8 @@ export interface ConductorSet {
   readonly phaseSize: string;
   readonly neutralSize?: string;
   readonly groundSize?: string;
+  /** Role of the sized ground in a connection or its default type. Omit to retain legacy labels. */
+  readonly groundRole?: "egc" | "ssbj";
   readonly material: ConductorMaterial;
 }
 

@@ -59,6 +59,8 @@ export const partHostSchema = z.discriminatedUnion("kind", [
   // Snapshot the oriented finish segment so replay and offline moves need no external IFC.
   z.object({
     kind: z.literal("linked_wall_face"),
+    // The local direction the family presents to the room. Legacy families face +Y.
+    frontAxis: z.enum(["+x", "-x", "+y", "-y"]).optional(),
     linkedModelId: idSchema,
     globalId: idSchema,
     start: facePoint,
@@ -195,15 +197,33 @@ export function wallFaceSpan(
 }
 
 export const PARTS_LINKED_WALL_FACE_FEATURE = "parts:linked_wall_face";
+export const PARTS_LINKED_WALL_FRONT_FEATURE = "parts:linked_wall_front";
 export type LinkedWallHost = Extract<PartHost, { kind: "linked_wall_face" }>;
 
+/** A snap supplies new geometry. Only the family's mount settings follow it to the new face. */
+export function withLinkedWallMount(
+  face: LinkedWallHost,
+  { frontAxis, faceOffsetMm }: Pick<LinkedWallHost, "frontAxis" | "faceOffsetMm">,
+): LinkedWallHost {
+  const { frontAxis: _axis, faceOffsetMm: _offset, ...geometry } = face;
+  return {
+    ...geometry,
+    ...(frontAxis !== undefined && frontAxis !== "+y" ? { frontAxis } : {}),
+    ...(faceOffsetMm !== undefined && faceOffsetMm !== 0 ? { faceOffsetMm } : {}),
+  };
+}
+
 export function linkedWallFrame(host: LinkedWallHost): WallFaceFrame {
-  return wallFaceFrame({ ...host, thickness: 0 }, host.stationMm, host.side, host.faceOffsetMm);
+  const frame = wallFaceFrame({ ...host, thickness: 0 }, host.stationMm, host.side, host.faceOffsetMm);
+  if (!host.frontAxis || host.frontAxis === "+y") return frame;
+  // Only turn the part. The finish face, outward normal and station never rotate with it.
+  const turn = host.frontAxis === "+x" ? 90 : host.frontAxis === "-x" ? -90 : 180;
+  return { ...frame, rotationDeg: normalizeAngleDeg(frame.rotationDeg + turn) };
 }
 
 export interface WallFaceFrame {
   readonly position: Vec2;
-  /** Counter-clockwise degrees from east so local +X runs along the wall and local +Y points out of the face into the room. */
+  /** Counter-clockwise degrees from east. The part’s front (normally local +Y) points into the room. */
   readonly rotationDeg: number;
   readonly normal: Vec2;
   readonly tangent: Vec2;

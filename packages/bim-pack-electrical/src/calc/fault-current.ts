@@ -312,8 +312,14 @@ function racewayOf(type: string | undefined): { readonly raceway: Raceway; reado
   return /pvc|hdpe|fiber|alum|nonmet/i.test(type) ? { raceway: "nonmagnetic", assumed: false } : /emt|imc|rmc|rgs|steel|gal/i.test(type) ? { raceway: "steel", assumed: false } : { raceway: "nonmagnetic", assumed: true };
 }
 
-/** What a feeder step needs from its conductors. Design records are open, so it is checked before use. */
-const stepConductors = feederTypeSchema.shape.conductors.pick({ sets: true, phaseSize: true, material: true });
+/** Read only the phase paths. Reuse the shared field validators without
+ * applying the full inventory's cross-field ground check to an open record. */
+const phaseFields = feederTypeSchema.shape.conductors.shape;
+const stepConductors = z.object({
+  sets: phaseFields.sets,
+  phaseSize: phaseFields.phaseSize,
+  material: phaseFields.material,
+});
 
 /** How feeder length is obtained when the feeder has none entered. */
 export type FeederLengthMode = "explicit" | "shortest" | "manhattan";

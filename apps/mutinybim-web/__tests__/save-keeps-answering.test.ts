@@ -133,6 +133,36 @@ async function preview(client: Client, source: string): Promise<Body> {
   return (made.apply_with as { args: Body }).args;
 }
 
+test("a slow runner readiness check is timed even when it refuses a preview", async () => {
+  const client = await connect(token);
+  const revision = (await app.models.head(modelId)).revision;
+  let now = 0;
+  const clock = jest.spyOn(performance, "now").mockImplementation(() => now);
+  const log = jest.spyOn(console, "error").mockImplementation(() => {});
+  const ready = jest.spyOn(scripts, "availability").mockImplementationOnce(async () => {
+    now += 6_000;
+    return { ok: false, reason: "Runner not installed" };
+  });
+  const run = jest.spyOn(scripts, "run");
+  try {
+    const answer = await call(client, "bim_run_script", {
+      project_id: HOSTED_PROJECT_ID, model_id: modelId, script: { source: addLevel },
+    });
+    expect(answer).toMatchObject({ status: "refused", message: expect.stringContaining("Runner not installed"), nothing_changed: true });
+    expect(run).not.toHaveBeenCalled();
+    expect((await app.models.head(modelId)).revision).toBe(revision);
+    expect(log).toHaveBeenCalledWith(expect.stringContaining("slow script call"), expect.objectContaining({
+      tool: "bim_run_script", stages: expect.objectContaining({ "check script runner readiness": 6_000 }), unnamedMs: 0,
+    }));
+  } finally {
+    run.mockRestore();
+    ready.mockRestore();
+    log.mockRestore();
+    clock.mockRestore();
+    await client.close();
+  }
+});
+
 test("the health probe is answered while a save is being checked", async () => {
   const client = await connect(token);
   const probe: Socket = await new Promise((resolve, reject) => {

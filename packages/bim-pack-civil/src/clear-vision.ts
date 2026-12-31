@@ -1,6 +1,6 @@
 import {
   clipPolygonToConvex, componentBaseMm, componentHeightMm, componentPlanOutline, convexHull2D, distanceToOutline, elementValues,
-  expectsBody, keepsOwnHeight, levelOf, outlineGeometry, pointInOutline, querySurfaceElevation, roundBore, sightBodyOf, storedComponentHeightMm,
+  expectsBody, keepsOwnHeight, levelOf, outlineGeometry, pointInOutline, querySurfaceElevation, roundBore, runSizeSchema, sightBodyOf, sizeHeight, sizeWidth, storedComponentHeightMm,
   type BimElement, type ModelState, type Point3, type SightBody, type Vec2,
 } from "@permitzip/bim-kernel";
 import type { PackReadDef } from "@permitzip/bim-pack/runtime";
@@ -68,7 +68,7 @@ export interface ClearVisionReview {
   readonly bandMm: { readonly bottom: number; readonly top: number };
   readonly findings: readonly ClearVisionFinding[];
   readonly unassessed: readonly { readonly id: string; readonly kind: string; readonly mark: string | null; readonly reason: ClearVisionGap }[];
-  /** Elements whose body couldn't be read, wherever they stand. */
+  /** Elements whose body couldn't be read, wherever they stand, except a fitting with no shape too far from the triangle for its size to reach it. */
   readonly unread: readonly string[];
   /** Standard trees and shrubs standing outside the triangle with no stored spread, so whether they reach in isn't known. They don't change the status. */
   readonly outsideNoSpread: readonly string[];
@@ -133,6 +133,30 @@ function clipOver(corners: readonly Point3[], outline: readonly Vec2[]): Point3[
     });
   });
   return ring;
+}
+
+/**
+ * How far from its centre a fitting with no shape is taken to reach, in times its largest opening. A real bend's ends
+ * are well beyond its own width: 1.5 times it for a usual duct or pipe elbow, about 6 to 8 times it for a conduit bend.
+ */
+const SHAPELESS_REACH = 10;
+
+/**
+ * A fitting with no library body and its openings at its centre, as an import lands an elbow, has no shape, and nothing
+ * stored says how far the real one reaches. One farther from the triangle's box than any usual bend reaches is outside
+ * it. A nearer one stays unread.
+ */
+function fittingClearOf(el: BimElement, box: { readonly x0: number; readonly y0: number; readonly x1: number; readonly y1: number }): boolean {
+  if (el.kind !== "run_fitting" || el.family || el.ports.length === 0) return false;
+  const insulation = el.insulation ? el.insulation.thicknessMm : 0;
+  // A size that is missing or isn't above 0 says nothing about its reach.
+  if (!Number.isFinite(insulation) || insulation < 0 || !el.ports.every((port) => runSizeSchema.safeParse(port.size).success)) return false;
+  const reach = SHAPELESS_REACH * Math.max(...el.ports.map((port) => Math.max(sizeWidth(port.size), sizeHeight(port.size)))) + insulation;
+  const points = [el.position, ...el.ports.map((port) => port.position)];
+  // A valid coordinate on one axis can otherwise mask an unreadable one on the other.
+  if (!points.every((p) => Number.isFinite(p?.x) && Number.isFinite(p?.y))) return false;
+  return points.every((p) => p.x + reach < box.x0) || points.every((p) => p.x - reach > box.x1)
+    || points.every((p) => p.y + reach < box.y0) || points.every((p) => p.y - reach > box.y1);
 }
 
 export function reviewClearVision(model: ModelState, query: ClearVisionQuery): ClearVisionReview | { readonly refused: string } {
@@ -264,7 +288,7 @@ export function reviewClearVision(model: ModelState, query: ClearVisionQuery): C
       const seen = spans(pointsOver(overlap), () => base, () => base + height);
       if (seen.hit) found("intrudes", "body", seen.hit, outline.some(outside));
       else if (seen.noGround) gap("no_ground");
-    } else if (expectsBody(el)) unread.push(el.id);
+    } else if (expectsBody(el) && !fittingClearOf(el, bounds)) unread.push(el.id);
   }
 
   const byId = (a: { readonly id: string }, b: { readonly id: string }): number => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);

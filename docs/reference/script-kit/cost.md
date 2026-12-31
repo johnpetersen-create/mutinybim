@@ -21,7 +21,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`cost.convertCurrency`](#costconvertcurrency): Preserve an approved native amount beside a pinned currency view.
 - [`cost.fromPricedTakeoff`](#costfrompricedtakeoff): Bridge a live PricedTakeoff (computed in-memory by cost.price() from a party's private price book against the model's QTO quantities) into a canonical, digest-pinned detail_estimate PinnedCostReport ready for cost.reconcile().
 - [`cost.fromPricedDelta`](#costfrompriceddelta): Turn the change order lines cost.priceDelta priced into a digest-pinned PinnedCostReport (kind approved_budget or detail_estimate, as you say) for cost.checkReport and cost.reconcile.
-- [`cost.proForma`](#costproforma): A schematic development pro forma of the working model, one column per design phase (phaseCreated), 4D construction stage, building or the whole project: gross floor area by use from each floor's use tag (struct.occupancy, measured as cost.takeoff measures it), dwelling units (elements tagged development.unit_type) and parking stalls (development.parking_stalls or civil.stall_count) from the model when drawn, else from the inputs; then hard cost (per ft2/m2, per unit or per stall), soft cost, land, total development cost, gross potential rent, vacancy, EGI, opex, NOI, yield on cost, value at the cap rate, profit, margin and residual land value. `sources` says whether each count came from the model or an input; `warnings` names untagged or unmapped floors, zero areas, inputs in conflict with the model's counts, and opex, vacancy or soft cost nobody gave (the figures then include none; give 0 to mean none); `table` is a printable summary.
+- [`cost.proForma`](#costproforma): A schematic development pro forma of the working model, one column per design phase (phaseCreated), 4D construction stage, building or the whole project: gross floor area by use from each floor's use tag (struct.occupancy, measured as cost.takeoff measures it), dwelling units (elements tagged development.unit_type) and parking stalls (development.parking_stalls or civil.stall_count) from the model when drawn, else from the inputs; then hard cost (per ft2/m2, per unit or per stall), soft cost, land, total development cost, gross potential rent, vacancy, EGI, opex, NOI, yield on cost, value at the cap rate, profit, margin and residual land value.
 - [`cost.cashFlow`](#costcashflow): Monthly development cash flow, optional construction loan, and unlevered / levered annualized IRR worked from the model's construction stage planned dates and one party's private pro forma, timing and loan assumptions.
 - [`cost.constructionSummary`](#costconstructionsummary): Group a priced takeoff by CSI division or UniFormat system for a construction cost discussion.
 - [`cost.constructionAllowances`](#costconstructionallowances): Extend private allowances by area or by one for lump sums.
@@ -298,7 +298,7 @@ export default defineScript({
 
 ## cost.auditIntegrity
 
-Compare the model with a pinned price in its original phase or across the whole job. Pricing Integrity Lint flags added, modified, deleted, reclassified, rephased and restaged elements with quantity deltas, optional live cost delta and visualDiff IDs.
+Compare the model with a pinned price in its original phase or across the whole job. Pricing Integrity Lint flags added, modified, deleted, reclassified, rephased and restaged elements with quantity deltas, optional live cost delta and visualDiff IDs. If repriced.costDelta is absent, check repriced.notCompared for missing rates or repriced.notRecorded for an incomplete baseline. See rate-table-pricing.
 
 ```ts
 auditIntegrity(ctx: ScriptContext, baseline: PricingBaseline, options?: AuditPricingIntegrityOptions): PricingIntegrityAudit
@@ -347,7 +347,7 @@ export default defineScript({
 
 ## cost.captureBaseline
 
-Capture an immutable, digest-pinned PricingBaseline from the working model and a PricedTakeoff. Stored outside the Designer of Record's model so later edits trigger Pricing Integrity drift findings.
+Capture an immutable, digest-pinned PricingBaseline from the working model and a PricedTakeoff. Store the full baseline, including unpriced, pricedBy and covered, outside the model. The audit needs all three to compare prices.
 
 ```ts
 captureBaseline(ctx: ScriptContext, priced: PricedTakeoff): PricingBaseline
@@ -912,7 +912,7 @@ export default defineScript({
 
 ## cost.proForma
 
-A schematic development pro forma of the working model, one column per design phase (phaseCreated), 4D construction stage, building or the whole project: gross floor area by use from each floor's use tag (struct.occupancy, measured as cost.takeoff measures it), dwelling units (elements tagged development.unit_type) and parking stalls (development.parking_stalls or civil.stall_count) from the model when drawn, else from the inputs; then hard cost (per ft2/m2, per unit or per stall), soft cost, land, total development cost, gross potential rent, vacancy, EGI, opex, NOI, yield on cost, value at the cap rate, profit, margin and residual land value. `sources` says whether each count came from the model or an input; `warnings` names untagged or unmapped floors, zero areas, inputs in conflict with the model's counts, and opex, vacancy or soft cost nobody gave (the figures then include none; give 0 to mean none); `table` is a printable summary. Pass groups: [groupId] to read only one massing or site instead of the whole model. The rents, costs, cap rate and land are the script's own and are never written to the model. Needs reads: { all: true }.
+A schematic development pro forma of the working model, one column per design phase (phaseCreated), 4D construction stage, building or the whole project: gross floor area by use from each floor's use tag (struct.occupancy, measured as cost.takeoff measures it), dwelling units (elements tagged development.unit_type) and parking stalls (development.parking_stalls or civil.stall_count) from the model when drawn, else from the inputs; then hard cost (per ft2/m2, per unit or per stall), soft cost, land, total development cost, gross potential rent, vacancy, EGI, opex, NOI, yield on cost, value at the cap rate, profit, margin and residual land value. Hard cost covers only what the job builds: floors, units and stalls in the Existing phase or an earlier one count toward area and rent, add no hard cost, and are named in `warnings` and totalled in `existing`. `sources` says whether each count came from the model or an input; `warnings` names untagged or unmapped floors, zero areas, inputs in conflict with the model's counts, and opex, vacancy or soft cost nobody gave (the figures then include none; give 0 to mean none); `table` is a printable summary. Pass groups: [groupId] to read only one massing or site instead of the whole model. The rents, costs, cap rate and land are the script's own and are never written to the model. Needs reads: { all: true }.
 
 ```ts
 proForma(ctx: ScriptContext, input: ProFormaInput): ProFormaReport
@@ -951,13 +951,13 @@ export default defineScript({
 
 ## cost.cashFlow
 
-Monthly development cash flow, optional construction loan, and unlevered / levered annualized IRR worked from the model's construction stage planned dates and one party's private pro forma, timing and loan assumptions. Takes the same assumptions as `cost.proForma` (without `columns`, since costs are grouped by construction stage) plus `timing` (`landMonth` "YYYY-MM" required when land > 0, `softCostSpread` "with_hard_cost" or "even_over_build", `leaseUpMonths`, either `holdMonthsAfterBuild` or `saleMonth`, optional `sellingCostShare`, `exitCapRate`, and `stageDates` overrides) and optional `loan` (`maxLtc` share > 0 to 1 of cost before interest and fees, `annualInterestRate` >= 0 compounded monthly at rate/12 on beginning balance, and optional `originationFeeShare` or flat `originationFee`). Hard cost is spread evenly in whole cents across each stage's planned calendar months so monthly totals reconcile exactly to the pro forma. When `loan` is supplied, equity funds costs first up to `totalCost - loanCommitment`, then the loan draws up to `loanCommitment`, monthly interest is capitalized into the loan balance, and operating income plus net sale proceeds repay the loan before equity distributions (any unpaid sale shortfall is reported honestly in `loan.shortfall` and `warnings`). Returns contiguous monthly rows (with `row.loan` when `loan` is given), unlevered `summary`, `loan` summary (`loanCommitment`, `totalDrawn`, `totalInterest`, `totalFees`, `maxLoanBalance`, `totalEquityIn`, `totalEquityOut`, `peakEquityNeeded`, `leveredProfit`, `leveredEquityMultiple`, `leveredIrr`, `leveredIrrReason`), `stages`, `unscheduledStages`, `proForma`, `warnings`, `assumptions` and a printable `table`. Nothing about money is stored in the model. Needs reads: { all: true }.
+Monthly development cash flow, optional construction loan, and unlevered / levered annualized IRR worked from the model's construction stage planned dates and one party's private pro forma, timing and loan assumptions. Takes the same assumptions as `cost.proForma` (without `columns`, since costs are grouped by construction stage) plus `timing` (`landMonth` "YYYY-MM" required when land > 0, `softCostSpread` "with_hard_cost" or "even_over_build", `leaseUpMonths`, either `holdMonthsAfterBuild` or `saleMonth`, optional `existingIncomeShare`, `sellingCostShare`, `exitCapRate`, and `stageDates` overrides) and optional `loan` (`maxLtc` share > 0 to 1 of cost before interest and fees, `annualInterestRate` >= 0 compounded monthly at rate/12 on beginning balance, and optional `originationFeeShare` or flat `originationFee`). Hard cost is spread evenly in whole cents across each stage's planned calendar months so monthly totals reconcile exactly to the pro forma. New floors earn from the month after the build ends, over the lease-up. Existing floors earn from the land month (or the first month) straight through the build: give `existingIncomeShare` (0 to 1) when the work empties some of them, or the report assumes 1 and an `existing_income` warning says how much a month that is. When `loan` is supplied, equity funds costs first up to `totalCost - loanCommitment`, then the loan draws up to `loanCommitment`, monthly interest is capitalized into the loan balance, and operating income plus net sale proceeds repay the loan before equity distributions (any unpaid sale shortfall is reported honestly in `loan.shortfall` and `warnings`). Returns contiguous monthly rows (with `row.loan` when `loan` is given), unlevered `summary`, `loan` summary (`loanCommitment`, `totalDrawn`, `totalInterest`, `totalFees`, `maxLoanBalance`, `totalEquityIn`, `totalEquityOut`, `peakEquityNeeded`, `leveredProfit`, `leveredEquityMultiple`, `leveredIrr`, `leveredIrrReason`), `stages`, `unscheduledStages`, `proForma`, `warnings`, `assumptions` and a printable `table`. Nothing about money is stored in the model. Needs reads: { all: true }.
 
 ```ts
 cashFlow(ctx: ScriptContext, input: CashFlowInput): CashFlowReport
 ```
 
-Topics: cash flow, monthly cash flow, irr, internal rate of return, unlevered irr, levered irr, levered equity irr, construction loan, loan to cost, ltc, capitalized interest, loan balance, origination fee, development cash flow, pro forma cash flow, equity multiple, peak cash needed, peak equity, lease up, lease-up, holding period, sale month, selling cost, construction schedule, construction stage, planned dates, development, feasibility, 5d
+Topics: cash flow, monthly cash flow, irr, internal rate of return, unlevered irr, levered irr, levered equity irr, construction loan, loan to cost, ltc, capitalized interest, loan balance, origination fee, development cash flow, pro forma cash flow, equity multiple, peak cash needed, peak equity, lease up, lease-up, existing building, renovation, rent during construction, holding period, sale month, selling cost, construction schedule, construction stage, planned dates, development, feasibility, 5d
 
 Search phrases: monthly cash flow, development cash flow and irr, unlevered irr, levered irr, levered equity irr, construction loan, loan to cost, monthly loan balance and interest, pro forma monthly cash flow, peak cash needed and equity multiple, compare build duration irr
 
@@ -3205,7 +3205,7 @@ export default defineScript({
 
 ## cost.takeoff
 
-Compute native QTO totals from the working model grouped by classification code, stage, type/class, sizeGroup, and MEP system (`classId`, `systemId`, `systemKind` — separating e.g. domestic water vs refrigerant copper and sanitary vs condensate PVC). Pipe and duct fittings count by size and type (class `mep.run_fitting`, a `sizeGroup` such as `¾" copper Tee`); read `run_fitting`, `run_segment` and `mep_system` to get them. Electrical branch circuits also emit 3D Manhattan `qto.conductor_length` / `qto.ground_length` when explicit `lengthFt` is unset. Quantities only — never prices.
+Compute native QTO totals from the working model grouped by classification code, stage, type/class, sizeGroup, and MEP system (`classId`, `systemId`, `systemKind` — separating e.g. domestic water vs refrigerant copper and sanitary vs condensate PVC). Pipe and duct fittings count by size and type (class `mep.run_fitting`, a `sizeGroup` such as `¾" copper Tee`); read `run_fitting`, `run_segment` and `mep_system` to get them. Electrical branch circuits also emit 3D Manhattan `qto.conductor_length` / `qto.ground_length` when explicit `lengthFt` is unset. A line's `assumed` counts the elements whose quantity rests on a value nobody stated, and says what was assumed (a pad footing with no thickness is measured at 18 in.). Quantities only — never prices.
 
 ```ts
 takeoff(ctx: ScriptContext, options?: TakeoffOptions): readonly TakeoffTotal[]
@@ -3582,6 +3582,21 @@ export default defineScript({
       hasBreakdownTotals: priced.breakdownTotals !== undefined,
       total: priced.total,
     });
+
+    // Remove one rate from a private copy of the table without changing any work.
+    // The smaller subtotal cannot be described as a saving.
+    const code = "03 30 00";
+    if (priced.lines.some(line => line.code === code)) {
+      const baseline = cost.captureBaseline(ctx, priced);
+      const rates = imported.source.rates().filter(rate => rate.classification?.code !== code);
+      const current = { ...imported.source, rates: () => rates };
+      const { repriced } = cost.auditIntegrity(ctx, baseline, { sources: [current], reader: READER });
+      ctx.report("Remove the concrete rate", {
+        code, change: repriced?.costDelta ?? "not given",
+        missing: repriced?.notCompared?.map(row => ({ code: row.code, reason: row.reason })),
+        recorded: baseline.covered !== undefined,
+      });
+    }
   },
 });
 ```

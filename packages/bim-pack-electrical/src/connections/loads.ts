@@ -1,4 +1,4 @@
-import { organizationOf, paramValue, phaseDemolishedOf, resolveConnectors, type BimElement, type PartInstance, type PartTypeElement, connectionTypeOf, partConnectionTypeName, type ServiceLink } from "@permitzip/bim-kernel";
+import { livePartType, organizationOf, paramValue, phaseDemolishedOf, resolveConnectors, type BimElement, type PartInstance, type PartTypeElement, connectionTypeOf, partConnectionTypeName, type ServiceLink } from "@permitzip/bim-kernel";
 import { electricalLinkDesign } from "../catalog/feeder-types";
 import { electricalFieldsOf } from "../catalog/connection-fields";
 import { loadClassContinuousByDefault, parseLoadClass, type LoadClassId } from "../catalog/load-classes";
@@ -48,11 +48,6 @@ export function isDemolished(elements: Elements, el: BimElement): boolean {
 
 /** A motor's VA from the code tables (430.248 / 430.250), supplied by the rules; null when the table has no such motor. */
 export type MotorLoad = (hp: number, volts: number, poles: number) => { readonly va: number; readonly text: string; readonly cite: readonly string[] } | null;
-
-function typeOf(elements: Elements, part: PartInstance): PartTypeElement | null {
-  const t = elements[part.typeId];
-  return t?.kind === "part_type" ? t : null;
-}
 
 function num(type: PartTypeElement, part: PartInstance, ...names: string[]): number | null {
   for (const n of names) {
@@ -115,7 +110,7 @@ export function electricalLoadOf(elements: Elements, link: ServiceLink | Pick<Se
   const motorLoad = rules.motorLoad;
   const part = elements[member.elementId];
   const base = { elementId: member.elementId, connector: member.connector, name, ...(part && isDemolished(elements, part) ? { demolished: true as const } : {}) };
-  const type = part?.kind === "part" ? typeOf(elements, part) : null;
+  const type = part?.kind === "part" ? livePartType(elements, part) : undefined;
   if (part?.kind !== "part" || !type) return { ...base, va: 0, loadClass: "other", continuous: false, classFrom: "category", from: "none" };
   const resolved = resolveConnectors(type.definition, part.values);
   if (resolved.some(c => c.id === member.connector && !isElectricalCircuitConnector(c))) return { ...base, va: 0, loadClass: "other", continuous: false, classFrom: "category", from: "none" };

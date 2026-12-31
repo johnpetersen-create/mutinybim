@@ -16,7 +16,7 @@ import {
   type ModelState,
   type Zone,
 } from "@permitzip/bim-kernel";
-import { COOLING_SOLAR_HOURS, evaluateAnalyticalDesignDaySpaces, keptLoadCounts, roomLoadToKeep, roomName } from "@permitzip/bim-pack-thermal";
+import { COOLING_SOLAR_HOURS, DEFAULT_SITE_COORDINATES, evaluateAnalyticalDesignDaySpaces, keptLoadCounts, roomLoadToKeep, roomName } from "@permitzip/bim-pack-thermal";
 import { toSI, type Kind, type UnitCode } from "@permitzip/bim-units";
 import { z } from "zod";
 
@@ -126,7 +126,7 @@ export const COOLING_HOURS_SOURCE = defineChartSource({
         ...(day === "all" ? [] : [`Design day: ${dayName.get(day) ?? day}${params.day || activeCooling.length < 2 ? "" : ", when these rooms peak together"}`]),
         `Quick estimate, not EnergyPlus. ${spaces.length === 1 ? "One room" : `${spaces.length} rooms`}, without outdoor air or fan heat`,
         ...(hours.size < 24 ? [`Worked from hour ${COOLING_SOLAR_HOURS.first} to ${COOLING_SOLAR_HOURS.last}: no room has a gain schedule`] : []),
-        ...(site.location ? [] : ["Sun angles are for 39.7° north: the site has no location"]),
+        ...(site.location ? [] : [`Sun angles are for ${DEFAULT_SITE_COORDINATES.latitudeDeg.toFixed(1)}° north: the site has no location`]),
         ...(kept.length > 0 ? [`Saved loads not used here: ${keptLoadCounts(kept)}`] : []),
       ],
       status: { kind: "live" as const },

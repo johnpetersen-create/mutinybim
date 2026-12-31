@@ -3,8 +3,9 @@ import { isPitchedOrLevel } from "./pipe/gravity";
 import { lengthText, parseLengthText, unitSystemOf } from "../display-units";
 import type { Command, EditBatchCommand } from "../commands";
 import type { PackRefusal } from "../packs/points";
-import { resolveConnectors, type PartTypeDefinition, type ResolvedConnector } from "../parts";
-import type { ElementId, ModelState } from "../types";
+import { isLiveElement } from "../store";
+import { livePartType, resolveConnectors, type PartTypeDefinition, type ResolvedConnector } from "../parts";
+import { asElementId, type ElementId, type ModelState } from "../types";
 import { straightPiece } from "./fittings/geometry";
 import { resolveFitting } from "./fittings/library";
 import { add3, connectorAccepts, dot3, len3, p3, round3, scale3, segmentAxis, sub3 } from "./geometry";
@@ -87,8 +88,12 @@ export function insertPartOnRun(model: Pick<ModelState, "elements" | "settings">
   const exact = (delta: RunPoint) => seg.domain === "pipe" && delta.z === 0 && seg.start.z !== seg.end.z && isPitchedOrLevel(seg)
     ? exactDrag() : {};
   const name = runLabel(model.elements, seg);
-  const inModel = model.elements[request.partDefinitionId];
-  const definition = inModel?.kind === "part_type" ? inModel.definition : request.partType;
+  const stored = model.elements[request.partDefinitionId];
+  if (stored?.kind === "part_type" && !isLiveElement(stored)) {
+    return { refused: `Part type ${request.partDefinitionId} was deleted. Restore it or use a new type id.` };
+  }
+  const inModel = livePartType(model.elements, { typeId: asElementId(request.partDefinitionId) });
+  const definition = inModel?.definition ?? request.partType;
   if (!definition) return { refused: `There is no part type ${request.partDefinitionId} in the model or the request` };
   const pairs = inlinePairs(resolveConnectors(definition), connectorDomainOf(seg.domain));
   const partName = `${definition.familyName} ${definition.typeName}`.trim();
@@ -151,7 +156,7 @@ export function insertPartOnRun(model: Pick<ModelState, "elements" | "settings">
     type: "place_part",
     partId,
     typeId,
-    ...(inModel?.kind === "part_type" ? {} : { partType: definition }),
+    ...(inModel ? {} : { partType: definition }),
     levelId: seg.levelId,
     position: part.position,
     offsetMm: part.offsetMm,

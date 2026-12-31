@@ -2,7 +2,7 @@ import { organizationOf, phasesCoexist } from "../organization/model";
 import { openEndValueRefusal } from "../connections/open-end-values";
 import { z } from "zod";
 import { canonicalJson } from "../canonical";
-import { finish, guard, refuse, type AuthoredWrite, type ExecuteResult } from "../command-core";
+import { authoredFieldValue, finish, guard, PLACE_PREFIX, refuse, sameValue, type AuthoredWrite, type ExecuteResult } from "../command-core";
 import { fineLengthText, lengthText, unitSystemOf } from "../display-units";
 import { roundVec } from "../geometry";
 import { activeClassRegistry } from "../registry";
@@ -1155,6 +1155,58 @@ function createElementType(reader: TrackedReader, working: Record<string, BimEle
   return finish(reader, working, [id], [], () => [], { summary: [`Made the type ${command.name}`] });
 }
 
+/** The fields a command sets on purpose, and those it may also change on the way (a type brings its thickness). */
+function fieldsChosenBy(command: ElementCommand): { readonly set: readonly string[]; readonly carried?: readonly string[] } {
+  switch (command.type) {
+    case "set_element_class":
+      return { set: ["classId"] };
+    case "set_element_type":
+      return { set: ["typeId"], carried: ["thickness", "depthMm", "width", "height"] };
+    case "set_element_thickness":
+      return { set: ["thickness"] };
+    case "set_element_placement":
+      return { set: ["placement"], carried: ["start", "end", "height"] };
+    case "set_beam_depth":
+      return { set: [...(command.depthMm === undefined ? [] : ["depthMm"]), ...(command.measured === undefined ? [] : ["depthMeasured"])] };
+    default:
+      return { set: [] };
+  }
+}
+
+/** The fields an add-on's own move changed on its record: a roof's outline and holes, a stair's ends and tread. */
+function fieldsMovedBy(was: BimElement, now: BimElement): string[] {
+  const before = storedFields(was), after = storedFields(now);
+  const differs = (a: unknown, b: unknown): boolean => canonicalJson(a ?? null) !== canonicalJson(b ?? null);
+  const names = (a: object, b: object): string[] => [...new Set([...Object.keys(a), ...Object.keys(b)])].sort();
+  const moved = names(before, after).flatMap((name) => {
+    if (name === "version" || name === "authoredRev" || !differs(before[name], after[name])) return [];
+    if (name !== "values") return [`${PLACE_PREFIX}${name}`];
+    const a = storedFields(before.values ?? {}), b = storedFields(after.values ?? {});
+    return names(a, b).filter((key) => differs(a[key], b[key])).map((key) => `values.${key}`);
+  });
+  // A value that would put the record somewhere else belongs to the move, even one the record doesn't have yet.
+  return moved.length === 0 ? moved : [...new Set([...moved, ...(kindRowOf(now.kind)?.create?.placeValues ?? []).map((key) => `values.${key}`)])];
+}
+
+/** Values that would replace what this command chose: a beam's named section brings a depth of its own. */
+function valuesOverriding(command: ElementCommand, el: BimElement): string[] {
+  return command.type === "set_beam_depth" && command.depthMm !== undefined ? memberSectionFields(el).map((key) => `values.${key}`) : [];
+}
+
+/** What this command chose, as saved: a competing choice on the same field then conflicts instead of replacing it. */
+function choicesOf(command: ElementCommand, before: ModelState["elements"], after: ModelState["elements"], ids: readonly string[]): AuthoredWrite[] {
+  const { set, carried = [] } = fieldsChosenBy(command);
+  return ids.flatMap((id) => {
+    const was = before[id], now = after[id];
+    if (!was || !now) return [];
+    if (command.type === "set_element_placement" && !isCoreElement(now)) {
+      return fieldsMovedBy(was, now).map((field) => ({ elementId: now.id, field, value: authoredFieldValue(now, field) ?? null }));
+    }
+    const changed = carried.filter((field) => !sameValue(authoredFieldValue(was, field), authoredFieldValue(now, field)));
+    return [...set, ...changed, ...valuesOverriding(command, now)].map((field) => ({ elementId: now.id, field, value: authoredFieldValue(now, field) ?? null }));
+  });
+}
+
 export function executeElementCommand(model: ModelState, command: ElementCommand, context: ElementCommandContext = {}): ExecuteResult {
   return guard(() => {
     const reader = new TrackedReader(model);
@@ -1596,6 +1648,8 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
             reader.find(member.id);
             writable(member);
             write(member, current(next));
+            // The section reaches this beam through its type, so it conflicts with a depth someone else gave the beam itself.
+            if (next.kind === "beam" && member.kind === "beam" && next.depthMm !== member.depthMm) valueWrites.push({ elementId: next.id, field: "depthMm", value: next.depthMm ?? null });
           }
         }
         // Removing an override may expose an incompatible inherited weight. Check
@@ -1799,7 +1853,7 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
         return withLockChange(touched, () => finish(reader, working, touched, [], () => [], { summary: [summary] }));
       }
     }
-    return finish(reader, working, touched, valueWrites, () => [], { summary: [summary] });
+    return finish(reader, working, touched, [...valueWrites, ...choicesOf(command, model.elements, working, ids)], () => [], { summary: [summary] });
   });
 }
 

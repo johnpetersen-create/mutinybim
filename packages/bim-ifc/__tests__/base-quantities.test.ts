@@ -7,7 +7,7 @@
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { landImport, measureElement, type BimElement, type ModelState } from "@permitzip/bim-kernel";
-import { exportIfc, importIfc } from "../src";
+import { exportIfc, importIfc, readIfcSource } from "../src";
 import { twoLevels, type Log } from "../../bim-kernel/__tests__/a13a-fixtures";
 import { hostModel, IfcText } from "./i9-fixtures";
 
@@ -143,4 +143,25 @@ describe("IFC base quantities", () => {
     const after = { ...model, elements: { ...model.elements, [got.id]: taller } };
     expect(baseSets(after).sets(got.id)!.Qto_WallBaseQuantities).toEqual({ Length: 4000, Width: 200, Height: 3500, GrossSideArea: 14, NetSideArea: 14, NetVolume: expect.closeTo(2.8, 9) });
   });
+});
+
+it("carries the takeoff's assumption with the footing volume, only while the thickness is unstated", () => {
+  const m = twoLevels("footing-volume");
+  m.ok({ type: "create_element", kind: "component", category: "footing", classId: "struct.footing_pad", elementId: "pad", levelId: "L1",
+    placement: { kind: "point", position: { x: 0, y: 0 } }, size: { widthMm: 2000, depthMm: 2000 } });
+  const quantity = () => {
+    const out = exportIfc({ model: m.head, project: PROJECT, timeStamp: "2026-12-01T00:00:00" });
+    const source = readIfcSource(out.text, { sourceId: "pad", label: "Footings", disciplines: ["structure"] });
+    const pad = source.products.find((p) => p.sourceId === out.report.globalIds.pad);
+    const set = pad?.keptSets?.find((q) => q.kind === "quantities" && q.name === "Qto_FootingBaseQuantities");
+    return set?.properties.find((p) => p.name === "NetVolume");
+  };
+  const expected = { kind: "quantity", quantity: "volume", value: expect.closeTo(1.8288, 8) };
+  const basis = measureElement(m.head.elements, m.head.elements.pad!)?.assumed?.["qto.volume"];
+  expect(basis).toContain("18 in.");
+  expect(quantity()).toMatchObject({ description: basis, value: expected });
+  m.ok({ type: "set_element_values", elementIds: ["pad"], values: { "struct.footing_thickness_mm": 457.2 } });
+  const stated = quantity();
+  expect(stated?.value).toMatchObject(expected);
+  expect(stated).not.toHaveProperty("description");
 });

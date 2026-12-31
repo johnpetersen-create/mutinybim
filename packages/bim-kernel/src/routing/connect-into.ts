@@ -5,17 +5,18 @@ import { refuse, refuseMissing, type ExecuteResult } from "../command-core";
 import { KernelError } from "../model";
 import { peerReads } from "../elements/feature";
 import type { ConnectFace, SourceCandidate, SourceEndRef, SourcesForFace } from "../connections/faces";
-import type { SystemKind } from "../parts";
+import { livePartType, type SystemKind } from "../parts";
 import { asElementId, type BimElement, type ElementId, type ModelState, type Vec2 } from "../types";
 import { workAxes, workingAngleOf } from "../work-frame";
 import { Chain } from "./command-chain";
 import { FLEX_DOMAIN, FLEX_LENGTH_WARNING_MM } from "./flex";
-import { connectorSize, isPlumbRiserSegment, isVertical, partConnector, portInfo, segmentAxisLengthMm } from "./geometry";
+import { connectorSize, hostHalfHeight, isPlumbRiserSegment, isVertical, partConnector, portInfo, segmentAxisLengthMm } from "./geometry";
 import { uprightPaths } from "./facing-verticals";
 import { frameShiftMm } from "./levels-across";
 import { resolveSegmentFlowSign } from "./flow-direction";
 import { isGravity } from "./pipe/design";
 import { pipeBranchForAngle } from "./pipe/families";
+import { drawnWidth } from "./pipe/geometry";
 import { isPitchedOrLevel, isPumpedEndpoint, isPumpedSegment } from "./pipe/gravity";
 import { connectorDomainOf } from "./rules";
 import { planDistanceToRun, runsNear } from "./run-index";
@@ -197,8 +198,8 @@ function sourceEnd(elements: Elements, source: ConnectIntoSource): SourceEnd | M
   if (!el) return { missing: source.elementId, words: `There is no ${source.elementId} in the model` };
   if (el.kind === "part") {
     const name = partLabelOf(elements, el);
-    const type = elements[el.typeId];
-    if (type?.kind !== "part_type") return `${name} has no part type to read its connectors from`;
+    const type = livePartType(elements, el);
+    if (!type) return `${name} has no part type to read its connectors from`;
     const w = partConnector(el, type, source.port);
     if (!w) return `${name} has no connector ${source.port}`;
     const label = `${name}'s ${w.connector.label.toLowerCase()}`;
@@ -389,7 +390,8 @@ function attemptsFor(model: ModelState, end: SourceEnd, trunk: RunSegment, prefi
       const sloped = Math.abs(trunk.end.z - trunk.start.z) > 1;
       if (sloped && !(trunkGravity && isPitchedOrLevel(trunk))) return [refused(`the ${runLabel(elements, trunk)} slopes, and an end drops only into the top of a level run or a sloped drain. Move ${end.label} off the run and connect it from the side`)];
       const face = d.z < 0 ? "top" : "bottom";
-      const faceZ = r3(zT + (face === "top" ? halfHeight(trunk) : -halfHeight(trunk)));
+      if (face === "bottom" && gravity) return [refused("a gravity branch can't rise into the bottom of a drain")];
+      const faceZ = r3(zT + (face === "top" ? hostHalfHeight(trunk.size) : -hostHalfHeight(trunk.size)));
       // In line: straight on. Not quite: step across halfway, where there is room for the two elbows.
       const height = dist <= tol || gravity ? faceZ : r3((P.z + faceZ) / 2);
       return [{ commands: () => [{ ...base, to: { kind: "run_branch", segmentId: trunk.id, face }, points: [H], elevationMm: height }] }];
@@ -417,8 +419,8 @@ function attemptsFor(model: ModelState, end: SourceEnd, trunk: RunSegment, prefi
     // A rigid vertical end below or above a level flex-capable trunk: tap the trunk's bottom or top face directly instead of jogging out to its side.
     const sloped = Math.abs(trunk.end.z - trunk.start.z) > 1;
     if (trunk.domain === FLEX_DOMAIN && !sloped) {
-      const bottom = zT - halfHeight(trunk);
-      const top = zT + halfHeight(trunk);
+      const bottom = zT - hostHalfHeight(trunk.size);
+      const top = zT + hostHalfHeight(trunk.size);
       const [c1, c2] = orthoCorners(P, H);
       const distinct = (c: Vec2) => Math.hypot(c.x - P.x, c.y - P.y) > 1 && Math.hypot(c.x - H.x, c.y - H.y) > 1;
       const bends = [c1, c2].filter(distinct);
@@ -442,6 +444,12 @@ function attemptsFor(model: ModelState, end: SourceEnd, trunk: RunSegment, prefi
     return out;
   }
 
+  /** The last thing tried where square turns have no room: the same height change on a 45° slope. A drain's fall is its own rule. */
+  const slopedRises = (points: readonly Vec2[], zT: number, riseAt: readonly Vec2[]): Attempt[] =>
+    trunk.domain !== "pipe" || gravity || Math.abs(P.z - zT) <= 1 ? [] : riseAt.map((q) => ({
+      commands: () => [{ ...base, riseStyle: "45" as const, points: [{ ...q, elevationMm: r3(zT) }, ...points] }],
+    }));
+
   // Sideways: straight out of the end, then square into the run's side at its height there.
   const P1 = { x: r3(P.x + d.x * clear), y: r3(P.y + d.y * clear) };
   const straight = onTrunk(P);
@@ -452,16 +460,25 @@ function attemptsFor(model: ModelState, end: SourceEnd, trunk: RunSegment, prefi
     const H = straight.at;
     const mid = (k: number) => ({ x: r3(P.x + (H.x - P.x) * k), y: r3(P.y + (H.y - P.y) * k) });
     out.push(...levelWays([H], straight.z, [mid(0.5), mid(0.25), mid(0.75)]));
+    const lastResort = slopedRises([H], straight.z, [mid(0.5), mid(0.75)]);
     const sloped = Math.abs(trunk.end.z - trunk.start.z) > 1;
     if (!sloped) {
-      const top = straight.z + halfHeight(trunk);
-      const bottom = straight.z - halfHeight(trunk);
+      const top = straight.z + hostHalfHeight(trunk.size);
+      const bottom = straight.z - hostHalfHeight(trunk.size);
       if (P.z > top + minStraight) {
         out.push({ commands: () => [{ ...base, to: { kind: "run_branch", segmentId: trunk.id, face: "top" }, points: [H], elevationMm: r3(P.z) }] });
       } else if ((!gravity || pumped) && P.z < bottom - minStraight) {
         out.push({ commands: () => [{ ...base, to: { kind: "run_branch", segmentId: trunk.id, face: "bottom" }, points: [H], elevationMm: r3(P.z) }] });
       }
     }
+    return [...out, ...lastResort];
+  }
+  if (facing > drawnWidth(trunk.size) / 2 && across < 1 && Math.abs(P.z - straight.z) <= 1) {
+    // Facing the run at its own height and close to it: straight on. What fits is the router's to say, as for a longer leg.
+    out.push(route([straight.at]));
+    // Too short a leg for a straight piece: the end's own run gives up the difference, as dragging that end onto the run does.
+    const own = end.source;
+    if (!end.part && !gravity && routeSystem === system && !pumped) out.push({ commands: () => [{ type: "stretch_to_side", from: own, onto: trunk.id, idPrefix: prefix }] });
     return out;
   }
   // Approaching a horizontal pipe trunk at 45° in the downstream direction: direct 45° lateral wye join.
@@ -501,8 +518,8 @@ function attemptsFor(model: ModelState, end: SourceEnd, trunk: RunSegment, prefi
   const { at: H, z } = onTrunk(P1);
   if (off(P1, H) < clear) {
     // An end over (or below) the run, facing along it: out, then straight vertically into the run's top or bottom.
-    const top = z + halfHeight(trunk);
-    const bottom = z - halfHeight(trunk);
+    const top = z + hostHalfHeight(trunk.size);
+    const bottom = z - hostHalfHeight(trunk.size);
     const sloped = Math.abs(trunk.end.z - trunk.start.z) > 1;
     if (sloped && !(trunkGravity && isPitchedOrLevel(trunk))) return [refused(`the ${runLabel(elements, trunk)} slopes, and an end drops only into the top of a level run or a sloped drain. Move ${end.label} off the run and connect it from the side`)];
     const [c1, c2] = orthoCorners(P1, H);
@@ -525,15 +542,29 @@ function attemptsFor(model: ModelState, end: SourceEnd, trunk: RunSegment, prefi
       out.push(...faceAttempts("bottom", bottom));
       return out;
     }
+    if (facing > drawnWidth(trunk.size) / 2 && across < 1) {
+      // Beside the run, not over it. A drain may still arrive on its own fall; otherwise the height change has no room for its fittings.
+      const rise = lengthText(Math.abs(P.z - straight.z), unitSystemOf(model));
+      const why = `${end.label} faces the ${runLabel(elements, trunk)} from ${lengthText(facing, unitSystemOf(model))} away and ${rise} ${P.z > straight.z ? "above" : "below"} it, too close for the fittings that height change takes. Shorten that run so its end is further back, or bring it to the ${runLabel(elements, trunk)}'s height`;
+      return [refused(why), ...(gravity ? [route([straight.at])] : [])];
+    }
     return [refused(`${end.label} sits over the ${runLabel(elements, trunk)} at its height, with no room to drop into it. Place it higher, or route the run below it`)];
   }
   out.push(...levelWays([P1, H], z, [P1]));
   return out;
 }
 
-/** Half the run's height: the distance from its centreline to its top. */
-function halfHeight(trunk: RunSegment): number {
-  return trunk.size.shape === "rect" || trunk.size.shape === "oval" ? trunk.size.height / 2 : trunk.size.shape === "round" ? trunk.size.diameter / 2 : 0;
+/** Why a drain can't join from lower down, whatever leg was tried: null when that isn't what stops it. */
+function uphillRefusal(model: ModelState, end: SourceEnd, trunk: RunSegment, pumped: boolean | undefined): string | null {
+  const system = model.elements[trunk.systemId];
+  if (trunk.domain !== "pipe" || system?.kind !== "mep_system" || !isGravity(system.systemKind)) return null;
+  const L = planLength(trunk);
+  const from = end.part ? ({ kind: "part", partId: end.part.partId, connectorId: end.part.connectorId } as const) : ({ kind: "run_end", elementId: end.source.elementId, port: end.source.port } as const);
+  if (L < 1 || (pumped ?? isPumpedEndpoint(model.elements, from))) return null;
+  const s = Math.max(0, Math.min(1, ((end.position.x - trunk.start.x) * (trunk.end.x - trunk.start.x) + (end.position.y - trunk.start.y) * (trunk.end.y - trunk.start.y)) / (L * L)));
+  const under = trunk.start.z + (trunk.end.z - trunk.start.z) * s - end.position.z;
+  if (under <= 1) return null;
+  return `it is ${lengthText(under, unitSystemOf(model))} below the drain there, and a gravity branch can't run uphill. Bring the branch in at the drain's height or above, join the drain further downstream where it is lower, or give pumped: true for a lifted connection`;
 }
 
 /** A way that can't work, said in words (the planner reports the first one). */
@@ -590,8 +621,8 @@ function plumbRiserChain(elements: Elements, seed: RunSegment, end: SourceEnd): 
 /** A connector that feeds its run (a discharge), whichever service it is on. */
 function isOutlet(elements: Elements, partId: ElementId, connectorId: string): boolean {
   const part = elements[partId];
-  const type = part?.kind === "part" ? elements[part.typeId] : undefined;
-  return type?.kind === "part_type" && type.definition.connectors.some((c) => c.id === connectorId && c.flowDirection === "out");
+  const type = part?.kind === "part" ? livePartType(elements, part) : undefined;
+  return type !== undefined && type.definition.connectors.some((c) => c.id === connectorId && c.flowDirection === "out");
 }
 
 /** The most pieces followed from a riser to the equipment under or over it. */
@@ -764,7 +795,8 @@ function planWith(model: ModelState, request: ConnectInto, exec: Execute): { rea
       }
     }
     const first = runs[0];
-    const reason = why ?? (request.points ? "the drawn path doesn't reach it. Draw the points from the end towards the run" : "no way in fits where it sits (square into its side, with a drop, or into its top). Route the branch from the run by hand");
+    const uphill = first && !request.points ? uphillRefusal(chain.current, end, first, request.pumped) : null;
+    const reason = uphill ?? why ?? (request.points ? "the drawn path doesn't reach it. Draw the points from the end towards the run" : "no way in fits where it sits (square into its side, with a drop, or into its top). Route the branch from the run by hand");
     sources.push({ source, refused: `${end.label} can't join ${first ? `the ${runLabel(chain.current.elements, first)}` : "a run"}: ${reason}` });
   });
   return { plan: { sources, commands: steps.length > 0 ? [batchOf(steps)] : [] }, chain };
@@ -814,8 +846,8 @@ function gripPort(elements: Elements, ref: SourceEndRef): string | null {
   if (ref.end !== undefined) return ref.end;
   const el = elements[ref.elementId];
   if (el?.kind !== "part") return null;
-  const type = elements[el.typeId];
-  if (type?.kind !== "part_type") return null;
+  const type = livePartType(elements, el);
+  if (!type) return null;
   for (const c of type.definition.connectors) {
     if (!ROUTED_CONNECTOR_DOMAINS.has(c.domain) || el.links?.[c.id]) continue;
     return c.id;

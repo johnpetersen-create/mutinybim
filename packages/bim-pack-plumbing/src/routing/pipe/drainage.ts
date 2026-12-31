@@ -1,5 +1,5 @@
 import type { BimElement, MepSystem, ModelState, PortRef, RunFitting, RunPoint, RunSegment, FlowTurn, PipeRunCheckDef, PipeSlopeRead, SlopedSystem } from "@permitzip/bim-kernel";
-import { LAST_NOMINAL_BELOW_DN200_IN, outfallOf, paramValue, resolveConnectors, resolveSegmentFlowSign, fittingFamily, resolveFitting, type FittingFamily, elementsOfKind, nominalSizeText, segmentAxis, runLabel, inPerFtLabel, leastSlopeFor, serviceOf, slopeAssessment, type DirectionAllowance, type DirectionRule, type PipeDesign, TURN_PHRASE, branchOrientation, isPitchedOrLevel, isPumpedRunElement, isVerticalLeg, nominalInOf, slopeInPerFt, slopeMeets, turnOrientation, unitSystemOf } from "@permitzip/bim-kernel";
+import { LAST_NOMINAL_BELOW_DN200_IN, livePartType, outfallOf, paramValue, resolveConnectors, resolveSegmentFlowSign, fittingFamily, resolveFitting, type FittingFamily, elementsOfKind, nominalSizeText, segmentAxis, runLabel, inPerFtLabel, leastSlopeFor, serviceOf, slopeAssessment, type DirectionAllowance, type DirectionRule, type PipeDesign, TURN_PHRASE, branchOrientation, isPitchedOrLevel, isPumpedRunElement, isVerticalLeg, nominalInOf, slopeInPerFt, slopeMeets, turnOrientation, unitSystemOf } from "@permitzip/bim-kernel";
 import { projectPlumbingSettings } from "./plumbing-catalog";
 import { drainSlopeEditionDefaults, resolvePlumbingCodeRulesFromEntry, type DrainMinSlopeBand } from "./plumbing-settings";
 
@@ -91,8 +91,8 @@ function isIndirectOrPumpInlet(elements: Elements, link: PortRef | undefined): b
   if (!link) return false;
   const part = elements[link.elementId];
   if (part?.kind !== "part") return false;
-  const type = elements[part.typeId];
-  if (type?.kind !== "part_type") return false;
+  const type = livePartType(elements, part);
+  if (!type) return false;
   const def = type.definition;
   const conn = resolveConnectors(def, part.values, link.port)[0];
   if (!conn || conn.flowDirection === "out") return false;
