@@ -207,7 +207,7 @@ building.moveWallEnd :: moveWallEnd(ctx: ScriptContext, wallId: string, end: "st
 building.occupancy :: occupancy(ctx: ScriptContext, spaces?: readonly string[]): readonly SpaceOccupancy[]
 building.opening :: opening(ctx: ScriptContext, spec: CasedOpeningSpec): string
 building.openingHole :: openingHole(ctx: ScriptContext, openingId: string): OpeningHole
-building.openingSill :: openingSill(ctx: ScriptContext, openingId: string): number
+building.openingSill :: openingSill(ctx: ScriptContext, openingId: string, from?: "wall_base" | "level"): number
 building.overheadDoor :: overheadDoor(ctx: ScriptContext, spec: OverheadDoorSpec): string
 building.passageBottleneckEvidence :: passageBottleneckEvidence(ctx: ScriptContext, spec: PassageBottleneckSpec): PassageBottleneckEvidence
 building.pathOfTravel :: pathOfTravel(ctx: ScriptContext, spec: PathOfTravelSpec): PathOfTravelResult
@@ -270,7 +270,7 @@ building.setGlazingDividers :: setGlazingDividers(ctx: ScriptContext, doorId: st
 building.setMaterial :: setMaterial(ctx: ScriptContext, elementIds: string | readonly string[], materialId: string | null): void
 building.setMullions :: setMullions(ctx: ScriptContext, ids: string | readonly string[], spec: MullionSpec): void
 building.setOpeningHole :: setOpeningHole(ctx: ScriptContext, openingId: string, reach: OpeningHoleReach | null): void
-building.setOpeningSill :: setOpeningSill(ctx: ScriptContext, openingId: string, sill: Measure | null): void
+building.setOpeningSill :: setOpeningSill(ctx: ScriptContext, openingId: string, sill: Measure | null, from?: "wall_base" | "level"): void
 building.setPhases :: setPhases(ctx: ScriptContext, ids: readonly string[], spec: { created?: string; demolished?: string | null }): void
 building.setRafterInsulationThickness :: setRafterInsulationThickness(ctx: ScriptContext, elementId: string, thickness: Measure): void
 building.setSection :: setSection(ctx: ScriptContext, memberIds: string | readonly string[], section: string | WideFlangeSpec, opts?: { readonly width?: Measure }): void

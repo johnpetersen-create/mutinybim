@@ -19,7 +19,7 @@ import {
   type UnitSystem,
 } from "@permitzip/bim-kernel";
 import { isCleanoutPart } from "./cleanouts";
-import { drainageParam, drainageRoleOf, sewerConnectionOf } from "./read";
+import { drainageParam, drainageRoleOf, drainOutfallOf, sewerConnectionOf } from "./read";
 
 type Elements = Readonly<Record<string, BimElement>>;
 
@@ -48,6 +48,17 @@ export const SEWER_CONNECTION_OUTFALL: GravityOutfallRow = {
   read: (el, elements) => {
     const c = sewerConnectionOf(elements, el.id);
     return c ? { elementId: c.id, label: c.label, invertMm: c.invertMm, rimMm: c.rimMm, backwater: true } : null;
+  },
+};
+
+/** A point-of-connection / drain outfall terminal (to storm, to sewer, to approved receptor, or to existing). */
+export const DRAIN_OUTFALL: GravityOutfallRow = {
+  id: "drain_outfall",
+  label: "Drain outfall",
+  kinds: ["part"],
+  read: (el, elements) => {
+    const o = drainOutfallOf(elements, el.id);
+    return o ? { elementId: o.id, label: o.label, invertMm: o.invertMm, rimMm: o.rimMm, backwater: o.destination === "to_sewer" } : null;
   },
 };
 

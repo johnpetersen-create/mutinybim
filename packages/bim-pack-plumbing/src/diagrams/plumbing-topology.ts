@@ -1,5 +1,6 @@
-import { declaredConnectionType, drawingCaps, endHasLoadPoint, loadPointLoad, primaryQuantity, runEndOf, heightText, resolveConnectors, runHeightMm, slopeText, loadOf, runNeighbours, linksOf, partNode, type RunGraphNode, segmentLength3, elementsOfKind, slopeInPerFt, pipeDims, nominalSizeText, systemRules, partLabelOf, drainSystemKinds, paramValue, resolveFitting } from "@permitzip/bim-kernel";
+import { declaredConnectionType, drawingCaps, endHasLoadPoint, gravityOutfallNode, loadPointLoad, primaryQuantity, runEndOf, heightText, resolveConnectors, runHeightMm, slopeText, loadOf, runNeighbours, linksOf, partNode, type RunGraphNode, segmentLength3, elementsOfKind, slopeInPerFt, pipeDims, nominalSizeText, systemRules, partLabelOf, drainSystemKinds, paramValue, resolveFitting } from "@permitzip/bim-kernel";
 import { isDeclaredVentThroughRoof } from "../checks/venting";
+import { drainOutfallOf, outfallDestinationText } from "../drainage/read";
 import { gasNetwork, pressureLabel, type GasRegulator, type RegulatorRole } from "../routing/pipe/gas-zones";
 import { GAS_FUEL_LABEL, type GasFuel } from "../routing/pipe/gas-fuel";
 import { directWaterFlow, pipeSystemAnalysisOf, type PipeSystemReport } from "../routing/pipe/hydraulics";
@@ -26,6 +27,7 @@ export type PlumbingDeviceKind =
   | "grease_interceptor"
   | "sewage_ejector"
   | "sewer_connection"
+  | "drain_outfall"
   | "expansion_tank"
   | "buffer_tank"
   | "water_heater"
@@ -78,6 +80,8 @@ export interface PlumbingNodeMeta {
   readonly gasSource?: GasSourceMeta;
   /** Numbers of the named stacks this fixture's pipe runs through (riser-stacks.ts). */
   readonly stackNumbers?: readonly string[];
+  /** Outfall destination text for a drain outfall terminal (e.g. "TO STORM", "TO APPROVED RECEPTOR"). */
+  readonly outfallText?: string;
 }
 
 const NODE_META = new WeakMap<DiagramNode, PlumbingNodeMeta>();
@@ -185,6 +189,8 @@ function metaFromPart(elements: Elements, part: PartInstance, service: string, r
     deviceKind = classifyBackflowCode(backflowParam) ?? classifyDeviceFromName(backflowParam, service);
   } else if (drainageRole === "sewer_connection") {
     deviceKind = "sewer_connection";
+  } else if (drainageRole === "drain_outfall") {
+    deviceKind = "drain_outfall";
   } else if (drainageRole === "sewage_pump") {
     deviceKind = "sewage_ejector";
   } else if (drainageRole === "backwater_valve") {
@@ -259,12 +265,16 @@ function metaFromPart(elements: Elements, part: PartInstance, service: string, r
     }
   }
 
+  const drainOutfall = drainageRole === "drain_outfall" ? drainOutfallOf(elements, part.id) : null;
+  const outfallText = drainOutfall ? outfallDestinationText(drainOutfall.destination, drainOutfall.note) : undefined;
+
   return {
     ...(deviceKind ? { deviceKind } : {}),
     ...(fixtureClass ? { fixtureClass } : {}),
     ...(familyName ? { familyName } : {}),
     ...(connType ? { connectionType: connType } : {}),
     ...(connectorServices.length > 0 ? { connectorServices } : {}),
+    ...(outfallText ? { outfallText } : {}),
     ...(reg
       ? {
           gasRegulator: {
@@ -533,6 +543,11 @@ function rootNode(elements: Elements, system: MepSystem, report: PipeSystemRepor
     const el = elements[rootId];
     if (el?.kind === "part") return nodes.find((n) => n.startsWith(`${rootId}#`)) ?? null;
     if (nodes.includes(rootId)) return rootId;
+  }
+  // Gravity drain systems without a calculated report (e.g. condensate) still root at a connected outfall terminal.
+  if (drainSystemKinds().has(system.systemKind)) {
+    const outfall = gravityOutfallNode(elements, nodes);
+    if (outfall) return outfall;
   }
   // A connected roof outlet closes the pipe end. Include it alongside open ends before falling back to the entry run.
   let best: { n: Node; z: number } | null = null;
@@ -941,7 +956,11 @@ function plumbingTree(elements: Elements, system: MepSystem, hidden: ReadonlySet
       ...metaFromPart(elements, rootEl, kind),
       ...(gasSourceMeta ? { gasSource: gasSourceMeta } : {}),
     };
-    head = node(uniqueId(rootEl.id), rootEl.id, "source", name, [{ text: drawingCaps(name), bold: true }, { text: drawingCaps(system.name) }, ...gasTotalLine], rootEl.levelId, { x: rootEl.position.x, y: rootEl.position.y, z: runHeightMm(elements, rootEl.levelId, rootEl.offsetMm ?? 0) }, undefined, main, rootMeta);
+    const rootLines: DiagramNode["lines"] =
+      rootMeta.deviceKind === "drain_outfall" && rootMeta.outfallText
+        ? [{ text: drawingCaps(system.name), bold: true }, { text: `${rootMeta.outfallText} (${drawingCaps(name)})` }, ...gasTotalLine]
+        : [{ text: drawingCaps(name), bold: true }, { text: drawingCaps(system.name) }, ...gasTotalLine];
+    head = node(uniqueId(rootEl.id), rootEl.id, "source", name, rootLines, rootEl.levelId, { x: rootEl.position.x, y: rootEl.position.y, z: runHeightMm(elements, rootEl.levelId, rootEl.offsetMm ?? 0) }, undefined, main, rootMeta);
   } else {
     const entryEnd = rootEl.kind === "run_segment" ? rootEntry(elements, rootEl, kind === "vent") : null;
     const main = line(root, null, entryEnd);

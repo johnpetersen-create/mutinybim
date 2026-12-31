@@ -70,7 +70,7 @@ Water, drainage, vent and fuel gas networks; fixture units; plumbing and gas siz
 | Add-on library rows | 5 |
 | Agent tools | 3 |
 | Block tables | 1 |
-| Built-in part types | 136 |
+| Built-in part types | 137 |
 | Calculation sheets | 10 |
 | Calculations | 16 |
 | Catalog record types | 2 |
@@ -88,7 +88,7 @@ Water, drainage, vent and fuel gas networks; fixture units; plumbing and gas siz
 | Field resolvers | 4 |
 | Fitting families | 67 |
 | Form schedules | 3 |
-| Gravity outfalls | 1 |
+| Gravity outfalls | 2 |
 | Linked model categories in plans | 2 |
 | Lint rules | 45 |
 | Load sections | 3 |

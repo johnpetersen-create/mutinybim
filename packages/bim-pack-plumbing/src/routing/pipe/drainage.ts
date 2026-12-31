@@ -1,5 +1,5 @@
-import type { BimElement, MepSystem, RunFitting, RunPoint, RunSegment, FlowTurn, PipeRunCheckDef, PipeSlopeRead, SlopedSystem } from "@permitzip/bim-kernel";
-import { resolveSegmentFlowSign, fittingFamily, resolveFitting, type FittingFamily, segmentAxis, runLabel, inPerFtLabel, leastSlopeFor, serviceOf, slopeAssessment, type DirectionAllowance, type DirectionRule, type PipeDesign, TURN_PHRASE, branchOrientation, isPitchedOrLevel, isVerticalLeg, nominalInOf, slopeInPerFt, turnOrientation } from "@permitzip/bim-kernel";
+import type { BimElement, MepSystem, PortRef, RunFitting, RunPoint, RunSegment, FlowTurn, PipeRunCheckDef, PipeSlopeRead, SlopedSystem } from "@permitzip/bim-kernel";
+import { outfallOf, paramValue, resolveConnectors, resolveSegmentFlowSign, fittingFamily, resolveFitting, type FittingFamily, segmentAxis, runLabel, inPerFtLabel, leastSlopeFor, serviceOf, slopeAssessment, type DirectionAllowance, type DirectionRule, type PipeDesign, TURN_PHRASE, branchOrientation, isPitchedOrLevel, isVerticalLeg, nominalInOf, slopeInPerFt, turnOrientation } from "@permitzip/bim-kernel";
 import { projectPlumbingSettings } from "./plumbing-catalog";
 import { resolvePlumbingCodeRulesFromEntry, type DrainMinSlopeBand } from "./plumbing-settings";
 
@@ -76,6 +76,46 @@ function systemOf(elements: Elements, el: RunSegment | RunFitting): MepSystem | 
   return s?.kind === "mep_system" ? s : null;
 }
 
+const PUMP_PART_RE = /\b(pump|ejector|lift\s*station|grinder)\b|_pump\b|^pump_/i;
+const RECEPTOR_PART_RE = /\b(floor\s*(sink|drain)|hub\s*drain|funnel\s*drain|mop\s*sink|standpipe|receptor|neutralizer)\b/i;
+const RECEPTOR_CONN_CODES: ReadonlySet<string> = new Set(["FD", "FS", "TD", "CN"]);
+
+/**
+ * True when a transition's downstream port connects directly into a pump inlet,
+ * indirect receptor, or gravity outfall terminal. Reducing from a gravity drain
+ * (e.g. a 3/4" primary condensate drain) into a condensate pump's smaller inlet
+ * (e.g. 1/4") or receptor is an indirect/equipment-inlet termination, not a
+ * pipe-to-pipe drain line size reduction.
+ */
+function isIndirectOrPumpInlet(elements: Elements, link: PortRef | undefined): boolean {
+  if (!link) return false;
+  const part = elements[link.elementId];
+  if (part?.kind !== "part") return false;
+  const type = elements[part.typeId];
+  if (type?.kind !== "part_type") return false;
+  const def = type.definition;
+  const conn = resolveConnectors(def, part.values, link.port)[0];
+  if (!conn || conn.flowDirection === "out") return false;
+  if (conn.values?.["plumbing_gas.indirect_inlet"] === true) return true;
+  if (outfallOf(part, elements) !== null) return true;
+  const roleKeys = ["drainage_role", "accessory_role", "role"] as const;
+  for (const key of roleKeys) {
+    const v = paramValue(def, part.values, key);
+    if (typeof v === "string" && (PUMP_PART_RE.test(v) || RECEPTOR_PART_RE.test(v))) return true;
+  }
+  const hasPumpParam = (keys: Iterable<string>) => {
+    for (const k of keys) if (k.startsWith("pump_")) return true;
+    return false;
+  };
+  if (hasPumpParam(Object.keys(part.values)) || hasPumpParam(Object.keys(def.typeValues)) || [...def.typeParams, ...def.instanceParams].some((p) => p.name.startsWith("pump_"))) {
+    return true;
+  }
+  const connType = paramValue(def, part.values, "default_connection_type");
+  if (typeof connType === "string" && RECEPTOR_CONN_CODES.has(connType.trim().toUpperCase())) return true;
+  const name = `${def.familyName} ${def.typeName}`;
+  return PUMP_PART_RE.test(name) || RECEPTOR_PART_RE.test(name);
+}
+
 /** Drainage reasons a fitting is wrong where it is: direction change, flow direction through it, drains getting smaller. */
 export function drainageFittingIssue(elements: Elements, f: RunFitting): string | null {
   const system = systemOf(elements, f);
@@ -141,6 +181,7 @@ export function drainageFittingIssue(elements: Elements, f: RunFitting): string 
     const down = aDown === true ? pa : bDown === true ? pb : aDown === false ? pb : bDown === false ? pa : null;
     const up = down === pa ? pb : down === pb ? pa : null;
     if (down && up && down.size.shape === "pipe" && up.size.shape === "pipe" && down.size.nominalMm < up.size.nominalMm - 0.5) {
+      if (isIndirectOrPumpInlet(elements, down.link)) return null;
       return `A drain can't get smaller in the direction of flow; the ${name} goes from ${nominalInOf(up.size)}" down to ${nominalInOf(down.size)}"`;
     }
   }

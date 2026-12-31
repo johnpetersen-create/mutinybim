@@ -22,6 +22,7 @@ import {
   storedClassification,
   elementValues,
   isLiveElement,
+  isPumpedSegment,
   tradeSizeEnvelope,
   fieldProviderRegistry,
   hostLineOf,
@@ -2198,6 +2199,7 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
         bag.set("MutinyBIM_Run", { kind: "text", name: "material", value: s.material });
         if (s.materialId !== undefined) bag.set("MutinyBIM_Run", { kind: "text", name: "materialId", value: s.materialId });
         if (s.spec !== undefined) bag.set("MutinyBIM_Run", { kind: "text", name: "spec", value: s.spec });
+        if (isPumpedSegment(el)) bag.set("MutinyBIM_Run", { kind: "bool", name: "pumped", value: true });
       }
       // What a pipe carries, in the unit its stored flow counts in. A flow rate goes on its ports below, as a duct's does.
       if (el.domain === "pipe" && el.flow > 0) {

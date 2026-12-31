@@ -58,6 +58,7 @@ import {
   VIEW_3D_ANNOTATIONS_FEATURE,
   VIEW_CUT_FILL_FEATURE,
   VIEW_EMBEDDED_BEYOND_FEATURE,
+  VIEW_EQUIPMENT_BELOW_FEATURE,
   VIEW_PART_MARK_FILTER_FEATURE,
   VIEW_SHOW_ONLY_FEATURE,
   VIEW_TYPE_MARK_FALLBACK_FEATURE,
@@ -465,6 +466,8 @@ const viewPropsPatchObject = z
     viewTopRef: z.enum(VIEW_TOP_REFS).nullable(),
     /** Ceiling plans: draw floor-level doors, swings, devices, and casework below the cut plane as a screened coordination underlay. */
     showFloorUnderlay: z.boolean(),
+    /** Floor plans: draw this level's own equipment below the bottom of the view. */
+    equipmentBelowBottom: z.boolean(),
     /** Floor plans: the site's aerial/ortho imagery under the linework; null switches it off again. */
     siteImagery: siteImagerySchema.nullable(),
     /** null: detach any bound view template. */
@@ -619,6 +622,7 @@ const PART_MARK_FILTER_UNREAD = "A part mark filter can't be saved on a view yet
 const TYPE_MARK_FALLBACK_UNREAD = "Turning off the type mark fallback can't be saved on a view yet: the model server, or another page open on this model, is an older version. Try again once it is updated.";
 const HIDE_UNPLACED_MARKS_UNREAD = "Hiding unplaced section and elevation marks can't be saved on a view yet: the model server, or another page open on this model, is an older version. Try again once it is updated.";
 const RUN_LABEL_MOVES_UNREAD = "A moved run label can't be saved yet: the model server, or another page open on this model, is an older version. Try again once it is updated.";
+const EQUIPMENT_BELOW_UNREAD = "Showing equipment below the bottom of a plan can't be saved yet: the model server, or another page open on this model, is an older version. Try again once it is updated.";
 const EMBEDDED_BEYOND_UNREAD = "Embedded parts past the cut can't be saved on a view yet: the model server, or another page open on this model, is an older version. Try again once it is updated.";
 const SHOW_ONLY_UNREAD = "Show only can't be saved on a view yet: the model server, or another page open on this model, is an older version. Try again once it is updated.";
 
@@ -745,6 +749,7 @@ export function documentRestoreRefusal(restored: BimElement, current: BimElement
   if (restored.props?.typeMarkFallback !== undefined && restored.props.typeMarkFallback !== existing?.typeMarkFallback && !peersReadStoredFeature(VIEW_TYPE_MARK_FALLBACK_FEATURE)) return TYPE_MARK_FALLBACK_UNREAD;
   if (restored.props?.hideUnplacedMarks !== undefined && restored.props.hideUnplacedMarks !== existing?.hideUnplacedMarks && !peersReadStoredFeature(VIEW_HIDE_UNPLACED_MARKS_FEATURE)) return HIDE_UNPLACED_MARKS_UNREAD;
   if (restored.props?.runLabelMoves !== undefined && !peersReadStoredFeature(VIEW_RUN_LABEL_MOVES_FEATURE) && canonicalJson(existing?.runLabelMoves ?? null) !== canonicalJson(restored.props.runLabelMoves)) return RUN_LABEL_MOVES_UNREAD;
+  if (restored.props?.equipmentBelowBottom !== undefined && restored.props.equipmentBelowBottom !== existing?.equipmentBelowBottom && !peersReadStoredFeature(VIEW_EQUIPMENT_BELOW_FEATURE)) return EQUIPMENT_BELOW_UNREAD;
   if (restored.props?.embeddedBeyond !== undefined && restored.props.embeddedBeyond !== existing?.embeddedBeyond && !peersReadStoredFeature(VIEW_EMBEDDED_BEYOND_FEATURE)) return EMBEDDED_BEYOND_UNREAD;
   for (const key of ["showOnlyDisciplines", "showOnlyUnidentified"] as const) {
     if (restored.props?.[key] !== undefined && !peersReadStoredFeature(VIEW_SHOW_ONLY_FEATURE) && canonicalJson(restored.props[key]) !== canonicalJson(existing?.[key] ?? null)) return SHOW_ONLY_UNREAD;
@@ -799,6 +804,7 @@ function checkViewGraphicsPatch(viewType: ViewElement["viewType"], patch: Readon
   if (patch?.typeMarkFallback !== undefined && !peerReads(VIEW_TYPE_MARK_FALLBACK_FEATURE)) fail(TYPE_MARK_FALLBACK_UNREAD, [viewId]);
   if (patch?.hideUnplacedMarks !== undefined && !peerReads(VIEW_HIDE_UNPLACED_MARKS_FEATURE)) fail(HIDE_UNPLACED_MARKS_UNREAD, [viewId]);
   if (patch?.runLabelMoves !== undefined && !peerReads(VIEW_RUN_LABEL_MOVES_FEATURE)) fail(RUN_LABEL_MOVES_UNREAD, [viewId]);
+  if (patch?.equipmentBelowBottom !== undefined && !peerReads(VIEW_EQUIPMENT_BELOW_FEATURE)) fail(EQUIPMENT_BELOW_UNREAD, [viewId]);
   if (patch?.embeddedBeyond !== undefined && !peerReads(VIEW_EMBEDDED_BEYOND_FEATURE)) fail(EMBEDDED_BEYOND_UNREAD, [viewId]);
   if (patch?.showOnlyUnidentified !== undefined && !peerReads(VIEW_SHOW_ONLY_FEATURE)) fail(SHOW_ONLY_UNREAD, [viewId]);
   checkShowOnlyPatch(patch?.showOnlyDisciplines, viewId, stored?.showOnlyDisciplines);
@@ -2043,6 +2049,9 @@ function checkProps(viewType: ViewElement["viewType"], props: ViewProps, viewId:
   }
   if (props.showFloorUnderlay !== undefined && viewType !== "ceiling_plan") {
     fail("Floor underlay is only available on reflected ceiling plans.", [viewId]);
+  }
+  if (props.equipmentBelowBottom !== undefined && viewType !== "floor_plan") {
+    fail("Only floor plans can show equipment below their bottom.", [viewId]);
   }
   if (props.siteImagery != null && !peerReads(VIEW_SITE_IMAGERY_FEATURE)) {
     fail("Site imagery on plans can't be saved yet: the model server this model is open on is an older version. Try again once it is updated.", [viewId]);

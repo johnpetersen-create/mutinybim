@@ -80,7 +80,7 @@ import { runReachability, type ReachableFromOptions, type RunReachability } from
 import { reviewRouteProposals, useRouteProposal, type RouteProposalResult, type RouteProposalReview, type RouteReviewSpec } from "./kit-route-proposals";
 import { suggestConduitRoutes, type ConduitRouteSuggestions, type ConduitRouteSuggestionSpec } from "./kit-conduit-routes";
 import { compareRoutePreview, type RouteCompareSpec, type RouteComparison } from "./kit-route-compare";
-import { onCompleteWorking, onUneditedInput, onWorking, sliceOf } from "./working";
+import { onCompleteWorking, onUneditedInput, onWorking, onWorkingIfAny, sliceOf } from "./working";
 import { ScriptReadError, sliceHoldsAll } from "./slice";
 import { slopeCommand, slopeOrder } from "./slope-steps";
 import { partTypeRef } from "./part-type-ref";
@@ -173,7 +173,15 @@ export interface RouteSpec {
    * Refused on water, gas, duct and conduit, which run as drawn, and on a pumped run.
    */
   readonly slope?: Slope;
-  /** Gravity pipe: which way it falls. Absent: into the trunk for a branch, else from the first point to the last. A vent or a site drain needs `slope` with it. */
+  /**
+   * Gravity pipe: which way it falls. Absent: into the trunk for a branch (`against_points`), else from the first point to the last (`with_points`). A vent or a site drain needs `slope` with it.
+   *
+   * Which end `height` sets on a sloped run:
+   * - `routes.along` with free ends: `height` always fixes the first point — with `flow: "with_points"` (default) it falls toward the last point (`endHeight = height - slope × run`); with `flow: "against_points"` it rises toward the last point (`endHeight = height + slope × run`). When one end is fixed (`from`/`to`), that end keeps its height.
+   * - `routes.branch` off a level trunk: the trunk end stays at `height` (rising toward the far end for `against_points`, falling for `with_points`).
+   * - `routes.branch` off a vertical stack/riser (with no `to`): with `flow: "against_points"` (default, draining into the stack), the far (upstream) point stays at `height` and the stack tee slides down (`startHeight = height - slope × run`, `endHeight = height`); with `flow: "with_points"`, the stack tee stays at `height` and the far end falls (`endHeight = height - slope × run`).
+   * Read `handle.startHeight` and `handle.endHeight` on the returned `RouteHandle` for the exact saved heights.
+   */
   readonly flow?: RouteRun["flow"];
   /**
    * Pressurized / lifted run on a gravity system (e.g. pump discharge rising to an overhead main):
@@ -277,6 +285,10 @@ export interface RouteHandle {
   segment(n: number): string;
   /** The command as sent. */
   readonly command: RouteRun;
+  /** Resolved centreline height at the start of the first routed piece, above the route's level, as saved (after slope pitching and inherited height). */
+  readonly startHeight?: Measure;
+  /** Resolved centreline height at the end of the last routed piece, above the route's level, as saved (after slope pitching and inherited height). */
+  readonly endHeight?: Measure;
 }
 
 function mm(m: Measure, what: string): number {
@@ -349,13 +361,38 @@ function topOfRiser(ctx: ScriptContext, trunkId: string): { port: "start" | "end
   return { port, elbow: { id: elbow.id, port: through.id } };
 }
 
-function handle(cmd: RouteRun): RouteHandle {
-  return { prefix: cmd.idPrefix, segment: (n) => `${cmd.idPrefix}-s${n}`, command: cmd };
+function resolvedRouteHeights(ctx: ScriptContext, prefix: string): { readonly startHeight?: Measure; readonly endHeight?: Measure } {
+  return (
+    onWorkingIfAny(ctx, (model) => {
+      const first = model.elements[`${prefix}-s1`];
+      if (first?.kind !== "run_segment") return {};
+      let last = first;
+      for (let i = 2; ; i++) {
+        const next = model.elements[`${prefix}-s${i}`];
+        if (next?.kind !== "run_segment") break;
+        last = next;
+      }
+      return {
+        startHeight: { kind: "length" as const, value: first.start.z / 1000 },
+        endHeight: { kind: "length" as const, value: last.end.z / 1000 },
+      };
+    }) ?? {}
+  );
+}
+
+function handle(cmd: RouteRun, heights: { readonly startHeight?: Measure; readonly endHeight?: Measure } = {}): RouteHandle {
+  return {
+    prefix: cmd.idPrefix,
+    segment: (n) => `${cmd.idPrefix}-s${n}`,
+    command: cmd,
+    ...(heights.startHeight !== undefined ? { startHeight: heights.startHeight } : {}),
+    ...(heights.endHeight !== undefined ? { endHeight: heights.endHeight } : {}),
+  };
 }
 
 function send(ctx: ScriptContext, cmd: RouteRun): RouteHandle {
   ctx.edit(cmd);
-  return handle(cmd);
+  return handle(cmd, resolvedRouteHeights(ctx, cmd.idPrefix));
 }
 
 /** A duct bank: conduits of one size in rows and columns, routed side by side along one centreline. */
@@ -1098,7 +1135,7 @@ export const routes = {
   /** Conduit by trade size and type: `routes.conduit(units.in(0.75), "emt")`. The Electrical add-on refuses a size the type isn't listed in. */
   conduit: (tradeSize: Measure, type: ConduitType): RunSize => ({ shape: "conduit", tradeSizeMm: mm(tradeSize, "Trade size"), conduitType: type }),
 
-  /** Route ends. */
+  /** Route ends: `atConnector` targets a placed part's connector or an open port on an existing fitting (e.g. a transition or kept takeoff); `atRunEnd` targets an open end of a run segment or fitting. */
   atConnector: (partId: string, connectorId: string): Endpoint => ({ kind: "part", partId, connectorId }),
   atRunEnd: (elementId: string, port: "start" | "end" | string): Extract<Endpoint, { kind: "run_end" }> => ({ kind: "run_end", elementId, port }),
 

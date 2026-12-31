@@ -7,7 +7,7 @@ import { angleBetween, connectorRunFit, dist3, isPlumbLeg, len3, linkAt, partCon
 import { hostedBranchFitTarget, straightPiece, transitionSeat } from "./fittings/geometry";
 import { shortestStraightMm, trappedTurnIssue } from "./pipe/geometry";
 import { domainHasFamilies, familyMismatch, fittingFamily, missingFittingFamilyOwnerWords, paramIssue } from "./fittings/library";
-import { sizeWidth, sizeHeight, branchFitMessage, systemRules, connectorDomainOf, domainWord, profileSizeIssue, sameSize, sizeFitsDomain, sizeLabel, transitionReason } from "./rules";
+import { sizeWidth, sizeHeight, branchFitMessage, partConnectorAcceptsSystem, systemRules, connectorDomainOf, domainWord, profileSizeIssue, sameSize, sizeFitsDomain, sizeLabel, transitionReason } from "./rules";
 import { isFaceConnection, isBranchTakeoff, orphanedFittingReason } from "./topology";
 import { onItsSide } from "./orientation";
 import { anyAngleTurnLimit, arbitraryPipeHeadings, joinedFramesDeg, planHeadingDeg, planHeadingOk } from "./route-angles";
@@ -112,7 +112,7 @@ function linkIssues(elements: Elements, el: BimElement, port: string, link: Port
     const partName = partLabelOf(elements, other);
     if (conn.domain !== connectorDomainOf(el.domain)) {
       issues.push({ code: "profile_incompatible", message: `${partName}'s ${conn.label.toLowerCase()} takes ${conn.domain}, not ${domainWord(el.domain)}`, elementIds: [el.id, other.id] });
-    } else if (conn.systemKind !== system.systemKind) {
+    } else if (!partConnectorAcceptsSystem(elements, other, conn, system)) {
       issues.push({ code: "profile_incompatible", message: `${partName}'s ${conn.label.toLowerCase()} is ${systemRules(conn.systemKind).label.toLowerCase()}; this run is ${system.name}`, elementIds: [el.id, other.id] });
     } else {
       const fit = connectorRunFit(conn, mine);

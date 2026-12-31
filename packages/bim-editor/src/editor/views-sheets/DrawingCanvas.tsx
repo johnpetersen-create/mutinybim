@@ -137,7 +137,7 @@ type Target = DrawingTarget
 type Selection = WireSelection | { readonly kind: 'viewport'; readonly id: string } | { readonly kind: 'item'; readonly id: string } | null
 
 type Drag =
-  | { readonly kind: 'move'; readonly id: string; readonly from: Vec2; readonly origin: Vec2; readonly to: Vec2; readonly wasSelected?: boolean; readonly extras?: readonly { readonly id: string; readonly origin: Vec2 }[] }
+  | { readonly kind: 'move'; readonly snapBox: Rect; readonly id: string; readonly from: Vec2; readonly origin: Vec2; readonly to: Vec2; readonly wasSelected?: boolean; readonly extras?: readonly { readonly id: string; readonly origin: Vec2 }[] }
   /** A viewport frame's edge or corner on a sheet: the view's crop follows. */
   | { readonly kind: 'frame'; readonly id: string; readonly handle: CropHandle; readonly from: Vec2; readonly start: Rect; readonly rect: Rect }
   /** The crop box of the open view's drawing. */
@@ -2011,7 +2011,7 @@ export function DrawingCanvas({ target, drawingAliases, onTagAll, model, shapes,
         setDrag({ ...drag, b: noteCorner(at, e.altKey) })
         break
       case 'move': {
-        const box = grid && !e.altKey && dragStarted(drag.from, at, pxPerMm) ? placed.find(p => p.viewport.id === drag.id)?.rect : null
+        const box = grid && !e.altKey && dragStarted(drag.from, at, pxPerMm) ? drag.snapBox : null
         setDrag({ ...drag, to: box ? snapTravel(box, drag.from, at) : at })
         break
       }
@@ -2080,7 +2080,12 @@ export function DrawingCanvas({ target, drawingAliases, onTagAll, model, shapes,
       }
       case 'frame': {
         const grip = handlePoint(drag.start, drag.handle, false)
-        const delta = snapSheetDelta(e.altKey ? null : grid, { min: grip, max: grip }, { x: at.x - drag.from.x, y: at.y - drag.from.y }, snapReach)
+        // A guide beside a stationary edge must not resize the crop.
+        const dx = at.x - drag.from.x, dy = at.y - drag.from.y
+        const delta = {
+          x: grid && !e.altKey && dx !== 0 ? snapSheetAxis(grid, 'x', [grip.x], dx, snapReach) ?? dx : dx,
+          y: grid && !e.altKey && dy !== 0 ? snapSheetAxis(grid, 'y', [grip.y], dy, snapReach) ?? dy : dy,
+        }
         setDrag({ ...drag, rect: dragRect(drag.start, drag.handle, delta, MIN_FRAME_MM, false) })
         break
       }
@@ -2695,14 +2700,14 @@ export function DrawingCanvas({ target, drawingAliases, onTagAll, model, shapes,
         if (!canEdit) return
         const at = paperOf(e)
         if (!at) return
-        const extras = keepMulti
-          ? selectedViewportIds
-              .filter((id) => id !== entry.viewport.id)
-              .map((id) => placed.find((p) => p.viewport.id === id))
-              .filter((p): p is PlacedFrame => p !== undefined)
-              .map((p) => ({ id: p.viewport.id, origin: p.viewport.center }))
-          : undefined
-        startDrag(e, { kind: 'move', id: entry.viewport.id, from: at, origin: entry.viewport.center, to: at, wasSelected, ...(extras && extras.length > 0 ? { extras } : {}) })
+        // Snap the outside of the moving set, whichever view was grabbed.
+        const selected = keepMulti ? new Set(selectedViewportIds) : null
+        const others = selected ? placed.filter(p => p.viewport.id !== entry.viewport.id && selected.has(p.viewport.id)) : []
+        const extras = others.map(p => ({ id: p.viewport.id, origin: p.viewport.center }))
+        const snapBox = grid && others.length
+          ? polygonBounds([entry, ...others].flatMap(p => [p.rect.min, p.rect.max])) ?? entry.rect
+          : entry.rect
+        startDrag(e, { kind: 'move', snapBox, id: entry.viewport.id, from: at, origin: entry.viewport.center, to: at, wasSelected, ...(extras.length > 0 ? { extras } : {}) })
       }}
       onActivate={(e) => openPlaced(entry.viewport.id, paperAt(e.clientX, e.clientY))}
       onGrab={(handle, e) => {
