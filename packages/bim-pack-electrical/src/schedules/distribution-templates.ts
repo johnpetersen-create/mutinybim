@@ -11,7 +11,7 @@ import type { FormNote, FormTemplate } from "@permitzip/bim-kernel";
 
 const PANEL_NOTES: readonly FormNote[] = [
   { mark: "A", text: "AFCI breaker", when: "afci" },
-  { mark: "G", text: "GFCI breaker", when: "gfci" },
+  { mark: "G", text: "GFCI device", when: "gfci" },
   { mark: "M", text: "Motor load: HACR or motor-rated breaker", when: "load_class=Motor" },
   { mark: "BL", text: "Breaker lock", when: "breaker_lock" },
 ];

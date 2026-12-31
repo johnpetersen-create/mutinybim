@@ -255,10 +255,22 @@ test('a missing type preserves its first linked spelling and shows all equivalen
   fireEvent.click(screen.getByText('Create feeder type f 225'))
   expect(screen.getByText(/2 feeders use f 225/)).toBeVisible()
   expect(screen.getByLabelText('Mark')).toHaveValue('f 225')
+  expect(screen.getByText(/Some feeders have no conductor sizes/)).toBeVisible()
   expect(screen.getByLabelText('Phase size')).toHaveValue('250')
   fireEvent.click(screen.getByTestId('ft-save'))
   expect(feederTypeOf(b.head.elements, 'F 225')?.mark).toBe('f 225')
   expect(row('f 225').getByText('2')).toBeVisible()
+})
+
+test('different explicit sets leave the shared type blank until the designer chooses a set', async () => {
+  const b = referenceDistribution()
+  b.ok({ type: 'edit_service_link', linkId: 'f-h1', electrical: { feederType: 'TEMP', conductors: override } })
+  b.ok({ type: 'edit_service_link', linkId: 'f-t1', electrical: { feederType: 'TEMP', conductors: { ...override, phaseSize: '350' } } })
+  await open(b)
+  fireEvent.click(screen.getByText('Create feeder type TEMP'))
+  expect(screen.getByText(/Linked feeders have different conductors/)).toBeVisible()
+  expect(screen.getByLabelText('Phase size')).toHaveValue('')
+  expect(screen.getByTestId('ft-save')).toBeDisabled()
 })
 
 test('an uncataloged active mark seeds the dialog and counts the same feeders as the grid', async () => {

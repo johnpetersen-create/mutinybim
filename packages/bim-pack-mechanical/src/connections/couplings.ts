@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { isRefrigerantLine, REFRIGERANT_KINDS } from "../services/rows";
 import {
   componentBeyond,
   connectorRoleOf,
@@ -64,14 +65,14 @@ export const HYDRONIC_LOOP_KINDS: ReadonlySet<string> = new Set([
 
 export const THERMAL_PIPE_KINDS: ReadonlySet<string> = new Set([
   ...HYDRONIC_LOOP_KINDS,
-  "refrigerant",
+  ...REFRIGERANT_KINDS,
 ]);
 
 /**
  * Pipe kinds drawn on hydronic / HVAC system schematics: closed hydronic loops and refrigerant.
  * Condensate drains are open gravity piping and belong on plumbing riser diagrams, not here.
  */
-export const SCHEMATIC_LOOP_KINDS: ReadonlySet<string> = new Set([...HYDRONIC_LOOP_KINDS, "refrigerant"]);
+export const SCHEMATIC_LOOP_KINDS: ReadonlySet<string> = THERMAL_PIPE_KINDS;
 
 /** Part categories that never appear on a mechanical system schematic (plumbing, power, lighting). */
 const NON_SCHEMATIC_CATEGORIES: ReadonlySet<string> = new Set([
@@ -440,7 +441,7 @@ export function isHydronicPlantOutlet(elements: Elements, part: PartInstance, co
   if (!def) return false;
   const c = connectorDefOf(def, connectorId);
   if (!c || c.domain !== "pipe") return false;
-  return c.flowDirection === "out" && (isHydronicSupplyKind(c.systemKind) || c.systemKind === "refrigerant");
+  return c.flowDirection === "out" && (isHydronicSupplyKind(c.systemKind) || isRefrigerantLine(c.systemKind));
 }
 
 export function hydronicPlantRoleFor(
@@ -455,12 +456,12 @@ export function hydronicPlantRoleFor(
   const c = connectorDefOf(def, connectorId);
   if (!c || c.domain !== "pipe") return null;
   if (isHydronicReturnKind(c.systemKind)) return null;
-  if (c.flowDirection === "out" && (isHydronicSupplyKind(c.systemKind) || c.systemKind === "refrigerant")) {
+  if (c.flowDirection === "out" && (isHydronicSupplyKind(c.systemKind) || isRefrigerantLine(c.systemKind))) {
     return "source";
   }
   const isCondenserOrPrimarySupply =
     isHydronicSupplyKind(c.systemKind) ||
-    c.systemKind === "refrigerant" ||
+    isRefrigerantLine(c.systemKind) ||
     /condenser|primary|process/i.test(c.systemKind) ||
     /condenser|primary/i.test(c.id);
   if (isCondenserOrPrimarySupply && (c.flowDirection === "in" || (c.flowDirection === undefined && looksLikeInputPort(c)))) {

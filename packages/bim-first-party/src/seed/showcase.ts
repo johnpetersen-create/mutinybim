@@ -6121,6 +6121,8 @@ function buildShowcase(modelId: string): ModelState {
         { runs: [{ text: "SHOWCASE   /   FIND PLUMBING STACKS", bold: true }] },
         { runs: [{ text: 'Open a plan with nothing selected. Press /, type "condensate stack" and press Enter to open Stacks.' }] },
         { runs: [{ text: "Compare the list with the condensate-stack script. The short drop from CN-1 does not cross a floor, so it stays off the list." }] },
+        { runs: [{ text: "Run refrigerant-service-kinds to trace suction (RSU), liquid (RLI) and discharge (RDI) at CU-1. REF keeps its original meaning." }] },
+        { runs: [{ text: "Run refrigerant-rack in a demo copy. Raise CASE-B by 3 m and rerun for the line schedule. Only its two rows change." }] },
         ...(steamSupply && steamReturn && condensateDrain ? [{ runs: [{ text: `Run steam-service-kinds in a demo copy. ${steamSupply} supplies steam to HX-1. ${steamReturn} returns steam condensate. ${condensateDrain} marks the separate gravity drain.` }] }] : []),
       ],
     },

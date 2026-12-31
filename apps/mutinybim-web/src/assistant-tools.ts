@@ -41,7 +41,7 @@ import type { ReadableStream as NodeReadableStream } from "node:stream/web";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { ElicitResultSchema, isInitializeRequest, type CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import { canonicalJson, parseBranchModelId, type Command, type ReviewPicture, type ViewBackgrounds, type ViewElement } from "@permitzip/bim-kernel";
+import { canonicalJson, baseModelOf, parseBranchModelId, type Command, type ReviewPicture, type ViewBackgrounds, type ViewElement } from "@permitzip/bim-kernel";
 import { approvalIoFromRequest, proposalLines, branchReviewRuleApplies, branchRuleApplies, createActiveBranchStore, createApplyLedger, createBimToolServer, exportScriptRequests, familySlug, listSessionBranches, LOCAL_SCHEMAS, MERGE_REVIEWS_UNAVAILABLE_MESSAGE, PACK_CONTROL_TOOL, parseKeptScript, printPdfsApart, readKeptScript, renderViewsApart, sessionBranchActions, type ApprovalDecision, type BranchActions, type BranchProposalInfo, type ApprovalGate, type ApprovalIo, type CoreSchemas, type BimToolHost, type PinnedSheetAccess, type ResolveBimCaller, type ScriptAnalysisRunner, type ScriptPreviewStore, type ScriptRunnerHost, type ToolCallWrapper, type PresentationRenderer } from "@permitzip/bim-mcp";
 import { localCaller, localModelAccess, MemoryScriptLibrary, type LocalModelServer } from "@permitzip/bim-mcp/local";
 import { localToolPacks } from "@permitzip/bim-mcp-packs";
@@ -78,7 +78,7 @@ import { pdfUploads, pdfHelp, type PdfHost } from "./pdf-upload-script";
 import { placementScript, placementHelp, type PlacementHost } from "./ifc-placement-script";
 import { ifcLinks, ifcLinkHelp, type IfcLinkHost } from "./ifc-link-script";
 import { ModelAccessRefusal, type modelAccessActions } from "./model-access-actions";
-import { requiredPermissions, type StandingPermission } from "./assistant-permissions";
+import { permissionReference, requiredPermissions, type StandingPermission } from "./assistant-permissions";
 import { modelAccessHelp, modelAccessPreviews, modelAccessScript } from "./model-access-script";
 import { ReleaseRefusal, type showcaseActions } from "./showcase-actions";
 import { assistantTokenDigest, digest, digestSha512 } from "./secrets";
@@ -257,10 +257,6 @@ const viewOnlyWords = (name: string) => `You can only view “${name}”: its ow
 /** Checks the editor's store saved with a proposal, in the shape scripts read on `branch.proposal.checks`. */
 function isMergeChecks(checks: unknown): checks is MergeProposalChecks {
   return typeof checks === "object" && checks !== null && "version" in checks && "checks" in checks && "words" in checks;
-}
-
-function baseModelOf(modelId: string): string {
-  return parseBranchModelId(modelId)?.baseModelId ?? modelId;
 }
 
 const CORS: Record<string, string> = {
@@ -1654,7 +1650,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
       `Hosted MutinyBIM at ${origin}, signed in as ${person.display_name}. ${await modelsLine(person)}${linkedWords ? ` ${linkedWords}` : ""} This app has no projects: leave project_id out where you can, and where a tool needs one pass ${HOSTED_PROJECT_ID}. ` +
       `Scripts run ${options.scripts.where}: preview with bim_run_script, then land the result with bim_apply_output. ` +
       (hostedHelp ? hostedHelp + " " : "") +
-      `When a preview reports standingApproval, apply the requested change without asking again. Other changes may need approval in your approval box or on ${origin}/approvals. Only the person can change standing permissions at ${origin}/connect#assistant-permissions. Models shared view-only can be read, never changed.`;
+      `When a preview reports standingApproval, apply the requested change without asking again. Other changes may need approval in your approval box or on ${origin}/approvals. Use bim_script_reference({search:"assistant permissions"}) to read standing permissions and get the settings link for this connection. Only the person can change them. Models shared view-only can be read, never changed.`;
     const linkedTool = aroundTool;
     // Not every assistant shows its model the instructions above, so the model list is also one call away.
     const withModelList: ToolCallWrapper = (name, next) => {
@@ -1702,6 +1698,10 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
             return { isError: true, content: [{ type: "text", text: "Outside the access granted to this CLI." }] };
           }
           return inner(args, extra);
+        }
+        if (name === "bim_script_reference" && options.standingPermission) {
+          const info = permissionReference(args, origin, person.id, grant.grantId, options.standingPermission);
+          if (info) return info;
         }
         const asked = given && typeof given.model_id === "string" ? given.model_id.trim().toLowerCase() : null;
         if (asked !== LIST_MODELS_WORD) {

@@ -1,4 +1,5 @@
 import { dot3, segmentAxis, sub3 } from "../routing/geometry";
+import { slopeAssessment, slopeInPerFt } from "../routing/pipe/gravity";
 import type { BimElement, ElementId, RunFitting, RunPoint, RunSegment } from "../types";
 
 /** A plan can be cloned between conversion and landing. Keep each original end on the
@@ -7,6 +8,8 @@ export interface ExtensionOrigin {
   readonly segmentId: ElementId;
   readonly end: "start" | "end";
   readonly point: RunPoint;
+  /** On a drain: the slope its system asks for (`keepFlatDrains`). */
+  readonly leastInPerFt?: number;
 }
 
 export interface PlannedFitting extends RunFitting {
@@ -27,10 +30,12 @@ export function landingRecord(record: BimElement): BimElement {
  * when its host loses an extension at the start. */
 export function restoreRunEnds(records: readonly BimElement[], kept: BimElement[], gone: ReadonlySet<ElementId>): BimElement[] {
   const restore = new Map<ElementId, Partial<Pick<RunSegment, "start" | "end">>>();
+  const least = new Map<ElementId, number>();
   for (const record of records) {
     if (record.kind !== "run_fitting" || !gone.has(record.id)) continue;
     const planned: PlannedFitting = record;
-    for (const { segmentId, end, point } of planned.extensionOrigins ?? []) {
+    for (const { segmentId, end, point, leastInPerFt } of planned.extensionOrigins ?? []) {
+      if (leastInPerFt !== undefined) least.set(segmentId, leastInPerFt);
       restore.set(segmentId, { ...restore.get(segmentId), [end]: point });
     }
   }
@@ -41,7 +46,12 @@ export function restoreRunEnds(records: readonly BimElement[], kept: BimElement[
     const ends = restore.get(record.id);
     if (!ends) return record;
     if (ends.start && record.branches.length) shifts.set(record.id, dot3(sub3(ends.start, record.start), segmentAxis(record)));
-    return { ...record, ...ends };
+    const back: RunSegment = { ...record, ...ends };
+    const need = least.get(record.id);
+    if (need === undefined) return back;
+    // Its slope is another now: a drain too flat for its system keeps this one, as `keepFlatDrains` does.
+    const { ifcSlopeAtImport: _before, ...provenance } = back.provenance ?? {};
+    return { ...back, provenance: slopeAssessment(back, need) === "below" ? { ...provenance, ifcSlopeAtImport: slopeInPerFt(back) } : provenance };
   });
   if (!shifts.size) return restored;
   return restored.map((record) => {

@@ -7,7 +7,7 @@
  * check only measures zones a type declares and this one declared a single
  * service zone on another side.
  */
-import { DEFAULT_SETTINGS, PART_TYPE_POINT, planCommit, withUpgradePolicy, type ClearanceZone, type Command, type ModelState, type PartConnector, type PartInstance, type PartTypeDefinition } from "@permitzip/bim-kernel";
+import { readModelSnapshot, DEFAULT_SETTINGS, PART_TYPE_POINT, planCommit, withUpgradePolicy, type ClearanceZone, type Command, type ModelState, type PartConnector, type PartInstance, type PartTypeDefinition } from "@permitzip/bim-kernel";
 import { PackSet, contribute, definePack, withPackSet } from "@permitzip/bim-kernel/packs";
 import { DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
 import { unitAirPath } from "@permitzip/bim-pack-thermal";
@@ -198,4 +198,23 @@ describe(RULE, () => {
       expect(withPackSet(library, () => notChecked(m))).toMatchObject({ count: 1, elementIds: ["erv-1"] });
     });
   });
+});
+
+it("retains the saved REF condenser's clearance result with named lines", () => {
+  const named = LINES_OUT.map(c => ({ ...c, systemKind: "mechanical.refrigerant_" + c.id }));
+  for (const zones of [[], [zone("coil", "back"), zone("fan", "top")]]) {
+    const old = readModelSnapshot(JSON.stringify(run(roof(), place("cu", condensingUnit(zones), 0))), "legacy REF");
+    expect(check(old)).toHaveLength(zones.length ? 0 : 1);
+    expect(check(run(roof(), place("cu", condensingUnit(zones, named), 0)))).toEqual(check(old));
+  }
+});
+
+it("reads a declared condenser section the same way with REF or named lines, and stays unsure beside another loop", () => {
+  const sections: PartTypeDefinition["sections"] = [{ id: "cond", role: "condenser", name: "Condenser" }];
+  // Both lines run "out", so only the declared section can say that the unit rejects heat.
+  const result = (kinds: string[]) => check(run(roof(), place("cu", condensingUnit([], kinds.map((systemKind, i) => ({ ...line("p" + i, 0.5, "out", [-15 * IN, i * 6 * IN, 14 * IN]), systemKind })), { sections }), 0)));
+  const ref = result(["refrigerant", "refrigerant"]);
+  expect(ref).toHaveLength(1);
+  for (const role of ["suction", "liquid", "discharge"]) expect(result(["mechanical.refrigerant_" + role, "refrigerant"])).toEqual(ref);
+  expect(result(["mechanical.refrigerant_liquid", "hydronic_supply"])).toEqual([]);
 });

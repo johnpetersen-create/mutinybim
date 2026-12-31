@@ -15476,6 +15476,142 @@ export default defineScript({
 });
 ```
 
+## Refrigerant line schedule for a refrigeration rack and two display cases
+
+Connects suction and liquid ports. Run again to read the case elevation minus rack elevation at each pair of ports. Pipe envelopes illustrate geometry only.
+
+Run it: `npm run example -- refrigerant-rack`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/refrigerant-rack.ts`](../../packages/bim-script/examples/refrigerant-rack.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** Run again after placement to refresh the report. Pipe envelopes are illustrative only. */
+import { building, defineScript, equipment, parts, routes, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "route",
+  reads: { levels: true, kinds: ["part_type", "part", "mep_system", "run_segment", "run_fitting"] },
+  parameters: {},
+  run(ctx) {
+    const mm = units.mm;
+    const cases = ["A", "B"] as const;
+    const roles = ["liquid", "suction"] as const;
+    const offset = (letter: string) => letter === "A" ? -600 : 600;
+    const lane = (role: string) => role === "liquid" ? -140 : 140;
+    // A round envelope is required to model a connection. It is not a selected line size.
+    const envelope = units.in(1);
+    if (!ctx.model.find("rack-1")) {
+      ctx.note({ publicNote: "Connect two display cases to the rack so each liquid and suction line can be traced and scheduled." });
+      const level = building.level(ctx, { name: "Level 1", elevation: mm(0) });
+      const rack = parts.part("Refrigeration rack", { type: "Two circuits", category: "mechanical_equipment" });
+      rack.box({ length: mm(800), width: mm(2000), height: mm(1200) });
+      for (const letter of cases) {
+        const display = parts.part("Display case", { type: "Case " + letter, category: "mechanical_equipment" });
+        display.box({ length: mm(1200), width: mm(900), height: mm(1000) });
+        for (const role of roles) {
+          const id = letter + "-" + role;
+          const common = { domain: "pipe", systemKind: "mechanical.refrigerant_" + role, shape: "round", diameter: envelope } as const;
+          rack.connectorAt({ ...common, id, label: id, facing: [1, 0, 0], at: [mm(400), mm(offset(letter) + lane(role)), mm(250)],
+            flowDirection: role === "liquid" ? "out" : "in" });
+          display.connectorAt({ ...common, id: role, label: role, facing: [-1, 0, 0], at: [mm(-600), mm(lane(role)), mm(750)],
+            flowDirection: role === "liquid" ? "in" : "out" });
+        }
+        ctx.edit({ type: "save_part_types", types: [{ typeId: "display-" + letter, definition: display.build() }] });
+        equipment.place(ctx, { level, id: "case-" + letter, type: "display-" + letter, mark: "CASE-" + letter,
+          at: { x: mm(6500), y: mm(-5000 + offset(letter)) } });
+      }
+      ctx.edit({ type: "save_part_types", types: [{ typeId: "rack-type", definition: rack.build() }] });
+      equipment.place(ctx, { level, id: "rack-1", type: "rack-type", mark: "RACK-1", at: { x: mm(1500), y: mm(-5000) } });
+      for (const letter of cases) for (const role of roles) {
+        const id = letter + "-" + role;
+        const a = parts.connectorAt(ctx, "rack-1", id);
+        const b = parts.connectorAt(ctx, "case-" + letter, role);
+        const [from, to] = role === "liquid" ? [a, b] : [b, a];
+        routes.along(ctx, {
+          level, domain: "pipe", id, size: routes.pipe(envelope, "copper"),
+          system: { id: "circuit-" + id, kind: a.systemKind, name: "Case " + letter + " " + role },
+          from: routes.atConnector(from.partId, from.connectorId), to: routes.atConnector(to.partId, to.connectorId),
+          points: [
+            { x: from.x, y: from.y, height: from.z }, { x: mm(3900), y: from.y, height: from.z },
+            { x: mm(3900), y: to.y, height: to.z }, { x: to.x, y: to.y, height: to.z },
+          ],
+        });
+      }
+    }
+    const rows = cases.flatMap(letter => roles.map(role => {
+      const a = parts.connectorAt(ctx, "rack-1", letter + "-" + role);
+      const b = parts.connectorAt(ctx, "case-" + letter, role);
+      // Both ends can remain attached after a middle segment is removed.
+      const system = "circuit-" + letter + "-" + role;
+      const path = routes.reachableFrom(ctx, { seeds: ["rack-1"], system }).reachable;
+      if (!a.joinedTo || !b.joinedTo || a.systemKind !== "mechanical.refrigerant_" + role || a.systemKind !== b.systemKind ||
+          !path.includes(a.joinedTo.elementId) || !path.includes(b.joinedTo.elementId) || !path.includes("case-" + letter)) {
+        throw new Error("Check connections at " + b.part.mark + " " + role);
+      }
+      return {
+        role: a.systemKind.replace("mechanical.refrigerant_", ""),
+        rack: a.part.mark + " / " + a.label, display: b.part.mark + " / " + b.label,
+        caseMinusRackMm: units.in_(b.elevation, "mm") - units.in_(a.elevation, "mm"),
+        charge: "not set", size: "not set", capacity: "not set",
+      };
+    }));
+    ctx.report("Line schedule", rows);
+    ctx.label("Refrigeration rack and two display cases");
+  },
+});
+```
+
+## Refrigerant suction, liquid and discharge
+
+Connects three sample pipes to named ports. Dimensions illustrate geometry only.
+
+Run it: `npm run example -- refrigerant-service-kinds`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/refrigerant-service-kinds.ts`](../../packages/bim-script/examples/refrigerant-service-kinds.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** Example geometry only. The three service names do not size pipe or rate its material. */
+import { building, defineScript, equipment, parts, routes, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "route",
+  reads: { levels: true, kinds: ["part_type", "part", "mep_system", "run_segment"] },
+  parameters: {},
+  run(ctx) {
+    const mm = units.mm;
+    const level = building.level(ctx, { name: "Level 1", elevation: mm(0) });
+    const services = [
+      { id: "mechanical.refrigerant_suction", port: "suction", y: -180, flowDirection: "in" },
+      { id: "mechanical.refrigerant_liquid", port: "liquid", y: 0, flowDirection: "out" },
+      { id: "mechanical.refrigerant_discharge", port: "discharge", y: 180, flowDirection: "out" },
+    ] as const;
+    const kinds = parts.systemKinds("pipe");
+    const typeId = "example.refrigerant-unit";
+    const body = parts.part("Refrigeration unit", { type: "Three connections", category: "mechanical_equipment" });
+    body.box({ length: mm(500), width: mm(600), height: mm(500) });
+    for (const { id, port, y, flowDirection } of services) {
+      const row = kinds.find(k => k.id === id);
+      if (!row) throw new Error("Load a version of the Mechanical add-on that provides " + id);
+      body.connectorAt({ id: port, label: row.label, domain: "pipe", systemKind: id,
+        shape: "round", diameter: units.in(2), facing: [1, 0, 0], at: [mm(250), mm(y), mm(250)], flowDirection });
+    }
+    ctx.note({ publicNote: "Show separate suction, liquid and discharge ports and runs." });
+    ctx.edit({ type: "save_part_types", types: [{ typeId, definition: body.build() }] });
+    const x0 = 1500, y0 = -1800; // Place the sample outside the Showcase walls and equipment clearances.
+    const unit = equipment.place(ctx, { level, type: typeId, mark: "CU-1", at: { x: mm(x0), y: mm(y0) } });
+    for (const { id, port, y, flowDirection } of services) {
+      const face = { x: mm(x0 + 250), y: mm(y0 + y) }, end = { x: mm(x0 + 2000), y: mm(y0 + y) };
+      const connected = unit.connector(port);
+      routes.along(ctx, {
+        level, domain: "pipe", id: "sample-" + port, size: routes.pipe(units.in(2), "copper"),
+        system: { id: "system-" + port, kind: id, name: "Refrigerant " + port },
+        ...(flowDirection === "in" ? { to: connected, points: [end, face] } : { from: connected, points: [face, end] }),
+      });
+    }
+    ctx.report("Pipe services", kinds.filter(k => services.some(s => s.id === k.id)));
+    ctx.label("Refrigerant lines");
+  },
+});
+```
+
 ## Steam supply and steam condensate return
 
 Connects two sample steel pipes to equipment with separate steam and condensate return ports. The service names identify the pipes only. Check sizes, materials and operating conditions separately.
@@ -68723,6 +68859,46 @@ export default defineScript({
     if (ctx.model.find(RISER)) {
       const { size, plumb, widthAxis } = routes.section(ctx, RISER);
       ctx.report("Upright duct", { size, plumb, widthAxis });
+    }
+  },
+});
+```
+
+## Read a drain an IFC file draws too flat on sheet G-937
+
+Reads the two imported drains on Showcase G-937 with their fall and the slope the file drew: one at the least slope its size takes, one at a quarter of it that came in as drawn. Makes no edits.
+
+Run it: `npm run example -- ifc-flat-drain --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/ifc-flat-drain.ts`](../../packages/bim-script/examples/ifc-flat-drain.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Run with npm run example -- ifc-flat-drain --showcase
+ *
+ * Reads the two drains Showcase G-937 brings in from an IFC file. One falls 1/4 in. per ft, the least its size takes.
+ * The other is drawn at 1/16: it comes in as drawn, and `importedRatio` keeps the slope the file gave it. An edit can
+ * change that slope, but never to flatter than it came in. On an empty model the drains aren't there, so the script reports that and
+ * stops. Makes no edits.
+ */
+import { defineScript, plumbing } from "@permitzip/bim-script";
+
+const DRAINS = {
+  "At the least slope": "imp.showcase-ifc-fittings.3fItTiNgDrAiN0dQX3x8vU",
+  "Flatter, as the file draws it": "imp.showcase-ifc-fittings.3fItTiNgFlAtDrAiN0dQX3",
+};
+
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["run_segment"] },
+  parameters: {},
+  run(ctx) {
+    for (const [name, segment] of Object.entries(DRAINS)) {
+      if (!ctx.model.find(segment)) {
+        ctx.report("No imported drain", "This model has no imported drains from G-937. Run with --showcase.");
+        return;
+      }
+      const { modelledDropMm, modelledRatio, importedRatio } = plumbing.drainFall(ctx, { segment, upstream: "start", downstream: "end" });
+      ctx.report(name, { modelledDropMm, modelledRatio, importedRatio });
     }
   },
 });

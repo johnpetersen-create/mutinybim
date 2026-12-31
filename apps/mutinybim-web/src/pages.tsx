@@ -9,7 +9,7 @@ import type { ComponentProps, ReactNode } from "react";
 import { randomUUID } from "node:crypto";
 import { StorageCard, UploadCard, type UploadListing } from "./upload-views";
 import type { Usage } from "./uploads";
-import { labels as permissionLabels, groups as permissionGroups, type Choices } from "./assistant-permissions";
+import { assistantAnchor, labels as permissionLabels, groups as permissionGroups, type Choices } from "./assistant-permissions";
 import { cliGrant } from "./cli-grant";
 import { requestedPlanReview, returnedPlanReview } from "./approval-feedback";
 import { ApprovalPlanView, type ApprovalPlanMode } from "./approval-plan-view";
@@ -1726,7 +1726,7 @@ export function connectPage(config: WebConfig, user: UserRow, view: ConnectView,
       </Card>
       <Card>
         <CardHeader>
-          <CardTitle id="assistant-permissions">Assistants signed in</CardTitle>
+          <CardTitle id="assistant-permissions" className="scroll-mt-24">Assistants signed in</CardTitle>
           <CardDescription>Choose once per connection. Only allow actions you trust this assistant to perform across your models. Unchecked actions ask every time. If a request combines actions, each one must be checked to skip review.</CardDescription>
         </CardHeader>
         {assistants.length === 0 ? (
@@ -1734,7 +1734,7 @@ export function connectPage(config: WebConfig, user: UserRow, view: ConnectView,
         ) : (
           <ul className="flex flex-col gap-2" data-testid="assistant-list">
             {assistants.map((a) => (
-              <li key={a.id} id={`assistant-${a.id}`} className="flex flex-wrap items-center gap-2 rounded-(--mutiny-radius) border border-(--mutiny-border) bg-(--mutiny-field) px-3 py-2 text-sm">
+              <li key={a.id} id={assistantAnchor(a.id)} className="scroll-mt-24 target:ring-2 target:ring-(--mutiny-selection) flex flex-wrap items-center gap-2 rounded-(--mutiny-radius) border border-(--mutiny-border) bg-(--mutiny-field) px-3 py-2 text-sm">
                 <span className="min-w-0 flex-1">
                   <strong>{a.client_name}</strong> <span className="text-(--mutiny-muted)">signed in {formatWhen(a.created_at)} · {a.last_used_at ? `last used ${formatWhen(a.last_used_at)}` : "not used yet"}</span>
                 </span>

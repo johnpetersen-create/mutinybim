@@ -11,6 +11,8 @@ resistance. It does not measure the tube installed.
 Load [line-lengths.bimscript.js](line-lengths.bimscript.js) with
 `bim_check_output` and `bim_run_script` on the intended branch. It reports
 only. Give `first` the segment ID at either end of one refrigerant pipe.
+The pipe can be a suction, liquid or discharge line, or a plain
+`refrigerant` one.
 The script follows up to 64 rigid legs, verifies both ends and reads the
 angles even when the legs were drawn in different directions. An equipment
 service link alone, such as the line set on Showcase M-215, has no pipe

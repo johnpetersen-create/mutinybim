@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
+  disciplineAncestors,
   layoutCoordinateText,
+  serviceById,
   storedLayoutPointName,
   type BimElement,
   type ModelState,
@@ -360,6 +362,24 @@ function serviceCodeOf(item: ServiceInZoneItem): string {
 function serviceTradeOf(model: ModelState, item: ServiceInZoneItem): ServicesInLayoutPointTrade {
   const sysEl = item.systemId ? model.elements[item.systemId] : undefined;
   const sysKind = sysEl?.kind === "mep_system" ? String(sysEl.systemKind) : "";
+  // Alarm points have historically been laid out with fire protection, even
+  // though the signal itself is an electrical service. Other has no owner.
+  if (sysKind === "fire_alarm") return "fire_protection";
+  const service = sysKind && sysKind !== "other" ? serviceById(sysKind) : null;
+  if (service?.asSystem) {
+    // Drawings fall back to mechanical for unknown disciplines. Layout
+    // assignments must never send, for example, site utilities to HVAC.
+    for (const discipline of [service.discipline, ...disciplineAncestors(service.discipline)]) {
+      switch (discipline) {
+        case "mechanical": return "hvac";
+        case "plumbing": return "plumbing";
+        case "electrical": return "electrical";
+        case "fire_protection": return "fire_protection";
+      }
+    }
+    return "other";
+  }
+  // Legacy files and items without a system can only supply a name or shape.
   if (
     item.kind === "conduit" ||
     item.kind === "profile" ||
@@ -369,7 +389,7 @@ function serviceTradeOf(model: ModelState, item: ServiceInZoneItem): ServicesInL
     item.circuits.length > 0 ||
     /^(power|lighting|low_voltage|fire_alarm|communications|data|security|telecom)/.test(sysKind)
   ) {
-    return sysKind === "fire_alarm" ? "fire_protection" : "electrical";
+    return "electrical";
   }
   if (item.kind === "fire_protection" || item.kind === "fire_alarm" || /^(fire_|sprinkler)/.test(sysKind)) {
     return "fire_protection";

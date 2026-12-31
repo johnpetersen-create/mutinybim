@@ -1723,6 +1723,8 @@ export interface DrainFallReport {
   readonly planMm: number;
   readonly modelledDropMm: number;
   readonly modelledRatio: number | null;
+  /** The slope its IFC file drew a drain at (fall over plan), when that is under what its system asks for; else null. An edit can change its slope, but never to flatter than this. */
+  readonly importedRatio: number | null;
   readonly design: { readonly ratio: number; readonly source: string } | null;
   readonly minimum: { readonly ratio: number; readonly source: string } | null;
   readonly designAgainstMinimum: "meets" | "short" | "unknown";
@@ -3524,7 +3526,7 @@ export const plumbing = {
       }
       const fall = compareDrainFall(pipe[spec.upstream], pipe[spec.downstream], design, minimum);
       if (!fall) throw new ScriptRunError("The pipe endpoints must have finite coordinates.");
-      return { segment: pipe.id, upstream: spec.upstream, downstream: spec.downstream, ...fall };
+      return { segment: pipe.id, upstream: spec.upstream, downstream: spec.downstream, ...fall, importedRatio: pipe.provenance?.ifcSlopeAtImport === undefined ? null : pipe.provenance.ifcSlopeAtImport / 12 };
     });
   },
 

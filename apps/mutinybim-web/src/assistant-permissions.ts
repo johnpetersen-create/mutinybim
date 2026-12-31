@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import type { ModelAccessRequest, ShowcaseRequest } from "@permitzip/bim-script";
@@ -58,6 +58,25 @@ export function requiredPermissions(request: ShowcaseRequest | ModelAccessReques
 const selection = z.array(permission).max(permission.options.length);
 export type Choices = { version: string; allowed: Permission[] };
 export type StandingPermission = (user: string, grant: string, actions: Permission[]) => string | undefined;
+
+// This fragment only selects a card on the signed-in person's Connect page.
+// Never send a raw grant id, token or form version to the assistant.
+export function assistantAnchor(grant: string) {
+  return "assistant-" + createHash("sha256").update(grant).digest("hex").slice(0, 24);
+}
+
+export function permissionReference(args: unknown, origin: string, user: string, grant: string, standing: StandingPermission) {
+  const parsed = z.strictObject({ search: z.string() }).safeParse(args);
+  if (!parsed.success || !/^(assistant permissions|standing approvals?)$/i.test(parsed.data.search.trim())) return;
+  const actions = permission.options.map(key => ({
+    action: key, description: labels[key], allowedWithoutAsking: Boolean(standing(user, grant, [key])),
+  }));
+  return { content: [{ type: "text", text: JSON.stringify({
+    settingsUrl: origin + "/connect#" + assistantAnchor(grant),
+    instructions: "Only the signed-in person can change these choices. Each combined request needs every relevant permission. Model and company rights still apply.",
+    actions,
+  }) }] };
+}
 
 export function eligibleAssistant(grant: AssistantGrantRow) {
   return grant.scope === MCP_SCOPE && Date.parse(grant.refresh_expires_at) > Date.now();

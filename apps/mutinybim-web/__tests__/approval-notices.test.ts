@@ -3,7 +3,7 @@ import "@testing-library/jest-dom";
 import { createElement } from "react";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { ApprovalNotices } from "../client/ApprovalNotices";
-import { Approvals } from "../client/approvals";
+import { Approvals, fetchWaitingApprovals } from "../client/approvals";
 
 const request = { assistant: "Example assistant", modelId: "hall", modelName: "Hall", title: "Repaint the lobby", askedAt: 1 };
 const OUTDATED = "A later change touched the same items, so this request can't be approved any more. Nothing was saved.";
@@ -20,9 +20,42 @@ function serve(waiting: () => unknown, ended: () => unknown = () => ({ state: "d
   }) as never;
   return posted;
 }
-const show = (approvals = new Approvals()) => render(createElement(ApprovalNotices, { approvals, modelId: "hall", modelName: "Hall", onSignedOut: jest.fn() }));
+const show = (approvals = new Approvals("hall")) => render(createElement(ApprovalNotices, { approvals, modelId: "hall", modelName: "Hall", onSignedOut: jest.fn() }));
 
 afterEach(() => { globalThis.fetch = original; });
+
+test("the editor counts and shows only this model and its branches while the account retains every request", async () => {
+  const waiting = [
+    { ...request, id: "other", modelId: "hall-east~study", title: "Merge Hall", href: "/approvals/other" },
+    { ...request, id: "library", modelId: "", title: "Save a script", href: "/approvals/library" },
+    { ...request, id: "main", title: "Move the wall", href: "/approvals/main" },
+    { ...request, id: "copy", modelId: "hall~study", title: "Adjust the door", href: "/approvals/copy", hasPlan: true },
+  ];
+  serve(() => ({ waiting }));
+  const approvals = new Approvals("hall");
+  show(approvals);
+  const notices = await screen.findAllByTestId("approval-notice");
+  expect(notices).toHaveLength(2);
+  expect(notices[0]).toHaveTextContent("Move the wall");
+  expect(notices[1]).toHaveTextContent("Adjust the door");
+  expect(within(notices[1]!).getByRole("link")).toHaveAttribute("href", "/approvals/copy");
+  expect(screen.queryByText(/more waiting/)).toBeNull();
+  expect(document.title).toBe("(2) Hall · MutinyBIM");
+  expect(approvals.waiting().map(item => item.id)).toEqual(["main", "copy"]);
+  expect((await fetchWaitingApprovals()).map(item => item.id)).toEqual(["other", "library", "main", "copy"]);
+});
+
+test("a refresh with only another model waiting clears the editor and tab count", async () => {
+  let modelId = "hall";
+  serve(() => ({ waiting: [{ ...request, modelId, id: "pending", href: "/approvals/pending" }] }));
+  const approvals = new Approvals("hall");
+  show(approvals);
+  await screen.findByTestId("approval-notice");
+  modelId = "hall-east";
+  approvals.refresh();
+  await waitFor(() => expect(screen.queryByTestId("approval-notices")).toBeNull());
+  expect(document.title).toBe("Hall · MutinyBIM");
+});
 
 test("a missing Approve button is always explained", async () => {
   serve(() => ({ waiting: [
@@ -68,7 +101,7 @@ test("the meeting and the bar share one list, and one rule for what may be appro
     { ...request, id: "plan", href: "/approvals/plan", hasPlan: true },
     { ...request, id: "old", href: "/approvals/old", outdated: OUTDATED },
   ] }));
-  const approvals = new Approvals();
+  const approvals = new Approvals("hall");
   show(approvals);
   await screen.findAllByTestId("approval-notice");
   expect(approvals.waiting().map(({ id, here }) => [id, here])).toEqual([["plain", true], ["plan", false], ["old", false]]);
@@ -96,7 +129,7 @@ test.each([
 ] as const)("%s, when the request turns out %s, is told as it is", async (button, state, outcome, ok, words) => {
   let left: unknown[] = [{ ...request, id: "one", href: "/approvals/one" }];
   serve(() => ({ waiting: left }), () => ({ state, outcome }));
-  const approvals = new Approvals();
+  const approvals = new Approvals("hall");
   const answer = jest.spyOn(approvals, "answer");
   show(approvals);
   const notice = await screen.findByTestId("approval-notice");
@@ -123,7 +156,7 @@ test("a slow inbox poll finishes across timer ticks and a confirmed answer leave
   const after = Promise.withResolvers<unknown>();
   let current = poll.promise;
   serve(() => current);
-  const approvals = new Approvals();
+  const approvals = new Approvals("hall");
   approvals.refresh();
   approvals.refresh();
   approvals.refresh();
@@ -148,7 +181,7 @@ test("a slow inbox poll finishes across timer ticks and a confirmed answer leave
 test("the meeting and the approval bar cannot submit overlapping answers", async () => {
   const saved = Promise.withResolvers<unknown>();
   const posted = serve(() => ({ waiting: [] }), () => saved.promise);
-  const approvals = new Approvals();
+  const approvals = new Approvals("hall");
   const first = approvals.answer("one", "decline");
   const second = approvals.answer("two", "decline");
   expect(posted).toEqual(["/approvals/one decision=decline"]);

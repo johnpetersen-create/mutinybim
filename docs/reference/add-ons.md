@@ -166,7 +166,7 @@ Air and hydronic networks served by equipment; ventilation and pressurization.
 | Route constraints | 3 |
 | Schematic role glyphs | 33 |
 | Service inline codes | 8 |
-| Services | 18 |
+| Services | 21 |
 | Sheet chart kinds | 2 |
 | Space-use rate values | 26 |
 | Space-use rates | 2 |

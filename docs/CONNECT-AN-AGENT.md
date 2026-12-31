@@ -114,6 +114,11 @@ editions) answer in plain words that they aren't available here. By default the 
 
 ### Choose when a hosted assistant asks
 
+Call `bim_script_reference({ search: "assistant permissions" })` to check
+the current connection's choices. Its `settingsUrl` takes the signed-in
+person directly to that assistant, even if several have the same name.
+Only share the link when the person wants to change their settings.
+
 On **Connect** under **Assistants signed in**, find the connection by name
 and sign-in time. Check the actions under **Allow without asking** and save.
 For example, choose **Change covers** alone to let the assistant upload,

@@ -38,6 +38,7 @@ import {
   createPortableNativePackage,
   meshFileNamed,
   parseAgentSubject,
+  baseModelOf,
   parseBranchModelId,
   PORTABLE_NATIVE_PACKAGE_FORMAT,
   PORTABLE_PACKAGE_LIMITS,
@@ -78,7 +79,7 @@ import { BODY_LIMIT } from "./body-limit";
 import { errorSummary, mergeLogin, MergeRefusal, mergeRequest } from "./hosted-merges";
 import { approvalPosition, parseHostedApprovalDetail, parseHostedApprovalList, parseHostedApprovalPage, parseHostedApprovalSubmission, type HostedApprovalProvider, type HostedApprovalSubmission } from "./hosted-approvals";
 import { ApprovalBook, approvalPicture, approvalTitle, hasReviewPicture, needsReviewAccess } from "./assistant-approvals";
-import { AssistantPermissions, eligibleAssistant } from "./assistant-permissions";
+import { assistantAnchor, AssistantPermissions, eligibleAssistant } from "./assistant-permissions";
 import { approveAuthorize, checkAuthorize, errorRedirect, verifyAccessToken, type AssistantAuthOptions } from "./assistant-auth";
 import { modelAccessActions } from "./model-access-actions";
 import { createAssistantTools, type AttachModel, type ModelEndpoint } from "./assistant-tools";
@@ -490,10 +491,6 @@ const GUEST_RELAY_MS = 30 * 60_000;
 const GUEST_WAITING = { messages: 400, chars: 512 * 1024 };
 /** A guest whose line is this far behind is let go: what they are owed is kept in memory until they take it. */
 const GUEST_BEHIND_BYTES = 32 * 1024 * 1024;
-
-function baseModelOf(modelId: string): string {
-  return parseBranchModelId(modelId)?.baseModelId ?? modelId;
-}
 
 /**
  * Sent many times a minute, and it changes nothing saved, so it isn't worth reading the accounts for each one.
@@ -3408,7 +3405,7 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
       const grant = (await db.assistantGrantsOf(user.id)).find(a => a.id === permissionRoute[1] && eligibleAssistant(a));
       if (!grant) throw new Refusal(404, "That assistant is no longer connected.");
       if (!assistantPermissions.save(user.id, grant.id, form)) throw new Refusal(409, "Reload Connect to review the current permissions.");
-      return redirect(res, "/connect#assistant-" + grant.id);
+      return redirect(res, "/connect#" + assistantAnchor(grant.id));
     }
     const assistantDelete = pathname.match(/^\/connect\/assistants\/([0-9a-f-]{36})\/delete$/);
     if (user && method === "POST" && assistantDelete?.[1]) {
@@ -3935,7 +3932,7 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
       if (!user) return json(res, 401, { error: "You are signed out. Log in again." });
       const rawModelId = (url.searchParams.get("model") ?? "").trim();
       if (!rawModelId) return json(res, 400, { error: "Pass ?model=<model id>." });
-      const baseModelId = parseBranchModelId(rawModelId)?.baseModelId ?? rawModelId;
+      const baseModelId = baseModelOf(rawModelId);
       const { model, access } = await reachableModel(user, baseModelId);
       if (!await models.copyAdmission(model.id, rawModelId, user.id, access !== "view")) return json(res, 404, { error: "No such branch on this model." });
       const head = await models.headFor(model.id, rawModelId);

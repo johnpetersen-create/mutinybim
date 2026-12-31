@@ -145,7 +145,7 @@ export function showcaseRoofUpliftSheet(): readonly Command[] {
     { type: "create_sheet", sheetId, titleBlock: "iso_a0_mutinybim", number: "S-620", name: "ROOF UPLIFT LOAD PATH", discipline: "structure", group: "Structural", sortOrder: 367.999755859375 },
     { type: "place_viewport", viewportId: "vp-s620-plan", sheetId, viewId: ids.plan, center: { x: 228, y: 228 } },
     block("calc-s620-uplift", 454, 30, "Roof uplift load path", ids.uplift, "ROOF UPLIFT, RAFTERS TO FOOTINGS (SYNTHETIC)", ROOF_UPLIFT_SHEET_ID, 1.9),
-    block("calc-s620-connectors", 454, 410, "Wood connector schedule and checks", ids.set, "CONNECTORS CHECKED FOR THE UPLIFT (SYNTHETIC)", CONNECTOR_SHEET_ID, 1.9),
+    block("calc-s620-connectors", 454, 425, "Wood connector schedule and checks", ids.set, "CONNECTORS CHECKED FOR THE UPLIFT (SYNTHETIC)", CONNECTOR_SHEET_ID, 1.9),
     block("calc-s620-checks", 702, 30, "Roof uplift, checked to the ground", ids.uplift, "SHEAR WALLS, MEMBERS, FOOTINGS AND THE LOAD PATH (SYNTHETIC)", ROOF_UPLIFT_CHECKS_SHEET_ID, 1.7),
     {
       type: "create_text_note", itemId: "note-s620-basis", ownerId: sheetId, at: { x: 30, y: 448 }, width: 374, textSize: 2.5,

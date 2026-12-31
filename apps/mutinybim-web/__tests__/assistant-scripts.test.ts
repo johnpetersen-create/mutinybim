@@ -201,7 +201,7 @@ async function approveInEditor(cookie: string, modelId: string, modelName: strin
   });
   try {
     const onSignedOut = jest.fn();
-    const ui = render(createElement(ApprovalNotices, { approvals: new Approvals(), modelId, modelName, onSignedOut }));
+    const ui = render(createElement(ApprovalNotices, { approvals: new Approvals(modelId), modelId, modelName, onSignedOut }));
     const button = await ui.findByRole("button", { name: "Approve" });
     expect(ui.getByRole("region", { name: "Waiting for your approval" }).textContent).toContain("to change this model");
     expect(ui.getByRole("link", { name: "See exactly what changes" }).getAttribute("href")).toBe(`/approvals/${requestId}`);
@@ -4019,6 +4019,14 @@ test("standing permissions belong to one connection and require every action in 
     call(who, "bim_run_script", { model_id: model, script: host ? access : script, values });
   const apply = (who: Client, preview: Body) => call(who, "bim_apply_output", (preview.apply_with as { args: Body }).args);
   try {
+    const reference = (client: Client) => call(client, "bim_script_reference", { search: "assistant permissions" });
+    const info = await reference(delegate);
+    expect(info.actions).toContainEqual(expect.objectContaining({ action: "cover", allowedWithoutAsking: true }));
+    const settings = new URL(String(info.settingsUrl));
+    expect(settings.origin + settings.pathname).toBe(base + "/connect");
+    expect(await page(curator)).toContain('id="' + settings.hash.slice(1) + '"');
+    expect(JSON.stringify(info)).not.toContain(delegatePath.split("/")[3]);
+    expect((await reference(author)).settingsUrl).not.toEqual((await reference(other)).settingsUrl);
     const save = { step: "save", title: "Synthetic", organization: team, requestId: "99b3c0ea-2018-47cc-85f8-5527c2d31bcb" };
     expect(await apply(other, await run(other, save))).toMatchObject({ status: "refused" });
     const ready = await run(author, save);
@@ -4054,6 +4062,7 @@ test("standing permissions belong to one connection and require every action in 
     const previous = html.match(/name="previous" value="([a-f0-9-]{36})"/)?.[1];
     if (!previous) throw new Error("Missing permission version");
     expect((await form(curator, delegatePath, [], previous)).status).toBe(303);
+    expect((await reference(delegate)).actions).toContainEqual(expect.objectContaining({ action: "cover", allowedWithoutAsking: false }));
     expect(await apply(delegate, next)).toMatchObject({ status: "refused" });
     expect((await fetch(url + "/poster")).status).toBe(200);
     const withdraw = await run(author, { step: "withdraw", id, link });

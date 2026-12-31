@@ -79,3 +79,21 @@ export const MECHANICAL_SERVICE_LINE_CODES: readonly ServiceLineCodeDef[] = [
   { id: "mechanical.heating_water_supply", serviceId: "heating_water_supply", lineCode: "HWS" },
   { id: "mechanical.heating_water_return", serviceId: "heating_water_return", lineCode: "HWR" },
 ];
+
+/** Identification and drawing only. No bore, load or sizing assumptions. */
+export const REFRIGERANT_SERVICES: readonly ServiceRow[] = [
+  { id: "mechanical.refrigerant_suction", label: "Refrigerant suction", discipline: "mechanical", medium: "vapor", regime: "pressure", connector: "pipe",
+    quantities: [], asSystem: true, asLoad: false, ifc: dist("USERDEFINED", "RefrigerantSuction"), graphics: { colour: "#2458a6", pattern: "dashed" },
+    feature: SERVICES_REGISTRY_FEATURE, lineCode: "RSU", thermalSide: true },
+  { id: "mechanical.refrigerant_liquid", label: "Refrigerant liquid", discipline: "mechanical", medium: "liquid", regime: "pressure", connector: "pipe",
+    quantities: [], asSystem: true, asLoad: false, ifc: dist("USERDEFINED", "RefrigerantLiquid"), graphics: { colour: "#087965", pattern: "solid" },
+    feature: SERVICES_REGISTRY_FEATURE, lineCode: "RLI", thermalSide: true },
+  { id: "mechanical.refrigerant_discharge", label: "Refrigerant discharge", discipline: "mechanical", medium: "vapor", regime: "pressure", connector: "pipe",
+    quantities: [], asSystem: true, asLoad: false, ifc: dist("USERDEFINED", "RefrigerantDischarge"), graphics: { colour: "#b94916", pattern: "solid" },
+    feature: SERVICES_REGISTRY_FEATURE, lineCode: "RDI", thermalSide: true },
+];
+
+export const REFRIGERANT_KINDS: ReadonlySet<string> = new Set(["refrigerant", ...REFRIGERANT_SERVICES.map(row => row.id)]);
+export function isRefrigerantLine(kind: string): boolean {
+  return REFRIGERANT_KINDS.has(kind);
+}

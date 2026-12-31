@@ -118,7 +118,7 @@ function partOf(elements: Elements, id: string): PartInstance | null {
   return el?.kind === "part" ? el : null;
 }
 
-function raw(elements: Elements, part: PartInstance, name: string): ParamValue | undefined {
+export function electricalPartValue(elements: Elements, part: PartInstance, name: string): ParamValue | undefined {
   const type = typeOf(elements, part);
   if (!type) return part.values[name];
   try {
@@ -131,7 +131,7 @@ function raw(elements: Elements, part: PartInstance, name: string): ParamValue |
 
 function rawParam(elements: Elements, part: PartInstance, ...names: string[]): FieldScalar {
   for (const n of names) {
-    const v = raw(elements, part, n);
+    const v = electricalPartValue(elements, part, n);
     if (typeof v === "string" && v.trim() !== "") return v.trim();
     if (typeof v === "number" && Number.isFinite(v)) return v;
     if (typeof v === "boolean") return v;
@@ -141,7 +141,7 @@ function rawParam(elements: Elements, part: PartInstance, ...names: string[]): F
 
 function rawText(elements: Elements, part: PartInstance, ...names: string[]): string | null {
   for (const n of names) {
-    const v = raw(elements, part, n);
+    const v = electricalPartValue(elements, part, n);
     if (typeof v === "string" && v.trim() !== "") return v.trim();
     if (typeof v === "number" && Number.isFinite(v)) return String(v);
   }
@@ -427,7 +427,7 @@ type Node = { readonly k: "part"; readonly part: PartInstance } | { readonly k: 
 /** A parameter as schedules print it (with its unit), or empty. */
 function paramField(elements: Elements, part: PartInstance, name: string): FieldValue {
   const type = typeOf(elements, part);
-  const v = raw(elements, part, name);
+  const v = electricalPartValue(elements, part, name);
   if (v === undefined || v === "") return EMPTY;
   const def = type ? [...type.definition.instanceParams, ...type.definition.typeParams].find((p) => p.name === name) : undefined;
   const text = def ? formatParam(def, v) : String(v);
@@ -520,17 +520,19 @@ function linkLoadVa(elements: Elements, link: ServiceLink, opts: FieldOptions): 
   return l && !l.incomplete ? l.inventory.va : null;
 }
 
-/** The conductors a link prints: the engineer's set, else the rules' minimum for its breaker, else none. */
-function linkConductors(elements: Elements, link: ServiceLink, opts: FieldOptions): { readonly set: ConductorSet; readonly chosen: boolean } | null {
+/** Prefer the link override, then the assigned feeder type, then a breaker minimum. */
+function linkConductors(elements: Elements, link: ServiceLink, opts: FieldOptions): { readonly set: ConductorSet; readonly fromType: boolean } | null {
   const design = electricalLinkDesign(link);
-  const chosen = design?.conductors;
-  if (chosen) return { set: chosen, chosen: true };
-  if (isSpareBranch(link)) return null;
+  if (!design?.conductors && isSpareBranch(link)) return null;
+  const built = linkConstruction(elements, link);
+  if (built.conductors) {
+    return { set: built.conductors, fromType: built.conductorsFrom === "feeder_type" };
+  }
   const rating = design?.ratingA;
   const rules = electricalEngineForNode(opts.rules, { elements }, link.source.elementId).engine.rules;
   if (rating === undefined || !rules.conductorsFor) return null;
   const min = projectBranchMinimum(elements, link, rating, rules.conductorsFor(rating, "cu"));
-  return min ? { set: { sets: 1, phaseSize: min.phaseSize, ...(min.groundSize ? { groundSize: min.groundSize } : {}), material: "cu" }, chosen: false } : null;
+  return min ? { set: { sets: 1, phaseSize: min.phaseSize, ...(min.groundSize ? { groundSize: min.groundSize } : {}), material: "cu" }, fromType: false } : null;
 }
 
 function linkField(elements: Elements, link: ServiceLink, field: string, opts: FieldOptions): FieldValue {
@@ -568,7 +570,9 @@ function linkField(elements: Elements, link: ServiceLink, field: string, opts: F
       if (!c) return EMPTY;
       const p = linkPoles(elements, link);
       const s = linkSystem(elements, link);
-      const neutral = s !== null && s.lineToNeutral !== null && (p === 1 || link.role === "feeder");
+      // A catalog set prints the conductors it records, as on the one-line.
+      // A blank neutral size is unverified, not a matching phase-size wire.
+      const neutral = !c.fromType && s !== null && s.lineToNeutral !== null && (p === 1 || link.role === "feeder");
       return { text: scheduleConductorText(c.set, p, neutral) };
     }
     case "wire_size": {
@@ -703,7 +707,7 @@ function loadField(elements: Elements, part: PartInstance, field: string): Field
       // Keep nameplate fields on unlinked equipment, but never turn an unknown load into a default zero.
       if (load === null) {
         const entered = part.values[field] ?? typeOf(elements, part)?.definition.typeValues[field];
-        return link || (entered === undefined && raw(elements, part, field) === 0) ? EMPTY : null;
+        return link || (entered === undefined && electricalPartValue(elements, part, field) === 0) ? EMPTY : null;
       }
       const va = measureIn(load, "VA");
       return field === "load_kva" ? numbered(kva(va), measureIn(load, "kVA")) : numbered(n0(va), va);
@@ -740,9 +744,11 @@ function ftypeField(elements: Elements, r: FeederTypeRow, field: string): FieldV
     case "name":
       return { text: r.mark };
     case "description":
+    case "remarks":
       return { text: r.description ?? "" };
     case "conductors":
     case "conductors_bracketed": {
+      if (r.conflictingConductors) return { text: "Check feeder conductors" };
       if (!r.conductors) return EMPTY;
       const poles = feederRowPoles(elements, r);
       return { text: poles === null ? "Check feeder poles" : scheduleConductorText(r.conductors, poles, Boolean(r.conductors.neutralSize), field === "conductors_bracketed") };

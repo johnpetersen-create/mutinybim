@@ -100,6 +100,8 @@ export interface ServiceDef {
   readonly sourceRoles?: readonly string[];
   /** Optional root direction for a directed network between peers. Explicit roles, couplings and inline paths take precedence. */
   readonly sourceDirection?: "in" | "out";
+  /** Equipment with this service can serve thermal zones. */
+  readonly thermalSide?: boolean;
   /**
    * The adapter's method id (`hunter`, `dfu`, `gas_longest_length`; later
    * `hazen_williams`). Open string; the adapter interprets it. The flow unit is
