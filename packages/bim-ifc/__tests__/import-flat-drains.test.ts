@@ -183,6 +183,16 @@ describe("a drain flatter than its system asks for", () => {
     expect(flatNotes(r.plan)).toEqual(["3 drains are level or flatter than their systems ask for. The ones that come in keep the file's slope, and no edit can make one flatter than it came in. Check that the file means them"]);
   });
 
+  it("isn't what a pumped one is: that needs no slope, so it comes in pumped, with no mark", () => {
+    const r = land(textOf((d) => {
+      d.t.pset("MutinyBIM_Run", [d.pipe("Pumped", [0, 0, 2_000], [3_000, 0, 2_000]).id], { pumped: true });
+      d.pipe("Flat", [0, 5_000, 2_000], [3_000, 5_000, 2_000]);
+    }));
+    expect(["Pumped", "Flat"].map((name) => [r.run(name)?.values?.["flow.pumped"], r.run(name)?.provenance?.ifcSlopeAtImport])).toEqual([[true, undefined], [undefined, 0]]);
+    expect(flatNotes(r.plan)).toEqual([expect.stringMatching(/^1 drain is level/)]);
+    expect(validateModel(r.model)).toEqual([]);
+  });
+
   it("is marked and counted only when it is too flat", () => {
     const steep = land(textOf((d) => d.pipe("Steep", [0, 0, 2_000], [3_000, 0, 1_900])));
     expect(steep.run("Steep")!.provenance).not.toHaveProperty("ifcSlopeAtImport");
