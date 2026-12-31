@@ -16,11 +16,13 @@ import {
   viewCamera3d,
   type CameraPath,
   type Command,
+  type CropBox3d,
   type Flythrough,
   type FlythroughPresentationTheme,
   type ModelState,
   type View3dCamera,
   type ViewElement,
+  type VisualStyle,
 } from '@permitzip/bim-kernel'
 import type { ModelViewer3D } from '@permitzip/bim-viewer-3d'
 import {
@@ -93,6 +95,7 @@ export function useRenderExportController(
   RenderExportDialogProps,
   | 'canSaveRender'
   | 'canEditStoryboards'
+  | 'currentRevision'
   | 'availableRooms'
   | 'savedViews'
   | 'cameraPaths'
@@ -131,6 +134,10 @@ export function useRenderExportController(
   const [customPaths, setCustomPaths] = useState<readonly CameraPath[]>([])
   const [previewingFlythrough, setPreviewingFlythrough] = useState(false)
   const previewRafRef = useRef<number | null>(null)
+  const previewRestoreRef = useRef<{
+    readonly visualStyle?: VisualStyle
+    readonly cropBox?: { readonly box: CropBox3d | null; readonly crop: boolean; readonly show: boolean }
+  } | null>(null)
   const [exportingFlythrough, setExportingFlythrough] = useState(false)
   const [flythroughProgress, setFlythroughProgress] = useState<RenderFlythroughProgressInfo | null>(null)
   const [flythroughStatus, setFlythroughStatus] = useState<string | null>(null)
@@ -199,6 +206,10 @@ export function useRenderExportController(
             ...(s.label !== undefined ? { label: s.label } : {}),
             ...(s.caption !== undefined ? { caption: s.caption } : {}),
             ...(s.holdSec !== undefined ? { holdSec: s.holdSec } : {}),
+            ...(s.visualStyle !== undefined ? { visualStyle: s.visualStyle } : {}),
+            ...(s.finishReveal !== undefined ? { finishReveal: s.finishReveal } : {}),
+            ...(s.cropBox3d !== undefined ? { hasCropBox: true } : {}),
+            ...(s.stateBadge !== undefined ? { stateBadge: s.stateBadge } : {}),
           })),
           titleCards: f.titleCards ?? [],
           ...(f.soundtrack ? { soundtrack: f.soundtrack } : {}),
@@ -271,23 +282,37 @@ export function useRenderExportController(
     [savedFlythroughs],
   )
 
+  const restorePreviewViewerState = useCallback(() => {
+    const saved = previewRestoreRef.current
+    previewRestoreRef.current = null
+    if (!saved || !viewer) return
+    if (saved.visualStyle !== undefined) {
+      viewer.setVisualStyle(saved.visualStyle)
+    }
+    if (saved.cropBox !== undefined) {
+      viewer.setCropBox(saved.cropBox.box, { crop: saved.cropBox.crop, show: saved.cropBox.show })
+    }
+  }, [viewer])
+
   const onStopPreviewFlythrough = useCallback(() => {
     if (previewRafRef.current !== null) {
       cancelAnimationFrame(previewRafRef.current)
       previewRafRef.current = null
     }
+    restorePreviewViewerState()
     setPreviewingFlythrough(false)
     setPreviewFrame(null)
     setLivePreviewOverlay(null)
-  }, [])
+  }, [restorePreviewViewerState])
 
   useEffect(() => {
     return () => {
       stillAbortRef.current?.abort()
       flythroughAbortRef.current?.abort()
       if (previewRafRef.current !== null) cancelAnimationFrame(previewRafRef.current)
+      restorePreviewViewerState()
     }
-  }, [])
+  }, [restorePreviewViewerState])
 
   const onCancelStill = useCallback(() => {
     stillAbortRef.current?.abort()
@@ -370,6 +395,8 @@ export function useRenderExportController(
       const generated = buildPresentationTemplateStoryboard(model, {
         template: request.template,
         ...(request.roomId ? { roomId: request.roomId } : {}),
+        ...(request.cutMode ? { cutMode: request.cutMode } : {}),
+        ...(request.comparison ? { comparison: request.comparison } : {}),
         presentationTheme:
           request.themePreset === 'classic' ? null : { preset: request.themePreset },
       })
@@ -392,7 +419,15 @@ export function useRenderExportController(
         fovDeg: first.fovDeg,
         orthoHeightMm: Math.min(2_000_000, Math.max(1000, Math.round(cameraPoseHeightMm(first)))),
       }
-      const actionLabel = `Apply ${request.template === 'arrival' ? 'Arrival' : 'Plan to Room'} presentation template`
+      const templateLabel =
+        request.template === 'arrival'
+          ? 'Arrival'
+          : request.template === 'plan_to_room'
+            ? 'Plan to Room'
+            : request.template === 'drawing_to_building'
+              ? 'Drawing to Building'
+              : 'Design Alternatives'
+      const actionLabel = `Apply ${templateLabel} presentation template`
       const err = options.submitWithUndo(
         {
           type: 'batch_edits',
@@ -469,13 +504,34 @@ export function useRenderExportController(
         const reducedMotion = prefersReducedMotion()
         const sampler = createFlythroughSampler(storyboard, { reducedMotion })
         if (sampler.durationSec <= 0) return
+        const usesVisualStyle = storyboard.shots.some((s) => s.visualStyle !== undefined || s.finishReveal !== undefined)
+        const usesCropBox = storyboard.shots.some((s) => s.cropBox3d !== undefined)
+        if (usesVisualStyle || usesCropBox) {
+          previewRestoreRef.current = {
+            ...(usesVisualStyle ? { visualStyle: viewer.getVisualStyle() } : {}),
+            ...(usesCropBox ? { cropBox: viewer.getCropBoxState() } : {}),
+          }
+        }
         setPreviewingFlythrough(true)
         const startMs = performance.now()
         let shownKey = ''
+        let lastStyle: VisualStyle | undefined
+        let lastCropSignature = ''
         const step = () => {
           const elapsedSec = Math.min(sampler.durationSec, (performance.now() - startMs) / 1000)
           const frame = sampler.sample(elapsedSec)
           void viewer.previewCameraPose(frame.pose)
+          if (usesVisualStyle && frame.visualStyle && frame.visualStyle !== lastStyle) {
+            lastStyle = frame.visualStyle
+            viewer.setVisualStyle(frame.visualStyle)
+          }
+          if (usesCropBox) {
+            const cropSignature = frame.cropBox3d ? JSON.stringify(frame.cropBox3d) : 'none'
+            if (cropSignature !== lastCropSignature) {
+              lastCropSignature = cropSignature
+              viewer.setCropBox(frame.cropBox3d ?? null, { crop: Boolean(frame.cropBox3d), show: false })
+            }
+          }
           setLivePreviewOverlay({
             frame,
             ...(storyboard.presentationTheme ? { theme: storyboard.presentationTheme } : {}),
@@ -486,6 +542,8 @@ export function useRenderExportController(
             : {
                 ...(shotLabel ? { shotLabel } : {}),
                 ...(frame.caption ? { caption: frame.caption.text } : {}),
+                ...(frame.finishReveal !== undefined ? { finishReveal: frame.finishReveal } : {}),
+                ...(frame.stateBadge ? { stateBadge: frame.stateBadge } : {}),
               }
           const key = JSON.stringify(next)
           if (key !== shownKey) {
@@ -615,6 +673,7 @@ export function useRenderExportController(
   return {
     canSaveRender: !!saveRender,
     canEditStoryboards,
+    currentRevision: model?.revision,
     availableRooms,
     savedViews,
     cameraPaths,

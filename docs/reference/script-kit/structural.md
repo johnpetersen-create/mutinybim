@@ -10,6 +10,8 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`structural.metalDeckChecks`](#structuralmetaldeckchecks): Each metal deck (or those named) against the values entered on it: its self-weight, superimposed dead and live load against the allowable load, and its greatest span between supports against the maximum span.
 - [`structural.rcBeamCheck`](#structuralrcbeamcheck): Check a reinforced concrete rectangular or flanged (T-beam) section per ACI 318-19 (`struct.rc_beam`): Whitney stress block (auto-detecting rectangular vs true T-beam flange+web split), optional compression steel by exact strain compatibility, Table 22.2.2.4.3 β1, Table 21.2.2 φ_flexure, §9.3.3.1 minimum net tensile strain (εt >= εty + 0.003), §9.6.1.2 As,min with §9.6.1.3 4/3 relief, one-way shear Table 22.5.5.1 Vc (with λs size effect when Av < Av,min and √f'c capped at 100 psi), Vs, §22.5.1.2 Vs,max, and Table 9.7.6.2.2 stirrup spacing smax.
 - [`structural.rcBeamBlock`](#structuralrcbeamblock): Build a live `struct.rc_beam` ACI 318-19 RC beam calculation sheet block (`{ template, options }`) ready for `documents.placeCalcBlock`.
+- [`structural.ndsTimberColumnCheck`](#structuralndstimbercolumncheck): Check a sawn lumber, glulam, or structural composite lumber (SCL) timber column per AWC NDS-2024 §3.7 (slenderness le/d <= 50, column stability factor CP Eq. 3.7-1) and §3.9.2 (combined axial compression + biaxial bending interaction Eq. 3.9-3) for ASD (CD) or LRFD (Appendix N KF, phi, lambda).
+- [`structural.ndsTimberColumnBlock`](#structuralndstimbercolumnblock): Build a live `struct.nds_timber_column` AWC NDS-2024 timber column calculation sheet block (`{ template, title, options }`) ready for `documents.placeCalcBlock`.
 - [`structural.loadCriteria`](#structuralloadcriteria): Read the Structural pack's saved Project gravity criteria by stable model level ID.
 - [`structural.serviceability`](#structuralserviceability): Evaluate structural beam serviceability deflections against the host's shared firm/project policy context (`struct.deflection_limits` lookup table, `design_limit` records, confirmed `code_of_record.structural`, and explicit member criteria such as `struct.serviceability.member_application` and `struct.serviceability.creep_factor`).
 - [`structural.sheetSet`](#structuralsheetset): Lay out the structural drawing set in its reading order: general notes (S-001), a structure-only 3D view, plans (foundation S-100, next level S-110, up past the roof), frame elevations (S-201), foundation and concrete details (S-3xx), CMU then cold-formed steel (S-4xx), steel columns and base plates, connections, then framing sections from the lowest level up (S-5xx) and wood (S-601).
@@ -329,6 +331,83 @@ export default defineScript({
     });
     const sheet = documents.sheet(ctx, { number: "S-710", name: "RC BEAM CALCULATION" });
     documents.placeCalcBlock(ctx, sheet, block.template, { x: units.mm(30), y: units.mm(30) }, { title: "RC BEAM B-101 (ACI 318-19)", options: block.options });
+  },
+});
+```
+
+</details>
+
+## structural.ndsTimberColumnCheck
+
+Check a sawn lumber, glulam, or structural composite lumber (SCL) timber column per AWC NDS-2024 §3.7 (slenderness le/d <= 50, column stability factor CP Eq. 3.7-1) and §3.9.2 (combined axial compression + biaxial bending interaction Eq. 3.9-3) for ASD (CD) or LRFD (Appendix N KF, phi, lambda). Supports built-in NDS species/grade presets (`df_larch_no1`, `sp_no2`, `glulam_24f_v4_df`, `psl_2_0e`, etc.) and explicit custom reference values (`Fc_psi`, `Fb_psi`, `E_min_psi`, `Fv_psi`). Read-only.
+
+```ts
+ndsTimberColumnCheck(ctx: ScriptContext, spec: NdsTimberColumnCheckSpec): NdsTimberColumnCheckResult
+```
+
+Topics: structural, timber column, wood column, glulam column, sawn lumber column, column buckling, column stability, CP, NDS, NDS 2024, NDS-2024, Eq. 3.7-1, Eq. 3.9-3, combined axial and bending, biaxial bending, slenderness, beam-column, struct.nds_timber_column
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, structural } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    const res = structural.ndsTimberColumnCheck(ctx, {
+      mark: "GLC-2",
+      design_basis: "ASD",
+      preset: "glulam_24f_v4_df",
+      b_in: 6.75,
+      d_in: 12,
+      lx_ft: 16,
+      ly_ft: 8,
+      P_kips: 45,
+      Mx_kip_ft: 12,
+      CD: 1.6,
+    });
+    ctx.report("Timber column", { status: res.status, cp: res.detail.factors.CP, combinedDcr: res.detail.combinedDcr });
+  },
+});
+```
+
+</details>
+
+## structural.ndsTimberColumnBlock
+
+Build a live `struct.nds_timber_column` AWC NDS-2024 timber column calculation sheet block (`{ template, title, options }`) ready for `documents.placeCalcBlock`. Validates section dimensions, unbraced lengths, preset or custom reference values, ASD/LRFD adjustment factors, and axial/bending demands upfront.
+
+```ts
+ndsTimberColumnBlock(spec: NdsTimberColumnBlockSpec): NdsTimberColumnBlockResult
+```
+
+Topics: structural, timber column, wood column, glulam column, NDS-2024, column buckling, calc block, live block, sheet, placeCalcBlock, struct.nds_timber_column
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, documents, structural, units } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    const block = structural.ndsTimberColumnBlock({
+      mark: "GLC-2",
+      design_basis: "ASD",
+      preset: "glulam_24f_v4_df",
+      b_in: 6.75,
+      d_in: 12,
+      lx_ft: 16,
+      ly_ft: 8,
+      P_kips: 45,
+      Mx_kip_ft: 12,
+      CD: 1.6,
+    });
+    const sheet = documents.sheet(ctx, { number: "S-795", name: "NDS-2024 TIMBER COLUMN CHECK" });
+    documents.placeCalcBlock(ctx, sheet, block.template, { x: units.mm(25), y: units.mm(20) }, { title: block.title, options: block.options });
   },
 });
 ```

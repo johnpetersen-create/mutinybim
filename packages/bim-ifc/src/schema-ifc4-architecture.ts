@@ -1,7 +1,8 @@
-import { angleBetween, connectorAccepts, cutWallReason, dist3, linksOf, partModelReady, portInfo, resolveConnectors, sameSize, wallCutsOf, type BimElement, type PartInstance, type PartTypeElement, type PortRef, type RunSize, distance, openingPosition, openingSillMm, wallLength, type ModelState } from "@permitzip/bim-kernel";
+import { angleBetween, connectorAccepts, constructionStages, cutWallReason, dist3, linksOf, partModelReady, portInfo, resolveConnectors, sameSize, wallCutsOf, type BimElement, type PartInstance, type PartTypeElement, type PortRef, type RunSize, distance, openingPosition, openingSillMm, wallLength, type ModelState } from "@permitzip/bim-kernel";
 import { IFC_LABEL_MAX } from "./labels";
 import { partEntity } from "./part-entities";
 import type { StepEntity, StepGraph, StepHeader, StepValue } from "./step";
+import { baselineWindow, completionRatio, plannedWindow, validStageSegments } from "./work-schedule";
 
 export const IFC4_ARCHITECTURE_SCHEMA = "IFC4" as const;
 
@@ -40,13 +41,20 @@ const IFC4_ARITY: Readonly<Record<string, number>> = {
   IFCRELDEFINESBYPROPERTIES: 6, IFCRELDEFINESBYTYPE: 6, IFCRELFILLSELEMENT: 6, IFCRELNESTS: 6, IFCRELVOIDSELEMENT: 6,
   IFCSIUNIT: 4, IFCSHAPEREPRESENTATION: 4, IFCSITE: 14, IFCTRIANGULATEDFACESET: 5, IFCUNITASSIGNMENT: 1,
   IFCWALL: 9, IFCWALLTYPE: 10, IFCWINDOW: 13,
+  // 4D construction work schedules (#2306, later step 4): exact IFC4 ADD2 TC1 attribute counts.
+  IFCLAGTIME: 5, IFCRELASSIGNSTOCONTROL: 7, IFCRELASSIGNSTOPROCESS: 8, IFCRELDECLARES: 6,
+  IFCRELSEQUENCE: 9, IFCTASK: 13, IFCTASKTIME: 20, IFCWORKSCHEDULE: 14,
 };
 
 // Selected subset of the target enumerations, not the 4.3 writer's enums.
 const DOOR_OPERATIONS = new Set(["SINGLE_SWING_LEFT", "SINGLE_SWING_RIGHT", "DOUBLE_DOOR_SINGLE_SWING", "DOUBLE_SWING_LEFT", "DOUBLE_SWING_RIGHT", "DOUBLE_DOOR_DOUBLE_SWING",
   "SLIDING_TO_LEFT", "SLIDING_TO_RIGHT", "DOUBLE_DOOR_SLIDING", "FOLDING_TO_LEFT", "FOLDING_TO_RIGHT", "DOUBLE_DOOR_FOLDING", "REVOLVING", "ROLLINGUP", "SWING_FIXED_LEFT", "SWING_FIXED_RIGHT", "NOTDEFINED"]);
 const WINDOW_PARTITIONS = new Set(["SINGLE_PANEL", "DOUBLE_PANEL_VERTICAL", "DOUBLE_PANEL_HORIZONTAL", "TRIPLE_PANEL_VERTICAL", "TRIPLE_PANEL_BOTTOM", "TRIPLE_PANEL_TOP", "TRIPLE_PANEL_LEFT", "TRIPLE_PANEL_RIGHT", "TRIPLE_PANEL_HORIZONTAL", "NOTDEFINED"]);
-const DATA_TYPES = new Set(["IFCBOOLEAN", "IFCLABEL", "IFCREAL", "IFCLENGTHMEASURE", "IFCNONNEGATIVELENGTHMEASURE", "IFCPOSITIVELENGTHMEASURE", "IFCRATIOMEASURE"]);
+const WORK_SCHEDULE_TYPES = new Set(["ACTUAL", "BASELINE", "PLANNED", "USERDEFINED", "NOTDEFINED"]);
+const TASK_TYPES = new Set(["ATTENDANCE", "CONSTRUCTION", "DEMOLITION", "DISMANTLE", "DISPOSAL", "INSTALLATION", "LOGISTIC", "MAINTENANCE", "MOVE", "OPERATION", "REMOVAL", "RENOVATION", "USERDEFINED", "NOTDEFINED"]);
+const TASK_DURATION_TYPES = new Set(["ELAPSEDTIME", "WORKTIME", "NOTDEFINED"]);
+const SEQUENCE_TYPES = new Set(["START_START", "START_FINISH", "FINISH_START", "FINISH_FINISH", "USERDEFINED", "NOTDEFINED"]);
+const DATA_TYPES = new Set(["IFCBOOLEAN", "IFCDURATION", "IFCLABEL", "IFCREAL", "IFCLENGTHMEASURE", "IFCNONNEGATIVELENGTHMEASURE", "IFCPOSITIVELENGTHMEASURE", "IFCRATIOMEASURE"]);
 const NON_PRODUCT = new Set(["determination", "organization", "sheet", "sheet_set", "view", "viewport", "drawing_item", "view_template", "ifc_import"]);
 const COMMON_FIELDS = ["architecture.is_external", "mark"];
 const OPENING_FIELDS = ["opening.sill_mm"];
@@ -270,7 +278,7 @@ function checkLabel(field: string, value: string | undefined): void {
   if (value !== undefined && value.length > IFC_LABEL_MAX) reject(`${field} exceeds the IFC label limit of ${IFC_LABEL_MAX} characters.`);
 }
 
-export function assertIfc4ArchitectureSource(model: ModelState, projectName: string, number: string | undefined, buildingName: string): void {
+export function assertIfc4ArchitectureSource(model: ModelState, projectName: string, number: string | undefined, buildingName: string, include4d = false): void {
   checkLabel("Project name", projectName);
   checkLabel("Project number", number);
   checkLabel("Building name", buildingName);
@@ -310,6 +318,23 @@ export function assertIfc4ArchitectureSource(model: ModelState, projectName: str
       continue;
     }
     if (el.kind === "level" || NON_PRODUCT.has(el.kind)) continue;
+    if (el.kind === "construction_stage") {
+      if (!include4d) {
+        reject(
+          `${el.id} (construction_stage) is left out unless include4d is enabled.`,
+          "Pass include4d: true to write construction stages as IFC4 work schedules, or use IFC4X3_ADD2 for a full model.",
+        );
+      }
+      const name = typeof el.stage.name === "string" ? el.stage.name : el.id;
+      checkLabel(`${el.id} stage name`, name);
+      checkLabel(`${el.id} stage id`, el.id);
+      if (baselineWindow(el) !== null) checkLabel("Baseline schedule name", `${projectName} (Baseline)`);
+      for (const seg of validStageSegments(el)) {
+        checkLabel(`${el.id} segment ${seg.index} label`, seg.label);
+        checkLabel(`${el.id} segment ${seg.index} id`, `${el.id}.${seg.index}`);
+      }
+      continue;
+    }
     if (el.kind === "service_catalog" && el.entry.type === "connection_type") continue;
     if (el.kind === "part_type") {
       if (!usedTypes.has(el.id)) reject(`${el.id} is an equipment type nothing in the model uses, so it would be lost from the file.`);
@@ -416,7 +441,7 @@ export function assertIfc4ArchitectureSource(model: ModelState, projectName: str
 }
 
 /** Validate the graph before the IFC4 serializer can see it. This is a writer profile, not an external schema validator. */
-export function assertIfc4ArchitectureGraph(model: ModelState, graph: StepGraph, warnings: readonly string[], nativeIds: Readonly<Record<string, string>>, header: StepHeader): void {
+export function assertIfc4ArchitectureGraph(model: ModelState, graph: StepGraph, warnings: readonly string[], nativeIds: Readonly<Record<string, string>>, header: StepHeader, include4d = false): void {
   if (warnings.length) reject(warnings[0] ?? "The writer reported a lost record.");
   if (graph.missingReferences().length) reject("The graph has dangling references.");
   const counts = new Map<string, number>();
@@ -513,6 +538,34 @@ export function assertIfc4ArchitectureGraph(model: ModelState, graph: StepGraph,
       if (grouped.has(group)) reject("A system has more than one exported membership record.");
       grouped.set(group, readList(attrs[4]).map((val) => readRef(val) ?? 0));
     }
+    if (type === "IFCWORKSCHEDULE") requireEnum(attrs[13], WORK_SCHEDULE_TYPES, type);
+    if (type === "IFCTASK") requireEnum(attrs[12], TASK_TYPES, type);
+    if (type === "IFCTASKTIME") requireEnum(attrs[3], TASK_DURATION_TYPES, type);
+    if (type === "IFCLAGTIME") requireEnum(attrs[4], TASK_DURATION_TYPES, type, false);
+    if (type === "IFCRELSEQUENCE") {
+      requireEnum(attrs[7], SEQUENCE_TYPES, type);
+      if (deref(attrs[4])?.type !== "IFCTASK" || deref(attrs[5])?.type !== "IFCTASK") {
+        reject("IFCRELSEQUENCE must relate two IFCTASK records.");
+      }
+      if (attrs[6] !== null && deref(attrs[6])?.type !== "IFCLAGTIME") {
+        reject("IFCRELSEQUENCE time lag must reference an IFCLAGTIME.");
+      }
+    }
+    if (type === "IFCRELDECLARES") {
+      if (deref(attrs[4])?.type !== "IFCPROJECT" || readList(attrs[5]).some((v) => deref(v)?.type !== "IFCWORKSCHEDULE")) {
+        reject("IFCRELDECLARES must declare IFCWORKSCHEDULE records under IFCPROJECT.");
+      }
+    }
+    if (type === "IFCRELASSIGNSTOCONTROL") {
+      if (deref(attrs[6])?.type !== "IFCWORKSCHEDULE" || readList(attrs[4]).some((v) => deref(v)?.type !== "IFCTASK")) {
+        reject("IFCRELASSIGNSTOCONTROL must assign IFCTASK records to an IFCWORKSCHEDULE.");
+      }
+    }
+    if (type === "IFCRELASSIGNSTOPROCESS") {
+      if (deref(attrs[6])?.type !== "IFCTASK" || readList(attrs[4]).some((v) => !deref(v))) {
+        reject("IFCRELASSIGNSTOPROCESS must assign exported products to an IFCTASK.");
+      }
+    }
   });
   const selected = Object.values(model.elements);
   const expected = new Map<string, number>();
@@ -547,7 +600,26 @@ export function assertIfc4ArchitectureGraph(model: ModelState, graph: StepGraph,
     total(`${entity}TYPE`, new Set(placed.map((el) => el.typeId)).size);
   }
   total("IFCDISTRIBUTIONPORT", routes.length * 2 + equipment.reduce((sum, el) => sum + typeOf(el).connectors.length, 0));
-  total("IFCRELNESTS", routes.length + equipment.length);
+  const stages = include4d ? constructionStages(model.elements) : [];
+  const nestedSegmentCounts = stages.map((s) => validStageSegments(s).length);
+  const nestedTaskCount = nestedSegmentCounts.reduce((sum, n) => sum + n, 0);
+  const taskNestRelCount = nestedSegmentCounts.filter((n) => n > 0).length;
+  const baselineTaskCount = stages.filter((s) => baselineWindow(s) !== null).length;
+  const scheduleCount = stages.length === 0 ? 0 : baselineTaskCount > 0 ? 2 : 1;
+  const taskTimeCount = stages.filter((s) => "start" in plannedWindow(s) || completionRatio(s) !== null).length + nestedTaskCount + baselineTaskCount;
+  total("IFCWORKSCHEDULE", scheduleCount);
+  total("IFCRELDECLARES", scheduleCount);
+  total("IFCRELASSIGNSTOCONTROL", scheduleCount);
+  total("IFCTASK", stages.length + nestedTaskCount + baselineTaskCount);
+  total("IFCTASKTIME", taskTimeCount);
+  if (!include4d) {
+    total("IFCLAGTIME", 0);
+    total("IFCRELASSIGNSTOPROCESS", 0);
+    total("IFCRELSEQUENCE", 0);
+  } else if ((counts.get("IFCLAGTIME") ?? 0) !== (counts.get("IFCRELSEQUENCE") ?? 0)) {
+    reject(`Expected IFCLAGTIME count (${counts.get("IFCLAGTIME") ?? 0}) to match IFCRELSEQUENCE count (${counts.get("IFCRELSEQUENCE") ?? 0}).`);
+  }
+  total("IFCRELNESTS", routes.length + equipment.length + taskNestRelCount);
   total("IFCRELCONNECTSPORTS", [...routes, ...equipment].reduce((sum, el) => sum + linksOf(el).length, 0) / 2);
   for (const [type, n] of expected) if ((counts.get(type) ?? 0) !== n) reject(`Expected ${n} ${type} records, found ${counts.get(type) ?? 0}.`);
   const nativeMembers = new Map<string, Set<number>>();
@@ -583,7 +655,9 @@ export function assertIfc4ArchitectureGraph(model: ModelState, graph: StepGraph,
     }
   }
   for (const el of selected) {
-    if ((["wall", "opening", "level"].includes(el.kind) || isIfc4Terrain(el.kind)) && !Object.hasOwn(nativeIds, el.id)) reject(`${el.id} is missing from the exported IFC identity map.`);
+    if ((["wall", "opening", "level"].includes(el.kind) || isIfc4Terrain(el.kind) || (include4d && el.kind === "construction_stage")) && !Object.hasOwn(nativeIds, el.id)) {
+      reject(`${el.id} is missing from the exported IFC identity map.`);
+    }
     if (isIfc4Terrain(el.kind)) {
       const handle = products.get(nativeIds[el.id] ?? "") ?? 0;
       const entity = byHandle.get(handle);

@@ -157,6 +157,44 @@ it("compares two saved versions with schedule.stageChanges and filters with only
   expect(await models.head(MODEL)).toEqual(before);
 }, 120_000);
 
+it("feeds saved stage history into installed-status progress via schedule.progressVsBaseline without mutating the model", async () => {
+  const before = await models.head(MODEL);
+  const source = `import { defineScript, schedule } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { all: true, stageAt: { ids: ["w-1", "w-2", "w-3", "w-4"], at: ["Stage plan A"] } },
+  parameters: {},
+  run(ctx) {
+    const baseline = schedule.stageAt(ctx, { at: "Stage plan A" });
+    ctx.report("pv", schedule.progressVsBaseline(ctx, { on: "2027-03-01", baseline }));
+  },
+});
+`;
+  const { run, report } = await reportOf(source);
+  expect(run.ok).toBe(true);
+  const pv = report["pv"] as {
+    baseline: { versionId: string; name: string } | null;
+    stageHistory: {
+      totals: { assessed: number; changed: number; unchanged: number; reassignedOut: number; reassignedIn: number; newlyStaged: number; deferredIncomplete: number };
+      stages: { stageId: string; deferredIncompleteCount: number; reassignedOut: { elementId: string; deferredIncomplete: boolean }[] }[];
+    };
+  };
+  expect(pv.baseline).toMatchObject({ versionId: saved.early, name: "Stage plan A" });
+  expect(pv.stageHistory.totals).toMatchObject({
+    assessed: 4,
+    changed: 3,
+    unchanged: 1,
+    reassignedOut: 1,
+    reassignedIn: 1,
+    newlyStaged: 1,
+    deferredIncomplete: 1,
+  });
+  const shell = pv.stageHistory.stages.find((s) => s.stageId === "shell");
+  expect(shell?.deferredIncompleteCount).toBe(1);
+  expect(shell?.reassignedOut[0]).toMatchObject({ elementId: "w-1", deferredIncomplete: true });
+  expect(await models.head(MODEL)).toEqual(before);
+}, 120_000);
+
 it("refuses an undeclared revision or id, an unknown version and an empty ids list in words", async () => {
   const undeclaredAt = await reportOf(script({ ids: ["w-1"], at: ["Stage plan A"] }, `schedule.stageAt(ctx, { at: "Stage plan B" });`));
   expect(JSON.stringify(undeclaredAt.run)).toContain("this script reads");

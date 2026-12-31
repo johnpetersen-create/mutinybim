@@ -325,7 +325,7 @@ function partitionPrimitives(
     }
   }
 
-  const merged = unionBoxes(diffBoxes);
+  const merged = unionSheetPaperRects(diffBoxes);
   return {
     unchanged,
     removed,
@@ -709,7 +709,7 @@ function diffTextBlocks(
     overlayBlocks,
     beforeBlocksColored: beforeColored,
     afterBlocksColored: afterColored,
-    box: unionBoxes(boxes),
+    box: unionSheetPaperRects(boxes),
   };
 }
 
@@ -752,7 +752,7 @@ export function buildSheetDiffScenes(beforeModel: ModelState, afterModel: ModelS
 
   const halftone = unchanged.map(asHalftonePrimitive);
   const { beforePrims, afterPrims, overlayPrims } = buildDiffPrimitiveLayers(removed, added);
-  const mergedBox = unionBoxes([primBox, tbDiff.box].filter((b): b is SheetPaperRect => b !== null));
+  const mergedBox = unionSheetPaperRects([primBox, tbDiff.box].filter((b): b is SheetPaperRect => b !== null));
   const totalChanged = removed.length + added.length + tbDiff.changedCount;
 
   return {
@@ -785,12 +785,19 @@ function corners3d(box: { min: { x: number; y: number; z: number }; max: { x: nu
   return out;
 }
 
-function unionBoxes(boxes: readonly SheetPaperRect[]): SheetPaperRect | null {
+/** Enclosing rectangle in paper coordinates, or null for an empty selection. */
+export function unionSheetPaperRects(boxes: readonly SheetPaperRect[]): SheetPaperRect | null {
   if (boxes.length === 0) return null;
-  return {
-    min: { x: Math.min(...boxes.map((b) => b.min.x)), y: Math.min(...boxes.map((b) => b.min.y)) },
-    max: { x: Math.max(...boxes.map((b) => b.max.x)), y: Math.max(...boxes.map((b) => b.max.y)) },
-  };
+  // One by one: a dense sheet has more boxes than a single call takes as arguments.
+  const min = { x: Infinity, y: Infinity };
+  const max = { x: -Infinity, y: -Infinity };
+  for (const box of boxes) {
+    min.x = Math.min(min.x, box.min.x);
+    min.y = Math.min(min.y, box.min.y);
+    max.x = Math.max(max.x, box.max.x);
+    max.y = Math.max(max.y, box.max.y);
+  }
+  return { min, max };
 }
 
 function drawnItemBox(item: DrawingItem, toPaper: (p: Vec2) => Vec2, units: UnitSystem, alignColumnMm?: number): SheetPaperRect | null {
@@ -806,7 +813,7 @@ function drawnItemBox(item: DrawingItem, toPaper: (p: Vec2) => Vec2, units: Unit
       };
     }
   }
-  return detailItemBounds(item, toPaper, units) ?? unionBoxes(item.points.map((p) => toPaper(p)).map((p) => ({ min: p, max: p })));
+  return detailItemBounds(item, toPaper, units) ?? unionSheetPaperRects(item.points.map((p) => toPaper(p)).map((p) => ({ min: p, max: p })));
 }
 
 function primitiveBounds(p: Primitive): SheetPaperRect | null {
@@ -822,7 +829,7 @@ function primitiveBounds(p: Primitive): SheetPaperRect | null {
       return { min: { x: p.at.x - p.r, y: p.at.y - p.r }, max: { x: p.at.x + p.r, y: p.at.y + p.r } };
     case "fill":
     case "stroke":
-      return unionBoxes(p.points.map((pt) => ({ min: pt, max: pt })));
+      return unionSheetPaperRects(p.points.map((pt) => ({ min: pt, max: pt })));
     case "text": {
       const approxW = Math.max(p.size, p.text.length * p.size * 0.58);
       const x0 = p.anchor === "middle" ? p.at.x - approxW / 2 : p.anchor === "end" ? p.at.x - approxW : p.at.x;
@@ -886,7 +893,7 @@ function diffPrimitiveLists(
     }
   }
   if (changedCount === 0) return { changed: false, box: null, changedCount: 0 };
-  const merged = unionBoxes(diffBoxes);
+  const merged = unionSheetPaperRects(diffBoxes);
   return {
     changed: true,
     changedCount,
@@ -1046,7 +1053,7 @@ function projectElementOntoViewport(
     const d = mapping.toDrawing(c);
     return modelToPaper(frame, { x: d.u, y: d.v });
   });
-  const box = unionBoxes(pts.map((p) => ({ min: p, max: p })));
+  const box = unionSheetPaperRects(pts.map((p) => ({ min: p, max: p })));
   if (!box) return null;
 
   const left = frame.center.x - frame.size.x / 2;
@@ -1401,7 +1408,7 @@ export function findImpactedSheets(
         const projAfter = afterProjection ? projectElementOntoViewport(afterProjection, frame, id) : null;
         const projBefore = beforeProjection ? projectElementOntoViewport(beforeProjection, frame, id) : null;
         const boxes = [projBefore, projAfter].filter((b): b is SheetPaperRect => b !== null);
-        const merged = unionBoxes(boxes);
+        const merged = unionSheetPaperRects(boxes);
         if (!merged) continue;
         recordHit(id);
         vpMatchedCount++;

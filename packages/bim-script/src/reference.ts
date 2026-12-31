@@ -3837,6 +3837,49 @@ export interface RcBeamResult {
 }
 export interface RcBeamCheckResult { readonly calc: "struct.rc_beam"; readonly status: RcBeamStatus; readonly detail: RcBeamResult; readonly calculation: RunResult }
 export interface RcBeamBlockResult { readonly template: "struct.rc_beam"; readonly options: Readonly<Record<string, string | number>> }
+export type NdsTimberColumnMemberType = "sawn_lumber" | "glulam" | "scl";
+export type NdsTimberColumnDesignBasis = "ASD" | "LRFD";
+export type NdsTimberColumnPresetId = "df_larch_no1" | "df_larch_no2" | "sp_no1" | "sp_no2" | "hf_no1" | "spf_no1" | "glulam_24f_v4_df" | "glulam_24f_v8_df" | "glulam_24f_v3_sp" | "psl_2_0e";
+export type NdsTimberColumnStatus = "PASS" | "FAIL";
+export type NdsTimberColumnGoverningAxis = "X-X" | "Y-Y" | "equal";
+export type NdsTimberColumnBearingAdvisory = "ok" | "exceeds_fc_perp" | "not_evaluated";
+export interface NdsTimberColumnCheckSpec {
+  readonly mark?: string; readonly design_basis?: NdsTimberColumnDesignBasis; readonly member_type?: NdsTimberColumnMemberType;
+  readonly preset?: NdsTimberColumnPresetId; readonly Fc_psi?: number; readonly Fb_psi?: number; readonly Fb2_psi?: number;
+  readonly E_min_psi?: number; readonly E_min_y_psi?: number; readonly Fv_psi?: number; readonly Fc_perp_psi?: number; readonly design_value_source?: string;
+  readonly b_in: number; readonly d_in: number; readonly lx_ft: number; readonly ly_ft?: number;
+  readonly kx?: number; readonly ky?: number; readonly lu_ft?: number; readonly compression_edge_braced?: boolean;
+  readonly P_kips: number; readonly Mx_kip_ft?: number; readonly My_kip_ft?: number; readonly ex_in?: number; readonly ey_in?: number;
+  readonly CD?: number; readonly lambda?: number; readonly wet_service?: boolean; readonly CM?: number;
+  readonly Ct?: number; readonly Ci?: number; readonly CF?: number; readonly CV?: number; readonly southern_pine?: boolean;
+}
+export interface NdsTimberColumnBlockSpec extends NdsTimberColumnCheckSpec { readonly title?: string }
+export interface NdsTimberColumnResult {
+  readonly status: NdsTimberColumnStatus; readonly failedChecks: readonly string[]; readonly mark: string | null;
+  readonly designBasis: NdsTimberColumnDesignBasis; readonly memberType: NdsTimberColumnMemberType; readonly preset: NdsTimberColumnPresetId | null;
+  readonly materialLabel: string; readonly designValueSource: string; readonly cFactor: number;
+  readonly bIn: number; readonly dIn: number; readonly areaIn2: number; readonly sxIn3: number; readonly syIn3: number; readonly ixIn4: number; readonly iyIn4: number;
+  readonly lxFt: number; readonly lyFt: number; readonly kx: number; readonly ky: number; readonly le1In: number; readonly le2In: number;
+  readonly slendernessX: number; readonly slendernessY: number; readonly maxSlenderness: number; readonly slendernessOk: boolean; readonly governingAxis: NdsTimberColumnGoverningAxis;
+  readonly fcRefPsi: number; readonly fbRefPsi: number | null; readonly fb2RefPsi: number | null; readonly eMinXRefPsi: number; readonly eMinYRefPsi: number; readonly fvRefPsi: number | null; readonly fcPerpRefPsi: number | null;
+  readonly factors: {
+    readonly CD: number | null; readonly lambda: number | null; readonly kfFc: number; readonly kfFb: number; readonly kfEmin: number;
+    readonly phiC: number; readonly phiB: number; readonly phiS: number; readonly cmFc: number; readonly cmFb: number; readonly cmEmin: number; readonly cmFcPerp: number;
+    readonly Ct: number; readonly CiStrength: number; readonly CiEmin: number; readonly CF: number; readonly CV: number; readonly CL: number; readonly CP: number;
+  };
+  readonly eMinXAdjustedPsi: number; readonly eMinYAdjustedPsi: number; readonly fcE1Psi: number; readonly fcE2Psi: number; readonly fcEGoverningPsi: number;
+  readonly fcStarPsi: number; readonly alphaC: number; readonly fcPrimePsi: number; readonly axialCapacityKips: number;
+  readonly pKips: number; readonly mxInputKipFt: number; readonly myInputKipFt: number; readonly exIn: number; readonly eyIn: number; readonly mxTotalKipFt: number; readonly myTotalKipFt: number;
+  readonly fcStressPsi: number; readonly fb1StressPsi: number; readonly fb2StressPsi: number;
+  readonly rb: number | null; readonly rbOk: boolean; readonly fbEPsi: number | null; readonly fb1StarPsi: number | null; readonly fb1PrimePsi: number | null; readonly fb2PrimePsi: number | null;
+  readonly axialUtilization: number; readonly axialOk: boolean; readonly bendingXUtilization: number; readonly bendingYUtilization: number;
+  readonly magnificationDenom1: number; readonly magnificationDenom2: number; readonly eulerBucklingOk: boolean;
+  readonly combinedDcr: number | null; readonly combinedOk: boolean; readonly governingUtilization: number | null;
+  readonly hasBending: boolean; readonly isBiaxial: boolean;
+  readonly fcPerpPrimePsi: number | null; readonly bearingPerpRatio: number | null; readonly bearingPerpAdvisory: NdsTimberColumnBearingAdvisory;
+}
+export interface NdsTimberColumnCheckResult { readonly calc: "struct.nds_timber_column"; readonly status: NdsTimberColumnStatus; readonly detail: NdsTimberColumnResult; readonly calculation: RunResult }
+export interface NdsTimberColumnBlockResult { readonly template: "struct.nds_timber_column"; readonly title: string; readonly options: Readonly<Record<string, string | number | boolean>> }
 export interface PadFootingFromModelSpec { readonly column: string; readonly footing?: string; readonly anchorAssembly?: string; readonly base: PadFootingAssemblyInputSpec; readonly mode?: "auto" | "check" }
 export interface PadFootingFromModelResult { readonly input: PadFootingAssemblyInputSpec; readonly read: readonly string[]; readonly notes: readonly string[] }
 export interface PadFootingApplySpec { readonly column: string; readonly footing?: string; readonly anchorAssembly?: string; readonly result: PadFootingAssemblyResult; readonly allowFootingResize?: boolean; readonly storeRecord?: boolean; readonly savedAt?: string; readonly mark?: string }
@@ -14117,7 +14160,7 @@ export interface ScriptExportRequest {
   readonly recordEvidenceIds?: readonly string[];
   /** IFC only. IFC4 requires the whole model or one level (scope: { level }) and a supported coordination profile. Defaults to IFC4X3_ADD2. */
   readonly schema?: "IFC4" | "IFC4X3_ADD2";
-  /** IFC only, the whole model in IFC4X3_ADD2: also write the construction stages as IFC work schedules (planned + baseline, dates, Completion, nested split segments, links and assigned elements). metadata.counts gains workSchedules, tasks, milestones, nestedTasks, baselineTasks, taskSequences and taskAssignments. */
+  /** IFC only (IFC4X3_ADD2 model/level/view/elements, or IFC4 model/level): also write the construction stages as IFC work schedules (planned + baseline, dates, Completion, nested split segments, links and exported assigned elements). metadata.counts gains workSchedules, tasks, milestones, nestedTasks, baselineTasks, taskSequences and taskAssignments. */
   readonly include4d?: boolean;
   readonly detail?: "fine" | "medium" | "coarse";
   readonly centerAtOrigin?: boolean;
@@ -14128,7 +14171,7 @@ export interface ScriptExportRequest {
   /** The points of a \`layout-points-csv\`, \`layout-points-dxf\`, \`layout-points-landxml\`, \`layout-points-geojson\`, or \`layout-points-gsi\` file, model millimetres. */
   readonly points?: readonly ScriptLayoutPoint[];
   readonly columns?: "northing_easting" | "easting_northing";
-  /** The zones of a \`site-zones-geojson\` file (civil.safetyZones). */
+  /** The zones of a \`site-zones-geojson\` or \`kml-zones\` file (civil.safetyZones). */
   readonly zones?: readonly ScriptSiteZone[];
   /** The questions a \`bcf\` file writes, by id. Absent: every question. */
   readonly questions?: readonly string[];
@@ -14401,7 +14444,7 @@ export interface ExportModelSpec {
   readonly recordEvidenceIds?: readonly string[];
   /** IFC only. IFC4 requires the whole model or one level (scope: { level }) and a supported coordination profile. Defaults to IFC4X3_ADD2. */
   readonly schema?: "IFC4" | "IFC4X3_ADD2";
-  /** IFC only, the whole model in IFC4X3_ADD2: also write the construction stages as IFC work schedules (planned + baseline, dates, Completion, nested split segments, links and assigned elements). metadata.counts gains workSchedules, tasks, milestones, nestedTasks, baselineTasks, taskSequences and taskAssignments. */
+  /** IFC only (IFC4X3_ADD2 model/level/view/elements, or IFC4 model/level): also write the construction stages as IFC work schedules (planned + baseline, dates, Completion, nested split segments, links and exported assigned elements). metadata.counts gains workSchedules, tasks, milestones, nestedTasks, baselineTasks, taskSequences and taskAssignments. */
   readonly include4d?: boolean;
   readonly version?: "AC1015" | "AC1018" | "AC1024" | "AC1032";
   readonly mode?: "3d" | "2d";
@@ -14411,7 +14454,7 @@ export interface ExportModelSpec {
   readonly points?: LayoutPointSet | readonly LayoutPointRow[];
   /** Format "layout-points-csv" only: "northing_easting" (default) or "easting_northing". */
   readonly columns?: "northing_easting" | "easting_northing";
-  /** Format "site-zones-geojson" only: the result of civil.safetyZones, a period of civil.safetyZoneSeries, or their items. */
+  /** Format "site-zones-geojson" or "kml-zones" only: the result of civil.safetyZones, a period of civil.safetyZoneSeries, or their items. */
   readonly zones?: SafetyZoneSet | SafetyZonePeriod | readonly ScriptSiteZone[];
   /** Format "bcf" only: the questions to write as BCF 3.0 topics, by id or number. Omitted: every question; an empty list is refused. */
   readonly questions?: readonly string[];
@@ -14474,7 +14517,7 @@ export interface ExportReportRead {
   readonly byEntity?: Readonly<Record<string, number>>;
   readonly coverage?: Readonly<Record<string, ExportClassCoverage>>;
 }
-/** \`documents.metricsPackage\` and format "metrics-json": built-in reads or registered add-on reads (such as \`"mech.design_value"\`). */
+/** \`documents.metricsPackage\` and format "metrics-json": built-in reads or registered add-on reads (such as \`"carbon.embodied"\`, \`"mech.measured_energy"\`, and \`"mech.design_value"\`). */
 export type MetricReadId = "quantity.total" | "elements.count" | "questions.count" | "analysis.value" | (string & {});
 /** One metric: an id unique in the set, the read it names and that read's options beside it. Unknown options are refused. */
 export interface MetricDefinition {
@@ -14493,7 +14536,7 @@ export interface MetricDefinition {
   readonly quantity?: string;
   readonly key?: string;
   readonly mode?: string;
-  /** Registered add-on reads (such as \`"mech.design_value"\`): provider-specific plain-data options. */
+  /** Registered add-on reads (such as \`"carbon.embodied"\`, \`"mech.measured_energy"\`, and \`"mech.design_value"\`): provider-specific plain-data options. */
   readonly options?: Readonly<Record<string, unknown>>;
 }
 /** A metric set: data the parties agree. 1 to 100 metrics. */
@@ -14535,6 +14578,47 @@ export interface MetricsPackageSpec {
   readonly revision?: number;
   readonly designValue?: DesignValueMetricsExportSpec;
   readonly sections?: readonly MetricsSectionRequest[];
+}
+export type AnonymisedRegion = "US-Northeast" | "US-Midwest" | "US-South" | "US-West" | "EU-North" | "EU-Central" | "EU-South" | "UK" | "CA" | "AU" | "APAC";
+export type AnonymisedBuildingType = "office" | "residential" | "multifamily" | "retail" | "warehouse" | "education" | "healthcare" | "civic" | "mixed_use" | "industrial" | "hospitality" | "other";
+export type AnonymisedBuildingTypeOutput = AnonymisedBuildingType | "unspecified";
+export type AnonymisedAreaBand = "<250_m2" | "250_to_1000_m2" | "1000_to_5000_m2" | "5000_to_15000_m2" | "15000_to_50000_m2" | ">=50000_m2";
+export type AnonymisedStoreyBand = "1" | "2_to_3" | "4_to_6" | "7_to_12" | "13_to_19" | ">=20";
+export type AnonymisedCountBand = "0" | "1_to_9" | "10_to_49" | "50_to_199" | "200_to_999" | "1000_to_4999" | ">=5000";
+export type AnonymisedEuiBand = "<50_kwh_m2_yr" | "50_to_100_kwh_m2_yr" | "100_to_150_kwh_m2_yr" | "150_to_250_kwh_m2_yr" | "250_to_400_kwh_m2_yr" | ">=400_kwh_m2_yr";
+export type AnonymisedReidentificationRisk = "low" | "refused";
+export interface AnonymisedFactsWithheldEntry { readonly field: string; readonly reason: string }
+export interface AnonymisedFindingsSummary { readonly error: AnonymisedCountBand; readonly warning: AnonymisedCountBand; readonly info: AnonymisedCountBand }
+/** \`documents.anonymisedFacts\` options: coarse macro-region tag (or null), allowlisted typology, optional site EUI (\`Measure\` or kWh/m2.yr number, or null), and optional banded findings severity summary. */
+export interface AnonymisedFactsOptions {
+  readonly region?: string | null;
+  readonly buildingType?: string;
+  readonly siteEui?: Measure | number | null;
+  readonly includeFindingsSummary?: boolean;
+}
+/** Strictly anonymised coarse-banded model facts emitted when \`reidentificationRisk === "low"\`. Contains zero geometry, coordinates, names, IDs, free text, prices, or exact figures. */
+export interface AnonymisedFactsPayload {
+  readonly schema: "mutinybim-anonymised-facts/1";
+  readonly buildingType: AnonymisedBuildingTypeOutput;
+  readonly region: AnonymisedRegion | null;
+  readonly grossAreaBand: AnonymisedAreaBand;
+  readonly areaByUseBands: Readonly<Record<string, AnonymisedAreaBand>>;
+  readonly storeyBand: AnonymisedStoreyBand;
+  readonly assemblyTypeCountBand: AnonymisedCountBand;
+  readonly assemblyCountsByCategory: Readonly<Record<string, AnonymisedCountBand>>;
+  readonly elementCountBandsByClass: Readonly<Record<string, AnonymisedCountBand>>;
+  readonly siteEuiBand: AnonymisedEuiBand | null;
+  readonly findingsSummary?: AnonymisedFindingsSummary;
+}
+/** \`documents.anonymisedFacts\` result: local-only preview with fail-closed re-identification refusal (\`facts: null\`, \`json: null\`, \`digest: null\` when refused) and complete \`withheld\` inventory. */
+export interface AnonymisedFactsReport {
+  readonly schema: "mutinybim-anonymised-facts/1";
+  readonly reidentificationRisk: AnonymisedReidentificationRisk;
+  readonly refusalReasons: readonly string[];
+  readonly facts: AnonymisedFactsPayload | null;
+  readonly json: string | null;
+  readonly digest: string | null;
+  readonly withheld: readonly AnonymisedFactsWithheldEntry[];
 }
 /** One per-metric delta between consecutive milestones in \`documents.metricsSeries\`. Never fills gaps or treats missing as zero. */
 export type MetricMilestoneDelta =
@@ -17108,6 +17192,162 @@ export interface CompressedAirLoopReport {
   }[];
   readonly warnings: readonly string[];
   readonly basis: readonly string[];
+}
+
+export type FirePipeSchedule = "sch40_steel" | "sch10_steel" | "cpvc" | "copper_l" | "copper_k" | "ductile_iron_cl52";
+export type FireHazardClass = "light" | "ordinary_1" | "ordinary_2" | "extra_1" | "extra_2" | "custom";
+export type FireSystemType = "wet" | "dry";
+export type FireFittingKind = "elbow_45" | "elbow_90" | "elbow_90_long" | "tee_90" | "butterfly_valve" | "gate_valve" | "swing_check" | "alarm_valve" | "custom";
+export interface FireFittingSpec {
+  readonly kind: FireFittingKind;
+  readonly count: number;
+  readonly equivalent_length_ft?: number;
+}
+export interface FireBranchHeadSpec {
+  readonly id?: string;
+  readonly k_factor: number;
+  readonly coverage_area_sqft: number;
+  readonly length_to_next_ft: number;
+  readonly nominal_size_in?: number;
+  readonly pipe_schedule?: FirePipeSchedule;
+  readonly internal_diameter_in?: number;
+  readonly c_factor?: number;
+  readonly elevation_rise_ft?: number;
+  readonly fittings?: readonly FireFittingSpec[];
+}
+export interface FireMainSegmentSpec {
+  readonly name: string;
+  readonly nominal_size_in?: number;
+  readonly pipe_schedule?: FirePipeSchedule;
+  readonly internal_diameter_in?: number;
+  readonly c_factor?: number;
+  readonly length_ft: number;
+  readonly elevation_rise_ft?: number;
+  readonly fittings?: readonly FireFittingSpec[];
+  readonly added_flow_gpm?: number;
+  readonly add_equivalent_branch_lines?: number;
+  readonly add_inside_hose?: boolean;
+  readonly device_loss_psi?: number;
+  readonly device_label?: string;
+}
+export interface FireWaterSupplySpec {
+  readonly static_psi: number;
+  readonly residual_psi: number;
+  readonly test_flow_gpm: number;
+  readonly safety_margin_psi?: number;
+  readonly source?: string;
+}
+export interface FireHydraulicsSpec {
+  readonly hazard_class?: FireHazardClass;
+  readonly design_density_gpm_sqft: number;
+  readonly min_operating_psi?: number;
+  readonly system_type?: FireSystemType;
+  readonly pipe_schedule?: FirePipeSchedule;
+  readonly c_factor?: number;
+  readonly active_branch_lines?: number;
+  readonly branch_heads: readonly FireBranchHeadSpec[];
+  readonly main_segments?: readonly FireMainSegmentSpec[];
+  readonly inside_hose_gpm?: number;
+  readonly outside_hose_gpm?: number;
+  readonly device_loss_psi?: number;
+  readonly device_label?: string;
+  readonly water_supply: FireWaterSupplySpec;
+}
+export interface FireHydraulicsHeadOutput {
+  readonly id: string;
+  readonly kFactor: number;
+  readonly coverageAreaSqft: number;
+  readonly requiredDensityFlowGpm: number;
+  readonly pressurePsi: number;
+  readonly dischargeGpm: number;
+  readonly cumulativeFlowGpm: number;
+  readonly minPressureFloorGoverned: boolean;
+  readonly densityMet: boolean;
+  readonly basis: string;
+}
+export interface FireHydraulicsSegmentOutput {
+  readonly scope: "branch" | "main";
+  readonly name: string;
+  readonly nominalSizeIn: number | null;
+  readonly pipeSchedule: FirePipeSchedule | null;
+  readonly internalDiameterIn: number;
+  readonly cFactor: number;
+  readonly cBasis: string;
+  readonly flowGpm: number;
+  readonly addedFlowGpm: number;
+  readonly addedBranchFlowGpm: number;
+  readonly addedInsideHoseGpm: number;
+  readonly lengthFt: number;
+  readonly fittingEquivalentLengthFt: number;
+  readonly fittingSummary: string;
+  readonly totalLengthFt: number;
+  readonly frictionPsiPerFt: number;
+  readonly frictionLossPsi: number;
+  readonly elevationRiseFt: number;
+  readonly elevationLossPsi: number;
+  readonly deviceLossPsi: number;
+  readonly deviceLabel: string | null;
+  readonly velocityFps: number;
+  readonly startPressurePsi: number;
+  readonly endPressurePsi: number;
+  readonly basis: string;
+}
+export interface FireHydraulicsSupplyOutput {
+  readonly staticPsi: number;
+  readonly residualPsi: number;
+  readonly testFlowGpm: number;
+  readonly sprinklerAndInsideFlowGpm: number;
+  readonly outsideHoseGpm: number;
+  readonly totalFlowGpm: number;
+  readonly demandPsi: number;
+  readonly availablePsi: number;
+  readonly availablePsiRaw: number;
+  readonly marginPsi: number;
+  readonly safetyMarginPsi: number;
+  readonly utilization: number | null;
+  readonly status: "PASS" | "FAIL";
+  readonly extrapolated: boolean;
+  readonly source: string;
+}
+export interface FireHydraulicsResult {
+  readonly runKey: string;
+  readonly status: "PASS" | "FAIL";
+  readonly remoteHeadPressurePsi: number;
+  readonly remoteHeadFlowGpm: number;
+  readonly branchFlowGpm: number;
+  readonly crossMainPressurePsi: number;
+  readonly branchKFactor: number;
+  readonly sprinklerAndInsideFlowGpm: number;
+  readonly totalFlowGpm: number;
+  readonly totalFrictionLossPsi: number;
+  readonly totalElevationPsi: number;
+  readonly totalDeviceLossPsi: number;
+  readonly demandPressurePsi: number;
+  readonly availableSupplyPsi: number;
+  readonly pressureMarginPsi: number;
+  readonly utilization: number | null;
+  readonly maxVelocityFps: number;
+  readonly heads: readonly FireHydraulicsHeadOutput[];
+  readonly branchSegments: readonly FireHydraulicsSegmentOutput[];
+  readonly mainSegments: readonly FireHydraulicsSegmentOutput[];
+  readonly supply: FireHydraulicsSupplyOutput;
+  readonly warnings: readonly string[];
+  readonly assumptions: readonly string[];
+}
+export interface FireHydraulicsBlockSpec {
+  readonly sheet: string;
+  readonly at: { readonly x: Measure; readonly y: Measure };
+  readonly inputs: FireHydraulicsSpec;
+  readonly title?: string;
+  readonly mark?: string;
+  readonly id?: string;
+  readonly textSize?: Measure;
+}
+export interface FireHydraulicsBlockResult {
+  readonly itemId: string;
+  readonly template: "plumbing.fire_hydraulics";
+  readonly options: Readonly<Record<string, string>>;
+  readonly result: FireHydraulicsResult;
 }
 
 export interface HotWaterLoopSpec {
@@ -21569,6 +21809,60 @@ export interface StageChangesResult {
   readonly rows: readonly StageChangeRow[]; readonly counts: StageChangeCounts; readonly notAssessed: readonly string[];
 }
 export interface StageNowResult { readonly rows: readonly StageAtRow[]; readonly notAssessed: readonly string[] }
+export interface StageAtSnapshot { readonly rows: readonly StageAtRow[]; readonly notAssessed?: readonly string[] }
+export interface StageBaselineRef { readonly at?: string | number; readonly revision?: number; readonly versionId?: string; readonly name?: string }
+export interface StageReassignedInItem {
+  readonly elementId: string; readonly fromStageId: string; readonly fromStageName: string | null;
+  readonly fromStageOrder: number | null; readonly fromPlannedFinish: string | null; readonly toStageId: string;
+  readonly installStatus: InstallStatus; readonly installRecordProblem?: string;
+}
+export interface StageReassignedOutItem {
+  readonly elementId: string; readonly fromStageId: string; readonly toStageId: string;
+  readonly toStageName: string | null; readonly toStageOrder: number | null; readonly toPlannedFinish: string | null;
+  readonly installStatus: InstallStatus; readonly deferredIncomplete: boolean;
+  readonly movedLater: boolean | null; readonly wasLateUnderBaselineStage: boolean | null; readonly installRecordProblem?: string;
+}
+export interface StageNewlyStagedItem {
+  readonly elementId: string; readonly fromState: "unassigned" | "absent"; readonly installStatus: InstallStatus; readonly installRecordProblem?: string;
+}
+export interface StageUnstagedItem {
+  readonly elementId: string; readonly toState: "unassigned" | "absent"; readonly installStatus: InstallStatus;
+  readonly wasLateUnderBaselineStage: boolean | null; readonly installRecordProblem?: string;
+}
+export interface StagePlannedDatesShift {
+  readonly baselineStart: string | null; readonly baselineFinish: string | null;
+  readonly currentStart: string | null; readonly currentFinish: string | null;
+  readonly changed: boolean; readonly startDeltaDays: number | null; readonly finishDeltaDays: number | null;
+}
+export interface StageProgressHistory {
+  readonly stageId: string; readonly name: string; readonly baselineCount: number; readonly currentCount: number;
+  readonly reassignedIn: readonly StageReassignedInItem[]; readonly reassignedOut: readonly StageReassignedOutItem[];
+  readonly newlyStaged: readonly StageNewlyStagedItem[]; readonly unstaged: readonly StageUnstagedItem[];
+  readonly deferredIncompleteCount: number; readonly plannedDatesShift: StagePlannedDatesShift | null;
+}
+export interface RemovedBaselineStageHistory {
+  readonly stageId: string; readonly baselineName: string | null; readonly baselineCount: number;
+  readonly reassignedOut: readonly StageReassignedOutItem[]; readonly unstaged: readonly StageUnstagedItem[];
+  readonly deferredIncompleteCount: number;
+}
+export interface StageHistoryTotals {
+  readonly assessed: number; readonly notAssessed: number; readonly changed: number; readonly unchanged: number; readonly unread: number;
+  readonly reassignedIn: number; readonly reassignedOut: number; readonly newlyStaged: number; readonly unstaged: number;
+  readonly deferredIncomplete: number; readonly stagesWithDateShift: number;
+}
+export interface InstallProgressStageHistory {
+  readonly limit: number; readonly assessed: readonly string[]; readonly notAssessed: readonly string[]; readonly unread: readonly string[];
+  readonly counts: StageChangeCounts; readonly stages: readonly StageProgressHistory[];
+  readonly removedBaselineStages: readonly RemovedBaselineStageHistory[]; readonly totals: StageHistoryTotals; readonly warnings: readonly string[];
+}
+export interface ProgressVsBaselineSpec {
+  readonly on: string; readonly baseline: StageAtResult | StageAtSnapshot;
+  readonly ids?: readonly string[]; readonly stages?: readonly string[]; readonly disagreeOver?: number; readonly limit?: number;
+}
+export interface ProgressVsBaselineResult {
+  readonly on: string; readonly baseline: StageBaselineRef | null; readonly currentRevision: number;
+  readonly progress: InstallProgress; readonly stageHistory: InstallProgressStageHistory;
+}
 export type PackSet = unknown;
 export interface Money { readonly minor: number; readonly currency: string; }
 export type ReaderParty = string;
@@ -26492,6 +26786,8 @@ export type ImportDecision =
 export interface IfcImportChoicesRead { readonly elementId: string; readonly ifcGlobalId: string | null; readonly choices: readonly ImportDecision[] }
 /** One IFC class in ifc.exportReport's coverage: products written as that class, and how many carry a property set or a quantity set of their own (not their type's). */
 export interface ExportClassCoverage { readonly elements: number; readonly withPropertySet: number; readonly withQuantitySet: number }
+/** Options for ifc.exportReport(ctx, options?): choose schema ("IFC4X3_ADD2" or "IFC4") and/or include4d work schedules. */
+export interface IfcExportReportOptions { readonly schema?: "IFC4" | "IFC4X3_ADD2"; readonly include4d?: boolean }
 /** What an IFC export of the whole model would write, as ifc.exportReport reads it from the writer: no file is written. */
 export interface IfcExportReportRead {
   readonly revision: number; readonly schema: string; readonly summary: string;
@@ -26965,11 +27261,31 @@ export interface RenderJobInfo {
   readonly frames: number; readonly fps: number | null; readonly durationSec: number | null;
   readonly pixelSamples: number; readonly qualityTier: "cpu_path_traced"; readonly note: string;
 }
+export type VisualStyle = "wireframe" | "hidden_line" | "shaded" | "shaded_edges" | "realistic";
+export interface CropBox3d {
+  readonly center: { readonly x: number; readonly y: number; readonly z: number };
+  readonly halfSize: { readonly x: number; readonly y: number; readonly z: number };
+  readonly rotationDeg: number;
+}
+export type FlythroughStateRole = "before" | "after" | "reference";
+export interface FlythroughStateBadge {
+  readonly role: FlythroughStateRole;
+  readonly label: string;
+  readonly stateRef: string;
+  readonly revision?: number;
+  readonly branchName?: string;
+  readonly viewId?: string;
+  readonly viewpointId?: string;
+}
 export interface FlythroughShotInput {
   readonly view?: string;
   readonly eye?: readonly [Measure, Measure, Measure]; readonly target?: readonly [Measure, Measure, Measure];
   readonly fovDeg?: number; readonly travelSec?: number; readonly holdSec?: number;
   readonly caption?: string; readonly label?: string; readonly easing?: CameraPathEasing; readonly atmosphere?: ViewAtmosphere;
+  readonly visualStyle?: VisualStyle;
+  readonly cropBox3d?: CropBox3d;
+  readonly finishReveal?: number;
+  readonly stateBadge?: FlythroughStateBadge;
 }
 export interface FlythroughTitleCardInput {
   readonly title: string; readonly subtitle?: string; readonly durationSec?: number; readonly atShot?: number | "end";
@@ -26995,7 +27311,28 @@ export interface FlythroughPresentationTheme {
   readonly safeMarginRatio?: number;
   readonly reducedMotion?: FlythroughReducedMotionMode;
 }
-export type PresentationTemplateId = "arrival" | "plan_to_room";
+export type PresentationTemplateId = "arrival" | "plan_to_room" | "drawing_to_building" | "design_alternatives";
+export type PresentationCutMode = "plan" | "section";
+export interface PresentationStateReference {
+  readonly label: string;
+  readonly stateRef?: string;
+  readonly revision?: number;
+  readonly branchName?: string;
+  readonly viewId?: string;
+}
+export interface PresentationComparisonOptions {
+  readonly before: PresentationStateReference;
+  readonly after: PresentationStateReference;
+  readonly viewpointViewIds?: readonly string[];
+  readonly changeSummary?: string;
+}
+export interface PresentationComparisonSummary {
+  readonly beforeLabel: string;
+  readonly beforeStateRef: string;
+  readonly afterLabel: string;
+  readonly afterStateRef: string;
+  readonly matchedViewpoints: number;
+}
 export interface PresentationTemplateTargetRoom {
   readonly id: string; readonly name: string; readonly levelName?: string; readonly floorMm: number; readonly areaM2: number;
 }
@@ -27005,6 +27342,8 @@ export interface PresentationTemplateSpecInput {
   readonly title?: string; readonly subtitle?: string;
   readonly closingTitle?: string; readonly closingSubtitle?: string;
   readonly roomId?: string; readonly roomName?: string;
+  readonly cutMode?: PresentationCutMode;
+  readonly comparison?: PresentationComparisonOptions;
   readonly fps?: number;
   readonly presentationTheme?: FlythroughPresentationTheme | null;
   readonly atmosphere?: ViewAtmosphere;
@@ -27016,6 +27355,8 @@ export interface PresentationTemplateInfo {
   readonly name: string; readonly fps: number; readonly durationSec: number;
   readonly presentationTheme?: FlythroughPresentationTheme;
   readonly targetRoom?: PresentationTemplateTargetRoom;
+  readonly cutMode?: PresentationCutMode;
+  readonly comparisonSummary?: PresentationComparisonSummary;
   readonly shots: SavedFlythroughInfo["shots"];
   readonly titleCards: SavedFlythroughInfo["titleCards"];
   readonly soundtrack?: FlythroughSoundtrackInput;
@@ -27037,6 +27378,10 @@ export interface SavedFlythroughInfo {
     readonly fovDeg: number;
     readonly easing?: CameraPathEasing;
     readonly atmosphere?: ViewAtmosphere;
+    readonly visualStyle?: VisualStyle;
+    readonly cropBox3d?: CropBox3d;
+    readonly finishReveal?: number;
+    readonly stateBadge?: FlythroughStateBadge;
     readonly eyeMm: { readonly x: number; readonly y: number; readonly z: number };
     readonly targetMm: { readonly x: number; readonly y: number; readonly z: number };
   }[];

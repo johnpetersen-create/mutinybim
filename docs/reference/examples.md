@@ -56567,6 +56567,137 @@ export default defineScript({
 });
 ```
 
+## NDS-2024 timber column buckling (CP) and combined bending (Eq. 3.9-3)
+
+Runs struct.nds_timber_column via structural.ndsTimberColumnCheck across sawn lumber (6x6 DF-Larch No. 1 ASD snow), glulam (6.75x12 24F-V4 DF beam-column wind), LRFD wet-service biaxial bending failure, and excessive slenderness (le/d > 50, §3.7.1.4), then places a live calculation sheet block on a new sheet via structural.ndsTimberColumnBlock + documents.placeCalcBlock.
+
+Run it: `npm run example -- nds-timber-column`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/nds-timber-column.ts`](../../packages/bim-script/examples/nds-timber-column.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * AWC NDS-2024 timber column buckling (CP, §3.7) and combined axial compression
+ * + biaxial bending interaction (§3.9.2, Eq. 3.9-3) via
+ * `structural.ndsTimberColumnCheck` and `structural.ndsTimberColumnBlock`, plus
+ * a live calculation block placed on a new structural sheet.
+ *
+ * Demonstrates:
+ * 1. Sawn 6x6 (5.5 x 5.5 in) DF-Larch No. 1 interior post under ASD snow load -> PASS
+ * 2. Glulam 6.75 x 12 in 24F-V4 DF beam-column with strong-axis wind moment -> PASS
+ * 3. LRFD 5.5 x 5.5 in SP No. 2 exterior wet-service column under combined load -> FAIL
+ * 4. Excessive slenderness 4x4 (3.5 x 3.5 in) post at 16 ft (le/d = 54.86 > 50) -> FAIL
+ *
+ * Run it: `npm run example -- nds-timber-column`
+ */
+import { defineScript, documents, structural, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: { sheet: { type: "text", label: "Number of the new sheet", default: "S-795", maxLength: 20 } },
+  run(ctx, params) {
+    ctx.label("NDS-2024 timber column buckling and combined bending on a new sheet");
+    ctx.note({
+      publicNote:
+        "Run AWC NDS-2024 §3.7 column buckling (CP) and §3.9.2 combined axial + bending checks via structural.ndsTimberColumnCheck for sawn lumber and glulam columns, report ASD/LRFD pass and fail benchmarks, and place the live glulam beam-column calculation block on a new sheet.",
+    });
+
+    const sawnPost = structural.ndsTimberColumnCheck(ctx, {
+      mark: "TC-1",
+      design_basis: "ASD",
+      preset: "df_larch_no1",
+      b_in: 5.5,
+      d_in: 5.5,
+      lx_ft: 10,
+      ly_ft: 10,
+      P_kips: 25,
+      CD: 1.15,
+    });
+
+    const glulamInputs = {
+      mark: "GLC-2",
+      design_basis: "ASD" as const,
+      preset: "glulam_24f_v4_df" as const,
+      b_in: 6.75,
+      d_in: 12,
+      lx_ft: 16,
+      ly_ft: 8,
+      kx: 1.0,
+      ky: 1.0,
+      P_kips: 45,
+      Mx_kip_ft: 12,
+      CD: 1.6,
+    };
+    const glulamColumn = structural.ndsTimberColumnCheck(ctx, glulamInputs);
+
+    const lrfdWetFail = structural.ndsTimberColumnCheck(ctx, {
+      mark: "TC-3-EXT",
+      design_basis: "LRFD",
+      preset: "sp_no2",
+      b_in: 5.5,
+      d_in: 5.5,
+      lx_ft: 14,
+      ly_ft: 14,
+      P_kips: 14,
+      Mx_kip_ft: 2.5,
+      My_kip_ft: 1.0,
+      lambda: 0.8,
+      wet_service: true,
+    });
+
+    const slenderFail = structural.ndsTimberColumnCheck(ctx, {
+      mark: "TC-4-SLENDER",
+      design_basis: "ASD",
+      preset: "df_larch_no1",
+      b_in: 3.5,
+      d_in: 3.5,
+      lx_ft: 16,
+      ly_ft: 16,
+      P_kips: 2,
+      CD: 1.0,
+    });
+
+    const refCount = ctx.calcs().find((c) => c.id === "struct.nds_timber_column")?.references.count ?? 0;
+
+    ctx.report("NDS-2024 timber column summary", {
+      reference_cases: refCount,
+      sawn_post_6x6: {
+        status: sawnPost.status,
+        cp: sawnPost.detail.factors.CP,
+        p_cap_kips: sawnPost.detail.axialCapacityKips,
+        axial_utilization: sawnPost.detail.axialUtilization,
+      },
+      glulam_beam_column: {
+        status: glulamColumn.status,
+        cp: glulamColumn.detail.factors.CP,
+        cl: glulamColumn.detail.factors.CL,
+        cv: glulamColumn.detail.factors.CV,
+        p_cap_kips: glulamColumn.detail.axialCapacityKips,
+        combined_dcr: glulamColumn.detail.combinedDcr,
+      },
+      lrfd_wet_biaxial: {
+        status: lrfdWetFail.status,
+        axial_utilization: lrfdWetFail.detail.axialUtilization,
+        combined_dcr: lrfdWetFail.detail.combinedDcr,
+        failed_checks: lrfdWetFail.detail.failedChecks,
+      },
+      slenderness_edge: {
+        status: slenderFail.status,
+        max_slenderness: slenderFail.detail.maxSlenderness,
+        failed_checks: slenderFail.detail.failedChecks,
+      },
+    });
+
+    const block = structural.ndsTimberColumnBlock(glulamInputs);
+    const sheet = documents.sheet(ctx, { number: params.sheet, name: "NDS-2024 TIMBER COLUMN CHECK" });
+    documents.placeCalcBlock(ctx, sheet, block.template, { x: units.mm(25), y: units.mm(20) }, {
+      title: block.title,
+      options: block.options,
+    });
+  },
+});
+```
+
 ## Wind MWFRS directional pressures, diaphragm shear, and shear wall unit shear
 
 Runs struct.asce7_wind_mwfrs_directional (ASCE 7-22 Ch. 27 velocity pressures qz/qh and ±GCpi design wind pressures), struct.diaphragm_shear (end reaction, unit shear, midspan moment, chord force), and struct.shear_wall_unit_shear (wall-line unit shear, overturning, dead-load counter-moment, hold-down tension) with ctx.calc, then places all three as live blocks on a new sheet (Showcase S-702, S-703).
@@ -59585,6 +59716,147 @@ export default defineScript({
 });
 ```
 
+## Drawing-to-building reveal and design-alternatives storyboards
+
+Generates two editable presentation storyboards without modifying any native building elements: a Drawing-to-Building plan-cut reveal (hidden_line plan cut -> shaded_edges 3D expansion -> realistic finishes) and a Design-Alternatives before/after comparison on matched viewpoints with explicit revision/branch state badges.
+
+Run it: `npm run example -- presentation-reveal-alternatives --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/presentation-reveal-alternatives.ts`](../../packages/bim-script/examples/presentation-reveal-alternatives.ts).
+
+```ts
+/**
+ * Drawing-to-building reveal & design-alternatives comparison templates:
+ * reusable, editable storyboards generated strictly from native model
+ * geometry, section cuts, real finishes, and explicit saved state metadata
+ * without inventing intermediate geometry or modifying building elements.
+ *
+ * On an existing model (such as Showcase), generates two saved presentation
+ * storyboards:
+ *   1. "drawing_to_building": clean plan cut (hidden_line + horizontal
+ *      cropBox3d) -> smooth 3D cut expansion (shaded_edges) -> real physical
+ *      material finishes (realistic), styled with `blueprint_minimal`.
+ *   2. "design_alternatives": matched before/after viewpoints with explicit
+ *      revision/branch state badges (`stateBadge`), styled with
+ *      `editorial_light`.
+ *
+ * On an empty starter model with no walls or rooms yet, builds a small
+ * synthetic residence first so the example also runs standalone.
+ *
+ * Run it: `npm run example -- presentation-reveal-alternatives`, or paste it
+ * to an assistant connected to the MutinyBIM MCP server.
+ */
+import { building, defineScript, rendering, units } from "@permitzip/bim-script";
+
+const m = units.m;
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.note({
+      publicNote:
+        "Saved Drawing-to-Building reveal and Design-Alternatives comparison storyboards without modifying existing native building elements.",
+    });
+    ctx.label("Presentation templates: Drawing-to-Building reveal and Design-Alternatives comparison");
+
+    const hasExistingBuilding =
+      ctx.model.ofKind("wall").length > 0 ||
+      ctx.model.ofKind("room").length > 0 ||
+      ctx.model.ofKind("space").length > 0;
+    if (!hasExistingBuilding) {
+      const ground = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: m(0) });
+      const footprint = [
+        { x: m(0), y: m(0) },
+        { x: m(12), y: m(0) },
+        { x: m(12), y: m(8) },
+        { x: m(0), y: m(8) },
+      ];
+      building.walls(ctx, { level: ground, points: footprint, closed: true, thickness: units.mm(250), height: m(3.2) });
+      building.room(ctx, {
+        level: ground,
+        number: "101",
+        name: "Open Living",
+        outline: [
+          { x: m(0.25), y: m(0.25) },
+          { x: m(11.75), y: m(0.25) },
+          { x: m(11.75), y: m(7.75) },
+          { x: m(0.25), y: m(7.75) },
+        ],
+      });
+    }
+
+    const drawingToBuilding = rendering.presentationTemplate(ctx, {
+      id: "view-3d-template-drawing-to-building",
+      template: "drawing_to_building",
+      cutMode: "plan",
+      name: "Presentation — Drawing to Building (Plan Cut Reveal)",
+      title: hasExistingBuilding ? "Showcase Campus" : "Courtyard House",
+      subtitle: "Plan cut to 3D geometry and material finishes",
+      presentationTheme: {
+        preset: "blueprint_minimal",
+        titlePlacement: "center",
+        captionPlacement: "bottom_center",
+        safeMarginRatio: 0.06,
+        reducedMotion: "auto",
+      },
+      atmosphere: { lightingPreset: "noon" },
+    });
+
+    const designAlternatives = rendering.presentationTemplate(ctx, {
+      id: "view-3d-template-design-alternatives",
+      template: "design_alternatives",
+      name: "Presentation — Design Alternatives (Before vs After)",
+      title: "Living Area Study",
+      comparison: {
+        before: {
+          label: "Before — Open Living",
+          branchName: "Main",
+          revision: 12,
+        },
+        after: {
+          label: "After — Home Office Partition",
+          branchName: "option-home-office",
+          revision: 15,
+        },
+        changeSummary: "Partitioned study alcove on matched viewpoints",
+      },
+      presentationTheme: {
+        preset: "editorial_light",
+        titlePlacement: "bottom_left",
+        captionPlacement: "bottom_left",
+        safeMarginRatio: 0.07,
+        reducedMotion: "auto",
+      },
+      atmosphere: { lightingPreset: "afternoon" },
+    });
+
+    const saved = rendering.flythroughs(ctx);
+    ctx.report("Presentation reveal & alternatives", {
+      drawingToBuilding: {
+        id: drawingToBuilding.id,
+        name: drawingToBuilding.name,
+        cutMode: drawingToBuilding.cutMode,
+        durationSec: drawingToBuilding.durationSec,
+        stages: drawingToBuilding.shots.map((s) => ({
+          label: s.label,
+          visualStyle: s.visualStyle,
+          finishReveal: s.finishReveal,
+          hasCut: Boolean(s.cropBox3d),
+        })),
+      },
+      designAlternatives: {
+        id: designAlternatives.id,
+        name: designAlternatives.name,
+        durationSec: designAlternatives.durationSec,
+        comparisonSummary: designAlternatives.comparisonSummary,
+        badges: designAlternatives.shots.map((s) => s.stateBadge),
+      },
+      totalSavedFlythroughs: saved.length,
+    });
+  },
+});
+```
+
 ## Rendered still and flythrough files
 
 A synthetic pavilion on a site pad with dusk lights at its entry (uplights, string lights, a fire pit) and a saved entry view, then two server renders of the saved model: a path-traced PNG still from the view at dusk, lit by the lights' glowing emissive materials, and a 2-second approach in late-afternoon sun as a ZIP of PNG frames. Each arrives as an export row with a download link or file path.
@@ -60341,22 +60613,80 @@ Run it: `npm run example -- metrics-package --showcase`, or paste it to an assis
 // SPDX-License-Identifier: Apache-2.0
 /**
  * A metrics package for a performance-based or integrated-delivery
- * contract: the metric set the parties agreed, computed on the saved
+ * contract (#2298): the metric set the parties agreed, computed on the saved
  * revision this script opened, each value with its unit, source and state,
  * and digests both parties can compare. On Showcase, sheet G-997 prints the
  * starter set live from the model.
  *
  * A metric set is data: each metric names a read of the model and that
- * read's options. A value the model can't give is not_available with the
- * reason, never filled in: here the site's energy use intensity has no saved
- * run. The same set on the same revision gives the same digest wherever it
- * runs; the JSON file is written from the saved model when the person
- * approves the export.
+ * read's options. Built-in reads cover quantities, element counts, questions
+ * and saved analysis results; add-on reads contributed through
+ * `METRIC_READ_POINT` add EN 15978 A1-A3 embodied carbon (`carbon.embodied`),
+ * measured energy performance (`mech.measured_energy`, #2297), and design
+ * value decision deltas (`mech.design_value`, #2296).
+ *
+ * A value the model can't give is `not_available` with the reason, never
+ * filled in: here the site's saved analysis EUI, strict whole-model carbon
+ * coverage without missing factors, and stored measured-energy records read
+ * `not_available` honestly, while scoped embodied carbon and synthetic
+ * 12-month measured energy compute deterministically. The same set on the
+ * same revision gives the same sha512 digest wherever it runs; the JSON file
+ * is written from the saved model when the person approves the export.
  *
  * Run it: paste it to an assistant connected to the MutinyBIM tool server
  * ("run this script"), or `npm run example -- metrics-package --showcase`.
  */
 import { defineScript, documents, type MetricSet } from "@permitzip/bim-script";
+
+const months = (values: readonly number[]) =>
+  Object.fromEntries(values.map((v, i) => [`2026-${String(i + 1).padStart(2, "0")}`, v]));
+
+/** Illustrative caller-supplied A1-A3 embodied carbon factors (never stored in the model). */
+const carbonSource = {
+  id: "example-a1a3-2026",
+  name: "Illustrative EN 15978 A1-A3 Factors (synthetic)",
+  version: "2026.1",
+  illustrative: true,
+  factors: [
+    { id: "f-concrete-slab", materialId: "architecture.concrete_slab", declaredUnit: "m3", kgCo2ePerUnit: 310, source: "Illustrative EPD", sourceVersion: "2026.1" },
+    { id: "f-concrete", materialId: "architecture.concrete", declaredUnit: "m3", kgCo2ePerUnit: 310, source: "Illustrative EPD", sourceVersion: "2026.1" },
+    { id: "f-gypsum", materialId: "architecture.gypsum_partition", declaredUnit: "m2", kgCo2ePerUnit: 3.4, source: "Illustrative EPD", sourceVersion: "2026.1" },
+    { id: "f-stucco", materialId: "architecture.stucco_white", declaredUnit: "m2", kgCo2ePerUnit: 6.2, source: "Illustrative EPD", sourceVersion: "2026.1" },
+  ],
+};
+
+/** Synthetic 12-month building utility readings for demonstration. */
+const syntheticMeasured = [
+  {
+    meter: "EM-1 (synthetic)",
+    fuel: "electricity",
+    unit: "kWh",
+    source: "utility-export-2026.csv (synthetic)",
+    months: months([3120, 3050, 3610, 4390, 5820, 7350, 7890, 8010, 6020, 4400, 3330, 3150]),
+  },
+  {
+    meter: "GM-1 (synthetic)",
+    fuel: "natural_gas",
+    unit: "therm",
+    source: "gas-bills-2026.pdf (synthetic)",
+    months: months([410, 350, 268, 131, 52, 12, 11, 10, 31, 128, 262, 438]),
+  },
+];
+
+/** Synthetic caller-supplied degree days for opt-in weather normalization. */
+const syntheticWeather = {
+  baseTemp: { value: 65, unit: "degF_day" },
+  source: "NOAA JFK synthetic 2026 vs TMY3",
+  target: "predicted_weather",
+  predictedHdd: [1010, 880, 720, 410, 145, 18, 0, 0, 42, 285, 555, 895],
+  actualHdd: [1100, 930, 760, 430, 155, 20, 0, 0, 45, 305, 590, 960],
+  predictedCdd: [0, 0, 0, 10, 68, 225, 380, 345, 155, 18, 0, 0],
+  actualCdd: [0, 0, 0, 12, 74, 248, 420, 375, 168, 20, 0, 0],
+  fuels: {
+    electricity: { mode: "cooling", baseloadFraction: 0.65, coolingFraction: 0.35 },
+    natural_gas: { mode: "heating", baseloadFraction: 0.15, heatingFraction: 0.85 },
+  },
+};
 
 const set: MetricSet = {
   id: "starter-metrics",
@@ -60367,6 +60697,12 @@ const set: MetricSet = {
     { id: "open_questions", read: "questions.count", label: "Open questions", statuses: ["open"] },
     { id: "questions", read: "questions.count", label: "All questions" },
     { id: "site_eui", read: "analysis.value", label: "Site energy use intensity", subject: "site", analysis: "energy.annual", quantity: "site_eui" },
+    { id: "embodied_carbon_strict", read: "carbon.embodied", label: "Embodied carbon A1-A3 (strict whole model)", options: { metric: "total_kgco2e", source: carbonSource } },
+    { id: "embodied_carbon_partial", read: "carbon.embodied", label: "Embodied carbon A1-A3 (factored materials)", options: { metric: "total_kgco2e", source: carbonSource, allowPartial: true } },
+    { id: "measured_site_eui", read: "mech.measured_energy", label: "Measured site EUI (synthetic 2026)", options: { metric: "site_eui_kwh_per_m2", predicted: "model_estimate", measured: syntheticMeasured } },
+    { id: "measured_gap_pct", read: "mech.measured_energy", label: "Measured vs predicted energy gap", options: { metric: "gap_pct", predicted: "model_estimate", measured: syntheticMeasured } },
+    { id: "weather_norm_eui", read: "mech.measured_energy", label: "Weather-normalized measured EUI", options: { metric: "weather_normalized_eui_kwh_per_m2", predicted: "model_estimate", measured: syntheticMeasured, weatherNormalization: syntheticWeather } },
+    { id: "stored_measured_kwh", read: "mech.measured_energy", label: "Stored measured energy records", options: { metric: "total_kwh" } },
   ],
 };
 
@@ -60826,8 +61162,9 @@ Run it: `npm run example -- ifc-work-schedule`, or paste it to an assistant conn
 ```ts
 // SPDX-License-Identifier: Apache-2.0
 /**
- * Send the 4D schedule out with the model: an IFC 4.3 file with the
- * construction stages as IFC work schedules.
+ * Send the 4D schedule out with the model: an IFC 4.3 or IFC4 Reference-View
+ * file with the construction stages as IFC work schedules (also supported on
+ * scoped IFC exports and in `ifc.exportReport(ctx, { include4d: true })`).
  *
  * With `include4d: true` the export writes:
  * - A `.PLANNED.` `IfcWorkSchedule` with one top-level `IfcTask` per stage

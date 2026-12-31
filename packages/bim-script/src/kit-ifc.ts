@@ -178,6 +178,19 @@ export interface IfcImportChoicesRead {
   readonly choices: readonly ImportDecision[];
 }
 
+/** Options for `ifc.exportReport(ctx, options?)`. */
+export interface IfcExportReportOptions {
+  /** IFC schema to check: `"IFC4X3_ADD2"` (default) or `"IFC4"` (bounded IFC4 architecture/MEP/terrain profile). */
+  readonly schema?: "IFC4" | "IFC4X3_ADD2";
+  /** Include construction stages as IFC work schedules (`IfcWorkSchedule`, `IfcTask`, `IfcTaskTime`, `IfcRelSequence`, `IfcRelAssignsToProcess`, `IfcRelNests`). */
+  readonly include4d?: boolean;
+}
+
+const IFC_EXPORT_REPORT_OPTIONS = knownOptionKeys<IfcExportReportOptions>({
+  schema: true,
+  include4d: true,
+});
+
 /** What an IFC export of the whole model would write, skip and say, as `ifc.exportReport` reads it from the writer itself. */
 export interface IfcExportReportRead {
   /** The model revision read (with this script's own edits so far). */
@@ -477,17 +490,29 @@ export const ifc = {
   /**
    * What an IFC export of the whole model would write: its schema, counts, entities by name, what it leaves out and
    * why, which IFC classes carry their own property and quantity sets, which elements it approximates and how, and
-   * the writer's warnings and notes. It runs
-   * the same writer as documents.exportModel(ctx, { format: "ifc" }) on the model as this script has it now (its own
-   * edits included), drops the file and keeps the report. Writes no file and makes no edit. Needs reads: { all: true }.
-   * It walks the whole model like an export does, so call it once and keep the result.
+   * the writer's warnings and notes. Pass `{ include4d: true }` to include 4D construction work schedules, and
+   * `{ schema: "IFC4" }` (optionally with `include4d: true`) to preflight the bounded IFC4 Reference-View profile.
+   * It runs the same writer as documents.exportModel(ctx, { format: "ifc" }) on the model as this script has it now
+   * (its own edits included), drops the file and keeps the report. Writes no file and makes no edit. Needs
+   * reads: { all: true }. It walks the whole model like an export does, so call it once and keep the result.
    */
-  exportReport(ctx: ScriptContext): IfcExportReportRead {
+  exportReport(ctx: ScriptContext, options?: IfcExportReportOptions): IfcExportReportRead {
+    if (options !== undefined) assertKnownOptions(options, IFC_EXPORT_REPORT_OPTIONS, "ifc.exportReport");
     return onCompleteWorking(ctx, "ifc.exportReport", (model) => {
+      const schema = options?.schema;
+      if (schema !== undefined && schema !== "IFC4" && schema !== "IFC4X3_ADD2") {
+        throw new ScriptRunError('ifc.exportReport: schema must be "IFC4" or "IFC4X3_ADD2".');
+      }
+      if (options?.include4d !== undefined && typeof options.include4d !== "boolean") {
+        throw new ScriptRunError("ifc.exportReport: include4d must be true or false.");
+      }
       const slice = sliceOf(ctx);
       if (slice?.exportMeshLimit) throw new ScriptRunError("The model's imported meshes exceed this script runner's memory allowance for an accurate report. Read the host's IFC export report instead.");
       const writer = exportTargets().find((d) => d.id === "ifc");
       if (!writer?.report) throw new ScriptRunError('ifc.exportReport: this host has no IFC writer that can report what it would write. documents.exportModel(ctx, { format: "ifc" }) still asks the host for the file.');
+      const exportOptions: Record<string, unknown> = {};
+      if (schema !== undefined) exportOptions.schema = schema;
+      if (options?.include4d === true) exportOptions.include4d = true;
       let row;
       try {
         row = exportReportOf("ifc", {
@@ -496,6 +521,7 @@ export const ifc = {
           // A report has no file, so no time stamp is written; writers never read a clock.
           timeStamp: "1970-01-01T00:00:00.000Z",
           scope: { kind: "model" },
+          ...(Object.keys(exportOptions).length > 0 ? { options: exportOptions } : {}),
         }, slice?.exportUnavailableSurfaces);
       } catch (err) {
         if (err instanceof ExportTargetError) throw new ScriptRunError(`ifc.exportReport: ${err.message}`);

@@ -57,13 +57,18 @@ export {
 export {
   ACTIONABLE_AX_ROLES,
   INTRINSIC_TOGGLE_AX_ROLES,
+  agentReadinessFromReport,
   axNodeSchema,
   axPropertySchema,
   axTreeSnapshotSchema,
   axValueSchema,
   checkAccessibilityTree,
+  evaluateAgentReadiness,
+  formatAgentReadinessResult,
   formatAxTreeCheckReport,
   parseAccessibilityTree,
+  type AgentReadinessResult,
+  type AgentReadinessStatus,
   type AxFinding,
   type AxFindingCode,
   type AxFindingSeverity,
@@ -73,5 +78,14 @@ export {
   type AxTreeSnapshot,
   type AxValue,
   type CheckAccessibilityTreeOptions,
+  type EvaluateAgentReadinessOptions,
   type ParseAxTreeResult,
 } from './editor/accessibility/ax-tree-checker'
+export {
+  captureDomAxTree,
+  normalizeCdpAxTree,
+  serializeAxTreeSnapshot,
+  type CaptureAxTreeOptions,
+  type DomDocumentLike,
+  type DomElementLike,
+} from './editor/accessibility/ax-tree-capture'

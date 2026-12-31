@@ -223,6 +223,7 @@ viewsEmbeddedBeyond = views:embedded_beyond
 viewsEquipmentBelowBottom = views:equipment_below_bottom
 viewsFloorUnderlay = views:floor_underlay
 viewsFlythrough = views:flythrough
+viewsFlythroughReveal = views:flythrough-reveal
 viewsFlythroughTheme = views:flythrough-theme
 viewsGridHeads = views:grid_heads
 viewsHalftoneElements = views:halftone_elements
@@ -459,6 +460,7 @@ views:embedded_beyond
 views:equipment_below_bottom
 views:floor_underlay
 views:flythrough
+views:flythrough-reveal
 views:flythrough-theme
 views:grid_heads
 views:halftone_elements
@@ -697,6 +699,7 @@ views:embedded_beyond
 views:equipment_below_bottom
 views:floor_underlay
 views:flythrough
+views:flythrough-reveal
 views:flythrough-theme
 views:grid_heads
 views:halftone_elements

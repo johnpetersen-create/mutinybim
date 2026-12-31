@@ -94,7 +94,14 @@ import {
 import { CHART_SIZE_MM, VIEW_CHART_FEATURE, chartDefinitionSchema } from "../charts/definition";
 import { TITLE_BLOCK_BINDINGS_FEATURE, ALIGNMENT_GUIDES_FEATURE, TITLE_BLOCK_BORDERS_FEATURE, titleBlockNeedsInlineImages, titleBlockRowSchema } from "../drawing/title-block-definition";
 import { viewAtmosphereSchema } from "../view-atmosphere";
-import { VIEW_FLYTHROUGH_FEATURE, VIEW_FLYTHROUGH_THEME_FEATURE, flythroughSchema } from "../flythrough";
+import {
+  VIEW_FLYTHROUGH_FEATURE,
+  VIEW_FLYTHROUGH_REVEAL_FEATURE,
+  VIEW_FLYTHROUGH_THEME_FEATURE,
+  flythroughHasRevealFields,
+  flythroughRevealSnapshot,
+  flythroughSchema,
+} from "../flythrough";
 import { VIEW_WALK_GAME_FEATURE, walkGameSchema } from "../walk/game";
 import { cropForWindow, effectiveCrop, fitCrop, rectCenter, viewCrop, viewWindow, windowPaperSize, type Rect } from "../crop";
 import { distance, round, roundVec } from "../geometry";
@@ -1848,15 +1855,16 @@ function checkDiagramKindPatch(patch: z.infer<typeof viewPropsPatch> | undefined
 
 /**
  * A flythrough is written only on a 3D view and only when the peers read it
- * (`views:flythrough`, plus `views:flythrough-theme` when `presentationTheme`
- * is set); clearing one (null) is always allowed, and an edit that leaves a
+ * (`views:flythrough`, `views:flythrough-theme` when `presentationTheme` is
+ * set, and `views:flythrough-reveal` when shots carry reveal or comparison
+ * fields); clearing one (null) is always allowed, and an edit that leaves a
  * stored flythrough alone is not refused.
  */
 function checkFlythroughPatch(
   viewType: ViewElement["viewType"] | "template",
   flythrough: unknown,
   viewId: string,
-  existing?: { readonly presentationTheme?: unknown },
+  existing?: { readonly presentationTheme?: unknown; readonly shots?: readonly Record<string, unknown>[] },
 ): void {
   if (flythrough === undefined || flythrough === null) return;
   if (viewType === "template") fail("A view template can't carry a flythrough. Save the flythrough on a 3D view.", [viewId]);
@@ -1865,6 +1873,14 @@ function checkFlythroughPatch(
   const nextTheme = typeof flythrough === "object" && "presentationTheme" in flythrough ? (flythrough as { presentationTheme?: unknown }).presentationTheme : undefined;
   if (nextTheme !== undefined && canonicalJson(nextTheme) !== canonicalJson(existing?.presentationTheme ?? null) && !peerReads(VIEW_FLYTHROUGH_THEME_FEATURE)) {
     fail("Presentation themes on flythroughs can't be saved yet: the model server this model is open on is an older version. Try again once it is updated.", [viewId]);
+  }
+  const nextObj = typeof flythrough === "object" ? (flythrough as { readonly shots?: readonly Record<string, unknown>[] }) : undefined;
+  if (
+    flythroughHasRevealFields(nextObj) &&
+    canonicalJson(flythroughRevealSnapshot(nextObj)) !== canonicalJson(flythroughRevealSnapshot(existing)) &&
+    !peerReads(VIEW_FLYTHROUGH_REVEAL_FEATURE)
+  ) {
+    fail("Storyboard reveal and state-comparison fields can't be saved yet: the model server this model is open on is an older version. Try again once it is updated.", [viewId]);
   }
 }
 
