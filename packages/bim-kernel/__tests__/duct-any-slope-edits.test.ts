@@ -393,3 +393,24 @@ describe("two upright ducts whose open ends face each other", () => {
     });
   });
 });
+
+describe("moving an upright duct that has a branch", () => {
+  // Main moves an open branch of one piece whole with the riser; a longer one stretches the piece that runs with the move.
+  it.each([["level and open", 0], ["level, then at 20°", 20], ["level, then at 1.2°", 1.2]] as const)("keeps the slope of each piece of a branch that is %s", (_, rise) => {
+    for (const delta of [{ x: 200, y: 0 }, { x: -200, y: 0 }, { x: 0, y: 150 }, { x: 90, y: 60 }]) {
+      for (const command of [{ type: "move_elements", ids: ["r-s1"], delta }, { type: "drag_run", elementId: "r-s1", delta: { ...delta, z: 0 } }] satisfies Command[]) {
+        const m = new Model();
+        m.duct("r", ROUND, [[0, 0, 500], [0, 0, 5500]]);
+        m.ok({ type: "route_run", idPrefix: "b", levelId: "L", domain: "duct", size: SMALL, elevationMm: 3000, system: { id: "sa", kind: "supply_air", name: "Supply" }, from: { kind: "run_branch", segmentId: "r-s1" }, points: [{ x: 0, y: 0 }, { x: 800, y: 0 }] });
+        if (rise) {
+          m.duct("s", SMALL, [[800, 0, 3000], [1500, 0, 3000], [3500, 0, 3000 + 2000 * Math.tan(rise * RAD)]]);
+          m.ok({ type: "connect_runs", a: { elementId: "b-s1", port: "end" }, b: { elementId: "s-s1", port: "start" } });
+        }
+        const before = m.slopes();
+        const said = m.try(command);
+        expect(m.slopes()).toEqual(before);
+        expect(said).toBeNull();
+      }
+    }
+  });
+});
