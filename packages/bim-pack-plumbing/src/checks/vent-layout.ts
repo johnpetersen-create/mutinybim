@@ -2386,7 +2386,11 @@ export function wetVentedFixtures(els: Elements, vents: "open" | "drawn"): Reado
   const hit = known.get(vents);
   if (hit) return hit;
   const net = new Dwv(els, resolvePlumbingCodeRulesFromEntry(projectPlumbingSettings(els)), unitSystemOf(null), vents === "open" ? (id) => closedVentOf(els, id) !== null : null);
-  for (const f of net.fixtures) f.ownVent = vents === "open" ? fixtureHasOpenVent(els, f.part) : fixtureHasOwnVent(els, f.part, true);
+  // The dry-vented fixture on this path has to qualify. A lavatory on a
+  // different branch cannot make a laundry tub here a wet vent source.
+  for (const f of net.fixtures) {
+    f.ownVent = canSupplyWetVent(wetVentClassOf(els, f.part)) && (vents === "open" ? fixtureHasOpenVent(els, f.part) : fixtureHasOwnVent(els, f.part, true));
+  }
   for (const f of net.fixtures) if (!f.ownVent) walkFixture(net, f);
   const wet = new Set<string>(net.fixtures.filter((f) => f.vent?.kind === "wet").map((f) => f.part.id));
   known.set(vents, wet);

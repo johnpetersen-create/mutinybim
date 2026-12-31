@@ -613,6 +613,17 @@ describe("3 and 4. which fixtures a horizontal wet vent joins (IPC 912.1)", () =
       expect(reported(twoBranches(target))).toEqual(["other"]);
     });
 
+    it.each([
+      ["laundry tub", vented("Laundry Tub", 2, 1.5)],
+      ["floor drain", vented("Floor Drain", 2, 2)],
+    ])("the %s on the building drain and the lavatory on branch A cannot together supply the other lavatory", (_label, type) => {
+      const b = twoBranches(PLAIN_LAV, (net) => {
+        fixture(net, "separate", type, 12);
+        vent(net, "separate", 12);
+      });
+      expect(reported(b)).toEqual(["other"]);
+    });
+
     it("a vented lavatory joining the building drain above it does wet vent it", () => {
       expect(reported(twoBranches(PLAIN_LAV, (b) => {
         fixture(b, "lav-3", LAV, 12);
