@@ -200,6 +200,11 @@ const CHECKS: readonly (readonly [string, string])[] = [
   ["OutfallAuditSummary", "Same<K.OutfallAuditSummary, R.OutfallAuditSummary>"],
   ["OutfallBranchAudit", "Same<K.OutfallBranchAudit, R.OutfallBranchAudit>"],
   ["OutfallReportFinding", "Same<K.OutfallReportFinding, R.OutfallReportFinding>"],
+  ["PlanReadWall", "Same<K.PlanReadWall, G.PlanReadWall>"],
+  ["PlanReadDoor", "Same<K.PlanReadDoor, G.PlanReadDoor>"],
+  ["PlanReadWindow", "Same<K.PlanReadWindow, G.PlanReadWindow>"],
+  ["PlanRead", "Same<K.PlanRead, G.PlanRead>"],
+  ["PlanFrame", "Same<K.PlanFrame, G.PlanFrame>"],
 ];
 
 describe("kitDeclarations() types the helpers' options and results (#289)", () => {

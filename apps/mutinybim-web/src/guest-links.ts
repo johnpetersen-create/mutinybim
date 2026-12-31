@@ -34,6 +34,7 @@ type GuestHub = WebModelHub & Required<Pick<WebModelHub, "openToGuests" | "leftO
 const takesGuests = (hub: WebModelHub): hub is GuestHub => Boolean(hub.openToGuests && hub.leftOutForGuests && hub.closeToGuests && hub.guestsKept && hub.membersHere && hub.putOut && hub.inMeeting);
 
 interface Guest {
+  readonly scheduled?: { ticket: string; until: number; allowed: () => boolean };
   /** Made up here. It says nothing about them and is in no other list. */
   readonly id: string;
   readonly name: string;
@@ -89,6 +90,7 @@ export interface OpenLink {
 
 export class GuestLinks {
   private readonly links = new Map<string, Link>();
+  private readonly removedTickets = new Map<string, number>();
   private checking: NodeJS.Timeout | undefined;
 
   constructor(private readonly db: Pick<WebStore, "modelById">, private readonly models: Pick<WebModels, "hubFor">, private readonly now = Date.now) {}
@@ -118,7 +120,16 @@ export class GuestLinks {
         this.checking = undefined;
         return;
       }
+      for (const [key,end] of this.removedTickets) if (end <= this.now()) this.removedTickets.delete(key);
       for (const link of this.links.values()) {
+        for (const [token, guest] of link.guests) if (guest.scheduled &&
+          (this.now() >= guest.scheduled.until || !guest.scheduled.allowed())) {
+          link.guests.delete(token);
+          if (guest.line) {
+            link.hub.putOut(guest.line.connectionId, "removed");
+            guest.line.close("ended");
+          }
+        }
         for (const [token, guest] of link.guests) if (!guest.line && this.now() - guest.awaySince > AWAY_MS) link.guests.delete(token);
         // A database that can't answer for a moment isn't a reason to throw everyone out. The next check is soon.
         void this.owned(link).catch((err: unknown) => console.error("[mutinybim-web] couldn't check who owns a model guests are in", { err }));
@@ -229,10 +240,29 @@ export class GuestLinks {
     for (const [token, guest] of link.guests) {
       if (guest.line?.connectionId !== connectionId) continue;
       link.guests.delete(token);
+      if (guest.scheduled) this.removedTickets.set(guest.scheduled.ticket,guest.scheduled.until);
       link.key = null;
       link.hub.putOut(connectionId, "removed");
       guest.line.close("removed");
     }
+  }
+
+  /** A confirmed calendar ticket never reveals the general-purpose guest key.
+   * Host presence is checked by the caller and again while the guest is here. */
+  async scheduled(input: OpenLink, name: string, scheduled: NonNullable<Guest["scheduled"]>) {
+    if (this.removedTickets.has(scheduled.ticket) || !scheduled.allowed()) return gone;
+    const existing = this.links.get(input.model);
+    if (existing && (!existing.key || existing.startViewId && existing.startViewId !== "guest-start")) return gone;
+    const opened = existing ? { active: true } : await this.copy(input);
+    if ("error" in opened) return opened;
+    const link = this.links.get(input.model);
+    if (!link || link.owner !== input.owner || link.hub !== input.hub || !link.key || !await this.owned(link)) return gone;
+    await link.ready;
+    if (!scheduled.allowed() || scheduled.until <= this.now() || this.links.get(input.model) !== link ||
+      this.removedTickets.has(scheduled.ticket) || link.guests.size >= MAX_GUESTS) return gone;
+    const session = randomToken();
+    link.guests.set(digestSha512(session), { id:"guest:"+randomUUID(), name, scheduled, line:null, awaySince:this.now() });
+    return { session, expires:Math.min(scheduled.until,link.expires) };
   }
 
   /** Someone opened the link and typed a name. */
@@ -264,7 +294,7 @@ export class GuestLinks {
     const found = walkKey.safeParse(session).success ? this.find(session) : null;
     if (!found || !await this.owned(found.link)) return null;
     const { link, guest } = found;
-    const isIn = () => this.links.get(link.model) === link && [...link.guests.values()].includes(guest);
+    const isIn = () => (!guest.scheduled || guest.scheduled.until > this.now() && guest.scheduled.allowed()) && this.links.get(link.model) === link && [...link.guests.values()].includes(guest);
     return {
       name: guest.name,
       arrive: async (conn, close) => {

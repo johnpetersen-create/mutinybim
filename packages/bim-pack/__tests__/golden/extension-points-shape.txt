@@ -1,0 +1,130 @@
+# Pack extension points public shape. Written by packages/bim-pack/__tests__/pack-extension-shape.test.ts;
+# rewrite with UPDATE_GOLDEN=1 and commit the result. See docs/COMPATIBILITY.md.
+
+PACK_CONTRACT_VERSION = 1.47.0
+
+## Extension points (id @ v<version> :: label)
+calc.calc @ v1 :: Calculations
+calc.code_edition @ v1 :: Code editions
+calc.preview_calc @ v1 :: Preview calculations
+calc.provision_set @ v1 :: Code provision sets
+calc.source_supply @ v1 :: Source supplies
+graph.anchor_kind @ v1 :: Requirement anchors
+kernel.agent_tool @ v1 :: Agent tools
+kernel.agent_tool_pack @ v1 :: Agent tool packs
+kernel.block_dependency @ v1 :: Block dependencies
+kernel.block_hop @ v1 :: Block hops
+kernel.block_table @ v1 :: Block tables
+kernel.bounding_element @ v1 :: Bounding elements
+kernel.calc_sheet @ v1 :: Calculation sheets
+kernel.catalog_entry @ v1 :: Catalog record types
+kernel.change_significance @ v1 :: Change kinds
+kernel.chart_kind @ v1 :: Sheet chart kinds
+kernel.chart_source @ v1 :: Chart data sources
+kernel.chart_space @ v1 :: Chart coordinate spaces
+kernel.class @ v1 :: Element classes
+kernel.class_clearances @ v1 :: Clearance zones by class
+kernel.class_plan_graphics @ v1 :: Plan graphics by class
+kernel.class_solids @ v1 :: Bodies by class
+kernel.classification @ v1 :: Classification systems
+kernel.clearance_purpose @ v1 :: Clearance purposes
+kernel.command @ v1 :: Commands
+kernel.command_builder @ v1 :: Command builders
+kernel.component_form @ v1 :: Parametric detail components
+kernel.connection_field @ v1 :: Connection fields
+kernel.connection_quantity_check @ v1 :: Connection quantity checks
+kernel.connector_end_type @ v1 :: Connector end types
+kernel.connector_face @ v1 :: Connector faces
+kernel.cost_source @ v1 :: Cost sources
+kernel.datum @ v1 :: Datums
+kernel.derived_zone_rule @ v1 :: Derived-zone rules
+kernel.design_limit_default @ v1 :: Design limit defaults
+kernel.design_limit_measure @ v1 :: Design limit measures
+kernel.detail_assembly @ v1 :: Detail assemblies
+kernel.diagram_graph @ v1 :: Diagram graphs
+kernel.diagram_layout @ v1 :: Diagram layouts
+kernel.discipline @ v1 :: Disciplines
+kernel.drawn_source @ v1 :: Drawn-source checks
+kernel.effect_source @ v1 :: What follows what
+kernel.element_completion @ v1 :: Element completion on drawing
+kernel.element_kind @ v1 :: Element kinds
+kernel.existing_conditions @ v1 :: Existing conditions
+kernel.export_target @ v1 :: Export formats
+kernel.facet @ v1 :: Parameter facets
+kernel.field_provider @ v1 :: Field providers
+kernel.field_resolver @ v1 :: Field resolvers
+kernel.finding_source @ v1 :: Problem sources
+kernel.fitting_family @ v1 :: Fitting families
+kernel.form_schedule @ v1 :: Form schedules
+kernel.graphic_style_preset @ v1 :: Built-in graphic styles
+kernel.graphics_profile @ v1 :: Graphics profiles
+kernel.gravity_outfall @ v1 :: Gravity outfalls
+kernel.host_void @ v1 :: Host voids
+kernel.identity_provider @ v1 :: Identity providers
+kernel.ifc_import_rule @ v1 :: IFC import rules
+kernel.ifc_relation @ v1 :: IFC relationships
+kernel.import_source @ v1 :: Import formats
+kernel.intake_column @ v1 :: Picture intake columns
+kernel.lamp_source @ v1 :: Lamps
+kernel.library_rows @ v1 :: Add-on library rows
+kernel.lifecycle_stage @ v1 :: Project stages
+kernel.line_join @ v1 :: Line-element joins
+kernel.lineage_role @ v1 :: Copy purposes
+kernel.linked_plan_display @ v1 :: Linked model categories in plans
+kernel.linked_reference @ v1 :: Linked model elements as reference geometry
+kernel.load_save_check @ v1 :: Load save checks
+kernel.load_section @ v1 :: Load sections
+kernel.material @ v1 :: Materials
+kernel.material_layer_set @ v1 :: Material layer sets
+kernel.measure_rule @ v1 :: Measure rules
+kernel.metric_read @ v1 :: Metric reads
+kernel.metrics_section @ v1 :: Metrics package sections
+kernel.network_adapter @ v1 :: Network adapters
+kernel.network_coupling @ v1 :: Network couplings
+kernel.occupant_density_source @ v1 :: Occupant density tables
+kernel.opening_obstacle @ v1 :: Open-state obstacles for hosted openings
+kernel.outdoor_air_reader @ v1 :: Outdoor-air readers
+kernel.pack_read @ v1 :: Pack reads
+kernel.parameter_set @ v1 :: Parameter sets
+kernel.part_behavior @ v1 :: Part behaviours
+kernel.part_type @ v1 :: Built-in part types
+kernel.part_visual @ v1 :: Detailed part models
+kernel.pipe_material @ v1 :: Pipe materials
+kernel.pipe_product @ v1 :: Pipe products
+kernel.pipe_run_check @ v1 :: Pipe run checks
+kernel.play_values @ v1 :: Values a guest's walk reads
+kernel.position_policy @ v1 :: Position policies
+kernel.pressure_target @ v1 :: Pressure targets
+kernel.proposer @ v1 :: Proposers
+kernel.question_outcome @ v1 :: Answer outcomes
+kernel.rating_kind @ v1 :: Assembly rating kinds
+kernel.requirements_source @ v1 :: Requirements sources
+kernel.route_constraint @ v1 :: Route constraints
+kernel.schematic_role_glyph @ v1 :: Schematic role glyphs
+kernel.section_parameter @ v1 :: Section parameters
+kernel.serves_rule @ v1 :: Serves relationships
+kernel.service @ v1 :: Services
+kernel.service_branch @ v1 :: Services that branch off other services
+kernel.service_line_code @ v1 :: Service inline codes
+kernel.service_open_end @ v1 :: Services that allow intentional open ends
+kernel.stage_set @ v1 :: Stage lists
+kernel.starter_connection_type @ v1 :: Starter connection types
+kernel.starter_element_type @ v1 :: Starter element types
+kernel.surface_coverage_slab_class @ v1 :: Surface coverage finish slab classes
+kernel.surface_face @ v1 :: Surface faces
+kernel.surface_role @ v1 :: Surface roles
+kernel.symbol @ v1 :: Symbols
+kernel.system_label @ v1 :: System words
+kernel.tag_field_alias @ v1 :: Tag field aliases
+kernel.tag_style_preset @ v1 :: Tag style presets
+kernel.usable_source @ v1 :: Things people use while walking
+kernel.value_basis @ v1 :: Confidence rungs
+kernel.view_graphics @ v1 :: View graphics
+kernel.visual_asset @ v1 :: Visual assets
+kernel.walk_word @ v1 :: Walk game words
+kernel.zone_purpose @ v1 :: Zone purposes
+library.space_use @ v1 :: Space uses
+library.space_use_rate @ v1 :: Space-use rates
+library.space_use_rate_value @ v1 :: Space-use rate values
+lint.rule @ v1 :: Lint rules
+units.unit_kind @ v1 :: Quantity kinds

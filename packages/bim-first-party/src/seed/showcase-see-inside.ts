@@ -110,7 +110,7 @@ export function showcaseSeeInsideSheet(): Command[] {
       paragraphs: [
         { runs: [{ text: "TRY IT", bold: true }] },
         { runs: [{ text: `Open the 3D view See inside and start a walk. Hold 3 at a wall or ceiling to open a round window ${2 * LOOK_INSIDE_RADIUS_MM} mm across. Everyone in the walk sees it.` }] },
-        { runs: [{ text: "Aim at each end and press 5 to measure. Press 4 to save a PNG with the measurement. Press 5 again to clear it." }] },
+        { runs: [{ text: "Aim at each end and press 5 to measure. Press 4 for a PNG or 6 to share. Step back and hover over the camera. Click to see the photo or use Photos to walk there." }] },
         { runs: [{ text: "Only modeled objects appear. Check on site before cutting. For a script, see the see-inside example." }] },
       ],
     },

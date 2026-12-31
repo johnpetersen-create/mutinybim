@@ -5,7 +5,7 @@
  * through the saved site frame used by field layout and site zones. The file text is untrusted, so every malformed or
  * out-of-scope file is refused with a plain reason.
  */
-import { DEFAULT_SITE, epsgCodeOf, gridToModel, outlineCornerGap, readSiteGridPolygon, siteMapConversion, SITE_GRID_POLYGON_MAX_BYTES, SITE_GRID_POLYGON_MAX_VERTICES, type SiteFrame, type Vec2 } from "../src";
+import { DEFAULT_SITE, epsgCodeOf, gridToModel, outlineCornerGap, outlineEdgeGap, readSiteGridPolygon, siteMapConversion, SITE_GRID_POLYGON_MAX_BYTES, SITE_GRID_POLYGON_MAX_VERTICES, type SiteFrame, type Vec2 } from "../src";
 import { writeSiteZonesGeoJson } from "../src/formats";
 
 /** US survey feet in millimetres. */
@@ -76,14 +76,48 @@ describe("readSiteGridPolygon", () => {
     const zone = (dx: number) => ({ kind: "zone", bounds: { kind: "outline", levelId: "L1", outline: PARCEL.map((p) => ({ x: p.x + dx, y: p.y })) } });
     const withZones = { elements: { ...model.elements, close: zone(4), off: zone(60) } };
     expect(readSiteGridPolygon(withZones, wkt(ring), { fileName: "p.wkt", crsCode: "EPSG:2283", compareZoneId: "close" }).comparison)
-      .toEqual({ zoneId: "close", toleranceMm: 10, maxGapMm: 4, class: "within_tolerance" });
+      .toEqual({ zoneId: "close", toleranceMm: 10, maxGapMm: 4, maxEdgeGapMm: 4, class: "within_tolerance" });
     expect(readSiteGridPolygon(withZones, wkt(ring), { fileName: "p.wkt", crsCode: "EPSG:2283", compareZoneId: "off", toleranceMm: 100 }).comparison)
-      .toMatchObject({ maxGapMm: 60, class: "within_tolerance" });
+      .toMatchObject({ maxGapMm: 60, maxEdgeGapMm: 60, class: "within_tolerance" });
     expect(readSiteGridPolygon(withZones, wkt(ring), { fileName: "p.wkt", crsCode: "EPSG:2283", compareZoneId: "off" }).comparison)
-      .toMatchObject({ class: "outside_tolerance" });
+      .toMatchObject({ maxEdgeGapMm: 60, class: "outside_tolerance" });
     expect(() => readSiteGridPolygon(withZones, wkt(ring), { fileName: "p.wkt", crsCode: "EPSG:2283", compareZoneId: "nope" })).toThrow(/isn't an outlined zone/);
     expect(() => readSiteGridPolygon(withZones, wkt(ring), { fileName: "p.wkt", crsCode: "EPSG:2283", compareZoneId: "close", toleranceMm: 0 })).toThrow(/positive tolerance/);
     expect(outlineCornerGap(PARCEL, PARCEL)).toBe(0);
+    expect(outlineEdgeGap(PARCEL, PARCEL)).toBe(0);
+  });
+
+  it("classifies single-parcel comparison by exact edge-to-edge gap even when every corner coincides", () => {
+    // Two 5-vertex simple polygons sharing the exact same 5 corners:
+    // polygon A puts the V-notch along the top edge, polygon B along the bottom edge.
+    // Every corner of A is a corner of B (maxGapMm === 0), yet mid-edges diverge by 2572.479 mm.
+    const topNotch: readonly Vec2[] = [
+      { x: 0, y: 0 }, { x: 10_000, y: 0 }, { x: 10_000, y: 6_000 }, { x: 5_000, y: 3_000 }, { x: 0, y: 6_000 },
+    ];
+    const bottomNotch: readonly Vec2[] = [
+      { x: 0, y: 0 }, { x: 5_000, y: 3_000 }, { x: 10_000, y: 0 }, { x: 10_000, y: 6_000 }, { x: 0, y: 6_000 },
+    ];
+    const expectedEdgeGap = (5_000 * 3_000) / Math.hypot(5_000, 3_000);
+    expect(outlineCornerGap(topNotch, bottomNotch)).toBe(0);
+    expect(outlineEdgeGap(topNotch, bottomNotch)).toBeCloseTo(expectedEdgeGap, 2);
+
+    const withNotch = {
+      elements: {
+        ...model.elements,
+        drawn: { kind: "zone", bounds: { kind: "outline", levelId: "L1", outline: bottomNotch } },
+      },
+    };
+    const notchRing = topNotch.map((p) => toGridFt(site, p));
+    const read = readSiteGridPolygon(withNotch, wkt(notchRing), {
+      fileName: "notch.wkt", crsCode: "EPSG:2283", compareZoneId: "drawn", toleranceMm: 10,
+    });
+    expect(read.comparison).toMatchObject({
+      zoneId: "drawn",
+      toleranceMm: 10,
+      maxGapMm: 0,
+      class: "outside_tolerance",
+    });
+    expect(read.comparison?.maxEdgeGapMm).toBeCloseTo(expectedEdgeGap, 1);
   });
 
   it("reads the CRS names a file may carry, and nothing else", () => {

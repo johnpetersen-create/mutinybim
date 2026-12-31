@@ -338,3 +338,22 @@ it("with voice turned off hands out no key and passes no connection notes, and t
   expect(sent.map(({ event }) => event.kind)).toEqual(["state", "state", "person", "gather", "chat", "chat", "over", "gone"]);
   expect(JSON.stringify(sent)).not.toContain("voiceKey");
 });
+
+it("only the host shares a cost snapshot with current attendees and can clear it", async () => {
+  const { a, b, c } = await room();
+  const estimate = { basis: "allowances" as const, currency: "USD", missing: 1, warnings: 0,
+    rows: [{ name: "Site", labor: 1100, material: 900, other: 50, unsplit: 0 }] };
+  await a.say({kind:"join", start:true});
+  await b.say({kind:"join", start:false});
+  await b.say({kind:"estimate", estimate});
+  expect(b.last("refused")?.act).toEqual("estimate");
+  expect(a.last("estimate")).toBeUndefined();
+  await a.say({kind:"estimate", estimate});
+  expect(b.last("estimate")?.estimate).toEqual(estimate);
+  expect(c.last("estimate")).toBeUndefined();
+  await c.say({kind:"join", start:false});
+  expect(c.last("estimate")).toBeUndefined();
+  await a.say({kind:"estimate", estimate:null});
+  expect(b.last("estimate")?.estimate).toBeNull();
+  await a.say({kind:"end"});
+});

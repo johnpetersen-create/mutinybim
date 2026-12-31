@@ -101,3 +101,33 @@ export const reviewPictureSchema = z.object({
   }, "Choose a smaller PNG or JPEG crop, up to 4 megapixels and 120 KB."),
 }).strict();
 export type ReviewPicture = z.infer<typeof reviewPictureSchema>;
+
+/** Picture formats a sheet prints (embedded as they are in the PDF). */
+export const SHEET_IMAGE_MIMES = ["image/png", "image/jpeg"] as const;
+
+/** A project file or a small picture carried by the model. */
+export const projectPictureSchema = z
+  .object({
+    /** Where the host keeps the picture: the host's workspace file id, a file path in standalone. Absent: the picture is `uri`. */
+    fileId: z.string().trim().min(1).max(400).optional(),
+    /**
+     * The picture kept in the model (`inline-picture.ts`): a `data:image/png;base64,…` or
+     * `data:image/jpeg;base64,…` URI of at most `SHEET_IMAGE_MAX_URI_CHARS`. A script places one
+     * this way; it prints with no workspace file. Give `fileId` or `uri`, not both.
+     */
+    uri: z.string().min(1).max(SHEET_IMAGE_MAX_URI_CHARS).optional(),
+    /** The name to display when a picture cannot be loaded. */
+    name: z.string().trim().min(1).max(200),
+    mime: z.enum(SHEET_IMAGE_MIMES),
+  })
+  .strict()
+  .superRefine((image, ctx) => {
+    if ((image.fileId === undefined) === (image.uri === undefined)) {
+      ctx.addIssue({ code: "custom", message: "A picture needs its workspace file (fileId) or the picture itself (uri), not both." });
+      return;
+    }
+    if (image.uri === undefined) return;
+    const read = readInlinePicture(image.uri);
+    if ("problem" in read) ctx.addIssue({ code: "custom", path: ["uri"], message: read.problem });
+    else if (read.mime !== image.mime) ctx.addIssue({ code: "custom", path: ["mime"], message: `The picture is a ${read.mime === "image/png" ? "PNG" : "JPEG"}; set mime to ${read.mime}.` });
+  });

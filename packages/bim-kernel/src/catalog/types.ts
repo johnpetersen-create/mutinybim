@@ -133,14 +133,32 @@ export type LoadTemplateEntry = z.infer<typeof loadTemplateEntrySchema>;
 export const CHECK_RULE_SEVERITIES = ["error", "warning", "info"] as const;
 export type CheckRuleSeverity = (typeof CHECK_RULE_SEVERITIES)[number];
 
+/** Check stages that can carry per-stage severity floors (`author`, `review`, `issue`). */
+export const CHECK_RULE_STAGES = ["author", "review", "issue"] as const;
+export type CheckRuleStage = (typeof CHECK_RULE_STAGES)[number];
+
+/** Per-stage severity floors for one rule: each set stage raises severity to at least this level, never lowers it. */
+export const checkRuleStageFloorsSchema = z
+  .object({
+    author: z.enum(CHECK_RULE_SEVERITIES).optional(),
+    review: z.enum(CHECK_RULE_SEVERITIES).optional(),
+    issue: z.enum(CHECK_RULE_SEVERITIES).optional(),
+  })
+  .strict();
+export type CheckRuleStageFloors = z.infer<typeof checkRuleStageFloorsSchema>;
+
 /** A rule parameter as stored: a number, a word, a switch or a short list of words. What each one means is the rule's own declaration. */
 export const checkRuleParamValueSchema = z.union([z.number().finite(), z.string().max(200), z.boolean(), z.array(z.string().max(120)).max(50)]);
 
-/** One rule's stored setting: off or on, how serious, and its parameters. Every part optional: an absent part leaves the rule as it ships. */
+/** One rule's stored setting: off or on, how serious, per-stage severity floors, availability requirement, and its parameters. Every part optional: an absent part leaves the rule as it ships. */
 export const checkRuleOverrideSchema = z
   .object({
     enabled: z.boolean().optional(),
     severity: z.enum(CHECK_RULE_SEVERITIES).optional(),
+    /** Per-stage severity floors (`author`, `review`, `issue`). Floors raise severity only; they never lower a finding. */
+    stages: checkRuleStageFloorsSchema.optional(),
+    /** When true, a check emits an error finding if this rule cannot run (is unavailable) instead of passing silently. */
+    requireAvailable: z.boolean().optional(),
     params: z.record(z.string().min(1).max(60), checkRuleParamValueSchema).optional(),
     /** Why this rule departs from how it ships: the approval, variance or standard that allows it. Required when a rule that cites a code clause is turned off or made less serious. */
     note: z.string().trim().min(1).max(240).optional(),

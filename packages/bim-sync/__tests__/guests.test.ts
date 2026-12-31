@@ -106,15 +106,36 @@ test("in the meeting a guest can talk, and only members run it", async () => {
   await g.say({ type: "meeting", act: { kind: "join", start: false } });
   const acts = meetingActSchema.options.map((option) => option.shape.kind.value);
   const hosts = acts.filter((kind) => !(GUEST_MAY_DO as readonly string[]).includes(kind));
-  expect(hosts.sort()).toEqual(["ask", "end", "gather", "mute", "remove", "withdraw"]);
+  expect(hosts.sort()).toEqual(["ask", "end", "estimate", "gather", "mute", "remove", "withdraw"]);
   for (const kind of hosts) {
     g.forget();
     a.forget();
-    await g.say({ type: "meeting", act: { kind, id: "a", text: "a door here" } });
+    await g.say({ type: "meeting", act: kind === "estimate" ? { kind, estimate: null } : { kind, id: "a", text: "a door here" } });
     expect(g.heard.map((m) => m.type)).toEqual(["error"]);
     expect(a.heard).toEqual([]);
   }
   expect(hub.meetingPeople()).toBe(2);
+});
+
+test("a guest can view a shared price but cannot publish or clear one", async () => {
+  const { hub, a } = await start();
+  await a.say({ type: "meeting", act: { kind: "join", start: true } });
+  const g = await guest(hub, "g");
+  await g.say({ type: "meeting", act: { kind: "join", start: false } });
+  const estimate = {
+    basis: "allowances" as const, currency: "USD", warnings: 0, missing: 1,
+    rows: [{ name: "Mechanical", labor: 2000, material: 5000, other: 0, unsplit: 0 }],
+  };
+  g.forget();
+  await a.say({ type: "meeting", act: { kind: "estimate", estimate } });
+  expect(g.of("meeting")).toEqual([{ type: "meeting", event: { kind: "estimate", estimate } }]);
+  for (const value of [estimate, null]) {
+    g.forget();
+    a.forget();
+    await g.say({ type: "meeting", act: { kind: "estimate", estimate: value } });
+    expect(g.heard.map((m) => m.type)).toEqual(["error"]);
+    expect(a.heard).toEqual([]);
+  }
 });
 
 test("a guest hears nothing of what members ask their assistants for", async () => {

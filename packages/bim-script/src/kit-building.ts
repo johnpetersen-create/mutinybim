@@ -90,7 +90,10 @@ import {
   hostLineOf,
   hostVoidsOf,
   openingCutOf,
+  openingBottomOffsetMm,
+  openingRunsPastTop,
   openingSillMm,
+  sillFromLevel,
   PARTS_PACK_VALUES_FEATURE,
   SPACES_PARAMETER_RATES_FEATURE,
   TILE_2FT_MM,
@@ -1107,8 +1110,13 @@ export interface OpeningSpec {
   readonly along: Measure;
   readonly width?: Measure;
   readonly height?: Measure;
-  /** How high its bottom sits above the floor of its wall (a window's sill); the kernel refuses one that puts the head above the wall. */
+  /** How high its bottom sits above the base of its wall (a window's sill), or above the wall's level with `sillFrom: "level"`; refused where the opening would leave the wall. */
   readonly sill?: Measure;
+  /**
+   * What `sill` is measured from: `"wall_base"` (the default) or `"level"`. They differ on a wall that starts above or
+   * below its level: 900 mm above the level is 1500 mm above a base 600 mm below it. The sill is stored from the base.
+   */
+  readonly sillFrom?: SillFrom;
   /** Which face it opens to: 1 or -1 (the wall's left or right, looking from its start). */
   readonly side?: 1 | -1;
   readonly typeId?: string;
@@ -1128,6 +1136,9 @@ export interface OpeningSpec {
   readonly values?: Values;
   readonly id?: string;
 }
+
+/** What a sill is measured from: the base of its wall at the opening's centre, or the wall's level (heights of pipe and equipment are from the level too). */
+export type SillFrom = "wall_base" | "level";
 
 /** How far a hole reaches past the door or window in it, on each side. Each is 0 or more; an omitted side is 0. */
 export interface OpeningHoleReach {
@@ -1306,6 +1317,34 @@ function refuseOtherSillKeys(values: Values | undefined): void {
   }
 }
 
+function checkSillFrom(from: SillFrom | undefined): void {
+  if (from !== undefined && from !== "wall_base" && from !== "level") throw new Error(`sillFrom is "wall_base" or "level", not "${String(from)}".`);
+}
+
+/** A sill above the wall's level as the stored one, above the wall's base where the opening stands. */
+function sillAboveLevel(ctx: ScriptContext, call: string, wallId: string, opening: Omit<Parameters<typeof sillFromLevel>[1], "what">, what: string, sillMm: number): number {
+  return onWorking(ctx, call, (model) => {
+    const wall = model.elements[wallId];
+    if (wall?.kind !== "wall") throw new Error(`Only a wall has a base to measure from its level; ${wallId} is ${wall ? `a ${wall.kind.replace(/_/g, " ")}` : "not in what this script reads"}.`);
+    const answer = sillFromLevel(wall, { ...opening, what }, sillMm, unitSystemOf(model));
+    if ("problem" in answer) throw new Error(`${answer.problem}.`);
+    return answer.sillMm;
+  });
+}
+
+function storedSill(ctx: ScriptContext, openingType: string, spec: OpeningSpec, extraValues: Values | undefined): number {
+  const sillMm = mm(spec.sill as Measure, "Sill height");
+  if (spec.sillFrom !== "level") return sillMm;
+  const size = sizeMm({ width: spec.width, height: spec.height });
+  const type = spec.typeId ? onWorking(ctx, "sillFrom", (model) => model.elements[spec.typeId ?? ""]) : undefined;
+  const typed = type?.kind === "element_type" ? type.size : undefined;
+  const widthMm = size?.widthMm ?? typed?.widthMm;
+  const heightMm = size?.heightMm ?? typed?.heightMm;
+  if (widthMm === undefined || heightMm === undefined) throw new Error('Give the width and height with `sillFrom: "level"`, so the opening can be checked against its wall.');
+  const pastTop = { ...spec.values, ...extraValues }[OPENING_PAST_TOP_KEY] === true;
+  return sillAboveLevel(ctx, "sillFrom", spec.wall, { offsetMm: mm(spec.along, "Distance along the wall"), widthMm, heightMm, pastTop }, openingType.replace(/_/g, " "), sillMm);
+}
+
 function opening(ctx: ScriptContext, openingType: string, spec: OpeningSpec, extraValues?: Values, resolvedSide?: 1 | -1): string {
   const command = openingCommand(ctx, openingType, spec, extraValues, resolvedSide);
   ctx.edit(command);
@@ -1314,11 +1353,13 @@ function opening(ctx: ScriptContext, openingType: string, spec: OpeningSpec, ext
 
 function openingCommand(ctx: ScriptContext, openingType: string, spec: OpeningSpec, extraValues?: Values, resolvedSide?: 1 | -1): CreateHosted {
   refuseOtherSillKeys(spec.values);
+  checkSillFrom(spec.sillFrom);
+  if (spec.sillFrom !== undefined && spec.sill === undefined) throw new Error("`sillFrom` says what `sill` is measured from; give both.");
   const size = sizeMm({ width: spec.width, height: spec.height });
   const merged: Record<string, string | number | boolean> = {
     ...(spec.values ?? {}),
     ...(extraValues ?? {}),
-    ...(spec.sill ? { [OPENING_SILL_KEY]: mm(spec.sill, "Sill height") } : {}),
+    ...(spec.sill ? { [OPENING_SILL_KEY]: storedSill(ctx, openingType, spec, extraValues) } : {}),
     ...(spec.material ? { [MATERIAL_ID_KEY]: spec.material } : {}),
     ...(spec.frameDepth ? { "architecture.frame_depth": mm(spec.frameDepth, "Frame depth") } : {}),
     ...(spec.external !== undefined ? { "architecture.is_external": spec.external } : {}),
@@ -1995,7 +2036,7 @@ const MAT_KEYS = knownOptionKeys<RebarMatSpec & { level: string }>({
 const SWEEP_OPTIONS = knownOptionKeys<Parameters<typeof building.sweep>[1]>({ level: true, points: true, closed: true, section: true, side: true, base: true, material: true, mark: true, id: true });
 const SWEEP_ALONG_WALL_OPTIONS = knownOptionKeys<Parameters<typeof building.sweepAlongWall>[2]>({ section: true, side: true, height: true, extend: true, material: true, mark: true, id: true });
 const OPENING_KEYS = {
-  wall: true, along: true, width: true, height: true, sill: true, side: true, hole: true,
+  wall: true, along: true, width: true, height: true, sill: true, sillFrom: true, side: true, hole: true,
   typeId: true, mark: true, material: true, frameDepth: true, external: true, values: true, id: true,
 } as const satisfies Record<keyof OpeningSpec, true>;
 const CASED_OPENING_OPTIONS = knownOptionKeys<CasedOpeningSpec>(OPENING_KEYS);
@@ -5130,23 +5171,29 @@ export const building = {
   /**
    * The sill a door, window or opening stands at above its wall's base, mm: its own `opening.sill_mm`, else its
    * type's, else 0 for a door and 900 mm for anything else. The hole, 3D, energy export and daylight all read it.
+   * `from: "level"` gives the same bottom above the wall's level instead, negative when it is below.
    */
-  openingSill(ctx: ScriptContext, openingId: string): number {
+  openingSill(ctx: ScriptContext, openingId: string, from: SillFrom = "wall_base"): number {
+    checkSillFrom(from);
     return onWorking(ctx, "building.openingSill", (model) => {
       const el = model.elements[openingId];
       if (el?.kind !== "opening") throw new Error(`${openingId} is not a door, window or opening.`);
-      return openingSillMm(el, model.elements);
+      return from === "level" ? openingBottomOffsetMm(el, model.elements) : openingSillMm(el, model.elements);
     });
   },
   /**
    * Give a door, window or opening its own sill above its wall's base (stored as `opening.sill_mm`); null clears it,
    * so the opening takes its type's sill again, else the default. The kernel refuses a sill that puts the head above
-   * the wall.
+   * the wall. With `from: "level"` the sill given is above the wall's level, and is stored above its base.
    */
-  setOpeningSill(ctx: ScriptContext, openingId: string, sill: Measure | null): void {
+  setOpeningSill(ctx: ScriptContext, openingId: string, sill: Measure | null, from: SillFrom = "wall_base"): void {
+    checkSillFrom(from);
     const el = ctx.model.get(openingId);
     if (el.kind !== "opening") throw new Error(`${openingId} is not a door, window or opening.`);
-    ctx.edit({ type: "set_element_values", elementIds: [openingId], values: { [OPENING_SILL_KEY]: sill === null ? null : mm(sill, "Sill height") } });
+    const sillMm = sill === null ? null : mm(sill, "Sill height");
+    const stored = sillMm === null || from === "wall_base" ? sillMm
+      : sillAboveLevel(ctx, "building.setOpeningSill", el.hostId, { offsetMm: el.offset, widthMm: el.width, heightMm: el.height, pastTop: openingRunsPastTop(el) }, el.openingType.replace(/_/g, " "), sillMm);
+    ctx.edit({ type: "set_element_values", elementIds: [openingId], values: { [OPENING_SILL_KEY]: stored } });
   },
   /** The hole a door, window or opening cuts in its wall, and how far it reaches past it on each side, mm. */
   openingHole(ctx: ScriptContext, openingId: string): OpeningHole {
@@ -7220,7 +7267,11 @@ export const equipment = {
       control_type: "electrical.control_type",
       emergency_mode: "electrical.control_emergency_mode",
     };
-    const applyControlValues = (partId: string, candidate: Record<string, string | number | boolean>): void => {
+    // A script can catch a refusal. Validate the whole zone before staging
+    // the first change so a later override cannot leave an earlier switch reassigned.
+    const edits: Command[] = [];
+    const canWritePackValues = hasSliceFeature(ctx, ELEMENT_TYPES_FEATURE) && hasSliceFeature(ctx, PARTS_PACK_VALUES_FEATURE);
+    const planControlValues = (partId: string, candidate: Record<string, string | number | boolean>): void => {
       const split = onWorkingIfAny(ctx, (m) => {
         const part = m.elements[partId];
         if (!part) throw new ScriptRunError(`equipment.controlZone: element "${partId}" was not found. Make sure "part" is in reads.kinds.`);
@@ -7231,22 +7282,27 @@ export const equipment = {
         const instance: Record<string, string | number | boolean> = {};
         const pack: Record<string, string | number | boolean> = {};
         for (const [k, v] of Object.entries(candidate)) {
-          if (allowed.has(k)) {
-            instance[k] = v;
-          } else if (PACK_CONTROL_KEYS[k]) {
-            pack[PACK_CONTROL_KEYS[k] as string] = v;
+          const familyKey = allowed.has(k);
+          if (familyKey) instance[k] = v;
+          // Plan and schedule readers prefer a saved pack override. Keep an
+          // existing override in sync without creating one on every family.
+          const packKey = PACK_CONTROL_KEYS[k];
+          if (!packKey) continue;
+          const changesOverride = part.values[packKey] !== undefined && part.values[packKey] !== v;
+          if (changesOverride && !canWritePackValues) {
+            throw new ScriptRunError(`equipment.controlZone cannot update the saved control override on "${partId}". Reconnect to a server that supports part pack values.`);
           }
+          if (!familyKey || changesOverride) pack[packKey] = v;
         }
         return { instance, pack };
       }) ?? { instance: candidate, pack: {} as Record<string, string | number | boolean> };
       if (Object.keys(split.instance).length === 0 && Object.keys(split.pack).length === 0) {
         throw new ScriptRunError(`equipment.controlZone could not write control parameters to "${partId}".`);
       }
-      if (Object.keys(split.instance).length > 0) ctx.edit({ type: "set_parameters", id: partId, scope: "instance", values: split.instance });
-      const canWritePackValues = hasSliceFeature(ctx, ELEMENT_TYPES_FEATURE) && hasSliceFeature(ctx, PARTS_PACK_VALUES_FEATURE);
+      if (Object.keys(split.instance).length > 0) edits.push({ type: "set_parameters", id: partId, scope: "instance", values: split.instance });
       const needsPackForSwitchLeg = split.instance.switch_leg === undefined && split.pack["electrical.switch_leg"] !== undefined;
       if (Object.keys(split.pack).length > 0 && (canWritePackValues || needsPackForSwitchLeg)) {
-        ctx.edit({ type: "set_element_values", elementIds: [partId], values: split.pack });
+        edits.push({ type: "set_element_values", elementIds: [partId], values: split.pack });
       }
     };
     // Check all supplies before staging any controller or load edits. The slice
@@ -7271,16 +7327,16 @@ export const equipment = {
     });
     for (const c of spec.controllers) {
       const id = idOf(c);
-      applyControlValues(id, { switch_leg: leg, ...(spec.protocol ? { control_type: spec.protocol } : {}) });
+      planControlValues(id, { switch_leg: leg, ...(spec.protocol ? { control_type: spec.protocol } : {}) });
     }
     for (const { id, packState } of loads) {
-      applyControlValues(id, {
+      planControlValues(id, {
         switch_leg: leg,
         ...(spec.protocol ? { control_type: spec.protocol } : {}),
         ...(spec.emergencyMode !== undefined ? { emergency: spec.emergencyMode !== "none", emergency_mode: spec.emergencyMode } : {}),
       });
       if (packState) {
-        ctx.edit({
+        edits.push({
           type: "set_element_values",
           elementIds: [id],
           values: {
@@ -7290,5 +7346,6 @@ export const equipment = {
         });
       }
     }
+    for (const command of edits) ctx.edit(command);
   },
 };

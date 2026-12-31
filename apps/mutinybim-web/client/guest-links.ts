@@ -12,6 +12,7 @@ export function hostedGuestLink(modelId: string): EditorGuestLinkPort {
     return active
   }
   return {
+    bookingUrl: branch => '/meet/link?model=' + encodeURIComponent(branch ? modelId + '~' + branch : modelId),
     status: (branch) => ask(branch, 'status'),
     async copy(branch, startViewId) {
       const active = await ask(branch, 'copy', { startViewId })

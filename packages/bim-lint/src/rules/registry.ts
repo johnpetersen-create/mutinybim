@@ -2,7 +2,7 @@ import { recordsOfKinds, sha384Digest, type BimElement, type Component, type ADD
 import type { PackReadScope } from "@permitzip/bim-kernel/packs";
 import type { PolicyContext, PolicyDependency } from "@permitzip/bim-kernel/policy";
 import type { Aabb, PairMeasure } from "../geometry/convex";
-import { isKnownRulePack, type ConstructabilityCategory, type Finding, type LintConfig, type LinkedGap, type LinkedModelIndex, type LinkedRef, type RulePack, type Ruleset, type Severity } from "../types";
+import { isKnownRulePack, type ConstructabilityCategory, type Finding, type LintConfig, type LinkedGap, type LinkedModelIndex, type LinkedRef, type RulePack, type Ruleset, type Severity, type StageSeverityFloors } from "../types";
 import type { BodyRecord, IndexState, Surface } from "../index-state";
 import type { Steps } from "../turns";
 import type { VerificationCoverageContext, VerificationCoverageItem } from "../coverage";
@@ -24,6 +24,9 @@ export type RuleScope =
   | "system"
   /** Runs only on the elements this edit changed, comparing them with how they were. */
   | "edit";
+
+/** What `RuleDef.readersOf` may look elements up in: the index of the model being checked. */
+export type ReaderIndex = Pick<IndexState, "wallsAttachedTo" | "elementsMeeting" | "floorBoxes" | "model">;
 
 export interface RuleContext {
   readonly model: ModelState;
@@ -189,7 +192,7 @@ export interface RuleDef {
   /** Check a partial script slice against a subject's named dependencies, when bringing every record of a kind is unnecessary. */
   partialReadIssue?(model: ModelState, subject: BimElement, scope: PackReadScope): string | null;
   /** Specific owners to recheck. Use the other side of an edit to identify added or deleted targets. */
-  readersOf?(index: Pick<IndexState, "wallsAttachedTo" | "model">, changedIds: readonly string[], otherElements?: ModelState["elements"]): Iterable<BimElement>;
+  readersOf?(index: ReaderIndex, changedIds: readonly string[], otherElements?: ModelState["elements"]): Iterable<BimElement>;
   /**
    * Restrict the rule to pair subjects (see RuleContext.pairsFrom), except
    * for edits whose declared dependencies reach the whole edit scope.
@@ -334,10 +337,12 @@ export interface RuleParamDef {
   readonly options?: readonly string[];
 }
 
-/** Per-rule override supplied by project or firm settings (enable/disable, severity, or parameter thresholds). */
+/** Per-rule override supplied by project or firm settings (enable/disable, severity, stage floors, availability requirement, or parameter thresholds). */
 export interface RuleOverride {
   readonly enabled?: boolean;
   readonly severity?: Severity;
+  readonly stages?: StageSeverityFloors;
+  readonly requireAvailable?: boolean;
   readonly params?: Readonly<Record<string, RuleParamValue>>;
   /** Why the rule departs from how it ships. */
   readonly note?: string;
@@ -346,8 +351,8 @@ export interface RuleOverride {
 /** Map of rule id → override from project or firm settings. */
 export type RuleOverrideMap = Readonly<Record<string, RuleOverride>>;
 
-/** Extended configuration view that optionally carries per-rule overrides alongside standard LintConfig fields. */
-export interface ExtensibleRuleConfig extends Pick<LintConfig, "ruleset" | "disabled_rules"> {
+/** Extended configuration view that optionally carries per-rule overrides and an active check stage alongside standard LintConfig fields. */
+export interface ExtensibleRuleConfig extends Pick<LintConfig, "ruleset" | "disabled_rules" | "stage"> {
   readonly rule_overrides?: RuleOverrideMap;
 }
 
@@ -373,6 +378,10 @@ export interface RuleConfigEntry {
   readonly title: string;
   readonly defaultSeverity: Severity;
   readonly severity: Severity;
+  /** Effective per-stage severity floors (`author`, `review`, `issue`) when configured. */
+  readonly stages?: StageSeverityFloors;
+  /** True when the rule must be available to run (failing with an error finding when unavailable). */
+  readonly requireAvailable?: boolean;
   readonly inRuleset: boolean;
   readonly enabled: boolean;
   readonly hasOverride: boolean;
@@ -404,9 +413,11 @@ export function mergeRuleOverrides(base?: RuleOverrideMap, patch?: RuleOverrideM
       merged[ruleId] = next;
     } else {
       const params = prev.params || next.params ? { ...(prev.params ?? {}), ...(next.params ?? {}) } : undefined;
+      const stages = prev.stages || next.stages ? { ...(prev.stages ?? {}), ...(next.stages ?? {}) } : undefined;
       merged[ruleId] = {
         ...prev,
         ...next,
+        ...(stages ? { stages } : {}),
         ...(params ? { params } : {}),
       };
     }
@@ -508,16 +519,20 @@ export function resolveRuleConfig(
   const override = config.rule_overrides?.[rule.id];
   const enabled =
     override?.enabled !== undefined ? override.enabled : inRuleset && !off.has(rule.id);
-  const severity = override?.severity ?? rule.severity;
+  const stageFloor = config.stage ? override?.stages?.[config.stage] : undefined;
+  const severity = raiseSeverity(override?.severity ?? rule.severity, stageFloor);
   const params = effectiveRuleParams(rule, override?.params);
   const parameters = Object.entries(rule.params ?? {}).map(([name, def]): RuleParamEntry => {
     const value = params[name] ?? def.default;
     return { name, ...def, value, overridden: !sameValue(value, def.default) };
   });
+  const hasStages = override?.stages !== undefined && Object.keys(override.stages).length > 0;
   const hasOverride =
     override !== undefined &&
     (override.enabled !== undefined ||
       override.severity !== undefined ||
+      hasStages ||
+      override.requireAvailable !== undefined ||
       (override.params !== undefined && Object.keys(override.params).length > 0));
   return {
     id: rule.id,
@@ -528,6 +543,8 @@ export function resolveRuleConfig(
     title: rule.title,
     defaultSeverity: rule.severity,
     severity,
+    ...(hasStages ? { stages: override.stages } : {}),
+    ...(override?.requireAvailable !== undefined ? { requireAvailable: override.requireAvailable } : {}),
     inRuleset,
     enabled,
     hasOverride,
@@ -558,13 +575,17 @@ export function rulesFor(rules: readonly RuleDef[], config: ExtensibleRuleConfig
     const inRuleset = includedInRuleset(r, membership);
     const enabled = override?.enabled !== undefined ? override.enabled : inRuleset && !off.has(r.id);
     if (!enabled) continue;
-    // A rule can escalate a finding above its declared severity. An explicit setting also covers those findings.
+    // A rule can escalate a finding above its declared severity. An explicit setting covers those findings;
+    // a stage floor only raises severity (never lowers a natural or configured severity).
     const severityOverride = override?.severity;
+    const stageFloor = config.stage ? override?.stages?.[config.stage] : undefined;
+    const adjustsSeverity = severityOverride !== undefined || stageFloor !== undefined;
     const withParams = r.params !== undefined || override?.params !== undefined;
-    if (!severityOverride && !withParams) {
+    if (!adjustsSeverity && !withParams) {
       out.push(r);
       continue;
     }
+    const effectiveRuleSeverity = raiseSeverity(severityOverride ?? r.severity, stageFloor);
     const params = withParams ? Object.freeze(effectiveRuleParams(r, override?.params)) : undefined;
     // One derived context per run: the engine builds a context once per run and calls the rule on every element with it.
     const derived = new WeakMap<RuleContext, RuleContext>();
@@ -574,7 +595,14 @@ export function rulesFor(rules: readonly RuleDef[], config: ExtensibleRuleConfig
         own = {
           ...ctx,
           ...(params ? { params } : {}),
-          ...(severityOverride ? { emit: (f) => ctx.emit({ ...f, severity: severityOverride, ...(f.severity !== severityOverride ? { severityFrom: f.severity } : {}) }) } : {}),
+          ...(adjustsSeverity
+            ? {
+                emit: (f) => {
+                  const nextSeverity = raiseSeverity(severityOverride ?? f.severity, stageFloor);
+                  ctx.emit({ ...f, severity: nextSeverity, ...(nextSeverity !== f.severity ? { severityFrom: f.severity } : {}) });
+                },
+              }
+            : {}),
         };
         derived.set(ctx, own);
       }
@@ -582,7 +610,7 @@ export function rulesFor(rules: readonly RuleDef[], config: ExtensibleRuleConfig
     };
     out.push({
       ...r,
-      ...(severityOverride ? { severity: severityOverride } : {}),
+      ...(adjustsSeverity ? { severity: effectiveRuleSeverity } : {}),
       run: (ctx, el) => r.run(contextFor(ctx), el),
       ...(r.settles ? { settles: (ctx, obstacle, el, measure) => r.settles?.(contextFor(ctx), obstacle, el, measure) ?? false } : {}),
       ...(r.runOnModel ? { runOnModel: (ctx: RuleContext) => r.runOnModel?.(contextFor(ctx)) } : {}),
@@ -593,6 +621,12 @@ export function rulesFor(rules: readonly RuleDef[], config: ExtensibleRuleConfig
 }
 
 const SEVERITY_ORDER: Readonly<Record<Severity, number>> = { error: 2, warning: 1, info: 0 };
+
+/** Raise `base` to at least `floor` (`info` → `warning` → `error`); never lowers `base`. */
+export function raiseSeverity(base: Severity, floor: Severity | undefined): Severity {
+  if (!floor) return base;
+  return SEVERITY_ORDER[floor] > SEVERITY_ORDER[base] ? floor : base;
+}
 
 /** True when `to` is less serious than `from`. */
 export function severityLowered(from: Severity, to: Severity | undefined): boolean {

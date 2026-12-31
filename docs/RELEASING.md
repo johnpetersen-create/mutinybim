@@ -55,3 +55,36 @@ them with a TypeScript-aware tool (Next.js `transpilePackages`, esbuild, Vite,
 The image pulls without signing in once the repository is public (packages the
 workflow creates inherit the repository's visibility; check Package settings →
 visibility after the first release).
+
+## Station 9 benchmark release archive
+
+The public Station 9 benchmark (`benchmarks/station-9`) can be packaged as a
+standalone, versioned `.tar.gz` release archive that anyone can download
+without signing in to GitHub Packages or cloning the monorepo:
+
+```bash
+npm run release:station9-archive -- --out-dir dist/station9
+npm run release:station9-archive -- --verify dist/station9
+npm run release:station9-archive -- --check-unchanged dist/station9
+npm run release:station9-archive -- --print-version
+```
+
+- **Contract-derived version:** the version (`c<candidate>-<12-hex>`) is
+  derived deterministically from a SHA-384 digest over `answers.json` and
+  `model/station9-c44-public.json.gz`, so the archive changes only when the
+  benchmark contract changes.
+- **Reproducible artifacts:** `--out-dir` writes
+  `mutinybim-station-9-<version>.tar.gz` (POSIX USTAR with fixed epoch mtime
+  and normalized gzip header), `mutinybim-station-9-<version>.manifest.json`,
+  CNSA 2.0 `SHA384SUMS`, and compatibility `SHA256SUMS`.
+- **Dual licence and attribution:** the archive ships both `LICENSE`
+  (Apache-2.0, code) and `LICENSE-DATA` (CC BY 4.0, data), declares
+  `"Apache-2.0 AND CC-BY-4.0"` in `manifest.json`, and carries the City of
+  Winnipeg / design team of record attribution and limits in its standalone
+  `README.md`.
+- **Standalone checker:** after unpacking, `node run.mts --output <file>`
+  validates an external envelope JSON file with no external npm dependencies on
+  Node.js >= 22.18 (`node --experimental-strip-types` on 22.13–22.17).
+- **Strict exclusions:** internal development suites (`test-mutations.py`,
+  `heavy/`, `station9-in-your-browser.ipynb`, and `tools/mutinybench`) are
+  never packaged and are rejected by `--verify`.

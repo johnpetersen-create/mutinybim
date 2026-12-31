@@ -139,7 +139,7 @@ export const USAGE = `usage: mutiny <command> [options]   (add --json to any com
                                                 replay recorded AI replies offline and report any tool answer diffs
   audience-preflight <request.json> [--receipt <digest> --out <new-local-dir>]
   title-block-review <original.pdf> --expect <review.json>
-  conformance --profile pack|kit|interchange [--target <path>] [--only <name,name>]
+  conformance --profile pack|kit|interchange|protocol [--target <path|ws-url>] [--only <name,name>]
                                                 the conformance suite: one result per check, exit 1 on any failure
   examples                                      the example scripts \`new --example\` and \`run\` take`;
 

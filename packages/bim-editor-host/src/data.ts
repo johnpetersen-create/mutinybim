@@ -221,7 +221,7 @@ export interface EditorDrawingSetsPort {
   /** Body: `{ check, history, codeCheck? }`. */
   status(input: { readonly projectId: string; readonly modelId: string; readonly sheets?: readonly string[] }): Promise<EditorDataAnswer>
   print(input: { readonly projectId: string; readonly modelId: string; readonly input: { readonly sheets?: readonly string[]; readonly title?: string } }): Promise<EditorDataAnswer>
-  issue(input: { readonly projectId: string; readonly modelId: string; readonly input: { readonly name: string; readonly expectedRevision: number; readonly sheets?: readonly string[]; readonly addRevision?: unknown; readonly acceptChangesSincePrint?: boolean; readonly purpose?: 'standard' | 'record'; readonly recordSet?: { readonly source: { readonly kind: 'as_built' } | { readonly kind: 'version'; readonly name: string }; readonly signingMode?: 'ml-dsa-87' | 'es384+ml-dsa-87' } } }): Promise<EditorDataAnswer>
+  issue(input: { readonly projectId: string; readonly modelId: string; readonly input: { readonly name: string; readonly expectedRevision: number; readonly sheets?: readonly string[]; readonly addRevision?: unknown; readonly acceptChangesSincePrint?: boolean; readonly purpose?: 'standard' | 'decision' | 'record'; readonly recordSet?: { readonly source: { readonly kind: 'as_built' } | { readonly kind: 'version'; readonly name: string }; readonly signingMode?: 'ml-dsa-87' | 'es384+ml-dsa-87' } } }): Promise<EditorDataAnswer>
 }
 
 /** Pictures placed on sheets: kept as files of the project, read through a short-lived link. */
@@ -542,6 +542,7 @@ export interface EditorGuestLink {
 }
 
 export interface EditorGuestLinkPort {
+  readonly bookingUrl?: (branch: string | null) => string
   /** Null: no link is on. */
   status(branch: string | null): Promise<EditorGuestLink | null>
   /** The link that is on, or a new one. Guests start in this view. */

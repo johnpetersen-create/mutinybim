@@ -440,10 +440,10 @@ it("doesn't blame levelling for a joint that is broken as the file draws it", ()
   expect(notes(p)).toEqual([expect.stringMatching(/^2 ducts the file draws a hair off level were set level/)]);
 });
 
-it("loses, opens and moves nothing that comes in with every run as drawn, in made-up networks near the limits", () => {
+it.each([0, 30])("loses, opens and moves nothing that comes in with every run as drawn, in made-up networks near the limits starting at seed %d", (firstSeed) => {
   const base = hostModel();
   let [more, leftDrawn, most] = [0, 0, 0];
-  for (let seed = 0; seed < 30; seed++) {
+  for (let seed = firstSeed; seed < firstSeed + 30; seed++) {
     const { text, toleranceMm } = levelRunNetwork(seed);
     const model = { ...base, settings: { ...base.settings, connectorToleranceMm: toleranceMm } };
     const source = readIfcSource(text, READ);
@@ -463,7 +463,7 @@ it("loses, opens and moves nothing that comes in with every run as drawn, in mad
     if (Object.keys(now).length > Object.keys(had).length) more++;
     if (notes(plan).some((n) => /left as drawn/.test(n))) leftDrawn++;
     // It is what the import itself plans.
-    if (seed < 3) expect(planIfcImport(source, { model, ...READ }).records).toEqual(plan.records);
+    if (seed < firstSeed + 5) expect(planIfcImport(source, { model, ...READ }).records).toEqual(plan.records);
   }
   // The networks do put both rules to work.
   expect(more).toBeGreaterThan(15);

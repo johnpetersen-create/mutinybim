@@ -301,7 +301,7 @@ const FIXTURES: readonly FixtureSpec[] = [
  * existing manhole or public sewer tie-in, a sewage ejector and a backwater
  * valve. Their values are instance parameters typed in Properties.
  */
-const DRAINAGE_ROLE: ParamDef = { name: "drainage_role", label: "Drainage role", kind: "choice", choices: ["sewer_connection", "sewage_pump", "backwater_valve"] };
+const DRAINAGE_ROLE: ParamDef = { name: "drainage_role", label: "Drainage role", kind: "choice", choices: ["sewer_connection", "drain_outfall", "sewage_pump", "backwater_valve"] };
 const num = (name: string, label: string, unit: ParamDef["unit"] = "none"): ParamDef => ({ name, label, kind: "number", unit, min: 0 });
 /** An elevation from project zero: below grade is negative, so no minimum. */
 const elevation = (name: string, label: string): ParamDef => ({ name, label, kind: "length", unit: "mm" });
@@ -381,6 +381,46 @@ function drainagePart(spec: DrainageSpec, version: string): LibraryEntry {
     source: { kind: "builtin", libraryVersion: version },
   };
   return { id: `builtin:plumbing-${spec.slug}@1`, definition };
+}
+
+/**
+ * A point-of-connection / outfall terminal where a drain leaves the building
+ * (to storm, to sewer, to an approved receptor, or to an existing connection).
+ * Accepts any gravity liquid drain service and pipe size on its `in` port, and
+ * registers as a gravity outfall for sizing, riser diagrams and open-end checks.
+ */
+function drainOutfall(version: string): LibraryEntry {
+  const definition: PartTypeDefinition = {
+    familyName: "Drain outfall",
+    typeName: "Point of connection",
+    category: "pipe_accessory",
+    description: "Point-of-connection / outfall terminal where a drain leaves the building (to storm, to sewer, to approved receptor, or to existing). Accepts any gravity drain service and size.",
+    typeParams: [len("width", "Width"), len("depth", "Depth"), len("height", "Height"), len("connection_size", "Connection size"), DRAINAGE_ROLE, txt("material_id", "Material")],
+    typeValues: { width: 8 * IN, depth: 8 * IN, height: 8 * IN, connection_size: 4 * IN, drainage_role: "drain_outfall", material_id: "plumbing_gas.cast_iron_dwv" },
+    instanceParams: [
+      txt("room", "Room"),
+      { name: "outfall_destination", label: "Outfall destination", kind: "choice", choices: ["to_storm", "to_sewer", "to_approved_receptor", "to_existing"], default: "to_existing" },
+      txt("outfall_label", "Outfall note (e.g. EX. 6\" STORM)"),
+      elevation("sewer_invert", "Outfall invert"),
+      elevation("sewer_rim", "Overflow / rim elevation"),
+      { name: "elevation_confidence", label: "Elevations are", kind: "choice", choices: ["verified", "assumed", "field_verify"] },
+    ],
+    connectors: [
+      { id: "in", label: "Drain inlet", domain: "pipe", systemKind: "sanitary", flowDirection: "in", position: [neg("width"), 0, 0], direction: [-1, 0, 0], shape: "round", diameter: p("connection_size"), endType: pipeEndTypeFor("sanitary") },
+    ],
+    geometry: [
+      { kind: "cylinder", center: [0, 0, 0], radius: { param: "width", scale: 0.42 }, height: { param: "width", scale: 0.5 }, axis: "x" },
+      { kind: "cylinder", center: [{ param: "width", scale: -0.35 }, 0, 0], radius: { param: "width", scale: 0.25 }, height: { param: "width", scale: 0.3 }, axis: "x" },
+    ],
+    symbol: [
+      { kind: "circle", center: [0, 0], radius: { param: "width", scale: 0.42 } },
+      { kind: "polyline", points: [[{ param: "width", scale: -0.45 }, 0], [{ param: "width", scale: 0.45 }, 0]], closed: false },
+      { kind: "polyline", points: [[{ param: "width", scale: 0.15 }, { param: "depth", scale: 0.28 }], [{ param: "width", scale: 0.45 }, 0], [{ param: "width", scale: 0.15 }, { param: "depth", scale: -0.28 }]], closed: false },
+    ],
+    tagFields: ["mark"],
+    source: { kind: "builtin", libraryVersion: version },
+  };
+  return { id: "builtin:plumbing-drain-outfall@1", definition };
 }
 
 /**
@@ -472,5 +512,5 @@ function legacyPlumbingStarterTypes(version: string): readonly LibraryEntry[] {
 }
 
 export function plumbingStarterTypes(version: string): LibraryEntry[] {
-  return [...FIXTURES.map((spec) => fixture(spec, version)), ...DRAINAGE.map((spec) => drainagePart(spec, version)), condensatePump(version), ...legacyPlumbingStarterTypes(version)];
+  return [...FIXTURES.map((spec) => fixture(spec, version)), ...DRAINAGE.map((spec) => drainagePart(spec, version)), drainOutfall(version), condensatePump(version), ...legacyPlumbingStarterTypes(version)];
 }

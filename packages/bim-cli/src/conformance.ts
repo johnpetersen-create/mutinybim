@@ -17,6 +17,7 @@ import { KIT_EXAMPLES, KIT_EXAMPLE_SOURCES, KIT_EXAMPLES_PATH, RUNNER_CONTRACT }
 import { summarizeModel, validationIssues } from "@permitzip/bim-sync";
 import { parseModelFile } from "./model-file";
 import { UsageError } from "./options";
+import { PROTOCOL_CONFORMANCE_CHECKS, protocolProfile, type ProtocolProfileOptions } from "./conformance-protocol";
 import type { MutinyIo, Out, Parsed } from "./cli";
 
 /**
@@ -33,12 +34,14 @@ import type { MutinyIo, Out, Parsed } from "./cli";
  * that failed builds it should have passed. "Passes conformance 1.0" means
  * the same checks everywhere.
  */
-export const CONFORMANCE_SUITE_VERSION = "1.0.0";
+export const CONFORMANCE_SUITE_VERSION = "1.1.0";
 
-export const CONFORMANCE_PROFILES = ["pack", "kit", "interchange"] as const;
+export const CONFORMANCE_PROFILES = ["pack", "kit", "interchange", "protocol"] as const;
 export type ConformanceProfile = (typeof CONFORMANCE_PROFILES)[number];
 
-export const CONFORMANCE_USAGE = "conformance --profile pack|kit|interchange [--target <path>] [--only <name,name>] [--json]";
+export const CONFORMANCE_USAGE = "conformance --profile pack|kit|interchange|protocol [--target <path|ws-url>] [--only <name,name>] [--json]";
+
+export { PROTOCOL_CONFORMANCE_CHECKS };
 
 export interface ConformanceCheck {
   /** `<profile>:<check>[:<subject>]`, stable across runs of one suite version. */
@@ -75,13 +78,15 @@ export interface ConformanceDeps {
 
 export interface ConformanceOptions {
   readonly profile: ConformanceProfile;
-  /** pack: a module file or package folder exporting packs; interchange: a model file. The kit profile tests this build. */
+  /** pack: a module file or package folder exporting packs; interchange: a model file; protocol: a ws:// or http:// sync URL. The kit profile tests this build. */
   readonly target?: string;
-  /** kit: only these examples. */
+  /** kit: only these examples; protocol: only these checks. */
   readonly only?: readonly string[];
   /** The repository this build runs scripts from. */
   readonly repoRoot: string;
   readonly deps?: Partial<ConformanceDeps>;
+  /** protocol: optional per-step peer timeout configuration. */
+  readonly protocolOptions?: ProtocolProfileOptions;
 }
 
 const pass = (id: string): ConformanceCheck => ({ id, status: "passed" });
@@ -103,6 +108,9 @@ export async function runConformance(options: ConformanceOptions): Promise<Confo
       break;
     case "interchange":
       results = await interchangeProfile(options.target);
+      break;
+    case "protocol":
+      results = await protocolProfile(options.target, options.only, options.protocolOptions);
       break;
   }
   const count = (status: ConformanceCheck["status"]) => results.filter((r) => r.status === status).length;
@@ -514,7 +522,7 @@ export async function runConformanceCommand(io: MutinyIo, p: Parsed, out: Out): 
     throw new UsageError(`Use mutiny ${CONFORMANCE_USAGE}.`);
   }
   const only = p.named.get("only")?.split(",").map((s) => s.trim()).filter(Boolean);
-  if (only && profile !== "kit") throw new UsageError("--only picks kit examples; use it with --profile kit.");
+  if (only && profile !== "kit" && profile !== "protocol") throw new UsageError("--only picks kit examples or protocol checks; use it with --profile kit or --profile protocol.");
   const target = p.named.get("target");
   const report = await runConformance({
     profile: profile as ConformanceProfile,

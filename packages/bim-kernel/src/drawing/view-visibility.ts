@@ -389,15 +389,18 @@ export function planViewRangeExcludes(model: ModelState, view: Pick<ViewElement,
  * below the view's bottom (less its depth) or wholly above its top. Null when
  * the view sets no range (every element on its levels shows). A standing piece is clipped by its box only where the
  * view's own settings draw it: a plan stored before it could draw such pieces keeps the tags it always printed.
+ * With `equipmentBelowBottom`, a floor plan's own parts below the bottom stay; `otherLevelReach` never reads it, so
+ * nothing comes in from the floors below.
  */
 export function planHeightRangeExcludes(model: ModelState, view: Pick<ViewElement, "viewType" | "props">): ((el: BimElement) => boolean) | null {
   const floor = viewFloorMm(model, view.props?.level, view.props?.levelElevationMm) ?? 0;
   const range = planHeightRange(view, floor, model);
   if (range.lowMm === null && range.highMm === null) return null;
   const drawsBox = viewDrawsBox(view.props);
+  const keepsBelow = view.viewType === "floor_plan" && view.props?.equipmentBelowBottom === true;
   return (el) => {
     const z = heightRangeAgainst(model, el, floor, range.lowMm, range.highMm) ?? cachedMemberHeightRange(model, el) ?? (drawsBox(el) ? standingBoxRange(model, el) : null);
-    return z !== null && ((range.lowMm !== null && z[1] < range.lowMm) || (range.highMm !== null && z[0] > range.highMm));
+    return z !== null && ((range.lowMm !== null && z[1] < range.lowMm && !(keepsBelow && el.kind === "part")) || (range.highMm !== null && z[0] > range.highMm));
   };
 }
 

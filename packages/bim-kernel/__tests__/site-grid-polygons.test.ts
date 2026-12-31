@@ -264,18 +264,64 @@ describe("readSiteGridPolygons", () => {
     )).toBe(0);
   });
 
-  it("computes exact edge-to-edge gap even when an edge midpoint is farther than every corner", () => {
-    // Polygon A: 1000x1000 square. Polygon B: same square with a slight V-dip at bottom midpoint (500, 200) -> corner gap = 200, edge gap >= 200.
-    // Even clearer: two congruent rectangles rotated 90° around the same centre (a plus sign): every corner of A is 2000 mm from B's edge,
-    // while an edge bridging a narrow concave bay can have midpoint farther from the other boundary than its endpoints.
-    const a = [{ x: 0, y: 0 }, { x: 10000, y: 0 }, { x: 10000, y: 10000 }, { x: 0, y: 10000 }];
-    const b = [{ x: 0, y: 0 }, { x: 2000, y: 0 }, { x: 2000, y: 1000 }, { x: 8000, y: 1000 }, { x: 8000, y: 0 }, { x: 10000, y: 0 }, { x: 10000, y: 10000 }, { x: 0, y: 10000 }];
-    expect(outlineCornerGap(a, b)).toBeCloseTo(1000, 3);
-    expect(outlineEdgeGap(a, b)).toBeCloseTo(1000, 3);
-    // Shifted square by 15 mm in X: both corner and edge gap equal 15 mm.
-    const shifted = a.map((p) => ({ x: p.x + 15, y: p.y }));
-    expect(outlineCornerGap(a, shifted)).toBeCloseTo(15, 3);
-    expect(outlineEdgeGap(a, shifted)).toBeCloseTo(15, 3);
+  it("computes exact edge-to-edge gap even when every corner coincides or a long parallel run hides a mid-edge notch", () => {
+    // 1) Shared-vertex polygons: A puts the V-notch on top, B on bottom -> corner gap is 0 mm,
+    // while exact edge-to-edge gap is 5000*3000 / hypot(5000, 3000) ≈ 2572.479 mm.
+    const topNotch = [
+      { x: 0, y: 0 }, { x: 10_000, y: 0 }, { x: 10_000, y: 6_000 }, { x: 5_000, y: 3_000 }, { x: 0, y: 6_000 },
+    ];
+    const bottomNotch = [
+      { x: 0, y: 0 }, { x: 5_000, y: 3_000 }, { x: 10_000, y: 0 }, { x: 10_000, y: 6_000 }, { x: 0, y: 6_000 },
+    ];
+    const expectedSharedVertexGap = (5_000 * 3_000) / Math.hypot(5_000, 3_000);
+    expect(outlineCornerGap(topNotch, bottomNotch)).toBe(0);
+    expect(outlineEdgeGap(topNotch, bottomNotch)).toBeCloseTo(expectedSharedVertexGap, 2);
+
+    // 2) Long 100 m edge whose right half [50m, 100m] runs parallel at 15 mm while its left half
+    // [0, 50m] bridges a symmetric 5 m deep V-notch: every corner of A is within 15 mm of B and
+    // every corner of B is within 15 mm of A (corner gap = 15 mm), yet the mid-edge gap at
+    // (25_000, 0) and (25_000, 10_015) is 25_000 * 5_015 / hypot(25_000, 5_000) ≈ 4917.612 mm.
+    // A naive depth-first subdivision without convexity pruning exhausts its step budget on the flat
+    // parallel half and misses the 4.9 m gap completely.
+    const longTopNotch = [
+      { x: 0, y: 0 }, { x: 100_000, y: 0 }, { x: 100_000, y: 10_000 }, { x: 50_000, y: 10_000 }, { x: 25_000, y: 5_000 }, { x: 0, y: 10_000 },
+    ];
+    const longBottomNotchShifted = [
+      { x: 0, y: 15 }, { x: 25_000, y: 5_015 }, { x: 50_000, y: 15 }, { x: 100_000, y: 15 }, { x: 100_000, y: 10_015 }, { x: 0, y: 10_015 },
+    ];
+    const expectedLongGap = (25_000 * 5_015) / Math.hypot(25_000, 5_000);
+    expect(outlineCornerGap(longTopNotch, longBottomNotchShifted)).toBeCloseTo(15, 2);
+    expect(outlineEdgeGap(longTopNotch, longBottomNotchShifted)).toBeCloseTo(expectedLongGap, 1);
+
+    // 3) Shifted square by 15 mm in X: both corner and edge gap equal 15 mm.
+    const square = [{ x: 0, y: 0 }, { x: 100_000, y: 0 }, { x: 100_000, y: 100_000 }, { x: 0, y: 100_000 }];
+    const shifted = square.map((p) => ({ x: p.x + 15, y: p.y }));
+    expect(outlineCornerGap(square, shifted)).toBeCloseTo(15, 3);
+    expect(outlineEdgeGap(square, shifted)).toBeCloseTo(15, 3);
+  });
+
+  it("ranks nearest fallback zones by exact edge-to-edge gap rather than corner-only gap", () => {
+    const mModel = siteModel({ linearUnit: "m" });
+    const baseEM = (BASE_E * FTUS) / 1000;
+    const baseNM = (BASE_N * FTUS) / 1000;
+    const mPt = (xMm: number, yMm: number): readonly [number, number] => [baseEM + xMm / 1000, baseNM + yMm / 1000];
+    // Compare a 10m x 6m parcel against two non-overlapping zones below y = 0 sharing the exact same 5 corners:
+    // - zone-top-notch puts its V-notch on the top edge (farther from the parcel's bottom edge mid-span)
+    // - zone-bot-notch puts its V-notch on the bottom edge (flat top edge at y = -1m, smaller exact edge-to-edge gap).
+    const parcelRing: Ring = [mPt(0, 0), mPt(10_000, 0), mPt(10_000, 6_000), mPt(0, 6_000)];
+    const elements = mModel.elements as Record<string, Record<string, unknown>>;
+    const zTopNotch = [{ x: 0, y: -1_000 }, { x: 5_000, y: -4_000 }, { x: 10_000, y: -1_000 }, { x: 10_000, y: -7_000 }, { x: 0, y: -7_000 }];
+    const zBotNotch = [{ x: 0, y: -1_000 }, { x: 10_000, y: -1_000 }, { x: 10_000, y: -7_000 }, { x: 5_000, y: -4_000 }, { x: 0, y: -7_000 }];
+    const parcelPts = [{ x: 0, y: 0 }, { x: 10_000, y: 0 }, { x: 10_000, y: 6_000 }, { x: 0, y: 6_000 }];
+    expect(outlineCornerGap(parcelPts, zTopNotch)).toBeCloseTo(outlineCornerGap(parcelPts, zBotNotch), 3);
+    expect(outlineEdgeGap(parcelPts, zBotNotch)).toBeLessThan(outlineEdgeGap(parcelPts, zTopNotch));
+
+    elements["zone-top-notch"] = { id: "zone-top-notch", kind: "zone", name: "Top Notch", purpose: "lot.boundary", bounds: { kind: "outline", outline: zTopNotch } };
+    elements["zone-bot-notch"] = { id: "zone-bot-notch", kind: "zone", name: "Bot Notch", purpose: "lot.boundary", bounds: { kind: "outline", outline: zBotNotch } };
+    const read = readSiteGridPolygons(mModel, collection([feature([parcelRing], { name: "Query" })]), {
+      fileName: "nearest.geojson", crsCode: "EPSG:2283", compareZoneIds: ["zone-top-notch", "zone-bot-notch"],
+    });
+    expect(read.parcels[0]?.comparison).toMatchObject({ zoneId: "zone-bot-notch", matchedBy: "nearest" });
   });
 
   it("compares read parcels against existing outlined zones by id, name, overlap or nearest without mutating the model", () => {

@@ -388,6 +388,8 @@ function waitingWords(running: Running, tool: LongCallTool): string {
 // Include only the operation. Release IDs, links and the current publication
 // state are read from the host, never from an old pending answer.
 const showcaseSteps: Record<ShowcaseRequest["action"], string> = {
+  meetingLink: "Creating a meeting link lets anyone with the link book a time.",
+  revokeMeetingLink: "Closing a meeting link disables booking and its appointment lobbies.",
   save: "Saving a private snapshot does not publish it. Publication needs a separate owner approval.",
   publish: "Publishing makes the saved walk and its cover public to anyone with the link.",
   cover: "A cover change on a public walk is visible immediately. Changing a private snapshot’s cover keeps it private.",
@@ -409,7 +411,9 @@ function pendingBody(running: Running, modelId: string | undefined, now: number,
     message: `${saved === undefined ? "Not finished yet:" : `Saved as Rev ${saved}. Not finished yet:`} ${waitingWords(running, tool)}`,
     ...(running.showcase && { kind: "showcase", action: running.showcase }),
     next: running.showcase
-      ? showcaseSteps[running.showcase] + " Check rendering.showcaseRelease with action status before retrying the exact same request."
+      ? showcaseSteps[running.showcase] + (running.showcase === "meetingLink" || running.showcase === "revokeMeetingLink"
+        ? " Check the link status in Meet before retrying the exact same request."
+        : " Check rendering.showcaseRelease with action status before retrying the exact same request.")
       : saved === undefined ? words.nextIn?.[running.phase] ?? words.next : READ_SAVED_AGAIN,
     ...(modelId ? { model_id: modelId } : {}),
   });

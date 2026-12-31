@@ -3,7 +3,7 @@ import { FREE_3D_KEY } from '../../contracts/building-model/view-camera-prefs'
 
 /** Explicit probes work with any name. Older views use the original naming convention. */
 export function startsGameWalk(view: Pick<ViewElement, 'viewType' | 'name' | 'props'>): boolean {
-  return view.viewType === 'three_d' && (view.props?.walkProfile !== undefined || /walkthrough/i.test(view.name))
+  return view.viewType === 'three_d' && (view.props?.walkPhoto !== undefined || view.props?.walkProfile !== undefined || /walkthrough/i.test(view.name))
 }
 
 /**

@@ -5,7 +5,19 @@ import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import type { ScriptExportRequest } from "./output";
 import { building, equipment, type PlacedPart, type PlanPoint, type WallMountSpec } from "./kit-building";
-import { zoningEnvelope, type CivilEdgeRole, type CivilSetbackControl, type CivilZoningEnvelope, type CivilZoningEnvelopeSpec } from "./civil-zoning-envelope";
+import {
+  checkZoning,
+  serializeHeightCapControl,
+  serializeSetbackControls,
+  zoningEnvelope,
+  type CivilEdgeRole,
+  type CivilHeightCapControl,
+  type CivilSetbackControl,
+  type CivilZoningCheck,
+  type CivilZoningCheckSpec,
+  type CivilZoningEnvelope,
+  type CivilZoningEnvelopeSpec,
+} from "./civil-zoning-envelope";
 import { PLANT_LIST_OPTIONS, type CivilPlantList, type CivilPlantListSpec } from "./civil-plant-list";
 import { SLOPE_TIE_IN_OPTIONS, type CivilSlopeTieIn, type CivilSlopeTieInSpec, type SlopeTieIn } from "./civil-slope-tie-in";
 import { plantingLayout, type CivilPlantingLayout, type CivilPlantingLayoutSpec } from "./civil-planting";
@@ -513,12 +525,16 @@ export interface CivilZoningRequirementsSpec {
   readonly maxFar?: number;
   readonly maxImperviousPct?: number;
   readonly minOpenSpacePct?: number;
+  readonly maxLotCoveragePct?: number;
   readonly iteLandUseCode?: string;
   readonly parkingRatioPer1000Sf?: number;
   readonly requiredLoadingSpaces?: number;
   readonly frontSetback?: Measure | number;
   readonly sideSetback?: Measure | number;
   readonly rearSetback?: Measure | number;
+  readonly heightCap?: Measure;
+  readonly heightCapBasis?: string;
+  readonly recordedLotArea?: Measure;
 }
 
 export interface CivilTerrainWallContactSpec {
@@ -899,9 +915,22 @@ export interface CivilSitePlanGraphicsSpec {
    * its class. Replaces the view's whole map; `{}` clears it.
    */
   readonly zoneStyles?: Readonly<Record<string, { readonly colour?: string; readonly weight?: "thin" | "medium" | "wide" | "heavy" }>>;
+  /** Live derived buildable-envelope overlay drawn on site plans from per-edge setbacks and optional height cap. */
+  readonly zoningEnvelope?: {
+    readonly parcelId: string;
+    readonly edges: readonly CivilEdgeRole[];
+    readonly setbacks: { readonly front?: CivilSetbackControl; readonly side?: CivilSetbackControl; readonly rear?: CivilSetbackControl };
+    readonly heightCap?: CivilHeightCapControl;
+    readonly showEdgeLabels?: boolean;
+  };
 }
 
-const CIVIL_SITE_PLAN_KEYS = ["mode", "maskBuildingInterior", "showMetesAndBounds", "showParkingStriping", "showSweptPath", "pondingSurfaceId", "escStageId", "showLegend", "elevations", "finishedFloorSlabId", "showFills", "showOutlines", "showHatching", "showZoneLabels", "zoneStyles"] as const;
+const CIVIL_SITE_PLAN_KEYS = ["mode", "maskBuildingInterior", "showMetesAndBounds", "showParkingStriping", "showSweptPath", "pondingSurfaceId", "escStageId", "showLegend", "elevations", "finishedFloorSlabId", "showFills", "showOutlines", "showHatching", "showZoneLabels", "zoneStyles", "zoningEnvelope"] as const;
+const ZONING_REQUIREMENTS_OPTIONS = knownOptionKeys<CivilZoningRequirementsSpec>({
+  parcelNumber: true, zoningDistrict: true, deedRef: true, maxFar: true, maxImperviousPct: true, minOpenSpacePct: true,
+  maxLotCoveragePct: true, iteLandUseCode: true, parkingRatioPer1000Sf: true, requiredLoadingSpaces: true,
+  frontSetback: true, sideSetback: true, rearSetback: true, heightCap: true, heightCapBasis: true, recordedLotArea: true,
+});
 
 /** A hash of the exact native record visible to this script. It does not sign it or assert authorship. */
 export interface CivilSiteEvidencePin { readonly id: string; readonly sha256: string }
@@ -2411,15 +2440,30 @@ export const civil = {
   },
 
   /**
-   * Zoning envelope: the buildable footprint a parcel's setbacks leave, derived from the parcel outline. Give each
-   * parcel edge a role (front, side or rear, in outline order) and each role a setback with its source, or take the feet
-   * value stored on the parcel. A convex parcel's footprint is exact; a concave one's is flagged approximate. A drawn
-   * setback zone in the parcel is checked against it, so one left behind by a changed lot or setback is caught. A
-   * missing role or setback gives `not_checked` with no footprint; an unverified one gives the footprint, still
-   * `not_checked`. Nothing is assumed. Writes nothing.
+   * Zoning envelope: the buildable footprint and optional 3D envelope prism a parcel's setbacks and height cap leave,
+   * derived from the parcel outline. Give each parcel edge a role (front, side or rear, in outline order) and each role
+   * a setback with its source, or `fromParcel: true` to read stored values (unit-neutral mm or legacy ft). Supplying
+   * `heightCap` (with explicit `basis` such as `"grade"` or `"datum"`) derives `envelope3d` (`baseElevation`,
+   * `topElevation`, `heightCap`, `maxEnvelopeVolume`, and 3D prism faces). A convex parcel's footprint is exact; a
+   * concave one's is flagged `approximate: true`. Unset controls report `not_set` (never a silent default); unverified
+   * controls stay `not_checked` (never `pass`). Writes nothing.
    */
   zoningEnvelope(ctx: ScriptContext, parcelId: string, spec: CivilZoningEnvelopeSpec): CivilZoningEnvelope {
     return zoningEnvelope(ctx, parcelId, spec);
+  },
+
+  /**
+   * Checks a parcel's real modeled building(s) — or a specific massing option group (`spec.group`) — against the
+   * **derived** buildable footprint and 3D height cap (not only a hand-drawn setback zone): setback encroachments
+   * (vertices, regions, and area outside the derived footprint), building height vs `heightCap` (naming the explicit
+   * height datum/basis), lot coverage vs `maxLotCoverage` (reporting both drawn and recorded lot areas and stating
+   * which one ratios use), and FAR vs `maxFar`. Every control row carries `{ control, value, limit, source, verified,
+   * result }` where `result` is strictly `"pass" | "fail" | "not_checked" | "not_set"` (never `"pass"` when unverified
+   * or unset). Needs `"zone"` and `"slab"` in `reads.kinds` (plus `"wall"` and `"architecture.roof"` for roof/wall
+   * height, and `"organization"` when checking `spec.group`). Writes nothing.
+   */
+  checkZoning(ctx: ScriptContext, parcelId: string, spec: CivilZoningCheckSpec): CivilZoningCheck {
+    return checkZoning(ctx, parcelId, spec);
   },
 
   /**
@@ -2914,8 +2958,9 @@ export const civil = {
     });
   },
 
-  /** Configures municipal zoning controls (district, max FAR, max impervious %, min open space %, setbacks, parking ratio, ITE code) on a parcel zone. */
+  /** Configures municipal zoning controls (district, max FAR, max impervious %, min open space %, max lot coverage %, setbacks, height cap + basis, recorded lot area, parking ratio, ITE code) on a parcel zone. Stores unit-neutral mm/mm² values alongside legacy feet setback fields for backward compatibility. */
   setZoningRequirements(ctx: ScriptContext, parcelId: string, spec: CivilZoningRequirementsSpec): void {
+    assertKnownOptions(spec, ZONING_REQUIREMENTS_OPTIONS, "civil.setZoningRequirements");
     const values: Record<string, string | number> = {};
     if (spec.parcelNumber !== undefined) values["civil.parcel_number"] = spec.parcelNumber;
     if (spec.zoningDistrict !== undefined) values["civil.zoning_district"] = spec.zoningDistrict;
@@ -2923,12 +2968,35 @@ export const civil = {
     if (spec.maxFar !== undefined) values["civil.max_far"] = spec.maxFar;
     if (spec.maxImperviousPct !== undefined) values["civil.max_impervious_pct"] = spec.maxImperviousPct;
     if (spec.minOpenSpacePct !== undefined) values["civil.min_open_space_pct"] = spec.minOpenSpacePct;
+    if (spec.maxLotCoveragePct !== undefined) values["civil.max_lot_coverage_pct"] = spec.maxLotCoveragePct;
     if (spec.iteLandUseCode !== undefined) values["civil.ite_land_use_code"] = spec.iteLandUseCode;
     if (spec.parkingRatioPer1000Sf !== undefined) values["civil.parking_ratio_per_1000sf"] = spec.parkingRatioPer1000Sf;
     if (spec.requiredLoadingSpaces !== undefined) values["civil.required_loading_spaces"] = spec.requiredLoadingSpaces;
-    if (spec.frontSetback !== undefined) values["civil.front_setback_ft"] = lengthFt(spec.frontSetback, "Front setback");
-    if (spec.sideSetback !== undefined) values["civil.side_setback_ft"] = lengthFt(spec.sideSetback, "Side setback");
-    if (spec.rearSetback !== undefined) values["civil.rear_setback_ft"] = lengthFt(spec.rearSetback, "Rear setback");
+    if (spec.frontSetback !== undefined) {
+      values["civil.front_setback_ft"] = lengthFt(spec.frontSetback, "Front setback");
+      values["civil.front_setback_mm"] = lengthMm(spec.frontSetback, "Front setback");
+    }
+    if (spec.sideSetback !== undefined) {
+      values["civil.side_setback_ft"] = lengthFt(spec.sideSetback, "Side setback");
+      values["civil.side_setback_mm"] = lengthMm(spec.sideSetback, "Side setback");
+    }
+    if (spec.rearSetback !== undefined) {
+      values["civil.rear_setback_ft"] = lengthFt(spec.rearSetback, "Rear setback");
+      values["civil.rear_setback_mm"] = lengthMm(spec.rearSetback, "Rear setback");
+    }
+    if (spec.heightCap !== undefined) {
+      refuseExtraUnit(spec.heightCap, "Height cap");
+      if (spec.heightCap.kind !== "length") throw new ScriptRunError("civil.setZoningRequirements: heightCap must be a length measure such as units.ft(35) or units.m(12).");
+      values["civil.height_cap_mm"] = lengthMm(spec.heightCap, "Height cap");
+    }
+    if (spec.heightCapBasis !== undefined) values["civil.height_cap_basis"] = spec.heightCapBasis;
+    if (spec.recordedLotArea !== undefined) {
+      refuseExtraUnit(spec.recordedLotArea, "Recorded lot area");
+      if (spec.recordedLotArea.kind !== "area") throw new ScriptRunError('civil.setZoningRequirements: recordedLotArea must be an area measure such as units.of("area", 42000, "ft2").');
+      const mm2 = measureIn(spec.recordedLotArea, "mm2");
+      if (!Number.isFinite(mm2) || mm2 <= 0) throw new ScriptRunError("civil.setZoningRequirements: recordedLotArea must be a positive area measure.");
+      values["civil.recorded_lot_area_mm2"] = mm2;
+    }
     if (Object.keys(values).length === 0) return;
     ctx.edit({
       type: "set_element_values",
@@ -2966,7 +3034,21 @@ export const civil = {
     });
     const current = ((target.props as { readonly civilSite?: Record<string, unknown> } | undefined)?.civilSite ?? {}) as Record<string, unknown>;
     const next: Record<string, unknown> = { ...current };
-    for (const k of CIVIL_SITE_PLAN_KEYS) if (spec[k] !== undefined) next[k] = spec[k];
+    for (const k of CIVIL_SITE_PLAN_KEYS) {
+      if (spec[k] === undefined) continue;
+      if (k === "zoningEnvelope" && spec.zoningEnvelope) {
+        const ze = spec.zoningEnvelope;
+        next.zoningEnvelope = {
+          parcelId: ze.parcelId,
+          edges: ze.edges,
+          setbacks: serializeSetbackControls(ze.setbacks, "civil.setSitePlanGraphics zoningEnvelope"),
+          ...(ze.heightCap !== undefined ? { heightCap: serializeHeightCapControl(ze.heightCap, "civil.setSitePlanGraphics zoningEnvelope") } : {}),
+          ...(ze.showEdgeLabels !== undefined ? { showEdgeLabels: ze.showEdgeLabels } : {}),
+        };
+      } else {
+        next[k] = spec[k];
+      }
+    }
     if (next.mode === undefined) throw new ScriptRunError(`civil.setSitePlanGraphics: "${target.name}" has no civil graphics yet; give a mode ("site_plan", "grading", "esc", …).`);
     ctx.edit({ type: "set_view_properties", viewId: target.id, props: { civilSite: next } as ViewProps });
     return target.id;
@@ -2984,7 +3066,8 @@ export const civil = {
   /**
    * Reads one parcel boundary from a GeoJSON or WKT file in the saved site's projected CRS and places it in the model
    * through the site frame (base point, true north, linear unit and grid scale). Reports corners, area, perimeter and the
-   * grid and model coordinates; with `compareZoneId`, the farthest gap to a parcel already drawn. Refuses a file in
+   * grid and model coordinates; with `compareZoneId`, both the farthest corner gap (`maxGapMm`) and exact edge-to-edge
+   * gap (`maxEdgeGapMm`) to a parcel already drawn, classifying tolerance by `maxEdgeGapMm`. Refuses a file in
    * another CRS (nothing is reprojected), more than one feature, holes, a self-crossing ring and files over 1 MiB or
    * 1000 corners. With `keepOnLevel` it proposes one `civil.parcel` zone, saved only when the person applies the run;
    * without it nothing is written. A reference, not a survey. Async: await it.

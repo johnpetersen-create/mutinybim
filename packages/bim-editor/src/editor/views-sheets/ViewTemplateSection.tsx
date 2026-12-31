@@ -58,7 +58,7 @@ export const TEMPLATE_LOCK_LABELS: Readonly<Record<ViewTemplateLockKey, string>>
 }
 
 export const TEMPLATE_LOCK_HINTS: Readonly<Record<ViewTemplateLockKey, string>> = {
-  view_range: 'Top plane, cut height, bottom, view depth, and RCP underlay.',
+  view_range: 'Top plane, cut height, bottom, view depth, equipment below the bottom, and RCP underlay.',
   category_overrides: 'Category visibility, halftones, pens, and drafting categories.',
   detail_level: 'Detail level, scale, graphics profile, symbol size, line codes, stacked-run offsets, and cut pattern.',
   visual_style: 'Visual style, surface colors and hidden-line display.',

@@ -14,7 +14,7 @@ import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
 import { buildSheetSceneFor, planCommit, renderCalcBlock, sceneToSvg, sheetProof, withUpgradePolicy, type Changeset, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { WHOLE_MODEL_READ_SCOPE } from "@permitzip/bim-pack";
-import { evaluateZoningEnvelope, type ZoningEnvelopeResult } from "@permitzip/bim-pack-civil";
+import { evaluateZoningCheck, evaluateZoningEnvelope, type ZoningEnvelopeResult } from "@permitzip/bim-pack-civil";
 import { SHOWCASE_ZONING_ENVELOPE_INPUT, ZONING_ENVELOPE_BLOCK, ZONING_ENVELOPE_SHEET } from "../src/seed/showcase-zoning-envelope";
 
 installFirstPartyAddOns();
@@ -58,6 +58,30 @@ describe("Showcase C-117: buildable footprint from setbacks", () => {
     const svg = page(model);
     expect(svg).toContain("BUILDABLE FOOTPRINT (LIVE FROM THE PARCEL)");
     expect(svg).toContain(">31,640<");
+    expect(svg).toContain("DERIVED BUILDABLE ENVELOPE");
+    expect(text).toContain("Zoning controls & massing check");
+    expect(text).toContain("Max 3D envelope volume");
+    expect(text).toContain("Building height");
+    expect(text).toContain("35 ft (grade)");
+    expect(text).toContain("Lot coverage");
+    expect(text).toContain("PASS");
+
+    const check = evaluateZoningCheck(model, SHOWCASE_ZONING_ENVELOPE_INPUT, WHOLE_MODEL_READ_SCOPE);
+    if ("refused" in check) throw new Error(check.refused);
+    expect(check.overall).toBe("not_checked");
+    expect(check.controls.find((c) => c.control === "setbacks")?.result).toBe("not_checked");
+    expect(check.controls.find((c) => c.control === "height")?.result).toBe("pass");
+    expect(check.controls.find((c) => c.control === "coverage")?.result).toBe("pass");
+    expect(check.controls.find((c) => c.control === "far")?.result).toBe("pass");
+
+    // Tighter 20 ft height cap fails against Showcase Building A's 2-storey height.
+    const lowCap = evaluateZoningCheck(model, {
+      ...SHOWCASE_ZONING_ENVELOPE_INPUT,
+      heightCap: { valueMm: 20 * FT, basis: "grade", source: "Test tighter cap", verified: true },
+    }, WHOLE_MODEL_READ_SCOPE);
+    if ("refused" in lowCap) throw new Error(lowCap.refused);
+    expect(lowCap.overall).toBe("fail");
+    expect(lowCap.controls.find((c) => c.control === "height")?.result).toBe("fail");
   });
 
   it("catches the drawn setback zone going stale when the stored rear setback changes, and follows the undo", () => {

@@ -71,8 +71,7 @@
       "mechanical": 3
     },
     "packages/bim-kernel/src/annotation/figures.ts": {
-      "plumbing": 1,
-      "panel": 1
+      "plumbing": 1
     },
     "packages/bim-kernel/src/annotation/tag-types.ts": {
       "circuit": 1,

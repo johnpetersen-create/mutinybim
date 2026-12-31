@@ -10,10 +10,12 @@ import { clientOnly } from '../../client-only'
 import { Button, cn } from '@permitzip/bim-ui'
 import { typingInField } from '../input/typing-in-field'
 import type { AssistantTarget } from '../meet/Asks'
+import { PresentedCost } from '../cost/CostCard'
 import { MeetButton } from '../meet/MeetButton'
 import type { GuestInvite } from '../meet/use-guest-link'
 import { WalkControls } from '../WalkControls'
 import { WalkGames } from '../WalkGameHud'
+import type { WalkPhotos } from '../views-sheets/project-photos'
 import { WalkInspection } from './WalkInspection'
 import { WalkInside } from './WalkInside'
 import { WalkLiveEdit } from './WalkLiveEdit'
@@ -28,6 +30,7 @@ const MeetPanel = clientOnly(() => import('../meet/MeetPanel'), { ssr: false })
 
 interface Props {
   readonly walk: Walk
+  readonly album?: WalkPhotos | undefined
   /** The 3D model is showing, not a drawing or a plan laid over it. */
   readonly shown: boolean
   readonly units: UnitSystem
@@ -48,7 +51,7 @@ interface Props {
 type WalkHint = { text: string; usable: boolean; driving?: WalkDriving | undefined }
 
 /** Everything drawn over a walk: what you can use, the course, the meeting and the keys. */
-export function WalkShell({ walk, shown, units, link, invite, assistant, edit = null, alone = false, solo = false }: Props) {
+export function WalkShell({ walk, album, shown, units, link, invite, assistant, edit = null, alone = false, solo = false }: Props) {
   const { viewer, walking, meet } = walk
   const [hint, setHint] = useState<WalkHint>({ text: '', usable: false })
   const [liveEditActive, setLiveEditActive] = useState(false)
@@ -69,12 +72,13 @@ export function WalkShell({ walk, shown, units, link, invite, assistant, edit = 
         <div className={cn('ml-1 flex min-h-0 max-w-[calc(100%-0.5rem)] flex-1 flex-col items-start gap-2 self-start overflow-y-auto p-2', !walking && 'mb-23')} data-testid="walk-panels">
           {walking && viewer && shown && <WalkGames viewer={viewer} games={walk.games} units={units} />}
           {walking && viewer && shown && <WalkStressPanel viewer={viewer} />}
+          {meet.room && <PresentedCost room={meet.room} />}
           {meet.room && <MeetPanel meet={meet} room={meet.room} link={link} invite={invite} assistant={assistant} open={walk.panelOpen} onOpen={walk.openPanel} onClose={walk.closePanel} />}
         </div>
         {walking && viewer && shown && <WalkMap viewer={viewer} />}
         {walking && viewer && shown && <WalkInside viewer={viewer} units={units} />}
         {walking && viewer && shown && <WalkLiveEdit viewer={viewer} edit={edit} units={units} active={liveEditActive} onActiveChange={setLiveEditActive} />}
-        {walking && viewer && shown && <Keys viewer={viewer} walk={walk} hint={hint} units={units} />}
+        {walking && viewer && shown && <Keys album={album} viewer={viewer} walk={walk} hint={hint} units={units} />}
       </div>
       {alone && viewer && (
         <div className="absolute right-3 top-3 z-30 flex flex-col items-end gap-1.5">
@@ -155,7 +159,7 @@ function OnFoot({ viewer, edit, hint, liveEditActive, walk: { me, view } }: Pick
   )
 }
 
-function Keys({ viewer, hint, units, walk: { me, view } }: Pick<Props, 'walk' | 'units'> & { readonly viewer: ModelViewer3D; readonly hint: WalkHint }) {
+function Keys({ viewer, hint, album, units, walk: { me, view } }: Pick<Props, 'walk' | 'units' | 'album'> & { readonly viewer: ModelViewer3D; readonly hint: WalkHint }) {
   const [flying, setFlying] = useState(false)
   useEffect(() => viewer.onGameFlightChange?.(setFlying), [viewer])
 
@@ -175,7 +179,7 @@ function Keys({ viewer, hint, units, walk: { me, view } }: Pick<Props, 'walk' | 
   return (
     <>
       <TouchWalkKeys light={light !== 'none'} driving={hint.driving} />
-      <WalkInspection key={view?.id} viewer={viewer} units={units} />
+      <WalkInspection album={album} key={view?.id} viewer={viewer} units={units} />
       <div
         className="pointer-coarse:hidden flex w-max max-w-[62%] shrink-0 flex-wrap justify-center gap-x-3 gap-y-1 self-center text-center rounded-xl border bg-background/90 px-3.5 py-1.5 text-xs text-foreground shadow-md"
         data-testid="walk-controls-hud"
