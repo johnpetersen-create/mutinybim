@@ -109,6 +109,7 @@ export * from "./table-graphics";
 export * from "./keynote-block";
 import { loadPointPosition, loadPointsOnHost } from "../load-points/model";
 import { scheduleReadKinds } from "../schedules/rows";
+import { drawScheduleViewport, scheduleSectionOf } from "../schedules/sections";
 import { drawScheduleView } from "../schedules/view";
 import { defaultTagStyleFor, dimensionPoints, paperTextWidth, drawDimension, drawTag, tagColumns, tagHasLeader, tagItemBox, tagLines, type AnnotationDrawContext } from "../annotation/annotations";
 import { annotation3dState, noteIn3dView } from "../annotation/view3d-anchors";
@@ -235,6 +236,8 @@ export interface ViewFrame {
   readonly windowSize?: Vec2;
   /** Paper-mm adjustment for an unpositioned title when the frame overhangs the sheet. */
   readonly defaultTitleOffsetMm?: Vec2;
+  /** The viewport whose section of a split schedule this frame holds. Its size is zero while no rows reach it. Absent: the whole view. */
+  readonly scheduleViewportId?: string;
 }
 
 function turn(v: Vec2, deg: number): Vec2 {
@@ -4899,7 +4902,11 @@ function drawViewBody(
       modelBodyEnd = body.length;
       break;
     case "schedule":
-      drawScheduleView(body, model, view.props, { x: frame.center.x - frame.size.x / 2, y: frame.center.y - frame.size.y / 2 });
+      {
+        const topLeft = { x: frame.center.x - frame.size.x / 2, y: frame.center.y - frame.size.y / 2 };
+        if (frame.scheduleViewportId) drawScheduleViewport(body, model, view, frame.scheduleViewportId, topLeft);
+        else drawScheduleView(body, model, view.props, topLeft);
+      }
       modelBodyEnd = body.length;
       break;
     case "chart":
@@ -4962,6 +4969,12 @@ function drawViewBody(
 
 /** A viewport's frame: the view's crop window at the viewport's scale, centred where the viewport sits. */
 export function frameForViewport(model: ModelState, vp: Viewport, view: ViewElement): ViewFrame {
+  const section = scheduleSectionOf(model, view, vp.id);
+  if (section) {
+    // A section grows down from its top-left corner as rows reach it, and is nothing at all when none do.
+    const size = section.paper?.table.size ?? { x: 0, y: 0 };
+    return frameOnPaper(model, vp, { ...contentFrame(vp, vp.size, { min: { x: 0, y: 0 }, max: size }, true), scheduleViewportId: vp.id });
+  }
   const { window } = viewCropAndWindow(model, view);
   const frame: ViewFrame =
     view.viewType === "schedule" || view.viewType === "chart" || view.props?.diagram
@@ -5011,7 +5024,7 @@ export function sheetPaper(sheet: Sheet): Vec2 {
   return sheetPaperSize(sheet);
 }
 
-/** Viewports on a sheet in the order the sheet lists their views (that order numbers them). */
+/** Viewports on a sheet in the order the sheet lists their views. That order numbers the views, so sections of one split schedule share a number. */
 export function sheetViewports(model: ModelState, sheet: Sheet): Array<{ viewport: Viewport; view: ViewElement; number: number }> {
   const vps = documentIndex(model).viewportsBySheet.get(sheet.id) ?? [];
   const out: Array<{ viewport: Viewport; view: ViewElement; number: number }> = [];
@@ -5019,8 +5032,15 @@ export function sheetViewports(model: ModelState, sheet: Sheet): Array<{ viewpor
     const view = model.elements[vp.viewId];
     if (view?.kind === "view" && !view.deleted) out.push({ viewport: vp, view, number: 0 });
   }
-  out.sort((a, b) => sheet.viewIds.indexOf(a.view.id) - sheet.viewIds.indexOf(b.view.id));
-  return out.map((entry, i) => ({ ...entry, number: i + 1 }));
+  out.sort((a, b) => sheet.viewIds.indexOf(a.view.id) - sheet.viewIds.indexOf(b.view.id)
+    || (a.view.id === b.view.id ? (a.viewport.scheduleSection?.order ?? 0) - (b.viewport.scheduleSection?.order ?? 0) : 0));
+  let number = 0;
+  let last: string | undefined;
+  return out.map((entry) => {
+    if (entry.view.id !== last) number++;
+    last = entry.view.id;
+    return { ...entry, number };
+  });
 }
 
 /** Measure the very same ink we send to the sheet. Keep moved annotations
@@ -5200,6 +5220,10 @@ interface SheetReads {
   readonly marks: (plan: ViewElement, cut: ViewElement) => boolean;
   /** Plans whose sheet a section's title here would name, once they are on one. */
   readonly couldName: ReadonlySet<string>;
+  /** Schedules here: how one is split anywhere decides which rows print here. */
+  readonly schedules: ReadonlySet<string>;
+  /** Other sheets a schedule here is split across. Their title blocks set how much of it fits there. */
+  readonly sectionSheets: ReadonlySet<string>;
 }
 
 interface BlockCouldRead {
@@ -5230,6 +5254,8 @@ function sheetReads(model: ModelState, sheetId: string, includeMarkups: boolean)
   const cuts: ViewElement[] = [];
   const hostViews = new Set<string>();
   const readKinds = new Set<string>();
+  const schedules = new Set<string>();
+  const sectionSheets = new Set<string>();
   let anything = false;
   for (const { viewport, view } of sheetViewports(model, sheet)) {
     owned.add(viewport.id);
@@ -5270,6 +5296,11 @@ function sheetReads(model: ModelState, sheetId: string, includeMarkups: boolean)
       continue;
     }
     if (view.viewType === "schedule") {
+      schedules.add(view.id);
+      for (const section of index.placementsByView.get(view.id) ?? []) {
+        owned.add(section.id);
+        if (section.sheetId !== sheet.id) sectionSheets.add(section.sheetId);
+      }
       // A schedule lists elements on every level (or every sheet).
       if (view.props?.schedule?.category === "sheet_list") sheetList = true;
       else {
@@ -5352,7 +5383,7 @@ function sheetReads(model: ModelState, sheetId: string, includeMarkups: boolean)
   const levelIds = new Set<string>(modelLevels(model).filter((l) => levels.has(l.name)).map((l) => l.id));
   return {
     includeMarkups, anything, owned, levels, levelIds, allLevels, allDisciplines, drawnPlanViews, offLevel, sheetList, cutMaterials, charts,
-    newReads, calcReads, hosts: blockReads, kinds: readKinds, referenced, hostViews, plans, cuts, marks, couldName,
+    newReads, calcReads, hosts: blockReads, kinds: readKinds, referenced, hostViews, plans, cuts, marks, couldName, schedules, sectionSheets,
   };
 }
 
@@ -5378,8 +5409,8 @@ function ruleFrom(reads: SheetReads): SheetRule {
     if (reads.newReads.some(({ row, subjectId, options }) => row.couldRead?.(elements, subjectId, el, options))) return true;
     // Something new drawn on this sheet or in one of its views, or an incoming callout pointing at one of its views.
     if (el.kind === "drawing_item") return owned.has(el.ownerId) || (el.shape === "callout" && !!el.callout?.viewId && owned.has(el.callout.viewId));
-    if (el.kind === "viewport") return owned.has(el.sheetId) || referenced.has(el.viewId) || reads.couldName.has(el.viewId);
-    if (el.kind === "sheet") return reads.sheetList || referenced.size > 0 || reads.couldName.size > 0;
+    if (el.kind === "viewport") return owned.has(el.sheetId) || referenced.has(el.viewId) || reads.couldName.has(el.viewId) || reads.schedules.has(el.viewId);
+    if (el.kind === "sheet") return reads.sheetList || reads.sectionSheets.has(elementId) || referenced.size > 0 || reads.couldName.size > 0;
     if (el.kind === "view") {
       if (referenced.has(elementId) || reads.hostViews.has(elementId)) return true;
       return isCutType(el) ? plans.some((plan) => marks(plan, el)) : isPlanType(el) && cuts.some((cut) => marks(el, cut));

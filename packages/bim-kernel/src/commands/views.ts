@@ -74,6 +74,10 @@ import {
   PROFILE_BAND_ELEVATION_FEATURE,
   VIEW_PLACEMENTS_FEATURE,
   MAY_BE_ON_SEVERAL_SHEETS,
+  SCHEDULE_SECTIONS_FEATURE,
+  SCHEDULE_SECTION_MAX_HEIGHT_MM,
+  SCHEDULE_SECTION_MIN_HEIGHT_MM,
+  inSectionOrder,
   VIEW_RANGE_AND_BROWSER_FEATURE,
   VIEW_TEMPLATE_LOCK_GROUP_KEYS,
   VIEW_TEMPLATE_LOCK_KEYS,
@@ -103,6 +107,7 @@ import {
   flythroughSchema,
 } from "../flythrough";
 import { VIEW_WALK_GAME_FEATURE, walkGameSchema } from "../walk/game";
+import { sheetDrawingArea } from "../layout/drawing-area";
 import { cropForWindow, effectiveCrop, fitCrop, rectCenter, viewCrop, viewWindow, windowPaperSize, type Rect } from "../crop";
 import { distance, round, roundVec } from "../geometry";
 import { KernelError, TrackedReader, isKind } from "../model";
@@ -638,6 +643,9 @@ const LIST_FILTERS_UNREAD = "Schedule filters with several values can't be saved
 
 const DIMENSION_TEXT_UNREAD = "This dimension's moved or opaque text can't be saved yet: the model server or another open page is an older version. Update it and try again.";
 
+/** How tall a schedule's section may be told to print, paper mm. */
+const sectionHeight = z.number().finite().min(SCHEDULE_SECTION_MIN_HEIGHT_MM).max(SCHEDULE_SECTION_MAX_HEIGHT_MM);
+
 /** What a 3D view holds for a walk, and the peers that can store it. */
 const WALK_SETTINGS = [["walkPhoto", VIEW_WALK_PHOTO_FEATURE, "walk photo"], ["walkCourse", VIEW_WALK_COURSE_FEATURE, "walk course"], ["walkGame", VIEW_WALK_GAME_FEATURE, "walk game"]] as const;
 
@@ -678,6 +686,10 @@ export function documentRestoreRefusal(restored: BimElement, current: BimElement
     if (restored.alignGroup !== previous) {
       return NOTE_ALIGN_GROUP_UNREAD;
     }
+  }
+  if (restored.kind === "viewport" && !restored.deleted && restored.scheduleSection && !peersReadStoredFeature(SCHEDULE_SECTIONS_FEATURE)) {
+    const previous = current?.kind === "viewport" && !current.deleted ? current.scheduleSection : undefined;
+    if (canonicalJson(restored.scheduleSection) !== canonicalJson(previous ?? null)) return SECTIONS_UNREAD;
   }
   if (restored.kind === "sheet" && !restored.deleted) {
     const prevProps = current?.kind === "sheet" && !current.deleted ? current.props : undefined;
@@ -864,7 +876,7 @@ const documentRecord = z.discriminatedUnion("kind", [
     sheetIds: z.array(id).max(2000).refine((ids) => new Set(ids).size === ids.length, "A sheet is in a set at most once"),
     purpose: z.string().trim().min(1).max(120).optional(),
   }),
-  z.object({ ...base, kind: z.literal("viewport"), sheetId: id, viewId: id, center: vec2, size: vec2, scale, northArrow: z.boolean().optional(), northArrowOffsetMm: vec2.optional(), titleOffsetMm: vec2.optional(), titleRuleMm: z.number().finite().min(20).max(600).optional(), title: z.enum(VIEWPORT_TITLES).optional() }),
+  z.object({ ...base, kind: z.literal("viewport"), sheetId: id, viewId: id, center: vec2, size: vec2, scale, northArrow: z.boolean().optional(), northArrowOffsetMm: vec2.optional(), titleOffsetMm: vec2.optional(), titleRuleMm: z.number().finite().min(20).max(600).optional(), title: z.enum(VIEWPORT_TITLES).optional(), scheduleSection: z.object({ order: z.number().finite(), maxHeightMm: sectionHeight.optional() }).optional() }),
   z.object({
     ...base,
     kind: z.literal("drawing_item"),
@@ -1031,6 +1043,12 @@ export const viewCommandSchemas = [
   /** Move a placed viewport's title on its sheet, adjust its underline, or choose which title prints (`none` prints nothing). */
   z.object({ type: z.literal("set_viewport_title"), viewportId: id, titleOffsetMm: vec2.optional(), titleRuleMm: z.number().finite().min(20).max(600).nullable().optional(), title: z.enum(VIEWPORT_TITLES).optional() }),
   z.object({ type: z.literal("remove_viewport"), viewportId: id }),
+  /** Continue a schedule in another column or on another sheet: a linked section that prints the rows the sections before it have no room for. Goes last unless `order` says. */
+  z.object({ type: z.literal("add_schedule_section"), viewportId: id, viewId: id, sheetId: id, topLeft: vec2, maxHeightMm: sectionHeight.optional(), order: z.number().finite().optional() }),
+  /** Set how tall a placed schedule's section may print (`null`: down to the bottom of the sheet's drawing area), where its top-left corner sits, or its place in the reading order. */
+  z.object({ type: z.literal("set_schedule_section"), viewportId: id, maxHeightMm: sectionHeight.nullable().optional(), topLeft: vec2.optional(), order: z.number().finite().optional() }),
+  /** Print a split schedule whole again in this viewport, and take its other sections off their sheets. */
+  z.object({ type: z.literal("join_schedule"), viewportId: id }),
   z.object({
     type: z.literal("add_drawing_item"),
     lengthLabel: lengthLabelSchema.optional(),
@@ -2233,8 +2251,11 @@ export function viewContentItems(model: Pick<ModelState, "elements" | "connectio
   return [...diagramItemsOf(model.elements, view, unitSystemOf(model)), ...own];
 }
 
-/** The placement of a view whose type goes on one sheet; the first of one that may be on several. */
-export const viewPlacement = (index: Pick<DocumentIndex, "placementsByView">, viewId: string): Viewport | undefined => index.placementsByView.get(viewId)?.[0];
+/** The placement of a view whose type goes on one sheet; a split schedule's first section; the first of one that may be on several. */
+export const viewPlacement = (index: Pick<DocumentIndex, "placementsByView">, viewId: string): Viewport | undefined => {
+  const placements = index.placementsByView.get(viewId);
+  return placements?.some((vp) => vp.scheduleSection) ? inSectionOrder(placements)[0] : placements?.[0];
+};
 
 /** Where a view already is, in words: `sheet M-101`, or `sheets M-101 and M-102`. */
 function sheetsInWords(model: Pick<ModelState, "elements">, placements: readonly Viewport[]): string {
@@ -2243,7 +2264,8 @@ function sheetsInWords(model: Pick<ModelState, "elements">, placements: readonly
     return sheet?.kind === "sheet" ? [sheet.number] : [];
   });
   if (numbers.length === 0) return "a sheet";
-  return numbers.length === 1 ? `sheet ${numbers[0]}` : `sheets ${numbers.slice(0, -1).join(", ")} and ${numbers[numbers.length - 1]}`;
+  const named = [...new Set(numbers)];
+  return named.length === 1 ? `sheet ${named[0]}` : `sheets ${named.slice(0, -1).join(", ")} and ${named[named.length - 1]}`;
 }
 
 /**
@@ -2299,6 +2321,24 @@ function checkViewport(sheet: Sheet, vp: Pick<Viewport, "center" | "size" | "id"
   if (vp.size.x < MIN_VIEWPORT_PAPER_MM || vp.size.y < MIN_VIEWPORT_PAPER_MM) fail("The viewport would be smaller than 10 mm on paper. Make it bigger or use a larger scale.", [vp.id]);
   const paper = paperOf(sheet);
   if (vp.center.x < 0 || vp.center.y < 0 || vp.center.x > paper.x || vp.center.y > paper.y) fail(`The viewport's centre is off sheet ${sheet.number}. Drop it on the sheet.`, [vp.id]);
+}
+
+const SECTIONS_UNREAD = "A schedule can't be split yet: the model server, or another page open on this model, is an older version. Try again once it is updated.";
+
+/** A list schedule continues in sections; a form's cells are fixed by its template, so it has no rows to carry on. */
+function checkSplits(view: ViewElement): void {
+  if (view.viewType !== "schedule") fail(`${label(view)} isn't a schedule, so it can't be split into sections.`, [view.id], "wrong_kind");
+  if (view.props?.formSchedule || view.props?.scheduleV2?.presentation.kind === "form") fail(`${label(view)} is a form schedule. It prints whole, because its template fixes its layout. Use a bigger sheet, or make a list schedule of the same elements to split.`, [view.id]);
+  if (!peersReadStoredFeature(SCHEDULE_SECTIONS_FEATURE)) fail(SECTIONS_UNREAD, [view.id]);
+}
+
+/** The frame stored for a schedule's section: from its top-left corner, as wide as the schedule and as tall as it may print. What it prints is worked out when it is drawn. */
+function sectionFrame(sheet: Sheet, topLeft: Vec2, whole: Vec2, maxHeightMm: number | undefined): Pick<Viewport, "center" | "size"> {
+  const area = sheetDrawingArea(sheet);
+  const toBottom = area.max.y - topLeft.y;
+  if (topLeft.x < 0 || topLeft.y < 0 || topLeft.x > area.max.x || toBottom < SCHEDULE_SECTION_MIN_HEIGHT_MM) fail(`There is no room below that corner on sheet ${sheet.number}. Put the section's top-left corner higher, inside the drawing area.`, [sheet.id]);
+  const size = roundVec({ x: whole.x, y: Math.max(SCHEDULE_SECTION_MIN_HEIGHT_MM, Math.min(whole.y, toBottom, maxHeightMm ?? Infinity)) });
+  return { center: roundVec({ x: topLeft.x + size.x / 2, y: topLeft.y + size.y / 2 }), size };
 }
 
 /** What a detailing shape needs besides its points: a known component for components and repeats, a thickness for batts. */
@@ -3269,6 +3309,9 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
         if (view.props?.workingFor) fail(`"${view.name}" is someone's working 3D view. Duplicate it to make a saved 3D view you can place on a sheet.`, [view.id], "in_use");
         const existing = docs().placementsByView.get(view.id) ?? [];
         const here = existing.find((vp) => vp.sheetId === sheet.id);
+        if (existing.length > 0 && view.viewType === "schedule") {
+          fail(`${label(view)} is already on ${sheetsInWords(model, existing)}. To carry on its rows in another column or on another sheet, add a section to it (add_schedule_section).`, [view.id, ...existing.map((vp) => vp.id)], "in_use");
+        }
         if (here) fail(`${label(view)} is already on sheet ${sheet.number}. Move it there instead, or duplicate it to show it twice.`, [view.id, here.id], "in_use");
         const several = MAY_BE_ON_SEVERAL_SHEETS[view.viewType];
         if (existing.length > 0 && !several) {
@@ -3328,7 +3371,7 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
         const vp = live(reader, command.viewportId, "viewport", "The viewport");
         const sheet = live(reader, vp.sheetId, "sheet", "The sheet");
         const view = live(reader, vp.viewId, "view", "The view");
-        if (view.viewType === "schedule") fail("A schedule's frame is as big as its rows and columns. Change the schedule instead.", [vp.id]);
+        if (view.viewType === "schedule") fail("A schedule's frame is as big as its rows and columns. Change the schedule, or continue its rows in another section to make it shorter.", [vp.id]);
         if (view.viewType === "chart") {
           // A chart redraws at any size: its text keeps its height and its plot takes the rest.
           const center = roundVec(command.center ?? vp.center);
@@ -3449,6 +3492,67 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
         // It stays listed on the other sheets it is on.
         const kept = new Set((docs().placementsByView.get(vp.viewId) ?? []).flatMap((p) => (p.id === vp.id ? [] : [p.sheetId])));
         unplace(vp.viewId, kept);
+        break;
+      }
+      case "add_schedule_section": {
+        mustBeNew(model, command.viewportId);
+        const sheet = live(reader, command.sheetId, "sheet", "The sheet");
+        const view = live(reader, command.viewId, "view", "The view");
+        checkSplits(view);
+        const placed = docs().placementsByView.get(view.id) ?? [];
+        const last = Math.max(-1, ...placed.map((vp) => vp.scheduleSection?.order ?? 0));
+        const scheduleSection = { order: command.order ?? last + 1, ...(command.maxHeightMm !== undefined ? { maxHeightMm: round(command.maxHeightMm) } : {}) };
+        const vp: Viewport = {
+          ...NEW_META,
+          id: asElementId(command.viewportId),
+          kind: "viewport",
+          sheetId: sheet.id,
+          viewId: view.id,
+          ...sectionFrame(sheet, command.topLeft, viewportFrameSize(model, view, 1), scheduleSection.maxHeightMm),
+          scale: 1,
+          scheduleSection,
+          partition: sheet.partition,
+        };
+        checkViewport(sheet, vp);
+        write(vp);
+        if (!sheet.viewIds.includes(view.id)) write({ ...sheet, viewIds: [...sheet.viewIds, view.id] });
+        break;
+      }
+      case "set_schedule_section": {
+        const vp = live(reader, command.viewportId, "viewport", "The viewport");
+        const sheet = live(reader, vp.sheetId, "sheet", "The sheet");
+        const view = live(reader, vp.viewId, "view", "The view");
+        checkSplits(view);
+        const maxHeightMm = command.maxHeightMm === undefined ? vp.scheduleSection?.maxHeightMm : command.maxHeightMm === null ? undefined : round(command.maxHeightMm);
+        const scheduleSection = { order: command.order ?? vp.scheduleSection?.order ?? 0, ...(maxHeightMm !== undefined ? { maxHeightMm } : {}) };
+        // Its top-left corner stays put, whatever height it is given.
+        const topLeft = command.topLeft ?? { x: vp.center.x - vp.size.x / 2, y: vp.center.y - vp.size.y / 2 };
+        const next: Viewport = { ...vp, ...sectionFrame(sheet, topLeft, viewportFrameSize(model, view, 1), maxHeightMm), scheduleSection };
+        checkViewport(sheet, next);
+        write(next);
+        authored.push(
+          { elementId: vp.id, field: F.scheduleSection, value: canonicalJson(scheduleSection) },
+          { elementId: vp.id, field: F.center, value: next.center },
+          { elementId: vp.id, field: F.size, value: next.size },
+        );
+        break;
+      }
+      case "join_schedule": {
+        const vp = live(reader, command.viewportId, "viewport", "The viewport");
+        const sheet = live(reader, vp.sheetId, "sheet", "The sheet");
+        const view = live(reader, vp.viewId, "view", "The view");
+        const placed = docs().placementsByView.get(view.id) ?? [];
+        if (view.viewType !== "schedule" || !placed.some((p) => p.scheduleSection)) fail(`${label(view)} isn't split.`, [vp.id]);
+        for (const other of placed) {
+          if (other.id === vp.id) continue;
+          reader.find(other.id);
+          write({ ...other, deleted: true });
+          authored.push({ elementId: other.id, field: F.deleted, value: "true" });
+        }
+        unplace(view.id, new Set([sheet.id]));
+        const { scheduleSection: _section, ...rest } = vp;
+        write(rest);
+        authored.push({ elementId: vp.id, field: F.scheduleSection, value: "null" });
         break;
       }
       case "add_drawing_item": {
@@ -3815,6 +3919,12 @@ export function placementRefusal(base: ModelState, after: Pick<ModelState, "elem
     const view = after.elements[el.viewId];
     const name = view?.kind === "view" ? view.name : el.viewId;
     const several = view?.kind === "view" && MAY_BE_ON_SEVERAL_SHEETS[view.viewType];
+    // A split schedule's sections share one view, on one sheet or several. At most one of them was placed before it was split.
+    const sections = view?.kind === "view" && view.viewType === "schedule" && others.length > 0 && others.every((vp) => vp.scheduleSection ?? el.scheduleSection);
+    if (sections) {
+      pushTo(added, el.viewId, el);
+      continue;
+    }
     const clash = others.find((vp) => vp.sheetId === el.sheetId) ?? (several ? undefined : others[0]);
     if (clash) return { message: `View "${name}" is already on ${clash.sheetId === el.sheetId ? "that" : "another"} sheet.`, ids: [el.id] };
     // Only a new placement waits. One already stored can still be moved while an older page is open.

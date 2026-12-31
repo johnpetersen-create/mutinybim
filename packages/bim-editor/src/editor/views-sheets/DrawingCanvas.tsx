@@ -11,7 +11,7 @@ import { escapeLeavesField, leftFieldHint } from '../escape-step'
 import { CircleHelp, Scan, ChevronDown, Eye, EyeOff, KeyRound, Circle, Cloud, Minus, MousePointer2, MoveHorizontal, PaintBucket, PenTool, Printer, Puzzle, Rainbow, Repeat, ShieldAlert, Spline, Square, SquareDashed, TableProperties, Tag, Trash2, Type, Hexagon, Waves, Waypoints, ZoomIn, ZoomOut } from 'lucide-react'
 import { MAX_NOTE_ABOUT_ELEMENTS, noteAlignColumnFor, noteAlignGroupColumns, noteHasRefs, noteIn2dView, geometryAt, gridArcOf, viewPlacement, DEFAULT_ANNOTATION_CROP_OFFSET_MM, DEFAULT_NOTE_SIZE_MM, ELEV_RADIUS_MM, HEAD_RADIUS_MM, NORTH_ARROW_RADIUS_MM, boxToPaper, paperToBox, LEADER_ARROWS, NOTE_LIMITS, DEFAULT_PLAN_SCALE, paperSizeText, unitSystemOf, type UnitSystem, calloutBoundaryPolygon, calloutHead, calloutLeaderAnchor, calloutSyncCommands, canonicalJson, drawDimension, elementsOfKind, elevationMarkCenter, enlargedPlanCommands, gridBubbleEndpoints, isMarkupViewType, layoutDraft, leaderPrimitives, leaderStart, noteAutoShoulderPaper, noteContentFingerprint, noteLabel, noteLeadersAfterMove, noteText, normalizeParagraphs, paragraphsForCommand, polygonBounds, projectMarkupToPaper, referencingSheet, resolveBlockTableScheduleView, resolveNote, sectionMarkEndpoints, tagLines, graphicsProfileOf,
   tagLinkedDetail,
-  formatSeeDetailRef, withDrawingCapitals, drawingCaps, textBlockToSvg, viewportHasTitle, viewportNorthArrow, viewScaleText, viewTitleLook, viewportTitleLayout, viewportTitleShows, cropForWindow, detailItemBounds, documentIndex, orphanedMarkups, markupOwnerWarning, frameForViewport, modelToPaper, organizationOf, paperDeltaToModel, paperWorkingAngleDeg, paperToModel, planReferenceViews, rectangleLines, sceneToSvg, scaleLabel, sheetViewports, viewCrop, viewOnPaper, viewportOnPaper, viewModelLevel, LOAD_SUMMARY_TEMPLATE, asElementId, blockFieldChoices, cleanSheetTableGraphics, fieldBlockTemplateProblem, gridHeadKey, layoutGridHeads, visibleViewLevelElements, withGridHeadOffset, renderFieldBlock, type AutoPartMarkHit, type FieldBlockSpec, type DrawingItem, type DrawingShape, type ModelState, type NoteLeader, type NoteParagraph, type Primitive, type RunPoint, type TextBlock, type Rect, type Vec2, type ViewElement, type ViewOnPaper, type ViewProps, type ViewFrame, type Viewport, type ViewportTitle, type ViewBackgrounds, type ElementId, type TagSpec, scheduleViewColumns } from '@permitzip/bim-kernel'
+  formatSeeDetailRef, withDrawingCapitals, drawingCaps, textBlockToSvg, viewportHasTitle, viewportNorthArrow, viewScaleText, viewTitleLook, viewportTitleLayout, viewportTitleShows, cropForWindow, detailItemBounds, documentIndex, orphanedMarkups, markupOwnerWarning, frameForViewport, modelToPaper, organizationOf, paperDeltaToModel, paperWorkingAngleDeg, paperToModel, planReferenceViews, rectangleLines, sceneToSvg, scaleLabel, sheetViewports, viewCrop, viewOnPaper, viewportOnPaper, viewModelLevel, LOAD_SUMMARY_TEMPLATE, asElementId, blockFieldChoices, cleanSheetTableGraphics, fieldBlockTemplateProblem, gridHeadKey, layoutGridHeads, visibleViewLevelElements, withGridHeadOffset, renderFieldBlock, type AutoPartMarkHit, type FieldBlockSpec, type DrawingItem, type DrawingShape, type ModelState, type NoteLeader, type NoteParagraph, type Primitive, type RunPoint, type TextBlock, type Rect, type Vec2, type ViewElement, type ViewOnPaper, type ViewProps, type ViewFrame, type Viewport, type ViewportTitle, type ViewBackgrounds, type ElementId, type TagSpec, scheduleViewportColumns, scheduleSectionOf, SCHEDULE_SECTION_MIN_HEIGHT_MM } from '@permitzip/bim-kernel'
 import { distributionEquipment } from '@permitzip/bim-pack-electrical'
 import type { Presence } from '@permitzip/bim-sync'
 import { NOTE_LOCK_REFRESH_MS, PresenceClock, editingNoteActivity, lockMessage, noteLocks, type NoteLock } from '@permitzip/bim-sync/note-locks'
@@ -108,6 +108,7 @@ import {
   type SheetScheduleGridLayout,
 } from './SheetScheduleInlineEditor'
 import { SheetTableGraphicsSection } from './SheetTableGraphicsSection'
+import { ScheduleSplitSection } from './ScheduleSplitSection'
 import { doubleClickOpensView } from './placed-view-actions'
 import { keyTakenByModelTool, planPointerFor, type PlanPointer } from '../view-input/plan-pointer'
 import { annotationGrips, calloutBoundaryAfterGrip, gripCommand, type Grip } from './draft/grips'
@@ -386,7 +387,12 @@ interface PlacedFrame {
   readonly frame: ViewFrame
   /** The frame on paper: the view's crop window at the viewport's scale. */
   readonly rect: Rect
+  /** Set for a schedule's section that prints nothing now: what to say in its place. Never printed. */
+  readonly empty?: string
 }
+
+/** How tall an empty schedule section's outline shows, paper mm. */
+const EMPTY_SECTION_MM = 30
 
 /** Sheet editor and detail-view drafting canvas: the printed drawing underneath, interaction on top. */
 export function DrawingCanvas({ target, drawingAliases, onTagAll, model, shapes, modelCoverage = 'visible-slice', privatePartPositionPreview, historyChannel = null, onCompareRedline3D, sheetTitle, canEdit, blockedReason, submit, onOpenView, onOpenSheet, onSheetKey, onEditSheet, linkedRecords, viewProperties, propertiesShortcut, tool: controlledTool, onToolChange, onToolsAvailable, backgrounds, printBackgrounds, backgroundNotice, printedPreview = false, people, selfActorId, onActivity, draft: sharedDraft, modelEdit, onActiveViewChange, onOpenTagStyles, viewportProperties, sheetImages = null, pdfProject, focusItem = null, placing = null, onPlaced, onPlacingCancel, spaces = null, ceilings = null, questions = null, blockFreshness, onCreateSimilar, onAutoMarkTagSimilarChange, onAddView, onPlanPointer, suppressHint = false, scalarHeatmap = null, riskOverlay = null, onPreviewBusyChange, onFontsLoadingChange }: Props) {
@@ -590,6 +596,12 @@ export function DrawingCanvas({ target, drawingAliases, onTagAll, model, shapes,
     if (sheet?.kind !== 'sheet' || sheet.deleted) return []
     return sheetViewports(model, sheet).map(({ viewport, view }) => {
       const f = frameForViewport(model, viewport, view)
+      const empty = f.size.y === 0 ? scheduleSectionOf(model, view, viewport.id) : null
+      if (empty) {
+        // It prints nothing now, but it keeps its place, so show where to pick it up.
+        const min = { x: f.center.x, y: f.center.y }
+        return { viewport, view, frame: f, rect: { min, max: { x: min.x + viewport.size.x, y: min.y + Math.min(EMPTY_SECTION_MM, Math.max(empty.roomMm, SCHEDULE_SECTION_MIN_HEIGHT_MM)) } }, empty: `Section ${empty.number} of ${view.name}: ${empty.tooShort ? 'too short for a row' : 'no rows yet'}` }
+      }
       return { viewport, view, frame: f, rect: rectFromCenter(f.center, f.size) }
     })
   }, [model, sheet])
@@ -841,7 +853,7 @@ export function DrawingCanvas({ target, drawingAliases, onTagAll, model, shapes,
   }, [selectedIds.length, chainLocked])
   /** A schedule picked on the sheet shows grips on its column edges. */
   const selectedSchedule = selection?.kind === 'viewport' ? (placed.find((p) => p.viewport.id === selection.id && p.view.viewType === 'schedule') ?? null) : null
-  const scheduleColumns = useMemo(() => (selectedSchedule ? scheduleViewColumns(model, selectedSchedule.view.props) : null), [model, selectedSchedule])
+  const scheduleColumns = useMemo(() => (selectedSchedule ? scheduleViewportColumns(model, selectedSchedule.view, selectedSchedule.viewport.id) : null), [model, selectedSchedule])
   /** Active inline cell edit on a placed list schedule viewport (#838.2). */
   const [scheduleCellEdit, setScheduleCellEdit] = useState<{ readonly viewportId: string; readonly rowIndex: number; readonly colIndex: number } | null>(null)
   const scheduleInlineEntry = useMemo(
@@ -849,18 +861,21 @@ export function DrawingCanvas({ target, drawingAliases, onTagAll, model, shapes,
     [placed, scheduleCellEdit],
   )
   const scheduleInlineGrid = useMemo<SheetScheduleGridLayout | null>(
-    () => (scheduleInlineEntry ? resolveSheetScheduleGrid(model, scheduleInlineEntry.view, scheduleInlineEntry.rect) : null),
-    [model, scheduleInlineEntry],
+    // Every section of it on this sheet, so Tab runs on from one to the next and a row that moves to another stays open.
+    () =>
+      scheduleInlineEntry
+        ? resolveSheetScheduleGrid(model, scheduleInlineEntry.view, placed.filter((p) => p.view.id === scheduleInlineEntry.view.id).map((p) => ({ viewportId: p.viewport.id, rect: p.rect })))
+        : null,
+    [model, placed, scheduleInlineEntry],
   )
   const scheduleInlineActiveCell = useMemo(
     () =>
       scheduleInlineGrid && scheduleCellEdit
         ? (scheduleInlineGrid.cells.find((c) => c.rowIndex === scheduleCellEdit.rowIndex && c.colIndex === scheduleCellEdit.colIndex) ??
-          scheduleInlineGrid.cells.find((c) => c.editable) ??
-          scheduleInlineGrid.cells[0] ??
-          null)
+          // The row went on to a section on another sheet: close, rather than open some other row's cell.
+          (scheduleInlineEntry?.viewport.scheduleSection ? null : (scheduleInlineGrid.cells.find((c) => c.editable) ?? scheduleInlineGrid.cells[0] ?? null)))
         : null,
-    [scheduleInlineGrid, scheduleCellEdit],
+    [scheduleInlineGrid, scheduleCellEdit, scheduleInlineEntry],
   )
   useEffect(() => {
     if (!scheduleCellEdit) return
@@ -932,7 +947,7 @@ export function DrawingCanvas({ target, drawingAliases, onTagAll, model, shapes,
     (viewportId: string, at: Vec2 | null): boolean => {
       const entry = placed.find((p) => p.viewport.id === viewportId && p.view.viewType === 'schedule')
       if (!entry) return false
-      const grid = resolveSheetScheduleGrid(model, entry.view, entry.rect)
+      const grid = resolveSheetScheduleGrid(model, entry.view, [{ viewportId, rect: entry.rect }])
       if (!grid) return false
       const hit = hitTestSheetScheduleCell(grid, at)
       if (!hit) return false
@@ -2353,6 +2368,11 @@ export function DrawingCanvas({ target, drawingAliases, onTagAll, model, shapes,
       if (rectMoved(d.start, d.rect) < 0.3) return
       const { center, size } = centerAndSize(d.rect)
       const vp = placed.find((p) => p.viewport.id === d.id)
+      // A split schedule's section is dragged by its foot to say how tall it may be.
+      if (vp?.viewport.scheduleSection && Math.abs(d.rect.max.y - d.start.max.y) >= 0.3) {
+        send({ type: 'set_schedule_section', viewportId: d.id, maxHeightMm: Math.max(SCHEDULE_SECTION_MIN_HEIGHT_MM, d.rect.max.y - d.start.min.y) }, `change how tall ${vp.view.name} prints here`)
+        return
+      }
       send({ type: 'resize_viewport', viewportId: d.id, size, center }, `change the crop box of ${vp?.view.name ?? 'the view'}`)
       return
     }
@@ -4215,6 +4235,19 @@ export function DrawingCanvas({ target, drawingAliases, onTagAll, model, shapes,
               if (send({ type: 'remove_viewport', viewportId: selectedViewport.viewport.id }, 'take the view off the sheet')) setSelection(null)
             }}
           />
+          {selectedViewport.view.viewType === 'schedule' && (
+            <ScheduleSplitSection
+              key={selectedViewport.viewport.id}
+              model={model}
+              view={selectedViewport.view}
+              viewport={selectedViewport.viewport}
+              canEdit={canEdit}
+              blockedReason={blockedReason}
+              send={send}
+              onSelect={(id) => setSelection({ kind: 'viewport', id })}
+              onOpenSheet={onOpenSheet}
+            />
+          )}
           {viewportProperties ? (
             viewportProperties(selectedViewport.view.id)
           ) : selectedViewport.view.viewType === 'schedule' ? (
@@ -4456,6 +4489,14 @@ function ViewportFrame({
         <rect x={rect.min.x} y={rect.min.y} width={w} height={h} fill="none" stroke={PRIMARY} strokeOpacity={0.45} strokeWidth={0.3} strokeDasharray="2 1" pointerEvents="none" data-testid={`crop-boundary-${view.name}`} />
       ))}
       {!dimmed && <AnnotationCropRegion rect={rect} props={view.props} testId={`annotation-crop-${view.name}`} />}
+      {entry.empty && (
+        <g pointerEvents="none" data-testid={`empty-section-${viewport.id}`}>
+          <rect x={rect.min.x} y={rect.min.y} width={w} height={h} fill="none" stroke={PRIMARY} strokeOpacity={0.55} strokeWidth={0.4} strokeDasharray="2 1" />
+          <text x={rect.min.x + 2} y={rect.min.y + 5} fontSize={3} fill={PRIMARY}>
+            {entry.empty}
+          </text>
+        </g>
+      )}
       {/* An SVG title on this full-frame target would pop up over the drawing. */}
       {!isActive && (
         <rect

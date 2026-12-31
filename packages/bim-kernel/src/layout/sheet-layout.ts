@@ -1,12 +1,19 @@
 import { DEFAULT_UNIT_SYSTEM, paperSizeText, unitSystemOf, type UnitSystem } from "../display-units";
 import { documentIndex, viewportAnchorSize, viewportFrameSize } from "../commands/views";
 import { STANDARD_SCALES, PAPER_SIZES, sheetPaperSize, viewportHasTitle } from "../documents";
-import { DEFAULT_ALIGNMENT_GUIDES, titleBlockDrawingArea } from "../drawing/title-block-definition";
+import { DEFAULT_ALIGNMENT_GUIDES } from "../drawing/title-block-definition";
 import type { ModelState, Sheet, Vec2, ViewElement } from "../types";
 import { viewTitleInk, viewTitleLook, viewTitleNeedsRoom } from "../annotation/callouts";
+import { detailItemBounds } from "../annotation/detailing";
+import { textBlockFor } from "../annotation/text-note";
+import { noteLineBoxes } from "../drawing/annotation-geometry";
 import type { BatchCommand } from "../commands/batch";
 import type { ViewCommand } from "../commands/views";
 import type { Rect } from "../crop";
+import { scheduleSectionOf, scheduleSectionPlan, scheduleSplitWidth } from "../schedules/sections";
+import { sheetDrawingArea, sheetDrawingBounds } from "./drawing-area";
+
+export { sheetDrawingArea, sheetDrawingBounds };
 
 /**
  * Deterministic sheet layout: where viewports go and at what scale, so an
@@ -16,8 +23,6 @@ import type { Rect } from "../crop";
  * of the title block), with room under each frame for its view title.
  */
 
-/** Border inset, mm (the drawn border sits 1/2" in). */
-const BORDER_MM = 12.7;
 /** Space under a frame for "1  VIEW NAME" and "SCALE: …". */
 export const VIEW_TITLE_BAND_MM = 16;
 const DEFAULT_GAP_MM = 12;
@@ -69,22 +74,6 @@ export interface SheetLayoutOptions {
   readonly minScale?: number;
   /** Viewport ids in the order to lay them out; absent: the sheet's view order. */
   readonly order?: readonly string[];
-}
-
-/** The printable frame inside the border, excluding the title strip. */
-export function sheetDrawingBounds(sheet: Pick<Sheet, "props">): Rect {
-  const row = sheet.props?.titleBlockRow;
-  if (row) return titleBlockDrawingArea(row.definition);
-  const paper = PAPER_SIZES[sheet.props?.titleBlock ?? "arch_d_mutinybim"];
-  const titleBlockW = paper.x < 600 ? 70 : 100;
-  return { min: { x: BORDER_MM, y: BORDER_MM }, max: { x: paper.x - BORDER_MM - titleBlockW, y: paper.y - BORDER_MM } };
-}
-
-/** Leave a 6 mm gap for viewport placement inside the printable frame. */
-export function sheetDrawingArea(sheet: Pick<Sheet, "props">): Rect {
-  const pad = 6;
-  const area = sheetDrawingBounds(sheet);
-  return { min: { x: area.min.x + pad, y: area.min.y + pad }, max: { x: area.max.x - pad, y: area.max.y - pad } };
 }
 
 /** Nonprinting paper coordinates, independent of sheet linework and review markups. */
@@ -182,7 +171,8 @@ export function frameOverhang(sheet: Sheet, view: Pick<ViewElement, "id" | "name
   const area = sheetDrawingArea(sheet);
   if (!sidePast({ min, max: { x: min.x + size.x, y: min.y + size.y } }, area)) return null;
   const paper = sheetPaperSize(sheet);
-  const remedy = view.props?.diagram ? "Move it, change what it draws (hints: orientation, hidden, roots), or use a bigger title block." : "Move it, resize it (crop), use a smaller scale, or a bigger title block.";
+  const remedy = view.props?.diagram ? "Move it, change what it draws (hints: orientation, hidden, roots), or use a bigger title block."
+    : view.props?.schedule || view.props?.scheduleV2 ? "Move it, split it so its rows carry on in another column or on another sheet, or use a bigger title block." : "Move it, resize it (crop), use a smaller scale, or a bigger title block.";
   return {
     viewportId,
     viewId: view.id,
@@ -260,7 +250,10 @@ function items(model: ModelState, sheet: Sheet, order: readonly string[] | undef
     const view = model.elements[vp.viewId];
     if (view?.kind !== "view" || view.deleted) continue;
     const isSchedule = view.viewType === "schedule";
-    const size = viewportFrameSize(model, view, vp.scale);
+    const own = viewportFrameSize(model, view, vp.scale);
+    // Keep the room a schedule's section was given, however few rows reach it now.
+    const plan = vp.scheduleSection ? scheduleSectionPlan(model, view) : null;
+    const size = plan && vp.scheduleSection ? { x: plan.size.x, y: Math.max(vp.size.y, vp.scheduleSection.maxHeightMm ?? 0) } : own;
     out.push({
       viewportId: vp.id,
       viewId: view.id,
@@ -276,7 +269,11 @@ function items(model: ModelState, sheet: Sheet, order: readonly string[] | undef
     const explicit = order?.indexOf(i.viewportId) ?? -1;
     return explicit >= 0 ? explicit : 10_000 + sheet.viewIds.findIndex((v) => v === i.viewId);
   };
-  return out.sort((a, b) => rank(a) - rank(b));
+  const section = (i: LayoutItem) => {
+    const vp = model.elements[i.viewportId];
+    return vp?.kind === "viewport" ? (vp.scheduleSection?.order ?? 0) : 0;
+  };
+  return out.sort((a, b) => rank(a) - rank(b) || section(a) - section(b));
 }
 
 /** Lay out every viewport on a sheet. Pure: returns the moves; the caller sends them as one batch. */
@@ -316,7 +313,12 @@ export function layoutSheet(model: ModelState, sheetId: string, opts: SheetLayou
   const centers = opts.mode === "grid" ? grid(placed, area, gap, opts.columns) : pack(placed, area, gap);
   const moves: LayoutMove[] = [];
   placed.forEach((it, i) => {
-    const center = centers[i];
+    const spot = centers[i];
+    const vp = model.elements[it.viewportId];
+    // A section's stored centre is measured from its stored size, so its top-left corner lands where it was laid out.
+    const center = spot && vp?.kind === "viewport" && vp.scheduleSection
+      ? { x: round2(spot.x + (vp.size.x - it.size.x) / 2), y: round2(spot.y + (vp.size.y - it.size.y) / 2) }
+      : spot;
     if (!center) {
       unplaced.push({ viewportId: it.viewportId, viewName: it.name, reason: "There is no room left on the sheet for it. Move it to another sheet or use a smaller scale." });
       return;
@@ -327,6 +329,118 @@ export function layoutSheet(model: ModelState, sheetId: string, opts: SheetLayou
 }
 
 const round2 = (v: number) => Math.round(v * 100) / 100;
+
+/** The least height worth starting a schedule's section in, paper mm: a title, its headings and a handful of rows. */
+const SECTION_SPOT_MIN_MM = 60;
+
+/** Where a schedule's next section can go on a sheet, and how tall it may be when something sits below it there. */
+export interface ScheduleSectionSpot {
+  readonly topLeft: Vec2;
+  /** Absent: it may run to the bottom of the sheet's drawing area. */
+  readonly maxHeightMm?: number;
+}
+
+interface Taken extends Rect {
+  readonly id: string;
+}
+
+/** What is already on a sheet, paper mm: its views, the room a schedule's sections keep, and what is drawn on the sheet itself. */
+function takenOn(model: ModelState, sheet: Sheet, view: ViewElement, width: number): Taken[] {
+  const views = items(model, sheet, undefined).flatMap((item): Taken[] => {
+    const vp = model.elements[item.viewportId];
+    const owner = model.elements[item.viewId];
+    if (vp?.kind !== "viewport" || owner?.kind !== "view") return [];
+    const anchor = viewportAnchorSize(vp, owner);
+    const corner = { x: vp.center.x - anchor.x / 2, y: vp.center.y - anchor.y / 2 };
+    const room = scheduleSectionOf(model, owner, vp.id)?.roomMm;
+    const own = owner.id === view.id;
+    const size = own ? { x: width, y: Math.max(room ?? 0, item.size.y) } : { x: item.size.x, y: room ?? item.size.y };
+    const reach = reachOf(item);
+    return [{ id: vp.id, min: { x: corner.x - reach.left, y: corner.y - reach.top }, max: { x: corner.x + size.x + reach.right, y: corner.y + size.y + reach.bottom } }];
+  });
+  const drawn = (documentIndex(model).itemsByOwner.get(sheet.id) ?? []).flatMap((item): Taken[] => {
+    const words = textBlockFor(item, (p) => p, unitSystemOf(model));
+    const corners = words ? noteLineBoxes(words).flatMap((line) => line.quad) : [];
+    const box = corners.length > 0
+      ? { min: { x: Math.min(...corners.map((p) => p.x)), y: Math.min(...corners.map((p) => p.y)) }, max: { x: Math.max(...corners.map((p) => p.x)), y: Math.max(...corners.map((p) => p.y)) } }
+      : detailItemBounds(item, (p) => p, unitSystemOf(model));
+    return box ? [{ id: item.id, ...box }] : [];
+  });
+  return [...views, ...drawn];
+}
+
+/**
+ * Where a schedule placed in one piece should start once it is split. One too tall to fit from where it stands takes the
+ * tallest free stretch of its column, which is from the sheet's top margin to its bottom margin unless something else
+ * is there. `maxHeightMm` stops it above what is below it. Null when it stays: it fits, it is split already, its column
+ * has no room, or someone gave it a height of its own and it starts inside the margin.
+ */
+export function scheduleSplitStart(model: ModelState, view: ViewElement): (ScheduleSectionSpot & { readonly viewportId: string }) | null {
+  const [vp, ...others] = documentIndex(model).placementsByView.get(view.id) ?? [];
+  const sheet = vp ? model.elements[vp.sheetId] : undefined;
+  const width = scheduleSplitWidth(model, view);
+  if (!vp || others.length > 0 || sheet?.kind !== "sheet" || width === null) return null;
+  const area = sheetDrawingArea(sheet);
+  const anchor = viewportAnchorSize(vp, view);
+  const from = { x: vp.center.x - anchor.x / 2, y: vp.center.y - anchor.y / 2 };
+  const whole = viewportFrameSize(model, view, 1).y;
+  if (from.y >= area.min.y && (vp.scheduleSection || from.y + whole <= area.max.y)) return null;
+  const x = Math.max(area.min.x, Math.min(from.x, area.max.x - width));
+  const column = takenOn(model, sheet, view, width)
+    .filter((box) => box.id !== vp.id && box.max.x > x && box.min.x < x + width)
+    .sort((a, b) => a.min.y - b.min.y);
+  // The tallest free stretch of its own column: the whole of it when nothing else is there.
+  let best = { top: area.min.y, bottom: area.min.y };
+  let top = area.min.y;
+  for (const next of [...column, null]) {
+    const bottom = next ? Math.min(area.max.y, next.min.y - DEFAULT_GAP_MM) : area.max.y;
+    if (bottom - top > best.bottom - best.top) best = { top, bottom };
+    if (next) top = Math.max(top, next.max.y + DEFAULT_GAP_MM);
+  }
+  if (best.bottom - best.top < SECTION_SPOT_MIN_MM) return null;
+  return { viewportId: vp.id, topLeft: { x: round2(x), y: round2(best.top) }, ...(best.bottom < area.max.y && !vp.scheduleSection ? { maxHeightMm: Math.floor((best.bottom - best.top) * 100) / 100 } : {}) };
+}
+
+/**
+ * The first free column on a sheet wide enough for a schedule's next section, clear of what is on the sheet and of the
+ * room its other sections keep: beside the section `after` when there is room, else the first from the top left.
+ * Null when there is none. It counts a first section where `scheduleSplitStart` puts it.
+ */
+export function scheduleSectionSpot(model: ModelState, view: ViewElement, sheetId: string, after?: string): ScheduleSectionSpot | null {
+  const sheet = model.elements[sheetId];
+  const width = scheduleSplitWidth(model, view);
+  if (sheet?.kind !== "sheet" || sheet.deleted || width === null) return null;
+  const area = sheetDrawingArea(sheet);
+  const gap = DEFAULT_GAP_MM;
+  const start = scheduleSplitStart(model, view);
+  const boxes = takenOn(model, sheet, view, width).map((box): Taken => start?.viewportId === box.id
+    ? { id: box.id, min: start.topLeft, max: { x: start.topLeft.x + width, y: start.maxHeightMm ? start.topLeft.y + start.maxHeightMm : area.max.y } }
+    : box);
+  const at = (x: number, y: number): ScheduleSectionSpot | null => {
+    if (x < area.min.x || y < area.min.y || x + width > area.max.x + OVERHANG_TOLERANCE_MM) return null;
+    let bottom = area.max.y;
+    for (const box of boxes) {
+      if (box.max.x + gap <= x || box.min.x >= x + width + gap || box.max.y + gap <= y) continue;
+      bottom = Math.min(bottom, box.min.y - gap);
+    }
+    if (bottom - y < SECTION_SPOT_MIN_MM) return null;
+    return { topLeft: { x: round2(x), y: round2(y) }, ...(bottom < area.max.y ? { maxHeightMm: Math.floor((bottom - y) * 100) / 100 } : {}) };
+  };
+  const lefts = [area.min.x, ...boxes.map((box) => box.max.x + gap)].sort((a, b) => a - b);
+  const tops = [area.min.y, ...boxes.map((box) => box.max.y + gap)].sort((a, b) => a - b);
+  const from = boxes.find((box) => box.id === after);
+  if (from) {
+    for (const x of lefts) {
+      const beside = x > from.min.x ? at(x, from.min.y) : null;
+      if (beside) return beside;
+    }
+  }
+  for (const y of tops) for (const x of lefts) {
+    const spot = at(x, y);
+    if (spot) return spot;
+  }
+  return null;
+}
 
 /** Shelves left to right, top to bottom; each shelf as tall as its tallest frame. Null where nothing fits. */
 function pack(list: readonly LayoutItem[], area: Rect, gap: number): Array<Vec2 | null> {

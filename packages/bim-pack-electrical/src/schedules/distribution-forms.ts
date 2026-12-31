@@ -56,6 +56,9 @@ const SWITCHBOARD_VIEW_NAME = {
 type Elements = Readonly<Record<string, BimElement>>;
 
 const kva = (va: number) => (Math.round(va / 10) / 100).toFixed(2);
+// The summary counts recorded members even on an incomplete leg. Mark the
+// subtotal here only. Numeric field reads must still withhold the full load.
+const partialLoad = (va: number, inKva: boolean) => va > 0 ? `${inKva ? kva(va) : Math.round(va).toLocaleString("en-US")}+?` : "?";
 const amps = (a: number) => `${Math.round(a).toLocaleString("en-US")} A`;
 const OFF = new Set(["", "no", "false", "0", "off", "n"]);
 function sameText(a: string, b: string): boolean {
@@ -201,7 +204,10 @@ function distributionBody(model: Pick<ModelState, "elements">, def: FormSchedule
   const spareCount = links.filter(isSpareBranch).length;
   const linkValue = (link: ServiceLink, path: string): string => {
     if (path === "notes") return noteMarks(model, link, def.template.notes, opts);
-    if ((path === "load" || path === "load_va" || path === "load_kva") && byLink.get(link.id)?.incomplete) return "?";
+    if (path === "load" || path === "load_va" || path === "load_kva") {
+      const load = byLink.get(link.id);
+      if (load?.incomplete) return partialLoad(load.inventory.va, path === "load_kva");
+    }
     if (path === "description") return circuitDescription(elements, link, def.template.body.layout === "slots");
     return resolveField(model.elements, link.id, path, opts).text;
   };
@@ -247,7 +253,7 @@ function distributionBody(model: Pick<ModelState, "elements">, def: FormSchedule
       const recorded = (l.inventory.perPhase[idx] ?? 0) / onPhase;
       // The phase total includes recorded members even when a sibling has no VA.
       // Keep their contribution visible without presenting a complete circuit.
-      if (l.incomplete) return recorded > 0 ? `${kva(recorded)}+?` : "?";
+      if (l.incomplete) return partialLoad(recorded, true);
       return kva(recorded);
     });
     return [...texts, ...phaseTexts];

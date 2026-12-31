@@ -430,6 +430,7 @@ checks.whichChanged :: whichChanged<T>(ctx: ScriptContext, spec: { groups: Recor
 civil.addCadSurveyPipe :: addCadSurveyPipe(ctx: ScriptContext, spec: CivilCadSurveyNewPipeSpec): CivilCadSurveyNewPipe
 civil.alignment :: alignment(ctx: ScriptContext, spec: AlignmentSpec): string
 civil.amenity :: amenity(ctx: ScriptContext, spec: CivilAmenitySpec): PlacedPart
+civil.areaGround :: areaGround(ctx: ScriptContext, spec: CivilAreaGroundSpec): CivilAreaGroundReview
 civil.bioretentionBasin :: bioretentionBasin(ctx: ScriptContext, spec: CivilBioretentionBasinSpec): CivilBioretentionBasinCheckResult
 civil.bioretentionBasinBlock :: bioretentionBasinBlock(spec: CivilBioretentionBasinBlockSpec): CivilBioretentionBasinBlockResult
 civil.bucketCut :: bucketCut(ctx: ScriptContext, spec: CivilBucketCutSpec): void
@@ -677,6 +678,7 @@ documents.compareUnderlayLinework :: compareUnderlayLinework(ctx: ScriptContext,
 documents.componentCatalogDigest :: componentCatalogDigest(catalog: ComponentCatalog): string
 documents.componentFootprints :: componentFootprints(ctx: ScriptContext, viewId: string, spec: ComponentFootprintsSpec): void
 documents.conflictTable :: conflictTable(ctx: ScriptContext): ConflictTable
+documents.continueSchedule :: continueSchedule(ctx: ScriptContext, view: string, spec: { sheet: string; at?: SheetPoint; maxHeight?: Measure }): string
 documents.coordinationForSheet :: coordinationForSheet(ctx: ScriptContext, sheetId: string): SheetCoordinationLinks | null
 documents.coordinationImpacts :: coordinationImpacts(ctx: ScriptContext, touchedIds: readonly string[], removedIds?: readonly string[]): readonly CoordinationImpact[]
 documents.coordinationTrace :: coordinationTrace(ctx: ScriptContext, elementIds: readonly string[], options?: CoordinationTraceOptions): CoordinationTraceWithFindings
@@ -733,6 +735,7 @@ documents.installSheet :: installSheet(ctx: ScriptContext, spec: InstallSheetSpe
 documents.issueVariantPlan :: issueVariantPlan(ctx: ScriptContext, selection: IssueVariantSelection): IssueVariantPlan
 documents.issuedAgain :: issuedAgain(ctx: ScriptContext): readonly IssuedAgainRow[] | null
 documents.issuedDeliverableReceipt :: issuedDeliverableReceipt(scope: DeliverableScope, manifest: IssuedDeliverableSheetManifest, file: { readonly modelId: string; readonly sheetId: string; readonly digest: string }): DeliverableReceipt
+documents.joinSchedule :: joinSchedule(ctx: ScriptContext, view: string, keep?: string): void
 documents.keynote :: keynote(ctx: ScriptContext, elementIds: readonly string[], key: string): void
 documents.keynoteList :: keynoteList(ctx: ScriptContext, sheetRef: string, at: { x: Measure; y: Measure }, opts: KeynoteListOptions & { readonly keyScope?: "visible" | "visible_defined" | "all_defined"; readonly keyBadge?: "box" | "hex" | "circle" | "plain"; readonly showGroups?: boolean; readonly showColumnHeaders?: boolean; readonly graphics?: { readonly border?: "box" | "header_only" | "none"; readonly rowDivider?: "solid" | "hairline" | "none"; readonly columnDivider?: "solid" | "hairline" | "none"; readonly headerFill?: "none" | "light" | "solid"; readonly zebraStripe?: boolean; readonly titleAlign?: "left" | "center"; readonly textSizeMm?: number; readonly maxWidthMm?: number; readonly columns?: 1 | 2; readonly cellPaddingMm?: number } }): string
 documents.keynoteTag :: keynoteTag(ctx: ScriptContext, spec: KeynoteTagSpec): string
@@ -843,6 +846,7 @@ documents.schedule :: schedule(ctx: ScriptContext, spec: { template: string; nam
 documents.scheduleCsv :: scheduleCsv(ctx: ScriptContext, schedule: string, opts?: ScheduleCsvOptions): ScheduleCsvText
 documents.scheduleFields :: scheduleFields(ctx: ScriptContext, classes?: string | readonly string[]): readonly ScheduleClassFields[]
 documents.scheduleRows :: scheduleRows(ctx: ScriptContext, schedule: string, window?: ScheduleRowsOptions): ScheduleRows
+documents.scheduleSections :: scheduleSections(ctx: ScriptContext, view: string): { viewId: string; sections: readonly { viewportId: string; sheetId: string; sheetNumber: string; rows: number; heightMm: number; roomMm: number; overMm: number }[]; problems: readonly string[] }
 documents.scheduleTemplates :: scheduleTemplates(ctx: ScriptContext): readonly { id: string; name: string; addon: string; description: string | null }[]
 documents.sealProjectTemplate :: sealProjectTemplate(input: unknown): { readonly schema: 'project-reference-template/v1'; readonly template: unknown; readonly sha256: string }
 documents.searchUnderlayText :: searchUnderlayText(ctx: ScriptContext, spec: UnderlayTextSearchSpec): UnderlayTextSearch
@@ -862,6 +866,7 @@ documents.setNotes :: setNotes(ctx: ScriptContext, recordId: string, notes: { re
 documents.setPrintCapitals :: setPrintCapitals(ctx: ScriptContext, capitals: boolean): void
 documents.setProjectParameters :: setProjectParameters(ctx: ScriptContext, values: Record<string, string | null>): void
 documents.setReviewAssignment :: setReviewAssignment(ctx: ScriptContext, spec: SetReviewAssignmentSpec): string
+documents.setScheduleSection :: setScheduleSection(ctx: ScriptContext, viewportId: string, spec: { maxHeight?: Measure | null; at?: SheetPoint }): void
 documents.setSheet :: setSheet(ctx: ScriptContext, sheetId: string, changes: { number?: string; coordinateCitations?: boolean; name?: string; titleBlock?: TitleBlock; showAlignmentGuides?: boolean; titleBlockRow?: TitleBlockDefinitionRef | null; fields?: Record<string, string>; fieldReplace?: Record<string, readonly TextReplaceOp[]>; revisions?: readonly { number: string; date: string; description: string }[]; revisionPatch?: { upsert?: readonly { number: string; date: string; description: string }[]; remove?: readonly string[]; replace?: readonly { number: string; replace: readonly TextReplaceOp[] }[] }; discipline?: string | null; group?: string | null; numberingScope?: string | null; sortOrder?: number | null }): void
 documents.setSwitchLegLabelOffset :: setSwitchLegLabelOffset(ctx: ScriptContext, viewRef: string, hintKey: string, memberId: string, offset: { x: Measure; y: Measure } | null): void
 documents.setTagStyle :: setTagStyle(ctx: ScriptContext, styleId: string, changes: Omit<Extract<EditCommand, { type: "update_tag_style" }>, "type" | "styleId">): void
@@ -1573,6 +1578,7 @@ thermal.planRoomExchange :: planRoomExchange(ctx: ScriptContext, spec: RoomExcha
 thermal.planSensorCoverage :: planSensorCoverage(spec: PlanSensorCoverageSpec): PlanSensorCoverageResult
 thermal.pvBatteryHeatPump :: pvBatteryHeatPump(ctx: ScriptContext, options?: PvBatteryHeatPumpOptions): PvBatteryHeatPumpResult
 thermal.pvGenerationBenchmark :: pvGenerationBenchmark(spec: PvBenchmarkSpec): PvBatteryHeatPumpResult
+thermal.rackHeatBalance :: rackHeatBalance(spec: RackHeatBalanceSpec): RackHeatBalanceResult
 thermal.rankReturnSites :: rankReturnSites(spec: RankReturnSitesSpec): RankReturnSitesResult
 thermal.rankSupplyLayouts :: rankSupplyLayouts(spec: RankSupplyLayoutsSpec): RankSupplyLayoutsResult
 thermal.rankThermostats :: rankThermostats(spec: RankThermostatsSpec): RankThermostatsResult
@@ -1624,6 +1630,7 @@ add_field_block (kernel)
 add_link_members (kernel)
 add_local_rule (kernel)
 add_question (kernel)
+add_schedule_section (kernel)
 add_sheet_markup (kernel)
 add_submittal (kernel)
 align_elements (kernel)
@@ -1743,6 +1750,7 @@ ensure_starter_level (kernel)
 forward_question (kernel)
 freeze_stage (kernel)
 join_parts (kernel)
+join_schedule (kernel)
 link_records (kernel)
 lock_category (kernel)
 lock_elements (kernel)
@@ -1866,6 +1874,7 @@ set_run_insulation (add-on)
 set_run_level (kernel)
 set_run_support (kernel)
 set_saved_operation (kernel)
+set_schedule_section (kernel)
 set_sheet_properties (kernel)
 set_site_crs (kernel)
 set_site_location (kernel)
