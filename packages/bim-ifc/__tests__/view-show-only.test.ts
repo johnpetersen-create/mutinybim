@@ -6,7 +6,7 @@
  * never sent the rest.
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { DISCIPLINE_POINT, activeCategoryRegistry, bidPackageScope, buildCategoryRegistry, buildViewPickIndex, buildViewScene, elementLook, executeCommand, explainPlanVisibility, findImpactedSheets, isUnidentified, landImport, linkedLeftOutByShowOnly, linkedUnidentified, partitionOf, playCopy, sheetsShowingElements, shownDisciplinesOf, unidentifiedCount, updatePlayCopy, visiblePlanParts, visibleViewLevelElements, withCategoryRegistry, withUpgradePolicy, type BimElement, type ModelState, type PartInstance, type PartTypeElement, type ViewElement } from "@permitzip/bim-kernel";
+import { DISCIPLINE_POINT, activeCategoryRegistry, bidPackageScope, buildCategoryRegistry, buildViewPickIndex, buildViewScene, displayContextOf, elementLook, executeCommand, explainPlanVisibility, findImpactedSheets, isUnidentified, landImport, linkedLeftOutByShowOnly, linkedUnidentified, partitionOf, playCopy, sheetsShowingElements, shownDisciplinesOf, unidentifiedCount, updatePlayCopy, visiblePlanParts, visibleViewLevelElements, withCategoryRegistry, withUpgradePolicy, type BimElement, type LinkedSurfaceSource, type ModelState, type PartInstance, type PartTypeElement, type ViewElement } from "@permitzip/bim-kernel";
 import { PackSet, bindModelPacks, contribute, unbindModelPacks, withPackSet } from "@permitzip/bim-kernel/packs";
 import { ModelViewer3D } from "../../bim-viewer-3d/src";
 import { liveDisplayOf } from "../../bim-viewer-3d/src/live-display";
@@ -298,6 +298,66 @@ describe("what else follows a view's Show only", () => {
     const marks = (m: ModelState) => ["own-wall", "pipe-cold", "pipe-heat"].filter((id) => marked(m, id));
     expect(marks(architects)).toEqual(["own-wall"]);
     expect(marks(only(architects, "plan", P))).toEqual(["pipe-cold"]);
+  });
+});
+
+describe("with an installed-status filter on the same view", () => {
+  const DAY = "2027-01-20", VIEWS = ["plan", "cut", "walk"] as const;
+  type Status = NonNullable<ViewElement["props"]>["installStatusFilter"];
+  /** The view's status filter, on the day. */
+  const by = (m: ModelState, viewId: string, filter: Partial<NonNullable<Status>> = {}) => run(m, { type: "set_view_properties", viewId, props: { installStatusFilter: { on: DAY, ...filter } } });
+  // A wall stands over the cold water pipe, so its body hides some of it.
+  let start = run(model, { type: "create_element", elementId: "over", kind: "wall", levelId: Object.values(model.elements).find((el) => el.kind === "level" && el.name === "Level 1")?.id, placement: { kind: "line", start: { x: 3000, y: 5000 }, end: { x: 3000, y: 6900 } } });
+  start = run(start, { type: "create_view", viewId: "cut", name: "Section", viewType: "section", crop: { min: { x: -5000, y: -500 }, max: { x: 25000, y: 7000 } }, props: { scale: 100, section: { start: { x: 1500, y: -3000 }, end: { x: 1500, y: 20000 }, direction: 1, depthMm: 12000 } } });
+  start = put(start, ...["over", "own-wall", "bar-wall", "pipe-cold", "pipe-heat"].map((id) => ({ ...start.elements[id as BimElement["id"]], installStatus: { installed: { on: "2027-01-10" } } })));
+  // No line codes: a plan keeps those clear of every wall, hidden ones too.
+  start = run(start, { type: "set_view_properties", viewId: "plan", props: { showLineCodes: false } });
+  const drawn = (m: ModelState, viewId: string, linked3d: LinkedSurfaceSource[] = []) => withPackSet(PACKS, () => buildViewScene(m, viewId, [], { traceSources: true, linked3d }).scene.primitives);
+  const linesOf = (m: ModelState, viewId: string, id: string) => drawn(m, viewId).filter((prim) => prim.source?.elementId === id);
+
+  it("draws no line and no hatch of what Show only leaves out, which hides nothing either", () => {
+    for (const viewId of VIEWS) {
+      const all = by(start, viewId), m = only(all, viewId, P);
+      expect([viewId, linesOf(all, viewId, "own-wall").length > linesOf(by(start, viewId, { hatch: false }), viewId, "own-wall").length]).toEqual([viewId, true]);
+      const gone = standing(m).filter((el) => !withPackSet(PACKS, () => elementLook(m, view(m, viewId), el).visible)).map((el) => el.id as string);
+      expect(gone).toEqual(expect.arrayContaining(["over", "own-wall", "pipe-heat"]));
+      const without = { ...all, elements: Object.fromEntries(Object.entries(all.elements).filter(([id]) => !gone.includes(id))) } as ModelState;
+      expect(drawn(m, viewId)).toEqual(drawn(without, viewId));
+      expect(linesOf(m, viewId, "pipe-cold").length).toBeGreaterThan(0);
+      // The wall over the pipe did hide some of it.
+      if (viewId === "plan") expect(linesOf(m, viewId, "pipe-cold")).not.toEqual(linesOf(all, viewId, "pipe-cold"));
+    }
+  });
+
+  it("goes by the status of what Show only brings in, on the drawing, its sheet and in the reasons", () => {
+    const architects = run(start, { type: "set_view_properties", viewId: "plan", props: { discipline: A, categoryOverrides: { pipe: { halftone: false } } } });
+    const sheeted = run(run(architects, { type: "create_sheet", sheetId: "sheet", number: "P-1", name: "Pipes" }), { type: "place_viewport", viewportId: "vp", sheetId: "sheet", viewId: "plan", center: { x: 300, y: 300 } });
+    const said = (installed: "show" | "halftone" | "hide", hatch = true) => {
+      const m = by(only(sheeted, "plan", P), "plan", { display: { installed }, hatch }), lines = linesOf(m, "plan", "pipe-cold");
+      const reasons = withPackSet(PACKS, () => explainPlanVisibility(m, "plan"))?.elements, listed = (id: string) => sheetsShowingElements(m, [id]).length > 0;
+      for (const id of ["pipe-cold", "pipe-odd", "bar-wall", "own-wall", "pipe-heat"]) {
+        const shows = linesOf(m, "plan", id).length > 0;
+        expect([installed, id, listed(id), reasons?.find((el) => el.id === id)?.drawn ?? false]).toEqual([installed, id, shows, shows]);
+      }
+      return { count: lines.length, tones: [...new Set(lines.map((prim) => ("tone" in prim ? prim.tone : undefined) ?? "ink"))] };
+    };
+    expect(said("hide")).toEqual({ count: 0, tones: [] });
+    expect(said("halftone").tones).toEqual(["halftone"]);
+    expect(said("show").tones).toEqual(["ink"]);
+    expect(said("show").count).toBeGreaterThan(said("show", false).count);
+  });
+
+  it("leaves a linked file to Show only, though the filter hides everything with no status", () => {
+    const linked = (...classes: string[]): LinkedSurfaceSource[] => [{ modelId: "link", label: "Link", discipline: A, elements: classes.map((ifcClass, i) => ({ globalId: ifcClass, name: ifcClass, ifcClass, kind: "other", box: [i * 3000, -6000, 0, i * 3000 + 1000, -5000, 1500] })) }];
+    const both = linked("IFCWALL", "IFCSANITARYTERMINAL"), hides = by(start, "walk", { other: "hide" }), m = only(hides, "walk", P);
+    // In live 3D, where the filter colours by status, too.
+    const ids = standing(m).map((el) => el.id as string).sort(), viewer = Object.create(ModelViewer3D.prototype) as { resolveDisplay(m: ModelState, fades: Set<string>): unknown; tintSolidsOf(id: string): readonly unknown[] };
+    Object.assign(viewer, { categoryView: view(m, "walk"), displayContext: displayContextOf(view(m, "walk")), worn: null, mode: "3d", leftPlan: false, hiddenGroups: new Set(), solidsById: new Map(ids.map((id) => [id, [{}]])) });
+    viewer.resolveDisplay(m, new Set());
+    expect(ids.filter((id) => viewer.tintSolidsOf(id).length > 0)).toEqual(["bar-wall", "pipe-cold"]);
+    expect(drawn(hides, "walk", both)).not.toEqual(drawn(hides, "walk", both.map((one) => ({ ...one, elements: one.elements.slice(1) }))));
+    expect(drawn(m, "walk", both)).toEqual(drawn(m, "walk", both.map((one) => ({ ...one, elements: one.elements.slice(1) }))));
+    expect(drawn(m, "walk", both)).not.toEqual(drawn(m, "walk"));
   });
 });
 
