@@ -21,6 +21,7 @@ import {
   nominalInOf,
   partClearances,
   partConnector,
+  PIPE_DESIGN_DEFAULTS,
   resolveConnectors,
   partFootprint,
   resolveFitting,
@@ -1288,11 +1289,7 @@ const DEFAULT_SCRIPT_CODE_RULES: PlumbingCodeRulesResolved = {
     maxStaticPressurePsi: 80,
   },
   drainage: {
-    minSlopes: [
-      { maxNominalIn: 2.5, inPerFt: 0.25 },
-      { maxNominalIn: 6, inPerFt: 0.125 },
-      { maxNominalIn: 1000, inPerFt: 0.0625 },
-    ],
+    minSlopes: PIPE_DESIGN_DEFAULTS.slopes.map((row) => ({ ...row })),
     vtrIntakeHorizClearanceFt: 10,
     vtrIntakeVertClearanceFt: 3,
   },
