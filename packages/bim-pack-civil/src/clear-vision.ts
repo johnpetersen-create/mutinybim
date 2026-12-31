@@ -148,12 +148,13 @@ const SHAPELESS_REACH = 10;
  */
 function fittingClearOf(el: BimElement, box: { readonly x0: number; readonly y0: number; readonly x1: number; readonly y1: number }): boolean {
   if (el.kind !== "run_fitting" || el.family || el.ports.length === 0) return false;
-  const insulation = el.insulation?.thicknessMm ?? 0;
+  const insulation = el.insulation ? el.insulation.thicknessMm : 0;
   // A size that is missing or isn't above 0 says nothing about its reach.
-  if (!(insulation >= 0) || !el.ports.every((port) => runSizeSchema.safeParse(port.size).success)) return false;
+  if (!Number.isFinite(insulation) || insulation < 0 || !el.ports.every((port) => runSizeSchema.safeParse(port.size).success)) return false;
   const reach = SHAPELESS_REACH * Math.max(...el.ports.map((port) => Math.max(sizeWidth(port.size), sizeHeight(port.size)))) + insulation;
   const points = [el.position, ...el.ports.map((port) => port.position)];
-  // A comparison with a number that isn't there is false, so a damaged record is never ruled out.
+  // A valid coordinate on one axis can otherwise mask an unreadable one on the other.
+  if (!points.every((p) => Number.isFinite(p?.x) && Number.isFinite(p?.y))) return false;
   return points.every((p) => p.x + reach < box.x0) || points.every((p) => p.x - reach > box.x1)
     || points.every((p) => p.y + reach < box.y0) || points.every((p) => p.y - reach > box.y1);
 }

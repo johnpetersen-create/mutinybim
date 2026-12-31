@@ -179,6 +179,12 @@ describe("clear-vision triangle", () => {
     // Nothing says how far these reach.
     expect(seen(elbow(60_000, 60_000, { ports: [] }))).toEqual(open);
     expect(seen(elbow(NaN, NaN))).toEqual(open);
+    expect(seen(elbow(NaN, 60_000))).toEqual(open);
+    expect(seen(elbow(-60_000, Infinity))).toEqual(open);
+    expect(seen(elbow(60_000, 60_000, { insulation: { kind: "wrap" } }))).toEqual(open);
+    const remote = elbow(60_000, 60_000);
+    if (remote.kind !== "run_fitting") throw new Error("Expected a fitting");
+    expect(seen({ ...remote, ports: remote.ports.map((p) => ({ ...p, position: { ...p.position, x: NaN } })) })).toEqual(open);
     for (const size of [undefined, null, {}, { shape: "round", diameter: 0 }, { shape: "round", diameter: -200 }, { shape: "round", diameter: NaN }, { shape: "rect", width: 200 }, { shape: "rect", width: 200, height: -400 }]) {
       for (const x of [2_000, -60_000]) expect(seen(sized(x, size))).toEqual(open);
     }
