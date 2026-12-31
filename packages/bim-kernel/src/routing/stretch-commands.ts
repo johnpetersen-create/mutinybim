@@ -962,6 +962,8 @@ function tryAutoJogDrag(model: ModelState, cmd: DragCommand): ExecuteResult | nu
       },
       branches: [],
       ...(seg.insulation ? { insulation: seg.insulation } : {}),
+      // The jog of a drain an import brought in too flat may stay as flat as it was.
+      ...(seg.provenance?.ifcSlopeAtImport !== undefined ? { provenance: { ifcSlopeAtImport: seg.provenance.ifcSlopeAtImport } } : {}),
     };
     // When the blocked neighbor is an unhosted 2-port 90° elbow whose other port is perpendicular to `uJog`
     // (e.g. a horizontal branch meeting a vertical riser elbow down to an anchored unit), re-aim that existing

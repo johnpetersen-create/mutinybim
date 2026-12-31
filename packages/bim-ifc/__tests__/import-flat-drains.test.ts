@@ -11,6 +11,8 @@ import {
   type BimElement, type Command, type ImportSource, type ModelState, type RunFitting, type RunSegment,
 } from "@permitzip/bim-kernel";
 import { DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
+import { landImportOnBranch } from "../../bim-sync/src/branches/import-land";
+import { InMemoryBranchHost } from "../../bim-sync/src/branches/in-memory";
 import * as flatDrains from "../../bim-kernel/src/import/flat-drains";
 import { bytesOfText, textOfBytes } from "../src/step-patch";
 import { exportIfc, exportIfcOntoBase, IfcBaseRefusal, readIfcSource } from "../src";
@@ -135,7 +137,7 @@ describe("a drain flatter than its system asks for", () => {
       expect(run.provenance?.ifcSlopeAtImport).toBeCloseTo(fall * 12, 6);
     });
     expect(validateModel(r.model)).toEqual([]);
-    expect(flatNotes(r.plan)).toEqual(["3 drains are level or flatter than their systems ask for, and kept as the file draws them. An edit can make one steeper, not flatter. Check that the file means them"]);
+    expect(flatNotes(r.plan)).toEqual(["3 drains are level or flatter than their systems ask for. The ones that come in keep the file's slope, and an edit can make one steeper, not flatter. Check that the file means them"]);
   });
 
   it("is marked and counted only when it is too flat", () => {
@@ -143,7 +145,7 @@ describe("a drain flatter than its system asks for", () => {
     expect(steep.run("Steep")!.provenance).not.toHaveProperty("ifcSlopeAtImport");
     expect(flatNotes(steep.plan)).toEqual([]);
     const one = land(textOf((d) => { d.pipe("Steep", [0, 0, 2_000], [3_000, 0, 1_900]); d.pipe("Flat", [0, 5_000, 2_000], [3_000, 5_000, 2_000]); }));
-    expect(flatNotes(one.plan)).toEqual(["1 drain is level or flatter than its system asks for, and kept as the file draws it. An edit can make it steeper, not flatter. Check that the file means it"]);
+    expect(flatNotes(one.plan)).toEqual(["1 drain is level or flatter than its system asks for. If it comes in, it keeps the file's slope, and an edit can make it steeper, not flatter. Check that the file means it"]);
   });
 });
 
@@ -186,6 +188,15 @@ describe("editing one", () => {
     }
   });
 
+  it("keeps it on the jog a sideways drag adds", () => {
+    const r = land(textOf((d) => d.wye(1)));
+    const after = edited(r.model, { type: "drag_run", elementId: r.id("Branch"), delta: { x: -600 * Q, y: -600 * Q, z: 0 }, reroute: true });
+    const pipes = Object.values(after.elements).filter((e): e is RunSegment => e.kind === "run_segment");
+    expect(pipes.length).toBeGreaterThan(2);
+    expect(pipes.map((p) => p.provenance?.ifcSlopeAtImport)).toEqual(pipes.map(() => 0));
+    expect(validateModel(after).filter((i) => /level|slopes/.test(i.message))).toEqual([]);
+  });
+
   it("holds a piece cut or jogged off it to the same slope", () => {
     const r = flat(SIXTEENTH);
     const tail = edited(r.model, { type: "split_run", idPrefix: "cut", segmentId: r.id("Drain"), atMm: 3_000 });
@@ -217,6 +228,8 @@ describe("two that overlap where their fitting stays linked", () => {
     expect(r.fitting("Tee 0")).toBeUndefined();
     expect(r.names).toEqual(["In 0", "Out 0"]);
     expect(r.why("Side 0")).toMatch(/^It is level or flatter than its system asks for, and overlaps the 2" PVC sanitary pipe with no fitting between them in this model/);
+    // The plan can't know which of them land, so it doesn't say that all did.
+    expect(flatNotes(r.plan)).toEqual([expect.stringMatching(/^3 drains are level or flatter than their systems ask for\. The ones that come in keep the file's slope/)]);
     expect(selfClashes(r.model)).toEqual([]);
     expect(land(textOf((d) => d.cutTrunk([5_000, 0, 3_000], 2_700))).names).toEqual(["Out 0", "Side 0"]);
   });
@@ -274,12 +287,64 @@ describe("two that overlap where their fitting stays linked", () => {
   });
 });
 
+describe("two drains whose bend is refused as it lands", () => {
+  // The bend's openings don't meet by `gap`, so it is refused, and each drain gets back the end the file gives it.
+  const headOn = (fall: number, gap: number) => textOf((d) => {
+    const za = 3_000 - 1_910 * fall;
+    const zb = za + gap;
+    const a = d.pipe("In", [0, 0, 3_000], [1_910, 0, za]);
+    const b = d.pipe("Out", [2_000, 90, zb], [2_000, 3_000, zb + 2_910 * fall]);
+    const bend = d.fitting("Bend", [2_000, 0, za], [[1_910, 0, za], [2_000, 90, zb]], "$");
+    join(d.t, a.ports[1]!, bend.ports[0]!);
+    join(d.t, b.ports[0]!, bend.ports[1]!);
+  });
+
+  it.each([[QUARTER, 0.02], [QUARTER, 1], [QUARTER, -0.4], [SIXTEENTH, 0.1], [SIXTEENTH, 1]])("brings both in at the file's own ends and slope: fall %f, gap %f mm", (fall, gap) => {
+    const text = headOn(fall, gap);
+    for (const size of [2_000, 1]) {
+      const r = land(text, { size });
+      expect(r.fitting("Bend")).toBeUndefined();
+      expect(r.names).toEqual(["In", "Out"]);
+      const [a, b] = [r.run("In")!, r.run("Out")!];
+      expect([a.end.x, b.start.y]).toEqual([expect.closeTo(1_910, 4), expect.closeTo(90, 4)]);
+      for (const run of [a, b]) {
+        expect(slopeInPerFt(run)).toBeCloseTo(fall * 12, 4);
+        if (run.provenance?.ifcSlopeAtImport !== undefined || fall === SIXTEENTH) expect(run.provenance?.ifcSlopeAtImport).toBe(slopeInPerFt(run));
+      }
+      expect(validateModel(r.model)).toEqual([]);
+    }
+  });
+});
+
 describe("with an older model server", () => {
   it("leaves them on the linked model, and brings in the rest", () => {
     const text = textOf((d) => { d.pipe("Steep", [0, 0, 2_000], [3_000, 0, 1_900]); d.pipe("Flat", [0, 5_000, 2_000], [3_000, 5_000, 2_000]); });
     const r = land(text, { reads: (f) => f !== ROUTING_IMPORT_SLOPE_FEATURE });
     expect(r.names).toEqual(["Steep"]);
     expect(r.why("Flat")).toMatch(/this model server does not take such drains from a file yet/);
+  });
+});
+
+describe("through the model server's own landing", () => {
+  it.each([2_000, 1])("lands and leaves out the same ones, %i records at a time", async (chunkSize) => {
+    const text = textOf((d) => {
+      d.cutTrunk([5_000, 0, 3_000], 700);
+      d.pipe("Lower", [0, 20_000, 3_000], [3_000, 20_000, 3_000]);
+      d.pipe("Across", [1_500, 19_500, 3_020], [1_500, 22_000, 3_020]);
+    });
+    const main = hostModel();
+    const host = await InMemoryBranchHost.start(main);
+    const done = await landImportOnBranch({
+      createBranch: (b) => host.registry.create({ baseModelId: main.modelId, ...b }),
+      closeBranch: async (id) => void (await host.registry.close(id)),
+      openBranch: async (id) => (await host.open(id))!.sequencer,
+    }, { main, source: readText(text), referenceId: "ref", sourceKey: "v1", branchName: "Drains", actor: { userId: "u", clientId: "c" } as never, chunkSize });
+    if (done.status !== "done") throw new Error(done.status);
+    const head = await (await host.open(done.branch.modelId))!.sequencer.head();
+    const runs = (m: ModelState) => Object.values(m.elements).filter((e): e is RunSegment => e.kind === "run_segment").map((e) => [e.id, e.start, e.end, e.provenance?.ifcSlopeAtImport]).sort();
+    expect(runs(head)).toEqual(runs(land(text).model));
+    expect(runs(head)).toHaveLength(3);
+    expect(selfClashes(head)).toEqual([]);
   });
 });
 

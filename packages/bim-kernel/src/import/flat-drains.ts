@@ -1,21 +1,22 @@
 import { add3, dot3, len3, scale3, sub3, unit3 } from "../routing/geometry";
 import { levelElevationOf } from "../routing/levels-across";
-import { slopeInPerFt } from "../routing/pipe/gravity";
-import { pipeSegmentIssues } from "../routing/pipe/run-checks";
+import { nominalInOf, slopeInPerFt } from "../routing/pipe/gravity";
+import { leastSlopeFor, pipeSegmentIssues } from "../routing/pipe/run-checks";
 import { sizeWidth } from "../routing/rules";
 import { runOuterSize } from "../routing/run-insulation";
 import { runLabel } from "../routing/run-label";
 import type { RunPoint, RunSegment } from "../routing/types";
 import { draftElements } from "../store";
 import type { BimElement, ElementId, ModelState } from "../types";
+import type { PlannedFitting } from "./extension-origins";
 
 /**
  * Drains a file draws level, or flatter than their system asks for. They come in as drawn, each with its slope at
  * import (`ifcSlopeAtImport`), and the slope check takes one down to that slope and no flatter.
  *
  * Where a fitting between two such pipes stays on the linked model, nothing in the model says they meet, and their
- * bodies overlap where the fitting would be: a clash the file doesn't have. So of two overlapping runs of one system
- * with no joint between them, one drain that only came in for its import slope is left out (`overlappingFlatDrains`).
+ * bodies overlap where the fitting would be, which reads as a clash. So of two overlapping runs of one system with no
+ * joint between them, one drain that only came in for its import slope is left out (`overlappingFlatDrains`).
  */
 
 type Elements = Readonly<Record<string, BimElement>>;
@@ -26,27 +27,49 @@ const cross3 = (a: RunPoint, b: RunPoint): RunPoint => ({ x: a.y * b.z - a.z * b
 
 const isFlatDrain = (el: BimElement | undefined): el is RunSegment => el?.kind === "run_segment" && el.provenance?.ifcSlopeAtImport !== undefined;
 
-/** Gives each drain the pipe checks refuse only for its slope the slope it is drawn at. Answers what to tell the person, or null. */
+/**
+ * Gives each drain the pipe checks refuse only for its slope the slope it is drawn at. A bend that lengthened a drain
+ * also gets the slope that drain needs: if the bend is refused, the drain's own ends come back and are asked again
+ * (`restoreRunEnds`). Answers what to tell the person, or null.
+ */
 export function keepFlatDrains(records: readonly BimElement[], model: ModelState, replace: (r: BimElement) => void): string | null {
   let elements: Record<string, BimElement> | null = null;
   let count = 0;
+  const within = () => {
+    if (elements) return elements;
+    elements = draftElements(model.elements);
+    for (const have of records) elements[have.id] = have;
+    return elements;
+  };
+  const issues = (r: RunSegment) => pipeSegmentIssues(within(), r).length;
+  const at = (r: RunSegment, inPerFt: number): RunSegment => ({ ...r, provenance: { ...r.provenance, ifcSlopeAtImport: inPerFt } });
   for (const r of records) {
-    if (r.kind !== "run_segment" || r.domain !== "pipe" || r.flex) continue;
-    if (!elements) {
-      elements = draftElements(model.elements);
-      for (const have of records) elements[have.id] = have;
+    if (r.kind === "run_fitting") {
+      const planned: PlannedFitting = r;
+      if (!planned.extensionOrigins) continue;
+      const extensionOrigins = planned.extensionOrigins.map((origin) => {
+        const run = within()[origin.segmentId];
+        const system = run?.kind === "run_segment" && run.domain === "pipe" ? within()[run.systemId] : undefined;
+        if (run?.kind !== "run_segment" || system?.kind !== "mep_system") return origin;
+        const level: RunSegment = { ...run, end: { ...run.end, z: run.start.z } };
+        return issues(level) > 0 && issues(at(level, 0)) === 0 ? { ...origin, leastInPerFt: leastSlopeFor(within(), system, nominalInOf(run.size)) } : origin;
+      });
+      const next: PlannedFitting = { ...planned, extensionOrigins };
+      if (extensionOrigins.some((o) => o.leastInPerFt !== undefined)) replace(next);
+      continue;
     }
-    if (pipeSegmentIssues(elements, r).length === 0) continue;
-    const kept: RunSegment = { ...r, provenance: { ...r.provenance, ifcSlopeAtImport: slopeInPerFt(r) } };
-    if (pipeSegmentIssues(elements, kept).length > 0) continue;
+    if (r.kind !== "run_segment" || r.domain !== "pipe" || r.flex) continue;
+    if (issues(r) === 0) continue;
+    const kept = at(r, slopeInPerFt(r));
+    if (issues(kept) > 0) continue;
     replace(kept);
     count++;
   }
   if (count === 0) return null;
-  return `${count === 1 ? "1 drain is" : `${count} drains are`} level or flatter than ${count === 1 ? "its system asks" : "their systems ask"} for, and kept as the file draws ${count === 1 ? "it" : "them"}. An edit can make ${count === 1 ? "it" : "one"} steeper, not flatter. Check that the file means ${count === 1 ? "it" : "them"}`;
+  return `${count === 1 ? "1 drain is" : `${count} drains are`} level or flatter than ${count === 1 ? "its system asks" : "their systems ask"} for. ${count === 1 ? "If it comes in, it keeps" : "The ones that come in keep"} the file's slope, and an edit can make ${count === 1 ? "it" : "one"} steeper, not flatter. Check that the file means ${count === 1 ? "it" : "them"}`;
 }
 
-interface Barrel { readonly run: RunSegment; readonly mid: RunPoint; readonly along: RunPoint; readonly half: number; readonly r: number; readonly lo: number; readonly hi: number }
+interface Barrel { readonly run: RunSegment; readonly mid: RunPoint; readonly along: RunPoint; readonly half: number; readonly r: number; readonly lo: RunPoint; readonly hi: RunPoint }
 
 function barrel(elements: Elements, run: RunSegment): Barrel | null {
   const v = sub3(run.end, run.start);
@@ -54,8 +77,8 @@ function barrel(elements: Elements, run: RunSegment): Barrel | null {
   if (length < 1e-6) return null;
   const r = sizeWidth(runOuterSize(run.size, run.insulation)) / 2;
   const mid = add3(scale3(add3(run.start, run.end), 0.5), { x: 0, y: 0, z: levelElevationOf(elements, run.levelId) });
-  const reach = Math.abs(v.x) / 2 + r;
-  return { run, mid, along: scale3(v, 1 / length), half: length / 2, r, lo: mid.x - reach, hi: mid.x + reach };
+  const reach = { x: Math.abs(v.x) / 2 + r, y: Math.abs(v.y) / 2 + r, z: Math.abs(v.z) / 2 + r };
+  return { run, mid, along: scale3(v, 1 / length), half: length / 2, r, lo: sub3(mid, reach), hi: add3(mid, reach) };
 }
 
 /**
@@ -92,9 +115,19 @@ export function barrelOverlapMm(a: Omit<Barrel, "run" | "lo" | "hi">, b: Omit<Ba
   return least;
 }
 
-/** Every two runs of one system whose bodies overlap, at least one of them a flat drain. */
-function overlaps(elements: Elements, among: readonly BimElement[]): Array<readonly [RunSegment, RunSegment]> {
-  const systems = new Set(among.filter(isFlatDrain).map((r) => r.systemId));
+/** The axis along which these stand furthest apart for their length, so that a sweep along it meets the fewest. */
+function sweepAxis(list: readonly Barrel[]): "x" | "y" | "z" {
+  const spread = (k: "x" | "y" | "z") => {
+    let [from, to, own] = [Infinity, -Infinity, 0];
+    for (const b of list) [from, to, own] = [Math.min(from, b.lo[k]), Math.max(to, b.hi[k]), own + b.hi[k] - b.lo[k]];
+    return (to - from) / own;
+  };
+  return (["x", "y", "z"] as const).reduce((best, k) => (spread(k) > spread(best) ? k : best));
+}
+
+/** Every two runs of one system whose bodies overlap, at least one of them a drain that `mayGo`. */
+function overlaps(elements: Elements, among: readonly BimElement[], mayGo: (r: RunSegment) => boolean = isFlatDrain): Array<readonly [RunSegment, RunSegment]> {
+  const systems = new Set(among.flatMap((r) => (isFlatDrain(r) && mayGo(r) ? [r.systemId] : [])));
   const bySystem = new Map<ElementId, Barrel[]>();
   for (const el of among) {
     if (el.kind !== "run_segment" || el.domain !== "pipe" || el.flex || !systems.has(el.systemId)) continue;
@@ -106,12 +139,15 @@ function overlaps(elements: Elements, among: readonly BimElement[]): Array<reado
   }
   const out: Array<readonly [RunSegment, RunSegment]> = [];
   for (const list of bySystem.values()) {
-    list.sort((a, b) => a.lo - b.lo);
+    const k = sweepAxis(list);
+    list.sort((a, b) => a.lo[k] - b.lo[k]);
     list.forEach((a, i) => {
+      const goes = mayGo(a.run);
       for (let j = i + 1; j < list.length; j++) {
         const b = list[j];
-        if (!b || b.lo > a.hi) break;
-        if (!isFlatDrain(a.run) && !isFlatDrain(b.run)) continue;
+        if (!b || b.lo[k] > a.hi[k]) break;
+        if (b.lo.x > a.hi.x || a.lo.x > b.hi.x || b.lo.y > a.hi.y || a.lo.y > b.hi.y || b.lo.z > a.hi.z || a.lo.z > b.hi.z) continue;
+        if (!goes && !mayGo(b.run)) continue;
         if (barrelOverlapMm(a, b, TOUCH_MM) > TOUCH_MM) out.push(a.run.id < b.run.id ? [a.run, b.run] : [b.run, a.run]);
       }
     });
@@ -155,7 +191,7 @@ function meetAtJoint(elements: Elements, a: RunSegment, b: RunSegment): boolean 
 export function overlappingFlatDrains(elements: Elements, landing: ReadonlySet<ElementId>): Array<{ readonly id: ElementId; readonly reason: string }> {
   if (![...landing].some((id) => isFlatDrain(elements[id]))) return [];
   const mayGo = (r: RunSegment) => landing.has(r.id) && isFlatDrain(r);
-  const pairs = overlaps(elements, Object.values(elements)).filter(([a, b]) => (mayGo(a) || mayGo(b)) && !meetAtJoint(elements, a, b))
+  const pairs = overlaps(elements, Object.values(elements), mayGo).filter(([a, b]) => !meetAtJoint(elements, a, b))
     .sort(([a, b], [c, d]) => Number(mayGo(a) && mayGo(b)) - Number(mayGo(c) && mayGo(d)) || (a.id < c.id ? -1 : a.id > c.id ? 1 : b.id < d.id ? -1 : 1));
   const loses = (r: RunSegment) => [joinsOf(r).length, len3(sub3(r.end, r.start))] as const;
   const first = (a: RunSegment, b: RunSegment): RunSegment => {
@@ -170,6 +206,6 @@ export function overlappingFlatDrains(elements: Elements, landing: ReadonlySet<E
   return [...out].map((id) => {
     const pair = pairs.find(([a, b]) => (a.id === id && !out.has(b.id)) || (b.id === id && !out.has(a.id)));
     const other = pair && (pair[0].id === id ? pair[1] : pair[0]);
-    return { id, reason: `It is level or flatter than its system asks for, and overlaps the ${other ? runLabel(elements, other) : "next pipe"} with no fitting between them in this model. Both would show as a clash the file doesn't have, so this one stays on the linked model` };
+    return { id, reason: `It is level or flatter than its system asks for, and overlaps the ${other ? runLabel(elements, other) : "next pipe"} with no fitting between them in this model. The model would show that as a clash, so this one stays on the linked model` };
   });
 }
