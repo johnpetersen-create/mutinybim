@@ -5,6 +5,7 @@
  * (AWC NDS-2024 §3.7 column buckling CP & §3.9.2 combined axial + biaxial
  * bending interaction) and its live calculation sheet block.
  */
+import { evaluateCalcSheet, renderCalcSheet } from "@permitzip/bim-kernel/calc-sheets";
 import { DEFAULT_SETTINGS, type ModelState, type Revision } from "@permitzip/bim-kernel/types";
 import {
   NDS_TIMBER_COLUMN_CALC,
@@ -67,6 +68,107 @@ describe("struct.nds_timber_column (AWC NDS-2024 §3.7 & §3.9.2)", () => {
       expect(detail.status).toBe("PASS");
       expect(detail.memberType).toBe(NDS_TIMBER_COLUMN_PRESETS[preset].member_type);
       expect(detail.cFactor).toBe(detail.memberType === "sawn_lumber" ? 0.8 : 0.9);
+    }
+  });
+
+  it("preserves independent weak-axis values when strong-axis values are restated", () => {
+    const options = {
+      preset: "glulam_24f_v4_df",
+      b_in: 6.75,
+      d_in: 12,
+      lx_ft: 8,
+      P_kips: 0,
+      My_kip_ft: 15,
+      Fb_psi: 2_400,
+      E_min_psi: 950_000,
+    };
+    const result = evaluateNdsTimberColumn(ndsTimberColumnInputSchema.parse(options));
+    // Sy = d*b²/6 = 91.125 in³. No axial force, so DCR = My / (Sy * Fby).
+    expect(result.fb2RefPsi).toBe(1_450);
+    expect(result.eMinYRefPsi).toBe(850_000);
+    expect(result.combinedDcr).toBeCloseTo((15 * 12_000) / (91.125 * 1_450), 10);
+    expect(result.status).toBe("FAIL");
+    const spec = ndsTimberColumnSheetSpec({ options });
+    if ("refused" in spec) throw new Error(spec.refused);
+    expect(spec.result.label).toContain("FAIL");
+
+    const explicit = evaluateNdsTimberColumn(
+      ndsTimberColumnInputSchema.parse({ ...options, Fb2_psi: 2_050, E_min_y_psi: 830_000 }),
+    );
+    expect(explicit.fb2RefPsi).toBe(2_050);
+    expect(explicit.eMinYRefPsi).toBe(830_000);
+    expect(explicit.status).toBe("PASS");
+  });
+
+  it("distinguishes project overrides and the generic PSL benchmark from Supplement values", () => {
+    const options = { ...NDS_TIMBER_COLUMN_EXAMPLE, Fc_psi: 1_421 };
+    const mixed = runNdsTimberColumn(ndsTimberColumnInputSchema.parse(options));
+    expect(mixed.detail.designValueSource).toContain("Fc_psi");
+    expect(mixed.values.find((v) => v.key === "fc_star_psi")?.cite).toContainEqual(
+      expect.objectContaining({ source: "design_criteria", code: "Given with the inputs", edition: null }),
+    );
+    const supplied = runNdsTimberColumn(ndsTimberColumnInputSchema.parse({ ...options, design_value_source: "Synthetic test" }));
+    expect(supplied.detail.designValueSource).toBe("Synthetic test");
+    const benchmark = runNdsTimberColumn(ndsTimberColumnInputSchema.parse({ ...NDS_TIMBER_COLUMN_EXAMPLE, preset: "psl_2_0e" }));
+    expect(benchmark.values.find((v) => v.key === "fc_star_psi")?.cite).toContainEqual(
+      expect.objectContaining({ source: "design_criteria", code: "Generic PSL benchmark", edition: null }),
+    );
+  });
+
+  it("agrees with the sheet at the stated axial capacity and on either side of it", () => {
+    const post = { preset: "df_larch_no1", b_in: 3.5, d_in: 3.5, lx_ft: 9, P_kips: 1 };
+    const capacity = evaluateNdsTimberColumn(ndsTimberColumnInputSchema.parse(post)).axialCapacityKips;
+    expect(capacity).toBeCloseTo(5.97978207170301, 12);
+    // Around this capacity, consecutive representable values are 2^-50 kip apart.
+    for (const step of [-1, 0, 1]) {
+      const options = { ...post, P_kips: capacity + step * 2 ** -50 };
+      const result = evaluateNdsTimberColumn(ndsTimberColumnInputSchema.parse(options));
+      const spec = ndsTimberColumnSheetSpec({ options });
+      if ("refused" in spec) throw new Error(spec.refused);
+      const ev = evaluateCalcSheet(emptyModel, spec, { tables: { table: () => null }, limits: {} });
+      if ("refused" in ev) throw new Error(ev.refused);
+      expect(result.axialUtilization).toBe(ev.values.axial_dc);
+      expect(result.status).toBe(step > 0 ? "FAIL" : "PASS");
+      if (step === 0) expect(result.axialUtilization).toBe(1);
+    }
+  });
+
+  it("keeps a near-limit axial failure on the same side of unity in the run and sheet", () => {
+    const options = { ...NDS_TIMBER_COLUMN_EXAMPLE, lx_ft: 22, ly_ft: 22, CD: 1.6, P_kips: 6.562 };
+    const out = runNdsTimberColumn(ndsTimberColumnInputSchema.parse(options));
+    // le/d = 48. Evaluate the rationalized quadratic root, independent of the stability helper.
+    const alpha = (0.822 * 620_000) / (48 ** 2 * 2_400);
+    const cp = (2 * alpha) / (1 + alpha + Math.sqrt((1 + alpha) ** 2 - 4 * 0.8 * alpha));
+    const capacity = (2_400 * cp * 30.25) / 1_000;
+    expect(capacity).toBeCloseTo(6.560874635, 8);
+    expect(out.detail.status).toBe("FAIL");
+    const spec = ndsTimberColumnSheetSpec({ options });
+    if ("refused" in spec) throw new Error(spec.refused);
+    const ev = evaluateCalcSheet(emptyModel, spec, { tables: { table: () => null }, limits: {} });
+    if ("refused" in ev) throw new Error(ev.refused);
+    expect(ev.values.p_cap).toBeCloseTo(capacity, 8);
+    expect(ev.values.axial_dc).toBeGreaterThan(1);
+    expect(ev.values.axial_dc).toBeCloseTo(options.P_kips / capacity, 10);
+    const ratio = (options.P_kips / capacity).toFixed(6);
+    const text = renderCalcSheet(spec, ev).text;
+    expect(text).toContain(ratio);
+    expect(text).toContain(`Pure axial utilization P / P_cap | ${ratio} |`);
+    expect(text.split("\n")).toContain(`Result: Governing status: FAIL (Axial D/C) = ${ratio}`);
+    expect(out.values.find((v) => v.key === "p_cap_kips")?.value).toBeCloseTo(capacity, 8);
+    expect(out.values.find((v) => v.key === "axial_utilization")?.value).toBeGreaterThan(1);
+  });
+
+  it("prints the product approval warning for wet service SCL only", () => {
+    for (const wet of [true, false]) {
+      const options = { preset: "psl_2_0e", b_in: 5.5, d_in: 5.5, lx_ft: 8, P_kips: 10, wet_service: wet };
+      const out = runNdsTimberColumn(ndsTimberColumnInputSchema.parse(options));
+      const spec = ndsTimberColumnSheetSpec({ options });
+      if ("refused" in spec) throw new Error(spec.refused);
+      const ev = evaluateCalcSheet(emptyModel, spec, { tables: { table: () => null }, limits: {} });
+      if ("refused" in ev) throw new Error(ev.refused);
+      const message = "wet service requires manufacturer approval";
+      expect(out.issues.some((i) => i.message.includes(message))).toBe(wet);
+      expect(renderCalcSheet(spec, ev).text.includes(message)).toBe(wet);
     }
   });
 

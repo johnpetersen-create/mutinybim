@@ -21,6 +21,7 @@ import {
   type ModelState,
   type Revision,
 } from "@permitzip/bim-kernel";
+import { parts, units } from "@permitzip/bim-script";
 import { PackSet, runPackCalc, runPackLint } from "@permitzip/bim-pack";
 import {
   ELECTRICAL_PACK,
@@ -74,7 +75,8 @@ function exteriorLightingModel(poleXFt: number, poleYFt: number, profile = "site
           typeValues: {},
           instanceParams: [],
           connectors: [],
-          geometry: [{ kind: "cylinder", center: [0, 0, 3000], radius: 80, height: 6000, axis: "z" }],
+          // This control is inserted at the 20 ft head. Its shaft extends down toward grade.
+          geometry: [{ kind: "cylinder", center: [0, 0, -3000], radius: 80, height: 6000, axis: "z" }],
           symbol: [{ kind: "circle", center: [0, 0], radius: 300 }],
           tagFields: ["mark"],
           source: { kind: "builtin", libraryVersion: "test" },
@@ -164,6 +166,106 @@ function exteriorLightingModel(poleXFt: number, poleYFt: number, profile = "site
 }
 
 describe("Phase 3 (#318) Exterior Site Photometrics (Electrical Pack)", () => {
+  test.each([true, false])("a script-built site light uses the head of its modeled body (building slab present: %s)", (slab) => {
+    const { mm } = units;
+    const product = parts.part("Sample product", { category: "lighting_fixture", type: "A1", hosting: "floor" });
+    product.param("site", { label: "Location", value: "site" });
+    product.cylinder({ diameter: mm(160), height: mm(5900) });
+    product.box({ length: mm(450), width: mm(230), height: mm(100) }, { base: mm(5900) });
+    const definition = product.build();
+    expect(definition).toMatchObject({ geometry: [], model: { schema: 2 } });
+    const original = exteriorLightingModel(80, 30);
+    const pole = original.elements["t-ext-pole"];
+    if (pole?.kind !== "part_type") throw new Error("Missing test pole");
+    const bare = runCmds(original, [
+      { type: "delete_elements", ids: slab ? ["lp-1"] : ["lp-1", "slab-1"], policy: "disconnect" },
+      { type: "save_part_types", types: [
+        { typeId: "site-product", definition },
+        // A point marker must have geometry to be placed. Center it at the optical origin.
+        { typeId: "point-source", definition: { ...pole.definition,
+          geometry: [{ kind: "box", center: [0, 0, 0], size: [10, 10, 10] }] } },
+      ] },
+    ]);
+    const at = (offsetMm: number, typeId = "site-product") => runCmds(bare, [{ type: "place_part", partId: "light", typeId,
+      levelId: "L1", position: pt(80, 30), offsetMm, mark: "A1",
+      values: { "electrical.rated_lumens": 14000, "electrical.photometric_profile": "site_area_pole_type3_led" } }]);
+    const grounded = at(0);
+    const result = evaluateExteriorSitePhotometrics(grounded);
+    expect(result.luminaires).toMatchObject([{ mountingKind: "pole", mountingHeightFt: 19.7 }]);
+    expect(result.overallAvgFc).toBeGreaterThan(0);
+    expect(evaluateExteriorSitePhotometrics(original).luminaires[0]?.mountingHeightFt).toBe(20);
+    const point = (heightMm: number) => evaluateExteriorSitePhotometrics(at(heightMm, "point-source"));
+    expect(point(6000).luminaires[0]?.mountingHeightFt).toBe(19.7);
+    expect(result.gridPoints).toEqual(point(6000).gridPoints);
+    const kind = "exterior_luminaire_schedule";
+    expect(evaluateFormSchedule(grounded, { kind, template: builtinFormTemplate(kind) }).grid.rows[0])
+      .toEqual(expect.arrayContaining(["POLE", "19.7'"]));
+
+    // The modeled base follows its pedestal. A point source is placed at the light itself.
+    const pedestal = at(200);
+    const raised = evaluateExteriorSitePhotometrics(pedestal);
+    expect(raised.luminaires).toMatchObject([{ mountingKind: "pole", mountingHeightFt: 20.3 }]);
+    expect(raised.gridPoints).toEqual(point(6200).gridPoints);
+    expect(raised.gridPoints).not.toEqual(result.gridPoints);
+    expect(evaluateFormSchedule(pedestal, { kind, template: builtinFormTemplate(kind) }).grid.rows[0])
+      .toEqual(expect.arrayContaining(["POLE", "20.3'"]));
+    for (const baseMm of [499, 500, 501, 6000]) {
+      const body = evaluateExteriorSitePhotometrics(at(baseMm));
+      expect(body.luminaires[0]?.mountingHeightFt).toBe(Math.round((baseMm + 6000) / FT * 10) / 10);
+      expect(body.gridPoints).toEqual(point(baseMm + 6000).gridPoints);
+    }
+  });
+
+  test("below-grade anchors do not move the light source to the base of a bollard", () => {
+    const original = exteriorLightingModel(80, 30);
+    const pole = original.elements["t-ext-pole"];
+    if (pole?.kind !== "part_type") throw new Error("Missing test pole");
+    const bare = runCmds(original, [
+      { type: "delete_elements", ids: ["lp-1"], policy: "disconnect" },
+      { type: "save_part_types", types: [{
+        typeId: "bollard", definition: {
+          ...pole.definition, familyName: "Lighted bollard", typeName: "42 inch",
+          geometry: [
+            { kind: "cylinder", axis: "z", center: [0, 0, 15], radius: 95, height: 30 },
+            { kind: "cylinder", axis: "z", center: [0, 0, 548.4], radius: 100, height: 1036.8 },
+            { kind: "cylinder", axis: "z", center: [45, 0, -88], radius: 6, height: 280 },
+          ],
+        },
+      }] },
+    ]);
+    const model = runCmds(bare, [{ type: "place_part", partId: "light", typeId: "bollard",
+      levelId: "L1", position: pt(80, 30), offsetMm: -25, mark: "BL-1",
+      values: { "electrical.exterior_luminaire": true, "electrical.photometric_profile": "exterior_wall_pack_led" } }]);
+    const result = evaluateExteriorSitePhotometrics(model);
+    expect(result.luminaires).toMatchObject([{ mountingKind: "bollard", mountingHeightFt: 3.4 }]);
+    expect(result.overallMaxFc).toBeGreaterThan(0);
+  });
+
+  test.each(["Sample product", "Wall sconce", "Wall pack"])("high wall fixtures on opposite faces and slab edges use their mounting side, never height alone (%s)", (familyName) => {
+    const lamp = (partId: string, elementId: string, side: 1 | -1, faceOffsetMm: number): Command => ({
+      type: "place_part", partId, typeId: "wall-product", mark: partId, levelId: "L1", offsetMm: 6000,
+      position: pt(0, 0), host: { kind: "wall_face", elementId, stationMm: 3000, side, faceOffsetMm },
+    });
+    const model = runCmds(exteriorLightingModel(80, 30), [
+      { type: "delete_elements", ids: ["lp-1"], policy: "disconnect" },
+      { type: "save_part_types", types: [{ typeId: "wall-product", definition: {
+        familyName, typeName: "A1", category: "lighting_fixture", hosting: "wall_face",
+        typeParams: [], typeValues: {}, instanceParams: [], connectors: [], tagFields: ["mark"],
+        geometry: [{ kind: "box", center: [0, 50, 0], size: [180, 100, 150] }],
+        symbol: [{ kind: "circle", center: [0, 0], radius: 80 }], source: { kind: "builtin", libraryVersion: "test" },
+      } }] },
+      lamp("outside", "wall-s", -1, 0), lamp("inside", "wall-n", -1, 0),
+      // The wall face offset puts these insertions exactly on opposite edges of the slab.
+      lamp("outside-edge", "wall-s", -1, -125), lamp("inside-edge", "wall-n", -1, -125),
+    ]);
+    const result = evaluateExteriorSitePhotometrics(model);
+    expect(result.luminaires).toMatchObject([{ mountingKind: "wall_pack", mountingHeightFt: 19.7, quantity: 2 }]);
+    expect(result.luminaires[0]?.elementIds.slice().sort()).toEqual(["outside", "outside-edge"]);
+    const calc = runPackCalc(ELEC_SET, { calc: "electrical.photometrics_site", inputs: {}, model });
+    if (!calc.ok) throw new Error(calc.reason);
+    expect(calc.run.values.find(v => v.key === "exterior_luminaires")?.value).toBe(2);
+  });
+
   test("no site samples means NOT CHECKED in the calculation, schedule and plan", () => {
     const model = runCmds(exteriorLightingModel(80, 30), [
       { type: "delete_elements", ids: ["parcel-ext", "park-ext"], policy: "disconnect" },

@@ -67,6 +67,7 @@ function AlertDialogContent({
       <AlertDialogOverlay className={cn(layerClass, stacked && "bg-black/50")} />
       <AlertDialogPrimitive.Content
         data-slot="alert-dialog-content"
+        aria-modal="true"
         data-size={size}
         data-stacked={stacked ? "true" : undefined}
         className={cn(

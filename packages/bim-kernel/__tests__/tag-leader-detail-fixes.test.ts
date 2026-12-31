@@ -290,6 +290,21 @@ describe("Tag drag format/UP-DN preservation, leader gap avoidance, and detail l
     expect(above).toBeGreaterThan(below * 2);
   });
 
+  test("a free end overrides both run and riser snaps without changing the tag's host or words", () => {
+    const { model, planView, cwRun, hwrRiser } = baseModel();
+    const freeEnd = { x: 985.5, y: 3010 };
+    const head = { x: 2000, y: 4800 };
+    for (const run of [cwRun, hwrRiser]) {
+      const attached = { elementId: run.id, template: "pipe_size" as const, leader: true, anchorT: 0.25 };
+      const free = { ...attached, freeEnd };
+      const offset = { x: 25, y: 120 };
+      expect(tagLeaderTarget(model, planView, free, head, offset)).toEqual(freeEnd);
+      expect(tagLeaderTarget(model, planView, attached, head, offset)).not.toEqual(freeEnd);
+      expect(tagLines(model, free)).toEqual(tagLines(model, attached));
+      expect(tagLeaderTarget(model, planView, { ...free, elementId: "missing" }, head)).toBeNull();
+    }
+  });
+
   test("inlineCodeGapsOnSegment & tagLeaderTarget avoid inline 'CW' text and honor explicit anchorT", () => {
     const { model, planView, cwRun } = baseModel();
     const gaps = inlineCodeGapsOnSegment(model, planView, cwRun);
@@ -419,6 +434,9 @@ describe("Tag drag format/UP-DN preservation, leader gap avoidance, and detail l
         align: "center",
       },
     ];
+    const freeEnd = { x: 60, y: 38 };
+    const free = applyTextOffsets([...items], { "wh1#equipment#0": { dx: 24, dy: 12, freeEnd } }, () => whId);
+    expect(free.texts[0]?.leader?.end).toEqual(freeEnd);
     applyTextOffsets(
       items,
       { "wh1#equipment#0": { dx: 24, dy: 12, leader: true } },

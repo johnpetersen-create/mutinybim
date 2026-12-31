@@ -653,3 +653,25 @@ describe("construction loan, monthly loan balance, interest and levered equity I
     ).toThrow(/every amount must be in USD/);
   });
 });
+
+describe("a floor that was there before the job", () => {
+  it("adds no build cost, so having no construction stage doesn't leave the cash flow unscheduled", () => {
+    const run = (m: ModelState, c: Record<string, unknown>) => {
+      const r = withUpgradePolicy(() => true, () => executeCommand(m, c as unknown as Command));
+      if (!r.ok) throw new Error(r.error.message);
+      return r.model;
+    };
+    const unstaged = run(makeSingleStageModel("2027-01-01", "2027-12-31"), {
+      type: "create_element", elementId: "res-old", kind: "slab", levelId: "L1", placement: { kind: "area", outline: rect(300, 0, 500, 120) },
+      size: { thicknessMm: 250 }, values: { "struct.occupancy": "residential" },
+    });
+    expect(developmentCashFlow(unstaged, WORKED_4441).status).toBe("incomplete");
+    const report = developmentCashFlow(run(unstaged, { type: "set_element_phases", ids: ["res-old"], phaseCreated: "phase-existing" }), WORKED_4441);
+    expect(report.status).toBe("complete");
+    // The new 24,000 SF floor alone is built; both floors earn rent.
+    expect(report.summary.hardCost).toEqual(usd(4_800_000));
+    expect(report.months.reduce((a, m) => a + m.hardCost.minor, 0)).toBe(usd(4_800_000).minor);
+    expect(report.proForma.total.noi).toEqual(usd(1_200_000));
+    expect(report.warnings.filter((w) => w.code === "existing").map((w) => w.ids)).toEqual([["res-old"]]);
+  });
+});

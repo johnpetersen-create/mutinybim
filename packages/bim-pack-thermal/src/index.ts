@@ -49,6 +49,7 @@ export * from "./solver/design-day-comparison";
 export * from "./solver/analytical-design-day";
 export * from "./solver/room-airflow";
 export * from "./airflow/supply-layouts";
+export * from "./airflow/joint-placement";
 export * from "./solver/unit-peak";
 export * from "./load-record";
 export * from "./saved-loads";

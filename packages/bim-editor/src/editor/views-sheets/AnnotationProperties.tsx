@@ -1,7 +1,7 @@
 'use client'
 
 import { useMemo, useState } from 'react'
-import { DIMENSION_UNITS, TAG_TEMPLATES, TERMINATORS, clearSpotForTag, detailsLinkedToElement, dimensionLabels, dimensionUnitStyle, dimensionUnitsOf, documentIndex, formatSeeDetailRef, organizationOf, styleOf, tagHasLeader, tagLines, tagLinkedDetail, tagSituation, tagStyleCategoryOf, tagStyleName, unitSystemOf, type DimSpec, type DrawingItem, type ModelState, type TagSpec, type UnitSystem, type Vec2, type ViewElement } from '@permitzip/bim-kernel'
+import { DIMENSION_UNITS, TAG_TEMPLATES, TERMINATORS, clearSpotForTag, detailsLinkedToElement, dimensionLabels, dimensionUnitStyle, dimensionUnitsOf, documentIndex, formatSeeDetailRef, organizationOf, planTagRunOffset, styleOf, tagHasLeader, tagLeaderTarget, tagLines, tagLinkedDetail, tagSituation, tagStyleCategoryOf, tagStyleName, unitSystemOf, type DimSpec, type DrawingItem, type ModelState, type TagSpec, type UnitSystem, type Vec2, type ViewElement } from '@permitzip/bim-kernel'
 import { CopyPlus, ExternalLink } from 'lucide-react'
 import { Button } from '../../ui/button'
 import { Field, FieldDescription, FieldLabel } from '../../ui/field'
@@ -114,7 +114,7 @@ export function AnnotationProperties({
       {!canEdit && <span className="text-xs text-muted-foreground">{blockedReason}</span>}
       {dim && <DimensionFields dim={dim} prints={dimensionLabels(model, view, item)} units={unitSystemOf(model)} canEdit={canEdit} onDim={onDim} />}
       {tag && <TagFields item={item} model={model} tag={tag} prints={tagLines(model, tag)} canEdit={canEdit} onTag={onTag} onTagsBatch={onTagsBatch} onOpenTagStyles={onOpenTagStyles} />}
-      {tag && <TagLook model={model} tag={tag} canEdit={canEdit} onTag={onTag} onCreateSimilar={onCreateSimilar} onOpenView={onOpenView} />}
+      {tag && <TagLook item={item} view={view} model={model} tag={tag} canEdit={canEdit} onTag={onTag} onCreateSimilar={onCreateSimilar} onOpenView={onOpenView} />}
       {tag && view && onMoveTag && <TagPlacement item={item} model={model} view={view} canEdit={canEdit} onMoveTag={onMoveTag} />}
       <Button variant="outline" size="sm" className="text-danger-600" disabled={!canEdit} onClick={onDelete} data-testid="annotation-delete">
         Delete
@@ -359,7 +359,7 @@ function TagFields({
 }
 
 /** The tag's leader, its bend, its background, optional "SEE DETAIL" reference, and Create similar: what a person reaches for on a single tag whatever its style. */
-function TagLook({ model, tag, canEdit, onTag, onCreateSimilar, onOpenView }: { model: ModelState; tag: TagSpec; canEdit: boolean; onTag: (tag: TagSpec) => void; onCreateSimilar?: () => void; onOpenView?: (viewId: string) => void }) {
+function TagLook({ item, view, model, tag, canEdit, onTag, onCreateSimilar, onOpenView }: { item: DrawingItem; view: ViewElement | null; model: ModelState; tag: TagSpec; canEdit: boolean; onTag: (tag: TagSpec) => void; onCreateSimilar?: () => void; onOpenView?: (viewId: string) => void }) {
   const leader = tagHasLeader(model, tag)
   const styled = tag.styleId !== undefined && tagStyleName(model, tag) !== null
   const linkedDetails = useMemo(() => detailsLinkedToElement(model, tag.elementId), [model, tag.elementId])
@@ -371,6 +371,27 @@ function TagLook({ model, tag, canEdit, onTag, onCreateSimilar, onOpenView }: { 
         <FieldLabel htmlFor="tag-leader">Leader to the element</FieldLabel>
       </Field>
       {styled && tag.leaderOverride !== undefined && <FieldDescription>This tag {tag.leaderOverride ? 'shows' : 'hides'} its leader whatever its style says.</FieldDescription>}
+      {leader && view && (
+        <Field>
+          <div className="flex items-center gap-2">
+            <Switch
+              id="tag-free-end"
+              data-testid="tag-free-end"
+              checked={!!tag.freeEnd}
+              disabled={!canEdit}
+              onCheckedChange={(checked) => {
+                const { freeEnd: _tip, ...attached } = tag
+                if (!checked) return onTag(attached)
+                const toward = tag.elbow && tag.elbow !== 'auto' ? tag.elbow : item.points[0]
+                const tip = tagLeaderTarget(model, view, tag, toward, planTagRunOffset(model, view, tag.elementId))
+                if (tip) onTag({ ...tag, freeEnd: tip })
+              }}
+            />
+            <FieldLabel htmlFor="tag-free-end">Free leader end</FieldLabel>
+          </div>
+          <FieldDescription>{tag.freeEnd ? 'Drag the end dot anywhere. Turn off to follow the element again.' : 'Alt-drag the end dot to place it freely.'}</FieldDescription>
+        </Field>
+      )}
       <Field orientation="horizontal">
         <Switch
           id="tag-elbow"

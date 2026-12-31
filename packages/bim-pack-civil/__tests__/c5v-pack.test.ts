@@ -104,6 +104,7 @@ describe("civil pack contract", () => {
       "civil.landscape_compliance",
       "civil.swept_path",
       "civil.sheet_pile_wall",
+      "civil.bioretention_basin",
     ]);
     expect(inside.fieldProviders).toEqual(["civil.site"]);
     expect(inside.schedules).toEqual([

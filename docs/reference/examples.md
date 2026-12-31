@@ -4,6 +4,128 @@
 
 Copy and adapt a script to build, export or check a model.
 
+## Plate-and-frame liquid-to-liquid heat exchanger sizing (AHRI 400 / ASHRAE Ch. 44)
+
+Sizes a 500-ton waterside economizer (HX-1, 2.0 degF close approach) and a 1,200 MBH 30% propylene glycol snowmelt isolation heat exchanger (HX-2) using `mechanical.plateHeatExchanger`, records the thermal sizing basis in the Provenance Storybook, and places both live calculation blocks side-by-side onto sheet M-505 via `mechanical.plateHeatExchangerBlock` and `documents.placeCalcBlock`.
+
+Run it: `npm run example -- plate-heat-exchanger-sizing`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/plate-heat-exchanger-sizing.ts`](../../packages/bim-script/examples/plate-heat-exchanger-sizing.ts).
+
+```ts
+/**
+ * Plate-and-frame heat exchanger sizing (AHRI 400 / ASHRAE HVAC Systems &
+ * Equipment Ch. 44 / ASHRAE 90.1 §6.5.1.2): sizes both a 500-ton waterside
+ * economizer (HX-1, 2.0 °F close approach, open cooling tower condenser water
+ * vs closed chilled water) and a 1,200 MBH glycol snowmelt isolation heat
+ * exchanger (HX-2, 30% propylene glycol vs 180 °F HHW), records the thermal
+ * design basis in the Provenance Storybook, and places both live calculation
+ * sheet blocks side-by-side onto sheet M-505 with verified non-overlapping
+ * paper coordinates.
+ *
+ * Run: npm run example -- plate-heat-exchanger-sizing
+ */
+import { defineScript, documents, mechanical, units, type PlateHeatExchangerSpec } from "@permitzip/bim-script";
+
+const economizerSpec: PlateHeatExchangerSpec = {
+  application: "waterside_economizer",
+  mark: "HX-1",
+  basis: "500-ton waterside economizer per ASHRAE 90.1 §6.5.1.2 (2.0 degF approach, synthetic)",
+  dutyTons: 500,
+  hotFluid: "water",
+  hotEnteringTemp: units.of("temperature", 56, "degF"),
+  hotLeavingTemp: units.of("temperature", 44, "degF"),
+  coldFluid: "water",
+  coldEnteringTemp: units.of("temperature", 42, "degF"),
+  coldLeavingTemp: units.of("temperature", 54, "degF"),
+  hotFoulingRf: 0.0001,
+  coldFoulingRf: 0.00025,
+  surfaceMarginPct: 10,
+  effectiveAreaPerPlateSf: 6.0,
+};
+
+const glycolIsolationSpec: PlateHeatExchangerSpec = {
+  application: "hydronic_isolation",
+  mark: "HX-2",
+  basis: "1,200 MBH roof-loop snowmelt isolation HX with 30% propylene glycol (synthetic)",
+  dutyMbh: 1200,
+  hotFluid: "water",
+  hotEnteringTemp: units.of("temperature", 180, "degF"),
+  hotLeavingTemp: units.of("temperature", 150, "degF"),
+  coldFluid: "propylene_glycol",
+  coldGlycolPct: 30,
+  coldEnteringTemp: units.of("temperature", 110, "degF"),
+  coldLeavingTemp: units.of("temperature", 135, "degF"),
+  surfaceMarginPct: 10,
+  effectiveAreaPerPlateSf: 4.0,
+};
+
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["sheet", "drawing_item"], calc: ["mech.plate_heat_exchanger"] },
+  parameters: {
+    sheet: { type: "text", default: "M-505", label: "Sheet number" },
+  },
+  notes: {
+    publicNote:
+      "Size 500-ton waterside economizer (HX-1) and 1,200 MBH 30% propylene glycol isolation heat exchanger (HX-2) per AHRI 400 / ASHRAE Ch. 44 and place live calculation blocks on sheet M-505.",
+  },
+  run(ctx, params) {
+    ctx.label("Create AHRI 400 plate heat exchanger sizing sheet");
+    ctx.note({
+      publicNote:
+        "Evaluated HX-1 (500-ton waterside economizer, 2.0 degF approach) and HX-2 (1,200 MBH 30% propylene glycol isolation HX) per AHRI 400 / ASHRAE Ch. 44 and placed live calculation blocks on sheet M-505.",
+    });
+
+    const hx1Run = mechanical.plateHeatExchanger(ctx, economizerSpec);
+    const hx2Run = mechanical.plateHeatExchanger(ctx, glycolIsolationSpec);
+    if (!hx1Run.ok) throw new Error(`HX-1 calc failed: ${hx1Run.reason}`);
+    if (!hx2Run.ok) throw new Error(`HX-2 calc failed: ${hx2Run.reason}`);
+
+    ctx.decisions.record({
+      subject: { kind: "model" },
+      key: "plate_hx_thermal_basis",
+      value: "AHRI 400 / ASHRAE 90.1 §6.5.1.2 (2.0 degF economizer approach, +10% surface margin, <= 25 ft head loss)",
+      reasoning:
+        "Selected single-pass counterflow chevron plate-and-frame heat exchangers with AHRI 400 fouling allowances (0.00025 open condenser, 0.00010 closed hydronic), ASHRAE Ch. 31 glycol property derating on HX-2, and auto-sized Sch 40 nozzles <= 15 fps.",
+      publicNote: "Adopted AHRI 400 / ASHRAE Ch. 44 thermal and hydraulic sizing basis for HX-1 and HX-2.",
+      decidedBy: "mechanical_engineer",
+    });
+
+    const sheetNumber = String(params.sheet || "M-505");
+    const sheet = documents.sheet(ctx, {
+      number: sheetNumber,
+      name: "PLATE HEAT EXCHANGER SIZING (AHRI 400)",
+      discipline: "mechanical",
+    });
+
+    const hx1Block = mechanical.plateHeatExchangerBlock(economizerSpec);
+    const hx2Block = mechanical.plateHeatExchangerBlock(glycolIsolationSpec);
+
+    const hx1ItemId = documents.placeCalcBlock(ctx, sheet, hx1Block.template, { x: units.mm(25), y: units.mm(25) }, {
+      title: "HX-1 — 500-TON WATERSIDE ECONOMIZER (2.0 DEGF APPROACH)",
+      options: hx1Block.options,
+    });
+    const hx2ItemId = documents.placeCalcBlock(ctx, sheet, hx2Block.template, { x: units.mm(445), y: units.mm(25) }, {
+      title: "HX-2 — 1,200 MBH GLYCOL ISOLATION HX (30% PROPYLENE GLYCOL)",
+      options: hx2Block.options,
+    });
+
+    const layout = documents.inspectSheetLayout(ctx, sheet);
+    ctx.report("Plate heat exchanger sizing", {
+      sheetNumber,
+      hx1ItemId,
+      hx2ItemId,
+      hx1Values: Object.fromEntries(hx1Run.run.values.map((v) => [v.key, v.value])),
+      hx2Values: Object.fromEntries(hx2Run.run.values.map((v) => [v.key, v.value])),
+      layout: {
+        overlaps: layout.overlaps.length,
+        outOfBounds: layout.outOfBounds.length,
+        items: layout.items.length,
+      },
+    });
+  },
+});
+```
+
 ## Cantilever and anchored sheet pile wall design (USACE EM 1110-2-2504)
 
 Designs a 12 ft cantilever retaining wall (SPW-1) in dry sand and an 18 ft anchored free-earth waterfront bulkhead (SPW-2) with 6 ft unbalanced water head using `civil.sheetPileWall`, records the geotechnical design basis in the Provenance Storybook, and places both live calculation blocks side-by-side onto sheet C-509 via `civil.sheetPileWallBlock` and `documents.placeCalcBlock`.
@@ -1089,7 +1211,7 @@ export default defineScript({
 
 ## Review a coupled room study before running the solvers
 
-Prepare a read-only EnergyPlus and OpenFOAM two-way coupling request. Check the native box mesh and proposed interval budget. The trusted host must verify the thermal case and get approval before computing. No solver runs here.
+Prepare a read-only EnergyPlus and OpenFOAM two-way coupling request. Set withTerminals to request balanced supply, return or exhaust in the host case. The host verifies the mesh and needs human approval to run either solver.
 
 Run it: `npm run example -- room-exchange --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/room-exchange.ts`](../../packages/bim-script/examples/room-exchange.ts).
 
@@ -1103,19 +1225,20 @@ export default defineScript({
   reads: { all: true },
   parameters: {
     spaceId: { type: "text", label: "Space ID", default: "sp-217" },
+    withTerminals: { type: "boolean", label: "Use the approved case's air terminals", default: false },
     caseId: { type: "text", label: "Host thermal case ID", default: "example-only" },
     maxCellM: { type: "number", label: "Maximum cell width (m)", default: 0.5 },
     start: { type: "number", label: "First zone interval (zero based)", default: 0 },
     intervals: { type: "number", label: "Intervals", default: 2 },
     substeps: { type: "number", label: "Air steps per interval", default: 600 },
   },
-  run(ctx, { spaceId, caseId, maxCellM, start, intervals, substeps }) {
+  run(ctx, { spaceId, caseId, maxCellM, start, intervals, substeps, withTerminals }) {
     if (!ctx.model.find(spaceId)) {
       ctx.report("Input", "Select a sealed rectangular space in the active model and supply its host thermal case ID.");
       return;
     }
     ctx.report("Review the exchange before running", thermal.planRoomExchange(ctx, {
-      spaceId, caseId, maxCellM, start, intervals, substeps,
+      spaceId, caseId, maxCellM, start, intervals, substeps, withTerminals,
     }));
   },
 });
@@ -15411,6 +15534,42 @@ export default defineScript({
     });
 
     ctx.report("Drop sections against the unit openings", drops);
+  },
+});
+```
+
+## Set a free leader end on a live tag
+
+Moves the tip of a pipe tag independently, restores its attached position, then sets a free end with a square bend. The tag reads the same pipe throughout.
+
+Run it: `npm run example -- free-leader-end`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/free-leader-end.ts`](../../packages/bim-script/examples/free-leader-end.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { building, defineScript, documents, routes, units } from "@permitzip/bim-script";
+
+/** Set a leader tip independently of a pipe's centreline and the tag head. */
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Place the size tag's leader at the edge of the sample pipe." });
+    const at = (x: number, y: number) => ({ x: units.mm(x), y: units.mm(y) });
+    const level = building.level(ctx, { name: "Leader example", elevation: units.mm(30000) });
+    const view = documents.planView(ctx, { level, name: "Free leader end", scale: 24, discipline: "plumbing", crop: { from: at(0, 0), to: at(5000, 3000) } });
+    const pipe = routes.along(ctx, {
+      level, domain: "pipe", size: routes.pipe(units.in(2), "copper"),
+      system: { id: ctx.id("cold"), kind: "domestic_cold_water", name: "Sample water" },
+      height: units.mm(600), points: [at(500, 1000), at(4500, 1000)], capEnd: true,
+    });
+    const element = pipe.segment(1);
+    const tag = documents.tag(ctx, { view, element, at: at(3000, 2000), template: "pipe_size",
+      leader: true, elbow: "auto", anchorT: 0.25, freeEnd: at(1500, 1027) });
+    // Reattach at the original quarter point, then choose a different tip in view coordinates.
+    documents.updateTag(ctx, tag, { freeEnd: null });
+    documents.updateTag(ctx, tag, { freeEnd: at(2000, 1027) });
+    ctx.report("Pipe tag", { tag, element, view });
   },
 });
 ```
@@ -68420,7 +68579,7 @@ export default defineScript({
 
 ## Check that objects brought in from an IFC file kept their class, storey and system
 
-Compares the five imported objects on Showcase G-934 with what their file says: a wall keeps IfcWall (Preserved), an IfcWallStandardCase lands as IfcWall (Changed) and states no storey (Unread), the walls' storey isn't carried by a level matched by name, both slabs keep their bottom and thickness, and the duct keeps its system. Makes no edits.
+Compares the six imported objects on Showcase G-934 with what their file says: a wall keeps IfcWall (Preserved), an IfcWallStandardCase lands as IfcWall (Changed) and states no storey (Unread), the walls' storey isn't carried by a level matched by name, both slabs keep their bottom and thickness, and the duct and the pipe keep their systems. It also says what kind the pipe's system came in as. Makes no edits.
 
 Run it: `npm run example -- ifc-import-checks --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/ifc-import-checks.ts`](../../packages/bim-script/examples/ifc-import-checks.ts).
 
@@ -68430,9 +68589,10 @@ Run it: `npm run example -- ifc-import-checks --showcase`, or paste it to an ass
  * Run with npm run example -- ifc-import-checks --showcase
  *
  * Checks whether objects brought in from an IFC file kept what the file
- * says of them. Showcase sheet G-934 has five: a wall in one storey, an
+ * says of them. Showcase sheet G-934 has six: a wall in one storey, an
  * IFC2X3 IfcWallStandardCase the file puts in two storeys, a floor slab,
- * a slab sunk 300 mm below Level 1, and a supply duct in one system.
+ * a slab sunk 300 mm below Level 1, a supply duct in one system, and a pipe in
+ * "Domestic Hot Water Return", which comes in as a hot water return.
  *
  * `ifc.importChecks(ctx, id, file)` compares what you say the file states
  * (its IFC entity, the storey of one explicit containment, the one system
@@ -68448,6 +68608,8 @@ import { defineScript, ifc } from "@permitzip/bim-script";
 
 const STOREY = "0cHeCkStOrEyL1dQX3x8v1";
 const SYSTEM_GUID = "0cHeCkSuPpLyAiRdQX3x81";
+const RETURN_GUID = "0cHeCkHoTrEtUrNdQX3x82";
+const RETURN_ID = "imp.showcase-ifc-checks.0cHeCkHoTrEtUrNdQX3x82";
 // What the file says of each object, as its import report reads it. W-CHK-2 is in two storeys, so no storey is stated.
 const FILE = [
   { id: "imp.showcase-ifc-checks.0cHeCkWaLlOnE0dQX3x8v1", file: { entity: "IfcWall", storeyId: STOREY } },
@@ -68455,6 +68617,7 @@ const FILE = [
   { id: "imp.showcase-ifc-checks.0cHeCkFlOoRsLaB0dQX3x3", file: { entity: "IfcSlab", storeyId: STOREY, slabBottomMm: -200, slabThicknessMm: 200 } },
   { id: "imp.showcase-ifc-checks.0cHeCkSuNkEnSlAb0dQX34", file: { entity: "IfcSlab", storeyId: STOREY, slabBottomMm: -500, slabThicknessMm: 200 } },
   { id: "imp.showcase-ifc-checks.0cHeCkDuCtSuPpLy0dQX35", file: { entity: "IfcDuctSegment", storeyId: STOREY, systemId: SYSTEM_GUID } },
+  { id: "imp.showcase-ifc-checks.0cHeCkPiPeReTuRn0dQX36", file: { entity: "IfcPipeSegment", storeyId: STOREY, systemId: RETURN_GUID } },
 ];
 
 export default defineScript({
@@ -68464,6 +68627,7 @@ export default defineScript({
       "imp.showcase-ifc-checks.0cHeCkWaLlOnE0dQX3x8v1", "imp.showcase-ifc-checks.0cHeCkWaLlTwIcE0dQX3x2",
       "imp.showcase-ifc-checks.0cHeCkFlOoRsLaB0dQX3x3", "imp.showcase-ifc-checks.0cHeCkSuNkEnSlAb0dQX34",
       "imp.showcase-ifc-checks.0cHeCkDuCtSuPpLy0dQX35", "imp.showcase-ifc-checks.0cHeCkSuPpLyAiRdQX3x81",
+      "imp.showcase-ifc-checks.0cHeCkPiPeReTuRn0dQX36", "imp.showcase-ifc-checks.0cHeCkHoTrEtUrNdQX3x82",
     ],
     levels: true,
   },
@@ -68485,6 +68649,9 @@ export default defineScript({
     ctx.report("Not kept as the file says", results.flatMap((r) => r.checks
       .filter((c) => c.status === "changed" || c.status === "not_carried")
       .map((c) => ({ element: r.elementId, field: c.field, status: c.status, file: c.file, landed: c.landed }))));
+    // What the import made of the system's name.
+    const system = ctx.model.find(RETURN_ID);
+    if (system?.kind === "mep_system") ctx.report("What the pipe's system came in as", { name: system.name, kind: system.systemKind });
   },
 });
 ```
@@ -72752,6 +72919,48 @@ export default defineScript({
 });
 ```
 
+## Optimize diffuser and thermostat placement together
+
+Optimize diffuser and thermostat placement together across surveyed sites. Start with empty runs to request missing cases. Review the lowest worst fraction of air speed, operative temperature and sensor bias limits. No model edits.
+
+Run it: `npm run example -- joint-placement --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/joint-placement.ts`](../../packages/bim-script/examples/joint-placement.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { defineScript, thermal, type OptimizePlacementSpec } from "@permitzip/bim-script";
+
+// Synthetic measurements. Survey sites and use matched project runs before reviewing any move.
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: { planOnly: { type: "boolean", label: "Show required runs first", default: false } },
+  run(ctx, { planOnly }) {
+    const spec: OptimizePlacementSpec = {
+      diffuserCount: 1, minSpacingMm: 1200, minSensorDistanceMm: 1800,
+      maxSpeedMps: 0.25, toleranceK: 2, maxBiasK: 1,
+      supplies: [
+        { id: "east", xyzMm: [9200,3000,2700], blockers: [] },
+        { id: "west", xyzMm: [6300,3000,2700], blockers: [] },
+      ],
+      thermostats: [
+        { id: "entry", xyzMm: [5700,2500,1300], blockers: [] },
+        { id: "partition", xyzMm: [8400,800,1300], blockers: [] },
+      ],
+      seatIds: ["desk"], cases: [{ id: "peak", targetC: 24, weight: 1 }],
+      runs: planOnly ? [] : [
+        { runId: "east-peak", caseId: "peak", supplyIds: ["east"],
+          seats: [{ id: "desk", airC: 23, operativeC: 24.2, speedMps: 0.1 }],
+          sensors: [{ id: "entry", airC: 23.9 }, { id: "partition", airC: 24.2 }] },
+        { runId: "west-peak", caseId: "peak", supplyIds: ["west"],
+          seats: [{ id: "desk", airC: 23, operativeC: 24.5, speedMps: 0.15 }],
+          sensors: [{ id: "entry", airC: 23.1 }, { id: "partition", airC: 23.2 }] },
+      ],
+    };
+    ctx.report("Review supply and thermostat options", thermal.optimizePlacement(spec));
+  },
+});
+```
+
 ## Rank thermostat locations over operating cases
 
 Choose among surveyed mounting points using worst-case absolute bias against occupied temperatures, then weighted RMS bias. Keep rejected sites and per-case evidence. No sensor moves.
@@ -74679,6 +74888,182 @@ export default defineScript({
       { id: storageId, tagId: storageTag, number: "101", name: "Storage" },
     ]);
     ctx.label("Renumber and rename rooms in place");
+  },
+});
+```
+
+## Stormwater bioretention, rain garden & infiltration basin sizing (WQv & Darcy)
+
+Evaluates CWP Simple Method Water Quality Volume (WQv), multi-layer ponding/media/stone storage, Modified Darcy filter area, native subsoil draindown, perforated underdrain Manning capacity, sharp-crested emergency overflow weir, and seasonal groundwater separation via civil.bioretentionBasin, then places side-by-side live BIO-1 (full infiltration) and BIO-2 (underdrained urban planter) calculation blocks on sheet C-501.
+
+Run it: `npm run example -- bioretention-basin-sizing`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/bioretention-basin-sizing.ts`](../../packages/bim-script/examples/bioretention-basin-sizing.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Stormwater bioretention / rain garden & infiltration basin sizing via
+ * `civil.bioretentionBasin` and `civil.bioretentionBasinBlock`
+ * (`civil.bioretention_basin`, v1.0.0) per CWP / Maryland & Virginia
+ * Stormwater Design Manuals (Simple Method WQv) and FHWA HEC-22 (Modified
+ * Darcy filtration, native subsoil draindown, perforated underdrain Manning
+ * capacity, emergency overflow weir, and seasonal groundwater separation).
+ *
+ * Places two side-by-side live calculation blocks on sheet `C-501`:
+ * - `BIO-1`: Commercial parking lot full-infiltration bioretention cell -> PASS
+ * - `BIO-2`: Urban vertical-walled planter box with 6 in underdrain over clay -> PASS
+ * Also reports clay-without-underdrain and high-groundwater-table fail benchmarks.
+ *
+ * Run it: `npm run example -- bioretention-basin-sizing`
+ */
+import { civil, defineScript, documents, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: { sheet: { type: "text", label: "Number of the new civil calc sheet", default: "C-501", maxLength: 20 } },
+  run(ctx, params) {
+    ctx.label("Stormwater bioretention & infiltration basin calc sheet (BIO-1 & BIO-2)");
+    ctx.note({
+      publicNote:
+        "Evaluate stormwater Water Quality Volume (WQv), multi-layer storage, Modified Darcy filtration, native subsoil exfiltration draindown, perforated underdrain capacity, emergency overflow weir, and groundwater separation via civil.bioretentionBasin, and place side-by-side live BIO-1 (full infiltration) and BIO-2 (underdrained urban planter) blocks on sheet C-501.",
+    });
+
+    const bio1Inputs = {
+      mark: "BIO-1",
+      facility_mode: "bioretention_full_infiltration" as const,
+      drainage_area_acres: 1.5,
+      impervious_pct: 75,
+      water_quality_rainfall_in: 1.2,
+      basin_bottom_area_sf: 2700,
+      side_slope_h_to_v: 3,
+      ponding_depth_ft: 0.75,
+      media_depth_ft: 2.5,
+      media_porosity: 0.25,
+      stone_depth_ft: 1.0,
+      stone_porosity: 0.4,
+      freeboard_ft: 0.5,
+      media_k_in_per_hr: 1.5,
+      subsoil_infiltration_in_per_hr: 2.4,
+      infiltration_safety_factor: 2.0,
+      water_table_depth_ft: 8.0,
+    };
+
+    const bio2Inputs = {
+      mark: "BIO-2",
+      facility_mode: "bioretention_underdrain" as const,
+      drainage_area_acres: 0.5,
+      impervious_pct: 90,
+      water_quality_rainfall_in: 1.0,
+      basin_bottom_area_sf: 1200,
+      side_slope_h_to_v: 0,
+      ponding_depth_ft: 0.5,
+      media_depth_ft: 2.0,
+      media_porosity: 0.25,
+      stone_depth_ft: 1.0,
+      stone_porosity: 0.4,
+      freeboard_ft: 0.5,
+      media_k_in_per_hr: 1.5,
+      subsoil_infiltration_in_per_hr: 0.15,
+      infiltration_safety_factor: 2.0,
+      underdrain_dia_in: 6,
+      underdrain_slope_pct: 0.5,
+      underdrain_manning_n: 0.012,
+      overflow_weir_length_ft: 3.0,
+      peak_inflow_cfs: 2.5,
+      overflow_head_ft: 0.5,
+      water_table_depth_ft: 7.0,
+    };
+
+    const bio1 = civil.bioretentionBasin(ctx, bio1Inputs);
+    const bio2 = civil.bioretentionBasin(ctx, bio2Inputs);
+
+    const clayFail = civil.bioretentionBasin(ctx, {
+      mark: "BIO-CLAY",
+      facility_mode: "bioretention_full_infiltration",
+      drainage_area_acres: 1.0,
+      impervious_pct: 80,
+      water_quality_rainfall_in: 1.2,
+      basin_bottom_area_sf: 1200,
+      subsoil_infiltration_in_per_hr: 0.2,
+      max_total_drain_hr: 72,
+      water_table_depth_ft: 8.0,
+    });
+
+    const gwtFail = civil.bioretentionBasin(ctx, {
+      mark: "BIO-GWT",
+      facility_mode: "bioretention_full_infiltration",
+      drainage_area_acres: 0.5,
+      impervious_pct: 70,
+      water_quality_rainfall_in: 1.0,
+      basin_bottom_area_sf: 1000,
+      ponding_depth_ft: 0.5,
+      media_depth_ft: 2.0,
+      stone_depth_ft: 1.0,
+      freeboard_ft: 0.5,
+      subsoil_infiltration_in_per_hr: 2.0,
+      water_table_depth_ft: 4.5,
+    });
+
+    const sheet = documents.sheet(ctx, {
+      number: params.sheet,
+      name: "STORMWATER BIORETENTION & INFILTRATION BASIN SIZING",
+      discipline: "civil",
+    });
+
+    const block1 = civil.bioretentionBasinBlock({
+      ...bio1Inputs,
+      title: "BIO-1 FULL-INFILTRATION BIORETENTION CELL",
+    });
+    const block2 = civil.bioretentionBasinBlock({
+      ...bio2Inputs,
+      title: "BIO-2 UNDERDRAINED URBAN PLANTER BOX",
+    });
+
+    documents.placeCalcBlock(ctx, sheet, block1.template, { x: units.mm(22), y: units.mm(22) }, {
+      title: block1.title,
+      options: block1.options,
+      textSize: units.mm(2.1),
+    });
+    documents.placeCalcBlock(ctx, sheet, block2.template, { x: units.mm(425), y: units.mm(22) }, {
+      title: block2.title,
+      options: block2.options,
+      textSize: units.mm(2.1),
+    });
+
+    const refCount = ctx.calcs().find((c) => c.id === "civil.bioretention_basin")?.references.count ?? 0;
+
+    ctx.report("Stormwater bioretention basin summary", {
+      sheet: params.sheet,
+      reference_cases: refCount,
+      bio1_full_infiltration: {
+        status: bio1.status,
+        required_wqv_ft3: Math.round(bio1.detail.requiredWqvFt3 * 10) / 10,
+        provided_storage_ft3: Math.round(bio1.detail.totalProvidedStorageFt3 * 10) / 10,
+        storage_ratio: Math.round(bio1.detail.storageRatio * 1000) / 1000,
+        surface_draindown_hr: bio1.detail.surfaceDraindownHr,
+        total_draindown_hr: bio1.detail.totalDraindownHr,
+        groundwater_separation_ft: bio1.detail.groundwaterSeparationFt,
+      },
+      bio2_urban_planter: {
+        status: bio2.status,
+        required_wqv_ft3: Math.round(bio2.detail.requiredWqvFt3 * 10) / 10,
+        provided_storage_ft3: Math.round(bio2.detail.totalProvidedStorageFt3 * 10) / 10,
+        underdrain_capacity_cfs: bio2.detail.underdrainCapacityCfs,
+        overflow_capacity_cfs: bio2.detail.overflowCapacityCfs,
+        total_draindown_hr: bio2.detail.totalDraindownHr,
+      },
+      clay_no_underdrain: {
+        status: clayFail.status,
+        underdrain_required: clayFail.detail.underdrainRequired,
+        total_draindown_hr: clayFail.detail.totalDraindownHr,
+        failed_checks: clayFail.detail.failedChecks,
+      },
+      high_water_table_edge: {
+        status: gwtFail.status,
+        groundwater_separation_ft: gwtFail.detail.groundwaterSeparationFt,
+        failed_checks: gwtFail.detail.failedChecks,
+      },
+    });
   },
 });
 ```

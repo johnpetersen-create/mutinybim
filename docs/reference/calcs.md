@@ -6,21 +6,22 @@ The calculations a script runs with `ctx.calc({ calc: "<id>", inputs })`. Each r
 
 ## Coverage by domain
 
-Reference case coverage: **34/137 calcs** (95 cases, 29 edge-of-range) — `civil`: 5/18 (12 cases, 5 edge), `electrical`: 5/13 (9 cases, 4 edge), `mechanical`: 5/25 (13 cases, 8 edge), `plumbing`: 5/17 (12 cases, 6 edge), `struct`: 14/64 (49 cases, 6 edge).
+Reference case coverage: **36/139 calcs** (103 cases, 31 edge-of-range) — `civil`: 6/19 (16 cases, 6 edge), `electrical`: 5/13 (9 cases, 4 edge), `mechanical`: 6/26 (17 cases, 9 edge), `plumbing`: 5/17 (12 cases, 6 edge), `struct`: 14/64 (49 cases, 6 edge).
 
 | Domain | Calcs covered | Reference cases | Edge-of-range cases |
 | --- | --- | --- | --- |
-| `civil` | 5 / 18 | 12 | 5 |
+| `civil` | 6 / 19 | 16 | 6 |
 | `electrical` | 5 / 13 | 9 | 4 |
-| `mechanical` | 5 / 25 | 13 | 8 |
+| `mechanical` | 6 / 26 | 17 | 9 |
 | `plumbing` | 5 / 17 | 12 | 6 |
 | `struct` | 14 / 64 | 49 | 6 |
-| **Total** | **34 / 137** | **95** | **29** |
+| **Total** | **36 / 139** | **103** | **31** |
 
 ## Calculations
 
 | Calc | Title | Domain | What it does | Checked against |
 | --- | --- | --- | --- | --- |
+| `civil.bioretention_basin` | Stormwater bioretention & infiltration basin sizing (WQv & Darcy) | civil | Water Quality Volume (WQv, CWP Simple Method), multi-layer ponding/media/stone storage, Modified Darcy filter area & draindown, native subsoil exfiltration, perforated underdrain Manning capacity, emergency overflow weir, and seasonal groundwater separation check. | 4 (4 hand; 1 edge) |
 | `civil.design_storm` | Alternating-block design storm | civil | Builds a design storm hyetograph from rainfall depths by duration, so each shorter duration inside the storm holds its published depth. | none yet |
 | `civil.detention_routing` | TR-55 runoff and Modified Puls detention routing | civil | Computes USDA NRCS TR-55 Curve Number runoff depth, SCS dimensionless unit hydrograph, and Modified Puls stage-storage-discharge detention routing for open ponds or underground chamber vaults. Routing outside the modeled storage-indication range is refused; no overflow or emptying path is invented. | none yet |
 | `civil.earthwork_balance` | Earthwork balance and subgrade takeoff | civil | Construction-grade earthwork balance between existing and proposed grading TINs: topsoil stripping, polygonal subgrade stratum deductions (pavement, sidewalk, slab), cut shrink and fill swell conversion, cut/fill depth bands, and per-zone summaries in cubic yards and cubic metres. | none yet |
@@ -56,6 +57,7 @@ Reference case coverage: **34/137 calcs** (95 cases, 29 edge-of-range) — `civi
 | `mech.indoor_air_quality` | Engineered ventilation: contaminant mass balance and tests | mechanical | Steady-state contaminant balance over the zones of one recirculating unit, for any number of contaminants, with outdoor air, recirculated air, exhaust, Ez and air cleaners that have test data. Reports two tests apart: IMC 403.2's exception (no contaminant's highest zone above what the 403.3 outdoor air gives with no cleaning, and the least outdoor air that passes) and the ASHRAE 62.1 Indoor Air Quality Procedure limits and mixtures of a stated edition. Emission rates and outdoor levels are inputs with their sources. A cleaner with no test for a contaminant gets no credit. | none yet |
 | `mech.load_calculation_report` | Load report (quick estimate) | mechanical | One quick-estimate report of the building's heating and cooling loads: each unit at its own peak hour, every room, what makes up the load, whether the loads saved in the model still agree, and every input that was assumed. The same numbers as the load report sheet table. | none yet |
 | `mech.makeup_air_heat` | Makeup air tempering load (1.08 × cfm × ΔT) | mechanical | Sensible load the unit serving a space carries when makeup air enters untempered or partly tempered: Q (Btu/h) = 1.08 × cfm × (to − from). Heating when the air must be warmed, cooling when cooled. Worked: 2,400 cfm from 80 °F to 92 °F = 31,104 Btu/h. | 3 (3 hand; 2 edge) |
+| `mech.plate_heat_exchanger` | Plate-and-frame liquid-to-liquid heat exchanger sizing (AHRI 400 / ASHRAE Ch. 44) | mechanical | Counterflow plate-and-frame liquid-to-liquid heat exchanger thermal and hydraulic sizing per AHRI Standard 400, ASHRAE HVAC Systems & Equipment Ch. 44, and ASHRAE 90.1 §6.5.1.2: solves hydronic energy balance with water/ethylene-glycol/propylene-glycol property derating, Second-Law crossover guard, exact counterflow LMTD and epsilon-NTU effectiveness, clean vs fouled overall U-value, required thermal plate count, port nozzle sizing, and channel hydraulic head loss. | 4 (4 hand; 1 edge) |
 | `mech.pressurization` | Building pressurization (exhaust, makeup air, outdoor air) | mechanical | Net air per zone and for the building from the model: exhaust fans and hoods out, makeup air units and rooftop-unit outdoor air in; positive, negative or neutral against each design target (kitchen negative to dining, building slightly positive); the untempered makeup air load on the unit that serves it. Any item with no airflow typed is named and no partial total is given. | none yet |
 | `mech.psychrometric_coil` | Heating or cooling coil psychrometric load | mechanical | Computes total, sensible, and latent thermal capacity (W and Btu/h), sensible heat ratio (SHR), condensate rate, and density-corrected IP factors between entering and leaving air states. | none yet |
 | `mech.psychrometric_erv` | Energy recovery ventilator (ERV / HRV) psychrometric process | mechanical | Computes supply-air and exhaust-air leaving states and sensible, latent, and total recovered energy (W and Btu/h) for a balanced-flow ERV or HRV given sensible and latent effectiveness. | none yet |

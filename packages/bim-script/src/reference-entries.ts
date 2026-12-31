@@ -682,7 +682,7 @@ export default defineScript({
   },
   {
     name: "cost.proForma",
-    summary: "A schematic development pro forma of the working model, one column per design phase (phaseCreated), 4D construction stage, building or the whole project: gross floor area by use from each floor's use tag (struct.occupancy, measured as cost.takeoff measures it), dwelling units (elements tagged development.unit_type) and parking stalls (development.parking_stalls or civil.stall_count) from the model when drawn, else from the inputs; then hard cost (per ft2/m2, per unit or per stall), soft cost, land, total development cost, gross potential rent, vacancy, EGI, opex, NOI, yield on cost, value at the cap rate, profit, margin and residual land value. `sources` says whether each count came from the model or an input; `warnings` names untagged or unmapped floors, zero areas, inputs in conflict with the model's counts, and opex, vacancy or soft cost nobody gave (the figures then include none; give 0 to mean none); `table` is a printable summary. Pass groups: [groupId] to read only one massing or site instead of the whole model. The rents, costs, cap rate and land are the script's own and are never written to the model. Needs reads: { all: true }.",
+    summary: "A schematic development pro forma of the working model, one column per design phase (phaseCreated), 4D construction stage, building or the whole project: gross floor area by use from each floor's use tag (struct.occupancy, measured as cost.takeoff measures it), dwelling units (elements tagged development.unit_type) and parking stalls (development.parking_stalls or civil.stall_count) from the model when drawn, else from the inputs; then hard cost (per ft2/m2, per unit or per stall), soft cost, land, total development cost, gross potential rent, vacancy, EGI, opex, NOI, yield on cost, value at the cap rate, profit, margin and residual land value. Hard cost covers only what the job builds: floors, units and stalls in the Existing phase or an earlier one count toward area and rent, add no hard cost, and are named in `warnings` and totalled in `existing`. `sources` says whether each count came from the model or an input; `warnings` names untagged or unmapped floors, zero areas, inputs in conflict with the model's counts, and opex, vacancy or soft cost nobody gave (the figures then include none; give 0 to mean none); `table` is a printable summary. Pass groups: [groupId] to read only one massing or site instead of the whole model. The rents, costs, cap rate and land are the script's own and are never written to the model. Needs reads: { all: true }.",
     signature: "proForma(ctx: ScriptContext, input: ProFormaInput): ProFormaReport",
     topics: ["pro forma", "proforma", "development pro forma", "feasibility", "yield on cost", "residual land value", "land residual", "noi", "net operating income", "cap rate", "stabilized value", "gross potential rent", "vacancy", "opex", "total development cost", "tdc", "soft cost", "hard cost per sf", "cost per unit", "cost per stall", "rent per unit", "dwelling units", "unit count", "unit mix", "parking stalls", "gsf", "gross floor area", "mixed-use", "residential", "parking garage", "phase", "phasing", "construction stage", "developer", "5d"],
     searchPhrases: ["development pro forma", "residual land value", "yield on cost by phase", "pro forma from the model"],
@@ -5289,17 +5289,17 @@ export default defineScript({
   },
   {
     name: "documents.tag",
-    summary: "For a door or window, the `type` field prints the assigned type name used in its schedule. A tag on one element in a plan view (stored as `kind: \"drawing_item\"`, `shape: \"tag\"`, with `tag.elementId`; automatically removed if its target element is deleted), with a leader, optional `anchorT` (fraction along a straight segment) or `anchorPoint`, and optional `showDetailRef` (`SEE DETAIL X/P-501`); returns the tag's id. In plan the leader follows the displayed run when `offsetStackedRuns` separates stacked runs. Omit `anchorT` for automatic placement clear of inline codes. On a section or elevation, the leader of a wall, roof, railing or other body ends at the nearest place the view shows it, and a tag placed on its element draws none. On a locked saved 3D view (`documents.setView(ctx, v, { locked: true })`) `at` is a place in the view's picture (`documents.pointIn3dView`), the leader ends on the element's body, at the edge facing the tag or at `anchor3d` (`\"center\"`, `\"top\"`, `\"bottom\"` or a model point `{ x, y, z }`), and the tag is left off the print while the view hides its element.",
-    signature: "tag(ctx: ScriptContext, spec: { view: string; element: string; at: { x: Measure; y: Measure }; template?: TagTemplate; fields?: readonly string[]; leader?: boolean; leaderOverride?: boolean; elbow?: \"auto\" | { x: Measure; y: Measure }; anchorT?: number; anchorPoint?: { x: Measure; y: Measure }; showDetailRef?: boolean; detailViewId?: string; mask?: boolean; textSizeMm?: number; styleId?: string; anchor3d?: ModelPoint3 | BodySpot; id?: string }): string",
+    summary: "Use `freeEnd: { x, y }` in the same view coordinates as `at` to place a leader tip anywhere while the tag still reads its element. For a door or window, the `type` field prints the assigned type name used in its schedule. A tag on one element in a plan view (stored as `kind: \"drawing_item\"`, `shape: \"tag\"`, with `tag.elementId`; automatically removed if its target element is deleted), with a leader, optional `anchorT` (fraction along a straight segment) or `anchorPoint`, and optional `showDetailRef` (`SEE DETAIL X/P-501`); returns the tag's id. In plan the leader follows the displayed run when `offsetStackedRuns` separates stacked runs. Omit `anchorT` for automatic placement clear of inline codes. On a section or elevation, the leader of a wall, roof, railing or other body ends at the nearest place the view shows it, and a tag placed on its element draws none. On a locked saved 3D view (`documents.setView(ctx, v, { locked: true })`) `at` is a place in the view's picture (`documents.pointIn3dView`), the leader ends on the element's body, at the edge facing the tag or at `anchor3d` (`\"center\"`, `\"top\"`, `\"bottom\"` or a model point `{ x, y, z }`), and the tag is left off the print while the view hides its element.",
+    signature: "tag(ctx: ScriptContext, spec: { view: string; element: string; at: { x: Measure; y: Measure }; template?: TagTemplate; fields?: readonly string[]; leader?: boolean; leaderOverride?: boolean; elbow?: \"auto\" | { x: Measure; y: Measure }; anchorT?: number; anchorPoint?: { x: Measure; y: Measure }; freeEnd?: { x: Measure; y: Measure }; showDetailRef?: boolean; detailViewId?: string; mask?: boolean; textSizeMm?: number; styleId?: string; anchor3d?: ModelPoint3 | BodySpot; id?: string }): string",
     example: layout(`${WALLS}\n${PLAN}\n    documents.tag(ctx, { view: plan, element: walls.element(1), at: { x: units.ft(10), y: units.ft(-3) }, showDetailRef: true });`),
     topics: ["tag", "tags", "label", "mark", "annotate", "see detail", "leader anchor", "plan tag", "stacked run tags", "tag leader", "pipe size tag", "anchorT", "tag in 3d view", "isometric tag", "locked 3d view", "anchor3d"],
   },
   {
     name: "documents.updateTag",
-    summary: "Reconfigures or reassigns an existing tag in place: swap its `styleId` (`null` clears), change `template`/`fields`, retarget `element`, move `at`/`elbow`/`anchorT`/`anchorPoint`, or toggle `leader`, `mask`, and `showDetailRef` (`SEE DETAIL`).",
-    signature: "updateTag(ctx: ScriptContext, tagId: string, changes: { element?: string; at?: { x: Measure; y: Measure }; template?: TagTemplate; fields?: readonly string[] | null; styleId?: string | null; leader?: boolean; leaderOverride?: boolean | null; mask?: boolean | null; textSizeMm?: number | null; elbow?: \"auto\" | { x: Measure; y: Measure } | null; anchorT?: number | null; anchorPoint?: { x: Measure; y: Measure } | null; showDetailRef?: boolean; detailViewId?: string | null }): void",
-    example: layout(`${WALLS}\n${PLAN}\n    const t = documents.tag(ctx, { view: plan, element: walls.element(1), at: { x: units.ft(10), y: units.ft(-3) } });\n    documents.updateTag(ctx, t, { showDetailRef: true, leader: true, elbow: "auto" });`),
-    topics: ["update tag", "reassign tag", "tag style", "see detail", "leader anchor", "retarget tag"],
+    summary: "Set `freeEnd: { x, y }` to move the leader tip independently of the element, head and elbow. The tip stays fixed in the view. Use `freeEnd: null` to restore the previous host attachment. Reconfigure a tag in place: swap its `styleId` (`null` clears), change `template`/`fields`, retarget `element`, move `at`/`elbow`/`anchorT`/`anchorPoint`, or toggle `leader`, `mask`, and `showDetailRef` (`SEE DETAIL`).",
+    signature: "updateTag(ctx: ScriptContext, tagId: string, changes: { element?: string; at?: { x: Measure; y: Measure }; template?: TagTemplate; fields?: readonly string[] | null; styleId?: string | null; leader?: boolean; leaderOverride?: boolean | null; mask?: boolean | null; textSizeMm?: number | null; elbow?: \"auto\" | { x: Measure; y: Measure } | null; anchorT?: number | null; anchorPoint?: { x: Measure; y: Measure } | null; freeEnd?: { x: Measure; y: Measure } | null; showDetailRef?: boolean; detailViewId?: string | null }): void",
+    example: layout(`${WALLS}\n${PLAN}\n    const t = documents.tag(ctx, { view: plan, element: walls.element(1), at: { x: units.ft(10), y: units.ft(-3) } });\n    documents.updateTag(ctx, t, { showDetailRef: true, leader: true, elbow: "auto", freeEnd: { x: units.ft(8), y: units.in(1) } });`),
+    topics: ["update tag", "free end leader", "free end leaders", "free leader end", "leader endpoint", "move leader tip", "drag leader dot", "freeEnd", "reattach leader", "reassign tag", "tag style", "see detail", "leader anchor", "retarget tag"],
   },
   {
     name: "documents.retargetTags",
@@ -6467,6 +6467,34 @@ export default defineScript({
       building.window(ctx, { wall: placedWalls[win.wallIndex]!, along: units.mm(win.alongMm), width: units.mm(win.widthMm) });
     ctx.report("Plan read", { summary: plan.summary, walls: plan.walls.map((w) => [w.id, w.confidence]), tags: plan.tags?.counts, fixtures: plan.fixtures?.counts, notes: plan.notes });`, '{ levels: true, kinds: ["drawing_underlay", "wall"] }'),
     topics: ["vector PDF", "PDF plan", "DWG plan", "DXF plan", "read walls", "wall candidates", "confidence", "paired", "single_face", "gap_closed", "layer_only", "hatch", "source segments", "room labels", "plan window", "grid controls", "swing doors", "windows from plan", "glazing break", "wall break", "hingeSide", "swingSide", "read plan", "takeoff from drawing", "plan tags", "plan fixtures", "drawing tags in plan", "fixture symbols in plan", "unified plan report", "matchedTag"],
+  },
+  {
+    name: "documents.readPlanSet",
+    summary: "Reads several level-hosted vector PDF or CAD (DWG/DXF) plan sheets in one read-only call, checking shared or per-level grid controls and returning a grid residual per level (maxMm, rmsMm, perPointMm, withinLimit, limitMm), per-level wall/door/window/room candidates ordered by elevation, summary counts with exceededLevelIds and worstResidualMm, and cross-level verticalAlignment comparing stacked vs offset high-confidence walls between adjacent levels. Places nothing. Refuses empty or >32 sets, duplicate levels or underlays, and sheets hosted on the wrong level.",
+    signature: "readPlanSet(ctx: ScriptContext, spec: PlanSetSpec): PlanSetRead",
+    example: layout(`    const l1 = building.level(ctx, { id: "PS-L1", name: "Plan Set Level 1", elevation: units.mm(0) });
+    const l2 = building.level(ctx, { id: "PS-L2", name: "Plan Set Level 2", elevation: units.mm(3600) });
+    const box = [
+      { x1: -100, y1: -100, x2: 6100, y2: -100 }, { x1: 100, y1: 100, x2: 5900, y2: 100 },
+      { x1: -100, y1: 4100, x2: 6100, y2: 4100 }, { x1: 100, y1: 3900, x2: 5900, y2: 3900 },
+      { x1: -100, y1: -100, x2: -100, y2: 4100 }, { x1: 100, y1: 100, x2: 100, y2: 3900 },
+      { x1: 6100, y1: -100, x2: 6100, y2: 4100 }, { x1: 5900, y1: 100, x2: 5900, y2: 3900 },
+    ];
+    const u1 = documents.linkCad(ctx, { name: "A-101.dxf", format: "dxf", cadUnit: "mm", host: { kind: "level", level: l1 }, vectors: { layers: [{ name: "A-WALL" }], segments: box } });
+    const u2 = documents.linkCad(ctx, { name: "A-102.dxf", format: "dxf", cadUnit: "mm", host: { kind: "level", level: l2 }, vectors: { layers: [{ name: "A-WALL" }], segments: box } });
+    const set = documents.readPlanSet(ctx, {
+      plans: [{ level: l1, underlayId: u1 }, { level: l2, underlayId: u2 }],
+      crop: { minX: -200, minY: -200, maxX: 6200, maxY: 4200 },
+      controls: [
+        { sheet: { x: 0, y: 0 }, modelMm: { x: 0, y: 0 } },
+        { sheet: { x: 6000, y: 0 }, modelMm: { x: 6000, y: 0 } },
+        { sheet: { x: 0, y: 4000 }, modelMm: { x: 0, y: 4000 } },
+      ],
+      maxResidualMm: 2,
+      stackToleranceMm: 150,
+    });
+    ctx.report("Multi-level plan read", { summary: set.summary, residuals: set.levels.map((lv) => [lv.levelName, lv.gridResidual]), alignment: set.verticalAlignment });`, '{ levels: true, kinds: ["drawing_underlay"] }'),
+    topics: ["multi-level plan", "plan set", "readPlanSet", "several sheets", "one plan per level", "residual per level", "grid residual", "vertical alignment", "stacked walls", "shifted sheet", "misaligned floor", "multi-storey plan", "multi-story plan", "DWG plan set", "DXF plan set", "PDF plan set"],
   },
   {
     name: "documents.pcfLinework",
@@ -8304,10 +8332,10 @@ export default defineScript({
   },
   {
     name: "documents.setDiagramLabel",
-    summary: "Repositions a live diagram callout label (`textKey`) and/or customizes its leader `elbow` (with horizontal/vertical/45° snapping) and host-constrained `anchor` point (slides along the labeled pipe or equipment perimeter, in drawing mm). Pass `null` to reset back to automatic layout.",
-    signature: "setDiagramLabel(ctx: ScriptContext, viewRef: string, textKey: string, spec: null | { dx?: number; dy?: number; leader?: boolean; elbow?: { x: number; y: number } | null; anchor?: { x: number; y: number } | null }): void",
+    summary: "Use `freeEnd` for a fixed leader tip in drawing mm, or `freeEnd: null` to reattach. Repositions a live diagram callout label (`textKey`) and/or customizes its leader `elbow` (with horizontal/vertical/45° snapping) and host-constrained `anchor` point (slides along the labeled pipe or equipment perimeter, in drawing mm). Pass `null` to reset back to automatic layout.",
+    signature: "setDiagramLabel(ctx: ScriptContext, viewRef: string, textKey: string, spec: null | { dx?: number; dy?: number; leader?: boolean; elbow?: { x: number; y: number } | null; anchor?: { x: number | Measure; y: number | Measure } | null; freeEnd?: { x: number | Measure; y: number | Measure } | null }): void",
     example: layout(`    const riser = documents.diagram(ctx, { name: "Water Riser", kind: "plumbing_riser", hints: { systemKinds: ["domestic_cold_water", "domestic_hot_water"] } });\n    documents.setDiagramLabel(ctx, riser, "pipe:cw-hdr:1#lbl#0", { dx: -14, dy: 8, elbow: { x: 42, y: 120 }, anchor: { x: 60, y: 112 } });`),
-    topics: ["diagram", "diagram label", "textOffsets", "leader", "elbow", "anchor", "riser", "one-line", "callout"],
+    topics: ["diagram", "diagram label", "diagram leader end", "riser leader tip", "textOffsets", "leader", "elbow", "anchor", "riser", "one-line", "callout"],
   },
   {
     name: "documents.oneLine",
@@ -9374,6 +9402,46 @@ export default defineScript({
     searchPhrases: ["place Glaser condensation calc block on sheet", "wall condensation calculation sheet block"],
   },
   {
+    name: "mechanical.plateHeatExchanger",
+    summary: "AHRI Standard 400 / ASHRAE HVAC Systems & Equipment Ch. 44 / ASHRAE 90.1 §6.5.1.2 counterflow plate-and-frame liquid-to-liquid heat exchanger thermal and hydraulic sizing. Supports waterside economizer (2–3 degF approach), hydronic isolation, district energy, domestic hot water, and custom loops with water, ethylene glycol, and propylene glycol (0–60% ASHRAE Fundamentals Ch. 31 cp/SG/viscosity derating). Solves exact energy balance, refuses Second-Law temperature crossovers, computes counterflow LMTD (with L'Hopital limit), epsilon-NTU effectiveness, clean vs fouled overall U-value, required thermal and total plate counts, port nozzle sizing (<= 15 fps), and chevron channel hydraulic head loss (<= 25 ft default). Read-only. Put `mech.plate_heat_exchanger` in `reads.calc`.",
+    signature: "plateHeatExchanger(ctx: ScriptContext, spec: PlateHeatExchangerSpec): RunResult",
+    example: layout(`    const res = mechanical.plateHeatExchanger(ctx, {
+      application: "waterside_economizer",
+      mark: "HX-1",
+      dutyTons: 500,
+      hotFluid: "water",
+      hotEnteringTemp: units.of("temperature", 56, "degF"),
+      hotLeavingTemp: units.of("temperature", 44, "degF"),
+      coldFluid: "water",
+      coldEnteringTemp: units.of("temperature", 42, "degF"),
+      coldLeavingTemp: units.of("temperature", 54, "degF"),
+      hotFoulingRf: 0.0001,
+      coldFoulingRf: 0.00025,
+    });
+    ctx.report("Plate HX sizing", res.ok ? res.run.values : res.reason);`, '{ calc: ["mech.plate_heat_exchanger"] }'),
+    topics: ["mechanical", "hydronic", "plate heat exchanger", "heat exchanger", "plate and frame", "waterside economizer", "ahri 400", "ashrae 44", "lmtd", "ntu", "effectiveness", "glycol", "propylene glycol", "ethylene glycol", "fouling", "approach temperature", "plate count", "head loss", "mech.plate_heat_exchanger"],
+    searchPhrases: ["size a plate and frame heat exchanger AHRI 400", "waterside economizer heat exchanger approach temperature LMTD", "glycol to water heat exchanger sizing and plate count", "counterflow plate heat exchanger NTU effectiveness and head loss", "fouling factor plate heat exchanger surface area"],
+  },
+  {
+    name: "mechanical.plateHeatExchangerBlock",
+    summary: "Builds a live AHRI 400 / ASHRAE Ch. 44 plate-and-frame heat exchanger sizing calculation sheet block payload (`{ template: \"mech.plate_heat_exchanger\", options }`) for `documents.placeCalcBlock`. Validates entering/leaving temperatures, Second-Law crossover rules, fluid properties, and duty upfront so sheet output matches `mechanical.plateHeatExchanger` identically. Hand the returned `{ template, options }` to `documents.placeCalcBlock(ctx, sheet, block.template, at, { options: block.options })`.",
+    signature: "plateHeatExchangerBlock(spec: PlateHeatExchangerBlockSpec): PlateHeatExchangerBlock",
+    example: layout(`    const sheet = documents.sheet(ctx, { number: "M-505", name: "PLATE HEAT EXCHANGER SIZING", discipline: "mechanical" });
+    const block = mechanical.plateHeatExchangerBlock({
+      application: "waterside_economizer",
+      mark: "HX-1",
+      dutyTons: 500,
+      hotEnteringTemp: 56,
+      hotLeavingTemp: 44,
+      coldEnteringTemp: 42,
+      coldLeavingTemp: 54,
+    });
+    const itemId = documents.placeCalcBlock(ctx, sheet, block.template, { x: units.mm(25), y: units.mm(25) }, { options: block.options });
+    ctx.report("Placed plate HX block", { itemId });`, '{ kinds: ["sheet"] }'),
+    topics: ["mechanical", "hydronic", "plate heat exchanger", "heat exchanger", "waterside economizer", "ahri 400", "calc block", "live block", "sheet", "placeCalcBlock", "mech.plate_heat_exchanger"],
+    searchPhrases: ["place plate heat exchanger calc block on sheet", "plate heat exchanger calculation block AHRI 400"],
+  },
+  {
     name: "mechanical.ductAcoustics",
     summary: "What a duct path takes off a sound per octave band (63 to 8000 Hz): duct, lined duct, 90° elbows, branch splits, end reflection, a plenum, or a manufacturer's insertion loss. Name drawn ducts and elbows by `elementId` and their clear size, liner, length and air speed are read. With `sources` (the manufacturer's sound power and where it is from, never a default) and a `room` it gives the room level, NC and dBA, checked against `target`. Unknowns are null with reasons in `issues`. A missing manufacturer value can hide a gain, so it withholds the bound too. A short boot is withheld: an elbow that changes size, or has less lined duct beside it than its own width, needs a tested insertion loss (a `data` piece). An engineering estimate from UFC 3-450-01, not a measurement, a rating or an STC. Not covered: noise the air makes, duct breakout, RC.",
     signature: "ductAcoustics(ctx: ScriptContext, spec: DuctAcousticsSpec): DuctAcousticsResult",
@@ -9617,6 +9685,20 @@ export default defineScript({
     signature: "detentionRouting(ctx: ScriptContext, spec: CivilDetentionRoutingSpec): RunResult",
     example: kitExampleSource("civil-detention-closure"),
     topics: ["civil", "detention", "pond", "chamber", "tr-55", "curve number", "modified puls", "routing", "stormwater"],
+  },
+  {
+    name: "civil.bioretentionBasin",
+    summary: "Sizes or checks a stormwater bioretention cell, rain garden, or infiltration basin (`civil.bioretention_basin`, v1.0.0) per CWP / Maryland & Virginia Stormwater Design Manuals and FHWA HEC-22. Computes Simple Method Water Quality Volume (WQv = P·Rv·A/12), multi-layer surface ponding / engineered soil media / stone reservoir storage (with automatic bottom-area sizing when omitted), Modified Darcy required media filter area Af, surface and full-basin exfiltration draindown times, automatic underdrain requirement flag (fd < 0.50 in/h), perforated underdrain Manning capacity, optional sharp-crested emergency overflow weir capacity (Q = 3.33·L·H^1.5), and seasonal high groundwater separation (>= 2.0 ft). Read-only.",
+    signature: "bioretentionBasin(ctx: ScriptContext, spec: CivilBioretentionBasinSpec): CivilBioretentionBasinCheckResult",
+    example: layout(`    const res = civil.bioretentionBasin(ctx, { mark: "BIO-1", facility_mode: "bioretention_full_infiltration", drainage_area_acres: 1.5, impervious_pct: 75, water_quality_rainfall_in: 1.2, basin_bottom_area_sf: 2700, subsoil_infiltration_in_per_hr: 2.4, water_table_depth_ft: 8.0 });\n    ctx.report("Bioretention basin", { status: res.status, wqvFt3: res.detail.requiredWqvFt3, providedFt3: res.detail.totalProvidedStorageFt3, drainHr: res.detail.totalDraindownHr });`, "{}"),
+    topics: ["civil", "bioretention", "rain garden", "infiltration basin", "water quality volume", "wqv", "darcy", "darcy filter", "exfiltration", "subsoil infiltration", "draindown", "underdrain", "perforated underdrain", "overflow weir", "groundwater separation", "stormwater bmp", "low impact development", "lid", "bioswale", "planting media", "civil.bioretention_basin"],
+  },
+  {
+    name: "civil.bioretentionBasinBlock",
+    summary: "Validates stormwater bioretention / rain garden / infiltration basin inputs and returns flat live calculation sheet block options (`template: \"civil.bioretention_basin\"`, `title`, `options`) ready for `documents.placeCalcBlock`.",
+    signature: "bioretentionBasinBlock(spec: CivilBioretentionBasinBlockSpec): CivilBioretentionBasinBlockResult",
+    example: layout(`    const sheet = documents.sheet(ctx, { number: "C-501", name: "BIORETENTION BASIN SIZING", discipline: "civil" });\n    const block = civil.bioretentionBasinBlock({ mark: "BIO-1", drainage_area_acres: 1.5, impervious_pct: 75, water_quality_rainfall_in: 1.2, basin_bottom_area_sf: 2700, subsoil_infiltration_in_per_hr: 2.4, water_table_depth_ft: 8.0 });\n    documents.placeCalcBlock(ctx, sheet, block.template, { x: units.mm(22), y: units.mm(22) }, { title: block.title, options: block.options });\n    ctx.report("Placed bioretention block", { template: block.template, title: block.title });`, "{}"),
+    topics: ["civil", "bioretention", "rain garden", "infiltration basin", "wqv", "calc block", "sheet block", "stormwater bmp", "civil.bioretention_basin", "documents.placeCalcBlock"],
   },
   {
     name: "civil.stormNetwork",

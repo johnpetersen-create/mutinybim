@@ -1354,9 +1354,9 @@ const EXTRA_THERMAL_ENTRIES: readonly KitEntry[] = [
   },
   {
     name: "thermal.planRoomExchange",
-    summary: "Prepare a read-only EnergyPlus and OpenFOAM two-way coupling request. Check the native box mesh and proposed interval budget. The trusted host must verify the thermal case and get approval before computing. No solver runs here.",
-    topics: ["two-way coupling", "EnergyPlus OpenFOAM", "surface heat exchange", "coupled room simulation", "wall heat flux", "CFD heat transfer", "convection replacement", "transient room CFD", "room coupling"],
-    searchPhrases: ["two-way coupling", "EnergyPlus OpenFOAM", "surface heat exchange", "coupled room simulation", "wall heat flux", "CFD heat transfer", "convection replacement", "transient room CFD", "room coupling"],
+    summary: "Prepare a read-only EnergyPlus and OpenFOAM two-way coupling request. Set withTerminals to request balanced supply, return or exhaust in the host case. The host verifies the mesh and needs human approval to run either solver.",
+    topics: ["two-way coupling", "EnergyPlus OpenFOAM", "surface heat exchange", "coupled room simulation", "wall heat flux", "CFD heat transfer", "convection replacement", "transient room CFD", "room coupling", "supply return exhaust", "active air terminals", "ventilated room CFD"],
+    searchPhrases: ["two-way coupling", "EnergyPlus OpenFOAM", "surface heat exchange", "coupled room simulation", "wall heat flux", "CFD heat transfer", "convection replacement", "transient room CFD", "room coupling", "supply return exhaust", "active air terminals", "ventilated room CFD"],
     signature: "planRoomExchange(ctx: ScriptContext, spec: RoomExchangeSpec): RoomExchangePlan",
     example: kitExampleSource("room-exchange"),
   },
@@ -1534,6 +1534,14 @@ const EXTRA_THERMAL_ENTRIES: readonly KitEntry[] = [
     searchPhrases: ["tracer volume", "3D contaminant playback", "volumetric tracer", "openfoam volume", "3D tracer playback", "exhaust removal", "tracer voxels", "contaminant volume", "fan inlet tracer", "3D tracer", "volumetric contaminant playback"],
     signature: "setTracerVolume(ctx: ScriptContext, viewId: string, spec: { runId: string, nx: number, ny: number, nz: number, x0Mm: number, y0Mm: number, z0Mm: number, dxMm: number, dyMm: number, dzMm: number, sourceCell: number, outletCells: number[], mask: string, frames: string[], downstream?: { method: string, watchedIds: string[], stations: { label: string, pointMm: [number, number, number], upstream: number[], passedFractions: number[] }[] } }): void",
     example: kitExampleSource("tracer-volume"),
+  },
+  {
+    name: "thermal.optimizePlacement",
+    summary: "Optimize diffuser and thermostat placement together across surveyed sites. Start with empty runs to request missing cases. Review the lowest worst fraction of air speed, operative temperature and sensor bias limits. No model edits.",
+    topics: ["joint placement", "optimize diffuser placement", "diffuser thermostat optimization", "supply and sensor locations", "thermostat and diffuser layout", "diffuser spacing", "optimize thermostat placement", "joint HVAC layout"],
+    searchPhrases: ["joint placement", "optimize diffuser placement", "diffuser thermostat optimization", "supply and sensor locations", "thermostat and diffuser layout", "diffuser spacing", "optimize thermostat placement", "joint HVAC layout"],
+    signature: "optimizePlacement(spec: OptimizePlacementSpec): OptimizePlacementResult",
+    example: kitExampleSource("joint-placement"),
   },
   {
     name: "thermal.rankThermostats",
@@ -15646,11 +15654,21 @@ export interface PlanRead {
   /** What was seen but not read, in plain words. */
   readonly notes: readonly PlanReadNote[];
 }
+export interface PlanCrop {
+  readonly minX: number;
+  readonly minY: number;
+  readonly maxX: number;
+  readonly maxY: number;
+}
+export interface PlanControl {
+  readonly sheet: PlanReadPoint;
+  readonly modelMm: PlanReadPoint;
+}
 export interface PlanFrame {
   /** The plan window, in sheet units (PDF points) or CAD units (DWG/DXF). Only linework fully inside is read. */
-  readonly crop: { readonly minX: number; readonly minY: number; readonly maxX: number; readonly maxY: number };
+  readonly crop: PlanCrop;
   /** At least three: the first two set scale and bearing, one off their baseline checks them. */
-  readonly controls: readonly { readonly sheet: PlanReadPoint; readonly modelMm: PlanReadPoint }[];
+  readonly controls: readonly PlanControl[];
   /** A control that misses by more than this stops the read. */
   readonly toleranceMm: number;
   /** Layer names whose lines may be walls. Absent: every layer. */
@@ -15679,6 +15697,139 @@ export interface RegisteredPlan extends PlanRead {
   readonly underlayId: string;
   /** The level the drawing is linked to: place accepted walls and rooms here. */
   readonly levelId: string;
+}
+export interface PlanSetEntrySpec {
+  /** Model level id or level name hosting this plan sheet. */
+  readonly level: string;
+  /** Linked vector PDF or CAD (DWG/DXF) underlay id hosted on level. */
+  readonly underlayId: string;
+  /** Plan crop window in sheet/CAD units; overrides top-level crop. */
+  readonly crop?: PlanCrop;
+  /** At least three grid control points (sheet -> modelMm); overrides top-level controls. */
+  readonly controls?: readonly PlanControl[];
+  /** Maximum acceptable grid control residual in mm for this level; overrides top-level maxResidualMm. */
+  readonly maxResidualMm?: number;
+  /** Layer names whose lines may be walls; overrides top-level layers. */
+  readonly layers?: readonly string[];
+  /** Optional layer names for wall-break doors; overrides top-level doorLayers. */
+  readonly doorLayers?: readonly string[];
+  /** Optional layer names for layered-break windows; overrides top-level windowLayers. */
+  readonly windowLayers?: readonly string[];
+  /** Thinnest and thickest wall to read, mm; overrides top-level wallThicknessMm. */
+  readonly wallThicknessMm?: readonly [number, number];
+  /** Narrowest and widest door leaf to read, mm; overrides top-level doorWidthMm. */
+  readonly doorWidthMm?: readonly [number, number];
+  /** Narrowest and widest window break to read, mm; overrides top-level windowWidthMm. */
+  readonly windowWidthMm?: readonly [number, number];
+  /** Longest break bridged as gap_closed, mm; overrides top-level maxGapMm. */
+  readonly maxGapMm?: number;
+  /** Assumed thickness for single_face or layer_only walls, mm; overrides top-level assumedThicknessMm. */
+  readonly assumedThicknessMm?: number;
+  /** Whether to include detected doors and windows on this level; overrides top-level includeOpenings. */
+  readonly includeOpenings?: boolean;
+}
+export interface PlanSetSpec {
+  /** Explicit per-level plan sheets to read (1 to 32 entries, each on a distinct level and distinct underlay). */
+  readonly plans: readonly PlanSetEntrySpec[];
+  /** Shared plan crop window in sheet/CAD units; inherited by entries that omit crop. */
+  readonly crop?: PlanCrop;
+  /** Shared grid control points (at least three); inherited by entries that omit controls. */
+  readonly controls?: readonly PlanControl[];
+  /** Maximum acceptable grid control residual in mm (default 2). Levels exceeding this are flagged in exceededLevelIds. */
+  readonly maxResidualMm?: number;
+  /** Shared wall layer names; inherited by entries that omit layers. */
+  readonly layers?: readonly string[];
+  /** Shared door layer names; inherited by entries that omit doorLayers. */
+  readonly doorLayers?: readonly string[];
+  /** Shared window layer names; inherited by entries that omit windowLayers. */
+  readonly windowLayers?: readonly string[];
+  /** Shared thinnest and thickest wall to read, mm. Default [50, 600]. */
+  readonly wallThicknessMm?: readonly [number, number];
+  /** Shared narrowest and widest door leaf to read, mm. Default [500, 1500]. */
+  readonly doorWidthMm?: readonly [number, number];
+  /** Shared narrowest and widest window break to read, mm. Default [300, 5000]. */
+  readonly windowWidthMm?: readonly [number, number];
+  /** Shared longest break bridged as gap_closed, mm. Default 300. */
+  readonly maxGapMm?: number;
+  /** Shared assumed thickness for single_face or layer_only walls, mm. */
+  readonly assumedThicknessMm?: number;
+  /** Whether to keep detected doors and windows on each level (default true). */
+  readonly includeOpenings?: boolean;
+  /** Maximum centreline lateral offset in mm between high-confidence walls on adjacent levels to count as vertically stacked (default 150). */
+  readonly stackToleranceMm?: number;
+}
+export interface PlanGridResidual {
+  readonly maxMm: number;
+  readonly rmsMm: number;
+  readonly perPointMm: readonly number[];
+  readonly withinLimit: boolean;
+  readonly limitMm: number;
+}
+export interface PlanLevelCounts {
+  readonly walls: number;
+  readonly highConfidenceWalls: number;
+  readonly doors: number;
+  readonly windows: number;
+  readonly rooms: number;
+  readonly notes: number;
+}
+export interface PlanSetLevelRead {
+  readonly levelId: string;
+  readonly levelName: string;
+  readonly elevationMm: number;
+  readonly underlayId: string;
+  readonly gridResidual: PlanGridResidual;
+  readonly counts: PlanLevelCounts;
+  readonly plan: RegisteredPlan;
+}
+export interface PlanSetSummary {
+  readonly levelCount: number;
+  readonly readyLevelCount: number;
+  readonly exceededLevelIds: readonly string[];
+  readonly worstResidualMm: number;
+  readonly worstLevelId: string | null;
+  readonly totalWalls: number;
+  readonly totalHighConfidenceWalls: number;
+  readonly totalDoors: number;
+  readonly totalWindows: number;
+  readonly totalRooms: number;
+  readonly totalNotes: number;
+}
+export type PlanWallStackStatus = "stacked" | "offset" | "unmatched";
+export interface PlanWallStackComparison {
+  readonly upperWallId: string;
+  readonly lowerWallId: string | null;
+  readonly status: PlanWallStackStatus;
+  readonly offsetMm: number | null;
+  readonly angleDiffDeg: number | null;
+  readonly overlapMm: number;
+}
+export interface PlanAdjacentLevelAlignment {
+  readonly lowerLevelId: string;
+  readonly lowerLevelName: string;
+  readonly upperLevelId: string;
+  readonly upperLevelName: string;
+  readonly lowerWallCount: number;
+  readonly upperWallCount: number;
+  readonly stackedCount: number;
+  readonly offsetCount: number;
+  readonly unmatchedCount: number;
+  readonly maxOffsetMm: number | null;
+  readonly maxAngleDiffDeg: number | null;
+  readonly walls: readonly PlanWallStackComparison[];
+}
+export interface PlanVerticalAlignmentReport {
+  readonly stackToleranceMm: number;
+  readonly pairs: readonly PlanAdjacentLevelAlignment[];
+  readonly totalStacked: number;
+  readonly totalOffset: number;
+  readonly totalUnmatched: number;
+}
+export interface PlanSetRead {
+  /** Level reads ordered by model level elevation ascending. */
+  readonly levels: readonly PlanSetLevelRead[];
+  readonly summary: PlanSetSummary;
+  readonly verticalAlignment: PlanVerticalAlignmentReport;
 }
 /** Extended frame for documents.readPlan with opt-in drawing tags and fixture symbols inside crop. */
 export interface ReadPlanFrame extends PlanFrame {
@@ -16082,6 +16233,7 @@ export interface KeynoteTagSpec {
   readonly id?: string; readonly view: string; readonly element: string; readonly key?: string;
   readonly at: { readonly x: Measure; readonly y: Measure };
   readonly leader?: boolean; readonly elbow?: "auto" | { readonly x: Measure; readonly y: Measure };
+  readonly freeEnd?: { readonly x: Measure; readonly y: Measure };
   readonly mask?: boolean; readonly textSizeMm?: number;
 }
 /** Shared optional graphics overrides for sheet tables (schedules, keynotes, legends, and calc blocks). */
@@ -19001,6 +19153,55 @@ export interface CondensationRiskBlock {
   readonly options: Readonly<Record<string, string | number>>;
 }
 
+export type PlateHeatExchangerApplication =
+  | "waterside_economizer"
+  | "hydronic_isolation"
+  | "district_energy"
+  | "domestic_hot_water"
+  | "custom";
+
+export type PlateHeatExchangerFluid = "water" | "ethylene_glycol" | "propylene_glycol";
+
+/** Inputs for mechanical.plateHeatExchanger (AHRI 400 / ASHRAE Ch. 44). */
+export interface PlateHeatExchangerSpec {
+  readonly application?: PlateHeatExchangerApplication;
+  readonly hotFluid?: PlateHeatExchangerFluid;
+  readonly hotGlycolPct?: number;
+  readonly coldFluid?: PlateHeatExchangerFluid;
+  readonly coldGlycolPct?: number;
+  /** Temperature Measure or finite number in degF. */
+  readonly hotEnteringTemp: Measure | number;
+  readonly hotLeavingTemp?: Measure | number;
+  readonly coldEnteringTemp: Measure | number;
+  readonly coldLeavingTemp?: Measure | number;
+  readonly dutyMbh?: number;
+  readonly dutyTons?: number;
+  readonly hotGpm?: number;
+  readonly coldGpm?: number;
+  readonly cleanUBtuhSfF?: number;
+  readonly hotFoulingRf?: number;
+  readonly coldFoulingRf?: number;
+  readonly surfaceMarginPct?: number;
+  readonly effectiveAreaPerPlateSf?: number;
+  readonly providedSurfaceAreaSf?: number;
+  readonly hotNozzleIn?: number;
+  readonly coldNozzleIn?: number;
+  readonly maxHeadLossFt?: number;
+  readonly maxNozzleVelocityFps?: number;
+  readonly maxApproachF?: number;
+  readonly mark?: string;
+  readonly basis?: string;
+}
+
+/** Inputs for mechanical.plateHeatExchangerBlock: same as PlateHeatExchangerSpec. */
+export type PlateHeatExchangerBlockSpec = PlateHeatExchangerSpec;
+
+/** Live calculation sheet block payload ready for documents.placeCalcBlock. */
+export interface PlateHeatExchangerBlock {
+  readonly template: "mech.plate_heat_exchanger";
+  readonly options: Readonly<Record<string, string | number>>;
+}
+
 export interface DuctAcousticsSpec {
   readonly title?: string;
   /** One path on its own, for its attenuation. */
@@ -19780,6 +19981,57 @@ export interface CivilDetentionRoutingSpec {
   readonly tcMin: number; readonly dtMin?: number;
   readonly basin: Record<string, unknown>; readonly outlets: readonly Record<string, unknown>[];
 }
+export type CivilBioretentionFacilityMode = "bioretention_full_infiltration" | "bioretention_underdrain" | "infiltration_basin";
+export type CivilBioretentionStatus = "PASS" | "FAIL";
+export interface CivilBioretentionBasinSpec {
+  readonly mark?: string; readonly facility_mode?: CivilBioretentionFacilityMode;
+  readonly drainage_area_acres?: number; readonly drainage_area_sf?: number; readonly impervious_pct?: number;
+  readonly water_quality_rainfall_in?: number; readonly required_wqv_ft3?: number;
+  readonly basin_bottom_area_sf?: number; readonly side_slope_h_to_v?: number;
+  readonly ponding_depth_ft?: number; readonly max_ponding_depth_ft?: number;
+  readonly media_depth_ft?: number; readonly media_porosity?: number;
+  readonly stone_depth_ft?: number; readonly stone_porosity?: number;
+  readonly freeboard_ft?: number; readonly excavation_depth_ft?: number;
+  readonly media_k_in_per_hr?: number; readonly media_k_ft_per_day?: number;
+  readonly subsoil_infiltration_in_per_hr: number; readonly infiltration_safety_factor?: number;
+  readonly target_media_drain_hr?: number; readonly max_surface_drain_hr?: number; readonly max_total_drain_hr?: number;
+  readonly underdrain_dia_in?: number; readonly underdrain_slope_pct?: number; readonly underdrain_manning_n?: number; readonly underdrain_count?: number;
+  readonly overflow_weir_length_ft?: number; readonly peak_inflow_cfs?: number; readonly overflow_head_ft?: number; readonly weir_coefficient?: number;
+  readonly water_table_depth_ft?: number; readonly min_groundwater_separation_ft?: number;
+}
+export interface CivilBioretentionBasinBlockSpec extends CivilBioretentionBasinSpec { readonly title?: string }
+export interface CivilBioretentionBasinResult {
+  readonly status: CivilBioretentionStatus; readonly overallPass: boolean; readonly failedChecks: readonly string[];
+  readonly mark: string | null; readonly facilityMode: CivilBioretentionFacilityMode;
+  readonly drainageAreaAcres: number | null; readonly drainageAreaSf: number | null; readonly imperviousPct: number | null;
+  readonly waterQualityRainfallIn: number; readonly runoffCoefficientRv: number | null; readonly requiredWqvFt3: number;
+  readonly wqvSource: "simple_method" | "override"; readonly autoSized: boolean;
+  readonly basinBottomAreaSf: number; readonly basinTopAreaSf: number; readonly sideSlopeHToV: number;
+  readonly pondingDepthFt: number; readonly maxPondingDepthFt: number;
+  readonly mediaDepthFt: number; readonly mediaPorosity: number; readonly stoneDepthFt: number; readonly stonePorosity: number;
+  readonly freeboardFt: number; readonly excavationDepthFt: number;
+  readonly surfacePondingStorageFt3: number; readonly mediaPoreStorageFt3: number; readonly stoneReservoirStorageFt3: number;
+  readonly totalProvidedStorageFt3: number; readonly storageRatio: number;
+  readonly mediaKInPerHr: number; readonly mediaKFtPerDay: number;
+  readonly subsoilInfiltrationInPerHr: number; readonly infiltrationSafetyFactor: number; readonly designSubsoilInfiltrationInPerHr: number;
+  readonly targetMediaDrainHr: number; readonly darcyRequiredAreaSf: number;
+  readonly mediaAvgGradient: number; readonly mediaAvgVelocityFtPerHr: number; readonly peakFilterFlowCfs: number;
+  readonly maxSurfaceDrainHr: number; readonly maxTotalDrainHr: number;
+  readonly surfaceDraindownHr: number | null; readonly totalDraindownHr: number | null;
+  readonly underdrainRequired: boolean; readonly underdrainProvided: boolean;
+  readonly underdrainDiaIn: number | null; readonly underdrainSlopePct: number | null; readonly underdrainManningN: number; readonly underdrainCount: number;
+  readonly underdrainCapacityCfs: number | null; readonly underdrainVelocityFps: number | null; readonly underdrainUtilization: number | null;
+  readonly overflowChecked: boolean; readonly overflowWeirLengthFt: number | null; readonly overflowHeadFt: number | null;
+  readonly weirCoefficient: number; readonly peakInflowCfs: number | null; readonly overflowCapacityCfs: number | null; readonly overflowUtilization: number | null;
+  readonly waterTableDepthFt: number | null; readonly minGroundwaterSeparationFt: number; readonly groundwaterSeparationFt: number | null;
+  readonly checks: {
+    readonly storageOk: boolean; readonly pondingDepthOk: boolean;
+    readonly surfaceDraindownOk: boolean; readonly totalDraindownOk: boolean;
+    readonly underdrainCapacityOk: boolean; readonly groundwaterSeparationOk: boolean | null; readonly overflowOk: boolean | null;
+  };
+}
+export interface CivilBioretentionBasinCheckResult { readonly calc: "civil.bioretention_basin"; readonly status: CivilBioretentionStatus; readonly detail: CivilBioretentionBasinResult; readonly calculation: RunResult }
+export interface CivilBioretentionBasinBlockResult { readonly template: "civil.bioretention_basin"; readonly title: string; readonly options: Readonly<Record<string, string | number | boolean>> }
 export interface CivilInletChartBoxSpec {
   readonly x: Measure; readonly y: Measure; readonly width: Measure; readonly height: Measure;
 }
@@ -23610,7 +23862,7 @@ export interface ProFormaSource {
   readonly elementIds?: readonly string[]; readonly elementCount?: number; readonly note?: string;
 }
 export interface ProFormaWarning {
-  readonly code: "missing_occupancy" | "unmapped_occupancy" | "zero_area" | "count_conflict" | "missing_count" | "unassigned_count" | "demolished" | "unknown_column" | "no_target_profit" | "negative_count" | "no_opex" | "no_vacancy" | "no_soft_cost";
+  readonly code: "missing_occupancy" | "unmapped_occupancy" | "zero_area" | "count_conflict" | "missing_count" | "unassigned_count" | "demolished" | "unknown_column" | "no_target_profit" | "negative_count" | "no_opex" | "no_vacancy" | "no_soft_cost" | "existing";
   /** The count left out by an unassigned_count or negative_count warning. */
   readonly quantity?: "units" | "stalls";
   readonly message: string; readonly ids?: readonly string[];
@@ -23619,13 +23871,16 @@ export interface ProFormaAreaRow {
   readonly column: string; readonly building: string; readonly level: { readonly id: string; readonly name: string } | null;
   readonly use: string; readonly area: Measure; readonly floors: number; readonly elementIds: readonly string[];
 }
+/** The part that was there before the job (the Existing phase or an earlier one): it earns rent and adds no hard cost. */
+export interface ProFormaExisting { readonly gsf: Measure; readonly units: number; readonly stalls: number }
 export interface ProFormaUseLine {
   readonly use: string; readonly label: string; readonly gsf: Measure; readonly units: number; readonly stalls: number;
+  readonly existing: ProFormaExisting;
   readonly hardCost: Money; readonly grossPotentialRent: Money; readonly vacancy: Money; readonly effectiveGrossIncome: Money;
   readonly operatingExpenses: Money; readonly noi: Money;
 }
 export interface ProFormaFigures {
-  readonly gsf: Measure; readonly units: number; readonly stalls: number;
+  readonly gsf: Measure; readonly units: number; readonly stalls: number; readonly existing: ProFormaExisting;
   readonly hardCost: Money; readonly softCost: Money; readonly land: Money; readonly totalDevelopmentCost: Money;
   readonly grossPotentialRent: Money; readonly vacancy: Money; readonly effectiveGrossIncome: Money; readonly operatingExpenses: Money;
   readonly noi: Money; readonly yieldOnCost: number | null; readonly stabilizedValue: Money; readonly profit: Money;
@@ -24736,6 +24991,7 @@ export type BuildingTerrain = "Country" | "Suburbs" | "City" | "Ocean" | "Urban"
 export type ThermalMassMode = "layered_mass" | "material_mass" | "composite_mass" | "no_mass" | "default";
 export type CompileEpJsonHvacMode = "ideal_loads" | "auto" | "detailed";
 export interface RoomExchangeSpec {
+  readonly withTerminals?: boolean;
   readonly spaceId: string;
   readonly caseId: string;
   readonly maxCellM: number;
@@ -25307,6 +25563,37 @@ export interface EnergyPlusRunPeriodSpec {
   readonly endMonth: number;
   readonly endDay: number;
 }
+export interface OptimizePlacementSpec {
+  readonly diffuserCount: number;
+  readonly minSpacingMm: number;
+  readonly minSensorDistanceMm: number;
+  readonly maxSpeedMps: number;
+  readonly toleranceK: number;
+  readonly maxBiasK: number;
+  readonly supplies: readonly { readonly id: string; readonly xyzMm: readonly [number, number, number]; readonly blockers: readonly string[] }[];
+  readonly thermostats: readonly { readonly id: string; readonly xyzMm: readonly [number, number, number]; readonly blockers: readonly string[] }[];
+  readonly seatIds: readonly string[];
+  readonly cases: readonly { readonly id: string; readonly targetC: number; readonly weight: number }[];
+  readonly runs: readonly {
+    readonly runId: string; readonly caseId: string; readonly supplyIds: readonly string[];
+    readonly seats: readonly { readonly id: string; readonly airC: number; readonly operativeC: number; readonly speedMps: number }[];
+    readonly sensors: readonly { readonly id: string; readonly airC: number }[];
+  }[];
+}
+export interface OptimizePlacementResult {
+  readonly status: "needs-runs" | "infeasible" | "review";
+  readonly missing: readonly { readonly supplyIds: readonly string[]; readonly caseIds: readonly string[] }[];
+  readonly excluded: readonly { readonly supplyIds: readonly string[]; readonly reason: string }[];
+  readonly feasiblePairs: number;
+  readonly proposal: {
+    readonly supplies: OptimizePlacementSpec["supplies"];
+    readonly thermostat: OptimizePlacementSpec["thermostats"][number];
+    readonly worstFraction: number; readonly controllingSeat: string; readonly controllingCase: string;
+    readonly supplyFraction: number; readonly worstBiasK: number; readonly rmsBiasK: number;
+    readonly biases: readonly { readonly runId: string; readonly caseId: string; readonly biasK: number }[];
+  } | null;
+}
+
 export interface RankSupplyLayoutsSpec {
   readonly maxSpeedMps: number;
   readonly toleranceK: number;

@@ -1,5 +1,6 @@
 import { STARTER_WALL_BOX_GEOMETRY, STARTER_WALL_BOX_PARAMS } from "@permitzip/bim-kernel";
 import type { ClearanceZone, Dim, ParamDef, PartConnector, PartPrimitive, PartTypeDefinition, SymbolPrimitive, LibraryEntry } from "@permitzip/bim-kernel";
+import { dimmerModifier } from "./dimmer-modifier";
 import { sourcePortTypes } from "./source-ports";
 import { DISCONNECT_STOCK } from "./disconnect-stock";
 import { ELECTRICAL_MATERIAL } from "../materials";
@@ -136,23 +137,27 @@ function duplexSymbol(subscript?: string): SymbolPrimitive[] {
 
 /** Paper-mm offset (in the switch's local frame, +y into room) of a switch's small letter from the centre of its "S": 3 and 4 sit low (subscript). */
 const SWITCH_SUBSCRIPT_OFFSET: readonly [number, number] = [1.15, -0.75];
-/** Paper-mm offset of the dimmer's "D" from the centre of its "S": raised so the D reads as a superscript, its baseline above the S's middle. */
-const SWITCH_SUPERSCRIPT_OFFSET: readonly [number, number] = [1.15, 0.85];
 
 /**
  * ANSI/NEC paper-scaled wall-mounted switch ($): perpendicular stem touches wall face (y = 0) and the entire
  * switch symbol (stem, "S", slash, and optional modifier letter) rotates as one unit with the part so wall-hosted
- * switches orient cleanly on every wall angle while preserving real text glyphs. `position` puts the letter low
- * (3-way, 4-way) or high (dimmer).
+ * switches orient cleanly on every wall angle while preserving real text glyphs. The dimmer D sits high and the 3 and 4 sit low.
  */
-function switchSymbol(letter?: string, position: "subscript" | "superscript" = "subscript"): SymbolPrimitive[] {
-  const offset = position === "superscript" ? SWITCH_SUPERSCRIPT_OFFSET : SWITCH_SUBSCRIPT_OFFSET;
-  return [
+function switchSymbol(letter?: "3" | "4" | "D"): SymbolPrimitive[] {
+  const symbol: SymbolPrimitive[] = [
     { kind: "line", from: [0, 0], to: [0, 1.45], pen: "medium", units: "paper" },
     { kind: "text", at: [0, 3.0], text: "S", heightMm: 2.5, mask: true, orientation: "with_part", units: "paper" },
     { kind: "line", from: [0.32, 1.65], to: [-0.32, 4.35], pen: "medium", units: "paper" },
-    ...(letter ? [{ kind: "text" as const, at: [0, 3.0] as [number, number], uprightOffset: [offset[0], offset[1]] as [number, number], text: letter, heightMm: 1.4, anchor: "start" as const, orientation: "with_part" as const, units: "paper" as const }] : []),
   ];
+  if (letter === "D") {
+    symbol.push(dimmerModifier(3, "with_part"));
+  } else if (letter) {
+    symbol.push({
+      kind: "text", at: [0, 3], uprightOffset: [...SWITCH_SUBSCRIPT_OFFSET], text: letter,
+      heightMm: 1.4, anchor: "start", orientation: "with_part", units: "paper",
+    });
+  }
+  return symbol;
 }
 
 const CONTROL_PROTOCOLS = ["line_voltage", "0-10v", "dali", "low_voltage"];
@@ -258,7 +263,7 @@ function originalStarters(version: string): LibraryEntry[] {
       instanceParams: [text("circuit", "Circuit"), text("switch_leg", "Controls"), controlTypeParam("0-10v")],
       connectors: [wallBoxPower(p("voltage"), 1, 0)],
       geometry: STARTER_WALL_BOX_GEOMETRY,
-      symbol: switchSymbol("D", "superscript"),
+      symbol: switchSymbol("D"),
       tagFields: ["circuit"],
       source: source(version),
     },

@@ -124,8 +124,8 @@ Air and hydronic networks served by equipment; ventilation and pressurization.
 | Add-on library rows | 7 |
 | Block tables | 7 |
 | Built-in part types | 44 |
-| Calculation sheets | 6 |
-| Calculations | 25 |
+| Calculation sheets | 7 |
+| Calculations | 26 |
 | Catalog record types | 3 |
 | Chart coordinate spaces | 1 |
 | Chart data sources | 5 |
@@ -291,8 +291,8 @@ Storm catchments, inlets, manholes, outfalls and alignments; rational-method run
 | Add-on library rows | 11 |
 | Block dependencies | 1 |
 | Built-in part types | 17 |
-| Calculation sheets | 13 |
-| Calculations | 18 |
+| Calculation sheets | 14 |
+| Calculations | 19 |
 | Commands | 15 |
 | Element classes | 56 |
 | Element kinds | 10 |

@@ -154,6 +154,9 @@ export const TAG_TEMPLATES = ["auto", "duct_size", "duct_size_insulation", "pipe
 export type TagTemplate = (typeof TAG_TEMPLATES)[number];
 
 
+/** Older peers cannot store a free leader tip on a tag or diagram label. */
+export const FREE_LEADER_END_FEATURE = "annotation:free_leader_end";
+
 export interface TagSpec {
   readonly elementId: string;
   readonly template: TagTemplate;
@@ -177,6 +180,8 @@ export interface TagSpec {
   readonly anchorT?: number;
   /** Explicit leader attachment point (view-model mm), snapped onto the host's outer edge: a part's symbol, or an opening in a section or elevation. */
   readonly anchorPoint?: Vec2;
+  /** Fixed tip in the head's view frame (mm). Keeps the host and its attachment settings for reset. */
+  readonly freeEnd?: Vec2;
   /** When true, appends "SEE DETAIL <num>/<sheet>" from the host's linked detail view and enables click-to-open. */
   readonly showDetailRef?: boolean;
   /** Optional explicit linked detail view id when the host links to more than one detail view. */
@@ -253,6 +258,7 @@ export const tagSpecSchema = z
     elbow: z.union([z.literal("auto"), vec2]).optional(),
     anchorT: z.number().finite().min(0).max(1).optional(),
     anchorPoint: vec2.optional(),
+    freeEnd: vec2.optional(),
     showDetailRef: z.boolean().optional(),
     detailViewId: z.string().min(1).max(ELEMENT_ID_MAX_LENGTH).optional(),
     anchor3d: anchor3dPointSchema.optional(),
@@ -2257,6 +2263,9 @@ export function tagLeaderTarget(model: Pick<ModelState, "elements">, view: ViewE
   const el = model.elements[spec.elementId];
   if (!el || ("deleted" in el && el.deleted)) return base;
 
+  // Resolve the real host first. A free tip is already in the view, even on a displaced run.
+  if (spec.freeEnd) return spec.freeEnd;
+
   // A saved 3D view: the point the tag names on the body, else the drawn body's edge facing the tag.
   if (view?.viewType === "three_d" && view.props?.camera3d) return tagTargetInView3d(model as ModelState, view, el.id, spec.anchor3d, towardModel) ?? base;
 
@@ -2349,6 +2358,11 @@ export function tagLeaderTarget(model: Pick<ModelState, "elements">, view: ViewE
   return symbolRimPoint(outline, center, towardModel) ?? center;
 }
 
+/** Hand-set tips get a square automatic bend in print and in the editor. */
+export function tagUsesOrthogonalLeader(spec: TagSpec): boolean {
+  return spec.freeEnd !== undefined || spec.anchorT !== undefined || spec.anchorPoint !== undefined;
+}
+
 export function drawTag(ctx: AnnotationDrawContext, item: DrawingItem): AnnotationBox[] {
   const spec = item.tag;
   const head = item.points[0];
@@ -2421,7 +2435,7 @@ export function drawTag(ctx: AnnotationDrawContext, item: DrawingItem): Annotati
     if (target) {
       const to = ctx.toPaper(target);
       if (spec.elbow !== undefined) {
-        const useOrtho = spec.anchorT !== undefined || spec.anchorPoint !== undefined;
+        const useOrtho = tagUsesOrthogonalLeader(spec);
         const path = elbowLeaderPath(box, to, spec.elbow === "auto" ? undefined : ctx.toPaper(spec.elbow), useOrtho ? { orthogonal: true } : undefined);
         if (path) {
           for (const [a, b] of elbowLeaderSegments(path)) ctx.prims.push({ kind: "line", a, b, pen: "thin" });

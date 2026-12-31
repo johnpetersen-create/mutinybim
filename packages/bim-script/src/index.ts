@@ -232,6 +232,32 @@ export type {
   ProposedLegendSection,
   ProposedScheduleHeading,
   ProposedScheduleSection,
+  PlanAdjacentLevelAlignment,
+  PlanControl,
+  PlanCrop,
+  PlanDoorEvidence,
+  PlanFrame,
+  PlanGridResidual,
+  PlanLevelCounts,
+  PlanOpeningConfidence,
+  PlanRead,
+  PlanReadDoor,
+  PlanReadNote,
+  PlanReadPoint,
+  PlanReadWall,
+  PlanReadWindow,
+  PlanSetEntrySpec,
+  PlanSetLevelRead,
+  PlanSetRead,
+  PlanSetSpec,
+  PlanSetSummary,
+  PlanVerticalAlignmentReport,
+  PlanWallConfidence,
+  PlanWallStackComparison,
+  PlanWallStackStatus,
+  PlanWindowEvidence,
+  RegisteredLevelPlan,
+  RegisteredPlan,
 } from "@permitzip/bim-kernel";
 export type {
   ApplyStarterRuleTableResult,
@@ -302,6 +328,13 @@ export type { FabricDuctBodySpec, FabricDuctOutletsResult, FabricDuctOutletsSpec
 export type { DwellingVentilationAdjustment, DwellingVentilationSpec } from "./kit-dwelling-ventilation";
 export type { DryerElbowConstruction, DryerExhaustSpec } from "./kit-dryer-exhaust";
 export type { CondensationRiskBlock, CondensationRiskBlockSpec, CondensationRiskLayerSpec, CondensationRiskSpec } from "./kit-condensation-risk";
+export type {
+  PlateHeatExchangerApplication,
+  PlateHeatExchangerBlock,
+  PlateHeatExchangerBlockSpec,
+  PlateHeatExchangerFluid,
+  PlateHeatExchangerSpec,
+} from "./kit-plate-heat-exchanger";
 export type { ClearDuctSize, DuctAcousticsResult, DuctAcousticsSpec, OctaveBandHz, OctaveBandLevels, OctaveBandValues, RoomCrosstalkResult, RoomCrosstalkSpec, SoundAbsorption, SoundIssue, SoundPathPiece, SoundPathResult, SoundRoomSpec, SoundSurfaceSpec } from "./kit-duct-acoustics";
 export type { AirCleanerRemoval, AirCleanerSpec, AreaEmissionUnit, ConcentrationUnit, ContaminantEmission, EmissionUnit, IaqAirResult, IaqOutcome, IaqTable, IndoorAirQualityReport, IndoorAirQualitySpec, IndoorContaminantSpec, KnownContaminantId } from "./kit-indoor-air-quality";
 export type { ScheduledFlowSource, UnitFlowLoadPoint, UnitFlowRow, UnitFlowTerminal, UnitFlowsOptions, UnitFlowsReport } from "./kit-unit-flow";
@@ -479,6 +512,15 @@ export * from "./kit-automation";
 export * from "./kit-thermal";
 export * from "./kit-use";
 export * from "./kit-civil";
+export type {
+  CivilBioretentionBasinBlockResult,
+  CivilBioretentionBasinBlockSpec,
+  CivilBioretentionBasinCheckResult,
+  CivilBioretentionBasinResult,
+  CivilBioretentionBasinSpec,
+  CivilBioretentionFacilityMode,
+  CivilBioretentionStatus,
+} from "./kit-bioretention-basin";
 export type { CivilPlantList, CivilPlantListSpec } from "./civil-plant-list";
 export type {
   CivilCoverageControl,

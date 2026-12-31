@@ -8,6 +8,7 @@ import {
   NDS_TIMBER_COLUMN_SCOPE_NOTE,
   ndsTimberColumnInputSchema,
   runNdsTimberColumn,
+  timberColumnRatioDigits,
   type NdsTimberColumnInput,
 } from "./nds-timber-column";
 
@@ -161,14 +162,18 @@ export function ndsTimberColumnSheetSpec(request: CalcSheetBuildRequest): CalcSh
     };
   }
   const i = parsed.data;
-  let r: ReturnType<typeof runNdsTimberColumn>["detail"];
+  let run: ReturnType<typeof runNdsTimberColumn>;
   try {
-    r = runNdsTimberColumn(i).detail;
+    run = runNdsTimberColumn(i);
   } catch (error) {
     if (error instanceof CalcRangeError) return { refused: error.message };
     throw error;
   }
 
+  const r = run.detail;
+  const axialDigits = timberColumnRatioDigits(r.axialUtilization);
+  const loadDigits = axialDigits === 3 ? 2 : axialDigits;
+  const combined = r.combinedDcr === null ? "UNSTABLE" : fmt(r.combinedDcr, timberColumnRatioDigits(r.combinedDcr));
   const mark = typeof request.options?.mark === "string" && request.options.mark.trim() ? request.options.mark.trim() : r.mark;
   const typed = (key: string, label: string, unit: string, value: number, basis: string, maximumFractionDigits = 20): CalcSheetInput => ({
     key,
@@ -187,13 +192,13 @@ export function ndsTimberColumnSheetSpec(request: CalcSheetBuildRequest): CalcSh
   const inputs: CalcSheetInput[] = [
     typed("b", "Net width b (weak axis d2)", "in", r.bIn, `${r.materialLabel}; ${r.memberType} (c = ${r.cFactor})`),
     typed("d", "Net depth d (strong axis d1)", "in", r.dIn, `Sx = ${fmt(r.sxIn3, 2)} in3, Sy = ${fmt(r.syIn3, 2)} in3`),
-    typed("le1", "Effective length le1 (X-X)", "in", roundTo(r.le1In, 2), `kx = ${r.kx}, lx = ${r.lxFt} ft (le1/d1 = ${fmt(r.slendernessX, 2)})`, 2),
-    typed("le2", "Effective length le2 (Y-Y)", "in", roundTo(r.le2In, 2), `ky = ${r.ky}, ly = ${r.lyFt} ft (le2/d2 = ${fmt(r.slendernessY, 2)})`, 2),
-    typed("fc_star", "Pre-stability compression Fc*", "psi", roundTo(r.fcStarPsi, 1), `${basisFactorText}; Fc = ${r.fcRefPsi} psi, CM = ${r.factors.cmFc}, Ct = ${r.factors.Ct}`, 1),
-    typed("cp", "Column stability factor CP", "1", roundTo(r.factors.CP, 4), `FcE = ${fmt(r.fcEGoverningPsi, 1)} psi (${r.governingAxis}), alpha_c = ${fmt(r.alphaC, 4)}`, 4),
+    typed("le1", "Effective length le1 (X-X)", "in", r.le1In, `kx = ${r.kx}, lx = ${r.lxFt} ft (le1/d1 = ${fmt(r.slendernessX, 2)})`, 2),
+    typed("le2", "Effective length le2 (Y-Y)", "in", r.le2In, `ky = ${r.ky}, ly = ${r.lyFt} ft (le2/d2 = ${fmt(r.slendernessY, 2)})`, 2),
+    typed("fc_star", "Pre-stability compression Fc*", "psi", r.fcStarPsi, `${basisFactorText}; Fc = ${r.fcRefPsi} psi, CM = ${r.factors.cmFc}, Ct = ${r.factors.Ct}`, axialDigits === 3 ? 1 : axialDigits),
+    typed("cp", "Column stability factor CP", "1", r.factors.CP, `FcE = ${fmt(r.fcEGoverningPsi, 1)} psi (${r.governingAxis}), alpha_c = ${fmt(r.alphaC, 4)}`, Math.max(4, axialDigits)),
     typed("p_load", "Axial compression P", "kip", r.pKips, r.designBasis === "LRFD" ? "Factored axial compression Pu" : "Service axial compression P"),
-    typed("mx_tot", "Total strong-axis moment Mx", "kip.ft", roundTo(r.mxTotalKipFt, 2), r.exIn > 0 ? `Mx = ${fmt(r.mxInputKipFt, 2)} + P*ex/12 (ex = ${r.exIn} in)` : "Typed strong-axis moment", 2),
-    typed("my_tot", "Total weak-axis moment My", "kip.ft", roundTo(r.myTotalKipFt, 2), r.eyIn > 0 ? `My = ${fmt(r.myInputKipFt, 2)} + P*ey/12 (ey = ${r.eyIn} in)` : "Typed weak-axis moment", 2),
+    typed("mx_tot", "Total strong-axis moment Mx", "kip.ft", r.mxTotalKipFt, r.exIn > 0 ? `Mx = ${fmt(r.mxInputKipFt, 2)} + P*ex/12 (ex = ${r.exIn} in)` : "Typed strong-axis moment", 2),
+    typed("my_tot", "Total weak-axis moment My", "kip.ft", r.myTotalKipFt, r.eyIn > 0 ? `My = ${fmt(r.myInputKipFt, 2)} + P*ey/12 (ey = ${r.eyIn} in)` : "Typed weak-axis moment", 2),
   ];
 
   const bucklingRows: string[][] = [
@@ -213,9 +218,9 @@ export function ndsTimberColumnSheetSpec(request: CalcSheetBuildRequest): CalcSh
     ],
     [
       "Pure axial compression (3.7.1)",
-      `P = ${fmt(r.pKips, 2)} kip (fc = ${fmt(r.fcStressPsi, 1)} psi)`,
-      `P_cap = ${fmt(r.axialCapacityKips, 2)} kip (F'c = ${fmt(r.fcPrimePsi, 1)} psi)`,
-      fmt(r.axialUtilization, 3),
+      `P = ${fmt(r.pKips, loadDigits)} kip (fc = ${fmt(r.fcStressPsi, 1)} psi)`,
+      `P_cap = ${fmt(r.axialCapacityKips, loadDigits)} kip (F'c = ${fmt(r.fcPrimePsi, 1)} psi)`,
+      fmt(r.axialUtilization, axialDigits),
       r.axialOk ? "PASS" : "FAIL",
     ],
   ];
@@ -239,7 +244,7 @@ export function ndsTimberColumnSheetSpec(request: CalcSheetBuildRequest): CalcSh
       "Combined interaction (Eq. 3.9-3)",
       `1 - fc/FcE1 = ${fmt(r.magnificationDenom1, 3)}${r.isBiaxial ? `, denom2 = ${fmt(r.magnificationDenom2, 3)}` : ""}`,
       "DCR <= 1.000",
-      r.combinedDcr !== null ? fmt(r.combinedDcr, 3) : "UNSTABLE",
+      combined,
       r.combinedOk && r.eulerBucklingOk ? "PASS" : "FAIL",
     ],
     [
@@ -255,7 +260,7 @@ export function ndsTimberColumnSheetSpec(request: CalcSheetBuildRequest): CalcSh
     [
       text(mark ?? "Timber Column"),
       text(`${r.bIn}x${r.dIn} in ${r.materialLabel} (${r.designBasis})`),
-      `Axial ${fmt(r.axialUtilization, 3)}, Eq. 3.9-3 ${r.combinedDcr !== null ? fmt(r.combinedDcr, 3) : "UNSTABLE"}`,
+      `Axial ${fmt(r.axialUtilization, axialDigits)}, Eq. 3.9-3 ${combined}`,
       r.failedChecks.length === 0 ? "All checks satisfied" : text(`Failed: ${r.failedChecks.join(", ")}`),
       r.status,
     ],
@@ -263,6 +268,7 @@ export function ndsTimberColumnSheetSpec(request: CalcSheetBuildRequest): CalcSh
 
   return {
     template: NDS_TIMBER_COLUMN_SHEET_ID,
+    retainStepPrecision: true,
     title: text(`AWC NDS-2024 timber column check${mark ? ` - ${mark}` : ""}`),
     inputs,
     lookups: [],
@@ -270,13 +276,17 @@ export function ndsTimberColumnSheetSpec(request: CalcSheetBuildRequest): CalcSh
       { key: "area", label: "Cross-sectional area A = b x d", formula: "{b} * {d}", unit: "in2" },
       { key: "fc_prime", label: "Adjusted compression design value F'c = Fc* x CP", formula: "{fc_star} * {cp}", unit: "psi" },
       { key: "p_cap", label: "Adjusted axial capacity P_cap = F'c x A / 1000", formula: "{fc_prime} * {area} / 1000", unit: "kip" },
-      { key: "axial_dc", label: "Pure axial utilization P / P_cap", formula: "{p_load} / {p_cap}", unit: "1" },
+      { key: "axial_dc", label: "Pure axial utilization P / P_cap", formula: "{p_load} / {p_cap}", unit: "1", maximumFractionDigits: axialDigits },
     ],
     checks: [],
     citations: [
       { section: "AWC NDS-2024 3.7, Eq. 3.7-1, 3.7.1.4", edition: "2024", note: text("Solid column slenderness limit (le/d <= 50), critical buckling stress FcE, and column stability factor CP") },
       { section: "AWC NDS-2024 3.9.2, Eq. 3.9-3, 3.3.3", edition: "2024", note: text("Combined axial compression and biaxial bending interaction with beam stability CL and volume factor CV") },
       { section: "AWC NDS-2024 Tables 4.3.1 / 5.3.1 / Appendix N", edition: "2024", note: text(`${r.designValueSource}`) },
+      ...run.issues.filter((issue) => issue.severity === "warning").map((issue) => ({
+        section: "Advisory",
+        note: text(issue.message),
+      })),
       { section: "Basis", note: text(NDS_TIMBER_COLUMN_INPUTS_NOTE) },
       { section: "Not checked here", note: text(NDS_TIMBER_COLUMN_SCOPE_NOTE) },
     ],
@@ -297,7 +307,7 @@ export function ndsTimberColumnSheetSpec(request: CalcSheetBuildRequest): CalcSh
         rows: governingRows.map((row) => row.map(text)),
       },
     ],
-    result: { key: "axial_dc", label: `Governing status: ${r.status} (${r.hasBending ? `Eq. 3.9-3 DCR ${r.combinedDcr !== null ? fmt(r.combinedDcr, 3) : "UNSTABLE"}` : "Axial D/C"})` },
+    result: { key: "axial_dc", label: `Governing status: ${r.status} (${r.hasBending ? `Eq. 3.9-3 DCR ${combined}, axial D/C` : "Axial D/C"})` },
   };
 }
 
