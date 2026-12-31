@@ -374,7 +374,7 @@ export interface PrePrintQualityReport {
   readonly warnings: ReadonlyArray<{ readonly id: string; readonly severity: string; readonly message: string }>
 }
 
-/** Run the live model lint engine inside the model's pinned packs for pre-print / pre-issue QA. */
+/** Run the live model lint engine inside the model's pinned packs for pre-print / pre-issue QA. Null: the check stopped part way, so nothing is known. */
 export function runPrePrintQualityGate(model: ModelState): PrePrintQualityReport | null {
   try {
     const findings = requireAddOns().host.withPinnedPacks(model, () => {
@@ -386,7 +386,8 @@ export function runPrePrintQualityGate(model: ModelState): PrePrintQualityReport
       errors: findings.filter((f) => f.severity === 'error'),
       warnings: findings.filter((f) => f.severity === 'warning'),
     }
-  } catch {
+  } catch (err) {
+    console.error('[PrePrintQualityGate] the model check failed', err)
     return null
   }
 }
@@ -415,7 +416,14 @@ function PrePrintQualityGate({
   const [expanded, setExpanded] = useState(false)
   const [copied, setCopied] = useState(false)
   const computed = useMemo(() => (externalReport !== undefined ? externalReport : runPrePrintQualityGate(model)), [model, externalReport])
-  if (!computed) return null
+  if (!computed) {
+    return (
+      <Alert className="border-warning-300 bg-warning-50" data-testid="preprint-quality-unfinished">
+        <AlertTitle>The model check couldn&apos;t finish</AlertTitle>
+        <AlertDescription>The model may have errors that aren&apos;t shown here. This is not a clean result.</AlertDescription>
+      </Alert>
+    )
+  }
   const { errors, warnings } = computed
   const total = errors.length + warnings.length
   const top = [...errors, ...warnings].slice(0, 8)
