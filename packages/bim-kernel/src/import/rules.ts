@@ -1722,12 +1722,13 @@ function hasWord(text: string, word: string): boolean {
 
 /**
  * Whether a text says a service's label: every word of it, anywhere in the letters. Two kinds of label have to be words
- * of their own: a pipe service's that is one short word, or the catch-all's; and one with a comma, unless the text
- * writes the comma too. The examples are in `import-system-names.test.ts` in bim-ifc.
+ * of their own: a pipe service's that is one short word, unless the file's IFC type is that service's (`typed`), or the
+ * catch-all's; and one with a comma, unless the text writes the comma too. The examples are in
+ * `import-system-names.test.ts` in bim-ifc.
  */
-function saysLabel(text: string, row: ServiceRow): boolean {
+function saysLabel(text: string, row: ServiceRow, typed = false): boolean {
   const label = row.label.toLowerCase(), words = label.split(/\s+/);
-  if (row.connector === "pipe" && words.length === 1 && (label.length <= SHORT_LABEL || row.id === UNKNOWN_SYSTEM_KIND)) return hasWord(text, label);
+  if (row.connector === "pipe" && words.length === 1 && ((label.length <= SHORT_LABEL && !typed) || row.id === UNKNOWN_SYSTEM_KIND)) return hasWord(text, label);
   if (words.every((word) => text.toLowerCase().includes(word))) return true;
   return label.includes(",") && label.split(/[\s,]+/).every((word) => hasWord(text, word));
 }
@@ -1749,10 +1750,11 @@ function systemRowOf(group: ImportGroup, connector: string | null): ServiceRow |
   const userDefined = group.predefinedType === "USERDEFINED";
   let best: { row: ServiceRow; score: number; said: boolean } | null = null;
   for (const row of rows) {
-    const said = saysLabel(text, row);
+    const typed = Boolean(group.predefinedType) && row.ifc.predefinedType === group.predefinedType;
+    const said = saysLabel(text, row, typed && !userDefined);
     let score = said ? 3 : 0;
     if (group.objectType && row.ifc.objectType && row.ifc.objectType.toLowerCase() === group.objectType.toLowerCase()) score += 4;
-    if (group.predefinedType && row.ifc.predefinedType === group.predefinedType && (!userDefined || score > 0)) score += 2;
+    if (typed && (!userDefined || score > 0)) score += 2;
     if (score === 0) continue;
     const saysMore = best !== null && score === best.score && said && best.said && !row.routeProfile && saysLabel(row.label, best.row) && !saysLabel(best.row.label, row);
     if (!best || score > best.score || saysMore) best = { row, score, said };

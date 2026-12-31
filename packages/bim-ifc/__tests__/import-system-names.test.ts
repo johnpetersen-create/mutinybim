@@ -5,7 +5,8 @@
  * the words of a service's label anywhere in the letters and took the first that matched best. That still holds, but:
  *
  * a. "Vent", a pipe service's label of one short word, and the catch-all's "Other" have to be a word of the name or its
- *    plural. "Ventilation" and "Event hall" held a "vent", and "Another" an "other".
+ *    plural. "Ventilation" and "Event hall" held a "vent", and "Another" an "other". With IFC type VENT it
+ *    still counts anywhere.
  * b. "Fire protection, wet" also matches a name without the comma that has all three words as its own.
  * c. Of two that match alike, one whose label says the other's and more wins: a hot water return over hot water.
  * d. USERDEFINED alone matches nothing, and a service's own IFC object type beats a name. A system of the author's own
@@ -107,64 +108,76 @@ const EVERY: readonly Stated[] = [
   ...OBJECT_TYPES.flatMap((objectType) => ["S", "Vent 1", "Sanitary", "Grease waste vent"].flatMap((name) => [...NO_TYPE, "WASTEWATER"].map((type) => ({ name, objectType, type })))),
 ];
 
-/** Every name in `EVERY` that reads otherwise on a pipe. */
+/** Every name in `EVERY` that reads otherwise on a pipe, and with which IFC types. */
 const PIPES = {
   named: {
-    "a: other => linked": ["AHUOTHER"],
-    "a: vent => linked": ["AHUVENT"],
-    "a: vent => other": ["AHUVENT"],
-    "b: hydronic_supply => fire_protection_dry": ["Fire protection dry", "FireProtectionDry", "AHUFireProtectionDry"],
-    "b: hydronic_supply => fire_protection_wet": ["Fire protection wet", "FireProtectionWet", "AHUFireProtectionWet"],
-    "b: linked => fire_protection_dry": ["Fire protection dry", "FireProtectionDry", "AHUFireProtectionDry"],
-    "b: linked => fire_protection_wet": ["Fire protection wet", "FireProtectionWet", "AHUFireProtectionWet"],
-    "b: other => fire_protection_dry": ["Fire protection dry", "FireProtectionDry", "AHUFireProtectionDry"],
-    "b: other => fire_protection_wet": ["Fire protection wet", "FireProtectionWet", "AHUFireProtectionWet"],
-    "c: civil.water => civil.fire_water": ["Fire water (site)", "FIRE WATER (SITE)", "Fire water (site)s", "Fire water (site) 1", "Fire water (site)1", "Site Fire water (site)", "Fire water (site) branch"],
-    "c: condensate => mechanical.steam_condensate_return": ["Steam condensate return", "STEAM CONDENSATE RETURN", "Steam condensate returns", "Steam condensate return 1", "Steam condensate return1", "SteamCondensateReturn", "steamcondensatereturn", "AHUSteamCondensateReturn", "AHUSTEAMCONDENSATERETURN", "Site Steam condensate return", "Steam condensate return branch"],
-    "c: domestic_hot_water => domestic_hot_water_return": ["Domestic hot water return", "DOMESTIC HOT WATER RETURN", "Domestic hot water returns", "Domestic hot water return 1", "Domestic hot water return1", "DomesticHotWaterReturn", "domestichotwaterreturn", "AHUDomesticHotWaterReturn", "AHUDOMESTICHOTWATERRETURN", "Site Domestic hot water return", "Domestic hot water return branch"],
-    "c: sanitary => civil.sanitary": ["Sanitary sewer (site)", "SANITARY SEWER (SITE)", "Sanitary sewer (site)s", "Sanitary sewer (site) 1", "Sanitary sewer (site)1", "Site Sanitary sewer (site)", "Sanitary sewer (site) branch"],
-    "c: storm => civil.storm": ["Storm (site)", "STORM (SITE)", "Storm (site)s", "Storm (site) 1", "Storm (site)1", "Site Storm (site)", "Storm (site) branch"],
-    "c: storm => plumbing_gas.sump_discharge": ["Pumped stormwater", "PUMPED STORMWATER", "Pumped stormwaters", "Pumped stormwater 1", "Pumped stormwater1", "PumpedStormwater", "pumpedstormwater", "AHUPumpedStormwater", "AHUPUMPEDSTORMWATER", "Site Pumped stormwater", "Pumped stormwater branch"],
-    "c: vent => plumbing_gas.regulator_vent": ["Gas regulator vent", "GAS REGULATOR VENT", "Gas regulator vents", "Gas regulator vent 1", "Gas regulator vent1", "GasRegulatorVent", "gasregulatorvent", "AHUGasRegulatorVent", "AHUGASREGULATORVENT", "Site Gas regulator vent", "Gas regulator vent branch"],
-    "d: grease_waste => civil.fire_water": ["Grease waste vent / SITE_FIRE_WATER"],
-    "d: grease_waste => civil.gas_site": ["Grease waste vent / SITE_GAS"],
-    "d: grease_waste => civil.sanitary": ["Grease waste vent / SITE_SANITARY"],
-    "d: grease_waste => civil.water": ["Grease waste vent / SITE_WATER"],
-    "d: other => civil.fire_water": ["S / SITE_FIRE_WATER"],
-    "d: other => civil.gas_site": ["S / SITE_GAS"],
-    "d: other => civil.water": ["S / SITE_WATER"],
-    "d: sanitary => civil.fire_water": ["S / SITE_FIRE_WATER", "Sanitary / SITE_FIRE_WATER"],
-    "d: sanitary => civil.gas_site": ["S / SITE_GAS", "Sanitary / SITE_GAS"],
-    "d: sanitary => civil.sanitary": ["S / SITE_SANITARY", "Vent 1 / SITE_SANITARY", "Sanitary / SITE_SANITARY", "Grease waste vent / SITE_SANITARY"],
-    "d: sanitary => civil.water": ["S / SITE_WATER", "Sanitary / SITE_WATER"],
-    "d: sanitary => grease_waste": ["Sanitary / GreaseWaste"],
-    "d: sanitary => hydronic_return": ["Sanitary / HydronicReturn"],
-    "d: sanitary => hydronic_supply": ["Sanitary / HydronicSupply"],
-    "d: sanitary => indirect_waste": ["Sanitary / IndirectWaste"],
-    "d: sanitary => mechanical.steam_condensate_return": ["Sanitary / SteamCondensateReturn"],
-    "d: sanitary => mechanical.steam_supply": ["Sanitary / SteamSupply"],
-    "d: sanitary => plumbing_gas.detergent": ["Sanitary / Detergent"],
-    "d: sanitary => plumbing_gas.diesel_return": ["Sanitary / DieselReturn"],
-    "d: sanitary => plumbing_gas.diesel_supply": ["Sanitary / DieselSupply"],
-    "d: sanitary => plumbing_gas.regulator_vent": ["Sanitary / GasRegulatorVent"],
-    "d: sanitary => plumbing_gas.rinse_agent": ["Sanitary / RinseAgent"],
-    "d: sanitary => process_water": ["Sanitary / ProcessWater"],
-    "d: vent => civil.fire_water": ["Vent 1 / SITE_FIRE_WATER", "Grease waste vent / SITE_FIRE_WATER"],
-    "d: vent => civil.gas_site": ["Vent 1 / SITE_GAS", "Grease waste vent / SITE_GAS"],
-    "d: vent => civil.water": ["Vent 1 / SITE_WATER", "Grease waste vent / SITE_WATER"],
+    "a: other => linked": ["AHUOTHER [none]"],
+    "a: vent => linked": ["AHUVENT [none]"],
+    "a: vent => other": ["AHUVENT [NOTDEFINED USERDEFINED]"],
+    "b: hydronic_supply => fire_protection_dry": ["Fire protection dry [USERDEFINED]", "FireProtectionDry [USERDEFINED]", "AHUFireProtectionDry [USERDEFINED]"],
+    "b: hydronic_supply => fire_protection_wet": ["Fire protection wet [USERDEFINED]", "FireProtectionWet [USERDEFINED]", "AHUFireProtectionWet [USERDEFINED]"],
+    "b: linked => fire_protection_dry": ["Fire protection dry [none]", "FireProtectionDry [none]", "AHUFireProtectionDry [none]"],
+    "b: linked => fire_protection_wet": ["Fire protection wet [none]", "FireProtectionWet [none]", "AHUFireProtectionWet [none]"],
+    "b: other => fire_protection_dry": ["Fire protection dry [NOTDEFINED]", "FireProtectionDry [NOTDEFINED]", "AHUFireProtectionDry [NOTDEFINED]"],
+    "b: other => fire_protection_wet": ["Fire protection wet [NOTDEFINED]", "FireProtectionWet [NOTDEFINED]", "AHUFireProtectionWet [NOTDEFINED]"],
+    "c: civil.water => civil.fire_water": ["Fire water (site) [all]", "FIRE WATER (SITE) [NOTDEFINED USERDEFINED none]", "Fire water (site)s [NOTDEFINED USERDEFINED none]", "Fire water (site) 1 [NOTDEFINED USERDEFINED none]", "Fire water (site)1 [NOTDEFINED USERDEFINED none]", "Site Fire water (site) [NOTDEFINED USERDEFINED none]", "Fire water (site) branch [NOTDEFINED USERDEFINED none]"],
+    "c: condensate => mechanical.steam_condensate_return": ["Steam condensate return [all -USERDEFINED -DRAINAGE]", "STEAM CONDENSATE RETURN [NOTDEFINED none]", "Steam condensate returns [NOTDEFINED none]", "Steam condensate return 1 [NOTDEFINED none]", "Steam condensate return1 [NOTDEFINED none]", "SteamCondensateReturn [NOTDEFINED none]", "steamcondensatereturn [NOTDEFINED none]", "AHUSteamCondensateReturn [NOTDEFINED none]", "AHUSTEAMCONDENSATERETURN [NOTDEFINED none]", "Site Steam condensate return [NOTDEFINED none]", "Steam condensate return branch [NOTDEFINED none]"],
+    "c: domestic_hot_water => domestic_hot_water_return": ["Domestic hot water return [all]", "DOMESTIC HOT WATER RETURN [NOTDEFINED USERDEFINED none]", "Domestic hot water returns [NOTDEFINED USERDEFINED none]", "Domestic hot water return 1 [NOTDEFINED USERDEFINED none]", "Domestic hot water return1 [NOTDEFINED USERDEFINED none]", "DomesticHotWaterReturn [NOTDEFINED USERDEFINED none]", "domestichotwaterreturn [NOTDEFINED USERDEFINED none]", "AHUDomesticHotWaterReturn [NOTDEFINED USERDEFINED none]", "AHUDOMESTICHOTWATERRETURN [NOTDEFINED USERDEFINED none]", "Site Domestic hot water return [NOTDEFINED USERDEFINED none]", "Domestic hot water return branch [NOTDEFINED USERDEFINED none]"],
+    "c: sanitary => civil.sanitary": ["Sanitary sewer (site) [all -WASTEWATER -USERDEFINED]", "SANITARY SEWER (SITE) [NOTDEFINED none]", "Sanitary sewer (site)s [NOTDEFINED none]", "Sanitary sewer (site) 1 [NOTDEFINED none]", "Sanitary sewer (site)1 [NOTDEFINED none]", "Site Sanitary sewer (site) [NOTDEFINED none]", "Sanitary sewer (site) branch [NOTDEFINED none]"],
+    "c: storm => civil.storm": ["Storm (site) [all]", "STORM (SITE) [NOTDEFINED USERDEFINED none]", "Storm (site)s [NOTDEFINED USERDEFINED none]", "Storm (site) 1 [NOTDEFINED USERDEFINED none]", "Storm (site)1 [NOTDEFINED USERDEFINED none]", "Site Storm (site) [NOTDEFINED USERDEFINED none]", "Storm (site) branch [NOTDEFINED USERDEFINED none]"],
+    "c: storm => plumbing_gas.sump_discharge": ["Pumped stormwater [all]", "PUMPED STORMWATER [NOTDEFINED USERDEFINED none]", "Pumped stormwaters [NOTDEFINED USERDEFINED none]", "Pumped stormwater 1 [NOTDEFINED USERDEFINED none]", "Pumped stormwater1 [NOTDEFINED USERDEFINED none]", "PumpedStormwater [NOTDEFINED USERDEFINED none]", "pumpedstormwater [NOTDEFINED USERDEFINED none]", "AHUPumpedStormwater [NOTDEFINED USERDEFINED none]", "AHUPUMPEDSTORMWATER [NOTDEFINED USERDEFINED none]", "Site Pumped stormwater [NOTDEFINED USERDEFINED none]", "Pumped stormwater branch [NOTDEFINED USERDEFINED none]"],
+    "c: vent => plumbing_gas.regulator_vent": ["Gas regulator vent [all -VENT -USERDEFINED]", "GAS REGULATOR VENT [NOTDEFINED none]", "Gas regulator vents [NOTDEFINED none]", "Gas regulator vent 1 [NOTDEFINED none]", "Gas regulator vent1 [NOTDEFINED none]", "GasRegulatorVent [NOTDEFINED none]", "gasregulatorvent [NOTDEFINED none]", "AHUGasRegulatorVent [NOTDEFINED none]", "AHUGASREGULATORVENT [NOTDEFINED none]", "Site Gas regulator vent [NOTDEFINED none]", "Gas regulator vent branch [NOTDEFINED none]"],
+    "d: grease_waste => civil.fire_water": ["Grease waste vent / SITE_FIRE_WATER [USERDEFINED]"],
+    "d: grease_waste => civil.gas_site": ["Grease waste vent / SITE_GAS [USERDEFINED]"],
+    "d: grease_waste => civil.sanitary": ["Grease waste vent / SITE_SANITARY [USERDEFINED]"],
+    "d: grease_waste => civil.water": ["Grease waste vent / SITE_WATER [USERDEFINED]"],
+    "d: other => civil.fire_water": ["S / SITE_FIRE_WATER [NOTDEFINED]"],
+    "d: other => civil.gas_site": ["S / SITE_GAS [NOTDEFINED]"],
+    "d: other => civil.water": ["S / SITE_WATER [NOTDEFINED]"],
+    "d: sanitary => civil.fire_water": ["S / SITE_FIRE_WATER [WASTEWATER]", "Sanitary / SITE_FIRE_WATER [NOTDEFINED none]"],
+    "d: sanitary => civil.gas_site": ["S / SITE_GAS [WASTEWATER]", "Sanitary / SITE_GAS [NOTDEFINED none]"],
+    "d: sanitary => civil.sanitary": ["S / SITE_SANITARY [NOTDEFINED none]", "Vent 1 / SITE_SANITARY [NOTDEFINED none]", "Sanitary / SITE_SANITARY [NOTDEFINED none]", "Grease waste vent / SITE_SANITARY [NOTDEFINED none]"],
+    "d: sanitary => civil.water": ["S / SITE_WATER [WASTEWATER]", "Sanitary / SITE_WATER [NOTDEFINED none]"],
+    "d: sanitary => grease_waste": ["Sanitary / GreaseWaste [WASTEWATER]"],
+    "d: sanitary => hydronic_return": ["Sanitary / HydronicReturn [WASTEWATER]"],
+    "d: sanitary => hydronic_supply": ["Sanitary / HydronicSupply [WASTEWATER]"],
+    "d: sanitary => indirect_waste": ["Sanitary / IndirectWaste [WASTEWATER]"],
+    "d: sanitary => mechanical.steam_condensate_return": ["Sanitary / SteamCondensateReturn [WASTEWATER]"],
+    "d: sanitary => mechanical.steam_supply": ["Sanitary / SteamSupply [WASTEWATER]"],
+    "d: sanitary => plumbing_gas.detergent": ["Sanitary / Detergent [WASTEWATER]"],
+    "d: sanitary => plumbing_gas.diesel_return": ["Sanitary / DieselReturn [WASTEWATER]"],
+    "d: sanitary => plumbing_gas.diesel_supply": ["Sanitary / DieselSupply [WASTEWATER]"],
+    "d: sanitary => plumbing_gas.regulator_vent": ["Sanitary / GasRegulatorVent [WASTEWATER]"],
+    "d: sanitary => plumbing_gas.rinse_agent": ["Sanitary / RinseAgent [WASTEWATER]"],
+    "d: sanitary => process_water": ["Sanitary / ProcessWater [WASTEWATER]"],
+    "d: vent => civil.fire_water": ["Vent 1 / SITE_FIRE_WATER [NOTDEFINED none WASTEWATER]", "Grease waste vent / SITE_FIRE_WATER [NOTDEFINED none WASTEWATER]"],
+    "d: vent => civil.gas_site": ["Vent 1 / SITE_GAS [NOTDEFINED none WASTEWATER]", "Grease waste vent / SITE_GAS [NOTDEFINED none WASTEWATER]"],
+    "d: vent => civil.water": ["Vent 1 / SITE_WATER [NOTDEFINED none WASTEWATER]", "Grease waste vent / SITE_WATER [NOTDEFINED none WASTEWATER]"],
   },
   alone: ["d: hydronic_supply => other"],
 };
 
 describe("against main's rule", () => {
-  /** The names that read otherwise, under each change. Those with no word any service has, which only USERDEFINED put somewhere, are left out: `alone` counts on them. */
+  /**
+   * The names that read otherwise, under each change, with the IFC types they do so with ("none": an IfcSystem; "all -VENT": every one but VENT). Those
+   * with no word any service has, which only USERDEFINED put somewhere, are left out: `alone` has their change.
+   */
   const changes = (domain: Domain): { readonly named: Readonly<Record<string, readonly string[]>>; readonly alone: readonly string[] } => {
-    const names = new Map<string, Set<string>>(), alone = new Set<string>();
+    const names = new Map<string, Map<string, string[]>>(), alone = new Set<string>();
     for (const { stated, change } of differences(domain, EVERY)) {
-      if (/^d: .* => other$/.test(change) && ["linked", "other"].includes(before(domain, { ...stated, type: null }))) alone.add(change);
-      else names.set(change, (names.get(change) ?? new Set()).add(stated.objectType ? `${stated.name} / ${stated.objectType}` : stated.name));
+      if (/^d: .* => other$/.test(change) && ["linked", "other"].includes(before(domain, { ...stated, type: null }))) {
+        alone.add(change);
+        continue;
+      }
+      const under = names.get(change) ?? new Map<string, string[]>(), name = stated.objectType ? `${stated.name} / ${stated.objectType}` : stated.name;
+      under.set(name, [...(under.get(name) ?? []), stated.words ? "Revit" : stated.type ?? "none"]);
+      names.set(change, under);
     }
-    return { named: Object.fromEntries([...names].sort(([a], [b]) => (a < b ? -1 : 1)).map(([change, of]) => [change, [...of]])), alone: [...alone] };
+    const listed = (of: ReadonlyMap<string, readonly string[]>) => [...of].map(([name, types]) => {
+      const without = TYPES.map((type) => type ?? "none").filter((type) => !types.includes(type));
+      return `${name} [${without.length > types.length ? types.join(" ") : ["all", ...without].join(" -")}]`;
+    });
+    return { named: Object.fromEntries([...names].sort(([a], [b]) => (a < b ? -1 : 1)).map(([change, of]) => [change, listed(of)])), alone: [...alone] };
   };
 
   it("every other reading of a pipe is one of the four", () => {
@@ -183,7 +196,7 @@ describe("against main's rule", () => {
       "Ventilation", "Venting", "Vented", "Event hall", "Prevent", "Ventstack", "Soilvent", "VENTSTACK", "Another", "Others", "Other 3", "Domestic Hot Water Recirculation", "Domestic Hot Water Return", "Steam condensate return 3", "Gas regulator vent", "Pumped stormwater", "Storm (site)", "Fire Water (site)", "Fire Protection Wet", "Fire Protection Dry",
       "Laundry Fire Protection", "Foundry Fire Protection", "Wetlands Fire Protection", "Fire Protection Drying", "Fireprotection wet", "Fire protection, wet", "Laundry Fire Protection, wet", "Domestic Hot Water Supply and Return",
     ];
-    const typed: readonly Stated[] = [{ name: "Site Wastewater", type: "WASTEWATER" }, { name: "Site Chilled Water", type: "CHILLEDWATER" }, { name: "Fire Protection Dry", type: "FIREPROTECTION" }, { name: "S", objectType: "SITE_SANITARY", type: "USERDEFINED" }, { name: "Ventstack", type: "VENT" }, { name: "Laundry Fire Protection", type: "FIREPROTECTION" },
+    const typed: readonly Stated[] = [{ name: "Site Wastewater", type: "WASTEWATER" }, { name: "Site Chilled Water", type: "CHILLEDWATER" }, { name: "Fire Protection Dry", type: "FIREPROTECTION" }, { name: "S", objectType: "SITE_SANITARY", type: "USERDEFINED" }, { name: "Ventstack", type: "VENT" }, { name: "Storm Drain", type: "VENT" }, { name: "Another vented", type: "VENT" }, { name: "Laundry Fire Protection", type: "FIREPROTECTION" },
       ...["Sanitary Grease Waste", "Process Water Condensate", "Steam Supply Condensate", "Grease Waste Vent", "X-7"].map((name) => ({ name, type: "USERDEFINED" })), { name: "Domestic Hot Water Return", type: "DOMESTICHOTWATER" }];
     expect(differences("pipe", [...names.map((name) => ({ name, type: null })), ...typed]).map(({ stated, change }) => `${stated.name} ${change}`)).toEqual([
       "Ventilation a: vent => linked",
@@ -210,10 +223,22 @@ describe("against main's rule", () => {
     ]);
   });
 
+  it("a name that holds a vent anywhere still says so with IFC type VENT, whatever else it says", () => {
+    const names = ["Sanitary Venting", "Sanitaryvent", "Stormvent", "Grease Waste Venting", "Condensate Venting", ...LABELS.flatMap((label) => [`${label} venting`, `${label}vent`])].map((name) => ({ name, type: "VENT" }));
+    expect(differences("pipe", names)).toEqual([]);
+    expect(kindsOf("pipe", names.slice(0, 5))).toEqual(["vent", "vent", "vent", "vent", "vent"]);
+    // Without the type the other service is all that is left of the name.
+    expect(kindsOf("pipe", [{ name: "Stormvent" }, { name: "Stormvent", type: null }])).toEqual(["storm", "storm"]);
+  });
+
   it("names a file has, on cable ports", () => {
     const names = ["Datacom", "Voicedata", "Datacenter", "Data", "DATA-01", "Data Cable Tray 1", "Battery DC bus", "Power 1", "Fire alarm loop", "Electric (site)", "Another", "S-1"];
     expect(differences("electrical", names.flatMap((name) => (["NOTDEFINED", null, "DATA", "ELECTRICAL"] as const).map((type) => ({ name, type }))))).toEqual([]);
     expect(kindsOf("electrical", names.slice(0, 6).map((name) => ({ name })))).toEqual(names.slice(0, 6).map(() => "data"));
+  });
+
+  it("an object type that also has the words of its service's label beats a name and an IFC type together, and one that hasn't doesn't", () => {
+    expect(kindsOf("pipe", ["HydronicSupply", "SITE_WATER"].map((objectType) => ({ name: "Sanitary", objectType, type: "WASTEWATER" })))).toEqual(["hydronic_supply", "sanitary"]);
   });
 
   it("names a file has, on ducts", () => {
