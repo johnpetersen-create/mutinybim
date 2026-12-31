@@ -73,7 +73,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`civil.junctionReport`](#civiljunctionreport): One junction: where the centrelines meet, the angle, the station where the side road's lanes stop, the grade across the mouth, each corner's radius and stations, and the area and volume of the mouth and each corner strip. problems says when its roads no longer fit it.
 - [`civil.roadNetwork`](#civilroadnetwork): Every road as edges between nodes.
 - [`civil.reviewCadastralParcel`](#civilreviewcadastralparcel): Reads one parcel boundary from a GeoJSON or WKT file (one polygon, one ring, no holes) in the saved site's projected CRS and places it in the model through the site frame: base point, true north, linear unit and grid scale.
-- [`civil.reviewCadastralParcels`](#civilreviewcadastralparcels): Reads every parcel in one GeoJSON FeatureCollection (with a crs member), WKT MULTIPOLYGON or WKT file with one POLYGON per line, in the saved site's projected CRS, for lot consolidation.
+- [`civil.reviewCadastralParcels`](#civilreviewcadastralparcels): Reads every parcel in one GeoJSON FeatureCollection (with a crs member), WKT GEOMETRYCOLLECTION, WKT MULTIPOLYGON or WKT file with one POLYGON per line, in the saved site's projected CRS, for lot consolidation.
 - [`civil.yieldStudy`](#civilyieldstudy): Site yield study: the most gross floor area, net area, units and parking stalls a parcel's zoning envelope allows, step by step with each figure's source.
 - [`civil.placeYieldStudy`](#civilplaceyieldstudy): Places a parcel's site yield study on a sheet as a live calculation block: the controls with their sources, every step, optional per-storey step-back breakdown and unit mix schedule, the binding control and the result, as civil.yieldStudy works them.
 - [`civil.zoningEnvelope`](#civilzoningenvelope): Derives a parcel's buildable footprint from its setbacks: give each parcel edge a role (front, side or rear, in outline order) and each role a setback with its source, or fromParcel: true for the feet value civil.setZoningRequirements stored.
@@ -2786,15 +2786,15 @@ export default defineScript({
 
 ## civil.reviewCadastralParcels
 
-Reads every parcel in one GeoJSON FeatureCollection (with a crs member), WKT MULTIPOLYGON or WKT file with one POLYGON per line, in the saved site's projected CRS, for lot consolidation. Each parcel is placed through the site frame and reported on its own, in the file's order, with its name from the feature's name, parcel or id: read, with corners, ground area, perimeter, grid and model coordinates, or turned away with the reason (holes, an open, repeated or self-crossing ring, not a Polygon). Adds up the read parcels' areas (overlaps are not taken out). A problem with the whole file refuses the run: another CRS (nothing is reprojected or fetched), a GeoJSON with no crs member or conflicting CRS names, files over 1 MiB, 200 parcels or 10,000 corners. An optional sha384 or sha512 digest refuses a changed file. With keepOnLevel it proposes one civil.parcel zone per parcel, only when every parcel was read, saved only when the person applies the run. A reference, not a survey. Async: await it.
+Reads every parcel in one GeoJSON FeatureCollection (with a crs member), WKT GEOMETRYCOLLECTION, WKT MULTIPOLYGON or WKT file with one POLYGON per line, in the saved site's projected CRS, for lot consolidation. Each parcel is placed through the site frame and reported on its own, in the file's order, with its label from the feature's name, parcel, parcelId, apn or id: read, with corners, ground area, perimeter, grid and model coordinates, or turned away with the reason (holes, an open, repeated or self-crossing ring, not a Polygon). Detects pairwise interior overlaps among read parcels (reporting indices, labels and overlap area in m² and ft²) and flags them without subtracting from individual parcel areas or totalAreaM2. With compareZoneIds or compareExistingParcels it compares read parcels against existing outlined zones (reporting corner gap, edge-to-edge gap, area delta and overlap area against tolerance, default 10 mm) without modifying or overwriting existing zones. A problem with the whole file refuses the run: another CRS (nothing is reprojected or fetched), a GeoJSON with no crs member or conflicting CRS names, files over 1 MiB, 200 parcels or 10,000 corners. An optional sha384 or sha512 digest refuses a changed file. With keepOnLevel it proposes one civil.parcel zone per parcel, only when every parcel was read, saved only when the person applies the run. A reference, not a survey. Async: await it.
 
 ```ts
 reviewCadastralParcels(ctx: ScriptContext, spec: CivilCadastralParcelsSpec): Promise<CivilCadastralParcels>
 ```
 
-Topics: civil, cadastral, parcels, lots, lot consolidation, survey file, geojson, featurecollection, wkt, multipolygon, crs, epsg, state plane, grid scale, site frame, civil.parcel, C-140
+Topics: civil, cadastral, parcels, lots, lot consolidation, survey file, geojson, featurecollection, wkt, multipolygon, geometrycollection, overlap, parcel overlap, compare parcels, apn, parcelId, crs, epsg, state plane, grid scale, site frame, civil.parcel, C-140
 
-Search phrases: import several parcels from geojson, read all the lots in a survey file, lot consolidation from a parcel file, bring parcels from a multipolygon, which parcels in the file can be read
+Search phrases: import several parcels from geojson, read all the lots in a survey file, lot consolidation from a parcel file, bring parcels from a multipolygon, which parcels in the file can be read, check overlapping parcels in a geojson file, compare imported parcels with existing parcel zones, import parcels from wkt geometrycollection
 
 <details><summary>Example script</summary>
 
@@ -2831,6 +2831,7 @@ export default defineScript({
     const review = await civil.reviewCadastralParcels(ctx, { text: LOTS, fileName: "SYN-LOTS.wkt", crsCode: "EPSG:2283", keepOnLevel: level });
     ctx.report("Cadastral lots", {
       features: review.features, read: review.read, refused: review.refused, totalAreaM2: review.totalAreaM2,
+      overlaps: review.overlaps,
       lots: review.parcels.map((p) => ({ index: p.index, status: p.status, areaM2: p.parcel?.areaM2 ?? null, reason: p.reason ?? null, proposedZone: p.proposedZone?.name ?? null })),
       note: review.note,
     });

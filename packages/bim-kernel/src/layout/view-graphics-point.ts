@@ -7,6 +7,7 @@ import { activePackSet } from "../packs/scope";
 import type { DetailLevel } from "../part-model/schema";
 import type { BimElement, ModelState, PartInstance, Vec2, ViewElement } from "../types";
 import { ANCHOR_POINTS_VIEW_GRAPHICS } from "../anchor-points-sheet";
+import { LAYOUT_POINTS_VIEW_GRAPHICS } from "../datums/layout-points-sheet";
 
 /**
  * View graphics (contract 1.10.0, `kernel.view_graphics` v1).
@@ -88,8 +89,8 @@ export const VIEW_GRAPHICS_POINT = defineExtensionPoint<ViewGraphicsRow>({
   version: 1,
   label: "View graphics",
   idOf: (row) => row.id,
-  // The kernel's own: anchor drill points belong to every trade's run supports.
-  builtins: () => [ANCHOR_POINTS_VIEW_GRAPHICS],
+  // The kernel's own: anchor drill points and layout point markers belong to every trade.
+  builtins: () => [ANCHOR_POINTS_VIEW_GRAPHICS, LAYOUT_POINTS_VIEW_GRAPHICS],
 });
 
 /** Problems with view graphics rows (pack conformance), in words. */

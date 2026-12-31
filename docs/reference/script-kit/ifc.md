@@ -12,7 +12,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`ifc.keptSets`](#ifckeptsets): Every property set and quantity set an element kept from the IFC file it was imported from, as the file wrote them: single values, lists, ranges (bounded values), choices with their enumeration, tables, groups of properties (complex properties) and quantities with the unit the file settles, its type's sets merged under its own.
 - [`ifc.keptValue`](#ifckeptvalue): One property or quantity an imported element kept from its IFC file, by set and name (`ifc.keptValue(ctx, id, "Pset_WallCommon", "FireRating")`), as `ifc.keptSets` reads it: `{ kind: "single", value, measure, unit? }`, a list's `values`, a range's `lower`/`upper`/`setPoint`, a choice's `values` and `enumeration`, a table's `defining`/`defined`, a group's `properties`, or a quantity's `value` and `unit`.
 - [`ifc.mesh`](#ifcmesh): The mesh file a part (or part type) takes its shape from, when it came in from an IFC file as a free-form mesh (a triangulated or polygonal face set, a faceted brep): `digest` (sha384, the file is kept beside the model under it, never inline), `fileId` (its `mesh_file` record), `vertices`, `triangles`, `bounds` in the part's own frame (mm), `volumeMm3` and `areaMm2` measured from the mesh, `bytes`, and `loaded` (whether this host has the file, so the part draws).
-- [`ifc.holes`](#ifcholes): The holes in a wall or slab, each with where it came from: a wall's doors, windows and openings (an imported IFC opening nothing fills is a plain `opening` with the file's GlobalId; one that stops part way through the wall is a recess instead, read with `building.wallRecesses`), `from`/`to` along the wall and `bottom`/`top` above its base; a slab's holes as `corners` and `areaM2`.
+- [`ifc.holes`](#ifcholes): The holes in a wall or slab, each with where it came from: a wall's doors, windows and openings (an imported IFC opening nothing fills is a plain `opening` with the file's GlobalId; one that stops part way through the wall is a recess instead, read with `building.wallRecesses`, as is a box the file cuts out of one face in the wall's own shape, up from its foot or in from the side), `from`/`to` along the wall and `bottom`/`top` above its base; a slab's holes as `corners` and `areaM2`.
 - [`ifc.fittings`](#ifcfittings): The fittings on a pipe or duct run: an elbow, transition or cap at its `start` or `end`, and its branches (tap, tee, wye) along it, each with `fittingType`, `label`, the IFC file's `ifcGlobalId` (null: drawn here) and where it is (`at`, mm).
 - [`ifc.fittingInsulation`](#ifcfittinginsulation): How an IFC export writes each fitting's insulation: `shell` is `radius_elbow` (a smooth radius duct elbow's one continuous tube) or `conical_tap` (a conical tap on a flat face of a bare rectangular trunk, the cone and its collar offset square to their own surfaces between the tap's own trim planes); null when the file keeps the covering's thickness and material with no shape, and `reason` then says why in the words the export's warning for that fitting ends with ("the trunk wrap is exported without a cutout for this tap", "the layer would fold over the inside of this bend", …).
 - [`ifc.flex`](#ifcflex): A flex duct's centreline, as an IFC round trip keeps it: `points` (its start, every sample along its curve, its end; mm, z from its level), `diameterMm`, `lengthMm` along the curve, the file's `ifcGlobalId` (null: drawn here) and `joined.start` / `joined.end` (the element and port each end joins, null when open).
@@ -447,7 +447,7 @@ export default defineScript({
 
 ## ifc.holes
 
-The holes in a wall or slab, each with where it came from: a wall's doors, windows and openings (an imported IFC opening nothing fills is a plain `opening` with the file's GlobalId; one that stops part way through the wall is a recess instead, read with `building.wallRecesses`), `from`/`to` along the wall and `bottom`/`top` above its base; a slab's holes as `corners` and `areaM2`. For walls include `opening` in `reads.kinds`. Read-only.
+The holes in a wall or slab, each with where it came from: a wall's doors, windows and openings (an imported IFC opening nothing fills is a plain `opening` with the file's GlobalId; one that stops part way through the wall is a recess instead, read with `building.wallRecesses`, as is a box the file cuts out of one face in the wall's own shape, up from its foot or in from the side), `from`/`to` along the wall and `bottom`/`top` above its base; a slab's holes as `corners` and `areaM2`. For walls include `opening` in `reads.kinds`. Read-only.
 
 ```ts
 holes(ctx: ScriptContext, hostId: string): IfcHolesRead
@@ -470,10 +470,11 @@ Search phrases: openings in an imported wall, IFC opening with nothing in it, sl
  * wall, and a shaft and an L-shaped stair hole in the slab. The wall's openings
  * come in as its own (a plain `opening`, each with the GlobalId of the file's
  * opening element), except the niche: it stops part way through, so it is a
- * recess in one face. The slab's come in as holes in it.
+ * recess in one face. So does a rebate along the wall's foot, which the file
+ * cuts out of the wall's own shape. The slab's come in as holes in it.
  *
  * `ifc.holes` reads both: a wall's holes along it and above its base, a slab's
- * as corners in plan. `building.wallRecesses` reads the niche; its lengths are
+ * as corners in plan. `building.wallRecesses` reads the niche and rebate; their lengths are
  * reported here in mm, like the holes. On an empty model they aren't there, so
  * the script reports that and stops. Makes no edits.
  */
@@ -494,8 +495,8 @@ export default defineScript({
     const wall = ifc.holes(ctx, WALL);
     ctx.report("Wall openings", wall.holes.map((h) => ({ kind: h.openingType, globalId: h.ifcGlobalId, from: h.from, to: h.to, bottom: h.bottom, top: h.top })));
     const mm = (m: { readonly value: number } | undefined) => (m ? Math.round(m.value * 1e4) / 10 : null);
-    const niches = building.wallRecesses(ctx, WALL);
-    ctx.report("Wall recesses", niches.recesses.map((r) => ({ id: r.id, face: r.face, from: mm(r.from), to: mm(r.to), bottom: mm(r.bottom), top: mm(r.top), depth: mm(r.depth) })));
+    const cuts = building.wallRecesses(ctx, WALL);
+    ctx.report("Wall recesses", cuts.recesses.map((r) => ({ id: r.id, face: r.face, from: mm(r.from), to: mm(r.to), bottom: mm(r.bottom), top: mm(r.top), depth: mm(r.depth) })));
     const slab = ifc.holes(ctx, SLAB);
     ctx.report("Slab holes", slab.holes.map((h) => ({ corners: h.corners?.length, areaM2: h.areaM2 })));
   },

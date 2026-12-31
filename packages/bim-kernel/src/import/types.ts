@@ -57,6 +57,8 @@ export interface ImportExtrusion {
    * was read.
    */
   readonly footCuts?: readonly ImportTopCut[];
+  /** Pieces cut out from the side, set with `SIDE_CUTS` (see `ImportSideCut`). Set only when every cut was read. */
+  readonly sideCuts?: readonly ImportSideCut[];
   /**
    * Set when the file gives the extrusion a negative depth. IFC doesn't allow one (`Depth` is a positive length), so
    * `along` runs against the file's extrusion direction: the body as drawn, for a rule that wants to say so.
@@ -79,6 +81,16 @@ export interface ImportTopCut {
 }
 
 /**
+ * A piece a file cuts out of an upright extrusion from the side: `base`, an outline on an upright plane, pushed along
+ * `along`, square to that plane, to where the solid ends. It may reach past the solid any other way.
+ */
+export interface ImportSideCut {
+  /** The outline's corners in order, world space. */
+  readonly base: readonly ImportPoint[];
+  readonly along: ImportPoint;
+}
+
+/**
  * `ImportGeometry.unread` for a shape that was read exactly except that planes cut its top off. A reader gives this
  * reason only when those cuts are the one thing unread, and then puts them on the extrusion (`topCuts`), so a rule
  * that can keep a top that isn't level (a wall's body profile) may take them; every other rule refuses the shape.
@@ -91,6 +103,13 @@ export const TOP_CUTS = "cut along its top";
  * (`footCuts`) for a rule that can keep a base that isn't level (a wall's body profile).
  */
 export const FOOT_CUTS = "cut along its foot";
+
+/**
+ * `ImportGeometry.unread` for one upright solid that was read exactly except that pieces are cut out of it from the
+ * side, and neither its top nor its foot is cut: as `TOP_CUTS`, the pieces kept on the extrusion (`sideCuts`) for a
+ * rule that can keep them (a wall's recesses).
+ */
+export const SIDE_CUTS = "cut into from the side";
 
 /**
  * `ImportGeometry.unread` for a shape that was read exactly except that its outline has holes. A reader gives this

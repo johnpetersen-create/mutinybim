@@ -9,6 +9,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`structural.steelJoist`](#structuralsteeljoist): Place one open-web steel joist or joist girder for coordination.
 - [`structural.metalDeckChecks`](#structuralmetaldeckchecks): Each metal deck (or those named) against the values entered on it: its self-weight, superimposed dead and live load against the allowable load, and its greatest span between supports against the maximum span.
 - [`structural.loadCriteria`](#structuralloadcriteria): Read the Structural pack's saved Project gravity criteria by stable model level ID.
+- [`structural.serviceability`](#structuralserviceability): Evaluate structural beam serviceability deflections against the host's shared firm/project policy context (`struct.deflection_limits` lookup table, `design_limit` records, confirmed `code_of_record.structural`, and explicit member criteria such as `struct.serviceability.member_application` and `struct.serviceability.creep_factor`).
 - [`structural.sheetSet`](#structuralsheetset): Lay out the structural drawing set in its reading order: general notes (S-001), a structure-only 3D view, plans (foundation S-100, next level S-110, up past the roof), frame elevations (S-201), foundation and concrete details (S-3xx), CMU then cold-formed steel (S-4xx), steel columns and base plates, connections, then framing sections from the lowest level up (S-5xx) and wood (S-601).
 - [`structural.equipmentMass`](#structuralequipmentmass): Read the effective operating mass of one modeled part using the structural frame's parameter rules.
 - [`structural.equipmentWeight`](#structuralequipmentweight): Unfactored rooftop equipment gravity load.
@@ -274,6 +275,73 @@ export default defineScript({
   run(ctx) {
     const criteria = structural.loadCriteria(ctx);
     ctx.report("Structural load criteria and recorded loading standard", criteria);
+  },
+});
+```
+
+</details>
+
+## structural.serviceability
+
+Evaluate structural beam serviceability deflections against the host's shared firm/project policy context (`struct.deflection_limits` lookup table, `design_limit` records, confirmed `code_of_record.structural`, and explicit member criteria such as `struct.serviceability.member_application` and `struct.serviceability.creep_factor`). Never ships copyrighted tables and explicitly distinguishes `unavailable_library`, `missing_table`, and `invalid_table` instead of silently passing. Declare `reads: { levels: true, kinds: ["beam", "column", "slab", "component", "part", "part_type", "element_type", "organization", "determination"] }`.
+
+```ts
+serviceability(ctx: ScriptContext, spec?: StructuralServiceabilityInput): StructuralServiceabilityReadResult
+```
+
+Topics: structural, serviceability, deflection, deflection limit, deflection limits, policy context, lookup_table, struct.deflection_limits, design_limit, code_of_record.structural, L/360, L/240, creep, Kcr, beam deflection, span ratio, unavailable_library, missing_table, invalid_table
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Policy-driven structural beam serviceability evaluation.
+ *
+ * Reads the host's shared firm/project policy context (`struct.deflection_limits`
+ * lookup table, `design_limit` records, `code_of_record.structural`, and
+ * explicit member criteria) via `structural.serviceability(ctx)`.
+ *
+ * When no policy library or `struct.deflection_limits` table is configured,
+ * every beam is explicitly reported as unevaluated (`unavailable_library`,
+ * `missing_table`, or `invalid_table`) rather than silently passing.
+ */
+import { defineScript, structural } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: {
+    levels: true,
+    kinds: ["beam", "column", "slab", "component", "part", "part_type", "element_type", "organization", "determination"],
+  },
+  parameters: {
+    beamId: { type: "text", label: "Optional beam element ID", default: "" },
+  },
+  run(ctx, params) {
+    const beamId = typeof params.beamId === "string" && params.beamId.trim() ? params.beamId.trim() : undefined;
+    const report = structural.serviceability(ctx, beamId ? { beamId } : {});
+    ctx.report("Structural serviceability", {
+      policyScopeKey: report.policyScopeKey,
+      policyRevision: report.policyRevision,
+      policyAvailability: report.policyAvailability,
+      tableStatus: report.tableStatus,
+      tableName: report.tableName,
+      tableLayer: report.tableLayer,
+      tableCitation: report.tableCitation,
+      tableReason: report.tableReason,
+      codeOfRecord: report.codeOfRecord,
+      beamCount: report.beams.length,
+      beams: report.beams.slice(0, 20).map((b) => ({
+        beamId: b.beamId,
+        mark: b.mark,
+        memberApplication: b.memberApplication,
+        status: b.status,
+        missingDataState: b.missingDataState,
+        statusLabel: b.statusLabel,
+        reason: b.reason,
+        governing: b.governing,
+      })),
+    });
   },
 });
 ```

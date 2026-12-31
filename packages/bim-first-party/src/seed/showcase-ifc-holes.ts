@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-import { landImport, planIfcImport, polygonAreaAndCentroid, type Command, type ImportFeature, type ImportPoint, type ImportProduct, type ModelState } from "@permitzip/bim-kernel";
+import { FOOT_CUTS, landImport, planIfcImport, polygonAreaAndCentroid, type Command, type ImportFeature, type ImportPoint, type ImportProduct, type ModelState } from "@permitzip/bim-kernel";
 
 /**
  * G-914: openings with nothing in them, brought in from an IFC file. A wall and a floor slab come in through the
  * importer as they would from another tool's file, each with the openings the file cuts through it as opening elements
  * no door or window fills. The wall's pass-through, services hole and end doorway come in as the wall's own openings,
- * each with its GlobalId, and its niche, which stops part way through, as a recess in its south face; the slab's shaft and L-shaped stair hole come in as holes in the slab.
+ * each with its GlobalId, and its niche, which stops part way through, as a recess in its south face, beside the rebate the file cuts in the
+ * foot of the wall's own shape there; the slab's shaft and L-shaped stair hole come in as holes in the slab.
  *
  * South of them, a wall of two leaves with a window standing in the cavity between them, linked to neither. Both leaves
  * come in, with no hole the file doesn't have, and the window stays on the linked model: a window here is drawn in the
@@ -29,6 +30,8 @@ const OPENING_GLOBAL_IDS = ["3hOlEsPaSs0dQX3x8vUa1L", "3hOlEsDuCt0dQX3x8vUa1L", 
 export const IFC_HOLES_OPENING_IDS = OPENING_GLOBAL_IDS.map((g) => `imp.${SOURCE_KEY}.${g}`);
 /** The niche in the wall's south face, 80 deep, by its GlobalId: the recess it comes in as has it for its id. */
 export const IFC_HOLES_NICHE_GLOBAL_ID = "3hOlEsNiCh0dQX3x8vUa1L";
+/** The rebate along the foot of that face, 50 deep, is in the wall's own shape: its recess's id is made of the wall's GlobalId, the face, and where it starts and stands. */
+export const IFC_HOLES_REBATE_ID = `${WALL_GLOBAL_ID}.R2300.0`;
 /** The two-leaf wall: its inner leaf, whole, and its outer leaf in two pieces, one each side of the window. */
 const LEAF_GLOBAL_IDS = ["3hOlEsInNr0dQX3x8vUa1L", "3hOlEsOuTa0dQX3x8vUa1L", "3hOlEsOuTb0dQX3x8vUa1L"] as const;
 export const IFC_CAVITY_LEAF_IDS = LEAF_GLOBAL_IDS.map((g) => `imp.${SOURCE_KEY}.${g}`);
@@ -90,7 +93,7 @@ function product(sourceId: string, entity: string, name: string, tag: string, bo
 /** The wall and slab as the IFC reader hands them to the importer. */
 function importedProducts(): ImportProduct[] {
   const [pass, duct, arch] = OPENING_GLOBAL_IDS;
-  const wall = product(WALL_GLOBAL_ID, "IfcWall", "Imported wall with openings", "W-IFC-2",
+  const whole = product(WALL_GLOBAL_ID, "IfcWall", "Imported wall with openings", "W-IFC-2",
     prism([[X0, Y0 - THICK / 2], [X0 + LENGTH, Y0 - THICK / 2], [X0 + LENGTH, Y0 + THICK / 2], [X0, Y0 + THICK / 2]], 0, HEIGHT),
     [
       // A 1200 x 2400 pass-through from the floor.
@@ -102,6 +105,9 @@ function importedProducts(): ImportProduct[] {
       // A niche 800 wide, 700 to 2000 up and 80 into the south face; the file's box starts 100 in front of it.
       emptyOpening(IFC_HOLES_NICHE_GLOBAL_ID, "N-1", [[X0 + 3700, Y0 - THICK / 2 - 100], [X0 + 4500, Y0 - THICK / 2 - 100], [X0 + 4500, Y0 - THICK / 2 + 80], [X0 + 3700, Y0 - THICK / 2 + 80]], 700, 2000),
     ], "STANDARD");
+  // A rebate 2300 to 4700 along it, up to 400 and 50 into the south face, cut out of the wall's own shape: no opening makes it.
+  const rebate = { point: pt(X0 + 2300, Y0, 400), normal: pt(0, 0, -1), within: [[2300, 0], [4700, 0], [4700, 50], [2300, 50]].map(([x = 0, y = 0]) => ({ x: X0 + x, y: Y0 - THICK / 2 + y })) };
+  const wall: ImportProduct = { ...whole, geometry: { ...whole.geometry, unread: FOOT_CUTS, extrusions: whole.geometry.extrusions.map((e) => ({ ...e, footCuts: [rebate] })) } };
   // A 6000 x 4000 slab 200 thick, its top on the level, north of the wall: a 1000 x 1500 shaft and an L-shaped stair hole.
   const sx = X0, sy = Y0 + 1000;
   const slab = product(SLAB_GLOBAL_ID, "IfcSlab", "Imported floor with openings", "F-IFC-1",
@@ -175,7 +181,7 @@ export function showcaseIfcHolesSheet(): Command[] {
       type: "create_text_note", itemId: "note-g914-ifc-holes", ownerId: SHEET, at: { x: 19, y: 21 }, width: 330, textSize: 2.6,
       paragraphs: [
         { runs: [{ text: "OPENINGS NOTHING FILLS, FROM AN IFC FILE (mm)", bold: true }] },
-        { runs: [{ text: "Wall W-IFC-2: pass-through P-1 (1200 x 2400), services hole S-1 (400 x 300 at 1800) and doorway P-2, whose box runs 300 past the wall's end and is cut to it. Each is the wall's own opening, with its file GlobalId. Niche N-1 (800 x 1300 at 700) is only 80 deep, so it is a recess in the south face." }] },
+        { runs: [{ text: "Wall W-IFC-2: pass-through P-1 (1200 x 2400), services hole S-1 (400 x 300 at 1800) and doorway P-2, whose box runs 300 past the wall's end and is cut to it. Each is the wall's own opening, with its file GlobalId. Niche N-1 (800 x 1300 at 700) is only 80 deep, so it is a recess in the south face. So is the rebate under it (2400 x 400, 50 deep), which the file cuts in the wall's own shape." }] },
         { runs: [{ text: "Floor F-IFC-1: shaft SH-1 and the L-shaped stair hole ST-1 are holes in the slab. A round or sloped opening keeps its host linked and says why; so does one at a slab's edge or part way through a slab." }] },
         { runs: [{ text: "Two-leaf wall W-IFC-3 to W-IFC-5 (plan at right): window WN-1 stands in the cavity, in front of the inner leaf. A window here is drawn in the middle of its wall, 220 off, so it stays linked, says why, and cuts no hole in the leaf." }] },
         { runs: [{ text: "Run ifc-holes to list them with ifc.holes(ctx, id) and building.wallRecesses(ctx, id)." }] },

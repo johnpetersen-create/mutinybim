@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { onPartGeometryChange, type ModelState } from '@permitzip/bim-kernel'
+import { modelPolicyFor, type PolicyContext } from '@permitzip/bim-kernel/policy'
 import { activeLintRules, DEFAULT_LINT_CONFIG, LintEngine, lintConfigSchema, type Finding, type LintConfig, type LinkedModelIndex } from '@permitzip/bim-lint'
 import type { EditorDataHost } from '@permitzip/bim-editor-host'
 import { useOptionalEditorHost } from '@permitzip/bim-editor/host'
@@ -99,7 +100,7 @@ const LOCAL_CHECKS: ServerState = {
   linkedNote: 'Local checks only. Linked models and saved acceptances are unavailable.',
 }
 
-export function useCoordinationFrom(port: EditorDataHost['coordination'], projectId: string, modelId: string, model: ModelState | null) {
+export function useCoordinationFrom(port: EditorDataHost['coordination'], projectId: string, modelId: string, model: ModelState | null, policy?: PolicyContext) {
   const capabilities = useOptionalEditorHost()?.capabilities ?? null
   const [remote, setServer] = useState<ServerState | null>(null)
   const server = port ? remote : LOCAL_CHECKS
@@ -161,8 +162,16 @@ export function useCoordinationFrom(port: EditorDataHost['coordination'], projec
           } else if (held.engine.model !== model) {
             held.engine.build(model, server.linked)
           }
+          const effectivePolicy = policy ?? modelPolicyFor(model.modelId)
           return {
-            all: held.engine.check({ config, accepted: acceptedIds, includeAccepted: true, projectName: server.projectName, linkedGap: server === LOCAL_CHECKS || server.linkedNote === null ? null : "not_read" }),
+            all: held.engine.check({
+              config,
+              accepted: acceptedIds,
+              includeAccepted: true,
+              projectName: server.projectName,
+              linkedGap: server === LOCAL_CHECKS || server.linkedNote === null ? null : "not_read",
+              ...(effectivePolicy !== undefined ? { policy: effectivePolicy } : {}),
+            }),
             availability: held.engine.availability(config),
           }
         })
@@ -194,7 +203,7 @@ export function useCoordinationFrom(port: EditorDataHost['coordination'], projec
       cancelled = true
       clearTimeout(timer)
     }
-  }, [server, model, config, localRetry, geometry])
+  }, [server, model, config, localRetry, geometry, policy])
 
   const post = useCallback(
     async (body: Record<string, unknown>) => {

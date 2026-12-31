@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { disciplineLabel, requirementsOf, type Command, type ModelState, type Requirement, type SampledCameraPose } from '@permitzip/bim-kernel'
 import { withModelStatePacks } from '@permitzip/bim-kernel/packs'
+import type { PolicyContext } from '@permitzip/bim-kernel/policy'
 import { CoordinationPane } from '../coordination/CoordinationPane'
 import type { QuestionsListProps } from '../questions/QuestionsList'
 import type { SubmittalsPanelProps } from '../submittals/SubmittalsPanel'
@@ -26,6 +27,8 @@ export interface ChecklistPaneProps {
   readonly projectId: string
   readonly modelId: string
   readonly model: ModelState
+  /** Optional read-only firm/project policy snapshot for policy-aware checks. */
+  readonly policy?: PolicyContext
   readonly canEdit: boolean
   readonly blockedReason: string
   /** Why the check rule settings are read-only for this person (not a model manager); null or absent when they may change them. */
@@ -77,7 +80,7 @@ export function useCanVerify(projectId: string): boolean | null {
   return codeStudy ? canVerify : false
 }
 
-export function ChecklistPane({ projectId, modelId, model, canEdit, blockedReason, manageBlocked = null, privateNotesVisible = true, actorName, submit, onSelect, onClose, onReviewMerge, questions, submittals, branchChannel = null, onWitness, onPreviewDecision }: ChecklistPaneProps) {
+export function ChecklistPane({ projectId, modelId, model, policy, canEdit, blockedReason, manageBlocked = null, privateNotesVisible = true, actorName, submit, onSelect, onClose, onReviewMerge, questions, submittals, branchChannel = null, onWitness, onPreviewDecision }: ChecklistPaneProps) {
   const [attempt, setAttempt] = useState(0)
   const { requirements, problem } = useModelRequirements(model, attempt)
   const canVerify = useCanVerify(projectId)
@@ -86,6 +89,7 @@ export function ChecklistPane({ projectId, modelId, model, canEdit, blockedReaso
       projectId={projectId}
       modelId={modelId}
       model={model}
+      {...(policy !== undefined ? { policy } : {})}
       acceptBlocked={canEdit ? null : blockedReason}
       manageBlocked={manageBlocked}
       privateNotesVisible={privateNotesVisible}

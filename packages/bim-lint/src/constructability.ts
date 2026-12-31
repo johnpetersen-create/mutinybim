@@ -43,6 +43,10 @@ export interface ConstructabilityFinding {
   readonly rule: string;
   readonly category: ConstructabilityCategory;
   readonly severity: Severity;
+  /** The rule's shipped severity when a firm or project setting changed it. Absent when unchanged. */
+  readonly severityFrom?: Severity;
+  /** Which stored layers changed this finding's severity, lowest first. Present with `severityFrom`. */
+  readonly setBy?: readonly ("firm" | "project" | "session")[];
   /** The elements it names: pass one to `documents.addQuestion` to raise an RFI on it. */
   readonly elementIds: readonly string[];
   /** Its level's name, or "(no level)". */
@@ -271,11 +275,17 @@ function reviewOf(model: ModelState, options: ConstructabilityOptions, engine: L
     .map(([level, counts]) => ({ level, total: Object.values(counts).reduce((s, n) => s + n, 0), byCategory: counts }));
 
   const turnedOff = rulesTurnedOff(model, config, set);
-  const off = new Set(turnedOff.map((t) => t.rule));
+  const turnedOffByRule = new Map(turnedOff.map((t) => [t.rule, t] as const));
   const rules: ConstructabilityRuleRow[] = set.map((r) => {
     const a = availability.get(r.id);
-    const state: ConstructabilityRuleRow["state"] = off.has(r.id) || !running.has(r.id) ? "turned off" : a && !a.available ? "not run" : "ran";
-    return { rule: r.id, category: r.constructability, title: r.title, state, ...(state === "not run" && a?.reason ? { why: a.reason } : {}), findings: perRule.get(r.id) ?? 0 };
+    const offRow = turnedOffByRule.get(r.id);
+    const state: ConstructabilityRuleRow["state"] = offRow || !running.has(r.id) ? "turned off" : a && !a.available ? "not run" : "ran";
+    const why = state === "not run"
+      ? a?.reason ?? undefined
+      : state === "turned off" && offRow
+        ? `Turned off by ${offRow.setBy} setting${offRow.note ? `: ${offRow.note}` : ""}`
+        : undefined;
+    return { rule: r.id, category: r.constructability, title: r.title, state, ...(why ? { why } : {}), findings: perRule.get(r.id) ?? 0 };
   });
 
   const askedIds = askedUnique ? new Set<string>(askedUnique.map((l) => l.id)) : null;
@@ -329,6 +339,7 @@ function asReviewFinding(f: Finding, category: ConstructabilityCategory, level: 
     rule: f.rule,
     category,
     severity: f.severity,
+    ...(f.severityFrom ? { severityFrom: f.severityFrom, setBy: f.setBy ?? [] } : {}),
     elementIds: f.elementIds,
     level,
     message: f.message,

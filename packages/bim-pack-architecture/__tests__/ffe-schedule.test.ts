@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 /** @jest-environment node */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { lengthText, withUpgradePolicy, type Command, type ModelState } from "@permitzip/bim-kernel";
+import { lengthText, partDefinition, withLeadTime, withUpgradePolicy, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { Log, twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
 import { openScheduleWithFallback, scheduleChangeFromChangeset } from "@permitzip/bim-kernel/schedules";
 import {
-  FFE_ITEM_CODE_KEY, FFE_LEAD_TIME_KEY, FFE_SOURCE_KEY, FFE_SOURCE_REVISION_KEY, FFE_TAG_KEY, FFE_VENDOR_WIDTH_KEY, ffeSchedule, ffeScheduleDefinition, ffeValues,
-  type FfeSchedule, type FfeScheduleOptions, type FfeValuesInput,
+  FFE_FINISH_LEGEND_SHEET, FFE_FINISH_LEGEND_SHEET_ID, FFE_ITEM_CODE_KEY, FFE_LEAD_TIME_KEY, FFE_SOURCE_KEY, FFE_SOURCE_REVISION_KEY, FFE_TAG_KEY, FFE_VENDOR_WIDTH_KEY,
+  ffeFinishLegend, ffeSchedule, ffeScheduleDefinition, ffeValues,
+  type FfeFinishLegend, type FfeSchedule, type FfeScheduleOptions, type FfeValuesInput,
 } from "../src";
 
 beforeAll(() => installFirstPartyAddOns());
@@ -178,9 +179,9 @@ describe("procurement values", () => {
 
   it("reads them back, and leaves an item that gives none as missing", () => {
     const s = read(quoted());
-    expect(stool(quoted())[0]?.procurement).toEqual({ leadTimeWeeks: 6, unsourcedLeadTimeWeeks: null, source: "Quote 118", sourceRevision: "B", sourceStatus: "not_checked", missing: [] });
-    expect(s.rows.find((r) => r.name === "Desk")?.procurement).toEqual({ leadTimeWeeks: null, unsourcedLeadTimeWeeks: null, source: null, sourceRevision: null, sourceStatus: "no_source", missing: ["leadTime", "source", "sourceRevision"] });
-    expect(s.procurement).toEqual({ missing: { leadTime: 3, source: 3, sourceRevision: 3 }, stale: 0 });
+    expect(stool(quoted())[0]?.procurement).toEqual({ leadTimeWeeks: 6, unsourcedLeadTimeWeeks: null, source: "Quote 118", sourceRevision: "B", sourceStatus: "not_checked", longLead: false, missing: [] });
+    expect(s.rows.find((r) => r.name === "Desk")?.procurement).toEqual({ leadTimeWeeks: null, unsourcedLeadTimeWeeks: null, source: null, sourceRevision: null, sourceStatus: "no_source", longLead: false, missing: ["leadTime", "source", "sourceRevision"] });
+    expect(s.procurement).toEqual({ missing: { leadTime: 3, source: 3, sourceRevision: 3 }, stale: 0, longLead: 0, longLeadOverWeeks: null });
   });
 
   it("calls a source stale only against a revision the caller gives", () => {
@@ -220,5 +221,211 @@ describe("procurement values", () => {
     const source = grid.values.get("source");
     expect(source?.type === "text" && [...source.values].filter((v) => v === "Quote 118")).toHaveLength(2);
     expect(ffeScheduleDefinition().columns.some((c) => c.heading === "LEAD TIME")).toBe(false);
+  });
+
+  it("flags long-lead items strictly over threshold without guessing missing or unsourced lead times", () => {
+    const longChair = values({ tag: "LC-1", vendor: "Example Seating Co.", leadTimeWeeks: 12, source: "Quote 500", sourceRevision: "A" });
+    const m = quoted(
+      { type: "create_element_type", typeId: "lounge", name: "Lounge chair", forKinds: ["component"], values: longChair },
+      piece("lc1", "Lounge chair", 1500, 2000, { typeId: "lounge" }),
+      // Unsourced lead time of 20 weeks must NEVER be flagged long-lead.
+      piece("u1", "Unsourced piece", 2500, 2000, { values: { [FFE_LEAD_TIME_KEY]: 20 } }),
+    );
+    const s = read(m, { longLeadOverWeeks: 8 });
+    expect(s.procurement.longLeadOverWeeks).toBe(8);
+    expect(s.procurement.longLead).toBe(1);
+    expect(s.rows.find((r) => r.tag === "LC-1")?.procurement.longLead).toBe(true);
+    expect(s.rows.find((r) => r.name === "Stool")?.procurement.longLead).toBe(false);
+    expect(s.rows.find((r) => r.name === "Desk")?.procurement.longLead).toBe(false);
+    expect(s.rows.find((r) => r.name === "Unsourced piece")?.procurement).toMatchObject({ leadTimeWeeks: null, unsourcedLeadTimeWeeks: 20, longLead: false });
+    expect(ffeSchedule(m, { longLeadOverWeeks: -1 })).toEqual({ refused: expect.stringMatching(/0 to 520/) });
+    expect(ffeSchedule(m, { longLeadOverWeeks: 600 })).toEqual({ refused: expect.stringMatching(/0 to 520/) });
+    expect(() => ffeScheduleDefinition({ longLeadOverWeeks: -2 })).toThrow(/0 to 520/);
+
+    const def = ffeScheduleDefinition({ longLeadOverWeeks: 8 });
+    expect(def.columns.map((c) => c.heading)).toEqual(expect.arrayContaining(["LEAD TIME", "SOURCE", "SOURCE REV.", "LONG LEAD (OVER 8 WK)"]));
+    const grid = openScheduleWithFallback(m, def, { viewId: "v", revision: m.revision }).rows();
+    const flags = grid.values.get("long_lead");
+    expect(flags?.type === "text" && [...flags.values].filter((v) => v === "LONG LEAD")).toHaveLength(1);
+  });
+});
+
+describe("FF&E on placed library parts", () => {
+  const shelfDef = withLeadTime(
+    partDefinition("Open-shelf cabinet", {
+      typeName: "Two-bay oak",
+      category: "generic",
+      typeParams: [
+        { name: "manufacturer", label: "Manufacturer", kind: "text" },
+        { name: "model_number", label: "Model", kind: "text" },
+      ],
+      typeValues: { manufacturer: "Example Millwork Co.", model_number: "MW-120" },
+      instanceParams: [],
+      connectors: [],
+      geometry: [{ kind: "box", center: [0, 0, 450], size: [350, 1200, 900] }],
+      symbol: [{ kind: "rect", center: [0, 0], size: [350, 1200] }],
+      tagFields: ["mark"],
+      source: { kind: "builtin", libraryVersion: "test" },
+    }),
+    { weeks: 12, source: "Millwork quote Q-310" },
+  );
+  const plainGenericDef = withLeadTime(
+    partDefinition("Utility box", {
+      typeName: "Standard",
+      category: "generic",
+      typeParams: [{ name: "manufacturer", label: "Manufacturer", kind: "text" }],
+      typeValues: { manufacturer: "Box Corp." },
+      instanceParams: [],
+      connectors: [],
+      geometry: [{ kind: "box", center: [0, 0, 200], size: [400, 400, 400] }],
+      symbol: [{ kind: "rect", center: [0, 0], size: [400, 400] }],
+      tagFields: ["mark"],
+      source: { kind: "builtin", libraryVersion: "test" },
+    }),
+    { weeks: 14, source: "Box quote B-1" },
+  );
+  const typedFfePartDef = partDefinition("Lounge sofa", {
+    typeName: "Three-seat",
+    category: "generic",
+    typeParams: [
+      { name: "ffe_tag", label: "FF&E tag", kind: "text" },
+      { name: "ffe_finish", label: "Finish", kind: "text" },
+      { name: "ffe_fabric", label: "Fabric", kind: "text" },
+      { name: "manufacturer", label: "Manufacturer", kind: "text" },
+      { name: "model_number", label: "Model", kind: "text" },
+    ],
+    typeValues: { ffe_tag: "SF-1", ffe_finish: "Walnut legs", ffe_fabric: "Oatmeal linen", manufacturer: "Example Soft Seating", model_number: "LS-300" },
+    instanceParams: [],
+    connectors: [],
+    geometry: [{ kind: "box", center: [0, 0, 400], size: [900, 2200, 800] }],
+    symbol: [{ kind: "rect", center: [0, 0], size: [900, 2200] }],
+    tagFields: ["mark"],
+    source: { kind: "builtin", libraryVersion: "test" },
+  });
+
+  it("includes placed FF&E library parts alongside native furniture, excludes plain generic and planned parts, and avoids silent duplicates", () => {
+    const m = model(
+      { type: "save_part_types", label: "FF&E parts", types: [{ typeId: "pt-shelf", definition: shelfDef }, { typeId: "pt-box", definition: plainGenericDef }, { typeId: "pt-sofa", definition: typedFfePartDef }] },
+      { type: "place_part", partId: "p-shelf-1", typeId: "pt-shelf", levelId: "G", position: { x: 1500, y: 2000 }, mark: "SH-1" },
+      { type: "set_element_values", elementIds: ["p-shelf-1"], values: values({ tag: "SH-1", finish: "White oak", vendorWidthMm: 1220, vendorDepthMm: 360, vendorHeightMm: 910 }) },
+      // Second placed part inheriting FF&E metadata straight from its part_type.
+      { type: "place_part", partId: "p-sofa-1", typeId: "pt-sofa", levelId: "G", position: { x: 6500, y: 2500 }, mark: "SF-1" },
+      // Plain generic part with manufacturer + lead time only (NOT FF&E) must stay excluded.
+      { type: "place_part", partId: "p-box-1", typeId: "pt-box", levelId: "G", position: { x: 2500, y: 2000 }, mark: "BX-1" },
+      // Planned (unplaced) FF&E part must stay excluded until placed.
+      { type: "plan_part", partId: "p-sofa-planned", typeId: "pt-sofa", levelHint: "G", mark: "SF-2" },
+    );
+    const s = read(m, { longLeadOverWeeks: 8 });
+    expect(s.quantity).toBe(8);
+    const shelf = s.rows.find((r) => r.tag === "SH-1");
+    expect(shelf).toMatchObject({
+      sourceKind: "library_part",
+      typeId: "pt-shelf",
+      name: "Open-shelf cabinet: Two-bay oak",
+      vendor: "Example Millwork Co.",
+      itemCode: "MW-120",
+      finish: "White oak",
+      vendorSizeMm: { width: 1220, depth: 360, height: 910 },
+      modelledSizeMm: { width: 1200, depth: 350, height: 900 },
+      quantity: 1,
+      ids: ["p-shelf-1"],
+      procurement: { leadTimeWeeks: 12, source: "Millwork quote Q-310", longLead: true },
+    });
+    expect(shelf?.rooms.map((r) => [r.number, r.quantity])).toEqual([["201", 1]]);
+    const sofa = s.rows.find((r) => r.tag === "SF-1");
+    expect(sofa).toMatchObject({
+      sourceKind: "library_part",
+      name: "Lounge sofa: Three-seat",
+      vendor: "Example Soft Seating",
+      itemCode: "LS-300",
+      finish: "Walnut legs",
+      fabric: "Oatmeal linen",
+      ids: ["p-sofa-1"],
+      procurement: { leadTimeWeeks: null, longLead: false },
+    });
+    expect(s.rows.some((r) => r.ids.includes("p-box-1" as never))).toBe(false);
+    expect(s.rows.some((r) => r.ids.includes("p-sofa-planned" as never))).toBe(false);
+    expect(s.rows.find((r) => r.tag === "CH-1")?.sourceKind).toBe("furniture");
+
+    // Live v2 schedule agrees 100% with ffeSchedule on element ids, values and LONG LEAD flag.
+    const def = ffeScheduleDefinition({ longLeadOverWeeks: 8 });
+    const grid = openScheduleWithFallback(m, def, { viewId: "v", revision: m.revision }).rows();
+    expect(grid.rowElementIds?.flat().sort()).toEqual(["c1", "c2", "c3", "c4", "d1", "p-shelf-1", "p-sofa-1", "t1"]);
+    const flags = grid.values.get("long_lead");
+    expect(flags?.type === "text" && [...flags.values].filter((v) => v === "LONG LEAD")).toHaveLength(1);
+  });
+
+  it("keeps native furniture and a placed library part with the same tag and name separate and flags sharedTags", () => {
+    const dupChair = partDefinition("Task chair", {
+      typeName: "Standard",
+      category: "generic",
+      typeParams: [{ name: "ffe_tag", label: "FF&E tag", kind: "text" }],
+      typeValues: { ffe_tag: "CH-1" },
+      instanceParams: [],
+      connectors: [],
+      geometry: [{ kind: "box", center: [0, 0, 500], size: [600, 600, 1000] }],
+      symbol: [{ kind: "rect", center: [0, 0], size: [600, 600] }],
+      tagFields: ["mark"],
+      source: { kind: "builtin", libraryVersion: "test" },
+    });
+    const m = model(
+      { type: "save_part_types", label: "Chair part", types: [{ typeId: "pt-chair", definition: dupChair }] },
+      { type: "place_part", partId: "p-ch-1", typeId: "pt-chair", levelId: "G", position: { x: 1500, y: 1500 }, mark: "CH-1" },
+    );
+    const s = read(m);
+    const chRows = s.rows.filter((r) => r.tag === "CH-1");
+    expect(chRows.map((r) => [r.sourceKind, r.ids])).toEqual([
+      ["furniture", ["c1", "c2", "c3", "c4"]],
+      ["library_part", ["p-ch-1"]],
+    ]);
+    expect(s.sharedTags).toEqual([{ tag: "CH-1", items: 2 }]);
+    const grid = openScheduleWithFallback(m, ffeScheduleDefinition({ roomIds: ["R201"] }), { viewId: "v", revision: m.revision }).rows();
+    expect(grid.rowElementIds?.map((ids) => [...ids].sort().join(",")).sort()).toEqual(["c1,c2", "d1", "p-ch-1"]);
+  });
+});
+
+describe("ffeFinishLegend and live finish legend calc block", () => {
+  const legendOf = (m: ModelState, roomIds?: readonly string[]): FfeFinishLegend => {
+    const out = ffeFinishLegend(m, roomIds ? { roomIds } : {});
+    if ("refused" in out) throw new Error(out.refused);
+    return out;
+  };
+
+  it("aggregates unique finishes across native furniture and placed library parts, flagging missing finishes and case mismatches", () => {
+    const shelfDef = partDefinition("Open-shelf cabinet", {
+      typeName: "Standard",
+      category: "generic",
+      typeParams: [],
+      typeValues: {},
+      instanceParams: [],
+      connectors: [],
+      geometry: [{ kind: "box", center: [0, 0, 450], size: [350, 1200, 900] }],
+      symbol: [{ kind: "rect", center: [0, 0], size: [350, 1200] }],
+      tagFields: ["mark"],
+      source: { kind: "builtin", libraryVersion: "test" },
+    });
+    const m = model(
+      { type: "save_part_types", label: "Shelf", types: [{ typeId: "pt-shelf", definition: shelfDef }] },
+      { type: "place_part", partId: "p-shelf", typeId: "pt-shelf", levelId: "G", position: { x: 1500, y: 2000 }, mark: "SH-1" },
+      // Different casing ("white oak" vs table's "White oak") should group and warn.
+      { type: "set_element_values", elementIds: ["p-shelf"], values: values({ tag: "SH-1", vendor: "Example Millwork Co.", itemCode: "MW-120", finish: "white oak" }) },
+    );
+    const legend = legendOf(m);
+    expect(legend.totalQuantity).toBe(7);
+    expect(legend.finishedQuantity).toBe(6);
+    expect(legend.missingFinishQuantity).toBe(1);
+    expect(legend.missingFinishItems).toEqual([{ tag: null, name: "Desk", quantity: 1, ids: ["d1"] }]);
+    expect(legend.entries.map((e) => [e.finish, e.tags, e.vendors, e.itemCodes, e.quantity])).toEqual([
+      ["Graphite mesh", ["CH-1"], ["Example Seating Co."], ["TC-200"], 4],
+      ["White oak", ["SH-1", "TB-1"], ["Example Millwork Co.", "Example Tables Ltd."], ["MW-120"], 2],
+    ]);
+    expect(legend.warnings.map((w) => w.kind)).toEqual(["missing_finish", "finish_case_differs"]);
+
+    const block = FFE_FINISH_LEGEND_SHEET.build(m, { options: { roomIds: "R201,R202" } });
+    if ("refused" in block) throw new Error(block.refused);
+    expect(block.template).toBe(FFE_FINISH_LEGEND_SHEET_ID);
+    expect(block.sections?.map((s) => s.title)).toEqual(["Finishes", "Warnings"]);
+    expect(block.sections?.[0]?.rows.map((r) => r[0])).toEqual(["Graphite mesh", "White oak"]);
+    expect(FFE_FINISH_LEGEND_SHEET.build(m, { options: { bogus: "x" } })).toEqual({ refused: expect.stringMatching(/not an option/) });
   });
 });

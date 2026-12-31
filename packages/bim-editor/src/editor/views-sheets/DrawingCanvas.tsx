@@ -151,7 +151,7 @@ type Drag =
    */
   | { readonly kind: 'items-move'; readonly snapBox: Rect | null; readonly ids: readonly string[]; readonly from: Vec2; readonly to: Vec2; readonly started: boolean; readonly collapseTo: string | null }
   /** A grip on a selected dimension, tag or note leader. */
-  | { readonly kind: 'grip'; readonly id: string; readonly grip: Grip; readonly to: Vec2 }
+  | { readonly kind: 'grip'; readonly id: string; readonly grip: Grip; readonly from: Vec2; readonly to: Vec2 }
   /** A corner of a region or callout boundary being sketched (Edit Boundary), paper mm. */
   | { readonly kind: 'boundary-vertex'; readonly index: number; readonly to: Vec2 }
   /** A whole edge of a boundary being slid in or out (Edit Boundary), paper mm. */
@@ -1922,6 +1922,21 @@ export function DrawingCanvas({ target, drawingAliases, onTagAll, model, shapes,
         } else if (drag.grip.kind === 'callout-head') {
           setActiveSnap(null)
           setDrag({ ...drag, to: at })
+        } else if (drag.grip.kind === 'detail-end' && sheet?.kind === 'sheet' && !active) {
+          const point = draftInput.constrain(at, null)
+          // Object snaps take priority. A square alignment only locks its own axis.
+          const guide = point.snapKind === 'perpendicular' ? point.guideLine : null
+          if (point.snapKind && !guide) {
+            setDrag({ ...drag, to: point.at })
+            break
+          }
+          const coordinate = (axis: 'x' | 'y') => {
+            // The press may be off-centre. Keep a stationary axis fixed even when bypassing guides.
+            if (at[axis] === drag.from[axis]) return drag.grip.at[axis]
+            if (!grid || e.altKey || point.at[axis] !== at[axis] || guide?.[0][axis] === point.at[axis]) return point.at[axis]
+            return at[axis] + (snapSheetAxis(grid, axis, [at[axis]], 0, snapReach) ?? 0)
+          }
+          setDrag({ ...drag, to: { x: coordinate('x'), y: coordinate('y') } })
         } else {
           setDrag({ ...drag, to: drag.grip.kind === 'dim-point' || retargeting ? (nearestSnap(snaps, at, snapReach)?.at ?? at) : drag.grip.kind === 'dim-offset' || drag.grip.kind === 'dim-text' ? at : draftInput.constrain(at, null).at })
         }
@@ -3695,7 +3710,7 @@ export function DrawingCanvas({ target, drawingAliases, onTagAll, model, shapes,
                         toast.error(blockedReason)
                         return
                       }
-                      startDrag(e, { kind: 'grip', id: selectedItem.id, grip: g, to: g.at })
+                      startDrag(e, { kind: 'grip', id: selectedItem.id, grip: g, from: paperOf(e) ?? g.at, to: g.at })
                     }
                     if (g.kind === 'callout-edge' || g.kind === 'callout-poly-edge') {
                       const w = g.axis === 'y' ? r * 3.0 : r * 1.4

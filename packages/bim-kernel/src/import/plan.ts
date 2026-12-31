@@ -1005,7 +1005,7 @@ export function planInScope(given: ImportSource, opts: PlanImportOptions, asDraw
   const recessed = records.flatMap((r) => (r.kind === "wall" && r.cuts ? [r.cuts.length] : []));
   if (recessed.length > 0) {
     const n = recessed.reduce((sum, c) => sum + c, 0);
-    note(`${n === 1 ? "1 opening that stops" : `${n} openings that stop`} part way through a wall came in as ${n === 1 ? "a recess" : `recesses, in ${plural(recessed.length, "walls")}`}`);
+    note(`${n === 1 ? "1 cut that stops" : `${n} cuts that stop`} part way through a wall came in as ${n === 1 ? "a recess" : `recesses, in ${plural(recessed.length, "walls")}`}`);
   }
 
   // Groups, after every product: each asks for its class and that class's rule as a product does.
