@@ -113,6 +113,13 @@ export type {
   CivilStandardNarrativeSummary,
   CivilStandardNarrativesFilter,
 } from "./kit-civil-library";
+export type {
+  CivilSheetPileSection,
+  CivilSheetPileWallBlock,
+  CivilSheetPileWallBlockSpec,
+  CivilSheetPileWallSpec,
+  CivilSheetPileWallType,
+} from "./kit-sheet-pile";
 export type { PlaceWoodTrussesSpec, SteelTrussSpec, WoodTrussBearingSpec, WoodTrussChordSpec, WoodTrussDesignLoads, WoodTrussInfo, WoodTrussLumber, WoodTrussMemberInfo, WoodTrussPlateSpec, WoodTrussPoint, WoodTrussRecord, WoodTrussSpec, WoodTrussWebSpec } from "./kit-wood-truss";
 export type {
   CompareScanProgressElement,
@@ -225,6 +232,32 @@ export type {
   ProposedLegendSection,
   ProposedScheduleHeading,
   ProposedScheduleSection,
+  PlanAdjacentLevelAlignment,
+  PlanControl,
+  PlanCrop,
+  PlanDoorEvidence,
+  PlanFrame,
+  PlanGridResidual,
+  PlanLevelCounts,
+  PlanOpeningConfidence,
+  PlanRead,
+  PlanReadDoor,
+  PlanReadNote,
+  PlanReadPoint,
+  PlanReadWall,
+  PlanReadWindow,
+  PlanSetEntrySpec,
+  PlanSetLevelRead,
+  PlanSetRead,
+  PlanSetSpec,
+  PlanSetSummary,
+  PlanVerticalAlignmentReport,
+  PlanWallConfidence,
+  PlanWallStackComparison,
+  PlanWallStackStatus,
+  PlanWindowEvidence,
+  RegisteredLevelPlan,
+  RegisteredPlan,
 } from "@permitzip/bim-kernel";
 export type {
   ApplyStarterRuleTableResult,
@@ -283,6 +316,8 @@ export type { CompareRegistersSpec, RegisterCell, RegisterComparison, RegisterDi
 export type { SubmittalBillLine, SubmittalCoverDisagreement, SubmittalCoverLine, SubmittalLineNeed, SubmittalLineRating, SubmittalLineRatingResult, SubmittalLineReview, SubmittalLineReviewInput, SubmittalLineReviewRow, SubmittalSelectionNotInBill } from "@permitzip/bim-kernel";
 export type { SubmittalChangeEffect, SubmittalCoverage, SubmittalCoverageEntry, SubmittalCoverageNaming, SubmittalCoverageOptions, SubmittalCoverageRef, SubmittalCoverageScheduleOptions, SubmittalCoverageScope, SubmittalDocumentDates, SubmittalDocumentDelta, SubmittalDocumentReading, SubmittalDocumentStatus, SubmittalDocumentValidityTransition, SubmittalDroppedItem, SubmittalIdenticalPageGroup, SubmittalLineChange, SubmittalLineDelta, SubmittalLineFieldChange, SubmittalLineStanding, SubmittalNotInDesign, SubmittalNotReviewed, SubmittalPageChange, SubmittalPageComparison, SubmittalPageDelta, SubmittalPageIndex, SubmittalPageLocation, SubmittalPagePin, SubmittalPageRole, SubmittalPinnedPage, SubmittalResubmittalToCheck, SubmittalRevisionCompareInput, SubmittalRevisionComparison, SubmittalRevisionIdenticalPageGroup, SubmittalRevisionPageLocation, SubmittalRevisionSide } from "@permitzip/bim-kernel";
 export type { SubmittalCoverageInput, SubmittalCoverageScheduleInput } from "./kit-documents";
+export type { BasisOfDesignItem, BrandNeutralBasisOfDesign, BrandNeutralRequirement, BrandNeutralSpecDraft, BrandNeutralSpecDraftInput, SpecClassification, SpecConnectionProfile, SpecDraftGap, SpecExpectedField, SpecExplicitRequirement, SpecRequirementCategory, SpecRequirementDirection, SpecRequirementSource, SpecTolerance, StrippedProprietaryField } from "@permitzip/bim-kernel";
+export type { ProposedConnectionInput, ProposedQuantityValue, ProposedScalarOrQuantity, ProposedSubstituteInput, SubstitutionCheckInput, SubstitutionCheckResult, SubstitutionDivergenceDraft, SubstitutionDivergenceException, SubstitutionEvaluationItem, SubstitutionItemStatus, SubstitutionOverallStatus } from "@permitzip/bim-kernel";
 export * from "./landed";
 export { BUILDING_CODE_RULE_IDS, evaluateBuildingCode, type BuildingCodeReport, type BuildingCodeRuleState, type BuildingCodeSpec } from "./kit-building-code";
 export { buildFallHazardSheet, readFallHazards, type FallHazardSheetItem, type FallHazardSheetSpec, type FallHazardSheetsResult, type FallHazardsSpec } from "./kit-fall-hazards";
@@ -295,6 +330,22 @@ export type { FabricDuctBodySpec, FabricDuctOutletsResult, FabricDuctOutletsSpec
 export type { DwellingVentilationAdjustment, DwellingVentilationSpec } from "./kit-dwelling-ventilation";
 export type { DryerElbowConstruction, DryerExhaustSpec } from "./kit-dryer-exhaust";
 export type { CondensationRiskBlock, CondensationRiskBlockSpec, CondensationRiskLayerSpec, CondensationRiskSpec } from "./kit-condensation-risk";
+export type {
+  PlateHeatExchangerApplication,
+  PlateHeatExchangerBlock,
+  PlateHeatExchangerBlockSpec,
+  PlateHeatExchangerFluid,
+  PlateHeatExchangerSpec,
+} from "./kit-plate-heat-exchanger";
+export type {
+  DataCenterContainmentType,
+  DataCenterCoolingBlock,
+  DataCenterCoolingBlockSpec,
+  DataCenterCoolingSpec,
+  DataCenterCoolingSystemType,
+  DataCenterRedundancyMode,
+  DataCenterThermalClass,
+} from "./kit-data-center-cooling";
 export type { ClearDuctSize, DuctAcousticsResult, DuctAcousticsSpec, OctaveBandHz, OctaveBandLevels, OctaveBandValues, RoomCrosstalkResult, RoomCrosstalkSpec, SoundAbsorption, SoundIssue, SoundPathPiece, SoundPathResult, SoundRoomSpec, SoundSurfaceSpec } from "./kit-duct-acoustics";
 export type { AirCleanerRemoval, AirCleanerSpec, AreaEmissionUnit, ConcentrationUnit, ContaminantEmission, EmissionUnit, IaqAirResult, IaqOutcome, IaqTable, IndoorAirQualityReport, IndoorAirQualitySpec, IndoorContaminantSpec, KnownContaminantId } from "./kit-indoor-air-quality";
 export type { ScheduledFlowSource, UnitFlowLoadPoint, UnitFlowRow, UnitFlowTerminal, UnitFlowsOptions, UnitFlowsReport } from "./kit-unit-flow";
@@ -372,9 +423,9 @@ export type { BillBasis, BillLeadTime, BillOfMaterials, BillOfMaterialsProblem, 
 export type { CarbonDeclaredUnit, CarbonFactor, CarbonFactorSourceDef, CarbonModule, DesignMetrics, DesignMetricsCarbon, DesignMetricsCarbonMaterialLine, DesignMetricsCarbonUncovered, DesignMetricsChange, DesignMetricsCost, DesignMetricsCostInput, DesignMetricsCostUseLine, DesignMetricsEnergy, DesignMetricsEnergyValue, DesignMetricsLevelLine, DesignMetricsListed, DesignMetricsRates, DesignMetricsRead, DesignMetricsReadOptions, DesignMetricsUnpriced, DesignMetricsUseLine } from "./kit-design-metrics";
 export type { RecordSetCheck, RecordSetCheckInput, RecordSetManifest, RecordSetPlan, RecordSetPlanOptions, RecordSetVerifyInput } from "./kit-record-set";
 export type { AssetCopyRole, AssetDiffField, AssetRegisterChangedAsset, AssetRegisterComparison, AssetRegisterDiffCounts, AssetRegisterDiffTruncation, AssetRegisterExpectedRoles, AssetRegisterFieldDiff, AssetRegisterGapDelta, AssetRegisterGapFieldDelta, AssetRegisterRekeyedAsset, AssetRegisterSideProvenance, CompareAssetRegistersOptions, CompareAssetRegistersSpec } from "./kit-asset-register-diff";
-export type { AssetBasis, AssetCareInput, AssetHandoverCell, AssetHandoverSheet, AssetHandoverWorkbook, AssetProcurementUrgency, AssetRegister, AssetRegisterField, AssetRegisterProblem, AssetRegisterProcurementOptions, AssetRegisterProcurementSummary, AssetRegisterReadOptions, AssetRegisterRow, AssetRegisterRowProcurement, AssetFeedStep, AssetSpace, AssetSystem, AssetValue, MaintenanceTask } from "./kit-asset-register";
+export type { AssetBasis, AssetCareInput, AssetCommissioningStatus, AssetCommissioningSummary, AssetHandoverCell, AssetHandoverSheet, AssetHandoverWorkbook, AssetProcurementUrgency, AssetRegister, AssetRegisterField, AssetRegisterProblem, AssetRegisterProcurementOptions, AssetRegisterProcurementSummary, AssetRegisterReadOptions, AssetRegisterRow, AssetRegisterRowProcurement, AssetFeedStep, AssetSpace, AssetSystem, AssetValue, MaintenanceTask } from "./kit-asset-register";
 export type { Checklist, ChecklistElement, ChecklistFilter, ChecklistLevelRollup, ChecklistLevelStageRollup, ChecklistProblem, ChecklistRollup, ChecklistRollupBlock, ChecklistRollupBlockSpec, ChecklistRollupCounts, ChecklistRollupOptions, ChecklistRow, ChecklistScheduleInput, ChecklistStageRollup, ChecklistTemplate, ShownOnSheet } from "./kit-checklists";
-export type { CommissioningApplies, CommissioningChecklist, CommissioningChecklistBlock, CommissioningChecklistBlockSpec, CommissioningChecklistProblem, CommissioningChecklistReadOptions, CommissioningChecklistRow, CommissioningCondition, CommissioningSkippedStep, CommissioningStep, CommissioningTarget, CommissioningTargetStatus, CommissioningTargetValue, CommissioningTemplate } from "./kit-commissioning";
+export type { CommissioningApplies, CommissioningChecklist, CommissioningChecklistBlock, CommissioningChecklistBlockSpec, CommissioningChecklistProblem, CommissioningChecklistReadOptions, CommissioningChecklistRow, CommissioningCondition, CommissioningResultInput, CommissioningResultStatus, CommissioningRowResult, CommissioningSkippedStep, CommissioningStep, CommissioningSummaryBlock, CommissioningSummaryBlockSpec, CommissioningSummaryReadOptions, CommissioningSystemGroup, CommissioningSystemSummary, CommissioningTarget, CommissioningTargetStatus, CommissioningTargetValue, CommissioningTemplate, CommissioningTolerance } from "./kit-commissioning";
 export type { CreateSafetyZoneSpec, CreatedSafetyZone, MarkSafetyZoneSpec, SafetyZone, SafetyZoneCircleSpec, SafetyZoneFallHazardsSpec, SafetyZonePeriod, SafetyZoneSeries, SafetyZoneSeriesSpec, SafetyZoneSet, SafetyZonesSpec } from "./kit-site-zones";
 export { INSTALL_STATUS_HATCHES } from "./kit-install-status";
 export type { InstallFilterClass, InstallFilterGroup, InstallProgress, InstallProgressProblem, InstallStatusFilter, InstallStatusHatchSpec, InstallStatusViewMode, InstallQuantity, InstallStatus, InstallStatusRead, InstallStatusRow, ProgressBlock, ScheduleProgressOptions, SetInstallStatusSpec, StageInstallProgress, ViewInstallStatusFilter } from "./kit-install-status";
@@ -472,6 +523,15 @@ export * from "./kit-automation";
 export * from "./kit-thermal";
 export * from "./kit-use";
 export * from "./kit-civil";
+export type {
+  CivilBioretentionBasinBlockResult,
+  CivilBioretentionBasinBlockSpec,
+  CivilBioretentionBasinCheckResult,
+  CivilBioretentionBasinResult,
+  CivilBioretentionBasinSpec,
+  CivilBioretentionFacilityMode,
+  CivilBioretentionStatus,
+} from "./kit-bioretention-basin";
 export type { CivilPlantList, CivilPlantListSpec } from "./civil-plant-list";
 export type {
   CivilCoverageControl,
@@ -597,6 +657,16 @@ export type {
   NdsTimberColumnResult,
   NdsTimberColumnStatus,
 } from "./kit-nds-timber-column";
+export type {
+  RcBeamTorsionBlockResult,
+  RcBeamTorsionBlockSpec,
+  RcBeamTorsionCheckResult,
+  RcBeamTorsionResult,
+  RcBeamTorsionSectionType,
+  RcBeamTorsionSpec,
+  RcBeamTorsionStatus,
+  RcBeamTorsionType,
+} from "./kit-rc-beam-torsion";
 
 // Every ctx-first namespace function says so when a script leaves ctx out (kit-ctx.ts).
 guardKitNamespaces();

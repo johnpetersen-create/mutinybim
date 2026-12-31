@@ -1,19 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { Command, ModelState } from "@permitzip/bim-kernel";
-import { schematicProForma, type ProFormaInput, type ProFormaReport } from "@permitzip/bim-pack-development";
+import { developmentCashFlow, schematicProForma, type CashFlowReport, type ProFormaInput, type ProFormaReport } from "@permitzip/bim-pack-development";
+import { formatMoney, money } from "@permitzip/bim-units";
 
 /**
  * G-908: a schematic development pro forma worked from a massing in the model.
  * Two buildings in two construction stages, clear of the campus in their own
  * hidden group: a residential wrap round a two-deck garage (stage 1) and a
- * residential liner beside a one-deck garage (stage 2). The sheet's figures are
+ * residential liner beside a one-deck garage (stage 2). A third building was
+ * there before the job, so its floor earns rent and adds no hard cost. The sheet's figures are
  * `schematicProForma` (the script kit's `cost.proForma`) over those floors, with
  * PLACEHOLDER assumptions that live here, never in the model: the floors carry
- * only their use, building and stall count.
+ * only their use, building and stall count. One line gives what the existing
+ * building earns while the others are built (`cost.cashFlow`).
  */
 const FT = 304.8;
 export const PRO_FORMA_GROUP = "group-g908-pro-forma";
 export const PRO_FORMA_STAGES = ["stage-g908-phase-1", "stage-g908-phase-2"] as const;
+/** The pro forma's column for the building already there, which no construction stage builds. */
+export const PRO_FORMA_EXISTING = "unstaged";
 const VIEW = "view-g908-pro-forma-massing";
 const SHEET = "sheet-g908-pro-forma";
 
@@ -29,7 +34,8 @@ interface Floor {
   readonly use: "residential" | "parking_garage";
   readonly building: string;
   readonly stalls?: number;
-  readonly stage: (typeof PRO_FORMA_STAGES)[number];
+  /** Absent: there before the job, in the Existing phase. */
+  readonly stage?: (typeof PRO_FORMA_STAGES)[number];
 }
 
 const CORE = rect(30, 30, 150, 90);
@@ -43,12 +49,14 @@ const FLOORS: readonly Floor[] = [
   { id: "g908-liner-garage-L1", level: "L1", outline: rect(200, 0, 290, 60), use: "parking_garage", building: "Building 2 (liner)", stage: PRO_FORMA_STAGES[1] },
   { id: "g908-liner-res-L1", level: "L1", outline: rect(200, 60, 290, 90), use: "residential", building: "Building 2 (liner)", stage: PRO_FORMA_STAGES[1] },
   { id: "g908-liner-res-L2", level: "L2", outline: rect(200, 60, 290, 90), use: "residential", building: "Building 2 (liner)", stage: PRO_FORMA_STAGES[1] },
+  // Building 3: a 90 x 25 ft row of apartments that stays.
+  { id: "g908-existing-res-L1", level: "L1", outline: rect(200, 100, 290, 125), use: "residential", building: "Building 3 (existing)" },
 ];
 
 /** The massing: floors with a use, a building and (where modelled) a stall count. No money. */
 export function showcaseProFormaMassing(): readonly Command[] {
   return [
-    { type: "create_group", groupId: PRO_FORMA_GROUP, name: "G-908 Pro forma massing", description: "A schematic two-building massing the G-908 pro forma reads, shown only on G-908.", defaultVisibility: "hide" },
+    { type: "create_group", groupId: PRO_FORMA_GROUP, name: "G-908 Pro forma massing", description: "A schematic massing, two new buildings and one existing, the G-908 pro forma reads, shown only on G-908.", defaultVisibility: "hide" },
     { type: "add_construction_stage", stageId: PRO_FORMA_STAGES[0], name: "PF-1 Wrap and garage" },
     { type: "add_construction_stage", stageId: PRO_FORMA_STAGES[1], name: "PF-2 Liner and garage" },
     ...FLOORS.map((f): Command => ({
@@ -59,6 +67,7 @@ export function showcaseProFormaMassing(): readonly Command[] {
     })),
     { type: "assign_elements_to_group", groupId: PRO_FORMA_GROUP, ids: FLOORS.map((f) => f.id) },
     ...PRO_FORMA_STAGES.map((stageId): Command => ({ type: "set_construction_stage", elementIds: FLOORS.filter((f) => f.stage === stageId).map((f) => f.id), stageId })),
+    { type: "set_element_phases", ids: FLOORS.filter((f) => !f.stage).map((f) => f.id), phaseCreated: "phase-existing" },
     {
       type: "create_view", viewId: VIEW, name: "Pro forma massing, Level 1", viewType: "floor_plan",
       crop: { min: placed(-10, -10), max: placed(300, 130) },
@@ -86,7 +95,7 @@ export const SHOWCASE_PRO_FORMA_ASSUMPTIONS: ProFormaInput = {
       hardCost: { amount: usd(185), per: "ft2" },
       rent: { amount: usd(2_600), per: "unit", period: "month" },
       // No units drawn yet: the counts come from here.
-      units: { [PRO_FORMA_STAGES[0]]: 32, [PRO_FORMA_STAGES[1]]: 6 },
+      units: { [PRO_FORMA_STAGES[0]]: 32, [PRO_FORMA_STAGES[1]]: 6, [PRO_FORMA_EXISTING]: 2 },
     },
     parking_garage: {
       label: "Structured parking",
@@ -103,6 +112,18 @@ export function showcaseProForma(model: ModelState): ProFormaReport {
   return schematicProForma(model, SHOWCASE_PRO_FORMA_ASSUMPTIONS);
 }
 
+/** The same assumptions by month: stage 1 is built in 2027 and stage 2 in 2028. PLACEHOLDER dates, kept here too. */
+export function showcaseCashFlow(model: ModelState): CashFlowReport {
+  const { columns: _columns, ...assumptions } = SHOWCASE_PRO_FORMA_ASSUMPTIONS;
+  return developmentCashFlow(model, {
+    ...assumptions,
+    timing: {
+      landMonth: "2027-01", leaseUpMonths: 6, holdMonthsAfterBuild: 18, sellingCostShare: 0.02,
+      stageDates: { [PRO_FORMA_STAGES[0]]: { start: "2027-01-01", finish: "2027-12-31" }, [PRO_FORMA_STAGES[1]]: { start: "2028-01-01", finish: "2028-12-31" } },
+    },
+  });
+}
+
 /** The sheet: the massing plan and the pro forma worked from it. */
 export function showcaseProFormaSheet(model: ModelState): readonly Command[] {
   const r = showcaseProForma(model);
@@ -111,6 +132,9 @@ export function showcaseProFormaSheet(model: ModelState): readonly Command[] {
   const counts = r.sources.filter((s) => s.quantity === "units" || s.quantity === "stalls");
   const pct = (x: number) => `${(x * 100).toFixed(1)}%`;
   const a = r.assumptions;
+  const cash = showcaseCashFlow(model);
+  const building = cash.months.filter((m) => cash.buildEndMonth !== null && m.month <= cash.buildEndMonth);
+  const keptIncome = money(building.reduce((sum, m) => sum + m.operatingIncome.minor, 0), cash.currency);
   return [
     { type: "create_sheet", sheetId: SHEET, number: "G-908", name: "SCHEMATIC DEVELOPMENT PRO FORMA", discipline: "general", group: "General", sortOrder: 908 },
     { type: "place_viewport", viewportId: "vp-g908-pro-forma-massing", sheetId: SHEET, viewId: VIEW, center: { x: 385, y: 140 } },
@@ -123,7 +147,8 @@ export function showcaseProFormaSheet(model: ModelState): readonly Command[] {
         p(`Worked live from the massing at model revision ${r.basis.revision} with cost.proForma: GSF from each floor's use tag; units and stalls from the model where drawn, else the assumptions. Rents, costs, cap rate and land are the reader's own and are never saved in the model. Not for underwriting.`),
         p(`Assumptions: cap rate ${pct(a.capRate)} · vacancy ${pct(a.vacancy)} (parking 10.0%) · opex 35.0% of EGI · soft cost ${pct(a.softCostShare)} of hard · land $2.5M spread by GSF · target profit ${a.targetProfit ? `${pct(a.targetProfit.share)} on ${a.targetProfit.of}` : "none"}`),
         p(`Sources: ${counts.map((s) => `${label(s.column)} ${s.quantity} ${s.count} from ${s.source === "model" ? "the model" : "the assumptions"}`).join(" · ")}`),
-        ...r.warnings.map((w) => p(`WARNING: ${w.message}`)),
+        p(`By month (cost.cashFlow), built ${cash.buildStartMonth} to ${cash.buildEndMonth}: the existing building brings in ${formatMoney(keptIncome)} of net operating income over those ${building.length} months.`),
+        ...[...r.warnings, ...cash.warnings.filter((w) => w.code === "existing_income")].map((w) => p(`WARNING: ${w.message}`)),
       ],
     },
   ];

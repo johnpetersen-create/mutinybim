@@ -653,7 +653,7 @@ export default defineScript({
 
 ## ifc.flex
 
-A flex duct's centreline, as an IFC round trip keeps it: `points` (its start, every sample along its curve, its end; mm, z from its level), `diameterMm`, `lengthMm` along the curve, the file's `ifcGlobalId` (null: drawn here) and `joined.start` / `joined.end` (the element and port each end joins, null when open). An IFC export writes the points as the flex's `Axis` polyline beside its tube and marks it FLEXIBLESEGMENT; an import rebuilds an editable flex only when that axis stays inside the tube, starts and ends on the flex's two round connection points and both state one size, and otherwise leaves it linked with the reason. Null for a rigid run. Read-only.
+A flex duct's centreline, as an IFC round trip keeps it: `points` (its start, every sample along its curve, its end; mm, z from its level), `diameterMm`, `lengthMm` along the curve, the file's `ifcGlobalId` (null: drawn here) and `joined.start` / `joined.end` (the element and port each end joins, null when open). An IFC export writes the points as the flex's `Axis` polyline beside its tube and marks it FLEXIBLESEGMENT; an import rebuilds an editable flex only when that axis stays inside the tube, starts and ends on the flex's two round connection points and both state one size, and otherwise leaves it linked with the reason. A flexible duct another tool draws only as a closed tube, with no axis, comes in when the file calls it flexible (its predefined type, or the word flex in its type's name) and every point of the tube's wall lies on one round tube: its `points` are then that tube's bend points. Null for a rigid run. Read-only.
 
 ```ts
 flex(ctx: ScriptContext, runId: string): IfcFlexRead | null
@@ -675,6 +675,9 @@ Search phrases: flex duct from the IFC file, did the flex duct come back as flex
  * dropping 500 mm into a diffuser neck. The export writes the flex as a tube
  * marked FLEXIBLESEGMENT with its centreline beside it as an Axis polyline;
  * the import rebuilds an editable flex from that axis, joined to the duct.
+ * North of it is the same pair as another tool writes it: no axis, only a tube
+ * and a type name that says flex. The import proves that flex's centreline from
+ * the tube, and it reads back the same way.
  *
  * `ifc.flex` reads it: the file's GlobalId, its size, its length along the
  * curve, every point of its centreline and what each end joins. A rigid duct
@@ -684,6 +687,7 @@ Search phrases: flex duct from the IFC file, did the flex duct come back as flex
 import { defineScript, ifc } from "@permitzip/bim-script";
 
 const FLEX = "imp.showcase-ifc-flex.2fLeXdUcTaXiS0dQX3x8vUa";
+const TUBE_FLEX = "imp.showcase-ifc-flex.2mEsHfLeXdUcT0dQX3x8vU";
 const DUCT = "imp.showcase-ifc-flex.2fLeXrIgIdDuCt0dQX3x8vU";
 
 export default defineScript({
@@ -706,6 +710,8 @@ export default defineScript({
       globalId: flex.ifcGlobalId, diameterMm: flex.diameterMm, lengthMm: flex.lengthMm,
       points: flex.points.length, start, end, joined: flex.joined,
     });
+    const tube = ctx.model.find(TUBE_FLEX) ? ifc.flex(ctx, TUBE_FLEX) : null;
+    ctx.report("Flex drawn as a tube", tube ? { globalId: tube.ifcGlobalId, diameterMm: tube.diameterMm, lengthMm: tube.lengthMm, joined: tube.joined } : "Not in this model.");
     ctx.report("Rigid duct", ifc.flex(ctx, DUCT) === null ? "A rigid run: no curve to read." : "Unexpectedly flex.");
   },
 });
@@ -779,9 +785,10 @@ Search phrases: did the import keep the IFC class, check the storey of an import
  * Run with npm run example -- ifc-import-checks --showcase
  *
  * Checks whether objects brought in from an IFC file kept what the file
- * says of them. Showcase sheet G-934 has five: a wall in one storey, an
+ * says of them. Showcase sheet G-934 has six: a wall in one storey, an
  * IFC2X3 IfcWallStandardCase the file puts in two storeys, a floor slab,
- * a slab sunk 300 mm below Level 1, and a supply duct in one system.
+ * a slab sunk 300 mm below Level 1, a supply duct in one system, and a pipe in
+ * "Domestic Hot Water Return", which comes in as a hot water return.
  *
  * `ifc.importChecks(ctx, id, file)` compares what you say the file states
  * (its IFC entity, the storey of one explicit containment, the one system
@@ -797,6 +804,8 @@ import { defineScript, ifc } from "@permitzip/bim-script";
 
 const STOREY = "0cHeCkStOrEyL1dQX3x8v1";
 const SYSTEM_GUID = "0cHeCkSuPpLyAiRdQX3x81";
+const RETURN_GUID = "0cHeCkHoTrEtUrNdQX3x82";
+const RETURN_ID = "imp.showcase-ifc-checks.0cHeCkHoTrEtUrNdQX3x82";
 // What the file says of each object, as its import report reads it. W-CHK-2 is in two storeys, so no storey is stated.
 const FILE = [
   { id: "imp.showcase-ifc-checks.0cHeCkWaLlOnE0dQX3x8v1", file: { entity: "IfcWall", storeyId: STOREY } },
@@ -804,6 +813,7 @@ const FILE = [
   { id: "imp.showcase-ifc-checks.0cHeCkFlOoRsLaB0dQX3x3", file: { entity: "IfcSlab", storeyId: STOREY, slabBottomMm: -200, slabThicknessMm: 200 } },
   { id: "imp.showcase-ifc-checks.0cHeCkSuNkEnSlAb0dQX34", file: { entity: "IfcSlab", storeyId: STOREY, slabBottomMm: -500, slabThicknessMm: 200 } },
   { id: "imp.showcase-ifc-checks.0cHeCkDuCtSuPpLy0dQX35", file: { entity: "IfcDuctSegment", storeyId: STOREY, systemId: SYSTEM_GUID } },
+  { id: "imp.showcase-ifc-checks.0cHeCkPiPeReTuRn0dQX36", file: { entity: "IfcPipeSegment", storeyId: STOREY, systemId: RETURN_GUID } },
 ];
 
 export default defineScript({
@@ -813,6 +823,7 @@ export default defineScript({
       "imp.showcase-ifc-checks.0cHeCkWaLlOnE0dQX3x8v1", "imp.showcase-ifc-checks.0cHeCkWaLlTwIcE0dQX3x2",
       "imp.showcase-ifc-checks.0cHeCkFlOoRsLaB0dQX3x3", "imp.showcase-ifc-checks.0cHeCkSuNkEnSlAb0dQX34",
       "imp.showcase-ifc-checks.0cHeCkDuCtSuPpLy0dQX35", "imp.showcase-ifc-checks.0cHeCkSuPpLyAiRdQX3x81",
+      "imp.showcase-ifc-checks.0cHeCkPiPeReTuRn0dQX36", "imp.showcase-ifc-checks.0cHeCkHoTrEtUrNdQX3x82",
     ],
     levels: true,
   },
@@ -834,6 +845,9 @@ export default defineScript({
     ctx.report("Not kept as the file says", results.flatMap((r) => r.checks
       .filter((c) => c.status === "changed" || c.status === "not_carried")
       .map((c) => ({ element: r.elementId, field: c.field, status: c.status, file: c.file, landed: c.landed }))));
+    // What the import made of the system's name.
+    const system = ctx.model.find(RETURN_ID);
+    if (system?.kind === "mep_system") ctx.report("What the pipe's system came in as", { name: system.name, kind: system.systemKind });
   },
 });
 ```

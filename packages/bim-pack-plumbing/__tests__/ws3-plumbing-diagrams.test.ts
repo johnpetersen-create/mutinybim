@@ -518,6 +518,11 @@ describe("WS-3.3 DWV Riser: Multi-Drain, Multi-Stack & Semantic Fixture Classifi
     expect(words).toContain("K-3C");
     expect(words).toContain("GI-1");
     expect(words).toContain("RD-1");
+    const roofLabel = (items: readonly OneLineItem[]) => itemTexts(items.filter(item => item.shape === "text" && item.role === "equipment" && item.nodeId === rd1.id));
+    expect(roofLabel(layout.items)).toEqual(["RD-1", "45 GPM"]);
+    const hidden = layoutPipingRiser(roots, LEVELS_3, { showFixtureLoads: false });
+    expect(roofLabel(hidden.items)).toEqual(["RD-1"]);
+    expect(itemTexts(hidden.items)).toContain("TO STORM");
     expect(words).toContain("TO SEWER");
     expect(words).toContain("TO STORM");
     expect(words.some((w) => w.includes("TO SEWER VIA GI-1"))).toBe(true);

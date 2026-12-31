@@ -344,8 +344,8 @@ const WHERE: ReadonlySet<string> = new Set(["start", "end", "position", "outline
 /** What a person assigns an object to. No mark of an import holds them, so only comparing them shows an edit. */
 const ASSIGNED: readonly string[] = ["groupId", "phaseCreated", "phaseDemolished", "constructionStageId"];
 
-/** The records an import makes for its objects to use: they carry no mark of it, so an edit to one can't be told. */
-const UNMARKED: ReadonlySet<string> = new Set(["service_catalog", "part_type", "ifc_set", MESH_FILE_KIND]);
+/** What an import makes for its objects to use or be in: it carries no mark of it, so only the import's record tells an edit to one. */
+const UNMARKED: ReadonlySet<string> = new Set(["service_catalog", "part_type", "mep_system", "ifc_set", MESH_FILE_KIND]);
 const unmarked = (el: BimElement): boolean => UNMARKED.has(el.kind);
 
 /** Whether `was` says everything `now` does, and maybe more. */
@@ -716,9 +716,29 @@ function ontoBase(input: IfcBaseExportInput, drawnAs: string, then?: ImportThen,
   const assigned = (el: Fields, changed: readonly string[] = []): string => ASSIGNED.filter((key) => el[key] !== undefined || changed.includes(key)).join(", ");
   // A shared property set is compared on its own, so the objects that name it are read with the file's.
   const withSets = { ...model.elements, ...Object.fromEntries(wasMade.flatMap((el) => (String(el.kind) === "ifc_set" ? [[el.id, el] as const] : []))) };
+  /** Whether the file gives an object the same property sets. One that names a shared set the model doesn't have, or had deleted, doesn't have the same. */
+  const sameSets = (held: BimElement, made: BimElement): boolean =>
+    equal(keptSetsOf(held, withSets), keptSetsOf(made, again.elements)) && sharedKeptSetIds(held).every((id) => withSets[id] !== undefined && !gone(withSets[id]));
   /** Whether the file still gives an object the same source and property sets. */
   const sameData = (held: BimElement, made: BimElement): boolean =>
-    sameOrigin(provenance(fieldsOf(held)), provenance(fieldsOf(made)), { ifcSets: 0, ifcSetsOf: 0 }) && equal(keptSetsOf(held, withSets), keptSetsOf(made, again.elements));
+    sameOrigin(provenance(fieldsOf(held)), provenance(fieldsOf(made)), { ifcSets: 0, ifcSetsOf: 0 }) && sameSets(held, made);
+  /** The property sets an object lists, one by one in its order: a shared one as its record holds it, or null without one. */
+  const setsListed = (el: Fields, elements: Readonly<Record<string, BimElement>>): readonly unknown[] => {
+    const { ifcSets } = provenance(el);
+    return (Array.isArray(ifcSets) ? ifcSets : []).map((entry: unknown) => {
+      if (!isRecord(entry) || typeof entry.shared !== "string") return entry;
+      const record = elements[entry.shared];
+      return record === undefined || gone(record) || String(record.kind) !== "ifc_set" ? null : (fields(record).set ?? null);
+    });
+  };
+  /**
+   * Whether two objects' sources differ only in where the same property sets are stored. The import keeps a set that one
+   * object uses on that object, and a set that several use as a record of its own. So a set moves to a record once this
+   * version makes another object that uses it, though nobody edited it. Each is compared by itself: `keptSetsOf` merges
+   * those of one name, which would hide an edit to a value another overrides.
+   */
+  const setsStoredElsewhere = (now: Fields, was: Fields): boolean =>
+    sameOrigin(provenance(now), provenance(was), { ifcSets: 0 }) && equal(setsListed(now, withSets), setsListed(was, again.elements));
   const levelsHeld = Object.values(model.elements).filter((el) => el.kind === "level" && !gone(el));
   /**
    * The level an object stands on in the model, when it is at the height of the object's storey in the file. The mark
@@ -748,8 +768,7 @@ function ontoBase(input: IfcBaseExportInput, drawnAs: string, then?: ImportThen,
     const [now, was] = [fieldsOf(held), fieldsOf(made)];
     // A part has no subtype of its own: it is written back as its type says.
     if (!sameOrigin(provenance(now), provenance(was), { ifcSets: 0, ifcSetsOf: 0, ifcSubtype: 0 })) return null;
-    // One that names a shared set the model doesn't have reads as if it had none.
-    if (!equal(keptSetsOf(held, withSets), keptSetsOf(made, again.elements)) || sharedKeptSetIds(held).some((id) => withSets[id] === undefined || gone(withSets[id]))) return null;
+    if (!sameSets(held, made)) return null;
     const marked = provenance(now).ifcSetsOf !== undefined;
     if (!marked && then?.record.made?.[held.id] === undefined) return null;
     if (!asLanded(held) && !assignedOnly(held)) return then?.asMade(then.asAssigned(held), unslid) ? "assigned" : "edited";
@@ -822,7 +841,8 @@ function ontoBase(input: IfcBaseExportInput, drawnAs: string, then?: ImportThen,
     const warning = keptFlowWarning(held);
     if (warning) flowWarnings.push(`${words(was)}: ${warning}`);
     const now = withMarkOf(fieldsOf(held), made, again);
-    const changed = changedFields(now, was);
+    const differing = changedFields(now, was);
+    const changed = differing.includes("provenance") && setsStoredElsewhere(now, was) ? differing.filter((k) => k !== "provenance") : differing;
     if (notesDiffer(now, was)) noted += 1;
     if (changed.length > 0 && unmarked(made) && toldByRecord(held, changed, `differs in ${whatChanged(now, was, changed)}`)) continue;
     // An edit never touches where a record came from, so a difference there is the file's, the link's or the importer's.
@@ -885,7 +905,9 @@ function ontoBase(input: IfcBaseExportInput, drawnAs: string, then?: ImportThen,
       if (JOINED.has(made.kind) && changed.every((k) => ["start", "end", "outline", "placement"].includes(k))) stretched += 1;
       const plainRecord = globalIdsOf(was).length === 0;
       const users = !plainRecord ? [] : own.filter((el) => el.id !== made.id && JSON.stringify(el).includes(`"${made.id}"`)).slice(0, 5).map((el) => words(fieldsOf(el)));
-      (plainRecord && unmarked(made) ? unsure : refused).push({ object: words(was), why: `${plainRecord && unmarked(made) ? "differs in" : "changed"}: ${whatChanged(now, was, changed)}${users.length > 0 ? `; used by ${users.join(", ")}` : ""}` });
+      // A system can have a GlobalId of its own, and is only what its objects are in.
+      const untold = unmarked(made) && (plainRecord || made.kind === "mep_system");
+      (untold ? unsure : refused).push({ object: words(was), why: `${untold ? "differs in" : "changed"}: ${whatChanged(now, was, changed)}${users.length > 0 ? `; used by ${users.join(", ")}` : ""}` });
       continue;
     }
     byId.set(made.id, move);

@@ -165,6 +165,8 @@ export interface ImportGeometry {
   readonly meshes?: readonly ImportIndexedMesh[];
   /** Explicit product Axis curve in the host frame, never inferred from tessellation. */
   readonly axis?: readonly ImportPoint[];
+  /** The file gives a flexible run an Axis that isn't a line of points in space, so `axis` is absent. */
+  readonly axisUnread?: true;
   /** World box of everything it read (extrusions, swept disks, boxes, mapped shapes). Null: no shape it could read. */
   readonly bounds: { readonly min: ImportPoint; readonly max: ImportPoint } | null;
   /**
@@ -582,6 +584,14 @@ export interface ImportProduct {
    * tool's own length property): it settles which way a piece drawn as a box runs. Absent: the file doesn't say.
    */
   readonly runLength?: number;
+  /**
+   * The file calls this run flexible in words, and its predefined type says nothing. The shape can't show that (a bent
+   * rigid tube looks the same), so a rule needs these words as well as a shape it can prove. Absent: the file doesn't
+   * say, or its predefined type settles it.
+   */
+  readonly calledFlexible?: true;
+  /** The diameter the file states for a flexible run, mm, apart from its shape. Null: it states several. Absent: none. */
+  readonly statedDiameter?: number | null;
   readonly ports: readonly ImportPort[];
   /**
    * The products the file makes it of (`IfcRelAggregates`), by `sourceId`, in the file's order: a roof's slabs, a

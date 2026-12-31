@@ -1,11 +1,11 @@
 import { defineCalc, type CalcOutput } from "@permitzip/bim-pack/runtime";
 import { to } from "@permitzip/bim-units";
 import { z } from "zod";
-import { LOAD_PATH_BASIS, structuralLoadPath, type LoadPathResult } from "./load-path";
+import { LOAD_PATH_BASIS, LOAD_PATH_READ_KINDS, structuralLoadPath, type LoadPathResult } from "./load-path";
 
 /** A script-facing read of the Structural pack's existing gravity network. */
 export const GRAVITY_LOAD_PATH_CALC_ID = "struct.gravity_load_path";
-export const GRAVITY_LOAD_PATH_CALC_VERSION = "1.0.0";
+export const GRAVITY_LOAD_PATH_CALC_VERSION = "1.1.0";
 
 const input = z.object({}).strict();
 type Output = CalcOutput<LoadPathResult>;
@@ -23,14 +23,16 @@ export const GRAVITY_LOAD_PATH_CALC = defineCalc({
   summary: "Reads the Structural pack's existing gravity load path from one-way decks and member loads through beams, girders, columns and footings. It does not apply load combinations or run a separate solver.",
   codeFamily: null,
   needsModel: true,
-  modelKinds: ["level", "beam", "column", "component", "slab", "part", "part_type", "element_type"],
+  modelKinds: [...LOAD_PATH_READ_KINDS],
   input,
   example: {},
   run(_i, ctx): Output {
     if (!ctx.model) throw new Error("struct.gravity_load_path requires a complete model slice.");
     const result = structuralLoadPath(ctx.model);
     const girders = new Set<string>();
-    for (const beam of result.beams) for (const support of [beam.startSupport, beam.endSupport]) if (support?.kind === "girder") girders.add(support.id);
+    for (const beam of result.beams) {
+      if (beam.pointLoads.some((p) => p.sourceMemberId !== undefined)) girders.add(beam.id);
+    }
     const footingTotals = result.footings.reduce((sum, footing) => ({
       dead: sum.dead + to(footing.load.dead, "lbf"),
       live: sum.live + to(footing.load.live, "lbf"),
@@ -39,7 +41,7 @@ export const GRAVITY_LOAD_PATH_CALC = defineCalc({
     return {
       values: [
         value("beam_count", "Analyzed beam count", result.beams.length, null),
-        value("girder_count", "Girders receiving beam reactions", girders.size, null),
+        value("girder_count", "Beams receiving member reactions", girders.size, null),
         value("column_count", "Column count", result.columns.length, null),
         value("footing_count", "Footing count", result.footings.length, null),
         value("unsupported_end_count", "Unsupported beam ends", result.unsupportedBeamEnds.length, null),
@@ -47,7 +49,7 @@ export const GRAVITY_LOAD_PATH_CALC = defineCalc({
         value("footing_live_total", "Total live load at footings", footingTotals.live, "lbf"),
         value("footing_equipment_total", "Total equipment load at footings", footingTotals.equipment, "lbf"),
       ],
-      steps: [{ label: "Gravity network", detail: `${LOAD_PATH_BASIS} Members are analyzed in dependency-safe order; girder point reactions retain source, end and load case.`, cite: [] }],
+      steps: [{ label: "Gravity network", detail: `${LOAD_PATH_BASIS} Members are analyzed in dependency-safe order across beams and transfer columns; incoming beam and column point reactions retain source and load case.`, cite: [] }],
       issues: result.problems.map((message) => ({ severity: "warning", message, cite: [] })),
       detail: result,
     };

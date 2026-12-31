@@ -19,7 +19,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`equipment.setClass`](#equipmentsetclass): Gives placed parts a class, or clears it with `classId: null` (`set_element_class`): the `parts` named, and every part placed so far of a part `type`.
 - [`equipment.setDiscipline`](#equipmentsetdiscipline): Says which trade placed parts belong to (`set_part_discipline`), so a view of that trade prints them in full and others print them grey: a booster made as mechanical equipment, on its plumbing sheet.
 - [`equipment.changeLevel`](#equipmentchangelevel): Moves placed parts (equipment, fans, heat pumps, terminals, fixtures, devices) to another level in one edit (`set_part_level`).
-- [`equipment.controlZone`](#equipmentcontrolzone): Binds switches (single-pole, 3-way/4-way travelers), scene keypads, 0-10V dimmers, occupancy or daylight sensors to the lighting fixtures or controlled receptacles they govern under one lowercase switch-leg letter (`"a"`, `"b"`), control wiring protocol (`"line_voltage"`, `"0-10v"`, `"dali"`, `"low_voltage"`, `"wireless"`), and optional emergency lighting mode (`"none"`, `"unswitched"`, `"switched"` UL 924).
+- [`equipment.controlZone`](#equipmentcontrolzone): Group switches, keypads, dimmers, sensors, lights and controlled receptacles by switch leg and protocol.
 
 ## equipment.setPosition
 
@@ -592,13 +592,13 @@ export default defineScript({
 
 ## equipment.hostOnLinkedWall
 
-Snap existing parts to the nearest wall face in a specific linked IFC instance. Use linkedModelId from ctx.model.linkedWalls(), optional wall globalId, toward for room side, and maxDistance (default 1500 mm). Keeps each ID and height. Stores a linked_wall_face snapshot. A part seated there is no hard or soft clash with that wall while its body stays between the wall's faces, ends, base and top. A body that comes out of the wall is a hard clash, and so is a recessed one that is off the face or whose wall moved. Review and rehost after a link update. Check openings and field clearances separately. See example linked-wall-receptacle.
+Snap existing parts to the nearest wall face in a specific linked IFC instance. Set frontAxis to the local family axis that faces the room, e.g. +x for a recessed box built facing +X. Rehosting preserves a saved axis by default. Use +y to reset. The same option works in equipment.place onLinkedWall. Use linkedModelId from ctx.model.linkedWalls(), optional wall globalId, toward for room side, and maxDistance (default 1500 mm). Keeps each ID and height. Stores a linked_wall_face snapshot. A part seated there is no hard or soft clash with that wall while its body stays between the wall's faces, ends, base and top. A body that comes out of the wall is a hard clash, and so is a recessed one that is off the face or whose wall moved. Review and rehost after a link update. Check openings and field clearances separately. See example linked-wall-receptacle.
 
 ```ts
-hostOnLinkedWall(ctx: ScriptContext, partIds: string | readonly string[], opts: { linkedModelId: string; globalId?: string; toward?: PlanPoint; maxDistance?: Measure }): readonly { partId: string; linkedModelId: string; globalId: string; side: 1 | -1; stationMm: number; distanceMm: number }[]
+hostOnLinkedWall(ctx: ScriptContext, partIds: string | readonly string[], opts: { linkedModelId: string; globalId?: string; toward?: PlanPoint; maxDistance?: Measure; frontAxis?: "+x" | "-x" | "+y" | "-y" }): readonly { partId: string; linkedModelId: string; globalId: string; side: 1 | -1; stationMm: number; distanceMm: number }[]
 ```
 
-Topics: linked wall, IFC wall, snap outlet, rehost, linked wall face, receptacle, switch, mount existing parts, linked_wall_face, hostOnLinkedWall, linked host clash, clash with its own linked wall
+Topics: frontAxis, front axis, linked wall facing, recessed washer box, linked wall, IFC wall, snap outlet, rehost, linked wall face, receptacle, switch, mount existing parts, linked_wall_face, hostOnLinkedWall, linked host clash, clash with its own linked wall
 
 <details><summary>Example script</summary>
 
@@ -1046,10 +1046,10 @@ export default defineScript({
 
 ## equipment.controlZone
 
-Binds switches (single-pole, 3-way/4-way travelers), scene keypads, 0-10V dimmers, occupancy or daylight sensors to the lighting fixtures or controlled receptacles they govern under one lowercase switch-leg letter (`"a"`, `"b"`), control wiring protocol (`"line_voltage"`, `"0-10v"`, `"dali"`, `"low_voltage"`, `"wireless"`), and optional emergency lighting mode (`"none"`, `"unswitched"`, `"switched"` UL 924). Give custom electrical devices that control lighting the `device_role` value `lighting_control`. A keypad without a role needs both a switch leg and a protocol. Writes declared `instanceParams` and automatically falls back to `electrical.switch_leg` / `electrical.control_type` / `electrical.control_emergency_mode` pack parameters so custom or firm part types never lose control-zone metadata. Turning emergency on keeps a stated `electrical.emergency_mode` and never writes a guessed one: without a stated source the calc shows an inferred source (lighting inverter on the branch, else a battery pack) and gives no egress credit until a source is declared (the same rule as the editor). When enabling emergency power on a fixture with photometric settings, include its supply in reads.ids or read all parts so the source can be checked.
+Group switches, keypads, dimmers, sensors, lights and controlled receptacles by switch leg and protocol. To control loads across power circuits, give all members the same leg and shared `signal` with `0-10v`, `dali` or `low_voltage`. An empty signal clears the assignment. Give custom electrical devices that control lighting the `device_role` value `lighting_control`. A keypad without a role needs both a switch leg and a protocol. Writes declared `instanceParams` and automatically falls back to `electrical.switch_leg` / `electrical.control_type` / `electrical.control_emergency_mode` pack parameters so custom or firm part types never lose control-zone metadata. Turning emergency on keeps a stated `electrical.emergency_mode` and never writes a guessed one: without a stated source the calc shows an inferred source (lighting inverter on the branch, else a battery pack) and gives no egress credit until a source is declared (the same rule as the editor). When enabling emergency power on a fixture with photometric settings, include its supply in reads.ids or read all parts so the source can be checked.
 
 ```ts
-controlZone(ctx: ScriptContext, spec: { leg: string; controllers: readonly (string | PlacedPart)[]; loads: readonly (string | PlacedPart)[]; protocol?: "line_voltage" | "0-10v" | "dali" | "low_voltage" | "wireless"; emergencyMode?: "none" | "unswitched" | "switched" }): void
+controlZone(ctx: ScriptContext, spec: { leg: string; controllers: readonly (string | PlacedPart)[]; loads: readonly (string | PlacedPart)[]; protocol?: "line_voltage" | "0-10v" | "dali" | "low_voltage" | "wireless"; signal?: string; emergencyMode?: "none" | "unswitched" | "switched" }): void
 ```
 
 Topics: switching, switch leg, scene keypad, keypad, 0-10v, dimmer, occupancy sensor, controls, lighting control, controlled receptacle, emergency lighting, ul 924

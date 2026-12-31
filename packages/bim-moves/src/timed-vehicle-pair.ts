@@ -3,7 +3,7 @@ import { copyPlainData } from "@permitzip/bim-kernel";
 import type { InUnit, Quantity } from "@permitzip/bim-units";
 import { add, exactly, mul, reciprocal, sub, type Interval } from "./interval";
 import type { VehiclePiece } from "./move-vehicle";
-import { differenceBody, relativeDrive, relativeMeeting } from "./relative-drive";
+import { differenceBody, relativeDrive, relativeMeeting, touchWithin } from "./relative-drive";
 
 type Mm = InUnit<"mm">;
 type Seconds = InUnit<"s">;
@@ -158,7 +158,9 @@ function placementKey(vehicle: TimedVehicleDeclaration, path: Track) {
 }
 
 /** Check from the earlier start through the later finish. Touching counts
- * as contact, including a graze unresolved within 1e-7 mm on a face.
+ * as contact, and so does a gap of up to 1e-7 mm on any face (a little more
+ * once a coordinate passes 100 km), since one place given in two units can
+ * differ that much.
  * A blocked bracket encloses the first contact and is at most 1 ms wide.
  * Ties follow piece order, comparing vehicles by ID and then placement. */
 export function checkTimedVehiclePair(left: TimedVehicleDeclaration, right: TimedVehicleDeclaration): TimedVehicleAnswer {
@@ -191,8 +193,9 @@ function checkInOrder(a: TimedVehicleDeclaration, b: TimedVehicleDeclaration, x:
   const contacts: { a: string; b: string; enter: number; by: number }[] = [];
   const clearances: { a: string; b: string; gap: number; lower: number; when: number }[] = [];
   let minimum = Infinity;
+  const touch = touchWithin(a.start.x, a.start.y, b.start.x, b.start.y);
   for (const p of a.pieces) for (const q of b.pieces) {
-    const body = differenceBody(p, q, forward);
+    const body = differenceBody(p, q, forward, touch);
     for (let i = 1; i < times.length; i++) {
       const before = times[i - 1], after = times[i];
       if (!before || !after || before.t > firstBy) break;

@@ -20,8 +20,8 @@ const line = (m: Log, id = "b1") => {
   if (!p || p.kind !== "line") throw new Error("not a line");
   return p;
 };
-/** The beam's content, without the revision counter an edit and its undo both bump. */
-const content = (m: Log): string => canonicalJson({ ...beamOf(m), version: 0 });
+/** The beam's content, without the revision counters an edit and its undo both bump. */
+const content = (m: Log): string => canonicalJson({ ...beamOf(m), version: 0, authoredRev: {} });
 const lengthOf = (m: Log): number => Number(measureElement(m.head.elements, beamOf(m))?.values["qto.length"]);
 
 /** What the grip sends: the beam's placement with one end replaced. */

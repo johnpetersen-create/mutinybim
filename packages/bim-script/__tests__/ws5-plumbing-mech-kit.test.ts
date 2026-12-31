@@ -594,7 +594,7 @@ describe("WS-5 plumbing kit (pack-decoupled)", () => {
     const script = defineScript({
       kind: "layout",
       parameters: {},
-      reads: { levels: true },
+      reads: { levels: true, kinds: ["service_catalog", "mep_system", "run_segment", "run_fitting", "part", "part_type"] },
       run(ctx) {
         routes.along(ctx, {
           level: "L1",

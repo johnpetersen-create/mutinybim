@@ -1,4 +1,4 @@
-import { paramValue, type BimElement, type PartInstance, type PartTypeElement } from "@permitzip/bim-kernel";
+import { livePartType, paramValue, type BimElement, type PartInstance, type PartTypeElement } from "@permitzip/bim-kernel";
 
 type Elements = Readonly<Record<string, BimElement>>;
 
@@ -23,8 +23,7 @@ export interface EquipmentNameplate {
 }
 
 function typeOf(elements: Elements, part: PartInstance): PartTypeElement | null {
-  const t = elements[part.typeId];
-  return t?.kind === "part_type" ? t : null;
+  return livePartType(elements, part) ?? null;
 }
 
 function num(type: PartTypeElement, part: PartInstance, ...names: string[]): number | null {

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import type { ModelState } from '@permitzip/bim-kernel'
 import { Badge, Button, Spinner } from '@permitzip/bim-ui'
 import { parseReviewPublicationResponse, type ReviewDetail, type ReviewPublicationChoice, type ReviewPublicationRequest, type ReviewPublicationResponse } from '../src/model-reviews'
 import { SharedSheet } from './SharedSheet'
@@ -38,14 +39,15 @@ function Description({ choice }: { choice: ReviewPublicationChoice }) {
 
 export interface PublicationComparison { readonly detail: ReviewDetail; readonly returnToConfirmation: () => void }
 interface Props {
+  model: ModelState | null
   access?: PublicationAccess
   fallback?: string
   onComparison?: (preview: PublicationComparison | null) => void
 }
 
-/** Keep the preview checks alive in the owning review dialog while the person
+/** Keep the preview checks alive in the review panel while the person
  * inspects native geometry. Returning to confirmation never publishes. */
-export function usePublicationReview({ access, fallback, onComparison }: Props) {
+export function usePublicationReview({ access, model, fallback, onComparison }: Props) {
   const [choice, setChoice] = useState<ReviewPublicationChoice>()
   const [state, setState] = useState<State>({ loading: true })
   const [comparing, setComparing] = useState(false)
@@ -200,7 +202,7 @@ export function usePublicationReview({ access, fallback, onComparison }: Props) 
         </Button>
         <p>Inspect Before and After, then return here to confirm these changes and recipient firms.</p>
       </div>}
-      <SharedSheet detail={state.detail} title={state.choice.title} />
+      <SharedSheet model={model} detail={state.detail} title={state.choice.title} />
       <div className="grid gap-1">
         <h4 className="font-semibold">Recipient firms</h4>
         <ul className="grid gap-1">

@@ -12,7 +12,7 @@ import { builtinPartType, type ParamValue } from "@permitzip/bim-kernel";
  * - `drainage_role`: a building-sewer part the drainage checks read;
  * - `default_connection_type`: its starter connection type's designator
  * - `reference_type`: the original library type behind a product variant
- * - `accessory_role`: run supports, roof overflow fittings and condensate pumps;
+ * - `accessory_role`: run supports, roof overflow fittings, condensate pumps and sprinkler heads;
  * - the explicit valve family for valves with no calculated service load.
  *
  * A row applies only under the entity its category's class is homed on, so
@@ -126,6 +126,7 @@ const ACCESSORY_ROLES: ReadonlyMap<string, PartEntity> = new Map([
   ["condensate_pump", row("IfcPump", "SUMPPUMP")],
   ["roof_scupper", row("IfcWasteTerminal", "ROOFDRAIN")],
   ["downspout_nozzle", row("IfcWasteTerminal")],
+  ["sprinkler_head", row("IfcFireSuppressionTerminal", "SPRINKLER")],
 ]);
 
 // Some valves have no connection load designator. These exact family names

@@ -4,8 +4,8 @@ import type { PackRefusal } from "../packs/points";
 import { activePackSet, withModelStatePacks } from "../packs/scope";
 import type { PartTypeDefinition } from "../parts";
 import { spaceOutlines } from "../spaces/space-geometry";
-import { elementsOfKind } from "../store";
-import type { ModelState, Vec2 } from "../types";
+import { elementsOfKind, isLiveElement } from "../store";
+import type { BimElement, ModelState, Vec2 } from "../types";
 import { MAX_PLACE_DEVICES, type ProposeCommand } from "./commands";
 import { pointInOutline } from "./perimeter";
 import { derivedId } from "../derived-id";
@@ -71,6 +71,16 @@ export interface ProposerDef {
   readonly label: string;
   /** What it hosts on, in words ("walls", "typed ceilings"). */
   readonly hosts: string;
+  /**
+   * The element kinds the answer is worked out from. A script that holds only
+   * some of them is refused: a door it wasn't given would read as no door.
+   */
+  readonly modelKinds?: readonly string[];
+  /**
+   * Optional: why `el` can't be proposed on, in words that follow its id ("is a wall, not a room"), or null when it
+   * can. Every element named is checked before `propose` runs, so one it can't use is refused, never dropped.
+   */
+  unfit?(el: BimElement, elements: ModelState["elements"]): string | null;
   propose(model: ModelState, request: ProposerRequest): ProposerAnswer | PackRefusal;
   /**
    * Optional (contract 1.5.0): the ghosts a plan click at `point` accepts, or
@@ -93,13 +103,47 @@ export function proposersFor(model: ModelState): readonly ProposerDef[] {
   return withModelStatePacks(model, () => activePackSet().items(PROPOSER_POINT));
 }
 
+/**
+ * A request as every proposer gets it: read once and copied, each element named once. A list that is read again could
+ * answer differently the second time, and a room named twice would get its devices twice.
+ * Anything in the list that isn't an id throws: `["dining"]` would look up the same room as "dining", and count twice.
+ */
+export function settledRequest({ typeId, roomIds, options }: ProposerRequest): ProposerRequest {
+  const listed: unknown = roomIds;
+  if (!Array.isArray(listed)) throw new TypeError("roomIds needs to be a list of element ids");
+  const ids = new Set<string>();
+  for (const id of listed as Iterable<unknown>) {
+    if (typeof id !== "string" || id === "") throw new TypeError(`roomIds needs to be a list of element ids, and one of them is ${id === "" ? "empty" : id === null ? "null" : Array.isArray(id) ? "a list" : typeof id}`);
+    ids.add(id);
+  }
+  return { typeId, roomIds: Object.freeze([...ids]), ...(options ? { options } : {}) };
+}
+
+/** "w0 is a wall, not a room" for what this request names that the proposer can't use, or null. */
+function unfitRefusal(model: ModelState, proposer: ProposerDef, roomIds: readonly string[]): string | null {
+  // Keep custom proposers that do not require model records backward compatible.
+  if (!proposer.unfit) return null;
+  const unfit = roomIds.flatMap((id) => {
+    const el = Object.hasOwn(model.elements, id) ? model.elements[id] : undefined;
+    // A native caller has no script slice guard. A deleted room must not
+    // silently disappear from a batch that also contains a valid room.
+    if (!el || !isLiveElement(el)) return [`${id} is missing or deleted`];
+    const why = proposer.unfit?.(el, model.elements);
+    return why ? [`${id} ${why}`] : [];
+  });
+  if (unfit.length === 0) return null;
+  return `${proposer.label} can't be proposed: ${unfit.slice(0, 5).join("; ")}${unfit.length > 5 ? `; and ${unfit.length - 5} more` : ""}. Leave ${unfit.length === 1 ? "it" : "them"} out and try again.`;
+}
+
 /** Run one proposer inside the model's add-on set. A missing proposer, or one that throws, is a refusal in plain words (logged). */
 export function runProposer(model: ModelState, proposerId: string, request: ProposerRequest): ProposerAnswer | PackRefusal {
   return withModelStatePacks(model, () => {
     const proposer = activePackSet().items(PROPOSER_POINT).find((p) => p.id === proposerId);
     if (!proposer) return { refused: `Nothing on this model proposes "${proposerId}". Its add-on isn't loaded here.` };
     try {
-      return proposer.propose(model, request);
+      const settled = settledRequest(request);
+      const refused = unfitRefusal(model, proposer, settled.roomIds);
+      return refused ? { refused } : proposer.propose(model, settled);
     } catch (err) {
       console.error(`[bim-kernel/propose] proposer ${proposerId} failed`, err);
       return { refused: `${proposer.label} couldn't propose: ${err instanceof Error ? err.message : String(err)}` };

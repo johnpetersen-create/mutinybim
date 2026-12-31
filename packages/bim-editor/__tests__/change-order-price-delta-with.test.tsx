@@ -1,4 +1,5 @@
 /** @jest-environment jsdom */
+import '@testing-library/jest-dom'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import type { QuantityDelta } from '@permitzip/bim-kernel'
 
@@ -181,6 +182,12 @@ describe('PriceDeltaWith headline', () => {
     rerender(<PriceDeltaWith projectId="project-b" deltas={[d('TEST-0100', 20)]} />)
     await screen.findByLabelText('Price with')
     expect(screen.queryByTestId('price-delta-headline')).toBeNull()
+  })
+
+  it('says when a priced line rests on an assumed quantity', async () => {
+    render(<PriceDeltaWith projectId="p" deltas={[{ ...d('TEST-0100', 20), assumed: [{ basis: 'no thickness stated', elementCount: 2 }] } as QuantityDelta]} />)
+    await pick('gc')
+    expect(screen.getByText(/20 ft of TEST-0100/)).toHaveTextContent('+20 ft of TEST-0100: $850.00 (2 elements: no thickness stated)')
   })
 
   it('another price-book service starts over too', async () => {

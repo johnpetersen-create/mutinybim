@@ -59,18 +59,30 @@ function support(points: PlanPoint[], n: PlanPoint): Interval {
   return [lo, hi];
 }
 
+// Touch counts. An unresolved last fraction of a micrometre on a face can
+// count as touching only when the outward test still permits contact.
+const FACE_ROUNDING_MM = 1e-7;
+
+/** The gap that still counts as touching. One place given in two units, such as 3 in and 76.2 mm, can differ in its
+ * last digits, and that is a touch. The allowance grows once a coordinate is so large that its last digit is coarser
+ * than a ten-millionth of a millimetre. It can turn a clear into a contact, never a contact into a clear. */
+export function touchWithin(...coordinates: number[]) {
+  return Math.max(FACE_ROUNDING_MM, 4 * Number.EPSILON * Math.max(...coordinates.map(Math.abs)));
+}
+
 /** The relative origin B − A meets the fixed polygon A − B. Its face normals
  * are exactly the side directions of these two rectangles, with both signs.
- * Keep all 16 differences for proof, even if the floating point hull drops one. */
-export function differenceBody(a: VehiclePiece, b: VehiclePiece, v: PlanPoint) {
+ * Keep all 16 differences for proof, even if the floating point hull drops one.
+ * A gap up to `touch` is a possible contact. */
+export function differenceBody(a: VehiclePiece, b: VehiclePiece, v: PlanPoint, touch: number) {
   const u = asPoint(vec(1, 0));
   const other = corners(b, v);
   const points = corners(a, u).flatMap(p => other.map(q => ({ x: diff(p.x, q.x), y: diff(p.y, q.y) })));
   const hull = convexHull2(points.map(centre));
   const faces = [u, across(u), v, across(v)].flatMap(n => [n, { x: neg(n.x), y: neg(n.y) }])
     .map(n => ({ n, extent: support(points, n) }));
-  const z = Math.max(0, a.z[0] - b.z[1], b.z[0] - a.z[1]);
-  return { points, hull, faces, z };
+  const apart = Math.max(0, a.z[0] - b.z[1], b.z[0] - a.z[1]);
+  return { points, hull, faces, touch, z: apart <= touchWithin(...a.z, ...b.z) ? 0 : apart };
 }
 
 type Body = ReturnType<typeof differenceBody>;
@@ -86,20 +98,18 @@ function clip(w: Window, a: number, b: number, inward: boolean) {
   else w.hi = Math.min(w.hi, t[inward ? 0 : 1]);
 }
 
-// Touch counts. An unresolved last fraction of a micrometre on a face can
-// count as touching only when the outward test still permits contact.
-const FACE_ROUNDING_MM = 1e-7;
-
 function contact(body: Body, from: PlanPoint, to: PlanPoint) {
   const outer = { lo: 0, hi: 1 }, inner = { lo: 0, hi: 1 };
   let rounding = 0;
   for (const { n, extent } of body.faces) {
     const a = diff(extent, product(n, from)), b = diff(extent, product(n, to));
-    clip(outer, a[1], b[1], false);
+    // The allowance only widens what is possible, so the bracket still holds the exact contact.
+    const c = a[1] + body.touch, d = b[1] + body.touch;
+    clip(outer, c, d, false);
     if (outer.lo > outer.hi) return null;
     rounding = Math.max(rounding, a[1] - a[0], b[1] - b[0]);
     // Sliding along a face can leave this constraint at zero for the whole leg.
-    if (a[0] <= 0 && b[0] <= 0 && a[1] >= 0 && b[1] >= 0 && rounding <= FACE_ROUNDING_MM) continue;
+    if (a[0] <= 0 && b[0] <= 0 && c >= 0 && d >= 0 && rounding <= FACE_ROUNDING_MM) continue;
     clip(inner, a[0], b[0], true);
   }
   // At an isolated graze, the whole possible interval brackets the touch.

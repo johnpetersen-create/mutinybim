@@ -54,7 +54,8 @@ export async function examineExchange(spec, adapters) {
       if (!Number.isFinite(residualW) || (deltaW !== null && !Number.isFinite(deltaW))) throw Error("Invalid heat balance.");
       if (performance.now() >= expires) throw Error("Exchange timed out.");
       history.push({ iteration: i+1, deltaK, deltaW, residualW });
-      if (deltaW !== null && deltaW <= toleranceW && deltaK <= toleranceK && residualW <= maxResidualW) {
+      if (deltaW !== null && deltaW <= toleranceW && deltaK <= toleranceK && residualW <= maxResidualW &&
+          (!adapters.converged || adapters.converged() === true)) {
         return { mode: "interface-test", qualified: false, history, stepId, surfaces: surfaces.map(({id},j) =>
           ({ id, temperatureK: temperatures[j], toAirW: heat[j] })) };
       }

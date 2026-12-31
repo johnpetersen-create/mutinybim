@@ -17,6 +17,7 @@ export type ControlEmergencyMode = (typeof CONTROL_EMERGENCY_MODES)[number];
 
 export const ELECTRICAL_CONTROL_ZONE_PARAM_KEYS = {
   switchLeg: "electrical.switch_leg",
+  signal: "electrical.control_signal",
   controlType: "electrical.control_type",
   emergencyMode: "electrical.control_emergency_mode",
 } as const;
@@ -39,6 +40,14 @@ export const ELECTRICAL_CONTROL_ZONE_PARAMETER_SET: PackParameterSet = {
       valueType: "text",
       group: "Controls",
       description: "ANSI/NECA 100 lowercase switch-leg designation ('a', 'b', 'c'…) grouping controllers and controlled loads.",
+    },
+    {
+      key: ELECTRICAL_CONTROL_ZONE_PARAM_KEYS.signal,
+      label: "Shared control signal",
+      classes: CONTROL_ZONE_CLASSES,
+      valueType: "text",
+      group: "Controls",
+      description: "Use the same signal name and switch leg for low-voltage controls and loads that operate together across power circuits. Leave blank for independent circuits.",
     },
     {
       key: ELECTRICAL_CONTROL_ZONE_PARAM_KEYS.controlType,
@@ -82,6 +91,8 @@ export function readControlProtocol(part: PartInstance, type?: PartTypeElement |
 export function preferZoneProtocol(current: string, candidate: string): string {
   if (!candidate || candidate === "line_voltage") return current;
   if (!current) return candidate;
+  // A generic occupancy sensor must not obscure the modeled dimming bus.
+  if (current === "low_voltage" && (candidate === "dali" || candidate === "0-10v")) return candidate;
   if (CONTROL_ZONE_PROTOCOLS.some(p => p === current)) return current;
   return CONTROL_ZONE_PROTOCOLS.some(p => p === candidate) ? candidate : current;
 }

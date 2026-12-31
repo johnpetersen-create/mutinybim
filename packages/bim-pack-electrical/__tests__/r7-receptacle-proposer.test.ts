@@ -53,6 +53,13 @@ function ghosts(model: ModelState, roomIds: readonly string[]): readonly GhostPl
 }
 
 describe("r7-receptacle-equivalence", () => {
+  it("refuses a missing target beside a valid room outside BIMScript", () => {
+    const answer = runProposer(building(1), RECEPTACLE_PROPOSER_ID, {
+      typeId: duplex.id, roomIds: ["u0-bed", "absent"], options: OPTIONS,
+    });
+    expect(answer).toMatchObject({ refused: expect.stringContaining("absent is missing or deleted") });
+  });
+
   it("the proposer row gives exactly the Electrical tab's devices", () => {
     const model = building(1);
     const roomIds = UNIT_ROOMS.map((r) => `u0-${r}`);

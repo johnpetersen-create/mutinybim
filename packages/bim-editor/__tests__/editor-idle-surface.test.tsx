@@ -285,6 +285,109 @@ describe('BuildingModelSurface data-mutiny-idle readiness attribute', () => {
       expect(root).not.toHaveAttribute('data-mutiny-busy')
     })
   }, 60_000)
+
+  it('reports drawing while the 3D viewer scene is settling and returns to idle once rendered', async () => {
+    await loadAddOns()
+    const model = modelWithSheet('idle-3d-settling')
+    let viewerDrawingState = true
+    const drawingListeners = new Set<(drawing: boolean) => void>()
+
+    const viewerOverrides: Record<string, unknown> = {
+      isDrawing: () => viewerDrawingState,
+      onDrawingChange: (fn: (drawing: boolean) => void) => {
+        drawingListeners.add(fn)
+        return () => drawingListeners.delete(fn)
+      },
+      onCameraChange: () => () => {},
+      onCameraSettled: () => () => {},
+      scene: { add: () => {}, remove: () => {} },
+      colors: { edges: 0x182126, selection: 0x5c6b00, background: 0xf2f3f4 },
+      walking: () => false,
+      gameWalking: () => false,
+      camera3dState: () => null,
+      hasTravelGhost: () => false,
+      getRenderQuality: () => 'standard' as const,
+      sampleCameraPose: () => null,
+      levelElevationMm: async () => null,
+      workRectMm: async () => null,
+      sceneExtentMm: async () => null,
+    }
+    const fakeViewer = new Proxy(viewerOverrides, {
+      get(target, prop) {
+        if (typeof prop === 'string' && prop in target) return target[prop]
+        if (typeof prop === 'string' && prop.startsWith('on')) return () => () => {}
+        if (typeof prop === 'string' && (prop.startsWith('setVertical') || prop.startsWith('isolate') || prop.startsWith('frame') || prop.startsWith('setCamera') || prop.startsWith('preview'))) {
+          return async () => {}
+        }
+        return () => {}
+      },
+    }) as unknown as ModelViewer3D
+
+    jest.spyOn(ModelSession.prototype, 'open').mockImplementation(async function (this: ModelSession) {
+      this.viewer = fakeViewer
+      this['events'].onStatus('live')
+      this['events'].onModel(model, model, null)
+      this['events'].onPhase('')
+    })
+
+    const local = createLocalEditorHost({ authorityUrl: 'ws://127.0.0.1:1/sync' })
+    const host = {
+      ...local,
+      session: {
+        ...local.session,
+        openConfig: async () => ({
+          references: [],
+          authority: { url: 'ws://127.0.0.1:1/sync', modelId: model.modelId },
+        }),
+      },
+    }
+
+    render(
+      <MutinyThemeProvider>
+        <EditorHostProvider host={host}>
+          <TooltipProvider>
+            <BuildingModelSurface projectId={model.modelId} projectName="3D Settling Test" userId="u1" userName="Sam" initialView="3d" />
+          </TooltipProvider>
+        </EditorHostProvider>
+      </MutinyThemeProvider>,
+    )
+
+    const root = screen.getByTestId('building-model-root')
+    // While the 3D viewer reports pending mesh/shader/frame work, the editor reports drawing.
+    await waitFor(() => {
+      expect(root).toHaveAttribute('data-mutiny-idle', 'false')
+      expect(root).toHaveAttribute('data-mutiny-busy', 'drawing')
+    }, { timeout: 30_000 })
+
+    // Once the 3D viewer finishes drawing its frame, the editor settles to idle.
+    act(() => {
+      viewerDrawingState = false
+      for (const fn of drawingListeners) fn(false)
+    })
+    await waitFor(() => {
+      expect(root).toHaveAttribute('data-mutiny-idle', 'true')
+      expect(root).not.toHaveAttribute('data-mutiny-busy')
+    })
+
+    // Triggering a fresh 3D rebuild flips back to drawing, then settles to idle.
+    act(() => {
+      viewerDrawingState = true
+      for (const fn of drawingListeners) fn(true)
+    })
+    await waitFor(() => {
+      expect(root).toHaveAttribute('data-mutiny-idle', 'false')
+      expect(root).toHaveAttribute('data-mutiny-busy', 'drawing')
+    })
+
+    act(() => {
+      viewerDrawingState = false
+      for (const fn of drawingListeners) fn(false)
+    })
+    await waitFor(() => {
+      expect(root).toHaveAttribute('data-mutiny-idle', 'true')
+      expect(root).not.toHaveAttribute('data-mutiny-busy')
+    })
+  }, 60_000)
 })
 
 describe('useFontsReady', () => {

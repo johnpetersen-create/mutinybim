@@ -55,6 +55,14 @@ describe("point to point, by hand", () => {
 });
 
 describe("fault current read from the model", () => {
+  it.each(["ssbj", "egc"] as const)("keeps the phase fault path when the conductor set declares %s", (groundRole) => {
+    const b = service();
+    b.ok({ type: "edit_service_link", linkId: "f-t1", electrical: {
+      conductors: { sets: 1, phaseSize: "1", material: "cu", groundSize: "6", groundRole },
+    } });
+    expect(Math.round(faultCurrentAt(b.head.elements, "t1")?.availableA ?? 0)).toBe(17_682);
+  });
+
   it("a 65 kAIC MDP with 22 kA entered passes, as entered", () => {
     const mdp = faultCurrentAt(service().head.elements, "mdp");
     expect(mdp).toMatchObject({ availableA: 22_000, ratingA: 65_000, passes: true, entered: true, reason: null });

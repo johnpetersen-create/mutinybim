@@ -35,3 +35,22 @@ it("preserves shell refusals and rejects excessive or malformed requests", () =>
   const extra = { ...spec, approved: true };
   expect(() => thermal.planRoomExchange(ctx, extra)).toThrow(/approved/);
 });
+
+it("requests a terminal case without accepting solver inputs from the script", () => {
+  const plan = thermal.planRoomExchange(ctx, { ...spec, withTerminals: true });
+  expect(plan).toMatchObject({ status: "review", spec: { ...spec, withTerminals: true } });
+  if ("review" in plan) expect(plan.review.join(" ")).toContain("supply temperatures");
+  const extra = { ...spec, terminals: [] };
+  expect(() => thermal.planRoomExchange(ctx, extra)).toThrow(/terminals/);
+  expect(thermal.planRoomExchange(ctx, { ...spec, withTerminals: 1 as unknown as boolean })).toHaveProperty("refused");
+});
+
+it("prompts for sampling review and leaves seat selection to the host", () => {
+  for (const withTerminals of [false, true]) {
+    expect(thermal.planRoomExchange(ctx, { ...spec, withTerminals })).toMatchObject({
+      review: expect.arrayContaining([expect.stringContaining("seat locations")]),
+    });
+  }
+  const extra = { ...spec, occupied: { seats: [] } };
+  expect(() => thermal.planRoomExchange(ctx, extra)).toThrow(/occupied/);
+});

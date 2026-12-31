@@ -32,3 +32,50 @@ After approval and qualification, read result.ledger through the same authorized
 Positive toAirJ enters air. The measured toSolidJ is its opposite. Their sum is the interface discrepancy. For the air control volume compute gainsJ plus wallInJ minus wallOutJ minus storedJ. This unexplainedJ is the negative of the worker's storage residual. Do not add both sides of an internal transfer to the zone.
 
 The mesh and time fields compare each signed transfer with the previous resolution. Divide the absolute difference by the larger of the current magnitude or 0.05 W times duration. Flag local changes above the corresponding room threshold. A local warning remains visible even if the aggregate study passes. The engineer should refine the case before relying on the affected surface. The host withholds this ledger on fallback, refusal or lost access.
+
+## Occupied-zone air samples
+
+A reviewed room study automatically samples a three-by-three horizontal grid
+at 0.1, 0.6, 1.1 and 1.7 m above the floor. Each plan location is the centre
+of an equal subdivision of the room. Heights at or above the ceiling are
+omitted. If none fit, the grid uses half the room height. Check these
+illustrative locations against actual occupancy, furniture and wall clearances.
+
+To change them, the trusted host may supply one of these `occupied` values
+on the record returned by `current()` or in the operator's `current.json`.
+The script plan cannot choose or override probes.
+
+```json
+{"columns":4,"rows":2,"heightsM":[0.1,0.6,1.1]}
+```
+
+```json
+{"seats":[{"id":"A1","localM":[1.2,0.9,1.1]},{"id":"A2","localM":[2.1,0.9,1.1]}]}
+```
+
+Use 1–16 columns and rows and 1–8 heights, or distinct seat IDs (up to 64
+characters) with XYZ offsets in metres from the room's minimum corner.
+All 1–128 resulting points must be distinct and strictly inside the room.
+The review receipt shows the exact locations and IDs. A change to these
+locations or IDs invalidates the approval.
+
+After a qualified run, read `result.steps[i].air.occupied` alongside
+`stepId` and `air.end` (seconds from window start). Each entry reports
+the requested `positionM` and sampled `centreM` in model metres, the
+zero-based XYZ `cell`, its air temperature `airK`, velocity vector
+`velocityMps` and magnitude `speedMps`. The values come from the final
+accepted OpenFOAM T and U fields of that interval. They are instantaneous
+cell values. The containing cell follows the actual graded mesh with X
+varying fastest. At an internal face within 1e-12 m the upper cell wins.
+Nearby locations can share a coarse cell. Compare the centres with the
+requested positions before using the observations.
+
+Room heat qualification does not establish local velocity convergence.
+These samples cannot establish operative temperature, comfort or compliance.
+Never supply air temperature as the operative input to layout ranking.
+A missing or malformed checkpoint prevents paired output. The existing
+fallback and access checks also withhold samples.
+
+Run `node --import tsx --test tools/room-cfd/occupied-sampling.test.mjs`.
+Source Foundation 14 for the hot and cold wall test. The full refinement
+test above checks 36 automatic locations on each accepted interval.

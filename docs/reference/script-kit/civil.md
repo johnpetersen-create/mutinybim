@@ -27,6 +27,8 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`civil.inletCapacity`](#civilinletcapacity): Evaluates FHWA HEC-22 on-grade and sag grate, curb-opening, or combination inlet capture, bypass, gutter spread, and ponding depth (`civil.inlet_capacity`).
 - [`civil.designStorm`](#civildesignstorm): Builds a design storm hyetograph by alternating blocks from rainfall depths by duration, so every shorter duration inside it holds its published depth (`civil.design_storm`).
 - [`civil.detentionRouting`](#civildetentionrouting): Computes USDA NRCS TR-55 Curve Number runoff, unit hydrograph, and Modified Puls detention pond or underground chamber routing (`civil.detention_routing`).
+- [`civil.bioretentionBasin`](#civilbioretentionbasin): Sizes or checks a stormwater bioretention cell, rain garden, or infiltration basin (`civil.bioretention_basin`, v1.0.0) per CWP / Maryland & Virginia Stormwater Design Manuals and FHWA HEC-22.
+- [`civil.bioretentionBasinBlock`](#civilbioretentionbasinblock): Validates stormwater bioretention / rain garden / infiltration basin inputs and returns flat live calculation sheet block options (`template: "civil.bioretention_basin"`, `title`, `options`) ready for `documents.placeCalcBlock`.
 - [`civil.stormNetwork`](#civilstormnetwork): Reads per-pipe upstream and downstream inverts (mm), sump and orifice dimensions, chamber storage, storm runoff, Manning full-flow pipe capacity and upstream/downstream structure trace (`civil.storm_network`).
 - [`civil.siteDiagnostics`](#civilsitediagnostics): Reads storm pipe cover depths against grading surfaces and 3D utility crossing clearances (`civil.site_diagnostics`).
 - [`civil.utilityGroundProfile`](#civilutilitygroundprofile): Samples one grading surface above 1 to 16 straight pipes (`civil.utility_ground_profile`): at even stations, at most `spacing` apart with both ends included, it gives ground (null where the surface has no face), crown, invert and cover, plus how many stations had ground.
@@ -97,6 +99,8 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`civil.placeStandardDetail`](#civilplacestandarddetail): Places one parameterized, pure-vector civil standard detail (`builtin:detail_assembly:civil_pavement_section`, `civil_curb_and_gutter`, `civil_sidewalk_section`, `civil_dumpster_pad`, `civil_bollard`, `civil_ada_sign`, `civil_hydrant_valve_box`, `civil_utility_trench_bedding`, `civil_sanitary_cleanout`, `civil_esc_silt_fence`, `civil_esc_construction_entrance`, `civil_esc_inlet_protection`) onto a sheet at top-left paper position `at`.
 - [`civil.standardNarratives`](#civilstandardnarratives): Lists and filters reusable civil narrative and specification table templates (`civil_general_notes`, `civil_utility_notes`, `civil_esc_sequence`, `civil_esc_seeding_table`, `civil_certification_block`) with supported model quantity bindings.
 - [`civil.placeNarrativeBlock`](#civilplacenarrativeblock): Places a structured civil narrative (`civil_general_notes`, `civil_utility_notes`, `civil_esc_sequence`) or specification table (`civil_esc_seeding_table`, `civil_certification_block`) onto an Arch D sheet at top-left paper position `at`.
+- [`civil.sheetPileWall`](#civilsheetpilewall): USACE EM 1110-2-2504 / USS Steel Sheet Piling Design Manual cantilever and anchored (free-earth support) steel sheet pile wall design (`civil.sheet_pile_wall`).
+- [`civil.sheetPileWallBlock`](#civilsheetpilewallblock): Builds a live USACE EM 1110-2-2504 sheet pile wall calculation sheet block payload (`{ template: "civil.sheet_pile_wall", options }`) for `documents.placeCalcBlock`.
 
 ## civil.importLandXml
 
@@ -758,6 +762,62 @@ export default defineScript({
     ctx.report("Shifted chamber numerical control", shiftedChamber.ok
       ? { ok: true, values: shiftedChamber.run.values }
       : { ok: false, reason: shiftedChamber.reason });
+  },
+});
+```
+
+</details>
+
+## civil.bioretentionBasin
+
+Sizes or checks a stormwater bioretention cell, rain garden, or infiltration basin (`civil.bioretention_basin`, v1.0.0) per CWP / Maryland & Virginia Stormwater Design Manuals and FHWA HEC-22. Computes Simple Method Water Quality Volume (WQv = P·Rv·A/12), multi-layer surface ponding / engineered soil media / stone reservoir storage (with automatic bottom-area sizing when omitted), Modified Darcy required media filter area Af, surface and full-basin exfiltration draindown times, automatic underdrain requirement flag (fd < 0.50 in/h), perforated underdrain Manning capacity, optional sharp-crested emergency overflow weir capacity (Q = 3.33·L·H^1.5), and seasonal high groundwater separation (>= 2.0 ft). Read-only.
+
+```ts
+bioretentionBasin(ctx: ScriptContext, spec: CivilBioretentionBasinSpec): CivilBioretentionBasinCheckResult
+```
+
+Topics: civil, bioretention, rain garden, infiltration basin, water quality volume, wqv, darcy, darcy filter, exfiltration, subsoil infiltration, draindown, underdrain, perforated underdrain, overflow weir, groundwater separation, stormwater bmp, low impact development, lid, bioswale, planting media, civil.bioretention_basin
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    const res = civil.bioretentionBasin(ctx, { mark: "BIO-1", facility_mode: "bioretention_full_infiltration", drainage_area_acres: 1.5, impervious_pct: 75, water_quality_rainfall_in: 1.2, basin_bottom_area_sf: 2700, subsoil_infiltration_in_per_hr: 2.4, water_table_depth_ft: 8.0 });
+    ctx.report("Bioretention basin", { status: res.status, wqvFt3: res.detail.requiredWqvFt3, providedFt3: res.detail.totalProvidedStorageFt3, drainHr: res.detail.totalDraindownHr });
+  },
+});
+```
+
+</details>
+
+## civil.bioretentionBasinBlock
+
+Validates stormwater bioretention / rain garden / infiltration basin inputs and returns flat live calculation sheet block options (`template: "civil.bioretention_basin"`, `title`, `options`) ready for `documents.placeCalcBlock`.
+
+```ts
+bioretentionBasinBlock(spec: CivilBioretentionBasinBlockSpec): CivilBioretentionBasinBlockResult
+```
+
+Topics: civil, bioretention, rain garden, infiltration basin, wqv, calc block, sheet block, stormwater bmp, civil.bioretention_basin, documents.placeCalcBlock
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    const sheet = documents.sheet(ctx, { number: "C-501", name: "BIORETENTION BASIN SIZING", discipline: "civil" });
+    const block = civil.bioretentionBasinBlock({ mark: "BIO-1", drainage_area_acres: 1.5, impervious_pct: 75, water_quality_rainfall_in: 1.2, basin_bottom_area_sf: 2700, subsoil_infiltration_in_per_hr: 2.4, water_table_depth_ft: 8.0 });
+    documents.placeCalcBlock(ctx, sheet, block.template, { x: units.mm(22), y: units.mm(22) }, { title: block.title, options: block.options });
+    ctx.report("Placed bioretention block", { template: block.template, title: block.title });
   },
 });
 ```
@@ -4346,6 +4406,81 @@ export default defineScript({
     const seq = civil.placeNarrativeBlock(ctx, sheet, { x: units.mm(25), y: units.mm(25) }, "civil_esc_sequence", { width: units.mm(360), columns: 3 });
     const seed = civil.placeNarrativeBlock(ctx, sheet, { x: units.mm(25), y: units.mm(290) }, "civil_esc_seeding_table");
     ctx.report("Placed civil narratives", { seq, seed });
+  },
+});
+```
+
+</details>
+
+## civil.sheetPileWall
+
+USACE EM 1110-2-2504 / USS Steel Sheet Piling Design Manual cantilever and anchored (free-earth support) steel sheet pile wall design (`civil.sheet_pile_wall`). Computes Rankine (`wallFrictionDeg = 0`) or Coulomb (`wallFrictionDeg > 0`) active/passive coefficients (`Ka`, `Kp`, factored `Kp_design = Kp / passiveFs`), zero net lateral earth force depth `L3`, exact theoretical and design embedment (`+30%` cantilever, `+20%` anchored), total pile length, zero-shear depth, maximum bending moment `M_max` (kip-ft/ft), tieback anchor tension `T` and design tie-rod load (`1.25T`, anchored walls), required elastic section modulus `Sx` (`Fb = 0.65 Fy`), auto-selected lightest compliant standard PZ/PZC sheet pile (`PZC13`, `PZ22`, `PZ27`, `PZC18`, `PZC26`, `PZ35`, `PZ40`) or provided section/embedment pass-fail check, and simplified differential-head hydraulic piping screening. Read-only. Put `civil.sheet_pile_wall` in `reads.calc`.
+
+```ts
+sheetPileWall(ctx: ScriptContext, spec: CivilSheetPileWallSpec): RunResult
+```
+
+Topics: civil, geotechnical, sheet pile, sheet pile wall, sheet piling, bulkhead, cantilever, anchored, free earth support, tieback, embedment, rankine, coulomb, usace, em 1110-2-2504, pz22, pz27, pz35, pz40, pzc13, pzc18, pzc26, piping, civil.sheet_pile_wall
+
+Search phrases: sheet pile wall embedment depth USACE EM 1110-2-2504, cantilever sheet pile wall bending moment and section modulus, anchored bulkhead free earth support tieback force, size PZ27 or PZC26 steel sheet piling, sheet pile wall differential water head piping check
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { calc: ["civil.sheet_pile_wall"] },
+  parameters: {},
+  run(ctx) {
+    const res = civil.sheetPileWall(ctx, {
+      wallType: "anchored_free_earth",
+      retainedHeight: units.ft(22),
+      anchorDepth: units.ft(4),
+      waterTableDepth: units.ft(5),
+      frictionAngleDeg: 34,
+      soilUnitWeightPcf: 120,
+      saturatedUnitWeightPcf: 125,
+      providedSection: "PZ35",
+    });
+    if (res.ok) ctx.report("Sheet pile wall", res.run.values);
+  },
+});
+```
+
+</details>
+
+## civil.sheetPileWallBlock
+
+Builds a live USACE EM 1110-2-2504 sheet pile wall calculation sheet block payload (`{ template: "civil.sheet_pile_wall", options }`) for `documents.placeCalcBlock`. Validates geometry, soil, groundwater, and PZ/PZC section options upfront so sheet output matches `civil.sheetPileWall` identically. Hand the returned `{ template, options }` to `documents.placeCalcBlock(ctx, sheet, block.template, at, { options: block.options })`.
+
+```ts
+sheetPileWallBlock(spec: CivilSheetPileWallBlockSpec): CivilSheetPileWallBlock
+```
+
+Topics: civil, sheet pile, sheet pile wall, calc block, live block, sheet, placeCalcBlock, usace, civil.sheet_pile_wall
+
+Search phrases: place sheet pile wall calc block on sheet, sheet pile calculation block USACE
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["sheet"] },
+  parameters: {},
+  run(ctx) {
+    const sheet = documents.sheet(ctx, { number: "C-509", name: "SHEET PILE WALL DESIGN", discipline: "civil" });
+    const block = civil.sheetPileWallBlock({
+      wallType: "cantilever",
+      retainedHeight: units.ft(12),
+      frictionAngleDeg: 32,
+      soilUnitWeightPcf: 120,
+      surchargePsf: 200,
+      mark: "SPW-1",
+    });
+    documents.placeCalcBlock(ctx, sheet, block.template, { x: units.mm(25), y: units.mm(25) }, { options: block.options });
   },
 });
 ```

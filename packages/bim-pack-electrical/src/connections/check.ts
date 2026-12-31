@@ -1,6 +1,6 @@
 import { notTheRecordedCode } from "@permitzip/bim-calc";
 import { electricalNodeDisplayReport } from "../fields/rules-registry";
-import { pushTo, elementValues, type ElementId, type ModelState, connectionTypeOf, linkServing } from "@permitzip/bim-kernel";
+import { isLiveElement, pushTo, elementValues, type ElementId, type ModelState, connectionTypeOf, linkServing } from "@permitzip/bim-kernel";
 import type { ElectricalLoadEngine, FindingKind } from "./engine";
 import { distributionOf, electricalConnectorIds, electricalName, isElectricalCircuitConnector } from "./systems";
 import { circuitThroughHost } from "./host-supply";
@@ -52,7 +52,7 @@ function scan(model: Pick<ModelState, "elements">): Scan {
     if (known !== undefined) return known;
     const t = els[typeId];
     let out: readonly string[] | "per-part" | null = null;
-    if (t?.kind === "part_type") {
+    if (t?.kind === "part_type" && isLiveElement(t)) {
       const ids = t.definition.connectors.filter(isElectricalCircuitConnector).map((c) => c.id);
       const d = t.definition;
       const hasVoltage = d.typeParams.some((x) => x.name === "voltage") || d.instanceParams.some((x) => x.name === "voltage");

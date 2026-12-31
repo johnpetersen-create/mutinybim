@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { refuse, type AuthoredWrite } from "../command-core";
-import type { TrackedReader } from "../model";
+import { type TrackedReader, requireLivePartType } from "../model";
 import type { BimElement, ElementId } from "../types";
 import { add3, round3 } from "./geometry";
 import { RunPropagator } from "./propagate";
@@ -21,10 +21,10 @@ export function carryCappedEnd(
   if (!first || part?.kind !== "part" || part.host || part.planeId || part.planned || !part.links) {
     refuse("unsupported_geometry", "Carrying a cap needs a free inline part directly on the selected end", [seg.id]);
   }
-  const type = reader.get(part.typeId);
+  const type = requireLivePartType(reader.get(part.typeId), `carrying the capped end`);
   const back = part.links[first.port];
   const exits = Object.entries(part.links).filter(([port]) => port !== first.port);
-  if (type.kind !== "part_type" || type.definition.connectors.length !== 2 ||
+  if (type.definition.connectors.length !== 2 ||
       back?.elementId !== seg.id || back.port !== end || exits.length !== 1 || !exits[0]) {
     refuse("unsupported_geometry", "The inline part must have exactly two connected ports", [seg.id, part.id]);
   }

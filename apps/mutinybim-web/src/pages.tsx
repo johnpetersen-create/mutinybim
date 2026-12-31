@@ -17,7 +17,7 @@ import { approvalProvenance } from "./approval-provenance";
 import { ApprovalProvenanceCard } from "./approval-provenance-card";
 import { Alert, AlertDescription, AlertTitle, Badge, Button, Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle, Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle, Field, FieldHint, Input, Label, NativeSelect, Separator, Textarea } from "@permitzip/bim-ui";
 import type { OAuthProviderConfig, QuoteConfig, WebConfig } from "./config";
-import { approvalPicture, approvalTitle, hasPullPicture, type PendingApproval } from "./assistant-approvals";
+import { approvalPicture, approvalTitle, hasReviewPicture, type PendingApproval } from "./assistant-approvals";
 import { savedByNewer } from "./approval-work";
 import { ConsequencesCard } from "./consequences-card";
 import { CONSEQUENCES_HEADING, readConsequenceLines } from "@permitzip/bim-script";
@@ -1854,7 +1854,7 @@ function ApprovalButtons({ item, stale = false }: { item: PendingApproval; stale
   if (item.state !== "waiting") return null;
   return (
     <form method="post" action={`/approvals/${item.id}`} className="flex flex-wrap gap-2">
-      {hasPullPicture(item) && <input type="hidden" name="pictureReview" value={item.id} />}
+      {hasReviewPicture(item) && <input type="hidden" name="pictureReview" value={item.id} />}
       {stale ? null : (
         <Button type="submit" name="decision" value="approve" data-testid="approve">
           Approve
@@ -1888,7 +1888,7 @@ function LinkedScope({ item }: { item: PendingApproval }) {
 
 /** A request with a plan is approved on its own page; one the model has moved past can only be dismissed. */
 function ApprovalListActions({ item, outdated }: { item: PendingApproval; outdated: string | undefined }) {
-  if (hasPullPicture(item)) return <Button asChild size="sm" variant="outline"><a href={`/approvals/${item.id}`}>Review picture</a></Button>;
+  if (hasReviewPicture(item)) return <Button asChild size="sm" variant="outline"><a href={`/approvals/${item.id}`}>Review picture</a></Button>;
   if (item.kind !== "retry" || !approvalPlanEvidence(item.landing)) return <ApprovalButtons item={item} />;
   const review = <Button asChild size="sm" variant="outline"><a href={`/approvals/${item.id}`}>{outdated ? "See what changed" : "Review before and after"}</a></Button>;
   return (

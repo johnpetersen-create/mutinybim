@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { CONDUCTOR_MATERIALS, catalogEntryOf, catalogKey, catalogRecords, elementValues, linkAdapterId, linkDesign, serviceLinkName, type BimElement, type CatalogEntryTypeRow, type CatalogEntryUse, type ConductorSet, type ElectricalLinkDesign, type ModelState, type ServiceLink } from "@permitzip/bim-kernel";
+import { conductorSetSchema, catalogEntryOf, catalogKey, catalogRecords, elementValues, linkAdapterId, linkDesign, serviceLinkName, type BimElement, type CatalogEntryTypeRow, type CatalogEntryUse, type ConductorSet, type ElectricalLinkDesign, type ModelState, type ServiceLink } from "@permitzip/bim-kernel";
 
 /**
  * Feeder types (moved from the kernel's catalog in round 12, stored bytes
@@ -14,15 +14,10 @@ type Elements = Readonly<Record<string, BimElement>>;
 const text = (max: number) => z.string().trim().max(max);
 const key = (max: number) => z.string().trim().min(1).max(max);
 
-const conductorSchema = z.object({
-  sets: z.number().int().min(1).max(20),
-  phaseSize: key(12),
-  neutralSize: key(12).optional(),
+const conductorSchema = conductorSetSchema.safeExtend({
   /** Explicit phase-only inventory. A blank neutral size alone is inconclusive. */
   neutralCount: z.literal(0).optional(),
-  groundSize: key(12).optional(),
-  material: z.enum(CONDUCTOR_MATERIALS),
-});
+}).strip();
 
 const raceway = z.object({
   /** "emt", "pvc40", "pvc80", or what the engineer writes ("RMC"). */
@@ -73,7 +68,7 @@ const wire = (size: string) => (/^\d+$/.test(size) && Number(size) >= 250 ? `${s
 /** Conductors as a feeder schedule prints them: "(2) sets of 4-#350, 1-#2 EGC Cu THHN". `hots` is how many hot conductors (poles). */
 export function conductorText(c: ConductorSet, hots: number, insulation?: string): string {
   const neutral = c.neutralSize ? `, 1-${wire(c.neutralSize)} N` : "";
-  const ground = c.groundSize ? `, 1-${wire(c.groundSize)} EGC` : "";
+  const ground = c.groundSize ? `, 1-${wire(c.groundSize)} ${c.groundRole === "ssbj" ? "SSBJ" : "EGC"}` : "";
   return `${c.sets > 1 ? `(${c.sets}) sets of ` : ""}${hots}-${wire(c.phaseSize)}${neutral}${ground} ${c.material === "cu" ? "Cu" : "Al"}${insulation ? ` ${insulation}` : ""}`;
 }
 

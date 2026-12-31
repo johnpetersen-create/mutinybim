@@ -12,6 +12,7 @@ import type { Beam, BimElement, Column, Component, ElementId, Level, MepSystem, 
 import { checkCeilingHole, checkCeilingOutline, type HoleFault } from "../ceilings/outline";
 import { CEILING_HEIGHT_MAX_MM, CEILING_HOLES_MAX, CEILING_OUTLINE_MAX_POINTS, CEILING_THICKNESS_MAX_MM, type Ceiling } from "../ceilings/types";
 import { AIR_RUN_DOMAIN, FITTING_TYPES, RUN_DOMAINS, type FittingType, type HostedOn, type RunPoint, type RunPort } from "../routing/types";
+import { lineFromShape, roundTubeOf, TUBE_WALL_MM } from "./round-tube";
 import { angleBetween, dir3, dist3, dot3, hostedPoints, segmentAxis, segmentLength3, sub3, unit3 } from "../routing/geometry";
 import { FLEX_DOMAIN, FLEX_LENGTH_LIMIT_MM } from "../routing/flex";
 import { hasSides, onItsSide } from "../routing/orientation";
@@ -33,7 +34,7 @@ import type { ImportRuleContext, ImportRuleDef } from "./rule-point";
 import { catalogueSectionOf } from "../elements/member-catalogue";
 import { classSolidsOf } from "../kinds/class-solids-point";
 import { rectangularBeamPrism, rolledBeamLoft, roundBeamEndCutDeg } from "../elements/beam-prism";
-import { tiltedZ } from "../geometry";
+import { tiltedZ, pointSegmentDistanceSquared3 } from "../geometry";
 import type { ConvexLoft, KindSolidContext } from "../registry/kind-row-faces";
 import { MESH_SEVERAL_PIECES, checkMesh, meshFileBodyOf, meshFileOf, meshFilePartModel, type MeshFileInfo } from "../part-model/mesh-file";
 import { elementSolid, meshAabbCorners } from "../drawing/solids";
@@ -324,8 +325,13 @@ const wall: ImportRuleDef = {
   },
 };
 
+/** Why a body whose outline was read only as its outside size (`outerBound`) stays linked: solid and square-cornered would not be the file's. */
+export const OUTSIDE_EDGE_ONLY = "only the outside size of its hollow, rounded or rolled profile was read from the file";
+export const outsideEdgeOnly = (p: ImportProduct): boolean => p.geometry.extrusions.some((x) => x.outerBound);
+
 /** Resolve both edges before deciding how much material a wall can lose. */
 function straightWallFrom(p: ImportProduct, ctx: ImportRuleContext, level: Level): ImportRuleResult {
+  if (outsideEdgeOnly(p)) return fail(OUTSIDE_EDGE_ONLY);
   // Planes cutting its top or its foot off: read as the solid without them, its top and foot then taken from them.
   const uncut = p.geometry.unread === TOP_CUTS || p.geometry.unread === FOOT_CUTS ? withoutTopCuts(p.geometry) : null;
   const cuts = uncut && uncut.cuts.length > 0 ? uncut.cuts : null;
@@ -955,6 +961,7 @@ const slab: ImportRuleDef = {
   convert(p, ctx) {
     const level = needLevel(ctx, p);
     if (typeof level === "string") return fail(level);
+    if (outsideEdgeOnly(p)) return fail(OUTSIDE_EDGE_ONLY);
     const prism = slabPrism(p.geometry);
     // IfcRelVoidsElement can remove material even when the slab's own profile is complete: each opening must be a
     // hole the slab can keep, or it stays linked.
@@ -1052,7 +1059,7 @@ const ceiling: ImportRuleDef = {
     const [shape] = p.geometry.extrusions;
     // A ceiling is its plan outline, so a footprint read only as a size or as a sampled circle isn't one to take.
     if (shape?.circle) return fail("its outline is a circle, and a ceiling here has straight edges");
-    if (shape?.outerBound) return fail("its shape is a hollow or rolled section, and only the outside edge of those is read from the file");
+    if (shape?.outerBound) return fail(OUTSIDE_EDGE_ONLY);
     // An opening cut as its own element leaves the outline whole, so the outline alone would bring the ceiling in filled.
     if ((p.openings ?? 0) > 0) return fail("it has openings cut through it, and those aren't read from the file yet");
     const drawn = prism.outline.map(roundPlan);
@@ -1091,6 +1098,7 @@ const room: ImportRuleDef = {
   convert(p, ctx) {
     const level = needLevel(ctx, p);
     if (typeof level === "string") return fail(level);
+    if (outsideEdgeOnly(p)) return fail(OUTSIDE_EDGE_ONLY);
     // #61: a room's shafts come back with it, as the area placement's holes, so its floor area stays net.
     const prism = holedPrism(p.geometry);
     if (!prism) {
@@ -1799,26 +1807,55 @@ function isRunDomain(v: unknown): v is RunDomain {
 
 type ServiceRow = ReturnType<typeof activeServiceRegistry>["rows"][number];
 
+/** The longest label of one word that other words can hold by chance. */
+const SHORT_LABEL = 4;
+
+/** Whether a word is one of a text's own, or its plural is. A capital can start one inside a longer word. */
+function hasWord(text: string, word: string): boolean {
+  const words = text.replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2").replace(/(\p{Lu})(\p{Lu}\p{Ll}{2})/gu, "$1 $2").toLowerCase().split(/[^\p{L}\p{M}]+/u);
+  return words.includes(word) || words.includes(`${word}s`);
+}
+
+/**
+ * Whether a text says a service's label: every word of it, anywhere in the letters. Two kinds of label have to be words
+ * of their own: a pipe service's that is one short word, unless the file's IFC type is that service's (`typed`), or the
+ * catch-all's; and one with a comma, unless the text writes the comma too. The examples are in
+ * `import-system-names.test.ts` in bim-ifc.
+ */
+function saysLabel(text: string, row: ServiceRow, typed = false): boolean {
+  const label = row.label.toLowerCase(), words = label.split(/\s+/);
+  if (row.connector === "pipe" && words.length === 1 && ((label.length <= SHORT_LABEL && !typed) || row.id === UNKNOWN_SYSTEM_KIND)) return hasWord(text, label);
+  if (words.every((word) => text.toLowerCase().includes(word))) return true;
+  return label.includes(",") && label.split(/[\s,]+/).every((word) => hasWord(text, word));
+}
+
 /**
  * The registered system kind a file group reads as: the one the file names, when this model has it; else the one
- * whose IFC home and words match it best (two kinds can share one IFC home). `connector`: only among the kinds that
- * connector carries.
+ * whose IFC home and words match it best (two kinds can share one IFC home). Of two that match alike it is the first,
+ * unless the other's label says the first's and more; a routing profile's never does, since it describes a path. A
+ * service's own IFC object type says more than a name. USERDEFINED says only that no IFC type fits, so it counts for a
+ * service that something else matches and matches none by itself: such a group is of the catch-all kind
+ * (`UNKNOWN_SYSTEM_KIND`). `connector`: only among the kinds that connector carries.
  */
 function systemRowOf(group: ImportGroup, connector: string | null): ServiceRow | null {
-  const words = `${group.name ?? ""} ${group.objectType ?? ""}`.toLowerCase();
-  const fits = (row: ServiceRow): boolean => row.asSystem && (connector === null || row.connector === connector);
-  const named = group.stated?.systemKind ? activeServiceRegistry().rows.find((row) => row.id === group.stated?.systemKind && fits(row)) : undefined;
+  const text = `${group.name ?? ""} ${group.objectType ?? ""}`;
+  const rows = activeServiceRegistry().rows.filter((row) => row.asSystem && (connector === null || row.connector === connector));
+  const kind = (id: string | null | undefined): ServiceRow | undefined => rows.find((row) => row.id === id);
+  const named = group.stated?.systemKind ? kind(group.stated.systemKind) : undefined;
   if (named) return named;
-  let best: { row: ServiceRow; score: number } | null = null;
-  for (const row of activeServiceRegistry().rows) {
-    if (!fits(row)) continue;
-    let score = 0;
-    if (group.predefinedType && row.ifc.predefinedType === group.predefinedType) score += 2;
-    if (group.objectType && row.ifc.objectType && row.ifc.objectType.toLowerCase() === group.objectType.toLowerCase()) score += 2;
-    if (row.label.toLowerCase().split(/\s+/).every((w) => words.includes(w))) score += 3;
-    if (score > 0 && (!best || score > best.score)) best = { row, score };
+  const userDefined = group.predefinedType === "USERDEFINED";
+  let best: { row: ServiceRow; score: number; said: boolean } | null = null;
+  for (const row of rows) {
+    const typed = Boolean(group.predefinedType) && row.ifc.predefinedType === group.predefinedType;
+    const said = saysLabel(text, row, typed && !userDefined);
+    let score = said ? 3 : 0;
+    if (group.objectType && row.ifc.objectType && row.ifc.objectType.toLowerCase() === group.objectType.toLowerCase()) score += 4;
+    if (typed && (!userDefined || score > 0)) score += 2;
+    if (score === 0) continue;
+    const saysMore = best !== null && score === best.score && said && best.said && !row.routeProfile && saysLabel(row.label, best.row) && !saysLabel(best.row.label, row);
+    if (!best || score > best.score || saysMore) best = { row, score, said };
   }
-  return best?.row ?? null;
+  return best?.row ?? (userDefined ? kind(UNKNOWN_SYSTEM_KIND) : undefined) ?? null;
 }
 
 /** The name of the one system made for the runs of a kind the file puts in no system, when nothing they join is in one. */
@@ -1990,6 +2027,8 @@ function trimmedRunEnd(ctx: ImportRuleContext, p: ImportProduct, face: ImportPoi
   return Math.hypot(v.x - along * axis.x, v.y - along * axis.y, v.z - along * axis.z) <= MEET_MM ? at : face;
 }
 
+const FLEX_TYPE = "FLEXIBLESEGMENT";
+
 /** The native writer gives each axis station one circular ring. Check in world coordinates
  * so a rotated placement can turn the ring's seam without changing its centre or radius.
  * A vertex rounded to 0.01 mm in the file can move by up to sqrt(3) * 0.005 mm.
@@ -2023,7 +2062,57 @@ function matchesFlexTube(p: ImportProduct, axis: readonly ImportPoint[], radius:
   return true;
 }
 
-/** Read explicit flex only. A curved mesh or a chord is not an editable centreline. */
+/** Whether a stated line starts and ends where the proven one does, either way round, and stays in the tube between. */
+function runsInside(stated: readonly ImportPoint[], line: readonly ImportPoint[], radius: number): boolean {
+  const [a, b, start, end] = [stated[0], stated.at(-1), line[0], line.at(-1)];
+  if (!a || !b || !start || !end) return false;
+  const ends = Math.min(Math.max(dist3(a, start), dist3(b, end)), Math.max(dist3(a, end), dist3(b, start)));
+  return ends <= MEET_MM && stated.every((p) => line.slice(1).some((to, i) => {
+    const from = line[i] ?? to;
+    return pointSegmentDistanceSquared3([p.x, p.y, p.z], [from.x, from.y, from.z], [to.x, to.y, to.z]) <= radius * radius;
+  }));
+}
+
+/** How far the length of a proven centre line may be from the length the file states: straight pieces that turn 30° at each joint are about 1% shorter than the curve they stand for. */
+const FLEX_LENGTH_SHARE = 0.02;
+
+/**
+ * A flexible run whose line its shape has to give. A curved mesh or a chord on its own is no centre line to edit: the whole
+ * wall has to prove to be a round tube round one (`roundTubeOf`), and whatever else the file says of the run (its two
+ * connection points, its diameter, its length, an Axis) has to agree.
+ */
+function flexTube(p: ImportProduct): { readonly points: readonly ImportPoint[]; readonly diameter: number } | string {
+  const [a, b] = p.ports;
+  if (p.ports.length !== 2 || !a || !b || [a, b].some((port) => (port.domain ?? FLEX_DOMAIN) !== FLEX_DOMAIN || (!port.position && port.connectedTo.length === 0))) return "its flexible shape needs two connection points of the right kind, each placed or joined to something";
+  if (p.geometry.axisUnread) return "the file gives its flexible shape a centre line that can't be read";
+  const tube = roundTubeOf(p.geometry);
+  if (typeof tube === "string") return tube;
+  const { points } = tube;
+  const diameter = unitPart(tube.diameter);
+  const length = points.reduce((sum, point, i) => sum + dist3(point, points[i - 1] ?? point), 0);
+  if (length > FLEX_LENGTH_LIMIT_MM) return "its flexible shape is longer than a flex connection can be";
+  const [start, end] = [points[0], points.at(-1)];
+  if (!start || !end || dist3(start, end) <= MEET_MM) return "its flexible shape does not have two distinct ends";
+  if (p.geometry.axis && !runsInside(p.geometry.axis, points, diameter / 2)) return "the centre line the file states does not run through its flexible shape";
+  const meets = (port: ImportPort, at: ImportPoint) => !port.position || dist3(port.position, at) <= MEET_MM;
+  if (!(meets(a, start) && meets(b, end)) && !(meets(b, start) && meets(a, end))) return "its connection points are not at the ends of its flexible shape";
+  // Two diameters stated, or an opening that isn't round, agree with no one tube.
+  const stated = [p.statedDiameter, ...[a, b].map((port) => (port.size ? (port.size.shape === "round" ? port.size.diameter : null) : undefined))];
+  if (stated.some((d) => d !== undefined && !(d !== null && Math.abs(d - diameter) <= 2 * TUBE_WALL_MM))) return "the diameter the file states is not the diameter of its flexible shape";
+  if (p.runLength !== undefined && Math.abs(length - p.runLength) > FLEX_LENGTH_SHARE * p.runLength) return "the length the file states is not the length of its flexible shape";
+  return { points, diameter };
+}
+
+/** A run whose predefined type is flexible: its explicit Axis, or without one the tube its shape proves. */
+function flexCurve(p: ImportProduct): ReturnType<typeof flexAxis> {
+  if (p.predefinedType !== FLEX_TYPE) return flexTube(p);
+  const stated = flexAxis(p);
+  if (typeof stated !== "string" || !lineFromShape(p) || p.geometry.axisUnread) return stated;
+  const proven = flexTube(p);
+  return typeof proven === "string" ? stated : proven;
+}
+
+/** Read an explicit Axis. */
 function flexAxis(p: ImportProduct): { readonly points: readonly ImportPoint[]; readonly diameter: number } | string {
   const { axis, bounds } = p.geometry;
   if (!axis || axis.length < 3 || axis.length > 64 || !bounds) return "its flexible shape has no readable three-dimensional axis and body";
@@ -2049,9 +2138,9 @@ function flexAxis(p: ImportProduct): { readonly points: readonly ImportPoint[]; 
   return { points: axis, diameter: a.size.diameter };
 }
 
-/** A flexible run read from its explicit Axis: the axis ends are the run's ends, the samples between are its curve. */
+/** A flexible run read from its Axis or its proven tube: the ends of that line are the run's ends, the samples between are its curve. */
 function flexRun(ctx: ImportRuleContext, p: ImportProduct, level: Level, domain: RunDomain): ImportRuleResult {
-  const curve = flexAxis(p);
+  const curve = flexCurve(p);
   if (typeof curve === "string") return fail(curve);
   const size: RunSize = { shape: "round", diameter: curve.diameter };
   if (!sizeFitsDomain(size, domain)) return fail("its size needs the add-on that owns these runs' sizes (nominal size and material) to come in");
@@ -2083,7 +2172,7 @@ function flexRun(ctx: ImportRuleContext, p: ImportProduct, level: Level, domain:
 /** A straight run segment of the class's run domain, in the system the file puts it in. */
 const runSegment: ImportRuleDef = {
   id: "kernel.run_segment",
-  label: "Straight run segments and explicit flexible axes",
+  label: "Straight run segments, and flexible ones with a stated or proven centre line",
   forKinds: ["run_segment"],
   convert(p, ctx) {
     if (p.conflictingSystemLabels) return fail("its system properties disagree");
@@ -2093,7 +2182,7 @@ const runSegment: ImportRuleDef = {
     // A utility class can serve several run domains. Its explicit trade size disambiguates a round raceway.
     const domain = ctx.fields.domain ?? (pipeEntity ? "pipe" : p.runSizing?.tradeSize?.shape);
     if (!isRunDomain(domain)) return fail(`${ctx.cls.label} doesn't say what kind of run it is`);
-    if (domain === FLEX_DOMAIN && p.predefinedType === "FLEXIBLESEGMENT") return flexRun(ctx, p, level, domain);
+    if (domain === FLEX_DOMAIN && p.predefinedType === FLEX_TYPE) return flexRun(ctx, p, level, domain);
     if (domain === "profile") {
       const row = importProfileRow(ctx);
       const group = row && profileGroup(p, ctx, row);
@@ -2148,6 +2237,23 @@ const runSegment: ImportRuleDef = {
       ...(p.runSizing?.pumped ? { values: { ...baseRec.values, [PUMPED_SEGMENT_KEY]: true } } : {}),
     };
     return { ok: true, records: [record] };
+  },
+};
+
+/** `runSegment`, and a run only the file's words call flexible: those words add a way in and take none away. */
+const runOrFlexible: ImportRuleDef = {
+  ...runSegment,
+  convert(p, ctx) {
+    if (!p.calledFlexible || ctx.fields.domain !== FLEX_DOMAIN || p.conflictingSystemLabels) return runSegment.convert(p, ctx);
+    // The file's words only add a way in: a shape that is no flexible tube is read as any other run's, as it would be without them.
+    const level = needLevel(ctx, p);
+    if (typeof level === "string") return fail(level);
+    const flexible = flexRun(ctx, p, level, FLEX_DOMAIN);
+    if (flexible.ok) return flexible;
+    const rigid = runSegment.convert(p, ctx);
+    // What kept it linked: its tube, when it is drawn as one mesh, and otherwise what keeps any run linked.
+    const { meshes, extrusions, unread } = p.geometry;
+    return rigid.ok || meshes?.length !== 1 || extrusions.length > 0 || (unread && unread !== MESH_GEOMETRY) ? rigid : flexible;
   },
 };
 
@@ -3769,7 +3875,7 @@ function standingCategoryNamed(p: ImportProduct, classCategory: unknown): string
   return named && keepsOwnHeight(named) ? named : undefined;
 }
 
-export const KERNEL_IMPORT_RULES: readonly ImportRuleDef[] = [wall, slab, ceiling, room, column, beam, opening, runSegment, runFitting, part, component, ...KERNEL_LINK_IMPORT_RULES];
+export const KERNEL_IMPORT_RULES: readonly ImportRuleDef[] = [wall, slab, ceiling, room, column, beam, opening, runOrFlexible, runFitting, part, component, ...KERNEL_LINK_IMPORT_RULES];
 
 /** A GlobalId in an element or feature id. A dash is outside the IFC alphabet. */
 function importIdPart(sourceId: string): string {

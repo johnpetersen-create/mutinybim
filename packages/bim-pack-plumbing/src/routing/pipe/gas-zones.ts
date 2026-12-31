@@ -1,5 +1,5 @@
 import { convert, QUANTITY_BINDINGS } from "@permitzip/bim-units";
-import { paramValue, partConnectionTypeLoad, resolveConnectors, connectionTypeOfLoadPoint, loadPointLabel, loadPointQuantities, runEndOf, resolveFitting, len3, sub3, isSourceNode, type RunGraphNode, partLabelOf, runLabel, PIPE_DESIGN_DEFAULTS, gasProperties, mergePipeDesign, type GasKind, type PipeDesign, pipeComponent as component, pipeNodeId as idOf, pipePositionOn as positionOn, pipeWalkTree as tree } from "@permitzip/bim-kernel";
+import { livePartType, paramValue, partConnectionTypeLoad, resolveConnectors, connectionTypeOfLoadPoint, loadPointLabel, loadPointQuantities, runEndOf, resolveFitting, len3, sub3, isSourceNode, type RunGraphNode, partLabelOf, runLabel, PIPE_DESIGN_DEFAULTS, gasProperties, mergePipeDesign, type GasKind, type PipeDesign, pipeComponent as component, pipeNodeId as idOf, pipePositionOn as positionOn, pipeWalkTree as tree } from "@permitzip/bim-kernel";
 import { REGULATOR_PARAMS } from "./families";
 import type { LoadPointElement, BimElement, ElementId, ModelState, PartInstance, MepSystem, PipeMaterial, RunFitting, RunSegment } from "@permitzip/bim-kernel";
 
@@ -162,8 +162,8 @@ export function regulatorSettings(elements: Elements, el: BimElement | undefined
     values = rf.params;
     label = runLabel(elements, el);
   } else if (el.kind === "part" && isRegulatorPart(elements, el)) {
-    const type = elements[el.typeId];
-    if (type?.kind !== "part_type") return null;
+    const type = livePartType(elements, el);
+    if (!type) return null;
     const read = (k: string): number | string | undefined => {
       const v = paramValue(type.definition, el.values, k);
       return typeof v === "number" || typeof v === "string" ? v : undefined;
@@ -194,8 +194,8 @@ export function regulatorSettings(elements: Elements, el: BimElement | undefined
 
 /** An inline regulator part (a pipe accessory part named as a regulator, or one carrying an outlet setting). */
 export function isRegulatorPart(elements: Elements, part: PartInstance): boolean {
-  const type = elements[part.typeId];
-  if (type?.kind !== "part_type") return false;
+  const type = livePartType(elements, part);
+  if (!type) return false;
   const d = type.definition;
   if (d.category !== "pipe_accessory") return false;
   return /regulator/i.test(d.familyName) || paramValue(d, part.values, "outlet_in_wc") !== undefined;
@@ -203,8 +203,8 @@ export function isRegulatorPart(elements: Elements, part: PartInstance): boolean
 
 /** A part's gas input at one connector (MBH): connector flow, explicit instance input, connection type (starter/catalog), firm/project fixture table, else type parameter. */
 export function gasInputOf(elements: Elements, part: PartInstance, connectorId: string, design: PipeDesign): { mbh: number; found: boolean } {
-  const type = elements[part.typeId];
-  if (type?.kind !== "part_type") return { mbh: 0, found: false };
+  const type = livePartType(elements, part);
+  if (!type) return { mbh: 0, found: false };
   const c = resolveConnectors(type.definition, part.values).find((x) => x.id === connectorId);
   if (c?.flow !== undefined) return { mbh: c.flow, found: true };
   for (const k of ["input_mbh", "gas_input_mbh", "mbh"]) {
@@ -224,8 +224,8 @@ export function gasInputOf(elements: Elements, part: PartInstance, connectorId: 
 }
 
 function partPressure(elements: Elements, part: PartInstance, keys: readonly string[]): number | null {
-  const type = elements[part.typeId];
-  if (type?.kind !== "part_type") return null;
+  const type = livePartType(elements, part);
+  if (!type) return null;
   for (const k of keys) {
     const v = paramValue(type.definition, part.values, k);
     if (typeof v === "number" && v > 0) return k.endsWith("_psi") ? v * IN_WC_PER_PSI : v;
@@ -239,8 +239,8 @@ export function gasSourceNode(elements: Elements, nodes: readonly RunGraphNode[]
   const supplies = partNodes.find((n) => {
     const p = elements[idOf(n)];
     if (p?.kind !== "part") return false;
-    const type = elements[p.typeId];
-    if (type?.kind !== "part_type") return false;
+    const type = livePartType(elements, p);
+    if (!type) return false;
     const c = type.definition.connectors.find((x) => x.id === n.slice(n.indexOf("#") + 1));
     return c?.flowDirection === "out" && !isRegulatorPart(elements, p);
   });
@@ -378,8 +378,8 @@ export function gasNetwork(model: Pick<ModelState, "elements">, systemId: string
       for (const k of kids) attach.set(k, here);
       if (kids.length > 0 || attachedParts.has(el.id)) continue;
       const input = gasInputOf(elements, el, n.slice(n.indexOf("#") + 1), design);
-      const type = elements[el.typeId];
-      const description = type?.kind === "part_type" ? [type.definition.familyName, type.definition.typeName].filter(Boolean).join(", ") : "";
+      const type = livePartType(elements, el);
+      const description = type ? [type.definition.familyName, type.definition.typeName].filter(Boolean).join(", ") : "";
       outlet(here, {
         elementId: el.id,
         label: partLabelOf(elements, el),

@@ -33,7 +33,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { WebSocketServer } from "ws";
-import { asRevision, branchModelId, buildSheetScene, buildSheetSceneFor, definitionTypes, demoSheetDefinition, documentIndex, elementValues, exampleRooftopUnit, executeCommand, isBranchId, parseBranchModelId, PICTURE_LIMITS, type Command, type DrawingItem, type ModelState, type RunSegment } from "@permitzip/bim-kernel";
+import { asRevision, branchModelId, buildSheetScene, buildSheetSceneFor, definitionTypes, demoSheetDefinition, documentIndex, elementValues, exampleRooftopUnit, executeCommand, isBranchId, parseBranchModelId, PICTURE_LIMITS, starterModel, type Command, type DrawingItem, type ModelState, type RunSegment } from "@permitzip/bim-kernel";
 import { ROOT_LINEAGE_ID } from "@permitzip/bim-kernel/lineages";
 import { missingAddOnsPolicy } from "@permitzip/bim-kernel/packs";
 import { createDemoModel, createPlacedDemoModel } from "@permitzip/bim-pack-mechanical/seed";
@@ -49,7 +49,6 @@ import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { createShowcaseDemoModel, SHOWCASE_PROPOSED_BRANCH } from "@permitzip/bim-first-party/seed";
 import { availableHostPacks, installOptInPacks } from "@permitzip/bim-editor/contracts/building-model/installed-packs";
 import { loadLocalOptInAddOns } from "../../bim-mcp/src/local/opt-in";
-import { starterModel } from "../../bim-mcp/src/local/starter-model";
 import { AnalyticalDesignDaySolver, compileModelToEpJson, extractThermalEnvelopeAndAssumptions, HttpThermalSolver, preflightEpJson } from "../../bim-pack-thermal/src";
 import { buildSampleMarketGas } from "../../bim-kernel/__tests__/fixtures/sample-market-gas";
 import { createEditorDemo, type EditorDemo } from "../../bim-editor/demo/server";
@@ -57,6 +56,7 @@ import { createElectricalDemoModel } from "./electrical-demo";
 import { createArchOverhaulDemoModel } from "./arch-overhaul-demo";
 import { enlargedPlansDemoModel } from "./enlarged-plans-demo";
 import { createMechanicalDetailsDemoModel } from "./mechanical-details-demo";
+import { createCivilSiteDemoModel } from "./civil-site-demo";
 import { createWinterSiteDemoModel } from "./winter-site-demo";
 import type { LocalFirmParts } from "./firm-parts";
 import type { localDrawingSets } from "./drawing-sets";
@@ -143,6 +143,8 @@ const startingModel =
         ? createElectricalDemoModel("electrical-plan-demo")
         : process.env.BIM_DEV_MODEL === "mechanical-details"
           ? await createMechanicalDetailsDemoModel("mechanical-details-demo")
+          : process.env.BIM_DEV_MODEL === "civil-site"
+            ? await createCivilSiteDemoModel("civil-site-demo")
           : process.env.BIM_DEV_MODEL === "site-7301"
             ? createPlacedDemoModel("site-7301", SITE_7301_ORIGIN)
             : process.env.BIM_DEV_MODEL === "open-issue"

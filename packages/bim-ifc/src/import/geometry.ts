@@ -966,6 +966,15 @@ export class GeometryReader {
     return shape.points;
   }
 
+  /** Whether a product's shape has an Axis of any kind. */
+  hasAxis(representation: StepToken | undefined): boolean {
+    const reps = this.entity(representation)?.args[2];
+    return reps?.kind === "list" && reps.items.some((r) => {
+      const label = this.entity(r)?.args[1];
+      return label?.kind === "string" && label.value.toLowerCase() === "axis";
+    });
+  }
+
   /** One explicit three-dimensional polyline Axis, separate from the product body. */
   readPolylineAxis(representation: StepToken | undefined, frame: Frame): readonly ImportPoint[] | undefined {
     const shape = this.entity(representation);

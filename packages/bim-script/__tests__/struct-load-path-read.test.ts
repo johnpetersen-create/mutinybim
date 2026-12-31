@@ -18,7 +18,7 @@ import { building, defineScript, runScript, searchReference, sliceModel, units, 
 
 const FEATURES = [ELEMENTS_CREATE_FEATURE, WALLS_TOP_CONSTRAINT_FEATURE];
 /** Every kind the load path walk reads (the fields' READS_FRAME). */
-const KINDS = ["level", "beam", "column", "slab", "component", "part", "part_type", "element_type", "organization"];
+const KINDS = ["level", "beam", "column", "slab", "component", "part", "part_type", "element_type", "organization", "service_catalog"];
 const UNTYPED = KINDS.filter((k) => k !== "part_type" && k !== "element_type");
 
 async function twoBeamFrame(): Promise<ModelState> {
@@ -122,11 +122,15 @@ describe("struct.load_path: the load path read from a script (#79)", () => {
   it("refuses an unverified frame even on a host that omits the scope", () => {
     const read = STRUCTURAL_READS.find((row) => row.id === "struct.load_path")!;
     expect(read.run(model, {})).toMatchObject({ refused: expect.stringContaining("complete frame") });
-    for (const omitted of KINDS.filter((kind) => kind !== "organization")) {
+    for (const omitted of KINDS.filter((kind) => kind !== "organization" && kind !== "service_catalog")) {
       expect(read.run(model, {}, { holdsAll: (kind) => kind !== omitted })).toMatchObject({ refused: expect.stringContaining(`"${omitted}"`) });
     }
-    const oldScope = { holdsAll: (kind: string) => kind !== "organization" };
+    const oldScope = { holdsAll: (kind: string) => kind !== "organization" && kind !== "service_catalog" };
     expect(read.run(model, {}, oldScope)).toEqual(structuralLoadPath(model));
+    const beamB1 = model.elements["b-1"];
+    if (beamB1?.kind !== "beam") throw new Error("expected b-1");
+    const withProjectMat = { ...model, elements: { ...model.elements, "b-1": { ...beamB1, values: { ...beamB1.values, "material.id": "project:custom-wood" } } } };
+    expect(read.run(withProjectMat, {}, oldScope)).toMatchObject({ refused: expect.stringContaining('"service_catalog"') });
     const column = model.elements["c-a"];
     if (column?.kind !== "column") throw new Error("expected c-a");
     const removed = { ...column, phaseCreated: "phase-existing", phaseDemolished: "phase-new" };

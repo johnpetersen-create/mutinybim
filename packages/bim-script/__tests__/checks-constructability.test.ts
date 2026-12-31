@@ -166,6 +166,64 @@ it("refuses invalid parameter values on constructability rules and mismatched ru
   })).rejects.toThrow(/doesn't run "unsupported-run".*constructability/);
 });
 
+it("computes areaRisk per 1,000 sf and per 100 m² in checks.constructability and matches checks.riskReport ruleset:constructability", async () => {
+  let impReview: ConstructabilityReview | undefined;
+  let metReview: ConstructabilityReview | undefined;
+  let filteredReview: ConstructabilityReview | undefined;
+  let riskRep: ReturnType<typeof checks.riskReport> | undefined;
+
+  await run((ctx) => {
+    building.room(ctx, { id: "rm-101", level: "L1", number: "101", name: "Plant", outline: [at(0, 0), at(20, 0), at(20, 20), at(0, 20)] });
+    building.room(ctx, { id: "rm-102", level: "L1", number: "102", name: "Storage", outline: [at(20, 0), at(40, 0), at(40, 20), at(20, 20)] });
+    // Partition short of L2 slab inside rm-101 (1 gap at structure) + 14 ft duct inside rm-101 (1 unsupported + 2 open ends).
+    building.floor(ctx, { level: "L2", points: [at(-2, -2), at(42, -2), at(42, 22), at(-2, 22)], thickness: inch(8), mark: "S-2" });
+    building.wall(ctx, { level: "L1", from: at(4, 10), to: at(16, 10), thickness: inch(5), height: ft(9) });
+    routes.along(ctx, {
+      level: "L1", domain: "duct", size: routes.rect(inch(12), inch(10)),
+      system: { id: "sa-101", kind: "supply_air", name: "SA 101" },
+      height: ft(8), points: [at(3, 5), at(17, 5)],
+    });
+    // Short 6 ft duct inside rm-102 (2 open ends).
+    routes.along(ctx, {
+      level: "L1", domain: "duct", size: routes.rect(inch(12), inch(10)),
+      system: { id: "sa-102", kind: "supply_air", name: "SA 102" },
+      height: ft(8), points: [at(24, 10), at(30, 10)],
+    });
+
+    impReview = checks.constructability(ctx, { units: "imperial" });
+    metReview = checks.constructability(ctx, { units: "metric" });
+    filteredReview = checks.constructability(ctx, { rooms: ["rm-102"], units: "imperial" });
+    riskRep = checks.riskReport(ctx, { sources: ["ruleset:constructability"], bucket: "room", units: "imperial" });
+  });
+
+  expect(impReview!.areaRisk).toMatchObject({ units: "imperial", areaUnit: "sf", densityPer: "1,000 sf", unitBasis: "per 1,000 sf" });
+  expect(metReview!.areaRisk).toMatchObject({ units: "metric", areaUnit: "m²", densityPer: "100 m²", unitBasis: "per 100 m²" });
+
+  const rm101Imp = impReview!.areaRisk.byRoom.find((b) => b.roomId === "rm-101");
+  const rm102Imp = impReview!.areaRisk.byRoom.find((b) => b.roomId === "rm-102");
+  expect(rm101Imp).toMatchObject({ area: 400, areaM2: 37.16, total: 3, density: 7.5 });
+  expect(rm102Imp).toMatchObject({ area: 400, areaM2: 37.16, total: 1, density: 2.5 });
+
+  // Metric density: 3 / 37.161216 * 100 = 8.07 per 100 m².
+  const rm101Met = metReview!.areaRisk.byRoom.find((b) => b.roomId === "rm-101");
+  expect(rm101Met).toMatchObject({ area: 37.16, areaM2: 37.16, total: 3, density: 8.07 });
+
+  // Filtered to rm-102 only: level denominator uses ONLY rm-102 (400 sf -> density 2.5, not 800 sf -> 1.25).
+  expect(filteredReview!.total).toBe(1);
+  expect(filteredReview!.outside).toBe(3);
+  expect(filteredReview!.areaRisk.byLevel).toMatchObject([{ key: "level:L1", total: 1, area: 400, density: 2.5 }]);
+
+  // checks.riskReport with sources: ["ruleset:constructability"] agrees identically.
+  expect(riskRep!.sources).toEqual(["ruleset:constructability"]);
+  expect(riskRep!.buckets.find((b) => b.roomId === "rm-101")).toMatchObject({ area: 400, total: 3, density: { "ruleset:constructability": 7.5, total: 7.5 } });
+  expect(riskRep!.buckets.find((b) => b.roomId === "rm-102")).toMatchObject({ area: 400, total: 1, density: { "ruleset:constructability": 2.5, total: 2.5 } });
+
+  // Refuses invalid rooms and units options cleanly.
+  await expect(run((ctx) => { checks.constructability(ctx, { rooms: [] }); })).rejects.toThrow(/rooms is empty/);
+  await expect(run((ctx) => { checks.constructability(ctx, { rooms: ["rm-missing"] }); })).rejects.toThrow(/No room or space has id "rm-missing"/);
+  await expect(run((ctx) => { checks.constructability(ctx, { units: "si" as never }); })).rejects.toThrow(/units is "imperial" or "metric"/);
+});
+
 it("checks floor-opening-no-edge-framing via checks.constructability, onlyRules, configureRules, and reports notChecked when beams/walls are unread", async () => {
   let listed: ReturnType<typeof checks.rules> | undefined;
   let unframed: ConstructabilityReview | undefined;

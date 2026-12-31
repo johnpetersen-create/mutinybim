@@ -185,7 +185,7 @@ export function showcaseResidentialDesignSheets(): readonly Command[] {
     block("calc-s613-reactions", design, 484, 24, "Lateral system schedule", ids.lateral, "FOOTING REACTIONS (SYNTHETIC)", LATERAL_SHEET_ID, { show: "forces" }),
     block("calc-s613-checks", design, 642, 24, "Lateral system schedule", ids.lateral, "CAPACITY CHECKS BY SDPWS 2021 (SYNTHETIC)", LATERAL_SHEET_ID, { show: "capacity" }),
     block("calc-s613-details", design, 484, 270, "Lateral system schedule", ids.lateral, "ASSEMBLIES, DESIGN FACTORS AND DRIFT (SYNTHETIC)", LATERAL_SHEET_ID, { show: "check_details" }),
-    block("calc-s613-connectors", design, 326, 330, "Wood connector schedule and checks", ids.connectors, "WOOD CONNECTORS (SYNTHETIC PRODUCTS)", CONNECTOR_SHEET_ID),
+    block("calc-s613-connectors", design, 326, 350, "Wood connector schedule and checks", ids.connectors, "WOOD CONNECTORS (SYNTHETIC PRODUCTS)", CONNECTOR_SHEET_ID),
     note("note-s613-basis", design, 642, 540, 145, "SHEAR WALLS AND CONNECTORS WORKED OUT FROM THE MODEL", [
       "1. THE ENGINEER STATES EACH ASSEMBLY AND ITS NOMINAL UNIT SHEAR, WITH THE TABLE IT IS READ FROM. SDPWS 2021 GIVES THE ASD FACTOR, THE SPECIFIC GRAVITY AND ASPECT RATIO ADJUSTMENTS, DEFLECTION AND LIMITS. ANOTHER EDITION, OR NONE RECORDED, IS REFUSED.",
       "2. A CONNECTOR IS CHECKED AGAINST THE REACTIONS WHERE IT IS: DIRECTION, LOAD DURATION, MEMBER SIZE, FASTENERS. ONE IS CHOSEN ONLY BY THE ENGINEER, AND THE CHOICE GOES STALE WHEN ITS LOADS OR PRODUCT CHANGE.",

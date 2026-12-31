@@ -1,6 +1,6 @@
 import { BASIS_NOT_RECORDED } from "../basis/types";
 import { readValueBasis } from "../basis/read";
-import type { PartTypeDefinition } from "../parts";
+import { livePartType, type PartTypeDefinition } from "../parts";
 import { submittalsIn } from "../submittals/records";
 import type { SubmittalElement } from "../submittals/types";
 import { elementsOfKind } from "../store";
@@ -166,8 +166,8 @@ export function billOfMaterials(elements: Readonly<Record<string, BimElement>>, 
   const submittals = submittalsIn(elements);
   for (const el of elementsOfKind(elements, "part")) {
     if (el.planned !== undefined) continue;
-    const type = elements[el.typeId];
-    if (type?.kind !== "part_type") continue;
+    const type = livePartType(elements, el);
+    if (!type) continue;
     if (families && !families.has(type.definition.familyName.trim().toLowerCase())) continue;
     let entry = byType.get(type.id);
     if (!entry) {

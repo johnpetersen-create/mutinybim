@@ -30,6 +30,7 @@ export const BUILDS_FOR_REAL = {
   "packages/bim-first-party/__tests__/showcase-stair-move.test.ts": "watches a call the build makes",
   "packages/bim-pack-openings/__tests__/opt-in-host.test.ts": "checks a build without the add-on has nothing of it",
   "packages/bim-pack-openings/__tests__/rule-severity-per-id.test.ts": "builds with its own packs in force",
+  "packages/bim-pack-residential/__tests__/opt-in-host.test.ts": "checks a build without the add-on has nothing of it",
 };
 /** Whether a test file changes or watches what a build runs, by its source. */
 export const touchesBuild = (source) => /\bjest\s*\.\s*(?:mock|doMock|setMock|unstable_mockModule|enableAutomock|resetModules|isolateModules|spyOn)|\bsetModelStateBinder\b/.test(source);

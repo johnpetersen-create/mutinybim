@@ -7,7 +7,15 @@ import { MutinyContext } from "../mutiny-context";
 import { Button } from "./button";
 import { cn } from "./cn";
 
-const Dialog = Primitive.Root;
+const DialogModalContext = React.createContext<boolean>(true);
+
+function Dialog({ modal = true, ...props }: React.ComponentProps<typeof Primitive.Root>) {
+  return (
+    <DialogModalContext.Provider value={modal}>
+      <Primitive.Root modal={modal} {...props} />
+    </DialogModalContext.Provider>
+  );
+}
 
 type ContentProps = React.ComponentProps<typeof Primitive.Content> & {
   /** An override for hosts whose fullscreen window needs its own portal. */
@@ -16,11 +24,13 @@ type ContentProps = React.ComponentProps<typeof Primitive.Content> & {
 
 function DialogContent({ children, className, container, ...props }: ContentProps) {
   const themedRoot = React.useContext(MutinyContext)?.portalContainer;
+  const isModal = React.useContext(DialogModalContext);
   return (
     <Primitive.Portal container={container ?? themedRoot ?? undefined}>
       <Primitive.Overlay data-slot="dialog-backdrop" className="fixed inset-0 z-[80] bg-(--mutiny-surface)/80" />
       <Primitive.Content
         data-slot="dialog-content"
+        aria-modal={isModal ? true : undefined}
         className={cn("fixed left-1/2 top-1/2 z-[80] grid w-[calc(100%-2rem)] max-w-lg max-h-[calc(100dvh-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 overflow-auto rounded-(--mutiny-radius) border border-(--mutiny-border) bg-(--mutiny-panel) p-6 font-(family-name:--mutiny-font-body) text-(--mutiny-text)", className)}
         {...props}
       >

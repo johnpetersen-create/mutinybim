@@ -6,7 +6,7 @@
  * other rise style, pipe and conduit keep the slopes they had.
  */
 import { FIRST_PARTY_ADDONS } from "../../bim-first-party/src";
-import { DEFAULT_SETTINGS, ROUTING_ANY_SLOPE_FEATURE, planCommit, routeJoinFace, segmentRings, segmentWidthAxis, withUpgradePolicy, type Command, type ModelState, type RunSegment, type RunSize } from "../src";
+import { DEFAULT_SETTINGS, ROUTING_ANY_SLOPE_FEATURE, fittingBody, planCommit, routeJoinFace, segmentRings, segmentWidthAxis, validateModel, withUpgradePolicy, type Command, type ModelState, type RunFitting, type RunSegment, type RunSize } from "../src";
 import { PackSet, withPackSet } from "../src/packs";
 
 const PACKS = PackSet.create(FIRST_PARTY_ADDONS);
@@ -145,5 +145,203 @@ describe("a rectangular or oval duct that leans close to upright", () => {
       if (typeof m === "string") throw new Error(m);
       expect(Math.max(...skews(m))).toBeLessThanOrEqual(0.03);
     }
+  });
+
+  const absAxis = (v: { x: number; y: number; z: number }) => [Math.abs(v.x), Math.abs(v.y), Math.abs(v.z)];
+
+  it.each([
+    [RECT, 0.5, 1],
+    [RECT, 1, 1],
+    [RECT, 1.6, 1],
+    [RECT, 1, -1],
+    [OVAL, 1, 1],
+    [OVAL, 1.6, -1],
+  ] as const)("lines up an upright segment and a joined %s° leaning north/south segment at the bend (%j)", (size, leanDeg, dirY) => {
+    const dy = dirY * 3000 * Math.sin(leanDeg * RAD);
+    const dz = 3000 * Math.cos(leanDeg * RAD);
+    const m = plan(start(), leg(0, {
+      size,
+      elevationMm: 0,
+      points: [
+        { x: 0, y: 0, elevationMm: 0 },
+        { x: 0, y: 0, elevationMm: 3000 },
+        { x: 0, y: dy, elevationMm: 3000 + dz },
+      ],
+    }));
+    if (typeof m === "string") throw new Error(m);
+    expect(validateModel(m)).toEqual([]);
+    const uprightSeg = m.elements["d-s1"];
+    const leaningSeg = m.elements["d-s2"];
+    const elbow = Object.values(m.elements).find((el): el is RunFitting => el.kind === "run_fitting" && el.fittingType === "elbow");
+    if (uprightSeg?.kind !== "run_segment" || leaningSeg?.kind !== "run_segment" || !elbow) throw new Error("missing run elements");
+    // Upright stays at the default north-south width (0, 1, 0), and the leaning segment aligns with it instead of turning a quarter turn to (-1, 0, 0).
+    expect(segmentWidthAxis(m.elements, uprightSeg)).toEqual({ x: 0, y: 1, z: 0 });
+    expect(segmentWidthAxis(m.elements, leaningSeg)).toEqual({ x: 0, y: 1, z: 0 });
+    const [upRings, leanRings, body] = withPackSet(PACKS, () => [
+      segmentRings(m.elements, uprightSeg),
+      segmentRings(m.elements, leaningSeg),
+      fittingBody(m.elements, elbow),
+    ]);
+    expect(upRings.end.a).toEqual({ x: 0, y: 250, z: 0 });
+    expect(leanRings.start.a).toEqual({ x: 0, y: 250, z: 0 });
+    const elbowRings = body.tubes[0]?.rings ?? [];
+    expect(elbowRings.length).toBeGreaterThanOrEqual(2);
+    expect(Math.abs(elbowRings[0]!.a.y)).toBeCloseTo(250, 3);
+    expect(Math.abs(elbowRings.at(-1)!.a.y)).toBeCloseTo(250 * Math.cos(leanDeg * RAD), 2);
+  });
+
+  it("lines up a leaning segment below an upright one", () => {
+    const dy = 3000 * Math.sin(1 * RAD);
+    const dz = 3000 * Math.cos(1 * RAD);
+    const m = plan(start(), leg(0, {
+      size: RECT,
+      elevationMm: 0,
+      points: [
+        { x: 0, y: 0, elevationMm: 0 },
+        { x: 0, y: dy, elevationMm: dz },
+        { x: 0, y: dy, elevationMm: dz + 3000 },
+      ],
+    }));
+    if (typeof m === "string") throw new Error(m);
+    expect(validateModel(m)).toEqual([]);
+    const leaningSeg = m.elements["d-s1"];
+    const uprightSeg = m.elements["d-s2"];
+    if (leaningSeg?.kind !== "run_segment" || uprightSeg?.kind !== "run_segment") throw new Error("missing segments");
+    expect(segmentWidthAxis(m.elements, leaningSeg)).toEqual({ x: 0, y: 1, z: 0 });
+    expect(segmentWidthAxis(m.elements, uprightSeg)).toEqual({ x: 0, y: 1, z: 0 });
+  });
+
+  it.each([
+    ["level north -> up -> 0.51° north", [0, 3000, 0], [0, 3000, 3000], [0, 3000 + 3000 * Math.sin(0.51 * RAD), 3000 + 3000 * Math.cos(0.51 * RAD)], [1, 0, 0]],
+    ["level east -> up -> 0.51° north", [3000, 0, 0], [3000, 0, 3000], [3000, 3000 * Math.sin(0.51 * RAD), 3000 + 3000 * Math.cos(0.51 * RAD)], [0, 1, 0]],
+    ["level north -> up -> 0.51° east", [0, 3000, 0], [0, 3000, 3000], [3000 * Math.sin(0.51 * RAD), 3000, 3000 + 3000 * Math.cos(0.51 * RAD)], [1, 0, 0]],
+  ] as const)("keeps all three legs aligned with a level segment below: %s", (_, p1, p2, p3, wantAbs) => {
+    const m = plan(start(), leg(0, {
+      size: RECT,
+      elevationMm: 0,
+      points: [
+        { x: 0, y: 0, elevationMm: 0 },
+        { x: p1[0], y: p1[1], elevationMm: p1[2] },
+        { x: p2[0], y: p2[1], elevationMm: p2[2] },
+        { x: p3[0], y: p3[1], elevationMm: p3[2] },
+      ],
+    }));
+    if (typeof m === "string") throw new Error(m);
+    expect(validateModel(m)).toEqual([]);
+    for (const id of ["d-s1", "d-s2", "d-s3"]) {
+      const seg = m.elements[id];
+      if (seg?.kind !== "run_segment") throw new Error(`missing ${id}`);
+      const got = absAxis(segmentWidthAxis(m.elements, seg));
+      expect(got[0]).toBeCloseTo(wantAbs[0], 6);
+      expect(got[1]).toBeCloseTo(wantAbs[1], 6);
+      expect(got[2]).toBeCloseTo(wantAbs[2], 6);
+    }
+  });
+
+  it("keeps all three legs aligned with a level segment above an upright-to-leaning transition", () => {
+    const dy = 3000 * Math.sin(0.51 * RAD);
+    const dz = 3000 * Math.cos(0.51 * RAD);
+    const m = plan(start(), leg(0, {
+      size: RECT,
+      elevationMm: 0,
+      points: [
+        { x: 0, y: 0, elevationMm: 0 },
+        { x: 0, y: 0, elevationMm: 3000 },
+        { x: 0, y: dy, elevationMm: 3000 + dz },
+        { x: 0, y: dy + 3000, elevationMm: 3000 + dz },
+      ],
+    }));
+    if (typeof m === "string") throw new Error(m);
+    expect(validateModel(m)).toEqual([]);
+    // No spurious on-side transition should be inserted.
+    expect(Object.values(m.elements).filter((el) => el.kind === "run_fitting" && el.fittingType === "transition")).toEqual([]);
+    for (const id of ["d-s1", "d-s2", "d-s3"]) {
+      const seg = m.elements[id];
+      if (seg?.kind !== "run_segment") throw new Error(`missing ${id}`);
+      expect(Math.abs(segmentWidthAxis(m.elements, seg).x)).toBeCloseTo(1, 6);
+    }
+  });
+
+  it("keeps two leaning segments in the same plane aligned with the bend between them", () => {
+    const dy = 3000 * Math.sin(1 * RAD);
+    const dz = 3000 * Math.cos(1 * RAD);
+    const m = plan(start(), leg(0, {
+      size: RECT,
+      elevationMm: 0,
+      points: [
+        { x: 0, y: 0, elevationMm: 0 },
+        { x: 0, y: dy, elevationMm: dz },
+        { x: 0, y: 0, elevationMm: 2 * dz },
+      ],
+    }));
+    if (typeof m === "string") throw new Error(m);
+    expect(validateModel(m)).toEqual([]);
+    const s1 = m.elements["d-s1"];
+    const s2 = m.elements["d-s2"];
+    const elbow = Object.values(m.elements).find((el): el is RunFitting => el.kind === "run_fitting" && el.fittingType === "elbow");
+    if (s1?.kind !== "run_segment" || s2?.kind !== "run_segment" || !elbow) throw new Error("missing run elements");
+    expect(Math.abs(segmentWidthAxis(m.elements, s1).x)).toBeCloseTo(1, 6);
+    expect(Math.abs(segmentWidthAxis(m.elements, s2).x)).toBeCloseTo(1, 6);
+    const body = withPackSet(PACKS, () => fittingBody(m.elements, elbow));
+    const rings = body.tubes[0]?.rings ?? [];
+    expect(Math.abs(rings[0]!.a.x)).toBeCloseTo(250, 3);
+    expect(Math.abs(rings.at(-1)!.a.x)).toBeCloseTo(250, 3);
+  });
+
+  it("handles two disagreeing level segments deterministically without cycles", () => {
+    // Level east (width Y) -> upright -> 0.51° north; then manually join a level north (width X) at the top.
+    const dy = 3000 * Math.sin(0.51 * RAD);
+    const dz = 3000 * Math.cos(0.51 * RAD);
+    const m = plan(start(), leg(0, {
+      size: RECT,
+      elevationMm: 0,
+      points: [
+        { x: 0, y: 0, elevationMm: 0 },
+        { x: 3000, y: 0, elevationMm: 0 },
+        { x: 3000, y: 0, elevationMm: 3000 },
+        { x: 3000, y: dy, elevationMm: 3000 + dz },
+      ],
+    }));
+    if (typeof m === "string") throw new Error(m);
+    const topEnd = m.elements["d-s3"];
+    if (topEnd?.kind !== "run_segment") throw new Error("missing top segment");
+    // Attach a synthetic level-north segment + elbow at the top end so start and end disagree.
+    const topCorner = topEnd.end;
+    const topElbow: RunFitting = {
+      id: "top-e" as RunFitting["id"],
+      kind: "run_fitting",
+      version: 0,
+      authoredRev: {},
+      domain: "duct",
+      systemId: topEnd.systemId,
+      levelId: topEnd.levelId,
+      fittingType: "elbow",
+      label: "90° elbow",
+      position: topCorner,
+      angleDeg: 90,
+      ports: [
+        { id: "a", position: topCorner, direction: { x: 0, y: -Math.sin(0.51 * RAD), z: -Math.cos(0.51 * RAD) }, size: RECT, link: { elementId: topEnd.id, port: "end" } },
+        { id: "b", position: topCorner, direction: { x: 0, y: 1, z: 0 }, size: RECT, link: { elementId: "top-s" as RunSegment["id"], port: "start" } },
+      ],
+    };
+    const topLevel: RunSegment = {
+      ...topEnd,
+      id: "top-s" as RunSegment["id"],
+      start: topCorner,
+      end: { x: topCorner.x, y: topCorner.y + 3000, z: topCorner.z },
+      links: { start: { elementId: topElbow.id, port: "b" } },
+      branches: [],
+    };
+    const elements = {
+      ...m.elements,
+      [topEnd.id]: { ...topEnd, links: { ...topEnd.links, end: { elementId: topElbow.id, port: "a" } } },
+      [topElbow.id]: topElbow,
+      [topLevel.id]: topLevel,
+    };
+    const uprightSeg = elements["d-s2"] as RunSegment;
+    const leaningSeg = elements[topEnd.id] as RunSegment;
+    // Start-side level-east (width Y) wins deterministically for both upright and leaning segments.
+    expect(Math.abs(segmentWidthAxis(elements, uprightSeg).y)).toBeCloseTo(1, 6);
+    expect(Math.abs(segmentWidthAxis(elements, leaningSeg).y)).toBeCloseTo(1, 6);
   });
 });

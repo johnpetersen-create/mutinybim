@@ -146,7 +146,7 @@ export class Showcases {
     if (!bytes) return;
     const json = await decompress(bytes, { maxOutputLength: 96 * MiB });
     const scene = z.looseObject({ model: modelEnvelopeSchema }).parse(JSON.parse(json.toString()));
-    return showcasePoster(scene);
+    return showcasePoster(scene, "requested");
   }
 
   // Only display metadata and PNG bytes may change. Rotate a private ID so

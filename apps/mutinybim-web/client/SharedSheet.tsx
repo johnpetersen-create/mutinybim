@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react'
+import { buildSheetSceneFor, sceneToSvg, type ModelState } from '@permitzip/bim-kernel'
 import { Button, Textarea } from '@permitzip/bim-ui'
 import { parseReviewAlternativeResponse, parseReviewProposal, type ReviewAlternativeRequest, type ReviewDetail, type ReviewProposal } from '../src/model-reviews'
 
@@ -10,7 +11,8 @@ export interface AlternativeAccess {
   readonly signal: AbortSignal
 }
 
-type Sheet = { readonly detail: ReviewDetail; readonly title: string }
+type Backdrop = { label: string; href: string }
+type Sheet = { readonly backdrop?: Backdrop; readonly detail: ReviewDetail; readonly title: string }
 type Mark = ReviewDetail['markups'][number]
 type Point = { x: number; y: number }
 type Stage =
@@ -28,7 +30,7 @@ function Marks({ marks }: { marks: readonly Mark[] }) {
 }
 
 type Sketch = { shape: Mark['shape']; add: (mark: Mark) => void; start?: Point; setStart: (p?: Point) => void }
-function Drawing({ detail: { sheet, markups }, title, proposed, sketch }: Sheet & { proposed?: readonly Mark[]; sketch?: Sketch }) {
+function Drawing({ backdrop, detail: { sheet, markups }, title, proposed, sketch }: Sheet & { proposed?: readonly Mark[]; sketch?: Sketch }) {
   // A half-placed point can outlive this drawing, so take up from there.
   const [cursor, setCursor] = useState<Point>(sketch?.start ?? { x: Math.round(sheet.width / 2), y: Math.round(sheet.height / 2) })
   const [hint, setHint] = useState('')
@@ -69,8 +71,10 @@ function Drawing({ detail: { sheet, markups }, title, proposed, sketch }: Sheet 
   return (
     <figure className="space-y-2">
       <figcaption>
-        {sheet.name !== title && <strong>{sheet.name}</strong>}
-        <p className="text-(--mutiny-muted)">Only selected marks are shown. The drawing is not included.</p>
+        {backdrop ? <strong>{backdrop.label}</strong> : <>
+          {sheet.name !== title && <strong>{sheet.name}</strong>}
+          <p className="text-(--mutiny-muted)">Only selected marks are shown. The drawing is not included.</p>
+        </>}
         {proposed && <p>Solid red · Shared marks &nbsp; Dashed blue · Alternative ({count})</p>}
       </figcaption>
       <svg role={sketch ? 'button' : 'img'} tabIndex={sketch ? 0 : undefined}
@@ -79,6 +83,7 @@ function Drawing({ detail: { sheet, markups }, title, proposed, sketch }: Sheet 
         viewBox={`0 0 ${sheet.width} ${sheet.height}`}
         className="mx-auto max-h-[40vh] w-full border bg-white focus-visible:ring-2 focus-visible:ring-(--mutiny-focus-ring) [&[role=button]]:cursor-crosshair"
         fill="none" stroke="#b91c1c" strokeWidth="2" strokeLinecap="round">
+        {backdrop && <image href={backdrop.href} width={sheet.width} height={sheet.height} preserveAspectRatio="none" />}
         <Marks marks={markups} />
         {proposed && <g stroke="#1d4ed8" strokeDasharray="6 4"><Marks marks={proposed} /></g>}
         {sketch && <g stroke="#1d4ed8">
@@ -99,7 +104,7 @@ interface AlternativeProps {
   readonly onSubmissionPending?: (pending: boolean) => void
 }
 
-/** Keep an unfinished response in the owning review dialog, in memory only, while
+/** Keep an unfinished response in the owning review panel, in memory only, while
  * the person compares in the model and the sheet itself is off the screen. */
 export function useAlternative({ detail, access, invalidate, onSubmissionPending }: AlternativeProps) {
   const [stage, setStage] = useState<Stage>({ mode: 'checking' })
@@ -187,11 +192,36 @@ export function useAlternative({ detail, access, invalidate, onSubmissionPending
 }
 type Alternative = NonNullable<ReturnType<typeof useAlternative>>
 
-export function SharedSheet({ alternative, ...sheet }: Sheet & { alternative?: Alternative }) {
-  return alternative ? <AlternativeSheet {...sheet} alternative={alternative} /> : <Drawing {...sheet} />
+// Use the reader's connected sheet, never a publisher-supplied image. The
+// selected marks are page-local on the normalized 1000-unit paper grid.
+function referenceDrawing(model: ModelState | null | undefined, { sheet, revision }: ReviewDetail): Backdrop | undefined {
+  const id = sheet.referenceSheetId
+  if (!id || !model || model.revision !== revision) return
+  const page = model.elements[id]
+  if (page?.kind !== 'sheet' || page.deleted || page.id !== id) return
+  try {
+    const scene = buildSheetSceneFor(model, id, { projectName: '', includeMarkups: false })
+    const { x, y } = scene.paper
+    const extent = Math.max(x, y)
+    const span = (size: number) => Math.round(500 * (1 + size / extent)) - Math.round(500 * (1 - size / extent))
+    if (span(x) !== sheet.width || span(y) !== sheet.height || !scene.primitives.length) return
+    return { label: `${page.number} · ${page.title} · Reference revision ${revision}`,
+      href: 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(sceneToSvg(scene)) }
+  } catch {
+    return
+  }
 }
 
-function AlternativeSheet({ detail, title, alternative }: Sheet & { alternative: Alternative }) {
+export function SharedSheet({ alternative, model, detail, title }: Sheet & { alternative?: Alternative; model?: ModelState | null }) {
+  const backdrop = useMemo(() => referenceDrawing(model, detail), [model, detail])
+  if (!backdrop && (detail.sheet.referenceSheetId || (detail.comparison && model !== undefined))) {
+    return <p role="status">The reference drawing could not be verified. Compare the changes in the model or reopen this review before sketching.</p>
+  }
+  return alternative ? <AlternativeSheet detail={detail} title={title} backdrop={backdrop} alternative={alternative} />
+    : <Drawing detail={detail} title={title} backdrop={backdrop} />
+}
+
+function AlternativeSheet({ detail, title, backdrop, alternative }: Sheet & { alternative: Alternative }) {
   const { access, stage, setStage, start, setStart, shape, setShape, busy, send } = alternative
   const { detailKey, revision } = detail
   const { version } = access
@@ -246,7 +276,7 @@ function AlternativeSheet({ detail, title, alternative }: Sheet & { alternative:
       </div>}
       {stage.mode === 'submitted' && stage.different && <p role="alert">The saved alternative differs from your proposal. Your submission could not be confirmed.</p>}
       {(stage.mode === 'preview' || stage.mode === 'submitted') && <p>{stage.proposal.summary}</p>}
-      <Drawing detail={detail} title={title} proposed={composing ? stage.proposal.markups : undefined} sketch={sketch} />
+      <Drawing detail={detail} title={title} backdrop={backdrop} proposed={composing ? stage.proposal.markups : undefined} sketch={sketch} />
       {stage.mode === 'invited' && <Button type="button" onClick={() => edit({ summary: '', markups: [] })}>Propose an alternative</Button>}
       {stage.mode === 'editing' && <>
         {stage.error && <p role="alert">{stage.error}</p>}

@@ -7,6 +7,7 @@ import {
   paperMapping,
   planTagRunOffset,
   snapPointToPartRim,
+  straightLeaderStart,
   tagElbowLeader,
   tagHasLeader,
   tagItemBox,
@@ -16,7 +17,7 @@ import {
   type Vec2,
   type ViewElement,
 } from '@permitzip/bim-kernel'
-import { elbowGripCommand, leaderAnchorCommand, type TagCommand } from './tag-elbow-commands'
+import { elbowGripCommand, freeEndCommand, leaderAnchorCommand, type TagCommand } from './tag-elbow-commands'
 
 const GRIP_PX = 9
 const DOT_GRIP_PX = 8
@@ -43,13 +44,19 @@ interface Props {
 
 type GripDrag =
   | { readonly kind: 'elbow'; readonly pointerId: number; readonly to: Vec2 }
-  | { readonly kind: 'dot'; readonly pointerId: number; readonly to: Vec2; readonly anchorT?: number; readonly anchorPoint?: Vec2 }
+  | ({ readonly kind: 'dot'; readonly pointerId: number; readonly from: Vec2 } & DotPosition)
+
+interface DotPosition {
+  readonly to: Vec2
+  readonly anchorT?: number
+  readonly anchorPoint?: Vec2
+  readonly freeEnd?: Vec2
+}
 
 /**
  * Interactive grips on a selected tag's leader:
  * 1. Square elbow grip (U9) — drag to bend the leader (snaps horizontal/vertical).
- * 2. Circular attachment dot grip — drag along the hosted pipe segment or around a part's
- *    outer rim while staying snapped to the host and maintaining clean 90° orthogonal leader legs.
+ * 2. Circular dot — slide along a run or rim, or Alt-drag freely on any host.
  */
 export function TagElbowGrip({ model, view, item, toPaper, toStored, paperOf, paperMmPerPx, editBlocked, send }: Props) {
   const [drag, setDrag] = useState<GripDrag | null>(null)
@@ -81,11 +88,10 @@ export function TagElbowGrip({ model, view, item, toPaper, toStored, paperOf, pa
   const dotR = (DOT_GRIP_PX / 2) * paperMmPerPx
 
   const hostEl = model.elements[spec.elementId]
+  if (!hostEl || ('deleted' in hostEl && hostEl.deleted)) return null
   const canSlideDot =
-    hostEl !== undefined &&
-    !('deleted' in hostEl && hostEl.deleted) &&
-    ((hostEl.kind === 'run_segment' && !hostEl.flex && Math.hypot(hostEl.end.x - hostEl.start.x, hostEl.end.y - hostEl.start.y) > 1) ||
-      (hostEl.kind === 'part' && (view.viewType === 'floor_plan' || view.viewType === 'ceiling_plan')))
+    (hostEl.kind === 'run_segment' && !hostEl.flex && Math.hypot(hostEl.end.x - hostEl.start.x, hostEl.end.y - hostEl.start.y) > 1) ||
+      (hostEl.kind === 'part' && (view.viewType === 'floor_plan' || view.viewType === 'ceiling_plan'))
 
   /** Snap the elbow to a crisp horizontal shoulder from the tag and vertical drop to the target; hold Alt for freehand. */
   const snapElbow = (p: Vec2, freehand: boolean): Vec2 => {
@@ -98,8 +104,7 @@ export function TagElbowGrip({ model, view, item, toPaper, toStored, paperOf, pa
   }
 
   /** Project a pointer paper position onto the hosted pipe segment or part rim so the dot stays snapped to the host. */
-  const snapDotToHost = (p: Vec2): { readonly to: Vec2; readonly anchorT?: number; readonly anchorPoint?: Vec2 } | null => {
-    if (!hostEl) return null
+  const snapDotToHost = (p: Vec2): DotPosition | null => {
     if (hostEl.kind === 'run_segment' && !hostEl.flex) {
       const aM = anchorInView(model, view, { elementId: hostEl.id, anchor: 'start' })
       const bM = anchorInView(model, view, { elementId: hostEl.id, anchor: 'end' })
@@ -122,12 +127,25 @@ export function TagElbowGrip({ model, view, item, toPaper, toStored, paperOf, pa
     return null
   }
 
-  /** Live 90° orthogonal leader preview when dragging the attachment dot. */
+  const dotPosition = (p: Vec2, alt: boolean): DotPosition => {
+    const snapped = canSlideDot && !spec.freeEnd && !alt ? snapDotToHost(p) : null
+    return snapped ?? { to: p, freeEnd: toStored(p) }
+  }
+  const dotHint = editBlocked ?? (spec.freeEnd
+    ? 'Drag the free leader end. Double-click to reattach. Esc cancels.'
+    : canSlideDot ? 'Drag along the host or hold Alt to move the end freely. Esc cancels.' : 'Drag to move the end freely. Esc cancels.')
+
+  /** Preview the same straight or bent leader that the edit will print. */
   const dotPreviewPoints: readonly Vec2[] | null = (() => {
     if (drag?.kind !== 'dot') return null
     const box = tagItemBox(model, view, item, toPaper)
     if (!box) return null
-    const preview = elbowLeaderPath(box, drag.to, undefined, { orthogonal: true })
+    if (drag.freeEnd && spec.elbow === undefined) {
+      const from = straightLeaderStart(box, drag.to)
+      return from ? [from, drag.to] : null
+    }
+    const elbow = drag.freeEnd && spec.elbow && spec.elbow !== 'auto' ? toPaper(spec.elbow) : undefined
+    const preview = elbowLeaderPath(box, drag.to, elbow, { orthogonal: true })
     return preview?.points ?? null
   })()
 
@@ -192,7 +210,7 @@ export function TagElbowGrip({ model, view, item, toPaper, toStored, paperOf, pa
           <title>{editBlocked ?? 'Drag to bend the leader (snaps horizontal shoulder & square drop; hold Alt for freehand). Right-click › Straighten leader puts it back to automatic.'}</title>
         </rect>
       )}
-      {dotAt && target && canSlideDot && (
+      {dotAt && target && (
         <circle
           cx={dotAt.x}
           cy={dotAt.y}
@@ -203,35 +221,40 @@ export function TagElbowGrip({ model, view, item, toPaper, toStored, paperOf, pa
           strokeWidth={1.5 * paperMmPerPx}
           className={editBlocked ? 'cursor-not-allowed' : 'cursor-grab'}
           role="button"
-          aria-label={editBlocked ? `Leader attachment point (${editBlocked})` : 'Drag leader dot along pipe or element edge (keeps 90° orthogonal leader); Esc cancels'}
+          aria-label={dotHint}
           data-testid="tag-leader-dot-grip"
           onPointerDown={(e) => {
             if (e.button !== 0 || editBlocked) return
             e.stopPropagation()
             e.currentTarget.setPointerCapture(e.pointerId)
-            setDrag({ kind: 'dot', pointerId: e.pointerId, to: target })
+            setDrag({ kind: 'dot', pointerId: e.pointerId, from: paperOf(e) ?? target, to: target })
           }}
           onPointerMove={(e) => {
             if (drag?.kind !== 'dot' || e.pointerId !== drag.pointerId) return
             const p = paperOf(e)
             if (!p) return
-            const snapped = snapDotToHost(p)
-            if (snapped) setDrag({ kind: 'dot', pointerId: drag.pointerId, ...snapped })
+            setDrag({ kind: 'dot', pointerId: drag.pointerId, from: drag.from, ...dotPosition(p, e.altKey) })
           }}
           onPointerUp={(e) => {
             if (drag?.kind !== 'dot' || e.pointerId !== drag.pointerId) return
             e.stopPropagation()
             const raw = paperOf(e)
-            const snapped = raw ? snapDotToHost(raw) : null
-            const final = snapped ?? { to: drag.to, anchorT: drag.anchorT, anchorPoint: drag.anchorPoint }
+            const final = raw ? dotPosition(raw, e.altKey) : drag
             setDrag(null)
+            if (raw && Math.hypot(raw.x - drag.from.x, raw.y - drag.from.y) < 2 * paperMmPerPx) return
             const moved = Math.hypot(final.to.x - target.x, final.to.y - target.y) > 0.2
-            const c = moved ? leaderAnchorCommand(item, { anchorT: final.anchorT, anchorPoint: final.anchorPoint }) : null
+            if (!moved || editBlocked) return
+            const c = final.freeEnd ? freeEndCommand(item, final.freeEnd) : leaderAnchorCommand(item, final)
             if (c) send(c)
+          }}
+          onDoubleClick={(e) => {
+            e.stopPropagation()
+            const reset = freeEndCommand(item, null)
+            if (!editBlocked && reset) send(reset)
           }}
           onLostPointerCapture={() => setDrag(null)}
         >
-          <title>{editBlocked ?? 'Drag dot along pipe or element edge to reposition leader attachment (keeps crisp 90° orthogonal legs)'}</title>
+          <title>{dotHint}</title>
         </circle>
       )}
     </g>

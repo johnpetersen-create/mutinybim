@@ -890,7 +890,10 @@ function createHosted(d: Draft, c: CreateHosted): string {
   const what = openingType.replace(/_/g, " ");
   gate(c.kind);
   checkGlazing(d, c.values);
-  const host = d.working[asElementId(c.hostId)] ?? d.reader.find(asElementId(c.hostId));
+  // Track an existing host even when the draft already contains it.
+  const hostId = asElementId(c.hostId);
+  const previous = d.reader.find(hostId);
+  const host = d.working[hostId] ?? previous;
   const line = host ? hostLineOf(host, d.working) : null;
   if (!host || !line) refuse(host ? "wrong_kind" : "element_not_found", `${article(what)} needs a wall to sit in; click a wall`, host ? [host.id] : []);
   const type = typeFor(d, c.typeId, "opening", openingType);

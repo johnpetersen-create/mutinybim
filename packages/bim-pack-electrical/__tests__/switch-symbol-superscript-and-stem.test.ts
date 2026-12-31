@@ -1,6 +1,7 @@
 /** @jest-environment node */
 import {
   DEFAULT_SETTINGS,
+  STANDARD_SHEET_CAP_RATIO,
   builtinPartType,
   drawPartSymbol,
   executeCommand,
@@ -35,13 +36,14 @@ function runCmds(m: ModelState, cmds: readonly Command[]): ModelState {
 
 interface Drawn {
   readonly lines: Array<{ a: Vec2; b: Vec2 }>;
-  readonly texts: Array<{ text: string; at: Vec2; size: number; rotationDeg?: number }>;
+  readonly texts: Array<{ text: string; at: Vec2; size: number; rotationDeg?: number; anchor?: string; mask?: boolean }>;
 }
 
-function drawSwitch(typeId: string, rotationDeg: number): Drawn {
+function drawSwitch(typeId: string, rotationDeg: number, symbol?: readonly SymbolPrimitive[], symbolScale = 1): Drawn {
+  const definition = builtinPartType(typeId)!.definition;
   const model = runCmds({ modelId: "switch-symbols", revision: 0 as Revision, elements: {}, connections: [], settings: DEFAULT_SETTINGS }, [
     { type: "create_level", levelId: "lvl-1", name: "Level 1", elevationMm: 0 },
-    { type: "place_part", partId: "sw", typeId, partType: builtinPartType(typeId)!.definition, levelId: "lvl-1", position: AT, offsetMm: 1219.2, rotationDeg },
+    { type: "place_part", partId: "sw", typeId, partType: symbol ? { ...definition, symbol: [...symbol] } : definition, levelId: "lvl-1", position: AT, offsetMm: 1219.2, rotationDeg },
   ]);
   const part = model.elements["sw"] as PartInstance;
   const drawn: Drawn = { lines: [], texts: [] };
@@ -49,10 +51,10 @@ function drawSwitch(typeId: string, rotationDeg: number): Drawn {
     model,
     part,
     (a, b) => drawn.lines.push({ a, b }),
-    (at, text, size, _anchor, style) => drawn.texts.push({ text, at, size, ...(style?.rotationDeg ? { rotationDeg: style.rotationDeg } : {}) }),
+    (at, text, size, anchor, style) => drawn.texts.push({ text, at, size, anchor: anchor ?? "middle", mask: style?.mask === true, ...(style?.rotationDeg ? { rotationDeg: style.rotationDeg } : {}) }),
     null,
     "medium",
-    { scale: SCALE, showMark: false },
+    { scale: SCALE, symbolScale, showMark: false },
   );
   return drawn;
 }
@@ -127,6 +129,32 @@ describe("wall switch plan symbols (#831)", () => {
       expect(threeAlongLocalY).toBeCloseTo(-0.75 * SCALE, 3);
     }
   });
+
+  // Standard PDF Helvetica advance widths per 1000 em. Measure in the
+  // lettering frame so a switch on a diagonal wall has the same clearance.
+  for (const source of ["wall", "plan"] as const) {
+    it.each([0.5, 1, 3])(`keeps the ${source} dimmer D and its linework mask clear of S at %sx`, (symbolScale) => {
+      const plan = ELECTRICAL_PLAN_SYMBOLS.find((d) => d.id === "electrical.plan_switch_dimmer")!;
+      for (const rotation of [0, 45, 90, 180, 270]) {
+        const { texts } = drawSwitch("builtin:switch-dimmer@1", rotation, source === "plan" ? plan.primitives : undefined, symbolScale);
+        const s = texts.find((t) => t.text === "S")!;
+        const d = texts.find((t) => t.text === "D")!;
+        expect(s.size).toBeCloseTo(2.5 * symbolScale);
+        expect(d.size).toBeCloseTo(1.4 * symbolScale);
+        const rad = ((s.rotationDeg ?? 0) * Math.PI) / 180;
+        const dx = ((d.at.x - s.at.x) * Math.cos(rad) + (d.at.y - s.at.y) * Math.sin(rad)) / SCALE;
+        const sEdge = 0.667 * s.size / STANDARD_SHEET_CAP_RATIO / 2;
+        const dWidth = 0.722 * d.size / STANDARD_SHEET_CAP_RATIO;
+        // Upright labels mirror to an end anchor on a left-facing wall.
+        const start = dx - (d.anchor === "middle" ? dWidth / 2 : d.anchor === "end" ? dWidth : 0);
+        const dEdge = Math.max(start, -start - dWidth);
+        const maskPadding = Math.max(0.45, d.size * 0.22);
+        expect(dEdge - maskPadding).toBeGreaterThan(sEdge);
+        expect(d.mask).toBe(true);
+        expect(s.mask).toBe(true);
+      }
+    });
+  }
 
   it("the plan dimmer symbol offered to scripts puts its D above the S too", () => {
     const dimmer = ELECTRICAL_PLAN_SYMBOLS.find((d) => d.id === "electrical.plan_switch_dimmer")!;

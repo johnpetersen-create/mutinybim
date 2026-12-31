@@ -1,4 +1,4 @@
-import { isConnectIntoRefusal, paramValue, physicalConnect, physicalSourcesFor, planConnectInto, type BimElement, type ConnectFace, type ConnectInto, type ConnectIntoPlan, type ConnectIntoSource, type ModelState, type PartConnector, type PartInstance, type PartTypeDefinition, type SourceEndRef, type SourcesForFace, type SystemKind } from "@permitzip/bim-kernel";
+import { isConnectIntoRefusal, livePartType, paramValue, physicalConnect, physicalSourcesFor, planConnectInto, type BimElement, type ConnectFace, type ConnectInto, type ConnectIntoPlan, type ConnectIntoSource, type ModelState, type PartConnector, type PartInstance, type PartTypeDefinition, type SourceEndRef, type SourcesForFace, type SystemKind } from "@permitzip/bim-kernel";
 import { FIXTURE_CONNECT_WORDS as W } from "../ui";
 
 /**
@@ -40,8 +40,7 @@ const COMBUSTION_AIR_KINDS = new Set<string>(["combustion_air"]);
 
 function partTypeOf(elements: Elements, el: BimElement): PartTypeDefinition | null {
   if (el.kind !== "part") return null;
-  const type = elements[el.typeId];
-  return type?.kind === "part_type" ? type.definition : null;
+  return livePartType(elements, el)?.definition ?? null;
 }
 
 function connectorsOf(elements: Elements, el: BimElement): readonly PartConnector[] {

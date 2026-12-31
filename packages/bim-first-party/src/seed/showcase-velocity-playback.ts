@@ -7,6 +7,8 @@ const sheetId = "sheet-m715";
 export function velocityPlans(): Command[] {
   return [
     { type: "create_sheet", sheetId, number: "M-715", name: "VELOCITY PLAYBACK (SYNTHETIC)", discipline: "mechanical", group: "Mechanical", sortOrder: 715 },
+    { type: "create_text_note", itemId: "note-joint-placement", ownerId: sheetId, at: { x: 536, y: 77 }, width: 228, textSize: 2.8,
+      paragraphs: [{ runs: [{ text: "Joint options    joint-placement searches supply and thermostat sites for review." }] }] },
     { type: "create_text_note", itemId: "note-thermostat-sites", ownerId: sheetId, at: { x: 536, y: 43 }, width: 228, textSize: 2.8,
       paragraphs: [{ runs: [{ text: "Thermostat sites    thermostat-sites tests hot and cold bias at proposed mounts." }] }] },
     { type: "create_text_note", itemId: "note-room-mesh", ownerId: sheetId, at: { x: 58, y: 26 }, width: 228, textSize: 2.8,
@@ -22,7 +24,7 @@ export function velocityPlans(): Command[] {
     { type: "create_text_note", itemId: "note-supply-layouts", ownerId: sheetId, at: { x: 58, y: 60 }, width: 228, textSize: 2.8,
       paragraphs: [{ runs: [{ text: "Supply options    supply-layouts checks air speeds and temperatures at each seat." }] }] },
     { type: "create_text_note", itemId: "note-room-exchange", ownerId: sheetId, at: { x: 58, y: 77 }, width: 228, textSize: 2.8,
-      paragraphs: [{ runs: [{ text: "Two-way heat    room-exchange prepares a case for approval. This sheet shows sample velocities." }] }] },
+      paragraphs: [{ runs: [{ text: "Two-way heat    Review terminals and seat probes in room-exchange. Vectors here are examples." }] }] },
     ...plans.map((viewId, i): Command => ({
       type: "create_view", viewId, viewType: "floor_plan", name: i ? "Reception upper samples" : "Reception lower samples",
       props: { level: "Level 1", scale: 24, discipline: "architecture", showReferenceDisciplines: [], hiddenCategories: ["grids", "run_labels", "part_marks", "opening_tags", "space_labels"] },

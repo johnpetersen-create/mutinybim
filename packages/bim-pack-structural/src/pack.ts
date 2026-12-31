@@ -168,12 +168,14 @@ import { RC_BEAM_CALC } from "./rc-beam";
 import { RC_BEAM_SHEET } from "./rc-beam-sheet";
 import { NDS_TIMBER_COLUMN_CALC } from "./nds-timber-column";
 import { NDS_TIMBER_COLUMN_SHEET } from "./nds-timber-column-sheet";
+import { RC_BEAM_TORSION_CALC } from "./rc-beam-torsion";
+import { RC_BEAM_TORSION_SHEET } from "./rc-beam-torsion-sheet";
 import { PRESTRESSED_MEMBER_SHEET } from "./prestressed-sheet";
 import { STRUCTURAL_LINKED_PLAN_DISPLAY } from "./linked-plan-display";
 import { STRUCTURAL_LINKED_REFERENCE } from "./linked-reference";
-import { BEAM_SECTION_UNRESOLVED_RULE_ID, BEAM_SECTION_UNRESOLVED_RULE_VERSION, beamSectionUnresolved, COLUMN_ON_BEAM_RULE_ID, COLUMN_ON_BEAM_SEVERITY, FOOTING_UNSUPPORTED_RULE_ID, FOOTING_UNSUPPORTED_RULE_VERSION, runColumnOnBeam, runFootingUnsupported } from "./lint";
+import { BEAM_SECTION_UNRESOLVED_RULE_ID, BEAM_SECTION_UNRESOLVED_RULE_VERSION, beamSectionUnresolved, COLUMN_ON_BEAM_RULE_ID, COLUMN_ON_BEAM_RULE_VERSION, COLUMN_ON_BEAM_SEVERITY, FOOTING_UNSUPPORTED_RULE_ID, FOOTING_UNSUPPORTED_RULE_VERSION, runColumnOnBeam, runFootingUnsupported } from "./lint";
 import { LIVE_LOAD_RATE_TARGET, STRUCT_RATE_VALUES, STRUCT_SPACE_USES } from "./live-loads";
-import { LOAD_PATH_ADAPTER } from "./load-path";
+import { LOAD_PATH_ADAPTER, needsPhaseOrganization } from "./load-path";
 import { STRUCTURAL_READS } from "./reads";
 import { BEARING_LENGTH_RULE_ID, beamEndUnsupportedRule, beamTypeReadIssue, bearingLengthRule, memberClashRule, steelConnectivityRule } from "./member-checks";
 import { STRUCTURAL_MEASURE_RULES } from "./measure";
@@ -270,8 +272,22 @@ const FOOTING_BUTT_INACTIVE_RULE: RuleDef = {
 /** A script that brought columns without what is under them would get an answer from part of the model. */
 const columnSupportsReadIssue = (rule: string): RuleDef["partialModelReadIssue"] => (model, scope) => {
   const missing: string[] = (["component", "column", "beam", "level"] as const).filter((k) => !scope.holdsAll(k));
-  if (!scope.holdsAll("element_type") && elementsOfKind(model.elements, "component").some(c => (c.category === "pedestal" || c.classId === "struct.pedestal") && c.typeId)) {
+  const supportKinds = ["beam", "column", "component"] as const;
+  if (!scope.holdsAll("element_type") && supportKinds.some((k) => elementsOfKind(model.elements, k).some((el) => el.typeId !== undefined))) {
     missing.push("element_type");
+  }
+  const needsPartType = supportKinds.some((k) =>
+    elementsOfKind(model.elements, k).some((el) => {
+      if (el.typeId === undefined) return false;
+      const t = model.elements[el.typeId];
+      return t?.kind === "part_type" || (t === undefined && scope.holdsAll("element_type"));
+    }),
+  );
+  if (!scope.holdsAll("part_type") && needsPartType) {
+    missing.push("part_type");
+  }
+  if (!scope.holdsAll("organization") && needsPhaseOrganization(model.elements, supportKinds)) {
+    missing.push("organization");
   }
   return missing.length ? `To run ${rule}, include ${missing.join(", ")} in reads.kinds or set reads.all to true.` : null;
 };
@@ -287,24 +303,24 @@ export const FOOTING_UNSUPPORTED_RULE: RuleDef = {
   // A footing or level removed or moved changes this rule's answer for a column nowhere near the edit.
   // Beams are left out: a post stands on its beam, so an edit's scope, which covers the beam before and after, holds
   // the post. Naming them would rerun every column on each beam edit, past the 50 ms check on a large frame.
-  reads: ["component", "column", "level", "element_type"],
-  limits: `A column standing on a beam is reported by ${COLUMN_ON_BEAM_RULE_ID}, not here: run both to see every column the load path stops at.`,
+  reads: ["component", "column", "level", "element_type", "part_type", "organization"],
+  limits: `A column standing on a beam is reported by ${COLUMN_ON_BEAM_RULE_ID}, not here: run both to see transfer-beam seats as well as columns with nothing below them.`,
   partialModelReadIssue: columnSupportsReadIssue(FOOTING_UNSUPPORTED_RULE_ID),
   run: runFootingUnsupported,
 };
 
-/** A column standing on a beam: a warning under its own id, since something is below it but the load path stops there (#1513). */
+/** A column standing on a beam: a warning under its own id so transfer seats are reviewed separately from missing supports (#1513). */
 export const COLUMN_ON_BEAM_RULE: RuleDef = {
   id: COLUMN_ON_BEAM_RULE_ID,
-  version: 2,
+  version: COLUMN_ON_BEAM_RULE_VERSION,
   pack: STRUCT_PACK_ID,
   severity: COLUMN_ON_BEAM_SEVERITY,
-  title: "Column standing on a beam: the gravity load path does not yet carry its load into that beam",
+  title: "Column standing on a beam: review the transfer beam, bracing and bearing seat",
   scope: "element",
   kinds: ["column"],
   // As for FOOTING_UNSUPPORTED_RULE, beams left out included.
-  reads: ["component", "column", "level", "element_type"],
-  limits: `Position only: it does not say the beam is strong enough. The column's base may be above the beam by up to ${BEARING_LENGTH_RULE_ID}'s seat_gap_in, or below its top by up to the check's clash tolerance.`,
+  reads: ["component", "column", "level", "element_type", "part_type", "organization"],
+  limits: `Position only: it does not say the beam is strong enough. The gravity load path transfers counted loads into a single supporting beam with resolved dimensions (using the default 1 in. seat gap and 1/2 in. clash tolerance) and withholds transfer when multiple measured beams cross at the seat (noting and ignoring unmeasured beams without stated dimensions). This rule's positional check follows ${BEARING_LENGTH_RULE_ID}'s seat_gap_in and the check's clash tolerance.`,
   partialModelReadIssue: columnSupportsReadIssue(COLUMN_ON_BEAM_RULE_ID),
   run: runColumnOnBeam,
 };
@@ -434,8 +450,8 @@ export const STRUCTURAL_PACK = definePack(STRUCTURAL_MANIFEST, [
   contribute(SECTION_PARAMETER_POINT, [STRUCT_SECTION_PARAMETER]),
   contribute(SURFACE_FACE_POINT, [FOOTING_SURFACE_FACE_ROW]),
   contribute(LINT_RULE_POINT, [STEM_WALL_SUPPORT_RULE, FOOTING_STEP_RULE, FOOTING_UNSUPPORTED_RULE, MEMBER_CLASH_RULE, BEARING_LENGTH_RULE, BEAM_END_UNSUPPORTED_RULE, STEEL_CONNECTIVITY_RULE, COLUMN_ON_BEAM_RULE, COLUMN_HEAD_CONTACT_RULE, PILE_LENGTH_RULE, ANCHOR_GEOMETRY_RULE, ANCHOR_REVIEW_RULE, WALL_FRAMING_INPUTS_RULE, WALL_FRAMING_REVIEW_RULE, WOOD_DESIGN_REVIEW_RULE, MEMBER_CATALOG_REVIEW_RULE, FLOOR_FRAMING_INPUTS_RULE, FLOOR_FRAMING_REVIEW_RULE, FLOOR_FRAMING_CLASH_RULE, ROOF_FRAMING_INPUTS_RULE, ROOF_FRAMING_REVIEW_RULE, ROOF_FRAMING_CLASH_RULE, GRAVITY_TRANSFER_PATH_RULE, GRAVITY_TRANSFER_REVIEW_RULE, GRAVITY_TRANSFER_CLASH_RULE, LATERAL_PATH_RULE, LATERAL_REVIEW_RULE, LATERAL_CLASH_RULE, CONNECTOR_CHECK_RULE, CONNECTOR_REVIEW_RULE, FIRE_BLOCKING_INPUTS_RULE, FIRE_BLOCKING_REVIEW_RULE, FIRE_BLOCKING_SERVICES_RULE, WALL_BRACING_INPUTS_RULE, WALL_BRACING_LENGTH_RULE, LUMBER_ORDER_RULE, WOOD_PANELS_RULE, WOOD_PURCHASE_RULE, WOOD_FABRICATION_RULE, WOOD_ENGINEERING_RULE, FRAMING_CUT_LIMITS_RULE, FRAMING_CUT_REVIEW_RULE, CFS_WALL_INPUTS_RULE, CFS_WALL_REVIEW_RULE, CFS_WALL_CLASH_RULE, ...CFS_DECK_RULES, MASONRY_WALL_INPUTS_RULE, MASONRY_WALL_REVIEW_RULE, FOUNDATION_MOVED_RULE, FOUNDATION_DEPTH_SHORT_RULE, FOUNDATION_DEPTH_REVIEW_RULE, FOUNDATION_CHECK_STALE_RULE, ROOF_UPLIFT_PATH_RULE, ROOF_UPLIFT_REVIEW_RULE, FOOTING_OUTLINE_RULE, FOOTING_BUTT_INACTIVE_RULE, BEAM_SECTION_UNRESOLVED_RULE, BEAM_SERVICEABILITY_RULE]),
-  contribute(CALC_POINT, [SIMPLE_BEAM_CALC, W_BEAM_STRENGTH_CALC, W_BEAM_STRENGTH_MODEL_CALC, W_BEAM_DESIGN_CALC, GRAVITY_LOAD_PATH_CALC, PRESTRESSED_MEMBER_CALC, SPREAD_FOOTING_CALC, WALL_FOOTING_CALC, RC_COLUMN_CALC, PAD_ASSEMBLY_CALC, WOOD_BEAM_CALC, WOOD_HEADER_DESIGN_CALC, WOOD_STUD_CALC, WOOD_FLOOR_MEMBER_CALC, WOOD_ROOF_MEMBER_CALC, WOOD_CONNECTION_CALC, WOOD_CONNECTED_MEMBER_CALC, WOOD_ANCHORAGE_CALC, WOOD_BEARING_CALC, WOOD_MEMBER_CALC, WOOD_BEAM_COLUMN_CALC, RAFTER_TIES_CALC, WOOD_CUT_SECTION_CALC, WOOD_SLOPED_MEMBER_CALC, WOOD_FASTENER_GROUP_CALC, WOOD_TRUSS_ANALYSIS_CALC, WOOD_TRUSS_FABRICATION_CALC, CFS_SECTION_CALC, CFS_MEMBER_CALC, CFS_SELECT_CALC, CFS_STRAP_WALL_CALC, CFS_PRESCRIPTIVE_CALC, ...CFS_SYSTEM_CALCS, ...MASONRY_CALCS, ARM_STRESS_CALC, SEISMIC_BASE_SHEAR_CALC, SEISMIC_VERTICAL_DISTRIBUTION_CALC, SEISMIC_DRIFT_CALC, GEO_BEARING_CAPACITY_CALC, GEO_CONSOLIDATION_SETTLEMENT_CALC, GEO_IMMEDIATE_SETTLEMENT_CALC, WIND_MWFRS_CALC, DIAPHRAGM_SHEAR_CALC, SHEAR_WALL_UNIT_SHEAR_CALC, MODELED_SHEAR_WALL_CALC, RC_BEAM_CALC, NDS_TIMBER_COLUMN_CALC]),
-  contribute(CALC_SHEET_POINT, [PRESTRESSED_MEMBER_SHEET, SPREAD_FOOTING_SHEET, PAD_ASSEMBLY_SHEET, WOOD_BEAM_SHEET, WOOD_DESIGN_SHEET, MEMBER_CATALOG_SHEET, FLOOR_FRAMING_SHEET, ROOF_FRAMING_SHEET, GRAVITY_TRANSFER_SHEET, LATERAL_SHEET, CONNECTOR_SHEET, CONNECTOR_CATALOG_SHEET, CONNECTOR_COMPARISON_SHEET, FIRE_BLOCKING_SHEET, WALL_BRACING_SHEET, WOOD_ORDER_SHEET, WOOD_HOUSE_STATUS_SHEET, WOOD_TAKEOFF_SHEET, LUMBER_ORDER_SHEET, WOOD_PANELS_SHEET, WOOD_PURCHASE_SHEET, WOOD_FABRICATION_SHEET, WOOD_SCHEDULES_SHEET, WOOD_ENGINEERING_SHEET, FRAMING_CUTS_SHEET, CFS_WALL_SHEET, CFS_SECTION_SHEET, CFS_STRAP_WALL_SHEET, CFS_SHEAR_WALL_SHEET, MASONRY_WALL_SHEET, CFS_DECK_SHEET, FOUNDATION_DEPTH_SHEET, ROOF_UPLIFT_SHEET, ROOF_UPLIFT_CHECKS_SHEET, SEISMIC_BASE_SHEAR_SHEET, SEISMIC_VERTICAL_DISTRIBUTION_SHEET, SEISMIC_DRIFT_SHEET, GEO_BEARING_CAPACITY_SHEET, GEO_CONSOLIDATION_SETTLEMENT_SHEET, GEO_IMMEDIATE_SETTLEMENT_SHEET, WIND_MWFRS_SHEET, DIAPHRAGM_SHEAR_SHEET, SHEAR_WALL_UNIT_SHEAR_SHEET, MODELED_SHEAR_WALL_SHEET, RC_BEAM_SHEET, NDS_TIMBER_COLUMN_SHEET]),
+  contribute(CALC_POINT, [SIMPLE_BEAM_CALC, W_BEAM_STRENGTH_CALC, W_BEAM_STRENGTH_MODEL_CALC, W_BEAM_DESIGN_CALC, GRAVITY_LOAD_PATH_CALC, PRESTRESSED_MEMBER_CALC, SPREAD_FOOTING_CALC, WALL_FOOTING_CALC, RC_COLUMN_CALC, PAD_ASSEMBLY_CALC, WOOD_BEAM_CALC, WOOD_HEADER_DESIGN_CALC, WOOD_STUD_CALC, WOOD_FLOOR_MEMBER_CALC, WOOD_ROOF_MEMBER_CALC, WOOD_CONNECTION_CALC, WOOD_CONNECTED_MEMBER_CALC, WOOD_ANCHORAGE_CALC, WOOD_BEARING_CALC, WOOD_MEMBER_CALC, WOOD_BEAM_COLUMN_CALC, RAFTER_TIES_CALC, WOOD_CUT_SECTION_CALC, WOOD_SLOPED_MEMBER_CALC, WOOD_FASTENER_GROUP_CALC, WOOD_TRUSS_ANALYSIS_CALC, WOOD_TRUSS_FABRICATION_CALC, CFS_SECTION_CALC, CFS_MEMBER_CALC, CFS_SELECT_CALC, CFS_STRAP_WALL_CALC, CFS_PRESCRIPTIVE_CALC, ...CFS_SYSTEM_CALCS, ...MASONRY_CALCS, ARM_STRESS_CALC, SEISMIC_BASE_SHEAR_CALC, SEISMIC_VERTICAL_DISTRIBUTION_CALC, SEISMIC_DRIFT_CALC, GEO_BEARING_CAPACITY_CALC, GEO_CONSOLIDATION_SETTLEMENT_CALC, GEO_IMMEDIATE_SETTLEMENT_CALC, WIND_MWFRS_CALC, DIAPHRAGM_SHEAR_CALC, SHEAR_WALL_UNIT_SHEAR_CALC, MODELED_SHEAR_WALL_CALC, RC_BEAM_CALC, NDS_TIMBER_COLUMN_CALC, RC_BEAM_TORSION_CALC]),
+  contribute(CALC_SHEET_POINT, [PRESTRESSED_MEMBER_SHEET, SPREAD_FOOTING_SHEET, PAD_ASSEMBLY_SHEET, WOOD_BEAM_SHEET, WOOD_DESIGN_SHEET, MEMBER_CATALOG_SHEET, FLOOR_FRAMING_SHEET, ROOF_FRAMING_SHEET, GRAVITY_TRANSFER_SHEET, LATERAL_SHEET, CONNECTOR_SHEET, CONNECTOR_CATALOG_SHEET, CONNECTOR_COMPARISON_SHEET, FIRE_BLOCKING_SHEET, WALL_BRACING_SHEET, WOOD_ORDER_SHEET, WOOD_HOUSE_STATUS_SHEET, WOOD_TAKEOFF_SHEET, LUMBER_ORDER_SHEET, WOOD_PANELS_SHEET, WOOD_PURCHASE_SHEET, WOOD_FABRICATION_SHEET, WOOD_SCHEDULES_SHEET, WOOD_ENGINEERING_SHEET, FRAMING_CUTS_SHEET, CFS_WALL_SHEET, CFS_SECTION_SHEET, CFS_STRAP_WALL_SHEET, CFS_SHEAR_WALL_SHEET, MASONRY_WALL_SHEET, CFS_DECK_SHEET, FOUNDATION_DEPTH_SHEET, ROOF_UPLIFT_SHEET, ROOF_UPLIFT_CHECKS_SHEET, SEISMIC_BASE_SHEAR_SHEET, SEISMIC_VERTICAL_DISTRIBUTION_SHEET, SEISMIC_DRIFT_SHEET, GEO_BEARING_CAPACITY_SHEET, GEO_CONSOLIDATION_SETTLEMENT_SHEET, GEO_IMMEDIATE_SETTLEMENT_SHEET, WIND_MWFRS_SHEET, DIAPHRAGM_SHEAR_SHEET, SHEAR_WALL_UNIT_SHEAR_SHEET, MODELED_SHEAR_WALL_SHEET, RC_BEAM_SHEET, NDS_TIMBER_COLUMN_SHEET, RC_BEAM_TORSION_SHEET]),
   contribute(PART_BEHAVIOR_POINT, [ARM_BEHAVIOR]),
   // Structural pieces as parts to place, and how each is drawn in detail in 3D. Their asset cards are registered with the first-party catalog, which makes no mesh until one is shown.
   contribute(PART_TYPE_POINT, STRUCTURAL_VISUAL_PART_TYPES),

@@ -8,7 +8,7 @@ import { finish, guard, refuse, type ExecuteResult, type IntentPredicate } from 
 import { peerReads } from "../elements/feature";
 import { LINKS_DESIGN_FEATURE } from "../services/types";
 import { DEFAULT_SETTINGS, asElementId, asRevision, type BimElement, type ElementId, type ModelState, type PartInstance } from "../types";
-import { resolveConnectors } from "../parts";
+import { livePartType, resolveConnectors } from "../parts";
 import type { MemberCandidate, SourcePortRules, TradeAdapter } from "./adapter";
 import { SINGLE_DESTINATION_GUIDANCE } from "./links";
 import { serviceHasMember, linkServing, occupiedPositions, serviceFingerprint, serviceLinkName, linkPortRules, sourceTradeOf, usesLogicalPorts, connectionPartName } from "./model";
@@ -53,19 +53,23 @@ const memberSchema = z.object({
   connector: z.string().min(1).max(40).optional(),
 });
 const positionsSchema = z.array(z.number().int().min(1).max(999)).max(12);
-const conductorSchema = z.object({
+/** Shared inventory for a link override and its catalogue default. */
+export const conductorSetSchema = z.object({
   sets: z.number().int().min(1).max(20),
   phaseSize: z.string().trim().min(1).max(12),
   neutralSize: z.string().trim().min(1).max(12).optional(),
   groundSize: z.string().trim().min(1).max(12).optional(),
+  groundRole: z.enum(["egc", "ssbj"]).optional(),
   material: z.enum(CONDUCTOR_MATERIALS),
-}).strict();
+}).strict().refine(c => !c.groundRole || !!c.groundSize, {
+  path: ["groundRole"], message: "Specify a ground size before choosing its role.",
+});
 /** Design fields are strict: a key that isn't one is refused by name, never dropped (an edit that drops it saves as a change that changed nothing). */
 const electricalSchema = z.object({
   ratingA: z.number().positive().max(10_000).optional(),
   frameA: z.number().positive().max(10_000).optional(),
   loadClass: z.string().trim().min(1).max(40).optional(),
-  conductors: conductorSchema.optional(),
+  conductors: conductorSetSchema.optional(),
   lengthFt: z.number().positive().max(100_000).optional(),
   feederType: z.string().trim().min(1).max(40).optional(),
 }).strict();
@@ -74,7 +78,7 @@ const electricalEditSchema = z.object({
   ratingA: z.number().positive().max(10_000).nullable().optional(),
   frameA: z.number().positive().max(10_000).nullable().optional(),
   loadClass: z.string().trim().min(1).max(40).nullable().optional(),
-  conductors: conductorSchema.nullable().optional(),
+  conductors: conductorSetSchema.nullable().optional(),
   lengthFt: z.number().positive().max(100_000).nullable().optional(),
   feederType: z.string().trim().min(1).max(40).nullable().optional(),
 }).strict();
@@ -153,8 +157,8 @@ function nameOf(elements: Readonly<Record<string, BimElement>>, part: PartInstan
 
 /** A part's connectors and what each carries, for a refusal: "a (kind), b (kind)" or "it has no connectors". */
 function connectorsText(elements: Readonly<Record<string, BimElement>>, part: PartInstance): string {
-  const type = elements[part.typeId];
-  const list = type?.kind === "part_type" ? resolveConnectors(type.definition, part.values).map((c) => `${c.id} (${c.systemKind})`) : [];
+  const type = livePartType(elements, part);
+  const list = type ? resolveConnectors(type.definition, part.values).map((c) => `${c.id} (${c.systemKind})`) : [];
   return list.length > 0 ? `its connectors are ${list.slice(0, 12).join(", ")}${list.length > 12 ? ", …" : ""}` : "it has no connectors";
 }
 
