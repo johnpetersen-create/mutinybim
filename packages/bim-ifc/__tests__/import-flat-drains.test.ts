@@ -580,8 +580,8 @@ describe("writing it back", () => {
     ["a bend, system object only", bend(QUARTER), "object", /IfcPipeFitting "Bend".*ports/, ["stops", "same file"]],
     ["equipment, system in a property set", equipment, "words", /IfcWasteTerminal "Floor drain"/, ["stops", "stops"]],
     ["equipment, system object only", equipment, "object", /IfcWasteTerminal "Floor drain"/, ["same file", "same file"]],
-    ["a pipe with a branch, system in a property set", branch, "words", /IfcPipeSegment "Steep".*branches/, ["stops", "same file"]],
-    ["a pipe with a branch, system object only", branch, "object", /IfcPipeSegment "Steep".*branches/, ["stops", "same file"]],
+    ["a pipe with a branch, system in a property set", branch, "words", /IfcPipeSegment "Steep".*branches/, ["same file", "same file"]],
+    ["a pipe with a branch, system object only", branch, "object", /IfcPipeSegment "Steep".*branches/, ["same file", "same file"]],
   ])("on an older import, %s: stops and names it, or gives the file back", (_name, draw, by, named, withRecord) => {
     const text = textOf(draw, by);
     const model = earlier(text);

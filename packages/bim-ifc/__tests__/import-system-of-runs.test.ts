@@ -13,6 +13,7 @@
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { elementsOfKind, ifcImportRecord, landImport, landImportChunk, planIfcImport, type ImportSource, type MepSystem, type ModelState } from "@permitzip/bim-kernel";
 import { IFC_PIPE_CHOICES_HOT, ifcPipeChoicesSource } from "../../bim-first-party/src/seed/showcase-ifc-pipe-choices";
+import * as flatDrains from "../../bim-kernel/src/import/flat-drains";
 import { exportIfc, exportIfcOntoBase, readIfcFile, readIfcSource } from "../src";
 import { bytesOfText, textOfBytes } from "../src/step-patch";
 import { hostModel, type IfcText } from "./i9-fixtures";
@@ -590,7 +591,7 @@ describe("an older import of a piece that has one more join in the file now", ()
     return systemOf(t, [main.id, ...pieces], "Domestic Hot Water", "DOMESTICHOTWATER", sets);
   }
 
-  /** A drain, an elbow and a drain that falls `fall` mm. One that lies level is refused, and the elbow comes in open there. */
+  /** A drain, an elbow and a drain that falls `fall` mm. One that lies level was refused before flat drains came in, and the elbow comes in open there. */
   function drained(sets: boolean, fall = 100): string {
     const t = start(), a = run(t, "Upper", [0, 0, 3100], [3000, 0, 3000]), b = run(t, "Lower", [3000, 0, 3000], [3000, 3000, 3000 - fall]);
     const elbow = bendAt(t, "Elbow", [3000, 0, 3000], [-1, 0, 0], [0, 1, 0]);
@@ -616,10 +617,15 @@ describe("an older import of a piece that has one more join in the file now", ()
   }
   /** One that couldn't read the second tap. */
   const olderTapped = (file: string, record: boolean) => importOf(file, sourceOf(file).products.filter((p) => p.name !== "Tap 2"), record);
-  /** One that took the lower drain for level. */
+  /** One that took the lower drain for level, from before flat drains came in. */
   const olderDrained = (file: string, sets: boolean, record: boolean) => {
     const level = sourceOf(drained(sets, 0)).products.find((p) => p.name === "Lower")!;
-    return importOf(file, sourceOf(file).products.map((p) => (p.name === "Lower" ? level : p)), record);
+    const refused = jest.spyOn(flatDrains, "keepFlatDrains").mockReturnValue(null);
+    try {
+      return importOf(file, sourceOf(file).products.map((p) => (p.name === "Lower" ? level : p)), record);
+    } finally {
+      refused.mockRestore();
+    }
   };
   /** What the export does without and with `keepOriginal`: writes the file back as it is, or stops. */
   const back = (model: ModelState, file: string): readonly string[] => [false, true].map((keepOriginal) => {
