@@ -2,9 +2,9 @@
  * @jest-environment node
  *
  * Drains a file draws level, or flatter than their system asks for, come in exactly as drawn, each with its slope at
- * import. An edit can make one steeper and never flatter; a drawn or scripted pipe keeps the rule it had. Where the
- * fitting between two of them stays on the linked model, one is left out, so the import adds no clash the file
- * doesn't have (`import/flat-drains.ts`).
+ * import. No edit can make one flatter than it came in; a drawn or scripted pipe keeps the rule it had. Where the
+ * fitting between two of them stays on the linked model, one is left out, so the import adds no clash between
+ * them (`import/flat-drains.ts`).
  */
 import {
   ROUTING_IMPORT_SLOPE_FEATURE, executeCommand, importChunks, landImport, planIfcImport, slopeInPerFt, validateModel, withUpgradePolicy,
@@ -13,6 +13,7 @@ import {
 import { DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
 import { landImportOnBranch } from "../../bim-sync/src/branches/import-land";
 import { InMemoryBranchHost } from "../../bim-sync/src/branches/in-memory";
+import { restoreRunEnds, type PlannedFitting } from "../../bim-kernel/src/import/extension-origins";
 import * as flatDrains from "../../bim-kernel/src/import/flat-drains";
 import { bytesOfText, textOfBytes } from "../src/step-patch";
 import { exportIfc, exportIfcOntoBase, IfcBaseRefusal, readIfcSource } from "../src";
@@ -73,6 +74,29 @@ class Drains {
     return this;
   }
 
+  /** A level trunk along X with a wye every 2.5 m, each leaning so that the file's flow runs towards +X (1) or -X (-1); the first branch turns and falls to the lowest open end. */
+  trunk(flows: readonly (1 | -1)[]): this {
+    this.pipe("Main", [0, 0, 3_000], [2_500 * (flows.length + 1), 0, 3_000]);
+    const main = this.ids[this.ids.length - 1]!;
+    flows.forEach((flow, i) => {
+      const seat: P3 = [2_500 * (i + 1), 0, 3_000];
+      const out: P3 = [-flow * Q, Q, 0];
+      const [far, mouth] = [add(seat, out, 1_500), add(seat, out, 0.001)];
+      const branch = this.pipe(`Branch ${i}`, far, mouth);
+      const wye = this.fitting(`Wye ${i}`, seat, [mouth], ".JUNCTION.");
+      join(this.t, port(this.t, main, `Side ${i}`, seat, out), port(this.t, wye.id, "On", seat, [0, -1, 0]));
+      join(this.t, branch.ports[1]!, wye.ports[0]!);
+      if (i > 0) return;
+      const corner = add(far, out, 90);
+      const next = add(corner, [0, 1, 0], 90);
+      const leg = this.pipe("Leg", next, add(next, [0, 1, -SIXTEENTH], 1_200));
+      const bend = this.fitting("Bend", corner, [far, next], "$");
+      join(this.t, branch.ports[0]!, bend.ports[0]!);
+      join(this.t, leg.ports[0]!, bend.ports[1]!);
+    });
+    return this;
+  }
+
   text(): string {
     this.t.pset("Mechanical", this.ids, { "System Classification": "Sanitary", "System Name": "Sanitary 1" });
     material(this.t, "PVC", this.ids);
@@ -116,6 +140,20 @@ function selfClashes(m: ModelState): string[] {
   return engine.run({ all: true, box: null, documents: [], changed: [] }, { config: DEFAULT_LINT_CONFIG, onlyRules: ["clash-self"] }).map((f) => f.message);
 }
 
+/** The branch the model server's own landing makes of `text`. */
+async function onServer(text: string, chunkSize: number): Promise<ModelState> {
+  const main = hostModel();
+  const host = await InMemoryBranchHost.start(main);
+  const done = await landImportOnBranch({
+    createBranch: (b) => host.registry.create({ baseModelId: main.modelId, ...b }),
+    closeBranch: async (id) => void (await host.registry.close(id)),
+    openBranch: async (id) => (await host.open(id))!.sequencer,
+  }, { main, source: readText(text), referenceId: "ref", sourceKey: "v1", branchName: "Drains", actor: { userId: "u", clientId: "c" } as never, chunkSize });
+  if (done.status !== "done") throw new Error(done.status);
+  return (await host.open(done.branch.modelId))!.sequencer.head();
+}
+const piecesOf = (m: ModelState) => Object.values(m.elements).filter((e): e is RunSegment | RunFitting => e.kind === "run_segment" || e.kind === "run_fitting").map((e) => e.id).sort();
+
 const flatNotes = (plan: ReturnType<typeof land>["plan"]) => plan.report.notes.filter((n) => /level or flatter/.test(n));
 const SIXTEENTH = 1 / 192;
 const QUARTER = 1 / 48;
@@ -137,7 +175,7 @@ describe("a drain flatter than its system asks for", () => {
       expect(run.provenance?.ifcSlopeAtImport).toBeCloseTo(fall * 12, 6);
     });
     expect(validateModel(r.model)).toEqual([]);
-    expect(flatNotes(r.plan)).toEqual(["3 drains are level or flatter than their systems ask for. The ones that come in keep the file's slope, and an edit can make one steeper, not flatter. Check that the file means them"]);
+    expect(flatNotes(r.plan)).toEqual(["3 drains are level or flatter than their systems ask for. The ones that come in keep the file's slope, and no edit can make one flatter than it came in. Check that the file means them"]);
   });
 
   it("is marked and counted only when it is too flat", () => {
@@ -145,7 +183,7 @@ describe("a drain flatter than its system asks for", () => {
     expect(steep.run("Steep")!.provenance).not.toHaveProperty("ifcSlopeAtImport");
     expect(flatNotes(steep.plan)).toEqual([]);
     const one = land(textOf((d) => { d.pipe("Steep", [0, 0, 2_000], [3_000, 0, 1_900]); d.pipe("Flat", [0, 5_000, 2_000], [3_000, 5_000, 2_000]); }));
-    expect(flatNotes(one.plan)).toEqual(["1 drain is level or flatter than its system asks for. If it comes in, it keeps the file's slope, and an edit can make it steeper, not flatter. Check that the file means it"]);
+    expect(flatNotes(one.plan)).toEqual(["1 drain is level or flatter than its system asks for. If it comes in, it keeps the file's slope, and no edit can make it flatter than it came in. Check that the file means it"]);
   });
 });
 
@@ -168,7 +206,7 @@ describe("editing one", () => {
     const run = r.run("Drain")!;
     const ending = (z: number) => validateModel({ ...r.model, elements: { ...r.model.elements, [segmentId]: { ...run, end: { ...run.end, z: run.end.z + z } } } }).map((i) => i.message);
     expect([ending(-5), ending(0), ending(0.001)]).toEqual([[], [], []]);
-    for (const z of [0.01, 5, 31.25]) expect(ending(z)).toEqual([expect.stringMatching(/it came in from its file at 1\/16" per ft, and an edit can't make it flatter\. 2" Sanitary 1 drains need at least 1\/4" per ft$/)]);
+    for (const z of [0.01, 5, 31.25]) expect(ending(z)).toEqual([expect.stringMatching(/it came in from its file at 1\/16" per ft, and an edit can't make it flatter than that\. 2" Sanitary 1 drains need at least 1\/4" per ft$/)]);
   });
 
   it("moves, splits and jogs with every piece as flat as it was", () => {
@@ -325,6 +363,85 @@ describe("with an older model server", () => {
   });
 });
 
+describe("a level trunk with several wyes", () => {
+  const trunks: readonly (readonly (1 | -1)[])[] = [[-1, -1, -1], [-1, 1, 1], [-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, -1, -1, 1, 1]];
+
+  it("would leave wyes a model just opened calls wrong, judged only by the model at work", () => {
+    const spy = jest.spyOn(flatDrains, "openedModelIssues").mockReturnValue([]);
+    const open = trunks.map((flows) => validateModel(land(textOf((d) => d.trunk(flows))).model).map((i) => i.message));
+    spy.mockRestore();
+    expect(open.flat()).toContainEqual(expect.stringMatching(/would direct flow upstream/));
+  });
+
+  it.each(trunks.map((flows) => [flows]))("leaves nothing the model reports, in one chunk or several, here or on the model server: %j", async (flows) => {
+    const text = textOf((d) => d.trunk(flows));
+    const whole = land(text);
+    expect(piecesOf(whole.model).length).toBeGreaterThan(1);
+    const landed = [whole.model, land(text, { size: 1 }).model, land(text, { size: 3, turned: true }).model, await onServer(text, 2_000), await onServer(text, 1)];
+    for (const model of landed) {
+      expect(piecesOf(model)).toEqual(piecesOf(whole.model));
+      expect(validateModel(model)).toEqual([]);
+      expect(validateModel(JSON.parse(JSON.stringify(model)) as ModelState)).toEqual([]);
+      expect(selfClashes(model)).toEqual([]);
+    }
+  });
+});
+
+describe("overlaps the plan can't show yet", () => {
+  it("finds a drain that is too flat only once its bend is refused, in any order", () => {
+    const text = textOf((d) => {
+      const za = 3_000 - 1_910 * QUARTER;
+      const zb = za + 0.4;
+      const a = d.pipe("In", [0, 0, 3_000], [1_910, 0, za]);
+      const b = d.pipe("Out", [2_000, 90, zb], [2_000, 3_000, zb + 2_910 * QUARTER]);
+      const bend = d.fitting("Bend", [2_000, 0, za], [[1_910, 0, za], [2_000, 90, zb]], "$");
+      join(d.t, a.ports[1]!, bend.ports[0]!);
+      join(d.t, b.ports[0]!, bend.ports[1]!);
+      d.pipe("Steep across", [1_000, 1_500, 3_010], [3_000, 1_500, 2_950]);
+    });
+    const want = land(text);
+    expect(want.run("Steep across")).toBeDefined();
+    for (const more of [{ size: 1 }, { turned: true }, { size: 1, turned: true }]) {
+      const r = land(text, more);
+      expect(r.names).toEqual(want.names);
+      expect(selfClashes(r.model)).toEqual([]);
+    }
+    expect(selfClashes(want.model)).toEqual([]);
+  });
+
+  it("measures heights from levels the model already has", () => {
+    const host = hostModel([{ id: "L1", name: "Level 1", elevationMm: 0 }, { id: "L2", name: "Level 2", elevationMm: 3_000 }]);
+    const { plan, id } = land(textOf((d) => { d.pipe("Flat", [0, 0, 3_100], [3_000, 0, 3_100]); d.pipe("Steep", [1_500, -1_000, 3_125], [1_500, 1_000, 3_075]); }));
+    const up = plan.records.map((r) => (r.id === id("Steep") && r.kind === "run_segment" ? { ...r, levelId: host.elements["L2"]!.id, start: { ...r.start, z: r.start.z - 3_000 }, end: { ...r.end, z: r.end.z - 3_000 } } : r));
+    const [others, runs] = [up.filter((r) => r.kind !== "run_segment"), up.filter((r) => r.kind === "run_segment")];
+    for (const records of [[...others, ...runs], [...others, ...runs.reverse()]]) {
+      const { model } = withUpgradePolicy(() => true, () => landImport(host, records, { size: 1 }));
+      expect(piecesOf(model)).toEqual([id("Steep")]);
+      expect(selfClashes(model)).toEqual([]);
+    }
+  });
+});
+
+describe("a drain that gets its own end back", () => {
+  const back = (endZ: number, mark: number | undefined, leastInPerFt: number | undefined) => {
+    const run = { ...land(textOf((d) => d.pipe("Drain", [0, 0, 3_000], [3_000, 0, 2_900]))).run("Drain")!, provenance: { ifcGlobalId: "g", ...(mark === undefined ? {} : { ifcSlopeAtImport: mark }) } };
+    const bend = { id: "bend", kind: "run_fitting", ports: [], extensionOrigins: [{ segmentId: run.id, end: "end", point: { ...run.end, z: endZ }, ...(leastInPerFt === undefined ? {} : { leastInPerFt }) }] } as unknown as PlannedFitting;
+    return (restoreRunEnds([run, bend], [run], new Set([bend.id]))[0] as RunSegment).provenance;
+  };
+
+  it("gets the slope of those ends when it is too flat, whether it had one or not", () => {
+    for (const mark of [undefined, 0.2]) expect(back(2_985, mark, 0.25)).toEqual({ ifcGlobalId: "g", ifcSlopeAtImport: expect.closeTo(0.06, 6) });
+  });
+
+  it("loses the slope at import when it is steep enough", () => {
+    expect(back(2_900, 0.2, 0.25)).toEqual({ ifcGlobalId: "g" });
+  });
+
+  it("is left alone when its system asks for no slope", () => {
+    expect(back(2_985, undefined, undefined)).toEqual({ ifcGlobalId: "g" });
+  });
+});
+
 describe("through the model server's own landing", () => {
   it.each([2_000, 1])("lands and leaves out the same ones, %i records at a time", async (chunkSize) => {
     const text = textOf((d) => {
@@ -332,15 +449,7 @@ describe("through the model server's own landing", () => {
       d.pipe("Lower", [0, 20_000, 3_000], [3_000, 20_000, 3_000]);
       d.pipe("Across", [1_500, 19_500, 3_020], [1_500, 22_000, 3_020]);
     });
-    const main = hostModel();
-    const host = await InMemoryBranchHost.start(main);
-    const done = await landImportOnBranch({
-      createBranch: (b) => host.registry.create({ baseModelId: main.modelId, ...b }),
-      closeBranch: async (id) => void (await host.registry.close(id)),
-      openBranch: async (id) => (await host.open(id))!.sequencer,
-    }, { main, source: readText(text), referenceId: "ref", sourceKey: "v1", branchName: "Drains", actor: { userId: "u", clientId: "c" } as never, chunkSize });
-    if (done.status !== "done") throw new Error(done.status);
-    const head = await (await host.open(done.branch.modelId))!.sequencer.head();
+    const head = await onServer(text, chunkSize);
     const runs = (m: ModelState) => Object.values(m.elements).filter((e): e is RunSegment => e.kind === "run_segment").map((e) => [e.id, e.start, e.end, e.provenance?.ifcSlopeAtImport]).sort();
     expect(runs(head)).toEqual(runs(land(text).model));
     expect(runs(head)).toHaveLength(3);
@@ -390,6 +499,22 @@ describe("writing it back", () => {
     const { model } = importInto(hostModel(), text);
     const id = Object.values(model.elements).find((e) => e.kind === "run_segment")!.id;
     for (const c of [{ type: "drag_run", elementId: id, delta: { x: 0, y: 0, z: 50 } }, { type: "set_slope", segmentId: id, inPerFt: 0.25 }]) expect(refusal(edited(model, c), text)).toMatch(/IfcPipeSegment "Flat".*(start|end)/);
+  });
+
+  it("writes a jogged one: its new pieces are new objects, never the file's", () => {
+    const text = textOf((d) => d.pipe("Flat", [0, 0, 3_000], [6_000, 0, 3_000]));
+    const { model } = importInto(hostModel(), text);
+    const flat = Object.values(model.elements).find((e): e is RunSegment => e.kind === "run_segment")!;
+    const jogged = edited(model, { type: "change_elevation", idPrefix: "up", segmentId: flat.id, fromMm: 2_000, elevationMm: 2_300, style: "45" });
+    const added = Object.values(jogged.elements).filter((e): e is RunSegment => e.kind === "run_segment" && e.id !== flat.id);
+    expect(added.map((e) => e.provenance)).toEqual(added.map(() => ({ ifcSlopeAtImport: 0 })));
+    // Onto the original it stops at the drain that was cut, as for any other jogged pipe.
+    for (const keep of [false, true]) expect(refusal(jogged, text, keep)).toMatch(/IfcPipeSegment "Flat".*end/);
+    const out = exportIfc({ model: jogged, project: { id: "2c9a7e14-5b3d-4f86-a1e0-7d4c3b2a1f09", name: "Drains" }, timeStamp: "2026-01-01T00:00:00" });
+    const pipes = readText(out.text).products.filter((p) => p.entity === "IfcPipeSegment");
+    expect(pipes).toHaveLength(added.length + 1);
+    expect(new Set(pipes.map((p) => p.sourceId)).size).toBe(pipes.length);
+    expect(pipes.filter((p) => p.sourceId === flat.provenance?.ifcGlobalId)).toHaveLength(1);
   });
 
   it("takes an older import back when nothing it holds joins one", () => {

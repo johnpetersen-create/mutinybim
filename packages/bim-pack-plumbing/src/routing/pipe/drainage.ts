@@ -190,7 +190,7 @@ export function slopeIssue(elements: Elements, seg: RunSegment): string | null {
   if (came !== undefined) {
     const plan = Math.hypot(seg.end.x - seg.start.x, seg.end.y - seg.start.y);
     return ((came - has) * plan) / 12 <= STORED_FALL_MM ? null
-      : `The ${name} slopes ${inPerFtLabel(has)}; it came in from its file at ${inPerFtLabel(came)}, and an edit can't make it flatter. ${inches}" ${system.name} drains need at least ${inPerFtLabel(need)}`;
+      : `The ${name} slopes ${inPerFtLabel(has)}; it came in from its file at ${inPerFtLabel(came)}, and an edit can't make it flatter than that. ${inches}" ${system.name} drains need at least ${inPerFtLabel(need)}`;
   }
   return has < 1e-3
     ? `The ${name} is level; ${inches}" ${system.name} drains need at least ${inPerFtLabel(need)}. Slope it (set_slope), or change the system's slope rule`

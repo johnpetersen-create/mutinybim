@@ -5,10 +5,11 @@ import { leastSlopeFor, pipeSegmentIssues } from "../routing/pipe/run-checks";
 import { sizeWidth } from "../routing/rules";
 import { runOuterSize } from "../routing/run-insulation";
 import { runLabel } from "../routing/run-label";
+import { routingIssues } from "../routing/validate";
 import { ELBOW_FITTING_TYPE } from "../routing/stretch-commands";
 import type { RunPoint, RunSegment } from "../routing/types";
 import { draftElements } from "../store";
-import type { BimElement, ElementId, ModelState } from "../types";
+import type { BimElement, ElementId, ModelSettings, ModelState } from "../types";
 import type { PlannedFitting } from "./extension-origins";
 
 /**
@@ -67,7 +68,7 @@ export function keepFlatDrains(records: readonly BimElement[], model: ModelState
     count++;
   }
   if (count === 0) return null;
-  return `${count === 1 ? "1 drain is" : `${count} drains are`} level or flatter than ${count === 1 ? "its system asks" : "their systems ask"} for. ${count === 1 ? "If it comes in, it keeps" : "The ones that come in keep"} the file's slope, and an edit can make ${count === 1 ? "it" : "one"} steeper, not flatter. Check that the file means ${count === 1 ? "it" : "them"}`;
+  return `${count === 1 ? "1 drain is" : `${count} drains are`} level or flatter than ${count === 1 ? "its system asks" : "their systems ask"} for. ${count === 1 ? "If it comes in, it keeps" : "The ones that come in keep"} the file's slope, and no edit can make ${count === 1 ? "it" : "one"} flatter than it came in. Check that the file means ${count === 1 ? "it" : "them"}`;
 }
 
 interface Barrel { readonly run: RunSegment; readonly mid: RunPoint; readonly along: RunPoint; readonly half: number; readonly r: number; readonly lo: RunPoint; readonly hi: RunPoint }
@@ -128,7 +129,7 @@ function sweepAxis(list: readonly Barrel[]): "x" | "y" | "z" {
 
 /** Every two runs of one system whose bodies overlap, at least one of them a drain that `mayGo`. */
 function overlaps(elements: Elements, among: readonly BimElement[], mayGo: (r: RunSegment) => boolean = isFlatDrain): Array<readonly [RunSegment, RunSegment]> {
-  const systems = new Set(among.flatMap((r) => (isFlatDrain(r) && mayGo(r) ? [r.systemId] : [])));
+  const systems = new Set(among.flatMap((r) => (r.kind === "run_segment" && mayGo(r) ? [r.systemId] : [])));
   const bySystem = new Map<ElementId, Barrel[]>();
   for (const el of among) {
     if (el.kind !== "run_segment" || el.domain !== "pipe" || el.flex || !systems.has(el.systemId)) continue;
@@ -156,10 +157,39 @@ function overlaps(elements: Elements, among: readonly BimElement[], mayGo: (r: R
   return out;
 }
 
-/** Runs that overlap and may stay apart in the model: they have to land together, so that the check sees both. */
-export function flatDrainOverlaps(records: readonly BimElement[]): Array<readonly [ElementId, ElementId]> {
-  if (!records.some(isFlatDrain)) return [];
-  return overlaps(Object.fromEntries(records.map((r) => [r.id, r])), records).map(([a, b]) => [a.id, b.id]);
+/**
+ * Runs that overlap and may stay apart in the model: they have to land together, so that the check sees both. Counts a
+ * drain that may turn out flat only once its bend is refused. `into`: the model they land on, for the height of its levels.
+ */
+export function flatDrainOverlaps(records: readonly BimElement[], into: Elements = {}): Array<readonly [ElementId, ElementId]> {
+  const flat = new Set<ElementId>();
+  for (const r of records) {
+    if (isFlatDrain(r)) flat.add(r.id);
+    const planned: PlannedFitting | undefined = r.kind === "run_fitting" ? r : undefined;
+    for (const o of planned?.extensionOrigins ?? []) if (o.leastInPerFt !== undefined) flat.add(o.segmentId);
+  }
+  if (flat.size === 0) return [];
+  const elements = draftElements(into);
+  for (const r of records) elements[r.id] = r;
+  return overlaps(elements, records, (r) => flat.has(r.id)).map(([a, b]) => [a.id, b.id]);
+}
+
+/**
+ * What the routing checks find on the landing runs and fittings of each system a flat drain lands in, as a model just
+ * opened reads them. A level pipe has no fall to show which way it flows. A model at work takes that from its flow
+ * trees; one just opened has none yet, and can answer the other way round. A fitting has to hold in both.
+ */
+export function openedModelIssues(elements: Elements, landing: ReadonlySet<ElementId>, settings: ModelSettings): Array<{ readonly message: string; readonly elementIds: readonly ElementId[] }> {
+  const systems = new Set([...landing].flatMap((id) => { const r = elements[id]; return isFlatDrain(r) ? [r.systemId] : []; }));
+  if (systems.size === 0) return [];
+  // A copy has no flow trees of its own.
+  const opened = draftElements(elements);
+  const issues: Parameters<typeof routingIssues>[3] = [];
+  for (const id of landing) {
+    const el = opened[id];
+    if ((el?.kind === "run_segment" || el?.kind === "run_fitting") && systems.has(el.systemId)) routingIssues(opened, el, settings, issues);
+  }
+  return issues;
 }
 
 const joinsOf = (el: BimElement | undefined): ElementId[] =>

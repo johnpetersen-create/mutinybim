@@ -215,7 +215,7 @@ export async function landImportOnBranch(deps: ImportLandDeps, input: ImportLand
     }
   }
   const session = `import-${globalThis.crypto.randomUUID()}`;
-  const chunks = importChunks(plan.records, input.chunkSize ?? IMPORT_CHUNK_SIZE);
+  const chunks = importChunks(plan.records, input.chunkSize ?? IMPORT_CHUNK_SIZE, input.main.elements);
   const dropped: ImportSetAside[] = [];
   const lostLinks: ImportSetAside[] = [];
   const needing: ImportSetAside[] = [];

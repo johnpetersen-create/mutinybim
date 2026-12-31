@@ -14,7 +14,7 @@ import { landImport, planIfcImport, type Command, type ImportExtrusion, type Imp
  * - A 2 in. PVC drain falling exactly 1/4 in. per ft, the least its system takes, with every digit the file has: it
  *   comes in, its end heights put on the grid a drawn drain is stored on.
  * - Beside it, the same drain at 1/16 in. per ft, flatter than its system takes: it comes in as drawn, with its slope
- *   at import. An edit can make it steeper, not flatter.
+ *   at import. An edit can change its slope, but never to flatter than it came in.
  *
  * Read through the kernel's own import path (`planIfcImport` → `landImport`), as the IFC reader hands the products
  * over. Synthetic, in its own group, shown only on G-937.
@@ -210,7 +210,7 @@ export function showcaseIfcFittingsSheet(model: ModelState): Command[] {
       type: "create_text_note", itemId: "note-g937-ifc-fittings-drain", ownerId: SHEET, at: { x: 19, y: 184 }, width: 118, textSize: 2.6,
       paragraphs: [
         { runs: [{ text: "DRAINS AT AND UNDER THE LEAST SLOPE", bold: true }] },
-        { runs: [{ text: "Upper: a PVC drain at 1:48, the minimum for its size. Lower: one the file draws at 1:192. It comes in as drawn. An edit can make it steeper, not flatter. Script: ifc-flat-drain." }] },
+        { runs: [{ text: "Upper: a PVC drain at 1:48, the minimum for its size. Lower: one the file draws at 1:192. It comes in as drawn, and no edit can make it flatter than that. Script: ifc-flat-drain." }] },
       ],
     },
     { type: "place_viewport", viewportId: "vp-g937-ifc-fittings-drain", sheetId: SHEET, viewId: DRAIN_PLAN, center: { x: 77, y: 168 }, scale: 50, title: "none" },

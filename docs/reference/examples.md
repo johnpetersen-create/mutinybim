@@ -62730,7 +62730,7 @@ Run it: `npm run example -- ifc-flat-drain --showcase`, or paste it to an assist
  *
  * Reads the two drains Showcase G-937 brings in from an IFC file. One falls 1/4 in. per ft, the least its size takes.
  * The other is drawn at 1/16: it comes in as drawn, and `importedRatio` keeps the slope the file gave it. An edit can
- * make that drain steeper, not flatter. On an empty model the drains aren't there, so the script reports that and
+ * change that slope, but never to flatter than it came in. On an empty model the drains aren't there, so the script reports that and
  * stops. Makes no edits.
  */
 import { defineScript, plumbing } from "@permitzip/bim-script";
