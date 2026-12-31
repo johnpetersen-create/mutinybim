@@ -141,7 +141,10 @@ describe.each([["without its record", false], ["with its record", true]])("an ol
     expect(shared).toHaveLength(1);
     const r = back(patched(model, shared[0]!, { deleted: true }));
     expect(textOfBytes(r.bytes)).toBe(text);
-    expect(r.report.missingRecords).toHaveLength(1);
+    // The sets that only this version shares are named too, with nothing deleted.
+    const mechanical = (records: readonly string[]) => records.filter((what) => what.includes('"Mechanical"'));
+    expect(mechanical(back(model).report.missingRecords)).toEqual([]);
+    expect(mechanical(r.report.missingRecords)).toHaveLength(1);
   });
 
   it("stops when a duct without a mark was changed otherwise, or came from elsewhere", () => {
