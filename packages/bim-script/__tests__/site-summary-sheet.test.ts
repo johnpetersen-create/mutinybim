@@ -1,10 +1,12 @@
 /** @jest-environment node */
 import { serverProtocol } from "@permitzip/bim-sync";
-import { DEFAULT_SETTINGS, type ModelState, type Revision } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, type ModelState, type Revision, type ScenarioOverlay } from "@permitzip/bim-kernel";
 import { bindModelPacks, PackSet } from "@permitzip/bim-pack";
+import { ARCHITECTURE_PACK } from "@permitzip/bim-pack-architecture";
 import { CIVIL_PACK, SITE_LAYOUT_CLASS, SITE_LAYOUT_PARAM } from "@permitzip/bim-pack-civil";
+import { THERMAL_PACK } from "@permitzip/bim-pack-thermal";
 import { SITE_SUMMARY_CONTROLS } from "@permitzip/bim-pack-development";
-import { building, defineScript, documents, runScript, sliceModel, units } from "../src";
+import { building, defineScript, documents, drafting, runScript, sliceModel, units } from "../src";
 
 it("refuses a site summary that runs off the page before adding the sheet, then prints a shorter retry", async () => {
   const packs = PackSet.create([CIVIL_PACK]);
@@ -126,5 +128,120 @@ describe("parking on a parcel summary", () => {
     for (const block of both.blocks.filter((b) => !b.title.includes("whole model"))) {
       for (const row of block.rows) expect(row.value).not.toMatch(/\b7\b/);
     }
+  });
+});
+
+describe("site summary carbon, options, metric and in-place refresh", () => {
+  it("prints metric A1–A3 carbon and side-by-side options, then refreshes in place cleanly with 0 proof collisions", async () => {
+    const packs = PackSet.create([ARCHITECTURE_PACK, CIVIL_PACK, THERMAL_PACK]);
+    const model: ModelState = { modelId: "site-summary-full", revision: 0 as Revision, elements: {}, connections: [], settings: DEFAULT_SETTINGS };
+    bindModelPacks(model.modelId, packs);
+
+    const optA: ScenarioOverlay = {
+      scenario: { id: "opt_glazing", label: "High-Perf Glazing", kind: "alternative" },
+      selectors: [{ where: { classId: "arch.window" }, values: { "architecture.shgc": 0.25 } }],
+    };
+    const optB: ScenarioOverlay = {
+      scenario: { id: "opt_envelope", label: "Thick Envelope", kind: "alternative" },
+      selectors: [{ where: { classId: "arch.window" }, values: { "architecture.shgc": 0.35 } }],
+    };
+
+    const script = defineScript({
+      kind: "layout", reads: { all: true }, parameters: {},
+      run(ctx) {
+        const levelId = building.level(ctx, { id: "L1", name: "Level 1", elevation: units.mm(0) });
+        ctx.edit({
+          type: "create_zone", zoneId: "lot", name: "Lot 1", purpose: SITE_LAYOUT_CLASS.parcel,
+          outline: { levelId, outline: [{ x: 0, y: 0 }, { x: 40000, y: 0 }, { x: 40000, y: 30000 }, { x: 0, y: 30000 }] },
+        });
+        ctx.edit({
+          type: "set_element_values",
+          elementIds: ["lot"],
+          values: { [SITE_LAYOUT_PARAM.maxFar]: 2.0, [SITE_LAYOUT_PARAM.frontSetbackFt]: 20 },
+        } as never);
+        const slabOutline = [{ x: 5000, y: 5000 }, { x: 25000, y: 5000 }, { x: 25000, y: 20000 }, { x: 5000, y: 20000 }];
+        building.floor(ctx, { id: "floor-1", level: levelId, points: slabOutline.map((p) => ({ x: units.mm(p.x), y: units.mm(p.y) })), thickness: units.mm(216) });
+        ctx.edit({
+          type: "set_element_values",
+          elementIds: ["floor-1"],
+          values: { "material.layer_set": "architecture.floor_terrazzo_on_concrete" },
+        } as never);
+
+        const carbon = {
+          source: "Illustrative EPD Table",
+          version: "v1",
+          verified: false,
+          factors: {
+            "architecture.concrete_slab": { kgCO2ePerUnit: 0.14, declaredUnit: "kg" as const, densityKgPerM3: 2400 },
+            "architecture.terrazzo": { kgCO2ePerUnit: 0.18, declaredUnit: "kg" as const, densityKgPerM3: 2200 },
+            "architecture.plaster_warm": { kgCO2ePerUnit: 0.12, declaredUnit: "kg" as const, densityKgPerM3: 1400 },
+          },
+        };
+
+        // 1. Create initial metric site summary with carbon + 2 options
+        const first = documents.siteSummarySheet(ctx, {
+          id: "sheet-sum",
+          number: "G-012",
+          name: "SITE SUMMARY METRIC",
+          parcelId: "lot",
+          sources: { far: { source: "Code 4.2", verified: true }, setbacks: { source: "Code 4.5", verified: true } },
+          carbon,
+          options: { options: [optA, optB], metrics: ["energy", "quantities", "cost"] },
+          units: "metric",
+        });
+
+        // Add an unrelated user annotation on the same sheet — refresh must preserve it.
+        drafting.note(ctx, { view: first.sheetId, at: { x: units.mm(650), y: units.mm(540) }, width: units.mm(120), text: "User note preserved" });
+
+        const proof1 = documents.proofSheet(ctx, first.sheetId);
+
+        // 2. Refresh in place removing options, switching to imperial
+        const second = documents.siteSummarySheet(ctx, {
+          number: "G-012",
+          parcelId: "lot",
+          sources: { far: { source: "Code 4.2", verified: true }, setbacks: { source: "Code 4.5", verified: true } },
+          carbon,
+          units: "imperial",
+          refresh: true,
+        });
+
+        // 3. Refresh in place again re-adding options (must avoid tombstone id collision!)
+        const third = documents.siteSummarySheet(ctx, {
+          number: "G-012",
+          parcelId: "lot",
+          sources: { far: { source: "Code 4.2", verified: true }, setbacks: { source: "Code 4.5", verified: true } },
+          carbon,
+          options: { options: [optA, optB], metrics: ["energy", "quantities", "cost"] },
+          units: "metric",
+          refresh: true,
+        });
+
+        const proof3 = documents.proofSheet(ctx, third.sheetId);
+        ctx.report("first", { sheetId: first.sheetId, refreshed: first.refreshed, units: first.units, blocks: first.blocks.map((b) => ({ name: b.name, state: b.state, rows: b.rows.map((r) => [r.key, r.value]) })) });
+        ctx.report("second", { sheetId: second.sheetId, refreshed: second.refreshed, units: second.units, blockNames: second.blocks.map((b) => b.name) });
+        ctx.report("third", { sheetId: third.sheetId, refreshed: third.refreshed, units: third.units, blockNames: third.blocks.map((b) => b.name) });
+        ctx.report("proof1", proof1.counts);
+        ctx.report("proof3", proof3.counts);
+      },
+    });
+
+    const result = await runScript(script, { slice: sliceModel(model, script.manifest.reads, [], serverProtocol().features), scriptHash: "sha256:site-summary-full", values: {}, packs });
+    if (result.kind !== "edits") throw new Error(`Expected edits, got ${result.kind}`);
+    const rep = (label: string) => result.report?.find((r) => r.label === label)?.value as Record<string, unknown>;
+    expect(rep("first")).toMatchObject({ sheetId: "sheet-sum", refreshed: false, units: "metric" });
+    const firstBlocks = (rep("first").blocks as { name: string; state: string; rows: [string, string][] }[]);
+    expect(firstBlocks.map((b) => b.name)).toEqual(["zoning", "yield", "cost", "carbon", "options"]);
+    expect(firstBlocks.find((b) => b.name === "yield")?.rows[0]?.[1]).toContain("m²");
+    expect(firstBlocks.find((b) => b.name === "carbon")?.rows[0]?.[1]).toMatch(/tCO2e|kgCO2e/);
+    expect(firstBlocks.find((b) => b.name === "carbon")?.rows[1]?.[1]).toContain("kgCO2e/m²");
+    expect(rep("second")).toMatchObject({ sheetId: "sheet-sum", refreshed: true, units: "imperial", blockNames: ["zoning", "yield", "cost", "carbon"] });
+    expect(rep("third")).toMatchObject({ sheetId: "sheet-sum", refreshed: true, units: "metric", blockNames: ["zoning", "yield", "cost", "carbon", "options"] });
+    expect(rep("proof1")).toMatchObject({ collision: 0, note_overhang: 0, title_block_overflow: 0 });
+    expect(rep("proof3")).toMatchObject({ collision: 0, note_overhang: 0, title_block_overflow: 0 });
+    // Exactly one create_sheet command (never duplicated on refresh).
+    const allCommands = result.batches.flatMap((b) => b.commands);
+    expect(allCommands.filter((c) => c.type === "create_sheet")).toHaveLength(1);
+    expect(allCommands.some((c) => c.type === "edit_text_note")).toBe(true);
+    expect(allCommands.some((c) => c.type === "delete_text_note")).toBe(true);
   });
 });

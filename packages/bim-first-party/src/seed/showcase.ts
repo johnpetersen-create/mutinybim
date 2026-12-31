@@ -309,6 +309,7 @@ import { showcaseLeaderRouting } from "./showcase-leader-routing";
 import { showcaseComposition, showcaseCompositionMoves } from "./showcase-composition";
 import { showcaseSharedOnlySheet } from "./showcase-shared-only";
 import { showcaseOpeningSills } from "./showcase-opening-sills";
+import { showcaseSillFromLevel } from "./showcase-sill-from-level";
 import { showcaseCeilingPlanHeaders } from "./showcase-ceiling-plan-headers";
 import { showcaseDoorHoles } from "./showcase-door-holes";
 import { showcasePlanReadSetup, showcasePlanReadSheet } from "./showcase-plan-read";
@@ -555,10 +556,12 @@ import { RISER_CAP_SYSTEM, showcaseDuctRiserCap, showcaseDuctRiserCapRuns, showc
 import { OPEN_ENDS_SYSTEM, showcaseDeleteOpenEnds, showcaseDeleteOpenEndsRuns, showcaseDeleteOpenEndsSheet } from "./showcase-delete-open-ends";
 import { KEEP_STACKS_AFTER, keepStacksDelete, showcaseKeepStacksRuns, showcaseKeepStacksSheet } from "./showcase-keep-stacks";
 import { showcaseKeepTagsRuns, showcaseKeepTagsSheet } from "./showcase-keep-tags";
+import { showcaseDrainOutfallRuns, showcaseDrainOutfallSheet } from "./showcase-drain-outfall";
 import { PIPE_GRADE_SYSTEM, showcasePipeGradeRuns, showcasePipeGradeSheet } from "./showcase-pipe-grade";
 import { RUN_END_MEASURE_SYSTEM, showcaseRunEndMeasureRuns, showcaseRunEndMeasureSheet } from "./showcase-run-end-measure";
 import { showcaseHideCategories } from "./showcase-hide-categories";
 import { UPWARD_OUTLETS_SYSTEM, showcaseUpwardOutletRuns, showcaseUpwardOutletSheet } from "./showcase-upward-outlets";
+import { showcaseEquipmentBelowSlab } from "./showcase-equipment-below-slab";
 import { showcaseDrainageAnglesRuns, showcaseDrainageAnglesSheet, DRAINAGE_ANGLES_SYSTEM } from "./showcase-drainage-angles";
 import { showcaseUnequalDrainsRuns, showcaseUnequalDrainsSheet, UNEQUAL_DRAINS_SYSTEM } from "./showcase-unequal-drains";
 import { CROSS_LEVEL_SYSTEM, showcaseCrossLevelJoins, showcaseCrossLevelRuns, showcaseCrossLevelSheet } from "./showcase-cross-level-branch";
@@ -9643,6 +9646,8 @@ function buildShowcase(modelId: string): ModelState {
   // Every view title on the set prints in this text type: edit it once (Annotate › Text styles) and all of them follow.
   m = runCmds(m, [{ type: "create_text_style", styleId: "txt-view-title", name: "View title", textSizeMm: 3.5, bold: true, uppercase: true, background: "transparent", defaultFor: ["view_title"] }]);
   m = runCmds(m, showcaseOpeningSills());
+  // A-1162: sills on a wall that starts below its level, one given from the level and one from the wall's base.
+  m = runCmds(m, showcaseSillFromLevel());
   // A-1098: one door size in three holes: its own, a frame opening past it, and one off to a side.
   m = runCmds(m, showcaseDoorHoles());
   // A-1260: walls read from a linked vector PDF plan beside the read's report; rooms are traced on a copy only.
@@ -10164,6 +10169,9 @@ function buildShowcase(modelId: string): ModelState {
   // P-155 (#378): a collector replaced with its tag kept, beside one left as drawn.
   m = runCmds(m, showcaseKeepTagsRuns());
   m = runCmds(m, showcaseKeepTagsSheet(m));
+  // P-156 (#1122): pumped condensate across levels to a point-of-connection storm outfall terminal.
+  m = runCmds(m, showcaseDrainOutfallRuns());
+  m = runCmds(m, showcaseDrainOutfallSheet(m));
   // P-117 (#2326): the inverts at both ends of a sanitary branch before and after a grade with its sewer end held.
   m = runCmds(m, showcasePipeGradeRuns());
   m = runCmds(m, showcasePipeGradeSheet(m));
@@ -10178,6 +10186,8 @@ function buildShowcase(modelId: string): ModelState {
   // P-160 (#406): outlets that face up, each to its own riser or header.
   m = runCmds(m, showcaseUpwardOutletRuns());
   m = runCmds(m, showcaseUpwardOutletSheet(m));
+  // P-162 (#407): a sump under the slab, on its level's plan with and without equipment below the bottom.
+  m = runCmds(m, showcaseEquipmentBelowSlab());
   // P-153 (#383): a 1½ in. drain made 3 in. before a 3 in. drain joins it.
   m = runCmds(m, showcaseUnequalDrainsRuns());
   m = runCmds(m, showcaseUnequalDrainsSheet(m));
@@ -10394,7 +10404,7 @@ function buildShowcase(modelId: string): ModelState {
         { runs: [{ text: "WALK TOGETHER", bold: true }] },
         { runs: [{ text: "Start Walk from above the whole building. Each person faces along a clear stretch of the room. Check your arrow on the corner map. Initials show others, with arrows for upstairs or downstairs. Try walk-map to compare two starts." }] },
         { runs: [{ text: "GUESTS", bold: true }] },
-        { runs: [{ text: "In the hosted editor, choose Meet, then Invite guests, and send the link. Guests type a name and need no account. They walk, open doors, drive, play and talk with everyone else." }] },
+        { runs: [{ text: "Use Generate meeting link for booking with images, wireframe or a live tour. Click the total beside Meet for the trade and MEP breakdown. Only the host can share totals." }] },
         { runs: [{ text: "TRY A TAP", bold: true }] },
         { runs: [{ text: "Run the walk-water script in an empty model. In Walk, face the tap and press E. Watch the stream narrow and splash. Press E again or wait 20 seconds for it to stop." }] },
         { runs: [{ text: "WALK PROFILE", bold: true }] },

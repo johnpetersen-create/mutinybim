@@ -293,6 +293,9 @@ function loadedScopeIssue(model: ModelState, requests: readonly ScriptExportRequ
           ? { label: "PNG", scopes: ["sheet", "view"] as const }
           : targets.find((d) => d.id === req.target);
       const asked: ExportScopeKind = req.scope.kind;
+      if (req.target === "ifc" && req.schema === "IFC4" && asked !== "model" && asked !== "level") {
+        return `File request ${JSON.stringify(req.label)} can't be written: IFC4 requires the whole model or one level.`;
+      }
       if (!def) continue;
       if (def.scopes.some((scope) => scope === asked)) {
         if (asked === "elements" && "checkSelection" in def && def.checkSelection) {

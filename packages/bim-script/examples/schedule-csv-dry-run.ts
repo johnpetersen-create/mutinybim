@@ -58,14 +58,15 @@ export default defineScript({
         filters: [{ path: "type_name", op: "equals", value: "CSV equipment marker" }],
       });
     }
-    // The dry run: every line's status, nothing written.
+    // The dry run: every line's status and csvHash, nothing written.
     const check = documents.previewScheduleCsv(ctx, schedule, { csv, match, columns });
     // An unreadable line says why on the cell that failed: here, the length with no unit.
     const why = (l: (typeof check.lines)[number]) => l.cells.find((c) => c.reason)?.reason ?? l.reason;
     ctx.report("Dry run", check.lines.map((l) => `${l.line} ${l.key || "(no mark)"}: ${l.status}${why(l) ? ` (${why(l)})` : ""}`));
     ctx.report("Ready lines", check.ready);
-    // Choose from the ready lines. Here: all of them.
-    const result = documents.editScheduleCells(ctx, schedule, { csv, match, columns, apply: check.ready });
+    ctx.report("CSV hash", check.csvHash);
+    // Choose from the ready lines and pin to the reviewed copy's csvHash.
+    const result = documents.editScheduleCells(ctx, schedule, { csv, expectedCsvHash: check.csvHash, match, columns, apply: check.ready });
     ctx.report("Counts", result.csv?.counts);
     ctx.label(`${result.edited} of ${check.lines.length} CSV lines filled after a dry run`);
   },

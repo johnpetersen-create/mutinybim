@@ -3,32 +3,32 @@
  * A step-by-step install sheet for one assembly (#2288, Showcase M-730).
  *
  * The script places a rooftop unit on its curb with a supply duct dropping
- * out of it, a disconnect beside it and a condensate trap, then writes the
- * order a crew follows: three steps, each naming the elements it installs and
- * a short instruction. The order is the person's: nothing proposes it.
+ * out of it, a disconnect beside it and a condensate trap, then:
  *
- * - `documents.installSequence` reads the steps against the model: each
- *   step's parts list (parts by type with a count, duct by size with its
- *   length, fittings by name) and what doesn't add up.
- * - `documents.installSheet` puts it on one new sheet: a live block with
- *   each step's parts list and instruction, and one isometric per step
- *   showing the assembly once that step is done: what earlier steps put in
- *   is greyed, the step's own elements are in ink and hatched (so the step
- *   reads on a black and white print) and later steps are hidden.
- *   `documents.viewSettings` reads each picture's greyed and hatched lists
- *   back (`halftoneElementIds`, `hatchedElementIds`);
- *   `documents.setView(ctx, view, { halftoneElements, hatchedElements })`
- *   greys or hatches elements the same way in any view.
+ * 1. Calls `documents.proposeInstallSequence` to propose a deterministic
+ *    connection-based starter order for human review (never auto-applied;
+ *    disconnected items like the curb, disconnect and trap are surfaced
+ *    explicitly in `disconnected` rather than guessed).
+ * 2. Creates a live `#2286` inspection checklist schedule
+ *    (`documents.checklistSchedule`) and links inspection checkpoints to
+ *    install steps, reading live element inspection status honestly
+ *    (`inspected` / `installed` / `open` / `missing`).
+ * 3. Reads the reviewed sequence with `documents.installSequence` and draws
+ *    one new sheet with `documents.installSheet`: a live block with each
+ *    step's parts list, instruction and live checkpoint status, plus one
+ *    isometric per step showing earlier steps greyed (`halftoneElementIds`),
+ *    the current step in ink and hatched (`hatchedElementIds`), and later
+ *    steps hidden.
  *
  * The trap is a member of the assembly that no step names, on purpose: the
  * read lists it as unassigned and the sheet's CHECK rows print it. Add it to
  * a step and the row goes. The block stores the steps only, so resizing the
- * duct or retyping the unit changes the printed parts list.
+ * duct, retyping the unit, or recording an inspection status updates the print.
  *
  * Run it: paste it to an assistant connected to the MutinyBIM tool server
  * ("run this script"), or `npm run example -- install-sheet`.
  */
-import { building, defineScript, documents, equipment, parts, routes, units } from "@permitzip/bim-script";
+import { building, defineScript, documents, equipment, parts, routes, schedule, units } from "@permitzip/bim-script";
 
 const { ft, in: inch } = units;
 // Clear of the Showcase campus.
@@ -39,7 +39,7 @@ export default defineScript({
   kind: "layout",
   reads: { all: true },
   parameters: {},
-  notes: { publicNote: "Worked example: a rooftop unit's install steps as data, read against the model and put on a live install sheet." },
+  notes: { publicNote: "Worked example: propose a connection-based install order, link #2286 inspection checkpoints, and put a rooftop unit's install steps on a live install sheet." },
   run(ctx) {
     const level = ctx.model.levels().find((l) => l.name === "Level 1")?.id ?? building.level(ctx, { name: "Level 1", elevation: ft(0) });
 
@@ -73,20 +73,61 @@ export default defineScript({
     const duct = [1, 2].map((n) => supply.segment(n)).filter((id) => ctx.model.find(id) !== undefined);
     const elbow = ctx.model.find(`${supply.prefix}-f1`) !== undefined ? [`${supply.prefix}-f1`] : [];
 
+    const members = [curb.id, unit.id, ...duct, ...elbow, disconnect.id, trap.id];
+
+    // 1. Starter proposal from connections for human review (writes nothing; disconnected items stay unassigned).
+    const proposal = documents.proposeInstallSequence(ctx, { assembly: "RTU-1", members });
+
+    // 2. Live #2286 inspection checklist schedule linked to step 1 and step 2 checkpoints.
+    const checklistViewId = documents.checklistSchedule(ctx, {
+      name: "RTU-1 pre-startup inspection checklist",
+      filter: { classes: ["mep.mechanical_equipment"] },
+      items: ["Curb level and flashed", "Gasket seated", "Duct joints sealed"],
+    });
+    // Record the curb installed and inspected so step 1 reads "inspected" while step 2 reads "open".
+    schedule.setInstallStatus(ctx, [curb.id], { status: "installed", on: "2026-12-10", by: "Crew A" });
+    schedule.setInstallStatus(ctx, [curb.id], { status: "inspected", on: "2026-12-11", by: "QA-1" });
+
+    // 3. Human-reviewed sequence with linked inspection checkpoints.
     const sequence = {
       assembly: "RTU-1",
-      members: [curb.id, unit.id, ...duct, ...elbow, disconnect.id, trap.id],
+      members,
       steps: [
-        { title: "Set and fix the curb", elements: [curb.id], note: "Level the curb and fix it to the deck at each corner." },
-        { title: "Set the unit, connect the supply", elements: [unit.id, ...duct, ...elbow], note: "Lift the unit onto the curb and check the gasket. Seal the supply joint and support the duct at the elbow." },
-        { title: "Mount the disconnect", elements: [disconnect.id], note: "Within sight of the unit. Keep 3 ft clear in front." },
+        {
+          title: "Set and fix the curb",
+          elements: [curb.id],
+          note: "Level the curb and fix it to the deck at each corner.",
+          checkpoint: { label: "Curb level & flashing sign-off" },
+        },
+        {
+          title: "Set the unit, connect the supply",
+          elements: [unit.id, ...duct, ...elbow],
+          note: "Lift the unit onto the curb and check the gasket. Seal the supply joint and support the duct at the elbow.",
+          checkpoint: { checklistViewId, label: "Unit & duct seal check" },
+        },
+        {
+          title: "Mount the disconnect",
+          elements: [disconnect.id],
+          note: "Within sight of the unit. Keep 3 ft clear in front.",
+        },
       ],
     };
     const read = documents.installSequence(ctx, sequence);
     const sheet = documents.installSheet(ctx, { ...sequence, number: "M-731", name: "INSTALL SHEET: RTU-1 ON CURB (EXAMPLE)" });
 
+    ctx.report("Proposed install order (for review)", {
+      reviewRequired: proposal.reviewRequired,
+      steps: proposal.steps.map((s) => ({ step: s.number, title: s.title, elements: s.elements, role: s.role })),
+      disconnected: proposal.disconnected,
+      edges: proposal.edges.length,
+    });
     ctx.report("Install sequence", {
-      steps: read.steps.map((s) => ({ step: s.number, title: s.title, parts: s.parts.map((p) => `${p.item}${p.size ? ` ${p.size}` : ""}: ${p.quantity}`) })),
+      steps: read.steps.map((s) => ({
+        step: s.number,
+        title: s.title,
+        parts: s.parts.map((p) => `${p.item}${p.size ? ` ${p.size}` : ""}: ${p.quantity}`),
+        checkpoint: s.checkpoint ? { label: s.checkpoint.label, status: s.checkpoint.status, counts: s.checkpoint.counts } : null,
+      })),
       unassigned: read.unassigned,
       unknown: read.unknown,
       missing: read.missing,

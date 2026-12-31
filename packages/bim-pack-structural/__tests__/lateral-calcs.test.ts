@@ -213,6 +213,53 @@ describe("struct.asce7_wind_mwfrs_directional (ASCE 7-22 Ch. 27)", () => {
 });
 
 describe("struct.diaphragm_shear", () => {
+  it("includes both cantilevers in the load without counting them in the support spacing", () => {
+    const geometry = { span_ft: 40, depth_ft: 20, left_overhang_ft: 10, right_overhang_ft: 10 };
+    for (const load of [{ w_plf: 400 }, { f_kip: 24 }]) {
+      const r = run("struct.diaphragm_shear", { ...geometry, ...load });
+      expect(val(r, "reaction_left")).toBe(12);
+      expect(val(r, "reaction_right")).toBe(12);
+      expect(val(r, "unit_shear")).toBe(400);
+      expect(val(r, "left_moment")).toBe(-20);
+      expect(val(r, "right_moment")).toBe(-20);
+      expect(val(r, "span_peak")).toBe(60);
+      expect(val(r, "chord_force")).toBe(3);
+    }
+  });
+
+  it("cites the governing section cut for shear utilization when the roof projects past the supports", () => {
+    const basic = { span_ft: 40, depth_ft: 20, w_plf: 400 };
+    const projected = { ...basic, left_overhang_ft: 10, right_overhang_ft: 10 };
+    const calc = "struct.diaphragm_shear";
+    const result = run(calc, { ...projected, v_cap_plf: s(500) });
+    // The 12 kip reaction includes 4 kip from the projection. The cut carries 8 kip.
+    expect(val(result, "end_reaction")).toBe(12);
+    expect(val(result, "unit_shear")).toBe(400);
+    expect(val(result, "shear_utilization")).toBe(0.8);
+    const citations = (r: Run) => r.values.find((v) => v.key === "shear_utilization")?.cite;
+    expect(citations(result)?.[0]?.clause).toBe("loaded projections");
+    expect(citations(result)?.[1]?.clause).toBe(SRC);
+    expect(citations(run(calc, projected))?.[0]?.clause).toBe("loaded projections");
+    expect(citations(run(calc, { ...basic, v_cap_plf: s(500) }))?.[0]?.clause).toBe("unit shear");
+  });
+
+  it.each([[10, 10], [15, 0], [0, 15], [60, 0], [0, 60]])("reconciles the live sheet for projections %i and %i ft", (a, b) => {
+    const options = { span_ft: 40, depth_ft: 20, left_overhang_ft: a, right_overhang_ft: b, w_plf: 400 };
+    const r = run("struct.diaphragm_shear", options);
+    const spec = diaphragmShearSheetSpec({ options });
+    if ("refused" in spec) throw new Error(spec.refused);
+    const ev = evaluateCalcSheet({ elements: {} }, spec, { tables: { table: () => null }, limits: {} });
+    if ("refused" in ev) throw new Error(ev.refused);
+    expect(ev.values.unit_shear).toBeCloseTo(Number(val(r, "unit_shear")), 2);
+    expect(ev.values.moment).toBeCloseTo(Number(val(r, "max_moment")), 3);
+    expect((ev.values.ra ?? 0) + (ev.values.rb ?? 0)).toBeCloseTo((40 + a + b) * 0.4);
+    if (Math.max(a, b) === 60) {
+      expect(ev.values.moment).toBeCloseTo(720);
+      expect(ev.values.unit_shear).toBeCloseTo(1300);
+      expect(r.issues.some((issue) => issue.message.includes("reverses"))).toBe(true);
+    }
+  });
+
   it("computes R, v, M, T, aspect ratio and utilization from distributed load w_plf: hand check", () => {
     // w = 400 plf, L = 60 ft, B = 30 ft, v_cap = 500 plf, chord_cap = 10 kip
     // F = 24 kip, R = 12 kip, v = 400 plf, M = 180 kip·ft, T = 6 kip, L/B = 2, v/v_cap = 0.8, T/T_cap = 0.6
@@ -284,8 +331,8 @@ describe("struct.shear_wall_unit_shear", () => {
       hold_down_cap_kip: s(5.0),
       load_basis: "ASD",
       segments: [
-        { id: "SW-1", length_ft: 8, height_ft: 10, dead_load_plf: 500 },
-        { id: "SW-2", length_ft: 16, height_ft: 10, dead_load_plf: 500 },
+        { id: "SW-1", length_ft: 8, height_ft: 10, dead_load_plf: 500, uplift_plf: s(0), hold_down_arm_ft: s(8) },
+        { id: "SW-2", length_ft: 16, height_ft: 10, dead_load_plf: 500, uplift_plf: s(0), hold_down_arm_ft: s(16) },
       ],
     });
     expect([val(r, "total_length"), unitOf(r, "total_length")]).toEqual([24, "ft"]);
@@ -305,6 +352,42 @@ describe("struct.shear_wall_unit_shear", () => {
     expect(r.citations.some((c) => c.detail === "γ_D = 0.6" && c.clause === SRC)).toBe(true);
     expect(r.issues.some((i) => i.severity === "info" && i.message === SHEAR_WALL_INPUTS_NOTE)).toBe(true);
     expect(r.issues.filter((i) => i.severity === "warning")).toEqual([]);
+  });
+
+  it("uses sourced uplift and an inset anchor, including on the printed block", () => {
+    const seg = { id: "SW-A", length_ft: 8, height_ft: 10, dead_load_plf: 500, uplift_plf: s(100), hold_down_arm_ft: s(7) };
+    const inputs = { story_shear_kip: 4, dead_load_factor: s(0.6), load_basis: "ASD", segments: [seg] };
+    const calc = "struct.shear_wall_unit_shear";
+    const r = run(calc, inputs);
+    expect(val(r, "seg_1_aspect_ratio")).toBe(1.25);
+    expect(val(r, "seg_1_uplift_moment")).toBe(3.2);
+    expect(val(r, "seg_1_hold_down_tension")).toBe(4.8);
+    for (const bad of [{ uplift_plf: 100 }, { uplift_plf: s(-1) }, { hold_down_arm_ft: s(0) }, { hold_down_arm_ft: s(8.01) }]) {
+      expect(refused(calc, { ...inputs, segments: [{ ...seg, ...bad }] })).toContain(Object.keys(bad)[0]!);
+    }
+    const spec = shearWallUnitShearSheetSpec({ options: { story_shear_kip: 4, dead_load_factor: 0.6, dead_load_factor_source: SRC, segment_1: JSON.stringify(seg) } });
+    if ("refused" in spec) throw new Error(spec.refused);
+    const ev = evaluateCalcSheet({ elements: {} }, spec, { tables: { table: () => null }, limits: {} });
+    if ("refused" in ev) throw new Error(ev.refused);
+    const text = renderCalcSheet(spec, ev).text;
+    for (const item of ["h/L", "1.2500", "4.80", "3.200", "Uplift 100 plf", "Arm 7 ft"]) expect(text).toContain(item);
+  });
+
+  it("requires justification for unusually large stabilizing credits before comparing hold-down capacity", () => {
+    const calc = "struct.shear_wall_unit_shear";
+    const inputs = { story_shear_kip: 4, hold_down_cap_kip: s(5),
+      segments: [{ id: "SW-A", length_ft: 8, height_ft: 10, dead_load_plf: 500, uplift_plf: s(100), hold_down_arm_ft: s(7) }] };
+    for (const [load_basis, limit] of [["ASD", 0.6], ["LRFD", 0.9]] as const) {
+      const at = run(calc, { ...inputs, load_basis, dead_load_factor: s(limit) });
+      expect(val(at, "max_hold_down_utilization")).not.toBeNull();
+      const high = { ...inputs, load_basis, dead_load_factor: s(1.2) };
+      const warning = run(calc, high);
+      expect(warning.issues.some(i => i.severity === "warning" && i.message.includes("VERIFY DEAD LOAD"))).toBe(true);
+      expect(val(warning, "seg_1_hold_down_utilization")).toBeNull();
+      expect(val(warning, "max_hold_down_utilization")).toBeNull();
+      const custom = run(calc, { ...high, dead_load_justification: "Synthetic project combination C3" });
+      expect(val(custom, "max_hold_down_utilization")).toBeCloseTo((40 + 3.2 - 19.2) / 7 / 5, 3);
+    }
   });
 
   it("clamps net hold-down tension cleanly to 0 when resisting dead-load moment exceeds overturning", () => {
@@ -327,6 +410,9 @@ describe("struct.shear_wall_unit_shear", () => {
     expect(val(r, "unit_shear")).toBe(600);
     expect(val(r, "seg_1_resisting_moment")).toBeNull();
     expect(val(r, "seg_1_hold_down_tension")).toBe(7.2);
+    expect(val(r, "seg_1_uplift_moment")).toBeNull();
+    expect(r.issues.some(i => i.message.includes("uplift_plf"))).toBe(true);
+    expect(r.issues.some(i => i.message.includes("hold_down_arm_ft"))).toBe(true);
     expect(val(r, "seg_1_shear_utilization")).toBeNull();
     expect(val(r, "seg_1_hold_down_utilization")).toBeNull();
     expect(val(r, "max_shear_utilization")).toBeNull();

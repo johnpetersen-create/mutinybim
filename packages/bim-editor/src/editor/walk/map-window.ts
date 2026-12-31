@@ -73,13 +73,14 @@ export function mapWindow(at: Vec2, building: Bounds | undefined, bounds: Bounds
   // A numeric zoom can carry over from a larger floor. At the limit the
   // diagonal only fits when centered on the floor, even near a corner.
   const requested = typeof zoom === 'number' ? zoom : nearby
-  const overviewAtLimit = !fit && requested >= all.diameter
-  const center = fit?.center ?? (overviewAtLimit ? all.center : at)
-  const diameter = fit?.diameter ?? Math.min(requested, all.diameter)
+  // Follow stays centered even when a tiny floor fits at minimum zoom.
+  const overviewBounds = fit ?? (typeof zoom === 'number' && zoom >= all.diameter ? all : null)
+  const center = overviewBounds?.center ?? at
+  const diameter = overviewBounds?.diameter ?? Math.min(requested, all.diameter)
   const scale = 180 / diameter
   const x = -center.x * scale, y = center.y * scale
   return {
-    x, y, scale,
+    x, y, scale, following: overviewBounds === null,
     project: (p: Vec2) => ({ x: x + p.x * scale, y: y - p.y * scale }),
     closer: diameter <= CLOSEST_MM ? null : Math.max(CLOSEST_MM, diameter / STEP),
     wider: diameter >= all.diameter ? null

@@ -12,6 +12,7 @@ export * from "./analytical-boundaries";
 export { planPiecesOutside } from "./uncovered-plan";
 export { OverheadReader, type SlabOverhead } from "./overhead";
 export * from "./reference-measurement";
+export * from "./reference-correspondence";
 export { referenceScaleY } from "./reference-scale";
 export * from "./space-use";
 export * from "./space-index";

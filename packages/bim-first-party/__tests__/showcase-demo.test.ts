@@ -30,7 +30,7 @@ import { OWN_SECTION_IDS } from "../src/seed/showcase-own-sections";
 import { SHELL_CROSSINGS_IDS } from "../src/seed/showcase-shell-crossings";
 import { STUD_SPACE_IDS } from "../src/seed/showcase-stud-space";
 import { HUNG_PANELS_IDS } from "../src/seed/showcase-hung-panels";
-import { fittingBody, drawingCaps, activeClassRegistry, crossCheckUnderlayPair, spaceRoleOf, classSolidsOf, asElementId, buildSheetSceneFor, builtinFormTemplate, evaluateFormSchedule, hostedPipeLayout, hostedSlidePlan, straightPiece, openEndsOf, projectIssueVariant, sheetProof, setProof, buildViewScene, planReferenceViews, calloutHead, ceilingGridCellCenter, checkDetailView, clipSegment, columnVerticalSpan, documentIndex, elementsAabb, insideBox, executeCommand, withUpgradePolicy, viewPlacement, elementValues, frameForViewport, openingCutOf, openingKeepOutZones, hostVoidsOf, evaluateDiagram, orphanedFittingReason, paperTextWidth, planAutoPartMarks, pointInPolygon, resolveElementMaterial, resolveGeometry, resolveSymbol, planSymbolResize, resolveViewProps, sceneToSvg, scheduleV2Paper, sheetPaper, sheetViewports, sliceModel, tagLines, TILE_2FT_MM, TILE_4FT_MM, unitSystemOf, validateModel, visiblePlanParts, visibleViewLevelElements } from "@permitzip/bim-kernel";
+import { fittingBody, drawingCaps, activeClassRegistry, crossCheckUnderlayPair, spaceRoleOf, openingBottomOffsetMm, classSolidsOf, asElementId, buildSheetSceneFor, builtinFormTemplate, evaluateFormSchedule, hostedPipeLayout, hostedSlidePlan, straightPiece, openEndsOf, projectIssueVariant, sheetProof, setProof, buildViewScene, planReferenceViews, calloutHead, ceilingGridCellCenter, checkDetailView, clipSegment, columnVerticalSpan, documentIndex, elementsAabb, insideBox, executeCommand, withUpgradePolicy, viewPlacement, elementValues, frameForViewport, openingCutOf, openingKeepOutZones, hostVoidsOf, evaluateDiagram, orphanedFittingReason, paperTextWidth, planAutoPartMarks, pointInPolygon, resolveElementMaterial, resolveGeometry, resolveSymbol, planSymbolResize, resolveViewProps, sceneToSvg, scheduleV2Paper, sheetPaper, sheetViewports, sliceModel, tagLines, TILE_2FT_MM, TILE_4FT_MM, unitSystemOf, validateModel, visiblePlanParts, visibleViewLevelElements } from "@permitzip/bim-kernel";
 import { asRailing, asStair, railingCompliance, railingSpec, stairGeometry, stairLayout } from "@permitzip/bim-pack-architecture";
 import { activeLintRules, DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
 import { decodeFeatureLineRecord, discoverBuildingGeometry, readSurfacePonding } from "@permitzip/bim-pack-civil";
@@ -1788,6 +1788,7 @@ describe("createShowcaseDemoModel", () => {
       "A-1152",
       "A-1158",
       "A-1160",
+      "A-1162",
       "A-1159",
       "A-1165",
       "A-1170",
@@ -2153,8 +2154,10 @@ describe("createShowcaseDemoModel", () => {
       "P-151",
       "P-153",
       "P-155",
+      "P-156",
       "P-157",
       "P-160",
+      "P-162",
       "P-164",
       "P-501",
       "Q-001",
@@ -2370,6 +2373,12 @@ describe("createShowcaseDemoModel", () => {
             values: expect.objectContaining({ "architecture.roof_form": "shed", "architecture.slope_rise": 0.15, "architecture.slope_direction_deg": direction, "architecture.base_offset_mm": 3400 }) });
         }
         expect(model.elements["propagation-hall-envelope-east-gable"]).toBeUndefined();
+        // Perimeter envelope walls follow the west shed slope and east gable eave natively.
+        const westSloped = model.elements["propagation-hall-wall-west-shell-edge-0"];
+        expect(westSloped).toMatchObject({ kind: "wall", thickness: 200 });
+        if (westSloped?.kind === "wall") expect(westSloped.bodyProfile).toEqual([{ atMm: 0, baseMm: 100, topMm: 3400 }, { atMm: 6000, baseMm: 100, topMm: 3700 }]);
+        expect(model.elements["propagation-hall-wall-west-eave-edge-5"]).toMatchObject({ kind: "wall", thickness: 200, height: 3300 });
+        expect(model.elements["propagation-hall-wall-east-shell-edge-0"]).toMatchObject({ kind: "wall", thickness: 200, height: 3300 });
         // The revised line rises 50 mm over 12 m, or 2 mm over 480 mm on paper.
         // A bounds box, the original descending grade or a text-only sheet all fail.
         expect(scene.primitives.some((p) => p.kind === "line" && Math.abs(Math.abs(p.b.x - p.a.x) - 480) < 0.01 &&
@@ -2636,6 +2645,14 @@ describe("createShowcaseDemoModel", () => {
         // What each wall gives whoever looks into it. bim-script's look-inside test asks the same walls.
         const svg = sceneToSvg(scene);
         for (const mark of ["W-1", "W-2", "W-3", "No framing modeled", "aren't in the model"]) expect(joined(svg).replace(/&#39;|&apos;/g, "'")).toContain(drawingCaps(mark));
+      } else if (sh.number === "A-1162") {
+        // The wall's base is 600 mm below Level 1: 900 mm from the level, and 900 mm from the base.
+        const bottoms = ["showcase-low-from-level", "showcase-low-from-base"].map((id) => {
+          const el = model.elements[id];
+          return el?.kind === "opening" ? openingBottomOffsetMm(el, model.elements) : null;
+        });
+        expect(bottoms).toEqual([900, 300]);
+        expect(sheetProof(model, sh.id).findings).toEqual([]);
       } else if (sh.number === "A-1076") {
         const voids = hostVoidsOf(model.elements, "showcase-sill-wall");
         const verticalExtents = (id: string) => {
@@ -3142,6 +3159,12 @@ describe("createShowcaseDemoModel", () => {
         // One small section and its note: a sparse sheet on purpose.
         expect(scene.textBlocks?.some((block) => block.itemId === "note-p160-upward-outlets")).toBe(true);
         expect(sheetProof(model, sh.id).findings).toEqual([]);
+      } else if (sh.number === "P-162") {
+        // Two small plans and a note: a sparse sheet on purpose. The right one alone shows the sump under the slab.
+        const printed = sceneToSvg(scene);
+        expect(printed.match(/>SP-162A</g)).toHaveLength(2);
+        expect(printed.match(/>SP-162B</g)).toHaveLength(1);
+        expect(sheetProof(model, sh.id).findings).toEqual([]);
       } else if (sh.number === "P-153") {
         // One short synthetic drain, one branch and one note: a sparse sheet on purpose.
         expect(scene.textBlocks?.some((block) => block.itemId === "note-p153-unequal")).toBe(true);
@@ -3173,6 +3196,10 @@ describe("createShowcaseDemoModel", () => {
         // Two short plans and their note: a sparse sheet on purpose.
         expect(scene.textBlocks?.some((block) => block.itemId === "note-p155-keep-tags")).toBe(true);
         expect(sheetProof(model, sh.id).findings).toEqual([]);
+      } else if (sh.number === "P-156") {
+        // Pumped condensate drain, riser and storm outfall terminal with explanatory note: a sparse sheet on purpose.
+        expect(scene.textBlocks?.some((block) => block.itemId === "note-p156-drain-outfall")).toBe(true);
+        expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("TO STORM");
       } else if (sh.number === "P-116") {
         // Three short mains and their note: a sparse sheet on purpose.
         expect(scene.textBlocks?.some((block) => block.itemId === "note-p116-open-ends")).toBe(true);
@@ -3660,6 +3687,12 @@ describe("createShowcaseDemoModel", () => {
       } else if (sh.number !== "Q-211") {
         expect(scene.primitives.length).toBeGreaterThan(200);
       }
+      // The demo server adds the G-708 ceiling level after this build. Its long name ran into A-1162's title block.
+      if (sh.number === "A-1162") {
+        const served = withUpgradePolicy(() => true, () => executeCommand(model, { type: "create_level", levelId: "lvl-g708-ceiling", name: "G-708 Ceiling grid (merged branch demo)", elevationMm: 2743.2 }));
+        if (!served.ok) throw new Error(served.error.message);
+        expect(sceneToSvg(buildSheetSceneFor(served.model, sh.id, { projectName: "MutinyBIM Showcase" }))).not.toContain(drawingCaps("G-708"));
+      }
       const svg = sceneToSvg(scene);
       expect(svg).toContain("<svg");
       expect(svg).not.toContain("?? DIMENSION REFERENCE MISSING");
@@ -3721,10 +3754,10 @@ describe("createShowcaseDemoModel", () => {
         expect(plain).toContain("REGENERATE IN PLACE");
         expect(plain).toContain(drawingCaps("3050 mm"));
         expect(plain).toContain(drawingCaps("Rebuilt members: 1. Held legs: 1."));
-        expect(plain).toContain(drawingCaps("FLOOR AND ROOF FROM GRID STATIONS"));
+        expect(plain).toContain(drawingCaps("FLOOR, ROOF AND WALLS FROM GRID STATIONS"));
         // 5 m at 15% lifts the gable's ridge underside from 3400 to 4150 mm.
         expect(plain).toContain(drawingCaps("the ridge underside is 4150 mm and its top 4350 mm"));
-        expect(plain).toContain(drawingCaps("4 native elements in all"));
+        expect(plain).toContain(drawingCaps("4 native floor and roof elements and 3 perimeter envelope walls"));
       }
       if (sh.number === "G-025") {
         expect(scene.textBlocks?.length ?? 0).toBeGreaterThanOrEqual(1);

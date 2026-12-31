@@ -545,6 +545,48 @@ function refused(message: string): Attempt {
   };
 }
 
+/** Plumb segments linked straight along one vertical stack (e.g. a stack cut at story boundaries), ordered with spanning pieces first. */
+function plumbRiserChain(elements: Elements, seed: RunSegment, end: SourceEnd): readonly RunSegment[] {
+  if (!isPlumbRiserSegment(seed)) return [seed];
+  const seen = new Set<string>([seed.id]);
+  const pieces: RunSegment[] = [seed];
+  const queue: RunSegment[] = [seed];
+  const sameAxis = (s: RunSegment) => Math.hypot(s.start.x - seed.start.x, s.start.y - seed.start.y) <= 1;
+  while (queue.length > 0) {
+    const cur = queue.shift();
+    if (!cur) break;
+    for (const link of [cur.links.start, cur.links.end]) {
+      if (!link) continue;
+      let target = elements[link.elementId];
+      // Step across an inline 2-port vertical transition (stack size step between floors).
+      if (target?.kind === "run_fitting" && target.fittingType === "transition" && !target.host && target.ports.length === 2) {
+        const far = target.ports.find((p) => p.id !== link.port)?.link;
+        target = far ? elements[far.elementId] : undefined;
+      }
+      if (target?.kind === "run_segment" && !seen.has(target.id) && target.systemId === seed.systemId && isPlumbRiserSegment(target) && sameAxis(target)) {
+        seen.add(target.id);
+        pieces.push(target);
+        queue.push(target);
+      }
+    }
+  }
+  if (pieces.length === 1) return pieces;
+  const elevOf = (levelId: ElementId) => {
+    const lvl = elements[levelId];
+    return lvl?.kind === "level" ? lvl.elevationMm : 0;
+  };
+  const endWorldZ = end.position.z + elevOf(end.levelId);
+  const span = (s: RunSegment) => {
+    const e = elevOf(s.levelId);
+    return { lo: Math.min(s.start.z, s.end.z) + e, hi: Math.max(s.start.z, s.end.z) + e };
+  };
+  const distToSpan = (s: RunSegment) => {
+    const { lo, hi } = span(s);
+    return endWorldZ < lo ? lo - endWorldZ : endWorldZ > hi ? endWorldZ - hi : 0;
+  };
+  return [...pieces].sort((a, b) => distToSpan(a) - distToSpan(b) || (a.id === seed.id ? -1 : b.id === seed.id ? 1 : 0));
+}
+
 /** A connector that feeds its run (a discharge), whichever service it is on. */
 function isOutlet(elements: Elements, partId: ElementId, connectorId: string): boolean {
   const part = elements[partId];
@@ -600,7 +642,7 @@ function runsFor(model: ModelState, end: SourceEnd, into: ConnectInto["into"]): 
     if (seg === undefined) return { runs: [], refused: `There is no run ${into} on the model to connect into`, missing: into };
     if (seg.kind !== "run_segment") return { runs: [], refused: `There is no straight run ${into} to connect into` };
     const why = runRefusal(elements, end, seg, true);
-    return why ? { runs: [], refused: why } : { runs: [seg], refused: null };
+    return why ? { runs: [], refused: why } : { runs: plumbRiserChain(elements, seg, end), refused: null };
   }
   // Two outlets that each rise on their own: nearest never puts one into the other's riser. Naming that riser still does.
   const outlet = outletOf(elements, end);

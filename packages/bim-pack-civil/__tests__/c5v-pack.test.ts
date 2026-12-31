@@ -137,6 +137,7 @@ describe("civil pack contract", () => {
       "civil.massing_fit",
       "civil.massing_compare",
       "civil.zoning_envelope",
+      "civil.check_zoning",
       "civil.feature_line_exchange",
       "civil.road_report",
       "civil.road_points",

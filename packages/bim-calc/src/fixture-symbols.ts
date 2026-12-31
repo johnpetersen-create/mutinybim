@@ -1,5 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
-import { rectangleLinework, type FlatLineworkSegment as Seg, type LineworkRectangle as Outline } from "@permitzip/bim-kernel";
+import {
+  findVectorMarks,
+  rectangleLinework,
+  reviewVectorMarks,
+  type FlatLineworkSegment as Seg,
+  type LineworkRectangle as Outline,
+  type UnderlayVectorData,
+  type UnderlayVectorSegment,
+} from "@permitzip/bim-kernel";
 import { measure, type Measure } from "@permitzip/bim-units";
 
 export interface FixtureSymbol {
@@ -79,6 +87,118 @@ const inside = (o: Outline, x: number, y: number, margin = 0) => {
   return Math.abs(p.u) < o.long / 2 - margin && Math.abs(p.v) < o.short / 2 - margin;
 };
 
+/** Declarative polygonal conventions matched through the kernel's vector mark matcher (#2356). */
+const MARK_HALF = 100;
+const EXEMPLAR_OFFSET_X = 1000;
+/** Full crossed-box convention: bottom edge, both corner diagonals and top edge as one closed 4-segment loop. */
+const CROSSED_BOX_EXEMPLAR: readonly UnderlayVectorSegment[] = [
+  [EXEMPLAR_OFFSET_X - MARK_HALF, -MARK_HALF, EXEMPLAR_OFFSET_X + MARK_HALF, -MARK_HALF, 0],
+  [EXEMPLAR_OFFSET_X + MARK_HALF, -MARK_HALF, EXEMPLAR_OFFSET_X - MARK_HALF, MARK_HALF, 0],
+  [EXEMPLAR_OFFSET_X - MARK_HALF, MARK_HALF, EXEMPLAR_OFFSET_X + MARK_HALF, MARK_HALF, 0],
+  [EXEMPLAR_OFFSET_X + MARK_HALF, MARK_HALF, EXEMPLAR_OFFSET_X - MARK_HALF, -MARK_HALF, 0],
+];
+/** Single-diagonal triangle convention: bottom edge, right edge and one corner diagonal as a closed 3-segment loop. */
+const SINGLE_DIAGONAL_EXEMPLAR: readonly UnderlayVectorSegment[] = [
+  [EXEMPLAR_OFFSET_X - MARK_HALF, -MARK_HALF, EXEMPLAR_OFFSET_X + MARK_HALF, -MARK_HALF, 0],
+  [EXEMPLAR_OFFSET_X + MARK_HALF, -MARK_HALF, EXEMPLAR_OFFSET_X + MARK_HALF, MARK_HALF, 0],
+  [EXEMPLAR_OFFSET_X + MARK_HALF, MARK_HALF, EXEMPLAR_OFFSET_X - MARK_HALF, -MARK_HALF, 0],
+];
+/** Water-closet tank bay convention on the +u end of an outline (open 3-segment U facing -u). */
+const TANK_BAY_EXEMPLAR: readonly UnderlayVectorSegment[] = [
+  [EXEMPLAR_OFFSET_X + 50, -MARK_HALF, EXEMPLAR_OFFSET_X + MARK_HALF, -MARK_HALF, 0],
+  [EXEMPLAR_OFFSET_X + MARK_HALF, -MARK_HALF, EXEMPLAR_OFFSET_X + MARK_HALF, MARK_HALF, 0],
+  [EXEMPLAR_OFFSET_X + MARK_HALF, MARK_HALF, EXEMPLAR_OFFSET_X + 50, MARK_HALF, 0],
+];
+
+function syntheticVectors(segments: readonly UnderlayVectorSegment[]): UnderlayVectorData {
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const [ax, ay, bx, by] of segments) {
+    minX = Math.min(minX, ax, bx); minY = Math.min(minY, ay, by);
+    maxX = Math.max(maxX, ax, bx); maxY = Math.max(maxY, ay, by);
+  }
+  return { layers: [{ name: "CONVENTION" }], segments, bounds: { minX, minY, maxX, maxY } };
+}
+
+function snapOutlineCorner(o: Outline, x: number, y: number, tol: number): readonly [number, number] | null {
+  const p = local(o, x, y);
+  if (Math.abs(Math.abs(p.u) - o.long / 2) > tol || Math.abs(Math.abs(p.v) - o.short / 2) > tol) return null;
+  return [p.u < 0 ? -MARK_HALF : MARK_HALF, p.v < 0 ? -MARK_HALF : MARK_HALF];
+}
+
+/**
+ * Match the outline's corner-to-corner linework against the crossed-box and single-diagonal conventions
+ * using the kernel's sub-chain vector mark search.
+ */
+function matchCrossedOutline(o: Outline, lines: readonly Seg[], tol: number): "both" | "one" | "none" {
+  const candidate: UnderlayVectorSegment[] = [];
+  const seen = new Set<string>();
+  for (const l of lines) {
+    const a = snapOutlineCorner(o, l.ax, l.ay, tol);
+    const b = snapOutlineCorner(o, l.bx, l.by, tol);
+    if (!a || !b || (a[0] === b[0] && a[1] === b[1])) continue;
+    const k = a[0] < b[0] || (a[0] === b[0] && a[1] < b[1])
+      ? `${a[0]},${a[1]}|${b[0]},${b[1]}`
+      : `${b[0]},${b[1]}|${a[0]},${a[1]}`;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    candidate.push([a[0], a[1], b[0], b[1], 0]);
+  }
+  if (candidate.length <= 4) return "none";
+  const crossed = findVectorMarks(
+    syntheticVectors([...CROSSED_BOX_EXEMPLAR, ...candidate]),
+    { exemplar: [0, 1, 2, 3], includeAttached: true },
+  );
+  if (crossed.status === "searched" && crossed.copies.length > 0) return "both";
+  const partial = findVectorMarks(
+    syntheticVectors([...SINGLE_DIAGONAL_EXEMPLAR, ...candidate]),
+    { exemplar: [0, 1, 2], includeAttached: true, allow: ["quarter_turn", "mirror"] },
+  );
+  return partial.status === "searched" && partial.copies.length > 0 ? "one" : "none";
+}
+
+/**
+ * Check whether every leaf bay between full-depth cuts is an exact moved copy of the first leaf bay
+ * (no scaling, turning or mirroring allowed) through the kernel's vector mark search.
+ */
+function leavesMatchFirstBay(leaves: readonly number[], longMm: number, tol: number): boolean {
+  if (leaves.length <= 1) return true;
+  const mean = longMm / leaves.length;
+  const wTol = Math.max(tol, 0.03 * mean);
+  const widths = leaves.map((w) => {
+    if (Math.abs(w - mean) <= wTol) return MARK_HALF;
+    const scaled = Math.max(1, Math.round((w / mean) * MARK_HALF));
+    return scaled === MARK_HALF ? (w > mean ? MARK_HALF + 1 : MARK_HALF - 1) : scaled;
+  });
+  const stride = Math.max(...widths) + MARK_HALF;
+  const segments: UnderlayVectorSegment[] = [];
+  widths.forEach((w, idx) => {
+    const x0 = idx * stride;
+    const x1 = x0 + w;
+    segments.push([x0, 0, x1, 0, 0], [x1, 0, x1, MARK_HALF, 0], [x1, MARK_HALF, x0, MARK_HALF, 0], [x0, MARK_HALF, x0, 0, 0]);
+  });
+  const search = findVectorMarks(syntheticVectors(segments), { exemplar: [0, 1, 2, 3] });
+  return search.status === "searched" && search.copies.length === leaves.length - 1;
+}
+
+/**
+ * Resolve which end of an outline holds a water-closet tank bay (+1 for +u, -1 for -u) by comparing
+ * the bay's open 3-segment U-frame against the canonical +u tank exemplar through `reviewVectorMarks`.
+ */
+function matchTankSide(tankU: number): 1 | -1 | null {
+  const s = tankU >= 0 ? 1 : -1;
+  const candidate: UnderlayVectorSegment[] = [
+    [50 * s, -MARK_HALF, MARK_HALF * s, -MARK_HALF, 0],
+    [MARK_HALF * s, -MARK_HALF, MARK_HALF * s, MARK_HALF, 0],
+    [MARK_HALF * s, MARK_HALF, 50 * s, MARK_HALF, 0],
+  ];
+  const review = reviewVectorMarks(
+    syntheticVectors([...TANK_BAY_EXEMPLAR, ...candidate]),
+    { exemplar: [0, 1, 2], candidate: [3, 4, 5], allow: ["mirror"] },
+  );
+  if (review.status !== "match") return null;
+  return review.transform === "exact" ? 1 : -1;
+}
+
 /** Interpret one fixture legend in calibrated model millimetres. The caller
  * selects the layers and supplies its display units for the findings. */
 export function fixtureSymbolsFromLinework(raw: readonly Seg[], length: (mm: number) => string): {
@@ -122,7 +242,7 @@ export function fixtureSymbolsFromLinework(raw: readonly Seg[], length: (mm: num
       .sort((x, y) => x - y);
     const edges = [-o.long / 2, ...cuts, o.long / 2];
     const leaves = edges.slice(1).map((e, k) => e - itemAt(edges, k));
-    const even = leaves.every((w) => Math.abs(w - o.long / leaves.length) <= Math.max(tol, 0.03 * (o.long / leaves.length)));
+    const even = leavesMatchFirstBay(leaves, o.long, tol);
     const deg = ((Math.atan2(o.uy, o.ux) * 180) / Math.PI + 360) % 180;
     const centre = { x: Math.round(o.cx * 10) / 10 + 0, y: Math.round(o.cy * 10) / 10 + 0 };
     const base = { at: { x: mmM(centre.x), y: mmM(centre.y) }, rotationDeg: Math.round(deg * 10) / 10 + 0, width: mmM(o.long), depth: mmM(o.short) };
@@ -135,23 +255,19 @@ export function fixtureSymbolsFromLinework(raw: readonly Seg[], length: (mm: num
     const ring = rings.length === 1 ? rings[0] : undefined;
     const centred = drain && Math.hypot(drain.cx - o.cx, drain.cy - o.cy) <= tol;
     const concentric = ring && drain && Math.hypot(ring.cx - drain.cx, ring.cy - drain.cy) <= tol;
-    const diagonals = lines.filter((l) => {
-      const a = local(o, l.ax, l.ay);
-      const b = local(o, l.bx, l.by);
-      return Math.abs(a.u + b.u) <= tol && Math.abs(a.v + b.v) <= tol &&
-        Math.abs(Math.abs(a.u) - o.long / 2) <= tol && Math.abs(Math.abs(a.v) - o.short / 2) <= tol;
-    });
+    const crossed = matchCrossedOutline(o, lines, tol);
     const tank = cuts[0];
-    if (diagonals.length === 2 && centred && !rings.length && !cuts.length && (o.long < 250 || o.short >= 748)) {
+    const tankSide = tank !== undefined ? matchTankSide(tank) : null;
+    if (crossed === "both" && centred && !rings.length && !cuts.length && (o.long < 250 || o.short >= 748)) {
       symbols.push({ kind: o.long < 250 ? "floor_drain" : "shower", ...base, evidence: "Two corner diagonals and a central drain in a " + size + " outline" });
-    } else if (concentric && centred && !cuts.length && !diagonals.length && o.long <= 800 && o.short >= 300) {
+    } else if (concentric && centred && !cuts.length && crossed === "none" && o.long <= 800 && o.short >= 300) {
       symbols.push({ kind: "lavatory", ...base, evidence: "A circular basin and drain centred in a vanity outline" });
-    } else if (concentric && ring && cuts.length === 1 && tank !== undefined && !diagonals.length && o.long >= 550 && o.long <= 900 &&
+    } else if (concentric && ring && cuts.length === 1 && tank !== undefined && tankSide !== null && crossed === "none" && o.long >= 550 && o.long <= 900 &&
       o.short >= 300 && o.short <= 550 && Math.abs(tank) >= o.long / 6 && Math.abs(tank) <= o.long / 3 &&
-      local(o, ring.cx, ring.cy).u * Math.sign(tank) < 0 && Math.abs(local(o, ring.cx, ring.cy).u - tank) > ring.r) {
-      const back = ((Math.atan2(o.uy * Math.sign(tank), o.ux * Math.sign(tank)) * 180) / Math.PI + 360) % 360;
+      local(o, ring.cx, ring.cy).u * tankSide < 0 && Math.abs(local(o, ring.cx, ring.cy).u - tank) > ring.r) {
+      const back = ((Math.atan2(o.uy * tankSide, o.ux * tankSide) * 180) / Math.PI + 360) % 360;
       symbols.push({ kind: "water_closet", ...base, backDeg: Math.round(back * 10) / 10 + 0, evidence: "A tank divider opposite a circular bowl and drain" });
-    } else if (diagonals.length || rings.length || o.long < 250 || (held.length === 1 && o.short >= 748)) {
+    } else if (crossed !== "none" || rings.length || o.long < 250 || (held.length === 1 && o.short >= 748)) {
       notes.push("Unresolved fixture outline at " + where + ". Check the drawing legend.");
     } else if (held.length >= 1 && held.length <= 3) {
       const n = held.length;

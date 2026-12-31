@@ -67,3 +67,49 @@ it("reconciles independent drawing units and rotation against one site and refus
   await expect(review(saved, "architecture", ARCH, { verticalDatum: "Another datum" })).rejects.toThrow("exact CRS");
   expect(JSON.stringify(saved)).toBe(original);
 });
+
+it("checks independent held-out control points with separate tolerance and refuses unknown options or overlapping points", async () => {
+  const output = await preview(EMPTY, (ctx) => {
+    ctx.edit({ type: "set_project_origin", mode: "relocate_project", shared: { eastWest: 10000, northSouth: 20000, elevation: 3000 } });
+    ctx.edit({ type: "set_site_crs", ...DATUM, linearUnit: "m", benchmarks: [
+      { id: "CP-1", name: "First control", eastingMm: 10000, northingMm: 20000, elevationMm: 3000 },
+      { id: "CP-2", name: "Second control", eastingMm: 11000, northingMm: 20000, elevationMm: 3000 },
+      { id: "HO-1", name: "Held-out check", eastingMm: 10500, northingMm: 20500, elevationMm: 3000 },
+      { id: "HO-2", name: "Held-out drifted", eastingMm: 11004, northingMm: 21003, elevationMm: 3000 },
+    ] });
+    const level = building.level(ctx, { id: "L1", name: "Ground", elevation: units.mm(0) });
+    documents.linkCad(ctx, {
+      id: "site-cad", name: "Site.dxf", format: "dxf", host: { kind: "level", level }, modelAt: { x: units.mm(0), y: units.mm(0) },
+      vectors: { unit: "mm", layers: [{ name: "CONTROLS" }], segments: [{ x1: 0, y1: 0, x2: 1000, y2: 0 }, { x1: 500, y1: 500, x2: 1000, y2: 1000 }] },
+    });
+  });
+  if (output.kind !== "edits") throw new Error("expected editable preview");
+  const saved = output.batches.reduce((model, batch) => commit(model, batch), EMPTY);
+
+  // HO-1 has 0 mm error; HO-2 has dx=-4, dy=-3 -> radial 5 mm.
+  const pass = await review(saved, "site-cad", ARCH, {
+    heldOut: [{ benchmarkId: "HO-1", source: { x: 500, y: 500 } }],
+    heldOutTolerance: units.mm(2),
+  });
+  expect(pass.status).toBe("aligned");
+  expect(pass.heldOut).toMatchObject({ status: "passed", count: 1, rmsRadialMm: 0, maxRadialMm: 0 });
+
+  const fail = await review(saved, "site-cad", ARCH, {
+    heldOut: [
+      { benchmarkId: "HO-1", source: { x: 500, y: 500 } },
+      { benchmarkId: "HO-2", source: { x: 1000, y: 1000 } },
+    ],
+    heldOutTolerance: units.mm(3),
+  });
+  expect(fail.status).toBe("mismatch");
+  expect(fail.heldOut).toMatchObject({ status: "failed", withinToleranceCount: 1, outsideToleranceCount: 1, maxRadialMm: 5 });
+  expect(fail.heldOut?.rmsRadialMm).toBeCloseTo(Math.sqrt(12.5), 9);
+
+  // Overlapping heldOut & controls is refused.
+  await expect(review(saved, "site-cad", ARCH, {
+    heldOut: [{ benchmarkId: "CP-1", source: { x: 500, y: 500 } }],
+  })).rejects.toThrow(/already listed in controls/);
+
+  // Unknown option key fails immediately.
+  await expect(review(saved, "site-cad", ARCH, { heldout: [] } as never)).rejects.toThrow(/heldout/);
+});

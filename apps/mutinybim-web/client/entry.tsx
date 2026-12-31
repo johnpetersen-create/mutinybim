@@ -31,7 +31,7 @@ import { registerOptInAddOns } from '../../../packages/bim-editor/demo/opt-in-ad
 
 registerOptInAddOns()
 paintPatternsBesidePage()
-import { AskAiButton } from './AskAi'
+import { AskAiOverlay } from './AskAi'
 import { ApprovalNotices } from './ApprovalNotices'
 import { Approvals } from './approvals'
 import { assistantConnected } from './assistant-connected'
@@ -256,13 +256,14 @@ function HostedBar({ activeCopy, onComparison }: { readonly activeCopy: ActiveCo
           {data.owner && <p className="px-2 pb-2 text-xs text-(--mutiny-muted)">Owned by {data.owner}</p>}
           <DropdownMenuSeparator />
           <DropdownMenuItem asChild><a href="/models">My models</a></DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => setAskOpen(true)}>Ask AI</DropdownMenuItem>
           <DropdownMenuItem asChild><a href="/connect">Connect an assistant</a></DropdownMenuItem>
           <DropdownMenuItem asChild><a href={`/models/${encodeURIComponent(data.modelId)}/copy-access`}>Private copies</a></DropdownMenuItem>
           {data.quoteLabel && <DropdownMenuItem asChild><a href={`/quote?model=${encodeURIComponent(data.modelId)}`}>{data.quoteLabel}</a></DropdownMenuItem>}
         </DropdownMenuContent>
       </DropdownMenu>
       {data.reviewsEnabled ? <Reviews onComparison={onComparison} activeCopy={activeCopy} router={host.router} modelId={data.modelId} modelName={data.modelName} userId={data.userId} onOpen={close} /> : null}
-      <AskAiButton model={data} open={askOpen} onOpenChange={setAskOpen} />
+      {askOpen && <AskAiOverlay model={data} onClose={close} />}
     </div>
   )
 }

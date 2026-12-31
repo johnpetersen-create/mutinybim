@@ -542,7 +542,8 @@ describe("@permitzip/bim-cad: DWG/DXF export, 3D plane CAD/PDF linking, and alig
     // A-109’s standalone garage wall hosts OH-1 outside the A-101 campus plan.
     // M-204’s rated barrier and low wall are both on the remote riser study.
     // A-207's isolated wall hosts its barrier and two flashed openings.
-    const eastWalls = ["a207-wall", "m204-barrier", "m204-low-wall", "showcase-ohdoor-wall", "s603-bw-1", "s603-bw-2", "a202-p1", "a202-p2", "a202-p3", "a202-p4", "a202-p5", "a202-p6", "a202-bw1", "a202-bw2"];
+    // A-1162 shows sill heights on a low wall outside the campus survey.
+    const eastWalls = ["showcase-low-wall", "a207-wall", "m204-barrier", "m204-low-wall", "showcase-ohdoor-wall", "s603-bw-1", "s603-bw-2", "a202-p1", "a202-p2", "a202-p3", "a202-p4", "a202-p5", "a202-p6", "a202-bw1", "a202-bw2"];
     const campus = showcase.elements["cad-arch-plan-l1"];
     if (campus?.kind !== "drawing_underlay") throw new Error("Missing campus plan link");
     const extents = underlayWorldGeometry(showcase.elements, campus)?.bounds3d;
@@ -666,6 +667,14 @@ describe("@permitzip/bim-cad: DWG/DXF export, 3D plane CAD/PDF linking, and alig
       expect(wall.height / 2 <= 4000).toBe(officeIds.includes(wall.id));
     }
     offCampus.push(...officeIds);
+    // G-057's asset-basis envelope walls stand west and north of the plan (-210 m, +340 m).
+    const g057Walls = Object.values(showcase.elements).filter((el) => el.kind === "wall" && el.groupId === "group-g057-hall");
+    expect(g057Walls).toHaveLength(3);
+    for (const wall of g057Walls) {
+      if (wall.kind !== "wall") throw new Error("Missing G-057 envelope wall");
+      expect(Math.max(wall.start.x, wall.end.x) + wall.thickness / 2).toBeLessThan(extents.min.x - searchRadiusMm);
+      offCampus.push(wall.id);
+    }
     // G-912's imported IFC partition is west of the plan. Verify the full
     // wall clears the search area before expecting this exact ID to miss.
     const partition = showcase.elements["imp.showcase-ifc.2kEpT0dQX3x8vUa1Lr5wQe"];

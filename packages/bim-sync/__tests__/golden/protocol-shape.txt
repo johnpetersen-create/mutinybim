@@ -136,6 +136,7 @@ partsSchematic = parts:schematic_1
 partsSections = parts:sections_1
 partsSupportSolids = parts:support_solids_1
 partsUnitCodes = parts:unit_codes
+partsWallEndHost = parts:wall_end_host
 partsWallFaceHost = parts:wall_face_host
 pipesAddonProducts = pipes:addon_products
 pipesOpenSpecs = pipes:open_specs
@@ -216,6 +217,7 @@ viewsAnnotated3d = views:annotated_3d
 viewsComponentFootprints = views:component_footprints
 viewsCutFill = views:cut_fill
 viewsEmbeddedBeyond = views:embedded_beyond
+viewsEquipmentBelowBottom = views:equipment_below_bottom
 viewsFloorUnderlay = views:floor_underlay
 viewsFlythrough = views:flythrough
 viewsGridHeads = views:grid_heads
@@ -238,6 +240,7 @@ viewsTypeMarkFallback = views:type_mark_fallback
 viewsWalkBehind = views:walk-behind
 viewsWalkCourse = views:walk-course
 viewsWalkGame = views:walk-game_2
+viewsWalkPhoto = views:walk-photo
 viewsWalkWear = views:walk-wear
 viewsWalker = views:walker
 walkDrive = presence:walk_drive
@@ -378,6 +381,7 @@ parts:schematic_1
 parts:sections_1
 parts:support_solids_1
 parts:unit_codes
+parts:wall_end_host
 parts:wall_face_host
 pipes:addon_products
 pipes:open_specs
@@ -444,6 +448,7 @@ views:chart
 views:component_footprints
 views:cut_fill
 views:embedded_beyond
+views:equipment_below_bottom
 views:floor_underlay
 views:flythrough
 views:grid_heads
@@ -469,6 +474,7 @@ views:type_mark_fallback
 views:walk-behind
 views:walk-course
 views:walk-game_2
+views:walk-photo
 views:walk-wear
 views:walker
 walls:cuts
@@ -608,6 +614,7 @@ parts:schematic_1
 parts:sections_1
 parts:support_solids_1
 parts:unit_codes
+parts:wall_end_host
 parts:wall_face_host
 pipes:addon_products
 pipes:open_specs
@@ -674,6 +681,7 @@ views:chart
 views:component_footprints
 views:cut_fill
 views:embedded_beyond
+views:equipment_below_bottom
 views:floor_underlay
 views:flythrough
 views:grid_heads
@@ -699,6 +707,7 @@ views:type_mark_fallback
 views:walk-behind
 views:walk-course
 views:walk-game_2
+views:walk-photo
 views:walk-wear
 views:walker
 walls:cuts

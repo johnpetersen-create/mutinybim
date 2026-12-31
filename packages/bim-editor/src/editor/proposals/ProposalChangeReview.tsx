@@ -1,9 +1,11 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ElementRecordDiff } from '@permitzip/bim-kernel'
 import { Alert, AlertDescription, AlertTitle, Badge, Button, Card, Spinner, Textarea, ToggleGroup, ToggleGroupItem } from '@permitzip/bim-ui'
 import { Check, ChevronLeft, ChevronRight, ListChecks } from 'lucide-react'
+import { finishShortcut } from '../input/shortcut-chords'
+import { resolveProposalReviewShortcut } from './proposal-review-shortcuts'
 import type { KeepPlan } from './schemas'
 import type { QueuedAgentProposal } from './use-agent-proposal-queue'
 
@@ -35,35 +37,45 @@ export interface ProposalChangeReviewProps {
   readonly onCheck: (keep: readonly string[]) => Promise<KeepPlanAnswer>
   /** Land the kept changes; the dropped ones go back to the agent with the note. */
   readonly onApplyKept: (keep: readonly string[], note: string) => void
+  /** Enable keyboard review (`J`/`K` step, `Y`/`N` keep/drop). Defaults to true while mounted. */
+  readonly shortcutsEnabled?: boolean
 }
 
-export function ProposalChangeReview({ proposal, busy, onFocusChange, onCheck, onApplyKept }: ProposalChangeReviewProps) {
+export function ProposalChangeReview({
+  proposal,
+  busy,
+  onFocusChange,
+  onCheck,
+  onApplyKept,
+  shortcutsEnabled = true,
+}: ProposalChangeReviewProps) {
   const rows = useMemo(
     () => [...proposal.diff.added, ...proposal.diff.modified, ...proposal.diff.removed],
     [proposal.diff],
   )
+  const rowIds = useMemo(() => rows.map((r) => r.id), [rows])
   const labelOf = useMemo(() => new Map(rows.map((r) => [r.id, r.label || r.id])), [rows])
   const [index, setIndex] = useState(0)
   const [dropped, setDropped] = useState<ReadonlySet<string>>(new Set())
   const [checking, setChecking] = useState(false)
   const [checked, setChecked] = useState<{ key: string; answer: KeepPlanAnswer } | null>(null)
   const [note, setNote] = useState('')
+  const onFocusChangeRef = useRef(onFocusChange)
+  useEffect(() => {
+    onFocusChangeRef.current = onFocusChange
+  }, [onFocusChange])
 
-  const current = rows[Math.min(index, rows.length - 1)]
-  if (!current) return null
-  const keep = rows.filter((r) => !dropped.has(r.id)).map((r) => r.id)
-  const keptCount = keep.length
-  // A reviewer can change the selection or receive a new head while the check is in flight.
-  const checkKey = JSON.stringify([proposal.modelId, proposal.id, proposal.reviewVersion, proposal.currentRevision, keep])
-  const answer = checked?.key === checkKey ? checked.answer : null
+  const clampedIndex = Math.max(0, Math.min(index, rows.length - 1))
+  const current = rows[clampedIndex]
 
-  const step = (next: number) => {
+  const step = useCallback((next: number) => {
     const at = Math.max(0, Math.min(rows.length - 1, next))
     setIndex(at)
     const row = rows[at]
-    if (row) onFocusChange(row)
-  }
-  const setKept = (id: string, kept: boolean) => {
+    if (row) onFocusChangeRef.current(row)
+  }, [rows])
+
+  const setKept = useCallback((id: string, kept: boolean) => {
     setChecked(null)
     setDropped((old) => {
       const next = new Set(old)
@@ -71,7 +83,36 @@ export function ProposalChangeReview({ proposal, busy, onFocusChange, onCheck, o
       else next.add(id)
       return next
     })
-  }
+  }, [])
+
+  useEffect(() => {
+    if (!shortcutsEnabled || rows.length === 0) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      const intent = resolveProposalReviewShortcut(event, {
+        open: shortcutsEnabled,
+        busy,
+        rowIds,
+        currentIndex: clampedIndex,
+      })
+      if (!intent) return
+      finishShortcut(event)
+      if (intent.type === 'step') {
+        if (intent.changed) step(intent.index)
+      } else {
+        setKept(intent.id, intent.type === 'keep')
+      }
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
+  }, [shortcutsEnabled, busy, rows.length, rowIds, clampedIndex, step, setKept])
+
+  if (!current) return null
+  const keep = rows.filter((r) => !dropped.has(r.id)).map((r) => r.id)
+  const keptCount = keep.length
+  // A reviewer can change the selection or receive a new head while the check is in flight.
+  const checkKey = JSON.stringify([proposal.modelId, proposal.id, proposal.reviewVersion, proposal.currentRevision, keep])
+  const answer = checked?.key === checkKey ? checked.answer : null
+
   const check = async () => {
     setChecking(true)
     try {
@@ -93,6 +134,24 @@ export function ProposalChangeReview({ proposal, busy, onFocusChange, onCheck, o
           {keptCount} of {rows.length} kept
         </Badge>
       </div>
+      <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-(--mutiny-muted)" data-testid="proposal-review-shortcuts-hint">
+        <span className="inline-flex items-center gap-1">
+          <kbd className="rounded border border-(--mutiny-border) bg-(--mutiny-field) px-1 font-mono text-[10px] text-(--mutiny-text)">J</kbd>
+          <span>/</span>
+          <kbd className="rounded border border-(--mutiny-border) bg-(--mutiny-field) px-1 font-mono text-[10px] text-(--mutiny-text)">K</kbd>
+          <span>step</span>
+        </span>
+        <span aria-hidden>·</span>
+        <span className="inline-flex items-center gap-1">
+          <kbd className="rounded border border-(--mutiny-border) bg-(--mutiny-field) px-1 font-mono text-[10px] text-(--mutiny-text)">Y</kbd>
+          <span>keep</span>
+        </span>
+        <span aria-hidden>·</span>
+        <span className="inline-flex items-center gap-1">
+          <kbd className="rounded border border-(--mutiny-border) bg-(--mutiny-field) px-1 font-mono text-[10px] text-(--mutiny-text)">N</kbd>
+          <span>drop</span>
+        </span>
+      </p>
 
       <div className="flex flex-col gap-1.5" data-testid="proposal-change-groups">
         {GROUPS.map(({ status, title }) => {
@@ -132,10 +191,30 @@ export function ProposalChangeReview({ proposal, busy, onFocusChange, onCheck, o
             Change {rows.indexOf(current) + 1} of {rows.length} · {STATUS_WORD[current.status]} · {current.kind}
           </span>
           <div className="flex items-center gap-1">
-            <Button type="button" size="icon-sm" variant="outline" aria-label="Previous change" disabled={index <= 0} onClick={() => step(index - 1)} data-testid="proposal-change-prev">
+            <Button
+              type="button"
+              size="icon-sm"
+              variant="outline"
+              aria-label="Previous change"
+              aria-keyshortcuts="K"
+              title="Previous change (K)"
+              disabled={clampedIndex <= 0}
+              onClick={() => step(clampedIndex - 1)}
+              data-testid="proposal-change-prev"
+            >
               <ChevronLeft aria-hidden />
             </Button>
-            <Button type="button" size="icon-sm" variant="outline" aria-label="Next change" disabled={index >= rows.length - 1} onClick={() => step(index + 1)} data-testid="proposal-change-next">
+            <Button
+              type="button"
+              size="icon-sm"
+              variant="outline"
+              aria-label="Next change"
+              aria-keyshortcuts="J"
+              title="Next change (J)"
+              disabled={clampedIndex >= rows.length - 1}
+              onClick={() => step(clampedIndex + 1)}
+              data-testid="proposal-change-next"
+            >
               <ChevronRight aria-hidden />
             </Button>
           </div>
@@ -149,8 +228,8 @@ export function ProposalChangeReview({ proposal, busy, onFocusChange, onCheck, o
             aria-label={`Keep or drop ${current.label || current.id}`}
             disabled={busy}
           >
-            <ToggleGroupItem value="keep" className="w-auto px-2 text-xs" data-testid="proposal-change-keep">Keep</ToggleGroupItem>
-            <ToggleGroupItem value="drop" className="w-auto px-2 text-xs" data-testid="proposal-change-drop">Drop</ToggleGroupItem>
+            <ToggleGroupItem value="keep" className="w-auto px-2 text-xs" aria-keyshortcuts="Y" title="Keep change (Y)" data-testid="proposal-change-keep">Keep</ToggleGroupItem>
+            <ToggleGroupItem value="drop" className="w-auto px-2 text-xs" aria-keyshortcuts="N" title="Drop change (N)" data-testid="proposal-change-drop">Drop</ToggleGroupItem>
           </ToggleGroup>
         </div>
         <code className="text-[11px] text-(--mutiny-muted)">{current.id}</code>

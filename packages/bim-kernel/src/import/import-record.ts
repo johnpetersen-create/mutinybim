@@ -59,6 +59,9 @@ const recordSchema = z.looseObject({
   north: z.looseObject({ trueNorthDeg: number, basePoint: pointSchema, basePointShared: z.looseObject({}) }).optional(),
   packs: z.array(z.looseObject({ id: text, version: z.string() })).optional(),
   toleranceMm: number.optional(),
+  minStraightMm: number.nonnegative().optional(),
+  tapEndClearanceMm: number.nonnegative().optional(),
+  minTapSpacingMm: number.nonnegative().optional(),
   meshFiles: z.boolean().optional(),
   slopeGroups: z.array(text).optional(),
   sizeGroups: z.array(text).optional(),
@@ -91,6 +94,10 @@ export interface IfcImportRecord {
   readonly packs?: readonly { readonly id: string; readonly version: string }[];
   /** The model's connector tolerance, mm, when it wasn't the default. */
   readonly toleranceMm?: number;
+  /** Nondefault routing limits used to decide which runs and branches landed. */
+  readonly minStraightMm?: number;
+  readonly tapEndClearanceMm?: number;
+  readonly minTapSpacingMm?: number;
   /** The host kept mesh files, so free-form objects could come in. */
   readonly meshFiles?: boolean;
   /**

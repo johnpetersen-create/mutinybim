@@ -5,7 +5,7 @@
  * `documents.setCamera3d` with `fovDeg`, `projection`, `lookFrom`, typed `eye`/`target`,
  * `orthoHeight`, and `cropBox`/`fitElements`), plus `bim_script_reference` discovery.
  */
-import { DEFAULT_SETTINGS, ELEMENTS_CORE_FEATURE, ELEMENTS_CREATE_FEATURE, executeCommand, withUpgradePolicy, type Command, type ModelState, type Revision, type ViewElement } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, VIEW_WALK_PHOTO_FEATURE, ELEMENTS_CORE_FEATURE, ELEMENTS_CREATE_FEATURE, executeCommand, withUpgradePolicy, type Command, type ModelState, type Revision, type ViewElement } from "@permitzip/bim-kernel";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { KIT_ENTRIES, building, checkScriptSource, defineScript, documents, kitDeclarations, runScript, searchReference, sliceModel, units } from "../src";
 
@@ -21,6 +21,35 @@ function baseModel(): ModelState {
 }
 
 describe("documents.view3d and documents.setCamera3d", () => {
+  it("keeps a scripted walk photo and aims the shared perspective camera from its pose", async () => {
+    const model = baseModel();
+    const features: string[] = [...FEATURES, VIEW_WALK_PHOTO_FEATURE];
+    const script = defineScript({
+      kind: "layout", reads: { levels: true }, parameters: {},
+      run(ctx) {
+        documents.view3d(ctx, {
+          id: "v-photo", name: "Return to diffuser",
+          walkPhoto: {
+            image: { fileId: "project-image", name: "Diffuser.png", mime: "image/png" },
+            pose: { feetMm: { x: 500, y: 250, z: 3000 }, eyeHeightMm: 1550, yawRad: Math.PI / 2, pitchRad: 0,
+              fovDeg: 60, behind: false, flying: false, crouched: false },
+          },
+        });
+      },
+    });
+    const output = await runScript(script, { slice: sliceModel(model, script.manifest.reads, [], features), values: {}, scriptHash: "sha256:view3d-photo" });
+    const commands = output.kind === "edits" ? output.batches.flatMap(b => b.commands) : [];
+    expect(commands).toHaveLength(1);
+    const saved = withUpgradePolicy(f => features.includes(f), () => executeCommand(model, commands[0] as Command));
+    if (!saved.ok) throw new Error(saved.error.message);
+    const photo = saved.model.elements["v-photo"] as ViewElement;
+    expect(photo.props?.walkPhoto?.image.fileId).toBe("project-image");
+    expect(photo.props?.projection).toBe("perspective");
+    expect(photo.props?.camera3d?.eye).toEqual({ x: 500, y: 250, z: 4550 });
+    expect(photo.props?.camera3d?.target.x).toBeCloseTo(-3500);
+    expect(photo.props?.camera3d?.target.y).toBeCloseTo(250);
+  });
+
   it("creates saved 3D views with fovDeg/projection, updates fovDeg without disturbing eye/target, and updates lookFrom without resetting fovDeg", async () => {
     const model = baseModel();
     const script = defineScript({

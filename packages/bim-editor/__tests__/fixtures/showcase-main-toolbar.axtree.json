@@ -1,0 +1,410 @@
+{
+  "screen": "showcase-main-toolbar",
+  "capturedFrom": "http://127.0.0.1:3354/m/showcase-demo?view=plan",
+  "truncated": false,
+  "nodes": [
+    {
+      "nodeId": "1",
+      "ignored": false,
+      "role": { "type": "role", "value": "RootWebArea" },
+      "name": { "type": "computedString", "value": "MutinyBIM Showcase — Local demo" },
+      "childIds": ["2"]
+    },
+    {
+      "nodeId": "2",
+      "ignored": false,
+      "role": { "type": "role", "value": "main" },
+      "parentId": "1",
+      "childIds": ["10", "40"]
+    },
+    {
+      "nodeId": "10",
+      "ignored": false,
+      "role": { "type": "role", "value": "navigation" },
+      "name": { "type": "computedString", "value": "Tool groups" },
+      "parentId": "2",
+      "childIds": ["11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "24", "25"]
+    },
+    {
+      "nodeId": "11",
+      "ignored": false,
+      "role": { "type": "role", "value": "button" },
+      "name": { "type": "computedString", "value": "Find a tool" },
+      "properties": [
+        { "name": "hasPopup", "value": { "type": "token", "value": "dialog" } },
+        { "name": "expanded", "value": { "type": "boolean", "value": false } }
+      ],
+      "parentId": "10"
+    },
+    {
+      "nodeId": "12",
+      "ignored": false,
+      "role": { "type": "role", "value": "button" },
+      "name": { "type": "computedString", "value": "Collapse Browser" },
+      "properties": [
+        { "name": "expanded", "value": { "type": "boolean", "value": true } }
+      ],
+      "parentId": "10"
+    },
+    {
+      "nodeId": "13",
+      "ignored": false,
+      "role": { "type": "role", "value": "button" },
+      "name": { "type": "computedString", "value": "Model" },
+      "properties": [
+        { "name": "pressed", "value": { "type": "tristate", "value": "true" } }
+      ],
+      "parentId": "10"
+    },
+    {
+      "nodeId": "14",
+      "ignored": false,
+      "role": { "type": "role", "value": "button" },
+      "name": { "type": "computedString", "value": "Annotate" },
+      "properties": [
+        { "name": "pressed", "value": { "type": "tristate", "value": "false" } }
+      ],
+      "parentId": "10"
+    },
+    {
+      "nodeId": "15",
+      "ignored": false,
+      "role": { "type": "role", "value": "button" },
+      "name": { "type": "computedString", "value": "Modify" },
+      "properties": [
+        { "name": "pressed", "value": { "type": "tristate", "value": "false" } }
+      ],
+      "parentId": "10"
+    },
+    {
+      "nodeId": "16",
+      "ignored": false,
+      "role": { "type": "role", "value": "button" },
+      "name": { "type": "computedString", "value": "Views" },
+      "properties": [
+        { "name": "pressed", "value": { "type": "tristate", "value": "false" } }
+      ],
+      "parentId": "10"
+    },
+    {
+      "nodeId": "17",
+      "ignored": false,
+      "role": { "type": "role", "value": "button" },
+      "name": { "type": "computedString", "value": "Sheets" },
+      "properties": [
+        { "name": "pressed", "value": { "type": "tristate", "value": "false" } }
+      ],
+      "parentId": "10"
+    },
+    {
+      "nodeId": "18",
+      "ignored": false,
+      "role": { "type": "role", "value": "button" },
+      "name": { "type": "computedString", "value": "Manage" },
+      "properties": [
+        { "name": "pressed", "value": { "type": "tristate", "value": "false" } }
+      ],
+      "parentId": "10"
+    },
+    {
+      "nodeId": "19",
+      "ignored": false,
+      "role": { "type": "role", "value": "button" },
+      "name": { "type": "computedString", "value": "Library" },
+      "properties": [
+        { "name": "pressed", "value": { "type": "tristate", "value": "false" } }
+      ],
+      "parentId": "10"
+    },
+    {
+      "nodeId": "20",
+      "ignored": false,
+      "role": { "type": "role", "value": "button" },
+      "name": { "type": "computedString", "value": "Trades" },
+      "properties": [
+        { "name": "pressed", "value": { "type": "tristate", "value": "false" } },
+        { "name": "hasPopup", "value": { "type": "token", "value": "menu" } },
+        { "name": "expanded", "value": { "type": "boolean", "value": false } }
+      ],
+      "parentId": "10"
+    },
+    {
+      "nodeId": "21",
+      "ignored": false,
+      "role": { "type": "role", "value": "group" },
+      "name": { "type": "computedString", "value": "Quick access" },
+      "parentId": "10",
+      "childIds": ["22", "23"]
+    },
+    {
+      "nodeId": "22",
+      "ignored": false,
+      "role": { "type": "role", "value": "button" },
+      "name": { "type": "computedString", "value": "Undo" },
+      "properties": [
+        { "name": "disabled", "value": { "type": "boolean", "value": true } }
+      ],
+      "parentId": "21"
+    },
+    {
+      "nodeId": "23",
+      "ignored": false,
+      "role": { "type": "role", "value": "button" },
+      "name": { "type": "computedString", "value": "Redo" },
+      "properties": [
+        { "name": "disabled", "value": { "type": "boolean", "value": true } }
+      ],
+      "parentId": "21"
+    },
+    {
+      "nodeId": "24",
+      "ignored": false,
+      "role": { "type": "role", "value": "button" },
+      "name": { "type": "computedString", "value": "Appearance" },
+      "properties": [
+        { "name": "hasPopup", "value": { "type": "token", "value": "dialog" } },
+        { "name": "expanded", "value": { "type": "boolean", "value": false } }
+      ],
+      "parentId": "10"
+    },
+    {
+      "nodeId": "25",
+      "ignored": false,
+      "role": { "type": "role", "value": "button" },
+      "name": { "type": "computedString", "value": "View settings" },
+      "properties": [
+        { "name": "pressed", "value": { "type": "tristate", "value": "false" } }
+      ],
+      "parentId": "10"
+    },
+    {
+      "nodeId": "40",
+      "ignored": false,
+      "role": { "type": "role", "value": "generic" },
+      "parentId": "2",
+      "childIds": ["41", "70"]
+    },
+    {
+      "nodeId": "41",
+      "ignored": false,
+      "role": { "type": "role", "value": "toolbar" },
+      "name": { "type": "computedString", "value": "Model tools" },
+      "parentId": "40",
+      "childIds": ["42", "47", "49", "54", "56", "58", "60", "62"]
+    },
+    {
+      "nodeId": "42",
+      "ignored": false,
+      "role": { "type": "role", "value": "group" },
+      "name": { "type": "computedString", "value": "Select" },
+      "parentId": "41",
+      "childIds": ["43", "46"]
+    },
+    {
+      "nodeId": "43",
+      "ignored": false,
+      "role": { "type": "role", "value": "radiogroup" },
+      "name": { "type": "computedString", "value": "Select" },
+      "parentId": "42",
+      "childIds": ["44", "45"]
+    },
+    {
+      "nodeId": "44",
+      "ignored": false,
+      "role": { "type": "role", "value": "radio" },
+      "name": { "type": "computedString", "value": "Select" },
+      "properties": [
+        { "name": "checked", "value": { "type": "tristate", "value": "true" } }
+      ],
+      "parentId": "43"
+    },
+    {
+      "nodeId": "45",
+      "ignored": false,
+      "role": { "type": "role", "value": "radio" },
+      "name": { "type": "computedString", "value": "Box select" },
+      "properties": [
+        { "name": "checked", "value": { "type": "tristate", "value": "false" } }
+      ],
+      "parentId": "43"
+    },
+    {
+      "nodeId": "46",
+      "ignored": false,
+      "role": { "type": "role", "value": "button" },
+      "name": { "type": "computedString", "value": "Filter" },
+      "properties": [
+        { "name": "hasPopup", "value": { "type": "token", "value": "menu" } },
+        { "name": "expanded", "value": { "type": "boolean", "value": false } }
+      ],
+      "parentId": "42"
+    },
+    {
+      "nodeId": "47",
+      "ignored": false,
+      "role": { "type": "role", "value": "group" },
+      "name": { "type": "computedString", "value": "Plan" },
+      "parentId": "41",
+      "childIds": ["48"]
+    },
+    {
+      "nodeId": "48",
+      "ignored": false,
+      "role": { "type": "role", "value": "button" },
+      "name": { "type": "computedString", "value": "Plan" },
+      "properties": [
+        { "name": "hasPopup", "value": { "type": "token", "value": "menu" } },
+        { "name": "expanded", "value": { "type": "boolean", "value": false } }
+      ],
+      "parentId": "47"
+    },
+    {
+      "nodeId": "49",
+      "ignored": false,
+      "role": { "type": "role", "value": "group" },
+      "name": { "type": "computedString", "value": "Create" },
+      "parentId": "41",
+      "childIds": ["50"]
+    },
+    {
+      "nodeId": "50",
+      "ignored": false,
+      "role": { "type": "role", "value": "radiogroup" },
+      "name": { "type": "computedString", "value": "Create" },
+      "parentId": "49",
+      "childIds": ["51", "52", "53"]
+    },
+    {
+      "nodeId": "51",
+      "ignored": false,
+      "role": { "type": "role", "value": "radio" },
+      "name": { "type": "computedString", "value": "Place part" },
+      "properties": [
+        { "name": "checked", "value": { "type": "tristate", "value": "false" } }
+      ],
+      "parentId": "50"
+    },
+    {
+      "nodeId": "52",
+      "ignored": false,
+      "role": { "type": "role", "value": "radio" },
+      "name": { "type": "computedString", "value": "Route duct" },
+      "properties": [
+        { "name": "checked", "value": { "type": "tristate", "value": "false" } }
+      ],
+      "parentId": "50"
+    },
+    {
+      "nodeId": "53",
+      "ignored": false,
+      "role": { "type": "role", "value": "radio" },
+      "name": { "type": "computedString", "value": "Route pipe" },
+      "properties": [
+        { "name": "checked", "value": { "type": "tristate", "value": "false" } }
+      ],
+      "parentId": "50"
+    },
+    {
+      "nodeId": "54",
+      "ignored": false,
+      "role": { "type": "role", "value": "group" },
+      "name": { "type": "computedString", "value": "Build" },
+      "parentId": "41",
+      "childIds": ["55"]
+    },
+    {
+      "nodeId": "55",
+      "ignored": false,
+      "role": { "type": "role", "value": "button" },
+      "name": { "type": "computedString", "value": "Ceiling" },
+      "properties": [
+        { "name": "disabled", "value": { "type": "boolean", "value": true } },
+        { "name": "pressed", "value": { "type": "tristate", "value": "false" } }
+      ],
+      "parentId": "54"
+    },
+    {
+      "nodeId": "56",
+      "ignored": false,
+      "role": { "type": "role", "value": "group" },
+      "name": { "type": "computedString", "value": "Parts" },
+      "parentId": "41",
+      "childIds": ["57"]
+    },
+    {
+      "nodeId": "57",
+      "ignored": false,
+      "role": { "type": "role", "value": "button" },
+      "name": { "type": "computedString", "value": "Parts" },
+      "properties": [
+        { "name": "hasPopup", "value": { "type": "token", "value": "menu" } },
+        { "name": "expanded", "value": { "type": "boolean", "value": false } }
+      ],
+      "parentId": "56"
+    },
+    {
+      "nodeId": "58",
+      "ignored": false,
+      "role": { "type": "role", "value": "group" },
+      "name": { "type": "computedString", "value": "Datum" },
+      "parentId": "41",
+      "childIds": ["59"]
+    },
+    {
+      "nodeId": "59",
+      "ignored": false,
+      "role": { "type": "role", "value": "button" },
+      "name": { "type": "computedString", "value": "Datum" },
+      "properties": [
+        { "name": "hasPopup", "value": { "type": "token", "value": "menu" } },
+        { "name": "expanded", "value": { "type": "boolean", "value": false } }
+      ],
+      "parentId": "58"
+    },
+    {
+      "nodeId": "60",
+      "ignored": false,
+      "role": { "type": "role", "value": "group" },
+      "name": { "type": "computedString", "value": "Display" },
+      "parentId": "41",
+      "childIds": ["61"]
+    },
+    {
+      "nodeId": "61",
+      "ignored": false,
+      "role": { "type": "role", "value": "button" },
+      "name": { "type": "computedString", "value": "Display" },
+      "properties": [
+        { "name": "hasPopup", "value": { "type": "token", "value": "menu" } },
+        { "name": "expanded", "value": { "type": "boolean", "value": false } }
+      ],
+      "parentId": "60"
+    },
+    {
+      "nodeId": "62",
+      "ignored": false,
+      "role": { "type": "role", "value": "group" },
+      "name": { "type": "computedString", "value": "Schedules" },
+      "parentId": "41",
+      "childIds": ["63"]
+    },
+    {
+      "nodeId": "63",
+      "ignored": false,
+      "role": { "type": "role", "value": "button" },
+      "name": { "type": "computedString", "value": "Schedules" },
+      "properties": [
+        { "name": "hasPopup", "value": { "type": "token", "value": "menu" } },
+        { "name": "expanded", "value": { "type": "boolean", "value": false } }
+      ],
+      "parentId": "62"
+    },
+    {
+      "nodeId": "70",
+      "ignored": false,
+      "role": { "type": "role", "value": "button" },
+      "name": { "type": "computedString", "value": "Show tool names" },
+      "parentId": "40"
+    }
+  ]
+}

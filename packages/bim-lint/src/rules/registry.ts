@@ -25,6 +25,9 @@ export type RuleScope =
   /** Runs only on the elements this edit changed, comparing them with how they were. */
   | "edit";
 
+/** What `RuleDef.readersOf` may look elements up in: the index of the model being checked. */
+export type ReaderIndex = Pick<IndexState, "wallsAttachedTo" | "elementsMeeting" | "floorBoxes" | "model">;
+
 export interface RuleContext {
   readonly model: ModelState;
   readonly config: LintConfig;
@@ -189,7 +192,7 @@ export interface RuleDef {
   /** Check a partial script slice against a subject's named dependencies, when bringing every record of a kind is unnecessary. */
   partialReadIssue?(model: ModelState, subject: BimElement, scope: PackReadScope): string | null;
   /** Specific owners to recheck. Use the other side of an edit to identify added or deleted targets. */
-  readersOf?(index: Pick<IndexState, "wallsAttachedTo" | "model">, changedIds: readonly string[], otherElements?: ModelState["elements"]): Iterable<BimElement>;
+  readersOf?(index: ReaderIndex, changedIds: readonly string[], otherElements?: ModelState["elements"]): Iterable<BimElement>;
   /**
    * Restrict the rule to pair subjects (see RuleContext.pairsFrom), except
    * for edits whose declared dependencies reach the whole edit scope.

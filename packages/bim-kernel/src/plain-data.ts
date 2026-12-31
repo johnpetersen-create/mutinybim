@@ -1,4 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
+/** An explicit omission policy for a trusted caller. A tagged record is checked
+ * against its copied fields after the visit, independent of key order. */
+interface OptionalDataFields<K extends string = string> {
+  readonly optional?: readonly K[];
+  readonly when?: readonly [key: string, value: string];
+  readonly fields?: Readonly<Partial<Record<K, OptionalDataFields>>>;
+  readonly items?: OptionalDataFields;
+}
 interface DataLimits { readonly depth: number; readonly entries: number; readonly characters: number }
 const DEFAULTS: DataLimits = { depth: 256, entries: 4_000_000, characters: 64 * 1024 * 1024 };
 
@@ -18,11 +26,11 @@ function plainPrototype(value: object, array: boolean): boolean {
 /** Undefined signals rejection. Check descriptors once, without invoking getters,
  * iterators or serializers. A shared reference costs its full size on each use.
  * Validation alone keeps only the active path and key lists. */
-function plainData(value: unknown, copy: boolean, limits: DataLimits, omitUndefinedKey?: string): unknown {
+function plainData(value: unknown, copy: boolean, limits: DataLimits, policy?: OptionalDataFields): unknown {
   if (![limits.depth, limits.entries, limits.characters].every(n => Number.isSafeInteger(n) && n >= 0)) return undefined;
   const active = new Set<object>();
   let entries = limits.entries, characters = limits.characters;
-  function visit(v: unknown, depth: number): unknown {
+  function visit(v: unknown, depth: number, rule?: OptionalDataFields): unknown {
     if (--entries < 0 || depth > limits.depth) return undefined;
     if (typeof v === "string") return (characters -= v.length) < 0 ? undefined : v;
     if (v === null || typeof v === "boolean" || Number.isFinite(v)) return v;
@@ -35,23 +43,27 @@ function plainData(value: unknown, copy: boolean, limits: DataLimits, omitUndefi
     const keys = Reflect.ownKeys(v);
     if (array && (keys.length !== length + 1 || keys.pop() !== "length")) return undefined;
     if (keys.length > entries) return undefined;
+    let omitted = false;
     const out = copy ? (array ? [] : {}) : v;
     for (const [i, key] of keys.entries()) {
       if (typeof key !== "string" || (array ? key !== String(i) : (characters -= key.length) < 0)) return undefined;
       const field = Object.getOwnPropertyDescriptor(v, key);
       if (!field?.enumerable || !Object.hasOwn(field, "value")) return undefined;
-      // Only a declared optional data field of the root record can stand for omission.
-      // Accessors, hidden fields, array slots and nested undefined values remain invalid.
-      if (depth === 0 && !array && key === omitUndefinedKey && field.value === undefined) continue;
-      const data = visit(field.value, depth + 1);
+      if (!array && field.value === undefined && rule?.optional?.includes(key)) {
+        omitted = true;
+        continue;
+      }
+      const child = array ? rule?.items : rule?.fields && Object.hasOwn(rule.fields, key) ? rule.fields[key] : undefined;
+      const data = visit(field.value, depth + 1, child);
       if (data === undefined) return undefined;
       // A literal "__proto__" must remain an own data property.
       if (copy) Object.defineProperty(out, key, { value: data, writable: true, enumerable: true, configurable: true });
     }
+    if (omitted && rule?.when && Object.getOwnPropertyDescriptor(out, rule.when[0])?.value !== rule.when[1]) return undefined;
     active.delete(v);
     return out;
   }
-  try { return visit(value, 0); } catch { return undefined; }
+  try { return visit(value, 0, policy); } catch { return undefined; }
 }
 
 export function isPlainData(value: unknown, limits: DataLimits = DEFAULTS): boolean {
@@ -59,8 +71,8 @@ export function isPlainData(value: unknown, limits: DataLimits = DEFAULTS): bool
 }
 
 /** Keep the inspected values even if the caller changes the original afterwards. */
-export function copyPlainData<T>(value: T, invalid: () => never, limits: DataLimits = DEFAULTS, omitUndefinedKey?: keyof T & string): T {
-  const result = plainData(value, true, limits, omitUndefinedKey);
+export function copyPlainData<T>(value: T, invalid: () => never, limits: DataLimits = DEFAULTS, omitUndefined?: (keyof T & string) | OptionalDataFields<keyof T & string>): T {
+  const result = plainData(value, true, limits, typeof omitUndefined === "string" ? { optional: [omitUndefined] } : omitUndefined);
   if (result === undefined) return invalid();
   return result as T;
 }

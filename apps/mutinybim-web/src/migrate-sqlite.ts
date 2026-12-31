@@ -279,6 +279,20 @@ export async function migrateSqliteToSupabase(options: MigrateOptions): Promise<
         })),
     );
 
+    counts.model_share_events = await upsertBatch(
+      "model_share_events",
+      "id",
+      readTable(sqlite, "model_share_events")
+        .filter((r) => !skippedModelIds.has(String(r.model_id)))
+        .sort((a, b) => Number(a.seq ?? 0) - Number(b.seq ?? 0))
+        .map(({ seq: _seq, ...r }) => ({
+          ...r,
+          target_user_id: r.target_user_id === null || r.target_user_id === undefined ? null : remapOrNullIfSkipped(r.target_user_id),
+          actor_user_id: r.actor_user_id === null || r.actor_user_id === undefined ? null : remapOrNullIfSkipped(r.actor_user_id),
+          recorded_at: asIsoOrNull(r.recorded_at) ?? nowIso,
+        })),
+    );
+
     counts.model_transfers = await upsertBatch(
       "model_transfers",
       "id",

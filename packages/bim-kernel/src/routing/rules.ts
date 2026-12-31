@@ -1,12 +1,14 @@
 import { findUnit, QUANTITY_BINDINGS, UNITS, type LegacyQuantityKey, type UnitCode } from "@permitzip/bim-units";
-import type { ConnectorDomain } from "../parts";
+import type { ConnectorDomain, ResolvedConnector } from "../parts";
+import { outfallOf } from "../networks/gravity-outfall";
 import { activeServiceRegistry, primaryQuantityKeyOf, serviceById, serviceRoutingRules, type ServiceRegistry } from "../services/registry";
-import type { Discipline } from "../types";
+import type { BimElement, Discipline, PartInstance } from "../types";
+import { isGravity } from "./pipe/design";
 import { defaultPipeSpec } from "./pipe/specs";
 import { pipeMaterialOf } from "./pipe/material-rows";
 import { nominalText } from "./pipe/nominal-size";
 import type { PipeFamilyInfo } from "./pipe/families";
-import type { FittingType, RunDomain, RunSize } from "./types";
+import type { FittingType, MepSystem, RunDomain, RunSize } from "./types";
 
 /**
  * Per-system fitting rules. Routing itself is the same for every discipline;
@@ -320,4 +322,28 @@ export function transitionReason(from: RunSize, to: RunSize, via?: { readonly na
   }
   if (from.shape === "conduit" || to.shape === "conduit") return "Conduit can't change size inside a run yet";
   return null;
+}
+
+/**
+ * Whether a part's connector accepts a run on `system`: normally only when the
+ * connector's `systemKind` matches the run's, plus any registered gravity
+ * outfall's liquid inlet connector (`GRAVITY_OUTFALL_POINT`), which receives
+ * any gravity liquid pipe service so multiple gravity services can terminate
+ * at a shared outfall terminal.
+ */
+export function partConnectorAcceptsSystem(
+  elements: Readonly<Record<string, BimElement>>,
+  part: PartInstance,
+  conn: Pick<ResolvedConnector, "domain" | "systemKind" | "flowDirection">,
+  system: Pick<MepSystem, "systemKind">,
+): boolean {
+  if (conn.systemKind === system.systemKind) return true;
+  if (conn.domain !== "pipe" || conn.flowDirection !== "in") return false;
+  if (outfallOf(part, elements) === null) return false;
+  return (
+    isGravity(system.systemKind) &&
+    isGravity(conn.systemKind) &&
+    serviceById(system.systemKind)?.medium === "liquid" &&
+    serviceById(conn.systemKind)?.medium === "liquid"
+  );
 }

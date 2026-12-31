@@ -1,0 +1,3 @@
+# Never commit unredacted raw Windows probe captures.
+*.raw.json
+captures/raw/

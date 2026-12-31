@@ -1029,7 +1029,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       const cleanLabel = (request.label ?? "").trim().slice(0, 160) || `Export ${target.toUpperCase()}`;
       if (request.schema !== undefined) {
         if (target !== "ifc" || (request.schema !== "IFC4" && request.schema !== "IFC4X3_ADD2")) throw new ScriptRunError("Use schema IFC4 or IFC4X3_ADD2 with an IFC export.");
-        if (request.schema === "IFC4" && cleanScope.kind !== "model") throw new ScriptRunError("IFC4 requires the whole model.");
+        if (request.schema === "IFC4" && cleanScope.kind !== "model" && cleanScope.kind !== "level") throw new ScriptRunError("IFC4 requires the whole model or one level.");
       }
       if (request.include4d !== undefined) {
         if (typeof request.include4d !== "boolean") throw new ScriptRunError("ctx.export include4d is true or false.");

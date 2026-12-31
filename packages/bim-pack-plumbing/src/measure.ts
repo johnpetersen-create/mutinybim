@@ -1,9 +1,10 @@
-import { sizeLabel, type BimElement, type MeasureRuleDef } from "@permitzip/bim-kernel";
+import { fittingMeasureRule, sizeLabel, type BimElement, type MeasureRuleDef } from "@permitzip/bim-kernel";
 
 /**
- * The Plumbing and gas add-on's measure rule (`MEASURE_RULE_POINT`): pipe
+ * The Plumbing and gas add-on's measure rules (`MEASURE_RULE_POINT`): pipe
  * length by size and material, along the centreline with the slope
- * included, grouped as people say it ("2\" copper", "4\" cast iron").
+ * included, grouped as people say it ("2\" copper", "4\" cast iron"), and
+ * pipe fittings by size and type.
  */
 
 const MM_PER_M = 1000;
@@ -28,3 +29,5 @@ export const PLUMBING_MEASURE_RULE: MeasureRuleDef = {
     return length === null ? {} : { "qto.length": length, "qto.count": 1 };
   },
 };
+
+export const PIPE_FITTING_MEASURE_RULE: MeasureRuleDef = fittingMeasureRule({ id: "plumbing_gas.pipe_fitting", label: "Pipe fittings", domain: "pipe" });

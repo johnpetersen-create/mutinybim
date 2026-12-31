@@ -1,5 +1,6 @@
-import { angleBetween, connectorAccepts, cutWallReason, dist3, linksOf, portInfo, resolveConnectors, sameSize, wallCutsOf, type BimElement, type PartInstance, type PartTypeElement, type PortRef, type RunSize, distance, openingPosition, openingSillMm, wallLength, type ModelState } from "@permitzip/bim-kernel";
+import { angleBetween, connectorAccepts, cutWallReason, dist3, linksOf, partModelReady, portInfo, resolveConnectors, sameSize, wallCutsOf, type BimElement, type PartInstance, type PartTypeElement, type PortRef, type RunSize, distance, openingPosition, openingSillMm, wallLength, type ModelState } from "@permitzip/bim-kernel";
 import { IFC_LABEL_MAX } from "./labels";
+import { partEntity } from "./part-entities";
 import type { StepEntity, StepGraph, StepHeader, StepValue } from "./step";
 
 export const IFC4_ARCHITECTURE_SCHEMA = "IFC4" as const;
@@ -17,8 +18,11 @@ const reject = (reason: string, next?: string): never => { throw new Ifc4Archite
 // slots, including inherited attributes, as checked on the IFC4 target schema.
 // Unknown entities are refused even if the 4.3 writer could serialize them.
 const IFC4_ARITY: Readonly<Record<string, number>> = {
-  // Placed air equipment and its type (#2333).
-  IFCAIRTERMINAL: 9, IFCAIRTERMINALTYPE: 10, IFCUNITARYEQUIPMENT: 9, IFCUNITARYEQUIPMENTTYPE: 10,
+  // Placed air and pipe equipment and their types (#2333).
+  IFCAIRTERMINAL: 9, IFCAIRTERMINALTYPE: 10, IFCBOILER: 9, IFCBOILERTYPE: 10,
+  IFCFLOWMETER: 9, IFCFLOWMETERTYPE: 10, IFCPUMP: 9, IFCPUMPTYPE: 10,
+  IFCSANITARYTERMINAL: 9, IFCSANITARYTERMINALTYPE: 10, IFCTANK: 9, IFCTANKTYPE: 10,
+  IFCUNITARYEQUIPMENT: 9, IFCUNITARYEQUIPMENTTYPE: 10, IFCVALVE: 9, IFCVALVETYPE: 10,
   IFCARBITRARYCLOSEDPROFILEDEF: 3, IFCAXIS2PLACEMENT2D: 2, IFCAXIS2PLACEMENT3D: 3, IFCBUILDING: 12, IFCBUILDINGSTOREY: 10,
   // An open data tray and an enclosed busway envelope with their bends (#2333).
   IFCCABLECARRIERFITTING: 9, IFCCABLECARRIERSEGMENT: 9, IFCCABLEFITTING: 9, IFCCABLESEGMENT: 9,
@@ -49,7 +53,14 @@ const OPENING_FIELDS = ["opening.sill_mm"];
 
 const SERVICE_TYPES: ReadonlyMap<string, { readonly domain: string; readonly predefinedType: string }> = new Map([
   ["supply_air", { domain: "duct", predefinedType: "AIRCONDITIONING" }],
+  ["return_air", { domain: "duct", predefinedType: "AIRCONDITIONING" }],
+  ["exhaust_air", { domain: "duct", predefinedType: "EXHAUST" }],
   ["heating_water_supply", { domain: "pipe", predefinedType: "HEATING" }],
+  ["heating_water_return", { domain: "pipe", predefinedType: "HEATING" }],
+  ["domestic_cold_water", { domain: "pipe", predefinedType: "DOMESTICCOLDWATER" }],
+  ["domestic_hot_water", { domain: "pipe", predefinedType: "DOMESTICHOTWATER" }],
+  ["domestic_hot_water_return", { domain: "pipe", predefinedType: "DOMESTICHOTWATER" }],
+  ["storm", { domain: "pipe", predefinedType: "STORMWATER" }],
   ["civil.storm", { domain: "pipe", predefinedType: "STORMWATER" }],
   ["electrical.data_tray", { domain: "profile", predefinedType: "DATA" }],
   ["electrical.busway_path", { domain: "profile", predefinedType: "ELECTRICAL" }],
@@ -60,11 +71,25 @@ const PROFILE_PATHS: ReadonlyMap<string, { readonly open: boolean; readonly segm
   ["electrical.data_tray", { open: true, segment: "IFCCABLECARRIERSEGMENT", segmentType: "CABLETRAYSEGMENT", bend: "IFCCABLECARRIERFITTING", bendType: "BEND", port: "CABLECARRIER", family: "profile.data_tray.bend" }],
   ["electrical.busway_path", { open: false, segment: "IFCCABLESEGMENT", segmentType: "BUSBARSEGMENT", bend: "IFCCABLEFITTING", bendType: "USERDEFINED", port: "CABLE", family: "profile.busway.bend" }],
 ]);
-// Placed equipment: a plain box body, joined only to supply air ducts in this profile.
-const EQUIPMENT_CLASSES: ReadonlyMap<string, { readonly entity: string; readonly predefined: ReadonlySet<string> }> = new Map([
-  ["air_terminal", { entity: "IFCAIRTERMINAL", predefined: new Set(["DIFFUSER", "GRILLE", "LOUVRE", "REGISTER", "USERDEFINED", "NOTDEFINED"]) }],
-  ["mechanical_equipment", { entity: "IFCUNITARYEQUIPMENT", predefined: new Set(["AIRHANDLER", "AIRCONDITIONINGUNIT", "DEHUMIDIFIER", "SPLITSYSTEM", "ROOFTOPUNIT", "USERDEFINED", "NOTDEFINED"]) }],
+// Placed equipment: IFC4 entities and their IFC4 ADD2 TC1 PredefinedType enumerations (#2333).
+const EQUIPMENT_ENTITIES: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+  ["IFCAIRTERMINAL", new Set(["DIFFUSER", "GRILLE", "LOUVRE", "REGISTER", "USERDEFINED", "NOTDEFINED"])],
+  ["IFCUNITARYEQUIPMENT", new Set(["AIRHANDLER", "AIRCONDITIONINGUNIT", "DEHUMIDIFIER", "SPLITSYSTEM", "ROOFTOPUNIT", "USERDEFINED", "NOTDEFINED"])],
+  ["IFCPUMP", new Set(["CIRCULATOR", "ENDSUCTION", "SPLITCASE", "SUBMERSIBLEPUMP", "SUMPPUMP", "VERTICALINLINE", "VERTICALTURBINE", "USERDEFINED", "NOTDEFINED"])],
+  ["IFCBOILER", new Set(["WATER", "STEAM", "USERDEFINED", "NOTDEFINED"])],
+  ["IFCTANK", new Set(["BASIN", "BREAKPRESSURE", "EXPANSION", "FEEDANDEXPANSION", "OILRETENTIONTRAY", "PRESSUREVESSEL", "STORAGE", "VESSEL", "USERDEFINED", "NOTDEFINED"])],
+  ["IFCVALVE", new Set(["AIRRELEASE", "ANTIVACUUM", "CHANGEOVER", "CHECK", "COMMISSIONING", "DIVERTING", "DOUBLECHECK", "DOUBLEREGULATING", "DRAWOFFCOCK", "FAUCET", "FLUSHING", "GASCOCK", "GASTAP", "ISOLATING", "MIXING", "PRESSUREREDUCING", "PRESSURERELIEF", "REGULATING", "SAFETYCUTOFF", "STEAMTRAP", "STOPCOCK", "USERDEFINED", "NOTDEFINED"])],
+  ["IFCSANITARYTERMINAL", new Set(["BATH", "BIDET", "CISTERN", "SANITARYFOUNTAIN", "SHOWER", "SINK", "TOILETPAN", "URINAL", "WASHHANDBASIN", "WCSEAT", "USERDEFINED", "NOTDEFINED"])],
+  ["IFCFLOWMETER", new Set(["WATERMETER", "USERDEFINED", "NOTDEFINED"])],
 ]);
+const EQUIPMENT_CATEGORIES: ReadonlyMap<string, { readonly home: string; readonly domains: ReadonlySet<string>; readonly allowClassifiers: boolean }> = new Map([
+  ["air_terminal", { home: "IfcAirTerminal", domains: new Set(["duct"]), allowClassifiers: false }],
+  ["mechanical_equipment", { home: "IfcUnitaryEquipment", domains: new Set(["duct", "pipe"]), allowClassifiers: false }],
+  ["pipe_accessory", { home: "IfcValve", domains: new Set(["pipe"]), allowClassifiers: true }],
+  ["plumbing_fixture", { home: "IfcSanitaryTerminal", domains: new Set(["pipe"]), allowClassifiers: true }],
+]);
+const ALLOWED_TYPE_CLASSIFIERS = new Set(["default_connection_type", "heater_kind"]);
+const ALLOWED_MOUNTS = new Set(["turned_over", "on_side"]);
 const PORT_FLOW = new Set(["SOURCE", "SINK", "SOURCEANDSINK", "NOTDEFINED"]);
 const PORT_TYPES = new Set(["DUCT", "PIPE", ...[...PROFILE_PATHS.values()].map(({ port }) => port)]);
 const PORT_SYSTEMS = new Set([...SERVICE_TYPES.values()].map(({ predefinedType }) => predefinedType));
@@ -77,49 +102,114 @@ function equipmentType(model: ModelState, part: PartInstance): PartTypeElement {
   return type?.kind === "part_type" ? type : reject(`${part.id} has no saved equipment type.`);
 }
 
+function expectedEquipmentEntity(def: PartTypeElement["definition"]): string | null {
+  const cat = EQUIPMENT_CATEGORIES.get(def.category);
+  if (!cat) return null;
+  const refined = partEntity(cat.home, def.typeValues, def.familyName);
+  const entity = (refined?.entity ?? cat.home).toUpperCase();
+  if (entity === "IFCFLOWMETER" && refined?.predefinedType && !EQUIPMENT_ENTITIES.get(entity)?.has(refined.predefinedType)) return null;
+  return EQUIPMENT_ENTITIES.has(entity) ? entity : null;
+}
+
+function isFixedPrimitiveBody(body: PartTypeElement["definition"]["geometry"][number] | undefined): boolean {
+  if (!body) return false;
+  if (body.kind === "box") {
+    return body.center.every(finiteNumber) && body.size.every(positiveNumber);
+  }
+  if (body.kind === "cylinder") {
+    return body.center.every(finiteNumber) && positiveNumber(body.radius) && positiveNumber(body.height)
+      && (body.axis === "x" || body.axis === "y" || body.axis === "z");
+  }
+  if (body.kind === "extrusion") {
+    return finiteNumber(body.z) && positiveNumber(body.height) && body.profile.length >= 3
+      && body.profile.every((p) => finiteNumber(p[0]) && finiteNumber(p[1]));
+  }
+  return false;
+}
+
 function checkEquipmentType(el: PartTypeElement): void {
   const def = el.definition;
   checkLabel(`${el.id} type name`, def.typeName);
   checkLabel(`${el.id} family name`, def.familyName);
-  if (!EQUIPMENT_CLASSES.has(def.category)) reject(`${el.id} is a ${def.category} type. This profile writes air terminals and mechanical equipment only.`);
+  if (!def.typeName.trim() || !def.familyName.trim()) reject(`${el.id} needs non-empty family and type names in this IFC4 profile.`);
+  const cat = EQUIPMENT_CATEGORIES.get(def.category) ?? reject(`${el.id} is a ${def.category} type. This profile writes air terminals, mechanical equipment, pipe accessories and plumbing fixtures only.`);
   if (def.scheduleKey !== undefined || Object.keys(def.curves ?? {}).length) {
     reject(`${el.id} has performance curves or an operating schedule outside this IFC4 profile.`);
   }
   if ((def.hosting !== undefined && def.hosting !== "free") || def.materials?.length || def.schematic
     || def.datumFrames?.length || def.interactions?.length || def.behaviors?.length) {
-    reject(`${el.id} needs a freely placed box without custom materials, schematic, datum frames or interactive behavior.`);
+    reject(`${el.id} needs a freely placed body without custom materials, schematic, datum frames or interactive behavior.`);
   }
-  const [body] = def.geometry;
-  if (def.model || def.visualAsset || def.geometry.length !== 1 || body?.kind !== "box" || def.typeParams.length || def.instanceParams.length
-    || Object.keys(def.typeValues).length || def.positions?.length || def.clearances?.length || def.sections?.length || def.sectionLinks?.length) {
-    reject(`${el.id} needs one plain box body and no parameters, positions, clearances or sections in this profile.`);
+  if (def.visualAsset || def.instanceParams.length || def.positions?.length || def.clearances?.length || def.sections?.length || def.sectionLinks?.length) {
+    reject(`${el.id} has visual assets, instance parameters, positions, clearances or sections outside this IFC4 profile.`);
+  }
+  const typeValueEntries = Object.entries(def.typeValues);
+  if (!cat.allowClassifiers) {
+    if (def.typeParams.length || typeValueEntries.length) {
+      reject(`${el.id} has type parameters or values outside this IFC4 profile.`);
+    }
+  } else {
+    for (const p of def.typeParams) {
+      checkLabel(`${el.id} parameter label`, p.label);
+      if (!ALLOWED_TYPE_CLASSIFIERS.has(p.name) || p.kind !== "text") {
+        reject(`${el.id} has type parameter "${p.name}" outside this IFC4 profile.`);
+      }
+    }
+    for (const [k, v] of typeValueEntries) {
+      if (!ALLOWED_TYPE_CLASSIFIERS.has(k) || typeof v !== "string" || !v.trim()) {
+        return reject(`${el.id} has type value "${k}" outside this IFC4 profile.`);
+      }
+      checkLabel(`${el.id} type value ${k}`, v);
+    }
+  }
+  if (!expectedEquipmentEntity(def)) {
+    reject(`${el.id} maps to an IFC equipment entity outside this bounded IFC4 profile.`);
+  }
+  if (def.model) {
+    if (!partModelReady(def)) {
+      reject(`${el.id} has a modeled body, but the geometry engine or mesh file is not loaded, so IFC4 cannot write its exact shape.`);
+    }
+    if (def.model.schema === 3 && def.model.closures.length) {
+      reject(`${el.id} has a closed motion chain outside this IFC4 profile.`);
+    }
+  } else {
+    const [body] = def.geometry;
+    if (def.geometry.length !== 1 || !isFixedPrimitiveBody(body)) {
+      reject(`${el.id} needs one fixed box, cylinder, extrusion or loaded modeled body in this IFC4 profile.`);
+    }
   }
   if (!def.connectors.length || new Set(def.connectors.map((c) => c.id)).size !== def.connectors.length) reject(`${el.id} needs distinct connectors.`);
   for (const c of def.connectors) {
     checkLabel(`${el.id} connector label`, c.label);
+    const service = SERVICE_TYPES.get(c.systemKind);
     const cross = c.widthAxis;
     const plain = finiteNumber(c.position[0]) && finiteNumber(c.position[1]) && finiteNumber(c.position[2]) && c.direction.every(Number.isFinite) && UNIT(c.direction) > 0;
-    const sized = c.shape === "round" ? positiveNumber(c.diameter) && c.width === undefined && c.height === undefined && cross === undefined
+    const sized = c.domain === "pipe"
+      ? c.shape === "round" && positiveNumber(c.diameter) && c.width === undefined && c.height === undefined && cross === undefined
+      : c.shape === "round" ? positiveNumber(c.diameter) && c.width === undefined && c.height === undefined && cross === undefined
       : c.shape === "rect" && positiveNumber(c.width) && positiveNumber(c.height) && c.diameter === undefined;
     const square = !cross || (UNIT(cross) > 0 && Math.abs(cross[0] * c.direction[0] + cross[1] * c.direction[1] + cross[2] * c.direction[2]) <= 1e-8 * UNIT(cross) * UNIT(c.direction));
-    if (c.domain !== "duct" || c.systemKind !== "supply_air" || !plain || !sized || !square || (c.flow !== undefined && c.flow !== 0)
+    if (!service || c.domain !== service.domain || !cat.domains.has(c.domain) || !plain || !sized || !square || (c.flow !== undefined && c.flow !== 0)
       || c.endType || c.intake || c.values || c.voltage !== undefined || c.poles !== undefined || c.loadClass || c.continuous !== undefined || c.motorHp !== undefined) {
-      reject(`${el.id}/${c.id} is not a fixed supply air duct opening with its size in this profile.`);
+      reject(`${el.id}/${c.id} is not a fixed supported duct or pipe opening with its size in this profile.`);
     }
   }
 }
 
 function checkEquipment(model: ModelState, el: PartInstance, onStorey: (name: string | undefined) => string | false | undefined): void {
   checkLabel(`${el.id} mark`, el.mark);
-  equipmentType(model, el);
+  const type = equipmentType(model, el);
   const levelOk = model.elements[el.levelId]?.kind === "level" && onStorey(el.partition?.level) === el.levelId;
-  if (!levelOk || el.planned || el.host || el.planeId || el.mount || el.curbMm !== undefined || el.positionId || el.intakes || el.clearances
+  const mountOk = el.mount === undefined || ALLOWED_MOUNTS.has(el.mount);
+  const allowedClassId = type.definition.category === "plumbing_fixture" && expectedEquipmentEntity(type.definition) === "IFCBOILER" ? "mep.water_heater" : undefined;
+  const classOk = el.classId === undefined || el.classId === `mep.${type.definition.category}` || (allowedClassId !== undefined && el.classId === allowedClassId);
+  if (!levelOk || !mountOk || !classOk || el.planned || el.host || el.planeId || el.curbMm !== undefined || el.positionId || el.intakes || el.clearances
     || el.straightSlider || el.supportedRunId || el.castInId || el.connectorDispositions || Object.keys(el.values ?? {}).length
     || Object.keys(el.served ?? {}).length || el.feeds?.length || ![el.position.x, el.position.y, el.offsetMm, el.rotationDeg].every(Number.isFinite)) {
-    reject(`${el.id} is not freely placed equipment on a named storey, without mounting, hosts, values or served links.`);
+    reject(`${el.id} is not freely placed equipment on a named storey, without hosts, values or served links.`);
   }
   const joints = linksOf(el);
-  if (!joints.length) reject(`${el.id} has no joint with a supply duct, so its system membership cannot be established.`);
+  if (!joints.length) reject(`${el.id} has no joint with a supported duct or pipe run, so its system membership cannot be established.`);
   for (const [port, other] of joints) checkJoint(model, el, port, other);
 }
 
@@ -136,8 +226,8 @@ function checkJoint(model: ModelState, el: PartInstance | Extract<BimElement, { 
     if (peer.systemId !== el.systemId || !a.size || !b.size || !sameSize(a.size, b.size)) broken();
     return;
   }
-  // Equipment joins a duct run here. Two parts joined to each other carry no service of their own.
-  if (el.kind === "part" && peer.kind === "part") return reject(`${el.id}/${port} joins another part directly. This profile writes equipment joined to duct runs only.`);
+  // Equipment joins a duct or pipe run here. Two parts joined to each other carry no service of their own.
+  if (el.kind === "part" && peer.kind === "part") return reject(`${el.id}/${port} joins another part directly. This profile writes equipment joined to duct or pipe runs only.`);
   const part = el.kind === "part" ? el : peer.kind === "part" ? peer : broken();
   const run = el.kind === "part" ? peer : el;
   if (run.kind === "part") return broken();
@@ -159,7 +249,7 @@ const PIPE_TYPES = new Set(["RIGIDSEGMENT", "CULVERT", "NOTDEFINED"]);
 const OPENING_TYPES = new Set(["OPENING", "RECESS"]);
 const bodyType = new Map([
   ["IFCWALL", "SweptSolid"], ["IFCDOOR", "SweptSolid"], ["IFCWINDOW", "SweptSolid"], ["IFCOPENINGELEMENT", "SweptSolid"],
-  ["IFCDUCTSEGMENT", "SweptSolid"], ["IFCPIPESEGMENT", "SweptSolid"], ["IFCAIRTERMINAL", "SweptSolid"], ["IFCUNITARYEQUIPMENT", "SweptSolid"],
+  ["IFCDUCTSEGMENT", "SweptSolid"], ["IFCPIPESEGMENT", "SweptSolid"],
   ["IFCDUCTFITTING", "Tessellation"], ["IFCPIPEFITTING", "Tessellation"], ["IFCGEOGRAPHICELEMENT", "Tessellation"],
   ["IFCCABLECARRIERSEGMENT", "SweptSolid"], ["IFCCABLESEGMENT", "SweptSolid"], ["IFCCABLECARRIERFITTING", "Tessellation"], ["IFCCABLEFITTING", "Tessellation"],
 ]);
@@ -201,7 +291,6 @@ export function assertIfc4ArchitectureSource(model: ModelState, projectName: str
     }
   }
   const storey = (name: string | undefined) => name && (byId.has(name) ? name : byName.get(name));
-  if (!rows.some((el) => el.kind === "wall" || el.kind === "run_segment" || el.kind === "part" || isIfc4Terrain(el.kind))) reject("The bounded profile needs a wall on a named storey, a service run, equipment or terrain.");
   for (const el of rows) {
     if (el.kind === "site") {
       if (el.id !== "site" || el.location || el.climate || el.visualContext || el.designConditions?.length) reject(`${el.id} has site data beyond the local/shared transform and named metre CRS.`);
@@ -221,6 +310,7 @@ export function assertIfc4ArchitectureSource(model: ModelState, projectName: str
       continue;
     }
     if (el.kind === "level" || NON_PRODUCT.has(el.kind)) continue;
+    if (el.kind === "service_catalog" && el.entry.type === "connection_type") continue;
     if (el.kind === "part_type") {
       if (!usedTypes.has(el.id)) reject(`${el.id} is an equipment type nothing in the model uses, so it would be lost from the file.`);
       checkEquipmentType(el);
@@ -322,6 +412,7 @@ export function assertIfc4ArchitectureSource(model: ModelState, projectName: str
     const partition = values["architecture.window_partitioning"];
     if (partition !== undefined && (typeof partition !== "string" || !WINDOW_PARTITIONS.has(partition))) reject(`${el.id} has window partitioning "${partition}" outside the IFC4 profile.`);
   }
+  if (!rows.some((el) => el.kind === "wall" || el.kind === "run_segment" || el.kind === "part" || isIfc4Terrain(el.kind))) reject("The bounded profile needs a wall on a named storey, a service run, equipment or terrain.");
 }
 
 /** Validate the graph before the IFC4 serializer can see it. This is a writer profile, not an external schema validator. */
@@ -331,6 +422,7 @@ export function assertIfc4ArchitectureGraph(model: ModelState, graph: StepGraph,
   const counts = new Map<string, number>();
   const byHandle = new Map<number, StepEntity>();
   const products = new Map<string, number>();
+  const productBodyTypes = new Map<number, string>();
   const systems = new Map<string, number>();
   const grouped = new Map<number, number[]>();
   const typed = new Map<number, StepEntity>();
@@ -361,13 +453,18 @@ export function assertIfc4ArchitectureGraph(model: ModelState, graph: StepGraph,
     counts.set(type, (counts.get(type) ?? 0) + 1);
     for (const v of attrs) checkValue(v, type);
     const body = bodyType.get(type);
-    if (body) {
+    const isEquipment = EQUIPMENT_ENTITIES.has(type);
+    if (body || isEquipment) {
       const id = readText(attrs[0]) ?? reject(`${type} is missing its identity.`);
       if (!readRef(attrs[5])) reject(`${type} has no placement.`);
       const shape = deref(attrs[6]);
       const reps = readList(shape?.attrs[2]);
-      if (shape?.type !== "IFCPRODUCTDEFINITIONSHAPE" || reps.length !== 1 || readText(deref(reps[0])?.attrs[2]) !== body) reject(`${type} has no supported ${body} body.`);
+      const repType = readText(deref(reps[0])?.attrs[2]);
+      if (shape?.type !== "IFCPRODUCTDEFINITIONSHAPE" || reps.length !== 1 || (body ? repType !== body : repType !== "SweptSolid" && repType !== "Tessellation")) {
+        reject(`${type} has no supported ${body ?? "SweptSolid or Tessellation"} body.`);
+      }
       products.set(id, handle);
+      if (repType) productBodyTypes.set(handle, repType);
     }
     if (type === "IFCDOOR") requireEnum(attrs[11], DOOR_OPERATIONS, type);
     if (type === "IFCWINDOW") requireEnum(attrs[11], WINDOW_PARTITIONS, type);
@@ -379,9 +476,20 @@ export function assertIfc4ArchitectureGraph(model: ModelState, graph: StepGraph,
       requireEnum(attrs[8], PORT_TYPES, type);
       requireEnum(attrs[9], PORT_SYSTEMS, type);
     }
-    for (const cls of EQUIPMENT_CLASSES.values()) {
-      if (type === cls.entity) requireEnum(attrs[8], cls.predefined, type);
-      if (type === `${cls.entity}TYPE`) requireEnum(attrs[9], cls.predefined, type, false);
+    const eqPredefined = EQUIPMENT_ENTITIES.get(type);
+    if (eqPredefined) {
+      requireEnum(attrs[8], eqPredefined, type);
+      if (attrs[8] && "enum" in attrs[8] && attrs[8].enum === "USERDEFINED" && !readText(attrs[4])?.trim()) {
+        reject(`${type} has no object type for its USERDEFINED equipment occurrence.`);
+      }
+    }
+    const eqTypeBase = type.endsWith("TYPE") ? type.slice(0, -4) : "";
+    const eqTypePredefined = eqTypeBase ? EQUIPMENT_ENTITIES.get(eqTypeBase) : undefined;
+    if (eqTypePredefined) {
+      requireEnum(attrs[9], eqTypePredefined, type, false);
+      if (attrs[9] && "enum" in attrs[9] && attrs[9].enum === "USERDEFINED" && !readText(attrs[8])?.trim()) {
+        reject(`${type} has no element type for its USERDEFINED equipment type.`);
+      }
     }
     if (type === "IFCRELDEFINESBYTYPE") {
       const definition = deref(attrs[5]) ?? reject("An exported type relation names no type.");
@@ -433,10 +541,10 @@ export function assertIfc4ArchitectureGraph(model: ModelState, graph: StepGraph,
   total("IFCDISTRIBUTIONSYSTEM", selected.filter((el) => el.kind === "mep_system").length);
   const equipment = selected.filter((el) => el.kind === "part");
   const typeOf = (el: PartInstance) => equipmentType(model, el).definition;
-  for (const [category, cls] of EQUIPMENT_CLASSES) {
-    const placed = equipment.filter((el) => typeOf(el).category === category);
-    total(cls.entity, placed.length);
-    total(`${cls.entity}TYPE`, new Set(placed.map((el) => el.typeId)).size);
+  for (const entity of EQUIPMENT_ENTITIES.keys()) {
+    const placed = equipment.filter((el) => expectedEquipmentEntity(typeOf(el)) === entity);
+    total(entity, placed.length);
+    total(`${entity}TYPE`, new Set(placed.map((el) => el.typeId)).size);
   }
   total("IFCDISTRIBUTIONPORT", routes.length * 2 + equipment.reduce((sum, el) => sum + typeOf(el).connectors.length, 0));
   total("IFCRELNESTS", routes.length + equipment.length);
@@ -452,8 +560,22 @@ export function assertIfc4ArchitectureGraph(model: ModelState, graph: StepGraph,
   for (const el of equipment) {
     const ref = products.get(nativeIds[el.id] ?? "") ?? reject(`${el.id} is missing its exported equipment.`);
     const definition = typeOf(el);
+    const expectedEntity = expectedEquipmentEntity(definition) ?? reject(`${el.id} has an unsupported equipment entity.`);
+    const entity = byHandle.get(ref);
+    if (!entity || entity.type !== expectedEntity) return reject(`${el.id} was written as ${entity?.type ?? "unknown"}, expected ${expectedEntity}.`);
     const ifcType = typed.get(ref);
-    if (ifcType?.type !== `${EQUIPMENT_CLASSES.get(definition.category)?.entity}TYPE` || readText(ifcType.attrs[2]) !== definition.typeName) reject(`${el.id} does not carry its own equipment type.`);
+    if (ifcType?.type !== `${expectedEntity}TYPE` || readText(ifcType.attrs[2]) !== definition.typeName) reject(`${el.id} does not carry its own equipment type.`);
+    const reps = readList(deref(entity.attrs[6])?.attrs[2]);
+    const pieces = readList(deref(reps[0])?.attrs[3]);
+    if (definition.model) {
+      if (productBodyTypes.get(ref) !== "Tessellation" || !pieces.length || pieces.some((p) => {
+        const faceSet = deref(p);
+        const closed = faceSet?.attrs[2];
+        return faceSet?.type !== "IFCTRIANGULATEDFACESET" || !closed || !("bool" in closed) || !closed.bool;
+      })) reject(`${el.id} does not carry a closed tessellated body for its modeled shape.`);
+    } else if (productBodyTypes.get(ref) !== "SweptSolid" || !pieces.length || pieces.some((p) => deref(p)?.type !== "IFCEXTRUDEDAREASOLID")) {
+      reject(`${el.id} does not carry a swept solid body.`);
+    }
     // Equipment joined to a run is a member of that run's system.
     for (const [, other] of linksOf(el)) {
       const peer = model.elements[other.elementId];

@@ -290,7 +290,7 @@ export function throughInlineDrainPart(els: Elements, node: string): string[] {
   const def = partDefOf(els, part);
   if (!def) return [];
   const role = readPartParam(def, part, "drainage_role");
-  if (role === "sewer_connection" || role === "sewage_pump") return [];
+  if (role === "sewer_connection" || role === "drain_outfall" || role === "sewage_pump") return [];
   if (!isCleanoutPart(els, part) && TRAPPING_INLINE_RE.test(`${def.familyName} ${def.typeName}`)) return [];
   const own = `${part.id}#`;
   const out: string[] = [];

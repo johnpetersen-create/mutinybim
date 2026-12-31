@@ -64,7 +64,7 @@ const issuedRecordSetSchema = z.looseObject({
 export type IssuedSet = {
   readonly status: 'issued' | 'already_issued'
   readonly sheets: ReadonlyArray<SetSheetPage & { readonly revision: string | null }>
-  readonly purpose?: 'standard' | 'record' | undefined
+  readonly purpose?: 'standard' | 'decision' | 'record' | undefined
   readonly sheetFiles?: readonly IssuedSheetFileLink[] | undefined
   readonly recordSet?: Omit<IssuedRecordSetReceipt, 'manifest' | 'signature'> | undefined
 } & With<IssueSetResult, 'issued' | 'already_issued', 'message' | 'issueId' | 'revision' | 'downloadUrl'>
@@ -78,7 +78,7 @@ export const issuedSetSchema: z.ZodType<IssuedSetAnswer> = z.discriminatedUnion(
     revision: z.number(),
     downloadUrl: z.string(),
     sheets: z.array(z.looseObject({ number: z.string(), title: z.string(), page: z.number(), revision: z.string().nullable() })),
-    purpose: z.enum(['standard', 'record']).optional(),
+    purpose: z.enum(['standard', 'decision', 'record']).optional(),
     sheetFiles: z.array(issuedSheetFileSchema).optional(),
     recordSet: issuedRecordSetSchema.optional(),
   }),
@@ -101,7 +101,7 @@ export interface SetHistoryAnswer {
   readonly lastPrint: (Pick<NonNullable<SetHistory['lastPrint']>, 'modelRevision' | 'printedAt' | 'downloadUrl'> & { readonly printedByName?: string | undefined }) | null
   readonly issues: ReadonlyArray<
     Pick<SetHistory['issues'][number], 'issueId' | 'name' | 'modelRevision' | 'issuedAt' | 'issuedByName' | 'sheets' | 'downloadUrl'> & {
-      readonly purpose?: 'standard' | 'record' | undefined
+      readonly purpose?: 'standard' | 'decision' | 'record' | undefined
       readonly recordSet?: z.infer<typeof historyRecordSetSchema> | undefined
       readonly recordSetManifestUrl?: string | undefined
       readonly recordSetSignatureUrl?: string | undefined
@@ -118,7 +118,7 @@ export const setHistorySchema: z.ZodType<SetHistoryAnswer> = z.looseObject({
     issuedByName: z.string().optional(),
     sheets: z.array(z.looseObject({ number: z.string(), title: z.string(), revision: z.string().nullable() })),
     downloadUrl: z.string(),
-    purpose: z.enum(['standard', 'record']).optional(),
+    purpose: z.enum(['standard', 'decision', 'record']).optional(),
     recordSet: historyRecordSetSchema.optional(),
     recordSetManifestUrl: z.string().optional(),
     recordSetSignatureUrl: z.string().optional(),

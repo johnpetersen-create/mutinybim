@@ -1986,6 +1986,7 @@ export function readIfcStepSource(file: StepFile, opts: IfcReadOptions): ImportS
       ...(typeof storedRun?.material === "string" ? { material: storedRun.material } : {}),
       ...(typeof storedRun?.materialId === "string" ? { materialId: storedRun.materialId } : {}),
       ...(typeof storedRun?.spec === "string" ? { spec: storedRun.spec } : {}),
+      ...(storedRun?.pumped === true ? { pumped: true } : {}),
       ...(revitMaterial?.material ? { material: revitMaterial.material, materialWords: revitMaterial.words } : {}),
     } : undefined;
     // Its own layer set (or a usage of one), else its type's, unless it has a material of another kind of its own.

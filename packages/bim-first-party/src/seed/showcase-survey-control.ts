@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { reviewSurveyControlList, siteOf, surveyUnitMm, unitSystemOf, type Command, type ModelState, type SiteBenchmark } from "@permitzip/bim-kernel";
+import { contentDigestOfSync, reviewSurveyControlList, siteOf, surveyUnitMm, unitSystemOf, utf8Bytes, type Command, type ModelState, type SiteBenchmark } from "@permitzip/bim-kernel";
 
 /**
  * C-134: a made-up owner's survey control list checked against the site's
@@ -35,11 +35,18 @@ export const SHOWCASE_CONTROL_CSV = [
 ].join("\n");
 
 export const SHOWCASE_CONTROL_SOURCE = { id: "owner-control", revision: "02" } as const;
+export const SHOWCASE_CONTROL_PURPOSE = "Owner-issued control for site coordination";
+export const SHOWCASE_CONTROL_RECIPIENT = "Project design team";
+export const SHOWCASE_CONTROL_DIGEST = contentDigestOfSync(utf8Bytes(SHOWCASE_CONTROL_CSV), "sha256");
 
 export function showcaseSurveyControl(model: ModelState): readonly Command[] {
   const crs = siteOf(model).crs;
   const review = reviewSurveyControlList(crs, {
-    source: SHOWCASE_CONTROL_SOURCE, crsCode: "EPSG:2283", horizontalDatum: "NAD83", verticalDatum: "NAVD88", unit: "ftUS",
+    source: SHOWCASE_CONTROL_SOURCE,
+    purpose: SHOWCASE_CONTROL_PURPOSE,
+    recipient: SHOWCASE_CONTROL_RECIPIENT,
+    expectedDigest: SHOWCASE_CONTROL_DIGEST,
+    crsCode: "EPSG:2283", horizontalDatum: "NAD83", verticalDatum: "NAVD88", unit: "ftUS",
     csv: SHOWCASE_CONTROL_CSV, toleranceMm: { horizontal: 10, vertical: 5 }, unitSystem: unitSystemOf(model),
   });
   const got = review.points.map((p) => `${p.id}:${p.status}`).join(" ");
@@ -63,7 +70,9 @@ export function showcaseSurveyControl(model: ModelState): readonly Command[] {
   return [
     { type: "create_sheet", sheetId, number: "C-134", name: "SURVEY CONTROL CHECK", discipline: "civil", group: "Civil", sortOrder: 134 },
     note("title", 45, 42, 700, 6, [{ text: "RECEIVED CONTROL LIST   /   Does it agree with the site's benchmarks?", bold: true }]),
-    note("scope", 45, 62, 700, 3.5, [{ text: `A made-up owner's control list, ${review.source.id} rev ${review.source.revision}, says it is in ${review.received.crsCode}, ${review.received.horizontalDatum}, ${review.received.verticalDatum}, ${review.received.unit}. Each point is compared with the saved benchmark of the same id. Nothing is converted or fitted, and nothing is written. This is a reference, not a survey.` }]),
+    note("scope", 45, 62, 700, 3.5, [
+      { text: `A made-up owner's control list, ${review.source.id} rev ${review.source.revision} (purpose: ${review.purpose}; recipient: ${review.recipient}; CSV pin ${review.csvDigest.status}: ${review.csvDigest.sha256.slice(0, 23)}...), says it is in ${review.received.crsCode}, ${review.received.horizontalDatum}, ${review.received.verticalDatum}, ${review.received.unit}. Each point is compared with the saved benchmark of the same id. Nothing is converted or fitted, and nothing is written. This is a reference, not a survey.` },
+    ]),
     note("saved", 45, 100, 330, 3.2, [
       { text: `SAVED ON THE SITE (${review.site.crsCode}, ${review.site.horizontalDatum}, ${review.site.verticalDatum}, ${review.site.unit})`, bold: true },
       ...saved,

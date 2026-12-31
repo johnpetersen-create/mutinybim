@@ -1,18 +1,44 @@
+import { randomUUID } from "node:crypto";
+import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import type { ShareRole, ShareRow } from "./db";
 
 /**
- * Who can open a hosted model, and why (#2334), built only from records the
- * app already keeps: the owner, personal shares, team grants and answered
- * invitations. Only the model's owner sees it. A team grant shows its role and
- * date, never the team's name or members. Removed shares and role changes are
- * not recorded today, so they can't be listed.
+ * Who can open a hosted model, and why (#2334), built from the owner, personal
+ * shares, team grants, answered invitations and personal share history. Only
+ * the model's owner sees it. A team grant shows its role and date, never the
+ * team's name or members.
  */
 
 /** How many answered, declined and cancelled invitations the owner sees. */
 export const INVITATION_HISTORY_LIMIT = 20;
 /** How many of the owner's latest answers are read to find the last one per address. */
 export const ANSWERED_WINDOW = 200;
+/** How many personal share events (grants, role changes, removals) the owner sees. */
+export const SHARE_HISTORY_LIMIT = 20;
+
+export const SQLITE_SHARE_EVENTS_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS model_share_events (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    id TEXT NOT NULL UNIQUE,
+    model_id TEXT NOT NULL REFERENCES models(id) ON DELETE CASCADE,
+    target_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+    target_name TEXT NOT NULL,
+    target_email TEXT NOT NULL,
+    actor_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+    actor_name TEXT NOT NULL,
+    event_kind TEXT NOT NULL CHECK (event_kind IN ('granted', 'role_changed', 'removed')),
+    previous_role TEXT CHECK (previous_role IN ('view', 'edit')),
+    role TEXT CHECK (role IN ('view', 'edit')),
+    recorded_at TEXT NOT NULL,
+    CHECK (
+      (event_kind = 'granted' AND previous_role IS NULL AND role IS NOT NULL)
+      OR (event_kind = 'role_changed' AND previous_role IS NOT NULL AND role IS NOT NULL AND previous_role <> role)
+      OR (event_kind = 'removed' AND previous_role IS NOT NULL AND role IS NULL)
+    )
+  );
+  CREATE INDEX IF NOT EXISTS model_share_events_model ON model_share_events(model_id, recorded_at DESC, seq DESC);
+`;
 
 /** A team's grant on a model, as the model's owner may see it. */
 export interface TeamGrant {
@@ -21,6 +47,22 @@ export interface TeamGrant {
 }
 
 export type AnsweredState = "accepted" | "declined" | "cancelled";
+export type ShareEventKind = "granted" | "role_changed" | "removed";
+
+/** An immutable audit record of a personal share being granted, changed, or removed. */
+export interface ShareEvent {
+  readonly id: string;
+  readonly model_id: string;
+  readonly target_user_id: string | null;
+  readonly target_name: string;
+  readonly target_email: string;
+  readonly actor_user_id: string | null;
+  readonly actor_name: string;
+  readonly event_kind: ShareEventKind;
+  readonly previous_role: ShareRole | null;
+  readonly role: ShareRole | null;
+  readonly recorded_at: string;
+}
 
 /** An invitation that is no longer open. */
 export interface AnsweredInvitation {
@@ -39,6 +81,56 @@ const timestamp = z.iso.datetime({ offset: true });
 
 // Only role and date are read; the queries never ask for a team's id or name.
 export const teamGrantSchema: z.ZodType<TeamGrant> = z.object({ role, created_at: timestamp });
+
+export const shareEventSchema: z.ZodType<ShareEvent> = z.object({
+  id: z.string().min(1),
+  model_id: z.string().min(1),
+  target_user_id: z.string().nullable(),
+  target_name: z.string(),
+  target_email: z.string(),
+  actor_user_id: z.string().nullable(),
+  actor_name: z.string(),
+  event_kind: z.enum(["granted", "role_changed", "removed"]),
+  previous_role: role.nullable(),
+  role: role.nullable(),
+  recorded_at: timestamp,
+}).refine((e) => (
+  (e.event_kind === "granted" && e.previous_role === null && e.role !== null)
+  || (e.event_kind === "role_changed" && e.previous_role !== null && e.role !== null && e.previous_role !== e.role)
+  || (e.event_kind === "removed" && e.previous_role !== null && e.role === null)
+), { message: "share event roles do not match event_kind" });
+
+export interface NewShareEvent {
+  readonly modelId: string;
+  readonly targetUserId: string;
+  readonly actorUserId: string;
+  readonly eventKind: ShareEventKind;
+  readonly previousRole: ShareRole | null;
+  readonly role: ShareRole | null;
+  readonly recordedAt: string;
+}
+
+/** Records an immutable share history row inside an existing SQLite write transaction. */
+export function recordSqliteShareEvent(db: DatabaseSync, event: NewShareEvent): void {
+  db.prepare(`INSERT INTO model_share_events (
+      id, model_id, target_user_id, target_name, target_email,
+      actor_user_id, actor_name, event_kind, previous_role, role, recorded_at
+    )
+    SELECT ?, ?, target.id, target.display_name, target.email,
+      actor.id, actor.display_name, ?, ?, ?, ?
+    FROM users target, users actor
+    WHERE target.id = ? AND actor.id = ?`)
+    .run(
+      randomUUID(),
+      event.modelId,
+      event.eventKind,
+      event.previousRole,
+      event.role,
+      event.recordedAt,
+      event.targetUserId,
+      event.actorUserId,
+    );
+}
 
 export const answeredInvitationSchema: z.ZodType<AnsweredInvitation> = z.object({
   id: z.string(),
@@ -79,6 +171,8 @@ export interface ModelAudience {
   readonly ways: readonly AccessWay[];
   /** Stored files everyone listed can download. */
   readonly fileCount: number;
+  /** Recent personal share grants, role changes and removals, newest first. */
+  readonly shareHistory: readonly ShareEvent[];
   /** The owner's latest answered, declined and cancelled invitations, newest first. */
   readonly history: readonly AnsweredInvitation[];
 }
@@ -93,6 +187,8 @@ export interface AudienceInput {
   readonly answered: readonly AnsweredInvitation[];
   /** All open invitations on the model. A later invitation to an address replaces its earlier answers. */
   readonly open: readonly { readonly id: string; readonly email: string; readonly created_at: string }[];
+  /** Recent personal share events (grants, role changes, removals), newest first. */
+  readonly shareEvents?: readonly ShareEvent[];
   readonly fileCount: number;
 }
 
@@ -152,6 +248,9 @@ export function buildModelAudience(input: AudienceInput): ModelAudience {
   return {
     ways: [{ kind: "owner", name: input.owner.display_name, email: input.owner.email }, ...shares, ...teams],
     fileCount: input.fileCount,
+    shareHistory: [...(input.shareEvents ?? [])]
+      .sort((a, b) => time(b.recorded_at) - time(a.recorded_at))
+      .slice(0, SHARE_HISTORY_LIMIT),
     history: lastPerAddress(input.answered, input.open).slice(0, INVITATION_HISTORY_LIMIT),
   };
 }

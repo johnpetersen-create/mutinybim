@@ -2,6 +2,8 @@
 import { readRunInsulation, type RunInsulationSpec, type RunInsulationTakeoff } from "./kit-run-insulation";
 import {
   auditPricingIntegrity,
+  constructionCostSummary,
+  constructionAllowances,
   bidPackageProblems,
   bidPackageScope,
   bidPackageScopeProblems,
@@ -655,6 +657,9 @@ function checkElementIds(ids: readonly string[] | undefined, helper: string): vo
 }
 
 export const cost = {
+  /** Read-only construction discussion, grouped from the caller's priced takeoff. */
+  constructionSummary: constructionCostSummary,
+  constructionAllowances,
   /** Apply a declared repeating pattern to one face, separately from model totals. */
   repeatingAssembly(ctx: ScriptContext, faceId: string, pattern: AssemblyPattern): AssemblyTakeoff {
     return onWorking(ctx, "cost.repeatingAssembly", (model) => repeatingAssemblyTakeoff(model.elements, faceId, pattern));

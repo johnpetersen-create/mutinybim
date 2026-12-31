@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { findUnderlayVectorMarks, findVectorMarks, MAX_VECTOR_MARK_COPIES, type ModelState, type UnderlayVectorSegment } from "../src";
+import { findUnderlayVectorMarks, findVectorMarks, MAX_ATTACHED_COMPONENT_SEGMENTS, MAX_VECTOR_MARK_COPIES, type ModelState, type UnderlayVectorSegment } from "../src";
 
 type Pt = readonly [number, number];
 const chain = (pts: readonly Pt[], layer = 0): UnderlayVectorSegment[] =>
@@ -89,6 +89,167 @@ describe("findVectorMarks", () => {
     const r = findVectorMarks({ ...page, segments: [...PAGE.slice(0, 3), ...many] }, { exemplar: [0, 1, 2] });
     expect(r).toMatchObject({ status: "searched", truncated: true });
     if (r.status === "searched") expect(r.copies).toHaveLength(MAX_VECTOR_MARK_COPIES);
+  });
+
+  describe("includeAttached sub-chain search", () => {
+    const PENTAGON: readonly Pt[] = [[0, 0], [24, 0], [24, 10], [8, 18], [0, 10]];
+    const loop = (pts: readonly Pt[], layer = 0): UnderlayVectorSegment[] =>
+      pts.map(([x, y], i) => {
+        const [bx, by] = pts[(i + 1) % pts.length]!;
+        return [x, y, bx, by, layer] as const;
+      });
+    const shift = (pts: readonly Pt[], dx: number, dy: number, f: (p: Pt) => Pt = (p) => p) =>
+      pts.map((p) => { const q = f(p); return [q[0] + dx, q[1] + dy] as const; });
+
+    it("finds an open chain copy with an attached leader when includeAttached is true", () => {
+      const r = searched({ includeAttached: true });
+      // 15-17 (x=115, y=110.5) and 22-24 (x=315, y=110.5) share the top row, so left-to-right puts 15-17 first.
+      expect(r.copies.map((c) => c.segments)).toEqual([[15, 16, 17], [22, 23, 24], [3, 4, 5]]);
+      expect(r.copies.find((c) => c.segments[0] === 15)).toMatchObject({ transform: "exact", attached: true });
+      expect(r.copies.find((c) => c.segments[0] === 3)?.attached).toBeUndefined();
+      expect(r.otherShapes).toBe(0);
+    });
+
+    it("finds closed loops attached to branching leaders, mid-edge touches, and crossings", () => {
+      const segments: UnderlayVectorSegment[] = [
+        ...loop(PENTAGON), // 0-4 exemplar
+        ...loop(shift(PENTAGON, 100, 0)), [124, 10, 150, 25, 0], // 5-9 copy + 10 branching leader at corner (degree 3)
+        ...loop(shift(PENTAGON, 200, 0)), [212, 0, 212, -20, 0], // 11-15 copy + 16 leader touching mid-edge
+        ...loop(shift(PENTAGON, 300, 0)), [312, -10, 312, 30, 0], // 17-21 copy + 22 line crossing through it
+        ...loop(shift([[0, 0], [24, 0], [24, 10], [12, 18], [0, 10]], 400, 0)), [424, 10, 440, 20, 0], // 23-27 changed outline + 28 leader
+      ];
+      const vec = { layers: [{ name: "SYMBOL" }], segments, bounds: { minX: 0, minY: -20, maxX: 450, maxY: 40 } };
+      const strict = findVectorMarks(vec, { exemplar: [0, 1, 2, 3, 4] });
+      expect(strict).toMatchObject({ status: "searched", copies: [], otherShapes: 6 });
+
+      const attached = findVectorMarks(vec, { exemplar: [0, 1, 2, 3, 4], includeAttached: true });
+      expect(attached.status).toBe("searched");
+      if (attached.status !== "searched") return;
+      expect(attached.copies.map((c) => c.segments)).toEqual([[5, 6, 7, 8, 9], [11, 12, 13, 14, 15], [17, 18, 19, 20, 21]]);
+      expect(attached.copies.every((c) => c.attached === true)).toBe(true);
+      expect(attached.otherShapes).toBe(3); // changed-outline component + the two standalone lines
+    });
+
+    it("finds copies attached to the same shared boundary line as the exemplar, even when the line extends outside a region", () => {
+      const segments: UnderlayVectorSegment[] = [
+        ...loop(shift(PENTAGON, 0, 0)), // 0-4 exemplar resting on y=0
+        [24, 0, 100, 0, 0], // 5 bridge along y=0 connecting exemplar to copy 1
+        ...loop(shift(PENTAGON, 100, 0)), // 6-10 copy 1 resting on y=0
+        [124, 0, 500, 0, 0], // 11 long line extending far outside the region
+      ];
+      const vec = { layers: [{ name: "SYMBOL" }], segments, bounds: { minX: 0, minY: 0, maxX: 500, maxY: 20 } };
+      const r = findVectorMarks(vec, {
+        exemplar: [0, 1, 2, 3, 4],
+        includeAttached: true,
+        region: { minX: 90, minY: -5, maxX: 140, maxY: 25 },
+      });
+      expect(r.status).toBe("searched");
+      if (r.status !== "searched") return;
+      expect(r.copies.map((c) => c.segments)).toEqual([[6, 7, 8, 9, 10]]);
+      expect(r.copies[0]?.attached).toBe(true);
+    });
+
+    it("finds adjacent copies sharing a coincident edge or a vertex without double-counting, and resolves overlapping sub-chains preferring allowed matches", () => {
+      // Copy 1 at (0, 0) and copy 2 at (24, 0) share a coincident boundary edge (two drawn segments: 6 and 14);
+      // copy 3 at (48, 10) touches copy 2 only at vertex (48, 10). All three are disjoint in segment indices.
+      const touchVerts: UnderlayVectorSegment[] = [
+        ...loop(shift(PENTAGON, 0, 100)), // 0-4 exemplar
+        ...loop(shift(PENTAGON, 0, 0)), // 5-9 copy 1
+        ...loop(shift(PENTAGON, 24, 0)), // 10-14 copy 2 (coincident edge at x=24)
+        ...loop(shift(PENTAGON, 48, 10)), // 15-19 copy 3 (shared corner at (48, 10))
+      ];
+      const allThree = findVectorMarks(
+        { layers: [{ name: "SYMBOL" }], segments: touchVerts, bounds: { minX: 0, minY: 0, maxX: 80, maxY: 120 } },
+        { exemplar: [0, 1, 2, 3, 4], includeAttached: true },
+      );
+      expect(allThree.status).toBe("searched");
+      if (allThree.status === "searched") {
+        expect(allThree.copies.map((c) => c.segments)).toEqual([[15, 16, 17, 18, 19], [5, 6, 7, 8, 9], [10, 11, 12, 13, 14]]);
+      }
+
+      // Overlapping open L-chains sharing a middle segment: one exact copy (5,6) and one turned copy (4,5).
+      const L: readonly Pt[] = [[0, 0], [10, 0], [10, 10]];
+      const overlapSegs: UnderlayVectorSegment[] = [
+        ...chain(L), // 0-1 exemplar: right 10, up 10
+        [100, 10, 100, 0, 0], // 2 vertical down
+        [100, 0, 110, 0, 0], // 3 horizontal right (2+3 is turned 90° copy; 3+4 is exact copy!)
+        [110, 0, 110, 10, 0], // 4 vertical up
+      ];
+      const overlap = findVectorMarks(
+        { layers: [{ name: "SYMBOL" }], segments: overlapSegs, bounds: { minX: 0, minY: 0, maxX: 120, maxY: 20 } },
+        { exemplar: [0, 1], includeAttached: true },
+      );
+      expect(overlap.status).toBe("searched");
+      if (overlap.status === "searched") {
+        // Exact match [3, 4] wins over overlapping needs_opt_in [2, 3], and segment 3 is never double-counted.
+        expect(overlap.copies.map((c) => c.segments)).toEqual([[3, 4]]);
+        expect(overlap.needsOptIn).toEqual([]);
+      }
+    });
+
+    it("enforces strict opt-in transforms on attached copies (turn, 0.5x-2x scale, mirror)", () => {
+      const segments: UnderlayVectorSegment[] = [
+        ...loop(PENTAGON), // 0-4 exemplar
+        ...loop(shift(PENTAGON, 100, 0, ([x, y]) => [-y, x])), [100, 0, 100, -20, 0], // 5-9 turned 90° + leader
+        ...loop(shift(PENTAGON, 200, 0, ([x, y]) => [x * 1.5, y * 1.5])), [200, 0, 200, -20, 0], // 11-15 scaled 1.5x + leader
+        ...loop(shift(PENTAGON, 300, 0, ([x, y]) => [-x, y])), [300, 0, 300, -20, 0], // 17-21 mirrored + leader
+        ...loop(shift(PENTAGON, 400, 0, ([x, y]) => [x * 3, y * 3])), [400, 0, 400, -20, 0], // 23-27 scaled 3x (out of range) + leader
+      ];
+      const vec = { layers: [{ name: "SYMBOL" }], segments, bounds: { minX: 0, minY: -20, maxX: 500, maxY: 80 } };
+      const none = findVectorMarks(vec, { exemplar: [0, 1, 2, 3, 4], includeAttached: true });
+      expect(none.status).toBe("searched");
+      if (none.status !== "searched") return;
+      expect(none.copies).toEqual([]);
+      expect(none.needsOptIn.map((c) => c.transform).sort()).toEqual(["mirror", "quarter_turn", "uniform_scale"]);
+
+      const all = findVectorMarks(vec, { exemplar: [0, 1, 2, 3, 4], includeAttached: true, allow: ["quarter_turn", "uniform_scale", "mirror"] });
+      expect(all.status).toBe("searched");
+      if (all.status !== "searched") return;
+      expect(all.copies).toHaveLength(3);
+      expect(all.needsOptIn).toEqual([]);
+      expect(all.otherShapes).toBe(1); // the 3x out-of-range component
+    });
+
+    it("skips overly dense connected components deterministically and reports denseSkipped", () => {
+      const denseChain: UnderlayVectorSegment[] = Array.from({ length: MAX_ATTACHED_COMPONENT_SEGMENTS + 1 }, (_, i) => [
+        100 + i, 0, 101 + i, 0, 0,
+      ]);
+      const segments: UnderlayVectorSegment[] = [
+        ...chain(MARK), // 0-2 exemplar
+        ...chain(at(0, 100)), [30, 121, 50, 140, 0], // 3-5 attached copy + 6 leader
+        ...denseChain,
+      ];
+      const started = Date.now();
+      const r = findVectorMarks(
+        { layers: [{ name: "SYMBOL" }], segments, bounds: { minX: 0, minY: 0, maxX: 3000, maxY: 150 } },
+        { exemplar: [0, 1, 2], includeAttached: true },
+      );
+      expect(Date.now() - started).toBeLessThan(2000);
+      expect(r).toMatchObject({ status: "searched", denseSkipped: 1, otherShapes: 1 });
+      if (r.status === "searched") {
+        expect(r.copies.map((c) => c.segments)).toEqual([[3, 4, 5]]);
+        expect(r.reason).toContain("1 dense component was skipped");
+      }
+    });
+
+    it("is deterministic regardless of segment input order and rejects non-boolean includeAttached", () => {
+      const base: UnderlayVectorSegment[] = [
+        ...loop(PENTAGON),
+        ...loop(shift(PENTAGON, 100, 0)), [124, 10, 145, 22, 0],
+        ...loop(shift(PENTAGON, 200, 0)), [224, 10, 245, 22, 0],
+      ];
+      const rev: UnderlayVectorSegment[] = [...base.slice(0, 5), ...base.slice(5).reverse()];
+      const a = findVectorMarks({ layers: [{ name: "SYMBOL" }], segments: base, bounds: { minX: 0, minY: 0, maxX: 260, maxY: 30 } }, { exemplar: [0, 1, 2, 3, 4], includeAttached: true });
+      const b = findVectorMarks({ layers: [{ name: "SYMBOL" }], segments: rev, bounds: { minX: 0, minY: 0, maxX: 260, maxY: 30 } }, { exemplar: [0, 1, 2, 3, 4], includeAttached: true });
+      expect(a.status === "searched" && b.status === "searched").toBe(true);
+      if (a.status === "searched" && b.status === "searched") {
+        expect(a.copies.map((c) => c.at)).toEqual(b.copies.map((c) => c.at));
+      }
+      expect(findVectorMarks(page, { exemplar: [0, 1, 2], includeAttached: "yes" as unknown as boolean })).toMatchObject({
+        status: "unavailable",
+        reason: expect.stringMatching(/includeAttached/),
+      });
+    });
   });
 });
 

@@ -4,6 +4,7 @@ import {
   encodeSpoolTakeoutTableValues,
   proposeSpools as kernelProposeSpools,
   spoolAssignmentRefusal,
+  spoolInstallSequence as kernelSpoolInstallSequence,
   spoolIsoAnnotations,
   spoolIsoCell,
   spoolIsoPictures,
@@ -15,15 +16,18 @@ import {
   spoolSheetFieldPath,
   spoolSplitCommands,
   spoolTakeoff as kernelSpoolTakeoff,
+  stagedIsoViewCommands,
   trailingNumberSequence,
   unitSystemOf,
   type ProposedSplit,
   type SpoolCutRule,
+  type SpoolInstallSequenceInput,
   type SpoolProposal,
   type SpoolTakeoff,
   type SpoolTakeoutEntry,
   type SpoolTakeoutTable,
 } from "@permitzip/bim-kernel";
+import type { InstallSequenceInput } from "@permitzip/bim-kernel/calc-sheets";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
@@ -45,6 +49,7 @@ export type {
   ProposedSpool,
   SpoolCutRule,
   SpoolFitting,
+  SpoolInstallSequenceInput,
   SpoolJoint,
   SpoolPiece,
   SpoolProblem,
@@ -138,7 +143,16 @@ export interface SpoolSheetsSpec {
    * cut-length 3D dimensions (locking the 3D view). Absent: true when `isometric` is true.
    */
   readonly annotateIsometric?: boolean;
+  /**
+   * Reuse install-sheet staged graphics (#2288) on each spool isometric: earlier spools in `spools` stay visible
+   * and greyed (`halftoneElementIds`) when inside the crop box, and the current spool's pipe and fittings are
+   * hatched (`hatchedElementIds`) for black-and-white print clarity. Absent: false (each spool isolated alone).
+   */
+  readonly stagedContext?: boolean;
 }
+
+/** Input for `documents.spoolInstallSequence`: build an `#2288` install sequence from ordered prefab spools. */
+export type SpoolInstallSequenceSpec = SpoolInstallSequenceInput;
 
 export interface SpoolSheets {
   /** Sheet id by spool number. */
@@ -152,7 +166,8 @@ const PROPOSE_OPTIONS = knownOptionKeys<ProposeSpoolsOptions>({ maxLength: true,
 const MAKE_OPTIONS = knownOptionKeys<MakeSpoolsOptions>({ splits: true });
 const SPLIT_OPTIONS = knownOptionKeys<SplitRunOptions>({ idPrefix: true });
 const TAKEOFF_OPTIONS = knownOptionKeys<SpoolTakeoffOptions>({ cutRule: true, takeoutTable: true });
-const SHEETS_OPTIONS = knownOptionKeys<SpoolSheetsSpec>({ spools: true, firstSheet: true, scheduleSheet: true, cutRule: true, takeoutTable: true, textSize: true, isometric: true, annotateIsometric: true });
+const SHEETS_OPTIONS = knownOptionKeys<SpoolSheetsSpec>({ spools: true, firstSheet: true, scheduleSheet: true, cutRule: true, takeoutTable: true, textSize: true, isometric: true, annotateIsometric: true, stagedContext: true });
+const SPOOL_SEQ_OPTIONS = knownOptionKeys<SpoolInstallSequenceSpec>({ assembly: true, spools: true, checkpoints: true, on: true });
 const TABLE_OPTIONS = knownOptionKeys<SpoolTakeoutTableInput>({ name: true, weldGap: true, entries: true });
 const ENTRY_OPTIONS = knownOptionKeys<SpoolTakeoutEntryInput>({ family: true, fittingType: true, nominal: true, branchNominal: true, takeout: true, runHalf: true, branchTakeout: true, portTakeouts: true });
 /** The title block `create_sheet` gives a sheet when none is named. */
@@ -402,9 +417,10 @@ export function spoolSheets(ctx: ScriptContext, spec: SpoolSheetsSpec): SpoolShe
   if (typeof spec.firstSheet !== "string") throw new ScriptRunError(`${helper}: firstSheet is a sheet number, such as "M-601".`);
   const cutRule = cutRuleOf(helper, spec.cutRule) ?? "takeout";
   const takeoutTable = toKernelTakeoutTable(helper, spec.takeoutTable);
-  const { isometric = true, annotateIsometric = true } = spec;
+  const { isometric = true, annotateIsometric = true, stagedContext = false } = spec;
   if (typeof isometric !== "boolean") throw new ScriptRunError(`${helper}: isometric is true or false.`);
   if (typeof annotateIsometric !== "boolean") throw new ScriptRunError(`${helper}: annotateIsometric is true or false.`);
+  if (typeof stagedContext !== "boolean") throw new ScriptRunError(`${helper}: stagedContext is true or false.`);
   for (const n of numbers) {
     const why = spoolNumberProblem(n);
     if (why) throw new ScriptRunError(`${helper}: ${why}`);
@@ -432,7 +448,22 @@ export function spoolSheets(ctx: ScriptContext, spec: SpoolSheetsSpec): SpoolShe
   const viewIds = numbers.map((n) => (isometric ? ctx.id(`spool-iso-${n.toLowerCase()}`) : ""));
   const isoPlans = isometric && numbers.length > 0
     ? onCompleteWorking(ctx, helper, (model) => {
-      const pics = spoolIsoPictures(model, numbers.map((spool, i) => ({ spool, sheetNumber: nextSheet(i) })), cell);
+      const priorIds: string[] = [];
+      const requests = numbers.map((spool, i) => {
+        const earlierMemberIds = stagedContext ? [...priorIds] : undefined;
+        if (stagedContext) {
+          const m = spoolMembers(model.elements, spool);
+          for (const s of m.segments) priorIds.push(s.id);
+          for (const f of m.fittings) priorIds.push(f.id);
+        }
+        return {
+          spool,
+          sheetNumber: nextSheet(i),
+          ...(earlierMemberIds && earlierMemberIds.length > 0 ? { earlierMemberIds } : {}),
+          ...(stagedContext ? { hatchSpool: true } : {}),
+        };
+      });
+      const pics = spoolIsoPictures(model, requests, cell);
       return pics.map((picture, i) => {
         const n = numbers[i] ?? "";
         const viewId = viewIds[i] ?? "";
@@ -463,20 +494,28 @@ export function spoolSheets(ctx: ScriptContext, spec: SpoolSheetsSpec): SpoolShe
     const viewId = viewIds[i];
     if (plan && viewId) {
       const { picture, annotations } = plan;
-      ctx.edit({ type: "create_3d_view", viewId, name: picture.name, cropBox: picture.cropBox, lookFrom: "south_west", projection: "orthographic", showCropBox: false });
-      ctx.edit({
-        type: "set_view_properties", viewId,
-        props: {
-          detailLevel: "fine", scale: picture.scale,
-          ...(annotations ? { locked: true } : {}),
-          ...(picture.phaseId !== undefined ? { phaseId: picture.phaseId } : {}),
-          ...(picture.hiddenElementIds.length > 0 ? { hiddenElementIds: [...picture.hiddenElementIds] } : {}),
-        },
+      const viewCmds = stagedIsoViewCommands({
+        viewId,
+        viewportId: ctx.id(`vp-spool-iso-${n.toLowerCase()}`),
+        sheetId,
+        name: picture.name,
+        cropBox: picture.cropBox,
+        scale: picture.scale,
+        center: picture.center,
+        ...(annotations ? { locked: true } : {}),
+        ...(picture.phaseId !== undefined ? { phaseId: picture.phaseId } : {}),
+        ...(picture.hiddenElementIds.length > 0 ? { hiddenElementIds: picture.hiddenElementIds } : {}),
+        ...(picture.halftoneElementIds && picture.halftoneElementIds.length > 0 ? { halftoneElementIds: picture.halftoneElementIds } : {}),
+        ...(picture.hatchedElementIds && picture.hatchedElementIds.length > 0 ? { hatchedElementIds: picture.hatchedElementIds } : {}),
       });
+      // Emit create_3d_view + set_view_properties, then optional annotations, then place_viewport.
+      const [createViewCmd, setPropsCmd, placeViewportCmd] = viewCmds;
+      if (createViewCmd) ctx.edit(createViewCmd);
+      if (setPropsCmd) ctx.edit(setPropsCmd);
       if (annotations) {
         for (const cmd of annotations.commands) ctx.edit(cmd);
       }
-      ctx.edit({ type: "place_viewport", viewportId: ctx.id(`vp-spool-iso-${n.toLowerCase()}`), sheetId, viewId, center: picture.center, scale: picture.scale });
+      if (placeViewportCmd) ctx.edit(placeViewportCmd);
       isometricViews[n] = viewId;
     }
   });
@@ -493,4 +532,36 @@ export function spoolSheets(ctx: ScriptContext, spec: SpoolSheetsSpec): SpoolShe
     });
   }
   return { sheets, scheduleSheetId, isometricViews };
+}
+
+/**
+ * `documents.spoolInstallSequence`: build an `#2288` install sequence from an
+ * ordered list of prefabricated spools (#2293) — one step per spool with its
+ * pipe segments, fittings, joint summary note, and optional inspection
+ * checkpoints (#2286) — ready to pass to `documents.installSequence` or
+ * `documents.installSheet`. Writes nothing.
+ */
+export function spoolInstallSequenceRead(ctx: ScriptContext, spec: SpoolInstallSequenceSpec): InstallSequenceInput {
+  const helper = "documents.spoolInstallSequence";
+  if (spec === null || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new ScriptRunError(`${helper}(ctx, { assembly, spools }) takes the assembly name and ordered spool numbers.`);
+  }
+  assertKnownOptions(spec, SPOOL_SEQ_OPTIONS, helper);
+  requireRuns(ctx, helper);
+  if (typeof spec.assembly !== "string" || spec.assembly.trim() === "") {
+    throw new ScriptRunError(`${helper}: name the assembly (assembly).`);
+  }
+  const spools = idList(helper, "spools", spec.spools);
+  for (const n of spools) {
+    const why = spoolNumberProblem(n);
+    if (why) throw new ScriptRunError(`${helper}: ${why}`);
+  }
+  return onWorking(ctx, helper, (model) => {
+    try {
+      return kernelSpoolInstallSequence(model, { ...spec, spools });
+    } catch (e) {
+      if (e instanceof RangeError) throw new ScriptRunError(`${helper}: ${e.message}.`);
+      throw e;
+    }
+  });
 }

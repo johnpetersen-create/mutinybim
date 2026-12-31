@@ -103,6 +103,7 @@ export {
   csvRunsAsFormula,
   scheduleCsvDefinitionOf,
   scheduleCsvFillMap,
+  scheduleCsvHash,
   scheduleCsvViewOf,
   ScheduleCsvExportError,
   SCHEDULE_CSV_EXPORT_MAX_ROWS,

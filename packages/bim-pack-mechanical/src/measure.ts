@@ -1,9 +1,10 @@
-import { segmentAxisLengthMm, sizeLabel, type MeasureRuleDef, type RunSize } from "@permitzip/bim-kernel";
+import { fittingMeasureRule, segmentAxisLengthMm, sizeLabel, type MeasureRuleDef, type RunSize } from "@permitzip/bim-kernel";
 
 /**
- * The Mechanical add-on's measure rule (`MEASURE_RULE_POINT`): duct length
- * and sheet-metal surface by size. Surface is the size's perimeter times its
- * centreline length (the sheet-metal size; a liner or wrap is not counted).
+ * The Mechanical add-on's measure rules (`MEASURE_RULE_POINT`): duct length
+ * and sheet-metal surface by size, and duct fittings by size and type.
+ * Surface is the size's perimeter times its centreline length (the
+ * sheet-metal size; a liner or wrap is not counted).
  */
 
 const MM_PER_M = 1000;
@@ -45,3 +46,5 @@ export const MECHANICAL_MEASURE_RULE: MeasureRuleDef = {
     return out;
   },
 };
+
+export const DUCT_FITTING_MEASURE_RULE: MeasureRuleDef = fittingMeasureRule({ id: "mechanical.duct_fitting", label: "Duct fittings", domain: "duct" });

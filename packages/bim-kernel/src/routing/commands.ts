@@ -40,7 +40,7 @@ import { RISER_DEFAULT_WIDTH_AXIS, elbowTakeoffMm, hostedBranchFitTarget, portWi
 import { domainHasFamilies, fittingFamilies, fittingFamily, resolveFitting, slotFor, systemDefault, type FittingFamily } from "./fittings/library";
 import { hasSides, onItsSide, planDuctFrames } from "./orientation";
 import { RunPropagator, settleTransitionShifts, settledShiftWords } from "./propagate";
-import { branchFitMessage, branchFitsTrunk, systemRules, connectorDomainOf, domainWord, fittingLabel, profileSizeIssue, sameSize, sizeFitsDomain, sizeLabel, transitionReason } from "./rules";
+import { branchFitMessage, branchFitsTrunk, partConnectorAcceptsSystem, systemRules, connectorDomainOf, domainWord, fittingLabel, profileSizeIssue, sameSize, sizeFitsDomain, sizeLabel, transitionReason } from "./rules";
 import { PIPE_TURN_TOLERANCE_DEG, partLabelOf, routingIssues, runLabel, type RunIssue } from "./validate";
 import { pitchNodes } from "./pipe/commands";
 import { gradeRule, inPerFtLabel, isGravity, MAX_PITCH_IN_PER_FT } from "./pipe/design";
@@ -297,7 +297,14 @@ class RouteBuilder {
     const size = this.cmd.size;
     switch (ep.kind) {
       case "part": {
-        const part = requireKind(this.reader.get(asElementId(ep.partId)), "part");
+        const target = this.reader.get(asElementId(ep.partId));
+        if (target.kind === "run_fitting") {
+          return this.anchor({ kind: "run_end", elementId: ep.partId, port: ep.connectorId }, level, system, which, towards);
+        }
+        if (target.kind === "run_segment") {
+          refuse("wrong_kind", `${ep.partId} is a straight run piece, not a part or fitting; use routes.atRunEnd("${ep.partId}", "${ep.connectorId}") to route from a run end`, [target.id]);
+        }
+        const part = requireKind(target, "part");
         const name = partLabelOf(this.working, part);
         const type = requireKind(this.reader.get(part.typeId), "part_type");
         const w = this.inFrame(partConnector(part, type, ep.connectorId), part.levelId, level);
@@ -306,7 +313,7 @@ class RouteBuilder {
         const cname = `${name}'s ${conn.label.toLowerCase()}`;
         if (part.links?.[ep.connectorId]) refuse("already_exists", `${cname} is already connected`, [part.id]);
         if (conn.domain !== connectorDomainOf(this.cmd.domain)) refuse("profile_incompatible", `${cname} takes ${conn.domain}, not ${domainWord(this.cmd.domain)}`, [part.id]);
-        if (conn.systemKind !== system.systemKind) {
+        if (!partConnectorAcceptsSystem(this.working, part, conn, system)) {
           refuse("profile_incompatible", `${cname} is ${systemRules(conn.systemKind).label.toLowerCase()}; this run is ${system.name}`, [part.id]);
         }
         const fit = connectorRunFit(conn, size);

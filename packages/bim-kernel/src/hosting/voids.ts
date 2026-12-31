@@ -4,7 +4,8 @@ import { areaConvexPieces, clipConvexHalfPlane } from "../placement/area-pieces"
 import { joinPlanPieces } from "../placement/join-pieces";
 import { joinsChangeNothing, lineJoinsOf, type LineJoins } from "../joins/solve";
 import type { PhaseStanding } from "../organization/standing";
-import { wallBaseAtMm, wallBodyProfile, wallPointTopAtOffsetMm, wallProfileHasCrossSlope } from "../placement/wall-span";
+import { wallBaseAtMm, wallBodyProfile, wallProfileStretch, wallPointTopAtOffsetMm, wallPointTopMm, wallProfileHasCrossSlope } from "../placement/wall-span";
+import { lengthText, type UnitSystem } from "../display-units";
 import { profileAreaMm2 } from "../placement/geometric-math";
 import { geometryAt } from "../math/geometry-index";
 import { hostedIds } from "../qto/hosted";
@@ -28,6 +29,29 @@ type Elements = Readonly<Record<string, BimElement>>;
 export function openingBottomOffsetMm(opening: Opening, elements: Elements): number {
   const host = elements[opening.hostId];
   return (host ? wallBaseAtMm(host, opening.offset) : 0) + openingSillMm(opening, elements);
+}
+
+/**
+ * The sill to store for an opening whose bottom should stand `aboveLevelMm` above its wall's level. A stored sill is
+ * measured from the wall's base at the opening's centre, so on a wall that starts below its level the two differ.
+ * Says why instead when the opening would reach outside the wall there, at its own sloped or stepped base and top.
+ */
+export function sillFromLevel(wall: Wall, opening: { readonly what: string; readonly offsetMm: number; readonly widthMm: number; readonly heightMm: number; readonly pastTop?: boolean }, aboveLevelMm: number, units: UnitSystem): { readonly sillMm: number } | { readonly problem: string } {
+  const { what, offsetMm, widthMm, heightMm, pastTop } = opening;
+  const stretch = wallProfileStretch(wall, offsetMm - widthMm / 2, offsetMm + widthMm / 2, wall.height);
+  const len = (mm: number) => lengthText(mm, units);
+  const fromLevel = (mm: number) => (Math.abs(mm) < 0.5 ? "at its level" : `${len(Math.abs(mm))} ${mm < 0 ? "below" : "above"} its level`);
+  const base = Math.max(...stretch.map((p) => p.baseMm));
+  if (base > aboveLevelMm + 0.5) {
+    return { problem: `The ${what}'s sill would be ${fromLevel(aboveLevelMm)}, but wall ${wall.id} starts ${fromLevel(base)} there. Raise the sill to at least that, or lower the wall's base` };
+  }
+  // A full-depth opening has to fit under both faces of a cross-sloped wall.
+  const top = Math.min(...stretch.map((p) => wallPointTopMm(p, "min")));
+  const head = aboveLevelMm + heightMm;
+  if (!pastTop && head > top + 0.5) {
+    return { problem: `The ${what}'s head would be ${fromLevel(head)}, but wall ${wall.id} stops ${fromLevel(top)} there. Lower the sill, make the ${what} shorter or raise the wall` };
+  }
+  return { sillMm: Math.max(0, Math.round((aboveLevelMm - wallBaseAtMm(wall, offsetMm)) * 1000) / 1000) };
 }
 
 /** Plans cut through hosts at this height above their base: a void that spans it is a gap in plan. */

@@ -5,6 +5,7 @@ import { clockTime, useEndsSoon } from '../walk/link-end'
 
 /** The owner's link that lets people without an account into this walk and its meeting. */
 export interface GuestInvite {
+  readonly bookingUrl?: string | undefined
   /** Null: none is on. */
   readonly link: EditorGuestLink | null
   readonly busy: boolean
@@ -137,7 +138,7 @@ export function useGuestLink(port: EditorGuestLinkPort | undefined, branch: stri
     })
   }, [port, branch, show, work])
 
-  return useMemo(() => (port ? { link, busy, copied, byHand, copy, endsSoon, keep, end, refresh } : null), [port, link, busy, copied, byHand, copy, endsSoon, keep, end, refresh])
+  return useMemo(() => (port ? { bookingUrl: port.bookingUrl?.(branch), link, busy, copied, byHand, copy, endsSoon, keep, end, refresh } : null), [branch, port, link, busy, copied, byHand, copy, endsSoon, keep, end, refresh])
 }
 
 /** Safari only lets a page write to the clipboard inside the click, before the address is known. */

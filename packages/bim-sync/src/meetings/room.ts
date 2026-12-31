@@ -121,6 +121,13 @@ export class MeetingRoom {
       return this.change(live, me, { muted: act.muted, talking: act.talking && !act.muted });
     }
     if (live.host !== id) return this.refuse(id, act, HOST_ONLY);
+    if (act.kind === "estimate") {
+      // The host deliberately shares with the people here now. A late arrival
+      // needs a new share. No replay, room history, model write or public link.
+      if (actor.guest) return this.refuse(id, act, HOST_ONLY);
+      for (const to of live.people.keys()) this.tell(to, {kind:"estimate", estimate:act.estimate});
+      return;
+    }
     if (act.kind === "gather") {
       for (const to of live.people.keys()) if (to !== id) this.tell(to, { kind: "gather", to: id });
       return;

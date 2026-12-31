@@ -151,11 +151,12 @@ The owner can also review and manage access.
 - **Invitations.** The ones still waiting for an answer. **Cancel** stops one,
   and its link no longer works.
 - **Who can open this model.** Owners can see personal shares, the invitations
-  behind them and each organization grant by role and date. This card also
-  shows how many stored files people with access can download. It leaves out
-  organization names and members. Past invitations shows the latest answer
-  for up to 20 addresses you invited. The app keeps no history of removed
-  shares or role changes.
+  behind them and each organization grant by role and date, and can remove a
+  personal share directly from the card. Team grants remain read-only here and
+  are managed on **Organizations**; organization names and members are left
+  out. This card also shows how many stored files people with access can
+  download, up to 20 recent personal share grants, role changes and removals
+  newest first, and the latest answer for up to 20 addresses you invited.
 
 Nothing is shared until they accept. If the server sends email, it emails them
 the invitation. If not, the page shows a link once, for you to send them. They

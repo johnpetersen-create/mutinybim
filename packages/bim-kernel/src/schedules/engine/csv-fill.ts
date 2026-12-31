@@ -1,9 +1,9 @@
-import { utf8Bytes } from "@permitzip/bim-authorship";
+import { utf8Bytes, type ContentDigest } from "@permitzip/bim-authorship";
 import { findUnit, fromSI, isBareMeasure, parseMeasure, UnitError, type Kind } from "@permitzip/bim-units";
 import type { Command } from "../../commands";
 import { isReadonlyArray } from "../../is-readonly-array";
 import { cellAt } from "./column-values";
-import { csvNumber, csvRunsAsFormula } from "./csv-cell";
+import { csvNumber, csvRunsAsFormula, scheduleCsvHashOfBytes, verifyExpectedCsvHash } from "./csv-cell";
 import type { CellValue, RowSetColumn } from "./types";
 import type { ScheduleSession } from "./session";
 
@@ -130,6 +130,8 @@ export interface ScheduleCsvColumnMap {
 export interface ScheduleCsvFillSpec {
   /** The CSV text: the first line is headings. */
   readonly csv: string;
+  /** Optional content digest (`sha384:<96 hex>` or `sha512:<128 hex>`, e.g. `csvHash` from a dry run or CSV export). Refuses the CSV if its exact UTF-8 bytes differ. */
+  readonly expectedCsvHash?: string;
   /** The CSV heading that holds each line's key, and the schedule column it must equal exactly. */
   readonly match: { readonly csv: string; readonly column: string };
   /** CSV heading → schedule column. Headings not named here are ignored. */
@@ -169,6 +171,8 @@ export interface ScheduleCsvLine {
 
 export interface ScheduleCsvReceipt {
   readonly basis: "supplied";
+  /** Exact UTF-8 content digest (`sha384:<96 lowercase hex>`) of the CSV text. Pass as `expectedCsvHash` to pin this reviewed copy. */
+  readonly csvHash: ContentDigest;
   readonly mapping: {
     readonly match: { readonly csv: string; readonly column: string };
     readonly columns: readonly ScheduleCsvColumnMap[];
@@ -247,6 +251,15 @@ function evaluateScheduleCsv(session: ScheduleSession, spec: ScheduleCsvFillSpec
   if (!isReadonlyArray(spec.columns) || spec.columns.length === 0) fail("Map at least one CSV heading to a schedule column (columns).");
   if (spec.columns.length > SCHEDULE_CSV_MAX_COLUMNS) fail(`Map at most ${SCHEDULE_CSV_MAX_COLUMNS} columns.`);
   if (!isReadonlyArray(spec.apply) || spec.apply.length > SCHEDULE_CSV_MAX_LINES || spec.apply.some((n) => !Number.isInteger(n))) fail("List the lines to write by their line number in the file (apply: [2, 3]). The heading is line 1.");
+  if (typeof spec.csv !== "string") fail("Give the CSV as text.");
+  if (spec.csv.length > SCHEDULE_CSV_MAX_BYTES) fail(`The CSV is larger than ${SCHEDULE_CSV_MAX_BYTES / 1024} KB. Split it and fill the schedule in parts.`);
+  const csvBytes = utf8Bytes(spec.csv);
+  if (csvBytes.length > SCHEDULE_CSV_MAX_BYTES) fail(`The CSV is larger than ${SCHEDULE_CSV_MAX_BYTES / 1024} KB. Split it and fill the schedule in parts.`);
+  const csvHash = scheduleCsvHashOfBytes(csvBytes);
+  if (spec.expectedCsvHash !== undefined) {
+    const hashError = verifyExpectedCsvHash(csvBytes, csvHash, spec.expectedCsvHash);
+    if (hashError) fail(hashError);
+  }
   const parsed = parseScheduleCsv(spec.csv);
   const [head, ...data] = parsed;
   const headings = (head ?? fail("The CSV is empty. Its first line should be its headings.")).fields.map((h) => h.trim());
@@ -376,6 +389,7 @@ function evaluateScheduleCsv(session: ScheduleSession, spec: ScheduleCsvFillSpec
   return {
     receipt: {
       basis: "supplied",
+      csvHash,
       mapping: {
         match: { csv: spec.match.csv, column: keyColumn.id },
         columns: maps.map(({ map, column }) => ({ csv: map.csv, column: column.id, ...(map.unit !== undefined ? { unit: map.unit } : {}), ...(map.unitFrom !== undefined ? { unitFrom: map.unitFrom } : {}) })),
@@ -406,6 +420,8 @@ export interface ScheduleCsvCheckLine extends Omit<ScheduleCsvLine, "status"> {
 
 export interface ScheduleCsvCheck {
   readonly basis: "supplied";
+  /** Exact UTF-8 content digest (`sha384:<96 lowercase hex>`) of the CSV text. Pass as `expectedCsvHash` when applying this reviewed copy. */
+  readonly csvHash: ContentDigest;
   readonly mapping: Omit<ScheduleCsvReceipt["mapping"], "selectedLines">;
   readonly counts: Readonly<Record<ScheduleCsvCheckStatus, number>>;
   /** Every data line, in file order. */
@@ -430,5 +446,5 @@ export function checkScheduleCsv(session: ScheduleSession, spec: ScheduleCsvChec
   });
   const mapping = { match: staged.receipt.mapping.match, columns: staged.receipt.mapping.columns };
   const counts = Object.fromEntries(SCHEDULE_CSV_CHECK_STATUSES.map((s) => [s, lines.filter((l) => l.status === s).length])) as Record<ScheduleCsvCheckStatus, number>;
-  return { basis: "supplied", mapping, counts, lines, ready: lines.filter((l) => l.status === "ready").map((l) => l.line) };
+  return { basis: "supplied", csvHash: staged.receipt.csvHash, mapping, counts, lines, ready: lines.filter((l) => l.status === "ready").map((l) => l.line) };
 }

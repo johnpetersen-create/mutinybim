@@ -186,8 +186,9 @@ export type PumpedEndpointRef =
 export function isPumpedEndpoint(elements: Elements, ep: PumpedEndpointRef): boolean {
   switch (ep.kind) {
     case "part": {
-      const part = elements[ep.partId];
-      return part?.kind === "part" && isPumpedDischargeConnector(elements, part, ep.connectorId);
+      const el = elements[ep.partId];
+      if (el?.kind === "run_fitting") return isPumpedRunElement(elements, el);
+      return el?.kind === "part" && isPumpedDischargeConnector(elements, el, ep.connectorId);
     }
     case "run_end": {
       const el = elements[ep.elementId];
