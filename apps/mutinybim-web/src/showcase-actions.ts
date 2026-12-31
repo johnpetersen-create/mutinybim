@@ -87,11 +87,11 @@ export function showcaseActions({ bookings, origin, db, models, revisionOf, file
 
   const previewUrl = (model: string, file: string) => origin + "/models/" + model + "/cover-preview/" + file;
   const unavailable = () => new ReleaseRefusal(404, "This cover is unavailable.");
-  async function lookupCover(user: UserRow, model: string, target: Target) {
+  async function lookupCover(user: UserRow, model: string, target: Target, stale?: ReleaseRefusal) {
     const item = target.id === target.link
       ? (await releases.companyCovers(user.id, model)).find(r => r.link === target.link)
       : await releases.resolve(target.id, user.id);
-    if (!item || item.model !== model) throw unavailable();
+    if (!item || item.model !== model) throw stale ?? unavailable();
     if (target.link !== item.link || target.coverVersion !== (item.coverVersion ?? "original")) {
       throw new ReleaseRefusal(409, "The cover, snapshot or access changed. Reload releases and check again.");
     }
@@ -132,8 +132,7 @@ export function showcaseActions({ bookings, origin, db, models, revisionOf, file
   async function cover(user: UserRow, model: string, request: Cover | Upload, apply: boolean, recheck: () => Promise<void>, grantId?: string) {
     const delegated = request.id === request.link;
     if (delegated && request.source === "render") throw unavailable();
-    const lookup = () => lookupCover(user, model, request);
-    const item = await lookup();
+    const item = await lookupCover(user, model, request);
     const summary = (record: Release) => delegated ? { delegated: true, ...publicCover(record) } : describe(record);
     const stale = new ReleaseRefusal(409, "The cover, snapshot or access changed. Reload releases and check again.");
     if (item.link && request.consent !== true) throw stale;
@@ -149,8 +148,10 @@ export function showcaseActions({ bookings, origin, db, models, revisionOf, file
     if (request.source === "render" && (!file || !await eligibleRender(fileStore, file, item.model, item.revision))) throw stale;
     const confirm = async () => {
       await recheck();
-      const current = await lookup();
-      if (!current || current.id !== item.id || current.link !== item.link || current.details !== item.details) throw stale;
+      // Only the second lookup in this request has a known prior target.
+      // Keep new requests indistinguishable from an unavailable cover.
+      const current = await lookupCover(user, model, request, stale);
+      if (current.id !== item.id || current.link !== item.link || current.details !== item.details) throw stale;
     };
     if (!apply) {
       await confirm();

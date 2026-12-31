@@ -1,6 +1,6 @@
 import { parseConductorSize } from "@permitzip/bim-calc";
 import { catalogKey, type BimElement, type Command } from "@permitzip/bim-kernel";
-import { feederTypeOf, feederTypeSchema, racewayText, type FeederRaceway, type FeederTypeEntry } from "../catalog/feeder-types";
+import { feederSizeToken, feederTypeOf, feederTypeSchema, racewayText, type FeederRaceway, type FeederTypeEntry } from "../catalog/feeder-types";
 import { scheduleConductorText } from "./electrical-resolver";
 import { feederTypeByMark } from "./feeder-types";
 
@@ -115,7 +115,7 @@ export function feederCellEdit(elements: Readonly<Record<string, BimElement>>, m
         return save({ conductors: { ...c, sets } });
       } };
     case "ground":
-      return { rawValue: c.groundSize ? `#${c.groundSize}` : "", command(draft) {
+      return { rawValue: c.groundSize ? `#${feederSizeToken(c.groundSize)}` : "", command(draft) {
         const conductors = { ...c };
         if (draft.trim()) {
           const size = parseConductorSize(draft);

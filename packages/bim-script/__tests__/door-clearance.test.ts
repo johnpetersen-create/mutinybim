@@ -10,7 +10,7 @@ import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { DEFAULT_SETTINGS, asRevision, type BimElement, type LinkedSurfaceSource, type ModelState } from "@permitzip/bim-kernel";
 import type { Finding } from "@permitzip/bim-lint";
 import { SERVER_FEATURES } from "@permitzip/bim-sync";
-import { building, checks, defineScript, equipment, modelSliceSchema, routes, runScript, searchReference, sliceModel, units, type CheckRuleInfo } from "../src";
+import { building, checks, defineScript, equipment, modelSliceSchema, parts, routes, runScript, searchReference, sliceModel, units, type CheckRuleInfo } from "../src";
 
 const RULE = "architecture.door_clearance";
 const EXT = "architecture.exterior_door_landing";
@@ -327,6 +327,56 @@ describe("door clearance: MEP and components in a door's swing or landing", () =
     });
     const slice = modelSliceSchema.parse(sliceModel(baseModel(), READS, [], SERVER_FEATURES));
     const output = await runScript(script, { slice, values: {}, scriptHash: "rolling-approach" });
+    if (output.kind !== "edits") throw new Error(JSON.stringify(output));
+  });
+
+  it("screens unhosted equipment and a floor rack past the landing, without extending the code error", async () => {
+    const script = defineScript({
+      kind: "layout", reads: READS, parameters: {},
+      run(ctx) {
+        const level = "L1";
+        const at = (x: number, y: number) => ({ x: units.in(x), y: units.in(y) });
+        const wall = building.wall(ctx, { level, from: at(0, 0), to: at(420, 0), thickness: units.in(6), height: units.ft(14) });
+        const entry = building.door(ctx, { wall, along: units.in(84), width: units.in(36), height: units.in(84), external: true });
+        const dock = building.door(ctx, { wall, along: units.in(264), width: units.ft(9), height: units.ft(10), external: true, operation: "ROLLINGUP" });
+        const panel = (id: string, x: number, y: number, z = 18) => equipment.place(ctx, {
+          id, level, type: "builtin:panelboard-225-mcb@3", at: at(x, y), height: units.in(z),
+        }).id;
+        const front = panel("panel", 84, -57);
+        const beside = panel("beside", 138, -57);
+        const above = panel("high", 84, 57, 90);
+        const distant = panel("far", 84, 80);
+        const close = panel("close", 84, 33);
+        const rack = parts.part("Steel support", { type: "Two posts and a crossbar", category: "generic", hosting: "floor" });
+        for (const x of [-60, 60]) rack.box({ length: units.in(3), width: units.in(3), height: units.ft(7) }, { x: units.in(x) });
+        rack.box({ length: units.in(120), width: units.in(2), height: units.in(2) }, { base: units.in(45) });
+        const frame = equipment.place(ctx, { id: "frame", level, type: "test.door-rack", at: at(264, 58), definition: rack.build() }).id;
+        for (const found of [checks.clashes(ctx, { scope: "touched" }), checks.doorClearance(ctx)]) {
+          const doors = found.filter((f) => f.rule === RULE || f.rule === EXT);
+          for (const [id, door] of [[front, entry], [frame, dock]] as const) {
+            expect(on(doors, id)).toEqual([expect.objectContaining({
+              rule: RULE, severity: "warning", elementIds: [door, id], message: expect.stringMatching(/60 in.*approach/),
+            })]);
+          }
+          expect(on(doors, close)).toEqual([expect.objectContaining({ rule: EXT, severity: "error" })]);
+          for (const id of [beside, above, distant]) expect(on(doors, id)).toEqual([]);
+        }
+        const limited = checks.doorClearance(ctx, { landingDepth: units.in(44) });
+        expect(on(limited, front)).toEqual([]);
+        expect(on(limited, frame)).toEqual([]);
+        expect(on(checks.doorClearance(ctx, { landingDepth: units.in(66) }), front)[0]?.rule).toBe(EXT);
+
+        // The rack stays put when its support is specified, including on a linked floor.
+        const slab = building.floor(ctx, { level, points: [at(190, 50), at(340, 50), at(340, 80), at(190, 80)], thickness: units.in(6) });
+        const expected = on(checks.doorClearance(ctx), frame);
+        ctx.edit({ type: "set_part_host", ids: [frame], host: { kind: "slab", elementId: slab } });
+        expect(on(checks.doorClearance(ctx), frame)).toEqual(expected);
+        ctx.edit({ type: "set_part_host", ids: [frame], host: { kind: "linked", referenceId: "ref", surface: "slab", name: "Floor", topMm: 0 } });
+        expect(on(checks.doorClearance(ctx), frame)).toEqual(expected);
+      },
+    });
+    const slice = modelSliceSchema.parse(sliceModel(baseModel(), READS, [], SERVER_FEATURES));
+    const output = await runScript(script, { slice, values: {}, scriptHash: "equipment-approach" });
     if (output.kind !== "edits") throw new Error(JSON.stringify(output));
   });
 
