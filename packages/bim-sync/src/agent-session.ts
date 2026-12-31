@@ -244,6 +244,11 @@ export class AgentSession {
     return this.client.confirmedRevision();
   }
 
+  /** Whether this session may edit the connected copy (undefined when the server didn't report per-copy write access). */
+  canWrite(): boolean | undefined {
+    return this.client.canWrite();
+  }
+
   /** The branch this session is on (null: Main). Approve cards and tool answers name it. */
   branch(): BranchRef | null {
     return this.client.branch();
@@ -258,6 +263,11 @@ export class AgentSession {
   /** #1339: the server merges branches into branches and forks named branches. */
   mergeIntoAvailable(): boolean {
     return this.client.mergeIntoAvailable();
+  }
+
+  /** #2793: the server serves cross-branch coordination (`branches:coordination`). */
+  coordinationAvailable(): boolean {
+    return this.client.coordinationAvailable();
   }
 
   /** #1488: the server previews and starts reviewed reversal branches for Main merges. */

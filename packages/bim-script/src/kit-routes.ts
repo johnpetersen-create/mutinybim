@@ -3,7 +3,15 @@ import { setSystemProduct } from "./kit-bill-of-materials";
 import { branchOptions, type BranchOptions, type BranchOptionsSpec } from "./kit-branch-options";
 export type { BranchOption, BranchOptions, BranchOptionsSpec } from "./kit-branch-options";
 export type { PathTrace, PathPiece } from "./kit-trace-path";
-export type { AnchorFlag, AnchorPoint, AnchorPointSet, UnhostedAnchor } from "@permitzip/bim-kernel";
+export type {
+  AnchorFlag,
+  RunSpacingFinding,
+  RunSpacingFindingKind,
+  RunSupportGap,
+  RunSupportSpacing,
+  RunSupportStation,
+  UnhostedAnchor,
+} from "@permitzip/bim-kernel";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import { refuseExtraUnit } from "./length-option";
 import {
@@ -26,6 +34,7 @@ import {
   sub3,
   supportAnchorPoints,
   unitSystemOf,
+  reviewRouteBasis,
   reviewRouteSelection,
   previewRunDelete,
   runEndIsOpen,
@@ -39,7 +48,8 @@ import {
   collectBranch,
   anchorPointsFieldPath,
   ANCHOR_POINTS_HINTS_KEY,
-  type AnchorPointSet,
+  type AnchorPoint as KernelAnchorPoint,
+  type AnchorPointSet as KernelAnchorPointSet,
   type BranchCollection,
   type Command,
   type HeightChangeSet,
@@ -55,11 +65,13 @@ import {
   type RunDeletePreview,
   type RunDomain,
   type RunSize,
+  type RouteBasisInput,
+  type RouteBasisReview,
   type RouteReviewInput,
   type SystemLinePattern,
   type SystemLineWeight,
 } from "@permitzip/bim-kernel";
-import { measureIn, type Measure } from "@permitzip/bim-units";
+import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { levelOf } from "./levels";
 import { placeHanger as placeHangerImpl, setRodLength as setRodLengthImpl, type PlacedHanger, type PlaceHangerSpec, type SetRodLengthSpec } from "./kit-run-parts";
@@ -68,8 +80,8 @@ import { runReachability, type ReachableFromOptions, type RunReachability } from
 import { reviewRouteProposals, useRouteProposal, type RouteProposalResult, type RouteProposalReview, type RouteReviewSpec } from "./kit-route-proposals";
 import { suggestConduitRoutes, type ConduitRouteSuggestions, type ConduitRouteSuggestionSpec } from "./kit-conduit-routes";
 import { compareRoutePreview, type RouteCompareSpec, type RouteComparison } from "./kit-route-compare";
-import { onCompleteWorking, onUneditedInput, onWorking, sliceOf } from "./working";
-import { ScriptReadError } from "./slice";
+import { onCompleteWorking, onUneditedInput, onWorking, onWorkingIfAny, sliceOf } from "./working";
+import { ScriptReadError, sliceHoldsAll } from "./slice";
 import { slopeCommand, slopeOrder } from "./slope-steps";
 import { partTypeRef } from "./part-type-ref";
 import { resolveSheetElement } from "./sheet-reference";
@@ -161,7 +173,15 @@ export interface RouteSpec {
    * Refused on water, gas, duct and conduit, which run as drawn, and on a pumped run.
    */
   readonly slope?: Slope;
-  /** Gravity pipe: which way it falls. Absent: into the trunk for a branch, else from the first point to the last. A vent or a site drain needs `slope` with it. */
+  /**
+   * Gravity pipe: which way it falls. Absent: into the trunk for a branch (`against_points`), else from the first point to the last (`with_points`). A vent or a site drain needs `slope` with it.
+   *
+   * Which end `height` sets on a sloped run:
+   * - `routes.along` with free ends: `height` always fixes the first point — with `flow: "with_points"` (default) it falls toward the last point (`endHeight = height - slope × run`); with `flow: "against_points"` it rises toward the last point (`endHeight = height + slope × run`). When one end is fixed (`from`/`to`), that end keeps its height.
+   * - `routes.branch` off a level trunk: the trunk end stays at `height` (rising toward the far end for `against_points`, falling for `with_points`).
+   * - `routes.branch` off a vertical stack/riser (with no `to`): with `flow: "against_points"` (default, draining into the stack), the far (upstream) point stays at `height` and the stack tee slides down (`startHeight = height - slope × run`, `endHeight = height`); with `flow: "with_points"`, the stack tee stays at `height` and the far end falls (`endHeight = height - slope × run`).
+   * Read `handle.startHeight` and `handle.endHeight` on the returned `RouteHandle` for the exact saved heights.
+   */
   readonly flow?: RouteRun["flow"];
   /**
    * Pressurized / lifted run on a gravity system (e.g. pump discharge rising to an overhead main):
@@ -265,6 +285,10 @@ export interface RouteHandle {
   segment(n: number): string;
   /** The command as sent. */
   readonly command: RouteRun;
+  /** Resolved centreline height at the start of the first routed piece, above the route's level, as saved (after slope pitching and inherited height). */
+  readonly startHeight?: Measure;
+  /** Resolved centreline height at the end of the last routed piece, above the route's level, as saved (after slope pitching and inherited height). */
+  readonly endHeight?: Measure;
 }
 
 function mm(m: Measure, what: string): number {
@@ -337,13 +361,38 @@ function topOfRiser(ctx: ScriptContext, trunkId: string): { port: "start" | "end
   return { port, elbow: { id: elbow.id, port: through.id } };
 }
 
-function handle(cmd: RouteRun): RouteHandle {
-  return { prefix: cmd.idPrefix, segment: (n) => `${cmd.idPrefix}-s${n}`, command: cmd };
+function resolvedRouteHeights(ctx: ScriptContext, prefix: string): { readonly startHeight?: Measure; readonly endHeight?: Measure } {
+  return (
+    onWorkingIfAny(ctx, (model) => {
+      const first = model.elements[`${prefix}-s1`];
+      if (first?.kind !== "run_segment") return {};
+      let last = first;
+      for (let i = 2; ; i++) {
+        const next = model.elements[`${prefix}-s${i}`];
+        if (next?.kind !== "run_segment") break;
+        last = next;
+      }
+      return {
+        startHeight: { kind: "length" as const, value: first.start.z / 1000 },
+        endHeight: { kind: "length" as const, value: last.end.z / 1000 },
+      };
+    }) ?? {}
+  );
+}
+
+function handle(cmd: RouteRun, heights: { readonly startHeight?: Measure; readonly endHeight?: Measure } = {}): RouteHandle {
+  return {
+    prefix: cmd.idPrefix,
+    segment: (n) => `${cmd.idPrefix}-s${n}`,
+    command: cmd,
+    ...(heights.startHeight !== undefined ? { startHeight: heights.startHeight } : {}),
+    ...(heights.endHeight !== undefined ? { endHeight: heights.endHeight } : {}),
+  };
 }
 
 function send(ctx: ScriptContext, cmd: RouteRun): RouteHandle {
   ctx.edit(cmd);
-  return handle(cmd);
+  return handle(cmd, resolvedRouteHeights(ctx, cmd.idPrefix));
 }
 
 /** A duct bank: conduits of one size in rows and columns, routed side by side along one centreline. */
@@ -462,6 +511,17 @@ export interface TrimExtendRunsOptions {
   readonly id?: string;
 }
 
+/** One hole returned by `routes.anchorPoints`, carrying `embedment` as a Measure alongside `embedmentMm` when recorded on the support. */
+export interface AnchorPoint extends KernelAnchorPoint {
+  /** Stated embedment depth as a length Measure, omitted when unstated. */
+  readonly embedment?: Measure;
+}
+
+/** What `routes.anchorPoints` returns: drill holes, unhosted rods, skipped supports, and per-run support spacing. */
+export interface AnchorPointSet extends Omit<KernelAnchorPointSet, "points"> {
+  readonly points: readonly AnchorPoint[];
+}
+
 /** What `routes.anchorPoints` reads. */
 export interface AnchorPointsOptions {
   /** Only supports placed on these levels (ids or names). Absent: every level. */
@@ -472,20 +532,43 @@ export interface AnchorPointsOptions {
   readonly edgeZone?: Measure;
   /** A hole closer than this to a beam face is flagged. Default 6 in. (150 mm). */
   readonly beamZone?: Measure;
+  /** Minimum modeled slab thickness to leave above a stated embedment (geometric check only, not capacity design). Default 0. */
+  readonly minSlabCover?: Measure;
+  /** Optional caller-supplied maximum spacing between consecutive supports along a run. Never defaulted. */
+  readonly maxSpacing?: Measure;
+  /** Optional per-run-segment maximum spacing overrides (segment id -> length Measure), taking precedence over `maxSpacing`. */
+  readonly maxSpacingByRun?: Readonly<Record<string, Measure>>;
+  /** Optional caller-supplied maximum distance from a segment end to its nearest support. Absent: uses the segment's effective `maxSpacing`. */
+  readonly maxEndDistance?: Measure;
 }
 
-const ANCHOR_OPTIONS = knownOptionKeys<AnchorPointsOptions>({ levels: true, supports: true, edgeZone: true, beamZone: true });
+const ANCHOR_OPTIONS = knownOptionKeys<AnchorPointsOptions>({
+  levels: true, supports: true, edgeZone: true, beamZone: true, minSlabCover: true, maxSpacing: true, maxSpacingByRun: true, maxEndDistance: true,
+});
 
 function zoneMm(m: Measure | undefined, name: string): number | undefined {
   if (m === undefined) return undefined;
   refuseExtraUnit(m, `routes.anchorPoints ${name}`);
+  if (m.kind !== "length") throw new ScriptRunError(`routes.anchorPoints ${name} must be a length, such as units.in(6).`);
   const v = measureIn(m, "mm");
   if (!Number.isFinite(v) || v < 0) throw new ScriptRunError(`routes.anchorPoints ${name} is a length of zero or more, such as units.in(6).`);
   return v;
 }
 
+function requirePositiveAnchorLengthMm(m: Measure, name: string): number {
+  refuseExtraUnit(m, `routes.anchorPoints ${name}`);
+  if (m.kind !== "length") throw new ScriptRunError(`routes.anchorPoints ${name} must be a length, such as units.ft(10).`);
+  const v = measureIn(m, "mm");
+  if (!Number.isFinite(v) || v <= 0) throw new ScriptRunError(`routes.anchorPoints ${name} must be a length greater than zero, such as units.ft(10).`);
+  return v;
+}
+
+function positiveAnchorLengthMm(m: Measure | undefined, name: string): number | undefined {
+  return m === undefined ? undefined : requirePositiveAnchorLengthMm(m, name);
+}
+
 /** What `routes.placeAnchorPoints` puts on a sheet. */
-export interface PlaceAnchorPointsSpec extends Pick<AnchorPointsOptions, "edgeZone" | "beamZone"> {
+export interface PlaceAnchorPointsSpec extends Pick<AnchorPointsOptions, "edgeZone" | "beamZone" | "minSlabCover"> {
   /** The support (a placed part id) whose holes the block lists. */
   readonly support: string;
   /** The sheet (id or number) the block goes on. */
@@ -502,7 +585,7 @@ export interface PlaceAnchorPointsSpec extends Pick<AnchorPointsOptions, "edgeZo
   readonly id?: string;
 }
 
-const PLACE_ANCHOR_OPTIONS = knownOptionKeys<PlaceAnchorPointsSpec>({ edgeZone: true, beamZone: true, support: true, sheet: true, at: true, view: true, title: true, textSize: true, id: true });
+const PLACE_ANCHOR_OPTIONS = knownOptionKeys<PlaceAnchorPointsSpec>({ edgeZone: true, beamZone: true, minSlabCover: true, support: true, sheet: true, at: true, view: true, title: true, textSize: true, id: true });
 
 const TRIM_EXTEND_OPTIONS = knownOptionKeys<TrimExtendRunsOptions>({
   mode: true, primaryId: true, targetIds: true, keepSide: true, end: true, toHeight: true, by: true, toFitting: true, carryToCap: true, closeWith: true, cap: true, id: true,
@@ -597,16 +680,18 @@ export interface MoveRiserSpec {
   readonly to?: { readonly x: Measure; readonly y: Measure };
   /** How far to move it, in plan. Give this or `to`. */
   readonly by?: { readonly x: Measure; readonly y: Measure };
+  /** Extra elements (such as a fixture or diffuser connected square to the move) to move with the riser in the same edit. */
+  readonly also?: readonly (string | { readonly id: string })[];
 }
 
 export interface MovedRiser extends RiserCollection {
-  /** What the move named (`elementIds`); empty when the riser was already there. */
+  /** What the move named (`elementIds` plus any `also` ids); empty when the riser was already there. */
   readonly movedIds: readonly ElementId[];
   /** The move in plan, mm. */
   readonly delta: { readonly x: number; readonly y: number };
 }
 
-const MOVE_RISER_OPTIONS = knownOptionKeys<MoveRiserSpec>({ riser: true, to: true, by: true });
+const MOVE_RISER_OPTIONS = knownOptionKeys<MoveRiserSpec>({ riser: true, to: true, by: true, also: true });
 
 export interface ChangeHeightSpec {
   /** Include supports declared by routes.setSupport on named runs that move. Defaults to false. A stretching riser's supports stay in place. */
@@ -684,6 +769,7 @@ export interface SetBranchSystemSpec {
 }
 
 const SET_BRANCH_SYSTEM_OPTIONS = knownOptionKeys<SetBranchSystemSpec>({ takeoff: true, system: true });
+const ROUTE_BASIS_OPTIONS = knownOptionKeys<RouteBasisInput>({ system: true, members: true });
 
 export const routes = {
   /**
@@ -692,9 +778,9 @@ export const routes = {
    * of materials by length (`schedule.billOfMaterials` with `runs`, `documents.runBillOfMaterialsSchedule`) reads it.
    */
   setSystemProduct,
-  /** Divide pipe segments into prefab spools for review (split at branches, before maxLength, or plan splits along over-long segments). Writes nothing. */
+  /** Divide pipe or duct segments into prefab spools for review (split at branches, before maxLength, or plan splits along over-long segments). Writes nothing. */
   proposeSpools,
-  /** Store spool numbers on their segments (applying planned splits first when given); refuses to move a segment out of another spool. */
+  /** Store spool numbers on their pipe or duct segments (applying planned splits first when given); refuses mixed pipe+duct or moving a segment out of another spool. */
   makeSpools,
   /** Split a straight duct or pipe segment into two joined pieces at a distance along it from its start. */
   split,
@@ -760,10 +846,17 @@ export const routes = {
    * insertion when it has none) projected up to the underside of the slab or
    * deck above (deeper under a thickened slab edge), or to the bottom of a
    * beam whose square-ended footprint holds it. Each point gives the
-   * support, its run, the host slab, the hole in model and shared site
-   * coordinates, the distance to the slab edge, beams and openings, and flags
-   * (`on_beam`, `near_beam`, `slab_edge`, `opening`). Points with nothing above
-   * are in `unhosted`, never in `points`. Layout data, not anchor design. A
+   * support, its run, the host slab and its modeled thickness, the hole in
+   * model and shared site coordinates, optional `anchorType` and `embedment` /
+   * `embedmentMm` from the support or its type (omitted when unstated, never
+   * guessed), the distance to the slab edge, beams and openings, and flags
+   * (`on_beam`, `near_beam`, `slab_edge`, `opening`, `over_embedment` when a
+   * stated embedment reaches or exceeds the modeled slab thickness or leaves
+   * less than `minSlabCover` — geometric slab-thickness check only, not anchor
+   * capacity design). Also returns `runSpacing` with consecutive support gaps
+   * and end distances along each carried straight run, flagging any over
+   * caller-supplied `maxSpacing` / `maxSpacingByRun` / `maxEndDistance`.
+   * Points with nothing above are in `unhosted`, never in `points`. A
    * whole-model read: needs `reads: { all: true }`. `placeAnchorPoints` puts
    * the same holes on a sheet, live.
    */
@@ -772,12 +865,36 @@ export const routes = {
     const levelIds = options.levels?.map((l) => levelOf(ctx, l));
     const edgeZoneMm = zoneMm(options.edgeZone, "edgeZone");
     const beamZoneMm = zoneMm(options.beamZone, "beamZone");
-    return onCompleteWorking(ctx, "routes.anchorPoints", (model) => supportAnchorPoints(model, {
+    const minSlabCoverMm = zoneMm(options.minSlabCover, "minSlabCover");
+    const maxSpacingMm = positiveAnchorLengthMm(options.maxSpacing, "maxSpacing");
+    const maxEndDistanceMm = positiveAnchorLengthMm(options.maxEndDistance, "maxEndDistance");
+    let maxSpacingByRunMm: Record<string, number> | undefined;
+    if (options.maxSpacingByRun !== undefined) {
+      if (!options.maxSpacingByRun || typeof options.maxSpacingByRun !== "object" || Array.isArray(options.maxSpacingByRun)) {
+        throw new ScriptRunError("routes.anchorPoints maxSpacingByRun must be an object mapping run segment IDs to length measures.");
+      }
+      maxSpacingByRunMm = {};
+      for (const [segId, value] of Object.entries(options.maxSpacingByRun)) {
+        maxSpacingByRunMm[segId] = requirePositiveAnchorLengthMm(value, `maxSpacingByRun["${segId}"]`);
+      }
+    }
+    const raw = onCompleteWorking(ctx, "routes.anchorPoints", (model) => supportAnchorPoints(model, {
       ...(options.supports ? { supportIds: [...options.supports] } : {}),
       ...(levelIds ? { levelIds } : {}),
       ...(edgeZoneMm !== undefined ? { edgeZoneMm } : {}),
       ...(beamZoneMm !== undefined ? { beamZoneMm } : {}),
+      ...(minSlabCoverMm !== undefined ? { minSlabCoverMm } : {}),
+      ...(maxSpacingMm !== undefined ? { maxSpacingMm } : {}),
+      ...(maxSpacingByRunMm !== undefined ? { maxSpacingByRunMm } : {}),
+      ...(maxEndDistanceMm !== undefined ? { maxEndDistanceMm } : {}),
     }));
+    return {
+      ...raw,
+      points: raw.points.map((p) => ({
+        ...p,
+        ...(p.embedmentMm !== undefined ? { embedment: measure("length", p.embedmentMm, "mm") } : {}),
+      })),
+    };
   },
   /**
    * Put a support's anchor points on a sheet, live: a field block listing its
@@ -817,7 +934,7 @@ export const routes = {
       at: { x: measureIn(spec.at.x, "mm"), y: measureIn(spec.at.y, "mm") },
       ...(spec.textSize !== undefined ? { textSize: measureIn(spec.textSize, "mm") } : {}),
       block: {
-        template: `{${anchorPointsFieldPath(zoneMm(spec.edgeZone, "edgeZone"), zoneMm(spec.beamZone, "beamZone"))}}`,
+        template: `{${anchorPointsFieldPath(zoneMm(spec.edgeZone, "edgeZone"), zoneMm(spec.beamZone, "beamZone"), zoneMm(spec.minSlabCover, "minSlabCover"))}}`,
         title: spec.title ?? `${mark.toUpperCase()} ANCHOR POINTS`,
         subjectId: spec.support,
       },
@@ -889,6 +1006,38 @@ export const routes = {
   /** Review the selected graph and its system’s drawing and review disciplines without modifying it or assuming its open ends are faults. */
   reviewSelection(ctx: ScriptContext, input: RouteReviewInput) {
     return onWorking(ctx, "routes.reviewSelection", (model) => reviewRouteSelection(model, input, (id) => { ctx.model.get(id); }));
+  },
+  /**
+   * Read-only catalogue basis review for a route's members (by `system`, explicit `members`, or both).
+   * Reports the stock product row each member's size resolves to (material, schedule, nominal size,
+   * outside and inside diameters, wall thickness, end types, fitting joint and insulation), or states
+   * explicitly when no stock product or catalogue row backs it (open tray, busway envelope, generic duct,
+   * or an unlisted size). Never guesses diameters or edits the model.
+   */
+  reviewBasis(ctx: ScriptContext, input: RouteBasisInput): RouteBasisReview {
+    if (!input || typeof input !== "object" || Array.isArray(input)) {
+      throw new ScriptRunError("routes.reviewBasis needs { system }, { members }, or { system, members }.");
+    }
+    assertKnownOptions(input, ROUTE_BASIS_OPTIONS, "routes.reviewBasis");
+    if (input.system === undefined && input.members === undefined) {
+      throw new ScriptRunError("routes.reviewBasis needs { system }, { members }, or { system, members }.");
+    }
+    if (input.system !== undefined && (typeof input.system !== "string" || !input.system.trim())) {
+      throw new ScriptRunError("routes.reviewBasis: system must be an existing system id.");
+    }
+    if (input.members !== undefined && (!Array.isArray(input.members) || input.members.some((id) => typeof id !== "string" || !id))) {
+      throw new ScriptRunError("routes.reviewBasis: members must be a list of route segment or fitting ids.");
+    }
+    if (input.members === undefined) {
+      const slice = sliceOf(ctx);
+      if (slice) {
+        const missing = (["mep_system", "run_segment", "run_fitting"] as const).filter((k) => !sliceHoldsAll(slice, k));
+        if (missing.length > 0) {
+          throw new ScriptReadError(`routes.reviewBasis by system inspects every piece on it: add ${missing.map((k) => `"${k}"`).join(", ")} to reads.kinds (or set reads: { all: true }).`);
+        }
+      }
+    }
+    return onWorking(ctx, "routes.reviewBasis", (model) => reviewRouteBasis(model, input, (id) => { ctx.model.get(id); }));
   },
   /**
    * The fitting library routing places (the model's add-ons' families
@@ -986,7 +1135,7 @@ export const routes = {
   /** Conduit by trade size and type: `routes.conduit(units.in(0.75), "emt")`. The Electrical add-on refuses a size the type isn't listed in. */
   conduit: (tradeSize: Measure, type: ConduitType): RunSize => ({ shape: "conduit", tradeSizeMm: mm(tradeSize, "Trade size"), conduitType: type }),
 
-  /** Route ends. */
+  /** Route ends: `atConnector` targets a placed part's connector or an open port on an existing fitting (e.g. a transition or kept takeoff); `atRunEnd` targets an open end of a run segment or fitting. */
   atConnector: (partId: string, connectorId: string): Endpoint => ({ kind: "part", partId, connectorId }),
   atRunEnd: (elementId: string, port: "start" | "end" | string): Extract<Endpoint, { kind: "run_end" }> => ({ kind: "run_end", elementId, port }),
 
@@ -1014,7 +1163,7 @@ export const routes = {
     return suggestConduitRoutes(ctx, spec, (route) => command(ctx, route));
   },
 
-  /** A few level tray or busway routes a person has in mind, each built on a copy and measured against the walls and parts named. Draws nothing: pass the chosen one's `route` to `routes.along`. */
+  /** A few level pipe, duct (round, rectangular or oval) or profile (tray/busway) routes a person has in mind, each built on a copy with its real OD and insulation and measured against the walls and parts named. Draws nothing: pass the chosen one's `route` to `routes.along`. */
   comparePreview(ctx: ScriptContext, spec: RouteCompareSpec): RouteComparison {
     return compareRoutePreview(ctx, spec, (route) => command(ctx, route));
   },
@@ -1046,6 +1195,10 @@ export const routes = {
    * indirect waste pipe (an air admittance valve on its trap arm). A domestic
    * hot water return may tee off the hot supply. Each keeps its own system.
    * See the domestic-water-recirc-pressure-loss example.
+   *
+   * The trunk may be on another level: heights here are above `level`, and with
+   * no `height` the branch takes the trunk's. The trunk keeps its place and its
+   * level. See the cross-level-branch example.
    *
    * `face: "top"` on a vertical riser goes on up out of its top, straight into
    * `to` directly above it (no points): from an open top as `routes.along`
@@ -1273,8 +1426,19 @@ export const routes = {
       : by ? { x: mm(by.x, "by.x"), y: mm(by.y, "by.y") } : null;
     if (!delta) throw new ScriptRunError("routes.moveRiser needs `to` (where the riser goes) or `by` (how far), one of the two.");
     if (Math.hypot(delta.x, delta.y) < 0.001) return { ...collected, movedIds: [], delta: { x: 0, y: 0 } };
-    ctx.edit({ type: "move_elements", ids: [...collected.elementIds], delta });
-    return { ...collected, movedIds: collected.elementIds, delta };
+    const extra: ElementId[] = [];
+    if (spec.also !== undefined) {
+      if (!Array.isArray(spec.also)) throw new ScriptRunError("routes.moveRiser `also` must be a list of element ids or placed parts.");
+      const also: readonly (string | { readonly id: string })[] = spec.also;
+      for (const item of also) {
+        const id = typeof item === "string" ? item : item && typeof item === "object" && typeof item.id === "string" ? item.id : "";
+        if (!id.trim()) throw new ScriptRunError("routes.moveRiser `also` entries must be non-empty element ids or placed parts.");
+        extra.push(asElementId(id));
+      }
+    }
+    const ids = extra.length > 0 ? [...new Set<ElementId>([...collected.elementIds, ...extra])] : [...collected.elementIds];
+    ctx.edit({ type: "move_elements", ids, delta });
+    return { ...collected, movedIds: ids, delta };
   },
 
   /**
@@ -1464,8 +1628,8 @@ export const routes = {
 
   /**
    * Connects open ends (fixture connectors, run ends) into a run: `into` a
-   * segment's id (including a riser spanning the end on another level),
-   * or "nearest" on the same level. The kernel picks the fittings from the
+   * segment's id, on this level or another (true heights are compared, and
+   * nothing moves or changes level), or "nearest" on the same level. The kernel picks the fittings from the
    * system's preferences and slopes drains by its rule. With `points`, one
    * end follows the path a drawing shows into the named run: through the
    * points in order, then square onto the run from the last one (or ending

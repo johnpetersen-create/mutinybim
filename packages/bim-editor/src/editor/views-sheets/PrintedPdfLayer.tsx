@@ -204,6 +204,7 @@ export function PrintedPdfLayer({
   viewportRef,
   paperRef,
   frame,
+  onBusyChange,
 }: {
   statusContainer?: HTMLElement | null
   scene: SheetScene
@@ -216,6 +217,8 @@ export function PrintedPdfLayer({
   paperRef?: RefObject<HTMLElement | null>
   /** Changes whenever the paper moves under the window (pan, zoom). */
   frame?: string
+  /** Reports whether this layer is actively preparing or rasterizing the printed PDF. */
+  onBusyChange?: (busy: boolean) => void
 }) {
   const source = useMemo(() => ({ scene, title, images }), [scene, title, images])
   const [attempt, setAttempt] = useState(0)
@@ -392,6 +395,11 @@ export function PrintedPdfLayer({
   // Hide a stale bitmap that would be upscaled >15% while a higher-zoom tile renders so the crisp vector SVG underneath shows immediately.
   const current = rendered?.kind === 'ready' && rendered.source === source && widthPx <= rendered.widthPx * 1.15
   const notice = rendered && rendered.kind !== 'ready' && rendered.source === source ? rendered : null
+  const busy = pageVisible && widthPx > 0 && !current && notice?.kind !== 'failed'
+  useEffect(() => {
+    onBusyChange?.(busy)
+    return () => onBusyChange?.(false)
+  }, [busy, onBusyChange])
   const box: CSSProperties = { left: `${placement.left * 100}%`, top: `${placement.top * 100}%`, width: `${placement.width * 100}%`, height: `${placement.height * 100}%` }
   const status = (
     <div className="flex items-center gap-1.5 text-xs text-muted-foreground" role="status" data-testid="printed-pdf-status">

@@ -3,26 +3,17 @@ import {
   CONTENT_DIGEST_RE,
   INTERIM_ES384_ALG,
   ML_DSA_87_ALG,
-  PROVIDER_ID,
   canonicalBytes,
   contentDigestOfSync,
-  createMlDsa87Provider,
-  createP384InterimProvider,
-  isForbiddenSignatureAlgorithm,
   parseDigest,
   payloadDigest,
   readSignatureEnvelope,
-  signWithMlDsa87,
-  signWithP384Interim,
-  writeSignatureEnvelope,
-  type AuthorRef,
   type ContentDigest,
-  type MlDsa87PublicKey,
-  type P384PublicKey,
   type SignatureEnvelope,
 } from "../authorship";
 import { ambiguousSheetReferenceMessage, documentIndex, duplicatePrintedSheetNumberMessage, sheetReferenceMatches } from "../commands/views";
 import { sheetFieldBlocks } from "../blocks/render";
+import { checkMetricsPayloadAgainstAttachment, recordSetMetricsAttachment, type MetricsReportPayload } from "../documents/metrics-package";
 import { DEFAULT_SETTINGS, asElementId, asRevision, type ElementId, type ModelState, type Sheet } from "../types";
 import { setOrder } from "./set-order";
 
@@ -37,12 +28,38 @@ import {
   type RecordSetDraft,
   type RecordSetIssuedSheet,
   type RecordSetManifest,
+  type RecordSetMetricsAttachment,
   type RecordSetSheet,
   type RecordSetSource,
   type RecordSetSourceInput,
 } from "./record-set-format";
+import {
+  counterSignRecordBytes,
+  counterSignaturePayloadForDigest,
+  recordSetAlgorithmWords,
+  signRecordBytes,
+  signRecordBytesInterim,
+  stripCounterSignature,
+  verifyRecordEnvelope,
+  type RecordSetCounterSignInput,
+  type RecordSetCounterSignatureCheck,
+  type RecordSetInterimSignInput,
+  type RecordSetSignInput,
+  type RecordSetSigningMode,
+  type RecordSetVerifyOptions as BaseRecordSetVerifyOptions,
+  type RecordSignSubtle,
+} from "../documents/record-signing";
 
 export * from "./record-set-format";
+export {
+  RECORD_SET_INTERIM_ALG,
+  recordSetAlgorithmWords,
+  type RecordSetCounterSignInput,
+  type RecordSetCounterSignatureCheck,
+  type RecordSetInterimSignInput,
+  type RecordSetSignInput,
+  type RecordSetSigningMode,
+} from "../documents/record-signing";
 
 type SheetHash = (model: ModelState, sheetId: string, projectName: string) => ContentDigest;
 
@@ -300,6 +317,8 @@ export interface RecordSetManifestInput {
   readonly issuedAt: string;
   /** Each planned sheet's issued PDF digest, by sheet id: `sha512:` (preferred) or `sha384:`. */
   readonly pdfDigests: Readonly<Record<string, string>>;
+  /** Optional intact metrics package or milestone series bound into the signed record set manifest (#2298). */
+  readonly metricsReport?: MetricsReportPayload | RecordSetMetricsAttachment;
 }
 
 /** The host's manifest for an issued record set: the plan and each sheet's PDF digest. Refuses, in words, what can't be signed. */
@@ -318,6 +337,18 @@ export function recordSetManifest(plan: RecordSetPlan, input: RecordSetManifestI
     if (digest === undefined) throw new RecordSetError(`Sheet ${s.number} has no PDF digest.`);
     return { ...s, pdfDigest: issuedPageDigest(digest, s.number) };
   });
+  let metricsReport: RecordSetMetricsAttachment | undefined;
+  if (input.metricsReport !== undefined) {
+    metricsReport = "payloadDigest" in input.metricsReport
+      ? input.metricsReport
+      : recordSetMetricsAttachment(input.metricsReport);
+    if (metricsReport.modelId !== input.modelId) {
+      throw new RecordSetError(`Attached metrics report belongs to model "${metricsReport.modelId}", not "${input.modelId}".`);
+    }
+    if (!strongDigest(metricsReport.payloadDigest)) {
+      throw new RecordSetError("Attached metrics report digest must be a complete sha512 (or sha384) digest.");
+    }
+  }
   return {
     kind: RECORD_SET_KIND,
     v: RECORD_SET_FORMAT,
@@ -329,6 +360,7 @@ export function recordSetManifest(plan: RecordSetPlan, input: RecordSetManifestI
     projectName: plan.projectName,
     issuedAt: input.issuedAt,
     sheets,
+    ...(metricsReport ? { metricsReport } : {}),
   };
 }
 
@@ -342,64 +374,12 @@ export function recordSetDigest(manifest: RecordSetManifest): ContentDigest {
   return contentDigestOfSync(recordSetPayload(manifest), "sha512");
 }
 
-export const RECORD_SET_INTERIM_ALG = "es384+ml-dsa-87";
-
-export type RecordSetSigningMode = typeof ML_DSA_87_ALG | typeof RECORD_SET_INTERIM_ALG;
-
-/** Why a record set signature with `alg` is refused for new work, in words. */
-export function recordSetAlgorithmWords(alg: string): string {
-  if (isForbiddenSignatureAlgorithm(alg)) return `"${alg}" signatures aren't accepted on record sets: neither CNSA 2.0 nor CNSA 1.0 approves it. Sign with ${ML_DSA_87_ALG}.`;
-  if (alg.trim().toLowerCase() === INTERIM_ES384_ALG) {
-    return `Direct record-set signing takes ${ML_DSA_87_ALG} only; standalone "${alg}" isn't taken. Pair "${alg}" with a server-side ${ML_DSA_87_ALG} counter-signature via counterSignRecordSet or signRecordSetInterim.`;
-  }
-  return `Record sets are signed with ${ML_DSA_87_ALG} only (or interim ${INTERIM_ES384_ALG} paired with a server-side ${ML_DSA_87_ALG} counter-signature); "${alg}" isn't taken.`;
-}
-
-type Subtle = Parameters<typeof signWithMlDsa87>[1];
-
-export interface RecordSetSignInput {
-  /** The person the host's identity registry resolved. Never an agent. */
-  readonly signer: AuthorRef;
-  /** PKCS #8 bytes of the signer's ML-DSA-87 private key. It stays on the host. */
-  readonly privateKey: Uint8Array;
-  /** SPKI bytes of the matching public key. */
-  readonly publicKey: Uint8Array;
-  /** Default and only accepted value: `ml-dsa-87`. */
-  readonly alg?: string;
-  readonly signedAt?: string;
-}
-
 /** The host's step: an ML-DSA-87 envelope over the manifest's canonical bytes. Refuses every other algorithm, an agent and a manifest that doesn't read. */
-export async function signRecordSet(manifest: RecordSetManifest, input: RecordSetSignInput, subtle?: Subtle): Promise<SignatureEnvelope> {
-  const alg = input.alg ?? ML_DSA_87_ALG;
-  if (alg.trim().toLowerCase() !== ML_DSA_87_ALG) throw new RecordSetError(recordSetAlgorithmWords(alg));
-  if (input.signer.kind !== "person") throw new RecordSetError("Only people sign a record set. An agent can prepare it; the responsible person signs it on the host.");
+export async function signRecordSet(manifest: RecordSetManifest, input: RecordSetSignInput, subtle?: RecordSignSubtle): Promise<SignatureEnvelope> {
   const read = readRecordSetManifest(manifest);
   if (!read.ok) throw new RecordSetError(read.reason);
   for (const sheet of read.value.sheets) issuedPageDigest(sheet.pdfDigest, sheet.number);
-  try {
-    return await signWithMlDsa87({ payload: recordSetPayload(read.value), privateKey: input.privateKey, publicKey: input.publicKey, signer: input.signer, ...(input.signedAt ? { signedAt: input.signedAt } : {}) }, subtle);
-  } catch (err) {
-    throw new RecordSetError(err instanceof Error ? err.message : String(err));
-  }
-}
-
-function withoutCounterSignature(env: SignatureEnvelope): SignatureEnvelope {
-  if (!env.extensions || !Object.hasOwn(env.extensions, "counterSignature")) return env;
-  const { counterSignature: _drop, ...rest } = env.extensions;
-  const out: SignatureEnvelope = {
-    v: env.v,
-    alg: env.alg,
-    provider: env.provider,
-    keyId: env.keyId,
-    signer: env.signer,
-    payloadDigest: env.payloadDigest,
-    signature: env.signature,
-    ...(env.certChain ? { certChain: env.certChain } : {}),
-    ...(env.signedAt !== undefined ? { signedAt: env.signedAt } : {}),
-    ...(Object.keys(rest).length > 0 ? { extensions: rest } : {}),
-  };
-  return out;
+  return signRecordBytes(recordSetPayload(read.value), input, "record set", subtle);
 }
 
 /**
@@ -408,23 +388,7 @@ function withoutCounterSignature(env: SignatureEnvelope): SignatureEnvelope {
  * (`es384`) signature envelope.
  */
 export function recordSetCounterSignaturePayload(manifest: RecordSetManifest, primaryEnvelope: SignatureEnvelope): Uint8Array {
-  return canonicalBytes({
-    kind: "mutiny.record_set_counter_signature/v1",
-    manifestDigest: recordSetDigest(manifest),
-    primaryEnvelope: writeSignatureEnvelope(withoutCounterSignature(primaryEnvelope)),
-  });
-}
-
-export interface RecordSetCounterSignInput {
-  /** The host authority / person counter-signing with ML-DSA-87. Never an agent. */
-  readonly counterSigner: AuthorRef;
-  /** PKCS #8 bytes of the ML-DSA-87 counter-signing private key (stays on the host). */
-  readonly privateKey: Uint8Array;
-  /** SPKI bytes of the matching ML-DSA-87 public key. */
-  readonly publicKey: Uint8Array;
-  /** When supplied, the host verifies the primary interim P-384 signature before counter-signing. */
-  readonly primaryPublicKey?: P384PublicKey;
-  readonly signedAt?: string;
+  return counterSignaturePayloadForDigest(recordSetDigest(manifest), primaryEnvelope);
 }
 
 /**
@@ -435,99 +399,23 @@ export async function counterSignRecordSet(
   manifest: RecordSetManifest,
   primaryEnvelope: unknown,
   input: RecordSetCounterSignInput,
-  subtle?: Subtle,
+  subtle?: RecordSignSubtle,
 ): Promise<SignatureEnvelope> {
-  if (input.counterSigner.kind !== "person") throw new RecordSetError("Only people sign a record set. An agent cannot counter-sign a record set.");
   const read = readRecordSetManifest(manifest);
   if (!read.ok) throw new RecordSetError(read.reason);
   for (const sheet of read.value.sheets) issuedPageDigest(sheet.pdfDigest, sheet.number);
-  const parsed = readSignatureEnvelope(primaryEnvelope);
-  if (!parsed.ok) throw new RecordSetError(`The primary interim signature can't be read: ${parsed.reason}`);
-  const primary = withoutCounterSignature(parsed.value);
-  if (primary.alg.trim().toLowerCase() !== INTERIM_ES384_ALG) throw new RecordSetError(recordSetAlgorithmWords(primary.alg));
-  if (primary.signer.kind !== "person") throw new RecordSetError("Only people sign a record set. An agent can prepare it; the responsible person signs it on the host.");
-  const payload = recordSetPayload(read.value);
-  if (primary.payloadDigest !== payloadDigest(payload)) throw new RecordSetError("The primary interim signature is over different manifest bytes.");
-  if (input.primaryPublicKey) {
-    const provider = createP384InterimProvider([input.primaryPublicKey], {
-      ...(PROVIDER_ID.test(primary.provider) ? { id: primary.provider } : {}),
-      ...(subtle !== undefined ? { subtle } : {}),
-    });
-    const checked = await provider.verify(primary, payload);
-    if (checked.status !== "valid") throw new RecordSetError(`The primary interim signature failed verification: ${checked.reason}`);
-  }
-  const counterPayload = recordSetCounterSignaturePayload(read.value, primary);
-  let counterEnv: SignatureEnvelope;
-  try {
-    counterEnv = await signWithMlDsa87(
-      {
-        payload: counterPayload,
-        privateKey: input.privateKey,
-        publicKey: input.publicKey,
-        signer: input.counterSigner,
-        ...(input.signedAt ? { signedAt: input.signedAt } : {}),
-      },
-      subtle,
-    );
-  } catch (err) {
-    throw new RecordSetError(err instanceof Error ? err.message : String(err));
-  }
-  return {
-    ...primary,
-    extensions: {
-      ...(primary.extensions ?? {}),
-      counterSignature: writeSignatureEnvelope(counterEnv),
-    },
-  };
-}
-
-export interface RecordSetInterimSignInput {
-  /** The person signing with the interim P-384 key. Never an agent. */
-  readonly signer: AuthorRef;
-  readonly interimPrivateKey: Uint8Array;
-  readonly interimPublicKey: Uint8Array;
-  /** The host counter-signer (defaults to `signer`). Never an agent. */
-  readonly counterSigner?: AuthorRef;
-  readonly counterPrivateKey: Uint8Array;
-  readonly counterPublicKey: Uint8Array;
-  readonly signedAt?: string;
+  return counterSignRecordBytes(recordSetPayload(read.value), primaryEnvelope, input, "record set", subtle);
 }
 
 /**
  * Documented CNSA 1.0 interim fallback: sign the manifest with P-384 (`es384`)
  * and immediately attach the mandatory host-side `ml-dsa-87` counter-signature.
  */
-export async function signRecordSetInterim(manifest: RecordSetManifest, input: RecordSetInterimSignInput, subtle?: Subtle): Promise<SignatureEnvelope> {
-  if (input.signer.kind !== "person") throw new RecordSetError("Only people sign a record set. An agent can prepare it; the responsible person signs it on the host.");
+export async function signRecordSetInterim(manifest: RecordSetManifest, input: RecordSetInterimSignInput, subtle?: RecordSignSubtle): Promise<SignatureEnvelope> {
   const read = readRecordSetManifest(manifest);
   if (!read.ok) throw new RecordSetError(read.reason);
   for (const sheet of read.value.sheets) issuedPageDigest(sheet.pdfDigest, sheet.number);
-  let primary: SignatureEnvelope;
-  try {
-    primary = await signWithP384Interim(
-      {
-        payload: recordSetPayload(read.value),
-        privateKey: input.interimPrivateKey,
-        publicKey: input.interimPublicKey,
-        signer: input.signer,
-        ...(input.signedAt ? { signedAt: input.signedAt } : {}),
-      },
-      subtle,
-    );
-  } catch (err) {
-    throw new RecordSetError(err instanceof Error ? err.message : String(err));
-  }
-  return counterSignRecordSet(
-    read.value,
-    primary,
-    {
-      counterSigner: input.counterSigner ?? input.signer,
-      privateKey: input.counterPrivateKey,
-      publicKey: input.counterPublicKey,
-      ...(input.signedAt ? { signedAt: input.signedAt } : {}),
-    },
-    subtle,
-  );
+  return signRecordBytesInterim(recordSetPayload(read.value), input, "record set", subtle);
 }
 
 export type RecordSetStatus = "signed" | "unsigned" | "broken" | "unverifiable";
@@ -540,13 +428,6 @@ export interface RecordSetPageCheck {
   /** The digest given now, or null when none was given. */
   readonly now: string | null;
   readonly status: RecordSetPageStatus;
-}
-
-export interface RecordSetCounterSignatureCheck {
-  readonly alg: string;
-  readonly signer: { readonly subject: string; readonly displayName?: string } | null;
-  readonly keyId: string;
-  readonly signedAt: string | null;
 }
 
 export interface RecordSetCheck {
@@ -567,24 +448,21 @@ export interface RecordSetCheck {
   readonly changedPages: readonly string[];
   /** Sheet ids given a digest that the record set doesn't hold. */
   readonly extraPages: readonly string[];
+  /** Present when the manifest carries an attached `metricsReport` and `metricsPayload` was verified. */
+  readonly metricsReportVerified?: boolean;
   readonly reasons: readonly string[];
 }
 
-export interface RecordSetVerifyOptions {
-  /** The ML-DSA-87 public keys this check trusts, each bound to one person. Omitted or empty: the signature can't be checked. */
-  readonly trustedKeys?: readonly MlDsa87PublicKey[];
-  /** Trusted interim P-384 public keys, used when verifying an `es384` envelope paired with an `ml-dsa-87` counter-signature. */
-  readonly trustedInterimKeys?: readonly P384PublicKey[];
-  /** Trusted ML-DSA-87 counter-signing public keys (defaults to `trustedKeys` when omitted). */
-  readonly trustedCounterSignKeys?: readonly MlDsa87PublicKey[];
-  /** Web Crypto with ML-DSA-87 / P-384. Absent: the runtime's. */
-  readonly subtle?: Subtle;
+export interface RecordSetVerifyOptions extends BaseRecordSetVerifyOptions {
+  /** Optional metrics package or series payload to check against `manifest.metricsReport` when attached. */
+  readonly metricsPayload?: unknown;
 }
 
 /**
- * Check a record set: each PDF digest measured now against the manifest, and
- * the envelope over the manifest. Broken wins over unverifiable, which wins
- * over unsigned: a changed page reads broken even with a good signature.
+ * Check a record set: each PDF digest measured now against the manifest, any
+ * attached metrics report payload, and the envelope over the manifest. Broken
+ * wins over unverifiable, which wins over unsigned: a changed page or altered
+ * metrics payload reads broken even with a good signature.
  */
 export async function verifyRecordSet(manifest: unknown, pdfDigests: unknown, envelope: unknown, options: RecordSetVerifyOptions = {}): Promise<RecordSetCheck> {
   const reasons: string[] = [];
@@ -617,119 +495,44 @@ export async function verifyRecordSet(manifest: unknown, pdfDigests: unknown, en
   const held = new Set(m.sheets.map((s) => s.sheetId));
   const extraPages = given ? Object.keys(given).filter((k) => !held.has(k)).sort() : [];
   if (extraPages.length > 0) reasons.push(`Digests were given for sheets the record set doesn't hold: ${extraPages.join(", ")}. They weren't checked.`);
+
+  let metricsBroken = false;
+  let metricsReportVerified: boolean | undefined;
+  if (m.metricsReport !== undefined && options.metricsPayload !== undefined) {
+    const metricsReasons = checkMetricsPayloadAgainstAttachment(options.metricsPayload, m.metricsReport);
+    if (metricsReasons.length > 0) {
+      metricsBroken = true;
+      metricsReportVerified = false;
+      reasons.push(...metricsReasons);
+    } else {
+      metricsReportVerified = true;
+    }
+  } else if (m.metricsReport === undefined && options.metricsPayload !== undefined) {
+    metricsBroken = true;
+    metricsReportVerified = false;
+    reasons.push("A metrics payload was supplied, but this record set manifest carries no attached metrics report.");
+  }
+
   const payload = recordSetPayload(m);
-  const base = { manifestDigest: contentDigestOfSync(payload, "sha512"), pages, changedPages, extraPages };
+  const envCheck = await verifyRecordEnvelope(payload, envelope, options, "record set");
   const pagesBroken = changedPages.length > 0;
-
-  if (envelope === undefined || envelope === null) {
-    reasons.push("The record set carries no signature.");
-    return { status: pagesBroken ? "broken" : "unsigned", alg: null, signingMode: null, signer: null, keyId: null, signedAt: null, counterSignature: null, ...base, reasons };
-  }
-  const env = readSignatureEnvelope(envelope);
-  if (!env.ok) return { status: "broken", alg: null, signingMode: null, signer: null, keyId: null, signedAt: null, counterSignature: null, ...base, reasons: [...reasons, `The signature can't be read: ${env.reason}`] };
-  const e = env.value;
-  const algLower = e.alg.trim().toLowerCase();
-  const signed = { alg: e.alg, signingMode: null as RecordSetSigningMode | null, signer: null, keyId: e.keyId, signedAt: e.signedAt ?? null, counterSignature: null as RecordSetCounterSignatureCheck | null, ...base };
-  if (e.signer.kind !== "person") return { status: "broken", ...signed, reasons: [...reasons, "Only people sign a record set; this signature names someone who isn't a person."] };
-  if (e.payloadDigest !== payloadDigest(payload)) return { status: "broken", ...signed, reasons: [...reasons, "The record set changed since it was signed: the signature is over other bytes."] };
-
-  // Interim CNSA 1.0 fallback (P-384 / es384) paired with a mandatory host ML-DSA-87 counter-signature.
-  if (algLower === INTERIM_ES384_ALG) {
-    const rawCounter = e.extensions?.counterSignature;
-    if (rawCounter === undefined || rawCounter === null) {
-      return {
-        status: "broken",
-        ...signed,
-        reasons: [...reasons, `Standalone "${e.alg}" signatures aren't accepted on record sets without a server-side ${ML_DSA_87_ALG} counter-signature.`],
-      };
-    }
-    const counterRead = readSignatureEnvelope(rawCounter);
-    if (!counterRead.ok) {
-      return { status: "broken", ...signed, reasons: [...reasons, `The server-side counter-signature can't be read: ${counterRead.reason}`] };
-    }
-    const counterEnv = counterRead.value;
-    const counterBase: RecordSetCounterSignatureCheck = {
-      alg: counterEnv.alg,
-      signer: null,
-      keyId: counterEnv.keyId,
-      signedAt: counterEnv.signedAt ?? null,
-    };
-    const interimSigned = { ...signed, alg: RECORD_SET_INTERIM_ALG, signingMode: RECORD_SET_INTERIM_ALG as RecordSetSigningMode, counterSignature: counterBase };
-    if (counterEnv.alg.trim().toLowerCase() !== ML_DSA_87_ALG) {
-      return { status: "broken", ...interimSigned, reasons: [...reasons, `The counter-signature must use ${ML_DSA_87_ALG}; "${counterEnv.alg}" isn't accepted.`] };
-    }
-    if (counterEnv.signer.kind !== "person") {
-      return { status: "broken", ...interimSigned, reasons: [...reasons, "Only people counter-sign a record set; the counter-signature names someone who isn't a person."] };
-    }
-    const primary = withoutCounterSignature(e);
-    const counterPayload = recordSetCounterSignaturePayload(m, primary);
-    if (counterEnv.payloadDigest !== payloadDigest(counterPayload)) {
-      return { status: "broken", ...interimSigned, reasons: [...reasons, "The record set or primary signature changed since the ML-DSA-87 counter-signature was applied."] };
-    }
-    const interimKeys = options.trustedInterimKeys ?? [];
-    const counterKeys = options.trustedCounterSignKeys ?? options.trustedKeys ?? [];
-    if (interimKeys.length === 0 || counterKeys.length === 0) {
-      const missingKeyMsg = interimKeys.length === 0 && counterKeys.length === 0
-        ? "No trusted interim P-384 or ML-DSA-87 counter-signing keys were given, so the paired signature couldn't be checked."
-        : interimKeys.length === 0
-          ? "No trusted interim P-384 keys were given, so the primary es384 signature couldn't be checked."
-          : "No trusted ML-DSA-87 counter-signing keys were given, so the counter-signature couldn't be checked.";
-      return { status: pagesBroken ? "broken" : "unverifiable", ...interimSigned, reasons: [...reasons, missingKeyMsg] };
-    }
-    let primaryOutcome;
-    let counterOutcome;
-    try {
-      const p384Provider = createP384InterimProvider(interimKeys, {
-        ...(PROVIDER_ID.test(primary.provider) ? { id: primary.provider } : {}),
-        ...(options.subtle !== undefined ? { subtle: options.subtle } : {}),
-      });
-      primaryOutcome = await p384Provider.verify(primary, payload);
-    } catch (err) {
-      return { status: pagesBroken ? "broken" : "unverifiable", ...interimSigned, reasons: [...reasons, `The trusted interim P-384 keys can't be used: ${err instanceof Error ? err.message : String(err)}`] };
-    }
-    if (primaryOutcome.status === "invalid") return { status: "broken", ...interimSigned, reasons: [...reasons, primaryOutcome.reason] };
-    try {
-      const mldsaProvider = createMlDsa87Provider(counterKeys, {
-        ...(PROVIDER_ID.test(counterEnv.provider) ? { id: counterEnv.provider } : {}),
-        ...(options.subtle !== undefined ? { subtle: options.subtle } : {}),
-      });
-      counterOutcome = await mldsaProvider.verify(counterEnv, counterPayload);
-    } catch (err) {
-      return { status: pagesBroken ? "broken" : "unverifiable", ...interimSigned, reasons: [...reasons, `The trusted ML-DSA-87 counter-signing keys can't be used: ${err instanceof Error ? err.message : String(err)}`] };
-    }
-    if (counterOutcome.status === "invalid") return { status: "broken", ...interimSigned, reasons: [...reasons, counterOutcome.reason] };
-    if (primaryOutcome.status === "unverifiable") return { status: pagesBroken ? "broken" : "unverifiable", ...interimSigned, reasons: [...reasons, primaryOutcome.reason] };
-    if (counterOutcome.status === "unverifiable") return { status: pagesBroken ? "broken" : "unverifiable", ...interimSigned, reasons: [...reasons, counterOutcome.reason] };
-    if (primaryOutcome.status !== "valid" || counterOutcome.status !== "valid") {
-      return { status: "broken", ...interimSigned, reasons: [...reasons, "The paired interim signature didn't check."] };
-    }
-    const primarySigner = { subject: primaryOutcome.signer.subject, ...(primaryOutcome.signer.displayName ? { displayName: primaryOutcome.signer.displayName } : {}) };
-    const counterSigner = { subject: counterOutcome.signer.subject, ...(counterOutcome.signer.displayName ? { displayName: counterOutcome.signer.displayName } : {}) };
-    return {
-      status: pagesBroken ? "broken" : "signed",
-      ...interimSigned,
-      signer: primarySigner,
-      counterSignature: { ...counterBase, signer: counterSigner },
-      reasons,
-    };
-  }
-
-  if (algLower !== ML_DSA_87_ALG) return { status: "broken", ...signed, reasons: [...reasons, recordSetAlgorithmWords(e.alg)] };
-  const keys = options.trustedKeys ?? [];
-  if (keys.length === 0) return { status: pagesBroken ? "broken" : "unverifiable", ...signed, signingMode: ML_DSA_87_ALG, reasons: [...reasons, "No trusted keys were given, so the signature couldn't be checked."] };
-  let outcome;
-  try {
-    const provider = createMlDsa87Provider(keys, { ...(PROVIDER_ID.test(e.provider) ? { id: e.provider } : {}), ...(options.subtle !== undefined ? { subtle: options.subtle } : {}) });
-    outcome = await provider.verify(e, payload);
-  } catch (err) {
-    return { status: pagesBroken ? "broken" : "unverifiable", ...signed, signingMode: ML_DSA_87_ALG, reasons: [...reasons, `The trusted keys can't be used: ${err instanceof Error ? err.message : String(err)}`] };
-  }
-  if (outcome.status === "invalid") return { status: "broken", ...signed, signingMode: ML_DSA_87_ALG, reasons: [...reasons, outcome.reason] };
-  if (outcome.status === "unverifiable") return { status: pagesBroken ? "broken" : "unverifiable", ...signed, signingMode: ML_DSA_87_ALG, reasons: [...reasons, outcome.reason] };
-  if (outcome.status !== "valid") return { status: "broken", ...signed, signingMode: ML_DSA_87_ALG, reasons: [...reasons, "The signature didn't check."] };
-  const { subject, displayName } = outcome.signer;
-  const signer = { subject, ...(displayName ? { displayName } : {}) };
-  return { status: pagesBroken ? "broken" : "signed", ...signed, signingMode: ML_DSA_87_ALG, signer, reasons };
+  const allReasons = [...reasons, ...envCheck.reasons];
+  const status: RecordSetStatus = pagesBroken || metricsBroken ? "broken" : envCheck.status;
+  return {
+    status,
+    alg: envCheck.alg,
+    signingMode: envCheck.signingMode,
+    signer: envCheck.signer,
+    keyId: envCheck.keyId,
+    signedAt: envCheck.signedAt,
+    counterSignature: envCheck.counterSignature,
+    manifestDigest: envCheck.manifestDigest,
+    pages,
+    changedPages,
+    extraPages,
+    ...(metricsReportVerified !== undefined ? { metricsReportVerified } : {}),
+    reasons: allReasons,
+  };
 }
 
 export type RecordSetLiveStatus = "matches" | "changed" | "deleted" | "not_fingerprintable";
@@ -807,7 +610,7 @@ export function renderRecordSetTableWithHash(sheetPrintHash: SheetHash, model: P
       counterRead.value.alg.trim().toLowerCase() === ML_DSA_87_ALG &&
       counterRead.value.signer.kind === "person" &&
       issued &&
-      counterRead.value.payloadDigest === payloadDigest(recordSetCounterSignaturePayload(issued, withoutCounterSignature(e))),
+      counterRead.value.payloadDigest === payloadDigest(recordSetCounterSignaturePayload(issued, stripCounterSignature(e))),
   );
   const recordName = issued ? issued.name : "Planned, not issued";
   const recordDigest = issued ? short(recordSetDigest(issued)) : "—";

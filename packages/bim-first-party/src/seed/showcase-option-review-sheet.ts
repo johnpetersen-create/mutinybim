@@ -78,7 +78,7 @@ export function showcaseOptionReviewSheet(): readonly Command[] {
         { runs: [{ text: "The Showcase is Main, so this sheet shows the model as it stands, not a saved option." }] },
         { runs: [{ text: "HOW IT WORKS", bold: true }] },
         { runs: [{ text: "Save an option on its own branch, then run the option-review-sheet example there. It draws this plan, elevation, 3D view and areas schedule from the branch." }] },
-        { runs: [{ text: "LIVE VIEWS change with the branch. The note records the saved version at creation only if the branch still matches it. After the next save, update reads.stageAt.at and redraw with a new sheet number." }] },
+        { runs: [{ text: "LIVE VIEWS change with the branch. The note records the saved version at creation only if the branch still matches it. branches.savedVersionGuard refuses the sheet when another actor edited the branch between saves. After the next save, update reads.stageAt.at and reads.savedVersionGuard.version and redraw with a new sheet number." }] },
         { runs: [{ text: "It issues, approves and merges nothing. G-978 lists what each option changed." }] },
       ],
     },

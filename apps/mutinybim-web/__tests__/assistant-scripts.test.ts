@@ -3482,6 +3482,256 @@ test("a proposal and a proposal of a proposal read Main's linked IFC for edits, 
   } finally { await client.close(); }
 }, 180000);
 
+test("view-only open proposal runs verified Main IFC clash and point reports without branch writes and fails closed on drift, edits, or TOCTOU", async () => {
+  await app?.close();
+  const makeRef = (id: string, versionId: string, adjustment = { x: 0, y: 0, z: 0, rotationDeg: 0 }): IfcReference => {
+    const version = (vid: string) => ({
+      id: vid, number: 1, bytes: 1, fragBytes: 2, fileId: "private", originalFileName: "private",
+      createdAt: "now", suppliedBy: { name: "private", organization: null },
+    });
+    return {
+      id, label: `Synthetic ${id}`, currentVersionId: versionId, disciplines: ["structure"], contributor: null,
+      adjustment, adjustedAt: null, versions: [version("v1"), version("v2")],
+    };
+  };
+  let refs: IfcReference[] = [makeRef("structure", "v1")];
+  let onListCall: (() => Promise<void>) | undefined;
+  const list = async () => {
+    if (onListCall) {
+      const hook = onListCall;
+      onListCall = undefined;
+      await hook();
+    }
+    return refs;
+  };
+  const read = jest.fn(async (_version: string, _bytes: number, _adj: unknown, points?: readonly { xMm: number; yMm: number }[]) => ({
+    skipped: 0,
+    elements: [{
+      globalId: "crossing", ifcClass: "IFCBEAM", name: "Crossing beam", kind: "beam" as const,
+      box: [1300, -100, 50, 1700, 100, 500] as const,
+    }],
+    ...(points ? {
+      columns: points.map(() => ({
+        partial: false,
+        hits: [{ globalId: "roof-1", ifcClass: "IFCROOF", zMm: [4200, 4450] }],
+      })),
+    } : {}),
+  }));
+  const realSurfaces = hostedSurfaces(list, read);
+  app = createApp(config(port), {
+    editor: false, scripts, storage: context => ({
+      ...createLocalWebStorage(context),
+      ifc: {
+        registrationEmpty: async () => refs.length === 0,
+        revisions: async model => registeredRevisions(model, refs),
+        surfaces: realSurfaces,
+        plans: async () => { throw new Error("Unexpected plan read"); },
+        open: async () => null, reap: async () => {}, change: async () => null,
+        isCurrentSource: async () => { throw new Error("Unexpected source download"); },
+        panel: async () => { throw new Error("Unexpected panel read"); }, session: async () => [],
+      },
+    }),
+  });
+  await app.listen();
+  const owner = await signUp("owner@example.com", "Owner");
+  const viewer = await signUp("viewer@example.com", "Viewer");
+  const model_id = await makeModel(owner, "Branch Clash View-Only");
+  // Share view-only: viewer has read access to Main and open proposals, NEVER branch write permission.
+  await shareByInvitation(base, dataDir, { owner, recipient: viewer, modelId: model_id, email: "viewer@example.com", role: "view" });
+  const ownerClient = await connect(await signInAssistant(owner), () => "accept");
+  const viewerClient = await connect(await signInAssistant(viewer), () => "accept");
+
+  const runAs = (who: Client, action: string, reads: Body, branch?: string, extraArgs: Body = {}, on = model_id) => {
+    const source = `import { defineScript, branches, checks, documents, routes, units } from "@permitzip/bim-script";
+      export default defineScript({ kind: "layout", reads: ${JSON.stringify(reads)}, parameters: {}, run(ctx) { ${action} } });`;
+    return call(who, "bim_run_script", { project_id: HOSTED_PROJECT_ID, model_id: on, ...(branch ? { branch } : {}), script: { source, reads }, ...extraArgs });
+  };
+  const saveAs = async (who: Client, preview: Body, review: "assistant" | "plan" = "assistant") => {
+    expect(preview).toMatchObject({ status: "previewed" });
+    const applying = call(who, "bim_apply_output", (preview.apply_with as { args: Body }).args);
+    if (review === "plan") {
+      const id = await waitingApproval(owner);
+      await approveOnPage(owner, id);
+    }
+    const saved = await applying;
+    expect(saved).toMatchObject({ status: "saved" });
+    return saved;
+  };
+  try {
+    // Owner creates an open proposal branch and routes a 150 mm duct crossing the synthetic Main beam.
+    const branch = ((await saveAs(ownerClient, await runAs(ownerClient, 'branches.create(ctx, { name: "MEP Coordination", from: "main" });', {}))).branch as { id: string }).id;
+    const duct = `routes.along(ctx, {
+      id: "branch-duct", level: ctx.model.levels()[0].id, domain: "duct", size: routes.round(units.mm(150)),
+      system: { id: "supply", kind: "supply_air", name: "Supply" }, height: units.mm(250),
+      points: [{ x: units.mm(0), y: units.mm(0) }, { x: units.mm(3000), y: units.mm(0) }],
+    });
+    const plan = documents.planView(ctx, { name: "Branch plan", level: ctx.model.levels()[0].id });
+    const sheet = documents.sheet(ctx, { number: "M-101", name: "Branch plan" });
+    documents.place(ctx, sheet, plan, { x: units.mm(250), y: units.mm(250) });`;
+    await saveAs(ownerClient, await runAs(ownerClient, duct, { all: true }, branch), "plan");
+
+    // 1. Viewer reads Main's complete IFC revisions with branch-ifc-revisions (no branch writes).
+    const revResult = await call(viewerClient, "bim_run_script", {
+      project_id: HOSTED_PROJECT_ID, model_id, script: { source: KIT_EXAMPLE_SOURCES["branch-ifc-revisions"] },
+    });
+    expect(revResult).toMatchObject({ status: "reported", report: [{ label: "linkedRevisions" }] });
+    const pins = (revResult.report as [{ value: string[] }])[0].value;
+    expect(pins).toHaveLength(1);
+
+    // 2. Missing explicit pin on view-only open proposal -> fails closed (no linked geometry).
+    const clashScript = 'ctx.report("hits", checks.clashes(ctx, { scope: "all", includeLinked: true }).flatMap(f => (f.linked ?? []).map(l => l.globalId)));';
+    const unpinned = await runAs(viewerClient, clashScript, { all: true, linked: true }, branch);
+    expect(unpinned.status).toBe("reported");
+    expect(unpinned.report).toContainEqual({ label: "hits", value: [] });
+    expect(unpinned.report).toContainEqual(expect.objectContaining({ label: "Clash check scope" }));
+    expect(unpinned.linked_note).toMatch(/linkedRevisions|unverified/);
+    expect(unpinned.linked_revisions).toBeUndefined();
+
+    // 3. With explicit complete Main pin, view-only report-only clash script SUCCEEDS without branch writes!
+    const pinnedClash = await runAs(viewerClient, clashScript, { all: true, linked: true, linkedRevisions: pins }, branch);
+    expect(pinnedClash).toMatchObject({
+      status: "reported",
+      report: [{ label: "hits", value: ["crossing"] }],
+      linked_revisions: pins,
+    });
+
+    // 4. Native post-run clashes option (`clashes: { scope: "all", include_linked: true }`) ALSO succeeds!
+    const nativeClash = await runAs(
+      viewerClient,
+      'ctx.report("ok", true);',
+      { all: true, linked: true, linkedRevisions: pins },
+      branch,
+      { clashes: { scope: "all", include_linked: true } },
+    );
+    expect(nativeClash).toMatchObject({ status: "reported", linked_revisions: pins });
+    expect(JSON.stringify(nativeClash.clashes)).toContain("crossing");
+
+    // 5. Native point read (`linkedPoints` + `ctx.model.linkedPointSamples()`) succeeds on view-only open proposal!
+    const pointRead = await runAs(
+      viewerClient,
+      'ctx.report("samples", ctx.model.linkedPointSamples());',
+      { linkedPoints: [{ xMm: 1500, yMm: 0 }], linkedRevisions: pins },
+      branch,
+    );
+    expect(pointRead).toMatchObject({
+      status: "reported",
+      linked_revisions: pins,
+      report: [{
+        label: "samples",
+        value: [{ xMm: 1500, yMm: 0, status: "hit", hits: [{ modelId: "structure", globalId: "roof-1", zMm: [4200, 4450] }] }],
+      }],
+    });
+
+    // 6. Editing script on view-only open proposal with Main IFC pin -> refused cleanly (report-only boundary)!
+    const editAttempt = await runAs(
+      viewerClient,
+      'ctx.edit({ type: "create_level", levelId: "illegal", name: "Illegal", elevationMm: 3000 });',
+      { levels: true, linked: true, linkedRevisions: pins },
+      branch,
+    );
+    expect(editAttempt).toMatchObject({ status: "refused", code: "branch_linked_report_only", nothing_changed: true });
+    expect(editAttempt.message).toMatch(/report-only/);
+
+    // 7. Sheet render and PDF export on view-only open proposal with Main IFC pin -> refused cleanly!
+    const renderAttempt = await runAs(
+      viewerClient,
+      'documents.renderSheet(ctx, "M-101", { maxPx: 512 });',
+      { all: true, linked: true, linkedRevisions: pins },
+      branch,
+    );
+    expect(renderAttempt).toMatchObject({ status: "refused", code: "branch_linked_report_only", nothing_changed: true });
+    const exportAttempt = await runAs(
+      viewerClient,
+      'documents.exportModel(ctx, { format: "pdf", scope: { sheet: "M-101" } });',
+      { all: true, linked: true, linkedRevisions: pins },
+      branch,
+    );
+    expect(exportAttempt).toMatchObject({ status: "refused", code: "branch_linked_report_only", nothing_changed: true });
+
+    // 8. Tampered / wrong-project / drifted pins -> fail closed!
+    const tampered = await runAs(viewerClient, clashScript, { all: true, linked: true, linkedRevisions: ["f".repeat(64)] }, branch);
+    expect(tampered).toMatchObject({ status: "refused", code: "stale_linked_revisions", nothing_changed: true });
+    expect(tampered.report).toBeUndefined();
+
+    // Re-versioned Main link -> fails closed!
+    refs = [makeRef("structure", "v2")];
+    const driftedVersion = await runAs(viewerClient, clashScript, { all: true, linked: true, linkedRevisions: pins }, branch);
+    expect(driftedVersion).toMatchObject({ status: "refused", code: "stale_linked_revisions", nothing_changed: true });
+    expect(driftedVersion.report).toBeUndefined();
+
+    // Moved/rotated Main link placement -> fails closed!
+    refs = [makeRef("structure", "v1", { x: 1, y: 0, z: 0, rotationDeg: 15 })];
+    const driftedPlacement = await runAs(viewerClient, clashScript, { all: true, linked: true, linkedRevisions: pins }, branch);
+    expect(driftedPlacement).toMatchObject({ status: "refused", code: "stale_linked_revisions", nothing_changed: true });
+
+    // Added second link on Main (partial pin) -> fails closed!
+    refs = [makeRef("structure", "v1"), makeRef("arch", "v1")];
+    const partialPin = await runAs(viewerClient, clashScript, { all: true, linked: true, linkedRevisions: pins }, branch);
+    expect(partialPin).toMatchObject({ status: "refused", code: "stale_linked_revisions", nothing_changed: true });
+
+    // Restore original Main registration for TOCTOU tests.
+    refs = [makeRef("structure", "v1")];
+
+    // 9. TOCTOU: Main link drifts between pre-check and return -> fails closed, withholds results!
+    let listCalls = 0;
+    onListCall = async () => {
+      listCalls += 1;
+      // 1st list is initial read, 2nd is hostedSurfaces post-read verify, 3rd is post-sandbox verifyLinks.
+      // Drift Main on the 3rd list (after sandbox ran, before returning results).
+      if (listCalls < 3) onListCall = async () => {
+        listCalls += 1;
+        if (listCalls < 3) onListCall = async () => { refs = [makeRef("structure", "v2")]; };
+      };
+    };
+    const toctouDrift = await runAs(viewerClient, clashScript, { all: true, linked: true, linkedRevisions: pins }, branch);
+    expect(toctouDrift).toMatchObject({ status: "refused", nothing_changed: true });
+    expect(toctouDrift.message).toMatch(/changed during the run/);
+    expect(toctouDrift.report).toBeUndefined();
+    refs = [makeRef("structure", "v1")];
+
+    // 10. TOCTOU: proposal is closed between pre-check and return -> fails closed, withholds results!
+    const secondBranch = ((await saveAs(ownerClient, await runAs(ownerClient, 'branches.create(ctx, { name: "MEP Closing", from: "main" });', {}))).branch as { id: string }).id;
+    await saveAs(ownerClient, await runAs(ownerClient, duct, { all: true }, secondBranch), "plan");
+    let closeCountdown = 0;
+    const armClose = () => {
+      onListCall = async () => {
+        closeCountdown += 1;
+        if (closeCountdown < 3) armClose();
+        else await saveAs(ownerClient, await runAs(ownerClient, `branches.close(ctx, { target: "${secondBranch}", reason: "Closed mid-run" });`, {}));
+      };
+    };
+    armClose();
+    const toctouClosed = await runAs(viewerClient, clashScript, { all: true, linked: true, linkedRevisions: pins }, secondBranch);
+    expect(toctouClosed).toMatchObject({ status: "refused", nothing_changed: true });
+    expect(toctouClosed.message).toMatch(/changed during the run/);
+    expect(toctouClosed.report).toBeUndefined();
+
+    // Closed proposal stays refused on subsequent calls and leaks zero Main revisions.
+    const afterClose = await runAs(viewerClient, clashScript, { all: true, linked: true, linkedRevisions: pins }, secondBranch);
+    expect(afterClose).toMatchObject({ status: "refused", code: "linked_revisions_unverified", nothing_changed: true });
+    expect(afterClose.message).not.toContain(pins[0]);
+
+    // 11. TOCTOU: viewer's assistant grant is revoked between pre-check and return -> fails closed!
+    const viewerUser = (await app.db.userByEmail("viewer@example.com"))!;
+    let revokeCountdown = 0;
+    const armRevoke = () => {
+      onListCall = async () => {
+        revokeCountdown += 1;
+        if (revokeCountdown < 3) armRevoke();
+        else await app!.db.deleteAssistantGrantsOf(viewerUser.id);
+      };
+    };
+    armRevoke();
+    const toctouRevoked = await runAs(viewerClient, clashScript, { all: true, linked: true, linkedRevisions: pins }, branch);
+    expect(toctouRevoked).toMatchObject({ status: "refused", nothing_changed: true });
+    expect(toctouRevoked.message).toMatch(/changed during the run/);
+    expect(toctouRevoked.report).toBeUndefined();
+  } finally {
+    await viewerClient.close();
+    await ownerClient.close();
+  }
+}, 180000);
+
 async function reviewBranchFixture() {
   const email = "review-owner@example.test";
   const owner = await signUp(email, "Robin");
@@ -3755,6 +4005,7 @@ test("showcase releases go through owner approval, reconnect and withdrawal over
     expect(prompts).toHaveLength(0);
     const saved = await apply(save);
     expect(saved).toMatchObject({ status: "saved", showcase: { link: null } });
+    expect(prompts[0]).toContain("This snapshot stays private. Publishing it requires separate approval.");
     const { id } = saved.showcase as { id: string };
     expect(await apply(save)).toMatchObject({ showcase: { id } });
     expect(prompts).toHaveLength(1);
@@ -3764,6 +4015,8 @@ test("showcase releases go through owner approval, reconnect and withdrawal over
     expect(await feed(portfolio)).toBe("[]");
     const published = await apply(publish);
     expect(published).toMatchObject({ status: "saved", showcase: { id, portfolio: true, listed: true } });
+    expect(prompts[1]).toContain("Make this saved walkthrough public, including its cover");
+    expect(prompts[1]).not.toContain("included drawings");
     expect(prompts[1]).toContain("Anyone with the link");
     expect(prompts[1]).toContain("Mutiny BIM homepage: Yes");
     expect(prompts[1]).toContain("Company portfolio: Yes");

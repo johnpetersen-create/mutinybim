@@ -1,7 +1,7 @@
 import { convert } from "@permitzip/bim-units";
 import { KNOWN_MATERIAL_LAYER_FUNCTIONS, type BimElement, type MaterialLayer, type MaterialLayerSet } from "../types";
 import { MATERIAL_EXTERIOR_SIDE_KEY, PROJECT_LAYER_SET_ENTRY_TYPE, PROJECT_MATERIAL_ENTRY_TYPE, layerSetIn, materialIn, materialLayerSetCatalogue, projectLayerSetRecordId, projectMaterialRecordId } from "../materials";
-import { isCoreElement } from "./feature";
+import { hasElementTypeFields, isCoreElement } from "./feature";
 import { elementTypeValue } from "./types";
 
 /**
@@ -55,7 +55,7 @@ export function layerSetOf(
 ): MaterialLayerSet | null {
   const directValues = (el as { readonly values?: Readonly<Record<string, unknown>> }).values;
   let ref: unknown = directValues?.[MATERIAL_LAYER_SET_KEY];
-  if (ref === undefined && isCoreElement(el)) {
+  if (ref === undefined && hasElementTypeFields(el)) {
     ref = elementTypeValue(elements, el, MATERIAL_LAYER_SET_KEY);
     if (ref === undefined && el.typeId !== undefined) {
       const type = elements[el.typeId];

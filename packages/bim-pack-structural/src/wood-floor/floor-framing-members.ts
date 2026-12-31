@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { lengthText, signedPolygonArea, type UnitSystem, type Vec2 } from "@permitzip/bim-kernel";
+import { convexStripSpan, lengthText, signedPolygonArea, type UnitSystem, type Vec2 } from "@permitzip/bim-kernel";
 import { postSeats } from "../wood-framing/post-seats";
 import type { FindingSeverity, FramingFinding } from "../wood-framing/wall-framing-members";
 
@@ -316,40 +316,15 @@ function lineCross(p: Vec2, d: Vec2, q: Vec2, e: Vec2): Vec2 {
   return { x: p.x + d.x * t, y: p.y + d.y * t };
 }
 
-/** Where a support's footprint meets the line v = const, as a u-range, or null. */
-function footprintRangeU(fp: readonly Vec2[], v: number): readonly [number, number] | null {
-  const us: number[] = [];
-  for (let i = 0; i < fp.length; i++) {
-    const a = fp[i];
-    const b = fp[(i + 1) % fp.length];
-    if (!a || !b) continue;
-    if ((a.y - v) * (b.y - v) > 0) continue;
-    if (Math.abs(a.y - b.y) < 1e-9) { us.push(a.x, b.x); continue; }
-    const t = (v - a.y) / (b.y - a.y);
-    us.push(a.x + t * (b.x - a.x));
-  }
-  if (us.length < 2) return null;
-  return [Math.min(...us), Math.max(...us)];
-}
-
-/** A bearing wall or beam is convex. Only the overlap common to both member edges seats its full width. */
-function fullWidthSeat(footprint: readonly Vec2[], v0: number, v1: number): readonly [number, number] | null {
-  // Allow only roundoff at coincident faces after rotating into the floor frame.
-  const left = footprintRangeU(footprint, v0 + 1e-7);
-  const right = footprintRangeU(footprint, v1 - 1e-7);
-  if (!left || !right) return null;
-  const lo = Math.max(left[0], right[0]);
-  const hi = Math.min(left[1], right[1]);
-  return hi > lo ? [lo, hi] : null;
+/** Horizontal line or full-width strip in the floor frame. */
+function footprintRangeU(footprint: readonly Vec2[], v: number, width = 0): readonly [number, number] | null {
+  return convexStripSpan(footprint, { x: 0, y: v }, { x: 1, y: 0 }, null, width);
 }
 
 function girderSeat(box: Box, support: FloorSupportInput): readonly [number, number] | null {
-  const across = support.footprint.map(({ x, y }) => ({ x: y, y: x }));
-  const seat = fullWidthSeat(across, box.u0, box.u1);
-  if (!seat) return null;
-  const lo = Math.max(box.v0, seat[0]);
-  const hi = Math.min(box.v1, seat[1]);
-  return r1(hi - lo) > 0 ? [lo, hi] : null;
+  const start = { x: (box.u0 + box.u1) / 2, y: box.v0 };
+  const seat = convexStripSpan(support.footprint, start, { x: 0, y: 1 }, box.v1 - box.v0, box.u1 - box.u0);
+  return seat && r1(seat[1] - seat[0]) > 0 ? [box.v0 + seat[0], box.v0 + seat[1]] : null;
 }
 
 interface Crossing { readonly id: string; readonly s0: number; readonly s1: number; readonly hung: boolean }
@@ -507,7 +482,7 @@ export function frameFloor(input: FloorFramingInput): FloorFramingResult {
     const out: Crossing[] = [];
     for (const s of joistSupports) {
       // A hanger uses the beam face and has no bearing area.
-      const r = s.hangs ? footprintRangeU(s.footprint, (v0 + v1) / 2) : fullWidthSeat(s.footprint, v0, v1);
+      const r = footprintRangeU(s.footprint, (v0 + v1) / 2, s.hangs ? 0 : v1 - v0);
       if (!r) continue;
       if (r[1] < a - BEARING_REACH || r[0] > b + BEARING_REACH) continue;
       if (r[1] - r[0] > CROSSING_MAX) continue;

@@ -8,7 +8,7 @@
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { z } from "zod";
-import { builtinCalcRegistry, compareReferenceCase, defineCalc, referenceMismatchWords, referenceSummaryWords, runReferenceCase, type CalcReferenceCase } from "../src";
+import { builtinCalcRegistry, compareReferenceCase, defineCalc, findStaleReferenceCases, referenceCoverageByDomain, referenceCoverageLine, referenceMismatchWords, referenceSummaryWords, runReferenceCase, staleReferenceCaseWarnings, type CalcReferenceCase } from "../src";
 
 installFirstPartyAddOns();
 const registry = builtinCalcRegistry();
@@ -16,9 +16,11 @@ const registry = builtinCalcRegistry();
 const CASES: readonly CalcReferenceCase[] = registry.list().flatMap((info) => registry.get(info.id)?.references ?? []);
 
 describe("every reference case agrees with its calc", () => {
-  it("there are cases, at least one in each of the five trades", () => {
+  it("there are cases, including edge-of-range cases, in each of the five trades", () => {
     const domains = new Set(CASES.map((c) => registry.get(c.calc)?.info.domain));
     expect([...domains].sort()).toEqual(expect.arrayContaining(["civil", "electrical", "mechanical", "plumbing", "struct"]));
+    const edgeDomains = new Set(CASES.filter((c) => c.edge).map((c) => registry.get(c.calc)?.info.domain));
+    expect([...edgeDomains].sort()).toEqual(expect.arrayContaining(["civil", "electrical", "mechanical", "plumbing", "struct"]));
   });
 
   it.each(CASES.map((c) => [`${c.calc}: ${c.label}`, c] as const))("%s", (_name, reference) => {
@@ -35,14 +37,38 @@ describe("every reference case agrees with its calc", () => {
     }
   });
 
-  it("the calc list carries the count and kinds; a calc with none says none yet", () => {
+  it("the calc list carries the count, kinds and edge count; a calc with none says none yet", () => {
     const manning = registry.list().find((c) => c.id === "civil.manning_full_capacity");
-    expect(manning?.references).toEqual({ count: 1, kinds: { hand: 1 } });
-    expect(referenceSummaryWords(manning!.references!)).toBe("1 (1 hand)");
+    expect(manning?.references).toEqual({ count: 2, kinds: { hand: 2 }, edges: 1 });
+    expect(referenceSummaryWords(manning!.references!)).toBe("2 (2 hand; 1 edge)");
     const none = registry.list().find((c) => (c.references?.count ?? 0) === 0);
     expect(none?.references).toEqual({ count: 0, kinds: {} });
     expect(referenceSummaryWords({ count: 0, kinds: {} })).toBe("none yet");
     expect(referenceSummaryWords({ count: 3, kinds: { published: 1, hand: 1, other_tool: 1 } })).toBe("3 (1 published, 1 hand, 1 other tool)");
+    expect(referenceSummaryWords({ count: 2, kinds: { hand: 2 }, edges: 1 })).toBe("2 (2 hand; 1 edge)");
+  });
+
+  it("aggregates reference coverage by domain deterministically and finds zero stale versions in the registry", () => {
+    const coverage = referenceCoverageByDomain(registry.list());
+    expect(coverage.map((r) => r.domain)).toEqual(["civil", "electrical", "mechanical", "plumbing", "struct"]);
+    for (const row of coverage) {
+      expect(row.coveredCalcs).toBeGreaterThan(0);
+      expect(row.totalCases).toBeGreaterThanOrEqual(row.coveredCalcs);
+      expect(row.edgeCases).toBeGreaterThan(0);
+    }
+    const line = referenceCoverageLine(coverage);
+    expect(line).toMatch(/^Reference case coverage: \*\*\d+\/\d+ calcs\*\*/);
+    expect(line).toContain("`civil`:");
+    expect(line).toContain("`electrical`:");
+    expect(line).toContain("`mechanical`:");
+    expect(line).toContain("`plumbing`:");
+    expect(line).toContain("`struct`:");
+
+    const allRegistered = registry.list().flatMap((info) => {
+      const reg = registry.get(info.id);
+      return reg ? [reg] : [];
+    });
+    expect(findStaleReferenceCases(allRegistered)).toEqual([]);
   });
 });
 
@@ -111,5 +137,19 @@ describe("defineCalc refuses a case nobody can trace", () => {
 
   it("a case for another calc is refused", () => {
     expect(() => defineCalc(plugin([{ ...good, calc: "test.triple" }]))).toThrow('[bim-calc] test.double: reference case 1 ("x = 2") names test.triple, not this calc');
+  });
+
+  it("findStaleReferenceCases and staleReferenceCaseWarnings surface version drift without mutating the calc", () => {
+    const calcV2 = defineCalc({
+      ...plugin([{ ...good, version: "1.0.0", edge: true }]),
+      version: "2.0.0",
+    });
+    const stale = findStaleReferenceCases([calcV2]);
+    expect(stale).toEqual([
+      { calc: "test.double", domain: "test", label: "x = 2", caseVersion: "1.0.0", calcVersion: "2.0.0" },
+    ]);
+    expect(staleReferenceCaseWarnings(stale)).toEqual([
+      "test.double (x = 2): reference case was checked against version 1.0.0, calc is now 2.0.0; check the case again and update its version",
+    ]);
   });
 });

@@ -99,6 +99,17 @@ describe("gravity load transfer from the model", () => {
     expect(lb(sum)).toBeCloseTo(15_936 + 21_920 + 12_480 + 15_600, -1);
   });
 
+  it("does not send the local ridge beam's load to an unrelated model beam with the same id", async () => {
+    const level = elementBy(built, (el) => el.kind === "level").id;
+    const remote = (await run(built, (ctx) => {
+      building.beam(ctx, { id: "RB1", level, from: { x: ft(-100), y: ft(0) }, to: { x: ft(-100), y: ft(12) }, width: inch(5.5), depth: inch(9.25), material: "architecture.wood", baseOffset: ft(8) });
+    })).model;
+    const before = readOf(built);
+    const after = readOf(remote);
+    expect(after.result.handoffs).toEqual(before.result.handoffs);
+    expect(after.result.posts.map((p) => p.load.roof_live)).toEqual(before.result.posts.map((p) => p.load.roof_live));
+  });
+
   it("the roof's ridge beam: posts at the gables equal by symmetry, the middle post near twice an end, all by hand within the rafters' spacing", () => {
     const r = readOf(built);
     const post = (k: string) => r.result.posts.find((p) => p.label === k)!;
@@ -570,5 +581,79 @@ describe("gravity load transfer from the model", () => {
     const rolled = middle({ ...level, elements: { ...level.elements, SB1: { ...sb1, placement: { ...sb1.placement, rollDeg: 15 } } } });
     expect(rolled.handedOff).toEqual([]);
     expect(rolled.missing).toEqual(["beam SB1 is rolled 15°, so its top is not level across: what bears on it is not checked here"]);
+  });
+
+  it("splits a gable's load equally between its beams and refuses a beam named like the ridge board", async () => {
+    const porch = async (north: string) => (await run(empty(), (ctx) => {
+      building.level(ctx, { id: "L1", name: "Level 1", elevation: ft(0) });
+      for (const [id, y] of [["PB_S", 2.75], [north, 288 - 2.75]] as const) {
+        building.beam(ctx, { id, level: "L1", from: { x: ft(0), y: inch(y) }, to: { x: ft(16), y: inch(y) }, width: inch(5.5), depth: inch(9.25), material: "architecture.wood", baseOffset: inch(96) });
+      }
+      const base = 96 + 7.25 * Math.sqrt(1.25) - 2 - 6;
+      building.roof(ctx, { id: "RF", level: "L1", points: [{ x: ft(0), y: ft(-1) }, { x: ft(16), y: ft(-1) }, { x: ft(16), y: ft(25) }, { x: ft(0), y: ft(25) }], form: "gable", slopeRise: 0.5, slopeDirectionDeg: 90, thickness: inch(1), baseOffset: inch(base) });
+      structural.frameRoof(ctx, { roof: "RF", rafterSize: "2x8", spacing: inch(16), ridge: { kind: "board", size: "2x10" }, supports: ["PB_S", north], id: "RFF" });
+      structural.gravityTransfer(ctx, { id: "GT", framing: ["RFF"], roofLoads: { dead: { psf: 10, source: "test" } } });
+    })).model;
+    const ok = readOf(await porch("PB_N"));
+    expect(ok.complete).toBe(true);
+    // The ridge board carries nothing. Each beam takes 16 ft x 13 ft x 10 psf.
+    expect(ok.result.handoffs.map((h) => [h.id, lb(h.load.dead)])).toEqual([["PB_N", expect.closeTo(2080, 0)], ["PB_S", expect.closeTo(2080, 0)]]);
+    const collision = readOf(await porch("RG1"));
+    expect(collision.result.handoffs).toEqual([]);
+    expect(collision.findings.map((f) => f.code)).toContain("framing-incomplete");
+  });
+
+  it("hands off shed rafters and gable trusses bearing on porch beams with zero residual", async () => {
+    const rise = 0.25;
+    const dv = 7.25 * Math.sqrt(1 + rise ** 2);
+    const base = 96 + dv - 1.5 - rise * 12;
+    const rafters = (await run(empty(), (ctx) => {
+      building.level(ctx, { id: "L1", name: "Level 1", elevation: ft(0) });
+      building.beam(ctx, { id: "PB1", level: "L1", from: { x: ft(0), y: inch(2.75) }, to: { x: ft(16), y: inch(2.75) }, width: inch(5.5), depth: inch(9.25), material: "architecture.wood", baseOffset: inch(96) });
+      building.wall(ctx, { id: "wHi", level: "L1", from: { x: ft(0), y: inch(117.25) }, to: { x: ft(16), y: inch(117.25) }, thickness: inch(5.5), height: inch(base + rise * (114.5 + 12) - dv + 1.5) });
+      building.footing(ctx, { id: "F1", level: "L1", at: { x: ft(8), y: inch(117.25) }, width: ft(16), depth: inch(16), thickness: inch(12), mark: "SF1" });
+      building.roof(ctx, { id: "RF", level: "L1", points: [{ x: ft(0), y: ft(-1) }, { x: ft(16), y: ft(-1) }, { x: ft(16), y: ft(10) }, { x: ft(0), y: ft(10) }], form: "shed", slopeRise: rise, slopeDirectionDeg: 90, thickness: inch(1), baseOffset: inch(base) });
+      structural.frameRoof(ctx, { roof: "RF", rafterSize: "2x8", spacing: inch(16), supports: ["PB1", "wHi-1"], id: "RFF" });
+      structural.gravityTransfer(ctx, { id: "GT", framing: ["RFF"], roofLoads: { dead: { psf: 10, source: "test: stated dead load" } } });
+    })).model;
+    const rr = readOf(rafters);
+    expect(rr.complete).toBe(true);
+    expect(rr.result.missing).toEqual([]);
+    expect(rr.dependsOn).toContain("PB1");
+    // 16 ft x 11 ft = 176 ft² x 10 psf = 1,760 lb dead.
+    expect(lb(rr.result.equilibrium.applied.dead)).toBeCloseTo(1_760, -1);
+    expect(lb(rr.result.equilibrium.atFoundations.dead) + lb(rr.result.equilibrium.handedOff.dead)).toBeCloseTo(1_760, -1);
+    expect(Math.abs(lb(rr.result.equilibrium.residual.dead))).toBeLessThan(0.01);
+    expect(rr.result.handoffs.map((h) => h.id)).toEqual(["PB1"]);
+    expect(rr.result.foundations.map((f) => f.id)).toEqual(["F1"]);
+    expect(rr.findings.some((f) => f.code === "handoff-not-carried" && f.ids.includes("PB1"))).toBe(true);
+
+    const lbf = (n: number) => units.of("force", n, "lbf");
+    const trusses = (await run(empty(), (ctx) => {
+      building.level(ctx, { id: "L1", name: "Level 1", elevation: ft(0) });
+      building.beam(ctx, { id: "PB_S", level: "L1", from: { x: ft(0), y: inch(2.75) }, to: { x: ft(8), y: inch(2.75) }, width: inch(5.5), depth: inch(9.25), material: "architecture.wood", baseOffset: ft(9) });
+      building.beam(ctx, { id: "PB_N", level: "L1", from: { x: ft(0), y: inch(288 - 2.75) }, to: { x: ft(8), y: inch(288 - 2.75) }, width: inch(5.5), depth: inch(9.25), material: "architecture.wood", baseOffset: ft(9) });
+      const t = building.woodTruss(ctx, {
+        mark: "PT1", configuration: "fink", span: ft(24), pitch: 6, heel: inch(9), overhang: inch(12), spacing: inch(24),
+        lumber: { topChord: "2x6", bottomChord: "2x4", webs: "2x4" },
+        bearings: [
+          { from: inch(0), width: inch(5.5), cases: [{ case: "dead", vertical: lbf(300) }, { case: "snow", vertical: lbf(500) }] },
+          { from: inch(288 - 5.5), width: inch(5.5), cases: [{ case: "dead", vertical: lbf(300) }, { case: "snow", vertical: lbf(500) }] },
+        ],
+        supplier: { name: "Synthetic Truss Co.", job: "EX-P", drawing: "PT1", revision: "A" },
+        source: "Synthetic drawing PT1 rev A",
+      });
+      const placed = building.placeWoodTrusses(ctx, { truss: t.type, level: "L1", at: { x: ft(1), y: ft(0) }, rotationDeg: 90, side: "right", height: ft(9), count: 3, spacing: inch(24) });
+      building.roof(ctx, { id: "RF", level: "L1", points: [{ x: ft(0), y: inch(-12) }, { x: ft(8), y: inch(-12) }, { x: ft(8), y: inch(288 + 12) }, { x: ft(0), y: inch(288 + 12) }], form: "gable", slopeRise: 0.5, slopeDirectionDeg: 90, thickness: inch(1), baseOffset: inch(111) });
+      structural.frameRoof(ctx, { roof: "RF", system: "trusses", trusses: [...placed], supports: ["PB_S", "PB_N"], id: "RFF" });
+      structural.gravityTransfer(ctx, { id: "GT", framing: ["RFF"] });
+    })).model;
+    const tr = readOf(trusses);
+    expect(tr.complete).toBe(true);
+    expect(tr.result.missing).toEqual([]);
+    expect(tr.dependsOn).toEqual(expect.arrayContaining(["PB_S", "PB_N"]));
+    expect(tr.result.handoffs.map((h) => [h.id, Math.round(lb(h.load.dead)), Math.round(lb(h.load.snow))])).toEqual([["PB_N", 900, 1500], ["PB_S", 900, 1500]]);
+    expect(Math.abs(lb(tr.result.equilibrium.residual.dead))).toBeLessThan(0.01);
+    expect(Math.abs(lb(tr.result.equilibrium.residual.snow))).toBeLessThan(0.01);
   });
 });

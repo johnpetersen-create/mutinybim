@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
-  extendStarterStamp, readStarterTrace, STARTER_FIELDS, STARTER_ID_PATTERN, STARTER_RULE_SOURCES, STARTER_SAME_WITHIN_MM, STARTER_TRACE_KEY, STARTER_TRACE_VERSION,
+  checkUnconfirmedStarterValues, extendStarterStamp, readStarterTrace, STARTER_FIELDS, STARTER_ID_PATTERN, STARTER_RULE_SOURCES, STARTER_SAME_WITHIN_MM, STARTER_TRACE_KEY, STARTER_TRACE_VERSION,
   starterRuleProblems, starterValueBasis, starterValueText,
   type StarterField, type StarterRule, type StarterRuleSource, type StarterStampField, type StarterTraceRead, type StarterValueKind,
+  type UnconfirmedStarterValue, type UnconfirmedStarterValuesOptions, type UnconfirmedStarterValuesReport,
 } from "@permitzip/bim-pack-architecture";
 import type { ValueBasis } from "@permitzip/bim-kernel/basis";
 import { unitSystemOf } from "@permitzip/bim-kernel";
@@ -112,10 +113,12 @@ export interface StarterSession {
 
 /** What a script reads back from the model (`starters.read`). */
 export type StarterRead = StarterTraceRead;
+export type { UnconfirmedStarterValue, UnconfirmedStarterValuesOptions, UnconfirmedStarterValuesReport };
 
 const RULE_KEYS = knownOptionKeys<StarterRuleSpec>({ id: true, value: true, source: true, cite: true, label: true });
 const BEGIN_KEYS = knownOptionKeys<StarterBeginSpec>({ starter: true, rules: true, given: true });
 const READ_KEYS = knownOptionKeys<{ starter?: string }>({ starter: true });
+const UNCONFIRMED_KEYS = knownOptionKeys<UnconfirmedStarterValuesOptions>({ starter: true, sources: true, includeValueBasis: true });
 const isMeasure = (v: unknown): v is Measure => v !== null && typeof v === "object" && "kind" in v && "value" in v;
 
 function stored(where: string, v: Measure | number | string): { value: number | string; kind: StarterValueKind } {
@@ -280,5 +283,37 @@ export const starters = {
   /** The sources a rule can name. */
   sources(): readonly StarterRuleSource[] {
     return STARTER_RULE_SOURCES;
+  },
+
+  /**
+   * Pre-issue check listing every value still at `assumed` or `rule_of_thumb`:
+   * scans stamped starter trace fields (excluding `given`, `firm`, and `code` by
+   * default, and excluding values a person has since changed beyond 0.5 mm) and
+   * any recorded `element.valueBasis` entries at `assumed` or `rule_of_thumb`.
+   * Needs `reads: { all: true }`; a partial read is refused.
+   */
+  unconfirmedValues(ctx: ScriptContext, spec: UnconfirmedStarterValuesOptions = {}): UnconfirmedStarterValuesReport {
+    if (spec === null || typeof spec !== "object") throw new ScriptRunError("starters.unconfirmedValues takes an optional options object: { starter?, sources?, includeValueBasis? }.");
+    assertKnownOptions(spec, UNCONFIRMED_KEYS, "starters.unconfirmedValues");
+    if (spec.starter !== undefined && (typeof spec.starter !== "string" || !STARTER_ID_PATTERN.test(spec.starter))) {
+      throw new ScriptRunError(`starters.unconfirmedValues: "${String(spec.starter)}" isn't a starter name. Leave starter out to check every starter, or give one such as warehouse_bay.`);
+    }
+    if (spec.sources !== undefined) {
+      if (!Array.isArray(spec.sources)) throw new ScriptRunError(`starters.unconfirmedValues: sources must be a list of ${STARTER_RULE_SOURCES.join(", ")}.`);
+      for (const src of spec.sources) {
+        if (!(STARTER_RULE_SOURCES as readonly unknown[]).includes(src)) {
+          throw new ScriptRunError(`starters.unconfirmedValues: unknown source ${JSON.stringify(src)}. Use one of ${STARTER_RULE_SOURCES.join(", ")}.`);
+        }
+      }
+    }
+    if (spec.includeValueBasis !== undefined && typeof spec.includeValueBasis !== "boolean") {
+      throw new ScriptRunError("starters.unconfirmedValues: includeValueBasis must be true or false.");
+    }
+    return onCompleteWorking(
+      ctx,
+      "starters.unconfirmedValues",
+      (model) => checkUnconfirmedStarterValues(model, spec),
+      "starters.unconfirmedValues reads every element a starter may have stamped, and this run reads only part of the model. Set reads: { all: true } and run the script again.",
+    );
   },
 };

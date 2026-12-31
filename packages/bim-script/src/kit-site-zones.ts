@@ -3,12 +3,15 @@ import {
   MAX_ELEMENT_IDS_PER_EDIT, MAX_SITE_ZONE_PERIODS, SAFETY_ZONE_KIND_KEY, SAFETY_ZONE_KINDS, SAFETY_ZONE_POLICIES, SAFETY_ZONE_RULES_KEY, SAFETY_ZONE_TRIGGER_KEY, SAFETY_ZONE_TRIGGERS,
   SITE_ZONE_FROM_KEY, SITE_ZONE_KEY, SITE_ZONE_KINDS, SITE_ZONE_STAGE_KEY, SITE_ZONE_TO_KEY,
   circleOutline, elementsOfKind, formatSafetyZoneRules, isPlannedDate, isReadonlyArray, isSafetyZoneKind, isSafetyZonePolicy, isSafetyZoneTrigger, isSiteZoneKind,
-  layoutCoordinateText, readSiteZones, siteZoneCentre, siteZoneMarkOf, siteZoneSeries,
-  siteZoneStageWindow, siteZoneWindowProblems, type Command, type ModelState, type SafetyZoneKind, type SafetyZoneRule, type SafetyZoneTrigger, type SiteZoneFeature, type SiteZoneKind, type SiteZoneStage,
+  layoutCoordinateText, lengthText, readSiteZones, siteZoneCentre, siteZoneLine, siteZoneMarkOf, siteZoneSeries,
+  siteZoneStageWindow, siteZoneWindowProblems, sortSiteZones, unitSystemOf, type Command, type ModelState, type SafetyZoneKind, type SafetyZoneRule, type SafetyZoneTrigger, type SiteZoneFeature, type SiteZoneKind, type SiteZoneStage,
 } from "@permitzip/bim-kernel";
 import { describeLayoutBasis, layoutBasisOf, layoutPointToSite } from "@permitzip/bim-kernel/formats";
+import type { FallHazardEdge } from "@permitzip/bim-pack-architecture";
+type FallHazardTiming = FallHazardEdge["timing"];
 import type { Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
+import { readFallHazards } from "./kit-fall-hazards";
 import { lengthOptionIn } from "./length-option";
 import { levelOf } from "./levels";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
@@ -19,17 +22,47 @@ import { onWorking, sliceOf, withWorkingEdits } from "./working";
 /**
  * Site safety zones for a worker or equipment tracking system: restricted
  * areas, hazards, muster points and level boundaries read from the model
- * (`civil.safetyZones`), marked with `civil.markSafetyZone`, and written as
- * GeoJSON with `documents.exportModel(ctx, { format: "site-zones-geojson", zones })`.
+ * (`civil.safetyZones`), optional unguarded fall-hazard edges exported as
+ * linear `kind: "hazard"` features (`LineString` in GeoJSON), marked with
+ * `civil.markSafetyZone`, and written as GeoJSON with
+ * `documents.exportModel(ctx, { format: "site-zones-geojson", zones })`.
  */
+
+/** Explicit thresholds and options for including unguarded fall-hazard edges as linear hazard zones (`LineString` in GeoJSON). */
+export interface SafetyZoneFallHazardsSpec {
+  /** Lowest guard top that counts, above the walking surface (`units.in(42)`). Required: no height is bundled. */
+  readonly guardHeight: Measure;
+  /** Report an edge only where the surface below is further down than this (`units.in(30)`). Required: no drop is bundled. */
+  readonly minDrop: Measure;
+  /** Only these slabs and roofs (ids). */
+  readonly ids?: readonly string[];
+  /** How far out from the edge the drop is measured. Default 1 m. */
+  readonly reach?: Measure;
+  /** How far either side of the edge a guard may stand. Default 300 mm. */
+  readonly band?: Measure;
+  /** Largest vertical gap below or between pieces that still reads as one guard. Default 150 mm. */
+  readonly maxGap?: Measure;
+  /** Most fall-hazard edge runs to include (default 200, at most 1000). */
+  readonly maxItems?: number;
+  /** Read construction stages (default true) so edges guarded only by a later stage are tagged construction-only and carry the stage dates when planned. */
+  readonly stages?: boolean;
+  /** Which edge timings to include (`"permanent"`, `"construction_only"`). Omitted: all unguarded runs found. */
+  readonly timing?: readonly FallHazardTiming[];
+}
 
 export interface SafetyZonesSpec {
   /** Which kinds to read. Omitted: all four. */
   readonly include?: readonly SiteZoneKind[];
   /** Level ids or names. Omitted: every level. */
   readonly levels?: readonly string[];
+  /** Include unguarded slab and roof edges from the fall-hazard review as linear `kind: "hazard"` zones (`LineString` in GeoJSON). Needs `reads: { all: true }`. */
+  readonly fallHazards?: SafetyZoneFallHazardsSpec;
 }
-const SAFETY_ZONES_OPTIONS = knownOptionKeys<SafetyZonesSpec>({ include: true, levels: true });
+const SAFETY_ZONE_FALL_HAZARDS_OPTIONS = knownOptionKeys<SafetyZoneFallHazardsSpec>({
+  guardHeight: true, minDrop: true, ids: true, reach: true, band: true, maxGap: true, maxItems: true, stages: true, timing: true,
+});
+const FALL_HAZARD_TIMINGS: readonly FallHazardTiming[] = ["permanent", "construction_only"];
+const SAFETY_ZONES_OPTIONS = knownOptionKeys<SafetyZonesSpec>({ include: true, levels: true, fallHazards: true });
 
 /** One zone: the fields its file carries, and where it is on the site in the saved CRS unit (null without a survey basis). */
 export interface SafetyZone extends ScriptSiteZone {
@@ -55,12 +88,116 @@ const r4 = (v: number) => Number(layoutCoordinateText(v));
 const READ_KINDS = ["level", "zone", "space", "slab", "room", "site"] as const;
 
 export function safetyZones(ctx: ScriptContext, spec: SafetyZonesSpec = {}): SafetyZoneSet {
-  if (spec === null || typeof spec !== "object") throw new ScriptRunError("civil.safetyZones takes { include?, levels? }.");
+  if (spec === null || typeof spec !== "object") throw new ScriptRunError("civil.safetyZones takes { include?, levels?, fallHazards? }.");
   assertKnownOptions(spec, SAFETY_ZONES_OPTIONS, "civil.safetyZones");
   return readZoneSet(ctx, spec, "civil.safetyZones", false, (set) => set);
 }
 
 const STAGE_READ = "construction_stage";
+
+function validateFallHazardsSpec(raw: SafetyZoneFallHazardsSpec, fn: string): readonly FallHazardTiming[] | undefined {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new ScriptRunError(`${fn} fallHazards takes { guardHeight, minDrop, ids?, reach?, band?, maxGap?, maxItems?, stages?, timing? }.`);
+  }
+  assertKnownOptions(raw, SAFETY_ZONE_FALL_HAZARDS_OPTIONS, `${fn} fallHazards`);
+  if (raw.guardHeight === undefined) throw new ScriptRunError(`${fn} fallHazards: supply guardHeight above zero, such as units.in(42). No height is assumed.`);
+  if (raw.minDrop === undefined) throw new ScriptRunError(`${fn} fallHazards: supply minDrop, such as units.in(30). No drop is assumed.`);
+  if (raw.timing !== undefined) {
+    if (!isReadonlyArray(raw.timing) || raw.timing.length === 0) {
+      throw new ScriptRunError(`${fn} fallHazards.timing names at least one timing: "permanent", "construction_only". Leave it out for all.`);
+    }
+    const bad = raw.timing.filter((t) => !FALL_HAZARD_TIMINGS.includes(t));
+    if (bad.length) throw new ScriptRunError(`${fn} fallHazards.timing can't include ${bad.map((t) => JSON.stringify(t)).join(", ")}: use "permanent" or "construction_only".`);
+    return [...new Set(raw.timing)];
+  }
+  return undefined;
+}
+
+function fallHazardEdgeName(model: ModelState, edge: FallHazardEdge): string {
+  const units = unitSystemOf(model);
+  const el = model.elements[edge.surfaceId];
+  const rawName = el && "name" in el && typeof el.name === "string" ? el.name.trim() : "";
+  const surfaceLabel = rawName || edge.surfaceId;
+  const guardNote = edge.guard === "low" && edge.guardMm !== undefined ? `low guard ${lengthText(edge.guardMm, units)}` : "no guard";
+  const timingNote = edge.timing === "construction_only" ? ", construction only" : "";
+  const full = `${edge.tag} fall hazard: ${surfaceLabel} edge ${edge.edge} (${guardNote}, ${lengthText(edge.dropMm, units)} drop${timingNote})`;
+  return full.length <= 120 ? full : `${full.slice(0, 117)}...`;
+}
+
+function fallHazardEdgeWindow(model: ModelState, edge: FallHazardEdge): { readonly window: { readonly from: string; readonly to: string }; readonly stage: SiteZoneStage } | null {
+  if (edge.timing !== "construction_only" || !edge.openWhile) return null;
+  const fromWin = siteZoneStageWindow(model.elements, edge.openWhile.from.id);
+  const untilWin = siteZoneStageWindow(model.elements, edge.openWhile.until.id);
+  if ("problem" in fromWin || "problem" in untilWin) return null;
+  const from = fromWin.window.from;
+  const to = untilWin.window.to;
+  if (!from || !to || siteZoneWindowProblems({ from, to }).length > 0) return null;
+  return { window: { from, to }, stage: fromWin.stage };
+}
+
+function fallHazardZoneFeatures(
+  model: ModelState,
+  spec: SafetyZoneFallHazardsSpec,
+  levels: readonly string[] | undefined,
+  timings: readonly FallHazardTiming[] | undefined,
+  usedIds: Set<string>,
+): { readonly features: SiteZoneFeature[]; readonly skipped: string[] } {
+  const report = readFallHazards(model, {
+    guardHeight: spec.guardHeight,
+    minDrop: spec.minDrop,
+    ...(levels ? { levels } : {}),
+    ...(spec.ids ? { ids: spec.ids } : {}),
+    ...(spec.reach !== undefined ? { reach: spec.reach } : {}),
+    ...(spec.band !== undefined ? { band: spec.band } : {}),
+    ...(spec.maxGap !== undefined ? { maxGap: spec.maxGap } : {}),
+    ...(spec.maxItems !== undefined ? { maxItems: spec.maxItems } : {}),
+    ...(spec.stages !== undefined ? { stages: spec.stages } : {}),
+  });
+  const allowedTimings = timings ? new Set<FallHazardTiming>(timings) : null;
+  const features: SiteZoneFeature[] = [];
+  const skipped: string[] = [];
+  const uniqueId = (base: string) => {
+    const trimmed = base.slice(0, 190);
+    let id = trimmed;
+    for (let n = 2; usedIds.has(id); n++) id = `${trimmed}~${n}`;
+    usedIds.add(id);
+    return id;
+  };
+  for (const edge of report.edges) {
+    if (allowedTimings && !allowedTimings.has(edge.timing)) continue;
+    const level = edge.levelId ? model.elements[edge.levelId] : undefined;
+    if (level?.kind !== "level") {
+      skipped.push(`${edge.tag} (${edge.surfaceId}): its level ${edge.levelId ?? "(none)"} was not found. Nothing was exported for it.`);
+      continue;
+    }
+    const line = siteZoneLine([edge.from, edge.to]);
+    if (!line) {
+      skipped.push(`${edge.tag} (${edge.surfaceId}): its edge segment is shorter than 0.5 mm or non-finite. Nothing was exported for it.`);
+      continue;
+    }
+    const bottomMm = edge.dropMm > 0 ? edge.elevationMm - edge.dropMm : edge.elevationMm;
+    const topMm = edge.dropMm > 0 ? edge.elevationMm : null;
+    const stageWindow = fallHazardEdgeWindow(model, edge);
+    features.push({
+      id: uniqueId(`fall-hazard:${edge.surfaceId}:${edge.tag.toLowerCase()}`),
+      name: fallHazardEdgeName(model, edge),
+      kind: "hazard",
+      levelId: level.id,
+      levelName: level.name,
+      polygons: [],
+      lines: [line],
+      bottomMm,
+      topMm,
+      ...(stageWindow ? { window: stageWindow.window, stage: stageWindow.stage } : {}),
+      sourceIds: [edge.surfaceId],
+    });
+  }
+  if (report.truncated) {
+    const omitted = report.summary.runs - report.edges.length;
+    if (omitted > 0) skipped.push(`Fall-hazard edges: ${omitted} more unguarded runs were cut by maxItems (${report.edges.length}).`);
+  }
+  return { features, skipped };
+}
 
 function readZoneSet<T>(ctx: ScriptContext, spec: SafetyZonesSpec, fn: string, needStages: boolean, then: (set: SafetyZoneSet, model: ModelState, features: readonly SiteZoneFeature[]) => T): T {
   let kinds: SiteZoneKind[] | undefined;
@@ -73,9 +210,19 @@ function readZoneSet<T>(ctx: ScriptContext, spec: SafetyZonesSpec, fn: string, n
   if (spec.levels !== undefined && (!isReadonlyArray(spec.levels) || spec.levels.length === 0 || spec.levels.some((l) => typeof l !== "string" || !l.trim()))) {
     throw new ScriptRunError(`${fn} levels names at least one level by id or name. Leave it out for every level.`);
   }
+  let fallTimings: readonly FallHazardTiming[] | undefined;
+  if (spec.fallHazards !== undefined) {
+    fallTimings = validateFallHazardsSpec(spec.fallHazards, fn);
+    if (kinds && !kinds.includes("hazard")) {
+      throw new ScriptRunError(`${fn}: fallHazards produces "hazard" zones, which include leaves out. Add "hazard" to include or leave include out.`);
+    }
+  }
   const slice = sliceOf(ctx);
   const stagesUnread = slice !== undefined && !sliceHoldsAll(slice, STAGE_READ);
   if (slice) {
+    if (spec.fallHazards !== undefined && !slice.complete && !slice.reads.all) {
+      throw new ScriptReadError(`${fn} with fallHazards scans slabs, roofs and surrounding guards across the whole model and needs reads: { all: true }.`);
+    }
     const unread = [...READ_KINDS, ...(needStages ? [STAGE_READ] : [])].filter((k) => !sliceHoldsAll(slice, k));
     if (unread.length) {
       throw new ScriptReadError(slice.areaOnly
@@ -103,10 +250,18 @@ function readZoneSet<T>(ctx: ScriptContext, spec: SafetyZonesSpec, fn: string, n
       if (following.length) throw new ScriptReadError(`${fn}: ${following.slice(0, 5).join(", ")}${following.length > 5 ? ` and ${following.length - 5} more` : ""} follow a construction stage's dates, and this script's reads don't bring construction stages. Add "${STAGE_READ}" to reads.kinds.`);
     }
     const read = readSiteZones(model, { ...(kinds ? { kinds } : {}), ...(levelIds ? { levelIds } : {}) });
+    let allFeatures: readonly SiteZoneFeature[] = read.features;
+    const allSkipped = [...read.skipped];
+    if (spec.fallHazards !== undefined) {
+      const usedIds = new Set(read.features.map((f) => f.id));
+      const fh = fallHazardZoneFeatures(model, spec.fallHazards, spec.levels, fallTimings, usedIds);
+      allFeatures = sortSiteZones([...read.features, ...fh.features]);
+      allSkipped.push(...fh.skipped);
+    }
     const found = layoutBasisOf(model);
     const basis = "basis" in found ? found.basis : null;
     const set: SafetyZoneSet = {
-      items: read.features.map((f): SafetyZone => {
+      items: allFeatures.map((f): SafetyZone => {
         const zone = scriptSiteZoneCopy(f);
         if (!basis) return { ...zone, site: null };
         const c = layoutPointToSite(basis, { ...siteZoneCentre(f), z: 0 });
@@ -116,9 +271,9 @@ function readZoneSet<T>(ctx: ScriptContext, spec: SafetyZonesSpec, fn: string, n
       basis: basis ? describeLayoutBasis(basis) : null,
       unit: basis?.linearUnit ?? null,
       ...("problem" in found ? { basisProblem: found.problem } : {}),
-      skipped: read.skipped,
+      skipped: allSkipped,
     };
-    return then(set, model, read.features);
+    return then(set, model, allFeatures);
   });
 }
 
@@ -128,7 +283,7 @@ export interface SafetyZoneSeriesSpec extends SafetyZonesSpec {
   /** Last day to cover, YYYY-MM-DD. Omitted: the last period runs on. */
   readonly to?: string;
 }
-const SERIES_OPTIONS = knownOptionKeys<SafetyZoneSeriesSpec>({ include: true, levels: true, from: true, to: true });
+const SERIES_OPTIONS = knownOptionKeys<SafetyZoneSeriesSpec>({ include: true, levels: true, fallHazards: true, from: true, to: true });
 
 /** One period of a zone series: the zones in force on every day of it. Give it to documents.exportModel as `zones` for that period's file. */
 export interface SafetyZonePeriod {
@@ -155,14 +310,14 @@ export interface SafetyZoneSeries {
  * (`civil.markSafetyZone(ctx, { stage })`) takes that stage's planned dates.
  */
 export function safetyZoneSeries(ctx: ScriptContext, spec: SafetyZoneSeriesSpec = {}): SafetyZoneSeries {
-  if (spec === null || typeof spec !== "object") throw new ScriptRunError("civil.safetyZoneSeries takes { include?, levels?, from?, to? }.");
+  if (spec === null || typeof spec !== "object") throw new ScriptRunError("civil.safetyZoneSeries takes { include?, levels?, fallHazards?, from?, to? }.");
   assertKnownOptions(spec, SERIES_OPTIONS, "civil.safetyZoneSeries");
   for (const [k, v] of [["from", spec.from], ["to", spec.to]] as const) {
     if (v !== undefined && (typeof v !== "string" || !isPlannedDate(v))) throw new ScriptRunError(`civil.safetyZoneSeries ${k} is a date written YYYY-MM-DD, not ${JSON.stringify(v)}.`);
   }
   if (spec.from !== undefined && spec.to !== undefined && spec.to < spec.from) throw new ScriptRunError(`civil.safetyZoneSeries ends (${spec.to}) before it starts (${spec.from}).`);
-  const { include, levels } = spec;
-  return readZoneSet(ctx, { ...(include !== undefined ? { include } : {}), ...(levels !== undefined ? { levels } : {}) }, "civil.safetyZoneSeries", true, (set, model, features) => {
+  const { include, levels, fallHazards } = spec;
+  return readZoneSet(ctx, { ...(include !== undefined ? { include } : {}), ...(levels !== undefined ? { levels } : {}), ...(fallHazards !== undefined ? { fallHazards } : {}) }, "civil.safetyZoneSeries", true, (set, model, features) => {
     const periods = siteZoneSeries(model, features, { ...(spec.from ? { from: spec.from } : {}), ...(spec.to ? { to: spec.to } : {}) });
     if (periods.length > MAX_SITE_ZONE_PERIODS) throw new ScriptRunError(`civil.safetyZoneSeries found ${periods.length} periods, more than ${MAX_SITE_ZONE_PERIODS}. Give from and to for a shorter stretch.`);
     const byId = new Map(set.items.map((z) => [z.id, z]));
@@ -178,7 +333,9 @@ export function safetyZonesForExport(zones: SafetyZoneSet | SafetyZonePeriod | r
   const rows = isReadonlyArray(zones) ? zones : zones?.items;
   if (!isReadonlyArray(rows) || rows.length === 0) throw new ScriptRunError("documents.exportModel zones: give the result of civil.safetyZones or a period of civil.safetyZoneSeries (with at least one zone), or its items.");
   return rows.map((z, i) => {
-    if (!z || typeof z !== "object" || !isReadonlyArray(z.polygons) || !isReadonlyArray(z.sourceIds)) throw new ScriptRunError(`documents.exportModel zones: zone ${i + 1} isn't one civil.safetyZones returned.`);
+    if (!z || typeof z !== "object" || !isReadonlyArray(z.polygons) || (z.lines !== undefined && !isReadonlyArray(z.lines)) || !isReadonlyArray(z.sourceIds)) {
+      throw new ScriptRunError(`documents.exportModel zones: zone ${i + 1} isn't one civil.safetyZones returned.`);
+    }
     return scriptSiteZoneCopy(z);
   });
 }

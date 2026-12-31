@@ -7,14 +7,15 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { assistantSelectionPrompt } from './selection-context'
 
 /** Neither opening this sheet nor copying it sends anything to an assistant or changes the model. */
-export function AssistantSelectionDialog({ context, blocked, onClose, draft }: {
+export function AssistantSelectionDialog({ context, blocked, onClose, draft, promptText }: {
   readonly context: AssistantSelectionContext
   readonly blocked: () => string | null
   readonly onClose: () => void
   readonly draft?: (text: string) => void
+  readonly promptText?: string | undefined
 }) {
   const [notice, setNotice] = useState<{ kind: 'copied' | 'error'; text: string } | null>(null)
-  const text = assistantSelectionPrompt(context)
+  const text = promptText ?? assistantSelectionPrompt(context)
   const openDraft = () => {
     const why = blocked()
     if (why) { setNotice({ kind: 'error', text: why }); return }

@@ -287,6 +287,18 @@ export class ScheduleSubscriptions {
     sample(this.metrics.flushMs, performance.now() - advanceStarted);
   }
 
+  /**
+   * Re-evaluate open schedules after a firm/project policy update without a
+   * model commit. Schedules without matching policy dependencies return
+   * `unchanged` and send no messages.
+   */
+  refreshPolicy(): void {
+    if (!this.model || this.evaluations.size === 0) return;
+    if (this.pending.length > 0) this.flush();
+    if (!this.model) return;
+    for (const evaluation of [...this.evaluations.values()]) this.applyTo(evaluation, this.model, []);
+  }
+
   private applyTo(evaluation: Evaluation, model: ModelState, applied: readonly Changeset[]): void {
     const started = performance.now();
     let result;

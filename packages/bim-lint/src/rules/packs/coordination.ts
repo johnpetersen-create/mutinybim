@@ -1,4 +1,4 @@
-import { assignedMaterialId, faceHoldsUp, forEachRingEdge, inspectPlanRings, planHostHoles, pointInOutline, portInfo, surfaceFaceRow, type PortRef, lineLikeOf, linkedCopyLine, wallRecessOf, pipeRow, tradeSizeEnvelope, wallBodyProfile, wallSpan, elementsOfKind, fineLengthText, hostVoidsOf, hostState, isAnalyticalStandIn, isOpeningAccessory, openingWrapOf, partFootprint, partIsSlab, partToWorld, organizationOf, phaseCoversOverlap, lengthText, sizeHeight, sizeWidth, unitSystemOf, SEATED_TOLERANCE_MM, type BimElement, type ElementId, type ModelState, type UnitSystem, type Vec2, type Wall, RECESS_MIN_WALL_MM, wallCutsOf } from "@permitzip/bim-kernel";
+import { assignedMaterialId, faceHoldsUp, forEachRingEdge, inspectPlanRings, isWallEndSide, planHostHoles, pointInOutline, portInfo, surfaceFaceRow, type PortRef, lineLikeOf, linkedCopyLine, wallRecessOf, pipeRow, tradeSizeEnvelope, wallBodyProfile, wallSpan, elementsOfKind, fineLengthText, hostVoidsOf, hostState, isAnalyticalStandIn, isOpeningAccessory, openingWrapOf, partFootprint, partIsSlab, partToWorld, organizationOf, phaseCoversOverlap, lengthText, sizeHeight, sizeWidth, unitSystemOf, SEATED_TOLERANCE_MM, type BimElement, type ElementId, type ModelState, type UnitSystem, type Vec2, type Wall, RECESS_MIN_WALL_MM, wallCutsOf } from "@permitzip/bim-kernel";
 import { castInHost, inBoreOf, isCastInPair, pastHost, pastSeat, seatOf } from "../../cast-in";
 import { facetDepthMm, growAabb, measurePair, pointsInBand, sharedCentre, type Aabb, type Convex, type ConvexCorners, type P3, type PairMeasure } from "../../geometry/convex";
 import { linkedFaceCrossing } from "../../geometry/linked-faces";
@@ -349,9 +349,9 @@ function matchOpening(model: ModelState, el: BimElement, wall: Extract<BimElemen
   return missed ? { missed } : null;
 }
 
-/** A part mounted on a face of this wall (`equipment.place` with `onWall`). */
+/** A part mounted on a long face of this wall (`equipment.place` with `onWall`). */
 function wallMountStation(el: BimElement, wall: BimElement): number | undefined {
-  return wall.kind === "wall" && el.kind === "part" && el.host?.kind === "wall_face" && el.host.elementId === wall.id
+  return wall.kind === "wall" && el.kind === "part" && el.host?.kind === "wall_face" && !isWallEndSide(el.host.side) && el.host.elementId === wall.id
     ? el.host.stationMm : undefined;
 }
 
@@ -416,7 +416,7 @@ type PocketMiss =
  * disappear. A plate entirely proud of the face may overhang the pocket.
  */
 function fitInPocket(ctx: RuleContext, pieces: readonly Convex[], wall: Extract<BimElement, { kind: "wall" }>, box: Aabb, part: BimElement, linkedWall?: BodyRecord): "fits" | PocketMiss | null {
-  if (part.kind !== "part" || part.host?.kind !== "wall_face" || part.host.elementId !== wall.id || (part.host.faceOffsetMm ?? 0) > FIT_SLACK_MM) return null;
+  if (part.kind !== "part" || part.host?.kind !== "wall_face" || isWallEndSide(part.host.side) || part.host.elementId !== wall.id || (part.host.faceOffsetMm ?? 0) > FIT_SLACK_MM) return null;
   const { model } = ctx;
   const type = model.elements[part.typeId];
   const recess = type?.kind === "part_type" && wallRecessOf(type.definition);

@@ -575,6 +575,7 @@ export function PricedTable({ model, readable, priced }: { readonly model: Model
               <TableCell className="font-medium" title={l.description}>
                 <div>{l.code}</div>
                 {l.work && <div className="text-[11px] font-normal text-muted-foreground">Demolition</div>}
+                {l.sizeGroup && <div className="text-[11px] font-normal text-muted-foreground">{l.sizeGroup}</div>}
                 {l.description && <div className="text-[11px] font-normal text-muted-foreground">{l.description}</div>}
               </TableCell>
               <TableCell>{stageName(model, l.stageId)}</TableCell>
@@ -612,6 +613,7 @@ export function PricedTable({ model, readable, priced }: { readonly model: Model
             <TableRow key={`unpriced-${u.takeoffKey}`} data-testid="price-with-no-price">
               <TableCell className="font-medium">
                 <div>{u.code ?? u.groupLabel}</div>
+                {u.sizeGroup && <div className="text-[11px] font-normal text-muted-foreground">{u.sizeGroup}</div>}
                 {u.work && <div className="text-[11px] font-normal text-muted-foreground">Demolition</div>}
               </TableCell>
               <TableCell>{u.stageId !== undefined ? stageName(model, u.stageId) : ''}</TableCell>

@@ -45,6 +45,7 @@ export function Organizations({ directory, actor, confirmed, mail }: {
           <CardDescription>{count(g)} · You’re {g.role === "owner" ? "the owner" : can(g, "admin") ? "an admin" : g.role === "manager" ? "a manager" : "a member"}</CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-5">
+          {can(g, "admin") && <Button asChild variant="outline" size="sm"><a href={`/meet/settings?team=${g.id}`}>Meeting defaults and branding</a></Button>}
           {g.policy !== undefined && <RoleSettings group={g} confirmed={confirmed} hybrid={members.some(legacyPublisher)} />}
           {can(g, "invite") && confirmed && <form method="post" action="/organizations" className={list}>
             <input type="hidden" name="team" value={g.id} />
@@ -191,7 +192,7 @@ function RoleSettings({ group, confirmed, hybrid }: { group: Organization; confi
         ))}</tbody>
       </table>
     </div>
-    <p className={muted}>Only the owner can edit this table and appoint admins. Owners and admins can assign other roles, grant extra permissions and publish to the organization library. Individual grants stay in place when roles change here.</p>
+    <p className={muted}>Only the owner can edit this table and appoint admins. All members can add new library items. Owners and admins can update existing items, assign other roles and grant extra permissions. Individual grants stay in place when roles change here.</p>
     {hybrid && <NoticeRow>Some admins can also publish as managers. Saving these settings replaces that exception. Check “Publish” for admins to keep their showcases visible.</NoticeRow>}
   </>;
   if (!editable) return <div className={list}>{content}</div>;

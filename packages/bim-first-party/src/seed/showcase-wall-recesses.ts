@@ -146,7 +146,7 @@ export function showcaseWallRecesses(): readonly Command[] {
         line("FEC-1   A CABINET 22 X 28 IN. AND 5 IN. DEEP IN THE RECESS OF WR-2. CLASH CHECKS READ THE WALL WITH ITS RECESSES CUT, SO IT IS CLEAR OF THE WALL."),
         line("The volume leaves the recesses out: 112.4, 134.4 and 96.2 cu ft. The face area doesn't."),
         line("A recess that crosses a door's jamb or head, or meets another recess on the same face, is refused, with the reason. So is a hole right through the wall where a door is. The BIMScript example wall-cuts shows the first two."),
-        line("The IFC export writes a wall whole and warns that its recesses are not in the file."),
+        line("The IFC export writes each recess as an IfcOpeningElement (RECESS) voiding the wall, and re-import brings it back."),
       ],
     },
   ];

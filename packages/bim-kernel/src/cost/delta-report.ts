@@ -80,6 +80,7 @@ export function pricedDeltaToCostReport(priced: PricedDelta, input: PricedDeltaR
       unitRate: money(row.unitRate.minor, row.unitRate.currency),
       ...(row.amount.minor < 0 || row.quantity < 0 ? { deduction: true as const } : {}),
       ...(mapped?.evidence ? { evidence: mapped.evidence } : {}),
+      ...(row.classification ? { classification: { system: row.classification.system, code: row.classification.code } } : {}),
     };
   });
   const report: CostReport = { id: input.id, revision: input.revision, kind: input.kind, scope: input.scope, lines };

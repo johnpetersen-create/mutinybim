@@ -1,6 +1,17 @@
 import { boundsRooms, hostLineOf, measuredPlanRings, openingSillMm, type BimElement, type FieldProvider, type FieldWriter, type Vec2 } from "@permitzip/bim-kernel";
+import { PARAM_UNIT_BINDINGS } from "@permitzip/bim-units";
 import { treatmentRow } from "./acoustic-treatment";
-import { COMPONENT_CATEGORY_FIELD, COMPONENT_ROOM_FIELD, COMPONENT_ROOM_ID_FIELD, componentRoom, roomLabel } from "./ffe-schedule";
+import {
+  COMPONENT_CATEGORY_FIELD, COMPONENT_ROOM_FIELD, COMPONENT_ROOM_ID_FIELD,
+  FFE_CLASSES, FFE_FABRIC_FIELD, FFE_FABRIC_KEY, FFE_FINISH_FIELD, FFE_FINISH_KEY,
+  FFE_INCLUDED_FIELD, FFE_ITEM_CODE_FIELD, FFE_ITEM_CODE_KEY, FFE_ITEM_FIELD, FFE_ROW_KEY_FIELD,
+  FFE_LEAD_TIME_FIELD, FFE_SOURCE_FIELD, FFE_SOURCE_KEY, FFE_SOURCE_KIND_FIELD,
+  FFE_SOURCE_REVISION_FIELD, FFE_SOURCE_REVISION_KEY, FFE_SOURCED_LEAD_WEEKS_FIELD,
+  FFE_TAG_FIELD, FFE_TAG_KEY, FFE_VENDOR_DEPTH_FIELD, FFE_VENDOR_DEPTH_KEY,
+  FFE_VENDOR_FIELD, FFE_VENDOR_HEIGHT_FIELD, FFE_VENDOR_HEIGHT_KEY, FFE_VENDOR_KEY,
+  FFE_VENDOR_WIDTH_FIELD, FFE_VENDOR_WIDTH_KEY,
+  componentRoom, ffeItemGroupKey, ffeItemName, ffeSourceKindOf, ffeSourcedLeadWeeks, ffeTextValue, ffeVendorSizeMm, isFfeElement, roomLabel,
+} from "./ffe-schedule";
 import { ARCHITECTURE_CLASSES } from "./classes";
 import { isPocketDoor, resolveDoorHanding, resolveDoorOperation, resolveDoorSide } from "./graphics";
 import { asRailing, railingCompliance, railingSpec } from "./railing";
@@ -59,6 +70,7 @@ function enumWords(v: unknown): string | null {
 }
 
 const READS_TYPE = { elementKinds: ["element_type"] } as const;
+const READS_FFE_TYPES = { elementKinds: ["element_type", "part_type"] } as const;
 const WALL_FUNCTION_KEY = "architecture.wall_function";
 const TOTAL_THICKNESS_KEY = "architecture.total_thickness";
 const ARCHITECTURE_CLASS_IDS: readonly string[] = ARCHITECTURE_CLASSES.map((c) => c.id);
@@ -94,13 +106,29 @@ export const ARCHITECTURE_FIELD_PROVIDER: FieldProvider = {
     },
     { path: COMPONENT_CATEGORY_FIELD, label: "Category", classes: ["arch.component"], valueType: "text", writer: locked("Place it again as another category to change this."), group: "Identity", read: (el) => (el.kind === "component" ? textOrNull(el.category) : null) },
     {
-      path: COMPONENT_ROOM_FIELD, label: "Room (by location)", classes: ["arch.component"], valueType: "text", writer: locked("Worked out from where it stands. Move it to change this."), group: "Location",
+      path: COMPONENT_ROOM_FIELD, label: "Room (by location)", classes: FFE_CLASSES, valueType: "text", writer: locked("Worked out from where it stands. Move it to change this."), group: "Location",
       deps: { elementKinds: ["space", "level"] }, read: (el, ctx) => { const room = componentRoom(ctx.elements, el); return room ? roomLabel(room) : null; },
     },
     {
-      path: COMPONENT_ROOM_ID_FIELD, label: "Room ID (by location)", classes: ["arch.component"], valueType: "element", writer: locked("Worked out from where it stands. Move it to change this."), group: "Location",
+      path: COMPONENT_ROOM_ID_FIELD, label: "Room ID (by location)", classes: FFE_CLASSES, valueType: "element", writer: locked("Worked out from where it stands. Move it to change this."), group: "Location",
       deps: { elementKinds: ["space", "level"] }, read: (el, ctx) => componentRoom(ctx.elements, el)?.id ?? null,
     },
+    { path: FFE_INCLUDED_FIELD, label: "FF&E scheduled", classes: FFE_CLASSES, valueType: "text", writer: locked("Included for furniture components and placed library parts carrying FF&E values."), group: "FF&E", deps: READS_FFE_TYPES, read: (el, ctx) => (isFfeElement(ctx.elements, el) ? "yes" : null) },
+    { path: FFE_SOURCE_KIND_FIELD, label: "FF&E source kind", classes: FFE_CLASSES, valueType: "text", writer: locked("Furniture component or placed library part."), group: "FF&E", deps: READS_FFE_TYPES, read: (el) => ffeSourceKindOf(el) },
+    { path: FFE_ROW_KEY_FIELD, label: "FF&E item key", classes: FFE_CLASSES, valueType: "text", writer: locked("Derived from FF&E source kind, item and item code."), group: "FF&E", deps: READS_FFE_TYPES, read: (el, ctx) => ffeItemGroupKey(ctx.elements, el) },
+    { path: FFE_ITEM_FIELD, label: "FF&E item", classes: FFE_CLASSES, valueType: "text", writer: locked("Set on the element type or library part type."), group: "FF&E", deps: READS_FFE_TYPES, read: (el, ctx) => ffeItemName(ctx.elements, el) },
+    { path: FFE_TAG_FIELD, label: "FF&E tag", classes: FFE_CLASSES, valueType: "text", writer: { kind: "command", command: "set_element_values", argument: FFE_TAG_KEY }, group: "FF&E", deps: READS_FFE_TYPES, read: (el, ctx) => ffeTextValue(ctx.elements, el, "tag") },
+    { path: FFE_VENDOR_FIELD, label: "Vendor", classes: FFE_CLASSES, valueType: "text", writer: { kind: "command", command: "set_element_values", argument: FFE_VENDOR_KEY }, group: "FF&E", deps: READS_FFE_TYPES, read: (el, ctx) => ffeTextValue(ctx.elements, el, "vendor") },
+    { path: FFE_ITEM_CODE_FIELD, label: "Item code", classes: FFE_CLASSES, valueType: "text", writer: { kind: "command", command: "set_element_values", argument: FFE_ITEM_CODE_KEY }, group: "FF&E", deps: READS_FFE_TYPES, read: (el, ctx) => ffeTextValue(ctx.elements, el, "itemCode") },
+    { path: FFE_FINISH_FIELD, label: "Finish", classes: FFE_CLASSES, valueType: "text", writer: { kind: "command", command: "set_element_values", argument: FFE_FINISH_KEY }, group: "FF&E", deps: READS_FFE_TYPES, read: (el, ctx) => ffeTextValue(ctx.elements, el, "finish") },
+    { path: FFE_FABRIC_FIELD, label: "Fabric", classes: FFE_CLASSES, valueType: "text", writer: { kind: "command", command: "set_element_values", argument: FFE_FABRIC_KEY }, group: "FF&E", deps: READS_FFE_TYPES, read: (el, ctx) => ffeTextValue(ctx.elements, el, "fabric") },
+    { path: FFE_VENDOR_WIDTH_FIELD, label: "Vendor width", classes: FFE_CLASSES, valueType: "quantity", kind: "length", unit: "mm", writer: { kind: "command", command: "set_element_values", argument: FFE_VENDOR_WIDTH_KEY }, group: "FF&E", deps: READS_FFE_TYPES, read: (el, ctx) => ffeVendorSizeMm(ctx.elements, el, "width") },
+    { path: FFE_VENDOR_DEPTH_FIELD, label: "Vendor depth", classes: FFE_CLASSES, valueType: "quantity", kind: "length", unit: "mm", writer: { kind: "command", command: "set_element_values", argument: FFE_VENDOR_DEPTH_KEY }, group: "FF&E", deps: READS_FFE_TYPES, read: (el, ctx) => ffeVendorSizeMm(ctx.elements, el, "depth") },
+    { path: FFE_VENDOR_HEIGHT_FIELD, label: "Vendor height", classes: FFE_CLASSES, valueType: "quantity", kind: "length", unit: "mm", writer: { kind: "command", command: "set_element_values", argument: FFE_VENDOR_HEIGHT_KEY }, group: "FF&E", deps: READS_FFE_TYPES, read: (el, ctx) => ffeVendorSizeMm(ctx.elements, el, "height") },
+    { path: FFE_LEAD_TIME_FIELD, label: "Lead time", classes: FFE_CLASSES, valueType: "quantity", kind: "time", unit: "wk", writer: locked("Set lead time with its source via set_element_values or parts.setLeadTime."), group: "FF&E", deps: READS_FFE_TYPES, read: (el, ctx) => ffeSourcedLeadWeeks(ctx.elements, el) },
+    { path: FFE_SOURCED_LEAD_WEEKS_FIELD, label: "Sourced lead time (weeks)", classes: FFE_CLASSES, valueType: "quantity", ...PARAM_UNIT_BINDINGS.none, writer: locked("Derived from the sourced FF&E lead time."), group: "FF&E", deps: READS_FFE_TYPES, read: (el, ctx) => ffeSourcedLeadWeeks(ctx.elements, el) },
+    { path: FFE_SOURCE_FIELD, label: "Source", classes: FFE_CLASSES, valueType: "text", writer: { kind: "command", command: "set_element_values", argument: FFE_SOURCE_KEY }, group: "FF&E", deps: READS_FFE_TYPES, read: (el, ctx) => ffeTextValue(ctx.elements, el, "source") },
+    { path: FFE_SOURCE_REVISION_FIELD, label: "Source revision", classes: FFE_CLASSES, valueType: "text", writer: { kind: "command", command: "set_element_values", argument: FFE_SOURCE_REVISION_KEY }, group: "FF&E", deps: READS_FFE_TYPES, read: (el, ctx) => ffeTextValue(ctx.elements, el, "sourceRevision") },
     { path: "type", label: "Type", classes: ARCHITECTURE_CLASS_IDS, valueType: "text", writer: locked("Pick another type in Properties."), group: "Identity", deps: READS_TYPE, read: (el, ctx) => typeNameOf(el, ctx.elements) },
     { path: "function", label: "Wall function", classes: ["arch.wall"], valueType: "text", writer: locked("Set the wall function on the type."), group: "Identity", deps: READS_TYPE, read: (el, ctx) => enumWords(valueOf(el, ctx.elements, WALL_FUNCTION_KEY)) },
     { ...mmLength("total_thickness", "Total thickness", ["arch.wall"], () => null, locked("Set the total thickness on the type.")), deps: READS_TYPE, read: (el, ctx) => finite(valueOf(el, ctx.elements, TOTAL_THICKNESS_KEY)) ?? (el.kind === "wall" ? finite(el.thickness) : null) },
@@ -121,8 +149,8 @@ export const ARCHITECTURE_FIELD_PROVIDER: FieldProvider = {
     { path: "area", label: "Area", classes: ["arch.ceiling"], valueType: "quantity", kind: "area", unit: "m2", writer: locked("Edit the ceiling's outline or holes."), group: "Dimensions", read: (el) => (el.kind === "ceiling" ? netPlanAreaM2(el) : null) },
     // Height above the level at the ceiling's reference point, including on a slope.
     mmLength("height", "Height", ["arch.ceiling"], (el) => (el.kind === "ceiling" ? el.heightMm : null), locked("Edit the ceiling's height above its level.")),
-    { path: "number", label: "Room number", classes: ["arch.room"], valueType: "text", writer: locked("Rename the room in the model."), group: "Identity", read: (el) => (el.kind === "room" ? textOrNull(el.number) : null) },
-    { path: "name", label: "Room name", classes: ["arch.room"], valueType: "text", writer: locked("Rename the room in the model."), group: "Identity", read: (el) => (el.kind === "room" ? textOrNull(el.name) : null) },
+    { path: "number", label: "Room number", classes: ["arch.room"], valueType: "text", writer: { kind: "command", command: "edit_room", argument: "number" }, group: "Identity", read: (el) => (el.kind === "room" ? textOrNull(el.number) : null) },
+    { path: "name", label: "Room name", classes: ["arch.room"], valueType: "text", writer: { kind: "command", command: "edit_room", argument: "name" }, group: "Identity", read: (el) => (el.kind === "room" ? textOrNull(el.name) : null) },
     { path: "area", label: "Area", classes: ["arch.room"], valueType: "quantity", kind: "area", unit: "m2", writer: locked("Edit the room's outline."), group: "Dimensions", read: (el) => (el.kind === "room" ? finite(el.areaSqM) : null) },
     { ...mmLength("length", "Length", ["arch.railing"], () => null, locked("Edit the railing path in the model.")), deps: READS_TYPE, read: (el, ctx) => { const r = asRailing(el); return r ? railingSpec(r, ctx.elements).lengthMm : null; } },
     { ...mmLength("height", "Height", ["arch.railing"], () => null, locked("Set guard height in Properties.")), deps: READS_TYPE, read: (el, ctx) => { const r = asRailing(el); return r ? railingSpec(r, ctx.elements).heightMm : null; } },

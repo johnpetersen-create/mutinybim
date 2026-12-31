@@ -10,6 +10,7 @@
 import {
   DEFAULT_SETTINGS,
   EXPECTED_LIFE_YEARS_PARAM,
+  LEAD_TIME_WEEKS_PARAM,
   MAINTENANCE_TASKS_PARAM,
   WARRANTY_START_PARAM,
   WARRANTY_YEARS_PARAM,
@@ -20,6 +21,8 @@ import {
   partTypeIssues,
   warrantyEndDate,
   withAssetCare,
+  withLeadTime,
+  withProductSelection,
   type BimElement,
   type PartTypeDefinition,
   type Revision,
@@ -253,5 +256,291 @@ describe("asset register schedule (#2263)", () => {
     expect(openScheduleWithFallback(state(model()), def, { viewId: "v", revision: 1 as Revision }).rows().rowCount).toBe(0);
     expect(assetRegisterScheduleDefinition({ spaces: ["sp-plant"] }).filters).toContainEqual({ path: "asset_space_id", op: "in", value: ["sp-plant"] });
     expect(() => assetRegisterScheduleDefinition({ categories: ["boilers" as never] })).toThrow(/isn't a part category/);
+  });
+
+  it("appends live procurement columns only when includeProcurement is enabled", () => {
+    const base = assetRegisterScheduleDefinition();
+    expect(base.columns.some((c) => c.id === "selection_state")).toBe(false);
+    const els = model([
+      el({ id: "stg-1", kind: "construction_stage", stage: { name: "MEP Rough-in", order: 1, plannedStart: "2026-09-01", plannedFinish: "2026-10-01" } }),
+    ]);
+    els["t.ahu"] = typeEl("t.ahu", withLeadTime(AHU, { weeks: 12, source: "Vendor quote #10" }));
+    els["ahu-1"] = { ...els["ahu-1"], constructionStageId: "stg-1" } as unknown as BimElement;
+    const def = assetRegisterScheduleDefinition({ ...MECH_ELEC, includeProcurement: { longLeadOverWeeks: 8 } });
+    const grid = openScheduleWithFallback(state(els), def, { viewId: "v-proc", revision: 1 as Revision }).rows();
+    const order = grid.elementIds;
+    const text = (id: string) => {
+      const col = grid.values.get(id);
+      return col?.type === "text" ? [...col.values] : null;
+    };
+    const at = (id: string, row: string) => text(id)?.[order.indexOf(row)];
+    expect(at("selection_state", "ahu-1")).toBe("selected");
+    expect(at("long_lead", "ahu-1")).toBe("LONG LEAD");
+    expect(at("need_stage", "ahu-1")).toBe("MEP Rough-in");
+    expect(at("need_by", "ahu-1")).toBe("2026-09-01");
+    expect(at("order_by", "ahu-1")).toBe("2026-06-09");
+    expect(at("need_stage", "lp-1")).toBe("MISSING");
+    expect(() => assetRegisterScheduleDefinition({ includeProcurement: { longLeadOverWeeks: -2 } })).toThrow(/greater than 0/);
+  });
+});
+
+describe("assetRegister procurement enrichment (#2285, #2263)", () => {
+  const stageEl = (id: string, name: string, plannedStart?: string) =>
+    el({ id, kind: "construction_stage", stage: { name, order: 1, ...(plannedStart ? { plannedStart, plannedFinish: plannedStart } : {}) } });
+  const submittalEl = (id: string, title: string, offeredFor: { typeIds?: string[]; elementIds?: string[] }) =>
+    el({
+      id,
+      kind: "submittal",
+      submittal: {
+        title,
+        revision: "0",
+        offeredFor,
+        items: [],
+        review: { state: "approved" },
+      },
+    });
+
+  function procurementModel(): Record<string, BimElement> {
+    // 1) Selected + 12 wk lead + cut sheet + 2 submittals + stage start 2026-08-01 => orderBy 2026-05-09 (late vs 2026-06-01: -23 days)
+    const tLate = withLeadTime(
+      typeOf("Chiller", "mechanical_equipment", { manufacturer: "Acme Cooling", model_number: "CH-100", cut_sheet: "https://example.invalid/ch-100.pdf" }),
+      { weeks: 12, source: "Quote Q-101" },
+    );
+    // 2) Selected + 10 wk lead (70 days) + stage start 2026-08-10 => orderBy 2026-06-01 (order_now vs 2026-06-01: 0 days)
+    const tOrderNow = withLeadTime(
+      typeOf("Switchgear", "electrical_equipment", { manufacturer: "VoltCorp", model_number: "SG-400" }),
+      { weeks: 10, source: "Submittal S-2" },
+    );
+    // 3) Allowance + 9 wk lead (63 days) + stage start 2026-08-13 => orderBy 2026-06-11 (at_risk vs 2026-06-01: +10 days, within 14d window)
+    const tAtRisk = withLeadTime(
+      withProductSelection(typeOf("Generator", "electrical_equipment", {}), { state: "allowance" }),
+      { weeks: 9, source: "Rep call" },
+    );
+    // 4) Selected + 4 wk lead (28 days) + stage start 2026-08-10 => orderBy 2026-07-13 (ok vs 2026-06-01: +42 days; NOT longLead over 8 wk)
+    const tOk = withLeadTime(
+      typeOf("Pump", "mechanical_equipment", { manufacturer: "FlowCo", model_number: "P-4", cut_sheet: "DOC-P4" }),
+      { weeks: 4, source: "Catalog" },
+    );
+    // 5) Generic + 10 wk lead + no dated stage => no_need_date (longLead over 8 wk)
+    const tNoNeed = withLeadTime(
+      typeOf("Boiler", "mechanical_equipment", {}),
+      { weeks: 10, source: "Quote Q-55" },
+    );
+    // 6) Generic + no lead time => no_lead_time
+    const tNoLead = typeOf("Panel", "electrical_equipment", {});
+
+    const els: BimElement[] = [
+      el({ id: "L1", kind: "level", name: "Level 1", elevationMm: 0 }),
+      el({ id: "sp-plant", kind: "space", number: "101", name: "Plant", levelId: "L1", bounds: { kind: "outline", outline: square(0, 0, 20_000) }, origin: { kind: "drawn" } }),
+      stageEl("stg-aug1", "Stage A", "2026-08-01"),
+      stageEl("stg-aug10", "Stage B", "2026-08-10"),
+      stageEl("stg-aug13", "Stage C", "2026-08-13"),
+      stageEl("stg-undated", "Stage Undated"),
+      typeEl("t.late", tLate),
+      typeEl("t.now", tOrderNow),
+      typeEl("t.risk", tAtRisk),
+      typeEl("t.ok", tOk),
+      typeEl("t.noneed", tNoNeed),
+      typeEl("t.nolead", tNoLead),
+      partEl("eq-late", "t.late", { x: 1000, y: 1000 }, { constructionStageId: "stg-aug1" }),
+      partEl("eq-now", "t.now", { x: 2000, y: 1000 }, { constructionStageId: "stg-aug10" }),
+      partEl("eq-risk", "t.risk", { x: 3000, y: 1000 }, { constructionStageId: "stg-aug13" }),
+      partEl("eq-ok", "t.ok", { x: 4000, y: 1000 }, { constructionStageId: "stg-aug10" }),
+      partEl("eq-noneed", "t.noneed", { x: 5000, y: 1000 }, { constructionStageId: "stg-undated" }),
+      partEl("eq-nolead", "t.nolead", { x: 6000, y: 1000 }),
+      submittalEl("sub-1", "Chiller cut sheet", { typeIds: ["t.late"] }),
+      submittalEl("sub-2", "Chiller shop drawing", { elementIds: ["eq-late"] }),
+      submittalEl("sub-3", "Switchgear submittal", { typeIds: ["t.now"] }),
+    ];
+    return Object.fromEntries(els.map((e) => [e.id, e]));
+  }
+
+  it("leaves default assetRegister 100% unchanged when includeProcurement is omitted or false", () => {
+    const els = procurementModel();
+    const omitted = assetRegister(els);
+    const disabled = assetRegister(els, { includeProcurement: false });
+    expect("procurement" in omitted).toBe(false);
+    expect("procurement" in disabled).toBe(false);
+    for (const row of omitted.rows) expect("procurement" in row).toBe(false);
+    expect(disabled).toEqual(omitted);
+  });
+
+  it("enriches rows and summary with includeProcurement: true without reading wall clock", () => {
+    const reg = assetRegister(procurementModel(), { includeProcurement: true });
+    expect(reg.procurement).toBeDefined();
+    expect("statusDate" in reg.procurement!).toBe(false);
+    expect(reg.procurement!.thresholdWeeks).toBeNull();
+    expect(reg.procurement!.longLeadCount).toBe(0);
+    expect(reg.procurement!.bySelectionState).toEqual({ selected: 3, allowance: 1, generic: 2 });
+    expect(reg.procurement!.withCutSheetCount).toBe(2);
+    expect(reg.procurement!.missingLeadTimeCount).toBe(1);
+    expect(reg.procurement!.byUrgency).toEqual({
+      late: 0,
+      orderNow: 0,
+      atRisk: 0,
+      ok: 0,
+      scheduled: 4,
+      noNeedDate: 1,
+      noLeadTime: 1,
+    });
+    const lateRow = reg.rows.find((r) => r.assetId === "eq-late")!;
+    expect(lateRow.procurement).toEqual({
+      selectionState: "selected",
+      leadTimeWeeks: 12,
+      leadTimeSource: "Quote Q-101",
+      longLead: false,
+      cutSheet: "https://example.invalid/ch-100.pdf",
+      submittalCount: 2,
+      earliestNeedStage: "Stage A",
+      needDate: "2026-08-01",
+      orderByDate: "2026-05-09",
+      floatDays: null,
+      urgency: "scheduled",
+    });
+  });
+
+  it("computes exact BOM fields, urgencies, floatDays, and matching summary totals with threshold and statusDate", () => {
+    const reg = assetRegister(procurementModel(), {
+      includeProcurement: { longLeadOverWeeks: 8, statusDate: "2026-06-01", atRiskWindowDays: 14 },
+    });
+    const byId = new Map(reg.rows.map((r) => [r.assetId, r.procurement!]));
+
+    expect(byId.get("eq-late")).toEqual({
+      selectionState: "selected",
+      leadTimeWeeks: 12,
+      leadTimeSource: "Quote Q-101",
+      longLead: true,
+      cutSheet: "https://example.invalid/ch-100.pdf",
+      submittalCount: 2,
+      earliestNeedStage: "Stage A",
+      needDate: "2026-08-01",
+      orderByDate: "2026-05-09",
+      floatDays: -23,
+      urgency: "late",
+    });
+    expect(byId.get("eq-now")).toEqual({
+      selectionState: "selected",
+      leadTimeWeeks: 10,
+      leadTimeSource: "Submittal S-2",
+      longLead: true,
+      cutSheet: null,
+      submittalCount: 1,
+      earliestNeedStage: "Stage B",
+      needDate: "2026-08-10",
+      orderByDate: "2026-06-01",
+      floatDays: 0,
+      urgency: "order_now",
+    });
+    expect(byId.get("eq-risk")).toEqual({
+      selectionState: "allowance",
+      leadTimeWeeks: 9,
+      leadTimeSource: "Rep call",
+      longLead: true,
+      cutSheet: null,
+      submittalCount: 0,
+      earliestNeedStage: "Stage C",
+      needDate: "2026-08-13",
+      orderByDate: "2026-06-11",
+      floatDays: 10,
+      urgency: "at_risk",
+    });
+    expect(byId.get("eq-ok")).toEqual({
+      selectionState: "selected",
+      leadTimeWeeks: 4,
+      leadTimeSource: "Catalog",
+      longLead: false,
+      cutSheet: "DOC-P4",
+      submittalCount: 0,
+      earliestNeedStage: "Stage B",
+      needDate: "2026-08-10",
+      orderByDate: "2026-07-13",
+      floatDays: 42,
+      urgency: "ok",
+    });
+    expect(byId.get("eq-noneed")).toEqual({
+      selectionState: "generic",
+      leadTimeWeeks: 10,
+      leadTimeSource: "Quote Q-55",
+      longLead: true,
+      cutSheet: null,
+      submittalCount: 0,
+      earliestNeedStage: null,
+      needDate: null,
+      orderByDate: null,
+      floatDays: null,
+      urgency: "no_need_date",
+    });
+    expect(byId.get("eq-nolead")).toEqual({
+      selectionState: "generic",
+      leadTimeWeeks: null,
+      leadTimeSource: null,
+      longLead: false,
+      cutSheet: null,
+      submittalCount: 0,
+      earliestNeedStage: null,
+      needDate: null,
+      orderByDate: null,
+      floatDays: null,
+      urgency: "no_lead_time",
+    });
+
+    // Summary counts must equal row-by-row totals exactly.
+    const summary = reg.procurement!;
+    expect(summary).toEqual({
+      bySelectionState: { selected: 3, allowance: 1, generic: 2 },
+      longLeadCount: 4,
+      withCutSheetCount: 2,
+      missingLeadTimeCount: 1,
+      byUrgency: { late: 1, orderNow: 1, atRisk: 1, ok: 1, scheduled: 0, noNeedDate: 1, noLeadTime: 1 },
+      thresholdWeeks: 8,
+      atRiskWindowDays: 14,
+      statusDate: "2026-06-01",
+    });
+    expect(
+      summary.bySelectionState.selected + summary.bySelectionState.allowance + summary.bySelectionState.generic,
+    ).toBe(reg.rows.length);
+    expect(
+      summary.byUrgency.late + summary.byUrgency.orderNow + summary.byUrgency.atRisk + summary.byUrgency.ok
+        + summary.byUrgency.scheduled + summary.byUrgency.noNeedDate + summary.byUrgency.noLeadTime,
+    ).toBe(reg.rows.length);
+
+    // Tightening atRiskWindowDays from 14 to 7 shifts eq-risk (+10 days) from at_risk to ok.
+    const tighter = assetRegister(procurementModel(), {
+      includeProcurement: { longLeadOverWeeks: 8, statusDate: "2026-06-01", atRiskWindowDays: 7 },
+    });
+    expect(tighter.rows.find((r) => r.assetId === "eq-risk")!.procurement!.urgency).toBe("ok");
+    expect(tighter.procurement!.byUrgency).toMatchObject({ atRisk: 0, ok: 2 });
+
+    // Filtered register rolls up only filtered rows.
+    const elecOnly = assetRegister(procurementModel(), {
+      categories: ["electrical_equipment"],
+      includeProcurement: { longLeadOverWeeks: 8, statusDate: "2026-06-01" },
+    });
+    expect(elecOnly.rows).toHaveLength(3);
+    expect(elecOnly.procurement!.bySelectionState).toEqual({ selected: 1, allowance: 1, generic: 1 });
+    expect(elecOnly.procurement!.longLeadCount).toBe(2);
+  });
+
+  it("surfaces unsourced lead-time BOM problems without fabricating leadTimeWeeks", () => {
+    const els = procurementModel();
+    els["t.badlead"] = typeEl("t.badlead", typeOf("Fan", "mechanical_equipment", { [LEAD_TIME_WEEKS_PARAM]: 14 }));
+    els["eq-badlead"] = partEl("eq-badlead", "t.badlead", { x: 7000, y: 1000 });
+    const reg = assetRegister(els, { families: ["Fan"], includeProcurement: { longLeadOverWeeks: 8 } });
+    expect(reg.rows[0]!.procurement).toMatchObject({ leadTimeWeeks: null, leadTimeSource: null, longLead: false, urgency: "no_lead_time" });
+    expect(reg.problems).toContainEqual({ elementId: "t.badlead", message: expect.stringMatching(/no source/) });
+  });
+
+  it("fails closed on invalid includeProcurement options", () => {
+    const els = procurementModel();
+    expect(() => assetRegister(els, { includeProcurement: null as never })).toThrow(/includeProcurement must be/);
+    expect(() => assetRegister(els, { includeProcurement: [] as never })).toThrow(/includeProcurement must be/);
+    expect(() => assetRegister(els, { includeProcurement: { threshold: 8 } as never })).toThrow(/"threshold" isn't an includeProcurement option/);
+    expect(() => assetRegister(els, { includeProcurement: { longLeadOverWeeks: 0 } })).toThrow(/greater than 0/);
+    expect(() => assetRegister(els, { includeProcurement: { longLeadOverWeeks: -4 } })).toThrow(/greater than 0/);
+    expect(() => assetRegister(els, { includeProcurement: { longLeadOverWeeks: Number.NaN } })).toThrow(/greater than 0/);
+    expect(() => assetRegister(els, { includeProcurement: { statusDate: "2026-02-30" } })).toThrow(/valid calendar date/);
+    expect(() => assetRegister(els, { includeProcurement: { statusDate: "tomorrow" } })).toThrow(/valid calendar date/);
+    expect(() => assetRegister(els, { includeProcurement: { atRiskWindowDays: -1 } })).toThrow(/0 or more/);
+    expect(() => assetRegister(els, { includeProcurement: { atRiskWindowDays: Number.POSITIVE_INFINITY } })).toThrow(/0 or more/);
   });
 });

@@ -425,3 +425,14 @@ test('guest Walk exposes the Show hands toggle alongside touch controls without 
     localStorage.clear()
   }
 })
+
+test('Escape can dismiss a native dialog without taking the user out of Walk', () => {
+  const { viewer, as3d, set } = viewerWith()
+  render(<><Page viewer={as3d} /><dialog open><button>Close details</button></dialog></>)
+  act(() => set(true))
+  const button = screen.getByText('Close details')
+  expect(fireEvent.keyDown(button, { key: 'Escape', code: 'Escape' })).toBe(true)
+  expect(viewer.gameWalking()).toBe(true)
+  fireEvent.keyDown(document.body, { key: 'Escape', code: 'Escape' })
+  expect(viewer.gameWalking()).toBe(false)
+})

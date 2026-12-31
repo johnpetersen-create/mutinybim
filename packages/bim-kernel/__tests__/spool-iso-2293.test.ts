@@ -182,4 +182,55 @@ describe("spoolIsoAnnotations (piece marks, fitting marks & cut-length dimension
     );
     expect(bad.map((f) => `${f.kind}: ${f.message}`)).toEqual([]);
   });
+
+  it("annotates a rectangular and round duct spool isometric with piece/fitting marks and cut-length dimensions, passing Print Proof", () => {
+    const DUCT_SYS = { id: "sa-iso", kind: "supply_air" as const, name: "Supply Air" };
+    let m: ModelState = { modelId: "duct-iso", revision: 0 as ModelState["revision"], elements: {}, connections: [], settings: { ...DEFAULT_SETTINGS, unitSystem: "metric" } };
+    m = commit(m, { type: "create_level", levelId: "lvl-1", name: "Level 1", elevationMm: 0 });
+    m = commit(m, {
+      type: "route_run", idPrefix: "d", levelId: "lvl-1", domain: "duct", size: { shape: "rect", width: 600, height: 300 },
+      elevationMm: 3000, system: DUCT_SYS, points: [{ x: 0, y: 0 }, { x: 4000, y: 0 }, { x: 4000, y: 2400 }],
+    });
+    m = commit(m, {
+      type: "route_run", idPrefix: "db", levelId: "lvl-1", domain: "duct", size: { shape: "round", diameter: 300 },
+      system: DUCT_SYS, from: { kind: "run_branch", segmentId: "d-s1" }, points: [{ x: 1800, y: 0 }, { x: 1800, y: -1500 }],
+    });
+    m = commit(m, { type: "set_element_values", elementIds: ["d-s1", "d-s2"], values: { [SPOOL_VALUE_KEY]: "DS-101" } });
+    m = commit(m, { type: "set_element_values", elementIds: ["db-s1"], values: { [SPOOL_VALUE_KEY]: "DS-102" } });
+
+    const sheetCell = spoolIsoCell(sheetDrawingArea({ props: { titleBlock: "ansi_b_mutinybim" } }));
+    const p = spoolIsoPicture(m, "DS-101", "M-651", sheetCell)!;
+    expect(p).not.toBeNull();
+    expect(p.hiddenElementIds).toContain("db-s1");
+    const takeoff = spoolTakeoff(m.elements, "DS-101", { units: "metric" });
+    expect(takeoff.problems).toEqual([]);
+    const plan = spoolIsoAnnotations(m, "iso-ds101", p, takeoff, { units: "metric" });
+    expect(plan.pieces.map((x) => [x.pieceMark, x.dimensioned])).toEqual([["P1", true], ["P2", true]]);
+    expect(plan.fittings.map((x) => x.mark)).toEqual(["F1", "F2"]);
+
+    m = commit(m, { type: "create_sheet", sheetId: "sheet-d1", number: "M-651", name: "SPOOL DS-101", titleBlock: "ansi_b_mutinybim" });
+    m = commit(m, {
+      type: "add_field_block", itemId: "blk-d1", sheetId: "sheet-d1", at: { x: 19, y: 21 }, textSize: 2.8,
+      block: { title: "SPOOL DS-101", subjectId: DUCT_SYS.id, template: "{spool_sheet.DS_101}" },
+    });
+    m = commit(m, { type: "create_3d_view", viewId: "iso-ds101", name: p.name, cropBox: p.cropBox, lookFrom: "south_west", projection: "orthographic", showCropBox: false });
+    m = commit(m, { type: "set_view_properties", viewId: "iso-ds101", props: { detailLevel: "fine", scale: p.scale, hiddenElementIds: [...p.hiddenElementIds] } });
+    for (const cmd of plan.commands) m = commit(m, cmd);
+    m = commit(m, { type: "place_viewport", viewportId: "vp-d1", sheetId: "sheet-d1", viewId: "iso-ds101", center: p.center, scale: p.scale });
+
+    const view = m.elements["iso-ds101"] as ViewElement;
+    for (const piece of plan.pieces) {
+      const dimItem = m.elements[piece.dimensionItemId!] as DrawingItem;
+      const measured = dimensionValues(m, view, dimItem);
+      expect(measured).toHaveLength(1);
+      expect(measured[0]).toBeCloseTo(piece.cutLengthMm, 1);
+    }
+
+    const svg = sceneToSvg(buildSheetSceneFor(m, "sheet-d1", { projectName: "Duct Test" })).replace(/\u00a0/g, " ");
+    for (const token of ["DS-101", "600X300", "P1", "P2", "F1", "F2"]) expect(svg).toContain(token);
+    const bad = sheetProof(m, "sheet-d1", { projectName: "Duct Test" }).findings.filter((f) =>
+      ["collision", "title_block_overflow", "viewport_overhang", "viewport_overlap", "note_overhang"].includes(f.kind),
+    );
+    expect(bad.map((f) => `${f.kind}: ${f.message}`)).toEqual([]);
+  });
 });

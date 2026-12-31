@@ -89,17 +89,30 @@ export function layingKey(textures: MaterialTextureMaps | undefined): string {
   return laidWhole(textures.fit) ? `once:${textures.faces ? [...textures.faces].sort().join() : "all"}` : "repeat";
 }
 
-const laid = new WeakMap<Float32Array, Map<string, Float32Array>>();
+interface CachedLayout {
+  readonly pieces: readonly PaintSurface[];
+  readonly uvs: Float32Array;
+}
 
-/** `paintUVs`, kept for as long as the shape's own points are: every redraw and every wearer of one type reads the same answer. */
+const laid = new WeakMap<Float32Array, Map<string, CachedLayout>>();
+
+/** A replacement panel can have the same triangle count but a different outline or corner order. */
+function sameBuffers(a: PaintSurface, b: PaintSurface | undefined): boolean {
+  return a.positions === b?.positions && a.indices === b.indices &&
+    a.unrolled?.whole === b.unrolled?.whole && a.unrolled?.real === b.unrolled?.real;
+}
+
+/** Keep just the last assembly for each layout on these points, even as its other pieces change. */
 export function laidUVs(pieces: readonly PaintSurface[], textures: MaterialTextureMaps): Float32Array {
   const first = pieces[0]?.positions;
   if (!first) return new Float32Array(0);
-  const key = `${layingKey(textures)}|${pieces.map((p) => p.indices.length).join()}`;
+  const key = layingKey(textures);
   let byKey = laid.get(first);
-  if (!byKey) laid.set(first, (byKey = new Map<string, Float32Array>()));
-  let uvs = byKey.get(key);
-  if (!uvs) byKey.set(key, (uvs = paintUVs(pieces, textures)));
+  if (!byKey) laid.set(first, (byKey = new Map<string, CachedLayout>()));
+  const cached = byKey.get(key);
+  if (cached && cached.pieces.length === pieces.length && pieces.every((p, i) => sameBuffers(p, cached.pieces[i]))) return cached.uvs;
+  const uvs = paintUVs(pieces, textures);
+  byKey.set(key, { pieces: [...pieces], uvs });
   return uvs;
 }
 

@@ -85,6 +85,7 @@ export function DetailSelectionProperties({
   onEditBoundary?: (itemId: string) => void
 }) {
   const [groupName, setGroupName] = useState('')
+  const [alignGroupName, setAlignGroupName] = useState('')
   const n = items.length
   const first = items[0]
   if (!first) return null
@@ -111,8 +112,14 @@ export function DetailSelectionProperties({
   const unavailable = styleRef && !graphicStyles.some((s) => s.id === styleRef)
   const groups = [...new Set(items.flatMap((i) => (i.detailGroup ? [i.detailGroup] : [])))]
   const index = documentIndex(model)
+  const ownerItems = index.itemsByOwner.get(ownerId) ?? []
+  const textNotes = items.filter((i) => i.shape === 'text')
+  const allTextNotes = textNotes.length === n && n > 0
+  const allSameOwner = items.every((i) => i.ownerId === ownerId)
+  const selectedAlignGroups = [...new Set(textNotes.flatMap((i) => (i.alignGroup ? [i.alignGroup] : [])))]
+  const existingViewAlignGroups = [...new Set(ownerItems.flatMap((i) => (!i.deleted && i.shape === 'text' && i.alignGroup ? [i.alignGroup] : [])))].sort()
   // Only offer to delete one complete group. Mixed selections may include unrelated items.
-  const wholeDetail = groups.length === 1 && items.every((i) => i.detailGroup === groups[0]) ? expandDetailGroups(index.itemsByOwner.get(ownerId) ?? [], items.map((i) => i.id)).items : items
+  const wholeDetail = groups.length === 1 && items.every((i) => i.detailGroup === groups[0]) ? expandDetailGroups(ownerItems, items.map((i) => i.id)).items : items
   const targets = [
     ...index.views.filter((v) => !v.deleted && v.id !== ownerId && v.viewType !== 'three_d' && v.viewType !== 'schedule').map((v) => ({ id: v.id as string, label: v.name })),
     ...sheetsByNumber(index.sheets).filter((sh) => !sh.deleted && sh.id !== ownerId).map((sh) => ({ id: sh.id as string, label: `Sheet ${sh.number} ${sh.title}` })),
@@ -156,6 +163,17 @@ export function DetailSelectionProperties({
       group ? `Group ${n} items` : `Ungroup ${n} items`,
     )
     if (command) send(command, group ? `group as ${group}` : 'ungroup')
+  }
+  const setNotesAlignGroup = (group: string | null) => {
+    if (!allTextNotes || !allSameOwner) {
+      toast.error('Notes in an alignment group must be text notes in the same view or sheet.')
+      return
+    }
+    const ok = send(
+      { type: 'set_note_align_group', itemIds: textNotes.map((i) => i.id), alignGroup: group, ownerId },
+      group ? `align ${textNotes.length} notes as ${group}` : `clear alignment group on ${textNotes.length} notes`,
+    )
+    if (ok && group) setAlignGroupName('')
   }
   return (
     <div className="flex flex-col gap-3" data-testid="detail-selection">
@@ -383,6 +401,68 @@ export function DetailSelectionProperties({
             Edit boundary
           </Button>
           <FieldDescription>{!canEdit ? blockedReason : first.pinned ? 'Unpin it first (Modify › Unpin).' : editingBoundary ? 'Finish or cancel the edit in the bar over the drawing.' : 'Drag its corners, add or remove corners, then Finish (Enter) or Cancel (Esc).'}</FieldDescription>
+        </Field>
+      )}
+      {allTextNotes && (
+        <Field data-testid="multi-note-align-group">
+          <FieldLabel htmlFor="multi-note-align-group-input">Note alignment group</FieldLabel>
+          {!allSameOwner ? (
+            <span className="text-xs text-danger-600" data-testid="multi-note-align-cross-view-refusal">
+              Selected notes span different views. Select notes from one view at a time to assign an alignment group.
+            </span>
+          ) : (
+            <>
+              {selectedAlignGroups.length > 0 && (
+                <div className="flex items-center gap-2">
+                  <span className="flex-1 text-sm" data-testid="multi-note-align-group-name">
+                    {selectedAlignGroups.join(', ')}
+                  </span>
+                  <Button variant="outline" size="sm" disabled={!canEdit} onClick={() => setNotesAlignGroup(null)} data-testid="multi-note-align-group-clear">
+                    Remove
+                  </Button>
+                </div>
+              )}
+              <div className="flex items-center gap-2">
+                <Input
+                  id="multi-note-align-group-input"
+                  value={alignGroupName}
+                  placeholder="e.g. general-notes"
+                  onChange={(e) => setAlignGroupName(e.target.value)}
+                  className="h-8"
+                  disabled={!canEdit}
+                  data-testid="multi-note-align-group-input"
+                />
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={!canEdit || !alignGroupName.trim()}
+                  onClick={() => setNotesAlignGroup(alignGroupName.trim())}
+                  data-testid="multi-note-align-group-apply"
+                >
+                  Align
+                </Button>
+              </div>
+              {existingViewAlignGroups.length > 0 && (
+                <div className="flex flex-wrap gap-1">
+                  {existingViewAlignGroups.map((g) => (
+                    <Button
+                      key={g}
+                      type="button"
+                      variant={selectedAlignGroups.length === 1 && selectedAlignGroups[0] === g ? 'secondary' : 'outline'}
+                      size="sm"
+                      className="h-6 px-2 text-xs"
+                      disabled={!canEdit}
+                      onClick={() => setNotesAlignGroup(g)}
+                      data-testid={`multi-note-align-group-pick-${g}`}
+                    >
+                      {g}
+                    </Button>
+                  ))}
+                </div>
+              )}
+              <FieldDescription>Aligns wrapped lines of these notes to their widest marker in this view while keeping each note independently editable.</FieldDescription>
+            </>
+          )}
         </Field>
       )}
       <Field>

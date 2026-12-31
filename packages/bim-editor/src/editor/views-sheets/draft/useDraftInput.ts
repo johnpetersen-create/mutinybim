@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { asElementId, drawDetailItem, modifyCommand, resolveNote, type DrawingItem, type Primitive, type UnitSystem, type Vec2 } from '@permitzip/bim-kernel'
+import { asElementId, drawDetailItem, modifyCommand, resolveNote, snapSheetAxis, type AlignmentGrid, type DrawingItem, type Primitive, type UnitSystem, type Vec2 } from '@permitzip/bim-kernel'
 import { newId, type SubmitCommand } from '../types'
 import type { GraphicsSnapIndex, SnapPoint } from '../annotation-tools'
 import {
@@ -41,6 +41,7 @@ export interface DraftInputContext {
   /** Stored units per paper mm (the view scale; 1 on a sheet). */
   readonly storedPerPaperMm: number
   readonly reachMm: number
+  readonly sheetGuides?: AlignmentGrid | null
   /** The working angle on paper, degrees counter-clockwise: ortho and polar steps start from it. Absent: 0. */
   readonly trackBaseDeg?: number
   /** Points a dimension and detail lines follow (model ends and edges, or detail linework corners). */
@@ -64,10 +65,10 @@ export interface DraftInput {
     readonly typedLength: string
     readonly storedPerPaperMm: number
   }
-  readonly down: (at: Vec2) => void
-  readonly move: (at: Vec2) => void
+  readonly down: (at: Vec2, altKey?: boolean) => void
+  readonly move: (at: Vec2, altKey?: boolean) => void
   /** Pointer release: finishes a 2-point shape (`line`/`rect`) when dragged from press to release, while leaving a stationary click open for click-click drafting. */
-  readonly up: (at: Vec2) => void
+  readonly up: (at: Vec2, altKey?: boolean) => void
   /** Listening dimension key input while drawing (digits, ', ", -, /, ., m, Backspace, Enter). True if handled. */
   readonly handleKey: (key: string) => boolean
   /** Enter or double-click: finish an open shape. */
@@ -117,6 +118,21 @@ export function useDraftInput(ctx: DraftInputContext): DraftInput {
       }),
     [ctx.items, ctx.toPaper, ctx.settings, ctx.reachMm, ctx.anchors, ctx.graphicsIndex, ctx.trackBaseDeg],
   )
+
+  // A paper guide can refine a free coordinate, never an object snap
+  // or the locked coordinate of a square alignment.
+  const onSheet = useCallback((point: Constrained, altKey: boolean): Constrained => {
+    const grid = ctx.sheetGuides
+    if (!grid || altKey || pending || (shapeTool !== 'line' && shapeTool !== 'rect')) return point
+    const guide = point.guideLine
+    if (point.tracking || (point.snapKind && !(point.snapKind === 'perpendicular' && guide))) return point
+    const shift = (axis: 'x' | 'y') => guide?.[0][axis] === point.at[axis]
+      ? null : snapSheetAxis(grid, axis, [point.at[axis]], 0, ctx.reachMm)
+    const dx = shift('x'), dy = shift('y')
+    if (dx === null && dy === null) return point
+    const at = { x: point.at.x + (dx ?? 0), y: point.at.y + (dy ?? 0) }
+    return { ...point, at, snapLabel: 'sheet guide', guideLine: guide ? [guide[0], at] : null }
+  }, [ctx.sheetGuides, ctx.reachMm, pending, shapeTool])
 
   const reset = useCallback(() => {
     dragStartRef.current = null
@@ -217,7 +233,7 @@ export function useDraftInput(ctx: DraftInputContext): DraftInput {
   const picksNeeded = pending?.kind === 'modify' ? modifyPicks(pending.op, ctx.params).length : pending?.kind === 'leader' ? (pending.elbow ? 2 : 1) : 0
 
   const down = useCallback(
-    (raw: Vec2) => {
+    (raw: Vec2, altKey = false) => {
       const last = clicks[clicks.length - 1]?.at ?? null
       if (pending?.kind === 'modify') {
         if (ctx.selectedIds.length === 0 && !PICK_ELEMENT_OPS.has(pending.op)) {
@@ -253,7 +269,7 @@ export function useDraftInput(ctx: DraftInputContext): DraftInput {
         allowCloseLoop,
         nearest: shapeTool === 'dimension' && curClicks.length === 0 && (settings.dimKind === 'radial' || settings.dimKind === 'diameter'),
       })
-      const next = [...curClicks, c]
+      const next = [...curClicks, onSheet(c, altKey)]
       const need = clicksFor(shapeTool, settings)
       if ('fixed' in need && next.length >= need.fixed) {
         dragStartRef.current = null
@@ -262,15 +278,16 @@ export function useDraftInput(ctx: DraftInputContext): DraftInput {
         dragStartRef.current = null
         commitShape(shapeTool === 'region' ? curClicks : next)
       } else {
-        dragStartRef.current = (shapeTool === 'line' || shapeTool === 'rect') && next.length === 1 ? c.at : null
+        // Snapping changes the first point, but only pointer travel counts as a drag.
+        dragStartRef.current = (shapeTool === 'line' || shapeTool === 'rect') && next.length === 1 ? raw : null
         setClicks(next)
       }
     },
-    [clicks, pending, ctx, constrain, picksNeeded, runModify, addLeader, shapeTool, settings, commitShape, setClicks],
+    [clicks, pending, ctx, constrain, onSheet, picksNeeded, runModify, addLeader, shapeTool, settings, commitShape, setClicks],
   )
 
   const up = useCallback(
-    (raw: Vec2) => {
+    (raw: Vec2, altKey = false) => {
       const started = dragStartRef.current
       dragStartRef.current = null
       if (!started || (shapeTool !== 'line' && shapeTool !== 'rect')) return
@@ -282,13 +299,13 @@ export function useDraftInput(ctx: DraftInputContext): DraftInput {
         anchors: true,
         chainPoints: shapeTool === 'rect' ? [] : [firstClick.at],
       })
-      commitShape([firstClick, endC])
+      commitShape([firstClick, onSheet(endC, altKey)])
     },
-    [shapeTool, constrain, commitShape],
+    [shapeTool, constrain, onSheet, commitShape],
   )
 
   const move = useCallback(
-    (raw: Vec2) => {
+    (raw: Vec2, altKey = false) => {
       if (!active) {
         if (hover) setHover(null)
         return
@@ -297,9 +314,10 @@ export function useDraftInput(ctx: DraftInputContext): DraftInput {
       const needsItem = pending?.kind === 'modify' && pickNeedsItem(pending.op, clicks.length)
       const chainPoints = shapeTool === 'rect' ? [] : clicks.map((pt) => pt.at)
       const allowCloseLoop = (shapeTool === 'polyline' || shapeTool === 'region') && clicks.length >= 3
-      setHover(constrain(raw, last, { anchors: !needsItem, preferAnchors: shapeTool === 'dimension', chainPoints, allowCloseLoop, pickElement: needsItem }))
+      const point = constrain(raw, last, { anchors: !needsItem, preferAnchors: shapeTool === 'dimension', chainPoints, allowCloseLoop, pickElement: needsItem })
+      setHover(onSheet(point, altKey))
     },
-    [active, hover, clicks, pending, constrain, shapeTool],
+    [active, hover, clicks, pending, constrain, onSheet, shapeTool],
   )
 
   const finish = useCallback(() => {

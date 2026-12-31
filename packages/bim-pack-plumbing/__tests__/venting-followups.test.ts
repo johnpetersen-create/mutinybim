@@ -8,7 +8,8 @@
  *  - A "Lavatory" with no DFU value of its own counts 1 DFU, as a lavatory does (IPC Table 709.1), not the default 2.
  */
 import { DEFAULT_SETTINGS, elementsOfKind, planCommit, withUpgradePolicy, type Command, type ModelState, type ParamDef, type PartTypeDefinition, type RunSize } from "@permitzip/bim-kernel";
-import { checkAllPlumbingVenting, checkStackVenting, checkTrapVenting } from "../src/checks/venting";
+import { checkAllPlumbingVenting, checkTrapVenting } from "../src/checks/trap-venting";
+import { checkStackVenting } from "../src/checks/venting";
 import { projectPlumbingSettings } from "../src/routing/pipe/plumbing-catalog";
 import { resolvePlumbingCodeRulesFromEntry } from "../src/routing/pipe/plumbing-settings";
 import { DrainageBuilding, FT } from "../../bim-kernel/__tests__/drainage-fixtures";

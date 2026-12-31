@@ -3,8 +3,9 @@ import { measureIn } from "@permitzip/bim-units";
 import type { ModelState, PackReadDef, PackReadScope } from "@permitzip/bim-pack/runtime";
 import { z } from "zod";
 import { SITE_LAYOUT_CLASS, SITE_LAYOUT_PARAM } from "./site-layout";
-import { findBuildable, formatter, zoningControlsSchema } from "./site-yield";
+import { derivedSetbackSummary, envelopeInputSchema, findBuildable, formatter, zoningControlsSchema } from "./site-yield-shared";
 import { isZoneOfCivilClass, zoneOutlineOf } from "./site-zoning";
+import { evaluateZoningEnvelope } from "./zoning-envelope";
 
 /**
  * Massing fit (#2290, first slice): how one massing option, the slabs in one
@@ -24,6 +25,7 @@ import { isZoneOfCivilClass, zoneOutlineOf } from "./site-zoning";
 
 export const MASSING_FIT_READ_ID = "civil.massing_fit";
 export const MASSING_USE_KEY = "struct.occupancy";
+export const MASSING_BUILDING_KEY = "development.building";
 const ROOF_USE_PREFIX = "struct.roof";
 
 const id = z.string().trim().min(1).max(200);
@@ -32,6 +34,7 @@ const inputSchema = z.strictObject({
   parcelId: id,
   groupId: id,
   buildableZoneId: id.optional(),
+  envelope: envelopeInputSchema.optional(),
   display: z.enum(["imperial", "metric"]),
   controls: zoningControlsSchema.optional(),
   targetGrossMm2: z.number().finite().positive().optional(),
@@ -102,6 +105,7 @@ export interface MassingFitResult {
 interface Floor {
   readonly slab: Slab;
   readonly use: string;
+  readonly building: string;
   readonly topMm: number;
   readonly areaMm2: number;
   readonly outline: readonly Vec2[];
@@ -133,6 +137,9 @@ export function evaluateUncheckedMassingFit(model: ModelState, input: unknown, s
     return { refused: issue ? `${issue.path.join(".") || "input"}: ${issue.message}` : "Supply a parcel id, a group id and a display system." };
   }
   const request = parsed.data;
+  if (request.buildableZoneId !== undefined && request.envelope !== undefined) {
+    return { refused: "Provide either buildableZone or envelope (derived setbacks), not both." };
+  }
   const fmt = formatter(request.display);
   const parcel = model.elements[request.parcelId];
   const org = organizationOf(model);
@@ -146,9 +153,50 @@ export function evaluateUncheckedMassingFit(model: ModelState, input: unknown, s
   if (!isZoneOfCivilClass(parcel, SITE_LAYOUT_CLASS.parcel)) return blocked(base, `Zone "${request.parcelId}" is not a parcel (civil.parcel).`);
   const parcelOutline = zoneOutlineOf(parcel);
   if (!parcelOutline) return blocked(base, `Parcel "${request.parcelId}" has no outline.`);
-  const buildable = findBuildable(model, parcelOutline, request, scope);
-  if ("error" in buildable) return blocked(base, buildable.error as string);
-  const withZone = { ...base, buildableZoneId: buildable.zone.id };
+
+  let buildableZoneId: string | null = null;
+  let buildableOutline: readonly Vec2[] | null = null;
+  let zoneName = "derived setbacks";
+  let setbackSource = "Derived from parcel setbacks";
+  let setbackVerified = true;
+  const envelopeMissing: string[] = [];
+  const envelopeUnverified: string[] = [];
+  const envelopeReasons: string[] = [];
+
+  if (request.envelope !== undefined) {
+    const env = evaluateZoningEnvelope(model, {
+      parcelId: request.parcelId,
+      display: request.display,
+      ...(request.envelope.edges !== undefined ? { edges: [...request.envelope.edges] } : {}),
+      ...(request.envelope.setbacks !== undefined ? { setbacks: request.envelope.setbacks } : {}),
+    }, scope);
+    if ("refused" in env) return { refused: env.refused };
+    if (env.state === "blocked") return blocked(base, env.reasons.join(" "));
+    for (const m of env.missing) envelopeMissing.push(`envelope.${m}`);
+    for (const u of env.unverified) envelopeUnverified.push(u);
+    if (env.missing.length === 0 && env.footprint !== null) {
+      buildableOutline = env.footprint;
+      const summary = derivedSetbackSummary(env.edges, fmt);
+      const geomNote = env.geometry === "approximate" ? "approximate, concave parcel" : "exact";
+      setbackSource = summary ? `Derived from parcel setbacks (${geomNote}: ${summary})` : `Derived from parcel setbacks (${geomNote})`;
+      zoneName = summary ? `derived setbacks (${summary})` : "derived setbacks";
+      setbackVerified = env.unverified.length === 0;
+      if (env.geometry === "approximate") {
+        envelopeReasons.push("Approximate footprint: the parcel is concave, so each edge is moved in by its setback and the corners mitred. Check the footprint near inside corners.");
+      }
+    } else {
+      setbackVerified = false;
+      setbackSource = "Derived from parcel setbacks (missing inputs)";
+    }
+  } else {
+    const buildable = findBuildable(model, parcelOutline, request, scope);
+    if ("error" in buildable) return blocked(base, buildable.error as string);
+    buildableZoneId = buildable.zone.id;
+    buildableOutline = buildable.outline;
+    zoneName = buildable.zone.name || buildable.zone.id;
+    setbackSource = `Setback zone outline (${zoneName})`;
+  }
+  const withZone = { ...base, buildableZoneId };
   if (!group) return blocked(withZone, `No group "${request.groupId}" in the script's reads. Add "organization" to reads.kinds, or create the group first.`);
   if (scope && !scope.holdsAll("slab")) {
     return blocked(withZone, `The script's reads do not hold every slab, so the floors in group "${request.groupId}" can't all be found. Add "slab" to reads.kinds, and read the whole model rather than one level or zone.`);
@@ -173,24 +221,35 @@ export function evaluateUncheckedMassingFit(model: ModelState, input: unknown, s
     if (!rings) { unreadable.push({ id: slab.id, reason: "its outline or holes can't be measured" }); continue; }
     const topMm = level.elevationMm + range.highMm;
     const use = typeof slab.values?.[MASSING_USE_KEY] === "string" ? String(slab.values[MASSING_USE_KEY]) : "";
+    const building = typeof slab.values?.[MASSING_BUILDING_KEY] === "string" ? String(slab.values[MASSING_BUILDING_KEY]).trim() : "";
     if (use.startsWith(ROOF_USE_PREFIX)) roofs.push({ slab, topMm });
-    else floors.push({ slab, use, topMm, areaMm2: rings.netAreaMm2, outline: rings.outline, holes: rings.holes });
+    else floors.push({ slab, use, building, topMm, areaMm2: rings.netAreaMm2, outline: rings.outline, holes: rings.holes });
   }
   if (floors.length === 0 && unreadable.length === 0) {
     return blocked(withZone, `Group "${request.groupId}" holds no floor slabs to check.`);
   }
 
   const parcelAreaMm2 = outlineAreaMm2(parcelOutline);
-  const missing: string[] = [];
-  const unverified: string[] = [];
+  const missing: string[] = [...envelopeMissing];
+  const unverified: string[] = [...envelopeUnverified];
   const checks: MassingFitCheck[] = [];
   const breaches: MassingFitBreach[] = [];
-  const reasons: string[] = [];
+  const reasons: string[] = [...envelopeReasons];
   const allReadable = unreadable.length === 0;
   for (const u of unreadable) reasons.push(`Slab ${u.id} can't be read: ${u.reason}. Its area and height are not counted, so the fit is not proven.`);
 
-  const tops = [...new Set(floors.map((f) => Math.round(f.topMm)))].sort((a, b) => a - b);
-  const storeyOf = (f: Floor) => tops.indexOf(Math.round(f.topMm)) + 1;
+  // Count storeys per building when slabs carry development.building, so two wings with
+  // different floor-to-floor heights keep their own storey numbers and option storeys is the max.
+  const topsByBuilding = new Map<string, number[]>();
+  for (const f of floors) {
+    const rounded = Math.round(f.topMm);
+    const list = topsByBuilding.get(f.building) ?? [];
+    if (!list.includes(rounded)) list.push(rounded);
+    topsByBuilding.set(f.building, list);
+  }
+  for (const list of topsByBuilding.values()) list.sort((a, b) => a - b);
+  const storeyOf = (f: Floor) => (topsByBuilding.get(f.building) ?? []).indexOf(Math.round(f.topMm)) + 1;
+  const storeys = topsByBuilding.size > 0 ? Math.max(...[...topsByBuilding.values()].map((t) => t.length)) : null;
   const grossAreaMm2 = floors.reduce((sum, f) => sum + f.areaMm2, 0);
   const baseMm = floors.length > 0 ? Math.min(...floors.map((f) => f.topMm)) : null;
   const topMm = floors.length + roofs.length > 0 ? Math.max(...floors.map((f) => f.topMm), ...roofs.map((r) => r.topMm)) : null;
@@ -198,22 +257,31 @@ export function evaluateUncheckedMassingFit(model: ModelState, input: unknown, s
   const union = floors.length > 0 ? planUnionAreaMm2(floors) : 0;
   const footprintMm2 = typeof union === "number" ? union : null;
   if (typeof union === "string") reasons.push(`The footprint can't be measured: ${union}`);
-  const zoneName = buildable.zone.name || buildable.zone.id;
 
-  // 1. Setbacks: every floor inside the buildable footprint. Always checkable once the zone is found.
+  // 1. Setbacks: every floor inside the buildable footprint. Always checkable once the footprint is resolved.
   const outsideRegions: MassingFitBreach["regions"][number][] = [];
   const outsideIds: string[] = [];
   let outsideMm2 = 0;
-  let setbackOpen = !allReadable;
-  for (const f of floors) {
-    const cover = planAreaCoverage(f, [], [{ outline: buildable.outline }]);
-    if (typeof cover === "string") { setbackOpen = true; reasons.push(`Slab ${f.slab.id} can't be compared with the buildable footprint: ${cover}`); continue; }
-    const uncovered = measureIn(cover.uncoveredArea, "mm2");
-    if (uncovered <= 0) continue;
-    outsideMm2 += uncovered;
-    outsideIds.push(f.slab.id);
-    for (const r of cover.regions) {
-      outsideRegions.push({ elementId: f.slab.id, storey: storeyOf(f), outline: r.outline.map((p) => ({ x: measureIn(p.x, "mm"), y: measureIn(p.y, "mm") })), areaMm2: measureIn(r.area, "mm2") });
+  let setbackOpen = !allReadable || buildableOutline === null;
+  if (buildableOutline !== null) {
+    if (buildableOutline.length < 3) {
+      for (const f of floors) {
+        outsideMm2 += f.areaMm2;
+        outsideIds.push(f.slab.id);
+        outsideRegions.push({ elementId: f.slab.id, storey: storeyOf(f), outline: f.outline, areaMm2: f.areaMm2 });
+      }
+    } else {
+      for (const f of floors) {
+        const cover = planAreaCoverage(f, [], [{ outline: buildableOutline }]);
+        if (typeof cover === "string") { setbackOpen = true; reasons.push(`Slab ${f.slab.id} can't be compared with the buildable footprint: ${cover}`); continue; }
+        const uncovered = measureIn(cover.uncoveredArea, "mm2");
+        if (uncovered <= 0) continue;
+        outsideMm2 += uncovered;
+        outsideIds.push(f.slab.id);
+        for (const r of cover.regions) {
+          outsideRegions.push({ elementId: f.slab.id, storey: storeyOf(f), outline: r.outline.map((p) => ({ x: measureIn(p.x, "mm"), y: measureIn(p.y, "mm") })), areaMm2: measureIn(r.area, "mm2") });
+        }
+      }
     }
   }
   const setbackStoreys = [...new Set(outsideRegions.map((r) => r.storey))].sort((a, b) => a - b);
@@ -225,7 +293,7 @@ export function evaluateUncheckedMassingFit(model: ModelState, input: unknown, s
   }
   checks.push({
     control: "setbacks", label: "Setbacks", value: outsideIds.length > 0 ? `${fmt.area(outsideMm2)} outside` : setbackOpen ? "not fully checked" : "all floors inside",
-    limit: `inside ${zoneName}`, result: outsideIds.length > 0 ? "outside" : setbackOpen ? "unknown" : "inside", source: `Setback zone outline (${zoneName})`, verified: true,
+    limit: buildableOutline === null ? "not stated" : `inside ${zoneName}`, result: outsideIds.length > 0 ? "outside" : setbackOpen ? "unknown" : "inside", source: setbackSource, verified: setbackVerified,
   });
 
   // 2. Height: the top over the lowest floor, under the cap.
@@ -336,7 +404,7 @@ export function evaluateUncheckedMassingFit(model: ModelState, input: unknown, s
   return {
     schema: "civil-massing-fit/1", ...withZone, envelope, state, reasons, missing, unverified, display: request.display,
     floorIds: floors.map((f) => f.slab.id), roofIds: roofs.map((r) => r.slab.id), unreadable, otherMembers,
-    storeys: tops.length > 0 ? tops.length : null, baseMm, topMm, heightMm,
+    storeys, baseMm, topMm, heightMm,
     grossAreaMm2, footprintMm2, parcelAreaMm2,
     byUse: [...byUseMap.entries()].map(([use, v]) => ({ use, ...v })),
     target, checks, breaches,

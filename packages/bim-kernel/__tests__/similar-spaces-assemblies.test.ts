@@ -217,6 +217,67 @@ describe("similar spaces by assemblies (#2265)", () => {
     const r = read(model, "s-a", { use: 1, assemblies: 0 });
     expect(r.results[0]?.properties.map((p) => p.name)).toEqual(["use"]);
   });
+
+  it("includes drawn ceilings as the fourth assembly part, explains mismatches, and leaves ceilingless rooms honest", () => {
+    const l = new Log(model);
+    l.ok({ type: "save_catalog_entry", entry: { type: "material", id: "project.act", name: "ACT", color: "#cccccc" } });
+    l.ok({ type: "save_catalog_entry", entry: { type: "material_layer_set", id: "project.act_ceiling", name: "ACT Ceiling", layers: layers(["act", 19]) } });
+    l.ok({ type: "save_catalog_entry", entry: { type: "material_layer_set", id: "project.gwb_ceiling", name: "GWB Ceiling", layers: layers(["gypsum", 16]) } });
+
+    const rectAt = (x0: number, w = 6000) => [{ x: x0, y: 0 }, { x: x0 + w, y: 0 }, { x: x0 + w, y: 4000 }, { x: x0, y: 4000 }];
+    // Office A (x=0): full ACT ceiling. Office C (x=20000): full ACT ceiling.
+    // Office E (x=40000): 75% ACT + 25% GWB soffit. Office F (x=60000): drawn ceiling with NO layer set.
+    // Office G (x=80000): open_to_structure ceiling (no ceiling assembly). Office H (x=100000): no ceiling at all.
+    l.ok({
+      type: "create_ceiling",
+      ceilings: [
+        { ceilingId: "ceil-a", levelId: "L1", heightMm: 2700, form: "flat", outline: rectAt(0) },
+        { ceilingId: "ceil-c", levelId: "L1", heightMm: 2700, form: "flat", outline: rectAt(20000) },
+        { ceilingId: "ceil-e1", levelId: "L1", heightMm: 2700, form: "flat", outline: rectAt(40000, 4500) },
+        { ceilingId: "ceil-e2", levelId: "L1", heightMm: 2500, form: "soffit", outline: rectAt(44500, 1500) },
+        { ceilingId: "ceil-f", levelId: "L1", heightMm: 2700, form: "flat", outline: rectAt(60000) },
+        { ceilingId: "ceil-g", levelId: "L1", heightMm: 3000, form: "open_to_structure", outline: rectAt(80000) },
+      ],
+    });
+    l.ok({ type: "set_element_values", elementIds: ["ceil-a", "ceil-c", "ceil-e1"], values: { [SET]: "project.act_ceiling" } });
+    l.ok({ type: "set_element_values", elementIds: ["ceil-e2"], values: { [SET]: "project.gwb_ceiling" } });
+
+    const r = read(l.head, "s-a", { assemblies: 1 });
+    expect(r.query.traits.assemblies.value).toContain("ceiling: ACT Ceiling");
+    // Office C matches all 4 parts at 1.000.
+    expect(assemblies(r, "s-c")?.parts?.map((p) => [p.part, p.close])).toEqual([["walls", 1], ["floor", 1], ["above", 1], ["ceiling", 1]]);
+    expect(match(r, "s-c")?.weighted).toBe(1);
+
+    // Office E has interior width 5800 mm (40100..45900), split at 44500 -> 4400/5800 = 0.759 ACT + 0.241 GWB.
+    const eCeiling = assemblies(r, "s-e")?.parts?.find((p) => p.part === "ceiling");
+    expect(eCeiling?.close).toBeGreaterThan(0.75);
+    expect(eCeiling?.close).toBeLessThan(1);
+    expect(eCeiling?.match?.map((x) => [x.layerSetId, x.share])).toEqual([["project.act_ceiling", 0.759], ["project.gwb_ceiling", 0.241]]);
+
+    // Office F has a drawn ceiling with no layer set: named cleanly and counted 0 in the 4-part mean.
+    const fCeiling = assemblies(r, "s-f")?.parts?.find((p) => p.part === "ceiling");
+    expect(fCeiling).toMatchObject({ close: null, match: null, missing: { side: "match", reason: "ceiling ceil-f names no layer set" } });
+
+    // Office H has no ceiling over it: reported honestly as missing on match side, 4-part denominator.
+    const hCeiling = assemblies(r, "s-h")?.parts?.find((p) => p.part === "ceiling");
+    expect(hCeiling).toMatchObject({ close: null, match: null, missing: { side: "match", reason: "no ceiling over it" } });
+    expect(assemblies(r, "s-h")?.close).toBe(round(1 / 4));
+
+    // Office G is open_to_structure: no ceiling assembly over it either.
+    const gCeiling = assemblies(r, "s-g")?.parts?.find((p) => p.part === "ceiling");
+    expect(gCeiling).toMatchObject({ close: null, match: null, missing: { side: "match", reason: "open to structure (no ceiling)" } });
+
+    // Two rooms with no ceiling (G vs H): neither has a ceiling assembly, so ceiling is omitted rather than penalizing them.
+    const gh = read(l.head, "s-g", { assemblies: 1 });
+    expect(assemblies(gh, "s-h")?.parts?.map((p) => p.part)).toEqual(["walls", "floor", "above"]);
+
+    // Editing ceiling layer set moves score; undo restores identically.
+    const edit = l.ok({ type: "set_element_values", elementIds: ["ceil-c"], values: { [SET]: "project.gwb_ceiling" } });
+    const after = read(l.head, "s-a", { assemblies: 1 });
+    expect(match(after, "s-c")?.weighted).toBeLessThan(1);
+    l.ok({ type: "undo", revision: edit.revision });
+    expect(read(l.head, "s-a", { assemblies: 1 })).toEqual(r);
+  });
 });
 
 function round(v: number): number {

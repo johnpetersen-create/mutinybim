@@ -1,7 +1,7 @@
 /**
  * @jest-environment node
  *
- * Showcase S-610: wood roof framing derived from a gable on two eave walls and a ridge beam on posts, with a rafter and
+ * Showcase S-610: wood roof framing derived from a gable on a south eave beam and north wall and a ridge beam on posts, with a rafter and
  * a ridge beam piece checked under the NDS 2018 Code of Record.
  */
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
@@ -29,7 +29,7 @@ const findings = (m: ModelState) => withModelStatePacks(m, () => {
 });
 
 describe("Showcase S-610: wood roof framing", () => {
-  it("frames both planes on the walls and the ridge beam, with 2 in. heels and 4 in. seats", () => {
+  it("frames both planes on the eave beam, north wall and ridge beam, with 2 in. heels and 4 in. seats", () => {
     const r = read(model);
     expect(r?.findings.filter((f) => f.severity !== "info")).toEqual([]);
     expect(r?.complete).toBe(true);
@@ -38,7 +38,7 @@ describe("Showcase S-610: wood roof framing", () => {
     const r5 = r?.members.find((m) => m.key === S610_RAFTER);
     expect(r5?.heelMm).toBeCloseTo(2 * IN, 0);
     expect(r5?.bearingMm?.[0]).toBeCloseTo(4 * IN, 0);
-    expect(r5?.bearsOn).toEqual([ids.walls[0], "RB1"]);
+    expect(r5?.bearsOn).toEqual([ids.beam, "RB1"]);
   });
 
   it("the checks find nothing on the sheet's complete framing", () => {

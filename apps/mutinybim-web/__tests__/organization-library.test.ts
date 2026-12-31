@@ -38,19 +38,48 @@ async function studio() {
   return { db, member, call, publication };
 }
 
-test("members can read, admin grants allow publication and removing a member revokes history and writes", async () => {
+test("members add both sizes, only admins and owners can revise, and removal revokes access", async () => {
   const { db, member, call, publication } = await studio();
   try {
-    const write = await publication();
-    expect(await call("member", write)).toMatchObject({ status: 403 });
-    expect(await call("member", preview)).toMatchObject({ status: 403 });
-    expect(await db.organizations.change("owner", { action: "permissions", ...member, previous: "member:", rights: ["admin"] })).toBe(true);
-    const own = await publication("member");
-    expect(await call("member", write)).toMatchObject({ status: 409 });
-    expect(await call("member", own)).toEqual({ status: 200, body: { saved: 2 } });
+    expect(await call("member", catalog)).toMatchObject({ body: { canAdd: true, canPublish: false } });
+    const write = await publication("member");
+    expect((await call("member", await publication())).status).toBe(409);
+    expect(await call("member", write)).toEqual({ status: 200, body: { saved: 2 } });
     expect(await call("owner", read)).toMatchObject({ status: 200 });
+    expect((await call("member", preview)).status).toBe(403);
+    expect((await call("member", write)).status).toBe(403);
+    expect(await db.organizations.change("owner", { action: "permissions", ...member, previous: "member:", rights: ["admin"] })).toBe(true);
+    const update = await call("member", preview);
+    expect(update).toMatchObject({ body: { changes: [{ base: 1, revision: 2 }, { base: 1, revision: 2 }] } });
+    const save = { ...write, preview: z.object({ preview: z.string() }).parse(update.body).preview };
+    expect((await call("member", save)).status).toBe(200);
     expect(await db.organizations.change("owner", { action: "remove", ...member })).toBe(true);
-    for (const request of [catalog, read, preview, own]) expect((await call("member", request)).status).toBe(403);
+    for (const request of [catalog, read, preview, write]) expect((await call("member", request)).status).toBe(403);
+  } finally { await db.close(); }
+});
+
+test("a competing addition blocks the whole member batch even at the storage boundary", async () => {
+  const { db, call, publication } = await studio();
+  try {
+    const write = await publication("member");
+    const row = { id: "sample:1", kind: "title_block" as const, name: "Sample", label: "ARCH E1", base: 0, revision: 2, body: "{}" };
+    const publish = (actor: string, rows: typeof row[]) => db.organizationLibrary(actor, team, { action: "publish", rows });
+    expect(await publish("owner", [row])).toEqual({ status: "saved" });
+    expect((await call("member", write)).status).toBe(403);
+    const fresh = { ...row, id: "sample:0" };
+    expect(await publish("member", [fresh, row])).toEqual({ status: "conflict" });
+    expect(await publish("member", [fresh, { ...row, base: 2, revision: 3 }])).toEqual({ status: "unavailable" });
+    expect(await call("owner", catalog)).toMatchObject({ body: { entries: [{ id: row.id, revision: 2 }] } });
+  } finally { await db.close(); }
+});
+
+test("removing membership after preview blocks even a new ID", async () => {
+  const { db, member, call, publication } = await studio();
+  try {
+    const write = await publication("member");
+    expect(await db.organizations.change("owner", { action: "remove", ...member })).toBe(true);
+    expect((await call("member", write)).status).toBe(403);
+    expect(await call("owner", catalog)).toMatchObject({ body: { entries: [] } });
   } finally { await db.close(); }
 });
 
@@ -102,10 +131,10 @@ test("a private part definition can be read back and re-imported as a new revisi
       source: { kind: "builtin", libraryVersion: "1" },
     } };
     const input = { ...preview, bundle: { ...bundle, titleBlocks: [], partTypes: [part] } };
-    const response = await call("owner", input);
+    const response = await call("member", input);
     expect(response).toMatchObject({ status: 200 });
     const token = z.object({ preview: z.string() }).parse(response.body).preview;
-    expect((await call("owner", { ...input, action: "publish", preview: token })).status).toBe(200);
+    expect((await call("member", { ...input, action: "publish", preview: token })).status).toBe(200);
     const saved = await call("member", { ...read, id: part.id });
     expect(saved).toMatchObject({ body: { item: { type: "part_type", body: part } } });
     const copy = z.object({ item: z.object({ body: z.unknown() }) }).parse(saved.body).item.body;

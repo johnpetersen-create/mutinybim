@@ -123,6 +123,19 @@ export function cornersAtTwoEnds(
   }));
 }
 
+/** Unit outward normal of a planar face by Newell's method, or null when degenerate. */
+function faceNormal(face: readonly ImportPoint[]): ImportPoint | null {
+  let nx = 0, ny = 0, nz = 0;
+  for (let i = 0; i < face.length; i++) {
+    const p = geometryAt(face, i), q = geometryAt(face, (i + 1) % face.length);
+    nx += (p.y - q.y) * (p.z + q.z);
+    ny += (p.z - q.z) * (p.x + q.x);
+    nz += (p.x - q.x) * (p.y + q.y);
+  }
+  const l = Math.hypot(nx, ny, nz);
+  return l > 1e-9 ? { x: nx / l, y: ny / l, z: nz / l } : null;
+}
+
 /**
  * A right prism lying level, from faces: a level direction along which every corner is at one of two ends. In the frame
  * (across, up, along) it is an upright prism, so the upright reader finds its cross-section from the faces at one end
@@ -131,6 +144,18 @@ export function cornersAtTwoEnds(
 function lyingFromFaces(faces: readonly (readonly ImportPoint[])[], hintDeg: number, precisionMm: number | undefined): EvidencePrism | string | null {
   if (faces.length < 5 || faces.some((face) => face.length < 3 || face.some((p) => !finite(p)))) return null;
   const o = geometryAt(geometryAt(faces, 0), 0);
+  const tryDirection = (d: Vec2): EvidencePrism | string | null => {
+    const at = (v: ImportPoint) => (v.x - o.x) * d.x + (v.y - o.y) * d.y;
+    // (across, up, along) is right-handed: across × up = along. In it the prism stands upright, from t0 to t1.
+    const e = { x: -d.y, y: d.x };
+    const local = faces.map((f) => f.map((v): ImportPoint => ({ x: (v.x - o.x) * e.x + (v.y - o.y) * e.y, y: v.z - o.z, z: at(v) })));
+    const upright = prismFromFaces(local, 0, precisionMm);
+    if (typeof upright === "string") return upright;
+    if (!upright || upright.shape.kind !== "extrusion") return null;
+    const ring = upright.shape.profile.map((q) => ({ x: q.x + upright.origin.x, y: q.y + upright.origin.y }));
+    const start = { x: o.x + d.x * upright.origin.z, y: o.y + d.y * upright.origin.z, z: o.z };
+    return lyingSeated(ring, start, { ...d, z: 0 }, upright.height, hintDeg);
+  };
   const seen = new Set<string>();
   for (const face of faces) {
     for (const [i, p] of face.entries()) {
@@ -147,16 +172,27 @@ function lyingFromFaces(faces: readonly (readonly ImportPoint[])[], hintDeg: num
       seen.add(key);
       const at = (v: ImportPoint) => (v.x - o.x) * d.x + (v.y - o.y) * d.y;
       if (!cornersAtTwoEnds(faces, at, precisionMm)) continue;
-      // (across, up, along) is right-handed: across × up = along. In it the prism stands upright, from t0 to t1.
-      const e = { x: -d.y, y: d.x };
-      const local = faces.map((f) => f.map((v): ImportPoint => ({ x: (v.x - o.x) * e.x + (v.y - o.y) * e.y, y: v.z - o.z, z: at(v) })));
-      const upright = prismFromFaces(local, 0, precisionMm);
-      if (typeof upright === "string") return upright;
-      if (!upright || upright.shape.kind !== "extrusion") continue;
-      const ring = upright.shape.profile.map((q) => ({ x: q.x + upright.origin.x, y: q.y + upright.origin.y }));
-      const start = { x: o.x + d.x * upright.origin.z, y: o.y + d.y * upright.origin.z, z: o.z };
-      return lyingSeated(ring, start, { ...d, z: 0 }, upright.height, hintDeg);
+      const found = tryDirection(d);
+      if (found) return found;
     }
+  }
+  // Subdivided side faces (e.g. a faceted brep split along its length) have vertices between the two ends.
+  // The two end caps of a lying right prism are vertical faces whose normal is the horizontal push axis ±d.
+  const MAX_CAP_NORMALS = 16;
+  const capNormals = new Set<string>();
+  for (const face of faces) {
+    if (capNormals.size >= MAX_CAP_NORMALS) break;
+    const n = faceNormal(face);
+    if (!n || Math.abs(n.z) > EPS_MM) continue;
+    const length = Math.hypot(n.x, n.y);
+    if (!(length > EPS_MM)) continue;
+    const sign = n.x < -EPS_MM || (Math.abs(n.x) <= EPS_MM && n.y < 0) ? -1 : 1;
+    const d = { x: (sign * n.x) / length, y: (sign * n.y) / length };
+    const key = `${Math.round(d.x * 1e6)},${Math.round(d.y * 1e6)}`;
+    if (capNormals.has(key)) continue;
+    capNormals.add(key);
+    const found = tryDirection(d);
+    if (found) return found;
   }
   return null;
 }
@@ -199,10 +235,9 @@ export function prismFromFaces(faces: readonly (readonly ImportPoint[])[], hintD
     }
   }
   if (!(z1 - z0 > EPS_MM)) return null;
-  // Corners the file puts within its own stated precision of the bottom or the top are on that level. Only heights: where
-  // a corner is in plan is checked as strictly as before.
+  // Corners the file puts within its own stated precision of the bottom or the top are on that level. Side faces
+  // subdivided along the height still satisfy strict per-face plane, winding, edge-pairing and area checks in `matchesPrismFaces`.
   const tol = levelTolerance(precisionMm, z1 - z0);
-  if (faces.some((face) => face.some((p) => Math.abs(p.z - z0) > tol && Math.abs(p.z - z1) > tol))) return null;
   // The bottom's outline: the edges of the bottom faces that no other bottom face shares, run round in order.
   const key = (p: Vec2) => `${p.x},${p.y}`;
   const directed = new Map<string, { from: Vec2; to: Vec2 }>();
@@ -284,9 +319,8 @@ export function matchesPrismFaces(faces: readonly (readonly ImportPoint[])[], pr
     const pts = face.map(local);
     const zAt = (z: number) => (Math.abs(z) <= levelTol ? 0 : Math.abs(z - h) <= levelTol ? 1 : -1);
     const levels = pts.map((p) => zAt(p.z));
-    if (levels.includes(-1)) return false;
     const plan = pts.map((p) => ({ x: p.x, y: p.y }));
-    if (levels.every((l) => l === levels[0])) {
+    if (levels.every((l) => l === 0) || levels.every((l) => l === 1)) {
       // The bottom faces down (clockwise from above), the top up; each within the outline.
       if (!Array.isArray(simpleRing(plan))) return false;
       const twice = area(plan);
@@ -295,7 +329,8 @@ export function matchesPrismFaces(faces: readonly (readonly ImportPoint[])[], pr
       if (top) cover.top += Math.abs(twice);
       else cover.bottom += Math.abs(twice);
     } else {
-      // A side: upright, on one edge of the outline, facing out of it (to the right of the edge, the outline running counter-clockwise).
+      // A side (whole or subdivided along the height): upright, within [0, h], on one edge of the outline, facing out of it.
+      if (pts.some((p) => p.z < -levelTol || p.z > h + levelTol)) return false;
       const side = profile.findIndex((p, i) => {
         const q = after(i);
         return plan.every((v) => onSegment(v, p, q));

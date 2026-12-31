@@ -30,7 +30,7 @@ export function showcaseRoofDrainage(): readonly Command[] {
         { runs: [{ text: "The roof falls to the middle, but RD-1 is in the corner. Its offset leaves the inlet height uncertain." }] },
         { runs: [{ text: "Check the inlet against the roof surface and move the drain to the low point." }] },
         { runs: [{ text: "The rainfall, 3 in/h, is an example. Use the rate for your site." }] },
-        { runs: [{ text: "Drain and scupper capacity are not checked." }] },
+        { runs: [{ text: "With every drain blocked, the table gives water depth and weight or explains why they are unknown. Drain capacity, debris and roof strength are not checked." }] },
         { runs: [{ text: "Run the example roof-drainage-review, or call plumbing.reviewRoofDrainage(ctx, spec)." }] },
       ],
     },

@@ -68,6 +68,35 @@ describe("applyRowPatch", () => {
     expect(plain(next).values).toEqual({ mark: [null, "P-1", "P-2", "P-3"], flow: [NaN, 1, 2, 3], on: [-1, 1, 0, -1] });
   });
 
+  it("adds, clears and drops cell highlights as rows change", () => {
+    const over = { tone: "warning", reason: "Over the limit" } as const;
+    const marks = (rs: RowSet) => Object.fromEntries([...(rs.highlights ?? [])].map(([c, m]) => [c, [...m.keys()].sort()]));
+    const marked: RowSet = { ...base, highlights: new Map([["flow", new Map([["a", over], ["b", over]])]]) };
+
+    // b drops under the limit and c goes over it; a is untouched.
+    const next = applyRowPatch(marked, {
+      viewId: "v", fromRevision: 1, toRevision: 2, removes: [],
+      upserts: [
+        { rowKey: "b", elementId: "el-b", values: { flow: 1 }, highlights: { flow: null } },
+        { rowKey: "c", elementId: "el-c", values: { flow: 9 }, highlights: { flow: over } },
+      ],
+    });
+    expect(marks(next)).toEqual({ flow: ["a", "c"] });
+    expect(next.highlights?.get("flow")?.get("c")).toEqual(over);
+    expect(marks(marked)).toEqual({ flow: ["a", "b"] });
+
+    // A marked row leaves while another enters.
+    const moved = applyRowPatch(next, {
+      viewId: "v", fromRevision: 2, toRevision: 3, removes: ["a"], order: ["d", "c", "b"],
+      upserts: [{ rowKey: "d", elementId: "el-d", values: { flow: 9 }, highlights: { flow: over } }],
+    });
+    expect(marks(moved)).toEqual({ flow: ["c", "d"] });
+
+    // The engine leaves the field out for a row that comes into view with no marks.
+    const cleared = applyRowPatch(moved, { viewId: "v", fromRevision: 3, toRevision: 4, removes: ["d"], upserts: [{ rowKey: "c", elementId: "el-c", values: { flow: 1 } }] });
+    expect(cleared.highlights).toBeUndefined();
+  });
+
   it("ignores a patch for another schedule", () => {
     expect(applyRowPatch(base, { viewId: "other", fromRevision: 1, toRevision: 2, upserts: [], removes: ["a"] })).toBe(base);
   });

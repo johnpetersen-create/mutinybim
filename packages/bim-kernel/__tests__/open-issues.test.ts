@@ -24,6 +24,9 @@ const FT = 304.8;
 const IN = 25.4;
 const NOW = () => "2026-10-23T00:00:00.000Z";
 const SA = { id: "sys-sa", kind: "supply_air" as const, name: "Supply Air 1" };
+/** Conduit keeps to listed slopes, so one tilted a little is an invalid run (a duct may slope at any angle). */
+const POWER = { id: "sys-p", kind: "power" as const, name: "Power 1" };
+const CONDUIT = { shape: "conduit" as const, tradeSizeMm: 0.75 * IN, conduitType: "emt" as const };
 const DUCT = { shape: "rect" as const, width: 14 * IN, height: 10 * IN };
 
 let counter = 0;
@@ -33,7 +36,7 @@ class Model {
   constructor() {
     this.head = { modelId: "open-issues", revision: 0 as ModelState["revision"], elements: {}, connections: [], settings: DEFAULT_SETTINGS };
     this.ok({ type: "create_level", levelId: "lvl-1", name: "Level 1", elevationMm: 0 });
-    this.ok({ type: "route_run", idPrefix: "bad", levelId: "lvl-1", domain: "duct", size: DUCT, elevationMm: 10 * FT, system: SA, points: [{ x: 0, y: 0 }, { x: 20 * FT, y: 0 }] });
+    this.ok({ type: "route_run", idPrefix: "bad", levelId: "lvl-1", domain: "conduit", size: CONDUIT, elevationMm: 10 * FT, system: POWER, points: [{ x: 0, y: 0 }, { x: 20 * FT, y: 0 }] });
   }
   submit(command: Command) {
     counter += 1;

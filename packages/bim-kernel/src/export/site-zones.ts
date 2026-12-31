@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { registerBuiltinExportTarget, ExportTargetError, type ExportTargetDef, type ExportTargetInput, type ExportTargetOutput } from "./target-point";
 import { describeLayoutBasis, layoutBasisOf, layoutCoordinateText, layoutPointToSite, type LayoutBasis } from "../datums/layout-points";
-import { SITE_ZONE_KINDS, siteZoneFeatureSchema, siteZoneCentroid, siteZoneProblems, siteZoneRing, sortSiteZones, type SiteZoneFeature, type SiteZoneKind } from "../datums/site-zones";
+import { SITE_ZONE_KINDS, siteZoneFeatureSchema, siteZoneCentroid, siteZoneLine, siteZoneProblems, siteZoneRing, sortSiteZones, type SiteZoneFeature, type SiteZoneKind } from "../datums/site-zones";
 import type { Vec2 } from "../types";
 import { z } from "zod";
 export * from "../datums/site-zones";
@@ -12,6 +12,8 @@ type Position = readonly [number, number];
 export type SiteZoneGeometry =
   | { readonly type: "Point"; readonly coordinates: Position }
   | { readonly type: "MultiPoint"; readonly coordinates: readonly Position[] }
+  | { readonly type: "LineString"; readonly coordinates: readonly Position[] }
+  | { readonly type: "MultiLineString"; readonly coordinates: readonly (readonly Position[])[] }
   | { readonly type: "Polygon"; readonly coordinates: readonly (readonly Position[])[] }
   | { readonly type: "MultiPolygon"; readonly coordinates: readonly (readonly (readonly Position[])[])[] };
 
@@ -58,8 +60,18 @@ function ringPositions(basis: LayoutBasis, ring: readonly Vec2[]): Position[] {
   return pts.length ? [...pts, pts[0] as Position] : pts;
 }
 
-/** The feature's geometry: a muster zone is the point people gather at, every other kind its outline. */
-export function siteZoneGeometry(basis: LayoutBasis, f: Pick<SiteZoneFeature, "kind" | "polygons">): SiteZoneGeometry {
+/** An open GeoJSON polyline in the saved projected CRS. */
+function linePositions(basis: LayoutBasis, line: readonly Vec2[]): Position[] {
+  return line.map((p) => position(basis, p));
+}
+
+/** The feature's geometry: a muster zone is the point people gather at, linear zones are open polylines, and every other kind its outline. */
+export function siteZoneGeometry(basis: LayoutBasis, f: Pick<SiteZoneFeature, "kind" | "polygons" | "lines">): SiteZoneGeometry {
+  if (f.polygons.length === 0 && f.lines && f.lines.length > 0) {
+    const paths = f.lines.map((l) => siteZoneLine(l)).filter((l): l is Vec2[] => l !== null).map((l) => linePositions(basis, l));
+    const [only, ...more] = paths;
+    return only && more.length === 0 ? { type: "LineString", coordinates: only } : { type: "MultiLineString", coordinates: paths };
+  }
   const rings = f.polygons.map((r) => siteZoneRing(r)).filter((r): r is Vec2[] => r !== null);
   if (f.kind === "muster") {
     const pts = rings.map((r) => position(basis, siteZoneCentroid(r)));
@@ -79,9 +91,11 @@ function crsMember(basis: LayoutBasis): { readonly type: "name"; readonly proper
 
 /**
  * The zone file: a GeoJSON FeatureCollection in the saved projected CRS
- * ([easting, northing] in its unit), polygons for zones and level boundaries,
- * a point for each muster zone, and per feature its name, kind, level, floor
- * range and time window (with the construction stage it follows, if any). `mutinybim` records the basis and the model revision.
+ * ([easting, northing] in its unit), polygons for outlined zones and level
+ * boundaries, polylines for linear zones, a point for each muster zone, and
+ * per feature its name, kind, level, vertical range and time window (with the
+ * construction stage it follows, if any). `mutinybim` records the basis and the
+ * model revision.
  */
 export function writeSiteZonesGeoJson(basis: LayoutBasis, features: readonly SiteZoneFeature[], meta: { readonly name: string; readonly revision?: number }): SiteZonesGeoJson {
   const problems = siteZoneProblems(features);
@@ -138,6 +152,8 @@ const zoneFileSchema: z.ZodType<ZoneFile> = z.looseObject({
     geometry: z.union([
       z.looseObject({ type: z.literal("Point"), coordinates: positionSchema }),
       z.looseObject({ type: z.literal("MultiPoint"), coordinates: z.array(positionSchema) }),
+      z.looseObject({ type: z.literal("LineString"), coordinates: z.array(positionSchema).min(2) }),
+      z.looseObject({ type: z.literal("MultiLineString"), coordinates: z.array(z.array(positionSchema).min(2)).min(1) }),
       z.looseObject({ type: z.literal("Polygon"), coordinates: z.array(z.array(positionSchema)) }),
       z.looseObject({ type: z.literal("MultiPolygon"), coordinates: z.array(z.array(z.array(positionSchema))) }),
     ]),

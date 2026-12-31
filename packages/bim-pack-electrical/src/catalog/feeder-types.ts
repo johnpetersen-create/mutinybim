@@ -139,6 +139,9 @@ export interface LinkConstruction {
   readonly missingFeederType: string | null;
 }
 
+/** The limits a link edit has (kernel `edit_service_link`), for records that skipped it. */
+const inRange = (n: unknown, max: number) => n === undefined || (typeof n === "number" && n > 0 && n <= max);
+
 /** Electrical adapter data supersedes the original fields, including after a clear.
  * Load estimates can also supply just a design, without a stored link. */
 export function electricalLinkDesign(link: ServiceLink | Pick<ServiceLink, "electrical" | "design">): ElectricalLinkDesign | undefined {
@@ -152,9 +155,9 @@ export function electricalLinkDesign(link: ServiceLink | Pick<ServiceLink, "elec
   const cls = e.loadClass;
   const validMark = mark === undefined || (typeof mark === "string" && mark.trim() !== "");
   const validClass = cls === undefined || typeof cls === "string";
-  const validRating = e.ratingA === undefined || Number.isFinite(e.ratingA);
-  const validFrame = e.frameA === undefined || Number.isFinite(e.frameA);
-  const validLength = e.lengthFt === undefined || Number.isFinite(e.lengthFt);
+  const validRating = inRange(e.ratingA, 10_000);
+  const validFrame = inRange(e.frameA, 10_000);
+  const validLength = inRange(e.lengthFt, 100_000);
   if (validMark && validClass && validRating && validFrame && validLength) return e;
   const clean = { ...e };
   if (!validMark) delete clean.feederType;

@@ -65,7 +65,7 @@ export const OPERATION_FAMILIES: Readonly<Record<string, OperationFamily>> = {
   "add_submittal": "create", "architecture.state_barriers": "create", "civil.build_grading_surface": "create", "civil.create_feature_line": "create",
   "civil.create_alignment": "create", "civil.layout_road": "create", "civil.grade_road": "create", "civil.layout_junction": "create", "civil.layout_pool": "create",
   "civil.create_spot_elevation": "create", "civil.create_terrain_wall_contact": "create",
-  "civil.import_landxml_pipe_networks": "create", "civil.import_landxml_surfaces": "create", "civil.import_street_reference": "create", "civil.layout_storm": "create",
+  "civil.add_cad_survey_pipe": "create", "civil.import_landxml_pipe_networks": "create", "civil.import_landxml_surfaces": "create", "civil.import_street_reference": "create", "civil.layout_storm": "create",
   "copy_drawing_items": "create", "copy_elements": "create", "copy_to_levels": "create",
   "copy_wall_face_device_with_branch": "create", "copy_wall_face_part_to_storey": "create",
   "create_3d_view": "create", "create_ceiling": "create", "create_element": "create",
@@ -75,7 +75,7 @@ export const OPERATION_FAMILIES: Readonly<Record<string, OperationFamily>> = {
   "create_service_link": "create", "create_sheet": "create", "create_space": "create", "create_tag_style": "create",
   "create_graphic_style": "create", "create_graphic_style_set": "create", "create_text_note": "create", "create_text_style": "create", "create_view": "create",
   "create_view_template": "create", "create_zone": "create", "duplicate_view": "create",
-  "ensure_starter_level": "create", "insert_library_view": "create", "mechanical.create_control_points": "create", "mechanical.create_sequence_steps": "create", "mechanical.record_sequence_test": "create", "make_ceiling_from_space_height": "create",
+  "ensure_starter_level": "create", "insert_library_view": "create", "mechanical.create_control_points": "create", "mechanical.create_sequence_steps": "create", "mechanical.record_sequence_test": "create", "mechanical.save_measured_energy": "create", "make_ceiling_from_space_height": "create",
   "make_spaces_from_rooms": "create", "place_devices": "create", "place_part": "create",
   "place_planned_part": "create", "place_run_accessory": "create", "place_service_layout": "create",
   "place_space_in_walls": "create", "place_underlay": "create", "place_viewport": "create", "plan_part": "create",
@@ -121,18 +121,18 @@ export const OPERATION_FAMILIES: Readonly<Record<string, OperationFamily>> = {
   "attach_record_evidence": "property", "clear_classification": "property", "clear_group_typical": "property",
   "decline_question": "property", "detach_part_from_load_point": "property", "edit_ceiling": "property",
   "edit_construction_stage": "property", "edit_field_block": "property", "edit_load_point": "property",
-  "edit_local_rule": "property", "edit_question": "property", "edit_schedule": "property",
+  "edit_local_rule": "property", "edit_question": "property", "edit_room": "property", "edit_schedule": "property",
   "edit_service_link": "property", "edit_space": "property", "edit_stack": "property", "edit_text_note": "property",
   "edit_underlay": "property", "edit_zone": "property", "forward_question": "property", "link_records": "property",
   "mechanical.configure_rtu": "property", "name_stacks": "property", "pin_firm_discipline": "property", "remove_link_members": "property",
   "rename_view": "property", "save_analysis_result": "property", "reorder_construction_stages": "property", "replace_reference_pdf": "property",
-  "reply_question": "property", "review_reference_measurement": "property", "calibrate_reference_region": "property", "set_3d_crop_box": "property",
+  "reply_question": "property", "review_reference_measurement": "property", "decide_reference_duplicate": "property", "calibrate_reference_region": "property", "set_3d_crop_box": "property",
   "set_3d_view_camera": "property", "set_active_group": "property", "set_active_phase": "property",
   "set_classification": "property", "set_construction_stage": "property", "set_install_status": "property", "set_element_class": "property", "set_element_basis": "property",
   "set_element_linked_copy": "property", "set_element_phases": "property", "set_element_supports": "property",
   "set_element_type": "property", "set_part_discipline": "property", "set_element_values": "property", "set_fitting_coefficient": "property",
   "set_group_typical": "property", "set_level_linked_storey": "property", "set_load_allocation_policy": "property",
-  "set_model_addon": "property", "set_model_unit_system": "property", "set_parameters": "property",
+  "set_model_addon": "property", "set_model_unit_system": "property", "set_note_align_group": "property", "set_parameters": "property",
   "set_part_clearances": "property", "set_part_type": "property", "set_pipe_insulation": "property",
   "set_print_black_only": "property", "set_print_capitals": "property", "set_project_parameters": "property", "set_project_publication": "property",
   "set_question_status": "property", "set_record_notes": "property", "set_requirement_state": "property",
@@ -152,6 +152,8 @@ export const OPERATION_FAMILIES: Readonly<Record<string, OperationFamily>> = {
   "accept_derived_zone": "signoff", "freeze_stage": "signoff", "lock_category": "signoff",
   "lock_elements": "signoff", "lock_group": "signoff", "record_finding_disposition": "signoff",
   "record_issued_artifact": "signoff", "review_submittal": "signoff", "set_branch_approvals": "signoff",
+  "set_branch_review_rules": "signoff",
+  "set_coordination_policy": "signoff",
   "set_element_locks": "signoff", "unlock_elements": "signoff",
   // revert
   "discard_branch_changes": "revert", "restore_document_elements": "revert", "undemolish_elements": "revert",
@@ -161,6 +163,8 @@ export const OPERATION_FAMILIES: Readonly<Record<string, OperationFamily>> = {
   "merge_branch_part": "property", "publish_private_note": "property", "import_elements": "create",
   // Sheet sets (not a single script step; reached through the document kit's batches)
   "create_sheet_set": "create", "update_sheet_set": "property", "delete_sheet_set": "delete",
+  // Model-stored deliverable review assignments
+  "set_review_assignment": "property", "remove_review_assignment": "delete",
 };
 
 /** The family of one operation, or null when none is mapped. A pack's namespaced type is looked up whole. */

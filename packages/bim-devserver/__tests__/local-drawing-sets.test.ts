@@ -145,6 +145,24 @@ it('prints and issues from the saved model, keeping the first issue after a late
     expect(await (await server.get(issued.manifestUrl)).json()).toEqual(firstManifest);
     expect(Buffer.from(await (await server.get(printed.downloadUrl)).arrayBuffer())).toEqual(printedBytes);
 
+    // Decision issue ("Issued for decision") goes through the same drawing-set flow without requiring as-built signing.
+    const decisionRev = { number: 'D1', date: '2026-12-03', description: 'ISSUED FOR DECISION' };
+    const decisionInput = {
+      name: 'Issued for decision',
+      sheets,
+      expectedRevision: second.revision,
+      addRevision: decisionRev,
+      acceptChangesSincePrint: true,
+      purpose: 'decision' as const,
+    };
+    const decision = await (await server.drawingSets.issue({ ...target, input: decisionInput })).json() as IssueSetResult;
+    expect(decision).toMatchObject({ status: 'issued', purpose: 'decision', revision: second.revision + 1 });
+    if (decision.status !== 'issued') throw new Error(decision.message);
+    expect(decision.message).toContain('Issued for decision');
+    const decisionManifest: unknown = await (await server.get(decision.manifestUrl)).json();
+    expect(decisionManifest).toMatchObject({ purpose: 'decision', name: 'Issued for decision', modelRevision: decision.revision });
+    expect(await (await server.drawingSets.issue({ ...target, input: decisionInput })).json()).toMatchObject({ status: 'already_issued', issueId: decision.issueId, purpose: 'decision' });
+
     await server.stop();
     // Existing installations can keep the configured sets directory on a separate volume.
     const sets = path.join(dir, 'sets');
@@ -156,6 +174,7 @@ it('prints and issues from the saved model, keeping the first issue after a late
     expect(reopened).toMatchObject({ history: { lastPrint: { downloadUrl: printed.downloadUrl, sheets }, issues: expect.arrayContaining([
       expect.objectContaining({ name: 'Local review', modelRevision: issued.revision, downloadUrl: issued.downloadUrl }),
       expect.objectContaining({ name: 'Later review', modelRevision: second.revision, downloadUrl: second.downloadUrl }),
+      expect.objectContaining({ name: 'Issued for decision', purpose: 'decision', modelRevision: decision.revision, downloadUrl: decision.downloadUrl }),
     ]) } });
     expect(await (await server.get(issued.manifestUrl)).json()).toEqual(firstManifest);
     expect(Buffer.from(await (await server.get(issued.downloadUrl)).arrayBuffer())).toEqual(bytes);

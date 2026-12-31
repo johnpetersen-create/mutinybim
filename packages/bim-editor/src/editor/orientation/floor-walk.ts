@@ -1,5 +1,5 @@
 import {
-  elementsOfKind, hostSolidBlocks, levelOf, lineJoinsOf, pointInPolygon, tiltedZ, wallBodyProfile,
+  elementsOfKind, hostSolidBlocks, levelOf, lineJoinsOf, planObstaclesInBand, pointInPolygon, tiltedZ, wallBodyProfile,
   type HostBlock, type Level, type ModelState, type Vec2, type Wall,
 } from '@permitzip/bim-kernel'
 import type { CameraPose } from './camera-paths'
@@ -38,12 +38,32 @@ function touches(block: HostBlock, p: Vec2): boolean {
   })
 }
 
-/** Index the selected floor once, including walls from other levels whose bodies overlap the walker. A step only queries the cell the walker enters. */
+/**
+ * Index the selected floor once: exact wall blocks (including multi-story walls from other levels)
+ * plus every body standing in the walker's vertical band (50 to 1750 mm) from `planObstaclesInBand`
+ * (furniture, casework, equipment, columns, parts, runs). A step only queries the cell the walker enters.
+ */
 export function walkFloor(model: ModelState, level: Level) {
   const cells = new Map<string, HostBlock[]>()
   const large: HostBlock[] = []
   const walls: Wall[] = []
   const levelWalls: Wall[] = []
+  const insert = (block: HostBlock) => {
+    if (!block.outline.length) return
+    const xs = block.outline.map(p => p.x), ys = block.outline.map(p => p.y)
+    const x0 = Math.floor((Math.min(...xs) - RADIUS) / CELL), x1 = Math.floor((Math.max(...xs) + RADIUS) / CELL)
+    const y0 = Math.floor((Math.min(...ys) - RADIUS) / CELL), y1 = Math.floor((Math.max(...ys) + RADIUS) / CELL)
+    if ((x1 - x0 + 1) * (y1 - y0 + 1) > 256) {
+      large.push(block)
+      return
+    }
+    for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) {
+      const key = `${x},${y}`
+      const group = cells.get(key)
+      if (group) group.push(block)
+      else cells.set(key, [block])
+    }
+  }
   for (const wall of elementsOfKind(model.elements, 'wall')) {
     const wallLevel = levelOf(model.elements, wall)
     if (!wallLevel) continue
@@ -60,19 +80,14 @@ export function walkFloor(model: ModelState, level: Level) {
       if (!rawBlock.outline.length) continue
       const block: HostBlock = dz === 0 ? rawBlock : { ...rawBlock, z0: rawBlock.z0 + dz, z1: rawBlock.z1 + dz }
       if (!block.tilt0 && !block.tilt1 && (block.z0 >= WALKER_HEAD_Z || block.z1 <= WALKER_FOOT_Z)) continue
-      const xs = block.outline.map(p => p.x), ys = block.outline.map(p => p.y)
-      const x0 = Math.floor((Math.min(...xs) - RADIUS) / CELL), x1 = Math.floor((Math.max(...xs) + RADIUS) / CELL)
-      const y0 = Math.floor((Math.min(...ys) - RADIUS) / CELL), y1 = Math.floor((Math.max(...ys) + RADIUS) / CELL)
-      if ((x1 - x0 + 1) * (y1 - y0 + 1) > 256) {
-        large.push(block)
-        continue
-      }
-      for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) {
-        const key = `${x},${y}`
-        const group = cells.get(key)
-        if (group) group.push(block)
-        else cells.set(key, [block])
-      }
+      insert(block)
+    }
+  }
+  if (model.elements[level.id]?.kind === 'level') {
+    const read = planObstaclesInBand(model, level.id, { bottomMm: WALKER_FOOT_Z, topMm: WALKER_HEAD_Z })
+    for (const ob of read.obstacles) {
+      if (model.elements[ob.id]?.kind === 'wall') continue
+      insert({ outline: ob.outline, z0: WALKER_FOOT_Z, z1: WALKER_HEAD_Z })
     }
   }
   const clear = (p: Vec2) => {

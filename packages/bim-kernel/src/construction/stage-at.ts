@@ -129,3 +129,114 @@ export function stageAtRowsInModel(elements: Readonly<Record<string, BimElement>
   for (const id of assessed) records[id] = Object.hasOwn(elements, id) ? elements[id] ?? null : null;
   return stageAtRows(records, elements, ids, limit);
 }
+
+/** Input snapshot for comparing two saved stage reads (`compareStageAt`). */
+export interface StageAtSnapshot {
+  readonly rows: readonly StageAtRow[];
+  readonly notAssessed?: readonly string[];
+}
+
+/**
+ * How one element's stored stage compares between two snapshots (`from` -> `to`):
+ * - `changed`: both snapshots are readable and the stored stage differs (different stage id,
+ *   assigned <-> unassigned, or absent <-> present).
+ * - `unchanged`: both snapshots are readable and hold the same state and stage id.
+ * - `unread`: either snapshot is unreadable (or missing from the snapshot's rows);
+ *   never assumed unchanged.
+ */
+export type StageChangeStatus = "changed" | "unchanged" | "unread";
+
+export interface StageChangeRow {
+  readonly id: string;
+  readonly status: StageChangeStatus;
+  readonly from: StageAtRow;
+  readonly to: StageAtRow;
+}
+
+export interface StageChangeCounts {
+  readonly changed: number;
+  readonly unchanged: number;
+  readonly unread: number;
+}
+
+export interface StageChanges {
+  /** Assessed elements in the order asked (or only `changed` rows when `onlyChanged` is true). */
+  readonly rows: readonly StageChangeRow[];
+  /** Counts across every assessed element before any `onlyChanged` filter. */
+  readonly counts: StageChangeCounts;
+  /** Ids past `STAGE_AT_LIMIT` or not assessed in either snapshot, in the order asked: not read, not assumed. */
+  readonly notAssessed: readonly string[];
+}
+
+export interface CompareStageAtOptions {
+  /** Element ids to compare. Default: the ids present in `from` followed by any additional ids in `to`. */
+  readonly ids?: readonly string[];
+  /** When true, `rows` includes only elements with `status === "changed"`. `counts` still covers all assessed elements. */
+  readonly onlyChanged?: boolean;
+  /** Maximum elements to assess (defaults to `STAGE_AT_LIMIT`). */
+  readonly limit?: number;
+}
+
+/** Classify one element's stage transition between two snapshots; unread at either snapshot fails closed as `unread`. */
+export function classifyStageChange(from: StageAtRow, to: StageAtRow): StageChangeStatus {
+  if (from.state === "unread" || to.state === "unread") return "unread";
+  if (from.state !== to.state) return "changed";
+  if (from.state === "assigned" && to.state === "assigned") return from.stageId === to.stageId ? "unchanged" : "changed";
+  return "unchanged";
+}
+
+/**
+ * Compare two stage snapshots (`from` vs `to`) for the selected element ids, preserving `STAGE_AT_LIMIT`,
+ * `notAssessed` honesty, full `from`/`to` stage records, and fail-closed `unread` classification.
+ */
+export function compareStageAt(from: StageAtSnapshot, to: StageAtSnapshot, options: CompareStageAtOptions = {}): StageChanges {
+  const limit = options.limit ?? STAGE_AT_LIMIT;
+  const fromById = new Map<string, StageAtRow>();
+  for (const row of from.rows) if (!fromById.has(row.id)) fromById.set(row.id, row);
+  const toById = new Map<string, StageAtRow>();
+  for (const row of to.rows) if (!toById.has(row.id)) toById.set(row.id, row);
+  const fromNotAssessed = new Set(from.notAssessed ?? []);
+  const toNotAssessed = new Set(to.notAssessed ?? []);
+  const explicitIds = options.ids !== undefined;
+  const candidateIds = options.ids ?? [...from.rows.map((r) => r.id), ...to.rows.map((r) => r.id)];
+  const { assessed, notAssessed: capOverflow } = stageAtIds(candidateIds, limit);
+  const notAssessed: string[] = [];
+  const notAssessedSet = new Set<string>();
+  const addNotAssessed = (id: string) => {
+    const trimmed = typeof id === "string" ? id.trim() : "";
+    if (trimmed !== "" && !notAssessedSet.has(trimmed)) {
+      notAssessedSet.add(trimmed);
+      notAssessed.push(trimmed);
+    }
+  };
+  const allRows: StageChangeRow[] = [];
+  const assessedIds = new Set<string>();
+  let changed = 0;
+  let unchanged = 0;
+  let unread = 0;
+  for (const id of assessed) {
+    if ((!fromById.has(id) && fromNotAssessed.has(id)) || (!toById.has(id) && toNotAssessed.has(id))) {
+      addNotAssessed(id);
+      continue;
+    }
+    assessedIds.add(id);
+    const fromRow: StageAtRow = fromById.get(id) ?? { id, state: "unread" };
+    const toRow: StageAtRow = toById.get(id) ?? { id, state: "unread" };
+    const status = classifyStageChange(fromRow, toRow);
+    if (status === "changed") changed += 1;
+    else if (status === "unchanged") unchanged += 1;
+    else unread += 1;
+    allRows.push({ id, status, from: fromRow, to: toRow });
+  }
+  for (const id of capOverflow) addNotAssessed(id);
+  if (!explicitIds) {
+    for (const id of [...(from.notAssessed ?? []), ...(to.notAssessed ?? [])]) {
+      if (!assessedIds.has(id)) addNotAssessed(id);
+    }
+  }
+  return {
+    rows: options.onlyChanged ? allRows.filter((row) => row.status === "changed") : allRows,
+    counts: { changed, unchanged, unread },
+    notAssessed,
+  };
+}

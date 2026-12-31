@@ -13,7 +13,7 @@
  *  - Table 906.1, 3 in. stack, 21 DFU row: 1-1/2 in. vent to 32 ft, 2 in. to 110 ft.
  */
 import { commandSchema, type Command, type ModelState } from "@permitzip/bim-kernel";
-import { DEFAULT_LINT_CONFIG, LintEngine, type Finding } from "@permitzip/bim-lint";
+import { DEFAULT_LINT_CONFIG, LintEngine, planRuleSettings, type Finding, type LintStage } from "@permitzip/bim-lint";
 import { analyzeVentLayout, checkVentLayout, plumbingRules, ventLayoutRules, VENT_LAYOUT_RULES, type VentLayoutFinding, type VentLayoutRule } from "../src";
 import { ventByTable } from "../src/calc/plumbing/vent-table";
 import { FT, IN, PVC, SAN, VENT, VentBuilding, aavType, fixtureType } from "./issue-1128-fixtures";
@@ -81,8 +81,8 @@ describe("the rules as lint sees them", () => {
     expect(ventLayoutRules.map((r) => r.id)).toEqual([...VENT_LAYOUT_RULES]);
     for (const r of ventLayoutRules) {
       expect(r.version).toBe(({
-        "dry-vent-rise": 2, "air-admittance-valve-check": 2, "vent-roof-terminal": 3,
-        "vent-roof-review": 2, "vent-header-sizing": 2,
+        "wet-vent-connections": 2, "dry-vent-rise": 2, "air-admittance-valve-check": 2, "vent-roof-terminal": 3,
+        "vent-roof-review": 3, "vent-header-sizing": 2,
       } as Record<string, number>)[r.id] ?? 1);
       // The roof terminal rule applies no code clause: it only compares an outlet with the modeled roof.
       expect(r.title).toMatch(r.id === "common-vent" ? /IPC 706\.3/ : r.id === "vent-roof-terminal" ? /roof/ : /IPC (Table )?9\d\d/);
@@ -860,6 +860,90 @@ describe("vent-header-sizing (IPC 904.5 / Table 906.1)", () => {
       const b = scene(2, 14, "cap");
       const messages = of(checkVentLayout(b.head), rule).map((f) => f.message);
       expect(messages).toEqual([expect.stringContaining("no modeled outlet to the open air")]);
+    });
+
+    it("leaves a capped header to the trap check where fixtures rely on it: one cap, one finding", () => {
+      const found = lint(scene(3, 14, "cap").head).filter((f) => f.rule === rule || f.rule === "unvented-fixture-trap");
+      expect(found.map((f) => [f.rule, f.subject])).toEqual([["unvented-fixture-trap", "fixture_vent_capped"]]);
+    });
+
+    it("keeps the capped header's warning where the trap check says nothing of it: not asked for, turned off, or its drains out of scope", () => {
+      const TRAP = "unvented-fixture-trap";
+      const rules = (model: ModelState, opts: { readonly onlyRules?: readonly string[]; readonly off?: readonly string[]; readonly ids?: readonly string[] } = {}): string[] => {
+        const e = new LintEngine(plumbingRules);
+        e.build(model);
+        const { onlyRules, off = [], ids } = opts;
+        return e.check({ config: { ...DEFAULT_LINT_CONFIG, ruleset: "issue", disabled_rules: [...DEFAULT_LINT_CONFIG.disabled_rules, ...off] }, onlyRules, ids }).map((f) => f.rule).filter((r) => r === rule || r === TRAP);
+      };
+      const model = scene(3, 14, "cap").head;
+      expect(rules(model, { onlyRules: [rule] })).toEqual([rule]);
+      expect(rules(model, { off: [TRAP] })).toEqual([rule]);
+      expect(rules(model, { onlyRules: [rule, TRAP] })).toEqual([TRAP]);
+
+      // The cap is 60 ft up, far from any drain: an edit there checks the vent system alone.
+      const tall = scene(3, 60, "cap").head;
+      const cap = Object.values(tall.elements).find((el) => el.kind === "run_fitting" && el.fittingType === "cap");
+      if (!cap) throw new Error("no cap on the header");
+      expect(rules(tall)).toEqual([TRAP]);
+      expect(rules(tall, { ids: [cap.id] })).toEqual([rule]);
+
+      // A lavatory whose own vent joins the header, first by id: the trap finding is then filed under the vent system as well.
+      const b = scene(3, 60, "cap");
+      const across = Object.values(b.head.elements).find((el) => el.kind === "run_segment" && el.id.startsWith("sv-a") && Math.abs(el.end.x - el.start.x) > 1000);
+      b.place("a-lav", "pt-a-lav", LAV, { x: 0, y: -4 * FT }, 3 * FT);
+      b.ok({ type: "route_run", idPrefix: "a-lav-d", levelId: "lvl-1", domain: "pipe", size: PVC(1.5), elevationMm: 2 * FT, slopeInPerFt: 0.25, system: SAN, from: { kind: "part", partId: "a-lav", connectorId: "waste" }, points: [{ x: 0, y: -4 * FT }, { x: 0, y: 0 }], to: { kind: "run_branch", segmentId: "stk-a-s1" } });
+      b.ok({ type: "route_run", idPrefix: "a-lav-v", levelId: "lvl-1", domain: "pipe", size: PVC(1.5), elevationMm: 11 * FT, system: VENT, from: { kind: "part", partId: "a-lav", connectorId: "v" }, points: [{ x: 0, y: -4 * FT }, { x: 2.5 * FT, y: -4 * FT }, { x: 2.5 * FT, y: 0 }], to: { kind: "run_branch", segmentId: across?.id ?? "" } });
+      expect(rules(b.head)).toEqual([TRAP]);
+      expect(rules(b.head, { ids: [cap.id] })).toEqual([rule]);
+    });
+
+    describe("the capped header with the firm's and the project's stored rule settings (#2387)", () => {
+      const TRAP = "unvented-fixture-trap";
+      type Settings = Parameters<typeof planRuleSettings>[2]["rules"];
+      const STAGES: readonly (LintStage | undefined)[] = [undefined, "author", "review", "issue"];
+      /** The capped header, with these settings kept in the model. */
+      const kept = (layer: "Firm" | "Project", settings: Settings): ModelState => {
+        const b = scene(3, 14, "cap");
+        const plan = planRuleSettings(b.head, plumbingRules, { layer, rules: settings });
+        if (!plan.ok) throw new Error(plan.problem);
+        if (plan.entry) b.ok({ type: "save_catalog_entry", entry: plan.entry } as Command);
+        return b.head;
+      };
+      const said = (model: ModelState, stage?: LintStage, rules = plumbingRules) => {
+        const e = new LintEngine(rules);
+        e.build(model);
+        return e.check({ config: { ...DEFAULT_LINT_CONFIG, ruleset: "issue" }, ...(stage ? { stage } : {}) }).filter((f) => f.rule === rule || f.rule === TRAP).map((f) => [f.rule, f.subject, f.severity]);
+      };
+      const HEADER = [rule, "vent_header_limit_unknown", "warning"];
+      const CAP = [TRAP, "fixture_vent_capped", "error"];
+
+      it.each(["Firm", "Project"] as const)("%s turns the trap check off: the header's warning stays, at every stage", (layer) => {
+        const model = kept(layer, { [TRAP]: { enabled: false, note: "Venting is checked elsewhere" } });
+        for (const stage of STAGES) expect(said(model, stage)).toEqual([HEADER]);
+      });
+
+      it("the trap check can't run: the header's warning stays, and a required trap check says it could not run", () => {
+        // No setting or model makes the shipped rule unavailable, so this is the same rule with a reason not to run.
+        const rules = plumbingRules.map((r) => (r.id === TRAP ? { ...r, available: () => "the test says so" } : r));
+        const plain = scene(3, 14, "cap").head;
+        const required = kept("Firm", { [TRAP]: { requireAvailable: true } });
+        for (const stage of STAGES) {
+          expect(said(plain, stage, rules)).toEqual([HEADER]);
+          expect(said(required, stage, rules)).toEqual([[TRAP, "rule_unavailable", "error"], HEADER]);
+          // Where it can run, requiring it changes nothing.
+          expect(said(required, stage)).toEqual([CAP]);
+        }
+      });
+
+      it("a stage that raises a severity: still one finding for the cap", () => {
+        // The project lowers the trap check to a note, and the issue stage raises it back.
+        const model = kept("Project", { [TRAP]: { severity: "info", note: "Vents are capped until the next phase", stages: { review: "warning", issue: "error" } }, [rule]: { stages: { issue: "error" } } });
+        expect(said(model, "author")).toEqual([[TRAP, "fixture_vent_capped", "info"]]);
+        expect(said(model, "review")).toEqual([[TRAP, "fixture_vent_capped", "warning"]]);
+        expect(said(model, "issue")).toEqual([CAP]);
+        const off = kept("Project", { [TRAP]: { enabled: false, note: "Venting is checked elsewhere" }, [rule]: { stages: { issue: "error" } } });
+        expect(said(off, "issue")).toEqual([[rule, "vent_header_limit_unknown", "error"]]);
+      });
     });
 
     it("requires a declared outlet before using a terminal part to size the header", () => {

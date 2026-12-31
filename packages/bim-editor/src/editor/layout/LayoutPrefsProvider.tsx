@@ -5,7 +5,7 @@ import { toast } from 'sonner'
 import type { EditorDataAnswer, EditorDataHost } from '@permitzip/bim-editor-host'
 import { unavailableWords } from '@permitzip/bim-editor/host/unavailable'
 import { clampLayoutWidth, type LayoutSurfacePrefs } from '../../contracts/building-model/layout-prefs'
-import type { EditorLayout } from './focused-layout'
+import { DEFAULT_FOCUSED_PRESET, FOCUSED_PRESET_KEY_PREFIX, readFocusedPresetFromCollapsed, withFocusedPresetInCollapsed, type EditorLayout, type FocusedRolePreset } from './focused-layout'
 
 /**
  * How this person left the Building Model's sidebars (collapsed sections, rail
@@ -32,6 +32,9 @@ interface LayoutPrefsValue {
   /** Full (every tab and panel) or Focused (`focused-layout.ts`). Saved with the rest of the layout. */
   readonly layout: EditorLayout
   setLayout(layout: EditorLayout): void
+  /** Role preset active when `layout === 'focused'` (`'auto'` follows the model's disciplines). Saved with the layout. */
+  readonly focusedPreset: FocusedRolePreset
+  setFocusedPreset(preset: FocusedRolePreset): void
   /** Whether the person dismissed the "under More tabs" hint (`MoreTabsHint`). Saved with the layout; shown once, not once per tab. */
   readonly moreTabsHintSeen: boolean
   dismissMoreTabsHint(): void
@@ -47,6 +50,7 @@ export const WORKSPACE_SURFACE = 'workspace'
 export const FOCUSED_LAYOUT_KEY = 'focused'
 /** The `workspace` surface's entry that is true once the person dismissed the More tabs hint. */
 export const MORE_TABS_HINT_KEY = 'more-tabs-hint-seen'
+export { FOCUSED_PRESET_KEY_PREFIX }
 
 const LayoutPrefsContext = createContext<LayoutPrefsValue | null>(null)
 
@@ -190,6 +194,8 @@ export function LayoutPrefsProviderFrom({ port, children }: { port: EditorDataHo
       setWidth: (surface, px) => update(surface, (prev) => ({ ...prev, widthPx: clampLayoutWidth(px) })),
       layout: surfaces[WORKSPACE_SURFACE]?.collapsed[FOCUSED_LAYOUT_KEY] === true ? 'focused' : 'full',
       setLayout: (layout) => update(WORKSPACE_SURFACE, (prev) => ({ ...prev, collapsed: { ...prev.collapsed, [FOCUSED_LAYOUT_KEY]: layout === 'focused' } })),
+      focusedPreset: readFocusedPresetFromCollapsed(surfaces[WORKSPACE_SURFACE]?.collapsed),
+      setFocusedPreset: (preset) => update(WORKSPACE_SURFACE, (prev) => ({ ...prev, collapsed: withFocusedPresetInCollapsed(prev.collapsed, preset) })),
       moreTabsHintSeen: surfaces[WORKSPACE_SURFACE]?.collapsed[MORE_TABS_HINT_KEY] === true,
       dismissMoreTabsHint: () => update(WORKSPACE_SURFACE, (prev) => ({ ...prev, collapsed: { ...prev.collapsed, [MORE_TABS_HINT_KEY]: true } })),
       retryLoad: () => {
@@ -216,6 +222,8 @@ const NO_PREFS: LayoutPrefsValue = {
   setWidth: () => undefined,
   layout: 'full',
   setLayout: () => undefined,
+  focusedPreset: DEFAULT_FOCUSED_PRESET,
+  setFocusedPreset: () => undefined,
   moreTabsHintSeen: false,
   dismissMoreTabsHint: () => undefined,
   retryLoad: () => undefined,

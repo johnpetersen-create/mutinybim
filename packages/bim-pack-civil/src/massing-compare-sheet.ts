@@ -25,6 +25,7 @@ export function massingCompareSheetOptions(input: MassingCompareInput): { readon
   const { options } = siteYieldSheetOptions({
     parcelId: input.parcelId, display: input.display,
     ...(input.buildableZoneId !== undefined ? { buildableZoneId: input.buildableZoneId } : {}),
+    ...(input.envelope !== undefined ? { envelope: input.envelope as NonNullable<Parameters<typeof siteYieldSheetOptions>[0]["envelope"]> } : {}),
     ...(input.controls !== undefined ? { controls: input.controls as NonNullable<Parameters<typeof siteYieldSheetOptions>[0]["controls"]> } : {}),
   });
   const groups = Object.fromEntries(input.groupIds.map((g, i) => [MASSING_COMPARE_GROUP_KEYS[i] ?? `group${i + 1}`, g]));
@@ -38,6 +39,7 @@ export function massingCompareInputFromSheet(subjectId: string, options: Readonl
     parcelId: subjectId, display: y.display,
     groupIds: MASSING_COMPARE_GROUP_KEYS.flatMap((k) => (options[k] !== undefined ? [options[k]] : [])),
     ...(y.buildableZoneId !== undefined ? { buildableZoneId: y.buildableZoneId } : {}),
+    ...(y.envelope !== undefined ? { envelope: y.envelope } : {}),
     ...(Object.keys(y.controls).length > 0 ? { controls: y.controls } : {}),
     ...(options.targetGrossMm2 !== undefined ? { targetGrossMm2: options.targetGrossMm2 } : {}),
   };

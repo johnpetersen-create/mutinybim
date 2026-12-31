@@ -10,6 +10,7 @@ import {
   type Registry,
   type UnitCatalog,
 } from "@permitzip/bim-kernel";
+import { starterRuleTableProblems } from "@permitzip/bim-kernel/policy";
 import { demandProfileItemKeyIssues } from "./items/demand-profile";
 import type { z } from "zod";
 import { extendRegistry } from "./apply";
@@ -102,6 +103,7 @@ export function bundleItems(bundle: LibraryBundle): LibraryItem[] {
     ...bundle.performanceCurves.map((body) => makeItem("performance_curve", body)),
     ...bundle.operatingSchedules.map((body) => makeItem("operating_schedule", body)),
     ...bundle.demandProfiles.map((body) => makeItem("demand_profile", body)),
+    ...bundle.starterRuleTables.map((body) => makeItem("starter_rule_table", body)),
   ];
 }
 
@@ -135,6 +137,7 @@ export function bundleWithItems(header: LibraryBundle, items: readonly LibraryIt
     performanceCurves: items.flatMap((i) => (i.type === "performance_curve" ? [i.body] : [])),
     operatingSchedules: items.flatMap((i) => (i.type === "operating_schedule" ? [i.body] : [])),
     demandProfiles: items.flatMap((i) => (i.type === "demand_profile" ? [i.body] : [])),
+    starterRuleTables: items.flatMap((i) => (i.type === "starter_rule_table" ? [i.body] : [])),
   };
 }
 
@@ -273,6 +276,7 @@ export function checkBundle(bundle: LibraryBundle, env: LibraryEnvironment): Lib
       if (env.checkDemandProfile) for (const m of env.checkDemandProfile(item.body.profile)) problems.push(problemFor(item, `its profile: ${m}`));
     }
     if (item.type === "operating_schedule") for (const m of operatingScheduleIssues(item.body.schedule)) problems.push(problemFor(item, m));
+    if (item.type === "starter_rule_table") for (const m of starterRuleTableProblems(item.body)) problems.push(problemFor(item, m));
   }
 
   if (reg.ok) problems.push(...checkCalculations(items, reg.registry, env));

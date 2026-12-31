@@ -54,6 +54,11 @@ const AIR_SUCTION_SYSTEMS: ReadonlySet<string> = new Set([
   "exhaust_air",
 ]);
 
+/** Services that carry water back to their source: a unit's outward port loads them, and the plant is the port they end at. */
+export function isHydronicReturnKind(systemKind: string): boolean {
+  return RETURN_HYDRONIC_SYSTEMS.has(systemKind);
+}
+
 const INPUT_PORT_RE = /^(primary|input|line|supply|normal|emergency|alternate|in|inlet)$/i;
 const FALLBACK_LOAD_PARAMS: readonly string[] = ["fixture_units", "flow", "gpm"];
 const INPUT_LOAD_PARAM_RE = /^(input_|demand_|load_)/i;
@@ -131,7 +136,7 @@ export function connectorRoleOf(elements: Readonly<Elements>, part: PartInstance
         return hasDeclaredLoad || looksLikeInput ? "load" : "source";
       }
     }
-    if (RETURN_HYDRONIC_SYSTEMS.has(kind)) {
+    if (isHydronicReturnKind(kind)) {
       if (dir === "out") return "load";
       if (dir === "in") return "source";
     }

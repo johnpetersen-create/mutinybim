@@ -7,6 +7,8 @@ import { installLocalOptInAddOns } from "./local/opt-in";
 import { devServerBranchMerges } from "./local/branch-merges";
 import { devServerMeshFiles } from "./local/mesh-files";
 import { devServerLinkedSurfaces } from "./local/linked-surfaces";
+import { devServerPolicyContext } from "./local/policy-context";
+import { devServerProposalQueue } from "./local/proposal-queue";
 import { remoteModelServer, startInMemoryModelServer, type LocalModelServer } from "./local/model-server";
 import { starterModel } from "./local/starter-model";
 import { renderServiceRenderer } from "./render/service";
@@ -211,14 +213,18 @@ async function serveLocal(
   // The secret comes from the environment, never the command line (which other users of the computer can read).
   const renderer = options.renderUrl ? renderServiceRenderer({ url: options.renderUrl, secret: process.env.MUTINYBIM_RENDER_SECRET ?? "", log: (line) => process.stderr.write(`[mutinybim-mcp] ${line}\n`) }) : undefined;
   const linkedSurfaces = cliLinkedSurfaces(options, given);
+  const policyContext = !given && options.modelServer ? devServerPolicyContext(options.modelServer) : undefined;
   const meshFiles = !given && options.modelServer ? devServerMeshFiles(options.modelServer) : undefined;
   const branchMerges = !given && options.modelServer ? devServerBranchMerges(options.modelServer) : undefined;
+  const queueEditorProposal = !given && options.modelServer ? devServerProposalQueue(options.modelServer) : undefined;
   const host = createLocalHost({
     server, repoRoot, approve: options.approve, readOnly: options.readOnly, scripts: options.scripts,
     figures,
     ...(meshFiles ? { meshFiles } : {}),
     ...(branchMerges ? { branchMerges } : {}),
     ...(linkedSurfaces ? { linkedSurfaces } : {}),
+    ...(policyContext ? { policyContext } : {}),
+    ...(queueEditorProposal ? { queueEditorProposal } : {}),
     ...(scriptRunner.runner ? { runner: scriptRunner.runner } : {}),
     ...(renderer ? { renderer } : {}),
   });

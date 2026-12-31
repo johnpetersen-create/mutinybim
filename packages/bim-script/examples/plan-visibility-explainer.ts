@@ -17,6 +17,10 @@
  * report counts it, and once `equipment.setClass` makes it a roof part
  * (`arch.roof_part`) the plan leaves it out, as it does a roof.
  *
+ * That plan also prints the column and the tie beam halftone. The report says to
+ * hide their category, so the script does: `documents.setView(…, { hide: ["structure"] })`.
+ * The view stores it as `hiddenCategories`, which is the name `documents.viewSettings` gives.
+ *
  * Run it: paste it to an assistant connected to the MutinyBIM tool server
  * ("run this script"), or `npm run example -- plan-visibility-explainer`.
  */
@@ -74,5 +78,10 @@ export default defineScript({
     const unclassed = onPowerPlan();
     equipment.setClass(ctx, { parts: gutter, classId: "arch.roof_part" });
     ctx.report("Gutter on the power plan", { unclassed, classedAsRoofPart: onPowerPlan() });
+
+    const reference = () => documents.planVisibility(ctx, power).elements.filter((e) => e.drawn && e.tone === "halftone").length;
+    const before = reference();
+    documents.setView(ctx, power, { hide: ["structure"] });
+    ctx.report("Structure hidden on the power plan", { before, after: reference(), hiddenCategories: documents.viewSettings(ctx, power).hiddenCategories });
   },
 });

@@ -66,7 +66,8 @@ beforeAll(async () => {
   await edit({ type: "add_construction_stage", stageId: "fitout", name: "Fit-out" } as Command);
   await edit(wall("w-1", 0));
   await edit(wall("w-2", 3000));
-  await edit({ type: "set_construction_stage", elementIds: ["w-1"], stageId: "shell" } as Command);
+  await edit(wall("w-4", 9000));
+  await edit({ type: "set_construction_stage", elementIds: ["w-1", "w-4"], stageId: "shell" } as Command);
   const early = await save("Stage plan A");
   await edit({ type: "set_construction_stage", elementIds: ["w-1"], stageId: "fitout" } as Command);
   await edit({ type: "set_construction_stage", elementIds: ["w-2"], stageId: "shell" } as Command);
@@ -112,6 +113,47 @@ it("reads each element's stage at two saved versions, by name and by revision nu
   const b = report["B"] as { revision: number; versionId: string; rows: Row[] };
   expect(b).toMatchObject({ revision: saved.lateRevision, versionId: saved.late });
   expect(b.rows).toEqual([{ id: "w-1", state: "assigned", kind: "wall", stageId: "fitout", stage: { id: "fitout", name: "Fit-out", order: 1 } }]);
+  expect(await models.head(MODEL)).toEqual(before);
+}, 120_000);
+
+it("compares two saved versions with schedule.stageChanges and filters with onlyChanged", async () => {
+  const before = await models.head(MODEL);
+  const { run, report } = await reportOf(script({ ids: ["w-1", "w-2", "w-3", "w-4"], at: ["Stage plan A", "Stage plan B"] }, `
+    ctx.report("all", schedule.stageChanges(ctx, { from: "Stage plan A", to: "Stage plan B" }));
+    ctx.report("changed", schedule.stageChanges(ctx, { from: "Stage plan A", to: "Stage plan B", onlyChanged: true }));
+    ctx.report("same", schedule.stageChanges(ctx, { from: "Stage plan A", to: "Stage plan A", onlyChanged: true }));
+  `));
+  expect(run.ok).toBe(true);
+  const all = report["all"] as {
+    from: { versionId: string; name: string };
+    to: { versionId: string; name: string };
+    onlyChanged: boolean;
+    counts: { changed: number; unchanged: number; unread: number };
+    rows: { id: string; status: string; from: Row; to: Row }[];
+    notAssessed: string[];
+  };
+  expect(all).toMatchObject({
+    from: { versionId: saved.early, name: "Stage plan A" },
+    to: { versionId: saved.late, name: "Stage plan B" },
+    onlyChanged: false,
+    counts: { changed: 3, unchanged: 1, unread: 0 },
+    notAssessed: [],
+  });
+  expect(all.rows.map((r) => [r.id, r.status, r.from.state, r.to.state])).toEqual([
+    ["w-1", "changed", "assigned", "assigned"],
+    ["w-2", "changed", "unassigned", "assigned"],
+    ["w-3", "changed", "absent", "unassigned"],
+    ["w-4", "unchanged", "assigned", "assigned"],
+  ]);
+  const changed = report["changed"] as typeof all;
+  expect(changed.onlyChanged).toBe(true);
+  expect(changed.counts).toEqual({ changed: 3, unchanged: 1, unread: 0 });
+  expect(changed.rows.map((r) => r.id)).toEqual(["w-1", "w-2", "w-3"]);
+  expect(changed.rows[0]?.from.stage?.name).toBe("Shell");
+  expect(changed.rows[0]?.to.stage?.name).toBe("Fit-out");
+  const same = report["same"] as typeof all;
+  expect(same.counts).toEqual({ changed: 0, unchanged: 4, unread: 0 });
+  expect(same.rows).toEqual([]);
   expect(await models.head(MODEL)).toEqual(before);
 }, 120_000);
 

@@ -62,7 +62,7 @@ export async function issueSetFrom(
     sheets?: readonly string[]
     addRevision?: SheetRevision
     acceptChangesSincePrint?: boolean
-    purpose?: 'standard' | 'record'
+    purpose?: 'standard' | 'decision' | 'record'
     recordSet?: { readonly source: RecordSetSource; readonly signingMode?: RecordSetSigningMode }
   },
 ): Promise<IssuedSetAnswer> {

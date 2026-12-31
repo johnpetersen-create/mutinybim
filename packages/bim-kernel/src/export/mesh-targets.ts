@@ -4,7 +4,7 @@ import { extractExportScene, type CollectedExportMeshScene, type ExportDetail, t
 import { writeGlb, writeObj, writeStl } from "./mesh-writers";
 import { USDZ_COORDINATES, USDZ_TRIAL_BYTES, usdzScale, writeUsdz, type UsdzScaleDenominator } from "./mesh-usdz";
 import { isLiveElement } from "../store";
-import { ExportTargetError, registerBuiltinExportTarget, type ExportScope, type ExportTargetDef, type ExportTargetInput, type ExportTargetOutput } from "./target-point";
+import { ExportTargetError, registerBuiltinExportTarget, type ExportApproximation, type ExportScope, type ExportTargetDef, type ExportTargetInput, type ExportTargetOutput, type ExportTargetReportOutput } from "./target-point";
 import type { ModelState } from "../types";
 
 /**
@@ -95,12 +95,41 @@ function countsFor(scene: ExportMeshScene): Readonly<Record<string, number>> {
   };
 }
 
+function approximationsFor(scene: CollectedExportMeshScene, entity: string): readonly ExportApproximation[] {
+  return scene.approximated.map((a) => ({ elementId: a.elementId, entity, kind: a.kind, why: a.why }));
+}
+
 /** Check against the full proposed revision, never a script's limited slice.
  * Keep partial selections: the manifest names exclusions alongside the geometry. */
 function checkMeshSelection({ model, scope }: Pick<ExportTargetInput, "model" | "scope">): void {
   if (scope.kind === "elements" && !scope.ids.some((id) => isLiveElement(model.elements[id]))) {
     throw new ExportTargetError("None of the selected elements were found. Check the element IDs, part marks or type names. Nothing was written.");
   }
+}
+
+function prepareGlb(input: ExportTargetInput): {
+  readonly scene: CollectedExportMeshScene;
+  readonly meshManifest: MeshArtifactManifest;
+  readonly report: ExportTargetReportOutput;
+} {
+  const opts = parseMeshOptions(input.options);
+  const scene = extractExportScene(input.model, input.scope, { ...opts, separatePartMaterials: true, float32Unit: GLB_COORDINATES.unit });
+  return {
+    scene,
+    meshManifest: manifestFor(scene, GLB_COORDINATES),
+    report: {
+      summary: summaryFor("glTF Binary (GLB)", scene),
+      warnings: scene.warnings,
+      counts: countsFor(scene),
+      skipped: scene.skippedKinds,
+      schema: "glTF 2.0",
+      notes: [
+        "Mesh geometry and material appearance only; non-geometric records, property sets, views, and sheets are not included.",
+        "Coordinates are written in metres, Y-up, right-handed.",
+      ],
+      approximated: approximationsFor(scene, "MeshNode"),
+    },
+  };
 }
 
 export const GLB_EXPORT_TARGET: ExportTargetDef<MeshTargetOutput> = {
@@ -111,20 +140,46 @@ export const GLB_EXPORT_TARGET: ExportTargetDef<MeshTargetOutput> = {
   scopes: ["model", "level", "elements"],
   checkSelection: checkMeshSelection,
   write: (input) => {
-    const opts = parseMeshOptions(input.options);
-    const scene = extractExportScene(input.model, input.scope, { ...opts, separatePartMaterials: true, float32Unit: GLB_COORDINATES.unit });
+    const { scene, meshManifest, report } = prepareGlb(input);
     const bytes = writeGlb(scene);
     return {
       bytes,
       fileName: defaultFileName(input, ".glb", scene),
-      summary: summaryFor("glTF Binary (GLB)", scene),
-      warnings: scene.warnings,
-      counts: countsFor(scene),
-      meshManifest: manifestFor(scene, GLB_COORDINATES),
+      ...report,
+      meshManifest,
       scene,
     };
   },
+  report: (input) => prepareGlb(input).report,
 };
+
+function prepareObj(input: ExportTargetInput): {
+  readonly scene: CollectedExportMeshScene;
+  readonly coordinates: Pick<MeshArtifactManifest, "unit" | "upAxis">;
+  readonly meshManifest: MeshArtifactManifest;
+  readonly report: ExportTargetReportOutput;
+} {
+  const opts = parseMeshOptions(input.options);
+  const scene = extractExportScene(input.model, input.scope, { ...opts, doublePrecision: true });
+  const coordinates = { unit: opts.unit ?? OBJ_COORDINATES.unit, upAxis: opts.upAxis ?? OBJ_COORDINATES.upAxis };
+  return {
+    scene,
+    coordinates,
+    meshManifest: manifestFor(scene, coordinates),
+    report: {
+      summary: summaryFor("Wavefront OBJ", scene),
+      warnings: scene.warnings,
+      counts: countsFor(scene),
+      skipped: scene.skippedKinds,
+      schema: "Wavefront OBJ",
+      notes: [
+        "Mesh geometry and object groups only; material files, property sets, views, and sheets are not included.",
+        `Coordinates are written in ${coordinates.unit}, ${coordinates.upAxis.toUpperCase()}-up, right-handed.`,
+      ],
+      approximated: approximationsFor(scene, "Object"),
+    },
+  };
+}
 
 export const OBJ_EXPORT_TARGET: ExportTargetDef<MeshTargetOutput> = {
   id: "obj",
@@ -134,21 +189,46 @@ export const OBJ_EXPORT_TARGET: ExportTargetDef<MeshTargetOutput> = {
   scopes: ["model", "level", "elements"],
   checkSelection: checkMeshSelection,
   write: (input) => {
-    const opts = parseMeshOptions(input.options);
-    const scene = extractExportScene(input.model, input.scope, { ...opts, doublePrecision: true });
-    const coordinates = { unit: opts.unit ?? OBJ_COORDINATES.unit, upAxis: opts.upAxis ?? OBJ_COORDINATES.upAxis };
+    const { scene, coordinates, meshManifest, report } = prepareObj(input);
     const bytes = writeObj(scene, coordinates);
     return {
       bytes,
       fileName: defaultFileName(input, ".obj", scene),
-      summary: summaryFor("Wavefront OBJ", scene),
-      warnings: scene.warnings,
-      counts: countsFor(scene),
-      meshManifest: manifestFor(scene, coordinates),
+      ...report,
+      meshManifest,
       scene,
     };
   },
+  report: (input) => prepareObj(input).report,
 };
+
+function prepareStl(input: ExportTargetInput): {
+  readonly scene: CollectedExportMeshScene;
+  readonly coordinates: Pick<MeshArtifactManifest, "unit" | "upAxis">;
+  readonly meshManifest: MeshArtifactManifest;
+  readonly report: ExportTargetReportOutput;
+} {
+  const opts = parseMeshOptions(input.options);
+  const scene = extractExportScene(input.model, input.scope, { ...opts, float32Unit: opts.unit ?? STL_COORDINATES.unit });
+  const coordinates = { ...STL_COORDINATES, unit: opts.unit ?? STL_COORDINATES.unit };
+  return {
+    scene,
+    coordinates,
+    meshManifest: manifestFor(scene, coordinates),
+    report: {
+      summary: summaryFor("Binary STL", scene),
+      warnings: scene.warnings,
+      counts: countsFor(scene),
+      skipped: scene.skippedKinds,
+      schema: "Binary STL",
+      notes: [
+        "Single triangle mesh only; materials, colors, per-object names, and non-geometric records are not included.",
+        `Coordinates are written in ${coordinates.unit}, Z-up, right-handed.`,
+      ],
+      approximated: approximationsFor(scene, "Solid"),
+    },
+  };
+}
 
 export const STL_EXPORT_TARGET: ExportTargetDef<MeshTargetOutput> = {
   id: "stl",
@@ -158,20 +238,17 @@ export const STL_EXPORT_TARGET: ExportTargetDef<MeshTargetOutput> = {
   scopes: ["model", "level", "elements"],
   checkSelection: checkMeshSelection,
   write: (input) => {
-    const opts = parseMeshOptions(input.options);
-    const scene = extractExportScene(input.model, input.scope, { ...opts, float32Unit: opts.unit ?? STL_COORDINATES.unit });
-    const coordinates = { ...STL_COORDINATES, unit: opts.unit ?? STL_COORDINATES.unit };
+    const { scene, coordinates, meshManifest, report } = prepareStl(input);
     const bytes = writeStl(scene, { unit: coordinates.unit });
     return {
       bytes,
       fileName: defaultFileName(input, ".stl", scene),
-      summary: summaryFor("Binary STL", scene),
-      warnings: scene.warnings,
-      counts: countsFor(scene),
-      meshManifest: manifestFor(scene, coordinates),
+      ...report,
+      meshManifest,
       scene,
     };
   },
+  report: (input) => prepareStl(input).report,
 };
 
 /** USDZ is always grounded in metres, at full size unless an explicit table
@@ -179,6 +256,62 @@ export const STL_EXPORT_TARGET: ExportTargetDef<MeshTargetOutput> = {
 function usdzScene(model: ModelState, scope: ExportScope, detail?: ExportDetail, creaseAngleDeg?: number): CollectedExportMeshScene {
   return extractExportScene(model, scope, { centerAtOrigin: true, doublePrecision: true, separatePartMaterials: true,
     ...(detail !== undefined ? { detail } : {}), ...(creaseAngleDeg !== undefined ? { creaseAngleDeg } : {}) });
+}
+
+function prepareUsdz(input: ExportTargetInput): {
+  readonly bytes: Uint8Array;
+  readonly scene: CollectedExportMeshScene;
+  readonly meshManifest: MeshArtifactManifest;
+  readonly report: ExportTargetReportOutput;
+} {
+  const raw = input.options;
+  if (raw?.centerAtOrigin === false || raw?.originShiftMm !== undefined ||
+      (raw?.unit !== undefined && raw.unit !== "m") || (raw?.upAxis !== undefined && raw.upAxis !== "y")) {
+    throw new ExportTargetError("USDZ always uses metres, Y-up, centered and grounded. Nothing was written.");
+  }
+  const opts = parseMeshOptions(raw);
+  let scale: UsdzScaleDenominator;
+  try {
+    scale = usdzScale(raw?.scaleDenominator);
+  } catch (err) {
+    throw new ExportTargetError(err instanceof Error ? err.message : String(err));
+  }
+  const scene = usdzScene(input.model, input.scope, opts.detail, opts.creaseAngleDeg);
+  let bytes: Uint8Array;
+  try {
+    bytes = writeUsdz(scene, scale);
+  } catch (err) {
+    throw new ExportTargetError(err instanceof Error ? err.message : String(err));
+  }
+  // The writer casts *scaled metres*, not source millimetres, to float32.
+  // A ULP greater than one source mm can collapse a real one-mm edge.
+  const metresPerSourceMm = scaledMetresPerMm(scale);
+  const firstCoarseMetres = firstCoarseFloat32Coordinate(metresPerSourceMm);
+  const coarsePoints = scene.boundsMm && [...scene.boundsMm.min, ...scene.boundsMm.max]
+    .some(n => Math.abs(Math.fround(n * metresPerSourceMm)) >= firstCoarseMetres);
+  const warnings = [
+    ...scene.warnings,
+    "Static geometry and material appearance only; animations, external display assets, textures and full BIM model records are not included. Object and material display labels may include marks, type, system or material names, and element IDs. The file name can include project or object names. Not for measuring or setting out: phone tracking drifts. A shared file cannot be recalled.",
+    ...(coarsePoints ? ["Scaled USD float32 points may lose source millimetre precision; thin edges can collapse. Use a smaller extent or a different scale and check the result."] : []),
+    ...(scene.materials.some(m => m.alphaMode === "BLEND") ? ["Translucency is represented by material opacity, not physical glass refraction."] : []),
+    ...(bytes.byteLength > USDZ_TRIAL_BYTES ? ["This file exceeds the size of the initial approximately 2.7 MB phone trial. Device capacity is not established; use a smaller selection if it cannot open. No geometry was silently thinned."] : []),
+  ];
+  return {
+    bytes,
+    scene,
+    meshManifest: { ...manifestFor(scene, USDZ_COORDINATES), scaleDenominator: scale },
+    report: {
+      summary: `${summaryFor("USDZ (static AR model)", scene)}, ${scale === 1 ? "full size" : `1:${scale} scale`}, ${bytes.byteLength.toLocaleString("en-US")} bytes`,
+      warnings,
+      counts: countsFor(scene),
+      skipped: scene.skippedKinds,
+      schema: "USDZ",
+      notes: [
+        "Static centered, grounded mesh geometry and material appearance in metres (Y-up); animations, external display assets, textures, and non-geometric records are not included.",
+      ],
+      approximated: approximationsFor(scene, "UsdGeomMesh"),
+    },
+  };
 }
 
 export const USDZ_EXPORT_TARGET: ExportTargetDef<MeshTargetOutput> = {
@@ -189,38 +322,16 @@ export const USDZ_EXPORT_TARGET: ExportTargetDef<MeshTargetOutput> = {
   scopes: ["model", "level", "elements"],
   checkSelection: checkMeshSelection,
   write: (input) => {
-    const raw = input.options;
-    if (raw?.centerAtOrigin === false || raw?.originShiftMm !== undefined ||
-        (raw?.unit !== undefined && raw.unit !== "m") || (raw?.upAxis !== undefined && raw.upAxis !== "y")) {
-      throw new Error("USDZ always uses metres, Y-up, centered and grounded. Nothing was written.");
-    }
-    const opts = parseMeshOptions(raw);
-    const scale = usdzScale(raw?.scaleDenominator);
-    const scene = usdzScene(input.model, input.scope, opts.detail, opts.creaseAngleDeg);
-    const bytes = writeUsdz(scene, scale);
-    // The writer casts *scaled metres*, not source millimetres, to float32.
-    // A ULP greater than one source mm can collapse a real one-mm edge.
-    const metresPerSourceMm = scaledMetresPerMm(scale);
-    const firstCoarseMetres = firstCoarseFloat32Coordinate(metresPerSourceMm);
-    const coarsePoints = scene.boundsMm && [...scene.boundsMm.min, ...scene.boundsMm.max]
-      .some(n => Math.abs(Math.fround(n * metresPerSourceMm)) >= firstCoarseMetres);
-    const notes = [
-      ...scene.warnings,
-      "Static geometry and material appearance only; animations, external display assets, textures and full BIM model records are not included. Object and material display labels may include marks, type, system or material names, and element IDs. The file name can include project or object names. Not for measuring or setting out: phone tracking drifts. A shared file cannot be recalled.",
-      ...(coarsePoints ? ["Scaled USD float32 points may lose source millimetre precision; thin edges can collapse. Use a smaller extent or a different scale and check the result."] : []),
-      ...(scene.materials.some(m => m.alphaMode === "BLEND") ? ["Translucency is represented by material opacity, not physical glass refraction."] : []),
-      ...(bytes.byteLength > USDZ_TRIAL_BYTES ? ["This file exceeds the size of the initial approximately 2.7 MB phone trial. Device capacity is not established; use a smaller selection if it cannot open. No geometry was silently thinned."] : []),
-    ];
+    const { bytes, scene, meshManifest, report } = prepareUsdz(input);
     return {
       bytes,
       fileName: defaultFileName(input, ".usdz", scene),
-      summary: `${summaryFor("USDZ (static AR model)", scene)}, ${scale === 1 ? "full size" : `1:${scale} scale`}, ${bytes.byteLength.toLocaleString("en-US")} bytes`,
-      warnings: notes,
-      counts: countsFor(scene),
-      meshManifest: { ...manifestFor(scene, USDZ_COORDINATES), scaleDenominator: scale },
+      ...report,
+      meshManifest,
       scene,
     };
   },
+  report: (input) => prepareUsdz(input).report,
 };
 
 /** Direct native USDZ helper; no browser or external exporter dependency. */

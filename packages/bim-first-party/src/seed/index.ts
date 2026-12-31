@@ -1,6 +1,6 @@
 /** `@permitzip/bim-first-party/seed`: multi-discipline seed buildings (load-test fullbim + flagship showcase demo). */
 export * from "./fullbim";
-export { createShowcaseDemoModel, showcaseInUnits } from "./showcase";
+export { createShowcaseDemoModel, G025_DRAWING_INDEX, showcaseInUnits } from "./showcase";
 export { RECORDED_UNITS } from "./showcase-unit-energy";
 export { RECORDED_STAGED_MARK, stagedNightOffTrial } from "./showcase-staged-unit";
 export { RECORDED_STAGED_UNIT } from "./showcase-staged-unit.recorded";
@@ -37,6 +37,8 @@ export { SHOWCASE_PROPOSED_BRANCH } from "./branch-proposals-showcase";
 export { SHOWCASE_ASKED_BRANCH, SHOWCASE_ASKING_BRANCH, SHOWCASE_BRANCH_QUESTION } from "./branch-messages-showcase";
 export { SHOWCASE_STORED_BRANCH, SHOWCASE_STORED_MATERIAL, SHOWCASE_STORED_TYPE, SHOWCASE_STORED_TYPE_DEFINITION } from "./branch-rebase-stored-showcase";
 export { TRANSFORMER_CANDIDATES_INPUT, TRANSFORMER_CANDIDATES_TABLE, transformerCandidateRows } from "./showcase-transformer-candidates";
+export { ROOF_INTERFACE_ACCESS_DIGEST, ROOF_INTERFACE_ACCESS_PLAN, ROOF_INTERFACE_INPUT, ROOF_INTERFACE_SUBMITTAL, ROOF_INTERFACE_SUBMITTAL_DIGEST, ROOF_INTERFACE_TABLE, roofInterfaceTableRows } from "./showcase-roof-interface";
+export { FOUNDATION_GEOTECH_DIGEST, FOUNDATION_GEOTECH_PAGE, FOUNDATION_HANDOFF_INPUT, FOUNDATION_HANDOFF_TABLE, FOUNDATION_REACTIONS_DIGEST, FOUNDATION_REACTIONS_PAGE, foundationHandoffTableRows } from "./showcase-foundation-handoff";
 export { LOAD_BASIS_ROWS, LOAD_BASIS_SCHEDULE, LOAD_BASIS_SCHEDULE_DIGEST, LOAD_BASIS_TABLE, loadBasisTableRows } from "./showcase-load-basis";
 export { UTILITY_BOUNDARY_INPUT, UTILITY_BOUNDARY_TABLE, UTILITY_ESTIMATE_PAGE, UTILITY_LETTER, utilityBoundaryTableRows } from "./showcase-utility-boundary";
 export { FIRE_EVIDENCE_DIGEST, FIRE_EVIDENCE_EARLIER_DIGEST, FIRE_EVIDENCE_PLAN, FIRE_EVIDENCE_ROWS, FIRE_EVIDENCE_SHEET, FIRE_EVIDENCE_TABLE, FIRE_EVIDENCE_UNDERLAY, fireEvidenceTableRows } from "./showcase-fire-evidence";

@@ -1,4 +1,4 @@
-import { compareElementsToBase, compareToBaseSelectionProblem, type BimElement } from "../src";
+import { checkInterveningEditors, compareElementsToBase, compareToBaseSelectionProblem, type BimElement } from "../src";
 
 const el = (record: Record<string, unknown>) => ({ version: 1, authoredRev: {}, ...record }) as unknown as BimElement;
 const wall = el({ id: "w1", kind: "wall", systemClass: "architecture", start: { x: 0, y: 0 }, end: { x: 5000, y: 0 }, typeId: "t1", levelId: "L1", values: { fire: 1 } });
@@ -56,5 +56,88 @@ describe("compareElementsToBase (#2353)", () => {
     expect(compareToBaseSelectionProblem(["a"], [{ id: "g", label: "G", elementIds: [] }])).toMatch(/lists no elements/);
     expect(compareToBaseSelectionProblem(["a"], [{ id: "g", label: "G", elementIds: ["a"] }, { id: "g", label: "H", elementIds: ["a"] }])).toMatch(/named twice/);
     expect(compareToBaseSelectionProblem(["a"], [{ id: "bad id", label: "G", elementIds: ["a"] }])).toMatch(/has an id/);
+  });
+});
+
+describe("checkInterveningEditors (#2353)", () => {
+  it("passes when every revision in (afterRevision, throughRevision] is authored by expectedActorId", () => {
+    const commits = [
+      { revision: 2, actorId: "user-other" }, // outside interval (at lower boundary)
+      { revision: 3, actorId: "user-alice" },
+      { revision: 4, actorId: "user-alice" },
+      { revision: 5, actorId: "user-other" }, // outside interval (above upper boundary)
+    ];
+    expect(checkInterveningEditors(commits, { afterRevision: 2, throughRevision: 4, expectedActorId: "user-alice", boundaryActorId: "user-alice" })).toEqual({
+      status: "clean",
+      checkedRevisions: 2,
+      interveningRevisions: [],
+      interveningActorCount: 0,
+    });
+  });
+
+  it("passes with zero checked revisions when afterRevision equals throughRevision and boundary actor matches", () => {
+    expect(checkInterveningEditors([], { afterRevision: 5, throughRevision: 5, expectedActorId: "user-alice", boundaryActorId: "user-alice" })).toEqual({
+      status: "clean",
+      checkedRevisions: 0,
+      interveningRevisions: [],
+      interveningActorCount: 0,
+    });
+  });
+
+  it("refuses when another editor committed inside the interval", () => {
+    const commits = [
+      { revision: 3, actorId: "user-alice" },
+      { revision: 4, actorId: "user-bob" },
+      { revision: 5, actorId: "user-carol" },
+      { revision: 6, actorId: "user-alice" },
+    ];
+    const result = checkInterveningEditors(commits, { afterRevision: 2, throughRevision: 6, expectedActorId: "user-alice" });
+    expect(result).toMatchObject({
+      status: "refused",
+      reason: "intervening_edits",
+      checkedRevisions: 4,
+      interveningRevisions: [4, 5],
+      interveningActorCount: 2,
+    });
+    expect(result.status === "refused" && result.message).toMatch(/r4, r5/);
+  });
+
+  it("fails closed on missing revisions (truncated history), mismatched boundary actor, blank actor, or invalid range", () => {
+    expect(checkInterveningEditors([{ revision: 3, actorId: "user-alice" }], { afterRevision: 2, throughRevision: 5, expectedActorId: "user-alice" })).toMatchObject({
+      status: "refused",
+      reason: "history_incomplete",
+      checkedRevisions: 1,
+      missingRevisionCount: 2,
+    });
+    expect(checkInterveningEditors([], { afterRevision: 2, throughRevision: 2, expectedActorId: "user-alice", boundaryActorId: "user-bob" })).toMatchObject({
+      status: "refused",
+      reason: "boundary_actor_mismatch",
+      interveningActorCount: 1,
+    });
+    expect(checkInterveningEditors([], { afterRevision: 2, throughRevision: 3, expectedActorId: " " })).toMatchObject({
+      status: "refused",
+      reason: "missing_actor",
+    });
+    expect(checkInterveningEditors([], { afterRevision: 5, throughRevision: 3, expectedActorId: "user-alice" })).toMatchObject({
+      status: "refused",
+      reason: "invalid_range",
+    });
+  });
+
+  it("treats server-bound agent:<owner>:<run> as the same owner while refusing another owner's agent or unbound agent ids", () => {
+    expect(checkInterveningEditors(
+      [{ revision: 3, actorId: "agent:user-alice:run-42" }, { revision: 4, actorId: "user-alice" }],
+      { afterRevision: 2, throughRevision: 4, expectedActorId: "user-alice", boundaryActorId: "user-alice" },
+    )).toMatchObject({ status: "clean", checkedRevisions: 2 });
+
+    expect(checkInterveningEditors(
+      [{ revision: 3, actorId: "agent:user-bob:run-99" }],
+      { afterRevision: 2, throughRevision: 3, expectedActorId: "user-alice" },
+    )).toMatchObject({ status: "refused", reason: "intervening_edits", interveningRevisions: [3], interveningActorCount: 1 });
+
+    expect(checkInterveningEditors(
+      [{ revision: 3, actorId: "agent:local" }],
+      { afterRevision: 2, throughRevision: 3, expectedActorId: "user-alice" },
+    )).toMatchObject({ status: "refused", reason: "intervening_edits", interveningRevisions: [3], interveningActorCount: 1 });
   });
 });

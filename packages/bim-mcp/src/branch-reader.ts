@@ -12,9 +12,16 @@ type Reader = { readonly withModel: ModelAccess["withModel"] };
 type Target = { readonly project_id: string };
 
 /** Opens one line as the caller; null when it isn't theirs to read (or the host opened something else). */
-export async function openLine<T>(host: Reader, extra: unknown, target: Target, line: { readonly id: string; readonly modelId: string }, work: (session: AgentSession) => T | Promise<T>): Promise<T | null> {
+export async function openLine<T>(
+  host: Reader,
+  extra: unknown,
+  target: Target,
+  line: { readonly id: string; readonly modelId: string },
+  work: (session: AgentSession) => T | Promise<T>,
+  options?: { readonly fullModel?: boolean },
+): Promise<T | null> {
   try {
-    return await host.withModel(extra, { project_id: target.project_id, model_id: line.modelId, level: NO_AREA, ...(line.id === MAIN_LINE_ID ? { branch: "main" } : {}) }, async (session) =>
+    return await host.withModel(extra, { project_id: target.project_id, model_id: line.modelId, ...(options?.fullModel ? {} : { level: NO_AREA }), ...(line.id === MAIN_LINE_ID ? { branch: "main" } : {}) }, async (session) =>
       session.model().modelId === line.modelId ? work(session) : null);
   } catch {
     return null;

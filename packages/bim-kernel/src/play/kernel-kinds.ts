@@ -77,7 +77,7 @@ function playRecesses(wall: Wall, { elements }: PlayContext): Partial<Wall> {
 /** How the view looks. What it hides one by one is gone through (`playView`). */
 const VIEW_LOOK: readonly (keyof ViewProps)[] = ["projection", "visualStyle", "detailLevel", "phaseId", "phaseFilterId", "groupDisplay", "hiddenCategories", "categoryOverrides"];
 /** Where a walk starts and what there is to play in it. Never what it is called, or whose view it is. A game goes word by word (`playGame`). */
-const VIEW_3D: Decided<Pick<ViewProps, keyof typeof view3dPropsShape>> = { camera3d: true, walkProfile: true, walkCourse: true, walkGame: false, cropBox3d: true, workingFor: false };
+const VIEW_3D: Decided<Pick<ViewProps, keyof typeof view3dPropsShape>> = { camera3d: true, walkProfile: true, walkCourse: true, walkPhoto: false, walkGame: false, cropBox3d: true, workingFor: false };
 const VIEW_PROPS: readonly (keyof ViewProps)[] = [...VIEW_LOOK, ...(Object.keys(VIEW_3D) as (keyof typeof VIEW_3D)[]).filter((key) => VIEW_3D[key])];
 
 function playView(view: KindOf<"view">, ctx: PlayContext): Partial<KindOf<"view">> | null {

@@ -2,9 +2,20 @@
 /** @jest-environment node */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { withShowcaseFixture } from "../../bim-first-party/testing/showcase";
-import { SITE_ID, applyScenarioOverlay, executeCommand, withUpgradePolicy, type CostSourceDef, type ModelState, type ScenarioOverlay } from "@permitzip/bim-kernel";
+import { SITE_ID, applyScenarioOverlay, executeCommand, withAssetCare, withUpgradePolicy, type CostSourceDef, type ModelState, type PartTypeElement, type ScenarioOverlay } from "@permitzip/bim-kernel";
 import { parseAnnualEnergyResults, recoveryEligibleWatts } from "../src/epjson/annual-and-scenarios";
-import { BASELINE_OPTION_ID, compareDesignOptions, compareScenarios, readDesignOptionMetrics, readDesignOptions } from "../src";
+import {
+  BASELINE_OPTION_ID,
+  compareDesignOptionModels,
+  compareDesignOptions,
+  compareScenarios,
+  designOptionSheetSpec,
+  readDesignOptionCarbonInput,
+  readDesignOptionMaintenanceInput,
+  readDesignOptionMetrics,
+  readDesignOptions,
+  type DesignOptionCarbonSource,
+} from "../src";
 
 beforeAll(() => {
   installFirstPartyAddOns();
@@ -302,7 +313,7 @@ describe("design options on the Showcase", () => {
       // Metrics not asked for are absent, not empty.
       expect(r.quantities).toBeUndefined();
     }
-    expect(cmp.rankedBy).toEqual({ energy: [] });
+    expect(cmp.rankedBy).toEqual({ energy: [], carbon: [] });
   });
 
   it("reports ids an option names that aren't in the model, and an option that changes nothing", () => {
@@ -314,10 +325,324 @@ describe("design options on the Showcase", () => {
     expect(cmp.warnings.join("\n")).toMatch(/"ghost" changes nothing/);
   });
 
-  it("carbon and maintenance always say why they aren't compared", () => {
+  it("carbon and maintenance say why they aren't compared when no factor source, handover care or rates are provided", () => {
     const cmp = compareDesignOptions(showcase, { options: [heatPump], metrics: ["carbon", "maintenance"] });
     expect(cmp.rows[0]?.notCompared.map((n) => n.metric)).toEqual(["carbon", "maintenance"]);
-    expect(cmp.rankedBy).toEqual({});
+    expect(cmp.rows[0]?.notCompared[0]?.reason).toMatch(/No embodied carbon factor source/);
+    expect(cmp.rows[0]?.notCompared[1]?.reason).toMatch(/No maintenance data/);
+    expect(cmp.rankedBy).toEqual({ carbon: [], maintenance: [] });
+  });
+});
+
+describe("design options: embodied carbon column (#2262)", () => {
+  const windowCarbon: DesignOptionCarbonSource = {
+    id: "test-epd-windows",
+    label: "Illustrative glazing EPDs",
+    module: "A1-A3",
+    factors: [
+      { id: "epd-sill", typeId: SILL, measure: "qto.count", per: "ea", kgCo2ePerUnit: 150, source: "Synthetic EPD A", version: "2026.1" },
+      { id: "epd-triple", typeId: TRIPLE, measure: "qto.count", per: "ea", kgCo2ePerUnit: 225, source: "Synthetic EPD B", version: "2026.1" },
+    ],
+  };
+
+  it("refuses malformed carbon inputs in words before reading the model", () => {
+    expect(() => readDesignOptionCarbonInput({ source: { id: "x", factors: [] }, extra: 1 })).toThrow(/"extra"/);
+    expect(() => readDesignOptionCarbonInput({ source: { id: "", factors: [] } })).toThrow(/source\.id/);
+    expect(() => readDesignOptionCarbonInput({ source: { id: "x", factors: [{ typeId: SILL, measure: "qto.count", per: "ea", kgCo2ePerUnit: 10 }] } })).toThrow(/\.source is required/);
+    expect(() => readDesignOptionCarbonInput({ source: { id: "x", factors: [{ typeId: SILL, measure: "qto.count", per: "ea", kgCo2ePerUnit: -1, source: "S" }] } })).toThrow(/zero or more/);
+    expect(() => readDesignOptionCarbonInput({ source: { id: "x", factors: [{ materialId: "m1", typeId: SILL, per: "m2", kgCo2ePerUnit: 5, source: "S" }] } })).toThrow(/cannot combine materialId/);
+    expect(() => readDesignOptionCarbonInput({ source: { id: "x", factors: [{ typeId: SILL, per: "ea", kgCo2ePerUnit: 5, source: "S" }] } })).toThrow(/\.measure is required/);
+  });
+
+  it("computes total kgCO2e/tCO2e, deltas, coverage, attribution and ranking; unfactored option is not compared, never zero", () => {
+    const cmp = compareDesignOptions(showcase, { options: [tripleSill, unratedSill], carbon: { source: windowCarbon } });
+    // Passing `carbon` automatically includes "carbon" in default metrics.
+    expect(cmp.metrics).toEqual(["energy", "quantities", "cost", "carbon"]);
+    expect(cmp.baseline.carbon).toMatchObject({
+      sourceId: "test-epd-windows",
+      module: "A1-A3",
+      totalKgCo2e: 300,
+      totalTCo2e: 0.3,
+      deltaKgCo2e: 0,
+      deltaTCo2e: 0,
+      coverage: { status: "partial", factoredCount: 1 },
+    });
+    expect(cmp.baseline.carbon?.lines[0]).toMatchObject({ basis: "takeoff", factorSource: "Synthetic EPD A", factorId: "epd-sill", factorVersion: "2026.1", kgCo2e: 300 });
+    expect(cmp.baseline.carbon?.missingCount).toBe(cmp.baseline.carbon?.coverage.unfactoredCount);
+
+    const [triple, unrated] = cmp.rows;
+    expect(triple?.carbon).toMatchObject({ totalKgCo2e: 450, totalTCo2e: 0.45, deltaKgCo2e: 150, deltaTCo2e: 0.15 });
+    expect(unrated?.carbon).toBeUndefined();
+    expect(unrated?.notCompared).toContainEqual({ metric: "carbon", reason: expect.stringMatching(/carbon source/) });
+    expect(cmp.rankedBy.carbon).toEqual(["baseline", "triple-sill"]);
+  });
+
+  it("catches equal-count swaps between factored and unfactored windows on carbon", () => {
+    const [a, b] = applyScenarioOverlay(showcase, tripleSill).changedIds;
+    if (!a || !b) throw new Error("Expected two sample windows.");
+    const base = applyScenarioOverlay(showcase, { ...unratedSill, selectors: [], overrides: [{ elementId: b, typeId: UNRATED }] }).after;
+    const swap: ScenarioOverlay = { scenario: { id: "swap", label: "Swap", kind: "alternative" }, overrides: [{ elementId: a, typeId: UNRATED }, { elementId: b, typeId: TRIPLE }] };
+    const cmp = compareDesignOptions(base, { options: [swap], metrics: ["carbon"], carbon: { source: windowCarbon } });
+    expect(cmp.rows[0]?.carbon).toBeUndefined();
+    expect(cmp.rows[0]?.notCompared).toContainEqual({ metric: "carbon", reason: expect.stringMatching(/factored|unfactored/) });
+    expect(cmp.rankedBy.carbon).toEqual(["baseline"]);
+  });
+
+  it("factors layered wall materials by area and mass (using densityKgPerM3) and refuses missing density or unreadable layer geometry", () => {
+    let m = showcase;
+    const exec = (cmd: Parameters<typeof executeCommand>[1]) => {
+      const r = withUpgradePolicy(() => true, () => executeCommand(m, cmd));
+      if (!r.ok) throw new Error(r.error.message);
+      m = r.model;
+    };
+    const saveCat = (entry: Record<string, unknown>) =>
+      exec({ type: "save_catalog_entry", entry } as never);
+    saveCat({ type: "material", id: "project.dense_a", name: "Dense Panel A", color: "#b0b8c0", densityKgPerM3: 1000 });
+    saveCat({ type: "material", id: "project.dense_b", name: "Dense Panel B", color: "#c0c8d0", densityKgPerM3: 500 });
+    saveCat({ type: "material", id: "project.no_density", name: "Unknown Density Panel", color: "#d0d8e0" });
+    saveCat({ type: "material_layer_set", id: "project.wall_a", name: "Wall A", layers: [{ materialId: "project.dense_a", thicknessMm: 200, function: "structure" }] });
+    saveCat({ type: "material_layer_set", id: "project.wall_b", name: "Wall B", layers: [{ materialId: "project.dense_b", thicknessMm: 200, function: "structure" }] });
+    saveCat({ type: "material_layer_set", id: "project.wall_nodens", name: "Wall No Density", layers: [{ materialId: "project.no_density", thicknessMm: 200, function: "structure" }] });
+    saveCat({ type: "material_layer_set", id: "project.wall_badthick", name: "Wall Bad Thick", layers: [{ materialId: "project.dense_b", thicknessMm: 50, function: "structure" }] });
+    const level = Object.values(m.elements).find((e) => e.kind === "level");
+    if (!level) throw new Error("Expected a level.");
+    exec({
+      type: "create_element",
+      elementId: "carbon-wall-1",
+      kind: "wall",
+      levelId: level.id,
+      placement: { kind: "line", start: { x: 260000, y: 260000 }, end: { x: 270000, y: 260000 } },
+      size: { thicknessMm: 200, heightMm: 3000 },
+      values: { "material.layer_set": "project.wall_a" },
+    } as never);
+
+    const layerSource: DesignOptionCarbonSource = {
+      id: "layer-epds",
+      module: "A1-A3",
+      factors: [
+        { id: "f-a", materialId: "project.dense_a", per: "kg", kgCo2ePerUnit: 0.2, source: "Synthetic Material EPD A" },
+        { id: "f-b", materialId: "project.dense_b", per: "kg", kgCo2ePerUnit: 0.2, source: "Synthetic Material EPD B" },
+        { id: "f-nd", materialId: "project.no_density", per: "kg", kgCo2ePerUnit: 0.2, source: "Synthetic Material EPD C" },
+      ],
+    };
+    const optB: ScenarioOverlay = { scenario: { id: "lighter-wall", label: "Lighter wall", kind: "alternative" }, overrides: [{ elementId: "carbon-wall-1", values: { "material.layer_set": "project.wall_b" } }] };
+    const optNoDens: ScenarioOverlay = { scenario: { id: "no-density", label: "Missing density", kind: "alternative" }, overrides: [{ elementId: "carbon-wall-1", values: { "material.layer_set": "project.wall_nodens" } }] };
+    const optBadGeom: ScenarioOverlay = { scenario: { id: "bad-thick", label: "Thickness mismatch", kind: "alternative" }, overrides: [{ elementId: "carbon-wall-1", values: { "material.layer_set": "project.wall_badthick" } }] };
+
+    const cmp = compareDesignOptions(m, { options: [optB, optNoDens, optBadGeom], metrics: ["carbon"], carbon: { source: layerSource } });
+    // 10m * 3m * 0.2m = 6 m³; at 1000 kg/m³ = 6000 kg * 0.2 = 1200 kgCO2e; at 500 kg/m³ = 3000 kg * 0.2 = 600 kgCO2e.
+    expect(cmp.baseline.carbon).toMatchObject({ totalKgCo2e: 1200, totalTCo2e: 1.2, deltaKgCo2e: 0 });
+    expect(cmp.rows[0]?.carbon).toMatchObject({ totalKgCo2e: 600, totalTCo2e: 0.6, deltaKgCo2e: -600, deltaTCo2e: -0.6 });
+    expect(cmp.rows[1]?.carbon).toBeUndefined();
+    expect(cmp.rows[1]?.notCompared).toContainEqual({ metric: "carbon", reason: expect.stringMatching(/densityKgPerM3/) });
+    expect(cmp.rows[2]?.carbon).toBeUndefined();
+    expect(cmp.rows[2]?.notCompared).toContainEqual({ metric: "carbon", reason: expect.stringMatching(/unreadable layer geometry|thickness/) });
+    expect(cmp.rankedBy.carbon).toEqual(["lighter-wall", "baseline"]);
+  });
+});
+
+describe("design options: annual maintenance column (#2262)", () => {
+  function withEquipmentOptions(baseModel: ModelState) {
+    const rtu = baseModel.elements["rtu-1"];
+    if (!rtu || rtu.kind !== "part") throw new Error("Expected rtu-1 in Showcase.");
+    const rtuType = baseModel.elements[rtu.typeId] as PartTypeElement | undefined;
+    if (!rtuType || rtuType.kind !== "part_type") throw new Error("Expected rtu-1's part type.");
+    const baseTypeId = "test-ahu-belt";
+    const defA = withAssetCare(
+      { ...rtuType.definition, familyName: "Test AHU", typeName: "Belt Drive (Baseline)" },
+      {
+        expectedLifeYears: 15,
+        maintenance: [
+          { task: "Replace filters", intervalMonths: 3 },
+          { task: "Inspect belts", intervalMonths: 6 },
+        ],
+      },
+    );
+    const defB = withAssetCare(
+      { ...rtuType.definition, familyName: "Test AHU", typeName: "Direct Drive EC" },
+      {
+        expectedLifeYears: 20,
+        maintenance: [{ task: "Replace filters", intervalMonths: 6 }],
+      },
+    );
+    const defNoCare = { ...rtuType.definition, familyName: "Test AHU", typeName: "No Care Data" };
+    const defNoLife = withAssetCare(
+      { ...rtuType.definition, familyName: "Test AHU", typeName: "No Expected Life" },
+      { maintenance: [{ task: "Replace filters", intervalMonths: 6 }] },
+    );
+    const defExtraTask = withAssetCare(
+      { ...rtuType.definition, familyName: "Test AHU", typeName: "Extra Unrated Task" },
+      {
+        expectedLifeYears: 20,
+        maintenance: [
+          { task: "Replace filters", intervalMonths: 6 },
+          { task: "Calibrate enthalpy wheel", intervalMonths: 12 },
+        ],
+      },
+    );
+
+    const exec = (m: ModelState, cmd: Parameters<typeof executeCommand>[1]): ModelState => {
+      const r = withUpgradePolicy(() => true, () => executeCommand(m, cmd));
+      if (!r.ok) throw new Error(r.error.message);
+      return r.model;
+    };
+    let m = exec(baseModel, {
+      type: "save_part_types",
+      label: "AHU maintenance option test types",
+      preserveInstanceParams: true,
+      types: [
+        { typeId: baseTypeId, definition: defA },
+        { typeId: "test-rtu-ec", definition: defB },
+        { typeId: "test-rtu-nocare", definition: defNoCare },
+        { typeId: "test-rtu-nolife", definition: defNoLife },
+        { typeId: "test-rtu-extratask", definition: defExtraTask },
+      ],
+    });
+    const level = Object.values(m.elements).find((e) => e.kind === "level");
+    if (!level) throw new Error("Expected a level.");
+    m = exec(m, {
+      type: "place_part",
+      partId: "test-ahu-1",
+      typeId: baseTypeId,
+      levelId: level.id,
+      mark: "AHU-TEST",
+      position: { x: 265000, y: 265000, z: 0 },
+    } as never);
+    return { model: m, baseTypeId };
+  }
+
+  it("refuses malformed maintenance inputs in words", () => {
+    expect(() => readDesignOptionMaintenanceInput({ currency: "USD" })).toThrow(/requires maintenance\.rates/);
+    expect(() => readDesignOptionMaintenanceInput({ rates: [] })).toThrow(/requires maintenance\.currency/);
+    expect(() => readDesignOptionMaintenanceInput({ currency: "US", rates: [] })).toThrow(/three capital letters/);
+    expect(() => readDesignOptionMaintenanceInput({ currency: "USD", rates: [{ typeId: "t", annualCostMinor: 100 }] })).toThrow(/\.source is required/);
+    expect(() => readDesignOptionMaintenanceInput({ currency: "USD", rates: [{ task: "Filter", annualCostMinor: 100, source: "FM" }] })).toThrow(/requires typeId/);
+    expect(() => readDesignOptionMaintenanceInput({ currency: "USD", rates: [{ typeId: "t", task: "Filter", costPerOccurrenceMinor: 100, annualCostMinor: 500, source: "FM" }] })).toThrow(/cannot be combined/);
+    expect(() => readDesignOptionMaintenanceInput({ badKey: 1 })).toThrow(/"badKey"/);
+  });
+
+  it("reads handover expectedLifeYears and maintenance tasks in schedule_only mode when no rates are given, and refuses uncared swaps", () => {
+    const { model } = withEquipmentOptions(showcase);
+    const optEc: ScenarioOverlay = { scenario: { id: "ec-fan", label: "Direct-drive EC AHU", kind: "alternative" }, overrides: [{ elementId: "test-ahu-1", typeId: "test-rtu-ec" }] };
+    const optNoCare: ScenarioOverlay = { scenario: { id: "no-care", label: "AHU with no care", kind: "alternative" }, overrides: [{ elementId: "test-ahu-1", typeId: "test-rtu-nocare" }] };
+    const cmp = compareDesignOptions(model, { options: [optEc, optNoCare], metrics: ["maintenance"], maintenance: { filter: { families: ["Test AHU"] } } });
+
+    expect(cmp.baseline.maintenance).toMatchObject({
+      mode: "schedule_only",
+      taskCount: 2,
+      annualTaskEvents: 6,
+      deltaAnnualTaskEvents: 0,
+      annualReplacementCycles: 0.0667,
+      deltaAnnualReplacementCycles: 0,
+    });
+    expect(cmp.baseline.maintenance?.annualCost).toBeUndefined();
+    expect(cmp.rows[0]?.maintenance).toMatchObject({
+      mode: "schedule_only",
+      taskCount: 1,
+      annualTaskEvents: 2,
+      deltaAnnualTaskEvents: -4,
+      annualReplacementCycles: 0.05,
+      deltaAnnualReplacementCycles: -0.0167,
+    });
+    expect(cmp.rows[1]?.maintenance).toBeUndefined();
+    expect(cmp.rows[1]?.notCompared).toContainEqual({ metric: "maintenance", reason: expect.stringMatching(/no handover expected life or maintenance tasks/) });
+    expect(cmp.rankedBy.maintenance).toEqual(["ec-fan", "baseline"]);
+    expect(cmp.warnings.join("\n")).toMatch(/handover schedule only/);
+
+    // Live comparison sheet formats the handover maintenance schedule directly when compared options carry asset care.
+    const spec = designOptionSheetSpec(model, { options: { option1: JSON.stringify(optEc) } });
+    if ("refused" in spec) throw new Error(spec.refused);
+    const sideRow = spec.sections?.[0]?.rows.find((r) => r[0] === "Maintenance per year");
+    expect(sideRow?.[1]).toContain("tasks/yr");
+    expect(sideRow?.[2]).toContain("tasks/yr");
+  });
+
+  it("computes annual preventive + replacement maintenance cost from handover fields + caller rates, never guessing missing service life or missing task rates", () => {
+    const { model, baseTypeId } = withEquipmentOptions(showcase);
+    const optEc: ScenarioOverlay = { scenario: { id: "ec-fan", label: "Direct-drive EC AHU", kind: "alternative" }, overrides: [{ elementId: "test-ahu-1", typeId: "test-rtu-ec" }] };
+    const optNoLife: ScenarioOverlay = { scenario: { id: "no-life", label: "AHU missing life", kind: "alternative" }, overrides: [{ elementId: "test-ahu-1", typeId: "test-rtu-nolife" }] };
+    const optExtraTask: ScenarioOverlay = { scenario: { id: "extra-task", label: "AHU unrated task", kind: "alternative" }, overrides: [{ elementId: "test-ahu-1", typeId: "test-rtu-extratask" }] };
+
+    const cmp = compareDesignOptions(model, {
+      options: [optEc, optNoLife, optExtraTask],
+      metrics: ["maintenance"],
+      maintenance: {
+        filter: { families: ["Test AHU"] },
+        currency: "USD",
+        sourceId: "fm-2026",
+        rates: [
+          { task: "Replace filters", costPerOccurrenceMinor: 25_000, source: "FM Contract 2026" },
+          { task: "Inspect belts", costPerOccurrenceMinor: 40_000, source: "FM Contract 2026" },
+          { typeId: baseTypeId, replacementCostMinor: 1_500_000, source: "FM Reserve Schedule" },
+          { typeId: "test-rtu-ec", replacementCostMinor: 1_800_000, source: "FM Reserve Schedule" },
+          { typeId: "test-rtu-nolife", replacementCostMinor: 1_800_000, source: "FM Reserve Schedule" },
+          { typeId: "test-rtu-extratask", replacementCostMinor: 1_800_000, source: "FM Reserve Schedule" },
+        ],
+      },
+    });
+
+    // Baseline: 4*25000 + 2*40000 = 180000 preventive + 1500000/15 = 100000 replacement = 280000/yr
+    expect(cmp.baseline.maintenance?.annualCost).toEqual({
+      sourceId: "fm-2026",
+      currency: "USD",
+      preventiveMinorPerYr: 180_000,
+      replacementMinorPerYr: 100_000,
+      totalMinorPerYr: 280_000,
+      deltaMinorPerYr: 0,
+    });
+    // EC fan: 2*25000 = 50000 preventive + 1800000/20 = 90000 replacement = 140000/yr (-140000/yr)
+    expect(cmp.rows[0]?.maintenance?.annualCost).toEqual({
+      sourceId: "fm-2026",
+      currency: "USD",
+      preventiveMinorPerYr: 50_000,
+      replacementMinorPerYr: 90_000,
+      totalMinorPerYr: 140_000,
+      deltaMinorPerYr: -140_000,
+    });
+    // Missing expectedLifeYears -> never guesses service life!
+    expect(cmp.rows[1]?.maintenance).toBeUndefined();
+    expect(cmp.rows[1]?.notCompared).toContainEqual({ metric: "maintenance", reason: expect.stringMatching(/expectedLifeYears/) });
+    // Unrated task -> never silent $0!
+    expect(cmp.rows[2]?.maintenance).toBeUndefined();
+    expect(cmp.rows[2]?.notCompared).toContainEqual({ metric: "maintenance", reason: expect.stringMatching(/Calibrate enthalpy wheel/) });
+    expect(cmp.rankedBy.maintenance).toEqual(["ec-fan", "baseline"]);
+  });
+
+  it("evaluates A1-A3 embodied carbon and ranks per metric when carbon source is provided (#2262 / #2353)", () => {
+    const carbonBook: DesignOptionCarbonSource = {
+      id: "test-epd",
+      label: "Illustrative window EPD",
+      effectiveDate: "2026.1",
+      factors: [
+        { id: "f-sill", typeId: SILL, kgCo2ePerUnit: 180, per: "ea", measure: "qto.count", source: "Illustrative EPD" },
+        { id: "f-triple", typeId: TRIPLE, kgCo2ePerUnit: 240, per: "ea", measure: "qto.count", source: "Illustrative EPD" },
+      ],
+    };
+    const cmp = compareDesignOptions(showcase, {
+      options: [tripleSill, unratedSill],
+      cost: { source: book },
+      carbon: { source: carbonBook },
+    });
+    expect(cmp.metrics).toEqual(["energy", "quantities", "cost", "carbon"]);
+    expect(cmp.baseline.carbon?.deltaKgCo2e).toBe(0);
+    const tripleRow = cmp.rows.find((r) => r.option === "triple-sill");
+    const unratedRow = cmp.rows.find((r) => r.option === "unrated-sill");
+    expect(tripleRow?.carbon?.deltaKgCo2e).toBeGreaterThan(0);
+    expect(tripleRow?.carbon?.coverage).toMatchObject({ status: "partial", factoredCount: 1 });
+    expect(unratedRow?.carbon).toBeUndefined();
+    expect(unratedRow?.notCompared).toContainEqual({ metric: "carbon", reason: expect.stringMatching(/carbon source/) });
+    expect(cmp.rankedBy.carbon).toEqual(["baseline", "triple-sill"]);
+
+    // compareDesignOptionModels matches compareDesignOptions value for value on the same forked model state.
+    const appliedTriple = applyScenarioOverlay(showcase, tripleSill);
+    const direct = compareDesignOptionModels(
+      showcase,
+      [{ id: "triple-sill", label: "Triple sill windows", model: appliedTriple.after, changedIds: appliedTriple.changedIds }],
+      { cost: { source: book }, carbon: { source: carbonBook }, allowElementAddRemove: true },
+    );
+    expect(direct.rows[0]?.energy).toEqual(tripleRow?.energy);
+    expect(direct.rows[0]?.cost).toEqual(tripleRow?.cost);
+    expect(direct.rows[0]?.carbon).toEqual(tripleRow?.carbon);
   });
 });
 

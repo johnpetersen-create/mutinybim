@@ -457,7 +457,7 @@ it("checks vertical support across the entire cut before matching or reflecting"
 it("withholds a wall panel proof and reading when a native hosted cut breaks its backing", () => {
   const before = withSources([lab]);
   const panel = before.elements["ac-201-W03"];
-  if (panel?.kind !== "part" || panel.host?.kind !== "wall_face") throw new Error("Missing wall panel");
+  if (panel?.kind !== "part" || panel.host?.kind !== "wall_face" || typeof panel.host.side !== "number") throw new Error("Missing wall panel");
   expect(stock(before).rows[2]).toMatchObject({ basis: "Source match", bands: lab.bands });
   const simulation = listening(before);
   const samples = new Float32Array(1200);
@@ -496,7 +496,7 @@ it("withholds a wall panel proof and reading when a native hosted cut breaks its
 it("uses the round cut outline rather than its bounding box when checking panel backing", () => {
   const before = withSources([lab]);
   const panel = before.elements["ac-201-W03"];
-  if (panel?.kind !== "part" || panel.host?.kind !== "wall_face") throw new Error("Missing wall panel");
+  if (panel?.kind !== "part" || panel.host?.kind !== "wall_face" || typeof panel.host.side !== "number") throw new Error("Missing wall panel");
   const command = { type: "create_hosted", elementId: "test-w03-corner", kind: "opening", openingType: "opening",
     hostId: panel.host.elementId, s: panel.host.stationMm + 332, side: panel.host.side,
     size: { widthMm: 80, heightMm: 80 } } as const;

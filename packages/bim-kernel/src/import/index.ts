@@ -13,10 +13,29 @@ export { disciplineDraws, drawnDisciplinesOf, importedDisciplinesOf } from "./im
 export { linkedDisciplinesAndSystems, linkedObjectDisciplines, shownDisciplinesOf } from "./shown-disciplines";
 export { statedSystemDisciplines, systemsOfLinked } from "./system-disciplines";
 export { IMPORT_CLASSIFICATION_LEFT_OUT_NAMED, importedClassificationSystem, type ImportedClassification } from "./classification-codes";
+export { IMPORT_WORK_SCHEDULE_DETAILS_NAMED, storeImportedWorkSchedule, type ImportedWorkSchedule } from "./work-schedule";
 export * from "./replaced-links";
 export { IMPORT_OBJECT_EVIDENCE_PER_OUTCOME, ambiguousImportSourceIds, recordImportObjectEvidence } from "./object-evidence";
 export { importLevelSource } from "./field-evidence";
-export { checkImportFields, checkImportObjects, checkImportedObject, importObjectCheckRows, importObjectSourceReads, isObjectCheckProbe, type ImportObjectCheck, type ImportObjectSourceReads } from "./field-evidence";
+export { buildStoreyIdsByName, checkImportFields, checkImportObjects, checkImportedObject, importObjectCheckRows, importObjectSourceReads, isObjectCheckProbe, type ImportObjectCheck, type ImportObjectSourceReads } from "./field-evidence";
+export {
+  IMPORT_PLACEMENT_REPAIR_MAX_DELTA_MM,
+  IMPORT_PLACEMENT_REPAIR_MIN_DELTA_MM,
+  hostedDependentsOf,
+  hostedPartsForElement,
+  placementRepairFingerprint,
+  previewImportedPlacementRepair,
+  verifyPlacementRepairPreview,
+  type ImportPlacementRepairBasis,
+  type ImportPlacementRepairField,
+  type ImportPlacementRepairNotOffered,
+  type ImportPlacementRepairOptions,
+  type ImportPlacementRepairPreview,
+  type ImportPlacementRepairProposed,
+  type PlacementRepairVerification,
+} from "./placement-repair";
+export { previewWallBaseRepair } from "./wall-base-repair";
+export { previewSlabTopRepair } from "./slab-top-repair";
 export { IFC_SET_KIND, hasKeptSets, hostedCuts, hostedOpenings, keptFlowWarning, keptProperty, keptQuantitiesHold, keptSetKey, keptSetsCurrent, keptSetsFingerprint, keptSetsOf, keptValueText, mergeKeptSets, sharedKeptSetIds, withoutGroupPhasesAndStage, type IfcSetRecord } from "./kept-sets";
 export { IFC_IMPORT_KIND, IFC_IMPORT_MAX_BYTES, IFC_IMPORT_RECORD_LABEL, ifcImportOf, ifcImportSummaries, ifcImportsOf, importFingerprint, importIdPrefix, withoutIfcImports, type IfcImportFile, type IfcImportRecord, type IfcImportStorey, type IfcImportSummary, type ReadImportSource } from "./import-record";
 export { ifcImportRecord, importStoreyLevels, importedAssetRefs, type IfcImportRecordInput } from "./write-import-record";

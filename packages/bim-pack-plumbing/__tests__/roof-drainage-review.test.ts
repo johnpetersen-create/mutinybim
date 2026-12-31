@@ -5,11 +5,12 @@
  * One roof's drains against the roof. Worked by hand: a 40 × 30 ft roof is 1,200 sq ft. At 3 in/h that is
  * 1,200 × 3 / 96.23 = 37.41 gpm.
  */
-import { asElementId, builtinPartType, DEFAULT_SETTINGS, OPENING_SILL_KEY, planCommit, withUpgradePolicy, type Command, type ModelState } from "@permitzip/bim-kernel";
+import { asElementId, builtinPartType, DEFAULT_SETTINGS, OPENING_PAST_TOP_KEY, OPENING_SHAPE_KEY, OPENING_SILL_KEY, planCommit, withUpgradePolicy, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { builtinCalcRegistry } from "@permitzip/bim-calc";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { measure, measureIn } from "@permitzip/bim-units";
 import { reviewRoofDrainage, ROOF_DRAINAGE_TEMPLATE, roofDrainageSpec, type PipeSystemSizing, type RoofDrainageReview } from "../src";
+import { lowestRimMm, scupperOpening, standingWater } from "../src/drainage/scupper-depth";
 
 beforeAll(() => installFirstPartyAddOns());
 
@@ -196,12 +197,200 @@ describe("plumbing.review_roof_drainage", () => {
   });
 });
 
+/**
+ * Worked by hand from FM Property Loss Prevention Data Sheet 1-54, Table 2.4.4.1-2 (gpm and inches):
+ * 2.9 b H^1.5 while the water is no deeper than the opening, 4.3 b h (H - h/2)^0.5 above that.
+ */
+describe("water standing at a scupper", () => {
+  const RAIN = 120 / 25.4;
+  /** 20 × 20 m, so 400 m², under a parapet along its north edge. */
+  const flat = (values: Record<string, unknown> = {}) => new Roof()
+    .ok({ type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 } as Command)
+    .ok({ type: "create_element", elementId: "roof", kind: "architecture.roof", levelId: "L1", placement: { kind: "area", outline: [{ x: 0, y: 0 }, { x: 20000, y: 0 }, { x: 20000, y: 20000 }, { x: 0, y: 20000 }] }, size: { thicknessMm: 200 }, values: { "architecture.base_offset_mm": 10 * FT, ...values } } as Command)
+    .ok({ type: "create_element", elementId: "parapet", kind: "wall", levelId: "L1", placement: { kind: "line", start: { x: 0, y: 20000 }, end: { x: 20000, y: 20000 } }, size: { heightMm: TOP + 900, thicknessMm: 200 } } as Command);
+  const cut = (r: Roof, id: string, s: number, widthMm: number, heightMm: number, up = 50) =>
+    r.ok({ type: "create_hosted", elementId: id, kind: "opening", openingType: "opening", hostId: "parapet", s, side: 1, size: { widthMm, heightMm }, mark: id, values: { [OPENING_SILL_KEY]: TOP + up } } as Command);
+  const water = (r: Roof, more: Record<string, unknown> = {}) => review(r, { rainfallInPerHr: RAIN, ...more }).standingWater;
+  const inches = (m: { kind: string; value: number } | null | undefined) => (m ? measureIn(m as never, "in") : null);
+
+  it("gives the depth and weight behind a 12 × 6 in. scupper that takes 400 m² at 120 mm/h", () => {
+    const w = water(cut(flat(), "OS", 5000, 12 * IN, 6 * IN), { scuppers: ["OS"] });
+    expect(measureIn(w.flow!, "L/s")).toBeCloseTo(13.33, 1);
+    // 211.4 gpm: (211.4 / (2.9 × 12))^(2/3) = 3.33 in., 84.5 mm. The sill is 50 mm up.
+    expect(w.scuppers).toEqual([{ id: "OS", sizedBy: "OS", aboveSill: expect.anything(), runs: "weir" }]);
+    expect(measureIn(w.scuppers[0]!.aboveSill, "mm")).toBeCloseTo(84.5, 0);
+    expect(measureIn(w.depth!, "mm")).toBeCloseTo(134.5, 0);
+    // 5.2 psf for each inch.
+    expect(measureIn(w.load!, "psf")).toBeCloseTo(5.2 * 134.5 / 25.4, 1);
+    expect(w).toMatchObject({ heldBy: "scuppers", unknown: null });
+  });
+
+  it("agrees with the published table on both sides of a full opening", () => {
+    // [width, height, gpm, water over the sill], in inches. The table rounds its flows, and its 6 in. high closed rows
+    // are up to 2% under the equation printed with them, which is under 0.2 in. of water.
+    for (const [b, h, gpm, H, runs] of [[12, 6, 36, 1, "weir"], [12, 6, 180, 3, "weir"], [12, 6, 388, 5, "weir"], [24, 6, 776, 5, "weir"], [12, 4, 354, 5, "orifice"], [12, 6, 606, 7, "orifice"], [6, 4, 253, 8, "orifice"]] as const) {
+      // The rain on 400 m² that makes this flow.
+      const rate = (gpm * 96.23) / (400 / 0.09290304);
+      const w = water(cut(flat(), "OS", 5000, b * IN, h * IN), { scuppers: ["OS"], rainfallInPerHr: rate });
+      expect(w.scuppers[0]?.runs).toBe(runs);
+      expect(Math.abs(inches(w.scuppers[0]?.aboveSill)! - H)).toBeLessThan(runs === "weir" ? 0.06 : 0.2);
+    }
+  });
+
+  it("is unknown with no overflow and no parapet height, and never a number", () => {
+    const r = flat().drain("RD", RD, 20, 20, 4305.6);
+    const w = water(r);
+    expect(w).toMatchObject({ depth: null, load: null, heldBy: null, scuppers: [], unknown: expect.stringMatching(/no overflow.*parapet/i) });
+    // With the parapet's height, water stands to the top of it.
+    expect(water(r, { parapetHeight: measure("length", 600, "mm") })).toMatchObject({ depth: measure("length", 600, "mm"), heldBy: "parapet", unknown: null });
+  });
+
+  it("is unknown without a rainfall, with only an overflow drain, or with an opening too small for the source", () => {
+    const r = cut(flat(), "OS", 5000, 12 * IN, 6 * IN);
+    expect(review(r, { scuppers: ["OS"] }).standingWater).toMatchObject({ depth: null, flow: null, unknown: expect.stringMatching(/rainfall/) });
+    expect(water(flat().drain("RD", RD, 20, 20, 4305.6).drain("ORD", ORD, 23, 20, 4305.6))).toMatchObject({ depth: null, unknown: expect.stringMatching(/maker/) });
+    expect(water(cut(flat(), "slot", 5000, 100, 100), { scuppers: ["slot"] })).toMatchObject({ depth: null, scuppers: [], unknown: expect.stringMatching(/slot/) });
+  });
+
+  it("doesn't work out a round hole or a window, and takes a notch through the wall's top as a weir at any depth", () => {
+    const only = (type: string, values: Record<string, unknown>, heightMm = 12 * IN) => water(flat()
+      .ok({ type: "create_hosted", elementId: "X", kind: "opening", openingType: type, hostId: "parapet", s: 5000, side: 1, size: { widthMm: 12 * IN, heightMm }, mark: "X", values: { [OPENING_SILL_KEY]: TOP + 50, ...values } } as Command), { scuppers: ["X"], rainfallInPerHr: 20 });
+    expect(only("opening", { [OPENING_SHAPE_KEY]: "round" })).toMatchObject({ depth: null, unknown: expect.stringMatching(/rectangular/) });
+    expect(only("window", {})).toMatchObject({ depth: null, unknown: expect.stringMatching(/rectangular/) });
+    expect(only("opening", {}, 6 * IN).scuppers[0]?.runs).toBe("orifice");
+    expect(only("opening", {}).scuppers[0]?.runs).toBe("weir");
+  });
+
+  it("uses the size of the scupper part that lines the opening, and redraws when one is put in", () => {
+    const r = cut(flat(), "OS", 5000, 12 * IN + 6, 6 * IN + 6, 47);
+    const watches = ROOF_DRAINAGE_TEMPLATE.additionalReads?.(r.head, { subjectId: asElementId("roof"), options: { scuppers: "OS" } });
+    const bare = water(r, { scuppers: ["OS"] });
+    expect(bare.scuppers[0]?.sizedBy).toBe("OS");
+    const SCUPPER = "builtin:roof-scupper-overflow@1";
+    const place = (id: string, stationMm: number) => r.ok({ type: "place_part", partId: id, typeId: SCUPPER, ...(r.head.elements[SCUPPER] ? {} : { partType: builtinPartType(SCUPPER)!.definition }), levelId: "L1", position: { x: stationMm, y: 20100 }, offsetMm: TOP + 50, mark: id, values: {}, host: { kind: "wall_face", elementId: "parapet", stationMm, side: 1 } } as Command);
+    // One elsewhere on the wall lines nothing.
+    place("away", 12000);
+    expect(water(r, { scuppers: ["OS"] }).scuppers[0]?.sizedBy).toBe("OS");
+    place("lining", 5000);
+    const lined = water(r, { scuppers: ["OS"] });
+    expect(lined.scuppers[0]?.sizedBy).toBe("lining");
+    // 3 mm of lining under the water and 6 mm less width.
+    expect(measureIn(lined.depth!, "mm")).toBeCloseTo(134.5, 0);
+    expect(lined.depth!.value).toBeGreaterThan(bare.depth!.value);
+    expect(watches?.(r.head.elements["lining"]!)).toBe(true);
+    const sheet = roofDrainageSpec(r.head, { subjectId: asElementId("roof"), options: { scuppers: "OS", rainfallInPerHr: RAIN } });
+    if ("refused" in sheet) throw new Error(sheet.refused);
+    expect(sheet.reads).toEqual(expect.arrayContaining(["OS", "lining", SCUPPER]));
+    expect(sheet.sections?.find((x) => /every drain blocked/.test(x.title))?.rows[0]).toEqual(["211.4 gpm", expect.stringMatching(/5/), "27.6 psf", "The scuppers"]);
+  });
+
+  it("shares one water level between scuppers at different heights", () => {
+    const pair = cut(cut(flat(), "A", 5000, 12 * IN, 6 * IN), "B", 9000, 12 * IN, 6 * IN);
+    // Half the flow each: 3.33 / 2^(2/3) = 2.10 in.
+    expect(water(pair, { scuppers: ["A", "B"] }).scuppers.map((s) => inches(s.aboveSill)!.toFixed(1))).toEqual(["2.1", "2.1"]);
+    const high = cut(cut(flat(), "A", 5000, 12 * IN, 6 * IN), "B", 9000, 12 * IN, 6 * IN, 300);
+    const w = water(high, { scuppers: ["A", "B"] });
+    expect(inches(w.scuppers[0]?.aboveSill)).toBeCloseTo(3.33, 1);
+    // B's sill is above the water, so it takes none.
+    expect(w.scuppers[1]).toMatchObject({ id: "B", runs: "dry" });
+    expect(w.scuppers[1]?.aboveSill.value).toBe(0);
+  });
+
+  it("says when the water would go over the parapet first", () => {
+    const r = cut(flat(), "OS", 5000, 12 * IN, 6 * IN).drain("RD", RD, 20, 20, 4305.6).pipe("RD", 20, 20, "storm");
+    const spec = { scuppers: ["OS"], rainfallInPerHr: RAIN };
+    // Quiet with room to spare.
+    expect(found(r, { ...spec, parapetHeight: measure("length", 300, "mm") })).toEqual([]);
+    const low = { ...spec, parapetHeight: measure("length", 100, "mm") };
+    expect(found(r, low)).toEqual(["over_parapet"]);
+    expect(review(r, low).standingWater).toMatchObject({ depth: measure("length", 100, "mm"), heldBy: "parapet" });
+    // With no height given, the wall it is cut through still stops at 900 mm: a cloudburst can't stand deeper.
+    const burst = { scuppers: ["OS"], rainfallInPerHr: 50 };
+    expect(review(r, burst).standingWater).toMatchObject({ depth: measure("length", 900, "mm"), heldBy: "parapet", scuppers: [{ aboveSill: measure("length", 850, "mm"), runs: "orifice" }] });
+    expect(found(r, burst)).toContain("over_parapet");
+  });
+
+  /** The parapet steps or slopes: [mm along it, top above the roof]. */
+  const topped = (r: Roof, tops: readonly (readonly [number, number])[]) => {
+    const wall = r.head.elements["parapet"];
+    if (wall?.kind !== "wall") throw new Error("no parapet");
+    r.head = { ...r.head, elements: { ...r.head.elements, parapet: { ...wall, bodyProfile: tops.map(([atMm, up]) => ({ atMm, baseMm: 0, topMm: TOP + up })) } } };
+    return r;
+  };
+  const permittedCut = () => flat().ok({
+    type: "create_hosted", elementId: "OS", kind: "opening", openingType: "opening", hostId: "parapet", s: 5000, side: 1,
+    size: { widthMm: 12 * IN, heightMm: 6 * IN }, mark: "OS", values: { [OPENING_SILL_KEY]: TOP + 50, [OPENING_PAST_TOP_KEY]: true },
+  } as Command);
+
+  it("keeps the head of a closed scupper even when it may cut past the wall top", () => {
+    // 900 gpm fills the opening: H = 6/2 + (900 / (4.3 × 12 × 6))² = 11.4505 in. above the sill.
+    const spec = { scuppers: ["OS"], rainfallInPerHr: 900 * 96.23 * 0.09290304 / 400 };
+    const result = water(permittedCut(), spec);
+    expect(result).toEqual(water(cut(flat(), "OS", 5000, 12 * IN, 6 * IN), spec));
+    expect(result).toMatchObject({
+      depth: measure("length", 340.8, "mm"), load: measure("area_load", 3343, "Pa"),
+      scuppers: [{ runs: "orifice", aboveSill: measure("length", 290.8, "mm") }],
+    });
+    // A false weir would stand only 272.1 mm deep and miss the spill at 300 mm.
+    expect(found(permittedCut(), { ...spec, parapetHeight: measure("length", 300, "mm") })).toContain("over_parapet");
+  });
+
+  it("checks the whole cut across a stepped wall before treating it as an open notch", () => {
+    const r = permittedCut();
+    const height = () => {
+      const { OS, parapet } = r.head.elements;
+      if (OS?.kind !== "opening" || parapet?.kind !== "wall") throw new Error("No hosted scupper");
+      return scupperOpening(r.head, OS, parapet, TOP + 170, 0, TOP, "OS", () => undefined).heightMm;
+    };
+    // The adjacent 900 mm parapet outside the 304.8 mm cut does not enclose it.
+    topped(r, [[0, 900], [4800, 900], [4800, 170], [5200, 170], [5200, 900], [20000, 900]]);
+    expect(height()).toBe(Infinity);
+    // A raised part between the centre and the right jamb still bridges the opening.
+    topped(r, [[0, 170], [5050, 170], [5050, 300], [5100, 300], [5100, 170], [20000, 170]]);
+    expect(height()).toBeCloseTo(6 * IN);
+  });
+
+  it("finds the lowest top along the whole roof, not only at the scupper", () => {
+    const stepped = water(topped(cut(flat(), "OS", 5000, 12 * IN, 6 * IN), [[0, 900], [10000, 900], [10000, 100], [20000, 100]]), { scuppers: ["OS"] });
+    expect(stepped).toMatchObject({ depth: measure("length", 100, "mm"), heldBy: "parapet" });
+    expect(water(topped(cut(flat(), "OS", 5000, 12 * IN, 6 * IN), [[0, 900], [20000, 100]]), { scuppers: ["OS"] })).toMatchObject({ depth: measure("length", 100, "mm"), heldBy: "parapet" });
+    // A step that still clears the water changes nothing.
+    const high = water(topped(cut(flat(), "OS", 5000, 12 * IN, 6 * IN), [[0, 900], [10000, 900], [10000, 300], [20000, 300]]), { scuppers: ["OS"] });
+    expect(high.heldBy).toBe("scuppers");
+    expect(measureIn(high.depth!, "mm")).toBeCloseTo(134.5, 0);
+  });
+
+  it("leaves out a low part of the wall that runs on past the roof", () => {
+    const r = cut(flat(), "OS", 5000, 12 * IN, 6 * IN), wall = r.head.elements["parapet"];
+    if (wall?.kind !== "wall") throw new Error("no parapet");
+    r.head = { ...r.head, elements: { ...r.head.elements, parapet: { ...wall, end: { x: 30000, y: 20000 } } } };
+    expect(water(topped(r, [[0, 900], [20000, 900], [20000, 50], [30000, 50]]), { scuppers: ["OS"] }).heldBy).toBe("scuppers");
+  });
+
+  it("is unknown when the roof leaves too little of the opening clear, or the wall is no higher than the roof", () => {
+    const one = { id: "s", mark: "S", sizedBy: "s", plain: true, widthMm: 12 * IN, heightMm: 6 * IN, sillMm: 0, roofMm: 0, wallTopMm: 1000 };
+    const stand = (more: Partial<typeof one>, lowMm = 0, units: "imperial" | "metric" = "imperial") => standingWater({ gpm: 200, rainfallInPerHr: 4, scuppers: [{ ...one, ...more }], overflowDrains: 0, lowMm, parapetMm: null, units });
+    expect(stand({ heightMm: 100, roofMm: 80 }, 80)).toMatchObject({ depth: null, load: null, unknown: expect.stringMatching(/less than 4 in\. is left clear/) });
+    expect(stand({ heightMm: 100, roofMm: 80 }, 80, "metric").unknown).toMatch(/less than 100 mm is left clear/);
+    expect(stand({ heightMm: 180, roofMm: 80 }, 80).depth).not.toBeNull();
+    for (const wallTopMm of [-10, 0]) expect(stand({ wallTopMm })).toMatchObject({ depth: null, load: null, heldBy: null, unknown: expect.stringMatching(/holds no water/) });
+  });
+
+  it("measures the depth at the low point and leaves the drain checks alone", () => {
+    // Rises to the south at 1/4 in. a foot, so the scupper is at the low edge; and the other way, 20 m up.
+    const slope = (deg: number) => cut(flat({ "architecture.roof_form": "shed", "architecture.slope_rise": 0.01, "architecture.slope_direction_deg": deg }), "OS", 5000, 12 * IN, 6 * IN, deg === 90 ? 250 : 50);
+    expect(measureIn(water(slope(270), { scuppers: ["OS"] }).depth!, "mm")).toBeCloseTo(134.5, 0);
+    expect(measureIn(water(slope(90), { scuppers: ["OS"] }).depth!, "mm")).toBeCloseTo(250 + 84.5, 0);
+    expect(review(good()).problems).toEqual([]);
+  });
+});
+
 describe("the roof drainage block", () => {
   const spec = (r: Roof, options: Record<string, unknown> = {}) => roofDrainageSpec(r.head, { subjectId: asElementId("roof"), options });
   it("prints the drains, the overflow and nothing to sort out", () => {
     const s = spec(good());
     if ("refused" in s) throw new Error(s.refused);
-    expect(s.sections?.map((x) => x.title)).toEqual(["Drains", "Overflow: depth of water when it starts to run"]);
+    expect(s.sections?.map((x) => x.title)).toEqual(["Drains", "Overflow: depth of water when it starts to run", "Water standing with every drain blocked"]);
     expect(s.sections?.[0]?.rows[1]).toEqual(["RD-1", "Primary", "1200 sq ft", "37.4 gpm", "storm", expect.any(String)]);
     expect(s.reads).toEqual(expect.arrayContaining(["roof", "RD-1", "ORD-1", "storm", RD, "RD-1-p-s1"]));
   });
@@ -225,6 +414,45 @@ describe("the roof drainage block", () => {
     expect(spec(good(), { scuppers: 3 })).toEqual({ refused: expect.stringMatching(/ids with commas/) });
     expect(spec(good(), { addedSqFt: "3" })).toEqual({ refused: expect.stringMatching(/must be a number/) });
     expect(roofDrainageSpec(good().head, {} as never)).toEqual({ refused: expect.stringMatching(/on a roof/) });
+  });
+});
+
+describe("the lowest place water goes over the parapet", () => {
+  const ring = [{ x: 0, y: 0 }, { x: 20000, y: 0 }, { x: 20000, y: 20000 }, { x: 0, y: 20000 }];
+  const parapet = (tops: readonly (readonly [number, number])[]) => {
+    const r = roof().ok({ type: "create_element", elementId: "parapet", kind: "wall", levelId: "L1", placement: { kind: "line", start: { x: 0, y: 20000 }, end: { x: 20000, y: 20000 } }, size: { heightMm: TOP + 900, thicknessMm: 200 } } as Command);
+    const wall = r.head.elements.parapet;
+    if (wall?.kind !== "wall") throw new Error("expected a wall");
+    return { ...wall, bodyProfile: tops.map(([atMm, up]) => ({ atMm, baseMm: 0, topMm: TOP + up })) };
+  };
+  it("holds no water where the wall's base is above the roof", () => {
+    const raised = (from: number, to: number) => ({ ...parapet([[0, 900], [20000, 900]]), bodyProfile: [{ atMm: 0, baseMm: TOP + from, topMm: TOP + 900 }, { atMm: 20000, baseMm: TOP + to, topMm: TOP + 900 }] });
+    expect(lowestRimMm(raised(200, 200), 0, ring, () => TOP)).toBeCloseTo(TOP);
+    // Open under one end only.
+    expect(lowestRimMm(raised(-200, 200), 0, ring, () => TOP)).toBeCloseTo(TOP);
+    expect(lowestRimMm(raised(0, 0), 0, ring, () => TOP)).toBeCloseTo(TOP + 900);
+  });
+  it("is where a falling roof and a rising wall cross, between the corners", () => {
+    // Roof 300 to 100, wall 100 to 300: the higher of them is least halfway, at 200.
+    expect(lowestRimMm(parapet([[0, 100], [20000, 300]]), 0, ring, (at) => TOP + 300 - at.x / 100)).toBeCloseTo(TOP + 200, 6);
+    // Falling together, it is at the far end.
+    expect(lowestRimMm(parapet([[0, 300], [20000, 100]]), 0, ring, (at) => TOP + 200 - at.x / 100)).toBeCloseTo(TOP + 100, 6);
+  });
+  it("finds a valley in the roof between the corners", () => {
+    const valley = (at: { readonly x: number }) => TOP + 100 + Math.abs(at.x - 8000) / 20;
+    const halves = [[{ x: 0, y: 0 }, { x: 8000, y: 0 }, { x: 8000, y: 20000 }, { x: 0, y: 20000 }], [{ x: 8000, y: 0 }, { x: 20000, y: 0 }, { x: 20000, y: 20000 }, { x: 8000, y: 20000 }]];
+    expect(lowestRimMm(parapet([[0, 50], [20000, 50]]), 0, ring, valley, halves)).toBeCloseTo(TOP + 100, 6);
+  });
+  it("follows an edge at an angle to the wall for as long as it is on it", () => {
+    // Off the wall's side after about 10 m of 20. The dip at 9.5 m is on it, and one past 12 m isn't.
+    const angled = (corners: Parameters<typeof parapet>[0]) => ({ ...parapet(corners), end: { x: 20000, y: 20200 } });
+    const rim = (wall: ReturnType<typeof angled>) => lowestRimMm(wall, 0, ring, () => TOP);
+    expect(rim(angled([[0, 900], [9000, 900], [9500, 100], [20001, 100]]))).toBeCloseTo(TOP + 100, 6);
+    expect(rim(angled([[0, 900], [12000, 900], [12500, 100], [20001, 100]]))).toBeCloseTo(TOP + 900, 6);
+    expect(lowestRimMm({ ...parapet([[0, 900], [20000, 900]]), start: { x: 0, y: 500 }, end: { x: 20000, y: 500 } }, 0, ring, () => TOP)).toBeNull();
+  });
+  it("takes each side of a step in the wall", () => {
+    expect(lowestRimMm(parapet([[0, 400], [8000, 400], [8000, 150], [20000, 150]]), 0, ring, () => TOP)).toBeCloseTo(TOP + 150, 6);
   });
 });
 

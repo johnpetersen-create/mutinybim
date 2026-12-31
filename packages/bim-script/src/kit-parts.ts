@@ -2,7 +2,9 @@ import {
   builtinPartType,
   elementsOfKind,
   withLeadTime,
+  withProductSelection,
   type LeadTimeInput,
+  type ProductSelectionInput,
   ASSET_CARE_KEYS,
   withAssetCare,
   warrantyStartProblem,
@@ -3068,6 +3070,7 @@ export type { InteractionGrip } from "@permitzip/bim-kernel";
 export type { TypeChangeImpact, TypeChangeImpactSpec, TypeChangeInstance, TypeChangeValue } from "@permitzip/bim-kernel";
 
 const LEAD_TIME_OPTIONS = knownOptionKeys<LeadTimeInput>({ weeks: true, source: true, basis: true });
+const PRODUCT_SELECTION_OPTIONS = knownOptionKeys<ProductSelectionInput>({ state: true });
 const TYPE_CHANGE_IMPACT_OPTIONS = knownOptionKeys<TypeChangeImpactSpec>({ typeId: true, values: true });
 
 export interface PartTypeReloadSpec {
@@ -3289,6 +3292,30 @@ export const parts = {
       }
     });
     ctx.edit({ type: "save_part_types", label: `Set the lead time of ${resolved.definition.familyName} ${resolved.definition.typeName}`, types: [{ typeId: resolved.typeId, definition: resolved.definition }] });
+    return { typeId: resolved.typeId };
+  },
+  /**
+   * Stores an explicit product selection state on a part type already in the model (`"allowance"` or `"generic"`).
+   * Marking `"allowance"` distinguishes an allowance item from an unselected generic item in the bill of materials,
+   * long-lead timeline and their live schedules without fabricating a manufacturer or model; refused when the type
+   * already names a manufacturer or model. Geometry, connectors and every other value are kept. One undo step.
+   */
+  setProductSelection(ctx: ScriptContext, partTypeRef: string, input: ProductSelectionInput): { readonly typeId: string } {
+    assertKnownOptions(input, PRODUCT_SELECTION_OPTIONS, "parts.setProductSelection");
+    const resolved = onWorking(ctx, "parts.setProductSelection", (model) => {
+      let pt;
+      try {
+        pt = partTypeAt(model, partTypeRef);
+      } catch (err) {
+        throw new ScriptRunError(`parts.setProductSelection: ${err instanceof Error ? err.message : String(err)}`);
+      }
+      try {
+        return { typeId: pt.id, definition: withProductSelection(pt.definition, input) };
+      } catch (err) {
+        throw new ScriptRunError(`parts.setProductSelection: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    });
+    ctx.edit({ type: "save_part_types", label: `Set product selection of ${resolved.definition.familyName} ${resolved.definition.typeName}`, types: [{ typeId: resolved.typeId, definition: resolved.definition }] });
     return { typeId: resolved.typeId };
   },
   /**

@@ -399,6 +399,125 @@ it("paints each answer on the side of the board people decide from", async () =>
   for (const { textures } of painted) expect(textures?.faces).toEqual(["right"]);
 });
 
+describe("synthetic 600 mm sliding panel contact boundary and unknown service action semantics", () => {
+  const PANEL = "sliding-panel-unit", there = { x: units.m(40), y: units.m(97) };
+  const buildPanelScene = async (gapMm: number) => edited(empty, (ctx) => {
+    building.level(ctx, { name: "Service yard", elevation: units.ft(0) });
+    const unit = parts.part("Sliding unit", { type: "600 mm pull", category: "generic" });
+    unit.instanceParam("pull", { label: "Panel pull", kind: "length", min: 0, max: 900, default: 0 });
+    unit.box({ length: units.mm(1000), width: units.mm(580), height: units.mm(1500) }, { y: units.mm(10), id: "case" });
+    unit.box({ length: units.mm(800), width: units.mm(530), height: units.mm(100) }, { y: units.mm(-15), base: units.mm(600), id: "tray" });
+    unit.mechanism({
+      bodies: [{ id: "tray", name: "Sliding panel", features: ["tray"] }],
+      joints: [{ kind: "prismatic", id: "track", name: "Track", parent: "ground", child: "tray", axis: { at: { x: 0, y: 0, z: 0 }, along: "y" }, value: { formula: "-pull" } }],
+      closures: [],
+    });
+    unit.interaction({
+      id: "tray", name: "The sliding panel", trigger: "use", body: "tray",
+      states: [{ name: "Shut", action: "Shut", values: { pull: 0 } }, { name: "Open", action: "Open", values: { pull: 600 } }],
+    });
+    ctx.edit({ type: "save_part_types", types: [{ typeId: "sliding-unit-type", definition: unit.build() }] });
+    equipment.place(ctx, { id: PANEL, type: "sliding-unit-type", level: "Service yard", at: there, mark: "SP-1" });
+
+    // Tray front face sits at y = -280 mm relative to the unit; place screen so its +Y face sits exactly gapMm in front of it.
+    const screen = parts.part("Screen", { type: "Thin", category: "generic" });
+    screen.box({ length: units.mm(3000), width: units.mm(50), height: units.mm(2000) }, { id: "screen" });
+    ctx.edit({ type: "save_part_types", types: [{ typeId: "panel-screen-type", definition: screen.build() }] });
+    equipment.place(ctx, {
+      id: "panel-screen",
+      type: "panel-screen-type",
+      level: "Service yard",
+      at: { x: there.x, y: units.mm(97_000 - 280 - gapMm - 25) },
+      mark: "the screen",
+    });
+  });
+
+  const runCheckAndCall = async (model: ModelState, completeInventory: boolean) => {
+    let useAnswer: Awaited<ReturnType<typeof checks.uses>>[number] | undefined;
+    let callAnswer: ServiceCall | undefined;
+    const script = defineScript({ kind: "layout", parameters: {}, reads: { all: true }, async run(ctx: ScriptContext) {
+      [useAnswer] = await checks.uses(ctx, [{ part: PANEL, use: "tray" }]);
+      callAnswer = await games.serviceCall(ctx, {
+        id: "panel-600-game",
+        name: "Panel 600 Check",
+        from: { x: units.m(40), y: units.m(95), level: "Service yard" },
+        ways: [{ label: "Open panel", steps: [{ label: "Slide panel out", open: PANEL, use: "tray" }] }],
+      });
+    } });
+    const slice = sliceModel(model, { all: true }, [], Object.values(PROTOCOL_FEATURES), {}, completeInventory ? { moveLinkInventoryComplete: true } : {});
+    const out = await runScript(script, { slice, values: {}, scriptHash: `sha256:panel-600-${completeInventory}` });
+    return { useAnswer, callAnswer, model: applied(model, out) };
+  };
+
+  it.each([599, 600, 601])("gap %i mm: exact needsMm/hasMm, flush non-blocking, and unknown checked:false exploratory play", async (gapMm) => {
+    const model = await buildPanelScene(gapMm);
+
+    // 1. Complete inventory: 599 mm blocked, 600 mm flush (clear), 601 mm clear.
+    const complete = await runCheckAndCall(model, true);
+    expect(complete.useAnswer?.needsMm).toBe(600);
+    if (gapMm === 599) {
+      expect(complete.useAnswer?.state).toBe("blocked");
+      expect(complete.useAnswer?.hasMm).toBeCloseTo(599, 6);
+      expect(complete.callAnswer?.ways).toEqual([{ label: "Open panel", possible: false, trips: [] }]);
+      expect(complete.callAnswer?.notChecked).toEqual([]);
+      expect(complete.callAnswer?.stops).toHaveLength(1);
+      expect(complete.callAnswer?.stops[0]?.needsMm).toBe(600);
+      expect(complete.callAnswer?.stops[0]?.hasMm).toBeCloseTo(599, 6);
+      const game = gameOf(complete.model, "panel-600-game");
+      expect(game.stops).toMatchObject([{ interaction: "tray", needsMm: 600 }]);
+      expect(game.stops?.[0]?.checked).not.toBe(false);
+      expect(game.stops?.[0]?.hasMm).toBeCloseTo(599, 6);
+      // Checked stop blocks exploratory play.
+      const play = new WalkGamePlay(game, bindWalkGame(game, complete.model.elements), { people: ["mechanic"] });
+      expect(play.stopOf(PANEL, "tray", "mechanic")).not.toBeNull();
+      expect(play.tried(PANEL, "tray", "mechanic")).toBe(true);
+      expect(play.status().phase).toBe("lost");
+    } else {
+      expect(complete.useAnswer?.state).toBe("clear");
+      expect(complete.useAnswer?.hasMm).toBeNull();
+      expect(complete.callAnswer?.ways).toEqual([{ label: "Open panel", possible: true, trips: [] }]);
+      expect(complete.callAnswer?.stops).toEqual([]);
+      expect(complete.callAnswer?.notChecked).toEqual([]);
+      expect(gameOf(complete.model, "panel-600-game").stops).toEqual([]);
+    }
+
+    // 2. Missing inventory: 599 mm stays blocked; 600 mm and 601 mm stay pending (possible === null, checked: false).
+    const incomplete = await runCheckAndCall(model, false);
+    expect(incomplete.useAnswer?.needsMm).toBe(600);
+    const incompleteGame = gameOf(incomplete.model, "panel-600-game");
+    if (gapMm === 599) {
+      expect(incomplete.useAnswer?.state).toBe("blocked");
+      expect(incomplete.useAnswer?.hasMm).toBeCloseTo(599, 6);
+      expect(incomplete.callAnswer?.ways).toEqual([{ label: "Open panel", possible: false, trips: [] }]);
+      expect(incomplete.callAnswer?.stops).toHaveLength(1);
+      expect(incomplete.callAnswer?.stops[0]?.needsMm).toBe(600);
+      expect(incomplete.callAnswer?.stops[0]?.hasMm).toBeCloseTo(599, 6);
+      expect(incompleteGame.stops?.[0]?.checked).not.toBe(false);
+      expect(simulateWalkGame(incompleteGame, incomplete.model.elements).phase).toBe("lost");
+    } else {
+      expect(incomplete.useAnswer?.state).toBe("not-proven");
+      expect(incomplete.useAnswer?.hasMm).toBeNull();
+      expect(incomplete.callAnswer?.ways).toEqual([{ label: "Open panel", possible: null, trips: [] }]);
+      expect(incomplete.callAnswer?.stops).toEqual([]);
+      expect(incomplete.callAnswer?.notChecked).toHaveLength(1);
+      expect(incomplete.callAnswer?.notChecked[0]?.needsMm).toBe(600);
+      expect(incomplete.callAnswer?.notChecked[0]?.hasMm).toBeUndefined();
+      expect(incomplete.callAnswer?.notChecked[0]?.says).toMatch(/^Not checked:/);
+      // Saved stop explicitly marks checked: false and preserves exact needsMm + unknown reason.
+      expect(incompleteGame.stops).toMatchObject([{ interaction: "tray", checked: false, needsMm: 600, say: expect.stringMatching(/^Not checked:/) }]);
+      // Exploratory game play intentionally does not block a checked: false entry.
+      const play = new WalkGamePlay(incompleteGame, bindWalkGame(incompleteGame, incomplete.model.elements), { people: ["mechanic"] });
+      play.step(0.1, new Map([["mechanic", { x: 40_000, y: 95_000, z: 0 }]]));
+      expect(play.stopOf(PANEL, "tray", "mechanic")).toBeNull();
+      expect(play.tried(PANEL, "tray", "mechanic")).toBe(false);
+      play.heard({ element: PANEL, use: "tray", value: 1, state: "Open", cause: "used" }, "mechanic");
+      expect(play.status().phase).toBe("complete");
+    }
+  });
+});
+
 it("is found by what someone would ask", () => {
-  for (const ask of ["service call", "can this equipment be serviced"]) expect(searchReference(ask).map((e) => e.name)).toContain("games.serviceCall");
+  for (const ask of ["service call", "can this equipment be serviced", "games.serviceCall possible null checked false", "needsMm hasMm"]) {
+    expect(searchReference(ask).map((e) => e.name)).toContain("games.serviceCall");
+  }
 });

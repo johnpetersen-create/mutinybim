@@ -10,6 +10,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`starters.begin`](#startersbegin): Start a building-type starter: the rule table, the values the person gave (by rule id; a given value always wins over the rule; leave an id out or pass undefined to use the rule, while an empty text or a zero length is refused) and a trace. value(id) is the value to build with; set(elementId, field, id) records that the starter set that element's field (length, height, thickness, width, depth or use) from it, once per field; finish() checks every recorded value against the model (a wall built at another height stops the script) and stamps each element with its trace under architecture.starter_trace, and returns the trace (element, field, value, from: given or the rule id, source, the value basis it would carry) and each rule's use (how many fields it set, and the rule's own value where the person overrode it).
 - [`starters.read`](#startersread): The starter traces stamped in the model, each value compared with the element as it is now: as_written (within 0.5 mm for a length), changed, or unreadable (a field the element no longer has). rows groups them by the rule or given value that set them with how many it set, how many still hold it and how many changed; problems lists stamps that can't be read, by element, and totals counts everything. starter keeps one starter's traces (an empty name is refused rather than read as all).
 - [`starters.sources`](#starterssources): The sources a starter rule can name: firm, code and rule_of_thumb.
+- [`starters.unconfirmedValues`](#startersunconfirmedvalues): Pre-issue check listing every starter-stamped value still at rule_of_thumb (basis assumed) and any recorded element valueBasis at assumed or rule_of_thumb, excluding given/firm/code values by default and excluding fields a person has since changed beyond 0.5 mm.
 
 ## starters.rules
 
@@ -391,6 +392,36 @@ export default defineScript({
   parameters: {},
   run(ctx) {
     ctx.report("Rule sources", starters.sources());
+  },
+});
+```
+
+</details>
+
+## starters.unconfirmedValues
+
+Pre-issue check listing every starter-stamped value still at rule_of_thumb (basis assumed) and any recorded element valueBasis at assumed or rule_of_thumb, excluding given/firm/code values by default and excluding fields a person has since changed beyond 0.5 mm. Returns items ({ elementId, starter, field, key, text, source, basis, reason }), unreadable stamp problems, and totals by starter, source and maturity. Needs reads: { all: true }. The opt-in lint rule starter-assumed-values runs the same check.
+
+```ts
+unconfirmedValues(ctx: ScriptContext, spec?: UnconfirmedStarterValuesOptions): UnconfirmedStarterValuesReport
+```
+
+Topics: starter, unconfirmed, assumed, rule of thumb, pre-issue, starter-assumed-values, confirm before issue
+
+Search phrases: unconfirmed starter values, assumed values before issue, rule of thumb values remaining
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, starters } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    const report = starters.unconfirmedValues(ctx);
+    ctx.report("Unconfirmed starter values", report.totals);
+    ctx.report("Items", report.items);
   },
 });
 ```

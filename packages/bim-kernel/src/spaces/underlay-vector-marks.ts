@@ -78,6 +78,12 @@ function stored(v: number): bigint | null {
   return BigInt(whole);
 }
 
+/** Convert a stored page point (0.001 pt precision) to exact integer thousandths of a point. */
+export function toVectorMarkPoint(x: number, y: number): VectorMarkPoint | null {
+  const ix = stored(x), iy = stored(y);
+  return ix === null || iy === null ? null : [ix, iy];
+}
+
 /** Read picked segments as one simple open chain or one closed loop, in walking order. */
 export function readVectorMarkChain(vectors: UnderlayVectorData, picked: readonly number[], name: string): ChainRead {
   if (!Array.isArray(picked) || picked.length < MIN_SEGMENTS || picked.length > MAX_SEGMENTS) {
@@ -135,7 +141,7 @@ export function readVectorMarkChain(vectors: UnderlayVectorData, picked: readonl
 }
 
 /** Quarter turns counterclockwise, after an optional mirror across the page's vertical axis. */
-function orient([x, y]: Point, turns: number, mirror: boolean): Point {
+export function orientVectorMarkPoint([x, y]: Point, turns: number, mirror: boolean): Point {
   const mx = mirror ? -x : x;
   switch (turns) {
     case 1: return [-y, mx];
@@ -176,7 +182,7 @@ function fitsOf(exemplar: Chain, candidate: Chain): Fit[] {
   const fits: Fit[] = [];
   for (const mirror of [false, true]) {
     for (let turns = 0; turns < 4; turns++) {
-      const from = offsets(exemplar.points.map((p) => orient(p, turns, mirror)));
+      const from = offsets(exemplar.points.map((p) => orientVectorMarkPoint(p, turns, mirror)));
       for (const to of targets) {
         const r = ratio(from, to);
         if (!r) continue;

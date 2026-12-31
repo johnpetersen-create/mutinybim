@@ -10,7 +10,7 @@
  *
  * On round 11's code there were no hash marks.
  */
-import { type ModelState, type PartInstance, type Primitive, type Vec2, type ViewElement } from "@permitzip/bim-kernel";
+import { withUpgradePolicy, type ModelState, type PartInstance, type Primitive, type Vec2, type ViewElement } from "@permitzip/bim-kernel";
 import { circuitConductorMarks, drawCircuitGraphics, resolveCircuitGraphics } from "@permitzip/bim-pack-electrical";
 import { Building } from "../../bim-kernel/__tests__/fixtures/electrical-building";
 
@@ -51,6 +51,21 @@ describe("e12: wire hash marks on home runs", () => {
     expect(circuitConductorMarks(m, "c1", "hots_neutral_ground")).toEqual(["hot", "neutral", "ground"]);
     expect(circuitConductorMarks(m, "c2", "hots_neutral_ground")).toEqual(["hot", "hot", "ground"]);
     expect(circuitConductorMarks(m, "c2", "off")).toEqual([]);
+  });
+
+  it("marks the neutral the circuit's current design states, itself or through its feeder type", () => {
+    const b = building();
+    const wire = { sets: 1, phaseSize: "12", material: "cu" } as const;
+    const marks = (electrical: Record<string, unknown>) => {
+      withUpgradePolicy(() => true, () => b.ok({ type: "edit_service_link", linkId: "c2", design: { electrical } }));
+      return circuitConductorMarks(b.head, "c2", "hots_neutral");
+    };
+    b.ok({ type: "edit_service_link", linkId: "c2", electrical: { conductors: { ...wire, neutralSize: "12" } } });
+    b.ok({ type: "save_catalog_entry", entry: { type: "feeder_type", mark: "B20N", ratingA: 20, poles: 2, conductors: { ...wire, neutralSize: "12" }, insulation: "THHN", conduit: null, conduitBelowGrade: null, description: "" } });
+    expect(marks({ conductors: wire })).toEqual(["hot", "hot"]);
+    expect(marks({ conductors: { ...wire, neutralSize: "12" } })).toEqual(["hot", "hot", "neutral"]);
+    expect(marks({ feederType: "B20N" })).toEqual(["hot", "hot", "neutral"]);
+    for (const unreadable of [{}, true, " "]) expect(marks({ conductors: { ...wire, neutralSize: unreadable } })).toEqual(["hot", "hot"]);
   });
 
   it("draws them across each home run only when the view asks", () => {

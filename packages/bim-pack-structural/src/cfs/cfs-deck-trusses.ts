@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { areaRingsProblem, hostVoidsOf, lengthText, levelOf, planHostHoles, slabTop, type BimElement, type UnitSystem, type Vec2 } from "@permitzip/bim-kernel";
 import { inputDigest } from "../json-parts";
-import { fitTrusses, trussBeamSupport, type RoofTrussFit, type TrussFits, type TrussSupport } from "../truss-fit";
+import { fitTrusses, type RoofTrussFit, type TrussFits, type TrussSupport } from "../truss-fit";
 import { floorNotFramed } from "../wood-floor/floor-framing-from-model";
 import type { FramingFinding } from "../wood-framing/wall-framing-members";
 import { readRoofHost, roofSupportOf } from "../wood-roof/roof-framing-from-model";
@@ -36,11 +36,11 @@ export function layTrusses(elements: Elements, host: BimElement, set: CfsTrussSe
   for (const id of set.parts) { reads.add(id); const part = elements[id]; if (part?.kind === "part") reads.add(part.typeId); }
   const supports: TrussSupport[] = [];
   for (const id of new Set(set.supports)) {
-    const wall = elements[id]?.kind === "wall" ? roofSupportOf(elements, id) : null;
-    if (wall && !("error" in wall)) for (const m of wall.met) reads.add(m);
-    const r: TrussSupport | { readonly error: string } = wall ?? trussBeamSupport(elements, id);
+    const sup = elements[id];
+    if (sup?.kind === "beam" && sup.typeId) reads.add(sup.typeId);
+    const r = roofSupportOf(elements, id, true);
     if ("error" in r) findings.push(problem("bad-support", `Steel trusses: ${r.error}.`));
-    else supports.push(r);
+    else { for (const m of r.met) reads.add(m); supports.push(r); }
   }
   const shape = shapeOf(elements, host);
   const nothing = { fits: [], findings: [], gaps: new Map<string, number>() } satisfies TrussFits;

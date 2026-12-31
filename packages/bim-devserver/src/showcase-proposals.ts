@@ -7,12 +7,20 @@
  * the live model server.
  */
 import { randomUUID } from "node:crypto";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { z } from "zod";
 import {
   asRevision,
+  canonicalJson,
+  commandIssueMessage,
+  commandSchema,
   executeCommand,
+  isPartialApplySelection,
+  MAX_EDIT_BATCH_STEPS,
   noteContentFingerprint,
   partialApplyPlan,
   rebaseCommands,
+  serverOnlyCommandRefusal,
   withoutPrivateNote,
   withUpgradePolicy,
   type BimElement,
@@ -24,7 +32,9 @@ import {
   type PartialApplyPlan,
   type RebaseConflict,
 } from "@permitzip/bim-kernel";
+import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
 import type { InMemoryBranchHost } from "@permitzip/bim-sync";
+import { readRequestBody } from "./request-body";
 
 export type DevProposalStatus = "pending" | "approved" | "returned" | "declined";
 export type DevProposalRebaseStatus = "clean" | "rebased" | "conflict";
@@ -103,6 +113,80 @@ export interface EnqueueProposalInput {
   readonly modelId: string;
   readonly commands: readonly Command[];
   readonly publicNote?: string;
+  /** When set, enqueue refuses with a conflict error if the live model head has moved past this revision. */
+  readonly baseRevision?: number;
+  /** When true (HTTP boundary), validates every command strictly against `commandSchema`. */
+  readonly strictCommands?: boolean;
+}
+
+export type ProposalQueueConflictCode = "stale_revision" | "review_in_progress";
+
+export class ProposalQueueConflictError extends Error {
+  constructor(readonly code: ProposalQueueConflictCode, message: string) {
+    super(message);
+    this.name = "ProposalQueueConflictError";
+  }
+}
+
+export interface EnqueueProposalResult {
+  readonly record: DevProposalRecord;
+  readonly deduplicated: boolean;
+}
+
+const SERVER_ONLY_COMMAND_TYPES: ReadonlySet<string> = new Set([
+  "import_elements",
+  "merge_branch_part",
+  "publish_private_note",
+]);
+
+function commandStepCount(commands: readonly Command[]): number {
+  let count = 0;
+  for (const cmd of commands) {
+    if (cmd.type === "batch_edits" && Array.isArray((cmd as { readonly commands?: unknown }).commands)) {
+      count += (cmd as { readonly commands: readonly unknown[] }).commands.length;
+    } else {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+function validateProposalCommands(head: ModelState, rawCommands: readonly unknown[], strict: boolean): readonly Command[] {
+  if (rawCommands.length === 0) throw new Error("Provide at least one command.");
+  if (rawCommands.length > MAX_EDIT_BATCH_STEPS) {
+    throw new Error(`Proposal has ${rawCommands.length} commands; the maximum per proposal is ${MAX_EDIT_BATCH_STEPS}.`);
+  }
+  const validated: Command[] = [];
+  let totalSteps = 0;
+  withModelStatePacks(head, () => {
+    for (const raw of rawCommands) {
+      let cmd: Command;
+      if (strict) {
+        const parsed = commandSchema.safeParse(raw);
+        if (!parsed.success) {
+          throw new Error(`Invalid proposal command: ${commandIssueMessage(parsed.error, raw)}`);
+        }
+        cmd = parsed.data;
+      } else {
+        if (typeof raw !== "object" || raw === null || typeof (raw as { readonly type?: unknown }).type !== "string") {
+          throw new Error("Invalid proposal command: missing command type.");
+        }
+        cmd = raw as Command;
+      }
+      if (SERVER_ONLY_COMMAND_TYPES.has(cmd.type)) {
+        throw new Error(serverOnlyCommandRefusal(cmd.type));
+      }
+      const steps = cmd.type === "batch_edits" && Array.isArray((cmd as { readonly commands?: unknown }).commands)
+        ? (cmd as { readonly commands: readonly unknown[] }).commands.length
+        : 1;
+      totalSteps += steps;
+      if (totalSteps > MAX_EDIT_BATCH_STEPS) {
+        throw new Error(`Proposal has more than ${MAX_EDIT_BATCH_STEPS} edit steps.`);
+      }
+      validated.push(cmd);
+    }
+  });
+  return validated;
 }
 
 const FT = 304.8;
@@ -110,7 +194,7 @@ const FT = 304.8;
 const CRAH_1B_FACE_Y = Math.round(69 * FT) - 480;
 
 function previewCommands(head: ModelState, commands: readonly Command[]): { readonly ok: true; readonly after: ModelState } | { readonly ok: false; readonly message: string } {
-  return withUpgradePolicy(() => true, () => {
+  return withModelStatePacks(head, () => withUpgradePolicy(() => true, () => {
     let state = head;
     for (const cmd of commands) {
       const res = executeCommand(state, cmd);
@@ -118,7 +202,7 @@ function previewCommands(head: ModelState, commands: readonly Command[]): { read
       state = res.model;
     }
     return { ok: true, after: state };
-  });
+  }));
 }
 
 type ReviewDecision =
@@ -136,14 +220,41 @@ export class DevProposalQueue {
   constructor(private readonly host: InMemoryBranchHost, private readonly now: () => string = () => new Date().toISOString()) {}
 
   async enqueue(input: EnqueueProposalInput): Promise<DevProposalRecord> {
+    return (await this.enqueueWithMeta(input)).record;
+  }
+
+  async enqueueWithMeta(input: EnqueueProposalInput): Promise<EnqueueProposalResult> {
     const served = await this.host.open(input.modelId);
     if (!served) throw new Error(`No model or branch "${input.modelId}" on this server.`);
     const head = await served.sequencer.head();
-    const checked = previewCommands(head, input.commands);
-    if (!checked.ok) throw new Error(`Proposal preview refused: ${checked.message}`);
+    if (input.baseRevision !== undefined && Number(head.revision) !== input.baseRevision) {
+      throw new ProposalQueueConflictError(
+        "stale_revision",
+        `Model "${input.modelId}" is at Rev ${head.revision}, not Rev ${input.baseRevision}. Re-run the preview on the latest revision before queuing.`,
+      );
+    }
+    const commands = validateProposalCommands(head, input.commands, input.strictCommands === true);
     const id = input.id?.trim() || `prop-${++this.seq}`;
-    if (this.deciding.has(id)) throw new Error("This proposal is being reviewed. Wait for the decision before replacing it.");
+    if (this.deciding.has(id)) {
+      throw new ProposalQueueConflictError("review_in_progress", "This proposal is being reviewed. Wait for the decision before replacing it.");
+    }
     const existing = this.items.findIndex((p) => p.id === id);
+    const prev = existing >= 0 ? this.items[existing] : undefined;
+    if (
+      prev &&
+      prev.status === "pending" &&
+      prev.modelId === input.modelId &&
+      prev.baseRevision === Number(head.revision) &&
+      prev.title === input.title &&
+      prev.summary === input.summary &&
+      prev.agent === input.agent &&
+      (prev.publicNote ?? undefined) === (input.publicNote ?? undefined) &&
+      canonicalJson(prev.commands) === canonicalJson(commands)
+    ) {
+      return { record: prev, deduplicated: true };
+    }
+    const checked = previewCommands(head, commands);
+    if (!checked.ok) throw new Error(`Proposal preview refused: ${checked.message}`);
     const rec: DevProposalRecord = {
       id, reviewVersion: randomUUID(),
       title: input.title,
@@ -153,13 +264,13 @@ export class DevProposalQueue {
       baseRevision: Number(head.revision),
       baseSnapshot: head,
       createdAt: this.now(),
-      commands: [...input.commands],
+      commands: [...commands],
       ...(input.publicNote ? { publicNote: input.publicNote } : {}),
       status: "pending",
     };
     if (existing >= 0) this.items[existing] = rec;
     else this.items.unshift(rec);
-    return rec;
+    return { record: rec, deduplicated: false };
   }
 
   async list(modelId?: string): Promise<readonly DevProposalView[]> {
@@ -241,7 +352,7 @@ export class DevProposalQueue {
       ...(rec.feedback ? { feedback: rec.feedback } : {}),
       ...(rec.keptIds ? { keptIds: rec.keptIds } : {}),
       ...(rec.droppedIds ? { droppedIds: rec.droppedIds } : {}),
-      stepCount: rec.commands.length,
+      stepCount: commandStepCount(rec.commands),
       diff,
       beforeElements,
       afterElements,
@@ -316,7 +427,7 @@ export class DevProposalQueue {
     const [only] = cmds;
     const command: Command = only && cmds.length === 1
       ? only
-      : ({ type: "batch_edits", commands: [...cmds] } as Command);
+      : ({ type: "batch_edits", label: rec.title.slice(0, 160), commands: [...cmds] } as Command);
     const outcome = await withUpgradePolicy(() => true, () => served.sequencer.submit({
       idempotencyKey: `dev-proposal-${rec.reviewVersion}-${head.revision}`,
       baseRevision: asRevision(Number(head.revision)),
@@ -674,4 +785,195 @@ export async function seedShowcaseProposals(queue: DevProposalQueue, mainModelId
   }));
 
   return made;
+}
+
+const MAX_PROPOSAL_BODY_BYTES = 4 * 1024 * 1024;
+const LOOPBACK_REMOTE_ADDRS = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
+const LOOPBACK_HOSTNAMES = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+export const enqueueProposalBodySchema = z.looseObject({
+  id: z.string().trim().min(1).max(160).optional(),
+  title: z.string().trim().min(1).max(200),
+  summary: z.string().trim().max(2000).optional(),
+  agent: z.string().trim().min(1).max(160),
+  modelId: z.string().trim().min(1).max(200).optional(),
+  baseRevision: z.number().int().min(0).optional(),
+  commands: z.array(z.unknown()).min(1).max(MAX_EDIT_BATCH_STEPS),
+  publicNote: z.string().trim().max(2000).optional(),
+});
+
+function isLoopbackProposalClient(req: IncomingMessage, url: URL): boolean {
+  const remote = req.socket?.remoteAddress ?? "";
+  if (!LOOPBACK_REMOTE_ADDRS.has(remote)) return false;
+  if (!LOOPBACK_HOSTNAMES.has(url.hostname)) return false;
+  if (req.headers.origin && req.headers.origin !== url.origin) return false;
+  if (req.headers["sec-fetch-site"] === "cross-site") return false;
+  return true;
+}
+
+function writeProposalJson(res: ServerResponse, status: number, body: unknown): void {
+  res.writeHead(status, {
+    "content-type": "application/json",
+    "cache-control": "no-store",
+    "x-content-type-options": "nosniff",
+  });
+  res.end(JSON.stringify(body));
+}
+
+export interface DevProposalQueueHandlerOptions {
+  readonly defaultModelId: string;
+  /** True when devserver proxies an external authority rather than serving an in-process model. */
+  readonly disabled?: boolean;
+}
+
+/**
+ * HTTP route handler for `/api/dev/proposals` and `/api/dev/proposals/:id/:action`.
+ * Enforces loopback/same-origin access, JSON content-type, bounded payload size,
+ * Zod boundary validation, base-revision pinning, and idempotent deduplication.
+ */
+export function createDevProposalQueueHandler(
+  proposalQueue: DevProposalQueue,
+  options: DevProposalQueueHandlerOptions,
+): (req: IncomingMessage, res: ServerResponse, url: URL) => Promise<boolean> {
+  return async (req, res, url) => {
+    const isCollection = url.pathname === "/api/dev/proposals";
+    const actionMatch = !isCollection
+      ? /^\/api\/dev\/proposals\/([^/]+)\/(approve|keep|plan|rebase|return|decline)$/.exec(url.pathname)
+      : null;
+    if (!isCollection && !actionMatch) return false;
+
+    if (options.disabled) {
+      writeProposalJson(res, 404, { error: "This dev server does not host an in-process proposal queue." });
+      return true;
+    }
+
+    if (isCollection && req.method === "GET") {
+      if ((req.headers.origin && req.headers.origin !== url.origin) || req.headers["sec-fetch-site"] === "cross-site") {
+        writeProposalJson(res, 403, { error: "Proposal queue requests require a same-origin client." });
+        return true;
+      }
+      const targetModelId = url.searchParams.get("model") ?? undefined;
+      const proposals = await proposalQueue.list(targetModelId);
+      writeProposalJson(res, 200, { proposals });
+      return true;
+    }
+
+    if (req.method !== "POST") {
+      writeProposalJson(res, 405, { error: "Method not allowed for proposal queue." });
+      return true;
+    }
+
+    if (!isLoopbackProposalClient(req, url)) {
+      writeProposalJson(res, 403, { error: "Proposal queue mutations require a loopback client on localhost." });
+      return true;
+    }
+
+    if (req.headers["content-type"]?.split(";")[0]?.trim() !== "application/json") {
+      writeProposalJson(res, 415, { error: "Send proposal queue requests as application/json." });
+      return true;
+    }
+
+    const bytes = await readRequestBody(req, MAX_PROPOSAL_BODY_BYTES);
+    if (bytes === "too large") {
+      writeProposalJson(res, 413, { error: "Proposal request exceeds the 4 MB limit." });
+      return true;
+    }
+    if (!Buffer.isBuffer(bytes)) {
+      writeProposalJson(res, 400, { error: "Invalid JSON body." });
+      return true;
+    }
+
+    if (isCollection) {
+      let parsedJson: unknown;
+      try {
+        parsedJson = JSON.parse(bytes.toString("utf8"));
+      } catch {
+        writeProposalJson(res, 400, { error: "Invalid JSON body." });
+        return true;
+      }
+      const parsed = enqueueProposalBodySchema.safeParse(parsedJson);
+      if (!parsed.success) {
+        const issue = parsed.error.issues[0];
+        const detail = issue ? `${issue.path.join(".") || "body"}: ${issue.message}` : "Provide title, agent, and at least one command.";
+        writeProposalJson(res, 400, { error: `Invalid proposal request (${detail}).` });
+        return true;
+      }
+      const data = parsed.data;
+      try {
+        const { record, deduplicated } = await proposalQueue.enqueueWithMeta({
+          ...(data.id ? { id: data.id } : {}),
+          title: data.title,
+          summary: data.summary && data.summary.length > 0 ? data.summary : data.title,
+          agent: data.agent,
+          modelId: data.modelId ?? options.defaultModelId,
+          commands: data.commands as readonly Command[],
+          strictCommands: true,
+          ...(data.baseRevision !== undefined ? { baseRevision: data.baseRevision } : {}),
+          ...(data.publicNote && data.publicNote.length > 0 ? { publicNote: data.publicNote } : {}),
+        });
+        const view = await proposalQueue.describeById(record.id);
+        writeProposalJson(res, deduplicated ? 200 : 201, { proposal: view, deduplicated });
+      } catch (err) {
+        if (err instanceof ProposalQueueConflictError) {
+          writeProposalJson(res, 409, { error: err.message, code: err.code });
+        } else {
+          writeProposalJson(res, 400, { error: err instanceof Error ? err.message : "Could not enqueue proposal." });
+        }
+      }
+      return true;
+    }
+
+    const rawId = actionMatch?.[1];
+    const action = actionMatch?.[2];
+    if (rawId === undefined || action === undefined) return false;
+    let id: string;
+    try {
+      id = decodeURIComponent(rawId);
+    } catch {
+      writeProposalJson(res, 400, { error: "Invalid proposal id." });
+      return true;
+    }
+    let body: { readonly [K in "reviewVersion" | "actor" | "overrideDeterminationIds" | "note" | "elementId" | "keep"]?: unknown } = {};
+    if (bytes.length > 0) {
+      try {
+        const parsed: unknown = JSON.parse(bytes.toString("utf8"));
+        if (typeof parsed === "object" && parsed !== null) body = parsed;
+      } catch {
+        writeProposalJson(res, 400, { error: "Invalid JSON body." });
+        return true;
+      }
+    }
+    if (typeof body.reviewVersion !== "string" || !body.reviewVersion) {
+      writeProposalJson(res, 409, { ok: false, message: "Reload the review queue to get the current proposal version." });
+      return true;
+    }
+    const keep = isPartialApplySelection(body.keep) ? body.keep : null;
+    const actor = typeof body.actor === "string" && body.actor.trim() ? body.actor.trim() : "Reviewer";
+    if (action === "keep" || action === "plan") {
+      if (!keep) {
+        writeProposalJson(res, 400, { ok: false, message: "List the ids of the changes to keep." });
+        return true;
+      }
+      if (action === "plan") {
+        // A check only: nothing lands, so it doesn't wait for or block a decision.
+        const planned = await proposalQueue.planKept(id, body.reviewVersion, keep);
+        writeProposalJson(res, planned.ok ? 200 : 409, planned);
+        return true;
+      }
+    }
+    const result = await proposalQueue.decide(id, body.reviewVersion,
+      action === "approve" ? { action, actor }
+      : action === "keep" ? { action, actor, keep: keep ?? [], ...(typeof body.note === "string" ? { note: body.note } : {}) }
+      : action === "rebase" ? {
+        action, ...(Array.isArray(body.overrideDeterminationIds)
+          ? { overrideDeterminationIds: body.overrideDeterminationIds.filter((v): v is string => typeof v === "string" && v.length > 0) } : {}),
+      }
+      : action === "return" ? {
+        action, note: typeof body.note === "string" ? body.note : "",
+        ...(typeof body.elementId === "string" ? { elementId: body.elementId } : {}),
+      }
+      : { action: "decline" });
+    writeProposalJson(res, result.ok ? 200 : 409, result);
+    return true;
+  };
 }

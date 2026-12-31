@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { projectPictureSchema } from "./drawing/inline-picture";
 import { elementSolid, meshAabbCorners, planPointsOf, viewSolid3d } from "./drawing/solids";
 import { levelContentExtent, type Rect } from "./view-extents";
 import { canonicalJson } from "./canonical";
@@ -97,6 +98,26 @@ export const cropBox3dSchema = z
 
 export const aabb3Schema = z.object({ min: point3, max: point3 }).strict();
 
+/** The position when the shutter was pressed, independent of a user's last camera in a view. */
+export const VIEW_WALK_PHOTO_FEATURE = "views:walk-photo";
+export const WALK_MAX_PITCH_RAD = 82 * Math.PI / 180;
+export const walkPhotoPoseSchema = z.object({
+  feetMm: walkPointSchema,
+  eyeHeightMm: z.number().finite().positive().max(20000),
+  yawRad: z.number().finite().min(-Math.PI).max(Math.PI),
+  pitchRad: z.number().finite().min(-WALK_MAX_PITCH_RAD).max(WALK_MAX_PITCH_RAD),
+  fovDeg: camera3dSchema.shape.fovDeg,
+  behind: z.boolean(),
+  flying: z.boolean(),
+  crouched: z.boolean(),
+}).strict();
+export type WalkPhotoPose = z.infer<typeof walkPhotoPoseSchema>;
+export const walkPhotoSchema = z.object({
+  pose: walkPhotoPoseSchema,
+  image: projectPictureSchema,
+}).strict();
+export type WalkPhoto = z.infer<typeof walkPhotoSchema>;
+
 /** A saved route in world millimetres. Checkpoints are on the walking surface. */
 export const VIEW_WALK_COURSE_FEATURE = "views:walk-course";
 export const walkCourseSchema = z.object({
@@ -149,6 +170,7 @@ export const view3dPropsShape = {
   camera3d: camera3dSchema,
   walkProfile: walkProfileSchema,
   walkCourse: walkCourseSchema,
+  walkPhoto: walkPhotoSchema,
   walkGame: walkGameSchema,
   cropBox3d: cropBox3dSchema,
   /** A person's working 3D view (their "{3D}"): the user id it belongs to. Not placed on sheets. */
@@ -789,6 +811,7 @@ export function boxFollowingPlanCrop(box: CropBox3d, crop: Rect): CropBox3d {
 /** Saved-3D-view fields on a view that is not a 3D view, as a refusal; null when fine. */
 export function view3dPropsProblem(viewType: ViewElement["viewType"], props: ViewProps): string | null {
   if (viewType === "three_d") return null;
+  if (props.walkPhoto) return "Only a 3D view can carry a walk photo.";
   if (props.walkCourse) return "Only a 3D view can carry a walk course.";
   if (props.walkGame) return "Only a 3D view can carry a walk game.";
   if (props.walkProfile) return "Only a 3D view can carry a walk profile.";

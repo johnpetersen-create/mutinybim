@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { Command, ModelState } from "@permitzip/bim-kernel";
+import { stagedIsoViewCommands, type Command, type ModelState } from "@permitzip/bim-kernel";
 import {
   INSTALL_SEQUENCE_SHEET_ID,
   installSequenceSheetOptions,
@@ -39,15 +39,21 @@ export function showcaseInstallSheet(model: ModelState): readonly Command[] {
   if ("refused" in options) throw new Error(`showcase: M-730 ${options.refused}`);
   const plan = installStepPictures(model, INSTALL_SHEET_INPUT, "M-730");
   if (!plan) throw new Error("showcase: M-730 needs RTU-1's elements in the model");
-  const pictures = plan.steps.flatMap((step): Command[] => {
-    const viewId = `${INSTALL_SHEET_VIEW_PREFIX}${step.number}`;
-    const { center } = step;
-    return [
-      { type: "create_3d_view", viewId, name: step.name, cropBox: plan.cropBox, lookFrom: "south_west", projection: "orthographic", showCropBox: false },
-      { type: "set_view_properties", viewId, props: { discipline: "mechanical", detailLevel: "fine", scale: plan.scale, ...(step.hidden.length > 0 ? { hiddenElementIds: [...step.hidden] } : {}), ...(step.greyed.length > 0 ? { halftoneElementIds: [...step.greyed] } : {}), ...(step.hatched.length > 0 ? { hatchedElementIds: [...step.hatched] } : {}) } },
-      { type: "place_viewport", viewportId: `vp-m730-install-step-${step.number}`, sheetId: INSTALL_SHEET, viewId, center, scale: plan.scale },
-    ];
-  });
+  const pictures = plan.steps.flatMap((step): readonly Command[] =>
+    stagedIsoViewCommands({
+      viewId: `${INSTALL_SHEET_VIEW_PREFIX}${step.number}`,
+      viewportId: `vp-m730-install-step-${step.number}`,
+      sheetId: INSTALL_SHEET,
+      name: step.name,
+      cropBox: plan.cropBox,
+      scale: plan.scale,
+      center: step.center,
+      discipline: "mechanical",
+      hiddenElementIds: step.hidden,
+      halftoneElementIds: step.greyed,
+      hatchedElementIds: step.hatched,
+    }),
+  );
   return [
     { type: "create_sheet", sheetId: INSTALL_SHEET, number: "M-730", name: "INSTALL SHEET: RTU-1 ON ITS CURB", discipline: "mechanical", group: "Mechanical", sortOrder: 445 },
     {

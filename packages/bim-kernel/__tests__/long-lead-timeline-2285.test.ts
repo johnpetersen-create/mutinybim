@@ -9,12 +9,15 @@
  * schedule template prints the same dates.
  */
 import {
+  ALLOWANCE_NOT_SELECTED,
   DEFAULT_SETTINGS,
   type Revision,
   longLeadTimeline,
   longLeadTimelineScheduleDefinition,
   orderByDate,
+  runProductValues,
   withLeadTime,
+  withProductSelection,
   LEAD_TIME_WEEKS_PARAM,
   type BimElement,
   type PartTypeDefinition,
@@ -175,5 +178,88 @@ describe("longLeadTimeline (#2285)", () => {
     expect(session.rows().rowElementIds).toEqual([["gen-1"]]);
     const order = session.rows().values.get("lead_order_by");
     expect(order?.type === "text" && order.values[0]).toBe("2027-03-02");
+  });
+
+  it("includes staged runs, per-size run products and allowance items in longLeadTimeline and its live schedule", () => {
+    const elements = model();
+    // Mark CRAH as an explicit allowance (no manufacturer/model fabricated).
+    elements["t.crah"] = typeEl("t.crah", withProductSelection(CRAH, { state: "allowance" }));
+
+    const busValues = {
+      ...runProductValues({
+        size: '8"x5"',
+        manufacturer: "Example Busway Co",
+        model: "XB-4000",
+        leadTime: { weeks: 44, source: "Quote Q-BUS-8", basis: "selected" },
+      }),
+      ...runProductValues({
+        size: '10"x5"',
+        selectionState: "allowance",
+        leadTime: { weeks: 20, source: "Allowance quote Q-BUS-10", basis: "rule_of_thumb" },
+      }),
+    };
+    const trayValues = runProductValues({
+      manufacturer: "Example Tray Co",
+      model: "XT-18",
+      leadTime: { weeks: 16, source: "Quote Q-TRAY" },
+    });
+    const el = (e: Record<string, unknown>) => ({ version: 0, authoredRev: {}, ...e }) as unknown as BimElement;
+    elements["L1"] = el({ id: "L1", kind: "level", name: "Level 1", elevationMm: 0 });
+    elements["sys-bus"] = el({ id: "sys-bus", kind: "mep_system", name: "Busway A", systemKind: "electrical.busway_path", domain: "profile", values: busValues });
+    elements["sys-tray"] = el({ id: "sys-tray", kind: "mep_system", name: "Data tray", systemKind: "electrical.data_tray", domain: "profile", values: trayValues });
+    elements["bus-1"] = el({ id: "bus-1", kind: "run_segment", domain: "profile", systemId: "sys-bus", levelId: "L1", start: { x: 0, y: 0, z: 3000 }, end: { x: 10_000, y: 0, z: 3000 }, size: { shape: "rect", width: 203.2, height: 127 }, links: {}, branches: [], flow: 0, constructionStageId: "st.early" });
+    elements["bus-2"] = el({ id: "bus-2", kind: "run_segment", domain: "profile", systemId: "sys-bus", levelId: "L1", start: { x: 10_000, y: 0, z: 3000 }, end: { x: 15_000, y: 0, z: 3000 }, size: { shape: "rect", width: 203.2, height: 127 }, links: {}, branches: [], flow: 0, constructionStageId: "st.mep" });
+    elements["bus-3"] = el({ id: "bus-3", kind: "run_segment", domain: "profile", systemId: "sys-bus", levelId: "L1", start: { x: 0, y: 2000, z: 3000 }, end: { x: 6_000, y: 2000, z: 3000 }, size: { shape: "rect", width: 254, height: 127 }, links: {}, branches: [], flow: 0, constructionStageId: "st.mep" });
+    elements["tray-1"] = el({ id: "tray-1", kind: "run_segment", domain: "profile", systemId: "sys-tray", levelId: "L1", start: { x: 0, y: 4000, z: 2900 }, end: { x: 9_000, y: 4000, z: 2900 }, size: { shape: "rect", width: 457.2, height: 101.6 }, links: {}, branches: [], flow: 0 });
+
+    const timeline = longLeadTimeline(elements, {
+      longLeadOverWeeks: 12,
+      runs: { systemKinds: ["electrical.busway_path", "electrical.data_tray"] },
+      statusDate: "2026-06-01",
+    });
+
+    // Dated rows sorted earliest orderBy first (44-week 8"x5" busway beats 40-week switchboard), then undated rows by label.
+    expect(timeline.rows.map((r) => [r.kind, r.label, r.selectionState, r.product, r.quantity, r.measure.unit, r.needBy, r.orderBy, r.undated, r.late])).toEqual([
+      ["run", 'Busway A (8"x5")', "selected", "Example Busway Co XB-4000", 15, "m", "2027-01-04", "2026-03-02", null, true],
+      ["part", "Switchboard: 4000 A", "selected", "Example Electric SB-4000", 3, "ea", "2027-01-04", "2026-03-30", null, true],
+      ["part", "CRAH: 30 ton", "allowance", ALLOWANCE_NOT_SELECTED, 2, "ea", "2027-03-01", "2026-08-31", null, false],
+      ["run", 'Busway A (10"x5")', "allowance", ALLOWANCE_NOT_SELECTED, 6, "m", "2027-03-01", "2026-10-12", null, false],
+      ["run", "Data tray", "selected", "Example Tray Co XT-18", 9, "m", null, null, "no_stage", false],
+      ["part", "Generator: 2 MW", "selected", "Example Gen", 1, "ea", null, null, "stage_undated", false],
+      ["part", "Transformer: 2500 kVA", "selected", "Example Xfmr", 1, "ea", null, null, "no_stage", false],
+    ]);
+
+    // Live unified schedule prints parts + runs together with summed LENGTH and live refresh.
+    const state = { elements, connections: [], modelId: "timeline-runs", revision: 1 as Revision, settings: DEFAULT_SETTINGS };
+    const def = longLeadTimelineScheduleDefinition({
+      longLeadOverWeeks: 12,
+      families: ["Switchboard", "CRAH"],
+      runs: { systemKinds: ["electrical.busway_path", "electrical.data_tray"] },
+    });
+    const session = openScheduleWithFallback(state, def, { viewId: "v-runs", revision: 1 as Revision });
+    const grid = session.rows();
+    const col = (id: string) => {
+      const c = grid.values.get(id);
+      return c && "values" in c ? [...(c.values as Iterable<unknown>)] : [];
+    };
+    expect(col("family")).toEqual(["CRAH", "Data tray", "Busway A", "Switchboard", "Busway A", "Switchboard", "CRAH", "Busway A"]);
+    expect(col("product")).toEqual([
+      ALLOWANCE_NOT_SELECTED,
+      "Example Tray Co",
+      "Example Busway Co",
+      "Example Electric",
+      "Example Busway Co",
+      "Example Electric",
+      ALLOWANCE_NOT_SELECTED,
+      ALLOWANCE_NOT_SELECTED,
+    ]);
+    expect(col("lead_order_by").slice(2)).toEqual(["2026-03-02", "2026-03-30", "2026-04-27", "2026-05-25", "2026-08-31", "2026-10-12"]);
+    expect(col("run_length")).toEqual([Number.NaN, 9, 10, Number.NaN, 5, Number.NaN, Number.NaN, 6]);
+
+    // Live update: assigning Data tray to Early power shifts it into the dated rows automatically.
+    const stagedTray = { ...elements, "tray-1": { ...elements["tray-1"]!, constructionStageId: "st.early" } as BimElement };
+    session.apply({ model: { ...state, elements: stagedTray }, revision: 2, changedIds: ["tray-1"] });
+    const nextOrder = session.rows().values.get("lead_order_by");
+    expect(nextOrder?.type === "text" && [...nextOrder.values]).toContain("2026-09-14");
   });
 });

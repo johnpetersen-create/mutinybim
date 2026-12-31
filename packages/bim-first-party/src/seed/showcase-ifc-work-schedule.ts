@@ -18,15 +18,23 @@ const TABLE = "view-c116-ifc-work-schedule";
 export const IFC_WORK_SCHEDULE_SHOWCASE_SHEET = SHEET;
 export const IFC_WORK_SCHEDULE_SHOWCASE_TABLE = TABLE;
 
+/** Format a YYYY-MM-DD window concisely so planned and baseline columns fit inside ANSI B sheet margins. */
+function shortWindow(start?: string, finish?: string): string {
+  if (!start || !finish) return "—";
+  if (start === finish) return start;
+  return start.slice(0, 4) === finish.slice(0, 4) ? `${start} → ${finish.slice(5)}` : `${start} → ${finish}`;
+}
+
 /** A recorded task row, in words for the sheet. */
-export function showcaseIfcWorkScheduleRows(): { stageId: string; name: string; kind: string; start: string; finish: string; duration: string; links: string; products: number }[] {
+export function showcaseIfcWorkScheduleRows(): { stageId: string; name: string; planned: string; duration: string; baseline: string; completion: string; segments: string; links: string; products: number }[] {
   return RECORDED_IFC_WORK_SCHEDULE.rows.map((row) => ({
     stageId: row.stageId,
-    name: row.name,
-    kind: row.milestone ? "Milestone" : "Task",
-    start: row.start ?? "—",
-    finish: row.finish ?? "—",
+    name: row.milestone ? `${row.name} [MS]` : row.name,
+    planned: shortWindow(row.start, row.finish),
     duration: row.duration ?? "—",
+    baseline: shortWindow(row.baselineStart, row.baselineFinish),
+    completion: row.completion !== undefined ? `${Math.round(row.completion * 1000) / 10}%` : "—",
+    segments: row.segments ? `${row.segments}` : "—",
     links: row.links.length > 0 ? row.links.join("; ") : "—",
     products: row.products,
   }));
@@ -37,16 +45,17 @@ export function showcaseIfcWorkScheduleSheet(): Command[] {
   const columns = [
     { key: "stageId", label: "STAGE ID" },
     { key: "name", label: "IFCTASK NAME" },
-    { key: "kind", label: "KIND" },
-    { key: "start", label: "SCHEDULE START" },
-    { key: "finish", label: "SCHEDULE FINISH" },
-    { key: "duration", label: "DURATION" },
-    { key: "links", label: "LINKS IN (FROM, TYPE, LAG)" },
-    { key: "products", label: "PRODUCTS" },
+    { key: "planned", label: "PLANNED" },
+    { key: "duration", label: "DUR" },
+    { key: "baseline", label: "BASELINE" },
+    { key: "completion", label: "DONE" },
+    { key: "segments", label: "SEG" },
+    { key: "links", label: "LINKS IN" },
+    { key: "products", label: "PROD" },
   ];
   const { project, modelId, revision, totals, undated } = RECORDED_IFC_WORK_SCHEDULE;
   const from = `Recorded from an IFC 4.3 export of model ${modelId} at revision ${revision}, project ${project.id}.`;
-  const counted = `${totals.workSchedules} IfcWorkSchedule, ${totals.tasks} IfcTask (${totals.milestones} milestones), ${totals.sequences} IfcRelSequence, ${totals.assignments} products assigned through IfcRelAssignsToProcess.`;
+  const counted = `${totals.workSchedules} IfcWorkSchedule (planned + baseline), ${totals.tasks} IfcTask (${totals.milestones} milestones, ${totals.nestedTasks} nested segment tasks, ${totals.baselineTasks} baseline tasks), ${totals.sequences} IfcRelSequence, ${totals.assignments} products assigned through IfcRelAssignsToProcess.`;
   return [
     {
       type: "create_view", viewId: TABLE, name: "IFC work schedule", viewType: "schedule",
@@ -58,8 +67,8 @@ export function showcaseIfcWorkScheduleSheet(): Command[] {
           columns: columns.map((c) => ({ id: c.key, kind: "field" as const, path: c.key, heading: c.label })),
           filters: [], sort: [], groups: [], grandTotals: false, itemize: true,
           presentation: { kind: "list" },
-          display: { textSizeMm: 1.6, emptyText: "—" },
-          footerNotes: [`${from} Dates are calendar days; a lag is in calendar days, negative for a lead.`],
+          display: { textSizeMm: 1.35, emptyText: "—" },
+          footerNotes: [`${from} Dates are calendar days; [MS] marks IsMilestone = .T.; lags are calendar days (negative = lead).`],
         },
       },
     },
@@ -67,13 +76,13 @@ export function showcaseIfcWorkScheduleSheet(): Command[] {
     {
       type: "create_text_note", itemId: "note-c116-ifc-work-schedule", ownerId: SHEET, at: { x: 19, y: 21 }, width: 320, textSize: 2.5,
       paragraphs: [
-        { runs: [{ text: "THE 4D SCHEDULE GOES OUT WITH THE MODEL: CONSTRUCTION STAGES AS AN IFC WORK SCHEDULE.", bold: true }] },
+        { runs: [{ text: "THE 4D SCHEDULE GOES OUT WITH THE MODEL: CONSTRUCTION STAGES AS IFC WORK SCHEDULES.", bold: true }] },
         { runs: [{ text: 'A read-only script asks for it: documents.exportModel(ctx, { format: "ifc", include4d: true }). Without include4d the file holds no 4D.' }] },
-        { runs: [{ text: `The file holds ${counted} The table is the file read back, one IfcTask per stage. ${from}` }] },
+        { runs: [{ text: `The file holds ${counted} The table is the planned schedule read back alongside its paired baseline dates, recorded Completion, and nested split segments. ${from}` }] },
         ...(undated.length > 0
-          ? [{ runs: [{ text: `Written with no task time, because they have no planned dates: ${undated.join(", ")}. The export lists them in its warnings.` }] }]
+          ? [{ runs: [{ text: `Written with no planned dates: ${undated.join(", ")}. The export lists them in its warnings.` }] }]
           : []),
-        { runs: [{ text: "Baseline dates, percent complete and split segments are not written yet." }] },
+        { runs: [{ text: "IFC import reads IfcWorkSchedule, IfcTask, IfcTaskTime (dates + Completion), IfcRelNests, IfcRelSequence and IfcRelAssignsToProcess back into construction stages." }] },
       ],
     },
     { type: "place_viewport", viewportId: "vp-c116-ifc-work-schedule", sheetId: SHEET, viewId: TABLE, center: { x: 181, y: 150 }, title: "none" },

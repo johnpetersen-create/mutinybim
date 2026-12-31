@@ -1,5 +1,7 @@
+import { deviceRating } from "./equipment-ratings";
+export { interruptingRatingA } from "./equipment-ratings";
 import { IMPEDANCE_PCT_PARAM, isLiveElement, livePartType, paramValue, serviceLinkName, type BimElement, type PartInstance } from "@permitzip/bim-kernel";
-import { linkConstruction } from "../catalog/feeder-types";
+import { electricalLinkDesign, feederTypeSchema, linkConstruction } from "../catalog/feeder-types";
 import { distributionOf } from "../connections/systems";
 import { feederOf } from "../connections/panel";
 import { z } from "zod";
@@ -234,7 +236,7 @@ export interface ModelFaultNode {
   readonly name: string;
   /** Amps available at its line terminals; null when it can't be calculated (see `reason`). */
   readonly availableA: number | null;
-  /** Interrupting or short-circuit rating, amps; null when the equipment states none. */
+  /** Device interrupting rating, amps; null when the equipment states none. */
   readonly ratingA: number | null;
   /** Rating at least the available fault current; null when either is unknown. */
   readonly passes: boolean | null;
@@ -286,12 +288,6 @@ export function faultCurrentKA(amps: number): number {
 
 const amps = (a: number) => `${Math.round(a).toLocaleString("en-US")} A`;
 
-/** The rating a panel prints (`aic`, amps; a value under 1,000 is read as kA, as schedules write "22"). */
-export function interruptingRatingA(elements: ModelElements, part: PartInstance): number | null {
-  const v = partNumber(elements, part, "aic", "sccr", "kaic", "aic_rating");
-  return v === null ? null : v < 1000 ? v * 1000 : v;
-}
-
 /** One feeder by the point-to-point method: f = √3·L·I / (C·n·E) three-phase, 2·L·I / (C·n·E) single-phase; M = 1 / (1 + f). */
 export function conductorFaultStep(startA: number, run: { readonly lengthFt: number; readonly size: ConductorSize; readonly material: "copper" | "aluminum"; readonly raceway: Raceway; readonly sets: number; readonly voltageV: number; readonly phases: 1 | 3 }): { readonly c: number; readonly f: number; readonly m: number; readonly availableA: number } | null {
   const c = cValue(run.size, run.material, run.raceway, run.phases);
@@ -316,12 +312,15 @@ function racewayOf(type: string | undefined): { readonly raceway: Raceway; reado
   return /pvc|hdpe|fiber|alum|nonmet/i.test(type) ? { raceway: "nonmagnetic", assumed: false } : /emt|imc|rmc|rgs|steel|gal/i.test(type) ? { raceway: "steel", assumed: false } : { raceway: "nonmagnetic", assumed: true };
 }
 
-/** How feeder length is obtained when `link.electrical.lengthFt` is not explicitly entered. */
+/** What a feeder step needs from its conductors. Design records are open, so it is checked before use. */
+const stepConductors = feederTypeSchema.shape.conductors.pick({ sets: true, phaseSize: true, material: true });
+
+/** How feeder length is obtained when the feeder has none entered. */
 export type FeederLengthMode = "explicit" | "shortest" | "manhattan";
 
 export interface FaultCurrentOptions {
   /**
-   * - `"explicit"` (default): use only `link.electrical.lengthFt` (absent -> 0 ft worst-case).
+   * - `"explicit"` (default): use only the entered length (absent -> 0 ft worst-case).
    * - `"shortest"`: fall back to 3D straight-line ("as the crow flies") distance between equipment — conservative for fault current.
    * - `"manhattan"`: fall back to 3D rectilinear (|Δx| + |Δy| + |Δz|) routing distance — conservative for voltage drop.
    */
@@ -380,9 +379,11 @@ function nodeAt(elements: ModelElements, partId: string, memo: Map<string, Model
   if (!isLiveElement(part) || part.kind !== "part" || !livePartType(elements, part)) return null;
   const info = distributionOf(elements, part);
   if (!info) return null;
-  const ratingA = interruptingRatingA(elements, part);
+  const { amps: ratingA, review } = deviceRating(elements, part);
   const done = (availableA: number | null, trail: readonly string[], reason: string | null, chain: readonly string[] = [], entered = false): ModelFaultNode => {
-    const node: ModelFaultNode = { elementId: partId, name: info.name, availableA, ratingA, passes: availableA === null || ratingA === null ? null : ratingA >= availableA - 0.5, entered, trail, chain, reason };
+    const passes = availableA === null || ratingA === null ? null : ratingA < availableA - 0.5 ? false : review ? null : true;
+    const node: ModelFaultNode = { elementId: partId, name: info.name, availableA, ratingA, passes, entered, trail, chain,
+      reason: reason ?? (review ? "Verify the device interrupting rating and units" : null) };
     memo.set(cacheKey, node);
     return node;
   };
@@ -417,14 +418,14 @@ function nodeAt(elements: ModelElements, partId: string, memo: Map<string, Model
   const voltageV = system.lineToLine;
   const feederName = serviceLinkName(elements, feeder);
   const construction = linkConstruction(elements, feeder);
-  const explicitLen = feeder.electrical?.lengthFt;
+  const explicitLen = electricalLinkDesign(feeder)?.lengthFt;
   const derivedLen = explicitLen === undefined && mode !== "explicit" ? estimatedFeederLengthFt(elements, feeder.source.elementId, partId, mode) : null;
   const lengthFt = explicitLen ?? derivedLen ?? undefined;
   const lengthNote = derivedLen !== null ? ` (estimated ${mode === "manhattan" ? "X+Y+Z" : "shortest 3D"})` : "";
-  const conductors = construction.conductors;
+  const conductors = stepConductors.safeParse(construction.conductors).data;
   const size = conductors ? parseConductorSize(conductors.phaseSize) : null;
   if (lengthFt === undefined || !conductors || !size) {
-    const missing = lengthFt === undefined ? "no length" : "no conductor size";
+    const missing = lengthFt === undefined ? "no length" : construction.conductors && !conductors ? "incomplete conductors" : "no conductor size";
     trail.push(`Feeder ${feederName}: ${missing}, taken as 0 ft, so ${info.name} sees all ${amps(startA)} (the most it could)`);
     chain.push(`${missing} (0 ft)`);
     return done(startA, trail, null, chain);
@@ -445,6 +446,6 @@ function nodeAt(elements: ModelElements, partId: string, memo: Map<string, Model
 export function faultCurrentSummary(node: ModelFaultNode): string {
   if (node.availableA === null) return node.reason ?? "Available fault current not known";
   const rating = node.ratingA === null ? "no interrupting rating stated" : `${faultCurrentKA(node.ratingA)} kAIC`;
-  const verdict = node.passes === null ? "" : node.passes ? ": OK" : ": rating below the available fault current";
+  const verdict = node.passes === null ? (node.reason ? ": " + node.reason : "") : node.passes ? ": OK" : ": rating below the available fault current";
   return `${amps(node.availableA)} available${node.entered ? " (entered)" : ""}, ${rating}${verdict}`;
 }

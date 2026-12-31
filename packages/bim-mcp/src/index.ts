@@ -31,6 +31,7 @@ export { printPdfsHere, type PdfPrintJob, type PdfPrinter, type PrintPdfsOptions
 export { RENDER_SERVICE_LIMITS, RENDER_SERVICE_PROTOCOL, renderServiceRenderer, type RenderServiceClientOptions } from "./render/service";
 export { SCRIPT_MACHINE_LIMITS, SCRIPT_MACHINE_PROTOCOL, scriptMachineRunner, type ScriptMachineBox, type ScriptMachineClientOptions, type ScriptMachineRunner } from "./machine/scripts";
 export {
+  exportFileDigest,
   exportScriptRequests,
   type ExportArtifactToPersist,
   type ExportScriptRequestsOptions,

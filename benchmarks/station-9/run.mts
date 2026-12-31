@@ -24,11 +24,8 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
-import { SITE_LOCATION_FEATURE, type ModelState } from "@permitzip/bim-kernel";
-import { PackSet, bindModelPacks } from "@permitzip/bim-pack";
-import { MECHANICAL_PACK } from "@permitzip/bim-pack-mechanical";
-import { building, defineScript, mechanical, runScript, sliceModel } from "@permitzip/bim-script";
-import { splitOpeningProblem, type OpeningFragment } from "./opening-fragments.mjs";
+import type { ModelState } from "@permitzip/bim-kernel";
+import { splitOpeningProblem, type OpeningFragment } from "./opening-fragments.mts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 type Outcome = "PASS" | "FAIL" | "XFAIL" | "XPASS" | "SKIP" | "TODO";
@@ -146,6 +143,17 @@ const ervParts = (["ERV-1", "ERV-2"] as const).map((mark) => ({
 }));
 
 async function runEngine() {
+  const [
+    { SITE_LOCATION_FEATURE },
+    { PackSet, bindModelPacks },
+    { MECHANICAL_PACK },
+    { building, defineScript, mechanical, runScript, sliceModel },
+  ] = await Promise.all([
+    import("@permitzip/bim-kernel"),
+    import("@permitzip/bim-pack"),
+    import("@permitzip/bim-pack-mechanical"),
+    import("@permitzip/bim-script"),
+  ]);
   const packs = PackSet.create([MECHANICAL_PACK]);
   bindModelPacks(model.modelId, packs);
   // Results leave the script through this closure: ctx.report drops large values.

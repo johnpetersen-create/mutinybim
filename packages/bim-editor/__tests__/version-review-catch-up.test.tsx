@@ -37,14 +37,15 @@ function fixture(preferences = memoryPreferences(), progress: 'tab' | 'browser' 
   }))
   const channel = { request, branchesAvailable: () => true, branch: () => null }
   const scene = ({ user = 'reviewer-a', colorScheme = 'light', histories = liveVersions, currentModel = modelId,
-    project = projectId, stale = false, authenticated = true, accountMain }: {
+    project = projectId, stale = false, authenticated = true, accountMain, accountAll = false }: {
       user?: string; colorScheme?: 'light' | 'dark'; histories?: readonly SavedVersion[]; currentModel?: string; project?: string; stale?: boolean; authenticated?: boolean
-      accountMain?: string
+      accountMain?: string; accountAll?: boolean
     } = {}) => (
     <EditorHostProvider host={{
       ...host, preferences, identity: { userId: user, displayName: 'Reviewer' },
-      capabilities: { ...host.capabilities, ...(authenticated ? accountMain
-        ? { reviewerProgress: 'account' as const, accountReviewModelId: accountMain } : { reviewerProgress: progress } : {}) },
+      capabilities: { ...host.capabilities, ...(authenticated ? accountAll
+        ? { reviewerProgress: 'account' as const } : accountMain
+          ? { reviewerProgress: 'account' as const, accountReviewModelId: accountMain } : { reviewerProgress: progress } : {}) },
     }}>
       <MutinyThemeProvider colorScheme={colorScheme}><SharedOverlays>
         <VersionsDialog
@@ -263,15 +264,125 @@ test('a browser that refuses storage does not present an unset marker or a save 
   expect(screen.queryByRole('button', { name: /Mark revision/ })).toBeNull()
 })
 
-test('the browser adapter keeps the private marker for a named copy in the tab only', async () => {
+test('the browser adapter keeps independent private markers for Main, branches, and named copies across reload', async () => {
   const storage = window.localStorage
   storage.clear()
-  const branch = modelId + '~review'
-  const local = fixture(browserReviewPreferences(memoryPreferences(), () => storage), 'browser')
-  local.update(saved(10, branch))
-  render(local.scene({ currentModel: branch }))
-  expect(screen.getByText(/lost on reload/)).toBeVisible()
-  fireEvent.click(screen.getByRole('button', { name: /Mark revision 10/ }))
-  await screen.findByText(/Reviewed up to revision 10/)
-  expect(storage.length).toBe(0)
+  const branchA = modelId + '~branch-a'
+  const namedCopy = modelId + '~private-study'
+  const first = fixture(browserReviewPreferences(memoryPreferences(), () => storage), 'browser')
+  const { rerender, unmount } = render(first.scene())
+  const panel = () => within(screen.getByRole('region', { name: 'Your version catch-up' }))
+  expect(panel().getByText(/stays in this browser/)).toBeVisible()
+  fireEvent.click(panel().getByRole('button', { name: 'Mark revision 10 reviewed up to here' }))
+  await panel().findByText('Reviewed up to revision 10 · Checkpoint 10')
+
+  first.update(saved(5, branchA), saved(7, branchA))
+  rerender(first.scene({ currentModel: branchA }))
+  expect(panel().getByText(/stays in this browser/)).toBeVisible()
+  expect(panel().getByRole('status')).toHaveTextContent("You haven't marked a version reviewed yet.")
+  const branchOlderRow = screen.getByText('Checkpoint 5').closest('[data-slot="item"]') as HTMLElement
+  fireEvent.click(within(branchOlderRow).getByRole('button', { name: 'Mark reviewed up to here' }))
+  await panel().findByText('Reviewed up to revision 5 · Checkpoint 5')
+  expect(panel().getByRole('status')).toHaveTextContent('1 newer version since you last reviewed.')
+
+  first.update(saved(3, namedCopy))
+  rerender(first.scene({ currentModel: namedCopy }))
+  expect(panel().getByText(/stays in this browser/)).toBeVisible()
+  expect(panel().getByRole('status')).toHaveTextContent("You haven't marked a version reviewed yet.")
+  fireEvent.click(panel().getByRole('button', { name: 'Mark revision 3 reviewed up to here' }))
+  await panel().findByText('Reviewed up to revision 3 · Checkpoint 3')
+  expect(storage.length).toBe(3)
+  unmount()
+
+  // After reload, each line remembers its own marker independently and another person sees none.
+  const reloaded = fixture(browserReviewPreferences(memoryPreferences(), () => storage), 'browser')
+  reloaded.update(saved(5, branchA), saved(7, branchA), saved(9, branchA))
+  const view = render(reloaded.scene({ currentModel: branchA, histories: [saved(5, branchA), saved(7, branchA), saved(9, branchA)] }))
+  expect(panel().getByRole('status')).toHaveTextContent('Reviewed up to revision 5 · Checkpoint 5')
+  expect(panel().getByRole('status')).toHaveTextContent('2 newer versions since you last reviewed.')
+  reloaded.update(saved(10))
+  view.rerender(reloaded.scene({ currentModel: modelId, histories: [saved(10)] }))
+  expect(panel().getByRole('status')).toHaveTextContent('Reviewed up to revision 10 · Checkpoint 10')
+  reloaded.update(saved(3, namedCopy))
+  view.rerender(reloaded.scene({ currentModel: namedCopy, histories: [saved(3, namedCopy)] }))
+  expect(panel().getByRole('status')).toHaveTextContent('Reviewed up to revision 3 · Checkpoint 3')
+  view.rerender(reloaded.scene({ user: 'reviewer-b', currentModel: branchA, histories: [saved(5, branchA), saved(7, branchA)] }))
+  expect(panel().getByRole('status')).toHaveTextContent("You haven't marked a version reviewed yet.")
+  storage.clear()
+})
+
+test.each(['light', 'dark'] as const)('any saved version row (older, middle, newest) can be marked and moved backward or forward in %s mode', async (colorScheme) => {
+  const { scene, update } = fixture()
+  update(saved(10), saved(12), saved(14))
+  render(scene({ colorScheme }))
+  const panel = () => within(screen.getByRole('region', { name: 'Your version catch-up' }))
+  const rowOf = (name: string) => screen.getByText(name).closest('[data-slot="item"]') as HTMLElement
+
+  // "Now" and "Issued set" rows never show per-row review marker controls.
+  expect(within(rowOf('Now')).queryByRole('button', { name: 'Mark reviewed up to here' })).toBeNull()
+  expect(within(rowOf('Issued drawing')).queryByRole('button', { name: 'Mark reviewed up to here' })).toBeNull()
+
+  // Mark the oldest saved row (Checkpoint 10) directly.
+  fireEvent.click(within(rowOf('Checkpoint 10')).getByRole('button', { name: 'Mark reviewed up to here' }))
+  await panel().findByText('Reviewed up to revision 10 · Checkpoint 10')
+  expect(panel().getByRole('status')).toHaveTextContent('2 newer versions since you last reviewed.')
+  expect(within(rowOf('Checkpoint 10')).getByText('Reviewed up to here')).toBeVisible()
+  expect(rowOf('Checkpoint 10').dataset.reviewMarked).toBe('true')
+  expect(within(rowOf('Checkpoint 10')).queryByRole('button', { name: 'Mark reviewed up to here' })).toBeNull()
+  expect(within(rowOf('Checkpoint 12')).getByRole('button', { name: 'Mark reviewed up to here' })).toBeVisible()
+  expect(within(rowOf('Checkpoint 14')).getByRole('button', { name: 'Mark reviewed up to here' })).toBeVisible()
+
+  // Jumping navigates to the earliest newer version (Checkpoint 12).
+  fireEvent.click(panel().getByRole('button', { name: 'Jump to earliest newer version' }))
+  expect(document.activeElement).toHaveTextContent('Checkpoint 12')
+
+  // Move forward to the middle row (Checkpoint 12).
+  fireEvent.click(within(rowOf('Checkpoint 12')).getByRole('button', { name: 'Mark reviewed up to here' }))
+  await panel().findByText('Reviewed up to revision 12 · Checkpoint 12')
+  expect(panel().getByRole('status')).toHaveTextContent('1 newer version since you last reviewed.')
+  expect(within(rowOf('Checkpoint 12')).getByText('Reviewed up to here')).toBeVisible()
+  expect(within(rowOf('Checkpoint 10')).queryByText('Reviewed up to here')).toBeNull()
+  fireEvent.click(panel().getByRole('button', { name: 'Jump to earliest newer version' }))
+  expect(document.activeElement).toHaveTextContent('Checkpoint 14')
+
+  // Move forward to the newest row (Checkpoint 14).
+  fireEvent.click(within(rowOf('Checkpoint 14')).getByRole('button', { name: 'Mark reviewed up to here' }))
+  await panel().findByText('Reviewed up to revision 14 · Checkpoint 14')
+  expect(panel().getByRole('status')).toHaveTextContent('No newer versions since you last reviewed.')
+  expect(panel().queryByRole('button', { name: 'Jump to earliest newer version' })).toBeNull()
+
+  // Move backward to the oldest row (Checkpoint 10) again.
+  fireEvent.click(within(rowOf('Checkpoint 10')).getByRole('button', { name: 'Mark reviewed up to here' }))
+  await panel().findByText('Reviewed up to revision 10 · Checkpoint 10')
+  expect(panel().getByRole('status')).toHaveTextContent('2 newer versions since you last reviewed.')
+  expect(panel().getByRole('button', { name: 'Jump to earliest newer version' })).toBeVisible()
+})
+
+test('account scope covers Main, branches, and named copies independently when accountReviewModelId is omitted', async () => {
+  const { scene, update } = fixture()
+  const branchA = modelId + '~branch-a'
+  const copyB = modelId + '~copy-b'
+  const { rerender } = render(scene({ accountAll: true }))
+  const panel = () => within(screen.getByRole('region', { name: 'Your version catch-up' }))
+  expect(panel().getByText(/Only your account sees this marker/)).toBeVisible()
+  fireEvent.click(panel().getByRole('button', { name: 'Mark revision 10 reviewed up to here' }))
+  await panel().findByText('Reviewed up to revision 10 · Checkpoint 10')
+
+  update(saved(4, branchA), saved(6, branchA))
+  rerender(scene({ accountAll: true, currentModel: branchA }))
+  expect(panel().getByText(/Only your account sees this marker/)).toBeVisible()
+  expect(panel().getByRole('status')).toHaveTextContent("You haven't marked a version reviewed yet.")
+  const older = screen.getByText('Checkpoint 4').closest('[data-slot="item"]') as HTMLElement
+  fireEvent.click(within(older).getByRole('button', { name: 'Mark reviewed up to here' }))
+  await panel().findByText('Reviewed up to revision 4 · Checkpoint 4')
+  expect(panel().getByRole('status')).toHaveTextContent('1 newer version since you last reviewed.')
+
+  update(saved(8, copyB))
+  rerender(scene({ accountAll: true, currentModel: copyB }))
+  expect(panel().getByText(/Only your account sees this marker/)).toBeVisible()
+  expect(panel().getByRole('status')).toHaveTextContent("You haven't marked a version reviewed yet.")
+
+  update(saved(10))
+  rerender(scene({ accountAll: true, currentModel: modelId }))
+  expect(panel().getByRole('status')).toHaveTextContent('Reviewed up to revision 10 · Checkpoint 10')
 })

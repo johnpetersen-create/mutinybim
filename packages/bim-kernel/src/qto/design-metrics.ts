@@ -1,4 +1,5 @@
 import { sha384Digest, utf8Bytes } from "@permitzip/bim-authorship";
+import { ANALYSIS_RESULT_KIND, analysisResultStatus, analysisResultWords, readAnalysisResult, type AnalysisResultElement } from "../analysis/result-record";
 import { canonicalJson } from "../canonical";
 import { addMoney, convert, isCurrencyCode, measure, multiplyMoney, unitAllowed, zeroMoney, type Measure, type MoneyAmount, type UnitCode } from "@permitzip/bim-units";
 import type { PricedTakeoff } from "../cost/price";
@@ -6,11 +7,12 @@ import { IFC_IMPORT_KIND } from "../import/import-record";
 import { organizationOf } from "../organization/model";
 import { activePackSet, withDefaultModelStatePacks } from "../packs/scope";
 import { packSetReadsRecorded, type PackSet } from "../packs/set";
-import { registerRevisionCarry } from "../revision-carry";
+import { carryRevision, registerRevisionCarry } from "../revision-carry";
 import { storedField } from "../stored-record";
-import { elementsOfKind, elementValues } from "../store";
+import { draftElements, elementsOfKind, elementValues, freezeElements, isLiveElement, recordsOfKinds } from "../store";
 import { elementLevel } from "../surfaces/faces";
-import type { BimElement, ModelState } from "../types";
+import type { BimElement, ModelState, Revision } from "../types";
+import { designMetricsCarbonChange, type DesignMetricsCarbon } from "./carbon";
 import { measureElement, measureRuleFor } from "./measure";
 import { elementsToRemeasure, warmReaders } from "./readers";
 
@@ -408,6 +410,152 @@ export function designMetrics(model: Pick<ModelState, "modelId" | "revision" | "
   return withDefaultModelStatePacks(model, () => ({ basis: { modelId: model.modelId, revision: model.revision }, ...designMetricsOf(model.elements, options) }));
 }
 
+/**
+ * Reconstruct a saved revision's model state and design metrics from the
+ * current model plus only the ids that changed between `history.revision` and
+ * `model.revision` (from `changed_between` + `state_at`). Uses structural
+ * sharing (`draftElements` + `carryRevision`) so it stays O(|changedIds|)
+ * without scanning the whole model.
+ */
+export interface DesignMetricsHistoryInput {
+  readonly revision: number;
+  readonly changedIds: readonly string[];
+  /** Each changed id's record at `revision`, or `null` if it did not exist then. */
+  readonly before: Readonly<Record<string, BimElement | null>>;
+}
+
+export function designMetricsAtHistory(
+  model: ModelState,
+  history: DesignMetricsHistoryInput,
+  options: DesignMetricsOptions = {},
+): { readonly model: ModelState; readonly metrics: DesignMetrics } {
+  if (!Number.isSafeInteger(history.revision) || history.revision < 0) {
+    throw new Error(`design metrics history: revision ${String(history.revision)} is not a valid revision.`);
+  }
+  if (history.revision > model.revision) {
+    throw new Error(`design metrics history: revision ${history.revision} is newer than this model (r${model.revision}).`);
+  }
+  if (history.changedIds.length === 0) {
+    const same: ModelState = { ...model, revision: history.revision as Revision };
+    return { model: same, metrics: designMetrics(same, options) };
+  }
+  // Ensure the current model's incremental indexes are warm so carrying backwards is O(|changedIds|).
+  designMetrics(model, options);
+  const draft = draftElements(model.elements);
+  for (const id of history.changedIds) {
+    if (!Object.hasOwn(history.before, id)) {
+      throw new Error(`design metrics history: missing saved record for ${id} at r${history.revision}.`);
+    }
+    const prev = history.before[id];
+    if (prev === null || prev === undefined) delete draft[id];
+    else draft[id] = prev;
+  }
+  const savedElements = freezeElements(draft);
+  carryRevision(model.elements, savedElements, history.changedIds);
+  const savedModel: ModelState = { ...model, revision: history.revision as Revision, elements: savedElements };
+  return { model: savedModel, metrics: designMetrics(savedModel, options) };
+}
+
+/* ----------------------------------------------------------------- energy */
+
+export interface DesignMetricsEnergyValue {
+  readonly value: number;
+  readonly unit: string;
+}
+
+export type DesignMetricsEnergy =
+  | { readonly state: "none"; readonly message: string }
+  | {
+      readonly state: "recorded";
+      /** `"current"` when every watched input still matches the run's fingerprint; `"stale"` after any watched input changes. */
+      readonly freshness: "current" | "stale";
+      readonly recordId: string;
+      readonly subjectId: string;
+      readonly analysis: string;
+      readonly engine: string;
+      readonly engineVersion: string;
+      readonly ranAt: string;
+      readonly sourceWords: string;
+      readonly siteEui: DesignMetricsEnergyValue | null;
+      readonly annualEnergy: DesignMetricsEnergyValue | null;
+      readonly message: string;
+    };
+
+const EUI_QUANTITIES = new Set<string>(["site_eui", "eui"]);
+const ANNUAL_ENERGY_QUANTITIES = new Set<string>(["annual_energy", "total_site_energy", "site_energy"]);
+
+function pickEnergyValue(result: AnalysisResultElement, quantities: ReadonlySet<string>): DesignMetricsEnergyValue | null {
+  for (const v of result.values) {
+    if (quantities.has(v.quantity) && v.value !== null && Number.isFinite(v.value)) {
+      return { value: v.value, unit: v.unit };
+    }
+  }
+  return null;
+}
+
+function isEnergyResult(result: AnalysisResultElement): boolean {
+  if (pickEnergyValue(result, EUI_QUANTITIES) !== null || pickEnergyValue(result, ANNUAL_ENERGY_QUANTITIES) !== null) return true;
+  return result.analysis === "energy.annual" || result.analysis.startsWith("energy.");
+}
+
+/**
+ * Latest recorded energy simulation result on the model, with explicit
+ * freshness checked against the model's current watched inputs via
+ * `analysisResultStatus`. Reads only `analysis_result` records (indexed) and
+ * never invokes a solver synchronously.
+ */
+export function designMetricsEnergy(model: Pick<ModelState, "elements">): DesignMetricsEnergy {
+  const candidates: AnalysisResultElement[] = [];
+  for (const el of recordsOfKinds(model.elements, [ANALYSIS_RESULT_KIND])) {
+    if (!isLiveElement(el)) continue;
+    const parsed = readAnalysisResult(el);
+    if (parsed && isEnergyResult(parsed)) candidates.push(parsed);
+  }
+  if (candidates.length === 0) {
+    return {
+      state: "none",
+      message: "No recorded energy run on this model. Energy simulations run off the edit path; save an energy run to track site EUI here.",
+    };
+  }
+  // Prefer results that report site EUI, then newest `ranAt`, then stable record id.
+  candidates.sort((a, b) => {
+    const aHas = pickEnergyValue(a, EUI_QUANTITIES) !== null ? 1 : 0;
+    const bHas = pickEnergyValue(b, EUI_QUANTITIES) !== null ? 1 : 0;
+    if (aHas !== bHas) return bHas - aHas;
+    if (a.ranAt !== b.ranAt) return a.ranAt < b.ranAt ? 1 : -1;
+    return cmp(a.id, b.id);
+  });
+  const latest = candidates[0];
+  if (!latest) {
+    return {
+      state: "none",
+      message: "No recorded energy run on this model. Energy simulations run off the edit path; save an energy run to track site EUI here.",
+    };
+  }
+  const status = analysisResultStatus(model, latest);
+  const freshness = status === "current" ? "current" : "stale";
+  const siteEui = pickEnergyValue(latest, EUI_QUANTITIES);
+  const annualEnergy = pickEnergyValue(latest, ANNUAL_ENERGY_QUANTITIES);
+  const sourceWords = analysisResultWords(latest);
+  return {
+    state: "recorded",
+    freshness,
+    recordId: latest.id,
+    subjectId: latest.subjectId,
+    analysis: latest.analysis,
+    engine: latest.engine,
+    engineVersion: latest.engineVersion,
+    ranAt: latest.ranAt,
+    sourceWords,
+    siteEui,
+    annualEnergy,
+    message:
+      freshness === "current"
+        ? `Matches current watched model inputs (${sourceWords}).`
+        : `Stale: watched envelope, space, or building inputs changed since this run (${sourceWords}). Re-run simulation to refresh.`,
+  };
+}
+
 /* ------------------------------------------------------------------- cost */
 
 /** A cost per area for each use: the same shape as a pro forma's `uses[use].hardCost`. */
@@ -535,16 +683,17 @@ export interface DesignMetricsChange {
   readonly grossArea: { readonly total: Measure; readonly byUse: readonly { readonly use: string; readonly area: Measure }[]; readonly byLevel: readonly { readonly levelId: string | null; readonly area: Measure }[] } | { readonly withheld: string };
   readonly counts: { readonly total: number; readonly byKind: Readonly<Record<string, number>> } | { readonly withheld: string };
   readonly cost: { readonly amount: MoneyAmount } | { readonly withheld: string };
+  readonly carbon: { readonly kgCo2e: number } | { readonly withheld: string };
 }
 
 /**
  * What changed from `before` to `after`, after checking they measure the same
- * thing: the same model, the same use key and (for cost) the same basis.
- * Anything not like for like is withheld with the reason, never subtracted.
+ * thing: the same model, the same use key and (for cost / carbon) the same
+ * basis. Anything not like for like is withheld with the reason, never subtracted.
  */
 export function designMetricsChange(
-  before: DesignMetrics & { readonly cost?: DesignMetricsCost },
-  after: DesignMetrics & { readonly cost?: DesignMetricsCost },
+  before: DesignMetrics & { readonly cost?: DesignMetricsCost; readonly carbon?: DesignMetricsCarbon },
+  after: DesignMetrics & { readonly cost?: DesignMetricsCost; readonly carbon?: DesignMetricsCarbon },
 ): DesignMetricsChange {
   const sameModel = before.basis.modelId === after.basis.modelId;
   const notModel = `These are two models (${before.basis.modelId} and ${after.basis.modelId}), not two states of one.`;
@@ -585,5 +734,6 @@ export function designMetricsChange(
   else if (b.coverage !== a.coverage || JSON.stringify(b.unpriced.map((u) => u.identity ?? u.what).sort(cmp)) !== JSON.stringify(a.unpriced.map((u) => u.identity ?? u.what).sort(cmp))) {
     cost = { withheld: "What has no price differs between the two, so the totals don't cover the same work." };
   } else cost = { amount: { minor: a.total.minor - b.total.minor, currency: a.currency } };
-  return { from: before.basis, to: after.basis, grossArea, counts, cost };
+  const carbon = designMetricsCarbonChange(before.carbon, after.carbon, sameModel, notModel);
+  return { from: before.basis, to: after.basis, grossArea, counts, cost, carbon };
 }

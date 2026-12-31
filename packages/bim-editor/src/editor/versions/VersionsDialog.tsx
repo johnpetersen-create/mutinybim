@@ -10,7 +10,7 @@ import { useChangeKindSlot } from './ChangeKind'
 import type { VersionsState } from './useVersions'
 import { VersionsList } from './VersionsList'
 import { SavedRevisionPlayback, type SavedRevisionPlaybackProps } from './SavedRevisionPlayback'
-import { ReviewCatchUp, type ReviewCatchUpProps } from './ReviewCatchUp'
+import { ReviewProgressProvider, type ReviewCatchUpProps } from './ReviewCatchUp'
 
 export interface VersionsDialogProps {
   readonly onOpenChange: (open: boolean) => void
@@ -49,10 +49,32 @@ export function VersionsDialog({ onOpenChange, projectId, modelId, state, onRetr
         {playback && modelId && entries ? (
           <SavedRevisionPlayback key={JSON.stringify([modelId, playback.wallId, playback.connected, playback.historySupported])} modelId={modelId} channel={channel} entries={entries} {...playback} />
         ) : null}
-        {state.status === 'ready' && modelId && reviewChannelIsCurrent ? (
-          <ReviewCatchUp projectId={projectId} modelId={modelId} entries={state.entries} channel={channel} savedListStale={state.savedListStale === true} isCurrent={reviewChannelIsCurrent} refresh={onRetry} jumpTo={jumpTo} />
-        ) : null}
-        <VersionsList state={state} onRetry={onRetry} cantEditReason={cantEditReason} onSaveVersion={onSaveVersion} onNewBranchFrom={onNewBranchFrom} renderExtra={changeKind} {...(reviewChannelIsCurrent ? { rowId } : {})} />
+        <ReviewProgressProvider
+          projectId={projectId}
+          modelId={modelId}
+          entries={entries}
+          channel={channel}
+          savedListStale={state.status === 'ready' && state.savedListStale === true}
+          isCurrent={reviewChannelIsCurrent}
+          refresh={onRetry}
+          jumpTo={jumpTo}
+        >
+          {({ card, rowReview }) => (
+            <>
+              {card}
+              <VersionsList
+                state={state}
+                onRetry={onRetry}
+                cantEditReason={cantEditReason}
+                onSaveVersion={onSaveVersion}
+                onNewBranchFrom={onNewBranchFrom}
+                renderExtra={changeKind}
+                {...(rowReview ? { rowReview } : {})}
+                {...(reviewChannelIsCurrent ? { rowId } : {})}
+              />
+            </>
+          )}
+        </ReviewProgressProvider>
       </DialogContent>
     </Dialog>
   )

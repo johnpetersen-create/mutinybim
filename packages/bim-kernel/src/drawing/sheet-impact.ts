@@ -27,7 +27,7 @@ import { compareSheetReportOrder } from "./set-order";
 import { detailItemBounds } from "../annotation/detailing";
 import { markupBounds } from "../annotation/markups";
 import { pieceCharX, pieceCharacters, wordsOfPiece, type GlyphPiece, type LaidOutLine, type UnderlineBar } from "../annotation/text-layout";
-import { textBlockFor, type TextBlock } from "../annotation/text-note";
+import { noteAlignColumnFor, noteAlignGroupColumns, textBlockFor, type TextBlock } from "../annotation/text-note";
 import { evaluateChart } from "../charts/evaluate";
 import { chartReadsChange, chartViewPrimitives } from "../charts/view";
 import { documentIndex } from "../commands/views";
@@ -793,9 +793,9 @@ function unionBoxes(boxes: readonly SheetPaperRect[]): SheetPaperRect | null {
   };
 }
 
-function drawnItemBox(item: DrawingItem, toPaper: (p: Vec2) => Vec2, units: UnitSystem): SheetPaperRect | null {
+function drawnItemBox(item: DrawingItem, toPaper: (p: Vec2) => Vec2, units: UnitSystem, alignColumnMm?: number): SheetPaperRect | null {
   if (item.shape === "text") {
-    const tb = textBlockFor(item, toPaper, units);
+    const tb = textBlockFor(item, toPaper, units, false, alignColumnMm);
     if (tb) {
       return {
         min: tb.origin,
@@ -1015,9 +1015,12 @@ function projectElementOntoViewport(
 
   // 1. View-owned drafting / detail / plan-note / tag / dimension items (works on ALL view types incl. detail & drafting views)
   const index = documentIndex(model);
-  const drawn = (index.itemsByOwner.get(view.id) ?? []).find((i) => i.id === elementId);
+  const viewItems = index.itemsByOwner.get(view.id) ?? [];
+  const drawn = viewItems.find((i) => i.id === elementId);
   if (drawn && !drawn.deleted && drawn.points.length > 0) {
-    const box = drawnItemBox(drawn, (p) => modelToPaper(frame, p), unitSystemOf(model));
+    const units = unitSystemOf(model);
+    const alignColumns = drawn.shape === "text" && drawn.alignGroup ? noteAlignGroupColumns(viewItems, view.id, units) : undefined;
+    const box = drawnItemBox(drawn, (p) => modelToPaper(frame, p), units, noteAlignColumnFor(drawn, alignColumns));
     if (box) return { min: { x: box.min.x - 2, y: box.min.y - 2 }, max: { x: box.max.x + 2, y: box.max.y + 2 } };
   }
 
@@ -1252,7 +1255,10 @@ export function findImpactedSheets(
     // 2. Sheet-owned drawing items (notes, specs, markups, details, dimensions, tags, dynamic legend/keynote blocks)
     const checkedBlocks = new Set<string>();
     for (const idx of [beforeIdx, afterIdx]) {
-      const ownItems = [...(idx.itemsByOwner.get(sheetId) ?? []), ...(idx.markupsBySheet.get(sheetId) ?? [])];
+      const sheetItems = idx.itemsByOwner.get(sheetId) ?? [];
+      const units = unitSystemOf(idx === beforeIdx ? beforeModel : afterModel);
+      const alignColumns = noteAlignGroupColumns(sheetItems, sheetId, units);
+      const ownItems = [...sheetItems, ...(idx.markupsBySheet.get(sheetId) ?? [])];
       for (const item of ownItems) {
         if (item.shape === "figure" && item.figure?.kind === "chart") figureSheetIds.add(sheetId);
         if (changedSet.has(item.id)) {
@@ -1260,7 +1266,7 @@ export function findImpactedSheets(
           if (info) {
             recordHit(item.id);
             addReason(item.note ? `Sheet note ${info.status}` : `Sheet item "${info.label}" ${info.status}`);
-            const box = item.markup ? markupBounds(item) : drawnItemBox(item, (p) => p, unitSystemOf(idx === beforeIdx ? beforeModel : afterModel));
+            const box = item.markup ? markupBounds(item) : drawnItemBox(item, (p) => p, units, noteAlignColumnFor(item, alignColumns));
             if (box) {
               const paddedMin = { x: box.min.x - 3, y: box.min.y - 3 };
               const paddedMax = { x: box.max.x + 3, y: box.max.y + 3 };

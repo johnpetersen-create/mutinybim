@@ -19,7 +19,7 @@ import {
   type SpaceAnalyticalBoundaries,
   type Vec2,
 } from "@permitzip/bim-kernel";
-import { DEFAULT_DESIGN_CONDITIONS, DEFAULT_DOOR_U_SI, compileModelToEpJson, resolveSpaceInternalLoads } from "../epjson/compiler";
+import { DEFAULT_DESIGN_CONDITIONS, DEFAULT_DOOR_U_SI, DEFAULT_SITE_COORDINATES, compileModelToEpJson, resolveSpaceInternalLoads } from "../epjson/compiler";
 import { glazedWallFenestration, storefrontFenestration, usableShgc } from "../epjson/glazed-wall";
 import { plenumGeometry } from "../epjson/return-plenum";
 import { personSensibleW } from "../gain-inputs";
@@ -643,7 +643,7 @@ export interface EvaluatedAnalyticalDesignDay {
 export function evaluateAnalyticalDesignDaySpaces(options: EvaluateAnalyticalDesignDayOptions): EvaluatedAnalyticalDesignDay {
   const site = siteOf(options.model);
   const barometricPa = siteBarometricPressurePa(site);
-  const latDeg = site.location?.latitudeDeg ?? 39.7392;
+  const latDeg = site.location?.latitudeDeg ?? DEFAULT_SITE_COORDINATES.latitudeDeg;
   const indoorCoolC = options.indoorCoolingTempC ?? 23.9;
   const indoorHeatC = options.indoorHeatingTempC ?? 21.1;
   const indoorRh = options.indoorRelativeHumidity ?? 0.5;

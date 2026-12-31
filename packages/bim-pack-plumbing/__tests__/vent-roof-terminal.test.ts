@@ -164,8 +164,12 @@ describe("vent-roof-review: a vent pipe that ends open", () => {
     expect(lint(openVent(9 * FT - 100).head)).toEqual([]);
   });
 
-  it("with no roof modeled over it: nothing to compare, so no finding", () => {
-    expect(lint(openVent(null).head)).toEqual([]);
+  it("with no roof modeled over it and no level above it: nothing to compare, so no finding", () => {
+    // 12 ft up, above Level 2. The same vent at 9 ft ends below Level 2, which is reported (venting-dead-ends.test.ts).
+    const b = new VentBuilding();
+    trunk(b);
+    lavWithVent(b, "lav-1", 5 * FT, "open", 12);
+    expect(lint(b.head)).toEqual([]);
   });
 
   it("capped for later: no finding", () => {

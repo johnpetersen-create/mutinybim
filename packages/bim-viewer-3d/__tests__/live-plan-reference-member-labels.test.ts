@@ -38,6 +38,9 @@ describe("live plan: another discipline's member labels", () => {
     // A structural plan states the beam in its own key, worded as the printed sheet words it.
     expect(texts({ discipline: "structure" })).toEqual(["W14X22"]);
     expect(texts({ discipline: "mechanical", showReferenceDisciplines: ["structure"] })).toEqual(["W14X22"]);
+    expect(texts({ discipline: "mechanical", showReferenceDisciplines: ["all"] })).toEqual([]);
+    expect(texts({ discipline: "mechanical", showReferenceDisciplines: ["all"], referenceLabels: ["structure"] })).toEqual(["W14X22"]);
+    expect(texts({ discipline: "mechanical", showReferenceDisciplines: ["structure"], referenceLabels: [] })).toEqual([]);
     expect(texts({})).toEqual(["W14X22"]);
   });
 });

@@ -1,6 +1,6 @@
 import { linkedSnapNear } from './linked-reference/linked-reference-store'
 import { DEFAULT_CUT_HEIGHT_MM, extractLinkedWalls, linkedWallAtCut, resolveMovedWallFacePart, resolveReferenceDisplay, snapToLinkedWallFace,
-  type LinkedWallSegment, type ReferenceItem, type SheetReference, MODEL_FRAME, describedRecordWords, elementKindTable, elementsOfKind, fromWorkFrame, isWallFaceMountable, mountingPlaneUnder, snapsToWall, wallFaceSearch, paperToModelPoint, toWorkFrame, viewModelLevel, type BimElement, type Command, type Level, type ModelState, type PartCategory, type PartHost, type PartInstance, type PartTypeDefinition, type ReferenceSnapCandidates, type Vec2, type ViewOnPaper, type WorkFrame, lengthText, type UnitSystem } from '@permitzip/bim-kernel'
+  type LinkedWallSegment, type ReferenceItem, type SheetReference, MODEL_FRAME, describedRecordWords, elementKindTable, elementsOfKind, fromWorkFrame, isWallEndSide, isWallFaceMountable, mountingPlaneUnder, snapsToWall, wallFaceSearch, paperToModelPoint, toWorkFrame, viewModelLevel, type BimElement, type Command, type Level, type ModelState, type PartCategory, type PartHost, type PartInstance, type PartTypeDefinition, type ReferenceSnapCandidates, type Vec2, type ViewOnPaper, type WorkFrame, lengthText, type UnitSystem } from '@permitzip/bim-kernel'
 import { DEFAULT_SNAP_GRID_MM, snapGridLabel, snapToIncrement } from './snap-grid'
 
 /**
@@ -163,7 +163,7 @@ export function dragWallFace(model: ModelState, ids: readonly string[], delta: V
     if (part.host?.kind !== 'wall_face' && part.host?.kind !== 'linked_wall_face') return null
     const { host, position, rotationDeg, refusal } = resolveMovedWallFacePart(model, part, at, { wallFaceAllowed: false, maxDistanceMm: WALL_FACE_SNAP_MM })
     if (refusal || (host?.kind !== 'wall_face' && host?.kind !== 'linked_wall_face')) return null
-    return { host, position, rotationDeg, label: host.kind === 'wall_face' ? 'wall face' : 'linked IFC wall face' }
+    return { host, position, rotationDeg, label: host.kind === 'wall_face' ? (isWallEndSide(host.side) ? 'wall end' : 'wall face') : 'linked IFC wall face' }
   }
   const linked = linkedSnapNear(model, part.levelId, at, WALL_FACE_SNAP_MM, view && wallCutHeight(view))
   const hit = nearestPlacementFace(model, part.levelId, at, linked, view, backgrounds, part.offsetMm)
@@ -198,7 +198,7 @@ export function placementFaceAt(model: ModelState, levelId: string, raw: Vec2, l
     return { position: hit.pointOnFace, rotationDeg: hit.rotationDeg, host: hit.host, label: 'linked IFC wall face' }
   }
   if (!native) return blocked ? 'There is a wall opening at this height. Choose a solid face or hold Shift for free placement.' : null
-  return { position: native.position, rotationDeg: native.rotationDeg, label: 'wall face',
+  return { position: native.position, rotationDeg: native.rotationDeg, label: isWallEndSide(native.side) ? 'wall end' : 'wall face',
     host: { kind: 'wall_face' as const, elementId: native.wallId, stationMm: native.stationMm, side: native.side } }
 }
 

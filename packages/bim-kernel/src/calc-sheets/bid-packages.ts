@@ -31,8 +31,8 @@ export const BID_PACKAGES_MAX = 40;
 /** How many element marks a row prints before "and N more". */
 const MARKS_SHOWN = 6;
 
-const FIELDS = ["id", "label", "system", "codes", "exclude", "include"] as const;
-const OPTION_RE = /^package\.(\d+)\.(id|label|system|codes|exclude|include)$/;
+const FIELDS = ["id", "label", "system", "codes", "exclude", "include", "splitRole", "allowSharedWith"] as const;
+const OPTION_RE = /^package\.(\d+)\.(id|label|system|codes|exclude|include|splitRole|allowSharedWith)$/;
 
 /** What a bid package block splits. */
 export interface BidPackagesInput {
@@ -60,12 +60,15 @@ export function bidPackagesSheetOptions(input: BidPackagesInput): Readonly<Recor
       const n = `package.${i + 1}`;
       for (const c of p.codes ?? []) if (c.includes(";")) throw new RangeError(`package ${p.id}: a code prefix in a block can't contain ";"`);
       for (const id of [...(p.exclude ?? []), ...(p.include ?? [])]) if (id.includes(",")) throw new RangeError(`package ${p.id}: an element id in a block can't contain ","`);
+      for (const peerId of p.allowSharedWith ?? []) if (peerId.includes(",")) throw new RangeError(`package ${p.id}: a shared package id in a block can't contain ","`);
       put(`${n}.id`, p.id);
       if (p.label !== undefined) put(`${n}.label`, p.label);
       if (p.system !== undefined) put(`${n}.system`, p.system);
       if (p.codes !== undefined) put(`${n}.codes`, p.codes.join(";"));
       if (p.exclude !== undefined) put(`${n}.exclude`, p.exclude.join(","));
       if (p.include !== undefined) put(`${n}.include`, p.include.join(","));
+      if (p.splitRole !== undefined) put(`${n}.splitRole`, p.splitRole);
+      if (p.allowSharedWith !== undefined) put(`${n}.allowSharedWith`, p.allowSharedWith.join(","));
     });
     if (input.options.system !== undefined) put("system", input.options.system);
     if (input.options.phaseId !== undefined) put("phaseId", input.options.phaseId);
@@ -111,6 +114,8 @@ export function bidPackagesInputFromOptions(options: Readonly<Record<string, unk
       ...(r.codes !== undefined ? { codes: split(r.codes, ";") } : {}),
       ...(r.exclude !== undefined ? { exclude: split(r.exclude, ",") } : {}),
       ...(r.include !== undefined ? { include: split(r.include, ",") } : {}),
+      ...(r.splitRole !== undefined ? { splitRole: r.splitRole } : {}),
+      ...(r.allowSharedWith !== undefined ? { allowSharedWith: split(r.allowSharedWith, ",") } : {}),
     });
   }
   const problems = bidPackageProblems(packages, opts);
@@ -160,6 +165,8 @@ function scopeWords(p: BidPackageSplit["packages"][number]): string {
   if (p.codes.length > 0) parts.push(`${p.system ?? ""} ${p.codes.map((c) => `${c}…`).join(", ")}`);
   if (p.exclude.length > 0) parts.push(`less ${p.exclude.join(", ")}`);
   if (p.include.length > 0) parts.push(`plus ${p.include.join(", ")}`);
+  if (p.splitRole !== null) parts.push(`role: ${p.splitRole}`);
+  if (p.allowSharedWith.length > 0) parts.push(`shared with ${p.allowSharedWith.join(", ")}`);
   if (p.unmatchedCodes.length > 0) parts.push(`no element coded ${p.unmatchedCodes.join(", ")}`);
   return parts.length > 0 ? parts.join("; ") : "nothing named";
 }
@@ -179,9 +186,23 @@ export function bidPackagesSheetSpec(model: Pick<ModelState, "elements" | "setti
   const largest = [...new Map(uncodedGroups.map((r) => [r.line.groupLabel, r.ids.size])).entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 4);
   const systems = [...new Set(s.packages.filter((p) => p.codes.length > 0 && p.system !== null).map((p) => p.system as string))];
   const named = s.namedProblems.map((n) => `${n.elementId} (${n.packageId} ${n.list}: ${n.reason === "not_in_model" ? "not in the model" : n.reason === "not_measured" ? "no work measured" : "no code of the package takes it"})`);
+  const splitGroups = new Map<string, { readonly label: string; readonly ids: string[]; readonly lines: BidPackageLine[] }>();
+  for (const d of s.deliberateSplits) {
+    const label = d.packages.map((p) => (p.splitRole !== null ? `${p.packageId} (${p.splitRole})` : p.packageId)).join(" + ");
+    let group = splitGroups.get(label);
+    if (!group) splitGroups.set(label, (group = { label, ids: [], lines: [] }));
+    group.ids.push(d.elementId);
+    group.lines.push(...d.lines);
+  }
+  const splitRows = [...splitGroups.values()].map((g) => [
+    g.label,
+    marks(elements, g.ids),
+    collapse(g.lines).map((r) => `${r.label} (${amount(r)})`).join("; "),
+  ]);
   const checks: string[][] = [
     ["Lines in no package", gapRows.length === 0 ? "None" : `${gapRows.length} (listed below)`],
     ["Elements in more than one package", s.doubleAssigned.length === 0 ? "None" : s.doubleAssigned.map((d) => `${markOf(elements, d.elementId)}: ${d.packageIds.join(" + ")}`).join("; ")],
+    ["Deliberate scope splits", s.deliberateSplits.length === 0 ? "None" : `${plural(s.deliberateSplits.length, "element")} (listed below)`],
     ["Packages with no lines", s.empty.length === 0 ? "None" : s.empty.join(", ")],
     [
       `Not coded in ${systems.length > 0 ? systems.join(", ") : "any package's system"}`,
@@ -194,6 +215,7 @@ export function bidPackagesSheetSpec(model: Pick<ModelState, "elements" | "setti
     { title: "Packages", headers: ["Package", "Scope", "Lines", "Elements"], rows: packageRows.length > 0 ? packageRows : [["No packages", "—", "0", "0"]] },
     { title: "Lines in each package", headers: ["Package", "Line", "Quantity", "Elements"], rows: lineRows.length > 0 ? lineRows : [["—", "No lines in any package", "—", "0"]] },
     { title: "Coverage check", headers: ["Check", "Result"], rows: checks },
+    ...(splitRows.length > 0 ? [{ title: "Deliberate scope splits", headers: ["Packages (roles)", "Elements", "Lines"], rows: splitRows }] : []),
     { title: "Lines in no package (coded, so a gap in the split)", headers: ["Line", "Quantity", "Elements"], rows: gapRows.length > 0 ? gapRows : [["None", "—", "—"]] },
   ];
   const phaseId = input.options.phaseId;

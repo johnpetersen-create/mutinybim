@@ -1,11 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
   applyScenarioOverlay,
+  evaluateAnnualMaintenanceDelta,
+  evaluateEmbodiedCarbonDelta,
   isDeterminationRecord,
   quantityDeltasBetween,
+  readEmbodiedCarbonSource,
+  readMaintenanceCostSource,
   readScenarioOverlay,
   unitSystemOf,
   type ElementId,
+  type EmbodiedCarbonCoverage,
+  type EmbodiedCarbonFactorRef,
+  type EmbodiedCarbonSource,
+  type EmbodiedCarbonUnfactored,
+  type MaintenanceCostSource,
   type ModelState,
   type QuantityDeltaEvidence,
   type ScenarioOverlay,
@@ -22,15 +31,18 @@ import {
 import type { CompareScenariosOptions } from "./epjson/annual-and-scenarios";
 
 /**
- * A design value ledger (#2296, first slice): what each design decision the
- * person picks changed, in first cost, annual energy and annual energy cost,
- * with a simple payback. Each decision names its Storybook record and the two
- * states it was chosen between: the model as it stands (`"model"`) or a
- * `ScenarioOverlay` on it. Every figure is an existing read, through
- * `compareDesignOptions` (#2262): energy is `thermal.compareScenarios`,
- * quantities are `quantityDeltasBetween`, first cost is the caller's own price
- * book on both sides. The energy price is the caller's own too; neither is
- * stored.
+ * A design value ledger (#2296): what each design decision the person picks
+ * changed, in first cost, annual energy, annual energy cost, simple payback,
+ * EN 15978 A1–A3 embodied carbon (#2147), and annual maintenance cost from
+ * handover fields (#2263). Each decision names its Storybook record and the
+ * two states it was chosen between: the model as it stands (`"model"`) or a
+ * `ScenarioOverlay` on it. Every figure is an existing read: energy is
+ * `thermal.compareScenarios`, quantities are `quantityDeltasBetween`, first
+ * cost is the caller's own price book on both sides, carbon is the caller's
+ * own A1–A3 factor source over layers/takeoff, and maintenance is the caller's
+ * own service rates over handover `maintenance_tasks`. Energy prices, cost
+ * books and maintenance rates are private to the caller and never stored in
+ * the model by default.
  *
  * A column that can't be read for a decision is `notCompared` with the
  * reason, never a zero. Payback with no saving is reported as such, never as
@@ -43,7 +55,7 @@ export const MAX_DESIGN_VALUE_DECISIONS = 4;
 /** A decision side that is the model as it stands, not an overlay. */
 export const DESIGN_VALUE_MODEL_SIDE = "model";
 
-export const DESIGN_VALUE_COLUMNS = ["quantities", "firstCost", "annualEnergy", "annualEnergyCost", "payback", "carbon"] as const;
+export const DESIGN_VALUE_COLUMNS = ["quantities", "firstCost", "annualEnergy", "annualEnergyCost", "payback", "carbon", "annualMaintenanceCost"] as const;
 export type DesignValueColumn = (typeof DESIGN_VALUE_COLUMNS)[number];
 
 /** The caller's own energy prices, in major units of `currency` per kWh. Read in memory only. */
@@ -54,6 +66,11 @@ export interface DesignValueEnergyPrice {
   readonly electricityPerKwh?: number;
   /** Price of one kWh of fuel (gas, oil). Needed when a decision changes fuel use. */
   readonly fuelPerKwh?: number;
+}
+
+/** The caller's own EN 15978 A1–A3 embodied carbon factor source. */
+export interface DesignValueCarbonInput {
+  readonly source: EmbodiedCarbonSource;
 }
 
 export type DesignValueSide = typeof DESIGN_VALUE_MODEL_SIDE | ScenarioOverlay;
@@ -78,10 +95,18 @@ export interface DesignValueLedgerInput {
   readonly energyPrice?: unknown;
   /** Passed to `compareScenarios` as is. */
   readonly energy?: CompareScenariosOptions;
+  /** The caller's own A1–A3 embodied carbon factor source. Without it carbon is not compared. */
+  readonly carbon?: unknown;
+  /** The caller's own private maintenance service rates over `#2263` handover fields. Without them annual maintenance is not compared. */
+  readonly maintenance?: unknown;
   /** Why first cost is not compared when no price book is given. Default: asks for one. */
   readonly costNotGivenReason?: string;
   /** Why energy cost is not compared when no energy price is given. Default: asks for one. */
   readonly energyPriceNotGivenReason?: string;
+  /** Why carbon is not compared when no factor source is given. Default: asks for one. */
+  readonly carbonNotGivenReason?: string;
+  /** Why annual maintenance is not compared when no maintenance rates are given. Default: asks for one. */
+  readonly maintenanceNotGivenReason?: string;
 }
 
 export interface DesignValueNotCompared {
@@ -123,6 +148,37 @@ export interface DesignValueEnergyCost {
   readonly price: DesignValueEnergyPrice;
 }
 
+export interface DesignValueCarbon {
+  readonly sourceId: string;
+  readonly sourceLabel: string;
+  readonly sourceVersion?: string;
+  readonly fromKgCo2e: number;
+  readonly toKgCo2e: number;
+  /** To less from, EN 15978 A1–A3 kgCO2e. Negative: lower embodied carbon. */
+  readonly deltaKgCo2e: number;
+  readonly coverage: EmbodiedCarbonCoverage;
+  readonly factoredCount: number;
+  readonly unfactoredCount: number;
+  /** Share of evaluated items without factors, in `[0, 1]`. Zero when coverage is `"complete"`. */
+  readonly unfactoredShare: number;
+  readonly unfactored: readonly EmbodiedCarbonUnfactored[];
+  readonly factorsUsed: readonly EmbodiedCarbonFactorRef[];
+}
+
+export interface DesignValueMaintenanceCost {
+  readonly currency: string;
+  readonly source: string;
+  readonly fromAnnual: number;
+  readonly toAnnual: number;
+  /** To less from, per year, in major units of `currency`. Negative: lower annual maintenance cost. */
+  readonly delta: number;
+  readonly fromTaskCount: number;
+  readonly toTaskCount: number;
+  readonly fromVisitsPerYear: number;
+  readonly toVisitsPerYear: number;
+  readonly basis: readonly ("type" | "instance")[];
+}
+
 /**
  * Simple payback: first cost extra ÷ annual energy cost saving. `no_saving`
  * when the decision saves no energy cost (it never pays back; reported, not
@@ -151,6 +207,8 @@ export interface DesignValueRow {
   readonly annualEnergy?: DesignValueEnergy;
   readonly annualEnergyCost?: DesignValueEnergyCost;
   readonly payback?: DesignValuePayback;
+  readonly carbon?: DesignValueCarbon;
+  readonly annualMaintenanceCost?: DesignValueMaintenanceCost;
   readonly notCompared: readonly DesignValueNotCompared[];
 }
 
@@ -170,17 +228,21 @@ export interface DesignValueLedger {
     readonly annualEnergyCost: DesignValueTotal<{ readonly currency: string; readonly delta: number }>;
     /** Only when no decision is left out of first cost or energy cost. */
     readonly payback: DesignValueTotal<DesignValuePayback>;
+    readonly carbon: DesignValueTotal<{ readonly deltaKgCo2e: number; readonly coverage: EmbodiedCarbonCoverage; readonly partialRows: readonly string[] }>;
+    readonly annualMaintenanceCost: DesignValueTotal<{ readonly currency: string; readonly delta: number }>;
   };
   readonly warnings: readonly string[];
 }
 
-const CARBON_REASON = "No embodied carbon source is read yet (#2147).";
+const CARBON_NOT_GIVEN = "No embodied carbon factor source was given. Pass carbon: { source } with your own A1–A3 factors (#2147).";
+const MAINTENANCE_NOT_GIVEN = "No maintenance rate source was given. Pass maintenance: { currency, source, rates } with your own service rates over handover fields (#2263).";
 const COST_NOT_GIVEN = "No price book was given. Pass cost: { source } with your own CostSourceDef.";
 const PRICE_NOT_GIVEN = "No energy price was given. Pass energyPrice: { currency, electricityPerKwh, fuelPerKwh }.";
 /** Site kWh with no fuel named, at or below this, is rounding. */
 const UNSPLIT_KWH = 0.02; // Two independently rounded splits can differ by one hundredth each.
 const DECISION_KEYS = new Set(["recordId", "label", "from", "to"]);
 const PRICE_KEYS = new Set(["currency", "electricityPerKwh", "fuelPerKwh"]);
+const CARBON_KEYS = new Set(["source"]);
 
 function fail(message: string): never {
   throw new Error(message);
@@ -261,6 +323,22 @@ export function readDesignValueEnergyPrice(raw: unknown): DesignValueEnergyPrice
   };
 }
 
+/** The embodied carbon source, or undefined when omitted; refuses an empty or malformed input. */
+export function readDesignValueCarbon(raw: unknown): EmbodiedCarbonSource | undefined {
+  if (raw === undefined) return undefined;
+  if (!isObject(raw)) fail("carbon must be { source } with an EmbodiedCarbonSource.");
+  if (Object.keys(raw).length === 0) fail("carbon is empty: give { source } with A1–A3 factors, or leave carbon out.");
+  const unknown = Object.keys(raw).filter((k) => !CARBON_KEYS.has(k));
+  if (unknown.length > 0) fail(`carbon has ${unknown.map((k) => `"${k}"`).join(", ")}, which it doesn't take. Use { source }.`);
+  if (raw.source === undefined) fail("carbon.source is required: give { id, label, factors: [...] }.");
+  return readEmbodiedCarbonSource(raw.source);
+}
+
+/** The private maintenance rate source, or undefined when omitted; refuses malformed input. */
+export function readDesignValueMaintenance(raw: unknown): MaintenanceCostSource | undefined {
+  return readMaintenanceCostSource(raw);
+}
+
 function recordOf(model: ModelState, id: string): DesignValueRecord {
   const el = model.elements[id];
   if (!isDeterminationRecord(el)) return { found: false, id };
@@ -281,15 +359,15 @@ export function simplePayback(extra: number, annualCostDelta: number): DesignVal
 }
 
 /**
- * Each decision's first cost, annual energy, annual energy cost and payback,
- * from one model revision. Refuses (throws, in words) only input the caller
- * has to fix: missing, empty or unreadable decisions, more than four, a
- * repeated record, a side that is neither "model" nor an overlay, both sides
- * the model, or an unusable energy price.
+ * Each decision's first cost, annual energy, annual energy cost, simple
+ * payback, A1–A3 embodied carbon and annual maintenance cost, from one model
+ * revision. Refuses (throws, in words) only input the caller has to fix.
  */
 export function designValueLedger(model: ModelState, input: DesignValueLedgerInput): DesignValueLedger {
   const decisions = readDesignValueDecisions(input.decisions);
   const price = readDesignValueEnergyPrice(input.energyPrice);
+  const carbonSource = readDesignValueCarbon(input.carbon);
+  const maintenanceSource = readDesignValueMaintenance(input.maintenance);
   const display = unitSystemOf(model) === "metric" ? "metric" : "us";
   const warnings: string[] = [];
   const digests: Record<string, string> = Object.create(null) as Record<string, string>;
@@ -308,12 +386,14 @@ export function designValueLedger(model: ModelState, input: DesignValueLedgerInp
     // Quantities: from the from side's elements to the to side's, over every element either changes.
     const fromApplied = d.from ? applyScenarioOverlay(model, d.from) : null;
     const toApplied = d.to ? applyScenarioOverlay(model, d.to) : null;
+    const fromElements = fromApplied?.afterElements ?? model.elements;
+    const toElements = toApplied?.afterElements ?? model.elements;
     const changedIds = [...new Set([...(fromApplied?.changedIds ?? []), ...(toApplied?.changedIds ?? [])])].sort();
     const skippedIds = [...new Set([...(fromApplied?.skippedIds ?? []), ...(toApplied?.skippedIds ?? [])])].sort();
     if (skippedIds.length > 0) warnings.push(`Decision "${label}" names ${skippedIds.length} element id(s) that aren't in the model: ${skippedIds.join(", ")}.`);
     if (changedIds.length === 0) warnings.push(`Decision "${label}" changes nothing in this model.`);
     changedBy.set(d.recordId, new Set(changedIds));
-    const quantities = quantityDeltasBetween(fromApplied?.afterElements ?? model.elements, toApplied?.afterElements ?? model.elements, changedIds, { display });
+    const quantities = quantityDeltasBetween(fromElements, toElements, changedIds, { display });
 
     // The energy comparison still uses the original model and the named scenario reports.
     const cmp = compareDesignOptions(model, {
@@ -386,7 +466,35 @@ export function designValueLedger(model: ModelState, input: DesignValueLedgerInp
     else if (firstCost.currency !== annualEnergyCost.currency) skip("payback", `The price book is in ${firstCost.currency} and the energy price in ${annualEnergyCost.currency}. Give both in one currency.`);
     else payback = simplePayback(firstCost.deltaMinor / 100, annualEnergyCost.delta);
 
-    skip("carbon", CARBON_REASON);
+    let carbon: DesignValueCarbon | undefined;
+    if (!carbonSource) {
+      skip("carbon", input.carbonNotGivenReason ?? CARBON_NOT_GIVEN);
+    } else {
+      const c = evaluateEmbodiedCarbonDelta(fromElements, toElements, changedIds, carbonSource);
+      if (c.compared) {
+        const { compared: _ok, ...rest } = c;
+        carbon = rest;
+        if (c.coverage === "partial") {
+          warnings.push(`Decision "${label}" embodied carbon covers ${c.factoredCount} of ${c.factoredCount + c.unfactoredCount} evaluated items (${Math.round(c.unfactoredShare * 100)}% unfactored, identical on both sides).`);
+        }
+      } else {
+        skip("carbon", c.reason);
+      }
+    }
+
+    let annualMaintenanceCost: DesignValueMaintenanceCost | undefined;
+    if (!maintenanceSource) {
+      skip("annualMaintenanceCost", input.maintenanceNotGivenReason ?? MAINTENANCE_NOT_GIVEN);
+    } else {
+      const m = evaluateAnnualMaintenanceDelta(fromElements, toElements, changedIds, maintenanceSource);
+      if (m.compared) {
+        const { compared: _ok, ...rest } = m;
+        annualMaintenanceCost = rest;
+      } else {
+        skip("annualMaintenanceCost", m.reason);
+      }
+    }
+
     return {
       recordId: d.recordId,
       label,
@@ -400,6 +508,8 @@ export function designValueLedger(model: ModelState, input: DesignValueLedgerInp
       ...(annualEnergy ? { annualEnergy } : {}),
       ...(annualEnergyCost ? { annualEnergyCost } : {}),
       ...(payback ? { payback } : {}),
+      ...(carbon ? { carbon } : {}),
+      ...(annualMaintenanceCost ? { annualMaintenanceCost } : {}),
       notCompared,
     };
   });
@@ -438,11 +548,33 @@ export function designValueLedger(model: ModelState, input: DesignValueLedgerInp
     ...(paybackLeftOut.length === 0 && firstCost.value && annualEnergyCost.value ? { value: simplePayback(firstCost.value.deltaMinor / 100, annualEnergyCost.value.delta) } : {}),
     leftOut: paybackLeftOut,
   };
+  const carbonRows = rows.flatMap((r) => (r.carbon ? [{ recordId: r.recordId, carbon: r.carbon }] : []));
+  const partialRows = carbonRows.filter((c) => c.carbon.coverage === "partial").map((c) => c.recordId);
+  const carbon: DesignValueTotal<{ readonly deltaKgCo2e: number; readonly coverage: EmbodiedCarbonCoverage; readonly partialRows: readonly string[] }> = {
+    ...(carbonRows.length > 0
+      ? {
+          value: {
+            deltaKgCo2e: round2(carbonRows.reduce((s, c) => s + c.carbon.deltaKgCo2e, 0)),
+            coverage: partialRows.length > 0 ? "partial" : "complete",
+            partialRows,
+          },
+        }
+      : {}),
+    leftOut: leftOut((r) => r.carbon !== undefined),
+  };
+  const maintenanceRows = rows.flatMap((r) => (r.annualMaintenanceCost ? [r.annualMaintenanceCost] : []));
+  const maintenanceCurrencies = new Set(maintenanceRows.map((m) => m.currency));
+  const annualMaintenanceCost: DesignValueTotal<{ readonly currency: string; readonly delta: number }> = {
+    ...(maintenanceRows.length > 0 && maintenanceCurrencies.size === 1
+      ? { value: { currency: maintenanceRows[0]?.currency ?? "", delta: round2(maintenanceRows.reduce((s, m) => s + m.delta, 0)) } }
+      : {}),
+    leftOut: leftOut((r) => r.annualMaintenanceCost !== undefined),
+  };
 
   return {
     basis: { modelId: model.modelId, revision: Number(model.revision), overlayDigests: digests },
     rows,
-    totals: { firstCost, annualEnergy, annualEnergyCost, payback },
+    totals: { firstCost, annualEnergy, annualEnergyCost, payback, carbon, annualMaintenanceCost },
     warnings: [...new Set(warnings)],
   };
 }

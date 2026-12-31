@@ -1,5 +1,5 @@
 import { asElementId, type BimElement } from "../../types";
-import { add3, dir3, dot3, flatOvalSection, hostedPoints, isVertical, len3, p3, partConnector, portInfo, scale3, segmentAxis, segmentAxisLengthMm, sub3, unit3, worldConnector } from "../geometry";
+import { add3, dir3, dot3, flatOvalSection, hostedPoints, isPlumbLeg, isVertical, len3, p3, partConnector, portInfo, scale3, segmentAxis, segmentAxisLengthMm, sub3, unit3, worldConnector } from "../geometry";
 import { riserBranchFitTarget } from "../rules";
 import { isBranchTakeoff } from "../topology";
 import { AIR_RUN_DOMAIN, TAP_FITTING, type HostedOn, type PortRef, type RunFitting, type RunPoint, type RunSegment, type RunSize } from "../types";
@@ -153,7 +153,12 @@ export function hostedBranchFitTarget(elements: Elements, host: RunSegment, on: 
 
 /** `segmentWidthAxis` before its default: null when neither a run, a fitting nor a part opening decides. */
 function joinedWidthAxis(elements: Elements, seg: RunSegment): RunPoint | null {
-  return riserWidthAxis(elements, seg) ?? openingWidthAxis(elements, seg, new Set());
+  const given = riserWidthAxis(elements, seg) ?? openingWidthAxis(elements, seg, new Set());
+  if (given || seg.domain !== AIR_RUN_DOMAIN || (seg.size.shape !== "rect" && seg.size.shape !== "oval")) return given;
+  // A nearly upright run can still lean across the default riser width. Where nothing it joins sets its width,
+  // keep its faces square to travel just like any other slope. A true riser keeps the usual fallback.
+  const delta = sub3(seg.end, seg.start);
+  return isPlumbLeg(delta) || len3(delta) < 0.01 ? null : unit3(cross3(Z, delta));
 }
 
 /** Fittings that carry a run's width straight through, from one port to the other. */
@@ -280,7 +285,7 @@ export function routeJoinFace(elements: Elements, join: RouteJoin): { ring: Ring
     const info = portInfo(elements, { elementId: asElementId(join.elementId), port: join.port });
     if (!info?.size) return null;
     const el = elements[join.elementId];
-    const unturned = el?.kind === "run_segment" ? openingWidthAxis(elements, el, new Set()) : el?.kind === "run_fitting" && carriesWidth(el) ? unturnedWidthAxisOf(elements, el) : null;
+    const unturned = el?.kind === "run_segment" ? joinedWidthAxis(elements, el) : el?.kind === "run_fitting" && carriesWidth(el) ? unturnedWidthAxisOf(elements, el) : null;
     const w = widthAxisFor(info.direction, portWidthAxis(elements, join) ?? unturned ?? RISER_DEFAULT_WIDTH_AXIS);
     return { ring: ring(info.position, info.direction, w, info.size), normal: unit3(info.direction) };
   }

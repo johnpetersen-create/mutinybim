@@ -28,7 +28,10 @@ const NEEDS_MODEL_CONTENT = new Set([
   // These read a linked point cloud, which only a host sends (#2272): the scan-to-walls example runs them.
   "building.scanSlice",
   "building.fitWalls",
+  "building.fitHorizontalPlanes",
+  "building.fitWallOpenings",
   "building.scanDeviation",
+  "building.compareScanToModel",
   "routes.atConnector",
   "routes.connectInto",
   "equipment.place",
@@ -76,17 +79,23 @@ describe("kit reference declarations and examples", () => {
     expect(() => dynamic("wall")).toThrow(kit.ScriptReadError);
   });
 
-  it("declares shared FF&E tags and procurement totals alongside the row status", () => {
+  it("declares shared FF&E tags, library parts, long-lead flags, finish legend and procurement totals", () => {
     const files = new Map<string, string>([
       ["/kit/bim-script.d.ts", kitDeclarations()],
       ["/ex/ffe-vendor.ts", `
-        import { building, type ScriptContext, type FfeSourceStatus } from "@permitzip/bim-script";
+        import { building, documents, units, type ScriptContext, type FfeSourceKind, type FfeSourceStatus, type FfeFinishLegendResult } from "@permitzip/bim-script";
         declare const ctx: ScriptContext;
-        const schedule = building.ffeSchedule(ctx, { current: [{ source: "Quote", revision: "B" }] });
+        const schedule = building.ffeSchedule(ctx, { current: [{ source: "Quote", revision: "B" }], longLeadOver: units.of("time", 8, "wk") });
         const items: number | undefined = schedule.sharedTags[0]?.items;
         const stale: number = schedule.procurement.stale;
+        const longLeadCount: number = schedule.procurement.longLead;
         const missingLead: number = schedule.procurement.missing.leadTime;
         const status: FfeSourceStatus | undefined = schedule.rows[0]?.procurement.sourceStatus;
+        const isLongLead: boolean | undefined = schedule.rows[0]?.procurement.longLead;
+        const kind: FfeSourceKind | undefined = schedule.rows[0]?.sourceKind;
+        const legend: FfeFinishLegendResult = building.ffeFinishLegend(ctx, { rooms: ["201"] });
+        const viewId: string = documents.ffeSchedule(ctx, { procurement: true, longLeadOver: units.of("time", 8, "wk") });
+        void [items, stale, longLeadCount, missingLead, status, isLongLead, kind, legend.missingFinishQuantity, viewId];
       `],
     ]);
     expect(typeCheck(files)).toEqual([]);
@@ -107,6 +116,18 @@ describe("kit reference declarations and examples", () => {
         const split = cost.bidPackages(ctx, [scope]);
         const again = cost.compareBids(ctx, bids, reader, { scope: split.packages[0] });
         const selected: readonly string[] | undefined = again.scope?.elementIds;
+        const role: string | undefined = again.scope?.splitRole;
+        const splits = cost.bidPackages(ctx, [
+          { id: "BP-F", system: "firm:csi_2018", codes: ["03"], splitRole: "furnish" },
+          { id: "BP-I", system: "firm:csi_2018", codes: ["03"], splitRole: "install" },
+        ]);
+        const firstSplit: string | undefined = splits.deliberateSplits[0]?.packages[0]?.packageId;
+        const bundle = cost.bidPackageScope(ctx, splits.packages[0]!, { discipline: "structural" });
+        const sheetNum: string | undefined = bundle.sheets[0]?.sheetNumber;
+        const openQ: string | undefined = bundle.openQuestions[0]?.number;
+        const coverBlock = cost.bidPackageScopeBlock(splits.packages[0]!, { discipline: "structural" });
+        const tpl: string = coverBlock.template;
+        void role; void firstSplit; void sheetNum; void openQ; void tpl;
       `],
     ]);
     expect(typeCheck(files)).toEqual([]);

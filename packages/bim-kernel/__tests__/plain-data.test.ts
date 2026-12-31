@@ -63,3 +63,16 @@ it("omits only the selected own undefined root field when explicitly requested",
   ]) expect(() => copyPlainData(item, invalid, undefined, "optional")).toThrow("invalid data");
   expect(read).not.toHaveBeenCalled();
 });
+
+it("omits declared fields only at the selected path and on the copied variant", () => {
+  const policy = { optional: ["rows"], fields: { rows: { items: { optional: ["width"], when: ["kind", "line"] } } } } as const;
+  const row = { width: undefined, kind: "line" };
+  expect(copyPlainData({ rows: [row] }, invalid, undefined, policy)).toEqual({ rows: [{ kind: "line" }] });
+  expect(copyPlainData({ rows: undefined }, invalid, undefined, policy)).toEqual({});
+  const getter = jest.fn(() => "line");
+  for (const rows of [[undefined], [{ ...row, kind: "point" }], [{ inner: row }], [{ ...row, get kind() { return getter(); } }]]) {
+    expect(() => copyPlainData({ rows }, invalid, undefined, policy)).toThrow("invalid data");
+  }
+  expect(getter).not.toHaveBeenCalled();
+  expect(isPlainData({ rows: [row] })).toBe(false);
+});

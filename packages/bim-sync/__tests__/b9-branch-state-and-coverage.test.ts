@@ -14,7 +14,7 @@
  *
  * Fails on round 8b: no `branch_state`, no `coverage_check`.
  */
-import { partitionOf, type Actor, type BranchRef, type Responsibility } from "@permitzip/bim-kernel";
+import { branchClosedMessage, partitionOf, type Actor, type BranchRef, type Responsibility } from "@permitzip/bim-kernel";
 import { createDemoModel } from "@permitzip/bim-pack-mechanical/seed";
 import { BRANCHES_STATE_BROADCAST_FEATURE, HISTORY_COVERAGE_READ_FEATURE, SyncClient, type CommitOutcome, type SyncHub } from "../src";
 import { expectAnswer, jordan, avery, settle, startHost } from "./support/b8-branch-host";
@@ -93,6 +93,72 @@ describe("b9 branch state broadcast", () => {
     expectAnswer(await lead.client.request({ type: "branch_close", branchId: made.branch.branchId }), "request_refused");
     await settle();
     expect(reader.states.map((b) => b.state)).toEqual(["closed"]);
+  });
+
+  it("#1492: marking a branch merged downgrades write principals in place, keeps branch_list working, and refuses edits with the merged-branch message", async () => {
+    const host = await startHost();
+    const lead = page(host.main.hub, avery, "main-avery-1492", "site-1");
+    await settle();
+    const made = expectAnswer(await lead.client.request({ type: "branch_create", name: "Merged observer" }), "branch_saved");
+    const served = await host.open(made.branch.modelId);
+    if (!served) throw new Error("branch not served");
+
+    const received: string[] = [];
+    const states: BranchRef[] = [];
+    const accessEvents: Array<{ readonly canWrite: boolean | undefined; readonly canManage?: boolean }> = [];
+    const outcomes: CommitOutcome[] = [];
+    const conn = {
+      id: "branch-observer-1492",
+      send: (data: string) => {
+        const msg: unknown = JSON.parse(data);
+        if (typeof msg === "object" && msg !== null && "type" in msg && typeof msg.type === "string") received.push(msg.type);
+        client.receive(data);
+      },
+    };
+    const client = new SyncClient(
+      { send: (data) => void served.hub.handle(conn, data), close: () => served.hub.leave(conn) },
+      jordan,
+      {
+        onBranchState: (b) => states.push(b),
+        onWriteAccess: (canWrite, canManage) => accessEvents.push({ canWrite, canManage }),
+        onOutcome: (_r, o) => outcomes.push(o),
+      },
+      60_000,
+      { clientSessionId: "observer-1492-session", meter: null, modelId: made.branch.modelId },
+    );
+    served.hub.join(conn, {
+      actorId: jordan.id,
+      canWrite: true,
+      canManage: true,
+      reportWriteAccess: true,
+      lineage: {
+        lineageId: made.branch.branchId,
+        personId: jordan.id,
+        rights: new Map([[made.branch.branchId, new Set(["read", "edit", "propose"])]]),
+        rightsOf: () => new Map([[made.branch.branchId, new Set(["read"])]]),
+      },
+    });
+    client.opened();
+    await settle();
+
+    expect(client.branch()?.state).toBe("open");
+    await host.registry.markMerged(made.branch.modelId);
+    await settle();
+
+    expect(states.map((b) => b.state)).toEqual(["merged"]);
+    expect(accessEvents).toContainEqual({ canWrite: false, canManage: true });
+    expect(received.filter((t) => t === "welcome")).toHaveLength(1);
+    expect(received.filter((t) => t === "branch_state")).toHaveLength(1);
+
+    const listed = expectAnswer(await client.request({ type: "branch_list" }), "branches");
+    expect(listed.branches).toEqual(expect.arrayContaining([expect.objectContaining({ modelId: made.branch.modelId, state: "merged" })]));
+
+    client.submit({ type: "set_terminal_cfm", terminalId: "sd-1", cfm: 310 });
+    await settle();
+    expect(outcomes[0]).toMatchObject({
+      status: "rejected",
+      error: { code: "forbidden", message: branchClosedMessage("merged") },
+    });
   });
 });
 

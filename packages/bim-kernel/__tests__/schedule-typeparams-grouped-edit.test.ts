@@ -251,6 +251,15 @@ describe("part_type typeParams inline editing and set_parameters(scope: 'type')"
     const session = openSchedule(h.head, def, { registry, viewId: "sched-air", revision: h.head.revision });
     const initial = session.rows();
     expect(initial.columns.find((c) => c.id === "neck_diameter")?.writer).toEqual({ scope: "type" });
+
+    // Sort by the actual diameter column, not the order the parts were drawn.
+    const grouped = openSchedule(h.head, {
+      ...def,
+      groups: [{ path: "neck_diameter", header: true, footer: false, totals: false }],
+      sort: [...def.sort, { path: "neck_diameter", direction: "asc" }],
+    }, { registry, viewId: "sched-size", revision: h.head.revision }).rows();
+    expect(grouped.rowKeys).toEqual(["sd-3", "sd-1", "sd-2"]);
+    expect(grouped.groups?.map((g) => g.count)).toEqual([1, 2]);
     expect(initial.columns.find((c) => c.id === "finish")?.writer).toEqual({ scope: "type" });
     expect(initial.columns.find((c) => c.id === "cut_sheet")?.writer).toEqual({ scope: "type" });
 

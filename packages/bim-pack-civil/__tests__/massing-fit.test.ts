@@ -82,6 +82,39 @@ describe("massing fit", () => {
     expect(sf(spanned.grossAreaMm2)).toBe(15800);
   });
 
+  it("measures multi-building options with combined footprint, per-building storeys, and accurate setback breach storeys", () => {
+    const bldgFloor = (id: string, building: string, outline: readonly { x: number; y: number }[], topFt: number, use = "residential", holes?: readonly (readonly { x: number; y: number }[])[]) => [
+      { type: "create_element", elementId: id, levelId: "lvl", kind: "slab", placement: { kind: "area", outline, ...(holes ? { holes } : {}) }, baseOffsetMm: topFt * FT, size: { thicknessMm: 300 }, values: { "struct.occupancy": use, "development.building": building } },
+      { type: "assign_elements_to_group", groupId: "opt", ids: [id] },
+    ];
+    // North: 3 storeys at 0, 12, 24 ft (60 x 60 = 3,600 sf minus 20 x 20 = 400 sf courtyard = 3,200 sf net)
+    // South: 3 storeys at 0, 11, 22 ft (different floor-to-floor; 60 x 60 = 3,600 sf, 3rd floor overhangs setback by 5 ft)
+    const steps = [
+      ...bldgFloor("n1", "North", rect(20, 15, 80, 75), 0, "residential", [rect(40, 35, 60, 55)]),
+      ...bldgFloor("n2", "North", rect(20, 15, 80, 75), 12, "residential", [rect(40, 35, 60, 55)]),
+      ...bldgFloor("n3", "North", rect(20, 15, 80, 75), 24, "residential", [rect(40, 35, 60, 55)]),
+      ...bldgFloor("nr", "North", rect(20, 15, 80, 75), 36, "struct.roof_ordinary", [rect(40, 35, 60, 55)]),
+      ...bldgFloor("s1", "South", rect(120, 15, 180, 75), 0),
+      ...bldgFloor("s2", "South", rect(120, 15, 180, 75), 11),
+      ...bldgFloor("s3", "South", rect(125, 15, 195, 75), 22),
+      ...bldgFloor("sr", "South", rect(120, 15, 180, 75), 33, "struct.roof_ordinary"),
+    ];
+    const f = fit(site("mf-multi", steps));
+    // Two 3-storey buildings with different floor-to-floor heights still count as 3 storeys (not 5).
+    expect(f.storeys).toBe(3);
+    expect(f.heightMm).toBeCloseTo(36 * FT);
+    // North footprint 3,200 + South union (120..195 x 15..75 = 75 x 60 = 4,500) = 7,700 sf.
+    expect(sf(f.footprintMm2)).toBe(7_700);
+    // Gross: 3*3,200 + 2*3,600 + 70*60 (4,200) = 9,600 + 7,200 + 4,200 = 21,000 sf.
+    expect(sf(f.grossAreaMm2)).toBe(21_000);
+    // South's 3rd floor extends 5 ft past east setback (x=190..195 x 15..75 = 300 sf) on storey 3 (not storey 5).
+    expect(f.envelope).toBe("outside");
+    const sb = f.breaches.find((b) => b.control === "setbacks")!;
+    expect(sb.elementIds).toEqual(["s3"]);
+    expect(sf(sb.overMm2)).toBe(300);
+    expect(sb.regions[0]!.storey).toBe(3);
+  });
+
   it("measures an option inside every control, with the roof setting the top and not counted as floor area", () => {
     const f = fit(site("mf-inside", BAR));
     expect(f).toMatchObject({ envelope: "inside", state: "checked", storeys: 3, breaches: [], reasons: [] });

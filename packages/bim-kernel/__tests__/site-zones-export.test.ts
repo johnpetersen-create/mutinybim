@@ -2,6 +2,7 @@
 import { DEFAULT_SETTINGS, asRevision, executeCommand, withUpgradePolicy, type Command, type ModelState } from "../src";
 import {
   LAYOUT_BASIS_MISSING,
+  MAX_SITE_ZONE_VERTICES,
   SITE_ZONES_GEOJSON_TARGET,
   SITE_ZONE_FROM_KEY,
   SITE_ZONE_KEY,
@@ -11,7 +12,7 @@ import {
   layoutPointFromSite,
   readSiteZones,
   readSiteZonesGeoJson,
-  siteZoneProblems, siteZoneCentroid, siteZoneCentre, siteZoneRing, siteZoneWindowProblems,
+  siteZoneProblems, siteZoneCentroid, siteZoneCentre, siteZoneLine, siteZoneRing, siteZoneWindowProblems,
   type SiteZoneFeature,
 } from "../src/formats";
 
@@ -227,5 +228,89 @@ describe("site safety zones", () => {
     const at = (f: typeof before) => f.features.find((x) => x.id === "z-muster")!.geometry.coordinates as readonly [number, number];
     expect(at(after)[0] - at(before)[0]).toBeCloseTo(10, 3);
     expect(at(after)[1]).toBeCloseTo(at(before)[1], 4);
+  });
+
+  it("writes linear zone features as LineString and MultiLineString in the saved projected CRS", () => {
+    const m = marked();
+    const found = layoutBasisOf(m);
+    if ("problem" in found) throw new Error(found.problem);
+    const singleLine: SiteZoneFeature = {
+      id: "line-hazard-1",
+      name: "Edge hazard north",
+      kind: "hazard",
+      levelId: "L2",
+      levelName: "Level 2",
+      polygons: [],
+      lines: [[{ x: 0, y: 20_000 }, { x: 20_000, y: 20_000 }]],
+      bottomMm: 0,
+      topMm: 4_000,
+      sourceIds: ["slab-2"],
+    };
+    const multiLine: SiteZoneFeature = {
+      id: "line-hazard-2",
+      name: "Edge hazard east-west",
+      kind: "hazard",
+      levelId: "L2",
+      levelName: "Level 2",
+      polygons: [],
+      lines: [
+        [{ x: 0, y: 0 }, { x: 0, y: 10_000 }, { x: 0, y: 20_000 }],
+        [{ x: 20_000, y: 0 }, { x: 20_000, y: 20_000 }],
+      ],
+      bottomMm: 0,
+      topMm: 4_000,
+      sourceIds: ["slab-2"],
+    };
+    const combined = [...readSiteZones(m).features, singleLine, multiLine];
+    const out = exportTo(SITE_ZONES_GEOJSON_TARGET.id, input(m, combined, "with-lines"));
+    expect(out.row.counts).toEqual({ zones: 8, restricted: 3, hazard: 2, muster: 1, level_boundary: 2 });
+    const file = readSiteZonesGeoJson(new TextDecoder().decode(out.bytes));
+
+    const f1 = file.features.find((f) => f.id === "line-hazard-1")!;
+    expect(f1.geometry.type).toBe("LineString");
+    expect(f1.properties).toMatchObject({ name: "Edge hazard north", kind: "hazard", level: "Level 2", bottom: 42, top: 46, source_ids: ["slab-2"] });
+    const coords1 = f1.geometry.coordinates as readonly (readonly [number, number])[];
+    expect(coords1).toHaveLength(2);
+    coords1.forEach(([e, n], idx) => {
+      const back = layoutPointFromSite(found.basis, { easting: e, northing: n, elevation: 0 });
+      const orig = singleLine.lines![0]![idx]!;
+      expect(Math.hypot(back.x - orig.x, back.y - orig.y)).toBeLessThan(1);
+    });
+
+    const f2 = file.features.find((f) => f.id === "line-hazard-2")!;
+    expect(f2.geometry.type).toBe("MultiLineString");
+    const coords2 = f2.geometry.coordinates as readonly (readonly (readonly [number, number])[])[];
+    expect(coords2).toHaveLength(2);
+    expect(coords2[0]).toHaveLength(3);
+    expect(coords2[1]).toHaveLength(2);
+    expect(siteZoneCentre(singleLine)).toEqual({ x: 10_000, y: 20_000 });
+    expect(siteZoneCentre({ polygons: [], lines: [[{ x: 0, y: 0 }, { x: 2000, y: 0 }], [{ x: 0, y: 0 }, { x: 10_000, y: 0 }, { x: 10_000, y: 10_000 }]] })).toEqual({ x: 10_000, y: 0 });
+  });
+
+  it("validates polylines cleanly and refuses degenerate, mixed, oversized or muster linear features", () => {
+    expect(siteZoneLine([{ x: 0, y: 0 }])).toBeNull();
+    expect(siteZoneLine([{ x: 0, y: 0 }, { x: 0, y: 0 }])).toBeNull();
+    expect(siteZoneLine([{ x: 0, y: 0 }, { x: 0.2, y: 0 }])).toBeNull();
+    expect(siteZoneLine([{ x: 0, y: 0 }, { x: Number.NaN, y: 1000 }])).toBeNull();
+    expect(siteZoneLine(Array.from({ length: MAX_SITE_ZONE_VERTICES + 1 }, (_, i) => ({ x: i * 100, y: 0 })))).toBeNull();
+    expect(siteZoneLine([{ x: 0, y: 0 }, { x: 0, y: 0 }, { x: 1000, y: 0 }])).toEqual([{ x: 0, y: 0 }, { x: 1000, y: 0 }]);
+
+    const base: SiteZoneFeature = {
+      id: "lin-1",
+      name: "Linear hazard",
+      kind: "hazard",
+      levelId: "L1",
+      levelName: "Level 1",
+      polygons: [],
+      lines: [[{ x: 0, y: 0 }, { x: 5000, y: 0 }]],
+      bottomMm: 0,
+      topMm: 3000,
+      sourceIds: ["s1"],
+    };
+    expect(siteZoneProblems([base])).toEqual([]);
+    expect(siteZoneProblems([{ ...base, lines: [] }])).toEqual([expect.stringContaining("at least one outline")]);
+    expect(siteZoneProblems([{ ...base, polygons: [square(0, 0, 2000)] }])).toEqual([expect.stringContaining("both outlines and polylines")]);
+    expect(siteZoneProblems([{ ...base, kind: "muster" }])).toEqual([expect.stringContaining("muster zone")]);
+    expect(siteZoneProblems([{ ...base, lines: [[{ x: 0, y: 0 }, { x: 0, y: 0 }]] }])).toEqual([expect.stringContaining("polylines of 2")]);
   });
 });

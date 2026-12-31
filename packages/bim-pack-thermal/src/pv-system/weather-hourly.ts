@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { dayOfYearFromMonthDay, siteOf, type ModelState } from "@permitzip/bim-kernel";
-import { resolveAnnualStarterWeather } from "../climate";
+import { resolveAnnualStarterWeather, siteStationDistance } from "../climate";
 import { parseEpwHeader, synthesizeClimateZoneEpw } from "../epjson/weather-catalog";
 import type { HourlyWeatherPoint, HourlyWeatherSeries, PvBatteryHeatPumpOptions } from "./types";
 
@@ -136,12 +136,14 @@ export function resolveHourlyWeatherForModel(
     );
   }
 
+  // A station the caller picks for this run is their own choice, not the site's.
+  const stationWarning = requested ? undefined : siteStationDistance(model).warning;
   const epw = synthesizeClimateZoneEpw(starter.station);
   const parsed = parseEpwHourlyWeather(epw.epwText, {
     trueNorthDeg,
     source: "starter_tmy",
     climateZone: starter.station.climateZone,
-    warnings: [starter.warning],
+    warnings: [starter.warning, ...(stationWarning ? [stationWarning] : [])],
   });
 
   // Preserve site coordinates if authored while keeping station timezone aligned with synthesized solar hours

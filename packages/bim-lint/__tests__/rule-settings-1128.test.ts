@@ -26,6 +26,7 @@ import {
   DEFAULT_LINT_CONFIG,
   LintEngine,
   effectiveLintConfig,
+  evaluateRuleParamBasis,
   inspectLintRules,
   lintConfigSchema,
   planRuleSettings,
@@ -482,5 +483,85 @@ describe("a departure from the shipped rule is visible (#1128)", () => {
     expect(save({ [clauseRule.id]: { severity: "info", note: "Variance V-13" } })).toEqual({ severity: "info", params: { maxElevationFt: 20 }, note: "Variance V-13" });
     expect(save({ [clauseRule.id]: { note: "Variance V-13, renewed" } })).toEqual({ severity: "info", params: { maxElevationFt: 20 }, note: "Variance V-13, renewed" });
     expect(clauseFindings(m.head).find((f) => f.rule === clauseRule.id)).toMatchObject({ severity: "info", severityFrom: "error", setBy: ["project"] });
+  });
+});
+
+describe("per-parameter ValueBasis on lint rule overrides (#2315)", () => {
+  it("stores, merges, inspects, and rolls up paramBasis across Firm, Project, and Session layers", () => {
+    const m = new Model();
+    // Backward compatibility: no paramBasis returns null.
+    m.settings("Project", { [RULE]: { params: { maxElevationFt: 20 } } });
+    expect(evaluateRuleParamBasis(m.head, DEFAULT_LINT_CONFIG, [heightRule])).toBeNull();
+
+    // Save a placeholder basis on Firm and a measured basis on Project.
+    const firmPlan = planRuleSettings(m.head, RULES, {
+      layer: "Firm",
+      rules: {
+        [RULE]: {
+          params: { maxElevationFt: 60, note: "firm-std" },
+          paramBasis: {
+            maxElevationFt: { maturity: "measured", source: { kind: "vendor_doc", ref: "Firm manual §4" } },
+            note: { maturity: "assumed", source: { kind: "person", ref: "Placeholder note" } },
+          },
+        },
+      },
+    });
+    expect(firmPlan.ok).toBe(true);
+    if (!firmPlan.ok || !firmPlan.entry) throw new Error("expected firm entry");
+    m.ok({ type: "save_catalog_entry", entry: firmPlan.entry } as Command);
+
+    // Project overrides maxElevationFt WITHOUT a new basis -> honesty invariant drops Firm's measured basis!
+    const report = evaluateRuleParamBasis(m.head, DEFAULT_LINT_CONFIG, [heightRule]);
+    expect(report).not.toBeNull();
+    expect(report?.parameters).toEqual([
+      { rule: RULE, parameter: "maxElevationFt", value: 20, setBy: "project", basis: null, words: "not recorded" },
+      { rule: RULE, parameter: "note", value: "firm-std", setBy: "firm", basis: { maturity: "assumed", source: { kind: "person", ref: "Placeholder note" } }, words: "Assumed" },
+    ]);
+    expect(report?.summary.weakest).toBe("assumed");
+    expect(report?.summary.counts).toEqual({ total: 2, notRecorded: 1, placeholder: 1, unranked: 0, byMaturity: { assumed: 1 } });
+
+    // Session supplies a measured basis on maxElevationFt; inspectLintRules shows it on RuleParamEntry.
+    const sessionCfg = readLintConfig({
+      rule_overrides: {
+        [RULE]: {
+          params: { maxElevationFt: 25 },
+          paramBasis: { maxElevationFt: { maturity: "measured", source: { kind: "survey", ref: "Ordinance §3.2" } } },
+        },
+      },
+    });
+    const inspected = inspectLintRules(RULES, effectiveLintConfig(m.head, sessionCfg)).find((r) => r.id === RULE);
+    expect(inspected?.parameters.find((p) => p.name === "maxElevationFt")?.basis).toEqual({
+      maturity: "measured",
+      source: { kind: "survey", ref: "Ordinance §3.2" },
+    });
+    const sessionReport = evaluateRuleParamBasis(m.head, sessionCfg, [heightRule]);
+    expect(sessionReport?.summary.counts).toEqual({ total: 2, notRecorded: 0, placeholder: 1, unranked: 0, byMaturity: { measured: 1, assumed: 1 } });
+  });
+
+  it("drops stale paramBasis when a parameter value changes or is cleared in the same layer", () => {
+    const m = new Model();
+    const save = (patch: Record<string, unknown>) => {
+      const p = planRuleSettings(m.head, RULES, { layer: "Project", rules: { [RULE]: patch as never } });
+      if (!p.ok) throw new Error(p.problem);
+      if (p.entry) m.ok({ type: "save_catalog_entry", entry: p.entry } as Command);
+      return storedRuleOverrides(m.head).project[RULE];
+    };
+    expect(save({
+      params: { maxElevationFt: 30 },
+      paramBasis: { maxElevationFt: { maturity: "measured", source: { kind: "calc", ref: "Calc-1" } } },
+    })).toEqual({
+      params: { maxElevationFt: 30 },
+      paramBasis: { maxElevationFt: { maturity: "measured", source: { kind: "calc", ref: "Calc-1" } } },
+    });
+    // Changing the number without a new basis drops the old measured basis.
+    expect(save({ params: { maxElevationFt: 45 } })).toEqual({ params: { maxElevationFt: 45 } });
+  });
+
+  it("refuses malformed paramBasis rungs, unknown source kinds, and undeclared parameter names", () => {
+    const m = new Model();
+    const plan = (patch: Record<string, unknown>) => planRuleSettings(m.head, RULES, { layer: "Project", rules: { [RULE]: patch as never } });
+    expect(plan({ paramBasis: { maxElevationFt: { maturity: "bogus_rung" } } })).toMatchObject({ ok: false, problem: expect.stringContaining("isn't a rung") });
+    expect(plan({ paramBasis: { maxElevationFt: { maturity: "measured", source: { kind: "rumor" } } } })).toMatchObject({ ok: false, problem: expect.stringContaining("isn't a known source") });
+    expect(plan({ paramBasis: { noSuchParam: { maturity: "measured" } } })).toMatchObject({ ok: false, problem: expect.stringContaining('has no parameter "noSuchParam"') });
   });
 });

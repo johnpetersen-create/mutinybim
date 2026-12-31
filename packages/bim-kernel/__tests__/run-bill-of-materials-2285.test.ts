@@ -8,6 +8,7 @@
  * lead time stored with its source. The live schedule prints the same rows.
  */
 import {
+  ALLOWANCE_NOT_SELECTED,
   DEFAULT_SETTINGS,
   type Revision,
   billOfMaterials,
@@ -147,5 +148,55 @@ describe("runs in the bill of materials (#2285)", () => {
     expect(openScheduleWithFallback(state, busOnly, { viewId: "v2", revision: state.revision }).rows().rowCount).toBe(1);
     expect(openScheduleWithFallback(state, runBillOfMaterialsScheduleDefinition({ systemKinds: [] }), { viewId: "v3", revision: state.revision }).rows().rowCount).toBe(0);
     expect(() => runBillOfMaterialsScheduleDefinition({ longLeadOverWeeks: -1 })).toThrow(/0 or more/);
+  });
+
+  it("supports explicit allowance selection state and per-size products within one system", () => {
+    const perSizeValues = {
+      ...runProductValues({
+        size: '8"x5"',
+        manufacturer: "Example Busway Co",
+        model: "XB-4000",
+        cutSheet: "cut-sheet:example-xb-4000",
+        leadTime: { weeks: 34, source: "Quote Q-8", basis: "selected" },
+      }),
+      ...runProductValues({
+        size: '10"x5"',
+        selectionState: "allowance",
+        leadTime: { weeks: 20, source: "Allowance quote AQ-10", basis: "rule_of_thumb" },
+      }),
+    };
+    const elements = model(perSizeValues);
+    const bill = billOfMaterials(elements, { runs: {}, longLeadOverWeeks: 12 });
+    // Busway A has per-size overrides, so its two nominal sizes stay distinct rows; Data tray has no overrides, so one row.
+    expect(bill.runs.map((r) => [r.systemId, r.size, r.label, r.quantity, r.selectionState, r.product, r.leadTime?.weeks ?? null, r.longLead])).toEqual([
+      ["sys-bus-a", '10"x5"', 'Busway A (10"x5")', 2, "allowance", ALLOWANCE_NOT_SELECTED, 20, true],
+      ["sys-bus-a", '8"x5"', 'Busway A (8"x5")', 14.5, "selected", "Example Busway Co XB-4000", 34, true],
+      ["sys-tray", null, "Data tray", 6, "generic", GENERIC_NOT_SELECTED, null, false],
+    ]);
+
+    // Live bySize schedule prints each (system, size) row with its own product, allowance, lead time and summed length.
+    const state = { elements, connections: [], modelId: "bill-runs-size", revision: 1 as Revision, settings: DEFAULT_SETTINGS };
+    const def = runBillOfMaterialsScheduleDefinition({ bySize: true, longLeadOverWeeks: 12 });
+    const grid = openScheduleWithFallback(state, def, { viewId: "v-size", revision: state.revision }).rows();
+    expect(grid.rowCount).toBe(3);
+    const values = (id: string) => {
+      const col = grid.values.get(id);
+      return col && "values" in col ? [...(col.values as Iterable<unknown>)] : col;
+    };
+    expect(values("system")).toEqual(["Busway A", "Busway A", "Data tray"]);
+    expect(values("size")).toEqual(['8"x5"', '10"x5"', '18"x4"']);
+    expect(values("product")).toEqual(["Example Busway Co", ALLOWANCE_NOT_SELECTED, GENERIC_NOT_SELECTED]);
+    expect(values("run_lead_weeks")).toEqual([34, 20, Number.NaN]);
+    expect(values("long_lead")).toEqual(["LONG LEAD", "LONG LEAD", null]);
+    expect(values("run_length")).toEqual([14.5, 2, 6]);
+
+    // Refuses allowance alongside manufacturer or model (both in input and against stored values).
+    expect(() => runProductValues({ manufacturer: "Maker", selectionState: "allowance" })).toThrow(/no selected manufacturer/);
+    expect(() => runProductValues({ selectionState: "allowance" }, { manufacturer: "Maker" })).toThrow(/no selected manufacturer/);
+    // Naming a manufacturer promotes a prior allowance cleanly to selected.
+    expect(runProductValues({ manufacturer: "Maker" }, { product_selection_state: "allowance" })).toEqual({
+      manufacturer: "Maker",
+      product_selection_state: null,
+    });
   });
 });

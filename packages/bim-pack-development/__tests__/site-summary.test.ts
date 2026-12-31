@@ -6,9 +6,9 @@
  * an unstated source reads "unverified", amounts are withheld unless asked for,
  * and carbon is never a number. No verdict anywhere.
  */
-import { layoutNote, sheetDrawingArea } from "@permitzip/bim-kernel";
-import type { ProFormaReport, SiteSummaryBlock, SiteSummaryZoningRead } from "../src";
-import { SITE_SUMMARY_CONTROLS, siteSummary, siteSummaryBlockLines, siteSummaryNoteCommands } from "../src";
+import { DEFAULT_SETTINGS, executeCommand, layoutNote, sheetDrawingArea, withUpgradePolicy, type Command, type DrawingItem, type ModelState, type Revision } from "@permitzip/bim-kernel";
+import type { ProFormaReport, SiteSummaryBlock, SiteSummaryCarbonRead, SiteSummaryOptionsRead, SiteSummaryZoningRead } from "../src";
+import { SITE_SUMMARY_CONTROLS, evaluateSiteSummaryCarbon, siteSummary, siteSummaryBlockLines, siteSummaryNoteCommands, siteSummaryRefreshCommands } from "../src";
 
 const usd = (dollars: number) => ({ minor: Math.round(dollars * 100), currency: "USD" });
 const BASIS = { modelId: "site-summary-test", revision: 42 };
@@ -221,5 +221,209 @@ describe("site summary blocks", () => {
       bottom = n.at.y + measured.height;
     }
     expect(bottom).toBeLessThanOrEqual(sheetDrawingArea({}).max.y);
+  });
+
+  it("formats zoning, yield, cost intensity, carbon and options in metric units", () => {
+    const carbon: SiteSummaryCarbonRead = {
+      source: "Project EPD Schedule",
+      version: "2026-Q1",
+      verified: true,
+      totalKgCO2e: 418_050,
+      factoredLineCount: 4,
+      totalLineCount: 4,
+      factoredAreaM2: 3_000,
+      totalAreaM2: 3_000,
+    };
+    const options: SiteSummaryOptionsRead = {
+      basis: { modelId: BASIS.modelId, revision: BASIS.revision, overlayDigests: { opt_a: "sha384:aaa", opt_b: "sha384:bbb" } },
+      baseline: {
+        option: "baseline", label: "Baseline", changedIds: [], skippedIds: [],
+        energy: { siteEuiKbtuPerFt2Yr: 45.2, siteEuiKwhPerM2Yr: 142.6, annualSiteKwh: 120_000, peakCoolingW: 48_000, source: "analytical_estimate" },
+        cost: { sourceId: "owner-book", currency: "USD", totalMinor: 900_000_000, deltaMinor: 0, unpriced: [] },
+        notCompared: [],
+      },
+      rows: [
+        {
+          option: "opt_a", label: "Option A", changedIds: ["w-1", "w-2"], skippedIds: [],
+          energy: { siteEuiKbtuPerFt2Yr: 39.8, siteEuiKwhPerM2Yr: 125.5, annualSiteKwh: 105_000, peakCoolingW: 42_500, source: "analytical_estimate" },
+          quantities: [{ label: "Wall insulation +50 mm" }],
+          cost: { sourceId: "owner-book", currency: "USD", totalMinor: 915_000_000, deltaMinor: 15_000_000, unpriced: [] },
+          notCompared: [],
+        },
+        {
+          option: "opt_b", label: "Option B", changedIds: ["win-1"], skippedIds: [],
+          energy: { siteEuiKbtuPerFt2Yr: 36.1, siteEuiKwhPerM2Yr: 113.9, annualSiteKwh: 96_000, peakCoolingW: 38_000, source: "analytical_estimate" },
+          quantities: [],
+          cost: { sourceId: "owner-book", currency: "USD", totalMinor: 932_000_000, deltaMinor: 32_000_000, unpriced: [] },
+          notCompared: [],
+        },
+      ],
+      warnings: [],
+    };
+    const s = siteSummary({ basis: BASIS, zoning: zoning(), proForma: proForma(), showAmounts: true, carbon, options, units: "metric" });
+    expect(s.units).toBe("metric");
+    expect(block(s.blocks, "zoning").rows.find((r) => r.key === "setbacks")?.limit).toBe("front 6.1 m, side 1.5 m");
+    expect(block(s.blocks, "yield").rows[0]?.value).toBe("2,787 m²");
+    expect(block(s.blocks, "cost").notes.join(" ")).toContain("/m²");
+    const c = block(s.blocks, "carbon");
+    expect(c.state).toBe("computed");
+    expect(c.rows.map((r) => [r.key, r.value, r.state])).toEqual([
+      ["a1_a3", "418.1 tCO2e", "computed"],
+      ["a1_a3_intensity", "150.0 kgCO2e/m²", "computed"],
+      ["a1_a3_coverage", "100.0% of layer area (0.0% unfactored; 4 of 4 layer groups)", "computed"],
+    ]);
+    const o = block(s.blocks, "options");
+    expect(o.columns).toEqual(["Baseline", "Option A", "Option B"]);
+    expect(o.rows[0]).toMatchObject({ label: "Site EUI (kWh/m²/yr)", values: ["142.6", "125.5", "113.9"], state: "computed" });
+    expect(o.rows.find((r) => r.key === "first_cost")?.values).toEqual([
+      "$9,000,000.00",
+      "$9,150,000.00 (+$150,000.00)",
+      "$9,320,000.00 (+$320,000.00)",
+    ]);
+    const lines = siteSummaryBlockLines(o, 4).map((l) => l.text).join("\n");
+    expect(lines).toContain("METRIC   /   BASELINE   /   OPTION A   /   OPTION B   /   SOURCE   /   STATE");
+    expect(lines).not.toMatch(/\b(WINNER|RECOMMEND|SCORE|GO|NO GO)\b/);
+  });
+
+  it("never prints zero when carbon has zero factored layers, and marks partial or unverified carbon unverified", () => {
+    const emptyCarbon: SiteSummaryCarbonRead = {
+      source: "Empty EPD table", totalKgCO2e: 0, factoredLineCount: 0, totalLineCount: 3, factoredAreaM2: 0, totalAreaM2: 200, unfactoredMaterials: ["Concrete"],
+    };
+    const emptySummary = siteSummary({ basis: BASIS, zoning: zoning(), carbon: emptyCarbon });
+    const emptyBlock = block(emptySummary.blocks, "carbon");
+    expect(emptyBlock.state).toBe("not_estimated");
+    expect(emptyBlock.rows).toHaveLength(1);
+    expect(emptyBlock.rows[0]).toMatchObject({ value: "Not estimated", state: "not_estimated" });
+    expect(/\d/.test(emptyBlock.rows[0]!.value)).toBe(false);
+
+    const partialCarbon: SiteSummaryCarbonRead = {
+      source: "Draft EPD table", version: "0.1", verified: true, totalKgCO2e: 150_000,
+      factoredLineCount: 2, totalLineCount: 3, factoredAreaM2: 750, totalAreaM2: 1000, unfactoredMaterials: ["Gypsum board"],
+    };
+    const partialSummary = siteSummary({ basis: BASIS, zoning: zoning(), carbon: partialCarbon });
+    const partialBlock = block(partialSummary.blocks, "carbon");
+    expect(partialBlock.state).toBe("unverified");
+    expect(partialBlock.rows[0]).toMatchObject({ value: "150.0 tCO2e", state: "unverified" });
+    expect(partialBlock.rows[1]).toMatchObject({ value: "5.0 kgCO2e/ft²", state: "unverified" });
+    expect(partialBlock.rows[2]?.value).toContain("75.0% of layer area (25.0% unfactored");
+    expect(partialBlock.notes.join(" ")).toContain("never counted as zero");
+  });
+
+  it("withholds option first-cost amounts when showAmounts is false", () => {
+    const options: SiteSummaryOptionsRead = {
+      basis: { modelId: BASIS.modelId, revision: BASIS.revision, overlayDigests: { opt_a: "sha384:aaa" } },
+      baseline: {
+        option: "baseline", label: "Baseline", changedIds: [], skippedIds: [],
+        cost: { sourceId: "private-book", currency: "USD", totalMinor: 500_000_000, deltaMinor: 0, unpriced: [] },
+        notCompared: [],
+      },
+      rows: [{
+        option: "opt_a", label: "Option A", changedIds: ["w-1"], skippedIds: [],
+        cost: { sourceId: "private-book", currency: "USD", totalMinor: 545_000_000, deltaMinor: 45_000_000, unpriced: [] },
+        notCompared: [],
+      }],
+      warnings: [],
+    };
+    const s = siteSummary({ basis: BASIS, zoning: zoning(), options, showAmounts: false });
+    const costRow = block(s.blocks, "options").rows.find((r) => r.key === "first_cost");
+    expect(costRow).toMatchObject({ state: "withheld", values: ["Withheld", "Withheld"] });
+    expect(JSON.stringify(block(s.blocks, "options"))).not.toContain("5,000,000");
+    expect(JSON.stringify(block(s.blocks, "options"))).not.toContain("5,450,000");
+  });
+
+  it("evaluates A1–A3 embodied carbon from model layerTakeoff and excludes missing densities or unfactored layers", () => {
+    let model: ModelState = { modelId: "carbon-test", revision: 0 as Revision, elements: {}, connections: [], settings: DEFAULT_SETTINGS };
+    const apply = (cmd: Command) => {
+      const res = withUpgradePolicy(() => true, () => executeCommand(model, cmd));
+      if (!res.ok) throw new Error(res.error.message);
+      model = res.model;
+    };
+    apply({ type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 });
+    apply({ type: "save_catalog_entry", entry: { type: "material", id: "project.concrete", name: "Cast Concrete", category: "concrete", color: "#999999", densityKgPerM3: 2400 } });
+    apply({ type: "save_catalog_entry", entry: { type: "material", id: "project.gypsum", name: "Gypsum", category: "finish", color: "#eeeeee" } });
+    apply({
+      type: "save_catalog_entry",
+      entry: {
+        type: "material_layer_set",
+        id: "project.wall_set",
+        name: "Wall Assembly",
+        layers: [
+          { materialId: "project.concrete", thicknessMm: 200, function: "structure" },
+          { materialId: "project.gypsum", thicknessMm: 16, function: "finish" },
+        ],
+      },
+    });
+    apply({
+      type: "create_element",
+      elementId: "w-1",
+      kind: "wall",
+      levelId: "L1",
+      placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 10000, y: 0 } },
+      size: { heightMm: 3000, thicknessMm: 216 },
+      values: { "material.layer_set": "project.wall_set" },
+    });
+    // Wall area = 10 m * 3 m = 30 m²; concrete volume = 30 * 0.2 = 6 m³; mass = 6 * 2400 = 14,400 kg.
+    // At 0.15 kgCO2e/kg → 2,160 kgCO2e. Gypsum has no density so kg-factor excludes it (never counts as 0).
+    const read = evaluateSiteSummaryCarbon(model, {
+      source: "Test EPD table",
+      factors: {
+        "project.concrete": { kgCO2ePerUnit: 0.15, declaredUnit: "kg" },
+        "project.gypsum": { kgCO2ePerUnit: 0.2, declaredUnit: "kg" },
+      },
+    });
+    expect(read.totalKgCO2e).toBeCloseTo(2160, 4);
+    expect(read.factoredLineCount).toBe(1);
+    expect(read.totalLineCount).toBe(2);
+    expect(read.unfactoredMaterials).toContain("Gypsum (no density)");
+  });
+
+  it("refreshes summary notes in place, preserves unrelated user notes, and avoids deleted id tombstones", () => {
+    const initial = siteSummary({ basis: BASIS, zoning: zoning(), proForma: proForma() });
+    const created = siteSummaryNoteCommands(initial, "sheet-g011", "g011");
+    const existingNotes: DrawingItem[] = created
+      .filter((c): c is Extract<typeof c, { type: "create_text_note" }> => c.type === "create_text_note")
+      .map((c) => ({
+        id: c.itemId as DrawingItem["id"],
+        kind: "drawing_item",
+        ownerId: "sheet-g011" as DrawingItem["ownerId"],
+        shape: "text",
+        points: [c.at],
+        textSize: c.textSize,
+        note: { space: "paper", box: { width: c.width, height: null, rotation: 0 }, paragraphs: c.paragraphs, lineSpacing: 1 },
+        version: 0,
+        authoredRev: {},
+      }));
+    const userNote: DrawingItem = {
+      id: "user-callout" as DrawingItem["id"],
+      kind: "drawing_item",
+      ownerId: "sheet-g011" as DrawingItem["ownerId"],
+      shape: "text",
+      points: [{ x: 600, y: 500 }],
+      textSize: 3.5,
+      note: { space: "paper", box: { width: 100, height: null, rotation: 0 }, paragraphs: [{ runs: [{ text: "Owner review note" }] }], lineSpacing: 1 },
+      version: 0,
+      authoredRev: {},
+    };
+    const updated = siteSummary({
+      basis: { modelId: BASIS.modelId, revision: 43 },
+      zoning: zoning(),
+      proForma: proForma(),
+      units: "metric",
+      options: {
+        basis: { modelId: BASIS.modelId, revision: 43, overlayDigests: { opt_a: "sha384:aaa" } },
+        baseline: { option: "baseline", label: "Baseline", changedIds: [], skippedIds: [], notCompared: [] },
+        rows: [{ option: "opt_a", label: "Option A", changedIds: [], skippedIds: [], notCompared: [] }],
+        warnings: [],
+      },
+    });
+    // Pretend g011-options was previously deleted (tombstone in occupiedIds).
+    const occupied = new Set([...existingNotes.map((n) => n.id), userNote.id, "g011-options"]);
+    const cmds = siteSummaryRefreshCommands(updated, "sheet-g011", "sheet-g011-summary", [...existingNotes, userNote], occupied);
+    // Updates existing g011-* notes in place, creates options note with fresh -r2 id, never deletes user-callout.
+    expect(cmds.some((c) => c.type === "edit_text_note" && c.itemId === "g011-title")).toBe(true);
+    expect(cmds.some((c) => c.type === "edit_text_note" && c.itemId === "g011-footer")).toBe(true);
+    expect(cmds.some((c) => c.type === "create_text_note" && c.itemId === "g011-options-r2")).toBe(true);
+    expect(cmds.some((c) => c.type === "delete_text_note" && c.itemId === "user-callout")).toBe(false);
+    expect(cmds.some((c) => c.type === "create_sheet")).toBe(false);
   });
 });

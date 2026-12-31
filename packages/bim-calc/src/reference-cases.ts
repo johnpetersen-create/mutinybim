@@ -38,6 +38,8 @@ export interface CalcReferenceCase {
   readonly version: string;
   /** What the case is, in a few words ("12 in concrete pipe at 0.5 %"). */
   readonly label: string;
+  /** True when the case exercises a boundary or edge of the calc's operating range (zero/min/max limit, floor clamp, cap, or failing boundary). */
+  readonly edge?: boolean;
   /** The raw inputs, as a script would give them to `ctx.calc`. */
   readonly inputs: unknown;
   /** Code editions to run under, by family (`{ nec: "2023" }`), for a calc that needs one. */
@@ -51,6 +53,27 @@ export interface CalcReferenceCase {
 export interface CalcReferenceSummary {
   readonly count: number;
   readonly kinds: Readonly<Partial<Record<CalcReferenceKind, number>>>;
+  /** Count of cases explicitly tagged as edge-of-range (`edge: true`). Omitted when zero. */
+  readonly edges?: number;
+}
+
+/** Reference-case coverage aggregated for one calc domain. */
+export interface CalcReferenceDomainCoverage {
+  readonly domain: string;
+  readonly totalCalcs: number;
+  readonly coveredCalcs: number;
+  readonly totalCases: number;
+  readonly edgeCases: number;
+  readonly kinds: Readonly<Partial<Record<CalcReferenceKind, number>>>;
+}
+
+/** A reference case whose checked calc version differs from the calc's registered version. */
+export interface StaleCalcReferenceCase {
+  readonly calc: string;
+  readonly domain: string;
+  readonly label: string;
+  readonly caseVersion: string;
+  readonly calcVersion: string;
 }
 
 const text = (max: number) => z.string().trim().min(1).max(max);
@@ -72,6 +95,7 @@ export const calcReferenceCaseSchema: z.ZodType<CalcReferenceCase> = z
     calc: text(120),
     version: text(40),
     label: text(200),
+    edge: z.boolean().optional(),
     inputs: z.unknown(),
     editions: z.record(z.string(), z.string()).optional(),
     expect: z.record(z.string().min(1), expectationSchema).refine((e) => Object.keys(e).length > 0, "expect at least one output"),
@@ -96,20 +120,93 @@ export function checkReferenceCases(calcId: string, cases: readonly unknown[]): 
   });
 }
 
-/** The count and kinds of a calc's cases. */
+/** The count, source kinds, and optional edge-of-range count of a calc's cases. */
 export function referenceSummary(cases: readonly CalcReferenceCase[] | undefined): CalcReferenceSummary {
   const kinds: Partial<Record<CalcReferenceKind, number>> = {};
-  for (const c of cases ?? []) kinds[c.source.kind] = (kinds[c.source.kind] ?? 0) + 1;
-  return { count: cases?.length ?? 0, kinds };
+  let edges = 0;
+  for (const c of cases ?? []) {
+    kinds[c.source.kind] = (kinds[c.source.kind] ?? 0) + 1;
+    if (c.edge) edges += 1;
+  }
+  return edges > 0 ? { count: cases?.length ?? 0, kinds, edges } : { count: cases?.length ?? 0, kinds };
 }
 
 const KIND_WORDS: Readonly<Record<CalcReferenceKind, string>> = { published: "published", hand: "hand", other_tool: "other tool" };
 
-/** "2 (1 published, 1 hand)", or "none yet". */
+/** "2 (1 published, 1 hand)", "2 (2 hand; 1 edge)", or "none yet". */
 export function referenceSummaryWords(summary: CalcReferenceSummary): string {
   if (summary.count === 0) return "none yet";
   const parts = CALC_REFERENCE_KINDS.filter((k) => (summary.kinds[k] ?? 0) > 0).map((k) => `${summary.kinds[k]} ${KIND_WORDS[k]}`);
-  return `${summary.count} (${parts.join(", ")})`;
+  const edgePart = summary.edges && summary.edges > 0 ? `; ${summary.edges} edge` : "";
+  return `${summary.count} (${parts.join(", ")}${edgePart})`;
+}
+
+/** Aggregates reference-case coverage by domain in deterministic alphabetical order. */
+export function referenceCoverageByDomain(
+  calcs: readonly { readonly domain: string; readonly references?: CalcReferenceSummary }[],
+): readonly CalcReferenceDomainCoverage[] {
+  const byDomain = new Map<string, { totalCalcs: number; coveredCalcs: number; totalCases: number; edgeCases: number; kinds: Partial<Record<CalcReferenceKind, number>> }>();
+  for (const c of calcs) {
+    const row = byDomain.get(c.domain) ?? { totalCalcs: 0, coveredCalcs: 0, totalCases: 0, edgeCases: 0, kinds: {} };
+    row.totalCalcs += 1;
+    const count = c.references?.count ?? 0;
+    if (count > 0) {
+      row.coveredCalcs += 1;
+      row.totalCases += count;
+      row.edgeCases += c.references?.edges ?? 0;
+      for (const k of CALC_REFERENCE_KINDS) {
+        const n = c.references?.kinds[k] ?? 0;
+        if (n > 0) row.kinds[k] = (row.kinds[k] ?? 0) + n;
+      }
+    }
+    byDomain.set(c.domain, row);
+  }
+  return [...byDomain]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([domain, row]) => ({ domain, ...row }));
+}
+
+/** Compact one-line summary of reference-case coverage across domains. */
+export function referenceCoverageLine(coverage: readonly CalcReferenceDomainCoverage[]): string {
+  const totalCalcs = coverage.reduce((sum, r) => sum + r.totalCalcs, 0);
+  const coveredCalcs = coverage.reduce((sum, r) => sum + r.coveredCalcs, 0);
+  const totalCases = coverage.reduce((sum, r) => sum + r.totalCases, 0);
+  const edgeCases = coverage.reduce((sum, r) => sum + r.edgeCases, 0);
+  const perDomain = coverage.map((r) => `\`${r.domain}\`: ${r.coveredCalcs}/${r.totalCalcs} (${r.totalCases} case${r.totalCases === 1 ? "" : "s"}${r.edgeCases > 0 ? `, ${r.edgeCases} edge` : ""})`).join(", ");
+  const caseDetail = `${totalCases} case${totalCases === 1 ? "" : "s"}${edgeCases > 0 ? `, ${edgeCases} edge-of-range` : ""}`;
+  return `Reference case coverage: **${coveredCalcs}/${totalCalcs} calcs** (${caseDetail})${perDomain ? ` — ${perDomain}` : ""}.`;
+}
+
+/**
+ * Finds every reference case whose `version` differs from its calc's registered
+ * `version`, in deterministic order (by calc id, then case order).
+ */
+export function findStaleReferenceCases(
+  calcs: readonly { readonly info: { readonly id: string; readonly version: string; readonly domain: string }; readonly references?: readonly CalcReferenceCase[] }[],
+): readonly StaleCalcReferenceCase[] {
+  const sorted = [...calcs].sort((a, b) => a.info.id.localeCompare(b.info.id));
+  const stale: StaleCalcReferenceCase[] = [];
+  for (const calc of sorted) {
+    for (const ref of calc.references ?? []) {
+      if (ref.version !== calc.info.version) {
+        stale.push({
+          calc: calc.info.id,
+          domain: calc.info.domain,
+          label: ref.label,
+          caseVersion: ref.version,
+          calcVersion: calc.info.version,
+        });
+      }
+    }
+  }
+  return stale;
+}
+
+/** Formats human-readable warning lines for stale reference cases. Empty when all cases match. */
+export function staleReferenceCaseWarnings(stale: readonly StaleCalcReferenceCase[]): readonly string[] {
+  return stale.map(
+    (s) => `${s.calc} (${s.label}): reference case was checked against version ${s.caseVersion}, calc is now ${s.calcVersion}; check the case again and update its version`,
+  );
 }
 
 /** One output that did not match its case. */

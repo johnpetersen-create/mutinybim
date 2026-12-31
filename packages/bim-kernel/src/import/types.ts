@@ -57,6 +57,8 @@ export interface ImportExtrusion {
    * was read.
    */
   readonly footCuts?: readonly ImportTopCut[];
+  /** Pieces cut out from the side, set with `SIDE_CUTS` (see `ImportSideCut`). Set only when every cut was read. */
+  readonly sideCuts?: readonly ImportSideCut[];
   /**
    * Set when the file gives the extrusion a negative depth. IFC doesn't allow one (`Depth` is a positive length), so
    * `along` runs against the file's extrusion direction: the body as drawn, for a rule that wants to say so.
@@ -79,6 +81,16 @@ export interface ImportTopCut {
 }
 
 /**
+ * A piece a file cuts out of an upright extrusion from the side: `base`, an outline on an upright plane, pushed along
+ * `along`, square to that plane, to where the solid ends. It may reach past the solid any other way.
+ */
+export interface ImportSideCut {
+  /** The outline's corners in order, world space. */
+  readonly base: readonly ImportPoint[];
+  readonly along: ImportPoint;
+}
+
+/**
  * `ImportGeometry.unread` for a shape that was read exactly except that planes cut its top off. A reader gives this
  * reason only when those cuts are the one thing unread, and then puts them on the extrusion (`topCuts`), so a rule
  * that can keep a top that isn't level (a wall's body profile) may take them; every other rule refuses the shape.
@@ -91,6 +103,13 @@ export const TOP_CUTS = "cut along its top";
  * (`footCuts`) for a rule that can keep a base that isn't level (a wall's body profile).
  */
 export const FOOT_CUTS = "cut along its foot";
+
+/**
+ * `ImportGeometry.unread` for one upright solid that was read exactly except that pieces are cut out of it from the
+ * side, and neither its top nor its foot is cut: as `TOP_CUTS`, the pieces kept on the extrusion (`sideCuts`) for a
+ * rule that can keep them (a wall's recesses).
+ */
+export const SIDE_CUTS = "cut into from the side";
 
 /**
  * `ImportGeometry.unread` for a shape that was read exactly except that its outline has holes. A reader gives this
@@ -528,6 +547,8 @@ export interface ImportProduct {
     readonly conflictingNominalDiameters?: boolean;
     /** A shared outside diameter cannot distinguish conflicting material names. */
     readonly conflictingMaterialLabels?: boolean;
+    /** Lifted / pressurized segment on a gravity system (`flow.pumped: true`). */
+    readonly pumped?: boolean;
   };
   /**
    * The length the file states for a straight run piece, mm, apart from its shape (a base quantity, or another
@@ -677,6 +698,57 @@ export interface ImportGroupStated {
   readonly pipePlanHeadings?: "any" | null;
 }
 
+/** One predecessor link between imported work-schedule tasks. */
+export interface ImportTaskSequence {
+  /** Predecessor task's `sourceId` (GlobalId). */
+  readonly predecessorId: string;
+  /** Standard sequence relation (`FS`, `SS`, `FF`, `SF`); null when the file wrote another or none. */
+  readonly type: "FS" | "SS" | "FF" | "SF" | null;
+  /** Raw sequence type word when `type` is null, for reporting. */
+  readonly rawType?: string;
+  /** Calendar-day lag (negative for lead); null when the file gave an unreadable or non-day lag. */
+  readonly lagDays: number | null;
+}
+
+/** One task in an imported work schedule, with its optional dates, completion, links, nested children, and assigned products. */
+export interface ImportWorkTask {
+  /** The file's stable id for it (an IFC GlobalId). */
+  readonly sourceId: string;
+  /** Task identification (the stage id on round-trip); null when absent. */
+  readonly identification: string | null;
+  /** Task name; null when absent. */
+  readonly name: string | null;
+  readonly isMilestone: boolean;
+  /** Predefined task type (`CONSTRUCTION`, `SAFETY`, ...), upper case; null when absent. */
+  readonly predefinedType: string | null;
+  /** Calendar start date (YYYY-MM-DD); null when absent or unreadable. */
+  readonly start: string | null;
+  /** Calendar finish date (YYYY-MM-DD); null when absent or unreadable. */
+  readonly finish: string | null;
+  /** Recorded completion ratio in `[0, 1]`; null when absent or unreadable. */
+  readonly completion: number | null;
+  /** Raw completion number when present in the file but outside `[0, 1]`, for reporting. */
+  readonly invalidCompletion?: number;
+  /** Direct nested child tasks (ordered). */
+  readonly nestedTasks: readonly ImportWorkTask[];
+  /** Predecessor links ending on this task. */
+  readonly predecessors: readonly ImportTaskSequence[];
+  /** Products assigned to this task, by product `sourceId` (GlobalId), in file order. */
+  readonly assignedProductIds: readonly string[];
+}
+
+/** One work schedule read from an imported file. */
+export interface ImportWorkSchedule {
+  /** The file's stable id for it (an IFC GlobalId). */
+  readonly sourceId: string;
+  readonly name: string | null;
+  readonly purpose: string | null;
+  /** Predefined schedule type (`PLANNED`, `ACTUAL`, `BASELINE`, ...), upper case; null when absent. */
+  readonly predefinedType: string | null;
+  /** Top-level tasks controlled by this schedule, in file order. */
+  readonly tasks: readonly ImportWorkTask[];
+}
+
 export interface ImportSource {
   /** What the elements remember they came from (`provenance.source`): the linked model version. */
   readonly id: string;
@@ -686,6 +758,8 @@ export interface ImportSource {
   readonly storeys: readonly ImportStorey[];
   readonly groups: readonly ImportGroup[];
   readonly products: readonly ImportProduct[];
+  /** Work schedules read from the file, when present (#2306). */
+  readonly workSchedules?: readonly ImportWorkSchedule[];
   /** Products the reader could not read. A class hint puts a skipped occurrence on its usual report line. */
   readonly unreadable: readonly {
     readonly entity: string;
@@ -715,7 +789,8 @@ export type ImportFieldValue =
   | { readonly kind: "angle"; readonly value: number; readonly unit: Extract<UnitFor<"angle">, "deg"> }
   | { readonly kind: "boolean"; readonly value: boolean }
   | { readonly kind: "global-id"; readonly value: string }
-  | { readonly kind: "ifc-entity"; readonly value: string };
+  | { readonly kind: "ifc-entity"; readonly value: string }
+  | { readonly kind: "storey-name"; readonly value: string };
 export interface ImportFieldCheck {
   readonly label: string;
   readonly sourceField: string;
@@ -737,7 +812,16 @@ export type ImportFieldProbe = Pick<ImportFieldCheck, "label" | "sourceField" | 
 
 /** Identity and slab checks for any converted object (#2339): its IFC class, storey, distribution system, and a plain slab's bottom and thickness. */
 export type ImportObjectCheckField = "class" | "storey" | "system" | "slab_bottom" | "slab_thickness";
-export type ImportObjectCheckProbe = { readonly kind: "object-check"; readonly field: ImportObjectCheckField; readonly referenceId: string; readonly sourceVersion: string };
+export type ImportObjectCheckProbe = {
+  readonly kind: "object-check";
+  readonly field: ImportObjectCheckField;
+  readonly referenceId: string;
+  readonly sourceVersion: string;
+  /** Exact building-storey name -> unique IFC GlobalId (`null` when multiple storeys share the name or the entry is not a building storey). */
+  readonly storeyIdsByName?: Readonly<Record<string, string | null>>;
+  /** Unique name of the explicit building storey when supplied alongside or instead of a storey GlobalId. */
+  readonly sourceStoreyName?: string | null;
+};
 
 export type ImportObjectEvidenceRow = ImportUnreadableObject | (ImportObjectIdentity & (
   | {
@@ -849,6 +933,51 @@ export interface IfcImportReport {
   };
   /** Classification codes the file ties to its objects, and what became of them (#2145). Absent: the file ties none. */
   readonly classification?: ImportClassificationReport;
+  /** Work schedules and tasks read from the file as construction stages (#2306). Absent: the file holds none. */
+  readonly workSchedule?: ImportWorkScheduleReport;
+}
+
+/** One product assigned to an imported task that could not be matched to a converted element. */
+export interface ImportWorkScheduleUnmatchedProduct {
+  readonly taskId: string;
+  readonly productId: string;
+  readonly reason: string;
+}
+
+/** One task sequence link that could not be stored as a stage dependency. */
+export interface ImportWorkScheduleLeftOutLink {
+  readonly taskId: string;
+  readonly predecessorId: string;
+  readonly reason: string;
+}
+
+/** What an import did with the work schedules and tasks in its file (#2306). */
+export interface ImportWorkScheduleReport {
+  /** Primary work schedules read (planned / actual). */
+  readonly schedules: number;
+  /** Baseline work schedules paired with primary tasks. */
+  readonly baselineSchedules: number;
+  /** Construction stages created. */
+  readonly stages: number;
+  /** Milestones among the created stages. */
+  readonly milestones: number;
+  /** Split work segments restored from nested child tasks. */
+  readonly segments: number;
+  /** Stages that received baseline dates from a baseline schedule. */
+  readonly baselineDates: number;
+  /** Stages that received a recorded completion percentage. */
+  readonly completions: number;
+  /** Stage dependency links restored. */
+  readonly sequences: number;
+  /** Converted elements assigned to an imported stage. */
+  readonly assignments: number;
+  /** Assigned products in the file that could not be matched to a converted element. */
+  readonly unmatchedProducts: number;
+  /** First unmatched products, each with the reason (bounded). */
+  readonly unmatchedProductDetails: readonly ImportWorkScheduleUnmatchedProduct[];
+  /** Sequence links left out, each with the reason (bounded in `linksLeftOutDetails`). */
+  readonly linksLeftOut: number;
+  readonly linksLeftOutDetails: readonly ImportWorkScheduleLeftOutLink[];
 }
 
 /** One code an import didn't store, and why. */

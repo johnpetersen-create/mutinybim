@@ -1,5 +1,6 @@
 import type { AuthorRef, Command, LinkedSurfaceSource, ModelState, Registry, ScanCloud } from "@permitzip/bim-kernel";
 import type { PartTypeItem, ScriptItem } from "@permitzip/bim-library";
+import type { PolicyContext } from "@permitzip/bim-kernel/policy";
 import type { ShowcaseRequest, IssuedAgainRow, ScriptPullComment, ScriptPullRequest, LinkedPointSample, DiscoveryRequest, ScriptAnalysisRequest, ScriptExportRequest, ScriptRenderRequest, ScriptRunRequest, ScriptRunResult } from "@permitzip/bim-script";
 import type { OfferedPartTypes } from "@permitzip/bim-script/offered-figures";
 import type { AgentEditResult, AgentSession } from "@permitzip/bim-sync";
@@ -94,6 +95,9 @@ export interface ScriptExportedFile {
   readonly fileName: string;
   readonly mime: string;
   readonly sizeBytes: number;
+  /** Content digest of the exported bytes (`sha384:<hex>` for new exports). Preferred over legacy `sha256` (#3581). */
+  readonly digest?: string;
+  /** Legacy hex SHA-256 of the exported bytes. Kept alongside `digest` for one transition release (#3581). */
   readonly sha256: string;
   readonly revision: number;
   readonly scope: ScriptExportRequest["scope"];
@@ -272,6 +276,35 @@ export type ScriptAnalysisRunner = (args: {
   readonly dryRun: boolean;
 }) => Promise<readonly ScriptAnalysisResult[]>;
 
+/** Input handed to a host's editor review queue when a `bim_run_script` preview is routed for visual review (#2267). */
+export interface EditorProposalQueueInput {
+  /** Deterministic id for idempotent re-previewing of the exact same model, base revision, and checked output. */
+  readonly id: string;
+  readonly modelId: string;
+  readonly baseRevision: number;
+  readonly title: string;
+  readonly summary: string;
+  readonly agent: string;
+  readonly commands: readonly Command[];
+  readonly publicNote?: string;
+}
+
+/** Result of routing a checked `bim_run_script` preview into the editor's proposal review queue (#2267). */
+export type EditorProposalQueueResult =
+  | {
+      readonly status: "queued";
+      readonly proposalId: string;
+      readonly reviewVersion: string;
+      readonly modelId: string;
+      readonly baseRevision: number;
+      readonly deduplicated: boolean;
+      readonly reviewUrl?: string;
+    }
+  | {
+      readonly status: "unavailable" | "refused" | "conflict" | "failed";
+      readonly reason: string;
+    };
+
 /** What the script tools need from a host. */
 export interface ScriptToolHost {
   /** Hosted release authority. Read or preview unless applying an exact kept request.
@@ -285,6 +318,12 @@ export interface ScriptToolHost {
   runner(extra: unknown): ScriptRunnerHost;
   scope(extra: unknown, projectId: string): ScriptRunScope;
   library(extra: unknown): Promise<ScriptLibrary>;
+  /**
+   * Read the project/model-scoped firm & project policy snapshot (lookup
+   * tables, design limits, lifecycle stage) authorized for this caller and
+   * target model. Absent on hosts without a policy library.
+   */
+  policyContext?(extra: unknown, args: { readonly projectId: string; readonly modelId: string }): Promise<PolicyContext | undefined>;
   /**
    * The part types of figures this host offers by name (`OfferedFigures.partTypes`), for the ids a script's
    * `reads.partTypes` name. `has` says which the model holds already. Absent: it offers none.
@@ -322,6 +361,13 @@ export interface ScriptToolHost {
   readonly exportFiles?: ScriptFileExporter;
   /** Optional host-side executor for `ctx.analyze` requests (e.g. `energyplus_native` thermal simulation + writeback). */
   readonly runAnalyses?: ScriptAnalysisRunner;
+  /**
+   * Optional bridge to an editor proposal review queue (#2267). When present
+   * and `bim_run_script` is called with `queue_in_editor: true`, a checked
+   * non-empty edits preview is staged for human visual review without mutating
+   * the model.
+   */
+  queueEditorProposal?(extra: unknown, input: EditorProposalQueueInput): Promise<EditorProposalQueueResult>;
   /** Reason this host cannot attach artifacts to the requested destination, before proposing an edit. */
   readonly exportDestinationIssue?: (args: { readonly project_id: string; readonly model_id?: string }) => string | undefined;
   /**
@@ -361,6 +407,15 @@ export interface ScriptToolHost {
      * The preview is then bound to the sources' revisions.
      */
     readonly verify?: () => Promise<boolean>;
+    /**
+     * When true, the host admitted this copy for verified Main IFC report-only reads
+     * (native clash/point reads) without granting branch writes. Scripts attempting
+     * edits, renders, exports, analyses, review actions, coordination writes, or
+     * bim_apply_output are refused cleanly.
+     */
+    readonly reportOnly?: true;
+    /** Canonical CNSA 2.0 `sha384:` digest of the complete Main link set verified for this read. */
+    readonly manifestDigest?: string;
     /** The registration as it stands, only for a caller the host admitted whose `linkedRevisions` no longer match it. */
     readonly currentRevisions?: readonly string[];
     /**

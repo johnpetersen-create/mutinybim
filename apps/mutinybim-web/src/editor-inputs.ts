@@ -7,6 +7,8 @@ export const hostedEditorInputs = {
   patternWorker: true,
   entry: fileURLToPath(new URL("../client/bootstrap.ts", import.meta.url)),
   cssSources: [
+    fileURLToPath(new URL("../client/Booking.tsx", import.meta.url)),
+    fileURLToPath(new URL("../client/MeetingSettings.tsx", import.meta.url)),
     fileURLToPath(new URL("../client/entry.tsx", import.meta.url)),
     fileURLToPath(new URL("../client/AskAi.tsx", import.meta.url)),
     fileURLToPath(new URL("../client/GuestWalk.tsx", import.meta.url)),

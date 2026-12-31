@@ -36,6 +36,7 @@ import { fieldProviderRegistry } from "../../fields/providers";
 import { builtinRegistry } from "../../registry/builtin";
 import { buildClassIndex, recognizes } from "../../registry/recognition";
 import type { ObjectClass, Registry, RelationshipDef } from "../../registry/types";
+import { mergePolicyDependencies, modelPolicyFor, policyDependencyChanged, policyForModel, type PolicyContext, type PolicyDependency } from "../../policy/context";
 import { elementOrder, elementsOfKind } from "../../store";
 import { connectorEndsTable } from "../../kinds/ends";
 import type { BimElement, ElementKind, ModelState } from "../../types";
@@ -46,6 +47,7 @@ import { V1_SCHEDULE_PROFILE_ID } from "./v1";
 import { FieldReaders, resolveStep, storedValueFits, type Elements, type FieldType, type PathReader } from "./fields";
 import { CAPITALS_SCHEDULE_PROFILE_ID, columnText } from "./cell-text";
 import { cellAt, rebuildColumn, toColumnValues } from "./column-values";
+import { compareScheduleRows, modelGroupKey, sameGroupThrough, sameScheduleOrder, scheduleSortKeys } from "./row-order";
 import { isStaticScheduleDefinition, openStaticSchedule, validateStaticScheduleDefinition } from "./static-rows";
 import { ScheduleDefinitionError, type CellValue, type ColumnId, type ColumnValues, type RowGroup, type RowHighlight, type RowKey, type RowPatch, type RowSet, type RowSetColumn, type RowUpsert, type ScheduleChange, type ScheduleProblem } from "./types";
 
@@ -83,6 +85,8 @@ export interface ScheduleEngineContext {
   readonly revision: number;
   /** Classes, fields and relationships. Absent: the kernel's built-in registry. */
   readonly registry?: Registry;
+  /** Optional read-only firm/project policy snapshot for policy-dependent calculated fields. */
+  readonly policy?: PolicyContext;
 }
 
 /** Relationships whose loads are already counted at the other end: a total over them would count twice. */
@@ -92,8 +96,6 @@ const COUNTED_AT_TARGET: Readonly<Record<string, string>> = {
 
 /** Element kinds that carry the network a `connections` dependency walks. */
 export const NETWORK_KINDS: ReadonlySet<ElementKind> = new Set<ElementKind>(["run_segment", "run_fitting", "riser_segment", "service_link", "mep_system", "load_point"]);
-
-const COLLATOR = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
 
 type StorageType = ColumnValues["type"];
 
@@ -165,6 +167,8 @@ export interface ScheduleReads {
   readonly kinds: readonly string[];
   readonly connections: boolean;
   readonly whole: boolean;
+  /** Policy topics read by any column/filter/sort/group field in this schedule. Absent when policy-independent. */
+  readonly policy?: PolicyDependency;
 }
 
 export interface ScheduleSession {
@@ -615,20 +619,6 @@ function formulaCell(v: FormulaValue): CellValue {
   return v.value;
 }
 
-/** `tied(i)`: these two rows count as equal on key `i` whatever their stored values, because they are in one group. */
-function compareKeys(a: readonly (number | string | null)[], b: readonly (number | string | null)[], desc: readonly boolean[], tied?: (i: number) => boolean): number {
-  for (let i = 0; i < a.length; i++) {
-    if (tied?.(i)) continue;
-    const x = a[i] ?? null;
-    const y = b[i] ?? null;
-    let c: number;
-    if (typeof x === "number" && typeof y === "number") c = x - y;
-    else c = COLLATOR.compare(x === null ? "" : String(x), y === null ? "" : String(y));
-    if (c !== 0) return desc[i] ? -c : c;
-  }
-  return 0;
-}
-
 /** The display profile a schedule prints in (US feet-inches when it names none). */
 /** Kinds whose v1 part parameters print in the parameter's own unit (75 kW stays kW, not 75,000 W). */
 const PARAMETER_UNIT_KINDS: ReadonlySet<string> = new Set(["power_real", "power_apparent", "power_mechanical", "thermal_power"]);
@@ -706,16 +696,18 @@ function recognizerOf(registry: Registry, cls: ObjectClass | undefined): ObjectC
 
 class Session implements ScheduleSession {
   private readonly registry: Registry;
+  private readonly modelId: string | undefined;
+  private readonly explicitPolicy: boolean;
+  private policy: PolicyContext | undefined;
+  private readonly policyDep: PolicyDependency | undefined;
   private elements: Elements;
   private revision: number;
   private readonly readers: FieldReaders;
   private readonly plans: readonly ColumnPlan[];
-  private readonly sortSpecs: readonly { readonly path: string; readonly reader: PathReader | null; readonly desc: boolean }[];
+  private readonly sortSpecs: readonly { readonly path: string; readonly column: number; readonly reader: PathReader | null; readonly desc: boolean }[];
   private readonly groupReaders: readonly (PathReader | null)[];
   /** How each group's value prints: as the first column of the same path prints it, else in the profile's own unit. */
   private readonly groupTexts: readonly ((v: CellValue) => string)[];
-  /** For each sort key, the group it orders (-1: none). */
-  private readonly sortGroups: readonly number[];
   /** Each column's printed text, the test of whether combined rows agree. */
   private readonly texts: readonly ((v: CellValue) => string)[];
   private readonly filters: readonly { reader: PathReader; passes: CellPredicate }[];
@@ -752,8 +744,12 @@ class Session implements ScheduleSession {
     registry: Registry,
     grid = false,
     private readonly phase?: SchedulePhase,
+    policy?: PolicyContext,
   ) {
     this.registry = registry;
+    this.modelId = model.modelId;
+    this.explicitPolicy = policy !== undefined;
+    this.policy = policyForModel(policy ?? modelPolicyFor(model.modelId), model.modelId);
     this.elements = model.elements;
     this.revision = revision;
     this.readers = new FieldReaders(
@@ -761,6 +757,7 @@ class Session implements ScheduleSession {
       () => this.elements,
       model.settings?.unitSystem === "metric" ? "metric" : model.settings?.unitSystem === "imperial" ? "imperial" : undefined,
       model.settings?.connectorToleranceMm,
+      () => this.policy,
     );
     this.profile = scheduleProfile(definition, model.settings?.unitSystem);
 
@@ -816,13 +813,16 @@ class Session implements ScheduleSession {
     }
     this.countColumn = countColumn;
     const groupPaths = definition.groups.map((g) => g.path);
-    const sortSpecs = [
-      ...groupPaths.filter((p) => !definition.sort.some((s) => s.path === p)).map((p) => ({ path: p, direction: "asc" as const })),
-      ...definition.sort,
-    ];
+    const sortSpecs = scheduleSortKeys(groupPaths, definition.sort);
     const parameterPaths = new Set(definition.columns.flatMap((c) => (c.kind === "parameter" ? [c.path] : [])));
-    this.sortSpecs = sortSpecs.map((s) => ({ path: s.path, reader: planner.reader(s.path, undefined, parameterPaths.has(s.path)), desc: s.direction === "desc" }));
-    this.groupReaders = groupPaths.map((p) => planner.reader(p, undefined, parameterPaths.has(p)));
+    // Reuse typed cells for ordering and group headings. Looking up a parameter as a
+    // field can sort by an unrelated relationship, or return no value at all.
+    this.sortSpecs = sortSpecs.map(({ path, direction }) => {
+      const parameter = parameterPaths.has(path);
+      const column = plans.findIndex((p) => p.path === path && (p.def.kind === "parameter") === parameter);
+      return { path, column, reader: planner.reader(path, undefined, parameter), desc: direction === "desc" };
+    });
+    this.groupReaders = this.sortSpecs.slice(0, groupPaths.length).map((s) => s.reader);
     const display = grid && definition.display.profile === V1_SCHEDULE_PROFILE_ID ? PROFILE_US_FEET_INCHES : this.profile;
     this.texts = plans.map((p) => columnText(p.out, p.def, display, grid));
     this.groupTexts = groupPaths.map((path, g) => {
@@ -830,7 +830,6 @@ class Session implements ScheduleSession {
       const shown = this.texts[plans.findIndex((p) => p.path === path && p.kind !== undefined)];
       return (v) => (shown && typeof v === "number" ? shown(v) : cellText(v, kind, this.profile));
     });
-    this.sortGroups = sortSpecs.map((s) => groupPaths.indexOf(s.path));
     const filterReaders = definition.filters.map((f) => planner.reader(f.path, undefined, parameterPaths.has(f.path)));
     this.levelReader = src.kind === "classes" && src.scope?.levels?.length ? planner.reader("level") : null;
     problems.push(...planner.problems);
@@ -852,6 +851,7 @@ class Session implements ScheduleSession {
     this.stored = planner.stored;
 
     const kinds = new Set<string>();
+    const policyDeps: Array<PolicyDependency | undefined> = [];
     let connections = false;
     for (const id of planner.relationships) {
       const rel = registry.relationship(id);
@@ -859,13 +859,16 @@ class Session implements ScheduleSession {
       for (const k of rel.deps.elementKinds ?? []) kinds.add(k);
       if (rel.deps.sources) for (const k of connectorEndsTable().rootKinds) kinds.add(k);
       if (rel.deps.connections) connections = true;
+      if (rel.deps.policy !== undefined) policyDeps.push(rel.deps.policy);
     }
     for (const dep of planner.fieldDeps) {
       for (const k of dep.elementKinds ?? []) kinds.add(k);
       for (const k of dep.trackedKinds ?? []) this.trackedKinds.add(k);
       if (dep.connections) connections = true;
+      if (dep.policy !== undefined) policyDeps.push(dep.policy);
     }
     if (src.kind === "related") connections = true;
+    this.policyDep = mergePolicyDependencies(policyDeps);
     this.wide = { kinds, connections, any: planner.coarse };
 
     const candidates = new Map<string, ObjectClass>();
@@ -909,7 +912,12 @@ class Session implements ScheduleSession {
   reads(): ScheduleReads {
     const kinds = new Set<string>([...this.sourceKinds.kinds, ...this.wide.kinds]);
     if (this.inPhase) kinds.add("organization");
-    return { kinds: [...kinds].sort(), connections: this.wide.connections, whole: this.wide.any || this.sourceKinds.any };
+    return {
+      kinds: [...kinds].sort(),
+      connections: this.wide.connections,
+      whole: this.wide.any || this.sourceKinds.any,
+      ...(this.policyDep !== undefined ? { policy: this.policyDep } : {}),
+    };
   }
 
   // ------------------------------------------------------------ membership
@@ -1060,10 +1068,14 @@ class Session implements ScheduleSession {
     }
     const sortKeys = this.sortSpecs.map((s) => {
       if (s.reader?.sortBy) return s.reader.sortBy(el, this.elements);
-      const v = s.reader ? this.readCell(at, s.path, reads) : null;
+      const v = s.column >= 0 ? cells[s.column] ?? null : s.reader ? this.readCell(at, s.path, reads) : null;
       return typeof v === "number" ? v : v === null ? null : typeof v === "boolean" ? (v ? "Yes" : "No") : v;
     });
-    const groupKeys = this.groupReaders.map((r, g) => (r ? (this.groupTexts[g]?.(r.read(el, this.elements, reads)) ?? "") : ""));
+    const groupKeys = this.groupReaders.map((r, g) => {
+      if (!r) return "";
+      const column = this.sortSpecs[g]?.column ?? -1;
+      return this.groupTexts[g]?.(column >= 0 ? cells[column] ?? null : r.read(el, this.elements, reads)) ?? "";
+    });
     const slot = elementOrder(this.elements).get(el.id) ?? Number.MAX_SAFE_INTEGER;
     return { key: el.id, el, elementId: el.id, elementIds: [el.id], classId, cells, varying: EMPTY_VARYING, reads: [...new Set(reads)], children: children ?? EMPTY_CHILDREN, highlights: new Map(), sortKeys, groupKeys, slot };
   }
@@ -1174,12 +1186,8 @@ class Session implements ScheduleSession {
     }
   }
 
-  /** Rows of one group tie on its key. Lengths a rounding error apart would otherwise order the group and split the groups inside it. */
   private compare = (a: Row, b: Row): number =>
-    compareKeys(a.sortKeys, b.sortKeys, this.desc, (i) => {
-      const g = this.sortGroups[i] ?? -1;
-      return g >= 0 && a.groupKeys[g] === b.groupKeys[g];
-    }) || a.slot - b.slot || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
+    compareScheduleRows(a, b, this.desc) || a.slot - b.slot || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
 
   private buildAll(): void {
     this.desc = this.sortSpecs.map((s) => s.desc);
@@ -1216,7 +1224,7 @@ class Session implements ScheduleSession {
     } else if (this.definition.groups.length > 0) {
       const byGroup = new Map<string, { first: Row; rows: Row[]; ids: string[] }>();
       for (const r of this.order) {
-        const groupKey = r.groupKeys.join("\u001f");
+        const groupKey = modelGroupKey(r.groupKeys);
         const g = byGroup.get(groupKey);
         if (g) {
           g.rows.push(r);
@@ -1343,12 +1351,12 @@ class Session implements ScheduleSession {
       for (let k = 1; k <= this.out.length; k++) {
         const prev = this.out[k - 1];
         const at = this.out[k];
-        const same = at !== undefined && prev !== undefined && at.groupKeys.slice(0, depth + 1).join("\u001f") === prev.groupKeys.slice(0, depth + 1).join("\u001f");
+        const same = at !== undefined && prev !== undefined && sameGroupThrough(at.groupKeys, prev.groupKeys, depth);
         if (same) continue;
         const first = this.out[start];
         if (first) {
           const totals = g.totals ? Object.fromEntries(this.computeTotals(start, k - start)) : undefined;
-          out.push({ key: first.groupKeys.slice(0, depth + 1).join("\u001f"), depth, label: labelOf(first.groupKeys[depth]), start, count: k - start, ...(totals ? { totals } : {}) });
+          out.push({ key: modelGroupKey(first.groupKeys, depth), depth, label: labelOf(first.groupKeys[depth]), start, count: k - start, ...(totals ? { totals } : {}) });
         }
         start = k;
       }
@@ -1438,13 +1446,21 @@ class Session implements ScheduleSession {
   apply(change: ScheduleChange): RowPatch {
     const fromRevision = this.revision;
     const previous = this.elements;
+    const previousPolicy = this.policy;
+    const nextPolicy = "policy" in change
+      ? policyForModel(change.policy, this.modelId)
+      : this.explicitPolicy
+        ? previousPolicy
+        : policyForModel(modelPolicyFor(this.modelId), this.modelId);
+    const policyChanged = policyDependencyChanged(this.policyDep, previousPolicy, nextPolicy);
+    this.policy = nextPolicy;
     this.elements = change.model.elements;
     this.revision = change.revision;
     const removed = new Set(change.removedIds ?? []);
     const touched = new Set<string>([...change.changedIds, ...removed]);
 
     // Which rows to re-read.
-    let all = this.wide.any && touched.size > 0;
+    let all = policyChanged || (this.wide.any && touched.size > 0);
     if (!all && this.wide.connections && ((change.connectionEndpoints?.length ?? 0) > 0 || removed.size > 0)) all = true;
     if (!all && (this.wide.connections || this.wide.kinds.size > 0)) {
       for (const id of change.changedIds) {
@@ -1528,7 +1544,7 @@ class Session implements ScheduleSession {
         if (!row) membershipChanged = true;
       } else if (row) membershipChanged = true;
       if (row) {
-        if (old && compareKeys(old.sortKeys, row.sortKeys, this.desc) !== 0) orderChanged = true;
+        if (old && !sameScheduleOrder(old, row)) orderChanged = true;
         fresh.push(row);
       }
     }
@@ -1540,7 +1556,7 @@ class Session implements ScheduleSession {
     const placed = new Set<RowKey>();
     for (const r of fresh) {
       const old = oldByKey.get(r.key);
-      if (!old || compareKeys(old.sortKeys, r.sortKeys, this.desc) !== 0) continue;
+      if (!old || !sameScheduleOrder(old, r)) continue;
       const at = this.indexInOrder(old);
       if (at < 0) continue;
       this.order[at] = r;
@@ -1739,7 +1755,7 @@ const CATALOGS: Readonly<Record<string, (elements: Elements) => BimElement[]>> =
 /** Open a schedule: build every row once and keep what each row read, for `apply`. Throws `ScheduleDefinitionError` naming every problem. */
 export function openSchedule(model: ScheduleModel, definition: ScheduleDefinitionV2, ctx: ScheduleEngineContext): ScheduleSession {
   if (isStaticScheduleDefinition(definition)) return openStaticSchedule(definition, ctx, unitSystemOf(model));
-  return new Session(model, definition, ctx.viewId, ctx.revision, ctx.registry ?? builtinRegistry(), ctx.grid, ctx.phase);
+  return new Session(model, definition, ctx.viewId, ctx.revision, ctx.registry ?? builtinRegistry(), ctx.grid, ctx.phase, ctx.policy);
 }
 
 /**

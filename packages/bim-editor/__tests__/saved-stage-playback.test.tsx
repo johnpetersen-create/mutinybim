@@ -55,7 +55,12 @@ async function fixture(keepHistory = true) {
     if (!entry) throw new Error('Fixture did not save ' + name)
     fireEvent.change(screen.getByRole('combobox', { name: 'Saved revision' }), { target: { value: entry.key } })
   }
-  return { head, history, store, registry, before, shared, moved, cleared, props, request, select }
+  const selectCompareFrom = (name: string) => {
+    const entry = entries.find((candidate) => candidate.label === name)
+    if (!entry) throw new Error('Fixture did not save ' + name)
+    fireEvent.change(screen.getByRole('combobox', { name: 'Compare from' }), { target: { value: entry.key } })
+  }
+  return { head, history, store, registry, before, shared, moved, cleared, props, request, select, selectCompareFrom }
 }
 
 const cell = (id: string) => within(screen.getByText(new RegExp(id + '$'), { selector: 'dt' }).parentElement!)
@@ -189,4 +194,94 @@ test('an older server can still play the wall but never claims that stages are u
   expect(request).toHaveBeenCalledTimes(1)
   expect(screen.getByText("This model server doesn't support construction stage records.")).toBeVisible()
   expect(screen.queryByText('No assignment recorded')).toBeNull()
+})
+
+test.each(['light', 'dark'] as const)('compares two saved revisions and filters to stage changed only in %s without mutating head', async (colorScheme) => {
+  const { head, history, store, registry, shared, moved, props, select, selectCompareFrom } = await fixture()
+  render(<MutinyThemeProvider colorScheme={colorScheme}><SavedRevisionPlayback {...props} /></MutinyThemeProvider>)
+
+  select('Wall moved to inside')
+  await screen.findByText('Construction stage assignments at saved revision ' + moved.revision)
+
+  selectCompareFrom('Both in shell')
+  await screen.findByText(new RegExp(`Stage comparison · Rev ${shared.revision} \\(Both in shell\\) → Rev ${moved.revision} \\(Wall moved to inside\\)`))
+  expect(screen.getByText('1 changed · 1 unchanged')).toBeVisible()
+  expect(cell('wall-a').getByText('Stage changed')).toBeVisible()
+  expect(cell('wall-a').getByText('Shell')).toBeVisible()
+  expect(cell('wall-a').getByText('Inside')).toBeVisible()
+  expect(cell('slab-a').getByText('Unchanged')).toBeVisible()
+  expect(cell('slab-a').getByText('Shell')).toBeVisible()
+  expect(cell('slab-a').getByText('Shell revised')).toBeVisible()
+
+  // Toggle "Stage changed only" ON: only wall-a remains visible, while counts stay honest.
+  const toggle = screen.getByRole('switch', { name: 'Stage changed only' })
+  fireEvent.click(toggle)
+  expect(screen.getByText('1 changed · 1 unchanged')).toBeVisible()
+  expect(screen.getByText(/Showing 1 of 2 selected elements/)).toBeVisible()
+  expect(cell('wall-a').getByText('Stage changed')).toBeVisible()
+  expect(screen.queryByText(/slab-a$/, { selector: 'dt' })).toBeNull()
+
+  // Toggle OFF: both rows come back.
+  fireEvent.click(toggle)
+  expect(screen.getByText(/Showing 2 of 2 selected elements/)).toBeVisible()
+  expect(cell('slab-a').getByText('Unchanged')).toBeVisible()
+
+  // Comparing a revision with itself shows 0 changed and a clear empty state when filtered.
+  selectCompareFrom('Wall moved to inside')
+  await screen.findByText('0 changed · 2 unchanged')
+  fireEvent.click(toggle)
+  expect(screen.getByText(`No selected elements changed stage between revision ${moved.revision} and revision ${moved.revision}.`)).toBeVisible()
+
+  expect(await store.head()).toBe(head)
+  expect(await store.changesSince(0)).toEqual(history)
+  expect(await registry.versions(modelId)).toHaveLength(4)
+})
+
+test('comparison shows Not in model, No stage stored, unread honesty, cap honesty, and preserves single-wall geometry', async () => {
+  const { before, cleared, head, props, select, selectCompareFrom } = await fixture()
+  // 1) Absent -> unassigned transition + single-wall geometry preservation.
+  const { unmount } = render(<SavedRevisionPlayback {...props} wallId="wall-a" selectedIds={memberIds} />)
+  select('Slab assignment cleared')
+  await screen.findByText('Construction stage assignments at saved revision ' + cleared.revision)
+  expect(screen.getByText('Centreline length')).toBeVisible()
+
+  selectCompareFrom('Before slab')
+  await screen.findByText(new RegExp(`Stage comparison · Rev ${before.revision}`))
+  // Single-wall geometry remains visible alongside stage comparison.
+  expect(screen.getByText('Centreline length')).toBeVisible()
+  expect(screen.getByText('2 changed · 0 unchanged')).toBeVisible()
+  expect(cell('wall-a').getByText('Shell')).toBeVisible()
+  expect(cell('wall-a').getByText('Inside')).toBeVisible()
+  expect(cell('slab-a').getByText('Not in model')).toBeVisible()
+  expect(cell('slab-a').getByText('No stage stored')).toBeVisible()
+  unmount()
+
+  // 2) Unread element fails closed (never counted as unchanged) + 40-element cap honesty.
+  const extraIds = [...memberIds, ...Array.from({ length: STAGE_PLAYBACK_LIMIT }, (_, n) => 'extra-' + n)]
+  const request = jest.fn(async (msg: BranchRequest): Promise<BranchServerMessage> => {
+    if (msg.type !== 'state_at') throw new Error('Expected state_at')
+    const base = await props.channel.request(msg)
+    if (base.type === 'state_at_result' && Number(msg.revision) === cleared.revision && Object.hasOwn(base.elements, 'slab-a')) {
+      const elements = { ...base.elements }
+      delete elements['slab-a']
+      return { ...base, elements }
+    }
+    return base
+  })
+  render(<SavedRevisionPlayback {...props} selectedIds={extraIds} channel={{ ...props.channel, request }} />)
+  select('Slab assignment cleared')
+  await screen.findByText('Construction stage assignments at saved revision ' + cleared.revision)
+  selectCompareFrom('Before slab')
+  await screen.findByText(new RegExp(`Stage comparison · Rev ${before.revision}`))
+  expect(screen.getByText(/1 unreadable/)).toBeVisible()
+  expect(screen.getByText(/2 more selected elements were not read/)).toBeVisible()
+  expect(screen.getByText(/Some selected elements could not be read/)).toBeVisible()
+  expect(cell('slab-a').getAllByText('History not readable').length).toBeGreaterThanOrEqual(2)
+
+  // Toggling "Stage changed only" hides slab-a from the changed list but preserves the explicit unreadable alert & count.
+  fireEvent.click(screen.getByRole('switch', { name: 'Stage changed only' }))
+  expect(screen.getByText(/1 unreadable/)).toBeVisible()
+  expect(screen.getByText(/Some selected elements could not be read/)).toBeVisible()
+  expect(screen.queryByText(/slab-a$/, { selector: 'dt' })).toBeNull()
+  expect(head.revision).toBeGreaterThan(0)
 })

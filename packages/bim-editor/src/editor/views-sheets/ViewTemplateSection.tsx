@@ -58,11 +58,11 @@ export const TEMPLATE_LOCK_LABELS: Readonly<Record<ViewTemplateLockKey, string>>
 }
 
 export const TEMPLATE_LOCK_HINTS: Readonly<Record<ViewTemplateLockKey, string>> = {
-  view_range: 'Top plane, cut height, bottom, view depth, and RCP underlay.',
+  view_range: 'Top plane, cut height, bottom, view depth, equipment below the bottom, and RCP underlay.',
   category_overrides: 'Category visibility, halftones, pens, and drafting categories.',
   detail_level: 'Detail level, scale, graphics profile, symbol size, line codes, stacked-run offsets, and cut pattern.',
   visual_style: 'Visual style, surface colors and hidden-line display.',
-  discipline: 'Discipline, browser group, and reference disciplines.',
+  discipline: 'Discipline, browser group, reference disciplines and their labels.',
   annotations: 'Clearance outlines, labels and repetitive device marks.',
   pack_props: 'Add-on graphics, overlays, and custom view properties.',
 }
@@ -77,6 +77,7 @@ const NULLABLE_TEMPLATE_KEYS = [
   'viewTopRef',
   'browserGroup',
   'sortOrder',
+  'referenceLabels',
   'atmosphere',
 ] as const
 

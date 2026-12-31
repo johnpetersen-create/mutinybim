@@ -124,7 +124,7 @@ describe("bid packages (#2284)", () => {
       "package 2: id A is used twice",
       "package A: codes need the code system they are in (system, such as \"firm:csi_2018\")",
       "package 3: id must be a non-empty string without spaces around it",
-      "package 4: unknown key colour (known: id, label, system, codes, exclude, include)",
+      "package 4: unknown key colour (known: id, label, system, codes, exclude, include, splitRole, allowSharedWith)",
       "package C: W-11 is both excluded and included",
       "package D: exclude must be a list of element ids",
       "package 6 must be an object",
@@ -166,6 +166,71 @@ describe("bid packages (#2284)", () => {
     expect(again).not.toBe(first);
     expect(again.unassigned).toEqual([]);
     expect(again.packages[1]!.elementIds).toEqual(["W-13", "W-14"]);
+  });
+
+  it("reports distinct splitRole overlaps as deliberateSplits instead of doubleAssigned", () => {
+    const s = bidPackageSplit(model, [
+      { id: "BP-03-F", label: "Concrete Furnish", system: CSI, codes: ["03 30"], splitRole: "furnish" },
+      { id: "BP-03-I", label: "Concrete Install", system: CSI, codes: ["03 30"], splitRole: "install" },
+    ]);
+    expect(s.doubleAssigned).toEqual([]);
+    expect(s.deliberateSplits.map((d) => [d.elementId, d.packages])).toEqual([
+      ["W-11", [{ packageId: "BP-03-F", splitRole: "furnish" }, { packageId: "BP-03-I", splitRole: "install" }]],
+      ["W-12", [{ packageId: "BP-03-F", splitRole: "furnish" }, { packageId: "BP-03-I", splitRole: "install" }]],
+    ]);
+    expect(s.packages.map((p) => p.splitRole)).toEqual(["furnish", "install"]);
+  });
+
+  it("still flags same-role (case-insensitive), unmarked, one-sided, and disallowed overlaps as doubleAssigned", () => {
+    const sameRole = bidPackageSplit(model, [
+      { id: "A", system: CSI, codes: ["05"], splitRole: "Install" },
+      { id: "B", system: CSI, codes: ["05"], splitRole: "install" },
+    ]);
+    expect(sameRole.deliberateSplits).toEqual([]);
+    expect(sameRole.doubleAssigned.map((d) => [d.elementId, d.packageIds])).toEqual([["W-13", ["A", "B"]]]);
+
+    const halfMarked = bidPackageSplit(model, [
+      { id: "A", system: CSI, codes: ["05"], splitRole: "furnish" },
+      { id: "B", system: CSI, codes: ["05"] },
+    ]);
+    expect(halfMarked.deliberateSplits).toEqual([]);
+    expect(halfMarked.doubleAssigned.map((d) => d.elementId)).toEqual(["W-13"]);
+
+    const oneSided = bidPackageSplit(model, [
+      { id: "A", system: CSI, codes: ["05"], allowSharedWith: ["B"] },
+      { id: "B", system: CSI, codes: ["05"] },
+    ]);
+    expect(oneSided.deliberateSplits).toEqual([]);
+    expect(oneSided.doubleAssigned.map((d) => d.elementId)).toEqual(["W-13"]);
+
+    const restricted = bidPackageSplit(model, [
+      { id: "A", system: CSI, codes: ["05"], splitRole: "furnish", allowSharedWith: ["B"] },
+      { id: "B", system: CSI, codes: ["03"], splitRole: "install" },
+      { id: "C", system: CSI, codes: ["05"], splitRole: "install" },
+    ]);
+    expect(restricted.deliberateSplits).toEqual([]);
+    expect(restricted.doubleAssigned.map((d) => [d.elementId, d.packageIds])).toEqual([["W-13", ["A", "C"]]]);
+  });
+
+  it("allows mutually declared allowSharedWith overlaps when roles do not conflict", () => {
+    const s = bidPackageSplit(model, [
+      { id: "A", system: CSI, codes: ["05"], allowSharedWith: ["B"] },
+      { id: "B", system: CSI, codes: ["05"], allowSharedWith: ["A"] },
+    ]);
+    expect(s.doubleAssigned).toEqual([]);
+    expect(s.deliberateSplits.map((d) => [d.elementId, d.packageIds])).toEqual([["W-13", ["A", "B"]]]);
+  });
+
+  it("validates splitRole and allowSharedWith strictly", () => {
+    expect(bidPackageProblems([
+      { id: "A", splitRole: " furnish ", allowSharedWith: ["A", "NOPE"] },
+      { id: "B", allowSharedWith: [""] },
+    ])).toEqual([
+      "package A: splitRole must be a non-empty string without spaces around it",
+      "package A: allowSharedWith cannot name itself",
+      "package B: allowSharedWith must be a list of package ids",
+      "package A: allowSharedWith names unknown package NOPE",
+    ]);
   });
 });
 
@@ -228,5 +293,25 @@ describe("the live bid package block (#2284)", () => {
     expect(JSON.stringify(spec)).not.toMatch(/USD|\$/);
     const twice = bidPackagesSheetSpec(model, { packages: [{ id: "A", system: CSI, codes: ["0"] }, { id: "B", include: ["W-11"] }], options: {} });
     expect(twice.sections?.find((s) => s.title === "Coverage check")?.rows[1]).toEqual(["Elements in more than one package", "W-11: A + B"]);
+  });
+
+  it("round trips splitRole and allowSharedWith options and prints deliberate splits separately from double assignments", () => {
+    const splitInput = {
+      packages: [
+        { id: "BP-03-F", label: "Concrete Furnish", system: CSI, codes: ["03 30"], splitRole: "furnish", allowSharedWith: ["BP-03-I"] },
+        { id: "BP-03-I", label: "Concrete Install", system: CSI, codes: ["03 30"], splitRole: "install", allowSharedWith: ["BP-03-F"] },
+      ],
+      options: { system: CSI },
+    };
+    const encoded = bidPackagesSheetOptions(splitInput);
+    if ("refused" in encoded) throw new Error(encoded.refused);
+    expect(bidPackagesInputFromOptions(encoded)).toEqual(splitInput);
+    const spec = bidPackagesSheetSpec(model, splitInput);
+    const checks = Object.fromEntries((spec.sections?.find((s) => s.title === "Coverage check")?.rows ?? []).map((r) => [r[0], r[1]]));
+    expect(checks["Elements in more than one package"]).toBe("None");
+    expect(checks["Deliberate scope splits"]).toBe("2 elements (listed below)");
+    const splitSection = spec.sections?.find((s) => s.title === "Deliberate scope splits")?.rows ?? [];
+    expect(splitSection.map((r) => [r[0], r[1]])).toEqual([["BP-03-F (furnish) + BP-03-I (install)", "W-11, W-12"]]);
+    expect(JSON.stringify(spec)).not.toMatch(/USD|\$/);
   });
 });

@@ -47,6 +47,10 @@ export const IFC_EXPORT_COVERAGE_CLASSES = [
   "IfcWall", "IfcSlab", "IfcBeam", "IfcColumn", "IfcFooting", "IfcDoor", "IfcWindow", "IfcDuctSegment", "IfcPipeSegment", "IfcBuildingElementProxy",
 ] as const;
 
+/** The four structural/architectural takeoff classes gated by `ifc-qto-coverage-check` (#2155). */
+export const IFC_QTO_CHECK_CLASSES = ["IfcWall", "IfcSlab", "IfcBeam", "IfcColumn"] as const;
+const QTO_CHECK_CLASS_SET: ReadonlySet<string> = new Set(IFC_QTO_CHECK_CLASSES);
+
 /** "every one", "some" or "none" of a class's elements: how the sheet says a share. */
 export type IfcCoverageShare = "every one" | "some" | "none";
 
@@ -61,9 +65,18 @@ export function coverageShare(n: number, of: number): IfcCoverageShare {
   return n <= 0 ? "none" : n >= of ? "every one" : "some";
 }
 
-/** The sheet's rows, one per recorded class. */
-export function showcaseIfcExportCoverageRows(): { ifcClass: string; propertySet: string; quantitySet: string }[] {
-  return RECORDED_IFC_EXPORT_COVERAGE.rows.map((row) => ({ ifcClass: row.ifcClass, propertySet: row.propertySet, quantitySet: row.quantitySet }));
+/** The sheet's rows, one per recorded class, with the derived Qto takeoff check for walls, slabs, beams and columns. */
+export function showcaseIfcExportCoverageRows(): { ifcClass: string; propertySet: string; quantitySet: string; qtoCheck: string }[] {
+  return RECORDED_IFC_EXPORT_COVERAGE.rows.map((row) => ({
+    ifcClass: row.ifcClass,
+    propertySet: row.propertySet,
+    quantitySet: row.quantitySet,
+    qtoCheck: !QTO_CHECK_CLASS_SET.has(row.ifcClass)
+      ? "—"
+      : row.quantitySet === "every one"
+        ? "PASS"
+        : "FAIL — missing Qto",
+  }));
 }
 
 /** The second table's rows: each kind in words, and the classes the recorded read named for it. */
@@ -85,6 +98,7 @@ export function showcaseIfcExportCoverageSheet(): Command[] {
     { key: "ifcClass", label: "IFC CLASS" },
     { key: "propertySet", label: "HAS A PROPERTY SET OF ITS OWN" },
     { key: "quantitySet", label: "HAS A QUANTITY SET OF ITS OWN" },
+    { key: "qtoCheck", label: "TAKEOFF QTO CHECK" },
   ];
   const approximatedColumns = [
     { key: "kind", label: "KIND" },
@@ -133,7 +147,7 @@ export function showcaseIfcExportCoverageSheet(): Command[] {
         { runs: [{ text: "A read-only script calls ifc.exportReport(ctx) with reads: { all: true }. It runs the same IFC writer as documents.exportModel(ctx, { format: \"ifc\" }), drops the file and keeps the report: schema, counts, entities by name, what is left out and why, and coverage by IFC class." }] },
         { runs: [{ text: `The table is that coverage for ten classes: whether every element of the class, some or none carries a property set and a quantity set of its own. ${from}` }] },
         { runs: [{ text: "The second table is what the writer does instead of writing an element as the model has it, how many IFC classes of Showcase elements it does that to, and the first of them by name. The read lists each element by id in approximated; an export's answer carries the same list in its metadata, the first 100 and the total." }] },
-        { runs: [{ text: "Example: ifc-export-report. It writes no file and makes no edit." }] },
+        { runs: [{ text: "Examples: ifc-export-report (full coverage and approximations) and ifc-qto-coverage-check (checks walls, slabs, beams and columns for base quantity sets). Neither writes a file or edits the model." }] },
       ],
     },
     { type: "place_viewport", viewportId: "vp-g932-ifc-export-coverage", sheetId: SHEET, viewId: TABLE, center: { x: 160, y: 130 }, title: "none" },

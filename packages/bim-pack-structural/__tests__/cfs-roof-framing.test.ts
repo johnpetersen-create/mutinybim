@@ -240,4 +240,40 @@ describe("the model around it", () => {
     expect(theirs.members.map((x) => [x.key, x.pieces])).toEqual(read(m, "SR").members.map((x) => [x.key, x.pieces]));
     expect(codes(theirs)).toEqual(expect.arrayContaining(["no-loads"]));
   });
+
+  it("frames steel rafters on a catalogue-only steel beam type, tracks typeId in dependsOn, and names colliding beams as beams", async () => {
+    const build = (beamId: string) => roof({
+      walls: (ctx) => {
+        wall(ctx, "wS", [0, 2.75], [360, 2.75], EAVE_WALL);
+        ctx.edit({ type: "create_element_type", typeId: "BT1", name: "Steel eave beam", forKinds: ["beam"], values: { "struct.section": "W8X31" } });
+        // W8X31 has an 8.0 in. flange: centered at y = 284 in., its outer face lands at y = 288 in. (exact unnotched CFS seat).
+        building.beam(ctx, { id: beamId, level: "L1", classId: "struct.beam_steel", typeId: "BT1", from: { x: inch(0), y: inch(284) }, to: { x: inch(360), y: inch(284) }, baseOffset: inch(EAVE_WALL) });
+      },
+      layout: { supports: ["wS-1", beamId] },
+    });
+    const m = await build("SB1");
+    const r = read(m, "SR");
+    expect(errorsOf(r)).toEqual([]);
+    expect(r.complete).toBe(true);
+    expect(r.dependsOn).toEqual(expect.arrayContaining(["SB1", "BT1"]));
+    expect(r.members.find((x) => x.key === "R5-f1")?.supports.map((s) => s.id)).toEqual(["SB1", "RB1"]);
+
+    // Changing the beam type's catalogue section updates the signature (flange width changes from W8X31 to W12X26).
+    const retyped = await edit(m, (ctx) => { ctx.edit({ type: "set_element_values", elementIds: ["BT1"], values: { "struct.section": "W12X26" } }); });
+    const after = read(retyped, "SR");
+    expect(after.complete).toBe(true);
+    expect(after.signature).not.toBe(r.signature);
+    expect(after.dependsOn).toEqual(expect.arrayContaining(["SB1", "BT1"]));
+
+    // Clearing the beam type's section fails framing while keeping BT1 in dependsOn so restoring it invalidates caches.
+    const cleared = await edit(m, (ctx) => { ctx.edit({ type: "set_element_values", elementIds: ["BT1"], values: { "struct.section": null } }); });
+    const bad = read(cleared, "SR");
+    expect(bad.complete).toBe(false);
+    expect(errorsOf(bad).join(" ")).toMatch(/beam SB1 has no section size to bear on/);
+    expect(bad.dependsOn).toEqual(expect.arrayContaining(["SB1", "BT1"]));
+
+    const collided = read(await build("H1"), "SR");
+    expect(collided.complete).toBe(false);
+    expect(errorsOf(collided).join(" ")).toMatch(/Beam H1 has the name of a member of this framing\. Give the beam another id\./);
+  });
 });

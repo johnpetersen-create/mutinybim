@@ -189,6 +189,8 @@ export interface RowUpsert {
   readonly elementId: ElementId;
   readonly values: Readonly<Record<ColumnId, CellValue>>;
   readonly children?: Readonly<Record<ColumnId, RowSet>>;
+  /** This row's highlights after the change. A column that is null or left out has none. */
+  readonly highlights?: Readonly<Record<ColumnId, RowHighlight | null>>;
   readonly elementIds?: readonly ElementId[];
   readonly varying?: readonly ColumnId[];
 }

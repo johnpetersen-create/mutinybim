@@ -168,6 +168,8 @@ export interface SetIssueManifest {
   readonly issueId: string;
   readonly kind: "drawing_set";
   readonly name: string;
+  /** Issue purpose when non-standard (`"decision"` for Issued for decision, `"record"` for as-built record sets). */
+  readonly purpose?: "standard" | "decision" | "record";
   readonly modelId: string;
   readonly modelRevision: number;
   readonly snapshotSha256: string;
@@ -241,7 +243,13 @@ export { reissueCheck, type BlockedApproval, type ReissueCheck, type SheetApprov
  */
 export async function issueDrawingSet(
   snapshotText: string,
-  { issueId, name, issuedBy, capturedAt, ...drawing }: Omit<RenderSetOptions, "snapshotSha256"> & { readonly issueId: string; readonly name: string; readonly issuedBy: string; readonly capturedAt: string },
+  { issueId, name, issuedBy, capturedAt, purpose, ...drawing }: Omit<RenderSetOptions, "snapshotSha256"> & {
+    readonly issueId: string;
+    readonly name: string;
+    readonly issuedBy: string;
+    readonly capturedAt: string;
+    readonly purpose?: "standard" | "decision" | "record";
+  },
   render: (model: ModelState, opts: RenderSetOptions) => Promise<RenderedDrawingSet> = renderDrawingSet,
 ): Promise<IssuedSetFiles> {
   const captured = readModelSnapshot(snapshotText, "drawing set snapshot");
@@ -261,6 +269,7 @@ export async function issueDrawingSet(
       issueId,
       kind: "drawing_set",
       name,
+      ...(purpose && purpose !== "standard" ? { purpose } : {}),
       modelId: model.modelId,
       modelRevision: model.revision,
       snapshotSha256,

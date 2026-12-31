@@ -596,3 +596,21 @@ test('a remote retry still passes through after a relay outage but never after a
   await jest.advanceTimersByTimeAsync(0)
   expect(mesh.receive).toHaveBeenCalledTimes(1)
 })
+
+test('the displayed construction estimate clears on stop, handoff and reconnect', async () => {
+  const { room } = await joined()
+  room.receive(entered('b'))
+  const estimate = { basis: 'allowances' as const, currency: 'USD', missing: 1, warnings: 0,
+    rows: [{name:'Site',labor:100,material:200,other:0,unsplit:0}] }
+  room.receive({kind:'estimate',estimate})
+  expect(room.snapshot()?.estimate).toEqual(estimate)
+  room.receive({kind:'estimate',estimate:null})
+  expect(room.snapshot()?.estimate).toBeNull()
+  room.receive({kind:'estimate',estimate})
+  room.receive({kind:'host',id:'b'})
+  expect(room.snapshot()?.estimate).toBeNull()
+  room.receive({kind:'estimate',estimate})
+  room.receive(entered('b'))
+  expect(room.snapshot()?.estimate).toBeFalsy()
+  room.receive({kind:'over',reason:'ended'})
+})

@@ -25,6 +25,8 @@ const ROD_LENGTH: ParamDef = length(ROD_LENGTH_PARAM, "Rod length", { min: 50, m
 const ROD_TYPE_PARAMS: readonly ParamDef[] = [
   length("rod_diameter", "Rod diameter", { min: 6, max: 38 }),
   length(ROD_BASE_PARAM, "Bottom of rod above the bearing point"),
+  { name: "anchor_type", label: "Anchor type", kind: "text" },
+  length("anchor_embedment", "Anchor embedment", { min: 0 }),
 ];
 
 function rod(x: Dim): GeometryPrimitive {

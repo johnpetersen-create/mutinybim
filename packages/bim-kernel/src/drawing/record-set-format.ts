@@ -54,6 +54,21 @@ export interface RecordSetIssuedSheet extends RecordSetSheet {
   readonly pdfDigest: string;
 }
 
+/** Optional metrics package or milestone series bound into an issued record set (#2298). */
+export interface RecordSetMetricsAttachment {
+  readonly format: "mutinybim.metrics-package" | "mutinybim.metrics-package-series";
+  readonly setId: string;
+  readonly setDigest: string;
+  readonly modelId: string;
+  readonly revision: number;
+  /** `sha512:` digest of the canonical metrics package or series (`digest`). */
+  readonly payloadDigest: string;
+  /** For a single metrics package: its `valuesDigest` (`sha512:`). */
+  readonly valuesDigest?: string;
+  /** For a milestone series: how many milestones it covers. */
+  readonly milestones?: number;
+}
+
 /** What the responsible person signs. Its canonical bytes (`recordSetPayload`) are the signed bytes. */
 export interface RecordSetManifest {
   readonly kind: typeof RECORD_SET_KIND;
@@ -66,6 +81,7 @@ export interface RecordSetManifest {
   readonly projectName: string;
   readonly issuedAt: string;
   readonly sheets: readonly RecordSetIssuedSheet[];
+  readonly metricsReport?: RecordSetMetricsAttachment;
 }
 
 /** ISO 8601 date and time, as signature envelopes take it. */
@@ -94,6 +110,17 @@ export const recordSetDraftSchema = z
   })
   .strict();
 
+const metricsAttachmentSchema = z.looseObject({
+  format: z.enum(["mutinybim.metrics-package", "mutinybim.metrics-package-series"]),
+  setId: z.string().min(1).max(64),
+  setDigest: digestText,
+  modelId: id,
+  revision: z.number().int().min(0),
+  payloadDigest: digestText,
+  valuesDigest: digestText.optional(),
+  milestones: z.number().int().min(1).max(12).optional(),
+});
+
 // Retain additions at every level so canonical signing and verification
 // include fields introduced by a newer producer of this manifest version.
 export const recordSetManifestSchema = z
@@ -108,6 +135,7 @@ export const recordSetManifestSchema = z
     projectName: z.string().max(200),
     issuedAt: z.string().regex(RECORD_SET_ISO_TIME),
     sheets: z.array(z.looseObject({ ...sheetSchema.shape, pdfDigest: digestText })).min(1).max(RECORD_SET_MAX_SHEETS).readonly(),
+    metricsReport: metricsAttachmentSchema.optional(),
   });
 
 function duplicateSheet(sheets: readonly { readonly sheetId: string; readonly number: string }[]): string | null {

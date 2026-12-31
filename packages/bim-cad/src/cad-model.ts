@@ -1,6 +1,6 @@
 import { Arc, Circle, Face3D, Insert, InvisibleEdgeFlags, Line, XYZ, type BlockRecord } from "@node-projects/acad-ts";
 import { gridArcOf, elementsOfKind, type ModelState } from "@permitzip/bim-kernel";
-import { extractExportScene, type ExportDetail, type ExportMeshNode, type ExportScope, type ExportUnit } from "@permitzip/bim-kernel/formats";
+import { extractExportScene, type ExportApproximation, type ExportDetail, type ExportMeshNode, type ExportScope, type ExportSkippedKind, type ExportUnit } from "@permitzip/bim-kernel/formats";
 import { UNIT_SCALE_FROM_MM, type CadDrawing } from "./cad-drawing";
 import { layerSpecForKind } from "./cad-layers";
 
@@ -95,7 +95,15 @@ export function writeModel(
   scope: ModelScope,
   opts: ModelOptions,
   drawing: CadDrawing,
-): { readonly faces: number; readonly edges: number; readonly objects: number; readonly warnings: readonly string[] } {
+  reportOnly = false,
+): {
+  readonly faces: number;
+  readonly edges: number;
+  readonly objects: number;
+  readonly warnings: readonly string[];
+  readonly skipped: readonly ExportSkippedKind[];
+  readonly approximated: readonly ExportApproximation[];
+} {
   const scene = extractExportScene(model, scope, {
     doublePrecision: true,
     detail: opts.detail,
@@ -103,7 +111,7 @@ export function writeModel(
   });
   const scale = UNIT_SCALE_FROM_MM[opts.unit];
   const space = drawing.doc.modelSpace;
-  const meshes = opts.mode === "3d" ? repeatedMeshes(scene.nodes) : undefined;
+  const meshes = !reportOnly && opts.mode === "3d" ? repeatedMeshes(scene.nodes) : undefined;
   let faces = 0;
   let edges = 0;
 
@@ -111,10 +119,11 @@ export function writeModel(
     const { name, aci } = layerSpecForKind(node.kind);
     const layer = drawing.layer(name, aci);
     if (opts.mode === "3d") {
+      faces += node.indices.length / 3;
+      if (reportOnly) continue;
       const definition = meshes?.get(node);
       let target = space;
       let positions = node.positions;
-      faces += node.indices.length / 3;
       if (definition && definition.copies > 1) {
         const existing = definition.block;
         const block = existing ?? drawing.symbolBlock(name);
@@ -152,21 +161,29 @@ export function writeModel(
         const key = x0 < x1 || (x0 === x1 && y0 < y1) ? `${x0},${y0}|${x1},${y1}` : `${x1},${y1}|${x0},${y0}`;
         if (seen.has(key)) continue;
         seen.add(key);
-        const line = new Line();
-        line.startPoint = new XYZ(x0, y0, 0);
-        line.endPoint = new XYZ(x1, y1, 0);
-        drawing.add(space, line, layer);
+        if (!reportOnly) {
+          const line = new Line();
+          line.startPoint = new XYZ(x0, y0, 0);
+          line.endPoint = new XYZ(x1, y1, 0);
+          drawing.add(space, line, layer);
+        }
         edges += 1;
       }
     }
   }
 
   // Include structural/datum grids on A-GRID for model and level scopes
+  let wroteGrids = false;
   if (scope.kind === "model" || scope.kind === "level") {
     const layer = drawing.layer("A-GRID", 8);
     const [ox, oy, oz] = scene.centered ? (scene.facts.originMm ?? [0, 0, 0]) : [0, 0, 0];
     const z = opts.mode === "2d" ? 0 : -oz * scale;
     for (const grid of elementsOfKind(model.elements, "grid")) {
+      wroteGrids = true;
+      if (reportOnly) {
+        edges += 1;
+        continue;
+      }
       const arc = gridArcOf(grid);
       if (arc) {
         const center = new XYZ((arc.center.x - ox) * scale, (arc.center.y - oy) * scale, z);
@@ -187,7 +204,21 @@ export function writeModel(
     }
   }
 
-  return { faces, edges, objects: scene.nodes.length, warnings: scene.warnings };
+  const entity = opts.mode === "2d" ? "LINE" : "3DFACE";
+  const approximated: ExportApproximation[] = [
+    ...scene.approximated.map((a) => ({ elementId: a.elementId, entity, kind: a.kind, why: a.why })),
+    ...(opts.mode === "2d"
+      ? scene.nodes.map((node) => ({
+          elementId: node.id,
+          entity: "LINE",
+          kind: "flattened_2d",
+          why: `${node.id}: 3D geometry flattened to 2D XY edges at Z = 0.`,
+        }))
+      : []),
+  ].sort((a, b) => a.elementId.localeCompare(b.elementId) || a.kind.localeCompare(b.kind));
+  const skipped = wroteGrids ? scene.skippedKinds.filter((s) => s.kind !== "grid") : scene.skippedKinds;
+
+  return { faces, edges, objects: scene.nodes.length, warnings: scene.warnings, skipped, approximated };
 }
 
 /** An angle as CAD files keep it: 0 up to a full turn, radians. */

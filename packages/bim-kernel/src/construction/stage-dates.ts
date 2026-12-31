@@ -22,3 +22,12 @@ export function stateAt(start: string, finish: string, date: string): PlannedSta
   if (date < start) return "not-started";
   return date < finish ? "in-progress" : "complete";
 }
+
+/** Linear progress between validated schedule dates. Round only the display percentage, never the basis for money. */
+export function plannedTimeShareAt(start: string, finish: string, on: string): { fraction: number; percent: number } {
+  if (on < start) return { fraction: 0, percent: 0 };
+  if (on >= finish) return { fraction: 1, percent: 100 };
+  const from = Date.parse(start);
+  const fraction = (Date.parse(on) - from) / (Date.parse(finish) - from);
+  return { fraction, percent: Math.round(fraction * 1000) / 10 };
+}

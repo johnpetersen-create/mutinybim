@@ -9,8 +9,8 @@ import type { BimElement, ElementId, ModelState, RunPoint, RunSegment } from "..
 
 /**
  * Runs a file draws a hair off level. Routing takes a run as level when its ends are within 0.01 mm of one height
- * (`validate.ts`); one that rises 0.02 mm over its length is refused as sloped, though it is plainly meant level. A
- * tool that works in feet or in single precision writes such runs. Rounding every end to a tenth of a millimetre hid
+ * (`validate.ts`); one that rises 0.02 mm over its length counts as sloped, and takes no branch, though it is plainly
+ * meant level. A tool that works in feet or in single precision writes such runs. Rounding every end to a tenth of a millimetre hid
  * them, and changed the slope of a short offset, so ends keep the file's precision and only these runs are set level.
  *
  * Set as each run is planned, before anything is joined to it: a branch, a bend or a drawn-on end is then worked out
@@ -19,7 +19,8 @@ import type { BimElement, ElementId, ModelState, RunPoint, RunSegment } from "..
  *
  * Moving a run by a few hundredths can still cost something it joins: a fitting whose runs then lie too far apart to
  * be read, or a joint that only just met. So a file with such a run is planned a second time with every run as drawn,
- * and all that comes in that way has to come in still, joined as it was (`levelWithoutLoss`).
+ * and all that comes in that way has to come in still, joined as it was but for what a run set level joined only by its
+ * lean (`levelWithoutLoss`).
  */
 
 /** The most a run may rise over its whole length and still be set level, mm. */
@@ -83,7 +84,7 @@ interface Planned {
 
 /**
  * The file planned with its near-level runs set level, and nothing lost by it. `plan` plans the file once. What comes in
- * with every run as drawn is worked out once; where setting runs level loses some of it, the runs set level next to
+ * with every run as drawn is worked out with that one plan; where setting runs level loses some of it, the runs set level next to
  * what is lost are left as drawn and the file is planned again, then every one joined to it however far along. If
  * something is lost even so, all are left as drawn. So a file is planned once when it has no such run, twice when it has
  * and nothing is lost, and never more than four times.
@@ -92,12 +93,17 @@ export function levelWithoutLoss<P extends Planned>(model: ModelState, plan: (as
   let now = plan(SET_LEVEL);
   if (now.levelled.size === 0) return now;
   const drawn = plan(ALL_AS_DRAWN);
-  const had = comesIn(drawn.records, model);
+  // A run set level has to come in still, but isn't held to its joints and place as drawn: it leans a hair there, and a
+  // joint only its lean makes would keep it crooked. All else is held to what comes in without such runs.
+  const settled = new Set(now.levelled.keys());
+  const asDrawn = comesIn(drawn.records, model).kept;
+  const had = comesIn(drawn.records, model, settled).kept;
+  const lostIn = (comes: ComesIn) => [...lostFrom(had, comes.kept, most), ...[...settled].filter((id) => asDrawn.has(id) && !comes.kept.has(id))];
   const most = Math.max(Math.min(model.settings.connectorToleranceMm, MEET_MM), SAME_MM);
   const leave = new Set<ElementId>();
   for (const steps of [2, Infinity]) {
     const comes = comesIn(now.records, model);
-    const lost = lostFrom(had.kept, comes.kept, most);
+    const lost = lostIn(comes);
     if (lost.length === 0) return now;
     // What a chunk landing gives up on loses is lost to the records it went on refusing, not to its own runs.
     const from = new Set<ElementId>();
@@ -107,7 +113,7 @@ export function levelWithoutLoss<P extends Planned>(model: ModelState, plan: (as
     for (const id of now.levelled.keys()) if (near.has(id)) leave.add(id);
     if (leave.size > before) now = plan(leave);
   }
-  return lostFrom(had.kept, comesIn(now.records, model).kept, most).length === 0 ? now : drawn;
+  return lostIn(comesIn(now.records, model)).length === 0 ? now : drawn;
 }
 
 /** What of a plan comes in. */
@@ -120,9 +126,10 @@ interface ComesIn {
 
 /**
  * What of a plan lands, as far as routing's own checks decide it: chunk by chunk, and in no more rounds than landing
- * takes (`landImport`). A chunk still refused after those is set aside whole, with everything else in it.
+ * takes (`landImport`). A chunk still refused after those is set aside whole, with everything else in it. `aside`: runs
+ * that count as refused where they lean.
  */
-function comesIn(records: readonly BimElement[], model: ModelState): ComesIn {
+function comesIn(records: readonly BimElement[], model: ModelState, aside: AsDrawn = SET_LEVEL): ComesIn {
   const elements = draftElements(model.elements);
   const landed = new Map<ElementId, BimElement>();
   const gaveUp = new Map<ElementId, readonly ElementId[]>();
@@ -132,7 +139,7 @@ function comesIn(records: readonly BimElement[], model: ModelState): ComesIn {
     let kept = without(chunk, gone);
     for (let attempt = 0; kept.length > 0; attempt++) {
       for (const r of kept) elements[r.id] = r;
-      const refused = refusedByRouting(elements, kept, model);
+      const refused = refusedByRouting(elements, kept, model, aside);
       if (refused.size === 0) break;
       for (const id of refused) refusedHere.push(id);
       if (attempt === IMPORT_RETRIES) for (const r of kept) gaveUp.set(r.id, refusedHere);
@@ -156,10 +163,11 @@ function without(records: readonly BimElement[], refused: ReadonlySet<ElementId>
 }
 
 /** The runs, fittings and parts among `kept` that routing refuses in one round. */
-function refusedByRouting(elements: Record<ElementId, BimElement>, kept: readonly BimElement[], model: ModelState): Set<ElementId> {
+function refusedByRouting(elements: Record<ElementId, BimElement>, kept: readonly BimElement[], model: ModelState, aside: AsDrawn): Set<ElementId> {
   const refused = new Set<ElementId>();
   for (const r of kept) {
     if (!isRouted(r)) continue;
+    if (r.kind === "run_segment" && aside.has(r.id) && Math.abs(r.end.z - r.start.z) >= LEVEL_MM) refused.add(r.id);
     const issues: RunIssue[] = [];
     routingIssues(elements, r, model.settings, issues);
     // Only the records an issue names are looked through for its hosts.

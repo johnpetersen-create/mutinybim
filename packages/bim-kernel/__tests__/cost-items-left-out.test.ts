@@ -2,7 +2,7 @@
  * @jest-environment node
  *
  * A total never reads "complete" beside work it left out. Before: a coded
- * pipe fitting, which nothing measures, and a wall whose measure rule threw
+ * conduit bend, which nothing measures, and a wall whose measure rule threw
  * were both missing from the price without a word. And a rate for one wall
  * type priced the model but not a change order, which read $0.
  */
@@ -21,7 +21,7 @@ const coded = (code: string) => ({ classification: [{ system: SYSTEM, code }] })
 /** 10 m long. */
 const wall = (id: string, extra: Record<string, unknown> = {}, y = 0): BimElement => wallRecord(id, { x: 0, y }, { x: 10_000, y }, { height: 3000, ...extra });
 const fitting = (id: string, extra: Record<string, unknown> = {}): BimElement =>
-  ({ id: asElementId(id), kind: "run_fitting", version: 1, authoredRev: {}, fittingType: "elbow", label: "Elbow", domain: "pipe", systemId: "s", levelId: "l", position: { x: 0, y: 0, z: 0 }, ports: [], ...extra }) as unknown as BimElement;
+  ({ id: asElementId(id), kind: "run_fitting", version: 1, authoredRev: {}, fittingType: "elbow", label: "Elbow", domain: "conduit", systemId: "s", levelId: "l", position: { x: 0, y: 0, z: 0 }, ports: [], ...extra }) as unknown as BimElement;
 const price = (m: ModelState, rates: readonly CostRate[]) => priceTakeoff(m, "book", READER, { sources: [book(rates)] });
 
 describe("an element with no quantity", () => {

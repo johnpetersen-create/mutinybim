@@ -4,8 +4,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { triggerBlobDownload } from '../download'
 import { toast } from 'sonner'
 import {
+  buildPresentationTemplateStoryboard,
   cameraPathDurationSec,
   cameraPathFromViews,
+  cameraPoseHeightMm,
   createFlythroughSampler,
   elementsOfKind,
   flythroughCameraPath,
@@ -13,12 +15,22 @@ import {
   sampleCameraPath,
   viewCamera3d,
   type CameraPath,
+  type Command,
   type Flythrough,
+  type FlythroughPresentationTheme,
   type ModelState,
+  type View3dCamera,
   type ViewElement,
 } from '@permitzip/bim-kernel'
 import type { ModelViewer3D } from '@permitzip/bim-viewer-3d'
+import {
+  FLYTHROUGH_ASPECT_DIMENSIONS,
+  type FlythroughAspectPreset,
+  type LiveFlythroughOverlayState,
+} from './FlythroughPreviewOverlay'
 import type {
+  ApplyPresentationTemplateRequest,
+  RenderExportAvailableRoom,
   RenderExportDialogProps,
   RenderExportSavedViewItem,
   RenderExportStoryboardInfo,
@@ -38,6 +50,34 @@ function triggerDataUrlDownload(dataUrl: string, filename: string): void {
   a.remove()
 }
 
+export interface RenderExportControllerOptions {
+  readonly canEdit?: boolean
+  readonly submitWithUndo?: (command: Command, label?: string) => string | null | undefined
+}
+
+function prefersReducedMotion(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false
+  try {
+    return window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  } catch {
+    return false
+  }
+}
+
+function uniqueViewName(model: ModelState, baseName: string): string {
+  const taken = new Set(
+    elementsOfKind(model.elements, 'view')
+      .filter((v) => !v.deleted)
+      .map((v) => v.name.trim().toLowerCase()),
+  )
+  if (!taken.has(baseName.trim().toLowerCase())) return baseName
+  for (let i = 2; i < 200; i += 1) {
+    const candidate = `${baseName} (${i})`
+    if (!taken.has(candidate.toLowerCase())) return candidate
+  }
+  return `${baseName} (${Date.now()})`
+}
+
 /**
  * Self-contained controller wiring `RenderExportDialog` to a live `ModelViewer3D`
  * for high-resolution still rendering (PNG/JPEG/WebP/EXR) and multi-keyframe
@@ -48,9 +88,12 @@ export function useRenderExportController(
   model: ModelState | null,
   openViewName: string | undefined,
   saveRender?: (file: File, signal: AbortSignal) => Promise<void>,
+  options?: RenderExportControllerOptions,
 ): Pick<
   RenderExportDialogProps,
   | 'canSaveRender'
+  | 'canEditStoryboards'
+  | 'availableRooms'
   | 'savedViews'
   | 'cameraPaths'
   | 'defaultFilename'
@@ -61,6 +104,10 @@ export function useRenderExportController(
   | 'stillStatus'
   | 'stillError'
   | 'onBuildPathFromViews'
+  | 'onApplyPresentationTemplate'
+  | 'onUpdateStoryboardTheme'
+  | 'aspectPreset'
+  | 'onAspectPresetChange'
   | 'onPreviewFlythrough'
   | 'onStopPreviewFlythrough'
   | 'previewingFlythrough'
@@ -72,7 +119,9 @@ export function useRenderExportController(
   | 'flythroughError'
   | 'storyboards'
   | 'previewFrame'
-> {
+> & {
+  readonly livePreviewOverlay: LiveFlythroughOverlayState | null
+} {
   const [renderingStill, setRenderingStill] = useState(false)
   const [stillProgress, setStillProgress] = useState<RenderStillProgressInfo | null>(null)
   const [stillStatus, setStillStatus] = useState<string | null>(null)
@@ -88,6 +137,33 @@ export function useRenderExportController(
   const [flythroughError, setFlythroughError] = useState<string | null>(null)
   const flythroughAbortRef = useRef<AbortController | null>(null)
   const [previewFrame, setPreviewFrame] = useState<RenderFlythroughPreviewFrame | null>(null)
+  const [livePreviewOverlay, setLivePreviewOverlay] = useState<LiveFlythroughOverlayState | null>(null)
+  const [aspectPreset, setAspectPreset] = useState<FlythroughAspectPreset>('viewport')
+
+  const canEditStoryboards = Boolean(options?.canEdit && options?.submitWithUndo && model)
+
+  const availableRooms = useMemo<readonly RenderExportAvailableRoom[]>(() => {
+    if (!model) return []
+    const levelNames = new Map<string, string>()
+    for (const lvl of elementsOfKind(model.elements, 'level')) {
+      levelNames.set(lvl.id, lvl.name)
+      levelNames.set(lvl.name, lvl.name)
+    }
+    const items: RenderExportAvailableRoom[] = []
+    for (const space of elementsOfKind(model.elements, 'space')) {
+      if ('deleted' in space && space.deleted) continue
+      const label = space.name?.trim() || space.number?.trim() || space.id
+      const levelName = levelNames.get(space.levelId ?? space.partition?.level ?? '')
+      items.push({ id: space.id, name: label, ...(levelName ? { levelName } : {}) })
+    }
+    for (const room of elementsOfKind(model.elements, 'room')) {
+      if ('deleted' in room && room.deleted) continue
+      const label = room.name?.trim() || room.number?.trim() || room.id
+      const levelName = levelNames.get(room.partition?.level ?? '')
+      items.push({ id: room.id, name: label, ...(levelName ? { levelName } : {}) })
+    }
+    return items.sort((a, b) => a.name.localeCompare(b.name))
+  }, [model])
 
   const threeDViews = useMemo<readonly ViewElement[]>(() => {
     if (!model) return []
@@ -126,6 +202,7 @@ export function useRenderExportController(
           })),
           titleCards: f.titleCards ?? [],
           ...(f.soundtrack ? { soundtrack: f.soundtrack } : {}),
+          ...(f.presentationTheme ? { presentationTheme: f.presentationTheme } : {}),
         },
       })
     }
@@ -201,6 +278,7 @@ export function useRenderExportController(
     }
     setPreviewingFlythrough(false)
     setPreviewFrame(null)
+    setLivePreviewOverlay(null)
   }, [])
 
   useEffect(() => {
@@ -284,14 +362,112 @@ export function useRenderExportController(
     return built
   }, [model, threeDViews])
 
+  const onApplyPresentationTemplate = useCallback(
+    (request: ApplyPresentationTemplateRequest): CameraPath | undefined => {
+      if (!model || !options?.canEdit || !options?.submitWithUndo) {
+        throw new Error('Edit access is required to apply a presentation template.')
+      }
+      const generated = buildPresentationTemplateStoryboard(model, {
+        template: request.template,
+        ...(request.roomId ? { roomId: request.roomId } : {}),
+        presentationTheme:
+          request.themePreset === 'classic' ? null : { preset: request.themePreset },
+      })
+      const viewName = uniqueViewName(model, generated.name)
+      const viewId = `view-3d-template-${request.template}-${Date.now().toString(36)}`
+      const [first] = generated.flythrough.shots
+      if (!first) throw new Error('Generated presentation template has no shots.')
+      const dist = Math.hypot(
+        first.targetMm.x - first.eyeMm.x,
+        first.targetMm.y - first.eyeMm.y,
+        first.targetMm.z - first.eyeMm.z,
+      )
+      const camera: View3dCamera = {
+        eye: first.eyeMm,
+        target: first.targetMm,
+        up:
+          dist > 1e-6 && Math.abs((first.targetMm.z - first.eyeMm.z) / dist) > 0.999
+            ? { x: 0, y: 1, z: 0 }
+            : { x: 0, y: 0, z: 1 },
+        fovDeg: first.fovDeg,
+        orthoHeightMm: Math.min(2_000_000, Math.max(1000, Math.round(cameraPoseHeightMm(first)))),
+      }
+      const actionLabel = `Apply ${request.template === 'arrival' ? 'Arrival' : 'Plan to Room'} presentation template`
+      const err = options.submitWithUndo(
+        {
+          type: 'batch_edits',
+          label: actionLabel,
+          commands: [
+            {
+              type: 'create_view',
+              viewId,
+              name: viewName,
+              viewType: 'three_d',
+              props: {
+                visualStyle: 'realistic',
+                projection: 'perspective',
+                detailLevel: 'fine',
+                cropView: false,
+                showCropBox: false,
+                flythrough: generated.flythrough,
+              },
+            },
+            {
+              type: 'set_3d_view_camera',
+              viewId,
+              camera,
+              projection: 'perspective',
+            },
+          ],
+        },
+        actionLabel,
+      )
+      if (err) throw new Error(err)
+      setFlythroughError(null)
+      setFlythroughStatus(`Saved "${viewName}" without changing any building elements.`)
+      return flythroughCameraPath(generated.flythrough, { id: `flythrough:${viewId}`, name: viewName })
+    },
+    [model, options],
+  )
+
+  const onUpdateStoryboardTheme = useCallback(
+    (viewId: string, theme: FlythroughPresentationTheme | null) => {
+      if (!model || !options?.canEdit || !options?.submitWithUndo) {
+        throw new Error('Edit access is required to change a storyboard theme.')
+      }
+      const view = model.elements[viewId]
+      if (!view || view.kind !== 'view' || view.deleted || !view.props?.flythrough) {
+        throw new Error('Saved storyboard view not found.')
+      }
+      const { presentationTheme: _prev, ...rest } = view.props.flythrough
+      const nextFlythrough: Flythrough = theme ? { ...rest, presentationTheme: theme } : rest
+      const err = options.submitWithUndo(
+        {
+          type: 'set_view_properties',
+          viewId: view.id,
+          props: { flythrough: nextFlythrough },
+        },
+        theme ? `set presentation theme (${theme.preset ?? 'custom'})` : 'reset storyboard to classic styling',
+      )
+      if (err) throw new Error(err)
+      setFlythroughError(null)
+      setFlythroughStatus(
+        theme
+          ? `Updated presentation theme to ${theme.preset ?? 'custom'}.`
+          : 'Restored classic paper-and-ink flythrough styling.',
+      )
+    },
+    [model, options],
+  )
+
   const onPreviewFlythrough = useCallback(
     (path: CameraPath) => {
       if (!viewer) return
       onStopPreviewFlythrough()
       const storyboard = flythroughFor(path)
       if (storyboard) {
-        // Play the storyboard's own timeline: holds pause, title cards and captions are listed in the dialog as they come.
-        const sampler = createFlythroughSampler(storyboard)
+        const reducedMotion = prefersReducedMotion()
+        const sampler = createFlythroughSampler(storyboard, { reducedMotion })
         if (sampler.durationSec <= 0) return
         setPreviewingFlythrough(true)
         const startMs = performance.now()
@@ -300,6 +476,10 @@ export function useRenderExportController(
           const elapsedSec = Math.min(sampler.durationSec, (performance.now() - startMs) / 1000)
           const frame = sampler.sample(elapsedSec)
           void viewer.previewCameraPose(frame.pose)
+          setLivePreviewOverlay({
+            frame,
+            ...(storyboard.presentationTheme ? { theme: storyboard.presentationTheme } : {}),
+          })
           const shotLabel = storyboard.shots[frame.shotIndex]?.label
           const next: RenderFlythroughPreviewFrame = frame.titleCard
             ? { title: frame.titleCard.title, ...(frame.titleCard.subtitle ? { subtitle: frame.titleCard.subtitle } : {}) }
@@ -374,16 +554,28 @@ export function useRenderExportController(
           pngFrames.first ??= frame.dataUrl
         }
         const storyboard = flythroughFor(request.path)
+        const dims = FLYTHROUGH_ASPECT_DIMENSIONS[request.aspect ?? aspectPreset]
+        const reducedMotion = prefersReducedMotion()
         const storyboardResult = storyboard
           ? await viewer.recordFlythroughStoryboard(storyboard, {
               mode: request.mode,
+              ...(dims ? { width: dims.width, height: dims.height } : {}),
+              reducedMotion,
               signal: ctrl.signal,
               onProgress,
               onFrame,
               ...(typeof window !== 'undefined' ? { soundtrackBaseUrl: window.location.origin } : {}),
             })
           : null
-        const result = storyboardResult ?? (await viewer.recordFlythrough(request.path, { mode: request.mode, signal: ctrl.signal, onProgress, onFrame }))
+        const result =
+          storyboardResult ??
+          (await viewer.recordFlythrough(request.path, {
+            mode: request.mode,
+            ...(dims ? { width: dims.width, height: dims.height } : {}),
+            signal: ctrl.signal,
+            onProgress,
+            onFrame,
+          }))
         const soundtrackProblem: string | undefined = storyboardResult?.soundtrackProblem
         if (soundtrackProblem) toast.warning(soundtrackProblem)
         const slug = request.path.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'flythrough'
@@ -417,11 +609,13 @@ export function useRenderExportController(
         setFlythroughProgress(null)
       }
     },
-    [flythroughFor, onStopPreviewFlythrough, viewer, saveRender],
+    [aspectPreset, flythroughFor, onStopPreviewFlythrough, viewer, saveRender],
   )
 
   return {
     canSaveRender: !!saveRender,
+    canEditStoryboards,
+    availableRooms,
     savedViews,
     cameraPaths,
     defaultFilename: openViewName || 'mutinybim-render',
@@ -432,6 +626,10 @@ export function useRenderExportController(
     stillStatus,
     stillError,
     onBuildPathFromViews,
+    onApplyPresentationTemplate: options?.submitWithUndo ? onApplyPresentationTemplate : undefined,
+    onUpdateStoryboardTheme: options?.submitWithUndo ? onUpdateStoryboardTheme : undefined,
+    aspectPreset,
+    onAspectPresetChange: setAspectPreset,
     onPreviewFlythrough,
     onStopPreviewFlythrough,
     previewingFlythrough,
@@ -443,5 +641,6 @@ export function useRenderExportController(
     flythroughError,
     storyboards,
     previewFrame,
+    livePreviewOverlay,
   }
 }

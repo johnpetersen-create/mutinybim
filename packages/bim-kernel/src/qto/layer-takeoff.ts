@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { MATERIAL_LAYER_SET_KEY, isStudSpaceLayer, layerSetOf, layerFitForSet } from "../elements/material-layers";
 import { elementTypeValue } from "../elements/types";
+import { wallLayerVolumesM3 } from "../hosting/voids";
 import { materialIn } from "../materials";
 import { elementValues } from "../store";
 import type { BimElement, MaterialLayer, MaterialLayerFunction, MaterialLayerSet } from "../types";
@@ -68,6 +69,7 @@ const BASIS: readonly string[] = [
   "Wall area is one face between the base and top profiles, less hosted doors and windows.",
   "Slab and roof area is the top surface along its slope, less openings. Volume is plan area × thickness, because their thickness is plumb.",
   "A layer covers its element's whole net face. Laps, waste, returns at openings and corner overlaps are not deducted or added.",
+  "A wall recess is deducted from the material layers it reaches from its face when layer orientation is known (material.exterior_side or symmetric layers); otherwise that wall's layer volumes are withheld.",
   "A framed layer's volume is the space between its faces, not the framing or insulation in it. An air gap's is empty space.",
   "Where layers do not add up to an element's thickness within 10 mm or 2 %, whichever is more, its areas are given and its volumes withheld.",
 ];
@@ -90,6 +92,8 @@ interface Body {
   readonly areaM2: number;
   /** Net face area (wall) or plan area (slab, roof), m²: what a thickness multiplies. */
   readonly volumeAreaM2: number;
+  readonly grossAreaM2: number;
+  readonly lengthMm: number;
   readonly edgeThickeningM3: number;
   readonly fit: { readonly bodyMm: number; readonly layersMm: number; readonly toleranceMm: number; readonly fits: boolean };
 }
@@ -104,7 +108,9 @@ function bodyOf(elements: Elements, el: BimElement): Body | LayerNotMeasuredReas
   const { bodyMm, layersMm, toleranceMm, fits } = layerFitForSet(el, set);
   if (bodyMm === null || toleranceMm === null || fits === null) return "no_thickness";
   const areaM2 = values["qto.area_surface"] ?? volumeArea;
-  return { el, set, areaM2, volumeAreaM2: volumeArea, edgeThickeningM3: values["qto.volume_edge_thickening"] ?? 0, fit: { bodyMm, layersMm, toleranceMm, fits } };
+  const grossAreaM2 = values["qto.area_gross"] ?? volumeArea;
+  const lengthMm = (values["qto.length"] ?? 0) * 1000;
+  return { el, set, areaM2, volumeAreaM2: volumeArea, grossAreaM2, lengthMm, edgeThickeningM3: values["qto.volume_edge_thickening"] ?? 0, fit: { bodyMm, layersMm, toleranceMm, fits } };
 }
 
 /**
@@ -125,12 +131,17 @@ export function layerTakeoff(elements: Elements, options: LayerTakeoffOptions = 
     const { bodyMm, layersMm, toleranceMm, fits: layersFit } = body.fit;
     if (!layersFit) thicknessMismatch.push({ elementId: el.id, layerSet: set.id, layersMm, bodyMm, toleranceMm });
     if (body.edgeThickeningM3 > 0) edgeThickening.push({ elementId: el.id, volumeM3: body.edgeThickeningM3 });
-    for (const layer of set.layers) {
-      if (functions && !functions.has(layer.function ?? "")) continue;
+    const wallVols = layersFit && el.kind === "wall"
+      ? wallLayerVolumesM3(elements, el, set.layers, body.volumeAreaM2, body.grossAreaM2, body.lengthMm)
+      : null;
+    const hasVolume = layersFit && (wallVols === null || wallVols.ok);
+    set.layers.forEach((layer, i) => {
+      if (functions && !functions.has(layer.function ?? "")) return;
       const space = spaceOf(elements, layer);
-      const key = JSON.stringify([el.kind, layer.materialId, layer.function ?? null, layer.thicknessMm, space, layersFit]);
+      const key = JSON.stringify([el.kind, layer.materialId, layer.function ?? null, layer.thicknessMm, space, layersFit, hasVolume]);
       const prior = lines.get(key);
-      const nominal = layersFit ? (prior?.nominalVolumeM3 ?? 0) + (body.volumeAreaM2 * layer.thicknessMm) / 1000 : null;
+      const layerVolM3 = wallVols?.ok ? (wallVols.volumesM3[i] ?? 0) : (body.volumeAreaM2 * layer.thicknessMm) / 1000;
+      const nominal = hasVolume ? (prior?.nominalVolumeM3 ?? 0) + layerVolM3 : null;
       lines.set(key, {
         materialId: layer.materialId,
         material: materialIn(elements, layer.materialId)?.name ?? null,
@@ -145,7 +156,7 @@ export function layerTakeoff(elements: Elements, options: LayerTakeoffOptions = 
         layersFit,
         elementIds: (prior?.elementIds ?? new Set<string>()).add(el.id),
       });
-    }
+    });
   };
 
   const take = (el: BimElement): void => {

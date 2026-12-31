@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { cutsStraightEnd, fittingBody, straightPiece, elementLevel, elementTypeValue, fineLengthText, hostLineOf, isLiveElement, openingFillOffsetMm, openingSillMm, organizationOf, phasesCoexist, unitSystemOf, wallBaseAtMm, type BimElement, type ModelState, type RunPoint } from "@permitzip/bim-kernel";
+import { cutsStraightEnd, fittingBody, straightPiece, wallProfileStretch, elementLevel, elementTypeValue, fineLengthText, hostLineOf, isLiveElement, openingFillOffsetMm, openingHoleSpan, openingSillMm, organizationOf, phasesCoexist, unitSystemOf, wallBaseAtMm, type BimElement, type ModelState, type RunPoint } from "@permitzip/bim-kernel";
 import { solveGraph } from "./geometry/joint-graph";
 import { sectionalEnvelope } from "./geometry/sectional-envelope";
 import { auditGraph, type Body3 } from "./geometry/joint-graph-witness";
@@ -23,6 +23,17 @@ export interface SectionalDuctCheck {
   readonly phasesTotal: number;
   readonly unresolvedPhases: readonly number[];
   readonly contact: { phase: number; panel: string; travelBand: readonly [number, number] } | null;
+  /** The panels against the wall the door hangs on, above the opening. It doesn't change `state`, which is the duct's. Null when the door wasn't read. */
+  readonly ownWall: OwnWall | null;
+}
+
+export interface OwnWall {
+  readonly state: "hits" | "touches" | "clear" | "not_proven";
+  /** Signed gap to the nearer separating face during straight lift. Negative means lateral overlap. Null when no header can be reached. */
+  readonly gapMm: number | null;
+  /** How far the door rises before its top panel is level with the wall above. Null when straight-lift contact is absent or unproven. */
+  readonly afterMm: number | null;
+  readonly reason: string;
 }
 
 /** Supplied by the owner of the fixed geometry. Moves stays independent of
@@ -61,8 +72,8 @@ export function checkSectionalDuct(model: ModelState, doorId: string, ductId: st
   const panelThicknessMm = 51, rollerToPanelFaceMm = 25;
   const basis = {
     doorId, ductId, hypotheticalRaiseMm, search, evidence: "none" as SectionalDuctCheck["evidence"], revision: Number(model.revision), phasesChecked: 0, phasesTotal: 0, unresolvedPhases,
-    envelope: null as ReturnType<typeof sectionalEnvelope>,
-    scope: `Ideal track, panels against one bare straight duct piece only. Assumed ${dimension(panelThicknessMm)} panels, ${dimension(track.panelGapMm)} gaps, ${dimension(rollerToPanelFaceMm)} roller offset, ${dimension(track.depthMm)} track depth and a return as long as the door height. Excludes fitting bodies, hardware, self-contact and other obstacles.`,
+    envelope: null as ReturnType<typeof sectionalEnvelope>, ownWall: null as OwnWall | null,
+    scope: `Ideal track, panels against one bare straight duct piece only. Assumed ${dimension(panelThicknessMm)} panels, ${dimension(track.panelGapMm)} gaps, ${dimension(rollerToPanelFaceMm)} roller offset, ${dimension(track.depthMm)} track depth and a return as long as the door height. The wall the door hangs on is answered separately. Excludes fitting bodies, hardware, self-contact and other obstacles.`,
   };
   const unknown = (reason: string): SectionalDuctCheck => ({ ...basis, state: "not_proven", reason, contact: null });
   const e = model.elements, door = e[doorId], duct = e[ductId];
@@ -84,7 +95,12 @@ export function checkSectionalDuct(model: ModelState, doorId: string, ductId: st
     || ![radius, lift, door.width, door.height, line.widthMm].every(v => Number.isFinite(v) && v > 0)
     || door.height / sections <= track.panelGapMm) return unknown("Supply a high-lift track radius, lift and one to six sections.");
   const backroom = elementTypeValue(e, door, "architecture.keep_out_backroom_mm");
-  const requiredReturn = track.minimumReturnMm(door.height, radius);
+  const ownStandoff = value("track_standoff_mm");
+  if (ownStandoff !== undefined && ownStandoff !== null && (typeof ownStandoff !== "number" || !Number.isFinite(ownStandoff) || ownStandoff <= 0))
+    return unknown("Give the track stand-off as a distance above zero from the wall.");
+  const standoff = typeof ownStandoff === "number" ? ownStandoff : track.rollerInsetMm;
+  // A track further off the wall also carries its return further into the room.
+  const requiredReturn = track.minimumReturnMm(door.height, radius) + standoff - track.rollerInsetMm;
   if (typeof backroom !== "number" || !Number.isFinite(backroom) || !Number.isFinite(requiredReturn)
     || requiredReturn <= 0 || backroom < requiredReturn)
     return unknown("Verify the modeled backroom covers the track bend and full horizontal return.");
@@ -151,9 +167,40 @@ export function checkSectionalDuct(model: ModelState, doorId: string, ductId: st
     center: [((x * dx + y * dy) / length - door.offset) / 1000, side * ((y * dx - x * dy) / length - across) / 1000, z / 1000],
     half: [span / 2000, size.width / 2000, size.height / 2000] } };
   const spec = { openingWidthMm: door.width, openingHeightMm: door.height, sections, trackRadiusMm: radius,
-    highLiftMm: lift, horizontalRunMm: door.height, trackLineYMm: line.widthMm / 2 + track.rollerInsetMm,
+    highLiftMm: lift, horizontalRunMm: door.height, trackLineYMm: line.widthMm / 2 + standoff,
     panelThicknessMm, rollerToPanelFaceMm, panelGapMm: track.panelGapMm };
   basis.envelope = sectionalEnvelope(spec, a.z, size.height, base, sill, hypotheticalRaiseMm);
+  const header = openingHoleSpan(door, e).hi;
+  const profile = wallProfileStretch(wall, door.offset - door.width / 2, door.offset + door.width / 2, wall.height);
+  const above = profile.reduce((top, p) => Math.max(top, p.leftTopMm ?? p.topMm, p.rightTopMm ?? p.topMm), -Infinity);
+  const relativeTop = above - base - sill;
+  const firstRise = header - sill - door.height + track.panelGapMm / 2;
+  const offset = standoff + side * across;
+  const insideGap = offset - rollerToPanelFaceMm - panelThicknessMm;
+  const outsideGap = rollerToPanelFaceMm - offset - line.widthMm;
+  const gapMm = Math.max(insideGap, outsideGap);
+  const needs = dimension(rollerToPanelFaceMm + panelThicknessMm);
+
+  // At any panel point no higher than the wall, the upper roller is at most a
+  // chord length higher. The face offset moves points up and back. Before the
+  // crown, a roller's advance around the bend is R - sqrt(R² - rise²), bounded
+  // above by rise² / R. Clearance at the opposite face alone isn't sufficient.
+  const rise = Math.max(0, relativeTop + door.height / sections - door.height - lift);
+  const outsideClear = rise < radius && -line.widthMm - offset > rise * rise / radius + 1e-6;
+  const fullDepth = profile.some(p => Math.min(p.leftTopMm ?? p.topMm, p.rightTopMm ?? p.topMm) > base + header);
+  if (above <= base + header) {
+    basis.ownWall = { state: "clear", gapMm: null, afterMm: null, reason: "The wall doesn't rise above the opening cut." };
+  } else if (basis.envelope && header - sill > basis.envelope.panelTopBoundMm) {
+    basis.ownWall = { state: "clear", gapMm: null, afterMm: null, reason: "The header starts above the full panel sweep." };
+  } else if (insideGap > 0 || outsideClear) {
+    basis.ownWall = { state: "clear", gapMm, afterMm: null,
+      reason: outsideClear ? "The panels stay beyond the opposite wall face until above the wall." : `The panels pass ${dimension(gapMm)} off the wall above the opening.` };
+  } else if (outsideGap >= 0 || firstRise >= lift || !fullDepth) {
+    basis.ownWall = { state: "not_proven", gapMm, afterMm: null, reason: "The straight lift alone cannot establish contact or clearance. Check the header profile and track bend." };
+  } else {
+    basis.ownWall = { state: gapMm < 0 ? "hits" : "touches", gapMm, afterMm: firstRise,
+      reason: `${gapMm < 0 ? `After ${dimension(firstRise)} of travel the top panel runs into the wall above the opening.` : "The panels touch the wall above the opening."} These panels need the rollers more than ${needs} inside the wall face. Set the track stand-off on the door type from the manufacturer's track.` };
+  }
   const phases = sectionalPhases(spec);
   basis.phasesTotal = phases.length;
   // Height and axial bounds are independent sufficient checks across every phase.

@@ -234,7 +234,8 @@ describe("secondary-beam reactions through the existing Structural gravity netwo
       expect(result.beams.map((beam) => beam.id)).toContain("G1");
       expect(to(girder.uniformDead, "plf")).toBeGreaterThan(0); // The receiving girder's own load remains analyzed.
       expect(result.unsupportedBeamEnds).toEqual([]);
-      expect(result.problems).toEqual([]);
+      // Moving B1 to the girder's end takes it off the deck, so B2 holds the deck alone.
+      expect(result.problems).toEqual([expect.stringContaining("past B2 with no beam under"), expect.stringContaining("past B2 with no beam under")]);
 
       const transferred = girder.pointLoads.filter((point) => point.sourceMemberId === "B1" && point.sourceEnd === beamEnd);
       const deadTransfer = transferred.find((point) => point.loadCase === "dead");
