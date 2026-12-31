@@ -6,7 +6,7 @@
  * other rise style, pipe and conduit keep the slopes they had.
  */
 import { FIRST_PARTY_ADDONS } from "../../bim-first-party/src";
-import { DEFAULT_SETTINGS, ROUTING_ANY_SLOPE_FEATURE, planCommit, segmentWidthAxis, withUpgradePolicy, type Command, type ModelState, type RunSegment, type RunSize } from "../src";
+import { DEFAULT_SETTINGS, ROUTING_ANY_SLOPE_FEATURE, planCommit, routeJoinFace, segmentRings, segmentWidthAxis, withUpgradePolicy, type Command, type ModelState, type RunSegment, type RunSize } from "../src";
 import { PackSet, withPackSet } from "../src/packs";
 
 const PACKS = PackSet.create(FIRST_PARTY_ADDONS);
@@ -91,6 +91,36 @@ it("a branch off a sloping duct says that the duct slopes", () => {
 describe("a rectangular or oval duct that leans close to upright", () => {
   const RECT: RunSize = { shape: "rect", width: 500, height: 300 };
   const OVAL: RunSize = { shape: "oval", width: 500, height: 300 };
+
+  it.each([RECT, OVAL])("keeps an unconnected leaning duct and both join faces square to travel (%j)", (size) => {
+    // A lone duct 2.4 degrees off plumb leans north. Its width lies east-west.
+    const m = plan(start(), leg(0, { size, points: [{ x: 0, y: 0, elevationMm: 1000 }, { x: 0, y: 125.627, elevationMm: 3997.368 }] }));
+    if (typeof m === "string") throw new Error(m);
+    const piece = m.elements["d-s1"];
+    if (piece?.kind !== "run_segment") throw new Error("missing duct");
+    const width = segmentWidthAxis(m.elements, piece);
+    const dy = piece.end.y - piece.start.y;
+    const dz = piece.end.z - piece.start.z;
+    expect(Math.atan2(dy, dz) / RAD).toBeCloseTo(2.4, 3);
+    expect(Math.abs(width.x)).toBeCloseTo(1, 9);
+    const rings = withPackSet(PACKS, () => segmentRings(m.elements, piece));
+    for (const port of ["start", "end"] as const) {
+      const face = routeJoinFace(m.elements, { kind: "run_end", elementId: piece.id, port });
+      expect(face?.ring.a).toEqual(rings[port].a);
+      const { a, b } = rings[port];
+      expect(Math.hypot(a.x, a.y, a.z)).toBeCloseTo(250, 6);
+      expect(Math.hypot(b.x, b.y, b.z)).toBeCloseTo(150, 6);
+      for (const v of [a, b]) expect((v.y * dy + v.z * dz) / Math.hypot(dy, dz)).toBeCloseTo(0, 8);
+    }
+  });
+
+  it("retains the default width of a genuinely upright duct", () => {
+    const m = plan(start(), leg(90, { size: RECT }));
+    if (typeof m === "string") throw new Error(m);
+    const piece = m.elements["d-s1"];
+    if (piece?.kind !== "run_segment") throw new Error("missing riser");
+    expect(segmentWidthAxis(m.elements, piece)).toEqual({ x: 0, y: 1, z: 0 });
+  });
   /** Two legs, each by its slope and heading, degrees. */
   const bend = (size: RunSize, a: readonly [slope: number, heading: number], b: readonly [slope: number, heading: number]): Route => {
     let at = [0, 0, 3000];
