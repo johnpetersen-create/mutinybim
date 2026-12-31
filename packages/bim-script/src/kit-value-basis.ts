@@ -17,14 +17,17 @@ export interface ValueRef {
   readonly key?: string;
 }
 
+/** One `ValueBasis` entry written via `building.setValueBasis`, `civil.setZoningRequirements`, or lint rule overrides. */
+export interface ValueBasisInput {
+  readonly maturity: string;
+  readonly source?: { readonly kind: string; readonly ref?: string };
+  readonly confidence?: "high" | "medium" | "low";
+  readonly at?: string;
+}
+
 export interface ValueBasisWrite extends ValueRef {
   /** Null clears this entry only. */
-  readonly basis: {
-    readonly maturity: string;
-    readonly source?: { readonly kind: string; readonly ref?: string };
-    readonly confidence?: "high" | "medium" | "low";
-    readonly at?: string;
-  } | null;
+  readonly basis: ValueBasisInput | null;
 }
 
 export interface ValueBasisResult<T = unknown> extends BasisSummary {

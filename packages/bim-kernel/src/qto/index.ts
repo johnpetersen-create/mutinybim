@@ -50,6 +50,7 @@ export * from "../cost/delta-report";
 export * from "../cost/integrity";
 export * from "../cost/bid-packages";
 export * from "../cost/bid-package-scope";
+export * from "../cost/bid-package-changes";
 export { prepareCurrencyEvidence, reopenCurrencyEvidence, type CurrencyEvidenceReceipt } from "../cost/currency-evidence";
 export * from "../schedules/templates/takeoff";
 export * from "./bill-of-materials";

@@ -65,7 +65,7 @@ export type { PipeGradeChainEnd, PipeGradeFrame, PipeGradePiece, PipeGradePrevie
 import { placeRoofScupper as placeRoofScupperImpl, type PlacedRoofScupper, type PlaceRoofScupperSpec } from "./kit-roof-scupper";
 export type { PlacedRoofScupper, PlaceRoofScupperSpec } from "./kit-roof-scupper";
 import { serviceDemand, type ServiceDemandReport, type ServiceDemandSpec } from "./kit-service-demand";
-import { readFixtureSymbols, type FixtureSymbolRead, type ReadFixtureSymbolsSpec } from "./underlay-reads";
+import { READ_FIXTURE_SYMBOLS_OPTIONS, readFixtureSymbols, type FixtureSymbolRead, type ReadFixtureSymbolsSpec } from "./underlay-reads";
 export type { FixtureSymbol, FixtureSymbolRead, ReadFixtureSymbolsSpec } from "./underlay-reads";
 
 /**
@@ -933,7 +933,6 @@ export interface MoveStackSpec {
 }
 
 const MOVE_STACK_OPTIONS = knownOptionKeys<MoveStackSpec>({ stack: true, to: true, by: true, also: true });
-const READ_FIXTURE_SYMBOLS_OPTIONS = knownOptionKeys<ReadFixtureSymbolsSpec>({ layers: true });
 const EXPANSION_TANK_OPTIONS = knownOptionKeys<ExpansionTankSpec>({ tank: true, maxPressurePsi: true, fillPressurePsi: true, prechargePsi: true, coldF: true, hotF: true, addedGal: true });
 const APPLIANCE_VENT_OPTIONS = knownOptionKeys<ApplianceVentSpec>({ appliance: true, rule: true, airRule: true, exhaustConnector: true, airConnector: true, minSeparation: true });
 const APPLIANCE_VENT_RULE_OPTIONS = knownOptionKeys<ApplianceVentRule>({ source: true, maxLength: true, diameter: true, elbows: true, minRise: true });

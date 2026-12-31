@@ -45,9 +45,43 @@ export interface BasisSummary {
   readonly summary: string;
 }
 
-function wordsOf(basis: ValueBasis | null, set: PackSet): string {
+/** Words for one basis: the rung's label ("Assumed"), an unknown rung id as stored, or "not recorded". */
+export function basisWordsOf(basis: ValueBasis | null, set: PackSet = activePackSet()): string {
   if (!basis) return BASIS_NOT_RECORDED;
   return basisTable(set).row(basis.maturity)?.label ?? basis.maturity;
+}
+
+/** One basis input for any requirement or parameter value, not only a stored model record. */
+export function basisInputOf(
+  ref: { readonly elementId: string; readonly key?: string; readonly kind: string },
+  basis: ValueBasis | null,
+  from: BasisInput["from"] = basis ? "value" : "none",
+  set: PackSet = activePackSet(),
+): BasisInput {
+  return {
+    elementId: ref.elementId,
+    ...(ref.key !== undefined ? { key: ref.key } : {}),
+    kind: ref.kind,
+    basis,
+    words: basisWordsOf(basis, set),
+    from: basis ? from : "none",
+  };
+}
+
+/** Counts of inputs by recording state and maturity rung id. */
+export interface BasisCounts {
+  readonly total: number;
+  readonly notRecorded: number;
+  readonly placeholder: number;
+  readonly unranked: number;
+  /** Recorded inputs counted by rung id (e.g. `{ assumed: 1, measured: 2 }`). */
+  readonly byMaturity: Readonly<Record<string, number>>;
+}
+
+/** A full basis rollup: the inputs, `summarizeBasis`, and explicit maturity counts. */
+export interface BasisRollup extends BasisSummary {
+  readonly inputs: readonly BasisInput[];
+  readonly counts: BasisCounts;
 }
 
 /**
@@ -60,11 +94,11 @@ export function basisInputsOf(el: BimElement, key?: string, set: PackSet = activ
   const ref = { elementId: el.id, ...(key !== undefined ? { key } : {}), kind: el.kind };
   const record = readBasis(el, { set });
   const recordBasis = record.known ? record.basis : null;
-  const recordInput: BasisInput = { ...ref, basis: recordBasis, words: wordsOf(recordBasis, set), from: recordBasis ? "record" : "none" };
+  const recordInput: BasisInput = { ...ref, basis: recordBasis, words: basisWordsOf(recordBasis, set), from: recordBasis ? "record" : "none" };
   if (key === undefined) return [recordInput];
   const own = storedValueBasis(el, key);
   if (!own) return [recordInput];
-  const valueInput: BasisInput = { ...ref, basis: own, words: wordsOf(own, set), from: "value" };
+  const valueInput: BasisInput = { ...ref, basis: own, words: basisWordsOf(own, set), from: "value" };
   const table = basisTable(set);
   const ownRow = table.row(own.maturity);
   const recordRow = recordBasis ? table.row(recordBasis.maturity) : undefined;
@@ -108,4 +142,25 @@ export function summarizeBasis(inputs: readonly BasisInput[], set: PackSet = act
   if (notRecorded.length) parts.push(`Not recorded: ${notRecorded.map(named).join(", ")}.`);
   if (unranked.length) parts.push(`Rung not known here: ${unranked.map((i) => `${named(i)} (${i.basis?.maturity ?? ""})`).join(", ")}.`);
   return { weakest: weakest?.id ?? null, weakestWords: weakest?.label ?? null, placeholders, notRecorded, unranked, summary: parts.join(" ") };
+}
+
+/** Roll up `inputs` using `summarizeBasis` and explicit counts per maturity rung. */
+export function rollupBasis(inputs: readonly BasisInput[], set: PackSet = activePackSet()): BasisRollup {
+  const summary = summarizeBasis(inputs, set);
+  const byMaturity: Record<string, number> = {};
+  for (const input of inputs) {
+    if (!input.basis) continue;
+    byMaturity[input.basis.maturity] = (byMaturity[input.basis.maturity] ?? 0) + 1;
+  }
+  return {
+    ...summary,
+    inputs: [...inputs],
+    counts: {
+      total: inputs.length,
+      notRecorded: summary.notRecorded.length,
+      placeholder: summary.placeholders.length,
+      unranked: summary.unranked.length,
+      byMaturity,
+    },
+  };
 }

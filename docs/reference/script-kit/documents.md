@@ -22,8 +22,8 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`documents.billOfMaterialsSchedule`](#documentsbillofmaterialsschedule): Create a live bill of materials schedule view: one row per part type (family and type) with its count, product (manufacturer, "Allowance, not selected", or "Generic, not selected"), model, a linked cut sheet column, the stored lead time and its source, and LONG LEAD over longLeadOver.
 - [`documents.runBillOfMaterialsSchedule`](#documentsrunbillofmaterialsschedule): Create a live bill of materials by length: one row per system with runs (busway, cable tray, duct, pipe) — or one row per (system, size) when bySize: true for systems with per-size product overrides — with its sizes, product (manufacturer, "Allowance, not selected", or "Generic, not selected"), model, a linked cut sheet column, the stored lead time and its source, LONG LEAD over longLeadOver, and the centreline LENGTH. systemKinds keeps only those kinds.
 - [`documents.longLeadTimelineSchedule`](#documentslongleadtimelineschedule): Create a live long-lead timeline schedule view: one row per long-lead item and 4D stage with product (manufacturer, "Allowance, not selected", or "Generic, not selected"), lead time and its source, 4D stage, NEED BY (stage planned start) and ORDER BY (that date less the lead time), earliest order-by first.
-- [`documents.spoolSheets`](#documentsspoolsheets): Draw one shop sheet per prefab pipe spool, numbered up from firstSheet ("M-601", "M-602", ...), each with a live block printing the spool's cut list (piece marks P1..), fittings (F1..), joints and checks (the {spool_sheet.SP_101} field, or .centre / .fabricator, its system as subject); optionally a spool schedule sheet (the {spool_schedule} field) listing every spool on the first spool's system.
-- [`documents.spoolInstallSequence`](#documentsspoolinstallsequence): Convert an ordered list of prefabricated pipe spools (#2293) into an #2288 InstallSequenceInput (one step per spool carrying its pipe segments, fittings, joint summary note, and optional #2286 inspection checkpoints) ready to pass to documents.installSequence or documents.installSheet so spool erection sheets reuse the shared install-sequence block and staged greyed/hatched step pictures.
+- [`documents.spoolSheets`](#documentsspoolsheets): Draw one shop sheet per prefab pipe or duct spool (rectangular, round or oval), numbered up from firstSheet ("M-601", "M-602", ...), each with a live block printing the spool's cut list (piece marks P1.. with WxH or ØD sizes), fittings (F1..), joints and checks (the {spool_sheet.SP_101} field, or .centre / .fabricator, its system as subject); optionally a spool schedule sheet (the {spool_schedule} field) listing every spool on the first spool's system.
+- [`documents.spoolInstallSequence`](#documentsspoolinstallsequence): Convert an ordered list of prefabricated pipe or duct spools (#2293) into an #2288 InstallSequenceInput (one step per spool carrying its run segments, fittings, joint summary note, and optional #2286 inspection checkpoints) ready to pass to documents.installSequence or documents.installSheet so spool erection sheets reuse the shared install-sequence block and staged greyed/hatched step pictures.
 - [`documents.componentCatalogDigest`](#documentscomponentcatalogdigest): Pin one retained component catalog.
 - [`documents.reviewComponentRatings`](#documentsreviewcomponentratings): Compare exactly matching variant and measured conditions.
 - [`documents.censusSpecReferences`](#documentscensusspecreferences): Census section references in a spec_sheet against a table of contents with explicit coverage (complete, partial or stale) and freshness checks.
@@ -34,7 +34,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`documents.previewPublicationMetadata`](#documentspreviewpublicationmetadata): Review client correspondence address, physical site location, official contact, contract ID and drawing code as separate sourced facts.
 - [`documents.stagePublicationMetadata`](#documentsstagepublicationmetadata): Stage the exact reviewed registry and an optional fresh native paper draft for ordinary model approval.
 - [`documents.reviewAudienceDates`](#documentsreviewaudiencedates): Preview dates explicitly scoped for one receiving audience.
-- [`documents.issueVariantPlan`](#documentsissuevariantplan): Preview the named inclusion list of native plan walls and static paper notes on the working model.
+- [`documents.issueVariantPlan`](#documentsissuevariantplan): Preview the named inclusion list of native plan walls (including validated wall recesses) and static paper notes on the working model.
 - [`documents.recordSetPlan`](#documentsrecordsetplan): Plan an as-built record set (closeout record drawings): from "as_built" or { version: "<saved version name>" }, the sheets (ids or numbers in issue order; omitted takes every sheet, an empty list none), each with its title, last revision and sha384 page fingerprint as it prints now.
 - [`documents.recordSetCheck`](#documentsrecordsetcheck): Place a live record set check table on a sheet (not one the record set holds): each recorded sheet against how it prints now (MATCHES RECORD, CHANGED SINCE RECORD, SHEET DELETED), the page fingerprints, the issued PDF digests, the record digest (sha512) and the attached signature's algorithm, signer and key. record: a ready plan from documents.recordSetPlan or an issued manifest; signature only with a manifest.
 - [`documents.verifyRecordSet`](#documentsverifyrecordset): Check an issued record set: each PDF digest measured now (sheet id to sha512) against the manifest, and its signature envelope over the manifest's canonical bytes against trusted ML-DSA-87 public keys (or interim P-384 trustedInterimKeys paired with a mandatory server-side ML-DSA-87 counter-signature). status is signed, unsigned, broken (changedPages names each page that changed, is missing, or was measured with another algorithm) or unverifiable (no trusted keys, or no ML-DSA-87 in this runtime). signingMode reports ml-dsa-87 or es384+ml-dsa-87.
@@ -166,12 +166,13 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`documents.metricsPackage`](#documentsmetricspackage): Compute an agreed metric set (plus optional attached structured sections such as the design value ledger via `designValue` or `sections`) on the saved revision the script opened, for performance-based or integrated-delivery contracts.
 - [`documents.previewBcfImport`](#documentspreviewbcfimport): Read a BCF 3.0 file back and preview what it would do, changing nothing.
 - [`documents.applyBcfImport`](#documentsapplybcfimport): Queue what documents.previewBcfImport shows as ordinary edits for approval: a new question per topic to create (on its matched elements, keeping the topic GUID so a later import finds it, with GlobalIds not in this model written into its text) and a reply per new comment, naming the BCF author and date.
-- [`documents.underlays`](#documentsunderlays): Read kinds: ["drawing_underlay"] to list linked PDF pages, CAD drawings and images. hostLevelId identifies the level for plan tracing or is null for other planes. truncated/droppedSegments/droppedTexts/truncationNote report when the reader hit its cap and omitted part of the drawing; vectorsMissing/vectorsMissingReason report a missing vector record; externalDrawingCount counts declared CAD references, not files opened.
+- [`documents.underlays`](#documentsunderlays): Read kinds: ["drawing_underlay"] to list linked PDF pages, CAD drawings and images.
 - [`documents.linkCad`](#documentslinkcad): Links scaled CAD (DWG/DXF) or vector PDF to a level, reference plane, section/elevation or explicit 3D plane.
 - [`documents.reloadCad`](#documentsreloadcad): Reload a linked CAD drawing from model files in place.
-- [`documents.editUnderlay`](#documentseditunderlay): Updates a linked CAD or vector PDF underlay's 3D host plane, view-only binding, display order (`background`/`foreground`), color mode (`preserve`/`halftone`/`monochrome`), hidden layers, visibility, opacity, lock, offset, or rotation.
+- [`documents.editUnderlay`](#documentseditunderlay): Updates a linked CAD or vector PDF underlay's 3D host plane, view-only binding, display order (`background`/`foreground`), color mode (`preserve`/`halftone`/`monochrome`), hidden layers, visibility, opacity, lock, offset, rotation, or revision metadata (`drawingKey`, `revision`, `revisionDate`, `supersedes`).
+- [`documents.latestUnderlay`](#documentslatestunderlay): Resolves the latest revision of a linked drawing by drawing series key (e.g. `"A-101"`) or any underlay id in its series.
 - [`documents.checkUnderlayAlignment`](#documentscheckunderlayalignment): Verifies whether native 3D modeled elements (walls, columns, beams, slabs, equipment, duct/pipe runs) align with a linked CAD or vector PDF underlay in its 3D plane (floor plan, reference plane, or section/elevation).
-- [`documents.readPlan`](#documentsreadplan): Reads wall candidates, doors, windows and room labels from a window on a level-hosted vector PDF or CAD (DWG/DXF) underlay, checked on three grid points.
+- [`documents.readPlan`](#documentsreadplan): Reads wall candidates, doors, windows, room labels, and optional drawing tags (`tags`) and fixture symbols (`fixtures`) from one checked window on a level-hosted vector PDF or CAD (DWG/DXF) underlay.
 - [`documents.pcfLinework`](#documentspcflinework): Reads the straight PIPE records in a PCF (piping component file) the script supplies as text: end points as reference linework in model millimetres, nominal bore as written and in mm, pipeline reference and source line.
 - [`documents.placePcfLinework`](#documentsplacepcflinework): Places a live sheet table of a PCF's straight pipes (the documents.pcfLinework read, stored text up to 64 KiB).
 - [`documents.compareUnderlayLinework`](#documentscompareunderlaylinework): Compares stored segments and vector text from two placed vector underlays on the same plane.
@@ -2270,13 +2271,13 @@ export default defineScript({
 
 ## documents.spoolSheets
 
-Draw one shop sheet per prefab pipe spool, numbered up from firstSheet ("M-601", "M-602", ...), each with a live block printing the spool's cut list (piece marks P1..), fittings (F1..), joints and checks (the {spool_sheet.SP_101} field, or .centre / .fabricator, its system as subject); optionally a spool schedule sheet (the {spool_schedule} field) listing every spool on the first spool's system. Pass cutRule: "fabricator" with takeoutTable (or store one first via routes.setSpoolTakeouts) to use explicit fabricator take-outs. Beside each block, an annotated isometric of the spool: a locked orthographic 3D view cropped round its pipe and fittings with piece marks, fitting marks and cut-length 3D dimensions. Pass stagedContext: true to reuse #2288 staged graphics (earlier spools in the list stay visible and greyed halftone in the crop, and the current spool is hatched for B&W paper). Needs reads: { all: true } when isometric is true; isometric: false leaves the block alone. Refuses a spool no segment carries and a sheet number already used.
+Draw one shop sheet per prefab pipe or duct spool (rectangular, round or oval), numbered up from firstSheet ("M-601", "M-602", ...), each with a live block printing the spool's cut list (piece marks P1.. with WxH or ØD sizes), fittings (F1..), joints and checks (the {spool_sheet.SP_101} field, or .centre / .fabricator, its system as subject); optionally a spool schedule sheet (the {spool_schedule} field) listing every spool on the first spool's system. Pass cutRule: "fabricator" with takeoutTable (or store one first via routes.setSpoolTakeouts) to use explicit fabricator take-outs. Beside each block, an annotated isometric of the spool: a locked orthographic 3D view cropped round its pipe or duct and fittings with piece marks, fitting marks and cut-length 3D dimensions. Pass stagedContext: true to reuse #2288 staged graphics (earlier spools in the list stay visible and greyed halftone in the crop, and the current spool is hatched for B&W paper). Needs reads: { all: true } when isometric is true; isometric: false leaves the block alone. Refuses a spool no segment carries and a sheet number already used.
 
 ```ts
 spoolSheets(ctx: ScriptContext, spec: SpoolSheetsSpec): SpoolSheets
 ```
 
-Topics: spool, spools, prefab, prefabrication, shop drawing, spool sheet, cut length, cut list, pipe fabrication, take-out, takeout table, fabricator, piece mark, field joint, shop weld, spool schedule, live sheet, field block, spool isometric, isometric, iso, 3D view, dimension, staged, greyed, hatched
+Topics: spool, spools, duct spool, duct spools, pipe spool, prefab, prefabrication, shop drawing, spool sheet, duct shop sheet, cut length, cut list, pipe fabrication, duct fabrication, sheet metal spool, rectangular duct, round duct, take-out, takeout table, fabricator, piece mark, field joint, shop weld, shop seam, spool schedule, live sheet, field block, spool isometric, isometric, iso, 3D view, dimension, staged, greyed, hatched
 
 <details><summary>Example script</summary>
 
@@ -2366,13 +2367,13 @@ export default defineScript({
 
 ## documents.spoolInstallSequence
 
-Convert an ordered list of prefabricated pipe spools (#2293) into an #2288 InstallSequenceInput (one step per spool carrying its pipe segments, fittings, joint summary note, and optional #2286 inspection checkpoints) ready to pass to documents.installSequence or documents.installSheet so spool erection sheets reuse the shared install-sequence block and staged greyed/hatched step pictures. Writes nothing.
+Convert an ordered list of prefabricated pipe or duct spools (#2293) into an #2288 InstallSequenceInput (one step per spool carrying its run segments, fittings, joint summary note, and optional #2286 inspection checkpoints) ready to pass to documents.installSequence or documents.installSheet so spool erection sheets reuse the shared install-sequence block and staged greyed/hatched step pictures. Writes nothing.
 
 ```ts
 spoolInstallSequence(ctx: ScriptContext, spec: SpoolInstallSequenceSpec): InstallSequenceInput
 ```
 
-Topics: spool, spools, prefab, install sequence, install sheet, spool erection, staged view, greyed, hatched
+Topics: spool, spools, duct spool, pipe spool, prefab, install sequence, install sheet, spool erection, staged view, greyed, hatched
 
 <details><summary>Example script</summary>
 
@@ -2877,13 +2878,13 @@ export default defineScript({
 
 ## documents.issueVariantPlan
 
-Preview the named inclusion list of native plan walls and static paper notes on the working model. The saved-snapshot CLI independently verifies and draws the two PDFs. Scripts cannot pin, print, sign or issue the model.
+Preview the named inclusion list of native plan walls (including validated wall recesses) and static paper notes on the working model. The saved-snapshot CLI independently verifies and draws the two PDFs. Scripts cannot pin, print, sign or issue the model.
 
 ```ts
 issueVariantPlan(ctx: ScriptContext, selection: IssueVariantSelection): IssueVariantPlan
 ```
 
-Topics: issue variants, owner, submission, drawing set, scope, preflight
+Topics: issue variants, owner, submission, drawing set, scope, preflight, wall recess
 
 <details><summary>Example script</summary>
 
@@ -7559,13 +7560,13 @@ export default defineScript({
 
 ## documents.underlays
 
-Read kinds: ["drawing_underlay"] to list linked PDF pages, CAD drawings and images. hostLevelId identifies the level for plan tracing or is null for other planes. truncated/droppedSegments/droppedTexts/truncationNote report when the reader hit its cap and omitted part of the drawing; vectorsMissing/vectorsMissingReason report a missing vector record; externalDrawingCount counts declared CAD references, not files opened.
+Read kinds: ["drawing_underlay"] to list linked PDF pages, CAD drawings and images. Includes optional revision metadata (drawingKey, revision, revisionDate, supersedes) when recorded. hostLevelId identifies the level for plan tracing or is null for other planes. truncated/droppedSegments/droppedTexts/truncationNote report when the reader hit its cap and omitted part of the drawing; vectorsMissing/vectorsMissingReason report a missing vector record; externalDrawingCount counts declared CAD references, not files opened.
 
 ```ts
 underlays(ctx: ScriptContext): readonly UnderlaySummary[]
 ```
 
-Topics: underlay, existing underlays, list linked drawings, linked PDF pages, cad, dwg, dxf, vector pdf, background, layers, reference plane, section
+Topics: underlay, existing underlays, list linked drawings, linked PDF pages, cad, dwg, dxf, vector pdf, background, layers, reference plane, section, drawing revision, supersedes
 
 <details><summary>Example script</summary>
 
@@ -7586,13 +7587,13 @@ export default defineScript({
 
 ## documents.linkCad
 
-Links scaled CAD (DWG/DXF) or vector PDF to a level, reference plane, section/elevation or explicit 3D plane. For PDF use paperScale as printed or twoPoints with a known distance. For DWG/DXF use cadUnit. Supports display order, color, layers and view-only binding. Pass sourceFileDigest when the exact original file SHA-256 is available. For hosted drawings use mutiny files link or pass modelFileId plus digest and parsed vectors. Files are read by the host outside the script sandbox.
+Links scaled CAD (DWG/DXF) or vector PDF to a level, reference plane, section/elevation or explicit 3D plane. For PDF use paperScale as printed or twoPoints with a known distance. For DWG/DXF use cadUnit. Supports optional revision metadata (`drawingKey`, `revision`, `revisionDate`, `supersedes`), display order, color, layers and view-only binding. Pass sourceFileDigest when the exact original file SHA-256 is available. For hosted drawings use mutiny files link or pass modelFileId plus digest and parsed vectors. Files are read by the host outside the script sandbox.
 
 ```ts
 linkCad(ctx: ScriptContext, spec: LinkCadUnderlaySpec): string
 ```
 
-Topics: underlay, link cad, dwg, dxf, vector pdf, pdf scale, two points, calibrate pdf, level, reference plane, section, elevation, background, foreground
+Topics: underlay, link cad, dwg, dxf, vector pdf, pdf scale, two points, calibrate pdf, level, reference plane, section, elevation, background, foreground, drawingKey, revision, revisionDate, supersedes
 
 <details><summary>Example script</summary>
 
@@ -7607,6 +7608,9 @@ export default defineScript({
     const id = documents.linkCad(ctx, {
       name: "A-101_Arch.dwg",
       format: "dwg",
+      drawingKey: "A-101",
+      revision: "A",
+      revisionDate: "2026-03-01",
       host: { kind: "level", level: lv },
       cadUnit: "in",
       displayMode: "background",
@@ -7677,13 +7681,13 @@ export default defineScript({
 
 ## documents.editUnderlay
 
-Updates a linked CAD or vector PDF underlay's 3D host plane, view-only binding, display order (`background`/`foreground`), color mode (`preserve`/`halftone`/`monochrome`), hidden layers, visibility, opacity, lock, offset, or rotation.
+Updates a linked CAD or vector PDF underlay's 3D host plane, view-only binding, display order (`background`/`foreground`), color mode (`preserve`/`halftone`/`monochrome`), hidden layers, visibility, opacity, lock, offset, rotation, or revision metadata (`drawingKey`, `revision`, `revisionDate`, `supersedes`).
 
 ```ts
 editUnderlay(ctx: ScriptContext, underlayRef: string, patch: EditCadUnderlayPatch): void
 ```
 
-Topics: underlay, cad, dwg, layers, halftone, background, foreground, visibility
+Topics: underlay, cad, dwg, layers, halftone, background, foreground, visibility, drawingKey, revision, supersedes
 
 <details><summary>Example script</summary>
 
@@ -7700,7 +7704,38 @@ export default defineScript({
       host: { kind: "level", level: lv },
       vectors: { unit: "in", layers: [{ name: "A-WALL", visible: true }, { name: "A-FURN", visible: true }], segments: [{ x1: 0, y1: 0, x2: 120, y2: 0, layer: "A-WALL" }] },
     });
-    documents.editUnderlay(ctx, id, { colorMode: "halftone", hiddenLayers: ["A-FURN"], opacityPct: 45 });
+    documents.editUnderlay(ctx, id, { colorMode: "halftone", hiddenLayers: ["A-FURN"], opacityPct: 45, drawingKey: "A-101", revision: "A" });
+  },
+});
+```
+
+</details>
+
+## documents.latestUnderlay
+
+Resolves the latest revision of a linked drawing by drawing series key (e.g. `"A-101"`) or any underlay id in its series. Optionally filter by `format` (`"pdf"` | `"dwg"` | `"dxf"` | `"image"`), `level`, or `includeHidden` (default `true`). Follows explicit `supersedes` chains first, then ISO `revisionDate` and deterministic revision labels (`1 < 2 < 10`, `A < B < AA`, `Rev 1 < Rev 2`) only when unambiguous. Fails closed with `status: "ambiguous"` and all competing `candidates` whenever heads fork, conflict across formats, cycle, or cannot be unambiguously ordered, and returns `status: "not_found"` when no drawing matches. Read-only.
+
+```ts
+latestUnderlay(ctx: ScriptContext, drawing: string, opts?: LatestUnderlayOptions): LatestUnderlayResult
+```
+
+Topics: latest revision, latest underlay, latest drawing, drawing revision, underlay revision, supersedes, revision history, drawingKey, revisionDate, newest dwg, newest pdf, current revision of drawing, linked drawing revision, ambiguous revision
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["drawing_underlay"] },
+  parameters: {},
+  run(ctx) {
+    const lv = building.level(ctx, { id: "L1", name: "Level 1", elevation: units.ft(0) });
+    const vectors = { unit: "ft" as const, layers: [{ name: "A-WALL" }], segments: [{ x1: 0, y1: 0, x2: 20, y2: 0, layer: "A-WALL" }] };
+    const revA = documents.linkCad(ctx, { name: "A-101_Rev_A.dwg", format: "dwg", drawingKey: "A-101", revision: "A", revisionDate: "2026-03-01", host: { kind: "level", level: lv }, cadUnit: "ft", vectors });
+    const revB = documents.linkCad(ctx, { name: "A-101_Rev_B.dwg", format: "dwg", drawingKey: "A-101", revision: "B", revisionDate: "2026-03-15", supersedes: revA, host: { kind: "level", level: lv }, cadUnit: "ft", vectors });
+    const latest = documents.latestUnderlay(ctx, "A-101", { format: "dwg" });
+    ctx.report("Latest A-101 DWG", { status: latest.status, latestId: latest.latest?.id, revision: latest.latest?.revision, orderedBy: latest.orderedBy, history: latest.history.map((r) => r.revision) });
   },
 });
 ```
@@ -7743,13 +7778,13 @@ export default defineScript({
 
 ## documents.readPlan
 
-Reads wall candidates, doors, windows and room labels from a window on a level-hosted vector PDF or CAD (DWG/DXF) underlay, checked on three grid points. Read-only. Each wall gives a confidence reason (paired, gap_closed, single_face, layer_only) and its source segment ids; doors report wallIndex, alongMm, widthMm, hingeSide, swingSide, confidence and evidence (swing_arc or wall_break); windows report glazed_break or layered_break wall breaks with wallIndex, alongMm, widthMm, center, from and to. Ambiguous wall breaks, hatches and anything else unclear go in notes with their ids. Place accepted walls, doors, windows and rooms with building.wall, building.door, building.window and building.spaceInWalls.
+Reads wall candidates, doors, windows, room labels, and optional drawing tags (`tags`) and fixture symbols (`fixtures`) from one checked window on a level-hosted vector PDF or CAD (DWG/DXF) underlay. Read-only. Walls report confidence (paired, gap_closed, single_face, layer_only) and segmentIds; doors report wallIndex, alongMm, widthMm, hingeSide, swingSide, confidence and evidence; windows report glazed_break or layered_break wall breaks. Opt-in `tags` ({ prefixes, layers }) and `fixtures` ({ layers }) reuse the same crop and checked grid transform, reporting source textId/segmentIds, nearest room labels, unambiguous fixture-to-tag links (matchedTag), and combined summary counts. Ambiguous breaks, hatches, unresolved outlines and ambiguous tag links go in notes. Place accepted items with building.wall, building.door, building.window, building.spaceInWalls and equipment.place.
 
 ```ts
-readPlan(ctx: ScriptContext, id: string, frame: PlanFrame): RegisteredPlan
+readPlan(ctx: ScriptContext, id: string, frame: ReadPlanFrame): RegisteredPlanReport
 ```
 
-Topics: vector PDF, PDF plan, DWG plan, DXF plan, read walls, wall candidates, confidence, paired, single_face, gap_closed, layer_only, hatch, source segments, room labels, plan window, grid controls, swing doors, windows from plan, glazing break, wall break, hingeSide, swingSide, linked sheet, read plan, takeoff from drawing
+Topics: vector PDF, PDF plan, DWG plan, DXF plan, read walls, wall candidates, confidence, paired, single_face, gap_closed, layer_only, hatch, source segments, room labels, plan window, grid controls, swing doors, windows from plan, glazing break, wall break, hingeSide, swingSide, read plan, takeoff from drawing, plan tags, plan fixtures, drawing tags in plan, fixture symbols in plan, unified plan report, matchedTag
 
 <details><summary>Example script</summary>
 
@@ -7763,9 +7798,9 @@ export default defineScript({
     const level = building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
     // One PDF point is 4 in. at 1/2" = 1'-0". Two faces 2 pt apart: an 8 in. wall, 24 ft long.
     const id = documents.linkCad(ctx, { name: "Plan.pdf", format: "pdf", host: { kind: "level", level }, paperScale: '1/2" = 1\'-0"',
-      vectors: { layers: [{ name: "PDF" }], segments: [
-        { x1: 10, y1: 9, x2: 82, y2: 9 }, { x1: 10, y1: 11, x2: 82, y2: 11 },
-      ] } });
+      vectors: { layers: [{ name: "A-WALL" }, { name: "A-FIXT" }, { name: "P-TEXT" }], segments: [
+        { x1: 10, y1: 9, x2: 82, y2: 9, layer: "A-WALL" }, { x1: 10, y1: 11, x2: 82, y2: 11, layer: "A-WALL" },
+      ], texts: [{ x: 40, y: 24, text: "WC-1", height: 2, layer: "P-TEXT" }] } });
     const plan = documents.readPlan(ctx, id, {
       crop: { minX: 0, minY: 0, maxX: 100, maxY: 60 }, toleranceMm: 2,
       controls: [
@@ -7773,6 +7808,9 @@ export default defineScript({
         { sheet: { x: 82, y: 10 }, modelMm: { x: 7315.2, y: 0 } },
         { sheet: { x: 10, y: 46 }, modelMm: { x: 0, y: 3657.6 } },
       ],
+      layers: ["A-WALL"],
+      tags: { prefixes: ["WC"], layers: ["P-TEXT"] },
+      fixtures: { layers: ["A-FIXT"] },
     });
     const placedWalls = plan.walls.map((w) => w.confidence === "paired"
       ? building.wall(ctx, { level, from: { x: units.mm(w.start.x), y: units.mm(w.start.y) }, to: { x: units.mm(w.end.x), y: units.mm(w.end.y) }, thickness: units.mm(w.thicknessMm), height: units.ft(9) })
@@ -7781,7 +7819,7 @@ export default defineScript({
       building.door(ctx, { wall: placedWalls[d.wallIndex]!, along: units.mm(d.alongMm), width: units.mm(d.widthMm), ...(d.hingeSide ? { hinge: d.hingeSide } : {}), ...(d.swingSide ? { side: d.swingSide } : {}) });
     for (const win of plan.windows) if (placedWalls[win.wallIndex])
       building.window(ctx, { wall: placedWalls[win.wallIndex]!, along: units.mm(win.alongMm), width: units.mm(win.widthMm) });
-    ctx.report("Plan read", { walls: plan.walls.map((w) => [w.id, w.confidence, w.segmentIds.join(" ")]), doors: plan.doors.length, windows: plan.windows.length, notes: plan.notes });
+    ctx.report("Plan read", { summary: plan.summary, walls: plan.walls.map((w) => [w.id, w.confidence]), tags: plan.tags?.counts, fixtures: plan.fixtures?.counts, notes: plan.notes });
   },
 });
 ```

@@ -321,4 +321,68 @@ describe("linked models on a working copy through the core MCP tools", () => {
     expect(editAndExport.message).toMatch(/Run other exports/);
     expect(await levelIds(`${model_id}~${direct}`)).not.toContain("with-export");
   }, 120_000);
+
+  it("reportOnly branch reads allow pinned report-only clash/point reads and refuse writes, exports, missing proof, and TOCTOU drift", async () => {
+    const wallSources = [linkedSource(REV_A, 0)];
+    let verifyCalls = 0;
+    let verifyPasses = true;
+    const makeReportOnly = (opts: { includeVerify?: boolean; failOnCall?: number } = {}) => {
+      verifyCalls = 0;
+      instead = {
+        sources: wallSources,
+        note: null,
+        reportOnly: true,
+        ...(opts.includeVerify !== false
+          ? {
+              verify: async () => {
+                verifyCalls += 1;
+                if (opts.failOnCall !== undefined && verifyCalls >= opts.failOnCall) return false;
+                return verifyPasses;
+              },
+            }
+          : {}),
+      };
+    };
+
+    // 1. Pinned report-only script succeeds and rechecks verify both after sandbox exit and before returning.
+    makeReportOnly();
+    const okReport = await preview(wallReport({ linked: true, linkedRevisions: [REV_A] }), direct);
+    expect(okReport).toMatchObject({ status: "reported", report: [{ label: "walls", value: ["wall-0"] }], linked_revisions: [REV_A] });
+    expect(verifyCalls).toBe(2);
+
+    // 2. Missing proof: reportOnly without verify fails closed.
+    makeReportOnly({ includeVerify: false });
+    const noVerify = await preview(wallReport({ linked: true, linkedRevisions: [REV_A] }), direct);
+    expect(noVerify).toMatchObject({ status: "refused", code: "linked_revisions_unverified", nothing_changed: true });
+    expect(noVerify.report).toBeUndefined();
+
+    // 3. Missing explicit pin: reportOnly without reads.linkedRevisions fails closed (empty linked slice).
+    makeReportOnly();
+    const unpinned = await preview(wallReport({ linked: true }), direct);
+    expect(unpinned).toMatchObject({ status: "reported", report: [{ label: "walls", value: [] }] });
+    expect(unpinned.linked_revisions).toBeUndefined();
+
+    // 4. Editing script on a reportOnly branch read is refused cleanly (zero model writes).
+    makeReportOnly();
+    const refusedEdit = await preview(levelAtWallTop("never-written", { levels: true, linked: true, linkedRevisions: [REV_A] }), direct);
+    expect(refusedEdit).toMatchObject({ status: "refused", code: "branch_linked_report_only", nothing_changed: true });
+    expect(refusedEdit.message).toMatch(/report-only/);
+    expect(await levelIds(`${model_id}~${direct}`)).not.toContain("never-written");
+
+    // 5. Sheet PDF export on a reportOnly branch read is refused cleanly.
+    makeReportOnly();
+    const refusedExport = await preview(script(
+      'documents.exportModel(ctx, { format: "pdf", scope: { sheet: "R-1" } });',
+      { all: true, linked: true, linkedRevisions: [REV_A] },
+    ), direct);
+    expect(refusedExport).toMatchObject({ status: "refused", code: "branch_linked_report_only", nothing_changed: true });
+
+    // 6. TOCTOU pre-return recheck: passes after sandbox exit (call 1), fails before returning (call 2) -> withholds results!
+    makeReportOnly({ failOnCall: 2 });
+    const toctou = await preview(wallReport({ linked: true, linkedRevisions: [REV_A] }), direct);
+    expect(toctou).toMatchObject({ status: "refused", nothing_changed: true });
+    expect(toctou.message).toMatch(/changed during the run/);
+    expect(toctou.report).toBeUndefined();
+    expect(verifyCalls).toBe(2);
+  }, 120_000);
 });

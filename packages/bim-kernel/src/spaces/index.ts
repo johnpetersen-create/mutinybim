@@ -5,6 +5,7 @@ export * from "./underlay-plane";
 export * from "./read-plan";
 export * from "./underlay-alignment";
 export * from "./underlay-revision";
+export * from "./underlay-revisions";
 export * from "./underlay-opening";
 export * from "./underlay-vector-marks";
 export * from "./underlay-vector-mark-search";

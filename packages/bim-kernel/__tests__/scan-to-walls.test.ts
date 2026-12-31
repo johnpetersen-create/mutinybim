@@ -4,7 +4,7 @@
  * Scan to walls, first slice (#2272): a linked LAS file read into a bounded sample under the unit and placement the
  * person stated, a plan cut, straight wall candidates fitted to it, and a deviation check. Synthetic clouds only.
  */
-import { asElementId, fitWallCandidates, readScanCloud, scanCut, scanLinkProblem, scanWallDeviation, ScanReadError, writeLas12, type ScanLink } from "../src";
+import { asElementId, fitHorizontalPlaneCandidates, fitWallCandidates, fitWallOpeningCandidates, readScanCloud, scanCut, scanLinkProblem, scanWallDeviation, ScanReadError, writeLas12, type ScanLink } from "../src";
 
 const LINK: ScanLink = { id: "scan", label: "Test scan", digest: `sha384:${"0".repeat(96)}`, format: "las", units: "m", basis: { kind: "file_origin" } };
 
@@ -268,5 +268,43 @@ describe("deviation from the scan", () => {
     it("leaves the distances and the status as they were", () => {
       expect(check(at(0, 400, 130))).toMatchObject({ status: "beyond", pointCount: 9, meanMm: 30, maxMm: 30, beyondTolerance: 9 });
     });
+  });
+});
+
+describe("fitting horizontal planes and wall openings", () => {
+  it("fits floor and ceiling planes sorted by elevation while ignoring vertical wall scanlines", () => {
+    const r = seeded(22);
+    const pts: [number, number, number][] = [];
+    for (const z of [0, 2.8]) {
+      for (let x = 0; x <= 4; x += 0.2) for (let y = 0; y <= 3; y += 0.2) pts.push([x, y, z + r.noise(0.002)]);
+    }
+    wall(r, 0, 0, 4, 0, 0.2, pts);
+    wall(r, 0, 3, 4, 3, 0.2, pts);
+    const cloud = cloudOf(pts);
+    const planes = fitHorizontalPlaneCandidates(cloud.points);
+    expect(planes).toHaveLength(2);
+    expect(planes[0]).toMatchObject({ role: "floor" });
+    expect(Math.abs(planes[0]!.elevationMm)).toBeLessThanOrEqual(5);
+    expect(planes[1]).toMatchObject({ role: "ceiling" });
+    expect(Math.abs(planes[1]!.elevationMm - 2800)).toBeLessThanOrEqual(5);
+    expect(fitHorizontalPlaneCandidates(cloud.points)).toEqual(planes);
+  });
+
+  it("fits door and window gaps in a wall and excludes unmeasured ends", () => {
+    const pts: number[] = [];
+    for (let z = 50; z <= 2750; z += 100) {
+      for (let x = 0; x <= 6000; x += 80) {
+        if (x > 1000 && x < 1900 && z < 2100) continue; // door
+        if (x > 3200 && x < 4400 && z >= 900 && z < 2100) continue; // window
+        pts.push(x, -100, z, x, 100, z);
+      }
+    }
+    const fit = fitWallOpeningCandidates(pts, {
+      start: { x: 0, y: 0 }, end: { x: 8000, y: 0 }, thicknessMm: 200, baseElevationMm: 0, heightMm: 2800,
+    });
+    expect(fit.unmeasuredSpans).toEqual([{ fromMm: 6000, toMm: 8000 }]);
+    expect(fit.openings.map((o) => o.kind)).toEqual(["door", "window"]);
+    expect(fit.openings[0]!.sillMm).toBe(0);
+    expect(fit.openings[1]!.sillMm).toBeGreaterThan(750);
   });
 });

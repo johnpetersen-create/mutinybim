@@ -30,7 +30,7 @@ export const ROOF_FRAMING_PLAY_VALUES: PlayValuesRow = {
       const postSize = (post: string | null) => post && (/^\s*\d{1,2}\s*[x×]\s*\d{1,2}\s*$/i.test(post) ? post.trim() : WITHHELD);
       const out = roofSettingValues({
         roofId, rafterSize: s.rafter.label, spacingMm: s.spacingMm, layoutFrom: s.layoutFrom,
-        supports: s.supports.map((id) => (elements[id]?.kind === "wall" ? id : WITHHELD)),
+        supports: s.supports.map((id) => (elements[id]?.kind === "wall" || elements[id]?.kind === "beam" ? id : WITHHELD)),
         flatDirectionDeg: s.flatDirectionDeg,
         breaks: s.breaks && { ...s.breaks, size: sawnStock(s.breaks.size)?.label ?? WITHHELD, postSize: postSize(s.breaks.postSize) },
         ridge: s.ridge, ridgeSize: s.ridgeStock?.label ?? null, hipSize: s.hip?.label ?? null,

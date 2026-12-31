@@ -608,11 +608,15 @@ function layRoof(ask: Asked, setId: string, roof: BimElement, s: CfsDeckSettings
   findings.push(...openingNames(Object.keys(l.openings), "opening", host.holes.length, `roof ${roof.id}`));
   const supports: RoofSupportInput[] = [];
   for (const id of new Set(l.supports)) {
-    // Its top at a place comes from the wall and its level, and its corners from the walls there.
-    const r = ask.of((m) => roofSupportOf(m, id), (x, m) => ("error" in x ? x : [x.footprint, x.met, m[id], levelMm(m, m[id])]));
+    const sup = ask.of((m) => m[id]);
+    if (sup?.kind === "beam" && sup.typeId) reads.push(sup.typeId);
+    // Its top at a place comes from the wall or beam (and its type) and its level, and its corners from the walls there.
+    const r = ask.of((m) => roofSupportOf(m, id, true), (x, m) => ("error" in x ? x : [x.footprint, x.met, m[id], m[id]?.kind === "beam" && m[id].typeId ? m[m[id].typeId] : null, levelMm(m, m[id])]));
     if ("error" in r) findings.push(error("bad-support", `Steel roof framing: ${r.error}.`, { subject: id }));
-    else if (/^(H|V|VP|RB)\d+$/.test(id)) findings.push(error("bad-support", `Wall ${id} has the name of a member of this framing. Give the wall another id.`, { subject: id }));
-    else supports.push(r);
+    else if (/^(H|V|VP|RB)\d+$/.test(id)) {
+      const kind = sup?.kind === "beam" ? "beam" : "wall";
+      findings.push(error("bad-support", `${kind === "beam" ? "Beam" : "Wall"} ${id} has the name of a member of this framing. Give the ${kind} another id.`, { subject: id }));
+    } else supports.push(r);
   }
   if (l.ties && !tie) return nothing();
   if (!rafter || !header || !trimmer || findings.some((f) => f.severity === "error")) return nothing();

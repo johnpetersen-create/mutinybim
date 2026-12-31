@@ -27,6 +27,7 @@ import { PartProperties, type SaveLabel } from './PartProperties'
 import { savedSliderSource } from './inspector/saved-slider-source'
 import type { PartPositionPreview } from './inspector/PartPositionControls'
 import { PartSpaceProperties } from './PartSpaceProperties'
+import { RoomProperties } from './RoomProperties'
 import { ElementLinkedDetails } from './LinkedDetailsSection'
 import { PipeLoadRow } from './schedules/PipeLoadRow'
 import { useInspectorModel } from './state/use-inspector-model'
@@ -326,6 +327,16 @@ export function SelectionPanel({
           </Item>
         ))}
       </ItemGroup>
+      {view && el.kind === 'room' && (
+        <RoomProperties
+          key={`room:${el.id}:${el.version}`}
+          model={view}
+          room={el}
+          canEdit={canEdit && session !== null}
+          blockedReason={INSPECTOR_BLOCKED}
+          submit={(c, label) => (session ? session.submitCommand(c, label) : INSPECTOR_BLOCKED)}
+        />
+      )}
       {view && hiddenServices && (el.kind === 'wall' || el.kind === 'slab' || el.kind === 'ceiling' || (el.kind === 'opening' && view.elements[el.hostId]?.kind === 'wall')) && (
         <HiddenServicesCard
           key={`hidden-services:${el.id}`}

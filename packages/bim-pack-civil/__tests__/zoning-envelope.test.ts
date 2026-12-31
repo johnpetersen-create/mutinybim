@@ -459,4 +459,109 @@ describe("zoning envelope", () => {
       expect(built.inputs.some((i) => i.key === "envelope_volume")).toBe(true);
     }
   });
+
+  test("reads parcel ValueBasis per zoning control and rolls up basisSummary honestly (#2315)", () => {
+    const m = site("ze-basis", rect(0, 0, 100, 200), [
+      {
+        type: "set_element_values",
+        elementIds: ["parcel"],
+        values: {
+          [SITE_LAYOUT_PARAM.frontSetbackMm]: 20 * FT,
+          [SITE_LAYOUT_PARAM.sideSetbackMm]: 5 * FT,
+          [SITE_LAYOUT_PARAM.rearSetbackMm]: 15 * FT,
+          [SITE_LAYOUT_PARAM.heightCapMm]: 35 * FT,
+          [SITE_LAYOUT_PARAM.heightCapBasis]: "grade",
+          [SITE_LAYOUT_PARAM.maxLotCoveragePct]: 45,
+          [SITE_LAYOUT_PARAM.maxFar]: 1.5,
+        },
+      },
+      { type: "set_element_basis", elementId: "parcel", key: SITE_LAYOUT_PARAM.frontSetbackMm, basis: { maturity: "measured", source: { kind: "vendor_doc", ref: "Zoning Ord §12.4" } } },
+      { type: "set_element_basis", elementId: "parcel", key: SITE_LAYOUT_PARAM.sideSetbackMm, basis: { maturity: "rule_of_thumb", source: { kind: "person", ref: "Planner estimate" } } },
+      // Leave rearSetbackMm unstated (not recorded) to prove fail-closed honesty.
+      { type: "set_element_basis", elementId: "parcel", key: SITE_LAYOUT_PARAM.heightCapMm, basis: { maturity: "assumed", source: { kind: "person", ref: "Placeholder height cap" } } },
+      { type: "set_element_basis", elementId: "parcel", key: SITE_LAYOUT_PARAM.maxLotCoveragePct, basis: { maturity: "measured", source: { kind: "vendor_doc", ref: "Zoning Ord §12.5" } } },
+      { type: "set_element_basis", elementId: "parcel", key: SITE_LAYOUT_PARAM.maxFar, basis: { maturity: "calculated", source: { kind: "calc", ref: "FAR worksheet" } } },
+      { type: "create_element", elementId: "fl-1", levelId: "lvl", kind: "slab", placement: { kind: "area", outline: rect(10, 30, 80, 120) }, baseOffsetMm: 0, size: { thicknessMm: 200 }, label: "L1" },
+    ]);
+
+    const check = evaluateZoningCheck(m, {
+      parcelId: "parcel",
+      display: "imperial",
+      edges: ["front", "side", "rear", "side"],
+      setbacks: {
+        front: { fromParcel: true, verified: true },
+        side: { fromParcel: true, verified: true },
+        rear: { fromParcel: true, verified: true },
+      },
+      heightCap: { fromParcel: true, verified: true },
+      maxLotCoverage: { fromParcel: true, verified: true },
+      maxFar: { fromParcel: true, verified: true },
+    }, WHOLE_MODEL_READ_SCOPE);
+    if ("refused" in check) throw new Error(check.refused);
+
+    expect(check.overall).toBe("pass");
+    // Per-edge setback basis matches parcel stored basis (rear stays unstated / not recorded!).
+    expect(check.envelope.edges.map((e) => [e.role, e.valueBasis?.maturity ?? null, e.valueBasisWords])).toEqual([
+      ["front", "measured", "Measured"],
+      ["side", "rule_of_thumb", "Rule of thumb"],
+      ["rear", null, "not recorded"],
+      ["side", "rule_of_thumb", "Rule of thumb"],
+    ]);
+    // Per-control basis on check rows matches parcel provenance (setbacks reports weakest recorded role: rule_of_thumb).
+    expect(check.controls.map((c) => [c.control, c.valueBasis?.maturity ?? null, c.valueBasisWords])).toEqual([
+      ["setbacks", "rule_of_thumb", "Rule of thumb"],
+      ["height", "assumed", "Assumed"],
+      ["coverage", "measured", "Measured"],
+      ["far", "calculated", "Calculated"],
+    ]);
+    // Aggregated basisSummary names the assumed height cap placeholder and the unstated rear setback!
+    expect(check.basisSummary.weakest).toBe("assumed");
+    expect(check.basisSummary.weakestWords).toBe("Assumed");
+    expect(check.basisSummary.counts).toEqual({
+      total: 6,
+      notRecorded: 1,
+      placeholder: 1,
+      unranked: 0,
+      byMaturity: { measured: 2, rule_of_thumb: 1, assumed: 1, calculated: 1 },
+    });
+    expect(check.basisSummary.placeholders.map((p) => p.key)).toEqual([SITE_LAYOUT_PARAM.heightCapMm]);
+    expect(check.basisSummary.notRecorded.map((p) => p.key)).toEqual([SITE_LAYOUT_PARAM.rearSetbackMm]);
+
+    // Live calculation sheet prints the Control basis summary line when any control carries ValueBasis.
+    const spec = zoningEnvelopeSheetSpec(check.envelope, check);
+    const resultSec = spec.sections?.find((s) => s.title === "Result");
+    expect(resultSec?.rows.some(([k, v]) => k === "Control basis" && v?.includes("Weakest: Assumed"))).toBe(true);
+  });
+
+  test("keeps unstated legacy parcels honest as not recorded and refuses malformed inline valueBasis (#2315)", () => {
+    const m = site("ze-legacy-basis", rect(0, 0, 100, 200));
+    const env = run(m);
+    expect(env.basisSummary.weakest).toBeNull();
+    expect(env.basisSummary.counts).toEqual({ total: 3, notRecorded: 3, placeholder: 0, unranked: 0, byMaturity: {} });
+    expect(env.controls.find((c) => c.control === "setbacks")?.valueBasis).toBeNull();
+    expect(env.controls.find((c) => c.control === "setbacks")?.valueBasisWords).toBe("not recorded");
+
+    // Inline control with valid ValueBasis works; unknown rung or source kind is refused fail-closed.
+    const inlineOk = run(m, {
+      setbacks: {
+        front: { valueMm: 20 * FT, ...src("front"), valueBasis: { maturity: "measured", source: { kind: "vendor_doc", ref: "Code §1" } } },
+        side: { valueMm: 5 * FT, ...src("side"), valueBasis: { maturity: "assumed" } },
+        rear: { valueMm: 15 * FT, ...src("rear") },
+      },
+    });
+    expect(inlineOk.basisSummary.weakest).toBe("assumed");
+    expect(inlineOk.basisSummary.counts).toEqual({ total: 3, notRecorded: 1, placeholder: 1, unranked: 0, byMaturity: { measured: 1, assumed: 1 } });
+
+    const badRung = evaluateZoningEnvelope(m, {
+      parcelId: "parcel", display: "imperial", edges: ["front", "side", "rear", "side"],
+      setbacks: { ...setbacks, front: { valueMm: 20 * FT, ...src("front"), valueBasis: { maturity: "invented_rung" } } },
+    }, WHOLE_MODEL_READ_SCOPE);
+    expect("refused" in badRung && badRung.refused).toMatch(/isn't a rung this model knows/);
+
+    const badSource = evaluateZoningEnvelope(m, {
+      parcelId: "parcel", display: "imperial", edges: ["front", "side", "rear", "side"],
+      setbacks: { ...setbacks, front: { valueMm: 20 * FT, ...src("front"), valueBasis: { maturity: "measured", source: { kind: "hearsay" } } } },
+    }, WHOLE_MODEL_READ_SCOPE);
+    expect("refused" in badSource && badSource.refused).toMatch(/isn't a known source/);
+  });
 });

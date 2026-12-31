@@ -15,7 +15,7 @@ import { assertKnownOptions, knownOptionKeys } from "./option-keys";
  * wood roof framing.
  *
  * A roof framing set names its roof and stores only what the engineer states: rafters or trusses, the
- * rafter stock and spacing, the walls they bear on, the ridge (a board, or a beam on posts), the hip
+ * rafter stock and spacing, the walls or beams they bear on, the ridge (a board, or a beam on posts), the hip
  * stock, plies at openings, blocking and overrides. Common rafters, jacks, hips, the ridge, posts and
  * opening framing are worked out from the roof's planes on every read; a shed roof's holes are its
  * openings. With trusses, the listed truss parts are checked for fit and nothing is framed. Nothing is
@@ -32,9 +32,9 @@ export interface FrameRoofSpec {
   readonly rafterSize?: string;
   readonly spacing?: Measure;
   readonly layoutFrom?: "min" | "max";
-  /** The walls the rafters (or trusses, or a ridge beam's ends) bear on. Never inferred. */
+  /** The walls or beams the rafters (or trusses, or a ridge beam's ends) bear on. Never inferred. */
   readonly supports: readonly string[];
-  /** Where two planes meet level: a ridge board (needs ties) or a ridge beam on walls and posts. */
+  /** Where two planes meet level: a ridge board (needs ties) or a ridge beam on listed supports or posts. */
   readonly ridge?: { readonly kind: "board" | "beam"; readonly size: string; readonly posts?: readonly Measure[]; /** Posts for one ridge by its key, where joined roofs give more than one: { RB2: [...] }. */ readonly postsByRidge?: Readonly<Record<string, readonly Measure[]>>; readonly postSize?: string; readonly postBase?: Measure };
   /** Hip rafter size where two planes meet on a slope: "2x10", or "2-2x10". */
   readonly hipSize?: string;
@@ -50,9 +50,9 @@ export interface FrameRoofSpec {
   readonly rafterTies?: { readonly size: string; readonly abovePlate: Measure; readonly every?: number };
   /** Ties near the ridge, top this far below the rafters' peak. They are no rafter tie. */
   readonly collarTies?: { readonly size: string; readonly belowRidge: Measure; readonly every?: number };
-  /** Level members under one plane's rafters (planes are listed by structural.roofFraming), on walls or upright posts. */
+  /** Level members under one plane's rafters (planes are listed by structural.roofFraming), on listed supports or upright posts. */
   readonly purlins?: readonly { readonly plane: string; readonly up: Measure; readonly size: string; readonly posts?: readonly Measure[]; readonly postSize?: string; readonly postBase?: Measure }[];
-  /** Purlin beams along the lines where a steep plane meets a shallower one (a gambrel, a mansard, an arched roof) or stops under a Dutch hip's gablet. Left out, the rafters sit on listed walls there. */
+  /** Purlin beams along the lines where a steep plane meets a shallower one (a gambrel, a mansard, an arched roof) or stops under a Dutch hip's gablet. Left out, the rafters sit on listed walls or beams there. */
   readonly breaks?: { readonly size: string; readonly posts?: readonly Measure[]; /** Posts for one beam by its key: { BK2: [...] }. */ readonly postsByBreak?: Readonly<Record<string, readonly Measure[]>>; readonly postSize?: string; readonly postBase?: Measure };
   /** The way the joists run on a flat plane, degrees counter-clockwise from east. */
   readonly flatDirectionDeg?: number;
@@ -79,7 +79,7 @@ export interface RoofMemberInfo {
   readonly seats?: readonly [Measure, Measure];
   readonly heel?: Measure;
   readonly overhang?: Measure;
-  /** The members or walls it crosses between its two ends. */
+  /** The members or supports it crosses between its two ends. */
   readonly between?: readonly { readonly on: string; readonly at: Measure }[];
 }
 
@@ -202,10 +202,10 @@ function info(call: string, elements: Readonly<Record<string, BimElement>>, el: 
 
 export const roofFraming = {
   /**
-   * Frame a roof, or change its framing: one framing set per roof. State the rafter size and spacing and the walls
-   * they bear on; the ridge (board or beam, its size, its posts), the hip size, plies at openings, blocking and
-   * overrides as the engineer specifies. Roofs that meet this one in valleys go in joined; ties and purlins are framed
-   * where stated. Or give system "trusses" with the placed truss parts, to check their fit.
+   * Frame a roof or update its framing set. List the walls or beams supporting the rafters or trusses.
+   * For rafters, state size, spacing, ridge (board or beam, size and posts), hip size, plies at openings,
+   * blocking and overrides as specified. List intersecting roofs in joined. Ties and purlins are framed
+   * where stated. For system "trusses", list the placed truss parts to check their fit.
    * Calling it again for a framed roof rewrites that set's settings in place (its id stays). Returns its id.
    */
   frameRoof(ctx: ScriptContext, spec: FrameRoofSpec): string {
@@ -218,8 +218,11 @@ export const roofFraming = {
     if (other) fail(call, `${other.words}.`);
     const system = spec.system ?? "rafters";
     if (system !== "rafters" && system !== "trusses") fail(call, "system is rafters or trusses.");
-    if (!Array.isArray(spec.supports) || spec.supports.some((s) => typeof s !== "string")) fail(call, "supports is a list of wall ids.");
-    for (const s of spec.supports) if (elements[s]?.kind !== "wall") fail(call, `support ${s} is not a wall in the model. Read walls in the script's reads.`);
+    if (!Array.isArray(spec.supports) || spec.supports.some((s) => typeof s !== "string")) fail(call, "supports is a list of wall or beam ids.");
+    for (const s of spec.supports) {
+      const kind = elements[s]?.kind;
+      if (kind !== "wall" && kind !== "beam") fail(call, `support ${s} is not a wall or beam in the model. Read walls and beams in the script's reads.`);
+    }
     if (system === "trusses") {
       if (!spec.trusses?.length) fail(call, "with system \"trusses\", list the placed truss parts in trusses.");
       if (spec.rafterSize !== undefined || spec.ridge !== undefined || spec.hipSize !== undefined) fail(call, "with trusses, leave out rafterSize, ridge and hipSize: the trusses are the framing.");

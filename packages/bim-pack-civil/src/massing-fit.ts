@@ -24,6 +24,7 @@ import { isZoneOfCivilClass, zoneOutlineOf } from "./site-zoning";
 
 export const MASSING_FIT_READ_ID = "civil.massing_fit";
 export const MASSING_USE_KEY = "struct.occupancy";
+export const MASSING_BUILDING_KEY = "development.building";
 const ROOF_USE_PREFIX = "struct.roof";
 
 const id = z.string().trim().min(1).max(200);
@@ -102,6 +103,7 @@ export interface MassingFitResult {
 interface Floor {
   readonly slab: Slab;
   readonly use: string;
+  readonly building: string;
   readonly topMm: number;
   readonly areaMm2: number;
   readonly outline: readonly Vec2[];
@@ -173,8 +175,9 @@ export function evaluateUncheckedMassingFit(model: ModelState, input: unknown, s
     if (!rings) { unreadable.push({ id: slab.id, reason: "its outline or holes can't be measured" }); continue; }
     const topMm = level.elevationMm + range.highMm;
     const use = typeof slab.values?.[MASSING_USE_KEY] === "string" ? String(slab.values[MASSING_USE_KEY]) : "";
+    const building = typeof slab.values?.[MASSING_BUILDING_KEY] === "string" ? String(slab.values[MASSING_BUILDING_KEY]).trim() : "";
     if (use.startsWith(ROOF_USE_PREFIX)) roofs.push({ slab, topMm });
-    else floors.push({ slab, use, topMm, areaMm2: rings.netAreaMm2, outline: rings.outline, holes: rings.holes });
+    else floors.push({ slab, use, building, topMm, areaMm2: rings.netAreaMm2, outline: rings.outline, holes: rings.holes });
   }
   if (floors.length === 0 && unreadable.length === 0) {
     return blocked(withZone, `Group "${request.groupId}" holds no floor slabs to check.`);
@@ -189,8 +192,18 @@ export function evaluateUncheckedMassingFit(model: ModelState, input: unknown, s
   const allReadable = unreadable.length === 0;
   for (const u of unreadable) reasons.push(`Slab ${u.id} can't be read: ${u.reason}. Its area and height are not counted, so the fit is not proven.`);
 
-  const tops = [...new Set(floors.map((f) => Math.round(f.topMm)))].sort((a, b) => a - b);
-  const storeyOf = (f: Floor) => tops.indexOf(Math.round(f.topMm)) + 1;
+  // Count storeys per building when slabs carry development.building, so two wings with
+  // different floor-to-floor heights keep their own storey numbers and option storeys is the max.
+  const topsByBuilding = new Map<string, number[]>();
+  for (const f of floors) {
+    const rounded = Math.round(f.topMm);
+    const list = topsByBuilding.get(f.building) ?? [];
+    if (!list.includes(rounded)) list.push(rounded);
+    topsByBuilding.set(f.building, list);
+  }
+  for (const list of topsByBuilding.values()) list.sort((a, b) => a - b);
+  const storeyOf = (f: Floor) => (topsByBuilding.get(f.building) ?? []).indexOf(Math.round(f.topMm)) + 1;
+  const storeys = topsByBuilding.size > 0 ? Math.max(...[...topsByBuilding.values()].map((t) => t.length)) : null;
   const grossAreaMm2 = floors.reduce((sum, f) => sum + f.areaMm2, 0);
   const baseMm = floors.length > 0 ? Math.min(...floors.map((f) => f.topMm)) : null;
   const topMm = floors.length + roofs.length > 0 ? Math.max(...floors.map((f) => f.topMm), ...roofs.map((r) => r.topMm)) : null;
@@ -336,7 +349,7 @@ export function evaluateUncheckedMassingFit(model: ModelState, input: unknown, s
   return {
     schema: "civil-massing-fit/1", ...withZone, envelope, state, reasons, missing, unverified, display: request.display,
     floorIds: floors.map((f) => f.slab.id), roofIds: roofs.map((r) => r.slab.id), unreadable, otherMembers,
-    storeys: tops.length > 0 ? tops.length : null, baseMm, topMm, heightMm,
+    storeys, baseMm, topMm, heightMm,
     grossAreaMm2, footprintMm2, parcelAreaMm2,
     byUse: [...byUseMap.entries()].map(([use, v]) => ({ use, ...v })),
     target, checks, breaches,

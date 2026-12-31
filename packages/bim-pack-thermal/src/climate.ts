@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { siteOf, type ModelState } from "@permitzip/bim-kernel";
+import { siteOf, type ModelState, type SiteFrame } from "@permitzip/bim-kernel";
 import { BUILT_IN_WEATHER_STATIONS, findBuiltInWeatherStation, resolveBuiltInWeatherStation, type BuiltInWeatherStation } from "./epjson/weather-catalog";
 
 /**
@@ -26,9 +26,9 @@ export interface ResolvedSiteClimate {
   readonly source: SiteClimateSource;
   /** The built-in station the zone was taken from (weather_station / nearest_reference_station). */
   readonly stationRef?: string;
-  /** Great-circle distance from the site to that station, km (nearest_reference_station). */
+  /** Great-circle distance, km, from the site to that station or, when the zone was authored, to the known station the site names. */
   readonly distanceKm?: number;
-  /** Set unless the zone was authored or overridden: say it next to every number that uses the zone. */
+  /** Set when the zone wasn't stated, or the site's own weather station is far away or can't be placed: say it next to every number that uses the climate. */
   readonly warning?: string;
 }
 
@@ -36,6 +36,8 @@ export interface ResolvedSiteClimate {
 export const ASSUMED_DEFAULT_CLIMATE_ZONE = "4A";
 /** A built-in reference station farther than this from the site is not used to estimate its zone. */
 export const NEAREST_STATION_MAX_KM = 150;
+/** A station the site names farther away than this gets a warning. The same limit: past it, a station isn't trusted to stand for the site. */
+export const FAR_STATION_KM = NEAREST_STATION_MAX_KM;
 
 const EARTH_RADIUS_KM = 6371.0088;
 
@@ -69,20 +71,73 @@ function exactStation(ref: string | undefined): BuiltInWeatherStation | null {
   return norm === s.ref.toLowerCase() || norm === s.wmoStation.toLowerCase() ? s : null;
 }
 
+/** The site's latitude/longitude, or null when it has none (0, 0 is an unset location). */
+function siteCoordinates(site: SiteFrame) {
+  const loc = site.location;
+  return loc && Number.isFinite(loc.latitudeDeg) && Number.isFinite(loc.longitudeDeg) && !(loc.latitudeDeg === 0 && loc.longitudeDeg === 0) ? loc : null;
+}
+
+/** How far a station is from the site, km, and whether that is past the limit. */
+function stationKm(loc: { readonly latitudeDeg: number; readonly longitudeDeg: number }, station: BuiltInWeatherStation): { readonly km: number; readonly far: boolean } {
+  const exactKm = greatCircleKm(loc.latitudeDeg, loc.longitudeDeg, station.latitudeDeg, station.longitudeDeg);
+  const far = exactKm > FAR_STATION_KM;
+  // Just past the limit, a whole number would read as the limit itself.
+  return { km: far && Math.round(exactKm) <= FAR_STATION_KM ? Math.ceil(exactKm * 10) / 10 : Math.round(exactKm), far };
+}
+
+/**
+ * How far the weather station or file the site names is from the site. It warns
+ * past `FAR_STATION_KM`, and says so when the distance can't be told: a custom
+ * weather file has no coordinates in the model. A far station can be a
+ * deliberate choice, so this is never an error. `distanceKm` is for the station
+ * that sets the weather. If the site names two, each far one is in the warning.
+ */
+export function siteStationDistance(model: ModelState): { readonly distanceKm?: number; readonly warning?: string } {
+  const site = siteOf(model);
+  const asset = site.climate?.weatherAssetRef?.trim();
+  const byAsset = asset ? findBuiltInWeatherStation(asset) : null;
+  const byId = exactStation(site.climate?.stationId);
+  // With no stated zone, a station id outranks an asset that only names a city or a zone.
+  const idFirst = !site.climate?.climateZone?.trim() && !exactStation(asset);
+  const loc = siteCoordinates(site);
+  const warnings: string[] = [];
+  let distanceKm: number | undefined;
+  for (const station of new Set(idFirst ? [byId, byAsset] : [byAsset, byId])) {
+    if (!station) continue;
+    const name = `${station.city}, ${station.region} (${station.ref})`;
+    if (!loc) {
+      warnings.push(`Can't tell how far the site's weather station, ${name}, is from the site, because the site has no location. Set site.location.`);
+      continue;
+    }
+    const { km, far } = stationKm(loc, station);
+    distanceKm ??= km;
+    if (far) {
+      warnings.push(`The site's weather station, ${name}, is ${km.toLocaleString("en-US")} km from the site. Past ${FAR_STATION_KM} km the weather may not match, so confirm the station or choose a closer one.`);
+    }
+  }
+  if (asset && !byAsset) {
+    warnings.push(`Can't tell how far the weather file "${asset}" is from the site, because the model holds no coordinates for it. Confirm the file suits the site.`);
+  }
+  return { ...(distanceKm !== undefined ? { distanceKm } : {}), ...(warnings.length > 0 ? { warning: warnings.join(" ") } : {}) };
+}
+
 /**
  * The climate zone for a model's site, and where it came from: an override,
  * the authored `site.climate.climateZone`, the pinned built-in weather
  * station, the nearest built-in reference station to the site's
  * latitude/longitude (within 150 km), or, when the site says nothing, the
  * assumed 4A default. Every source but an authored or overridden zone carries
- * a `warning` to show beside the results.
+ * a `warning` to show beside the results. So does an authored zone when
+ * `siteStationDistance` has one. An override asks only about a zone.
  */
 export function resolveSiteClimate(model: ModelState, opts?: { readonly climateZone?: string }): ResolvedSiteClimate {
   const override = opts?.climateZone?.trim().toUpperCase();
   if (override) return { climateZone: override, source: "override" };
   const site = siteOf(model);
   const authored = site.climate?.climateZone?.trim().toUpperCase();
-  if (authored) return { climateZone: authored, source: "authored" };
+  const far = siteStationDistance(model);
+  if (authored) return { climateZone: authored, source: "authored", ...far };
+  const withStation = (warning: string) => (far.warning ? `${warning} ${far.warning}` : warning);
 
   const pinned = exactStation(site.climate?.weatherAssetRef) ?? exactStation(site.climate?.stationId);
   if (pinned) {
@@ -90,12 +145,13 @@ export function resolveSiteClimate(model: ModelState, opts?: { readonly climateZ
       climateZone: pinned.climateZone,
       source: "weather_station",
       stationRef: pinned.ref,
-      warning: `Site has no climate zone; using ${pinned.climateZone} from its weather station ${pinned.ref}. Set site.climate.climateZone from the adopted code's county table.`,
+      ...(far.distanceKm !== undefined ? { distanceKm: far.distanceKm } : {}),
+      warning: withStation(`Site has no climate zone; using ${pinned.climateZone} from its weather station ${pinned.ref}. Set site.climate.climateZone from the adopted code's county table.`),
     };
   }
 
-  const loc = site.location;
-  if (loc && Number.isFinite(loc.latitudeDeg) && Number.isFinite(loc.longitudeDeg) && !(loc.latitudeDeg === 0 && loc.longitudeDeg === 0)) {
+  const loc = siteCoordinates(site);
+  if (loc) {
     const near = nearestBuiltInWeatherStation(loc.latitudeDeg, loc.longitudeDeg);
     if (near && near.distanceKm <= NEAREST_STATION_MAX_KM) {
       const km = Math.round(near.distanceKm);
@@ -104,21 +160,21 @@ export function resolveSiteClimate(model: ModelState, opts?: { readonly climateZ
         source: "nearest_reference_station",
         stationRef: near.station.ref,
         distanceKm: km,
-        warning: `Site has no climate zone; estimated ${near.station.climateZone} from the nearest reference station (${near.station.city}, ${km} km away). Confirm it against the adopted code's county table and set site.climate.climateZone.`,
+        warning: withStation(`Site has no climate zone; estimated ${near.station.climateZone} from the nearest reference station (${near.station.city}, ${km} km away). Confirm it against the adopted code's county table and set site.climate.climateZone.`),
       };
     }
     const where = `${loc.latitudeDeg.toFixed(2)}, ${loc.longitudeDeg.toFixed(2)}`;
     return {
       climateZone: ASSUMED_DEFAULT_CLIMATE_ZONE,
       source: "assumed_default",
-      warning: `CLIMATE ZONE NOT SET: the site (${where}) has no climate zone and no reference station within ${NEAREST_STATION_MAX_KM} km, so ${ASSUMED_DEFAULT_CLIMATE_ZONE} is ASSUMED. Limits, design days and annual weather may be for the wrong climate; set site.climate.climateZone.`,
+      warning: withStation(`CLIMATE ZONE NOT SET: the site (${where}) has no climate zone and no reference station within ${NEAREST_STATION_MAX_KM} km, so ${ASSUMED_DEFAULT_CLIMATE_ZONE} is ASSUMED. Limits, design days and annual weather may be for the wrong climate; set site.climate.climateZone.`),
     };
   }
 
   return {
     climateZone: ASSUMED_DEFAULT_CLIMATE_ZONE,
     source: "assumed_default",
-    warning: `CLIMATE ZONE NOT SET: the site has no climate zone, weather station or location, so ${ASSUMED_DEFAULT_CLIMATE_ZONE} is ASSUMED. Limits, design days and annual weather may be for the wrong climate; set site.climate.climateZone or site.location.`,
+    warning: withStation(`CLIMATE ZONE NOT SET: the site has no climate zone, weather station or location, so ${ASSUMED_DEFAULT_CLIMATE_ZONE} is ASSUMED. Limits, design days and annual weather may be for the wrong climate; set site.climate.climateZone or site.location.`),
   };
 }
 
@@ -153,6 +209,24 @@ export function resolveSiteWeatherStation(model: ModelState) {
   return { climate, zone, selection: null };
 }
 
+/**
+ * What to say when the site's climate zone picked a station the site doesn't name: which named one it isn't, and how far
+ * away it is. Empty when the site names the station, as `siteStationDistance` covers that. Every read that takes its
+ * weather from `resolveSiteWeatherStation` says this too.
+ */
+export function unnamedStationNote(model: ModelState, used: BuiltInWeatherStation): string {
+  const site = siteOf(model);
+  const named = exactStation(site.climate?.stationId);
+  const asset = site.climate?.weatherAssetRef;
+  if (named?.ref === used.ref || (asset && findBuiltInWeatherStation(asset)?.ref === used.ref)) return "";
+  const loc = siteCoordinates(site);
+  const read = loc ? stationKm(loc, used) : null;
+  return [
+    named ? `The site names the station ${named.city}, ${named.region} (${named.ref}), but its climate zone picked ${used.city}, ${used.region} for the weather.` : "",
+    read?.far ? `${used.city}, ${used.region} is ${read.km.toLocaleString("en-US")} km from the site. Past ${FAR_STATION_KM} km the weather may not match, so choose a closer station.` : "",
+  ].filter(Boolean).join(" ");
+}
+
 /** Use the same starter EPW and explanation in an annual export and a native
  * worker request. A worker can resolve a weatherId outside the catalog. */
 export function resolveAnnualStarterWeather(
@@ -183,6 +257,8 @@ export function resolveAnnualStarterWeather(
   if (site && site.zone !== station.climateZone) {
     reason += ` The station zone differs from the site's ${site.climate.source === "assumed_default" ? "assumed" : "configured"} zone (${site.climate.climateZone}).`;
   }
+  const unnamed = site ? unnamedStationNote(model, station) : "";
+  if (unnamed) reason += ` ${unnamed}`;
   const warning = `Annual export sets Site:Location to ${station.city}, ${station.region} (station zone ${station.climateZone}) and uses synthesized starter weather. ${reason}`;
   return { station, warning };
 }

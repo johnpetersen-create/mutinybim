@@ -9,6 +9,7 @@ import { isReadonlyArray } from "../is-readonly-array";
 import { geometryAt } from "../math/geometry-index";
 import { organizationOf, phaseCreatedOf } from "../organization/model";
 import { add3, scale3, segmentAxis } from "../routing/geometry";
+import { sizeHeight, sizeWidth } from "../routing/rules";
 import { boxAabb, cameraFrame, cameraLookingFrom, cameraWindow, elementFloorMm, elementsAabb, normalizeBox, printedBodiesInCrops, type Aabb3, type Point3 } from "../view3d";
 import type { ModelState, RunFitting, RunSegment, Vec2 } from "../types";
 import { spoolMembers, spoolTakeoff, type SpoolPiece, type SpoolTakeoff } from "./spools";
@@ -357,8 +358,8 @@ export function spoolIsoAnnotations(
     maxY: -winUv.min.y / scale - WINDOW_MARGIN_MM,
   };
 
-  // Gather projected pipe segments for obstacle avoidance and centroid calculation.
-  const pipeLines: Array<readonly [Vec2, Vec2]> = [];
+  // Gather projected run segments for obstacle avoidance and centroid calculation.
+  const runLines: Array<{ readonly line: readonly [Vec2, Vec2]; readonly clearance: number }> = [];
   const samplePts: Vec2[] = [];
   const pieceGeom: Array<{
     readonly piece: SpoolPiece;
@@ -370,6 +371,7 @@ export function spoolIsoAnnotations(
     readonly p1: { readonly uv: Vec2; readonly paper: Vec2 };
     readonly mid: { readonly uv: Vec2; readonly paper: Vec2 };
     readonly ratio: number;
+    readonly halfPaperMm: number;
   }> = [];
 
   for (const piece of takeoff.pieces) {
@@ -385,9 +387,10 @@ export function spoolIsoAnnotations(
     const mid = projectPaper(midWorld);
     const projLenMm = Math.hypot(p1.uv.x - p0.uv.x, p1.uv.y - p0.uv.y);
     const ratio = projLenMm / piece.cutLengthMm;
-    pipeLines.push([p0.paper, p1.paper]);
+    const halfPaperMm = Math.max(sizeWidth(seg.size), sizeHeight(seg.size)) / (2 * scale);
+    runLines.push({ line: [p0.paper, p1.paper], clearance: Math.max(1.4, halfPaperMm + 1.2) });
     samplePts.push(p0.paper, p1.paper);
-    pieceGeom.push({ piece, seg, p0World, p1World, midWorld, p0, p1, mid, ratio });
+    pieceGeom.push({ piece, seg, p0World, p1World, midWorld, p0, p1, mid, ratio, halfPaperMm });
   }
 
   const centroid: Vec2 = samplePts.length > 0
@@ -398,7 +401,7 @@ export function spoolIsoAnnotations(
     : { x: 0, y: 0 };
 
   const placedBoxes: PaperBox[] = [];
-  const placedLines: Array<readonly [Vec2, Vec2]> = [...pipeLines];
+  const placedLines: Array<{ readonly line: readonly [Vec2, Vec2]; readonly clearance: number }> = [...runLines];
   const commands: Command[] = [];
   if (options.lockView !== false) {
     commands.push({ type: "set_view_properties", viewId, props: { locked: true } });
@@ -407,7 +410,7 @@ export function spoolIsoAnnotations(
   const pieceResults: SpoolIsoPieceAnnotation[] = [];
   const dimSides = new Map<string, number>();
 
-  // 1. Place cut-length 3D dimensions for every measurable pipe piece.
+  // 1. Place cut-length 3D dimensions for every measurable piece.
   for (const g of pieceGeom) {
     const a0 = anchor3dOnElement(model, g.seg.id, g.p0World);
     const a1 = anchor3dOnElement(model, g.seg.id, g.p1World);
@@ -421,19 +424,21 @@ export function spoolIsoAnnotations(
     const away = { x: g.mid.paper.x - centroid.x, y: g.mid.paper.y - centroid.y };
     const preferredSign = (away.x * n.x + away.y * n.y) >= 0 ? 1 : -1;
     const label = isoDisplayLength(g.piece.cutLengthMm, units);
+    const baseOffset = Math.max(8, Math.ceil(g.halfPaperMm + 4));
+    const offsets = [baseOffset, baseOffset + 3, Math.max(6, baseOffset - 2), baseOffset + 6, baseOffset + 9];
 
     let best: { offsetMm: number; box: PaperBox; line: readonly [Vec2, Vec2]; score: number } | null = null;
     for (const sign of [preferredSign, -preferredSign]) {
-      for (const dist of [8, 11, 6, 14, 17]) {
+      for (const dist of offsets) {
         const offsetMm = sign * dist;
         const cand = dimTextBox(g.p0.paper, g.p1.paper, offsetMm, label, DIM_TEXT_SIZE_MM);
-        let score = (sign === preferredSign ? 0 : 12) + Math.abs(dist - 8);
+        let score = (sign === preferredSign ? 0 : 12) + Math.abs(dist - baseOffset);
         if (!insideWindow(cand.box, paperWin)) score += 200;
         for (const other of placedBoxes) {
           if (boxesOverlap(cand.box, other, BOX_PAD_MM)) score += 100;
         }
         for (const segLine of placedLines) {
-          if (boxHitsSegment(cand.box, segLine[0], segLine[1], 1.4)) score += 35;
+          if (boxHitsSegment(cand.box, segLine.line[0], segLine.line[1], segLine.clearance)) score += 35;
         }
         if (!best || score < best.score) best = { offsetMm, box: cand.box, line: cand.line, score };
       }
@@ -455,7 +460,7 @@ export function spoolIsoAnnotations(
       },
     });
     placedBoxes.push(best.box);
-    placedLines.push(best.line);
+    placedLines.push({ line: best.line, clearance: 1.4 });
     dimSides.set(pieceKey, Math.sign(best.offsetMm));
     pieceResults.push({
       pieceMark: g.piece.pieceMark,
@@ -473,6 +478,7 @@ export function spoolIsoAnnotations(
     anchorPaper: Vec2,
     text: string,
     preferredDirs: readonly Vec2[],
+    minRadiusMm = 9,
   ): { readonly atUv: Vec2; readonly widthMm: number; readonly box: PaperBox } => {
     const textW = paperTextWidth(text, MARK_TEXT_SIZE_MM);
     const widthMm = Math.max(6, Math.ceil((textW + 1.5) * 10) / 10);
@@ -482,6 +488,8 @@ export function spoolIsoAnnotations(
       const ang = (k * Math.PI) / 6;
       dirs.push({ x: Math.cos(ang), y: Math.sin(ang) });
     }
+    const baseR = Math.max(9, Math.ceil(minRadiusMm));
+    const radii = [baseR, baseR + 4, baseR + 8, Math.max(7, baseR - 2), baseR + 13, baseR + 18];
     let best: { box: PaperBox; score: number } | null = null;
     for (let di = 0; di < dirs.length; di++) {
       const raw = dirs[di];
@@ -489,7 +497,7 @@ export function spoolIsoAnnotations(
       const dl = Math.hypot(raw.x, raw.y);
       if (dl < 1e-6) continue;
       const d = { x: raw.x / dl, y: raw.y / dl };
-      for (const radius of [9, 13, 17, 7, 22, 27]) {
+      for (const radius of radii) {
         const cx = anchorPaper.x + d.x * radius;
         const cy = anchorPaper.y + d.y * radius;
         const cand: PaperBox = {
@@ -498,13 +506,13 @@ export function spoolIsoAnnotations(
           maxX: cx + widthMm / 2,
           maxY: cy + heightMm / 2,
         };
-        let score = (di < preferredDirs.length ? di * 3 : 10 + di * 0.5) + Math.abs(radius - 10) * 0.6;
+        let score = (di < preferredDirs.length ? di * 3 : 10 + di * 0.5) + Math.abs(radius - (baseR + 1)) * 0.6;
         if (!insideWindow(cand, paperWin)) score += 250;
         for (const other of placedBoxes) {
           if (boxesOverlap(cand, other, BOX_PAD_MM)) score += 120;
         }
-        for (const line of placedLines) {
-          if (boxHitsSegment(cand, line[0], line[1], 1.5)) score += 40;
+        for (const segLine of placedLines) {
+          if (boxHitsSegment(cand, segLine.line[0], segLine.line[1], segLine.clearance)) score += 40;
         }
         if (!best || score < best.score) best = { box: cand, score };
       }
@@ -516,7 +524,7 @@ export function spoolIsoAnnotations(
       maxY: anchorPaper.y - 4,
     };
     placedBoxes.push(chosen);
-    placedLines.push([anchorPaper, { x: (chosen.minX + chosen.maxX) / 2, y: (chosen.minY + chosen.maxY) / 2 }]);
+    placedLines.push({ line: [anchorPaper, { x: (chosen.minX + chosen.maxX) / 2, y: (chosen.minY + chosen.maxY) / 2 }], clearance: 1.5 });
     return { atUv: paperToUv({ x: chosen.minX, y: chosen.minY }), widthMm, box: chosen };
   };
 
@@ -536,7 +544,7 @@ export function spoolIsoAnnotations(
     const text = existing?.dimensioned
       ? g.piece.pieceMark
       : `${g.piece.pieceMark} (${isoDisplayLength(g.piece.cutLengthMm, units)})`;
-    const placed = placeCallout(g.mid.paper, text, preferred);
+    const placed = placeCallout(g.mid.paper, text, preferred, g.halfPaperMm + 5);
     const anchor = anchor3dOnElement(model, g.seg.id, g.midWorld) ?? { elementId: g.seg.id, point: { x: 0.5, y: 0.5, z: 0.5 } };
     const noteId = existing?.noteItemId ?? `${idPrefix}-p${g.piece.mark}`;
     commands.push({
@@ -572,7 +580,8 @@ export function spoolIsoAnnotations(
     const preferred: Vec2[] = Math.hypot(away.x, away.y) > 1e-3
       ? [away, { x: away.x, y: -Math.abs(away.y) - 1 }]
       : [{ x: 0, y: -1 }, { x: 1, y: -1 }];
-    const placed = placeCallout(proj.paper, fit.mark, preferred);
+    const fitHalfMm = el.ports.reduce((m, p) => Math.max(m, sizeWidth(p.size), sizeHeight(p.size)), 0) / (2 * scale);
+    const placed = placeCallout(proj.paper, fit.mark, preferred, fitHalfMm + 5);
     const noteId = `${idPrefix}-${fit.mark.toLowerCase()}`;
     commands.push({
       type: "create_text_note",

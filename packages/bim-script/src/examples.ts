@@ -24,6 +24,9 @@ export interface KitExample {
 export const KIT_EXAMPLES_PATH = "packages/bim-script/examples";
 
 const ABOUT: readonly Omit<KitExample, "source">[] = [
+  { name: "stage-rule-settings", title: "Firm and project rule settings per stage (author, review, issue)",
+    builds: "Sets firm stage severity floors (review: warning, issue: error) on labels-collide-on-sheet and requireAvailable: true on no-host, shows project attempts to lower a firm floor or clear requireAvailable refused in plain words, raises a project stage floor cleanly, and runs checks at review vs issue stage.",
+    topics: ["stage", "stage floors", "stage rule settings", "author", "review", "issue", "firm floor", "project floor", "requireAvailable", "require available", "checks.configureRules", "checks.rules", "checks.clashes", "checks.clashReport", "lint_settings", "rule settings", "severity floor"] },
   { name: "wall-end-and-corner", title: "Mount a device on a wall's end and on a joined outer corner",
     builds: "Builds an L-corner of two 150 mm walls, places a switch on the free end face (side: \"end\") and a sensor on the outer corner stretch past the wall's centreline end (along: -40 mm), lengthens the wall to show the wall-end switch follows automatically, and confirms building.hostReview treats both as sound.",
     topics: ["wall end", "end of wall", "narrow end", "wall start", "joined corner", "outer corner", "past_wall_end", "onWall", "wall_face", "hostReview", "equipment.place", "equipment.hostOnWall", "switch on wall end"] },
@@ -1661,6 +1664,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["bid package", "bid package scope", "scope sheet", "cover sheet", "furnish and install", "deliberate split", "splitRole", "drawings index", "open questions", "unshown elements", "live block", "cost.bidPackageScope", "cost.bidPackageScopeBlock", "cost.bidPackages"],
   },
   {
+    name: "bid-package-ledger",
+    title: "Bid package award and change-order ledger with scope-drift check",
+    builds: "Tracks an awarded bid package's baseline quantities alongside approved, proposed (pending), and rejected change orders with cost.bidPackageLedger, compares revised contract quantities against the live model to flag unaccounted scope drift, and evaluates optional private in-memory pricing without storing any money in the model.",
+    topics: ["bid package", "award", "change order", "change orders", "package ledger", "revised contract", "pending change orders", "scope drift", "scope creep", "unaccounted delta", "private pricing", "cost.bidPackageLedger", "cost.bidPackages"],
+  },
+  {
     name: "version-delta",
     title: "Quantity change between two saved versions",
     builds: "Reads the quantity change between the saved versions named Issue 1 and Issue 2 with cost.versionDelta: the versions it resolved, how many elements changed, and one line per measure and group with the elements behind it. Quantities only; pass the lines to cost.priceDelta with your own book. Reports why when the model server keeps no saved versions. Saves nothing.",
@@ -2685,6 +2694,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["building.stackFloors", "massing", "podium", "tower", "inset", "height cap", "breach", "zoning envelope", "C-121"],
   },
   {
+    name: "massing-courtyard-campus",
+    title: "Massing options: courtyard block and two-building campus on one parcel",
+    fixture: "showcase",
+    builds: "Stacks two options on Lot M-1 using building.stackFloors: a courtyard option (solid retail podium under a 3-storey residential ring around an open courtyard hole) and a two-building option (West Retail + Residential and East Residential wings in one group tagged with development.building). Checks both against Lot M-1's combined coverage, FAR, height and setbacks, compares them with civil.compareMassing, and breaks down the two-building option by building with cost.proForma.",
+    topics: ["building.stackFloors", "civil.compareMassing", "cost.proForma", "massing", "courtyard", "courtyard massing", "holes", "lightwell", "multi-building", "multiple buildings", "two buildings", "campus massing", "development.building", "zoning envelope"],
+  },
+  {
     name: "massing-compare",
     title: "Massing options compared in one table (C-138)",
     fixture: "showcase",
@@ -3462,8 +3478,8 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
     name: "ifc-check-ids",
     title: "Check the IFC export against IDS files",
-    builds: "Checks the exported doors against three buildingSMART IDS documents without writing a file. On a model with walls or openings it reports the checks shown on G-944 without editing. With neither present it creates a sample level, wall and two doors for the checks.",
-    topics: ["ifc", "ids", "IDS 1.0", "information delivery specification", "buildingSMART", "check ifc", "validate ifc", "door", "property set", "G-944"],
+    builds: "Checks the exported doors against buildingSMART IDS 1.0 documents (property, partOf, material, classification, and an unsupported pattern restriction) without writing a file. On a model with walls or openings it reports the checks shown on G-944 without editing. With neither present it creates a sample level, wall and two doors for the checks.",
+    topics: ["ifc", "ids", "IDS 1.0", "information delivery specification", "buildingSMART", "check ifc", "validate ifc", "door", "property set", "classification", "material", "partOf", "G-944"],
   },
   {
     name: "ifc-export-report",
@@ -4540,6 +4556,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Inherited edit locks and cross-trade checkpoint feasibility",
     builds: "Places a panelboard protected by an inherited parent edit lock, routes a supply duct clearing solids into or around its NEC 110.26 working space, and evaluates checks.feasibility for pass, fail (citing both duct and panel IDs) or explicit unknown when links are unread.",
     topics: ["feasibility", "inherited edit locks", "indirect write", "checkpoint policy", "working space", "panel clearance", "cross-trade", "baseline finding", "authorized exception", "missing link", "unknown evidence"],
+  },
+  {
+    name: "edit-room",
+    title: "Rename and renumber rooms in place",
+    builds: "Draws two rooms with room tags on a floor plan, then swaps their numbers and renames one in place using building.editRoom so both keep their original IDs, outlines, and tags while tags and schedules update immediately.",
+    topics: ["edit room", "rename room", "renumber room", "room number", "room name", "swap room numbers", "edit_room", "room tag"],
   },
 ];
 

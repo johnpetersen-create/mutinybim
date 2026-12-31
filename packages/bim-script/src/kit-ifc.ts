@@ -312,7 +312,12 @@ export interface IfcIdsFailure {
   readonly globalId: string;
   /** The model element the export wrote under that GlobalId, or null when the export names none. */
   readonly elementId: string | null;
-  /** `missing-name`, `different-name`, `missing-property`, `different-data-type` or `different-value`. */
+  /**
+   * Why the element failed: `missing-name`, `different-name`, `missing-property`, `different-data-type`,
+   * `different-value`, `missing-classification`, `different-classification-system`, `different-classification-value`,
+   * `prohibited-classification`, `missing-material`, `different-material`, `prohibited-material`, `not-part-of`,
+   * or `prohibited-part-of`.
+   */
   readonly reason: IdsFindingReason;
 }
 
@@ -321,7 +326,7 @@ export interface IfcIdsSpecRead {
   readonly name: string;
   readonly identifier: string | null;
   readonly status: "pass" | "fail";
-  /** The one requirement it checked: a literal `Name`, or one literal text property in a named set. */
+  /** The specification's requirement(s): literal `Name`, text property, classification, material, `partOf`, or combined requirements. */
   readonly rule: IdsRule;
   /** Applicable elements in the file, how many passed, and the first 100 that failed (`failedCount` counts them all). */
   readonly applicable: number;
@@ -383,8 +388,12 @@ export const ifc = {
    * Check the IFC file an export of the whole model would write against a buildingSMART IDS 1.0 document, given as
    * its XML text (a script can't open files). It runs the same writer as documents.exportModel(ctx, { format: "ifc" })
    * on the model as this script has it now, reads the file back and checks it. Writes no file and makes no edit.
-   * Needs reads: { all: true }. This first step checks one specification with required IFCDOOR applicability and one
-   * requirement: a literal Name, or one literal text property (IFCLABEL, IFCIDENTIFIER or IFCTEXT) in a named set.
+   * Needs reads: { all: true }. Checks one IFC4X3_ADD2 specification with required rooted-entity applicability
+   * (plus optional predefinedType, classification, material, or partOf applicability filters) and one or more literal
+   * requirements: `Name` attribute, text property (`IFCLABEL`, `IFCIDENTIFIER` or `IFCTEXT`), `classification`
+   * (system and optional code, including type inheritance), `material` (direct or type-inherited across layers,
+   * profiles, constituents and lists), and `partOf` (`IFCRELAGGREGATES`, `IFCRELCONTAINEDINSPATIALSTRUCTURE`,
+   * `IFCRELNESTS`, `IFCRELASSIGNSTOGROUP`, `IFCRELVOIDSELEMENT`, `IFCRELFILLSELEMENT`, or any of them when omitted).
    * Any other IDS, and any value it can't pin down, is `not_checked` with the reason, never a pass. The file is written
    * once and reused for further checks until the script edits the model.
    */

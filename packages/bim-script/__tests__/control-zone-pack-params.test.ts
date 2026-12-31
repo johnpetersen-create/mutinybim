@@ -81,6 +81,103 @@ it("finds switched lighting and toggles fixture lines and curves without changin
 });
 
 describe("equipment.controlZone pack-parameter fallback and downstream electrical consumers", () => {
+  it("reassigns controls and fixtures when a pack value already overrides a family parameter", async () => {
+    const sw = builtinPartType("builtin:switch-dimmer@1");
+    const lamp = builtinPartType("builtin:downlight-6-led@1");
+    if (!sw || !lamp) throw new Error("Missing built-in lighting types");
+    const m = runCmds(emptyModel(), [
+      { type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 },
+      { type: "place_part", partId: "sw", typeId: sw.id, partType: sw.definition, levelId: "L1", position: { x: 0, y: 0 }, mark: "S1" },
+      { type: "place_part", partId: "lt", typeId: lamp.id, partType: lamp.definition, levelId: "L1", position: { x: 2000, y: 0 }, mark: "F1" },
+      { type: "set_element_values", elementIds: ["sw", "lt"], values: { "electrical.switch_leg": "old", "electrical.control_type": "line_voltage" } },
+      { type: "set_element_values", elementIds: ["lt"], values: { "electrical.control_emergency_mode": "unswitched" } },
+    ]);
+    const script = defineScript({
+      kind: "layout", reads: { levels: true, kinds: ["part", "part_type"] }, parameters: {},
+      run(ctx) {
+        equipment.controlZone(ctx, { leg: "b", controllers: ["sw"], loads: ["lt"], protocol: "0-10v", emergencyMode: "switched" });
+      },
+    });
+    const slice = sliceModel(m, script.manifest.reads, [], Object.values(PROTOCOL_FEATURES));
+    const res = await runScript(script, { slice, values: {}, scriptHash: "ctrl-reassign" });
+    if (res.kind !== "edits") throw new Error("Expected edits");
+    const updated = runCmds(m, res.batches);
+    for (const id of ["sw", "lt"]) {
+      expect(updated.elements[id]).toMatchObject({ values: { switch_leg: "b", "electrical.switch_leg": "b", "electrical.control_type": "0-10v" } });
+    }
+    expect(updated.elements.lt).toMatchObject({ values: { "electrical.control_emergency_mode": "switched" } });
+    const form = evaluateFormSchedule(updated, { kind: "lighting_controls", template: builtinFormTemplate("lighting_controls") });
+    expect(form.grid.rows.map(r => [r[0], r[2], r[3], r[4], r[6]])).toEqual([["B", "S1", "F1", "0-10V Dimming", "Switched EM (UL 924)"]]);
+  });
+
+  it("leaves the switch unchanged when a script catches a later fixture override refusal", async () => {
+    const sw = builtinPartType("builtin:switch-dimmer@1");
+    const lamp = builtinPartType("builtin:downlight-6-led@1");
+    if (!sw || !lamp) throw new Error("Missing built-in lighting types");
+    const model = runCmds(emptyModel(), [
+      { type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 },
+      { type: "place_part", partId: "sw", typeId: sw.id, partType: sw.definition, levelId: "L1", position: { x: 0, y: 0 } },
+      { type: "place_part", partId: "lt", typeId: lamp.id, partType: lamp.definition, levelId: "L1", position: { x: 2000, y: 0 } },
+      { type: "set_element_values", elementIds: ["lt"], values: { "electrical.switch_leg": "old" } },
+    ]);
+    const script = defineScript({
+      kind: "layout", reads: { levels: true, kinds: ["part", "part_type"] }, parameters: {},
+      run(ctx) {
+        try {
+          equipment.controlZone(ctx, { leg: "b", controllers: ["sw"], loads: ["lt"] });
+        } catch (err) {
+          if (!String(err).includes("saved control override")) throw err;
+          ctx.edit({ type: "create_level", levelId: "L2", name: "Level 2", elevationMm: 3600 });
+        }
+      },
+    });
+    const features = Object.values(PROTOCOL_FEATURES).filter(f => f !== PROTOCOL_FEATURES.partsPackValues);
+    const slice = sliceModel(model, script.manifest.reads, [], features);
+    const result = await runScript(script, { slice, values: {}, scriptHash: "ctrl-refusal" });
+    if (result.kind !== "edits") throw new Error("Expected the recovery edit");
+    expect(result.batches.flatMap(batch => batch.commands)).toEqual([
+      { type: "create_level", levelId: "L2", name: "Level 2", elevationMm: 3600 },
+    ]);
+  });
+
+  it.each([false, true])("checks a saved emergency override even if the family only has a switch leg (support %s)", async (supported) => {
+    const sw = builtinPartType("builtin:switch-dimmer@1");
+    if (!sw) throw new Error("Missing built-in dimmer");
+    const pendant: PartTypeDefinition = {
+      ...CUSTOM_LUMINAIRE,
+      instanceParams: [{ name: "switch_leg", kind: "text", label: "Switch leg" }],
+    };
+    const model = runCmds(emptyModel(), [
+      { type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 },
+      { type: "place_part", partId: "sw", typeId: sw.id, partType: sw.definition, levelId: "L1", position: { x: 0, y: 0 }, mark: "S1" },
+      { type: "place_part", partId: "lt", typeId: "firm:pendant@1", partType: pendant, levelId: "L1", position: { x: 2000, y: 0 }, mark: "F1" },
+      { type: "set_element_values", elementIds: ["lt"], values: { "electrical.control_emergency_mode": "unswitched" } },
+    ]);
+    const script = defineScript({
+      kind: "layout", reads: { levels: true, kinds: ["part", "part_type"] }, parameters: {},
+      run(ctx) {
+        try {
+          equipment.controlZone(ctx, { leg: "b", controllers: ["sw"], loads: ["lt"], emergencyMode: "switched" });
+        } catch (err) {
+          if (!String(err).includes("saved control override")) throw err;
+          ctx.edit({ type: "create_level", levelId: "L2", name: "Level 2", elevationMm: 3600 });
+        }
+      },
+    });
+    const features = Object.values(PROTOCOL_FEATURES).filter(f => supported || f !== PROTOCOL_FEATURES.partsPackValues);
+    const slice = sliceModel(model, script.manifest.reads, [], features);
+    const result = await runScript(script, { slice, values: {}, scriptHash: "ctrl-legacy-pendant" });
+    if (result.kind !== "edits") throw new Error("Expected edits");
+    if (!supported) {
+      expect(result.batches.flatMap(batch => batch.commands).map(c => c.type)).toEqual(["create_level"]);
+      return;
+    }
+    const updated = runCmds(model, result.batches);
+    expect(updated.elements.lt).toMatchObject({ values: { switch_leg: "b", "electrical.control_emergency_mode": "switched" } });
+    const form = evaluateFormSchedule(updated, { kind: "lighting_controls", template: builtinFormTemplate("lighting_controls") });
+    expect(form.grid.rows.map(r => [r[0], r[2], r[3], r[6]])).toEqual([["B", "S1", "F1", "Switched EM (UL 924)"]]);
+  });
+
   it("stores switch_leg, control_type, and emergency_mode via electrical.* pack parameters on custom part types without instanceParams", async () => {
     const sw = builtinPartType("builtin:switch-dimmer@1");
     const panel = builtinPartType("builtin:panelboard-225@1");

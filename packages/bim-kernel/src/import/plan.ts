@@ -160,6 +160,7 @@ function wholePhrase(whole: ImportWholeRef): string {
 /**
  * Qualify a linked reason for a product aggregated under a known whole:
  * - when an ancestor whole already has its own shape and stayed linked, say so instead of "no class takes it";
+ * - when a sub-part belongs to an `IfcStair` assembly that stayed linked, name that assembly explicitly;
  * - when an `IfcBuildingElementPart` stays linked under a shapeless whole, name the whole it belongs to.
  */
 function partLinkedReason(product: ImportProduct, reason: string): string {
@@ -167,6 +168,9 @@ function partLinkedReason(product: ImportProduct, reason: string): string {
   if (!whole) return reason;
   if (whole.drawnByWhole) {
     return `it is part of ${wholePhrase(whole.drawnByWhole)}, which already has a shape of its own and stays on the linked model`;
+  }
+  if (whole.entity === "IfcStair") {
+    return `it is part of ${wholePhrase(whole)}, an IfcStair assembly`;
   }
   if (product.entity === "IfcBuildingElementPart") {
     return `it is part of ${wholePhrase(whole)}; ${reason}`;
@@ -646,7 +650,7 @@ export function planInScope(given: ImportSource, opts: PlanImportOptions, asDraw
       stay(answer.cls?.id ?? product.entity, answer.cls?.id ?? null, answer.cls?.label ?? entityWords(product.entity), reason);
       linkedEvidence(product, reason);
     };
-    if (partIds.has(product.sourceId) || product.partOf?.drawnByWhole) unhomed.push({ product, leave });
+    if (partIds.has(product.sourceId) || product.partOf?.drawnByWhole || product.partOf?.entity === "IfcStair") unhomed.push({ product, leave });
     else leave();
   }
   // Only the native fitting rule stages run extensions. Retain the original products for all other rules.
@@ -968,7 +972,9 @@ export function planInScope(given: ImportSource, opts: PlanImportOptions, asDraw
     count(landed.id, landed.id, landed.label, own?.id);
   }
   for (const { product, leave } of unhomed) {
-    const whole = cameWith.get(product.sourceId) ?? product.partOf?.drawnByWhole?.sourceId;
+    const whole = cameWith.get(product.sourceId)
+      ?? product.partOf?.drawnByWhole?.sourceId
+      ?? (product.partOf?.entity === "IfcStair" ? product.partOf.sourceId : undefined);
     const id = whole === undefined || sharedIds.has(whole) ? undefined : converted.get(whole);
     if (!id) {
       leave();

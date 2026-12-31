@@ -224,6 +224,14 @@ export interface UnderlaySource {
   readonly sourceDigest?: string;
   /** SHA-256 of exact original file bytes at intake, not a rendered PDF page or extracted vectors. */
   readonly sourceFileDigest?: string;
+  /** Drawing series identifier shared across revisions of the same drawing (`underlays:revision_metadata`). */
+  readonly drawingKey?: string;
+  /** Revision label on this issued drawing (e.g. `"A"`, `"B"`, `"1"`, `"2"`, `"Rev 2"`, `"2026-03-15"`). */
+  readonly revision?: string;
+  /** ISO calendar date (`YYYY-MM-DD`) when this revision was issued. */
+  readonly revisionDate?: string;
+  /** Prior `drawing_underlay` element id directly superseded by this revision. */
+  readonly supersedes?: ElementId;
 }
 
 export type ReferenceMeasurementKind = "count" | "length" | "area";

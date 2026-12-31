@@ -15,6 +15,7 @@ import {
   type Vec2,
   type Zone,
 } from "@permitzip/bim-kernel";
+import { BASIS_NOT_RECORDED, type BasisRollup, type ValueBasis } from "@permitzip/bim-kernel/basis";
 import { measureIn } from "@permitzip/bim-units";
 import type { ModelState, PackReadDef, PackReadScope } from "@permitzip/bim-pack/runtime";
 import { z } from "zod";
@@ -73,6 +74,9 @@ export interface ZoningCheckControlRow {
   readonly verified: boolean;
   readonly result: ZoningCheckResultCode;
   readonly detail: string;
+  /** Shared `ValueBasis` recorded for this control, null when not recorded. */
+  readonly valueBasis: ValueBasis | null;
+  readonly valueBasisWords: string;
 }
 
 export interface ZoningEncroachment {
@@ -111,6 +115,8 @@ export interface ZoningCheckResult {
   readonly lotArea: ZoningLotAreaInfo;
   readonly building: ZoningCheckBuildingSummary;
   readonly controls: readonly ZoningCheckControlRow[];
+  /** Shared `ValueBasis` rollup across all resolved zoning controls used in this check. */
+  readonly basisSummary: BasisRollup;
   readonly encroachments: readonly ZoningEncroachment[];
   readonly reasons: readonly string[];
 }
@@ -186,6 +192,7 @@ function blockedCheck(
       heightMm: null, heightBasis: null, coveragePct: null, far: null,
     },
     controls: [],
+    basisSummary: envelope.basisSummary,
     encroachments: [],
     reasons: [...envelope.reasons, ...extraReasons],
   };
@@ -337,6 +344,7 @@ export function evaluateUncheckedZoningCheck(model: ModelState, input: unknown, 
 
   const notSetControl = (control: ZoningControlSummary["control"], label: string): ZoningControlSummary => ({
     control, label, limit: "not set", numericLimit: null, basis: null, source: null, verified: false, status: "not_set",
+    valueBasis: null, valueBasisWords: BASIS_NOT_RECORDED,
   });
   const controlOf = (key: ZoningControlSummary["control"], label: string) =>
     envelope.controls.find((c) => c.control === key) ?? notSetControl(key, label);
@@ -361,6 +369,8 @@ export function evaluateUncheckedZoningCheck(model: ModelState, input: unknown, 
       verified: false,
       result: setbackCtrl.status === "not_set" ? "not_set" : "not_checked",
       detail: "Derived buildable footprint is unavailable because edge roles or setbacks are missing.",
+      valueBasis: setbackCtrl.valueBasis,
+      valueBasisWords: setbackCtrl.valueBasisWords,
     });
   } else {
     let totalOutsideMm2 = 0;
@@ -438,6 +448,8 @@ export function evaluateUncheckedZoningCheck(model: ModelState, input: unknown, 
       verified: setbackCtrl.verified,
       result,
       detail,
+      valueBasis: setbackCtrl.valueBasis,
+      valueBasisWords: setbackCtrl.valueBasisWords,
     });
   }
 
@@ -452,6 +464,8 @@ export function evaluateUncheckedZoningCheck(model: ModelState, input: unknown, 
       verified: false,
       result: "not_set",
       detail: "Height cap is not set. Nothing is assumed in its place.",
+      valueBasis: heightCtrl.valueBasis,
+      valueBasisWords: heightCtrl.valueBasisWords,
     });
   } else if (heightCtrl.status === "none") {
     controls.push({
@@ -463,6 +477,8 @@ export function evaluateUncheckedZoningCheck(model: ModelState, input: unknown, 
       verified: heightCtrl.verified,
       result: heightCtrl.verified ? "pass" : "not_checked",
       detail: heightCtrl.verified ? "Verified: no height cap applies." : "Unverified: stated as no height cap, but not verified.",
+      valueBasis: heightCtrl.valueBasis,
+      valueBasisWords: heightCtrl.valueBasisWords,
     });
   } else if (heightCtrl.numericLimit !== null) {
     const capMm = heightCtrl.numericLimit;
@@ -496,6 +512,8 @@ export function evaluateUncheckedZoningCheck(model: ModelState, input: unknown, 
       verified: heightCtrl.verified,
       result,
       detail,
+      valueBasis: heightCtrl.valueBasis,
+      valueBasisWords: heightCtrl.valueBasisWords,
     });
   }
 
@@ -511,6 +529,8 @@ export function evaluateUncheckedZoningCheck(model: ModelState, input: unknown, 
       verified: false,
       result: "not_set",
       detail: `Lot coverage limit is not set. ${envelope.lotArea.basisNote}`,
+      valueBasis: coverageCtrl.valueBasis,
+      valueBasisWords: coverageCtrl.valueBasisWords,
     });
   } else if (coverageCtrl.status === "none") {
     controls.push({
@@ -522,6 +542,8 @@ export function evaluateUncheckedZoningCheck(model: ModelState, input: unknown, 
       verified: coverageCtrl.verified,
       result: coverageCtrl.verified ? "pass" : "not_checked",
       detail: coverageCtrl.verified ? `Verified: no lot coverage limit applies. ${envelope.lotArea.basisNote}` : "Unverified: stated as no lot coverage limit, but not verified.",
+      valueBasis: coverageCtrl.valueBasis,
+      valueBasisWords: coverageCtrl.valueBasisWords,
     });
   } else if (coverageCtrl.numericLimit !== null) {
     const capPct = coverageCtrl.numericLimit;
@@ -553,6 +575,8 @@ export function evaluateUncheckedZoningCheck(model: ModelState, input: unknown, 
       verified: coverageCtrl.verified,
       result,
       detail,
+      valueBasis: coverageCtrl.valueBasis,
+      valueBasisWords: coverageCtrl.valueBasisWords,
     });
   }
 
@@ -567,6 +591,8 @@ export function evaluateUncheckedZoningCheck(model: ModelState, input: unknown, 
       verified: false,
       result: "not_set",
       detail: `FAR limit is not set. ${envelope.lotArea.basisNote}`,
+      valueBasis: farCtrl.valueBasis,
+      valueBasisWords: farCtrl.valueBasisWords,
     });
   } else if (farCtrl.status === "none") {
     controls.push({
@@ -578,6 +604,8 @@ export function evaluateUncheckedZoningCheck(model: ModelState, input: unknown, 
       verified: farCtrl.verified,
       result: farCtrl.verified ? "pass" : "not_checked",
       detail: farCtrl.verified ? `Verified: no FAR limit applies. ${envelope.lotArea.basisNote}` : "Unverified: stated as no FAR limit, but not verified.",
+      valueBasis: farCtrl.valueBasis,
+      valueBasisWords: farCtrl.valueBasisWords,
     });
   } else if (farCtrl.numericLimit !== null) {
     const capFar = farCtrl.numericLimit;
@@ -609,6 +637,8 @@ export function evaluateUncheckedZoningCheck(model: ModelState, input: unknown, 
       verified: farCtrl.verified,
       result,
       detail,
+      valueBasis: farCtrl.valueBasis,
+      valueBasisWords: farCtrl.valueBasisWords,
     });
   }
 
@@ -640,6 +670,7 @@ export function evaluateUncheckedZoningCheck(model: ModelState, input: unknown, 
       far: providedFar,
     },
     controls,
+    basisSummary: envelope.basisSummary,
     encroachments,
     reasons,
   };

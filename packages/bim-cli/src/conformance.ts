@@ -18,6 +18,16 @@ import { summarizeModel, validationIssues } from "@permitzip/bim-sync";
 import { parseModelFile } from "./model-file";
 import { UsageError } from "./options";
 import { PROTOCOL_CONFORMANCE_CHECKS, protocolProfile, type ProtocolProfileOptions } from "./conformance-protocol";
+import { STATION9_ARCHIVE_CHECK, STATION9_CONFORMANCE_CHECKS, station9Profile } from "./conformance-station9";
+import {
+  describeConformanceBadge,
+  escapeBadgeXml,
+  renderConformanceBadgeSvg,
+  validateBadgeOutputPath,
+  type ConformanceBadgeReport,
+  type ConformanceBadgeStatus,
+  type ConformanceBadgeSummary,
+} from "./conformance-badge";
 import type { MutinyIo, Out, Parsed } from "./cli";
 
 /**
@@ -34,14 +44,25 @@ import type { MutinyIo, Out, Parsed } from "./cli";
  * that failed builds it should have passed. "Passes conformance 1.0" means
  * the same checks everywhere.
  */
-export const CONFORMANCE_SUITE_VERSION = "1.1.0";
+export const CONFORMANCE_SUITE_VERSION = "1.2.0";
 
-export const CONFORMANCE_PROFILES = ["pack", "kit", "interchange", "protocol"] as const;
+export const CONFORMANCE_PROFILES = ["pack", "kit", "interchange", "protocol", "station-9"] as const;
 export type ConformanceProfile = (typeof CONFORMANCE_PROFILES)[number];
 
-export const CONFORMANCE_USAGE = "conformance --profile pack|kit|interchange|protocol [--target <path|ws-url>] [--only <name,name>] [--json]";
+export const CONFORMANCE_USAGE =
+  "conformance --profile pack|kit|interchange|protocol|station-9 [--target <path|ws-url>] [--only <name,name>] [--badge <file.svg>] [--json]";
 
-export { PROTOCOL_CONFORMANCE_CHECKS };
+export {
+  PROTOCOL_CONFORMANCE_CHECKS,
+  STATION9_ARCHIVE_CHECK,
+  STATION9_CONFORMANCE_CHECKS,
+  describeConformanceBadge,
+  escapeBadgeXml,
+  renderConformanceBadgeSvg,
+  type ConformanceBadgeReport,
+  type ConformanceBadgeStatus,
+  type ConformanceBadgeSummary,
+};
 
 export interface ConformanceCheck {
   /** `<profile>:<check>[:<subject>]`, stable across runs of one suite version. */
@@ -78,9 +99,9 @@ export interface ConformanceDeps {
 
 export interface ConformanceOptions {
   readonly profile: ConformanceProfile;
-  /** pack: a module file or package folder exporting packs; interchange: a model file; protocol: a ws:// or http:// sync URL. The kit profile tests this build. */
+  /** pack: a module file or package folder exporting packs; interchange: a model file; protocol: a ws:// or http:// sync URL; station-9: an envelope JSON file, benchmark folder, or release archive. The kit profile tests this build. */
   readonly target?: string;
-  /** kit: only these examples; protocol: only these checks. */
+  /** kit: only these examples; protocol: only these checks; station-9: only these checks. */
   readonly only?: readonly string[];
   /** The repository this build runs scripts from. */
   readonly repoRoot: string;
@@ -111,6 +132,9 @@ export async function runConformance(options: ConformanceOptions): Promise<Confo
       break;
     case "protocol":
       results = await protocolProfile(options.target, options.only, options.protocolOptions);
+      break;
+    case "station-9":
+      results = await station9Profile(options.target, options.only, options.repoRoot, deps);
       break;
   }
   const count = (status: ConformanceCheck["status"]) => results.filter((r) => r.status === status).length;
@@ -508,9 +532,10 @@ function defaultDeps(): ConformanceDeps {
 }
 
 /** The text form: one line per check, then the summary with the suite version. */
-export function conformanceText(report: ConformanceReport): string {
+export function conformanceText(report: ConformanceReport, badgePath?: string): string {
   const lines = report.results.map((r) => `${r.status === "passed" ? "pass" : r.status === "failed" ? "FAIL" : "skip"}  ${r.id}${r.reason ? `  ${r.reason}` : ""}`);
   lines.push("", `conformance ${report.suite}, profile ${report.profile}${report.target ? ` (${report.target})` : ""}: ${report.passed} passed, ${report.failed} failed${report.skipped ? `, ${report.skipped} skipped` : ""}`);
+  if (badgePath !== undefined) lines.push(`badge  ${badgePath}`);
   return lines.join("\n");
 }
 
@@ -518,18 +543,27 @@ export function conformanceText(report: ConformanceReport): string {
 export async function runConformanceCommand(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
   const profile = p.named.get("profile");
   if (!profile || !(CONFORMANCE_PROFILES as readonly string[]).includes(profile)) throw new UsageError(`Use mutiny ${CONFORMANCE_USAGE}.`);
-  if (p.positional.length > 0 || [...p.named.keys()].some((k) => !["profile", "target", "only"].includes(k)) || [...p.on].some((f) => f !== "json")) {
+  if (p.positional.length > 0 || [...p.named.keys()].some((k) => !["profile", "target", "only", "badge"].includes(k)) || [...p.on].some((f) => f !== "json")) {
     throw new UsageError(`Use mutiny ${CONFORMANCE_USAGE}.`);
   }
   const only = p.named.get("only")?.split(",").map((s) => s.trim()).filter(Boolean);
-  if (only && profile !== "kit" && profile !== "protocol") throw new UsageError("--only picks kit examples or protocol checks; use it with --profile kit or --profile protocol.");
+  if (only && profile !== "kit" && profile !== "protocol" && profile !== "station-9") {
+    throw new UsageError("--only picks kit examples, protocol checks, or station-9 checks; use it with --profile kit, --profile protocol, or --profile station-9.");
+  }
   const target = p.named.get("target");
+  const rawBadge = p.named.get("badge");
+  const badgePath = rawBadge !== undefined ? await validateBadgeOutputPath(rawBadge, target) : undefined;
   const report = await runConformance({
     profile: profile as ConformanceProfile,
     ...(target !== undefined ? { target } : {}),
     ...(only ? { only } : {}),
     repoRoot: io.repoRoot,
   });
-  out(report, conformanceText(report));
+  if (badgePath !== undefined) {
+    const svg = renderConformanceBadgeSvg(report);
+    await io.writeFile(badgePath, new TextEncoder().encode(svg));
+  }
+  const jsonBody = badgePath !== undefined ? { ...report, badge: badgePath } : report;
+  out(jsonBody, conformanceText(report, badgePath));
   return report.failed > 0 ? 1 : 0;
 }

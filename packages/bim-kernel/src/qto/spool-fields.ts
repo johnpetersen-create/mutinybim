@@ -3,13 +3,13 @@ import type { BlockDependencyDef } from "../blocks/dependency-point";
 import type { FieldResolverDef } from "../fields/resolver";
 import { asElementId, type BimElement } from "../types";
 import {
-  SPOOL_CUT_RULES, SPOOL_NUMBER_PATTERN, spoolCouldRead, spoolReads, spoolScheduleLines, spoolSheetLines, spoolTakeoff,
+  SPOOL_CUT_RULES, SPOOL_NUMBER_PATTERN, SPOOL_VALUE_KEY, isSpoolDomain, spoolCouldRead, spoolOfSegment, spoolReads, spoolScheduleLines, spoolSheetLines, spoolTakeoff,
   type SpoolCutRule,
 } from "./spools";
 
 /**
  * Spool sheets on drawings (#2293), worked out from the model each time they
- * print, never typed in. A field block whose subject is the spool's pipe
+ * print, never typed in. A field block whose subject is the spool's run
  * system reads:
  *
  * - `{spool_sheet.SP_101}`: spool SP-101's cut list, fittings, joints and
@@ -59,9 +59,15 @@ export const SPOOL_FIELD_RESOLVER: FieldResolverDef = {
   listRank: 81,
   // A block's multi-line list, not a one-value field for tags or columns.
   paths: [],
-  resolvable: (path) => scheduleRule(path) !== undefined || parseSheetPath(path) !== null,
+  resolvable: (path) => path === SPOOL_VALUE_KEY || scheduleRule(path) !== undefined || parseSheetPath(path) !== null,
   computedBare: new Set([SPOOL_SCHEDULE_FIELD]),
   resolve(elements, elementId, path, opts) {
+    if (path === SPOOL_VALUE_KEY) {
+      const el = elements[elementId];
+      if (el?.kind !== "run_segment" || !isSpoolDomain(el.domain)) return { value: null, text: "" };
+      const n = spoolOfSegment(el);
+      return { value: n, text: n ?? "" };
+    }
     const units = opts.unitSystem;
     const cutRule = scheduleRule(path);
     if (cutRule) {
@@ -71,8 +77,10 @@ export const SPOOL_FIELD_RESOLVER: FieldResolverDef = {
     }
     const sheet = parseSheetPath(path);
     if (!sheet) return null;
-    if (!isSystem(elements, elementId)) return { value: null, text: "" };
-    const text = spoolSheetLines(spoolTakeoff(elements, sheet.number, { cutRule: sheet.cutRule, ...(units ? { units } : {}) }), units).join("\n");
+    const sys = elements[elementId];
+    if (sys?.kind !== "mep_system") return { value: null, text: "" };
+    const expectedDomain = isSpoolDomain(sys.domain) ? sys.domain : undefined;
+    const text = spoolSheetLines(spoolTakeoff(elements, sheet.number, { cutRule: sheet.cutRule, ...(units ? { units } : {}) }), units, expectedDomain).join("\n");
     return { value: text, text };
   },
   reads: (elements, elementId) => (isSystem(elements, elementId) ? spoolReads(elements, elementId).map(asElementId) : []),

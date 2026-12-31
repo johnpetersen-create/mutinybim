@@ -1747,7 +1747,7 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(run.preview?.status).toBe("reported");
     expect(run.model.revision).toBe(start.revision);
     const report = run.preview?.report as { label: string; value: unknown }[];
-    const beams = report.find((r) => r.label === "Beam reactions (kips)")?.value as { beam: string; id: string; start: number | null; maxDeflectionIn?: number }[];
+    const beams = report.find((r) => r.label === "Beam reactions (kips)")?.value as { beam: string; id: string; start: number | null; end?: number | null; maxDeflectionIn?: number }[];
     // S-501 and S-601 both use IT-1. A reaction must identify the member even when the mark repeats.
     expect(beams.filter((b) => b.beam === "IT-1").map((b) => b.id).sort()).toEqual(["pc-it-1", "s501-it1"]);
     const g2b4 = beams.find((b) => b.beam === "G2-B4");
@@ -1762,8 +1762,15 @@ describe("examples: every showcase script runs through the core tools", () => {
     const unloaded = report.find((r) => r.label === "Footings with no load to report")?.value as Record<string, string[]>;
     expect(unloaded["Its column carries no counted load"]).toContain("s508-ftg-1");
     expect([...footings.map((f) => f.id), ...Object.values(unloaded).flat()].sort()).toEqual(structuralLoadPath(start).footings.map((f) => f.id).sort());
-    // A beam whose load was never counted gives no reaction, not zero.
-    expect(beams.find((b) => b.id === "s508-beam-1")?.start).toBeNull();
+    // A beam whose load was never counted gives no reaction, not zero; symmetric and uncounted Showcase spans omit duplicate `end`, while asymmetric spans keep both ends.
+    expect(beams.find((b) => b.id === "s508-beam-1")).toMatchObject({ start: null });
+    expect(beams.find((b) => b.id === "s508-beam-1")?.end).toBeUndefined();
+    const asymmetric = beams.find((b) => b.id === "bm-l2-a1");
+    expect(asymmetric?.end).toBeDefined();
+    expect(asymmetric?.end).not.toBe(asymmetric?.start);
+    const symmetric = beams.find((b) => b.id === "bm-l2-a2");
+    expect(symmetric?.start).toBeGreaterThan(0);
+    expect(symmetric?.end).toBeUndefined();
 
     // The overview keeps every load. The footing view adds marks without dropping the engineering notes.
     const detail = await runScriptThroughCoreTools(start, KIT_EXAMPLE_SOURCES["structural-load-path"] ?? "", {
@@ -3551,6 +3558,27 @@ export default defineScript({
       discipline: "mechanical",
     });
     expect(JSON.stringify(result.report)).not.toMatch(/USD|\$/);
+  }, 120_000);
+
+  it("bid-package-ledger with showcase evaluates award baseline, change orders, drift, and private pricing with 0 edits (#2284)", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["bid-package-ledger"] ?? "", { repoRoot: REPO_ROOT, start: freshShowcase() });
+    expect(result.steps).toBe(0);
+    const [awardReport, pricingReport] = result.report as unknown as [
+      { label: string; value: { package: string; status: string; approvedCOs: string[]; pendingCOs: string[]; rejectedCOs: string[]; scopeDriftLines: number } },
+      { label: string; value: { currency: string; baselineMinor: number | null; approvedChangeOrdersMinor: number | null; revisedContractMinor: number | null; pendingExposureMinor: number | null } },
+    ];
+    expect(awardReport.label).toBe("Award & Change Orders");
+    expect(awardReport.value.package).toBe("BP-23 HVAC");
+    expect(awardReport.value.status).toBe("awarded");
+    expect(awardReport.value.approvedCOs).toEqual(["CO-001"]);
+    expect(awardReport.value.pendingCOs).toEqual(["CO-002"]);
+    expect(awardReport.value.rejectedCOs).toEqual(["CO-003"]);
+    expect(awardReport.value.scopeDriftLines).toBeGreaterThan(0);
+    expect(pricingReport.label).toBe("Private In-Memory Valuation");
+    expect(pricingReport.value.currency).toBe("USD");
+    expect(pricingReport.value.approvedChangeOrdersMinor).toBe(1_280_000); // 40 ft * $320/ft = $12,800
+    expect(pricingReport.value.pendingExposureMinor).toBe(2_425_000); // 1 ea * $24,250 = $24,250
+    expect(pricingReport.value.revisedContractMinor).toBe((pricingReport.value.baselineMinor ?? 0) + 1_280_000);
   }, 120_000);
 
   it("blocking-input asks for the pad height every option waits on and ranks none, without applying anything", async () => {
@@ -6318,6 +6346,38 @@ export default defineScript({ kind: "layout", reads: { all: true }, parameters: 
     expect(optReport.rows).toHaveLength(3);
     expect(optReport.rows[2]?.firstCost).toBe("not compared");
     expect(optReport.areaBrief.program[0]?.status).toBe("met");
+  }, 120_000);
+
+  it("edit-room renames and swaps room numbers in place while preserving room IDs and room tags (#4526)", async () => {
+    const { model, report } = await run("edit-room");
+    const rooms = ofKind(model, "room");
+    expect(rooms).toHaveLength(2);
+    expect(model.elements["rm-edit-101"]).toMatchObject({ id: "rm-edit-101", kind: "room", number: "102", name: "Meeting room" });
+    expect(model.elements["rm-edit-102"]).toMatchObject({ id: "rm-edit-102", kind: "room", number: "101", name: "Storage" });
+    const tags = ofKind(model, "drawing_item").filter((el) => el.kind === "drawing_item" && el.shape === "tag");
+    expect(tags).toHaveLength(2);
+    expect(report?.find((r) => r.label === "Updated rooms")?.value).toMatchObject([
+      { id: "rm-edit-101", number: "102", name: "Meeting room" },
+      { id: "rm-edit-102", number: "101", name: "Storage" },
+    ]);
+  }, 120_000);
+
+  it("stage-rule-settings: sets firm stage floors, refuses project lowering, and escalates findings by stage (#2387)", async () => {
+    const { report } = await run("stage-rule-settings");
+    const refusals = report?.find((r) => r.label === "Refused project attempts to weaken firm floor")?.value as { lowerStageFloor: string; clearRequireAvailable: string };
+    expect(refusals.lowerStageFloor).toMatch(/cannot lower.*"review".*"info".*firm.*"warning"/i);
+    expect(refusals.clearRequireAvailable).toMatch(/cannot set requireAvailable to false/i);
+    expect(report?.find((r) => r.label === "Label collision severities by stage")?.value).toEqual({
+      omitted: ["warning"],
+      author: ["warning"],
+      review: ["warning"],
+      issue: ["error"],
+    });
+    expect(report?.find((r) => r.label === "Required availability check (no-host at issue stage)")?.value).toMatchObject({
+      total: 1,
+      bySeverity: { error: 1 },
+      firstFinding: expect.stringMatching(/Required rule "no-host" could not run/),
+    });
   }, 120_000);
 
   it("ifc-interchange-mep-equipment builds return/exhaust ducts, mounted grilles, pump, water heater, and hydronic AHU and writes level-scoped IFC4 (#2333)", async () => {

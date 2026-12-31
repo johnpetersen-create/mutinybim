@@ -9,6 +9,7 @@ import type { BimElement, ModelState, Vec2 } from "@permitzip/bim-kernel/types";
 import { fromCanonical, qty, to, type Quantity } from "@permitzip/bim-units";
 import { GRAVITY_LOAD_SERVICE_ID, LOAD_KEYS, LOAD_PATH_ADAPTER_ID, METAL_DECK_CLASS } from "./catalog";
 import { frameOf, frameSupportsOf, linkedBeamOf, type BeamBody, type Frame, type FrameBeam, type FrameColumn, type FrameDeck, type FrameFooting, type FrameSupportColumn, type FrameSupports, type LinkedBeam } from "./frame";
+import { deckOverhangs } from "./deck-check";
 import { liveLoadRate } from "./live-loads";
 import { sectionKey } from "./sections-precast";
 import type { StatedWideFlangeSection } from "./sections-stated";
@@ -905,6 +906,31 @@ function readBeams(model: ModelState, frame: Frame, problems: string[], units: U
     if (deck.selfWeightPsf === null) problems.push(`${deck.label} has no stated self-weight, so its own weight isn't counted`);
   }
   if (tributaryOn) {
+    for (const deck of frame.decks) {
+      for (const { beamIds, pastMm, square, bare, sharedWithOutside } of deckOverhangs(deck, frame.beamsByLevel.get(deck.levelId) ?? [])) {
+        const labels = beamIds.map((id) => work.get(id)?.beam.label ?? id), one = labels.length === 1;
+        const beams = labels.length > 3 ? `${labels.slice(0, 3).join(", ")} and ${labels.length - 3} more` : labels.join(", ");
+        if (labels.length === 0) {
+          problems.push(`${deck.label} has no beam under a strip of it ${lengthText(pastMm, units)} wide, and none in line with it, so no beam is given that load. Check what holds it.`);
+          continue;
+        }
+        if (bare) {
+          problems.push(`Part of ${deck.label} has no beam under it, so its load is given to beams beyond it, such as ${beams}. Check what holds it.`);
+          continue;
+        }
+        const runs = `${deck.label} runs ${one ? "" : "up to "}${lengthText(pastMm, units)} past ${beams}`;
+        if (sharedWithOutside) {
+          const edge = square ? "with no beam under that edge" : "to an edge that isn't square to its span. A beam along that edge isn't read";
+          problems.push(`${runs} ${edge}. The tributary strips follow the full beam grid, so a beam beyond the outline gets part of this load. Check the load split and what holds the edge.`);
+          continue;
+        }
+        if (!square) {
+          problems.push(`${runs} to an edge that isn't square to its span. A beam along that edge isn't read, so ${one ? `${beams} is` : "they are"} given all of that part's load. Check what holds it.`);
+          continue;
+        }
+        problems.push(`${runs} with no beam under that edge, so ${one ? `${beams} is` : "they are"} given all of that part's load. If a wall or another support holds the edge, ${one ? `${beams}'s` : "their"} real load is less.`);
+      }
+    }
     for (const w of work.values()) {
       const el = model.elements[w.beam.id];
       if (!el) continue;

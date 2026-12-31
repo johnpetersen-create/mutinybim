@@ -5,6 +5,7 @@ import { beamSectionMesh, columnSectionHolePlan, columnSectionPlan, uprightSecti
 import { BUILDING_ROLE } from "../drawing/solids";
 import { componentBaseMm, flatFinishSkin, storedComponentHeightMm } from "../elements/component-box";
 import { perp, srgbToLinear, sub, tiltedZ, unit, type Tilt } from "../geometry";
+import { listWords } from "../graph/names";
 import { hostSolidBlocks } from "../hosting/voids";
 import { classSolidsOf, hasClassSolids, type ClassSolidPart } from "../kinds/class-solids-point";
 import { kindRowOf } from "../kinds/rows";
@@ -21,6 +22,7 @@ import type { DetailLevel } from "../part-model/schema";
 import { mountedPositions } from "../part-mount";
 import { lyingMesh } from "../part-lying";
 import { placedGeometry, placedIntakePrimitives } from "../part-placed";
+import { partVisual } from "../part-visual";
 import { localBounds, partToWorld, resolveGeometry, type ResolvedPrimitive } from "../parts";
 import { cleanRing2, mergeHolesIntoRing, signedArea2, triangulatePolygon2 } from "../drawing/cap-triangles";
 import { organizationStanding } from "../drawing/view-visibility";
@@ -1306,6 +1308,8 @@ function extractExportSceneInScope(model: ModelState, scope: ExportScope, option
   const materials: ExportMaterial[] = [];
 
   let omitsPaint = false;
+  /** Types the 3D view shows with a detailed model, by id. The mesh has only their own geometry. */
+  const detailedTypes = new Map<ElementId, PartTypeElement>();
   const materialIndexesOf = (el: BimElement): ((ref: PieceRef) => number) => {
     let surfaceOf: ReturnType<typeof elementSurfaces> | undefined;
     return (ref) => {
@@ -1370,6 +1374,10 @@ function extractExportSceneInScope(model: ModelState, scope: ExportScope, option
     }
     included.add(el.id);
     if (el.kind === "part_type") typeDefinitions += 1;
+    const type = el.kind === "part" ? model.elements[el.typeId] : el;
+    if (type?.kind === "part_type" && !detailedTypes.has(type.id) && partVisual(type.definition, el.kind === "part" ? el : { values: {} })) {
+      detailedTypes.set(type.id, type);
+    }
     for (let i = 0; i < built.positions.length; i += 3) {
       const x = built.positions[i] ?? 0;
       const y = built.positions[i + 1] ?? 0;
@@ -1440,6 +1448,18 @@ function extractExportSceneInScope(model: ModelState, scope: ExportScope, option
     }
   }
   if (omitsPaint) warn("This mesh leaves out surface artwork. Check the 3D view for painted lettering, logos and other details.");
+  if (detailedTypes.size > 0) {
+    // Types can share a name. Each gets one of its own, so none drops out of the list or its count.
+    let named = [...detailedTypes.values()].map((type) => ({ type, name: elementDisplayName(model, type) }));
+    for (let pass = 0; new Set(named.map(({ name }) => name)).size < named.length; pass++) {
+      const uses = new Map<string, number>();
+      for (const { name } of named) uses.set(name, (uses.get(name) ?? 0) + 1);
+      // First the family's name, then the type's id. A name someone typed can match either, so it repeats until none do.
+      named = named.map(({ type, name }) => ({ type, name: uses.get(name) === 1 ? name : pass === 0 ? `${type.definition.familyName} ${type.definition.typeName}`.trim() : `${name} (${type.id})` }));
+    }
+    const names = named.map(({ name }) => name).sort((a, b) => a.localeCompare(b));
+    warn(`This mesh leaves out the detailed 3D model attached to ${listWords(names, 5)}. Each part has its own simpler shape instead. Check the 3D view for the full detail.`);
+  }
   const [ox, oy, oz] = originMm ?? [0, 0, 0];
   // Account for both the scene in mm and the converted writer coordinates.
   const scale = UNIT_SCALE_FROM_MM[options.float32Unit ?? "mm"];

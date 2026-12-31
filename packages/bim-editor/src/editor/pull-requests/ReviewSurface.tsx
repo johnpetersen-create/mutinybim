@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Box, ChevronLeft, ChevronRight, FileText, Maximize2, MessageSquarePlus, Search } from 'lucide-react'
 import {
   compareModels, findImpactedSheets, parseBranchModelId, unitSystemOf, type ModelState,
@@ -72,7 +72,7 @@ export function ReviewSurface(props: Props) {
 
 const pageSize = 75
 
-function Comparison({ pull, comment, before, after, selection, select, mode, setMode, expanded, setExpanded }: Props & Pair & {
+function Comparison({ pull, comment, before, after, initial, selection, select, mode, setMode, expanded, setExpanded }: Props & Pair & {
   expanded: boolean; setExpanded: (value: boolean) => void
   selection?: PullAnchor; select: (anchor: PullAnchor) => void
   mode: SheetDiffMode; setMode: (mode: SheetDiffMode) => void
@@ -99,18 +99,36 @@ function Comparison({ pull, comment, before, after, selection, select, mode, set
     : null
   const [records, setRecords] = useState(!sheets.length || (!!selection && !target?.sheetId))
   const [query, setQuery] = useState('')
-  const [page, setPage] = useState(0)
-  const search = query.toLowerCase().trim()
-  const filtered = useMemo(() => sheets.filter(s => [s.number, s.name].join(' ').toLowerCase().includes(search)), [sheets, search])
-  const changes = useMemo(() => rows.filter(r => [r.label, r.kind, r.status, r.id].join(' ').toLowerCase().includes(search)), [rows, search])
   const sheet = selection ? sheets.find(s => s.sheetId === target?.sheetId) : sheets[0]
+  const index = sheet ? sheets.indexOf(sheet) : -1
+  const [page, setPage] = useState(() => records ? 0 : Math.max(0, Math.floor(index / pageSize)))
+  const search = query.toLowerCase().trim()
+  const filtered = useMemo(() => !search || records ? sheets :
+    sheets.filter(s => [s.number, s.name].join(' ').toLowerCase().includes(search)), [sheets, search, records])
+  const changes = useMemo(() => !search || !records ? rows :
+    rows.filter(r => [r.label, r.kind, r.status, r.id].join(' ').toLowerCase().includes(search)), [rows, search, records])
+  // A conversation link can arrive after the verified pair was mounted. Follow
+  // it once, retaining a matching filter and leaving manual page changes alone.
+  const followed = useRef<PullAnchor | undefined>(undefined)
+  useEffect(() => {
+    if (!initial || selection !== initial || followed.current === initial || !sheet) return
+    followed.current = initial
+    const position = records ? -1 : filtered.indexOf(sheet)
+    setRecords(false)
+    if (position < 0) setQuery('')
+    setPage(Math.floor((position < 0 ? index : position) / pageSize))
+  }, [initial, selection, sheet, records, filtered, index])
+  const total = records ? changes.length : filtered.length
   const active = useMemo(() => sheet && (findImpactedSheets(before, after, diff, { sheetId: sheet.sheetId })[0] ?? sheet),
     [before, after, diff, sheet])
   const focus = target?.ids?.[0]
   const row = focus && rows.find(r => r.id === focus)
   const revision = pull.branchHead
-  const openSheet = (s: typeof sheets[number]) => select({ kind: 'sheet', id: s.sheetId, revision, label: s.number })
-  const index = sheet ? sheets.indexOf(sheet) : -1
+  const openSheet = (s: typeof sheets[number]) => {
+    select({ kind: 'sheet', id: s.sheetId, revision, label: s.number })
+    const position = filtered.indexOf(s)
+    if (!records && position >= 0) setPage(Math.floor(position / pageSize))
+  }
   const previousSheet = sheets[index - 1], nextSheet = sheets[index + 1]
   const anchor: PullAnchor | undefined = sheet ? { kind: 'sheet', id: sheet.sheetId, revision, label: sheet.number } :
     row ? { kind: 'element', id: row.id, label: row.label, revision } : undefined
@@ -120,7 +138,13 @@ function Comparison({ pull, comment, before, after, selection, select, mode, set
         onClick={() => { select({ kind: 'revision', id: String(revision), revision }); setRecords(true); setQuery(''); setPage(0) }}>
         <Box />Compare in 3D
       </Button>
-      <span className="mr-auto text-muted-foreground tabular-nums">+{diff.counts.added} added · {diff.counts.modified} modified · −{diff.counts.removed} removed</span>
+      <div className="mr-auto text-muted-foreground tabular-nums">
+        <p>+{diff.counts.added} added · {diff.counts.modified} modified · −{diff.counts.removed} removed</p>
+        {pull.elementIds.length !== rows.length && <p>
+          The pull request lists {pull.elementIds.length} {pull.elementIds.length === 1 ? 'record' : 'records'}.
+          {' '}The two saved revisions differ on {rows.length} {rows.length === 1 ? 'record' : 'records'}.
+        </p>}
+      </div>
       {sheet && <div className="flex items-center gap-1">
         <Button aria-label="Previous sheet" size="icon-xs" variant="ghost" disabled={!index} onClick={() => { if (previousSheet) openSheet(previousSheet) }}><ChevronLeft /></Button>
         <span className="tabular-nums">{index + 1} of {sheets.length}</span>
@@ -146,14 +170,14 @@ function Comparison({ pull, comment, before, after, selection, select, mode, set
               placeholder={records ? 'Name, type or status' : 'Sheet number or title'}
               className="h-8 pl-8 text-xs" onChange={e => { setQuery(e.target.value); setPage(0) }} />
           </div>
-          {records && changes.length > pageSize && <NativeSelect aria-label="Changed record range" className="h-8 text-xs"
+          {total > pageSize && <NativeSelect aria-label={records ? 'Changed record range' : 'Sheet range'} className="h-8 text-xs"
             value={page} onChange={e => setPage(Number(e.target.value))}>
-            {Array.from({ length: Math.ceil(changes.length / pageSize) }, (_, i) =>
-              <option key={i} value={i}>{i * pageSize + 1}–{Math.min((i + 1) * pageSize, changes.length)} of {changes.length}</option>)}
+            {Array.from({ length: Math.ceil(total / pageSize) }, (_, i) =>
+              <option key={i} value={i}>{i * pageSize + 1}–{Math.min((i + 1) * pageSize, total)} of {total}</option>)}
           </NativeSelect>}
         </div>
         <div key={JSON.stringify([records, page, query])} className="min-h-0 flex-1 space-y-1 overflow-auto p-1.5">
-          {!records && filtered.map(s => <Button key={s.sheetId} variant={sheet === s ? 'secondary' : 'ghost'}
+          {!records && filtered.slice(page * pageSize, (page + 1) * pageSize).map(s => <Button key={s.sheetId} variant={sheet === s ? 'secondary' : 'ghost'}
             data-testid={'impacted-sheet-' + s.number} aria-pressed={sheet === s} onClick={() => openSheet(s)}
             className="h-auto w-full justify-start gap-2 px-2 py-2 text-left">
             <FileText className="size-4 shrink-0" />
@@ -168,7 +192,7 @@ function Comparison({ pull, comment, before, after, selection, select, mode, set
               <span className="w-full truncate text-left">{r.label}</span>
               <span className="font-normal text-muted-foreground">{r.kind} · {r.status}</span>
             </Button>)}
-          {!(records ? changes : filtered).length && <p className="p-3 text-xs text-muted-foreground">No matching {records ? 'records' : 'sheets'}.</p>}
+          {!total && <p className="p-3 text-xs text-muted-foreground">No matching {records ? 'records' : 'sheets'}.</p>}
         </div>
       </nav>
       <div className="relative min-h-[28rem] min-w-0 overflow-hidden @2xl:min-h-0">

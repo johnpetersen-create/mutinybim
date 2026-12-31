@@ -10,6 +10,7 @@ import type { BimElement, ElementId, ModelState } from "../types";
 import { catalogEntryRow, type CatalogEntryTypeRow, type CatalogEntryUse } from "./entry-point";
 import { connectionFieldProblems, withConnectionFieldDefaults } from "./connection-field-point";
 import { catalogElementId, catalogEntryName, catalogKey } from "./model";
+import { LINT_SETTINGS_FIRM_ID, LINT_SETTINGS_PROJECT_ID, lintSettingsFloorProblem, storedCheckRuleOverrides } from "./lint-settings";
 import { connectionTypeSaveSchema, connectionTypeSchema, type CatalogEntry, type ServiceCatalogElement } from "./types";
 
 /**
@@ -134,6 +135,11 @@ function saveEntry(model: ModelState, command: { readonly entry: CatalogEntry; r
     refuse("already_exists", `${id} holds ${catalogEntryName(current.entry)}`, [id]);
   }
   if (current?.kind === "service_catalog") checkEdit(current);
+  if (entry.type === "lint_settings" && entry.name === "Project") {
+    reader.find(LINT_SETTINGS_FIRM_ID);
+    const floorProblem = lintSettingsFloorProblem(storedCheckRuleOverrides(model.elements, "Firm"), entry.rules);
+    if (floorProblem) refuse("invalid_value", floorProblem, [LINT_SETTINGS_PROJECT_ID, LINT_SETTINGS_FIRM_ID]);
+  }
   working[id] = record(id, entry, row, current);
   const fingerprint = canonicalJson(entry);
   const intents = (): IntentPredicate[] => [{ kind: "field_equals", elementId: id, field: "catalog", value: fingerprint }];

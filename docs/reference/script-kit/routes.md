@@ -24,13 +24,13 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`routes.supportedRun`](#routessupportedrun): Read the declared segment id on a support part, or null.
 - [`routes.anchorPoints`](#routesanchorpoints): List where to drill for each hanger, trapeze or rack that carries a run, plus per-run support spacing.
 - [`routes.placeAnchorPoints`](#routesplaceanchorpoints): Put a support's anchor points on a sheet, live: a field block listing its holes (the {anchor_points} field with the support as subject) at a top-left corner in paper mm, and, with view, that floor or ceiling plan ringing and numbering them A1, A2, ... (the anchorPoints view setting).
-- [`routes.proposeSpools`](#routesproposespools): Divide pipe segments into prefab spools for a person to review: walks each connected run from an end through elbows and reducers, starts a new spool at a branch (splitAtBranches, default true) or before the segments' centreline length would pass maxLength.
-- [`routes.makeSpools`](#routesmakespools): Store spool numbers on their pipe segments (the fab.spool value); fittings go with their host segment, or the segment at their first port.
+- [`routes.proposeSpools`](#routesproposespools): Divide pipe or closed duct segments (rectangular, round or oval) into prefab spools for review: walks each connected run from an end through elbows and transitions/reducers (never mixing pipe and duct in one spool), starts a new spool at a branch (splitAtBranches, default true) or before the segments' centreline length would pass maxLength (e.g. units.ft(32) for pipe or units.ft(5) / units.m(1.5) for sheet-metal duct joints).
+- [`routes.makeSpools`](#routesmakespools): Store spool numbers on their pipe or duct segments (the fab.spool value); fittings go with their host segment, or the segment at their first port.
 - [`routes.split`](#routessplit): Split a straight duct or pipe segment into two joined pieces at distance `at` from its start (the `split_run` command).
-- [`routes.setSpoolTakeouts`](#routessetspooltakeouts): Store (or clear with null) a fabricator fitting take-out table on a system (`fab.spool_takeouts`).
+- [`routes.setSpoolTakeouts`](#routessetspooltakeouts): Store (or clear with null) a fabricator fitting take-out table on a pipe or duct system (`fab.spool_takeouts`).
 - [`routes.clearSpools`](#routesclearspools): Take spool numbers off every segment that carries them.
-- [`routes.spoolNumbers`](#routesspoolnumbers): The spool numbers in the model in natural order (SP-2 before SP-10); with system, only spools with a segment on that system.
-- [`routes.spoolTakeoff`](#routesspooltakeoff): One spool's take-off, read from the model now: the cut list (one piece per straight run of pipe with pieceMark P1.., mm, largest size first; a hosted tee or valve cuts its host in two and takes its own length out), the fittings (mark F1..), the joints (shop inside the spool, field where it meets other pipe, open at free ends, each counted once) and problems. cutRule "takeout" (default) is centre to centre less each fitting's model take-out (overridable via takeoutTable); "centre" is centre to centre; "fabricator" uses only takeoutTable (or the table stored on the system via routes.setSpoolTakeouts) and reports any missing entry as missing_takeout, never inventing numbers.
+- [`routes.spoolNumbers`](#routesspoolnumbers): The pipe and duct spool numbers in the model in natural order (SP-2 before SP-10, DS-2 before DS-10); with system, only spools with a segment on that system.
+- [`routes.spoolTakeoff`](#routesspooltakeoff): One pipe or duct spool's take-off, read from the model now: the cut list (one piece per straight run with pieceMark P1.., mm, largest cross-section first, preserving pipe nominalMm, rectangular/oval widthMm x heightMm and round diameterMm; on pipe a hosted tee or valve cuts its host in two and takes its own length out; on duct hosted taps/tees stay mounted on the continuous trunk), the fittings (mark F1..), the joints (shop welds/seams/flanges inside the spool, field joints where it meets another spool or equipment/damper, open at free ends, each counted once) and problems (including mixed_domain if pipe and duct were mixed). cutRule "takeout" (default) is centre to centre less each fitting's model take-out (overridable via takeoutTable); "centre" is centre to centre; "fabricator" uses only takeoutTable (or the table stored on the system via routes.setSpoolTakeouts) and reports any missing entry as missing_takeout, never inventing numbers.
 - [`routes.serviceRuns`](#routesserviceruns): Read the run segment IDs assigned to a service link, including edits in this script.
 - [`routes.measureEnds`](#routesmeasureends): Measure between two chosen run ends, as the editor's 3D run-end measurement does: the straight 3D distance, its length in plan and the height between them, each end at its own level's height.
 - [`routes.reviewSelection`](#routesreviewselection): Review native route connections.
@@ -880,13 +880,13 @@ export default defineScript({
 
 ## routes.proposeSpools
 
-Divide pipe segments into prefab spools for a person to review: walks each connected run from an end through elbows and reducers, starts a new spool at a branch (splitAtBranches, default true) or before the segments' centreline length would pass maxLength. With splitLongSegments: true, over-long segments get legal field-joint split points in proposal.splits (clearing end fittings, hosted branches and minimum straight lengths) and are grouped into post-split spools; otherwise over-long segments stay whole with a longer_than_max problem. Numbers count up from startNumber (default SP-101), passing over numbers other segments already carry. Writes nothing; store the result with routes.makeSpools(ctx, proposal.spools, { splits: proposal.splits }).
+Divide pipe or closed duct segments (rectangular, round or oval) into prefab spools for review: walks each connected run from an end through elbows and transitions/reducers (never mixing pipe and duct in one spool), starts a new spool at a branch (splitAtBranches, default true) or before the segments' centreline length would pass maxLength (e.g. units.ft(32) for pipe or units.ft(5) / units.m(1.5) for sheet-metal duct joints). With splitLongSegments: true, over-long segments get legal field-joint split points in proposal.splits (clearing end fittings, hosted branches/takeoffs and minimum straight lengths) and are grouped into post-split spools; otherwise over-long segments stay whole with a longer_than_max problem. Numbers count up from startNumber (default SP-101; pass e.g. DS-101 for duct spools), passing over numbers other segments already carry. Writes nothing; store the result with routes.makeSpools(ctx, proposal.spools, { splits: proposal.splits }).
 
 ```ts
 proposeSpools(ctx: ScriptContext, segmentIds: readonly string[], options?: ProposeSpoolsOptions): SpoolProposal
 ```
 
-Topics: spool, spools, prefab, prefabrication, shop drawing, spool sheet, cut length, cut list, pipe fabrication, take-out, field joint, shop weld, split segment, over-long pipe, maxLength
+Topics: spool, spools, duct spool, duct spools, pipe spool, prefab, prefabrication, shop drawing, spool sheet, cut length, cut list, pipe fabrication, duct fabrication, sheet metal spool, rectangular duct, round duct, take-out, field joint, shop weld, shop seam, split segment, over-long pipe, over-long duct, maxLength
 
 <details><summary>Example script</summary>
 
@@ -976,13 +976,13 @@ export default defineScript({
 
 ## routes.makeSpools
 
-Store spool numbers on their pipe segments (the fab.spool value); fittings go with their host segment, or the segment at their first port. Pass { splits: proposal.splits } to apply planned field-joint splits from routes.proposeSpools(..., { splitLongSegments: true }) before tagging the resulting segments. Refuses, writing nothing, when a segment is already in another spool (clear it first) or a number is already on segments not listed. Every other value is kept. Returns the numbers stored.
+Store spool numbers on their pipe or duct segments (the fab.spool value); fittings go with their host segment, or the segment at their first port. Pass { splits: proposal.splits } to apply planned field-joint splits from routes.proposeSpools(..., { splitLongSegments: true }) before tagging the resulting segments. Refuses, writing nothing, when a spool mixes pipe and duct segments (mixed_domain), a segment is already in another spool (clear it first), or a number is already on segments not listed. Every other value is kept. Returns the numbers stored.
 
 ```ts
 makeSpools(ctx: ScriptContext, spools: readonly { number: string; segmentIds: readonly string[] }[], options?: MakeSpoolsOptions): readonly string[]
 ```
 
-Topics: spool, spools, prefab, prefabrication, shop drawing, spool sheet, cut length, cut list, pipe fabrication, take-out, field joint, shop weld, split segment
+Topics: spool, spools, duct spool, duct spools, pipe spool, prefab, prefabrication, shop drawing, spool sheet, cut length, cut list, pipe fabrication, duct fabrication, sheet metal spool, take-out, field joint, shop weld, shop seam, split segment
 
 <details><summary>Example script</summary>
 
@@ -1078,7 +1078,7 @@ Split a straight duct or pipe segment into two joined pieces at distance `at` fr
 split(ctx: ScriptContext, segmentId: string, at: Measure, options?: SplitRunOptions): { headId: string; tailId: string }
 ```
 
-Topics: split, split run, split pipe, field joint, spool, cut segment, routing
+Topics: split, split run, split pipe, split duct, field joint, spool, duct spool, cut segment, routing
 
 <details><summary>Example script</summary>
 
@@ -1168,13 +1168,13 @@ export default defineScript({
 
 ## routes.setSpoolTakeouts
 
-Store (or clear with null) a fabricator fitting take-out table on a system (`fab.spool_takeouts`). Live `{spool_sheet.SP_101.fabricator}` blocks, `{spool_schedule.fabricator}` and `routes.spoolTakeoff(..., { cutRule: "fabricator" })` read this table; any fitting missing from the table is reported as `missing_takeout`, never invented.
+Store (or clear with null) a fabricator fitting take-out table on a pipe or duct system (`fab.spool_takeouts`). Entries match by family or fittingType and optional pipe nominal/branchNominal or duct width/height/diameter. Live `{spool_sheet.SP_101.fabricator}` blocks, `{spool_schedule.fabricator}` and `routes.spoolTakeoff(..., { cutRule: "fabricator" })` read this table; any fitting missing from the table is reported as `missing_takeout`, never invented.
 
 ```ts
 setSpoolTakeouts(ctx: ScriptContext, systemId: string, table: SpoolTakeoutTableInput | null): { systemId: string }
 ```
 
-Topics: spool, spools, take-out, takeout table, fabricator, cut rule, cut length, pipe fabrication, weld gap
+Topics: spool, spools, duct spool, pipe spool, take-out, takeout table, fabricator, cut rule, cut length, pipe fabrication, duct fabrication, weld gap
 
 <details><summary>Example script</summary>
 
@@ -1270,7 +1270,7 @@ Take spool numbers off every segment that carries them. A number no segment carr
 clearSpools(ctx: ScriptContext, numbers: readonly string[]): readonly string[]
 ```
 
-Topics: spool, spools, prefab, clear spool, renumber spool
+Topics: spool, spools, duct spool, prefab, clear spool, renumber spool
 
 <details><summary>Example script</summary>
 
@@ -1360,13 +1360,13 @@ export default defineScript({
 
 ## routes.spoolNumbers
 
-The spool numbers in the model in natural order (SP-2 before SP-10); with system, only spools with a segment on that system.
+The pipe and duct spool numbers in the model in natural order (SP-2 before SP-10, DS-2 before DS-10); with system, only spools with a segment on that system.
 
 ```ts
 spoolNumbers(ctx: ScriptContext, options?: { system?: string }): readonly string[]
 ```
 
-Topics: spool, spools, prefab, spool list
+Topics: spool, spools, duct spool, prefab, spool list
 
 <details><summary>Example script</summary>
 
@@ -1456,13 +1456,13 @@ export default defineScript({
 
 ## routes.spoolTakeoff
 
-One spool's take-off, read from the model now: the cut list (one piece per straight run of pipe with pieceMark P1.., mm, largest size first; a hosted tee or valve cuts its host in two and takes its own length out), the fittings (mark F1..), the joints (shop inside the spool, field where it meets other pipe, open at free ends, each counted once) and problems. cutRule "takeout" (default) is centre to centre less each fitting's model take-out (overridable via takeoutTable); "centre" is centre to centre; "fabricator" uses only takeoutTable (or the table stored on the system via routes.setSpoolTakeouts) and reports any missing entry as missing_takeout, never inventing numbers.
+One pipe or duct spool's take-off, read from the model now: the cut list (one piece per straight run with pieceMark P1.., mm, largest cross-section first, preserving pipe nominalMm, rectangular/oval widthMm x heightMm and round diameterMm; on pipe a hosted tee or valve cuts its host in two and takes its own length out; on duct hosted taps/tees stay mounted on the continuous trunk), the fittings (mark F1..), the joints (shop welds/seams/flanges inside the spool, field joints where it meets another spool or equipment/damper, open at free ends, each counted once) and problems (including mixed_domain if pipe and duct were mixed). cutRule "takeout" (default) is centre to centre less each fitting's model take-out (overridable via takeoutTable); "centre" is centre to centre; "fabricator" uses only takeoutTable (or the table stored on the system via routes.setSpoolTakeouts) and reports any missing entry as missing_takeout, never inventing numbers.
 
 ```ts
 spoolTakeoff(ctx: ScriptContext, number: string, options?: SpoolTakeoffOptions): SpoolTakeoff
 ```
 
-Topics: spool, spools, prefab, prefabrication, shop drawing, spool sheet, cut length, cut list, pipe fabrication, take-out, takeout table, fabricator, cut rule, weld gap, piece mark, field joint, shop weld
+Topics: spool, spools, duct spool, duct spools, pipe spool, prefab, prefabrication, shop drawing, spool sheet, cut length, cut list, pipe fabrication, duct fabrication, sheet metal spool, rectangular duct, round duct, take-out, takeout table, fabricator, cut rule, weld gap, piece mark, field joint, shop weld, shop seam
 
 <details><summary>Example script</summary>
 

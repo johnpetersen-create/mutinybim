@@ -44,10 +44,55 @@ function index(outlines: WalkMapFloor['rooms'], rooms: boolean) {
   }
 }
 
+const NEARBY_MM = 22000
+
+// On a compact site, separate buildings only across a gap wider than a
+// nearby view. Keep adjoining floor panels and small slab seams together.
+function siteBands(floors: WalkMapFloor['floors']) {
+  const boxes = floors.filter(points => points.length >= 3).map(points => ({ points, bounds: boxOf(points) }))
+
+  // A distant wing can span the gap between two nearer buildings. After a
+  // split, look for gaps again using only the slabs on that side. Each split
+  // removes more than 22 m from one span of a site at most 150 m across.
+  function split(group: typeof boxes): (typeof boxes)[] {
+    if (group.length < 2) return [group]
+    for (const [min, max] of [['minX', 'maxX'], ['minY', 'maxY']] as const) {
+      let high = -Infinity
+      let band: typeof boxes = []
+      const bands = [band]
+      for (const box of group.sort((a, b) => a.bounds[min] - b.bounds[min])) {
+        if (band.length && box.bounds[min] - high > NEARBY_MM) {
+          band = []
+          bands.push(band)
+        }
+        band.push(box)
+        high = Math.max(high, box.bounds[max])
+      }
+      if (bands.length > 1) return bands.flatMap(split)
+    }
+    return [group]
+  }
+
+  const groups = split(boxes)
+  if (groups.length < 2) return undefined
+  const byFloor = new Map<typeof floors[number], Bounds>()
+  for (const group of groups) {
+    const bounds = boxOf(group.flatMap(({ bounds: b }) => [{ x: b.minX, y: b.minY }, { x: b.maxX, y: b.maxY }]))
+    for (const box of group) byFloor.set(box.points, bounds)
+  }
+  return byFloor
+}
+
 export function mapIndex(plan: WalkMapFloor | null) {
   const room = index(plan?.rooms ?? [], true)
-  const slab = index(plan && span(plan.bounds) > 150000 ? plan.floors : [], false)
-  return (at: Vec2) => ({ room: room(at)?.points, building: slab(at)?.bounds ?? plan?.bounds })
+  const large = plan && span(plan.bounds) > 150000
+  const band = !large && plan && plan.floors.length > 1 ? siteBands(plan.floors) : undefined
+  const slab = index(plan && (large || band) ? plan.floors : [], false)
+  return (at: Vec2) => {
+    const here = slab(at)
+    const building = here && band ? band.get(here.points) : here?.bounds
+    return { room: room(at)?.points, building: building ?? plan?.bounds }
+  }
 }
 
 export type MapZoom = 'nearby' | 'building' | 'floor' | number
@@ -68,7 +113,7 @@ function overview(bounds: Bounds | undefined, at: Vec2) {
 export function mapWindow(at: Vec2, building: Bounds | undefined, bounds: Bounds | undefined, zoom: MapZoom) {
   const local = overview(building, at)
   const all = overview(bounds, at)
-  const nearby = Math.min(22000, Math.max(CLOSEST_MM, local.diameter / STEP))
+  const nearby = Math.min(NEARBY_MM, Math.max(CLOSEST_MM, local.diameter / STEP))
   const fit = zoom === 'building' ? local : zoom === 'floor' ? all : null
   // A numeric zoom can carry over from a larger floor. At the limit the
   // diagonal only fits when centered on the floor, even near a corner.

@@ -65,7 +65,7 @@ export function gravityTransferReportSections(read: GravityTransferRead, units: 
     ...(read.result.walls.some((w) => w.packs.length) ? [{ title: "Stud packs under concentrated loads", headers: ["Wall", "Pack", "From", ...heads], rows: read.result.walls.flatMap((w) => w.packs.map((k) => [w.label, k.label, k.from.join(", "), ...row(k.load)])) }] : []),
     { title: "Posts", headers: ["Post", ...heads], rows: read.result.posts.filter((p) => forceSum(p.load) > 0).map((p) => [p.label, ...row(p.load)]) },
     { title: "Foundation reactions", headers: ["Foundation", "From", ...heads], rows: read.result.foundations.map((x) => [x.label, x.from.slice(0, 4).join(", ") + (x.from.length > 4 ? ` +${x.from.length - 4}` : ""), ...row(x.load)]) },
-    ...(read.result.handoffs.length ? [{ title: "Left to another analysis (steel, concrete)", headers: ["Member", "From", ...heads], rows: read.result.handoffs.map((x) => [x.label, x.from.join(", "), ...row(x.load)]) }] : []),
+    ...(read.result.handoffs.length ? [{ title: "Left to another analysis (beams and columns)", headers: ["Member", "From", ...heads], rows: read.result.handoffs.map((x) => [x.label, x.from.join(", "), ...row(x.load)]) }] : []),
     ...(read.result.missing.length ? [{ title: "Reaching NO support", headers: ["From", "Why", ...heads], rows: read.result.missing.slice(0, ROWS).map((m) => [m.from, printableCalcText(m.why), ...row(m.load)]) }] : []),
     {
       title: "Equilibrium (applied = foundations + other analyses + no support)",

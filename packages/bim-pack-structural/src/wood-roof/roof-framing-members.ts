@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { lengthText, pointInPolygon, type UnitSystem, type Vec2 } from "@permitzip/bim-kernel";
+import { convexStripSpan, lengthText, pointInPolygon, type UnitSystem, type Vec2 } from "@permitzip/bim-kernel";
 import { postSeats } from "../wood-framing/post-seats";
 import type { FindingSeverity, FramingFinding } from "../wood-framing/wall-framing-members";
 import type { FloorStock } from "../wood-floor/floor-framing-members";
@@ -273,26 +273,6 @@ export function isConvex(poly: readonly Vec2[]): boolean {
   return sign !== 0;
 }
 
-/** The stretch of the line a + s·dir (s from 0 to L) inside a convex polygon, or null. */
-function segmentIn(poly: readonly Vec2[], a: Vec2, dir: Vec2, L: number): readonly [number, number] | null {
-  const ccw = area(poly) > 0;
-  let s0 = 0;
-  let s1 = L;
-  for (let i = 0; i < poly.length; i++) {
-    const p = poly[i] as Vec2; const q = poly[(i + 1) % poly.length] as Vec2;
-    const e = sub(q, p);
-    // Inside is to the left of a counter-clockwise edge.
-    const n = ccw ? { x: -e.y, y: e.x } : { x: e.y, y: -e.x };
-    const f0 = dot(n, sub(a, p));
-    const df = dot(n, dir);
-    if (Math.abs(df) < 1e-12) { if (f0 < 0) return null; continue; }
-    const s = -f0 / df;
-    if (df > 0) s0 = Math.max(s0, s); else s1 = Math.min(s1, s);
-    if (s0 > s1) return null;
-  }
-  return s1 - s0 > 1e-6 ? [s0, s1] : null;
-}
-
 interface Chord { readonly u0: number; readonly u1: number; readonly e0: number; readonly e1: number }
 
 /** Where the line {p · c = t} crosses a polygon: each stretch's u = p · d range, low to high, with the edges it enters and leaves by. */
@@ -521,18 +501,27 @@ export function frameRoof(input: RoofFramingInput): RoofFramingResult {
     };
   };
 
+  // The drawn centerline is rounded to 0.1 mm by pt(). Its projected displacement
+  // across the strip is at most 0.05 mm in each plan coordinate.
+  const drawnWidth = (width: number) => Math.max(0, width - 0.1 * Math.SQRT2);
+
   /** The walls a sloped member bears on, low to high, and why the others it crosses carry nothing. */
   const why = new Map<string, Set<string>>();
-  const bearingsOf = (a: Vec2, b: Vec2, top: RoofPlane, drop: number, key: string, facetId?: string): Bearing[] => {
+  const bearingsOf = (a: Vec2, b: Vec2, top: RoofPlane, drop: number, key: string, facetId?: string, width = w): Bearing[] => {
     const L = len(sub(b, a));
     if (L <= 0) return [];
     const dir = unit(sub(b, a));
     const slope = dot(top.rise, dir);
     const out: Bearing[] = [];
     for (const s of input.supports) {
-      const span = segmentIn(s.footprint, a, dir, L);
+      const span = convexStripSpan(s.footprint, a, dir, L, drawnWidth(width));
       if (!span) continue;
-      const [s0, s1] = span;
+      // A wood notch needs continuous support across its width. Uncut steel
+      // still needs that full footprint, but its axis meets the low face of
+      // a skew wall before it reaches the inset edge of the full-width strip.
+      const contact = steel ? convexStripSpan(s.footprint, a, dir, L) : span;
+      if (!contact) continue;
+      const [s0, s1] = contact;
       const zb = (x: number) => planeZ(top, add(a, mul(dir, x))) - drop;
       const zw = s.topAt(add(a, mul(dir, (s0 + s1) / 2)));
       const note = (text: string) => { const set = why.get(s.id) ?? new Set<string>(); set.add(text); why.set(s.id, set); };
@@ -555,7 +544,7 @@ export function frameRoof(input: RoofFramingInput): RoofFramingResult {
       // Two break beams meet at a corner with the hip over the joint: for a hip each runs half its width past it.
       const past = facetId ? null : mul(unit(sub(pu.b, pu.a)), (pu.pu.stock.widthMm * pu.pu.stock.plies) / 2);
       const [c0, c1, c2, c3] = pu.footprint as [Vec2, Vec2, Vec2, Vec2];
-      const span = segmentIn(past ? [sub(c0, past), add(c1, past), add(c2, past), sub(c3, past)] : pu.footprint, a, dir, L);
+      const span = convexStripSpan(past ? [sub(c0, past), add(c1, past), add(c2, past), sub(c3, past)] : pu.footprint, a, dir, L);
       if (span && !facetId) {
         // A hip at a corner of two breaks sits on either beam.
         const gap = planeZ(top, add(a, mul(dir, span[0]))) - drop - pu.z;
@@ -574,7 +563,7 @@ export function frameRoof(input: RoofFramingInput): RoofFramingResult {
   const missing: string[] = [];
   /** Bearings for a sloped member: the low seat, the upper end (hung, or a seat), span and overhang. */
   const supported = (m: RoofMember, upper: { kind: "hung"; on: string; atS: number } | { kind: "seat" }, lower: { kind: "hung"; on: string; atS: number; seat?: number } | { kind: "seat" } = { kind: "seat" }): RoofMember => {
-    const bs = bearingsOf(m.a, m.b, m.top, m.dropMm, m.key, m.facetId);
+    const bs = bearingsOf(m.a, m.b, m.top, m.dropMm, m.key, m.facetId, m.widthMm);
     const low = lower.kind === "hung" ? null : bs[0];
     const last = upper.kind === "hung" || bs.length <= (lower.kind === "hung" ? 0 : 1) ? undefined : bs[bs.length - 1];
     // The two walls of a corner under a hip's foot are one place to bear, not two ends.
@@ -787,7 +776,7 @@ export function frameRoof(input: RoofFramingInput): RoofFramingResult {
     const width = stock.widthMm * stock.plies;
     const one = { ...stock, plies: 1 };
     if (ridge.kind === "board") {
-      findings.push(finding("ridge-board-thrust", "warning", `The rafters meet ridge board ${id}: a ridge board carries nothing, so they push out at the walls. ${input.rafterTies ? "The rafter ties framed here must hold that push: structural.designRafterTies gives their force." : "They need rafter ties or ceiling joists at the plates, which are not framed or checked here."}${input.collarTies && !input.rafterTies ? " Collar ties don't hold it: they are too near the ridge." : ""}`));
+      findings.push(finding("ridge-board-thrust", "warning", `The rafters meet ridge board ${id}: a ridge board carries nothing, so they push out at their supports. ${input.rafterTies ? "The rafter ties framed here must hold that push: structural.designRafterTies gives their force." : "They need rafter ties or ceiling joists at the plates, which are not framed or checked here."}${input.collarTies && !input.rafterTies ? " Collar ties don't hold it: they are too near the ridge." : ""}`));
       members.push(memberOf({ key: id, role: "ridge_board", stock: one, a: pt(r.a), b: pt(r.b), top, widthMm: width, ...(stock.plies > 1 ? { extra: { assembly: stock.label } } : {}) }));
       return;
     }
@@ -857,7 +846,7 @@ export function frameRoof(input: RoofFramingInput): RoofFramingResult {
     const bottom = top.z - stock.depthMm;
     const sups: { id: string; s0: number; s1: number }[] = [...x.meets];
     for (const s of input.supports) {
-      const span = segmentIn(s.footprint, r.a, dir, L);
+      const span = convexStripSpan(s.footprint, r.a, dir, L, drawnWidth(width));
       if (!span) continue;
       const zw = s.topAt(add(r.a, mul(dir, (span[0] + span[1]) / 2)));
       if (zw === null) continue;
@@ -902,7 +891,7 @@ export function frameRoof(input: RoofFramingInput): RoofFramingResult {
     const first = sups[0];
     const last = sups[sups.length - 1];
     if (!first || !last || sups.length < 2) {
-      findings.push(finding(`${code}-unsupported`, "error", `${x.name} ${id} needs a listed wall or a post under each end: state its posts, or list the walls under its ends as supports.`, { incomplete: true }));
+      findings.push(finding(`${code}-unsupported`, "error", `${x.name} ${id} needs a listed wall or a post under each end unless it rests on a beam. State the posts or list the supporting walls or beams.`, { incomplete: true }));
     } else {
       const over = Math.max(first.s0, L - last.s1);
       if (over > BEARING_REACH) findings.push(finding(`${code}-overhang`, "warning", `${x.name} ${id} runs ${say(over)} past its end support: the overhang is not checked here.`));
@@ -934,7 +923,7 @@ export function frameRoof(input: RoofFramingInput): RoofFramingResult {
   if (input.ridge && ridges.length && input.ridge.stock.depthMm + 0.5 < cut) findings.push(finding("ridge-shallow", "warning", `The ridge (${input.ridge.stock.label}) is shallower than the ${say(cut)} plumb cut of the rafters framing into it: use a deeper ridge.`));
   if (input.hip && hips.length && input.hip.depthMm + 0.5 < cut) findings.push(finding("hip-shallow", "warning", `The hips (${input.hip.label}) are shallower than the ${say(cut)} plumb cut of the jacks framing into them: use deeper hips.`));
   if (missing.length) {
-    findings.push(finding("missing-support", "error", `No listed wall under ${missing.slice(0, 6).join(", ")}${missing.length > 6 ? `, ${missing.length - 6} more` : ""}: every rafter must bear on a wall at its low end (and its high end, on a shed roof). Cantilevers are not framed here.`, { incomplete: true }));
+    findings.push(finding("missing-support", "error", `No listed wall under ${missing.slice(0, 6).join(", ")}${missing.length > 6 ? `, ${missing.length - 6} more` : ""} and no listed beam provides a seat. Every rafter must bear on a wall or beam at its low end (and its high end, on a shed roof). Cantilevers are not framed here.`, { incomplete: true }));
   }
   for (const [id, texts] of why) {
     const used = members.some((m) => m.bearsOn?.includes(id));
@@ -989,7 +978,7 @@ export function frameRoof(input: RoofFramingInput): RoofFramingResult {
     const v = valleys.find((x) => x.id === id && x.host === null);
     if (!v) return false;
     const dir = unit(sub(v.b, v.a));
-    const walls = input.supports.flatMap((s) => { const span = segmentIn(s.footprint, v.a, dir, len(sub(v.b, v.a))); return span ? [span[0]] : []; });
+    const walls = input.supports.flatMap((s) => { const span = convexStripSpan(s.footprint, v.a, dir, len(sub(v.b, v.a))); return span ? [span[0]] : []; });
     return walls.length > 0 && dot(sub(p, v.a), dir) < Math.min(...walls);
   }
 

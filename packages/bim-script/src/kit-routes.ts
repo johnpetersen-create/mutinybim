@@ -778,9 +778,9 @@ export const routes = {
    * of materials by length (`schedule.billOfMaterials` with `runs`, `documents.runBillOfMaterialsSchedule`) reads it.
    */
   setSystemProduct,
-  /** Divide pipe segments into prefab spools for review (split at branches, before maxLength, or plan splits along over-long segments). Writes nothing. */
+  /** Divide pipe or duct segments into prefab spools for review (split at branches, before maxLength, or plan splits along over-long segments). Writes nothing. */
   proposeSpools,
-  /** Store spool numbers on their segments (applying planned splits first when given); refuses to move a segment out of another spool. */
+  /** Store spool numbers on their pipe or duct segments (applying planned splits first when given); refuses mixed pipe+duct or moving a segment out of another spool. */
   makeSpools,
   /** Split a straight duct or pipe segment into two joined pieces at a distance along it from its start. */
   split,

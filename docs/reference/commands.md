@@ -119,6 +119,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 | [`edit_load_point`](#edit_load_point) | kernel |
 | [`edit_local_rule`](#edit_local_rule) | kernel |
 | [`edit_question`](#edit_question) | kernel |
+| [`edit_room`](#edit_room) | kernel |
 | [`edit_schedule`](#edit_schedule) | kernel |
 | [`edit_service_link`](#edit_service_link) | kernel |
 | [`edit_space`](#edit_space) | kernel |
@@ -1257,6 +1258,12 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - answeredBy?: { elementId: string; field: string } | null
 - externalRefs?: { provider: string; ref: string }[]
 
+## edit_room
+
+- roomId: string
+- number?: string
+- name?: string
+
 ## edit_schedule
 
 - viewId: string
@@ -1318,7 +1325,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 
 ## edit_underlay
 
-- replacement?: { expectedDigest: string; format: "dwg"|"dxf"|"pdf"; provider: string; ref: string; name: string; sourceFileDigest: string; page?: number }
+- replacement?: { expectedDigest: string; format: "dwg"|"dxf"|"pdf"; provider: string; ref: string; name: string; sourceFileDigest: string; page?: number; drawingKey?: string; revision?: string; revisionDate?: string; supersedes?: string }
 - underlayId: string
 - opacityPct?: number
 - locked?: boolean
@@ -1331,6 +1338,10 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - colorMode?: "preserve"|"halftone"|"monochrome"
 - hiddenLayers?: string[]
 - vectors?: { layers: { name: string; color?: string; visible?: boolean }[]; segments: unknown[][]; segments3d?: unknown[][]; texts?: { x: number; y: number; z?: number; text: string; height: number; rotationDeg?: number; layerIndex: number }[]; bounds: { minX: number; minY: number; maxX: number; maxY: number; minZ?: number; maxZ?: number }; cadUnit?: "mm"|"cm"|"m"|"in"|"ft"; sourceVersion?: string; externalDrawingCount?: number; droppedSegments?: number; droppedTexts?: number }
+- drawingKey?: string | null
+- revision?: string | null
+- revisionDate?: string|null
+- supersedes?: string | null
 
 ## edit_zone
 
@@ -1592,7 +1603,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 
 - underlayId: string
 - levelId: string
-- source: { format: "pdf"|"image"|"dxf"|"dwg"; provider: string; ref: string; page?: number; name: string; sourceDigest?: string; sourceFileDigest?: string }
+- source: { format: "pdf"|"image"|"dxf"|"dwg"; provider: string; ref: string; page?: number; name: string; sourceDigest?: string; sourceFileDigest?: string; drawingKey?: string; revision?: string; revisionDate?: string; supersedes?: string }
 - opacityPct?: number
 - placement?: { kind: "level"; levelId: string; elevationOffsetMm?: number } | { kind: "reference_plane"; referencePlaneId: string; baseElevationMm?: number; offsetMm?: number; flipNormal?: boolean } | { kind: "view_plane"; viewId: string; offsetMm?: number } | { kind: "plane"; origin: { x: number; y: number; z: number }; uAxis: { x: number; y: number; z: number }; vAxis: { x: number; y: number; z: number } }
 - viewOnlyId?: string

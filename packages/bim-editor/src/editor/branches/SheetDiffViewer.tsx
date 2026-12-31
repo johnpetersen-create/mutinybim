@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   buildSheetDiffScenes,
   sceneToSvg,
@@ -8,6 +8,7 @@ import {
   type ImpactedSheet,
   type ModelState,
   type SheetImpactHighlight,
+  type SheetScene,
 } from '@permitzip/bim-kernel'
 import {
   ChevronsLeftRight,
@@ -50,12 +51,41 @@ export interface SheetDiffViewerProps {
   readonly onOpenSheet?: (sheetId: string) => void
 }
 
-function parseViewBox(svg: string): { readonly x: number; readonly y: number } {
-  const m = /viewBox="[^"]*?\s+([\d.]+)\s+([\d.]+)"/.exec(svg)
-  const x = m ? Number(m[1]) : 914
-  const y = m ? Number(m[2]) : 610
-  return { x: Number.isFinite(x) && x > 0 ? x : 914, y: Number.isFinite(y) && y > 0 ? y : 610 }
-}
+const fallbackPaper = { x: 914, y: 610 }
+
+// Only mounted layers need SVG. Keep the same markup across zoom, search and
+// review polls so React needn't replace the entire drawing on each update.
+export const SheetDiffGraphic = memo(function SheetDiffGraphic({ scene, label }: { scene: SheetScene; label: string }) {
+  const drawing = useMemo(() => {
+    try {
+      const svg = sceneToSvg(scene)
+      // Keep clickable schedule links and any external resources in the page.
+      // A large, self-contained drawing can remain vector artwork as one image.
+      const compact = svg.length >= 256 * 1024 && !/<a\s|@font-face|href="(?!data:|#)/.test(svg)
+      return { markup: { __html: svg }, compact }
+    } catch {
+      return null
+    }
+  }, [scene])
+  const image = useRef<HTMLImageElement>(null)
+  // Browsers can keep painting the old image while a replacement decodes.
+  // Give each new scene its own image, even on the same sheet or revision.
+  const [picture, setPicture] = useState({ scene, key: 0, failed: false })
+  if (picture.scene !== scene) setPicture({ scene, key: picture.key + 1, failed: false })
+  const compact = drawing?.compact && !picture.failed && typeof URL.createObjectURL === 'function'
+  useEffect(() => {
+    const node = image.current
+    if (!compact || !drawing || !node) return
+    const url = URL.createObjectURL(new Blob([drawing.markup.__html], { type: 'image/svg+xml' }))
+    node.src = url
+    return () => URL.revokeObjectURL(url)
+  }, [compact, drawing])
+  if (!drawing) return <p role="status">Could not draw {label}.</p>
+  return compact
+    ? <img key={picture.key} ref={image} alt={label} draggable={false} decoding="async" className="size-full"
+        onError={() => setPicture({ ...picture, failed: true })} />
+    : <div className="size-full [&>svg]:h-full [&>svg]:w-full" dangerouslySetInnerHTML={drawing.markup} />
+})
 
 function highlightColor(status: SheetImpactHighlight['status']): { stroke: string; fill: string } {
   if (status === 'added') return { stroke: '#15803d', fill: 'rgba(22, 163, 74, 0.08)' }
@@ -149,7 +179,9 @@ export function SheetDiffViewer({
   )
 
   const [halftoneContext, setHalftoneContext] = useState(true)
-  const [showCallouts, setShowCallouts] = useState(!review)
+  // Label placement tests every earlier label. Leave dense sets available on demand.
+  const [calloutChoice, setShowCallouts] = useState<boolean>()
+  const showCallouts = calloutChoice ?? (!review && sheet.highlights.length <= 100)
   const [swipePct, setSwipePct] = useState(50)
   const [draggingSwipe, setDraggingSwipe] = useState(false)
   const viewportRef = useRef<HTMLDivElement | null>(null)
@@ -195,34 +227,18 @@ export function SheetDiffViewer({
   }, [])
 
   // Compute native halftone-context + vivid crimson/emerald diff scenes via kernel bedrock.
-  const { overlaySvg, beforeHiSvg, afterHiSvg, rawBeforeSvg, rawAfterSvg, paper } = useMemo(() => {
+  const scenes = useMemo(() => {
     try {
-      const scenes = buildSheetDiffScenes(beforeModel, afterModel, sheet.sheetId)
-      const oSvg = scenes.overlayScene ? sceneToSvg(scenes.overlayScene) : null
-      const bHi = scenes.beforeHighlightScene ? sceneToSvg(scenes.beforeHighlightScene) : null
-      const aHi = scenes.afterHighlightScene ? sceneToSvg(scenes.afterHighlightScene) : null
-      const rB = scenes.rawBeforeScene ? sceneToSvg(scenes.rawBeforeScene) : null
-      const rA = scenes.rawAfterScene ? sceneToSvg(scenes.rawAfterScene) : null
-      const sample = oSvg ?? rA ?? rB ?? ''
-      return {
-        overlaySvg: oSvg,
-        beforeHiSvg: bHi,
-        afterHiSvg: aHi,
-        rawBeforeSvg: rB,
-        rawAfterSvg: rA,
-        paper: parseViewBox(sample),
-      }
+      return buildSheetDiffScenes(beforeModel, afterModel, sheet.sheetId)
     } catch {
-      return {
-        overlaySvg: null,
-        beforeHiSvg: null,
-        afterHiSvg: null,
-        rawBeforeSvg: null,
-        rawAfterSvg: null,
-        paper: { x: 914, y: 610 },
-      }
+      return null
     }
   }, [beforeModel, afterModel, sheet.sheetId])
+  const paper = scenes?.overlayScene?.paper ?? fallbackPaper
+  const before = halftoneContext ? scenes?.beforeHighlightScene ?? scenes?.rawBeforeScene : scenes?.rawBeforeScene
+  const after = halftoneContext ? scenes?.afterHighlightScene ?? scenes?.rawAfterScene : scenes?.rawAfterScene
+  const beforeGraphic = before && <SheetDiffGraphic scene={before} label={sheet.number + ' · ' + baseLabel} />
+  const afterGraphic = after && <SheetDiffGraphic scene={after} label={sheet.number + ' · ' + targetLabel} />
 
   const wording = useMemo(() => review ? changedWording(sheet, beforeModel, afterModel) : null,
     [review, sheet, beforeModel, afterModel])
@@ -343,9 +359,6 @@ export function SheetDiffViewer({
   useEffect(() => {
     if (focusRequest) zoomToHighlights(focusRequest.elementId)
   }, [focusRequest, zoomToHighlights])
-
-  const beforeDisplaySvg = halftoneContext ? (beforeHiSvg ?? rawBeforeSvg) : rawBeforeSvg
-  const afterDisplaySvg = halftoneContext ? (afterHiSvg ?? rawAfterSvg) : rawAfterSvg
 
   const visibleHighlights = useMemo(
     () =>
@@ -495,7 +508,7 @@ export function SheetDiffViewer({
             variant={showCallouts ? 'secondary' : 'outline'}
             className="h-6 px-2 text-xs"
             aria-pressed={showCallouts}
-            onClick={() => setShowCallouts((v) => !v)}
+            onClick={() => setShowCallouts(!showCallouts)}
             data-testid="sheet-diff-callouts"
           >
             <Eye className="mr-1 size-3" aria-hidden />
@@ -620,8 +633,8 @@ export function SheetDiffViewer({
                   <div className="pointer-events-none absolute left-2 top-2 z-10 rounded bg-danger-600/90 px-1.5 py-0.5 text-[10px] font-medium text-white shadow-xs">
                     {review ? 'Before' : <>Before · {baseLabel}</>}
                   </div>
-                  {beforeDisplaySvg ? (
-                    <div style={pair?.style} className="absolute inset-0 [&>svg]:h-full [&>svg]:w-full" dangerouslySetInnerHTML={{ __html: beforeDisplaySvg }} />
+                  {beforeGraphic ? (
+                    <div style={pair?.style} className="absolute inset-0">{beforeGraphic}</div>
                   ) : (
                     <div className="flex h-full items-center justify-center text-xs text-muted-foreground">Sheet did not exist in {baseLabel}</div>
                   )}
@@ -631,8 +644,8 @@ export function SheetDiffViewer({
                   <div className="pointer-events-none absolute left-2 top-2 z-10 rounded bg-success-700/90 px-1.5 py-0.5 text-[10px] font-medium text-white shadow-xs">
                     {review ? 'After' : <>After · {targetLabel}</>}
                   </div>
-                  {afterDisplaySvg ? (
-                    <div style={pair?.style} className="absolute inset-0 [&>svg]:h-full [&>svg]:w-full" dangerouslySetInnerHTML={{ __html: afterDisplaySvg }} />
+                  {afterGraphic ? (
+                    <div style={pair?.style} className="absolute inset-0">{afterGraphic}</div>
                   ) : (
                     <div className="flex h-full items-center justify-center text-xs text-muted-foreground">Sheet removed in {targetLabel}</div>
                   )}
@@ -643,23 +656,20 @@ export function SheetDiffViewer({
               <div className="relative h-full w-full overflow-hidden rounded-xs border border-border bg-white shadow-lg">
                 {mode === 'overlay' ? (
                   <>
-                    {overlaySvg ? (
-                      <div className="absolute inset-0 [&>svg]:h-full [&>svg]:w-full" dangerouslySetInnerHTML={{ __html: overlaySvg }} />
-                    ) : null}
+                    {scenes?.overlayScene && <SheetDiffGraphic scene={scenes.overlayScene} label={sheet.number + ' · Overlay'} />}
                     {calloutOverlay}
                   </>
                 ) : mode === 'swipe' ? (
                   <>
-                    {beforeDisplaySvg ? (
-                      <div className="absolute inset-0 [&>svg]:h-full [&>svg]:w-full" dangerouslySetInnerHTML={{ __html: beforeDisplaySvg }} />
+                    {beforeGraphic ? (
+                      <div className="absolute inset-0">{beforeGraphic}</div>
                     ) : null}
-                    {afterDisplaySvg ? (
+                    {afterGraphic ? (
                       <div
                         ref={afterClipRef}
-                        className="absolute inset-0 will-change-[clip-path] [&>svg]:h-full [&>svg]:w-full"
+                        className="absolute inset-0 will-change-[clip-path]"
                         style={{ clipPath: `inset(0 0 0 ${swipePct.toFixed(3)}%)` }}
-                        dangerouslySetInnerHTML={{ __html: afterDisplaySvg }}
-                      />
+                      >{afterGraphic}</div>
                     ) : null}
                     {calloutOverlay}
                     <div
@@ -731,8 +741,8 @@ export function SheetDiffViewer({
                   </>
                 ) : mode === 'before' ? (
                   <>
-                    {beforeDisplaySvg ? (
-                      <div className="absolute inset-0 [&>svg]:h-full [&>svg]:w-full" dangerouslySetInnerHTML={{ __html: beforeDisplaySvg }} />
+                    {beforeGraphic ? (
+                      <div className="absolute inset-0">{beforeGraphic}</div>
                     ) : (
                       <div className="flex h-full items-center justify-center text-xs text-muted-foreground">Sheet did not exist in {baseLabel}</div>
                     )}
@@ -740,8 +750,8 @@ export function SheetDiffViewer({
                   </>
                 ) : (
                   <>
-                    {afterDisplaySvg ? (
-                      <div className="absolute inset-0 [&>svg]:h-full [&>svg]:w-full" dangerouslySetInnerHTML={{ __html: afterDisplaySvg }} />
+                    {afterGraphic ? (
+                      <div className="absolute inset-0">{afterGraphic}</div>
                     ) : (
                       <div className="flex h-full items-center justify-center text-xs text-muted-foreground">Sheet removed in {targetLabel}</div>
                     )}
