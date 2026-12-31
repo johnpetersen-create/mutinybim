@@ -393,7 +393,11 @@ class RouteBuilder {
         const zAt = host.start.z + s * axis.z;
         // A sloped drain's branch is re-pitched from the trunk; within a foot of its height is close enough to start from.
         if (Math.abs(zAt - heightAt(this.cmd, which)) > (pitched ? MM_PER_FT : this.tol)) {
-          refuse("unsupported_geometry", `A branch leaves ${name} sideways at its height (${lengthText(zAt, unitSystemOf(this.model))}); route the branch at that height`, [host.id]);
+          const up = heightAt(this.cmd, which) > zAt;
+          const service = this.model.elements[host.systemId];
+          const drain = host.domain === "pipe" && service?.kind === "mep_system" && isGravity(service.systemKind) && !isPumpedSegment(host);
+          const face = up || !drain ? `, or join its ${up ? "top" : "bottom"} (face: "${up ? "top" : "bottom"}")` : "";
+          refuse("unsupported_geometry", `A branch leaves ${name} sideways at its height (${lengthText(zAt, unitSystemOf(this.model))}); route the branch at that height and change height at another point${face}`, [host.id]);
         }
         if (!next) refuse("invalid_value", "A branch needs a point on the trunk and at least one point beyond it");
         const left = { x: -axis.y, y: axis.x };

@@ -32,8 +32,9 @@ export function checkHVAC(liveHVAC, measured, applied) {
     Math.abs(last.sensibleW-next.sensibleW) <= 0.05;
 }
 
-export function checkLiveCase(liveHVAC, terminals) {
+export function checkLiveCase(liveHVAC, terminals, jets) {
   if (liveHVAC === undefined) return;
+  if (jets !== undefined) throw Error("A live flow cannot reuse fixed-flow jet observations.");
   liveHVACSchema.parse(liveHVAC);
   if (terminals?.length !== 2 || !terminals.some(p => p.kind==="supply") ||
       !terminals.some(p => p.kind==="return")) {

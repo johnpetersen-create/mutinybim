@@ -5,6 +5,7 @@ import { createInterface } from "node:readline/promises";
 import { pathToFileURL } from "node:url";
 import { z } from "zod";
 import { liveHVACSchema } from "./live-hvac.mjs";
+import { jetSpec } from "./jet-profile.mjs";
 import { terminalSpec } from "./terminal-ports.mjs";
 import { reviewedExchange } from "./reviewed-exchange.mjs";
 
@@ -17,6 +18,7 @@ const binding = z.strictObject({
   epJSON:z.looseObject({Zone:dictionary}),
   terminals:terminalSpec.optional(),
   liveHVAC:liveHVACSchema.optional(),
+  jets:jetSpec.optional(),
   epw:z.string().min(1).optional(),
 });
 
@@ -43,13 +45,13 @@ function load(file,limit) {
 export function currentCase(file) {
   const parsed = binding.safeParse(load(file,64_000_000));
   if (!parsed.success) throw Error("Check the local room binding.");
-  const {model,source,epJSON,epw,terminals,liveHVAC} = parsed.data;
+  const {model,source,epJSON,epw,terminals,liveHVAC,jets} = parsed.data;
   if (model.modelId !== source.modelId || model.revision !== source.revision ||
       model.elements[source.spaceId]?.kind !== "space" || model.elements[source.spaceId].id !== source.spaceId ||
       Object.keys(epJSON.Zone).length !== 1 || Object.keys(epJSON.Zone)[0] !== source.zone) {
     throw Error("The thermal export and current space do not match.");
   }
-  return {model,caseId:source.caseId,spaceId:source.spaceId,epJSON,epw,...(terminals && {terminals}),...(liveHVAC && {liveHVAC})};
+  return {model,caseId:source.caseId,spaceId:source.spaceId,epJSON,epw,...(terminals && {terminals}),...(jets && {jets}),...(liveHVAC && {liveHVAC})};
 }
 
 // Encode all case text as data. Escape bidi controls as well as terminal controls.

@@ -5,6 +5,7 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { reviewedExchange, sensitivity } from "./reviewed-exchange.mjs";
 import { DEFAULT_SETTINGS } from "@permitzip/bim-kernel";
+import { qty } from "@permitzip/bim-units";
 
 function fixture() {
   const levelId = "story";
@@ -157,4 +158,37 @@ test("a terminal run requires explicit intent and a fresh host-owned flow schedu
   assert.match(shown.protocol.scope,/balanced/);
   data.terminals[0].fromM[0] = 0.93;
   assert.throws(()=>reviewedExchange(active,{current}),/Align/);
+});
+
+test("recheck jet evidence and the live connector before starting the reviewed job",async () => {
+  const active = {...plan,spec:{...spec,withTerminals:true}};
+  const flowM3s = qty("flow_air",100,"cfm");
+  const data = {...binding(),terminals:[
+    {id:"s",kind:"supply",patch:"zMax",fromM:[1.04,1.04],toM:[1.96,1.96],flowM3s,temperatureK:294},
+    {id:"r",kind:"return",patch:"zMin",fromM:[1.04,1.04],toM:[1.96,1.96],flowM3s},
+  ],jets:[{
+    profile:{elementId:"unit",typeId:"type",connectorId:"neck",manufacturer:"Test",product:"Synthetic",source:"A",
+      minM3s:0.01,maxM3s:0.1,jets:[{fraction:1,localDirection:[0,0,-1],effectiveAreaM2:0.92**2}]},
+    rotationDeg:0,observationSource:"B",outlets:[{portId:"s",turbulenceIntensity:0.05,lengthScaleM:0.05,
+      observations:[{distanceM:0.5,axialMps:0.04},{distanceM:1.5,axialMps:0.03}]}],
+  }]};
+  const {elements} = data.model;
+  const base = {version:1,authoredRev:{}};
+  const neck = {id:"neck",domain:"duct",systemKind:"supply_air",position:[0,0,100],direction:[0,0,1],
+    shape:"round",diameter:200,flow:100};
+  elements.type = {...base,id:"type",kind:"part_type",definition:{category:"air_terminal",typeParams:[],
+    typeValues:{},instanceParams:[],geometry:[],connectors:[neck]}};
+  elements.unit = {...base,id:"unit",kind:"part",typeId:"type",levelId:"story",position:{x:1500,y:1500},
+    offsetMm:2500,rotationDeg:0,values:{}};
+  const current = () => data;
+  const job = reviewedExchange(active,{current,review:receipt => {
+    assert.equal(receipt.protocol.jetTolerance,0.2);
+    assert.equal(receipt.jets[0].observationSource,"B");
+    data.jets[0].observationSource = "C";
+    return receipt.fingerprint;
+  }});
+  assert.equal((await job.done).status,"stale");
+  assert.throws(() => reviewedExchange({...active,jets:data.jets},{current}));
+  neck.flow = 120;
+  assert.throws(() => reviewedExchange(active,{current}),/Match each diffuser/);
 });

@@ -4,7 +4,7 @@ import type { IfcApproximationRow, IfcCoverageRow } from "./showcase-ifc-export-
 
 export const RECORDED_IFC_EXPORT_COVERAGE: { readonly modelId: string; readonly revision: number; readonly schema: string; readonly rows: readonly IfcCoverageRow[]; readonly approximated: readonly IfcApproximationRow[] } = {
   "modelId": "showcase-demo",
-  "revision": 10945,
+  "revision": 10920,
   "schema": "IFC4X3_ADD2",
   "rows": [
     {

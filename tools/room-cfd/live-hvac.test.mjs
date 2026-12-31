@@ -38,6 +38,7 @@ const terminals = [
 
 test("refuse missing geometry, exhaust substitutions, excessive speed and inconsistent heat", () => {
   assert.throws(() => checkLiveCase(nodes,undefined));
+  assert.throws(() => checkLiveCase(nodes,terminals,[{}]),/fixed-flow/);
   assert.throws(() => checkLiveCase(nodes,[terminals[0],{...terminals[1],kind:"exhaust"}]));
   const ports = terminals.map(p => ({...p,velocityMps:[0.1,0,0]}));
   assert.throws(() => operatingPorts(ports,{...measured,massFlowKgS:2}));

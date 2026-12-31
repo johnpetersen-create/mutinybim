@@ -3732,13 +3732,13 @@ export default defineScript({
 
 ## routes.connectInto
 
-Join open ends (part connectors, run segment ends, or open fitting ports) to a run with its fittings and slope. For a drawn path, give one end, a named run and up to 100 points. Heights are above the run's level. The last leg meets it squarely (duct-dogleg). Name the run or vertical riser/stack to cross levels — true heights are compared, nothing moves or changes level, including a multi-story stack cut at floor boundaries (cross-level-branch, riser-datum-taps, pumped-condensate-outfall). An outlet that faces up goes up, turns and goes over, and joins the open foot of a riser that starts above it (upward-outlets). Nearest stays on the source level, and never joins one outlet into another's riser; name that riser to do it. Automatic routing can tap a level trunk above or below. Pump discharges and pumped runs skip gravity slope automatically, or set pumped: true.
+Join open ends (part connectors, run segment ends, or open fitting ports) to a run with its fittings and slope. For a drawn path, give one end, a named run and up to 100 points. Heights are above the run's level. The last leg meets it squarely (duct-dogleg). Name the run or vertical riser/stack to cross levels — true heights are compared, nothing moves or changes level, including a multi-story stack cut at floor boundaries (cross-level-branch, riser-datum-taps, pumped-condensate-outfall). An outlet that faces up goes up, turns and goes over, and joins the open foot of a riser that starts above it (upward-outlets). Nearest stays on the source level, and never joins one outlet into another's riser; name that riser to do it. An end level with the trunk goes into its side. Above or below, change height with square elbows or, on pressure pipe short of room, two 45° bends (horizontal-branches). A gravity branch cannot rise into a drain. Pump discharges and pumped runs skip gravity slope automatically, or set pumped: true.
 
 ```ts
 connectInto(ctx: ScriptContext, spec: { from: readonly { elementId: string; port: string }[]; into: string; id?: string; pumped?: boolean; points?: readonly { x: Measure; y: Measure; height?: Measure }[] }): string
 ```
 
-Topics: connect fixtures, connect to riser, connect to stack, cross level, vertical riser, another level, level to level, open end, drain, into, auto connect, many fixtures, bottom tap, top tap, rooftop duct, pumped, force main, sump pump, condensate pump, lifted discharge, drawn path, dog-leg
+Topics: connect fixtures, connect to riser, connect to stack, cross level, vertical riser, another level, level to level, open end, drain, into, auto connect, many fixtures, bottom tap, top tap, rooftop duct, pumped, force main, sump pump, condensate pump, lifted discharge, drawn path, dog-leg, horizontal branch, same height, from below
 
 <details><summary>Example script</summary>
 

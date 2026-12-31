@@ -66,13 +66,13 @@ function checkPrefix(parent,trial,accepted) {
 
 // Each trial starts from the same committed air fields and identical EnergyPlus
 // history. A failed window never returns its partial fields as a coupled result.
-export async function solveWindow({model,weather,dimensionsM,spec,terminals,liveHVAC},signal = AbortSignal.timeout(1800000)) {
+export async function solveWindow({model,weather,dimensionsM,spec,terminals,liveHVAC,jets},signal = AbortSignal.timeout(1800000)) {
   signal.throwIfAborted();
   z.array(number.positive()).length(3).parse(dimensionsM);
   z.looseObject({start:z.int().min(0).max(1439),intervals:z.int().min(1).max(48),
     maxCellM:number.positive(),substeps:z.int().min(1).max(2000)}).parse(spec);
   const { start, intervals, substeps, maxCellM } = spec;
-  checkLiveCase(liveHVAC,terminals);
+  checkLiveCase(liveHVAC,terminals,jets);
   const terminalLoads = terminals === undefined || liveHVAC ? undefined : [];
   const native = Array(intervals).fill(null);
   const parent = await replay(model,start,native,weather,signal,terminalLoads && native,liveHVAC);
@@ -84,7 +84,7 @@ export async function solveWindow({model,weather,dimensionsM,spec,terminals,live
   const fallback = reason => ({mode:"one-way",parent,reason});
   const accepted = [], loads = [], steps = [];
   try {
-    room = await thermalRoom({dimensionsM,initialK:parent.steps[0].initialK,maxCellM,terminals,layers:spec.layers ?? 4},AbortSignal.any([signal,controller.signal]));
+    room = await thermalRoom({dimensionsM,initialK:parent.steps[0].initialK,maxCellM,terminals,jets,layers:spec.layers ?? 4},AbortSignal.any([signal,controller.signal]));
     for (const base of parent.steps) {
       const durationS = base.durationS;
       const stepId = base.environment+"/"+base.index;
