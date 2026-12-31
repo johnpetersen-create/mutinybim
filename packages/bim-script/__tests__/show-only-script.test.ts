@@ -1,5 +1,5 @@
 /** @jest-environment node */
-import { DEFAULT_SETTINGS, VIEW_SHOW_ONLY_FEATURE, VIEW_TEMPLATES_FEATURE, planCommit, withUpgradePolicy, type ModelState } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, VIEW_REFERENCE_LABELS_FEATURE, VIEW_SHOW_ONLY_FEATURE, VIEW_TEMPLATES_FEATURE, planCommit, withUpgradePolicy, type ModelState } from "@permitzip/bim-kernel";
 import { defineScript, documents, runScript, sliceModel, type ScriptContext } from "../src";
 
 function oneLevel(): ModelState {
@@ -14,7 +14,7 @@ function oneLevel(): ModelState {
 
 async function reported(run: (ctx: ScriptContext) => unknown): Promise<unknown> {
   const def = defineScript({ kind: "layout", reads: { levels: true, kinds: ["view", "view_template"] }, parameters: {}, run: (ctx) => ctx.report("result", run(ctx) as never) });
-  const out = await runScript(def, { slice: sliceModel(oneLevel(), def.manifest.reads, [], [VIEW_SHOW_ONLY_FEATURE, VIEW_TEMPLATES_FEATURE]), values: {}, scriptHash: "show-only" });
+  const out = await runScript(def, { slice: sliceModel(oneLevel(), def.manifest.reads, [], [VIEW_REFERENCE_LABELS_FEATURE, VIEW_SHOW_ONLY_FEATURE, VIEW_TEMPLATES_FEATURE]), values: {}, scriptHash: "show-only" });
   if (out.kind !== "edits") throw new Error(out.kind);
   return out.report?.find((r) => r.label === "result")?.value;
 }
@@ -54,6 +54,20 @@ describe("showOnly on a view", () => {
       const viewTemplate = documents.viewTemplate(ctx, { name: "Pipes", viewTypes: ["floor_plan"], locks: ["discipline"], showOnly: ["plumbing"], showUnidentified: false });
       return [first, second, shown(documents.planView(ctx, { level: "Level 1", name: "From a template", viewTemplate }))];
     })).toEqual([[false, true], [true, false], false]);
+  });
+
+  it("goes with referenceLabels, each set and cleared by itself, on a new plan, an existing view and a template", async () => {
+    expect(await reported((ctx) => {
+      const both = (view: string) => { const { showOnly, referenceLabels } = documents.viewSettings(ctx, view); return [showOnly, referenceLabels]; };
+      const plan = documents.planView(ctx, { level: "Level 1", name: "Mechanical", discipline: "mechanical", showOnly: ["mechanical", "structure"], referenceLabels: ["structure"] });
+      const seen = [both(plan)];
+      documents.setView(ctx, plan, { referenceLabels: null });
+      seen.push(both(plan));
+      documents.setView(ctx, plan, { showOnly: [], referenceLabels: [] });
+      seen.push(both(plan));
+      const viewTemplate = documents.viewTemplate(ctx, { name: "Ducts", viewTypes: ["floor_plan"], locks: ["discipline"], showOnly: ["mechanical"], referenceLabels: ["all"] });
+      return [...seen, both(documents.planView(ctx, { level: "Level 1", name: "From a template", viewTemplate }))];
+    })).toEqual([[["mechanical", "structure"], ["structure"]], [["mechanical", "structure"], null], [null, []], [["mechanical"], ["all"]]]);
   });
 
   it("refuses a discipline the model doesn't have", async () => {
