@@ -12,6 +12,7 @@ import type { Beam, BimElement, Column, Component, ElementId, Level, MepSystem, 
 import { checkCeilingHole, checkCeilingOutline, type HoleFault } from "../ceilings/outline";
 import { CEILING_HEIGHT_MAX_MM, CEILING_HOLES_MAX, CEILING_OUTLINE_MAX_POINTS, CEILING_THICKNESS_MAX_MM, type Ceiling } from "../ceilings/types";
 import { AIR_RUN_DOMAIN, FITTING_TYPES, RUN_DOMAINS, type FittingType, type HostedOn, type RunPoint, type RunPort } from "../routing/types";
+import { lineFromShape, roundTubeOf, TUBE_WALL_MM } from "./round-tube";
 import { angleBetween, dir3, dist3, dot3, hostedPoints, segmentAxis, segmentLength3, sub3, unit3 } from "../routing/geometry";
 import { FLEX_DOMAIN, FLEX_LENGTH_LIMIT_MM } from "../routing/flex";
 import { hasSides, onItsSide } from "../routing/orientation";
@@ -32,7 +33,7 @@ import type { ImportRuleContext, ImportRuleDef } from "./rule-point";
 import { catalogueSectionOf } from "../elements/member-catalogue";
 import { classSolidsOf } from "../kinds/class-solids-point";
 import { rectangularBeamPrism, rolledBeamLoft, roundBeamEndCutDeg } from "../elements/beam-prism";
-import { tiltedZ } from "../geometry";
+import { tiltedZ, pointSegmentDistanceSquared3 } from "../geometry";
 import type { ConvexLoft, KindSolidContext } from "../registry/kind-row-faces";
 import { MESH_SEVERAL_PIECES, checkMesh, meshFileBodyOf, meshFileOf, meshFilePartModel, type MeshFileInfo } from "../part-model/mesh-file";
 import { elementSolid, meshAabbCorners } from "../drawing/solids";
@@ -1988,6 +1989,8 @@ function trimmedRunEnd(ctx: ImportRuleContext, p: ImportProduct, face: ImportPoi
   return Math.hypot(v.x - along * axis.x, v.y - along * axis.y, v.z - along * axis.z) <= MEET_MM ? at : face;
 }
 
+const FLEX_TYPE = "FLEXIBLESEGMENT";
+
 /** The native writer gives each axis station one circular ring. Check in world coordinates
  * so a rotated placement can turn the ring's seam without changing its centre or radius.
  * A vertex rounded to 0.01 mm in the file can move by up to sqrt(3) * 0.005 mm.
@@ -2021,7 +2024,57 @@ function matchesFlexTube(p: ImportProduct, axis: readonly ImportPoint[], radius:
   return true;
 }
 
-/** Read explicit flex only. A curved mesh or a chord is not an editable centreline. */
+/** Whether a stated line starts and ends where the proven one does, either way round, and stays in the tube between. */
+function runsInside(stated: readonly ImportPoint[], line: readonly ImportPoint[], radius: number): boolean {
+  const [a, b, start, end] = [stated[0], stated.at(-1), line[0], line.at(-1)];
+  if (!a || !b || !start || !end) return false;
+  const ends = Math.min(Math.max(dist3(a, start), dist3(b, end)), Math.max(dist3(a, end), dist3(b, start)));
+  return ends <= MEET_MM && stated.every((p) => line.slice(1).some((to, i) => {
+    const from = line[i] ?? to;
+    return pointSegmentDistanceSquared3([p.x, p.y, p.z], [from.x, from.y, from.z], [to.x, to.y, to.z]) <= radius * radius;
+  }));
+}
+
+/** How far the length of a proven centre line may be from the length the file states: straight pieces that turn 30° at each joint are about 1% shorter than the curve they stand for. */
+const FLEX_LENGTH_SHARE = 0.02;
+
+/**
+ * A flexible run whose line its shape has to give. A curved mesh or a chord on its own is no centre line to edit: the whole
+ * wall has to prove to be a round tube round one (`roundTubeOf`), and whatever else the file says of the run (its two
+ * connection points, its diameter, its length, an Axis) has to agree.
+ */
+function flexTube(p: ImportProduct): { readonly points: readonly ImportPoint[]; readonly diameter: number } | string {
+  const [a, b] = p.ports;
+  if (p.ports.length !== 2 || !a || !b || [a, b].some((port) => (port.domain ?? FLEX_DOMAIN) !== FLEX_DOMAIN || (!port.position && port.connectedTo.length === 0))) return "its flexible shape needs two connection points of the right kind, each placed or joined to something";
+  if (p.geometry.axisUnread) return "the file gives its flexible shape a centre line that can't be read";
+  const tube = roundTubeOf(p.geometry);
+  if (typeof tube === "string") return tube;
+  const { points } = tube;
+  const diameter = unitPart(tube.diameter);
+  const length = points.reduce((sum, point, i) => sum + dist3(point, points[i - 1] ?? point), 0);
+  if (length > FLEX_LENGTH_LIMIT_MM) return "its flexible shape is longer than a flex connection can be";
+  const [start, end] = [points[0], points.at(-1)];
+  if (!start || !end || dist3(start, end) <= MEET_MM) return "its flexible shape does not have two distinct ends";
+  if (p.geometry.axis && !runsInside(p.geometry.axis, points, diameter / 2)) return "the centre line the file states does not run through its flexible shape";
+  const meets = (port: ImportPort, at: ImportPoint) => !port.position || dist3(port.position, at) <= MEET_MM;
+  if (!(meets(a, start) && meets(b, end)) && !(meets(b, start) && meets(a, end))) return "its connection points are not at the ends of its flexible shape";
+  // Two diameters stated, or an opening that isn't round, agree with no one tube.
+  const stated = [p.statedDiameter, ...[a, b].map((port) => (port.size ? (port.size.shape === "round" ? port.size.diameter : null) : undefined))];
+  if (stated.some((d) => d !== undefined && !(d !== null && Math.abs(d - diameter) <= 2 * TUBE_WALL_MM))) return "the diameter the file states is not the diameter of its flexible shape";
+  if (p.runLength !== undefined && Math.abs(length - p.runLength) > FLEX_LENGTH_SHARE * p.runLength) return "the length the file states is not the length of its flexible shape";
+  return { points, diameter };
+}
+
+/** A run whose predefined type is flexible: its explicit Axis, or without one the tube its shape proves. */
+function flexCurve(p: ImportProduct): ReturnType<typeof flexAxis> {
+  if (p.predefinedType !== FLEX_TYPE) return flexTube(p);
+  const stated = flexAxis(p);
+  if (typeof stated !== "string" || !lineFromShape(p) || p.geometry.axisUnread) return stated;
+  const proven = flexTube(p);
+  return typeof proven === "string" ? stated : proven;
+}
+
+/** Read an explicit Axis. */
 function flexAxis(p: ImportProduct): { readonly points: readonly ImportPoint[]; readonly diameter: number } | string {
   const { axis, bounds } = p.geometry;
   if (!axis || axis.length < 3 || axis.length > 64 || !bounds) return "its flexible shape has no readable three-dimensional axis and body";
@@ -2047,9 +2100,9 @@ function flexAxis(p: ImportProduct): { readonly points: readonly ImportPoint[]; 
   return { points: axis, diameter: a.size.diameter };
 }
 
-/** A flexible run read from its explicit Axis: the axis ends are the run's ends, the samples between are its curve. */
+/** A flexible run read from its Axis or its proven tube: the ends of that line are the run's ends, the samples between are its curve. */
 function flexRun(ctx: ImportRuleContext, p: ImportProduct, level: Level, domain: RunDomain): ImportRuleResult {
-  const curve = flexAxis(p);
+  const curve = flexCurve(p);
   if (typeof curve === "string") return fail(curve);
   const size: RunSize = { shape: "round", diameter: curve.diameter };
   if (!sizeFitsDomain(size, domain)) return fail("its size needs the add-on that owns these runs' sizes (nominal size and material) to come in");
@@ -2081,7 +2134,7 @@ function flexRun(ctx: ImportRuleContext, p: ImportProduct, level: Level, domain:
 /** A straight run segment of the class's run domain, in the system the file puts it in. */
 const runSegment: ImportRuleDef = {
   id: "kernel.run_segment",
-  label: "Straight run segments and explicit flexible axes",
+  label: "Straight run segments, and flexible ones with a stated or proven centre line",
   forKinds: ["run_segment"],
   convert(p, ctx) {
     if (p.conflictingSystemLabels) return fail("its system properties disagree");
@@ -2091,7 +2144,7 @@ const runSegment: ImportRuleDef = {
     // A utility class can serve several run domains. Its explicit trade size disambiguates a round raceway.
     const domain = ctx.fields.domain ?? (pipeEntity ? "pipe" : p.runSizing?.tradeSize?.shape);
     if (!isRunDomain(domain)) return fail(`${ctx.cls.label} doesn't say what kind of run it is`);
-    if (domain === FLEX_DOMAIN && p.predefinedType === "FLEXIBLESEGMENT") return flexRun(ctx, p, level, domain);
+    if (domain === FLEX_DOMAIN && p.predefinedType === FLEX_TYPE) return flexRun(ctx, p, level, domain);
     if (domain === "profile") {
       const row = importProfileRow(ctx);
       const group = row && profileGroup(p, ctx, row);
@@ -2144,6 +2197,23 @@ const runSegment: ImportRuleDef = {
       ...(widthAxis ? { widthAxis } : {}),
     };
     return { ok: true, records: [record] };
+  },
+};
+
+/** `runSegment`, and a run only the file's words call flexible: those words add a way in and take none away. */
+const runOrFlexible: ImportRuleDef = {
+  ...runSegment,
+  convert(p, ctx) {
+    if (!p.calledFlexible || ctx.fields.domain !== FLEX_DOMAIN || p.conflictingSystemLabels) return runSegment.convert(p, ctx);
+    // The file's words only add a way in: a shape that is no flexible tube is read as any other run's, as it would be without them.
+    const level = needLevel(ctx, p);
+    if (typeof level === "string") return fail(level);
+    const flexible = flexRun(ctx, p, level, FLEX_DOMAIN);
+    if (flexible.ok) return flexible;
+    const rigid = runSegment.convert(p, ctx);
+    // What kept it linked: its tube, when it is drawn as one mesh, and otherwise what keeps any run linked.
+    const { meshes, extrusions, unread } = p.geometry;
+    return rigid.ok || meshes?.length !== 1 || extrusions.length > 0 || (unread && unread !== MESH_GEOMETRY) ? rigid : flexible;
   },
 };
 
@@ -3751,7 +3821,7 @@ function standingCategoryNamed(p: ImportProduct, classCategory: unknown): string
   return named && keepsOwnHeight(named) ? named : undefined;
 }
 
-export const KERNEL_IMPORT_RULES: readonly ImportRuleDef[] = [wall, slab, ceiling, room, column, beam, opening, runSegment, runFitting, part, component, ...KERNEL_LINK_IMPORT_RULES];
+export const KERNEL_IMPORT_RULES: readonly ImportRuleDef[] = [wall, slab, ceiling, room, column, beam, opening, runOrFlexible, runFitting, part, component, ...KERNEL_LINK_IMPORT_RULES];
 
 /** A GlobalId in an element or feature id. A dash is outside the IFC alphabet. */
 function importIdPart(sourceId: string): string {

@@ -12,8 +12,8 @@ import {
 } from "@permitzip/bim-kernel";
 import { createShowcaseDemoModel } from "../src/seed";
 import {
-  IFC_FLEX_DUCT_ID, IFC_FLEX_GLOBAL_ID, IFC_FLEX_ID, IFC_FLEX_IDS, IFC_FLEX_ORIGIN, IFC_FLEX_SHOWCASE_GROUP, IFC_FLEX_SHOWCASE_SHEET,
-  ifcFlexAxis, ifcFlexSource,
+  IFC_FLEX_DUCT_ID, IFC_FLEX_GLOBAL_ID, IFC_FLEX_ID, IFC_FLEX_IDS, IFC_FLEX_ORIGIN, IFC_FLEX_SHOWCASE_GROUP, IFC_FLEX_SHOWCASE_SHEET, IFC_MESH_FLEX_DUCT_ID, IFC_MESH_FLEX_GLOBAL_ID, IFC_MESH_FLEX_ID,
+  ifcFlexAxis, ifcFlexSource, ifcMeshFlexLine,
 } from "../src/seed/showcase-ifc-flex";
 
 let model: ModelState;
@@ -47,6 +47,43 @@ it("lands the flex as an editable flex run on the file's axis, joined both ways 
   expect(flex!.links.start).toEqual({ elementId: IFC_FLEX_DUCT_ID, port: "end" });
   expect(portInfo(model.elements, flex!.links.start!)?.link).toEqual({ elementId: IFC_FLEX_ID, port: "start" });
   expect(flex!.links.end).toBeUndefined();
+});
+
+it("lands the flex a file draws only as a tube, on the line its wall proves, joined to its duct", () => {
+  const flex = model.elements[IFC_MESH_FLEX_ID] as RunSegment | undefined;
+  expect(flex).toMatchObject({ kind: "run_segment", domain: "duct", size: { shape: "round", diameter: 203.2 }, provenance: { ifcGlobalId: IFC_MESH_FLEX_GLOBAL_ID } });
+  const line = ifcMeshFlexLine();
+  const points = flexPoints(flex!);
+  expect(points).toHaveLength(line.length);
+  points.forEach((p, i) => expect(Math.hypot(p.x - line[i]!.x, p.y - line[i]!.y, p.z - line[i]!.z)).toBeLessThan(1e-3));
+  expect(flex!.links).toEqual({ start: { elementId: IFC_MESH_FLEX_DUCT_ID, port: "end" } });
+  expect(portInfo(model.elements, flex!.links.start!)?.link).toEqual({ elementId: IFC_MESH_FLEX_ID, port: "start" });
+});
+
+it("lets only the flex whose line is proven lean on its duct where the file gives no direction", () => {
+  const source = ifcFlexSource();
+  const products = source.products.map((p) => ({ ...p, ports: p.ports.map((q) => ({ ...q, direction: null })) }));
+  const plan = planIfcImport({ ...source, products }, { model, referenceId: "m720-lean", sourceKey: "m720-lean" });
+  const links = (gid: string) => {
+    const run = plan.records.find((r) => r.kind === "run_segment" && r.provenance?.ifcGlobalId === gid) as RunSegment;
+    return Object.keys(run.links);
+  };
+  expect(links(IFC_MESH_FLEX_GLOBAL_ID)).toEqual(["start"]);
+  // Read from its Axis: held to half a degree, as before.
+  expect(links(IFC_FLEX_GLOBAL_ID)).toEqual([]);
+});
+
+it("leaves that flex linked when nothing calls it flexible, or its wall is not one tube", () => {
+  const source = ifcFlexSource();
+  const reasons = (patch: (p: ImportProduct) => ImportProduct) => {
+    const file = { ...source, products: source.products.map((p) => (p.sourceId === IFC_MESH_FLEX_GLOBAL_ID ? patch(p) : p)) };
+    const plan = planIfcImport(file, { model, referenceId: "m720-mesh", sourceKey: "m720-mesh" });
+    expect(plan.records.some((r) => r.kind === "run_segment" && r.provenance?.ifcGlobalId === IFC_MESH_FLEX_GLOBAL_ID)).toBe(false);
+    return plan.report.classes.flatMap((c) => c.linked.map((r) => r.reason)).join("\n");
+  };
+  expect(reasons((p) => ({ ...p, calledFlexible: undefined }))).toMatch(/its shape is a mesh/);
+  const dented = (p: ImportProduct) => (p.geometry.meshes ?? []).map((m) => ({ ...m, positionsMm: Array.from(m.positionsMm, (v, i) => (i === 3 * 24 * 4 + 1 ? v + 5 : v)) }));
+  expect(reasons((p) => ({ ...p, geometry: { ...p.geometry, meshes: dented(p) } }))).toMatch(/not a smooth round tube of one size/);
 });
 
 it("leaves the flex linked, with the reason, when its axis is missing or contradicts the tube or its connection points", () => {

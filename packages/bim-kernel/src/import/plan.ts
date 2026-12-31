@@ -31,6 +31,7 @@ import { runSweep } from "./shape";
 import { type FileJoins, SQUARE_DEG, squareNearRuns } from "./square-runs";
 import { type AsDrawn, keptDrawnNote, levelledNote, levelNearRun, levelWithoutLoss, recordLevelled, type LevelledRuns } from "./level-runs";
 import { settleDrainSlopes } from "./drain-slopes";
+import { lineFromShape } from "./round-tube";
 import { closeLinks } from "./links";
 import { floorOffsetNote, LEVEL_OFFSET_NOTE_MM, type FloorsBefore } from "./floor-offset";
 import { hostFinder } from "./host-from-shape";
@@ -989,6 +990,11 @@ export function planInScope(given: ImportSource, opts: PlanImportOptions, asDraw
   // Drains at exactly their least slope, once their ends are final (`drain-slopes.ts`).
   settleDrainSlopes(records, opts.model, replace, note);
   if (square.count > 0) note(`${square.count === 1 ? "1 run the file draws" : `${square.count} runs the file draws`} within ${SQUARE_DEG}° of straight up and down, or of a 45° heading in plan, ${square.count === 1 ? "was" : "were"} set square, no end moved more than the model's connector tolerance`);
+  const proven = source.products.filter((p) => {
+    const record = lineFromShape(p) ? convertedRecord(p.sourceId) : null;
+    return record?.kind === "run_segment" && record.flex !== undefined;
+  }).length;
+  if (proven > 0) note(`The centre line and diameter of ${proven === 1 ? "1 flexible run were" : `${proven} flexible runs were`} read from the shape in the file. If that shape has insulation around it, the diameter is that of the insulation. At each bend the outside is drawn slightly inside the file's, which has mitred corners there`);
   const kept = keptDrawnNote(keptDrawn);
   if (kept) note(kept);
   const level = levelled.size > 0 ? levelledNote(records.filter((r) => r.kind === "run_segment"), levelled, units) : null;
