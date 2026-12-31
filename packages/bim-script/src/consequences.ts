@@ -152,6 +152,7 @@ export const OPERATION_FAMILIES: Readonly<Record<string, OperationFamily>> = {
   "accept_derived_zone": "signoff", "freeze_stage": "signoff", "lock_category": "signoff",
   "lock_elements": "signoff", "lock_group": "signoff", "record_finding_disposition": "signoff",
   "record_issued_artifact": "signoff", "review_submittal": "signoff", "set_branch_approvals": "signoff",
+  "set_coordination_policy": "signoff",
   "set_element_locks": "signoff", "unlock_elements": "signoff",
   // revert
   "discard_branch_changes": "revert", "restore_document_elements": "revert", "undemolish_elements": "revert",

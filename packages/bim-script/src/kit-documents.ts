@@ -548,6 +548,24 @@ export interface ReferenceMeasurementReading {
   readonly region: { readonly id: string; readonly name: string; readonly mmPerUnit: number; readonly mmPerUnitY: number | null } | null;
 }
 
+function readReferenceMeasurementRow(row: NonNullable<DrawingUnderlay["referenceMeasurements"]>[number]): ReferenceMeasurementReading {
+  return {
+    id: row.id,
+    label: row.label,
+    kind: row.kind,
+    quantity: { ...row.quantity },
+    gross: row.gross ? { ...row.gross } : null,
+    deducted: row.deducted ? { ...row.deducted } : null,
+    outlines: row.kind === "area" ? 1 + (row.otherOutlines?.length ?? 0) : 0,
+    deductions: row.deductions?.length ?? 0,
+    review: row.review,
+    reviewNote: row.reviewNote ?? null,
+    region: row.region
+      ? { id: row.region.id, name: row.region.name, mmPerUnit: row.region.mmPerUnit, mmPerUnitY: row.region.mmPerUnitY ?? null }
+      : null,
+  };
+}
+
 /** A schedule of one v1 category (the older list format). */
 export interface ScheduleSpec {
   readonly name: string;
@@ -4751,14 +4769,15 @@ export const documents = {
       if (!isLiveElement(page) || page.kind !== "drawing_underlay") throw new ScriptRunError(`documents.referenceMeasurement: "${underlayId}" is no linked drawing this script read. Add its id to reads.ids.`);
       const row = page.referenceMeasurements?.find((r) => r.id === measurementId);
       if (!row) return null;
-      return {
-        id: row.id, label: row.label, kind: row.kind, quantity: { ...row.quantity },
-        gross: row.gross ? { ...row.gross } : null, deducted: row.deducted ? { ...row.deducted } : null,
-        outlines: row.kind === "area" ? 1 + (row.otherOutlines?.length ?? 0) : 0,
-        deductions: row.deductions?.length ?? 0,
-        review: row.review, reviewNote: row.reviewNote ?? null,
-        region: row.region ? { id: row.region.id, name: row.region.name, mmPerUnit: row.region.mmPerUnit, mmPerUnitY: row.region.mmPerUnitY ?? null } : null,
-      };
+      return readReferenceMeasurementRow(row);
+    });
+  },
+  /** Lists every reference measurement stored on a linked PDF page, with gross/deducted parts and any governing named region. Empty when it has none. */
+  referenceMeasurements(ctx: ScriptContext, underlayId: string): readonly ReferenceMeasurementReading[] {
+    return onWorking(ctx, "documents.referenceMeasurements", (model) => {
+      const page = model.elements[underlayId];
+      if (!isLiveElement(page) || page.kind !== "drawing_underlay") throw new ScriptRunError(`documents.referenceMeasurements: "${underlayId}" is no linked drawing this script read. Add its id to reads.ids.`);
+      return (page.referenceMeasurements ?? []).map(readReferenceMeasurementRow);
     });
   },
   /** Reviews a measurement. Accept only with the current source digest verified by the host. */

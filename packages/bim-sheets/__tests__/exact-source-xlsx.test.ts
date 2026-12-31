@@ -1,0 +1,258 @@
+/** @jest-environment node */
+// SPDX-License-Identifier: Apache-2.0
+import { createHash, webcrypto } from "node:crypto";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { deflateRawSync } from "node:zlib";
+import type { DocumentEvidenceAnchor } from "@permitzip/bim-kernel";
+import { openExactSourceEvidence } from "../src/exact-source";
+import { readXlsxCellRange } from "../src/xlsx-workbook";
+
+const fixtures = path.resolve(__dirname, "../../bim-script/examples/fixtures");
+const subtle = webcrypto.subtle as unknown as Pick<SubtleCrypto, "digest">;
+
+const SPREADSHEET = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+const OFFICE = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+const OPC_REL = "http://schemas.openxmlformats.org/package/2006/relationships";
+const CONTENT_TYPES = "http://schemas.openxmlformats.org/package/2006/content-types";
+
+function crc32(bytes: Uint8Array): number {
+  let state = -1;
+  for (const byte of bytes) {
+    state ^= byte;
+    for (let bit = 0; bit < 8; bit++) state = (state >>> 1) ^ (state & 1 ? 0xedb88320 : 0);
+  }
+  return (state ^ -1) >>> 0;
+}
+
+function zip(parts: Readonly<Record<string, string>>): Uint8Array {
+  const contents: Buffer[] = [];
+  const directory: Buffer[] = [];
+  let offset = 0;
+  let directoryLength = 0;
+  for (const [nameText, source] of Object.entries(parts)) {
+    const name = Buffer.from(nameText);
+    const bytes = Buffer.from(source);
+    const compressed = deflateRawSync(bytes);
+    const hash = crc32(bytes);
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(8, 8);
+    local.writeUInt32LE(hash, 14);
+    local.writeUInt32LE(compressed.length, 18);
+    local.writeUInt32LE(bytes.length, 22);
+    local.writeUInt16LE(name.length, 26);
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(20, 4);
+    central.writeUInt16LE(20, 6);
+    central.writeUInt16LE(8, 10);
+    central.writeUInt32LE(hash, 16);
+    central.writeUInt32LE(compressed.length, 20);
+    central.writeUInt32LE(bytes.length, 24);
+    central.writeUInt16LE(name.length, 28);
+    central.writeUInt32LE(offset, 42);
+    contents.push(local, name, compressed);
+    directory.push(central, name);
+    offset += local.length + name.length + compressed.length;
+    directoryLength += central.length + name.length;
+  }
+  const end = Buffer.alloc(22);
+  const count = directory.length / 2;
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(count, 8);
+  end.writeUInt16LE(count, 10);
+  end.writeUInt32LE(directoryLength, 12);
+  end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...contents, ...directory, end]);
+}
+
+function makeWorkbook(): Uint8Array {
+  const rels = (rows: string) => `<Relationships xmlns="${OPC_REL}">${rows}</Relationships>`;
+  const rel = (kind: string, id: string, href: string) => `<Relationship Id="${id}" Type="${OFFICE}/${kind}" Target="${href}"/>`;
+  const sheetXml = `<worksheet xmlns="${SPREADSHEET}"><sheetData>
+    <row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c><c r="C1" t="inlineStr"><is><t>SECRET_HEADER</t></is></c></row>
+    <row r="2"><c r="A2" t="inlineStr"><is><t>Schedule rev A</t></is></c><c r="B2"><v>900</v></c><c r="C2"><f>B2+50</f><v>950</v></c></row>
+    <row r="3"><c r="A3" t="inlineStr"><is><t>Schedule rev B</t></is></c><c r="B3"><v>925</v></c><c r="C3" t="b"><v>1</v></c></row>
+    <row r="4"><c r="A4" t="inlineStr"><is><t>OUTSIDE_ROW_SECRET</t></is></c><c r="B4"><v>9999</v></c></row>
+  </sheetData></worksheet>`;
+  const otherSheet = `<worksheet xmlns="${SPREADSHEET}"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>OTHER_SHEET_SECRET</t></is></c></row></sheetData></worksheet>`;
+  return zip({
+    "[Content_Types].xml": `<Types xmlns="${CONTENT_TYPES}"><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/></Types>`,
+    "_rels/.rels": rels(rel("officeDocument", "r1", "xl/workbook.xml")),
+    "xl/workbook.xml": `<workbook xmlns="${SPREADSHEET}" xmlns:r="${OFFICE}"><sheets><sheet name="Clearances" sheetId="1" r:id="s1"/><sheet name="PrivateNotes" sheetId="2" r:id="s2"/></sheets></workbook>`,
+    "xl/_rels/workbook.xml.rels": rels(rel("worksheet", "s1", "worksheets/sheet1.xml") + rel("worksheet", "s2", "worksheets/sheet2.xml") + rel("sharedStrings", "ss", "sharedStrings.xml")),
+    "xl/worksheets/sheet1.xml": sheetXml,
+    "xl/worksheets/sheet2.xml": otherSheet,
+    "xl/sharedStrings.xml": `<sst xmlns="${SPREADSHEET}"><si><t>Source</t></si><si><t>Clearance mm</t></si></sst>`,
+  });
+}
+
+const sha256 = (bytes: Uint8Array) => `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
+const sha384 = (bytes: Uint8Array) => `sha384:${createHash("sha384").update(bytes).digest("hex")}`;
+
+describe("shared bim-sheets XLSX cell range reader", () => {
+  test("extracts ONLY the cited cell range without formulas or neighboring/other-sheet leakage", () => {
+    const bytes = makeWorkbook();
+    const single = readXlsxCellRange(bytes, "Clearances", "B3");
+    expect(single.sheet).toBe("Clearances");
+    expect(single.range).toBe("B3");
+    expect(single.cells).toEqual([{ cell: "B3", row: 3, column: 2, value: { kind: "number", raw: "925" }, display: "925" }]);
+
+    const rect = readXlsxCellRange(bytes, "Clearances", "$A$2:$C$3");
+    expect(rect.range).toBe("A2:C3");
+    expect(rect.cells.map((c) => [c.cell, c.value.kind, c.display])).toEqual([
+      ["A2", "text", "Schedule rev A"],
+      ["B2", "number", "900"],
+      ["C2", "formula", "(formula)"],
+      ["A3", "text", "Schedule rev B"],
+      ["B3", "number", "925"],
+      ["C3", "boolean", "TRUE"],
+    ]);
+    const serialized = JSON.stringify(rect);
+    expect(serialized).not.toContain("SECRET_HEADER");
+    expect(serialized).not.toContain("OUTSIDE_ROW_SECRET");
+    expect(serialized).not.toContain("OTHER_SHEET_SECRET");
+    expect(serialized).not.toContain("9999");
+  });
+
+  test("rejects missing sheet and oversized excerpt range", () => {
+    const bytes = makeWorkbook();
+    expect(() => readXlsxCellRange(bytes, "NoSuchSheet", "A1")).toThrow("no unique worksheet");
+    expect(() => readXlsxCellRange(bytes, "Clearances", "A1:Z100")).toThrow("excerpt limit");
+  });
+});
+
+describe("openExactSourceEvidence fail-closed digest gate & minimal extraction", () => {
+  test("opens G-019 synthetic PDF page 2 only (SHA-256) and refuses mismatched bytes or out-of-range page", async () => {
+    const bytes = readFileSync(path.join(fixtures, "g19-synthetic-drawing.pdf"));
+    const region = { left: 0.1, top: 0.2, right: 0.7, bottom: 0.32 } as const;
+    const anchor: DocumentEvidenceAnchor = {
+      assetRef: "g19-synthetic-drawing.pdf",
+      digest: "sha256:3aa0540e0bc814c2abc5cba1f3f72d05ce1331b209602f7cffd44862d17d3b35",
+      reading: "direct",
+      locator: { kind: "pdf_page", page: 2, region },
+    };
+
+    const verified = await openExactSourceEvidence(anchor, bytes, { subtle });
+    expect(verified).toMatchObject({
+      status: "verified",
+      assetRef: anchor.assetRef,
+      digest: anchor.digest,
+      byteLength: bytes.length,
+      excerpt: {
+        kind: "pdf_page",
+        page: 2,
+        pageCount: 2,
+        region,
+        pageText: "Clearance 950 mm",
+      },
+    });
+    expect(JSON.stringify(verified)).not.toContain("Synthetic sheet cover");
+
+    const tampered = Uint8Array.from(bytes);
+    tampered[tampered.length - 1] = (tampered[tampered.length - 1]! ^ 0x01) & 0xff;
+    const mismatch = await openExactSourceEvidence(anchor, tampered, { subtle });
+    expect(mismatch).toMatchObject({ status: "unreadable", label: "Unreadable", code: "digest_mismatch" });
+    expect(JSON.stringify(mismatch)).not.toContain("Clearance 950 mm");
+
+    const outOfRange = await openExactSourceEvidence({ ...anchor, locator: { kind: "pdf_page", page: 5 } }, bytes, { subtle });
+    expect(outOfRange).toMatchObject({ status: "unreadable", label: "Unreadable", code: "out_of_range" });
+  });
+
+  test("opens G-019 synthetic CSV schedule (SHA-384) returning ONLY the cited cell and refusing tampered bytes", async () => {
+    const bytes = readFileSync(path.join(fixtures, "g19-synthetic-clearance-schedule.csv"));
+    const anchorB2: DocumentEvidenceAnchor = {
+      assetRef: "g19-synthetic-clearance-schedule.csv",
+      digest: "sha384:b5f91f51b4a9d1876c6d4c4bd533a36d0867304719b26ea4eba3a532ffd22020c202a2bbb38f45506b0847a9b98dae2f",
+      reading: "direct",
+      locator: { kind: "worksheet_cells", sheet: "Clearances", range: "B2" },
+    };
+
+    const resB2 = await openExactSourceEvidence(anchorB2, bytes, { subtle });
+    expect(resB2).toMatchObject({
+      status: "verified",
+      excerpt: {
+        kind: "worksheet_cells",
+        format: "csv",
+        sheet: "Clearances",
+        range: "B2",
+        cells: [{ cell: "B2", row: 2, column: 2, value: { kind: "number", raw: "900" }, display: "900" }],
+      },
+    });
+    expect(JSON.stringify(resB2)).not.toContain("925");
+    expect(JSON.stringify(resB2)).not.toContain("Schedule rev A");
+
+    const resB3 = await openExactSourceEvidence({ ...anchorB2, locator: { kind: "worksheet_cells", sheet: "Clearances", range: "B3" } }, bytes, { subtle });
+    expect(resB3).toMatchObject({
+      status: "verified",
+      excerpt: { cells: [{ cell: "B3", display: "925" }] },
+    });
+
+    const tampered = Buffer.from("Source,Clearance mm\nSchedule rev A,999\nSchedule rev B,925\n");
+    const bad = await openExactSourceEvidence(anchorB2, tampered, { subtle });
+    expect(bad).toMatchObject({ status: "unreadable", label: "Unreadable", code: "digest_mismatch" });
+    expect(JSON.stringify(bad)).not.toContain("999");
+
+    const oob = await openExactSourceEvidence({ ...anchorB2, locator: { kind: "worksheet_cells", sheet: "Clearances", range: "Z99" } }, bytes, { subtle });
+    expect(oob).toMatchObject({ status: "unreadable", label: "Unreadable", code: "out_of_range" });
+  });
+
+  test("opens digest-verified XLSX workbook (SHA-256 and SHA-384) returning ONLY cited cells", async () => {
+    const bytes = makeWorkbook();
+    for (const digest of [sha256(bytes), sha384(bytes)]) {
+      const anchor: DocumentEvidenceAnchor = {
+        assetRef: "clearances.xlsx",
+        digest,
+        reading: "direct",
+        locator: { kind: "worksheet_cells", sheet: "Clearances", range: "B2:B3" },
+      };
+      const verified = await openExactSourceEvidence(anchor, bytes, { subtle });
+      expect(verified).toMatchObject({
+        status: "verified",
+        excerpt: {
+          kind: "worksheet_cells",
+          format: "xlsx",
+          sheet: "Clearances",
+          range: "B2:B3",
+          cells: [
+            { cell: "B2", display: "900" },
+            { cell: "B3", display: "925" },
+          ],
+        },
+      });
+      expect(JSON.stringify(verified)).not.toContain("SECRET_HEADER");
+      expect(JSON.stringify(verified)).not.toContain("OUTSIDE_ROW_SECRET");
+      expect(JSON.stringify(verified)).not.toContain("OTHER_SHEET_SECRET");
+    }
+
+    const tampered = Uint8Array.from(bytes);
+    tampered[0] = 0x00;
+    const mismatch = await openExactSourceEvidence(
+      { assetRef: "clearances.xlsx", digest: sha256(bytes), reading: "direct", locator: { kind: "worksheet_cells", sheet: "Clearances", range: "B2" } },
+      tampered,
+      { subtle },
+    );
+    expect(mismatch).toMatchObject({ status: "unreadable", label: "Unreadable", code: "digest_mismatch" });
+  });
+
+  test("refuses empty files and invalid digests fail-closed", async () => {
+    const anchor: DocumentEvidenceAnchor = {
+      assetRef: "empty.pdf",
+      digest: `sha256:${"a".repeat(64)}`,
+      reading: "direct",
+      locator: { kind: "pdf_page", page: 1 },
+    };
+    expect(await openExactSourceEvidence(anchor, new Uint8Array(), { subtle })).toMatchObject({
+      status: "unreadable",
+      label: "Unreadable",
+      code: "empty_file",
+    });
+    expect(await openExactSourceEvidence({ ...anchor, digest: "md5:1234" }, new Uint8Array([1, 2, 3]), { subtle })).toMatchObject({
+      status: "unreadable",
+      label: "Unreadable",
+      code: "unsupported_digest",
+    });
+  });
+});

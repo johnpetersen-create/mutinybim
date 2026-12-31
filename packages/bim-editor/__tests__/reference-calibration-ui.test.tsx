@@ -124,3 +124,73 @@ it.each(['light', 'dark'] as const)('submits stretched X/Y calibration with opti
     expect(cmd.calibration.diagonal?.distanceMm).toBeCloseTo(14_428, 3)
   }
 })
+
+it.each(['light', 'dark'] as const)('defines a named scale region and refuses an impossible scale in %s theme', (colorScheme) => {
+  const calibratedUnderlay: DrawingUnderlay = {
+    ...sampleUnderlay,
+    calibration: {
+      sourceOrigin: { x: 0, y: 0 },
+      modelOrigin: { x: 0, y: 0 },
+      mmPerUnit: 100,
+      rotationDeg: 0,
+      method: 'two_points',
+    },
+  }
+  const submit = jest.fn(() => null)
+  function CalibratedSubject() {
+    const container = useMutinyPortalContainer()
+    return (
+      <PortalContainerProvider container={container}>
+        <EditorHostProvider host={host}>
+          <CalibrateUnderlayDialog
+            open
+            onOpenChange={jest.fn()}
+            projectId="demo"
+            underlay={calibratedUnderlay}
+            modelAt={{ x: 0, y: 0 }}
+            submit={submit}
+            verifiedPage={verifiedPage}
+          />
+        </EditorHostProvider>
+      </PortalContainerProvider>
+    )
+  }
+  render(
+    <MutinyThemeProvider colorScheme={colorScheme} data-testid="cal-regions-theme">
+      <CalibratedSubject />
+    </MutinyThemeProvider>,
+  )
+  expect(screen.getByTestId('cal-regions-theme').getAttribute('data-mutiny-scheme')).toBe(colorScheme)
+
+  const regionsTab = screen.getByTestId('calibrate-tab-regions')
+  fireEvent.mouseDown(regionsTab)
+  fireEvent.click(regionsTab)
+
+  const img = screen.getByTestId('calibrate-regions-page')
+  // Pick region rect: (200, 150) -> (380, 270) (u=0.5..0.95, v=0.5..0.1)
+  clickAt(img, 0.5, 0.5)
+  clickAt(img, 0.95, 0.1)
+  // Auto-advances to X ref: (220, 180) -> (270, 180) (50 pt span; u=0.55..0.675, v=0.4)
+  clickAt(img, 0.55, 0.4)
+  clickAt(img, 0.675, 0.4)
+
+  fireEvent.change(screen.getByTestId('dialog-region-name'), { target: { value: 'Detail 3' } })
+  // Impossible scale: 1 mm over 50 pt -> ~1:0.06 (< 1:1)
+  fireEvent.change(screen.getByTestId('dialog-region-distance-x'), { target: { value: '1 mm' } })
+  expect(screen.getByTestId('calibrate-save')).toBeDisabled()
+  expect(screen.getByTestId('calibrate-reason')).toHaveTextContent(/which no drawing uses/i)
+
+  // Valid scale: 1 m over 50 pt -> 20 mm/pt (1:57)
+  fireEvent.change(screen.getByTestId('dialog-region-distance-x'), { target: { value: '1 m' } })
+  expect(screen.getByTestId('dialog-region-scale-preview')).toHaveTextContent('1:57')
+  expect(screen.getByTestId('calibrate-save')).toBeEnabled()
+  fireEvent.click(screen.getByTestId('calibrate-save'))
+
+  expect(submit).toHaveBeenCalledTimes(1)
+  const [cmd] = submit.mock.calls[0] as unknown as [Extract<Command, { type: 'calibrate_reference_region' }>]
+  expect(cmd.type).toBe('calibrate_reference_region')
+  expect(cmd.name).toBe('Detail 3')
+  expect(cmd.distanceMm).toBeCloseTo(1000, 3)
+  expect(cmd.rect.min.x).toBeCloseTo(200, 1)
+  expect(cmd.rect.max.x).toBeCloseTo(380, 1)
+})

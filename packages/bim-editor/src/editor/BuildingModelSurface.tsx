@@ -88,6 +88,9 @@ import type { PullRequestDraftPrefill } from './pull-requests/PullRequestDesk'
 import { placementHint, catalogTarget, isCatalogPlan } from './parts-list/placement-target'
 import { useFirmPartLibrary } from './part-editor/use-firm-part-library'
 import { BranchHeader, CANT_START_BRANCHES } from './branches/BranchHeader'
+import { useCoordination } from './branches/useCoordination'
+import Users from 'lucide-react/icons/users'
+const CoordinationDrawer = dynamic(() => import('./branches/CoordinationDrawer').then((m) => m.CoordinationDrawer), { ssr: false })
 import { useFollowThreadBranchFrom } from '@permitzip/bim-editor/editor/branches/useFollowThreadBranch'
 import { useVersions } from './versions/useVersions'
 import { branchIdFromHref, withBranch } from '../contracts/building-model/branch-href'
@@ -1126,7 +1129,7 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
   /** A 3D camera (the free model, a 3D view or a section's live model) fills the canvas. */
   const live3dOpen = open.kind !== 'hub' && !showDrawing && !planOpen && !(open.kind === 'model' && open.mode === 'plan')
   const authorityModelId = config?.authority?.modelId ?? null
-  const [reviewDrawer, setReviewDrawer] = useState<'none' | 'branch_diff' | 'approval' | 'proposals'>('none')
+  const [reviewDrawer, setReviewDrawer] = useState<'none' | 'branch_diff' | 'approval' | 'proposals' | 'coordination'>('none')
   const [reviewRailExpandNonce, setReviewRailExpandNonce] = useState(0)
   const [sheetDiffHost, setSheetDiffHost] = useState<HTMLDivElement | null>(null)
   const [knownBranches, setKnownBranches] = useState<readonly BranchRef[]>([])
@@ -1154,7 +1157,8 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
     }
     lastAnnouncedApprovalCountRef.current = pendingMergeApprovals.count
   }, [pendingMergeApprovals.count])
-  const reviewRailActive = !!publishedReview || !redlineReview && ((reviewDrawer === 'approval' && !!branchReview) || reviewDrawer === 'branch_diff' || (reviewDrawer === 'proposals' && proposalQueue.available))
+  const branchCoordination = useCoordination(sessionChrome.channel, connection === 'live' || connection === 'degraded')
+  const reviewRailActive = !!publishedReview || !redlineReview && ((reviewDrawer === 'approval' && !!branchReview) || reviewDrawer === 'branch_diff' || (reviewDrawer === 'proposals' && proposalQueue.available) || (reviewDrawer === 'coordination' && branchCoordination.available))
   const canShowRunMeasure = live3dOpen && !scheduleGridOpen
   const gameWalking = useWalking(viewer)
   const propertiesOpen = !gameWalking && (reviewRailActive || selection !== null || (!showDrawing && openView !== null) || (canShowRunMeasure && runEndPins !== null))
@@ -4684,7 +4688,7 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
               onApprovalsOnMain={setApprovalsOnMain}
               revision={shown?.revision ?? null}
               {...(live && main && main.modelId === authorityModelId && shown?.modelId === main.modelId ? {
-                approvals: { main, pending: save.pending > 0, submit: rule => live.setBranchApprovals(main, rule) },
+                approvals: { main, pending: save.pending > 0, submit: rule => live.setBranchApprovals(main, rule), submitCoordinationPolicy: policy => live.setCoordinationPolicy(main, policy) },
               } : {})}
               versions={versionEntries}
               versionError={versions.state.status === 'error' ? versions.state.message : undefined}
@@ -4726,6 +4730,34 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
                     <GitCompare className="size-4" aria-hidden />
                     <span className="hidden 2xl:inline">Compare</span>
                   </Button>
+                  {branchCoordination.available ? (
+                    <Button
+                      size="sm"
+                      variant={reviewDrawer === 'coordination' ? 'secondary' : 'ghost'}
+                      onClick={() => {
+                        setReviewDrawer((cur) => {
+                          const next = cur === 'coordination' ? 'none' : 'coordination'
+                          if (next !== 'none') {
+                            branchCoordination.reload()
+                            setReviewRailExpandNonce((n) => n + 1)
+                          }
+                          return next
+                        })
+                      }}
+                      aria-label={branchCoordination.unreadCount > 0 ? `Coordination ${branchCoordination.unreadCount} waiting` : 'Coordination'}
+                      title="Cross-branch coordination"
+                      className="gap-1.5 px-1.5 text-xs"
+                      data-testid="branch-coordination-toggle"
+                    >
+                      <Users className="size-4" aria-hidden />
+                      <span className="hidden 2xl:inline">Coordination</span>
+                      {branchCoordination.unreadCount > 0 ? (
+                        <Badge className="ml-1 px-1.5 py-0 text-[10px]" variant="default">
+                          {branchCoordination.unreadCount}
+                        </Badge>
+                      ) : null}
+                    </Button>
+                  ) : null}
                   {pendingMergeApprovals.count > 0 ? (
                     <Button
                       size="sm"
@@ -5966,7 +5998,9 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
                   ? activeReview ? 'Review changes' : 'Compare branches'
                   : !redlineReview && reviewDrawer === 'proposals' && proposalQueue.available
                     ? 'Agent review queue'
-                    : 'Properties'
+                    : !redlineReview && reviewDrawer === 'coordination' && branchCoordination.available
+                      ? 'Coordination'
+                      : 'Properties'
               }
               defaultWidthPx={PROPERTIES_DEFAULT_WIDTH_PX}
               shortcut={sidebarShortcuts?.right}
@@ -6047,6 +6081,16 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
                     </>
                   )}
                 </ModelFromStore>
+              ) : !redlineReview && reviewDrawer === 'coordination' && branchCoordination.available ? (
+                <CoordinationDrawer
+                  state={branchCoordination.state}
+                  canEdit={canEdit}
+                  busyId={branchCoordination.busyId}
+                  onRefresh={branchCoordination.reload}
+                  onAcknowledge={branchCoordination.acknowledge}
+                  onDecideProposal={branchCoordination.decideProposal}
+                  onClose={() => setReviewDrawer('none')}
+                />
               ) : !redlineReview && reviewDrawer === 'proposals' && proposalQueue.available ? (
                 <ModelFromStore store={modelStore}>
                   {(shown) => (

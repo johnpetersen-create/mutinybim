@@ -74,13 +74,19 @@ barriers.end :: end(ctx: ScriptContext, spec: BarrierEndSpec): string
 barriers.lap :: lap(ctx: ScriptContext, spec: BarrierLapSpec): string
 barriers.piece :: piece(ctx: ScriptContext, spec: BarrierPieceSpec): string
 barriers.review :: review(ctx: ScriptContext, spec?: BarrierReviewSpec): BarrierReview
+branches.acknowledgeNotices :: acknowledgeNotices(ctx: ScriptContext, spec: BranchAcknowledgeNoticesSpec): void
 branches.approvals :: approvals(ctx: ScriptContext): BranchApprovals
 branches.approveMerge :: approveMerge(ctx: ScriptContext, spec?: BranchApproveMergeSpec): void
 branches.checkout :: checkout(ctx: ScriptContext, spec: BranchCheckoutSpec): void
+branches.claimWork :: claimWork(ctx: ScriptContext, spec: BranchClaimWorkSpec): void
 branches.close :: close(ctx: ScriptContext, spec: BranchCloseSpec): void
 branches.compareToBase :: compareToBase(ctx: ScriptContext, spec?: CompareToBaseSpec): CompareToBaseReviewResult
+branches.confirmQuestionResolution :: confirmQuestionResolution(ctx: ScriptContext, spec: BranchConfirmQuestionResolutionSpec): void
+branches.coordination :: coordination(ctx: ScriptContext, filter?: BranchCoordinationFilter): SliceCoordination | null
+branches.coordinationPolicy :: coordinationPolicy(ctx: ScriptContext): CoordinationPolicy
 branches.create :: create(ctx: ScriptContext, spec: BranchCreateSpec): void
 branches.current :: current(ctx: ScriptContext): (SliceBranchInfo & { readonly revision: number }) | null
+branches.dependOn :: dependOn(ctx: ScriptContext, spec: BranchDependOnSpec): void
 branches.discardChanges :: discardChanges(ctx: ScriptContext, spec: { readonly ids: readonly string[]; readonly reason?: string }): void
 branches.list :: list(ctx: ScriptContext): readonly SliceBranchInfo[]
 branches.mergeInto :: mergeInto(ctx: ScriptContext, spec: BranchMergeIntoSpec): void
@@ -88,12 +94,16 @@ branches.modelAccess :: modelAccess(ctx: ScriptContext, request: ModelAccessRequ
 branches.orderedVariants :: orderedVariants(ctx: ScriptContext): SliceVariantReview
 branches.ownRevisions :: ownRevisions(ctx: ScriptContext): readonly { readonly revision: number; readonly command: string; readonly label?: string; readonly committedAt: string; readonly elements: number; readonly undone: boolean }[]
 branches.proposeMerge :: proposeMerge(ctx: ScriptContext, spec?: BranchProposeMergeSpec): void
+branches.proposeQuestionResolution :: proposeQuestionResolution(ctx: ScriptContext, spec: BranchProposeQuestionResolutionSpec): void
 branches.questions :: questions(ctx: ScriptContext, filter?: { readonly waiting?: boolean; readonly askOf?: string }): SliceBranchQuestions | null
 branches.rebase :: rebase(ctx: ScriptContext, spec?: BranchRebaseSpec): void
 branches.rebaseFromMain :: rebaseFromMain(ctx: ScriptContext, spec?: BranchRebaseFromMainSpec): void
+branches.releaseWork :: releaseWork(ctx: ScriptContext, spec: BranchReleaseWorkSpec): void
+branches.removeDependency :: removeDependency(ctx: ScriptContext, spec: BranchRemoveDependencySpec): void
 branches.reopen :: reopen(ctx: ScriptContext, spec: BranchReopenSpec): void
 branches.reverseMerge :: reverseMerge(ctx: ScriptContext, spec: BranchReverseMergeSpec): void
 branches.setApprovals :: setApprovals(ctx: ScriptContext, spec: BranchApprovalsSpec): void
+branches.setCoordinationPolicy :: setCoordinationPolicy(ctx: ScriptContext, spec: BranchCoordinationPolicySpec): void
 branches.undo :: undo(ctx: ScriptContext, spec?: { readonly revision?: number }): number
 building.addSurveyBenchmark :: addSurveyBenchmark(ctx: ScriptContext, point: SurveyControlPoint): string
 building.alignWall :: alignWall(ctx: ScriptContext, spec: AlignWallSpec): SupportStatus
@@ -754,6 +764,7 @@ documents.recordSetCheck :: recordSetCheck(ctx: ScriptContext, input: RecordSetC
 documents.recordSetPlan :: recordSetPlan(ctx: ScriptContext, options: RecordSetPlanOptions): RecordSetPlan
 documents.recordValidity :: recordValidity(ctx: ScriptContext, recordId: string): Validity | null
 documents.referenceMeasurement :: referenceMeasurement(ctx: ScriptContext, underlayId: string, measurementId: string): ReferenceMeasurementReading | null
+documents.referenceMeasurements :: referenceMeasurements(ctx: ScriptContext, underlayId: string): readonly ReferenceMeasurementReading[]
 documents.referenceRegions :: referenceRegions(ctx: ScriptContext, underlayId: string): readonly ReferenceRegionReading[]
 documents.reloadCad :: reloadCad(ctx: ScriptContext, underlayId: string, spec: ReloadCadSpec): void
 documents.removeViewport :: removeViewport(ctx: ScriptContext, viewportId: string): void
@@ -1714,6 +1725,7 @@ set_cast_in (kernel)
 set_classification (kernel)
 set_column_head_cut (kernel)
 set_construction_stage (kernel)
+set_coordination_policy (kernel)
 set_element_anchor (kernel)
 set_element_basis (kernel)
 set_element_class (kernel)

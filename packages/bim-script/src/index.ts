@@ -48,6 +48,7 @@ export {
   type ScriptSavedVersion,
 } from "./slice";
 export * from "./output";
+export * from "./branch-coordination";
 export * from "./consequences";
 export { scriptPullRequestSchema, scriptPullConflictSchema, type ScriptPullRequest, type ScriptPullAnchor, type ScriptPullComment, type ScriptPullConflict } from "./pull-requests";
 export * from "./render-job";

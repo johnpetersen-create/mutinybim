@@ -22,7 +22,7 @@ import { z } from "zod";
 import { ASKS_FEATURE } from "./meetings/ask-protocol";
 import { MEETINGS_FEATURE } from "./meetings/protocol";
 import { LINEAGES_DELTA_FEATURE, LINEAGES_GRANTS_FEATURE } from "./lineages/features";
-import { BRANCHES_DISCARD_CHANGES_FEATURE, BRANCHES_REOPEN_FEATURE, BRANCHES_SESSIONS_FEATURE, BRANCHES_STATE_BROADCAST_FEATURE, HISTORY_REVISION_READS_FEATURE, HISTORY_UNDO_READS_FEATURE } from "./branches/protocol";
+import { BRANCHES_COORDINATION_FEATURE, BRANCHES_DISCARD_CHANGES_FEATURE, BRANCHES_REOPEN_FEATURE, BRANCHES_SESSIONS_FEATURE, BRANCHES_STATE_BROADCAST_FEATURE, HISTORY_REVISION_READS_FEATURE, HISTORY_UNDO_READS_FEATURE } from "./branches/protocol";
 import { HISTORY_COVERAGE_READ_FEATURE } from "./branches/coverage";
 import { MERGE_FEATURE } from "./merge/messages";
 import { QUANTITY_DELTA_FEATURE } from "./delta/messages";
@@ -144,6 +144,8 @@ export const PROTOCOL_FEATURES = {
   branchesSessions: BRANCHES_SESSIONS_FEATURE,
   /** Restore a closed proposal by id on Main, advertised by supporting hosts only. */
   branchesReopen: BRANCHES_REOPEN_FEATURE,
+  /** Model-level cross-branch coordination record (assignments, dependencies, notices, proposals). Served when configured. */
+  branchesCoordination: BRANCHES_COORDINATION_FEATURE,
   /** The meeting on a model: `meeting` messages and `meeting_status` (served by every hub, read by the editor). */
   meetings: MEETINGS_FEATURE,
   /** People in a meeting ask their own assistant for a change, and an assistant listens (meetings/ask-protocol.ts). Served by every hub. */

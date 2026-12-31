@@ -2,11 +2,15 @@
 
 import { useEffect, useState } from 'react'
 import {
+  calibrateReferenceRegionAxes,
+  isCalibrated,
   parseDrawingScale,
   referenceRegionScaleText,
   solveAnisotropicScale,
   type Command,
   type DrawingUnderlay,
+  type ReferenceRegion,
+  type UnderlayVectorData,
   type Vec2,
 } from '@permitzip/bim-kernel'
 import { parseToSI, PROFILE_US_FEET_INCHES } from '@permitzip/bim-units'
@@ -19,7 +23,12 @@ import { Input } from '../../ui/input'
 import { Skeleton } from '../../ui/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../../ui/tabs'
 import { useEditorHost } from '@permitzip/bim-editor/host'
-import { ReferencePageCanvas } from './ReferencePageCanvas'
+import { newElementId } from '../placement'
+import {
+  ReferencePageCanvas,
+  ReferenceRegionDraftSvgOverlay,
+  ReferenceRegionsSvgOverlay,
+} from './ReferencePageCanvas'
 import { useUnderlayPageFrom } from './use-underlays'
 import type { UnderlayPageInfo } from '../../contracts/bim/underlays/formats'
 
@@ -31,7 +40,11 @@ interface Props {
   /** Where the first picked point lands in the model (the plan's centre, or the model origin). */
   readonly modelAt: Vec2
   readonly submit: (command: Command, undoLabel: string) => string | null
-  readonly verifiedPage?: { readonly value: UnderlayPageInfo; readonly digest: string }
+  readonly verifiedPage?: {
+    readonly value: UnderlayPageInfo
+    readonly digest: string
+    readonly vectors?: UnderlayVectorData
+  }
 }
 
 /** A typed distance in feet and inches (24'-0", 24', 288") as millimetres, or why not. */
@@ -46,19 +59,34 @@ export function distanceMm(text: string): number | string {
   }
 }
 
-type CalibrateTab = 'points' | 'stretched' | 'scale'
+type CalibrateTab = 'points' | 'stretched' | 'scale' | 'regions'
 type AxisPickTarget = 'x' | 'y' | 'diag'
+type RegionPickTarget = 'rect' | 'x' | 'y' | 'diag'
+
+function rectFromCorners(corners: readonly Vec2[]): { readonly min: Vec2; readonly max: Vec2 } | null {
+  if (corners.length < 2 || !corners[0] || !corners[1]) return null
+  return {
+    min: { x: Math.min(corners[0].x, corners[1].x), y: Math.min(corners[0].y, corners[1].y) },
+    max: { x: Math.max(corners[0].x, corners[1].x), y: Math.max(corners[0].y, corners[1].y) },
+  }
+}
+
+function formatMmAsMeters(mm: number): string {
+  const m = mm / 1000
+  return `${Number(m.toFixed(4))} m`
+}
 
 /**
  * Set a drawing's scale (F3): pick two points on the page that are a known
  * distance apart (both ends of a dimension string) and type that distance,
  * calibrate independent X and Y axes for a stretched scan (with optional
- * diagonal check), or type the printed scale. Until then tracing over it is
- * off, and the panel says so.
+ * diagonal check), type the printed scale, or define named mixed-scale regions
+ * on a calibrated pinned PDF page.
  */
 export function CalibrateUnderlayDialog({ open, onOpenChange, projectId, underlay, modelAt, submit, verifiedPage }: Props) {
   const { page: loaded } = useUnderlayPageFrom(useEditorHost().data.underlays, projectId, open && !verifiedPage ? underlay : null)
   const page = verifiedPage ? { state: 'ready' as const, value: verifiedPage.value } : loaded
+  const pageVectors = verifiedPage?.vectors
   const [points, setPoints] = useState<Vec2[]>([])
   const [distance, setDistance] = useState('')
   const [xPoints, setXPoints] = useState<Vec2[]>([])
@@ -74,6 +102,60 @@ export function CalibrateUnderlayDialog({ open, onOpenChange, projectId, underla
   const [tab, setTab] = useState<CalibrateTab>('points')
   const [refusal, setRefusal] = useState<string | null>(null)
 
+  // Named mixed-scale region draft state
+  const [editingRegionId, setEditingRegionId] = useState<string | null>(null)
+  const [regionName, setRegionName] = useState('')
+  const [regionCorners, setRegionCorners] = useState<Vec2[]>([])
+  const [regionXPoints, setRegionXPoints] = useState<Vec2[]>([])
+  const [regionYPoints, setRegionYPoints] = useState<Vec2[]>([])
+  const [regionDiagPoints, setRegionDiagPoints] = useState<Vec2[]>([])
+  const [regionDistanceX, setRegionDistanceX] = useState('')
+  const [regionStretched, setRegionStretched] = useState(false)
+  const [regionDistanceY, setRegionDistanceY] = useState('')
+  const [regionUseDiag, setRegionUseDiag] = useState(false)
+  const [regionDistanceDiag, setRegionDistanceDiag] = useState('')
+  const [regionDiagTol, setRegionDiagTol] = useState('')
+  const [regionPickTarget, setRegionPickTarget] = useState<RegionPickTarget>('rect')
+
+  function resetRegionDraft() {
+    setEditingRegionId(null)
+    setRegionName('')
+    setRegionCorners([])
+    setRegionXPoints([])
+    setRegionYPoints([])
+    setRegionDiagPoints([])
+    setRegionDistanceX('')
+    setRegionStretched(false)
+    setRegionDistanceY('')
+    setRegionUseDiag(false)
+    setRegionDistanceDiag('')
+    setRegionDiagTol('')
+    setRegionPickTarget('rect')
+  }
+
+  function loadRegionForEdit(r: ReferenceRegion) {
+    setEditingRegionId(r.id)
+    setRegionName(r.name)
+    setRegionCorners([r.rect.min, r.rect.max])
+    setRegionXPoints([r.a, r.b])
+    setRegionDistanceX(formatMmAsMeters(r.distanceMm))
+    if (r.calibrationY) {
+      setRegionStretched(true)
+      setRegionYPoints([r.calibrationY.a, r.calibrationY.b])
+      setRegionDistanceY(formatMmAsMeters(r.calibrationY.distanceMm))
+    } else {
+      setRegionStretched(false)
+      setRegionYPoints([])
+      setRegionDistanceY('')
+    }
+    setRegionUseDiag(false)
+    setRegionDiagPoints([])
+    setRegionDistanceDiag('')
+    setRegionDiagTol('')
+    setRegionPickTarget('x')
+    setRefusal(null)
+  }
+
   useEffect(() => {
     if (open) {
       setPoints([])
@@ -88,10 +170,16 @@ export function CalibrateUnderlayDialog({ open, onOpenChange, projectId, underla
       setDiagToleranceMm('')
       setPickTarget('x')
       setRefusal(null)
+      resetRegionDraft()
     }
   }, [open, underlay?.id])
 
   if (!underlay || !page) return null
+  const regions = underlay.referenceRegions ?? []
+  const regionDigest = verifiedPage?.digest ?? underlay.source.sourceDigest
+  const canManageRegions = underlay.source.format === 'pdf' && isCalibrated(underlay) && Boolean(regionDigest)
+  const pageSize = page.state === 'ready' ? { x: page.value.width, y: page.value.height } : { x: 0, y: 0 }
+
   const pick = (p: Vec2) => {
     setPoints((prev) => (prev.length >= 2 ? [p] : [...prev, p]))
   }
@@ -107,6 +195,25 @@ export function CalibrateUnderlayDialog({ open, onOpenChange, projectId, underla
       if (next.length === 2 && useDiagonal && diagPoints.length < 2) setPickTarget('diag')
     } else {
       setDiagPoints((prev) => (prev.length >= 2 ? [p] : [...prev, p]))
+    }
+  }
+
+  const pickRegion = (p: Vec2) => {
+    if (regionPickTarget === 'rect') {
+      const next = regionCorners.length >= 2 ? [p] : [...regionCorners, p]
+      setRegionCorners(next)
+      if (next.length === 2 && regionXPoints.length < 2) setRegionPickTarget('x')
+    } else if (regionPickTarget === 'x') {
+      const next = regionXPoints.length >= 2 ? [p] : [...regionXPoints, p]
+      setRegionXPoints(next)
+      if (next.length === 2 && regionStretched && regionYPoints.length < 2) setRegionPickTarget('y')
+      else if (next.length === 2 && regionUseDiag && regionDiagPoints.length < 2) setRegionPickTarget('diag')
+    } else if (regionPickTarget === 'y') {
+      const next = regionYPoints.length >= 2 ? [p] : [...regionYPoints, p]
+      setRegionYPoints(next)
+      if (next.length === 2 && regionUseDiag && regionDiagPoints.length < 2) setRegionPickTarget('diag')
+    } else {
+      setRegionDiagPoints((prev) => (prev.length >= 2 ? [p] : [...prev, p]))
     }
   }
 
@@ -154,6 +261,70 @@ export function CalibrateUnderlayDialog({ open, onOpenChange, projectId, underla
                   ? stretchedSolved
                   : null
 
+  // Named region live validation via kernel calibrateReferenceRegionAxes
+  const regionRect = rectFromCorners(regionCorners)
+  const parsedRegX = distanceMm(regionDistanceX)
+  const parsedRegY = regionStretched ? distanceMm(regionDistanceY) : null
+  const parsedRegDiag = regionUseDiag ? distanceMm(regionDistanceDiag) : null
+  const parsedRegDiagTol = regionUseDiag && regionDiagTol.trim() !== '' ? Number(regionDiagTol) : undefined
+  const [rxA, rxB] = regionXPoints
+  const [ryA, ryB] = regionYPoints
+  const [rdA, rdB] = regionDiagPoints
+  const regionCalY = regionStretched && ryA && ryB && typeof parsedRegY === 'number'
+    ? { a: ryA, b: ryB, distanceMm: parsedRegY }
+    : undefined
+  const regionDiag = regionUseDiag && rdA && rdB && typeof parsedRegDiag === 'number'
+    ? { a: rdA, b: rdB, distanceMm: parsedRegDiag, ...(parsedRegDiagTol !== undefined && Number.isFinite(parsedRegDiagTol) ? { toleranceMm: parsedRegDiagTol } : {}) }
+    : undefined
+
+  const regionSolved =
+    page.state === 'ready' &&
+    regionName.trim() !== '' &&
+    regionRect !== null &&
+    rxA &&
+    rxB &&
+    typeof parsedRegX === 'number' &&
+    (!regionStretched || Boolean(regionCalY)) &&
+    (!regionUseDiag || Boolean(regionDiag))
+      ? calibrateReferenceRegionAxes(
+          {
+            id: editingRegionId ?? 'draft-region',
+            name: regionName.trim(),
+            rect: regionRect,
+            a: rxA,
+            b: rxB,
+            distanceMm: parsedRegX,
+            ...(regionCalY ? { calibrationY: regionCalY } : {}),
+            ...(regionDiag ? { diagonal: regionDiag } : {}),
+          },
+          pageSize,
+          regions,
+        )
+      : null
+
+  const regionReason =
+    !canManageRegions
+      ? 'Pin and calibrate the page scale before defining a named scale region.'
+      : regionName.trim() === ''
+        ? 'Type a name for this region, such as Detail 3.'
+        : !regionRect
+          ? `Pick ${2 - regionCorners.length} opposite corner${regionCorners.length === 1 ? '' : 's'} of the region rectangle.`
+          : regionXPoints.length < 2
+            ? `Pick ${2 - regionXPoints.length} known-distance point${regionXPoints.length === 1 ? '' : 's'} inside the region.`
+            : typeof parsedRegX === 'string'
+              ? parsedRegX
+              : regionStretched && regionYPoints.length < 2
+                ? `Pick ${2 - regionYPoints.length} vertical (Y) point${regionYPoints.length === 1 ? '' : 's'} inside the region.`
+                : regionStretched && typeof parsedRegY === 'string'
+                  ? `Vertical (Y): ${parsedRegY}`
+                  : regionUseDiag && regionDiagPoints.length < 2
+                    ? `Pick ${2 - regionDiagPoints.length} diagonal check point${regionDiagPoints.length === 1 ? '' : 's'} inside the region.`
+                    : regionUseDiag && typeof parsedRegDiag === 'string'
+                      ? `Diagonal: ${parsedRegDiag}`
+                      : typeof regionSolved === 'string'
+                        ? regionSolved
+                        : null
+
   const scaleReason = parseDrawingScale(scale) === null ? 'Write the scale as printed, such as 1/8" = 1\'-0" or 1:100.' : null
   const reason = underlay.locked
     ? `${underlay.source.name} is locked. Unlock it in the Spaces panel to change its scale.`
@@ -161,10 +332,39 @@ export function CalibrateUnderlayDialog({ open, onOpenChange, projectId, underla
       ? pointsReason
       : tab === 'stretched'
         ? stretchedReason
-        : scaleReason
+        : tab === 'regions'
+          ? regionReason
+          : scaleReason
 
   const save = () => {
     if (reason) return
+    if (tab === 'regions') {
+      if (!regionDigest || !regionRect || !rxA || !rxB || typeof parsedRegX !== 'number' || typeof regionSolved === 'string' || !regionSolved) return
+      const refused = submit(
+        {
+          type: 'calibrate_reference_region',
+          underlayId: underlay.id,
+          regionId: editingRegionId ?? newElementId('region'),
+          name: regionName.trim(),
+          expectedDigest: regionDigest,
+          pageSize,
+          rect: regionRect,
+          a: rxA,
+          b: rxB,
+          distanceMm: parsedRegX,
+          ...(regionCalY ? { calibrationY: regionCalY } : {}),
+          ...(regionDiag ? { diagonal: regionDiag } : {}),
+        },
+        `${editingRegionId ? 'Recalibrate' : 'Calibrate'} scale region ${regionName.trim()}`,
+      )
+      if (refused) {
+        setRefusal(refused)
+        return
+      }
+      resetRegionDraft()
+      setRefusal(null)
+      return
+    }
     let calibration: Extract<Command, { type: 'calibrate_underlay' }>['calibration']
     if (tab === 'points' && points[0] && points[1] && typeof parsedDistance === 'number') {
       calibration = { method: 'two_points', a: points[0], b: points[1], distanceMm: parsedDistance }
@@ -211,13 +411,23 @@ export function CalibrateUnderlayDialog({ open, onOpenChange, projectId, underla
           <DialogTitle>Set the scale of {underlay.source.name}</DialogTitle>
           <DialogDescription>Tracing over it stays off until it has a scale, so spaces come out the right size.</DialogDescription>
         </DialogHeader>
-        <Tabs value={tab} onValueChange={(v) => setTab(v === 'scale' ? 'scale' : v === 'stretched' ? 'stretched' : 'points')}>
+        <Tabs value={tab} onValueChange={(v) => { setRefusal(null); setTab(v === 'scale' ? 'scale' : v === 'stretched' ? 'stretched' : v === 'regions' ? 'regions' : 'points') }}>
           <TabsList className="h-auto flex-wrap">
             <TabsTrigger value="points">Two points and a distance</TabsTrigger>
             <TabsTrigger value="stretched" data-testid="calibrate-tab-stretched">Stretched scan (X &amp; Y)</TabsTrigger>
             <TabsTrigger value="scale" disabled={underlay.source.format !== 'pdf'} title={underlay.source.format !== 'pdf' ? 'A picture has no printed size; use two points.' : undefined}>
               Printed scale
             </TabsTrigger>
+            {underlay.source.format === 'pdf' ? (
+              <TabsTrigger
+                value="regions"
+                disabled={!canManageRegions}
+                title={!canManageRegions ? 'Pin and calibrate the page scale before naming regions at another scale.' : undefined}
+                data-testid="calibrate-tab-regions"
+              >
+                Scale regions{regions.length > 0 ? ` (${regions.length})` : ''}
+              </TabsTrigger>
+            ) : null}
           </TabsList>
           <TabsContent value="points" className="flex flex-col gap-3">
             {page.state === 'loading' ? (
@@ -230,7 +440,9 @@ export function CalibrateUnderlayDialog({ open, onOpenChange, projectId, underla
             ) : (
               <div className="max-h-[50vh] overflow-auto rounded border">
                 <ReferencePageCanvas
-                  src={page.value.imageUrl} alt={`${underlay.source.name}, page ${underlay.source.page ?? 1}`}
+                  src={pageVectors ? undefined : page.value.imageUrl}
+                  vectors={pageVectors}
+                  alt={`${underlay.source.name}, page ${underlay.source.page ?? 1}`}
                   width={page.value.width} height={page.value.height} onPick={pick} testId="calibrate-page"
                 >
                   {points.map((p, i) => (
@@ -291,7 +503,9 @@ export function CalibrateUnderlayDialog({ open, onOpenChange, projectId, underla
             ) : (
               <div className="max-h-[42vh] overflow-auto rounded border">
                 <ReferencePageCanvas
-                  src={page.value.imageUrl} alt={`${underlay.source.name}, page ${underlay.source.page ?? 1}`}
+                  src={pageVectors ? undefined : page.value.imageUrl}
+                  vectors={pageVectors}
+                  alt={`${underlay.source.name}, page ${underlay.source.page ?? 1}`}
                   width={page.value.width} height={page.value.height} onPick={pickStretched} testId="calibrate-stretched-page"
                 >
                   {xPoints.map((p, i) => (
@@ -343,20 +557,161 @@ export function CalibrateUnderlayDialog({ open, onOpenChange, projectId, underla
               {scaleReason ? <FieldError>{scaleReason}</FieldError> : null}
             </Field>
           </TabsContent>
+          <TabsContent value="regions" className="flex flex-col gap-3">
+            {regions.length > 0 ? (
+              <div className="flex flex-wrap items-center gap-1.5" data-testid="dialog-regions-list">
+                <span className="text-xs text-muted-foreground">Saved regions:</span>
+                {regions.map((r) => (
+                  <Button
+                    key={r.id}
+                    size="sm"
+                    variant={editingRegionId === r.id ? 'default' : 'outline'}
+                    onClick={() => loadRegionForEdit(r)}
+                    data-testid={`dialog-edit-region-${r.id}`}
+                  >
+                    {r.name} · {referenceRegionScaleText(r.mmPerUnit, r.mmPerUnitY)}
+                  </Button>
+                ))}
+                {editingRegionId ? (
+                  <Button size="sm" variant="ghost" onClick={resetRegionDraft}>+ New region</Button>
+                ) : null}
+              </div>
+            ) : null}
+            <div className="flex flex-wrap items-center gap-2">
+              <Button size="sm" variant={regionPickTarget === 'rect' ? 'default' : 'outline'} onClick={() => setRegionPickTarget('rect')} data-testid="dialog-region-pick-rect">
+                Rectangle ({regionCorners.length}/2)
+              </Button>
+              <Button size="sm" variant={regionPickTarget === 'x' ? 'default' : 'outline'} onClick={() => setRegionPickTarget('x')} data-testid="dialog-region-pick-x">
+                X ref ({regionXPoints.length}/2)
+              </Button>
+              <Button
+                size="sm"
+                variant={regionStretched && regionPickTarget === 'y' ? 'default' : 'outline'}
+                onClick={() => {
+                  if (!regionStretched) {
+                    setRegionStretched(true)
+                    setRegionPickTarget('y')
+                  } else if (regionPickTarget === 'y') {
+                    setRegionStretched(false)
+                    setRegionYPoints([])
+                    setRegionDistanceY('')
+                    setRegionPickTarget('x')
+                  } else {
+                    setRegionPickTarget('y')
+                  }
+                }}
+                data-testid="dialog-region-pick-y"
+              >
+                {regionStretched ? `Y ref (${regionYPoints.length}/2)` : '+ Separate Y scale'}
+              </Button>
+              <Button
+                size="sm"
+                variant={regionUseDiag && regionPickTarget === 'diag' ? 'default' : 'outline'}
+                onClick={() => {
+                  if (!regionUseDiag) {
+                    setRegionUseDiag(true)
+                    setRegionPickTarget('diag')
+                  } else if (regionPickTarget === 'diag') {
+                    setRegionUseDiag(false)
+                    setRegionDiagPoints([])
+                    setRegionDistanceDiag('')
+                    setRegionPickTarget('x')
+                  } else {
+                    setRegionPickTarget('diag')
+                  }
+                }}
+                data-testid="dialog-region-pick-diag"
+              >
+                {regionUseDiag ? `Diagonal (${regionDiagPoints.length}/2)` : '+ Diagonal check'}
+              </Button>
+              {regionSolved && typeof regionSolved !== 'string' ? (
+                <Badge variant="secondary" data-testid="dialog-region-scale-preview">
+                  {referenceRegionScaleText(regionSolved.mmPerUnit, regionSolved.mmPerUnitY)}
+                </Badge>
+              ) : null}
+            </div>
+            {page.state === 'loading' ? (
+              <Skeleton className="h-72" aria-busy="true" />
+            ) : page.state === 'error' ? (
+              <Alert variant="destructive">
+                <AlertTitle>The drawing didn’t load</AlertTitle>
+                <AlertDescription>{page.message}</AlertDescription>
+              </Alert>
+            ) : (
+              <div className="max-h-[40vh] overflow-auto rounded border">
+                <ReferencePageCanvas
+                  src={pageVectors ? undefined : page.value.imageUrl}
+                  vectors={pageVectors}
+                  alt={`${underlay.source.name}, page ${underlay.source.page ?? 1}`}
+                  width={page.value.width}
+                  height={page.value.height}
+                  onPick={pickRegion}
+                  testId="calibrate-regions-page"
+                >
+                  <ReferenceRegionsSvgOverlay
+                    regions={regions}
+                    pageWidth={page.value.width}
+                    pageHeight={page.value.height}
+                    activeRegionId={editingRegionId}
+                  />
+                  <ReferenceRegionDraftSvgOverlay
+                    pageWidth={page.value.width}
+                    pageHeight={page.value.height}
+                    rectCorners={regionCorners}
+                    rect={regionRect}
+                    xPoints={regionXPoints}
+                    yPoints={regionStretched ? regionYPoints : undefined}
+                    diagPoints={regionUseDiag ? regionDiagPoints : undefined}
+                  />
+                </ReferencePageCanvas>
+              </div>
+            )}
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <Field>
+                <FieldLabel htmlFor="dialog-region-name">Region name</FieldLabel>
+                <Input id="dialog-region-name" placeholder="Detail 3" maxLength={80} value={regionName} onChange={(e) => setRegionName(e.target.value)} data-testid="dialog-region-name" />
+              </Field>
+              <Field data-invalid={regionXPoints.length >= 2 && typeof parsedRegX === 'string' && regionDistanceX !== ''}>
+                <FieldLabel htmlFor="dialog-region-distance-x">Known distance inside region (X)</FieldLabel>
+                <Input id="dialog-region-distance-x" placeholder="1 m or 4'-0&quot;" value={regionDistanceX} onChange={(e) => setRegionDistanceX(e.target.value)} data-testid="dialog-region-distance-x" />
+                {regionXPoints.length >= 2 && regionDistanceX !== '' && typeof parsedRegX === 'string' ? <FieldError>{parsedRegX}</FieldError> : null}
+              </Field>
+            </div>
+            {regionStretched ? (
+              <Field data-invalid={regionYPoints.length >= 2 && typeof parsedRegY === 'string' && regionDistanceY !== ''}>
+                <FieldLabel htmlFor="dialog-region-distance-y">Vertical (Y) distance inside region</FieldLabel>
+                <Input id="dialog-region-distance-y" placeholder="1.05 m" value={regionDistanceY} onChange={(e) => setRegionDistanceY(e.target.value)} data-testid="dialog-region-distance-y" />
+                {regionYPoints.length >= 2 && regionDistanceY !== '' && typeof parsedRegY === 'string' ? <FieldError>{parsedRegY}</FieldError> : null}
+              </Field>
+            ) : null}
+            {regionUseDiag ? (
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <Field data-invalid={regionDiagPoints.length >= 2 && typeof parsedRegDiag === 'string' && regionDistanceDiag !== ''}>
+                  <FieldLabel htmlFor="dialog-region-distance-diag">Diagonal check distance</FieldLabel>
+                  <Input id="dialog-region-distance-diag" placeholder="1.45 m" value={regionDistanceDiag} onChange={(e) => setRegionDistanceDiag(e.target.value)} data-testid="dialog-region-distance-diag" />
+                  {regionDiagPoints.length >= 2 && regionDistanceDiag !== '' && typeof parsedRegDiag === 'string' ? <FieldError>{parsedRegDiag}</FieldError> : null}
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="dialog-region-diag-tol">Diagonal tolerance (mm, optional)</FieldLabel>
+                  <Input id="dialog-region-diag-tol" type="number" min={0} step="any" placeholder="Auto (0.5%)" value={regionDiagTol} onChange={(e) => setRegionDiagTol(e.target.value)} data-testid="dialog-region-diag-tol" />
+                </Field>
+              </div>
+            ) : null}
+          </TabsContent>
         </Tabs>
         {refusal ? (
           <Alert variant="destructive" data-testid="calibrate-refusal">
-            <AlertTitle>The scale wasn’t set</AlertTitle>
+            <AlertTitle>{tab === 'regions' ? 'The scale region wasn’t saved' : 'The scale wasn’t set'}</AlertTitle>
             <AlertDescription>{refusal}</AlertDescription>
           </Alert>
         ) : null}
         <DialogFooter className="items-center">
           {reason ? <span className="mr-auto text-xs text-muted-foreground" data-testid="calibrate-reason">{reason}</span> : null}
           <Button variant="outline" onClick={() => onOpenChange(false)}>
-            Cancel
+            {tab === 'regions' ? 'Done' : 'Cancel'}
           </Button>
           <Button onClick={save} disabled={reason !== null} title={reason ?? undefined} data-testid="calibrate-save">
-            Set scale
+            {tab === 'regions' ? (editingRegionId ? 'Update scale region' : 'Save scale region') : 'Set scale'}
           </Button>
         </DialogFooter>
       </DialogContent>

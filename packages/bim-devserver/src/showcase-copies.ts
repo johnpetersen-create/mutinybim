@@ -287,5 +287,58 @@ export async function seedShowcaseCopies(host: InMemoryBranchHost, now: () => st
       }
     }
   }
+  // Seed cross-branch coordination entries (#2793) so the Showcase editor and MCP summary
+  // show active assignments, a dependency/change notice, and a source-cited question proposal.
+  const existingCoord = await host.coordination.read(base);
+  if (existingCoord.assignments.length === 0) {
+    const allRows = await host.registry.rows(base);
+    const gcRow = allRows.find((r) => r.lineage.name === "GC busway coordination");
+    const unifiedRow = allRows.find((r) => r.lineage.name === SHOWCASE_UNIFIED_BRANCH);
+    if (gcRow) {
+      await host.coordination.upsertAssignment(base, {
+        branchId: gcRow.lineage.id,
+        branchName: gcRow.lineage.name,
+        owner: { accountId: "firm:gc", agentLabel: "gc-coord", displayName: "GC Coordinator" },
+        summary: "Coordinating Data Hall 01 busway hanger spacing and CHW loop clearance",
+        scope: { disciplines: ["mechanical"], levelIds: ["L1"], zoneTags: ["busway"] },
+      });
+    }
+    if (unifiedRow) {
+      await host.coordination.upsertAssignment(base, {
+        branchId: unifiedRow.lineage.id,
+        branchName: unifiedRow.lineage.name,
+        owner: { accountId: "firm:mep-eor", agentLabel: "struct-support", displayName: "Structural Lead" },
+        summary: "Sizing Data Hall 01 CRAH-1 equipment curbs and support framing",
+        scope: { disciplines: ["structure"], levelIds: ["L1"], zoneTags: ["supports"], elementIds: ["dc-crah-1"] },
+      });
+      await host.coordination.recordDependency(base, {
+        branchId: unifiedRow.lineage.id,
+        branchName: unifiedRow.lineage.name,
+        owner: { accountId: "firm:mep-eor", agentLabel: "struct-support", displayName: "Structural Lead" },
+        target: { elementId: "dc-crah-1", fields: ["values.chw_loop", "values.serves"] },
+        assumption: "CRAH-1 support frame and piping hangers sized for primary CHW loop configuration",
+        baseline: { "values.chw_loop": "Primary CHW" },
+      });
+    }
+    if (gcRow) {
+      await host.coordination.proposeResolution(base, {
+        questionId: (SHOWCASE_BRANCH_QUESTION.type === "add_question" ? SHOWCASE_BRANCH_QUESTION.questions[0]?.questionId : undefined) ?? "q-gc-busway-1",
+        questionNumber: "Q-GC-1",
+        questionBranchId: gcRow.lineage.id,
+        sourceBranchId: gcRow.lineage.id,
+        sourceBranchName: gcRow.lineage.name,
+        proposedBy: { accountId: "firm:gc", agentLabel: "gc-coord", displayName: "GC Coordinator" },
+        proposedAnswer: "Maintain 1,200 mm maximum trapeze hanger spacing along busway run per Structural Note S-4.",
+        sources: [
+          {
+            kind: "transcript",
+            title: "Weekly MEP/Structural Coordination Meeting",
+            reference: "meeting-2026-12-10#00:18:40",
+            excerpt: "Structural and MEP agreed on 1,200 mm hanger spacing clear of the Data Hall 01 busway.",
+          },
+        ],
+      });
+    }
+  }
   return made;
 }

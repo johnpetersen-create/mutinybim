@@ -14,7 +14,7 @@ const png = new Blob(['walk'], { type: 'image/png' })
 function setup() {
   const fillText = jest.fn()
   const drawing: Partial<CanvasRenderingContext2D> = {
-    canvas: document.createElement('canvas'), getTransform: jest.fn().mockReturnValue({ d: 1 }), setTransform: jest.fn(), clearRect: jest.fn(),
+    canvas: document.createElement('canvas'), getTransform: jest.fn().mockReturnValue({ a: 1, d: 1 }), setTransform: jest.fn(), clearRect: jest.fn(),
     beginPath: jest.fn(), arc: jest.fn(), stroke: jest.fn(), fill: jest.fn(), moveTo: jest.fn(), lineTo: jest.fn(),
     measureText: jest.fn().mockReturnValue({ width: 90 }), roundRect: jest.fn(), fillText,
   }
@@ -125,4 +125,54 @@ test('an encoder failure is reported and allows another photo', async () => {
   expect(triggerBlobDownload).not.toHaveBeenCalled()
   await act(async () => { key('Digit4') })
   expect(triggerBlobDownload).toHaveBeenCalledTimes(1)
+})
+
+async function photoBoxes(a: typeof start, b: typeof end, scale: number) {
+  const { viewer } = setup()
+  viewer.walkMeasurePoint.mockReturnValueOnce(a).mockReturnValueOnce(b)
+  key('Digit5')
+  key('Digit5')
+  const ink = jest.fn()
+  const canvas = document.createElement('canvas')
+  canvas.width = 300 * scale
+  canvas.height = 600 * scale
+  const drawing: Partial<CanvasRenderingContext2D> = {
+    canvas, getTransform: jest.fn().mockReturnValue({ a: scale, d: scale }),
+    beginPath: jest.fn(), arc: jest.fn(), stroke: jest.fn(), fill: jest.fn(), moveTo: jest.fn(), lineTo: jest.fn(),
+    measureText: jest.fn().mockReturnValue({ width: 90 }), roundRect: ink, fillText: jest.fn(),
+  }
+  viewer.captureWalkPhoto.mockImplementationOnce(async draw => { draw?.(drawing as CanvasRenderingContext2D); return png })
+  await act(async () => { key('Digit4') })
+  return ink.mock.calls
+}
+
+test.each([[10, 14], [290, 298], [-600, 12]])('a measurement at the edge stays readable on the photo at %i', async (x1, x2) => {
+  const boxes = await photoBoxes({ ...start, x: x1 }, { ...end, x: x2 }, 2)
+  const [x, , width] = boxes[0]!
+  expect(width).toBe(108)
+  expect(x).toBeGreaterThanOrEqual(0)
+  expect(x + width).toBeLessThanOrEqual(300)
+})
+
+test.each([1, 2])('a saved Walk summary leaves the lower-left dimension visible at %ix', async scale => {
+  const boxes = await photoBoxes({ ...start, x: 20, y: 560 }, { ...end, x: 110, y: 560 }, scale)
+  expect(boxes).toHaveLength(2)
+  const [x, y, w, h] = boxes[0]!
+  const [left, top, width, height] = boxes[1]!
+  expect(left >= x + w || left + width <= x || top >= y + h || top + height <= y).toBe(true)
+  expect(left).toBeGreaterThanOrEqual(0)
+  expect(top).toBeGreaterThanOrEqual(0)
+  expect(left + width).toBeLessThanOrEqual(300)
+  expect(top + height).toBeLessThanOrEqual(600)
+})
+
+test('a saved Walk summary stays in its usual corner when the measurement is clear', async () => {
+  const boxes = await photoBoxes({ ...start, x: 170 }, { ...end, x: 260 }, 2)
+  expect(boxes[1]).toEqual([16, 504, 114, 80, 6])
+})
+
+test('the photo summary also avoids a line just below its label', async () => {
+  const boxes = await photoBoxes({ ...start, x: 20, y: 510 }, { ...end, x: 110, y: 510 }, 1)
+  const [left, top, , height] = boxes[1]!
+  expect(left > 116 || top + height < 504 || top > 516).toBe(true)
 })

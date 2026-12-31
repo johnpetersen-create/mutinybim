@@ -83,7 +83,8 @@ interface ZoneEntry {
   readonly room: string;
   readonly protocol: string;
   readonly circuits: readonly string[];
-  readonly panels: readonly { readonly id: ElementId; readonly name: string; readonly ratings: string }[];
+  /** Distinct supplying panels, including zones controlled across multiple circuits. */
+  readonly feeds: readonly { id: ElementId; name: string }[];
   readonly controllers: readonly PartInstance[];
   readonly loads: readonly PartInstance[];
   readonly emSummary: string;
@@ -129,13 +130,14 @@ function collectControlZones(elements: Elements, hints: DiagramHints): {
   }
 
   const panelMap = new Map<ElementId, { id: ElementId; name: string; ratings: string }>();
-  const registerPanel = (link: ServiceLink | undefined) => {
+  const registerPanel = (link: ServiceLink | undefined, draw: boolean) => {
     if (!link) return null;
     reads.add(link.id);
     const src = elements[link.source.elementId];
     if (src?.kind !== "part") return null;
     reads.add(src.id);
     reads.add(src.typeId);
+    if (!draw) return null;
     let rec = panelMap.get(src.id);
     if (!rec) {
       const dist = distributionOf(elements, src);
@@ -154,7 +156,7 @@ function collectControlZones(elements: Elements, hints: DiagramHints): {
     const allParts = [...controllers, ...loads];
     const rooms = new Set<string>();
     const circuits = new Set<string>();
-    const zonePanels = new Map<ElementId, { id: ElementId; name: string; ratings: string }>();
+    const feeds = new Map<ElementId, { id: ElementId; name: string }>();
     let protocol = "";
     let hasUnswitchedEm = false;
     let hasSwitchedEm = false;
@@ -165,11 +167,14 @@ function collectControlZones(elements: Elements, hints: DiagramHints): {
       const rmObj = roomOf(elements, p);
       const rm = rmObj ? (roomText(rmObj) ?? "").trim() : "";
       if (rm) rooms.add(rm);
-      const ckt = fieldText(elements, p.id, "circuit").trim();
+      // A separately powered controller signals the loads. Its supply
+      // belongs to the controller, not to the lighting home run or badge.
+      const feedsZone = loads.length === 0 || !isLightingController(p, t);
+      const ckt = feedsZone ? fieldText(elements, p.id, "circuit").trim() : "";
       if (ckt) circuits.add(ckt);
       const link = linkByMember.get(p.id);
-      const pnl = registerPanel(link);
-      if (pnl) zonePanels.set(pnl.id, pnl);
+      const pnl = registerPanel(link, feedsZone);
+      if (pnl) feeds.set(pnl.id, pnl);
       protocol = preferZoneProtocol(protocol, readControlProtocol(p, t));
       const em = emergencyModeOf(p, t);
       if (em === "unswitched") hasUnswitchedEm = true;
@@ -191,7 +196,7 @@ function collectControlZones(elements: Elements, hints: DiagramHints): {
       room: [...rooms].join(" / ") || "GENERAL",
       protocol: protocol || "line_voltage",
       circuits: [...circuits].sort(),
-      panels: [...zonePanels.values()],
+      feeds: [...feeds.values()].sort((a, b) => a.name.localeCompare(b.name)),
       controllers,
       loads,
       emSummary,
@@ -215,11 +220,13 @@ export function lightingControlsDiagramGraph(elements: Elements, hints: DiagramH
   const { zones, panels, reads } = collectControlZones(elements, hints);
   if (zones.length === 0) return { roots: [], warnings: [], reads };
 
-  const zoneNodes: DiagramNode[] = zones.map((z) => {
+  const byPanel = new Map<ElementId, DiagramNode[]>();
+  const standalone: DiagramNode[] = [];
+  for (const z of zones) {
     const leadPart = z.controllers[0] ?? z.loads[0] ?? null;
     const ctrlText = z.controllers.map(partMark).join(", ") || "UNSWITCHED";
     const loadText = z.loads.map(partMark).join(", ") || "NO LOADS";
-    return {
+    const node: DiagramNode = {
       id: `zone:${z.key}`,
       elementId: leadPart?.id ?? null,
       kind: "equipment",
@@ -228,6 +235,7 @@ export function lightingControlsDiagramGraph(elements: Elements, hints: DiagramH
       lines: [
         { text: `${z.label} — ${z.room.toUpperCase()}`, bold: true },
         { text: PROTOCOL_LABELS[z.protocol] ?? z.protocol.toUpperCase() },
+        ...(z.feeds.length > 1 ? [{ text: `FEEDS: ${z.feeds.map(p => p.name).join(", ")}` }] : []),
         { text: `CTRL: ${ctrlText}` },
         { text: `LOAD: ${loadText}` },
       ],
@@ -235,23 +243,28 @@ export function lightingControlsDiagramGraph(elements: Elements, hints: DiagramH
       service: z.isEmergencyOnly ? "emergency" : "lighting_controls",
       children: [],
     };
-  });
+    // A tree has one parent. Keep a shared zone once and name its actual feeds.
+    const panelId = z.feeds.length === 1 ? z.feeds[0]?.id : undefined;
+    if (!panelId) standalone.push(node);
+    else {
+      const children = byPanel.get(panelId) ?? [];
+      children.push(node);
+      byPanel.set(panelId, children);
+    }
+  }
 
-  const roots: DiagramNode[] =
-    panels.length > 0
-      ? panels.map((p, idx) => ({
-          id: p.id,
-          elementId: p.id,
-          kind: "panelboard",
-          labelKind: "bus",
-          name: p.name,
-          lines: [{ text: `PANEL ${p.name}`, bold: true }, ...(p.ratings ? [{ text: p.ratings }] : [])],
-          levelId: null,
-          service: "lighting_controls",
-          children: idx === 0 ? zoneNodes : [],
-        }))
-      : zoneNodes;
-
+  const roots: DiagramNode[] = panels.map((p) => ({
+    id: p.id,
+    elementId: p.id,
+    kind: "panelboard",
+    labelKind: "bus",
+    name: p.name,
+    lines: [{ text: `PANEL ${p.name}`, bold: true }, ...(p.ratings ? [{ text: p.ratings }] : [])],
+    levelId: null,
+    service: "lighting_controls",
+    children: byPanel.get(p.id) ?? [],
+  }));
+  roots.push(...standalone);
   return { roots, warnings: [], reads };
 }
 
@@ -319,7 +332,8 @@ export function layoutLightingControlsDiagram(input: DiagramGraphLayoutInput): D
 
   // Individual home-run lanes between the panel bus bar and the control zone cards so home runs never collapse onto one line.
   const laneStep = 3.2;
-  const laneBandH = Math.max(16, (zones.length + 1) * laneStep + 8);
+  const feedCount = zones.reduce((sum, z) => sum + z.feeds.length, 0);
+  const laneBandH = Math.max(16, (feedCount + 1) * laneStep + 8);
   const LOAD_Y = 0;
   const LOAD_H = 26;
   const CTRL_Y = 46;
@@ -333,13 +347,11 @@ export function layoutLightingControlsDiagram(input: DiagramGraphLayoutInput): D
   items.push(textBox("title", originX + totalW / 2 - titleW / 2, BUS_Y + BUS_H + 14, titleW, [{ text: titleText, bold: true }], "center"));
 
   // Top tier: feeding panel bus bar(s)
-  const [firstPanel = { id: "bus:lighting" as ElementId, name: "LIGHTING PANEL", ratings: "277/480V" }] = panels;
-  const panelList = panels.length > 0 ? panels : [firstPanel];
-  const busSpan = Math.max(COL_W, (totalW - (panelList.length - 1) * 10) / panelList.length);
+  const busSpan = panels.length ? Math.max(COL_W, (totalW - (panels.length - 1) * 10) / panels.length) : 0;
   const panelBounds = new Map<string, { readonly left: number; readonly right: number; readonly cx: number }>();
 
-  panelList.forEach((p, idx) => {
-    const px = originX + idx * (busSpan + 10);
+  panels.forEach((p, idx) => {
+    const px = originX + (totalW - panels.length * busSpan - (panels.length - 1) * 10) / 2 + idx * (busSpan + 10);
     const cx = px + busSpan / 2;
     panelBounds.set(p.id, { left: px, right: px + busSpan, cx });
     const startIdx = items.length;
@@ -357,22 +369,26 @@ export function layoutLightingControlsDiagram(input: DiagramGraphLayoutInput): D
   // Assign each zone its own distinct breaker tap X on its feeding panel's bottom bus so individual home runs stay distinct.
   const panelZones = new Map<string, number[]>();
   zones.forEach((z, idx) => {
-    const pid = z.panels[0]?.id ?? firstPanel.id;
-    const list = panelZones.get(pid) ?? [];
-    list.push(idx);
-    panelZones.set(pid, list);
+    for (const { id } of z.feeds) {
+      const list = panelZones.get(id) ?? [];
+      list.push(idx);
+      panelZones.set(id, list);
+    }
   });
-  const zoneTapX = new Map<number, number>();
-  for (const [pid, idxs] of panelZones.entries()) {
-    const b = panelBounds.get(pid) ?? { left: originX, right: originX + totalW, cx: originX + totalW / 2 };
+  const zoneTapX = new Map<number, number[]>();
+  for (const [id, b] of panelBounds) {
+    const idxs = panelZones.get(id) ?? [];
     const margin = 8;
     const avail = Math.max(8, b.right - b.left - margin * 2);
     idxs.forEach((zIdx, k) => {
       const tx = idxs.length === 1 ? b.cx : b.left + margin + (avail * k) / (idxs.length - 1);
-      zoneTapX.set(zIdx, Math.round(tx * 100) / 100);
+      const taps = zoneTapX.get(zIdx) ?? [];
+      taps.push(Math.round(tx * 100) / 100);
+      zoneTapX.set(zIdx, taps);
     });
   }
 
+  let lane = 0;
   // Per-zone columns
   zones.forEach((z, idx) => {
     const x = originX + idx * (COL_W + COL_GAP);
@@ -382,25 +398,28 @@ export function layoutLightingControlsDiagram(input: DiagramGraphLayoutInput): D
     const dashedCtrl = z.protocol !== "line_voltage" || z.controllers.length > 0;
 
     // Individual branch home run from dedicated breaker terminal on panel bus down to zone card
-    const tapX = zoneTapX.get(idx) ?? cx;
-    const laneY = BUS_Y - 4 - (idx + 1) * laneStep;
     const cardTop = CTRL_Y + CTRL_H;
-    // Small breaker terminal tick inside panel bottom
-    items.push({ nodeId, shape: "line", points: [{ x: tapX, y: BUS_Y + 3.5 }, { x: tapX, y: BUS_Y }], weight: "medium" });
-    if (Math.abs(tapX - cx) < 0.8) {
-      items.push({ nodeId, shape: "line", points: [{ x: cx, y: BUS_Y }, { x: cx, y: cardTop }], weight: "thin" });
-    } else {
-      items.push({
-        nodeId,
-        shape: "polyline",
-        points: [
-          { x: tapX, y: BUS_Y },
-          { x: tapX, y: laneY },
-          { x: cx, y: laneY },
-          { x: cx, y: cardTop },
-        ],
-        weight: "thin",
-      });
+    const taps = zoneTapX.get(idx) ?? [];
+    for (const [i, tapX] of taps.entries()) {
+      const terminalX = x + COL_W * (i + 1) / (taps.length + 1);
+      const laneY = BUS_Y - 4 - ++lane * laneStep;
+      // Small breaker terminal tick inside panel bottom
+      items.push({ nodeId, shape: "line", points: [{ x: tapX, y: BUS_Y + 3.5 }, { x: tapX, y: BUS_Y }], weight: "medium" });
+      if (Math.abs(tapX - terminalX) < 0.8) {
+        items.push({ nodeId, shape: "line", points: [{ x: terminalX, y: BUS_Y }, { x: terminalX, y: cardTop }], weight: "thin" });
+      } else {
+        items.push({
+          nodeId,
+          shape: "polyline",
+          points: [
+            { x: tapX, y: BUS_Y },
+            { x: tapX, y: laneY },
+            { x: terminalX, y: laneY },
+            { x: terminalX, y: cardTop },
+          ],
+          weight: "thin",
+        });
+      }
     }
     const cktTag = z.circuits.join(", ") || "CKT TBD";
     const cktW = Math.min(COL_W - 4, Math.max(18, oneLineTextWidth([{ text: cktTag }]) + 4));
@@ -461,7 +480,7 @@ export function layoutLightingControlsDiagram(input: DiagramGraphLayoutInput): D
 
     ranges[nodeId] = [startIdx, items.length];
     entries[nodeId] = { x: cx, y: CTRL_Y + CTRL_H };
-    nodes.push({ id: nodeId, name: z.label, center: { x: cx, y: CTRL_Y + CTRL_H / 2 }, depth: 1, kind: "control_zone" });
+    nodes.push({ id: nodeId, name: z.label, center: { x: cx, y: CTRL_Y + CTRL_H / 2 }, depth: z.feeds.length === 1 ? 1 : 0, kind: "control_zone" });
   });
 
   // Compact wiring legend at the bottom

@@ -1,6 +1,7 @@
 export * from "./types";
 export * from "./coverage";
 export * from "./engine";
+export { keepingShapes, KeptShapes, type ModelShapes } from "./kept-shapes";
 export { finish, inTurns, oneAtATime, stepsWithin, type Steps } from "./turns";
 export * from "./decision-review";
 export { assertDecisionCameraClear, decisionCameraPath } from "./decision-camera";

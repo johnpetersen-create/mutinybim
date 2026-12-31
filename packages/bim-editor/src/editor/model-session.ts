@@ -6,7 +6,7 @@
  * so the React surface stays a thin shell; created only after the surface's
  * chunk loads (three.js and That Open never reach first load).
  */
-import { gridArcOf, isReadonlyArray, branchApprovalsOf, parseBranchModelId, type BranchApprovals, FLEX_DOMAIN, ROUTING_PLUS_EVERY_RUN_FEATURE, branchClosedMessage, collectHeightChange, elementEntries, elementsOfKind, hostName, hostTopMm, openEndsNear, planOrthogonalLRoute, standsOnRow, standsOnWord, type BranchRef, type LegalRunAngles, type PartHost } from '@permitzip/bim-kernel'
+import { gridArcOf, isReadonlyArray, branchApprovalsOf, coordinationPolicyOf, parseBranchModelId, type BranchApprovals, type CoordinationPolicy, FLEX_DOMAIN, ROUTING_PLUS_EVERY_RUN_FEATURE, branchClosedMessage, collectHeightChange, elementEntries, elementsOfKind, hostName, hostTopMm, openEndsNear, planOrthogonalLRoute, standsOnRow, standsOnWord, type BranchRef, type LegalRunAngles, type PartHost } from '@permitzip/bim-kernel'
 import type { Actor, BimElement, Command, CommandRequest, Connection, DisplayContext, DuctInsulation, ElementId, FittingChoice, FittingSlot, IntakeChoice, Level, ModelState, ParamDef, ParamValue, PartInstance, PartMount, PartTypeDefinition, PartTypeElement, RouteEndpoint, RouteJoin, RunFitting, RunPoint, RunSegment, RunSize, SelectionScopeKind, SystemKind, Vec2, WorkFrame, ReferenceSnapCandidates } from '@permitzip/bim-kernel'
 import type { DesignLimitSources } from '@permitzip/bim-kernel/policy'
 import type { AskChange, AskPlace } from '@permitzip/bim-sync/meetings'
@@ -1707,6 +1707,19 @@ export class ModelSession {
       type: 'batch_edits', expectedHeadRevision: reviewed.revision,
       label: approvals === 'none' ? 'Allow unattended agent work on development branches' : 'Require approval at each agent step',
       commands: [{ type: 'set_branch_approvals', expected, approvals }],
+    })
+  }
+
+  setCoordinationPolicy(reviewed: ModelState, policy: CoordinationPolicy): string | null {
+    const head = this.confirmedModel()
+    if (!head || !this.canSetBranchApprovals()) return 'Only a connected model manager can change coordination permissions on Main.'
+    if (head.modelId !== reviewed.modelId || head.revision !== reviewed.revision || this.client?.saveState().pending !== 0)
+      return 'Main changed or has edits waiting to save. Review the saved settings and choose again.'
+    const expected = coordinationPolicyOf(reviewed.settings)
+    return this.submitCommand({
+      type: 'batch_edits', expectedHeadRevision: reviewed.revision,
+      label: 'Update cross-branch coordination permissions',
+      commands: [{ type: 'set_coordination_policy', expected, policy }],
     })
   }
 
@@ -3570,8 +3583,8 @@ export class ModelSession {
   private joinsUndoList(command: Command): boolean {
     // Not an edit of yours to undo.
     if (command.type === 'ensure_starter_level') return false
-    // A shortcut must never re-enable unattended work. Change the rule explicitly on Main.
-    if (command.type === 'batch_edits' && command.commands.some((step) => step.type === 'set_branch_approvals')) return false
+    // A shortcut must never re-enable unattended work or relax coordination permissions. Change the rule explicitly on Main.
+    if (command.type === 'batch_edits' && command.commands.some((step) => step.type === 'set_branch_approvals' || step.type === 'set_coordination_policy')) return false
     // Views/sheets edits are on the document undo stack already (taken when sent).
     return !(this.kernel && isDocumentCommand(this.kernel, command))
   }

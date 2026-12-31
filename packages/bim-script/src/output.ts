@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { jsonBytes } from "./json-bytes";
 import { scriptPullCommentSchema, type ScriptPullComment } from "./pull-requests";
-import { type SiteZoneFeature, SITE_ZONE_KINDS, MAX_SITE_ZONE_FEATURES, MAX_SITE_ZONE_VERTICES, MAX_BCF_TOPICS, bcfFindingInputsSchema, type BcfFindingInput, MAX_METRICS, MAX_METRIC_SECTIONS, type MetricSet, type MetricsSectionRequest, MAX_EDIT_BATCH_STEPS, mergeResolutionInputSchema, mergeIncludeIdsSchema, mergeIntoResolutionsInputSchema, mergeResolutionsInputSchema, MAX_ELEMENT_IDS_PER_EDIT, INSERT_LIBRARY_VIEW_NOT_BUILT, type BranchBase, type Changeset, type Command, type CommandContext, commandIssueMessage, commandSchema, isEditBatchCommand, isServerOnlyCommand, localRuleElementId, partTypeDefinitionSchema, surfaceCoverageConfirmationSchema, type EditBatchCommand, type ParamValue, type PartTypeDefinition, type SurfaceCoverageConfirmation } from "@permitzip/bim-kernel";
+import { COORDINATION_ASSIGNMENT_ROLES, COORDINATION_ASSIGNMENT_STATUSES, coordinationScopeSchema, coordinationSourceCitationSchema, MAX_COORDINATION_SOURCES, type CoordinationAssignmentRole, type CoordinationAssignmentStatus, type CoordinationScope, type CoordinationSourceCitation, type SiteZoneFeature, SITE_ZONE_KINDS, MAX_SITE_ZONE_FEATURES, MAX_SITE_ZONE_VERTICES, MAX_BCF_TOPICS, bcfFindingInputsSchema, type BcfFindingInput, MAX_METRICS, MAX_METRIC_SECTIONS, type MetricSet, type MetricsSectionRequest, MAX_EDIT_BATCH_STEPS, mergeResolutionInputSchema, mergeIncludeIdsSchema, mergeIntoResolutionsInputSchema, mergeResolutionsInputSchema, MAX_ELEMENT_IDS_PER_EDIT, INSERT_LIBRARY_VIEW_NOT_BUILT, type BranchBase, type Changeset, type Command, type CommandContext, commandIssueMessage, commandSchema, isEditBatchCommand, isServerOnlyCommand, localRuleElementId, partTypeDefinitionSchema, surfaceCoverageConfirmationSchema, type EditBatchCommand, type ParamValue, type PartTypeDefinition, type SurfaceCoverageConfirmation } from "@permitzip/bim-kernel";
 import { withPackSet, type PackSet } from "@permitzip/bim-kernel/packs";
 import { presentationRenderSchema, renderExportIssue, type PresentationRenderJob } from "./render-job";
 import { MAX_EXPORT_RECORD_EVIDENCE_IDS } from "@permitzip/bim-kernel/formats";
@@ -345,6 +345,57 @@ export const showcaseRequestSchema = z.discriminatedUnion("action", [
 export type ShowcaseRequest = z.infer<typeof showcaseRequestSchema>;
 export const SHOWCASE_ALONE = "Use rendering.showcaseRelease once, in a separate layout script without edits, renders, exports, analyses or branch actions.";
 
+export const MAX_SCRIPT_COORDINATION_ACTIONS = 32;
+
+/** Model-level cross-branch coordination actions emitted by `branches.claimWork`, `branches.dependOn`, etc. (#2793). */
+export type ScriptCoordinationAction =
+  | {
+      readonly action: "claim_work";
+      readonly assignmentId?: string;
+      readonly summary: string;
+      readonly scope: CoordinationScope;
+      readonly role?: CoordinationAssignmentRole;
+      readonly status?: CoordinationAssignmentStatus;
+    }
+  | {
+      readonly action: "release_work";
+      readonly assignmentId: string;
+      readonly status?: "paused" | "completed" | "released";
+    }
+  | {
+      readonly action: "record_dependency";
+      readonly dependencyId?: string;
+      readonly assignmentId?: string;
+      readonly elementId: string;
+      readonly fields?: readonly string[];
+      readonly sourceBranchId?: string;
+      readonly dependentElementIds?: readonly string[];
+      readonly assumption: string;
+    }
+  | {
+      readonly action: "remove_dependency";
+      readonly dependencyId: string;
+    }
+  | {
+      readonly action: "acknowledge_notices";
+      readonly upToSeq: number;
+      readonly branchId?: string;
+    }
+  | {
+      readonly action: "propose_question_resolution";
+      readonly questionId: string;
+      readonly questionNumber?: string;
+      readonly questionBranchId?: string;
+      readonly proposedAnswer: string;
+      readonly sources: readonly CoordinationSourceCitation[];
+    }
+  | {
+      readonly action: "confirm_question_resolution";
+      readonly proposalId: string;
+      readonly decision: "confirm" | "reject";
+      readonly note?: string;
+    };
+
 export type ScriptOutput =
   | {
       readonly kind: "edits";
@@ -357,6 +408,7 @@ export type ScriptOutput =
       readonly analyses?: readonly ScriptAnalysisRequest[];
       readonly decisionImpacts?: readonly ScriptDecisionImpact[];
       readonly detailImpacts?: readonly ScriptDetailImpact[];
+      readonly coordinationActions?: readonly ScriptCoordinationAction[];
       readonly publicNote?: string;
       /** Stage model edits with an exact reviewed-input receipt, without persisting any requested files. */
       readonly reviewActions?: true;
@@ -683,6 +735,57 @@ export const scriptAnalysisRequestSchema = z
   })
   .strict();
 
+export const scriptCoordinationActionSchema: z.ZodType<ScriptCoordinationAction> = z.discriminatedUnion("action", [
+  z.object({
+    action: z.literal("claim_work"),
+    assignmentId: z.string().trim().min(1).max(80).optional(),
+    summary: z.string().trim().min(1).max(300),
+    scope: coordinationScopeSchema,
+    role: z.enum(COORDINATION_ASSIGNMENT_ROLES).optional(),
+    status: z.enum(COORDINATION_ASSIGNMENT_STATUSES).optional(),
+  }).strict(),
+  z.object({
+    action: z.literal("release_work"),
+    assignmentId: z.string().trim().min(1).max(80),
+    status: z.enum(["paused", "completed", "released"]).optional(),
+  }).strict(),
+  z.object({
+    action: z.literal("record_dependency"),
+    dependencyId: z.string().trim().min(1).max(80).optional(),
+    assignmentId: z.string().trim().min(1).max(80).optional(),
+    elementId: z.string().trim().min(1).max(200),
+    fields: z.array(z.string().trim().min(1).max(120)).max(32).optional(),
+    sourceBranchId: z.string().trim().min(1).max(64).optional(),
+    dependentElementIds: z.array(z.string().trim().min(1).max(200)).max(200).optional(),
+    assumption: z.string().trim().min(1).max(400),
+  }).strict(),
+  z.object({
+    action: z.literal("remove_dependency"),
+    dependencyId: z.string().trim().min(1).max(80),
+  }).strict(),
+  z.object({
+    action: z.literal("acknowledge_notices"),
+    upToSeq: z.number().int().min(0),
+    branchId: z.string().trim().min(1).max(64).optional(),
+  }).strict(),
+  z.object({
+    action: z.literal("propose_question_resolution"),
+    questionId: z.string().trim().min(1).max(200),
+    questionNumber: z.string().trim().min(1).max(60).optional(),
+    questionBranchId: z.string().trim().min(1).max(64).optional(),
+    proposedAnswer: z.string().trim().min(1).max(1000),
+    sources: z.array(coordinationSourceCitationSchema).min(1).max(MAX_COORDINATION_SOURCES),
+  }).strict(),
+  z.object({
+    action: z.literal("confirm_question_resolution"),
+    proposalId: z.string().trim().min(1).max(80),
+    decision: z.enum(["confirm", "reject"]),
+    note: z.string().trim().min(1).max(400).optional(),
+  }).strict(),
+]);
+
+const coordinationActionsSchema = z.array(scriptCoordinationActionSchema).max(MAX_SCRIPT_COORDINATION_ACTIONS).optional();
+
 const analysesSchema = z.array(scriptAnalysisRequestSchema).max(MAX_SCRIPT_ANALYSES).optional();
 
 /** The envelope as JSON (what a runner returns); batches and definitions are re-parsed by `parseScriptOutput`. */
@@ -703,6 +806,7 @@ export const scriptOutputSchema = z.discriminatedUnion("kind", [
     analyses: analysesSchema,
     decisionImpacts: decisionImpactsSchema,
     detailImpacts: detailImpactsSchema,
+    coordinationActions: coordinationActionsSchema,
     publicNote: publicNoteSchema,
     reviewActions: z.literal(true).optional(),
     showcase: showcaseRequestSchema.optional(),
@@ -866,6 +970,7 @@ function parseScriptOutputInScope(raw: unknown): ScriptOutput {
   }
   const decisionImpacts = out.decisionImpacts && out.decisionImpacts.length > 0 ? { decisionImpacts: out.decisionImpacts } : {};
   const detailImpacts = out.detailImpacts && out.detailImpacts.length > 0 ? { detailImpacts: out.detailImpacts } : {};
+  const coordinationActions = out.coordinationActions && out.coordinationActions.length > 0 ? { coordinationActions: out.coordinationActions } : {};
   const releasePart = out.showcase ? { showcase: out.showcase } : {};
   const actionPart = out.reviewActions ? { reviewActions: true as const } : {};
   let steps = 0;
@@ -886,7 +991,7 @@ function parseScriptOutputInScope(raw: unknown): ScriptOutput {
     };
   });
   if (steps !== out.steps) throw new ScriptOutputError(`The output says ${out.steps} steps but its batches hold ${steps}.`);
-  return { kind: "edits", label: out.label, steps, batches, ...report, ...renders, ...exportsPart, ...analysesPart, ...decisionImpacts, ...detailImpacts, ...publicNote, ...actionPart, ...releasePart };
+  return { kind: "edits", label: out.label, steps, batches, ...report, ...renders, ...exportsPart, ...analysesPart, ...decisionImpacts, ...detailImpacts, ...coordinationActions, ...publicNote, ...actionPart, ...releasePart };
 }
 
 /** A runner's reports, held to the same size the kit keeps them to. */

@@ -205,6 +205,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 | [`set_classification`](#set_classification) | kernel |
 | [`set_column_head_cut`](#set_column_head_cut) | kernel |
 | [`set_construction_stage`](#set_construction_stage) | kernel |
+| [`set_coordination_policy`](#set_coordination_policy) | kernel |
 | [`set_element_anchor`](#set_element_anchor) | kernel |
 | [`set_element_basis`](#set_element_basis) | kernel |
 | [`set_element_class`](#set_element_class) | kernel |
@@ -1925,6 +1926,11 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 
 - elementIds: string[]
 - stageId: string | null
+
+## set_coordination_policy
+
+- policy: { assignments: "auto"|"require_approval"; dependencies: "auto"|"require_approval"; questionProposals: "auto"|"require_approval"; allowInferredNotices: boolean } (Project-level permissions for cross-branch agent coordination)
+- expected: { assignments: "auto"|"require_approval"; dependencies: "auto"|"require_approval"; questionProposals: "auto"|"require_approval"; allowInferredNotices: boolean } (The coordination policy in force now)
 
 ## set_element_anchor
 
