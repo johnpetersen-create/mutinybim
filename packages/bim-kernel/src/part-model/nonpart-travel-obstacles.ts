@@ -46,15 +46,17 @@ function planEnvelope(el: BimElement, elements: ModelState["elements"]): { point
   return { points: at, pad: 300 };
 }
 
-/** How far from its centre a fitting with no shape is taken to reach, in times its largest opening. Joined to runs in the
- * model, those fill its legs and one opening covers its bend. With a loose end it can reach farther: a usual air or pipe
- * elbow ends about 1.5 times its size away, half as wide again across. Other kinds bend much wider, about 6 to 8 times.
- * NaN when its size or insulation can't be right: a comparison with it is false, so such a fitting is never ruled out. */
+/** How far from its centre a fitting with no shape is taken to reach, in times its largest opening. Its bend radius isn't
+ * stored, so with a loose end it counts as reaching ten times: a usual elbow ends about 1.5 times its size away, the
+ * widest usual bends about 8 times. Runs it is joined to fill its legs, which leaves the inside of the bend: one
+ * opening covers that up to a radius of about 3.9 times the size, more than an air run's elbow has, and three up to
+ * about 9 times. NaN when its size or insulation can't be right: a comparison with it is false, so such a fitting is
+ * never ruled out. */
 function shapelessReach(el: RunFitting, elements: ModelState["elements"]): number {
   if (!((el.insulation?.thicknessMm ?? 0) >= 0) || !el.ports.every(p => runSizeSchema.safeParse(p.size).success)) return NaN;
   if (el.fittingType === "transition") return 1;
-  if (el.domain !== AIR_RUN_DOMAIN && el.domain !== "pipe") return 10;
-  return el.ports.every(p => p.link && elements[p.link.elementId]) ? 1 : 2;
+  if (!el.ports.every(p => p.link && elements[p.link.elementId]?.kind === "run_segment")) return 10;
+  return el.domain === AIR_RUN_DOMAIN ? 1 : 3;
 }
 
 /** Candidate native solids. A rectangular column provides a contact witness.

@@ -6,7 +6,7 @@
  *
  * Fails before the change: one such elbow anywhere in the model left every door swing unchecked.
  */
-import { asElementId, landImport, partTravelContact, planIfcImport, type BimElement, type ImportProduct, type ModelState, type RunFitting } from "@permitzip/bim-kernel";
+import { asElementId, landImport, partTravelContact, planIfcImport, type BimElement, type ImportProduct, type ModelState, type RunFitting, type RunSize } from "@permitzip/bim-kernel";
 import { createShowcaseDemoModel } from "../src/seed/showcase";
 import { IFC_FITTINGS_ELBOW_ID, ifcFittingsSource } from "../src/seed/showcase-ifc-fittings";
 
@@ -74,25 +74,34 @@ describe.each<[string, (p: ImportProduct) => ImportProduct]>([
     expect(partTravelContact({ ...both, elements: open }, door, sweep, 1).kind).toBe("clear");
   });
 
-  it("reaches past its own width where no runs in the model fill its legs", () => {
+  it("reaches past its own width where no runs in the model fill its legs, or where its bend can be wide", () => {
     const { [stop.id]: _stop, ...rest } = model.elements;
-    /** The elbow at another size, `mm` off to the side the door swings past, which starts 80 mm out. */
-    const at = (mm: number, diameter: number, links: "joined" | "loose" | "gone", more: Partial<RunFitting> = {}) => {
+    const round = (diameter: number): RunSize => ({ shape: "round", diameter });
+    const pipe = (nominalMm: number): RunSize => ({ shape: "pipe", nominalMm, material: "steel" });
+    const conduit = (tradeSizeMm: number): RunSize => ({ shape: "conduit", tradeSizeMm, conduitType: "emt" });
+    /** The elbow at another size, `mm` off to the side the door swings past, which starts 80 mm out. `links`: what its openings are joined to, if anything. */
+    const at = (mm: number, size: RunSize, links: "runs" | "nothing" | string, more: Partial<RunFitting> = {}) => {
       const position = { x: door.position.x, y: door.position.y - mm, z: door.offsetMm + 1000 };
       const ports = elbow.ports.map(({ link, ...port }) => ({
-        ...port, position, size: { shape: "round" as const, diameter },
-        ...(link && links !== "loose" ? { link: links === "gone" ? { ...link, elementId: asElementId("gone") } : link } : {}),
+        ...port, position, size,
+        ...(link && links !== "nothing" ? { link: links === "runs" ? link : { ...link, elementId: asElementId(links) } } : {}),
       }));
       const near: RunFitting = { ...elbow, id: asElementId("near-elbow"), levelId: door.levelId, position, ports, ...more };
       return partTravelContact({ ...model, elements: { ...rest, [near.id]: near } }, door, sweep, 1).kind;
     };
-    expect([at(470, 400, "joined"), at(490, 400, "joined")]).toEqual(["not-checked", "clear"]);
-    // With a radius of 1.5 times its size it ends 600 mm from its centre, so from 670 mm it still meets the door.
-    for (const links of ["loose", "gone"] as const) expect([at(670, 400, links), at(870, 400, links), at(890, 400, links)]).toEqual(["not-checked", "not-checked", "clear"]);
-    // Other kinds of run bend wider, joined or not.
-    expect([at(1_070, 100, "joined", { domain: "conduit" }), at(1_090, 100, "joined", { domain: "conduit" })]).toEqual(["not-checked", "clear"]);
+    const edge = (mm: number, ...how: [RunSize, string, Partial<RunFitting>?]) => [at(mm - 10, ...how), at(mm + 10, ...how)];
+    const HERE = ["not-checked", "clear"];
+    expect(edge(80 + 400, round(400), "runs")).toEqual(HERE);
+    expect(edge(80 + 400 + 50, round(400), "runs", { insulation: { kind: "wrap", thicknessMm: 50 } as RunFitting["insulation"] })).toEqual(HERE);
+    // Its bend radius isn't known, so a loose end counts as far away as the widest usual bend. One joined to a run that has gone, or to a part, has no leg there either.
+    for (const links of ["nothing", "gone", door.id]) expect(edge(80 + 4_000, round(400), links)).toEqual(HERE);
+    expect(edge(80 + 2_000, pipe(200), "nothing", { domain: "pipe" })).toEqual(HERE);
+    expect(edge(80 + 2_000, conduit(200), "nothing", { domain: "conduit" })).toEqual(HERE);
+    // Joined, the inside of a wide bend is all its runs leave.
+    expect(edge(80 + 600, pipe(200), "runs", { domain: "pipe" })).toEqual(HERE);
+    expect(edge(80 + 600, conduit(200), "runs", { domain: "conduit" })).toEqual(HERE);
     // A size or insulation that can't be right says nothing about its reach.
-    for (const diameter of [0, -200, NaN]) expect([at(470, diameter, "joined"), at(60_000, diameter, "joined")]).toEqual(["not-checked", "not-checked"]);
-    expect(at(470, 400, "joined", { insulation: { kind: "wrap", thicknessMm: -5_000 } as RunFitting["insulation"] })).toBe("not-checked");
+    for (const diameter of [0, -200, NaN]) for (const mm of [470, 60_000]) expect(at(mm, round(diameter), "runs")).toBe("not-checked");
+    expect(at(470, round(400), "runs", { insulation: { kind: "wrap", thicknessMm: -5_000 } as RunFitting["insulation"] })).toBe("not-checked");
   });
 });
