@@ -15,7 +15,7 @@ type Props = { port: Port; current: TitleBlockRow | null; onUse: (row: TitleBloc
 const group = z.object({ id: z.string(), name: z.string() })
 const revision = group.extend({ label: z.string(), revision: z.number(), kind: z.enum(['title_block', 'part_type']) })
 const item = z.object({ type: revision.shape.kind, body: z.record(z.string(), z.unknown()) })
-const catalog = z.object({ canPublish: z.boolean(), entries: revision.array() })
+const catalog = z.object({ canAdd: z.boolean().optional(), canPublish: z.boolean(), entries: revision.array() })
 const reading = z.object({ item, sheetId: z.string() })
 const proposal = z.object({ preview: z.string(), changes: revision.extend({ base: z.number(), item }).array() })
 type Group = z.infer<typeof group>
@@ -142,7 +142,8 @@ export function OrganizationLibrary({ port, current, onUse }: Props) {
     <div role="status" className="empty:hidden">{busy ? 'Working…' : message}</div>
     {!list && team && !busy && <Button type="button" variant="outline" onClick={() => void run(() => browse(team))}>Reload library</Button>}
     {list && selected && <>
-      {list.canPublish && !plan && <Label className="flex flex-col items-start gap-2">Preview a .mutinylib.json file
+      {list.canAdd && !list.canPublish && !plan && <p>Choose new items with unused IDs. Ask an owner or admin to update existing items.</p>}
+      {(list.canAdd || list.canPublish) && !plan && <Label className="flex flex-col items-start gap-2">Preview a .mutinylib.json file
         <Input type="file" accept=".json" disabled={busy} onChange={event => {
           const file = event.target.files?.[0]
           event.target.value = ''

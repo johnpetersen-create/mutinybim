@@ -4368,7 +4368,7 @@ Read-only rooftop equipment and roof interface handoff on a saved revision (#234
 roofInterface(ctx: ScriptContext, spec: RoofInterfaceSpec): RoofInterfaceReport
 ```
 
-Topics: roof interface, rooftop equipment, rooftop unit, RTU, roof curb, roof opening, roof penetration, access reservation, service clearance, equipment footprint, equipment mass, equipment weight, engineering handoff, source pin, missing inputs
+Topics: roof interface, rooftop equipment, rooftop unit, RTU, roof curb, roof opening, roof penetration, access reservation, service clearance, equipment footprint, equipment mass, equipment weight, engineering handoff, source pin, missing inputs, G-942
 
 Search phrases: roof interface handoff, rooftop equipment handoff, rooftop unit weight and footprint handoff, roof curb and penetration handoff
 
@@ -4376,10 +4376,11 @@ Search phrases: roof interface handoff, rooftop equipment handoff, rooftop unit 
 
 ```ts
 /**
- * Rooftop equipment & roof interface handoff on a saved Showcase revision (#2348). Read-only: nothing is edited,
- * so there is nothing to approve. Reads roof-east-flat (plan area minus its 3 ft square opening, 5 slope zones),
- * access and service clearance reservations, and RTU-1's footprint from part geometry, keeping what the model says
- * apart from what a pinned source says and what nobody has supplied yet. Not a load or capacity check.
+ * Rooftop equipment & roof interface handoff on a saved Showcase revision (Showcase sheet G-942, fifth table; #2348).
+ * Read-only: nothing is edited, so there is nothing to approve. Reads roof-east-flat (plan area minus its 3 ft square
+ * opening, 5 slope zones), access and service clearance reservations, and RTU-1's footprint from part geometry,
+ * keeping what the model says apart from what a pinned source says and what nobody has supplied yet. Not a load or
+ * capacity check.
  */
 import { building, defineScript, units } from "@permitzip/bim-script";
 
@@ -4468,7 +4469,7 @@ Read-only pad, anchor and foundation interface handoff on a saved revision (#234
 foundationHandoff(ctx: ScriptContext, spec: FoundationHandoffSpec): FoundationHandoffReport
 ```
 
-Topics: foundation handoff, pad anchor, pad footing, strip footing, foundation wall, anchor assembly, anchor bolts, anchor offsets, base plate, site coordinates, CRS, vertical datum, reactions, uplift, geotechnical basis, engineering handoff, source pin, missing inputs
+Topics: foundation handoff, pad anchor, pad footing, strip footing, foundation wall, anchor assembly, anchor bolts, anchor offsets, base plate, site coordinates, CRS, vertical datum, reactions, uplift, geotechnical basis, engineering handoff, source pin, missing inputs, G-942
 
 Search phrases: foundation handoff, pad anchor handoff, pad footing and anchor bolt handoff, foundation reactions and site coordinates handoff
 
@@ -4476,11 +4477,11 @@ Search phrases: foundation handoff, pad anchor handoff, pad footing and anchor b
 
 ```ts
 /**
- * Pad, anchor & foundation interface handoff on a saved Showcase revision (#2348). Read-only: nothing is edited,
- * so there is nothing to approve. Reads pads FTG-1A, FTG-2A, and S521-F1 (with its modeled base plate & anchor
- * assembly S521-BP1), emits site coordinates because the Showcase site record names EPSG:2283 and NAVD88, keeps
- * reaction signs intact (including negative uplift), and lists missing geotechnical/source pins instead of inventing
- * soil bearing capacity or anchor ratings. Not a foundation or anchor design check.
+ * Pad, anchor & foundation interface handoff on a saved Showcase revision (Showcase sheet G-942, sixth table; #2348).
+ * Read-only: nothing is edited, so there is nothing to approve. Reads pads FTG-1A, FTG-2A, and S521-F1 (with its
+ * modeled base plate & anchor assembly S521-BP1), emits site coordinates because the Showcase site record names
+ * EPSG:2283 and NAVD88, keeps reaction signs intact (including negative uplift), and lists missing geotechnical/source
+ * pins instead of inventing soil bearing capacity or anchor ratings. Not a foundation or anchor design check.
  */
 import { building, defineScript, units } from "@permitzip/bim-script";
 

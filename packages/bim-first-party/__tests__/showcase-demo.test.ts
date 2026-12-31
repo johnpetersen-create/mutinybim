@@ -1761,6 +1761,7 @@ describe("createShowcaseDemoModel", () => {
       "A-1077",
       "A-1080",
       "A-1081",
+      "A-1082",
       "A-109",
       "A-1090",
       "A-1093",
@@ -2782,13 +2783,21 @@ describe("createShowcaseDemoModel", () => {
         expect(scene.primitives.length).toBeGreaterThan(20);
         expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("IBC 2021 GEOMETRY CHECK");
       } else if (sh.number === "A-1081") {
-        // The Level 2 plan with its unguarded runs tagged, beside the printed fall-hazard review.
+        // The Level 2 plan with its unguarded runs tagged, beside the printed fall-hazard review and 4D stage exposure.
         expect(scene.primitives.length).toBeGreaterThan(100);
         const text = sceneToSvg(scene).replace(/\u00a0/g, " ");
         expect(text).toContain("FALL-HAZARD DESIGN REVIEW");
         expect(text).toContain("FH-1");
         // The terrace guard goes up in a later stage, so its edges are open only during construction.
         expect(text).toContain("CONSTRUCTION ONLY");
+        expect(text).toContain("4D STAGE EXPOSURE");
+        expect(text).toContain("NOT A CODE COMPLIANCE CHECK");
+      } else if (sh.number === "A-1082") {
+        // Per-level fall-hazard plan for the upper Roof level.
+        expect(scene.primitives.length).toBeGreaterThan(50);
+        const text = sceneToSvg(scene).replace(/\u00a0/g, " ");
+        expect(text).toContain("FALL-HAZARD DESIGN REVIEW: UPPER ROOF LEVEL");
+        expect(text).toContain("FH-1");
         expect(text).toContain("NOT A CODE COMPLIANCE CHECK");
       } else if (sh.number === "A-501") {
         // A small sample pavilion in plan and in a realistic 3D view beside the assemblies' printed R and U.
@@ -3629,6 +3638,12 @@ describe("createShowcaseDemoModel", () => {
         expect(scene.textBlocks?.some((block) => block.itemId === "note-g942-utility-boundary")).toBe(true);
         // The fourth table compares transformer candidates for LP-1 without selecting one.
         for (const text of ["TRANSFORMERS COMPARED FOR LP-1", "FAULT AT SECONDARY", "OF 45 kVA", "OF 75 kVA", "OF 112.5 kVA"]) expect(printed).toContain(text);
+        // The fifth table: rooftop equipment & roof interface on roof-east-flat and RTU-1 (showcase-handoff-roof-foundation.test.ts).
+        for (const text of ["ROOF EQUIPMENT INTERFACE", "ROOF-EAST-FLAT", "RTU-1"]) expect(printed).toContain(text);
+        expect(scene.textBlocks?.some((block) => block.itemId === "note-g942-roof-interface")).toBe(true);
+        // The sixth table: foundation / pad anchor handoff for F1A, F2A and AF-1 with BP1 (showcase-handoff-roof-foundation.test.ts).
+        for (const text of ["FOUNDATION / PAD ANCHOR HANDOFF", "EPSG:2283", "BP1", "RX-2A-UPLIFT"]) expect(printed).toContain(text);
+        expect(scene.textBlocks?.some((block) => block.itemId === "note-g942-foundation-handoff")).toBe(true);
         expect(sheetProof(model, sh.id).findings).toEqual([]);
       } else if (sh.number === "G-947") {
         // One small plan of G-940's rooms, each boxed where Issue 2 changed it and labeled with both counts (risk-report-showcase.test.ts).

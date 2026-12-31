@@ -20,6 +20,7 @@ import { typicalRules } from "./packs/typicals";
 import { typeSizeRules } from "./packs/type-sizes";
 import { unsupportedRunRule } from "./packs/unsupported-run";
 import { ceilingNoStructureAboveRule } from "./packs/ceiling-structure-above";
+import { submittalRules } from "./packs/submittals";
 import { activePackSet, defineExtensionPoint } from "@permitzip/bim-kernel/packs";
 import type { RuleDef } from "./registry";
 
@@ -50,6 +51,7 @@ const BUILTIN_GROUPS: readonly (readonly [readonly RuleDef[], number])[] = [
   [ceilingCrossingRules, 1296],
   [typeSizeRules, 1297],
   [[unsupportedRunRule, ceilingNoStructureAboveRule], 1298],
+  [submittalRules, 1299],
 ];
 
 /** Every built-in rule, v1, in the order they run. */

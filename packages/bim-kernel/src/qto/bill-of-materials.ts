@@ -6,9 +6,9 @@ import type { SubmittalElement } from "../submittals/types";
 import { elementsOfKind } from "../store";
 import type { BimElement, ParamValue, PartTypeElement } from "../types";
 import { measureElement } from "./measure";
-import { basisRung, LEAD_TIME_BASIS_PARAM, LEAD_TIME_MAX_WEEKS, LEAD_TIME_SOURCE_PARAM, LEAD_TIME_WEEKS_PARAM, leadTimeInputProblem, PRODUCT_SELECTION_STATE_PARAM, productSelectionProblem, productValues, type BillBasis, type BillLeadTime, type LeadTimeInput, type ProductSelectionInput, type ProductSelectionState } from "./product-values";
+import { basisRung, LEAD_TIME_BASIS_PARAM, LEAD_TIME_MAX_WEEKS, LEAD_TIME_SOURCE_PARAM, LEAD_TIME_WEEKS_PARAM, leadTimeInputProblem, PRODUCT_SELECTION_STATE_PARAM, productSelectionProblem, productValues, readLeadTime, type BillBasis, type BillLeadTime, type LeadTimeInput, type ProductSelectionInput, type ProductSelectionState } from "./product-values";
 import { runBillRows, type BillOfMaterialsRunRow } from "./run-bill-of-materials";
-export { ALLOWANCE_NOT_SELECTED, GENERIC_NOT_SELECTED, LEAD_TIME_BASIS_PARAM, LEAD_TIME_MAX_WEEKS, LEAD_TIME_SOURCE_PARAM, LEAD_TIME_WEEKS_PARAM, PRODUCT_SELECTION_STATE_PARAM, PRODUCT_SELECTION_STATES } from "./product-values";
+export { ALLOWANCE_NOT_SELECTED, GENERIC_NOT_SELECTED, LEAD_TIME_BASIS_PARAM, LEAD_TIME_MAX_WEEKS, LEAD_TIME_SOURCE_PARAM, LEAD_TIME_WEEKS_PARAM, PRODUCT_SELECTION_STATE_PARAM, PRODUCT_SELECTION_STATES, readLeadTime } from "./product-values";
 export type { BillBasis, BillLeadTime, LeadTimeInput, ProductSelectionInput, ProductSelectionState } from "./product-values";
 export * from "./run-bill-of-materials";
 
@@ -191,12 +191,12 @@ export function billOfMaterials(elements: Readonly<Record<string, BimElement>>, 
     const d = type.definition;
     const v = d.typeValues;
     const typeId = String(type.id);
-    const { manufacturer, model, selectionState, product, weeks, source, problem, stateProblem } = productValues(v);
+    const { manufacturer, model, selectionState, product, problem, stateProblem } = productValues(v);
     const reading = readValueBasis(type, "manufacturer");
     const basis = reading.known ? (rung(reading.basis.maturity) ?? { maturity: reading.basis.maturity, label: reading.basis.maturity }) : null;
     if (problem) problems.push({ typeId, message: `${d.familyName} ${d.typeName}: ${problem}` });
     if (stateProblem) problems.push({ typeId, message: `${d.familyName} ${d.typeName}: ${stateProblem}` });
-    const leadTime = weeks !== null && source !== null ? { weeks, source, basis: rung(text(v[LEAD_TIME_BASIS_PARAM])) } : null;
+    const leadTime = readLeadTime(v);
     const ids = new Set(partIds);
     return {
       typeId,

@@ -19,4 +19,5 @@ export * from "./received";
 export * from "./ordered-variant-prefix";
 export * from "./compare-to-base";
 export * from "./saved-stage-at";
+export * from "./saved-version-guard";
 export * from "./coordination-store";

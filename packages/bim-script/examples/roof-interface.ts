@@ -1,8 +1,9 @@
 /**
- * Rooftop equipment & roof interface handoff on a saved Showcase revision (#2348). Read-only: nothing is edited,
- * so there is nothing to approve. Reads roof-east-flat (plan area minus its 3 ft square opening, 5 slope zones),
- * access and service clearance reservations, and RTU-1's footprint from part geometry, keeping what the model says
- * apart from what a pinned source says and what nobody has supplied yet. Not a load or capacity check.
+ * Rooftop equipment & roof interface handoff on a saved Showcase revision (Showcase sheet G-942, fifth table; #2348).
+ * Read-only: nothing is edited, so there is nothing to approve. Reads roof-east-flat (plan area minus its 3 ft square
+ * opening, 5 slope zones), access and service clearance reservations, and RTU-1's footprint from part geometry,
+ * keeping what the model says apart from what a pinned source says and what nobody has supplied yet. Not a load or
+ * capacity check.
  */
 import { building, defineScript, units } from "@permitzip/bim-script";
 

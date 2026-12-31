@@ -173,6 +173,7 @@ import { putParameterKey } from "./parameter-keys";
 import { baseQuantities } from "./base-quantities";
 import { CONNECTOR_KIND, CONNECTOR_SET, ParameterHomes, PropertyBag, RATED_VOLTAGES, UNMAPPED_PARAMETER_SET, baselinePartParameter, baselineParameterHomes, isHomedPartParameter, keptSetWithoutSizes, keptValuesLeftOut, registryParameterHomes, writeSets, type ParameterHome, type PropertyInput } from "./properties";
 import { ENVELOPE_THERMAL_PSET, GLAZING_AUXILIARY, GLAZING_PSET, LEGACY_GLAZING_PSET, OPENING_GLAZING_AREA, OPENING_GLAZING_AREA_HOME, OPTICAL_PROPERTIES, SEASONAL_U_PROPERTIES, SHGC_PROPERTY, THERMAL_TRANSMITTANCE, glassLabel, glassLayerCount, glazingEntity, openingThermalPset, opticalFraction, positiveGlassLength, shgcFraction } from "./glazing-pset";
+import { handoverPartParameter, handoverPropertyFor, writeInstanceHandoverPsets, writeTypeHandoverPsets } from "./warranty-pset";
 import { ifcEntityName, isElementEntity, isFeatureElementEntity, ownAttributes, predefinedTypes, statedEnumMembers, turnedOperation, type StatedEnumAttribute } from "./schema-ifc4x3";
 import { str255 } from "./labels";
 import { isIfc4Terrain, IFC4_ARCHITECTURE_SCHEMA, Ifc4ArchitectureRefusal, assertIfc4ArchitectureGraph, assertIfc4ArchitectureSource } from "./schema-ifc4-architecture";
@@ -1801,6 +1802,18 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
     for (const p of [...params].sort((a, b) => (a.name < b.name ? -1 : 1))) {
       const v = values[p.name];
       if (v === undefined) continue;
+      const handover = handoverPropertyFor(p.name, v, scope);
+      if (handover) {
+        if (handover.kind === "omit") continue;
+        if (handover.kind === "mapped" && !bag.psets.get(handover.set)?.has(handover.input.name)) {
+          bag.set(handover.set, handover.input);
+          const at = { set: handover.set, name: handover.input.name };
+          if (!isHomedPartParameter(handoverPartParameter(at.set, at.name), p)) {
+            putParameterKey(bag, at, { name: p.name, kind: p.kind, ...(p.unit !== undefined ? { unit: p.unit } : {}), label: p.label });
+          }
+          continue;
+        }
+      }
       const q = parameterOfParamDef(p, scope);
       const home = homes.find([q.key, `param.${p.name}`]);
       const input: PropertyInput =
@@ -2008,11 +2021,13 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
         const t = writeType(`${type.id}|${cls.entity}`, cls.typeEntity ?? "IfcBuildingElementProxyType", cls.typePredefinedType ?? cls.predefinedType, type.definition.typeName, type.definition.familyName, (() => {
           const tb = new PropertyBag();
           partValues(tb, type.definition, type.definition.typeValues, "type");
+          writeTypeHandoverPsets(tb, type.definition);
           return tb;
         })(), {}, cls.objectType);
         t.members.push(product.ref);
         typeObjectSources.set(t.ref.ref, type.id);
         partValues(bag, type.definition, el.values, "instance");
+        writeInstanceHandoverPsets(bag, type.definition, el.values);
       } else if (planned) warn(`${el.id}: its part type ${el.typeId} is not in the model`);
     } else if (el.kind === "wall") {
       const dx = el.end.x - el.start.x;

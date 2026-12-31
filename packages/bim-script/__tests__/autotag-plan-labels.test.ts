@@ -141,7 +141,9 @@ describe("discipline plan labels", () => {
     const withProps = (props: NonNullable<ViewElement["props"]>): ModelState => ({ ...model, elements: { ...model.elements, [mech.id]: { ...mech, props: { ...mech.props, ...props } } } });
     const sizes = (m: ModelState) => printedWords(m, viewNamed(m, "Level 2 - Mechanical")).filter((w) => /^W16[×X]26/.test(w.text)).length;
     expect(sizes(withProps({ showReferenceDisciplines: ["structure"] }))).toBe(2);
-    expect(sizes(withProps({ showReferenceDisciplines: ["all"] }))).toBe(2);
+    // "all" shows every trade's geometry; its labels are asked for on their own (#408).
+    expect(sizes(withProps({ showReferenceDisciplines: ["all"] }))).toBe(0);
+    expect(sizes(withProps({ referenceLabels: ["all"] }))).toBe(2);
     expect(sizes(withProps({ showReferenceDisciplines: ["architecture"] }))).toBe(0);
     expect(sizes(withProps({ categoryOverrides: { structure: { halftone: false } } }))).toBe(2);
   });

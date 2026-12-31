@@ -609,6 +609,18 @@ Distribute seismic base shear V vertically across story levels with `struct.asce
 
 Uses: `ctx.calc`, `ctx.calcs`, `documents.sheet`, `documents.placeCalcBlock`, `ctx.report`
 
+## Seismic story drift and P-Delta stability (ASCE 7-22 §12.8.6 & §12.8.7)
+
+Task: seismic story drift and P-Delta
+
+Check ASCE/SEI 7-22 §12.8.6 story drift (amplified deflection δ_x = C_d·δ_xe/I_e Eq. 12.8-15, Δ_x = δ_x - δ_(x-1), drift ratio Δ_x/h_sx), Table 12.12-1 allowable story drift Δ_a, and §12.8.7 P-Delta stability coefficient θ = P_x·Δ_x·I_e/(V_x·h_sx·C_d) (Eq. 12.8-16), θ_max = min(0.5/(β·C_d), 0.25) (Eq. 12.8-17), regime classification (`not_required` / `amplify` / `potentially_unstable`), and amplified drift check a_d = 1/(1-θ) via `structural.seismicDriftCheck` (`struct.asce7_seismic_drift`). Every code coefficient carries `{ value, source }`; omitted allowable_drift_ratio or P_x/V_x returns null / not_checked with explicit Not checked warnings.
+
+1. structural.seismicDriftCheck(ctx, spec) (or ctx.calc({ calc: "struct.asce7_seismic_drift", inputs })) with cd, ie, optional allowable_drift_ratio and beta (each as { value, source }), and ordered stories: [{ name, story_height_ft, elastic_displacement_in, gravity_load_px_kip?, story_shear_vx_kip? }].
+2. Inspect detail.stories (amplifiedDisplacementIn, driftIn, designDriftIn, driftUtilization, theta, pdeltaStatus, amplificationFactor, driftPass), detail.thetaMax, detail.governingPDeltaStatus, and detail.passes.
+3. On a sheet: const block = structural.seismicDriftBlock({ ...spec, mark }); documents.placeCalcBlock(ctx, sheet, block.template, at, { title: block.title, options: block.options }).
+
+Uses: `structural.seismicDriftCheck`, `structural.seismicDriftBlock`, `ctx.calc`, `documents.sheet`, `documents.placeCalcBlock`, `ctx.report`
+
 ## Concrete footings and columns (ACI 318-19)
 
 Task: structural design

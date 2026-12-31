@@ -853,9 +853,15 @@ function namedRules(model: ModelState, only: readonly string[] | undefined, expl
       throw new ScriptBuildError(`"${id}" is disabled in the saved rule settings. Check its source with checks.rules(ctx) before requesting it.`);
     }
   }
+  const allById = new Map(all.map((r) => [r.id, r]));
   const running = new Set(rulesFor(all, config).map((r) => r.id));
-  const off = only.filter((id) => !running.has(id));
   const extraEnabled: string[] = [];
+  const off: string[] = [];
+  for (const id of only) {
+    if (running.has(id)) continue;
+    if (allById.get(id)?.offByDefault) extraEnabled.push(id);
+    else off.push(id);
+  }
   if (off.length > 0) {
     if (explicitRuleset === undefined) {
       const sets = rulesetsByRule();

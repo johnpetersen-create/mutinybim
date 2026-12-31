@@ -9,6 +9,8 @@ export * from "./validate";
 export * from "./file-provider";
 export * from "./conformance";
 export * from "./builtin/aec";
+export * from "./builtin/civil-details";
+export * from "./builtin/civil-narratives";
 export * from "./builtin/ifc-authoring-tools";
 export * from "./builtin/mep";
 export * from "./builtin/people";

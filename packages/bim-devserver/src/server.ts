@@ -91,15 +91,14 @@ const localPolicyStore = createLocalPolicyStore(LOCAL_LIBRARY_DIR, {
 /** 7301 Demo Site: the demo system placed inside the linked architecture (same origin as the feasibility site model). */
 const SITE_7301_ORIGIN = { x: 119_500, y: -26_000 } as const;
 /**
- * The demo with one routed run already invalid (tilted 5 mm), as an older
- * model or an import leaves it: edits elsewhere must still save (bug log #18,
- * e2e/building-model-open-issue.spec.ts).
+ * The demo with one routed run already invalid (a conduit tilted 5 mm), as an older
+ * model or an import leaves it: edits elsewhere must still save (bug log #18).
  */
 function openIssueModel(): ModelState {
   let m = createDemoModel("f-a-demo");
   const steps: Command[] = [
     { type: "create_level", levelId: "lvl-1", name: "Level 1", elevationMm: 0 },
-    { type: "route_run", idPrefix: "bad", levelId: "lvl-1", domain: "duct", size: { shape: "rect", width: 304.8, height: 203.2 }, elevationMm: 2743.2, system: { id: "sys-sa", kind: "supply_air", name: "Supply Air 1" }, points: [{ x: 0, y: 24_384 }, { x: 6096, y: 24_384 }] },
+    { type: "route_run", idPrefix: "bad", levelId: "lvl-1", domain: "conduit", size: { shape: "conduit", tradeSizeMm: 19.05, conduitType: "emt" }, elevationMm: 2743.2, system: { id: "sys-pwr", kind: "power", name: "Power 1" }, points: [{ x: 0, y: 24_384 }, { x: 6096, y: 24_384 }] },
   ];
   for (const command of steps) {
     const r = executeCommand(m, command);

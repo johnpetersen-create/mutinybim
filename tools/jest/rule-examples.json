@@ -121,6 +121,9 @@
   "packages/bim-lint/__tests__/duplicate-footprint.test.ts": [
     "duplicate-footprint"
   ],
+  "packages/bim-lint/__tests__/submittal-missing-2303.test.ts": [
+    "submittal-missing"
+  ],
   "packages/bim-lint/__tests__/envelope-lint.test.ts": [
     "envelope-missing-space-height",
     "envelope-missing-thermal-data",
@@ -547,6 +550,9 @@
   ],
   "packages/bim-pack-architecture/__tests__/opening-rating-rule.test.ts": [
     "architecture.opening_rating_below_wall"
+  ],
+  "packages/bim-pack-architecture/__tests__/fall-hazards.test.ts": [
+    "architecture.fall_hazard"
   ],
   "packages/bim-lint/__tests__/saved-operations.test.ts": [
     "saved-operation-blocked"

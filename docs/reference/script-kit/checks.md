@@ -2026,15 +2026,15 @@ export default defineScript({
 
 ## checks.fallHazards
 
-A fall-hazard design review of slabs and roofs: walks every outer edge and opening edge, measures the drop to the surface below (the highest floor, roof deck or stair within reach outward, else grade), and finds what stands at the edge (walls, parapets, railings within band of it, stacked from the walking surface up). Reports each unguarded run where the drop is more than minDrop and nothing reaches guardHeight: surface, level, edge or opening, from/to points (mm), length, drop, guard none or low (with its height and ids), and nearby parts (rooftop units, disconnects) and other openings within nearEquipment. Openings report size, drop, covered (something modelled fills it), guarded all/partly/none and a hazard flag. surfaces gives each slab or roof its guarded and unguarded length. Where the model has construction stages, each run and opening also gets timing: permanent (open in the finished model) or construction_only (the finished model guards it, but with a piece in a later stage than the surface's own, such as a railing or curtain wall put up after the slab), with openWhile naming the surface's stage, the stage that finishes the guard and the later pieces; stages are compared by sequence order, a piece in no stage counts as there all along, and unstaged lists walked surfaces in no stage. stages: false turns this off. A roof laid on a slab replaces it in the finished totals. A slab built earlier is still checked for construction exposure. Exposure ends at the first stage with adequate protection, including a lower landing within the drop limit. guardHeight and minDrop are required: no height is assumed. Tags FH-n and FO-n are for a plan. Uses the same edge scan as the guard rule in checks.buildingCode, so the two agree. Needs reads: { all: true }. Read-only. It is a design review of what is modelled, not a code compliance check, a site safety plan or a safety certification.
+A fall-hazard design review of slabs and roofs: walks every outer edge and opening edge, measures the drop to the surface below (the highest floor, roof deck or stair within reach outward, else grade), and finds what stands at the edge (walls, parapets, railings within band of it, stacked from the walking surface up). Reports each unguarded run where the drop is more than minDrop and nothing reaches guardHeight: surface, level, edge or opening, from/to points (mm), length, drop, guard none or low (with its height and ids), and nearby parts (rooftop units, disconnects) and other openings within nearEquipment. Openings report size, drop, covered (something modelled fills it), guarded all/partly/none and a hazard flag. surfaces gives each slab or roof its guarded and unguarded length. Where the model has construction stages, each run and opening also gets timing: permanent (open in the finished model) or construction_only (the finished model guards it, but with a piece in a later stage than the surface's own, such as a railing or curtain wall put up after the slab), with openWhile naming the surface's stage, the stage that finishes the guard and the later pieces; stages are compared by sequence order, a piece in no stage counts as there all along, and unstaged lists walked surfaces in no stage. Pass byStage: true to evaluate every construction stage in chronological order and return a per-stage timeline in stages (each stage's open edges, openings and unguarded length as built up through that stage); pass atStage (stage id or name) to evaluate the model as built through one specific stage. stages: false turns stage reading off. A roof laid on a slab replaces it in the finished totals. A slab built earlier is still checked for construction exposure. Exposure ends at the first stage with adequate protection, including a lower landing within the drop limit. guardHeight and minDrop are required: no height is assumed. Tags FH-n and FO-n are for a plan (documents.fallHazardSheet builds per-level plan sheets). The same check runs as the architecture.fall_hazard lint rule in the constructability rule set once guard_height_in and min_drop_in are set with checks.configureRules. Uses the same edge scan as the guard rule in checks.buildingCode, so the two agree. Needs reads: { all: true }. Read-only. It is a design review of what is modelled, not a code compliance check, a site safety plan or a safety certification.
 
 ```ts
 fallHazards(ctx: ScriptContext, spec: FallHazardsSpec): FallHazardReport
 ```
 
-Topics: fall hazard, fall protection, unguarded edge, open edge, leading edge, slab edge, roof edge, parapet, low parapet, guard, guardrail, railing, floor opening, roof opening, roof hatch, skylight, drop, rooftop unit, rtu, safety review, design for safety, prevention through design, constructability, construction stage, temporary edge, temporary guardrail, open during construction, permanent or temporary, 4d, phasing
+Topics: fall hazard, fall protection, unguarded edge, open edge, leading edge, slab edge, roof edge, parapet, low parapet, guard, guardrail, railing, floor opening, roof opening, roof hatch, skylight, drop, rooftop unit, rtu, safety review, design for safety, prevention through design, constructability, construction stage, temporary edge, temporary guardrail, open during construction, permanent or temporary, 4d, byStage, atStage, stage timeline, phasing, architecture.fall_hazard
 
-Search phrases: unguarded roof edges, fall hazards near rooftop equipment, edges open only during construction
+Search phrases: unguarded roof edges, fall hazards near rooftop equipment, edges open only during construction, edges open at each 4d stage, fall hazards by construction stage, fall hazard at a 4d stage
 
 <details><summary>Example script</summary>
 
@@ -2045,21 +2045,28 @@ Search phrases: unguarded roof edges, fall hazards near rooftop equipment, edges
  * 12 ft over the ground: a 42 in glass railing south, a 3 ft parapet east, a
  * full-height wall west, nothing north, an open 4 x 4 ft floor opening and a
  * rooftop unit 3 ft in from the open edge. checks.fallHazards reports the open
- * north edge (with the unit near it), the low parapet and the opening.
+ * north edge (with the unit near it), the low parapet, the opening and — with
+ * `byStage: true` — the edges open at each 4D construction stage in turn.
  *
  * The floor and walls go in a "frame" construction stage and the railing in a
- * later "guards" stage, so the south edge is guarded in the finished model but
- * open while the frame goes up: it is listed with timing "construction_only".
+ * later "guards" stage, so the south edge is open during the frame stage and
+ * guarded once the guards stage is erected.
+ *
+ * In non-showcase mode it also configures the `architecture.fall_hazard` lint
+ * rule in the `constructability` rule set (`checks.constructability`) and
+ * generates a tagged per-level fall-hazard plan sheet with
+ * `documents.fallHazardSheet`.
  *
  * The guard height and the drop are the script's to supply: none is assumed.
  * This is a design review of what is modelled, not a code compliance check or
  * a safety certification.
  *
  * With `showcase` on, it builds nothing and reads the Showcase main building's
- * Level 2 floor, south terrace and east roof instead.
+ * Level 2 floor, south terrace and east roof instead (including per-stage 4D
+ * exposure).
  * Run locally with `npm run example -- fall-hazards`.
  */
-import { building, checks, defineScript, equipment, schedule, units } from "@permitzip/bim-script";
+import { building, checks, defineScript, documents, equipment, schedule, units } from "@permitzip/bim-script";
 
 const { ft } = units;
 const inch = units.in;
@@ -2077,15 +2084,16 @@ export default defineScript({
     // The project's numbers: a 42 in guard wherever the drop is more than 30 in.
     const spec = { guardHeight: inch(42), minDrop: inch(30), nearEquipment: ft(10), minOpening: inch(12) };
     let ids: string[];
+    let upperLevelName = "Fall review deck";
     if (showcase) {
       ctx.label("Review fall hazards on the Showcase main building");
       ids = ["slab-l2-main", "slab-l2-terrace", "deck-roof-east", "roof-east-flat"];
     } else {
-      ctx.label("Build a sample upper floor and review its fall hazards");
-      ctx.note({ publicNote: "Add a sample upper floor with a railing, a low parapet, an open edge, an opening and a rooftop unit, then list its unguarded edges." });
+      ctx.label("Build a sample upper floor, review fall hazards by 4D stage, run constructability and make a plan sheet");
+      ctx.note({ publicNote: "Add a sample upper floor with a staged railing, low parapet, open edge, opening and rooftop unit; report 4D stage exposure, constructability findings and a per-level fall-hazard plan sheet." });
       const levels = ctx.model.levels();
       const ground = levels.find((l) => l.name === "Level 1")?.id ?? building.level(ctx, { name: "Level 1", elevation: ft(0) });
-      const upper = building.level(ctx, { name: "Fall review deck", elevation: ft(12) });
+      const upper = building.level(ctx, { name: upperLevelName, elevation: ft(12) });
       building.floor(ctx, { level: ground, points: rect(-10, -10, 40, 30), thickness: inch(6), mark: "FALL REVIEW GROUND" });
       const floor = building.floor(ctx, { level: upper, points: rect(0, 0, 30, 20), holes: [rect(20, 6, 24, 10)], thickness: inch(8), mark: "FALL REVIEW DECK" });
       const rail = building.railing(ctx, { level: upper, from: at(0, 0.25), to: at(30, 0.25), height: inch(42), style: "glass" });
@@ -2107,7 +2115,7 @@ export default defineScript({
       ids = [floor];
     }
 
-    const review = checks.fallHazards(ctx, { ...spec, ids });
+    const review = checks.fallHazards(ctx, { ...spec, ids, byStage: true });
     const inches = (mm: number) => Math.round(mm / 25.4);
     const feet = (mm: number) => Math.round((mm / 304.8) * 10) / 10;
     ctx.report("Fall hazards: unguarded edges", {
@@ -2119,9 +2127,28 @@ export default defineScript({
     ctx.report("Fall hazards: openings", review.openings.map((o) => ({
       tag: o.tag, surface: o.surfaceId, size_ft: `${feet(o.widthMm)} x ${feet(o.depthMm)}`, drop_ft: feet(o.dropMm), covered: o.covered, guarded: o.guarded, hazard: o.hazard, timing: o.timing ?? "never open",
     })));
+    ctx.report("Fall hazards: 4D stage exposure", (review.stages ?? []).filter((s) => s.checked.length > 0).map((s) => ({
+      stage: s.stage.name,
+      openRuns: s.summary.runs,
+      unguarded_ft: feet(s.summary.unguardedMm),
+      temporaryRuns: s.summary.constructionOnlyRuns,
+      openingHazards: s.summary.openingHazards,
+    })));
     ctx.report("Fall hazards: guarded length per surface", review.surfaces.map((s) => ({ surface: s.id, kind: s.kind, guarded_ft: feet(s.guardedMm), unguarded_ft: feet(s.unguardedMm), guards: s.guardIds.join(", ") })));
     if (review.skipped.length > 0) ctx.report("Fall hazards: left out", review.skipped);
     if (review.unstaged.length > 0) ctx.report("Fall hazards: surfaces in no construction stage", review.unstaged);
+
+    if (!showcase) {
+      // Configure the constructability lint rule with the project's heights (no height is assumed by default).
+      checks.configureRules(ctx, {
+        layer: "project",
+        rules: { "architecture.fall_hazard": { params: { guard_height_in: 42, min_drop_in: 30, near_equipment_ft: 10, min_opening_in: 12 } } },
+      });
+      const constructability = checks.constructability(ctx, { levels: [upperLevelName], categories: ["fall hazard"] });
+      ctx.report("Fall hazards: constructability lint findings", constructability.findings.map((f) => `${f.rule} | ${f.elementIds.join(", ")} | ${f.message}`));
+      const planSheets = documents.fallHazardSheet(ctx, { ...spec, number: "FH-101", level: upperLevelName, ids });
+      ctx.report("Fall hazards: plan sheets", planSheets.sheets.map((s) => ({ number: s.number, level: s.levelName, sheetId: s.sheetId, viewId: s.viewId })));
+    }
   },
 });
 ```
@@ -2130,15 +2157,15 @@ export default defineScript({
 
 ## checks.constructability
 
-The details that often turn into RFIs, read-only: the constructability rule set over the whole model, each finding counted once under a category and its level. Categories, in order: gap at structure (wall-top-structure-gap, wall-junction-coverage, wall-junction-clearance, wall-top-slab-clearance, wall-floor-junction-clearance), through the shell (ceiling-through-roof), opening conflict (slab-opening-invalid), no service clearance (clearance-intrusion, dedicated-space-intrusion, saved-operation-blocked), blocked door (architecture.door_clearance, architecture.exterior_door_landing), unsupported (floating-equipment, no-host, unsupported-run for horizontal runs longer than max_unsupported_span_mm default 3048 mm / 10 ft with no declared supportedRunId via routes.setSupport, and ceiling-no-structure-above for ceiling-mounted or suspended parts with no slab, roof or structural member within max_reach_mm default 3658 mm / 12 ft above) and open end (open-run-end). A rule joins the set by naming a category, so an add-on can add one; checks.rules(ctx, { ruleset: "constructability" }) lists the set and its parameters, and checks.configureRules tunes any constructability rule for the firm or project (enabled, severity, stage floors, requireAvailable, params such as max_unsupported_span_mm and max_reach_mm). Pass stage ("author" | "review" | "issue") to apply per-stage severity floors (raise-only). Returns total, byCategory (every category, zero included), byLevel, findings (rule, category, severity, optional severityFrom and setBy when tuned, elementIds, level, message, at in feet; category order then worst first; maxFindings 0 to 1000, default 200, while the counts cover every finding), rules (each ran, turned off or not run with why), turnedOff, notChecked (elements a rule skipped because the model doesn't say enough, and checks that failed) and unread (solids no rule could measure), so a zero is never a pass. levels (names or ids) keeps those levels, with zero rows, and counts the rest in outside; categories and minSeverity narrow the list and counts. An empty levels or categories list, an unknown level or category, an unknown stage and an unknown option are refused. Turn one finding into a question with documents.addQuestion(ctx, { text, elementIds: finding.elementIds }). Needs reads: { all: true }. Coordination and buildability findings, not a code check.
+The details that often turn into RFIs, read-only: the constructability rule set over the whole model, each finding counted once under a category and its level. Categories, in order: gap at structure (wall-top-structure-gap, wall-junction-coverage, wall-junction-clearance, wall-top-slab-clearance, wall-floor-junction-clearance), through the shell (ceiling-through-roof), opening conflict (slab-opening-invalid), no service clearance (clearance-intrusion, dedicated-space-intrusion, saved-operation-blocked), blocked door (architecture.door_clearance, architecture.exterior_door_landing), unsupported (floating-equipment, no-host, unsupported-run for horizontal runs longer than max_unsupported_span_mm default 3048 mm / 10 ft with no declared supportedRunId via routes.setSupport, and ceiling-no-structure-above for ceiling-mounted or suspended parts with no slab, roof or structural member within max_reach_mm default 3658 mm / 12 ft above), open end (open-run-end) and fall hazard (architecture.fall_hazard). A rule joins the set by naming a category, so an add-on can add one; checks.rules(ctx, { ruleset: "constructability" }) lists the set and its parameters, and checks.configureRules tunes any constructability rule for the firm or project (enabled, severity, stage floors, requireAvailable, params such as max_unsupported_span_mm and max_reach_mm). Pass stage ("author" | "review" | "issue") to apply per-stage severity floors (raise-only). Returns total, byCategory (every category, zero included), byLevel, findings (rule, category, severity, optional severityFrom and setBy when tuned, elementIds, level, message, at in feet; category order then worst first; maxFindings 0 to 1000, default 200, while the counts cover every finding), rules (each ran, turned off or not run with why), turnedOff, notChecked (elements a rule skipped because the model doesn't say enough, and checks that failed) and unread (solids no rule could measure), so a zero is never a pass. levels (names or ids) keeps those levels, with zero rows, and counts the rest in outside; categories and minSeverity narrow the list and counts. An empty levels or categories list, an unknown level or category, an unknown stage and an unknown option are refused. Turn one finding into a question with documents.addQuestion(ctx, { text, elementIds: finding.elementIds }). Needs reads: { all: true }. Coordination and buildability findings, not a code check.
 
 ```ts
 constructability(ctx: ScriptContext, spec?: ConstructabilitySpec): ConstructabilityReview
 ```
 
-Topics: constructability, buildability, rfi, rfis, request for information, rfi risk, likely rfis, wall top gap, wall head gap, gap at structure, ceiling through roof, slab opening, service clearance, door clearance, blocked door, unsupported equipment, unsupported run, unsupported-run, max_unsupported_span_mm, hanger spacing, no hanger, ceiling-no-structure-above, no structure above, max_reach_mm, suspended part, open duct end, open pipe end, constructability ruleset, tune constructability, rule set, findings by category, findings by level, coordination review, preconstruction review
+Topics: constructability, buildability, rfi, rfis, request for information, rfi risk, likely rfis, wall top gap, wall head gap, gap at structure, ceiling through roof, slab opening, service clearance, door clearance, blocked door, unsupported equipment, unsupported run, unsupported-run, max_unsupported_span_mm, hanger spacing, no hanger, ceiling-no-structure-above, no structure above, max_reach_mm, suspended part, open duct end, open pipe end, fall hazard, architecture.fall_hazard, unguarded edge, constructability ruleset, tune constructability, rule set, findings by category, findings by level, coordination review, preconstruction review
 
-Search phrases: what is likely to cause an RFI, details that often become RFIs, constructability review by category, unsupported run hanger spacing, ceiling part no structure above
+Search phrases: what is likely to cause an RFI, details that often become RFIs, constructability review by category, unsupported run hanger spacing, ceiling part no structure above, fall hazard lint rule in constructability
 
 <details><summary>Example script</summary>
 

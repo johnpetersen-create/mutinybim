@@ -150,6 +150,7 @@ questionsDocumentRefs = questions:document_refs
 questionsForwardPerson = questions:forward_person
 questionsThreads = questions:threads
 recordSchemaVersion = schema:record_version
+routingAnySlope = routing:any_slope
 routingConnectInto = routing:connect_into
 routingConnectIntoPoints = routing:connect_into_points
 routingDragGrade = routing:drag_grade
@@ -232,6 +233,7 @@ viewsLinkedHiddenElements = views:linked_hidden_elements
 viewsMarkerLevel = views:marker_level
 viewsPartMarkFilter = views:part_mark_filter
 viewsRangeAndBrowser = views:range_and_browser
+viewsReferenceLabels = views:reference_labels
 viewsRunLabelMoves = views:run_label_moves
 viewsShowOnly = views:show_only_disciplines
 viewsSiteImagery = views:site_imagery
@@ -399,6 +401,7 @@ questions:custody
 questions:document_refs
 questions:forward_person
 questions:threads
+routing:any_slope
 routing:connect_into
 routing:connect_into_points
 routing:drag_grade
@@ -468,6 +471,7 @@ views:placements
 views:profile
 views:profile-band-elevation
 views:range_and_browser
+views:reference_labels
 views:run_label_moves
 views:show_only_disciplines
 views:site_imagery
@@ -635,6 +639,7 @@ questions:custody
 questions:document_refs
 questions:forward_person
 questions:threads
+routing:any_slope
 routing:connect_into
 routing:connect_into_points
 routing:drag_grade
@@ -703,6 +708,7 @@ views:placements
 views:profile
 views:profile-band-elevation
 views:range_and_browser
+views:reference_labels
 views:run_label_moves
 views:show_only_disciplines
 views:site_imagery

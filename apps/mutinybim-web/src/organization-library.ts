@@ -57,13 +57,16 @@ export async function libraryRequest(db: { organizations: Organizations; organiz
   const catalog = await db.organizationLibrary(actor, q.team, { action: "catalog" });
   if (catalog.status !== "catalog") return unavailable;
   if (q.action === "catalog") return ok(catalog);
-  if (!catalog.canPublish) return unavailable;
+  if (!catalog.canAdd && !catalog.canPublish) return unavailable;
   const loaded = loadBundle(q.bundle, { formula: bimFormulaEngine, units: bimUnitsCatalog });
   if (!loaded.ok) return invalid(loaded.problems[0]?.message ?? "Check the library file.");
   if (!loaded.items.length || loaded.items.length > 50) return invalid("Choose a file with 1 to 50 title blocks or part types.");
   const rows: Publication[] = [];
   for (const item of loaded.items) {
     const previous = catalog.entries.find(e => e.id === item.body.id);
+    if (previous && !catalog.canPublish) return { status: 403, body: {
+      error: "This file includes an existing ID. Choose only new items or ask an owner or admin to publish the revision.",
+    } };
     if (previous && previous.kind !== item.type) return invalid("Choose another ID. This ID belongs to a different kind of item.");
     if (rows.some(r => r.id === item.body.id)) return invalid("Use each item ID once.");
     const row = proposed(item, previous?.revision ?? 0);

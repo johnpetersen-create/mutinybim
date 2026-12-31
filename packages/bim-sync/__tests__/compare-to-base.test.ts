@@ -1,7 +1,7 @@
 /** @jest-environment node */
 import { lineageStateDigest } from "@permitzip/bim-kernel/lineages";
 import type { CompareToBasePin } from "@permitzip/bim-kernel";
-import { readCompareToBase, type CompareToBaseSpec } from "../src/branches";
+import { readCompareToBase, readCompareToBaseWithSnapshots, type CompareToBaseSpec } from "../src/branches";
 import { expectAnswer } from "./support/b8-branch-host";
 import { admit, avery, BASE, editTerminal, expectLineage, riley, startCopies, type Session } from "./support/w11-copies";
 
@@ -117,4 +117,63 @@ it("refuses a wrong request before reading anything", async () => {
     for (const spec of bad) expect(await readCompareToBase(readers, spec)).toMatchObject({ state: "not_reviewed", reason: "selection", problem: expect.any(String) });
     expect(request).not.toHaveBeenCalled();
   } finally { main.client.dispose(); }
+});
+
+it("readCompareToBaseWithSnapshots captures sanitized base and comparable option snapshots, excludes non-comparable branches, and strips private notes (#2353 / #2262)", async () => {
+  const env = await startCopies();
+  const sessions: Session[] = [];
+  const connect = async (id: string, who = avery) => {
+    const session = await admit(env, who, id);
+    sessions.push(session);
+    return session;
+  };
+  try {
+    const main = await connect(BASE);
+    const base = await save(main, "main");
+    const createdWest = expectLineage(await main.ask({ type: "lineage_create", name: "west", role: "proposal", from: "main", fromRevision: base.revision }), "lineage_saved").lineage;
+    const westModel = `${BASE}~${createdWest.id}`;
+    const westSession = await connect(westModel);
+    expect(await editTerminal(westSession, 315, "sd-1")).toEqual({ status: "committed" });
+    const westSaved = await save(westSession, createdWest.id);
+
+    // Advance Main after base so historical base snapshot reconstruction is exercised!
+    expect(await editTerminal(main, 290, "sd-2")).toEqual({ status: "committed" });
+    const laterMain = await save(main, "main");
+    const createdLater = expectLineage(await main.ask({ type: "lineage_create", name: "later", role: "proposal", from: "main", fromRevision: laterMain.revision }), "lineage_saved").lineage;
+    const laterModel = `${BASE}~${createdLater.id}`;
+    const laterSession = await connect(laterModel);
+    expect(await editTerminal(laterSession, 340, "sd-1")).toEqual({ status: "committed" });
+    const laterSaved = await save(laterSession, createdLater.id);
+
+    const reviewers = await Promise.all([BASE, westModel, laterModel].map((id) => connect(id, riley)));
+    const readers = new Map(reviewers.map((s, i) => [[BASE, westModel, laterModel][i]!, s.client]));
+
+    // Inject a private note onto a confirmed element to verify sanitizeModelSnapshot strips it!
+    const westHead = readers.get(westModel)!.confirmedModel()!;
+    const origSd1 = westHead.elements["sd-1"]!;
+    Object.assign(westHead.elements, { "sd-1": { ...origSd1, privateNote: "TOP SECRET COST NOTE" } });
+
+    const out = await readCompareToBaseWithSnapshots(readers, {
+      modelId: BASE,
+      base,
+      elementIds: ["sd-1", "sd-2", "ahu-1"],
+      options: [
+        { id: "west", saved: westSaved },
+        { id: "later", saved: laterSaved },
+      ],
+    });
+    expect(out.review.state).toBe("compared");
+    expect(out.snapshots?.available).toBe(true);
+    if (!out.snapshots?.available) throw new Error("Expected snapshots");
+    // Base snapshot reconstructed to base.revision (NOT Main's later edit to sd-2!).
+    expect(out.snapshots.base.revision).toBe(base.revision);
+    // Only comparable option ("west") gets a snapshot; "later" (lineage mismatch) is NEVER included.
+    expect(out.snapshots.options.map((o) => o.id)).toEqual(["west"]);
+    expect(out.snapshots.options[0]?.changedIds).toContain("sd-1");
+    expect(out.snapshots.options[0]?.changedIds).not.toContain("sd-2");
+    // Private note is completely stripped from snapshots!
+    expect(JSON.stringify(out.snapshots)).not.toContain("TOP SECRET COST NOTE");
+  } finally {
+    sessions.forEach(({ client }) => client.dispose());
+  }
 });

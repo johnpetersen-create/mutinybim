@@ -145,7 +145,7 @@ export interface ScriptExportRequest {
   readonly zip?: boolean;
   /** Fraction used for ideal-loads dehumidification in an epJSON export. */
   readonly indoorRelativeHumidity?: number;
-  /** The points of a `layout-points-csv`, `layout-points-dxf`, or `layout-points-landxml` file, model millimetres (`documents.layoutPoints`). */
+  /** The points of a `layout-points-csv`, `layout-points-dxf`, `layout-points-landxml`, `layout-points-geojson`, or `layout-points-gsi` file, model millimetres (`documents.layoutPoints`). */
   readonly points?: readonly ScriptLayoutPoint[];
   /** Coordinate column order of a `layout-points-csv` file (default `"northing_easting"`). */
   readonly columns?: "northing_easting" | "easting_northing";

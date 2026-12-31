@@ -26,6 +26,7 @@ const SHORT: Readonly<Record<ConstructabilityCategory, string>> = {
   "blocked door": "Door",
   "unsupported": "Unsupported",
   "open end": "Open end",
+  "fall hazard": "Fall",
 };
 
 /** Plain characters a printed sheet's font has. */

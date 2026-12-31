@@ -1,10 +1,15 @@
 import {
+  SEISMIC_DRIFT_CALC_ID,
   steelJoistProperties,
   equipmentOperatingMass,
   equipmentWeight,
   metalDeckChecks as checkMetalDecks,
+  seismicDriftInputSchema,
+  seismicDriftSheetOptions,
   simpleBeamReactionBounds,
   type MetalDeckCheck,
+  type PDeltaStatus,
+  type SeismicDriftResult,
 } from "@permitzip/bim-pack-structural";
 import { building, type PlanPoint } from "./kit-building";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
@@ -25,8 +30,11 @@ export type {
   SimpleBeamReactionBoundsProvenance,
   SimpleBeamReactionBoundsResult,
   SimpleBeamReactionEnd,
+  PDeltaStatus,
+  SeismicDriftResult,
+  SeismicDriftStoryResult,
 } from "@permitzip/bim-pack-structural";
-import type { ScriptContext } from "./context";
+import { ScriptRunError, type ScriptContext } from "./context";
 import { padFooting } from "./kit-pad-footing";
 import { wallFraming } from "./kit-wall-framing";
 import { floorFraming } from "./kit-floor-framing";
@@ -324,5 +332,138 @@ function steelJoist(ctx: ScriptContext, spec: SteelJoistSpec): string {
   return building.beam(ctx, { ...placement, mark: mark.trim(), ...steelJoistProperties(role, totalLoad, liveLoad) });
 }
 
+export interface SeismicDriftSourcedInput {
+  readonly value: number;
+  readonly source: string;
+}
+
+export interface SeismicDriftStorySpec {
+  readonly name: string;
+  readonly story_height_ft: number;
+  readonly elastic_displacement_in: number;
+  readonly gravity_load_px_kip?: number;
+  readonly story_shear_vx_kip?: number;
+}
+
+export interface SeismicDriftCheckSpec {
+  readonly cd: SeismicDriftSourcedInput;
+  readonly ie: SeismicDriftSourcedInput;
+  readonly allowable_drift_ratio?: SeismicDriftSourcedInput;
+  readonly beta?: SeismicDriftSourcedInput;
+  readonly stories: readonly SeismicDriftStorySpec[];
+}
+
+export interface SeismicDriftCheckResult {
+  readonly calc: "struct.asce7_seismic_drift";
+  readonly passes: boolean | null;
+  readonly governingPDeltaStatus: PDeltaStatus;
+  readonly detail: SeismicDriftResult;
+  readonly calculation: ReturnType<ScriptContext["calc"]>;
+}
+
+export interface SeismicDriftBlockSpec extends SeismicDriftCheckSpec {
+  /** Optional mark appended to the sheet block heading (e.g. "3-Story Frame"). */
+  readonly mark?: string;
+  /** Optional explicit sheet block title; defaults to an ASCE 7-22 §12.8.6–12.8.7 heading. */
+  readonly title?: string;
+}
+
+export interface SeismicDriftBlockOptions {
+  readonly template: "struct.asce7_seismic_drift";
+  readonly title: string;
+  readonly options: Readonly<Record<string, string | number>>;
+}
+
+const SEISMIC_SOURCED_KEYS = knownOptionKeys<SeismicDriftSourcedInput>({ value: true, source: true });
+const SEISMIC_DRIFT_STORY_KEYS = knownOptionKeys<SeismicDriftStorySpec>({
+  name: true,
+  story_height_ft: true,
+  elastic_displacement_in: true,
+  gravity_load_px_kip: true,
+  story_shear_vx_kip: true,
+});
+const SEISMIC_DRIFT_CHECK_KEYS = knownOptionKeys<SeismicDriftCheckSpec>({
+  cd: true,
+  ie: true,
+  allowable_drift_ratio: true,
+  beta: true,
+  stories: true,
+});
+const SEISMIC_DRIFT_BLOCK_KEYS = knownOptionKeys<SeismicDriftBlockSpec>({
+  cd: true,
+  ie: true,
+  allowable_drift_ratio: true,
+  beta: true,
+  stories: true,
+  mark: true,
+  title: true,
+});
+
+function assertNestedSeismicDriftSpec(spec: SeismicDriftCheckSpec, who: string): void {
+  for (const key of ["cd", "ie", "allowable_drift_ratio", "beta"] as const) {
+    const val = spec[key];
+    if (val !== undefined && typeof val === "object" && val !== null) {
+      assertKnownOptions(val, SEISMIC_SOURCED_KEYS, `${who} ${key}`);
+    }
+  }
+  if (Array.isArray(spec.stories)) {
+    spec.stories.forEach((story, idx) => {
+      if (story && typeof story === "object") {
+        assertKnownOptions(story, SEISMIC_DRIFT_STORY_KEYS, `${who} stories[${idx}]`);
+      }
+    });
+  }
+}
+
+/**
+ * Run ASCE/SEI 7-22 §12.8.6 story drift, Table 12.12-1 allowable drift, and
+ * §12.8.7 P-Delta stability coefficient (`struct.asce7_seismic_drift`) via
+ * `ctx.calc`. Every code coefficient carries `{ value, source }`; omitted
+ * `allowable_drift_ratio` or per-story P_x/V_x returns null / "not_checked"
+ * with explicit "Not checked" warnings. Read only.
+ */
+function seismicDriftCheck(ctx: ScriptContext, spec: SeismicDriftCheckSpec): SeismicDriftCheckResult {
+  assertKnownOptions(spec, SEISMIC_DRIFT_CHECK_KEYS, "structural.seismicDriftCheck");
+  assertNestedSeismicDriftSpec(spec, "structural.seismicDriftCheck");
+  const calculation = ctx.calc({ calc: SEISMIC_DRIFT_CALC_ID, inputs: spec });
+  if (!calculation.ok) throw new ScriptRunError(`${SEISMIC_DRIFT_CALC_ID} did not run: ${calculation.reason}`);
+  const detail = calculation.run.detail as SeismicDriftResult;
+  return {
+    calc: SEISMIC_DRIFT_CALC_ID,
+    passes: detail.passes,
+    governingPDeltaStatus: detail.governingPDeltaStatus,
+    detail,
+    calculation,
+  };
+}
+
+/**
+ * Build flat live calculation sheet block options (`template`, `title`,
+ * `options`) for `struct.asce7_seismic_drift`, chunking `stories_json` when
+ * longer than 400 characters. Pass directly to `documents.placeCalcBlock`.
+ */
+function seismicDriftBlock(spec: SeismicDriftBlockSpec): SeismicDriftBlockOptions {
+  assertKnownOptions(spec, SEISMIC_DRIFT_BLOCK_KEYS, "structural.seismicDriftBlock");
+  assertNestedSeismicDriftSpec(spec, "structural.seismicDriftBlock");
+  const { mark, title, ...rawInputs } = spec;
+  const parsed = seismicDriftInputSchema.safeParse(rawInputs);
+  if (!parsed.success) {
+    const first = parsed.error.issues[0];
+    throw new ScriptRunError(`structural.seismicDriftBlock: ${first ? `${first.path.join(".") || "spec"}: ${first.message}` : "invalid inputs"}`);
+  }
+  const cleanMark = typeof mark === "string" && mark.trim() ? mark.trim() : undefined;
+  const resolvedTitle =
+    typeof title === "string" && title.trim()
+      ? title.trim()
+      : cleanMark
+        ? `SEISMIC STORY DRIFT & P-DELTA (ASCE 7-22 §12.8.6–12.8.7) — ${cleanMark.toUpperCase()}`
+        : "SEISMIC STORY DRIFT & P-DELTA (ASCE 7-22 §12.8.6–12.8.7)";
+  return {
+    template: SEISMIC_DRIFT_CALC_ID,
+    title: resolvedTitle,
+    options: seismicDriftSheetOptions(parsed.data, cleanMark),
+  };
+}
+
 /** Structural script kit. Reads are subject to the script's declared model slice. */
-export const structural = Object.freeze({ loadCriteria, serviceability, simpleBeamFromCriteria, simpleBeamReactionBounds, equipmentMass, equipmentWeight, metalDeckChecks, steelJoist, ...padFooting, ...serviceNetworks, ...woodHouse, ...woodPurchase, ...woodFabrication, ...woodEngineering, ...wallFraming, ...woodDesign, ...woodMembers, ...woodProducts, ...floorFraming, ...roofFraming, ...gravityTransfer, ...lateralSystem, ...connectors, ...roofUplift, ...connectorCatalog, ...fireBlocking, ...lumberOrder, ...wallBracing, ...framingCuts, ...serviceRoutes, ...woodOrder, ...houseFraming, ...steelFraming, ...steelDecks, ...foundationLayout, ...foundationDepth, ...masonry, ...structuralSheetSet });
+export const structural = Object.freeze({ loadCriteria, serviceability, simpleBeamFromCriteria, simpleBeamReactionBounds, seismicDriftCheck, seismicDriftBlock, equipmentMass, equipmentWeight, metalDeckChecks, steelJoist, ...padFooting, ...serviceNetworks, ...woodHouse, ...woodPurchase, ...woodFabrication, ...woodEngineering, ...wallFraming, ...woodDesign, ...woodMembers, ...woodProducts, ...floorFraming, ...roofFraming, ...gravityTransfer, ...lateralSystem, ...connectors, ...roofUplift, ...connectorCatalog, ...fireBlocking, ...lumberOrder, ...wallBracing, ...framingCuts, ...serviceRoutes, ...woodOrder, ...houseFraming, ...steelFraming, ...steelDecks, ...foundationLayout, ...foundationDepth, ...masonry, ...structuralSheetSet });

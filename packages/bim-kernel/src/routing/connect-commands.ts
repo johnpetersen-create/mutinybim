@@ -9,7 +9,7 @@ import type { SystemKind } from "../parts";
 import { asElementId, type BimElement, type ModelState, type Vec2 } from "../types";
 import { workAxes, workingAngleOf } from "../work-frame";
 import type { Command } from "../commands";
-import { dir3, hostHalfHeight, isVertical, portInfo } from "./geometry";
+import { dir3, hostHalfHeight, isPlumbLeg, isVertical, portInfo } from "./geometry";
 import { riserWidthAxis, segmentCutback, straightPiece } from "./fittings/geometry";
 import { ROUTING_TAP_FACES_FEATURE } from "../connections/connector-faces";
 import { peerReads } from "../elements/feature";
@@ -21,13 +21,13 @@ import { resolveFitting } from "./fittings/library";
 import { odOf, shortestStraightMm, teeProportions } from "./pipe/geometry";
 import { pipeTurnAngles } from "./pipe/turn-angles";
 import { sizeLabel, systemRules } from "./rules";
-import type { RunPoint, RunSegment, RunSize } from "./types";
+import { AIR_RUN_DOMAIN, type RunPoint, type RunSegment, type RunSize } from "./types";
 import { branchClearance, runLabel } from "./validate";
 import { systemKindLabelOf } from "./system-label";
 import { uprightPaths } from "./facing-verticals";
 import { heightFrameOf, portInfoIn, runOnLevel } from "./levels-across";
 import { routingCommandSchemas } from "./commands";
-import { joinSegmentsAtCorner } from "./trim-align-commands";
+import { cornerTiltIssue, joinSegmentsAtCorner } from "./trim-align-commands";
 import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
 /**
@@ -545,6 +545,7 @@ function autoConnect(model: ModelState, cmd: Extract<ConnectCommand, { type: "au
   const direct = exec(model, { ...base, points: [] });
   if (direct.ok) return { ...direct, summary: [`Connected the two ends: ${sizeLabel(size)} ${systemKindLabelOf(model.elements, base.system.id, base.system.kind).toLowerCase()}`] };
 
+  let first: string | null = null;
   // Direct single-corner join when two co-planar converging open ends intersect ahead (even when the gap is < clearMm).
   if (
     !upDownA &&
@@ -575,7 +576,9 @@ function autoConnect(model: ModelState, cmd: Extract<ConnectCommand, { type: "au
             y: r3(ia.position.y + ua.y * Math.max(0, tA)),
             z: r3((ia.position.z + ib.position.z) / 2),
           };
-          try {
+          // Said first when no other route joins them either: it is the reason a person can act on.
+          first = cornerTiltIssue(model.elements, segA, cmd.a.port, segB, cmd.b.port, corner);
+          if (first === null) try {
             const joined = joinSegmentsAtCorner(model, segA, cmd.a.port, segB, cmd.b.port, corner, cmd.idPrefix, exec);
             if (joined.ok) return joined;
           } catch {
@@ -586,7 +589,6 @@ function autoConnect(model: ModelState, cmd: Extract<ConnectCommand, { type: "au
     }
   }
 
-  let first: string | null = null;
   // Direct corner (with vertical riser), 45°-45° offset, or clean 2-elbow Z-jog before clearMm S-bends.
   const allow45 =
     segA.domain === "pipe"
@@ -727,7 +729,8 @@ export function splitDragRun(model: ModelState, cmd: { readonly elementId: strin
   const v = { x: el.end.x - el.start.x, y: el.end.y - el.start.y, z: el.end.z - el.start.z };
   const len = Math.hypot(v.x, v.y, v.z);
   if (len < 1) return null;
-  const axis = { x: v.x / len, y: v.y / len, z: v.z / len };
+  // An upright air run a hair out of plumb splits as upright: along its own line, a long push would carry its end aside.
+  const axis = el.domain === AIR_RUN_DOMAIN && !el.flex && isPlumbLeg(v) ? { x: 0, y: 0, z: Math.sign(v.z) } : { x: v.x / len, y: v.y / len, z: v.z / len };
   const k = cmd.delta.x * axis.x + cmd.delta.y * axis.y + cmd.delta.z * axis.z;
   const along = { x: r3(axis.x * k), y: r3(axis.y * k), z: r3(axis.z * k) };
   const square = { x: r3(cmd.delta.x - along.x), y: r3(cmd.delta.y - along.y), z: r3(cmd.delta.z - along.z) };

@@ -288,10 +288,10 @@ describe("mutiny check: an exit code for CI", () => {
   });
 
   it("fails a model with an open issue, and names it", async () => {
-    // A routed duct with one segment tilted 5 mm, as an older model or an import leaves it (the dev server's open-issue model).
+    // A routed conduit with one segment tilted 5 mm, as an older model or an import leaves it (the dev server's open-issue model).
     installFirstPartyAddOns();
     let m = starterModel("tilted");
-    const route: Command = { type: "route_run", idPrefix: "bad", levelId: "level-1", domain: "duct", size: { shape: "rect", width: 304.8, height: 203.2 }, elevationMm: 2743.2, system: { id: "sys-sa", kind: "supply_air", name: "Supply Air 1" }, points: [{ x: 0, y: 0 }, { x: 6096, y: 0 }] };
+    const route: Command = { type: "route_run", idPrefix: "bad", levelId: "level-1", domain: "conduit", size: { shape: "conduit", tradeSizeMm: 19.05, conduitType: "emt" }, elevationMm: 2743.2, system: { id: "sys-pwr", kind: "power", name: "Power 1" }, points: [{ x: 0, y: 0 }, { x: 6096, y: 0 }] };
     const routed = executeCommand(m, route);
     if (!routed.ok) throw new Error(routed.error.message);
     m = { ...routed.model, revision: asRevision(1) };

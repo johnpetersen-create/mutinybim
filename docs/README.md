@@ -12,6 +12,7 @@ your browser. The hosted app is at [app.mutinybim.com](https://app.mutinybim.com
 
 - [Run MutinyBIM on your computer](RUNNING-LOCALLY.md): the demo, Docker, sign-in and the other commands
 - [Headless image and CI recipe](HEADLESS-CI.md): run `mutiny` and `mutiny mcp` in CI and agent containers with no editor
+- [Opt-in formal verification workflow](FORMAL-VERIFICATION.md): trigger manual verification tiers (`quick`, `review`, `full`), inspect SHA-384 / `ML-DSA-87` packet attestations, and verify artifacts locally
 - [Connect an AI assistant](CONNECT-AN-AGENT.md): the tool server and its options
 - [Why the local CLI or a model file won't open](LOCAL-CLI.md): `mutiny doctor`, read only
 

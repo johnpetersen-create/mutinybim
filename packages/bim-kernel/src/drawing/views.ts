@@ -575,18 +575,20 @@ export const PHASE_DASH: readonly number[] = [2.5, 1.5];
  * A plan drawn for one discipline prints another discipline's members (beams,
  * columns, walls, slabs, footings: the members auto-tag tags by mark) as
  * halftone reference, without their automatic labels: another discipline's
- * plan over the framing shows the beams, not their sizes. The view asks for them by
- * listing the member's discipline (or a parent, or `all`) in
- * `showReferenceDisciplines`, or with a category override that sets the
- * member's tone (it then prints as the view's own work). Rooms, openings,
- * equipment and runs keep their labels.
+ * plan over the framing shows the beams, not their sizes. The view asks for them
+ * in `referenceLabels` (the member's discipline, a parent, or `all`). Where that
+ * isn't set, a discipline named in `showReferenceDisciplines` prints its labels
+ * too; its `all` asks for every trade's geometry, not every trade's labels. A
+ * category override that sets the member's tone also prints them (it is then the
+ * view's own work). Rooms, openings, equipment and runs keep their labels.
  */
 export function referenceMemberLabelHidden(model: Pick<ModelState, "elements">, view: Pick<ViewElement, "props">, el: BimElement, look: Pick<CategoryLook, "halftone"> = elementLook(model, view, el)): boolean {
   const discipline = view.props?.discipline;
   if (!discipline || look.halftone !== null || memberCategoryOf(el) === null) return false;
   const own = (el.partition ?? DEFAULT_PARTITION).discipline;
   if (disciplineCovers(discipline, own)) return false;
-  return !disciplineListCovers(view.props?.showReferenceDisciplines ?? [], own);
+  const asked = view.props?.referenceLabels ?? (view.props?.showReferenceDisciplines ?? []).filter((d) => d !== "all");
+  return !disciplineListCovers(asked, own);
 }
 
 /** Whether a plan leaves a member's key off as another discipline's (`referenceMemberLabelHidden`); a key that is the plan's own discipline's to state always prints. */

@@ -7,6 +7,7 @@ import {
   type AssetHandoverWorkbook,
   type AssetRegister,
   type AssetRegisterOptions,
+  type AssetRegisterProcurementOptions,
 } from "@permitzip/bim-kernel";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
@@ -28,21 +29,29 @@ export type AssetRegisterReadOptions = AssetRegisterOptions;
 
 /** The kinds the register reads in full: without one, a space or system would read missing when it isn't. */
 const KINDS = ["part", "part_type", "level", "space", "room", "run_segment", "run_fitting", "mep_system", "service_link"] as const;
+/** Extra kinds read when `includeProcurement` is enabled so submittals and 4D stages never read missing. */
+const PROCUREMENT_KINDS = ["submittal", "construction_stage"] as const;
 
 type ScheduleOptions = AssetRegisterReadOptions & { readonly name?: string; readonly id?: string };
-const filters = { categories: true, families: true, spaces: true } as const;
+const filters = { categories: true, families: true, spaces: true, includeProcurement: true } as const;
 const READ_OPTIONS = knownOptionKeys<AssetRegisterReadOptions>(filters);
 const SCHEDULE_OPTIONS = knownOptionKeys<ScheduleOptions>({ ...filters, name: true, id: true });
+const PROCUREMENT_OPTIONS = knownOptionKeys<AssetRegisterProcurementOptions>({ longLeadOverWeeks: true, statusDate: true, atRiskWindowDays: true });
 
 function checked(helper: string, options: AssetRegisterReadOptions, keys: ReadonlySet<string>): AssetRegisterOptions {
-  if (options === null || typeof options !== "object" || Array.isArray(options)) throw new ScriptRunError(`${helper}: give the options as an object ({ categories, families, spaces }).`);
+  if (options === null || typeof options !== "object" || Array.isArray(options)) throw new ScriptRunError(`${helper}: give the options as an object ({ categories, families, spaces, includeProcurement }).`);
   assertKnownOptions(options, keys, helper);
+  const proc = options.includeProcurement;
+  if (proc !== undefined && proc !== null && typeof proc === "object" && !Array.isArray(proc)) {
+    assertKnownOptions(proc, PROCUREMENT_OPTIONS, `${helper}.includeProcurement`);
+  }
   const problem = assetRegisterOptionsProblem(options);
   if (problem) throw new ScriptRunError(`${helper}: ${problem}.`);
   return {
     ...(options.categories !== undefined ? { categories: options.categories } : {}),
     ...(options.families !== undefined ? { families: options.families } : {}),
     ...(options.spaces !== undefined ? { spaces: options.spaces } : {}),
+    ...(options.includeProcurement !== undefined ? { includeProcurement: options.includeProcurement } : {}),
   };
 }
 
@@ -53,9 +62,10 @@ function readRegister(ctx: ScriptContext, helper: string, options: AssetRegister
   if (slice?.areaOnly) {
     throw new ScriptReadError(`${helper} reads each part's type, level, space and systems across the whole model, and this script read only a level or zone of it: run it again without a level or zone, so nothing reads missing that the model holds.`);
   }
-  const missing = slice ? KINDS.filter((k) => !sliceHoldsAll(slice, k)) : [];
+  const requiredKinds = opts.includeProcurement ? [...KINDS, ...PROCUREMENT_KINDS] : [...KINDS];
+  const missing = slice ? requiredKinds.filter((k) => !sliceHoldsAll(slice, k)) : [];
   if (missing.length > 0) {
-    throw new ScriptReadError(`${helper} reads each part's type, level, space and systems: add ${missing.map((k) => `"${k}"`).join(", ")} to reads.kinds (or set reads: { all: true }), so nothing reads missing that the model holds.`);
+    throw new ScriptReadError(`${helper} reads each part's type, level, space and systems${opts.includeProcurement ? ", plus submittals and construction stages for procurement" : ""}: add ${missing.map((k) => `"${k}"`).join(", ")} to reads.kinds (or set reads: { all: true }), so nothing reads missing that the model holds.`);
   }
   return onWorking(ctx, helper, (model) => assetRegister(model.elements, opts));
 }
@@ -89,5 +99,5 @@ export function assetRegisterSchedule(ctx: ScriptContext, input: ScheduleOptions
 
 export type {
   AssetHandoverCell, AssetHandoverSheet, AssetHandoverWorkbook,
-  AssetBasis, AssetCareInput, AssetRegister, AssetRegisterField, AssetRegisterProblem, AssetRegisterRow, AssetFeedStep, AssetSpace, AssetSystem, AssetValue, MaintenanceTask,
+  AssetBasis, AssetCareInput, AssetProcurementUrgency, AssetRegister, AssetRegisterField, AssetRegisterProblem, AssetRegisterProcurementOptions, AssetRegisterProcurementSummary, AssetRegisterRow, AssetRegisterRowProcurement, AssetFeedStep, AssetSpace, AssetSystem, AssetValue, MaintenanceTask,
 } from "@permitzip/bim-kernel";

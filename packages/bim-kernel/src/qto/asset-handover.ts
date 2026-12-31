@@ -217,7 +217,48 @@ export function assetHandoverWorkbook(register: AssetRegister): AssetHandoverWor
     ],
   };
 
-  const data = [type, component, system, job, gaps];
+  const procurementSheet: AssetHandoverSheet | null = register.procurement
+    ? {
+        name: "Procurement",
+        columns: [
+          "Name",
+          "TypeName",
+          "SelectionState",
+          "LeadTimeWeeks",
+          "LeadTimeSource",
+          "LongLead",
+          "CutSheet",
+          "SubmittalCount",
+          "EarliestNeedStage",
+          "NeedDate",
+          "OrderByDate",
+          "FloatDays",
+          "Urgency",
+          "ExtIdentifier",
+        ],
+        rows: rows.map((r) => {
+          const p = r.procurement;
+          return [
+            nameOf(r),
+            typeName(r),
+            p?.selectionState ?? ASSET_HANDOVER_MISSING,
+            p?.leadTimeWeeks ?? ASSET_HANDOVER_MISSING,
+            p?.leadTimeSource ?? ASSET_HANDOVER_MISSING,
+            p ? (p.longLead ? "yes" : "no") : ASSET_HANDOVER_MISSING,
+            p?.cutSheet ?? ASSET_HANDOVER_MISSING,
+            p?.submittalCount ?? 0,
+            p?.earliestNeedStage ?? ASSET_HANDOVER_MISSING,
+            p?.needDate ?? ASSET_HANDOVER_MISSING,
+            p?.orderByDate ?? ASSET_HANDOVER_MISSING,
+            p?.floatDays ?? ASSET_HANDOVER_MISSING,
+            p?.urgency ?? ASSET_HANDOVER_MISSING,
+            r.assetId,
+          ];
+        }),
+      }
+    : null;
+
+  const data = procurementSheet ? [type, component, system, job, gaps, procurementSheet] : [type, component, system, job, gaps];
   const counts = Object.fromEntries(data.map((s) => [s.name, s.rows.length]));
   const contents: AssetHandoverSheet = {
     name: "Contents",
@@ -228,6 +269,7 @@ export function assetHandoverWorkbook(register: AssetRegister): AssetHandoverWor
       ["System", system.rows.length, "Each connected run system and power supply chain, with its assets; one with more assets than a cell holds continues on the next row."],
       ["Job", job.rows.length, "Each part type's maintenance tasks and how often, in months."],
       ["Gaps", gaps.rows.length, `Each value the model doesn't hold (written ${ASSET_HANDOVER_MISSING}), each part that couldn't be read, and each part not placed yet.`],
+      ...(procurementSheet ? [["Procurement", procurementSheet.rows.length, "Procurement status from the bill of materials and long-lead timeline: selection state, lead time, cut sheet, submittals, need stage, order-by date and urgency."]] : []),
       ["Note", "", "ComponentNames uses commas and System uses semicolons. The prefix json-list: indicates a JSON array of names that need escaping."],
       ...register.summary.map((line) => ["Summary", "", line]),
       ["Note", "", "Sheet and column names follow COBie 2.4 where they mean the same. This is a subset, not a validated COBie file."],

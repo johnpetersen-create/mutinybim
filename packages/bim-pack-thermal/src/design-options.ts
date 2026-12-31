@@ -30,7 +30,7 @@ import {
   type DesignOptionMaintenance,
   type DesignOptionMaintenanceInput,
 } from "./design-option-maintenance";
-import { compareScenarios, type CompareScenariosOptions, type ScenarioEvaluationEntry } from "./epjson/annual-and-scenarios";
+import { compareModelStatesEnergy, type CompareScenariosOptions, type ScenarioEvaluationEntry } from "./epjson/annual-and-scenarios";
 
 /**
  * Design options side by side (#2262, first slice): the baseline and up to
@@ -78,6 +78,30 @@ export interface CompareDesignOptionsInput {
   readonly carbonNotGivenReason?: string;
   /** Why maintenance is not compared when no handover care or rates are available. Default: explains why. */
   readonly maintenanceNotGivenReason?: string;
+}
+
+/** One pre-built alternative `ModelState` compared against `baseModel` (e.g. from a saved option branch or applied overlay). */
+export interface DesignOptionModelAlternative {
+  readonly id: string;
+  readonly label: string;
+  readonly model: ModelState;
+  readonly changedIds: readonly ElementId[];
+  readonly skippedIds?: readonly string[];
+  readonly digest?: string;
+}
+
+export interface CompareDesignOptionModelsInput {
+  /** Default energy, quantities and cost, plus carbon when `carbon` is given and maintenance when `maintenance` is given. */
+  readonly metrics?: readonly DesignOptionMetric[];
+  readonly cost?: DesignOptionCostInput;
+  readonly carbon?: DesignOptionCarbonInput;
+  readonly maintenance?: DesignOptionMaintenanceInput;
+  readonly energy?: CompareScenariosOptions;
+  readonly costNotGivenReason?: string;
+  readonly carbonNotGivenReason?: string;
+  readonly maintenanceNotGivenReason?: string;
+  /** Allow alternatives to add or remove elements (true for saved option branches; false for ScenarioOverlays). */
+  readonly allowElementAddRemove?: boolean;
 }
 
 export interface DesignOptionNotCompared {
@@ -251,11 +275,13 @@ function priceSide(model: ModelState, input: DesignOptionCostInput, ids: Readonl
 /** Price the chosen baseline and its alternatives with the same coverage checks for the ledger and option report. */
 export function priceDesignOptions(
   model: ModelState,
-  applied: readonly AppliedScenario[],
+  applied: readonly Pick<AppliedScenario, "scenario" | "after" | "afterElements" | "changedIds">[],
   book: DesignOptionCostInput | undefined,
   skip: (id: string, reason: string) => void,
   missingReason = COST_NOT_GIVEN,
+  options?: { readonly allowElementAddRemove?: boolean },
 ): Map<string, DesignOptionCost> {
+  const allowAddRemove = options?.allowElementAddRemove === true;
   const cost = new Map<string, DesignOptionCost>();
   const skipAll = (reason: string) => {
     skip(BASELINE_OPTION_ID, reason);
@@ -275,6 +301,7 @@ export function priceDesignOptions(
   else {
     const baseUnpriced = unpricedLines(base.priced);
     const baseCounts = pricedCounts(base.priced);
+    const pricedClasses = new Set(base.priced.lines.flatMap((l) => (l.classId ? [l.classId] : [])));
     const row = (priced: PricedTakeoff, unpriced: Map<string, string>): DesignOptionCost => ({
       sourceId: priced.source.id,
       currency: priced.total.currency,
@@ -295,20 +322,48 @@ export function priceDesignOptions(
         skip(a.scenario.id, `The option changes lines the price book can't price: ${[...new Set(changed)].sort().join("; ")}.`);
         continue;
       }
-      // A book priced by type or class can drop an element silently (no "no rate" line): count what each side prices.
-      const moved = countsDiffer(baseCounts, pricedCounts(side.priced));
-      if (moved.length > 0) {
-        skip(a.scenario.id, `The option moves elements in or out of what the price book prices (${moved.join("; ")}). Give the book a rate for the option's types.`);
-        continue;
-      }
-      // Equal totals can price different elements, or conceal a replacement
-      // between two types that the book does not price at all.
       const before = base.scope ?? new Map<string, string>();
       const after = side.scope ?? new Map<string, string>();
-      const different = [...new Set([...before.keys(), ...after.keys()])].filter((id) => before.get(id) !== after.get(id));
-      if (different.length) {
-        skip(a.scenario.id, `The option changes which elements are priced by each measure or changes unpriced work (${different.length} affected). Supply rates for both sides.`);
-        continue;
+      if (!allowAddRemove) {
+        // A book priced by type or class can drop an element silently (no "no rate" line): count what each side prices.
+        const moved = countsDiffer(baseCounts, pricedCounts(side.priced));
+        if (moved.length > 0) {
+          skip(a.scenario.id, `The option moves elements in or out of what the price book prices (${moved.join("; ")}). Give the book a rate for the option's types.`);
+          continue;
+        }
+        // Equal totals can price different elements, or conceal a replacement
+        // between two types that the book does not price at all.
+        const different = [...new Set([...before.keys(), ...after.keys()])].filter((id) => before.get(id) !== after.get(id));
+        if (different.length) {
+          skip(a.scenario.id, `The option changes which elements are priced by each measure or changes unpriced work (${different.length} affected). Supply rates for both sides.`);
+          continue;
+        }
+      } else {
+        // On a branch, elements may be added or removed. Shared elements must keep identical pricing scope;
+        // any added or removed element in a priced class must actually be priced on the side where it exists.
+        const sharedDifferent = [...new Set([...before.keys(), ...after.keys()])].filter(
+          (id) => Object.hasOwn(model.elements, id) && Object.hasOwn(a.afterElements, id) && before.get(id) !== after.get(id),
+        );
+        if (sharedDifferent.length > 0) {
+          skip(a.scenario.id, `The option changes which elements are priced by each measure or changes unpriced work (${sharedDifferent.length} affected). Supply rates for both sides.`);
+          continue;
+        }
+        const unpricedAddedOrRemoved: string[] = [];
+        for (const id of a.changedIds) {
+          const inBase = Object.hasOwn(model.elements, id);
+          const inAfter = Object.hasOwn(a.afterElements, id);
+          if (!inBase && inAfter) {
+            const cls: unknown = Reflect.get(a.afterElements[id] ?? {}, "classId");
+            if (typeof cls === "string" && pricedClasses.has(cls) && !after.has(id)) unpricedAddedOrRemoved.push(id);
+          } else if (inBase && !inAfter) {
+            const cls: unknown = Reflect.get(model.elements[id] ?? {}, "classId");
+            if (typeof cls === "string" && pricedClasses.has(cls) && !before.has(id)) unpricedAddedOrRemoved.push(id);
+          }
+        }
+        if (unpricedAddedOrRemoved.length > 0) {
+          skip(a.scenario.id, `The option adds or removes elements that the price book has no rate for (${unpricedAddedOrRemoved.join(", ")}). Supply rates for their types.`);
+          continue;
+        }
       }
       cost.set(a.scenario.id, row(side.priced, mine));
     }
@@ -317,13 +372,16 @@ export function priceDesignOptions(
 }
 
 /**
- * The baseline and each option on the chosen metrics, from one model revision.
- * Refuses (throws, in words) only input the caller has to fix: missing, empty
- * or unreadable options, more than four, a repeated or reserved id, an empty or
- * unknown metric list.
+ * Evaluate the baseline `ModelState` and pre-built alternative `ModelState`s
+ * side by side on energy, quantities, cost and embodied carbon (#2262 / #2353).
+ * Used both by `compareDesignOptions` (overlays) and by `branches.compareToBaseMetrics`
+ * (saved option branches), so every metric uses one shared evaluator with zero duplicated math.
  */
-export function compareDesignOptions(model: ModelState, input: CompareDesignOptionsInput): DesignOptionComparison {
-  const overlays = readDesignOptions(input.options);
+export function compareDesignOptionModels(
+  baseModel: ModelState,
+  alternatives: readonly DesignOptionModelAlternative[],
+  input: CompareDesignOptionModelsInput,
+): DesignOptionComparison {
   const carbonInput = readDesignOptionCarbonInput(input.carbon);
   const maintenanceInput = readDesignOptionMaintenanceInput(input.maintenance);
   const metrics = readDesignOptionMetrics(input.metrics);
@@ -333,28 +391,35 @@ export function compareDesignOptions(model: ModelState, input: CompareDesignOpti
   }
   const want = new Set(metrics);
   const warnings: string[] = [];
-  const applied: AppliedScenario[] = overlays.map((o) => applyScenarioOverlay(model, o));
-  const notCompared = new Map<string, DesignOptionNotCompared[]>([[BASELINE_OPTION_ID, []], ...overlays.map((o): [string, DesignOptionNotCompared[]] => [o.scenario.id, []])]);
+  const notCompared = new Map<string, DesignOptionNotCompared[]>([
+    [BASELINE_OPTION_ID, []],
+    ...alternatives.map((a): [string, DesignOptionNotCompared[]] => [a.id, []]),
+  ]);
   const skip = (id: string, metric: DesignOptionMetric, reason: string) => notCompared.get(id)?.push({ metric, reason });
   const skipAll = (metric: DesignOptionMetric, reason: string) => {
     for (const id of notCompared.keys()) skip(id, metric, reason);
   };
-  for (const a of applied) {
-    if (a.skippedIds.length > 0) warnings.push(`Option "${a.scenario.id}" names ${a.skippedIds.length} element id(s) that aren't in the model: ${a.skippedIds.join(", ")}.`);
-    if (a.changedIds.length === 0) warnings.push(`Option "${a.scenario.id}" changes nothing in this model.`);
+  for (const a of alternatives) {
+    const skipped = a.skippedIds ?? [];
+    if (skipped.length > 0) warnings.push(`Option "${a.id}" names ${skipped.length} element id(s) that aren't in the model: ${skipped.join(", ")}.`);
+    if (a.changedIds.length === 0) warnings.push(`Option "${a.id}" changes nothing in this model.`);
   }
 
-  // Energy: compareScenarios itself, so the column matches it value for value.
+  // Energy: same evaluateOneModelState path as compareScenarios, value for value.
   const energy = new Map<string, DesignOptionEnergy>();
   if (want.has("energy")) {
-    const climate = resolveSiteClimate(model);
+    const climate = resolveSiteClimate(baseModel);
     if (climate.source === "assumed_default") {
       skipAll("energy", "The site has no climate zone and no weather station, so annual energy would use an assumed climate. Set site.climate.climateZone.");
     } else {
-      const report = compareScenarios(model, overlays, input.energy);
+      const report = compareModelStatesEnergy(
+        baseModel,
+        alternatives.map((a) => ({ id: a.id, label: a.label, model: a.model })),
+        input.energy,
+      );
       warnings.push(...report.warnings);
       const cautions = new Map<string, string[]>();
-      for (const entry of [report.baseline, ...report.scenarios]) {
+      for (const entry of [report.baseline, ...report.alternatives]) {
         for (const warning of entry.annualEnergy.warnings) {
           const affected = cautions.get(warning) ?? [];
           affected.push(entry.id);
@@ -368,35 +433,55 @@ export function compareDesignOptions(model: ModelState, input: CompareDesignOpti
         else energy.set(entry.id, energyOf(entry));
       }
       for (const [message, ids] of cautions) {
-        warnings.push(`${ids.length === report.scenarios.length + 1 ? "All options including baseline" : ids.join(", ")}: ${message}`);
+        warnings.push(`${ids.length === report.alternatives.length + 1 ? "All options including baseline" : ids.join(", ")}: ${message}`);
       }
     }
   }
 
   // Quantities: the same delta read compareScenarios uses.
-  const display = unitSystemOf(model) === "metric" ? "metric" : "us";
+  const display = unitSystemOf(baseModel) === "metric" ? "metric" : "us";
   const quantities = new Map<string, readonly QuantityDeltaEvidence[]>();
   if (want.has("quantities")) {
-    for (const a of applied) quantities.set(a.scenario.id, quantityDeltasBetween(model.elements, a.afterElements, a.changedIds, { display }));
+    for (const a of alternatives) quantities.set(a.id, quantityDeltasBetween(baseModel.elements, a.model.elements, a.changedIds, { display }));
   }
 
+  const appliedForCost = alternatives.map((a) => ({
+    scenario: { id: a.id, label: a.label, kind: "alternative" as const },
+    after: a.model,
+    afterElements: a.model.elements,
+    changedIds: a.changedIds,
+  }));
   const cost = want.has("cost")
-    ? priceDesignOptions(model, applied, input.cost, (id, reason) => skip(id, "cost", reason), input.costNotGivenReason)
+    ? priceDesignOptions(
+        baseModel,
+        appliedForCost,
+        input.cost,
+        (id, reason) => skip(id, "cost", reason),
+        input.costNotGivenReason,
+        { allowElementAddRemove: input.allowElementAddRemove === true },
+      )
     : new Map<string, DesignOptionCost>();
 
+  const appliedForMetrics: readonly AppliedScenario[] = alternatives.map((a) => ({
+    scenario: { id: a.id, label: a.label, kind: "alternative" as const },
+    after: a.model,
+    afterElements: a.model.elements,
+    changedIds: a.changedIds,
+    skippedIds: a.skippedIds ?? [],
+  }));
   const carbon = want.has("carbon")
-    ? compareCarbonOptions(model, applied, carbonInput, (id, reason) => skip(id, "carbon", reason), warnings, input.carbonNotGivenReason)
+    ? compareCarbonOptions(baseModel, appliedForMetrics, carbonInput, (id, reason) => skip(id, "carbon", reason), warnings, input.carbonNotGivenReason)
     : new Map<string, DesignOptionCarbon>();
 
   const maintenance = want.has("maintenance")
-    ? compareMaintenanceOptions(model, applied, maintenanceInput, (id, reason) => skip(id, "maintenance", reason), warnings, input.maintenanceNotGivenReason)
+    ? compareMaintenanceOptions(baseModel, appliedForMetrics, maintenanceInput, (id, reason) => skip(id, "maintenance", reason), warnings, input.maintenanceNotGivenReason)
     : new Map<string, DesignOptionMaintenance>();
 
-  const rowOf = (option: string, label: string, a?: AppliedScenario): DesignOptionRow => ({
+  const rowOf = (option: string, label: string, alt?: DesignOptionModelAlternative): DesignOptionRow => ({
     option,
     label,
-    changedIds: a?.changedIds ?? [],
-    skippedIds: a?.skippedIds ?? [],
+    changedIds: alt?.changedIds ?? [],
+    skippedIds: alt?.skippedIds ?? [],
     ...(energy.has(option) ? { energy: energy.get(option) } : {}),
     ...(want.has("quantities") ? { quantities: quantities.get(option) ?? [] } : {}),
     ...(cost.has(option) ? { cost: cost.get(option) } : {}),
@@ -405,7 +490,7 @@ export function compareDesignOptions(model: ModelState, input: CompareDesignOpti
     notCompared: notCompared.get(option) ?? [],
   });
   const baseline = rowOf(BASELINE_OPTION_ID, "Baseline");
-  const rows = applied.map((a) => rowOf(a.scenario.id, a.scenario.label, a));
+  const rows = alternatives.map((a) => rowOf(a.id, a.label, a));
   const all = [baseline, ...rows];
   const rank = (value: (r: DesignOptionRow) => number | undefined): string[] =>
     all.flatMap((r) => {
@@ -422,7 +507,11 @@ export function compareDesignOptions(model: ModelState, input: CompareDesignOpti
   };
 
   return {
-    basis: { modelId: model.modelId, revision: Number(model.revision), overlayDigests: Object.fromEntries(overlays.map((o) => [o.scenario.id, overlayDigest(o)])) },
+    basis: {
+      modelId: baseModel.modelId,
+      revision: Number(baseModel.revision),
+      overlayDigests: Object.fromEntries(alternatives.flatMap((a) => (a.digest ? [[a.id, a.digest]] : []))),
+    },
     metrics,
     baseline,
     rows,
@@ -434,4 +523,37 @@ export function compareDesignOptions(model: ModelState, input: CompareDesignOpti
     },
     warnings,
   };
+}
+
+/**
+ * The baseline and each option on the chosen metrics, from one model revision.
+ * Refuses (throws, in words) only input the caller has to fix: missing, empty
+ * or unreadable options, more than four, a repeated or reserved id, an empty or
+ * unknown metric list.
+ */
+export function compareDesignOptions(model: ModelState, input: CompareDesignOptionsInput): DesignOptionComparison {
+  const overlays = readDesignOptions(input.options);
+  const applied: AppliedScenario[] = overlays.map((o) => applyScenarioOverlay(model, o));
+  const alternatives: DesignOptionModelAlternative[] = applied.map((a, idx) => {
+    const overlay = overlays[idx];
+    return {
+      id: a.scenario.id,
+      label: a.scenario.label,
+      model: a.after,
+      changedIds: a.changedIds,
+      skippedIds: a.skippedIds,
+      ...(overlay ? { digest: overlayDigest(overlay) } : {}),
+    };
+  });
+  return compareDesignOptionModels(model, alternatives, {
+    ...(input.metrics !== undefined ? { metrics: input.metrics } : {}),
+    ...(input.cost !== undefined ? { cost: input.cost } : {}),
+    ...(input.carbon !== undefined ? { carbon: input.carbon } : {}),
+    ...(input.energy !== undefined ? { energy: input.energy } : {}),
+    ...(input.costNotGivenReason !== undefined ? { costNotGivenReason: input.costNotGivenReason } : {}),
+    ...(input.maintenance !== undefined ? { maintenance: input.maintenance } : {}),
+    ...(input.carbonNotGivenReason !== undefined ? { carbonNotGivenReason: input.carbonNotGivenReason } : {}),
+    ...(input.maintenanceNotGivenReason !== undefined ? { maintenanceNotGivenReason: input.maintenanceNotGivenReason } : {}),
+    allowElementAddRemove: false,
+  });
 }

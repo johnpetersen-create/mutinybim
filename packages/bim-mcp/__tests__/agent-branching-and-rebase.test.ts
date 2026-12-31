@@ -249,6 +249,8 @@ describe("hosted branching (#672) and disjoint-changeset rebase (#669)", () => {
       "branches.current",
       "branches.list",
       "branches.compareToBase",
+      "branches.compareToBaseMetrics",
+      "branches.savedVersionGuard",
       "branches.orderedVariants",
       "branches.questions",
       "branches.create",

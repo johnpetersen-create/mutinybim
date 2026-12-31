@@ -31,6 +31,7 @@ import { runSweep } from "./shape";
 import { type FileJoins, SQUARE_DEG, squareNearRuns } from "./square-runs";
 import { type AsDrawn, keptDrawnNote, levelledNote, levelNearRun, levelWithoutLoss, recordLevelled, type LevelledRuns } from "./level-runs";
 import { settleDrainSlopes } from "./drain-slopes";
+import { slopedRunsNote } from "./run-slopes";
 import { closeLinks } from "./links";
 import { floorOffsetNote, LEVEL_OFFSET_NOTE_MM, type FloorsBefore } from "./floor-offset";
 import { hostFinder } from "./host-from-shape";
@@ -999,6 +1000,8 @@ export function planInScope(given: ImportSource, opts: PlanImportOptions, asDraw
   if (kept) note(kept);
   const level = levelled.size > 0 ? levelledNote(records.filter((r) => r.kind === "run_segment"), levelled, units) : null;
   if (level) note(level);
+  const sloped = slopedRunsNote(records.filter((r) => r.kind === "run_segment"));
+  if (sloped) note(sloped);
 
   // A wall's end cut at an angle isn't kept on the wall: the model draws it again where the wall meets its neighbour.
   // Once every wall is planned, say so for each such wall that won't be drawn as the file has it.

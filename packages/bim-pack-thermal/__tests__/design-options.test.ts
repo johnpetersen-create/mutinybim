@@ -6,6 +6,7 @@ import { SITE_ID, applyScenarioOverlay, executeCommand, withAssetCare, withUpgra
 import { parseAnnualEnergyResults, recoveryEligibleWatts } from "../src/epjson/annual-and-scenarios";
 import {
   BASELINE_OPTION_ID,
+  compareDesignOptionModels,
   compareDesignOptions,
   compareScenarios,
   designOptionSheetSpec,
@@ -605,6 +606,43 @@ describe("design options: annual maintenance column (#2262)", () => {
     expect(cmp.rows[2]?.maintenance).toBeUndefined();
     expect(cmp.rows[2]?.notCompared).toContainEqual({ metric: "maintenance", reason: expect.stringMatching(/Calibrate enthalpy wheel/) });
     expect(cmp.rankedBy.maintenance).toEqual(["ec-fan", "baseline"]);
+  });
+
+  it("evaluates A1-A3 embodied carbon and ranks per metric when carbon source is provided (#2262 / #2353)", () => {
+    const carbonBook: DesignOptionCarbonSource = {
+      id: "test-epd",
+      label: "Illustrative window EPD",
+      effectiveDate: "2026.1",
+      factors: [
+        { id: "f-sill", typeId: SILL, kgCo2ePerUnit: 180, per: "ea", measure: "qto.count", source: "Illustrative EPD" },
+        { id: "f-triple", typeId: TRIPLE, kgCo2ePerUnit: 240, per: "ea", measure: "qto.count", source: "Illustrative EPD" },
+      ],
+    };
+    const cmp = compareDesignOptions(showcase, {
+      options: [tripleSill, unratedSill],
+      cost: { source: book },
+      carbon: { source: carbonBook },
+    });
+    expect(cmp.metrics).toEqual(["energy", "quantities", "cost", "carbon"]);
+    expect(cmp.baseline.carbon?.deltaKgCo2e).toBe(0);
+    const tripleRow = cmp.rows.find((r) => r.option === "triple-sill");
+    const unratedRow = cmp.rows.find((r) => r.option === "unrated-sill");
+    expect(tripleRow?.carbon?.deltaKgCo2e).toBeGreaterThan(0);
+    expect(tripleRow?.carbon?.coverage).toMatchObject({ status: "partial", factoredCount: 1 });
+    expect(unratedRow?.carbon).toBeUndefined();
+    expect(unratedRow?.notCompared).toContainEqual({ metric: "carbon", reason: expect.stringMatching(/carbon source/) });
+    expect(cmp.rankedBy.carbon).toEqual(["baseline", "triple-sill"]);
+
+    // compareDesignOptionModels matches compareDesignOptions value for value on the same forked model state.
+    const appliedTriple = applyScenarioOverlay(showcase, tripleSill);
+    const direct = compareDesignOptionModels(
+      showcase,
+      [{ id: "triple-sill", label: "Triple sill windows", model: appliedTriple.after, changedIds: appliedTriple.changedIds }],
+      { cost: { source: book }, carbon: { source: carbonBook }, allowElementAddRemove: true },
+    );
+    expect(direct.rows[0]?.energy).toEqual(tripleRow?.energy);
+    expect(direct.rows[0]?.cost).toEqual(tripleRow?.cost);
+    expect(direct.rows[0]?.carbon).toEqual(tripleRow?.carbon);
   });
 });
 

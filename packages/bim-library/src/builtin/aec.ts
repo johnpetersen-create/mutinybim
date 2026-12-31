@@ -2,6 +2,7 @@ import { LIBRARY_ROW_SECTIONS, libraryRowsOf, type LibraryRowSection } from "@pe
 import { activePackSet } from "@permitzip/bim-kernel/packs";
 import type { FileLibrarySource } from "../file-provider";
 import { libraryBundleSchema, type LibraryBundleInput } from "../schema";
+import { builtinCivilDetailAssemblyItems } from "./civil-details";
 import { EQUIPMENT_LIST_TEMPLATE } from "./equipment-list";
 import { baselineParameterFields } from "./parameter-sets";
 import { builtinSpecSheetItems, builtinStandardLegendItems } from "./sheet-content";
@@ -75,6 +76,7 @@ export const AEC_LIBRARY: LibraryBundleInput = {
   scheduleTemplates: [EQUIPMENT_LIST_TEMPLATE],
   titleBlocks: mutinybimTitleBlockItems(),
   specSheets: builtinSpecSheetItems(),
+  detailAssemblies: builtinCivilDetailAssemblyItems(),
   standardLegends: builtinStandardLegendItems(),
 };
 
@@ -123,3 +125,5 @@ export * from "./parameter-sets";
 export * from "./equipment-list";
 export * from "./title-blocks";
 export * from "./sheet-content";
+export * from "./civil-details";
+export * from "./civil-narratives";

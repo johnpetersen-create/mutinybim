@@ -47,6 +47,7 @@ What the add-ons let a script read with `ctx.read("<id>", input)`. A read never 
 | `civil.terrain_wall_findings` | Terrain contact and design grade along a named wall face |
 | `civil.utility_ground_profile` | Ground, crown and invert at even stations along chosen straight pipes, from one grading surface |
 | `civil.zoning_envelope` | Derive a parcel's buildable footprint and 3D envelope from per-edge setbacks and typed zoning controls |
+| `electrical.annual_daylight_study` | Climate-based annual daylight study (sDA, ASE, occupied illuminance per IES LM-83) from caller-supplied EPW or hourly DNI/DHI sky data |
 | `electrical.branch_wire` | Manual branch wire and proportional equipment ground for voltage drop |
 | `electrical.branch_wire_review` | Review branch wire sizes and voltage drop against project defaults |
 | `electrical.branch_wire_settings` | Read or plan project copper wire defaults by breaker and voltage drop target |

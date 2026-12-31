@@ -15,6 +15,7 @@ import {
   type AsBuiltDifferencesReport,
   VERSION_DELTA_MAX_KINDS, VERSION_DELTA_MAX_KIND_LENGTH,
   type CompareToBaseReview,
+  type ElementId,
   isProjectAssetRecord,
   audienceWithheld as withheldFor,
   DEFAULT_PHASE_ID,
@@ -118,6 +119,136 @@ const compareToBaseSchema = z.discriminatedUnion("state", [
 ]);
 /** `reads.compareToBase` as the host read it (#2353): element ids and changed field groups only, never values. */
 export type SliceCompareToBase = CompareToBaseReview;
+
+/** Sanitized full-model snapshot for one comparable option branch (`reads.compareToBase.metrics: true`, #2353 / #2262). */
+export interface SliceCompareToBaseOptionSnapshot {
+  readonly id: string;
+  readonly saved: { readonly lineageId: string; readonly versionId: string; readonly revision: number };
+  readonly model: ModelState;
+  readonly changedIds: readonly ElementId[];
+}
+
+export type SliceCompareToBaseSnapshots =
+  | {
+      readonly available: true;
+      readonly base: ModelState;
+      readonly options: readonly SliceCompareToBaseOptionSnapshot[];
+    }
+  | {
+      readonly available: false;
+      readonly reason: string;
+    };
+
+export type SliceSavedVersionGuardReason =
+  | "not_a_branch"
+  | "unknown_version"
+  | "ambiguous_version"
+  | "other_model"
+  | "not_saved"
+  | "not_at_saved_head"
+  | "backwards_versions"
+  | "unavailable"
+  | "invalid_range"
+  | "missing_actor"
+  | "boundary_actor_mismatch"
+  | "history_incomplete"
+  | "intervening_edits";
+
+export type SliceSavedVersionGuard =
+  | {
+      readonly status: "clean";
+      readonly branchId: string;
+      readonly branchName: string;
+      readonly revision: number;
+      readonly versionId: string;
+      readonly versionName: string;
+      readonly fromRevision: number;
+      readonly previousVersionId?: string;
+      readonly previousVersionName?: string;
+      readonly checkedRevisions: number;
+    }
+  | {
+      readonly status: "refused";
+      readonly reason: SliceSavedVersionGuardReason;
+      readonly message: string;
+      readonly branchId?: string;
+      readonly branchName?: string;
+      readonly revision?: number;
+      readonly versionId?: string;
+      readonly versionName?: string;
+      readonly fromRevision?: number;
+      readonly previousVersionId?: string;
+      readonly previousVersionName?: string;
+      readonly checkedRevisions?: number;
+      readonly missingRevisionCount?: number;
+      readonly interveningRevisions?: readonly number[];
+      readonly interveningActorCount?: number;
+    };
+
+const compareToBaseSnapshotsSchema: z.ZodType<SliceCompareToBaseSnapshots> = z.discriminatedUnion("available", [
+  z.object({
+    available: z.literal(true),
+    base: z.custom<ModelState>((v) => typeof v === "object" && v !== null && typeof (v as { modelId?: unknown }).modelId === "string" && typeof (v as { elements?: unknown }).elements === "object" && (v as { elements?: unknown }).elements !== null),
+    options: z.array(z.object({
+      id: z.string().max(64),
+      saved: comparePin,
+      model: z.custom<ModelState>((v) => typeof v === "object" && v !== null && typeof (v as { modelId?: unknown }).modelId === "string" && typeof (v as { elements?: unknown }).elements === "object" && (v as { elements?: unknown }).elements !== null),
+      changedIds: z.array(z.custom<ElementId>((v) => typeof v === "string" && v.length <= 200)).max(10_000),
+    }).strict()).max(6),
+  }).strict(),
+  z.object({
+    available: z.literal(false),
+    reason: z.string().min(1).max(1000),
+  }).strict(),
+]);
+
+const savedVersionGuardReasonSchema = z.enum([
+  "not_a_branch",
+  "unknown_version",
+  "ambiguous_version",
+  "other_model",
+  "not_saved",
+  "not_at_saved_head",
+  "backwards_versions",
+  "unavailable",
+  "invalid_range",
+  "missing_actor",
+  "boundary_actor_mismatch",
+  "history_incomplete",
+  "intervening_edits",
+]);
+
+const savedVersionGuardSchema: z.ZodType<SliceSavedVersionGuard> = z.discriminatedUnion("status", [
+  z.object({
+    status: z.literal("clean"),
+    branchId: z.string().min(1).max(64),
+    branchName: z.string().max(200),
+    revision: z.number().int().min(0),
+    versionId: z.string().min(1).max(200),
+    versionName: z.string().max(200),
+    fromRevision: z.number().int().min(0),
+    previousVersionId: z.string().min(1).max(200).optional(),
+    previousVersionName: z.string().max(200).optional(),
+    checkedRevisions: z.number().int().min(0),
+  }).strict(),
+  z.object({
+    status: z.literal("refused"),
+    reason: savedVersionGuardReasonSchema,
+    message: z.string().min(1).max(1000),
+    branchId: z.string().min(1).max(64).optional(),
+    branchName: z.string().max(200).optional(),
+    revision: z.number().int().min(0).optional(),
+    versionId: z.string().min(1).max(200).optional(),
+    versionName: z.string().max(200).optional(),
+    fromRevision: z.number().int().min(0).optional(),
+    previousVersionId: z.string().min(1).max(200).optional(),
+    previousVersionName: z.string().max(200).optional(),
+    checkedRevisions: z.number().int().min(0).optional(),
+    missingRevisionCount: z.number().int().min(0).optional(),
+    interveningRevisions: z.array(z.number().int().min(0)).max(300).optional(),
+    interveningActorCount: z.number().int().min(0).optional(),
+  }).strict(),
+]);
 
 /** Hosted branch metadata carried on a script slice when the model server supports branches. */
 export interface SliceBranchInfo {
@@ -248,6 +379,10 @@ export interface ModelSlice {
   readonly orderedVariants?: SliceVariantReview;
   /** `reads.compareToBase`: ids and changed field groups per option, as far as the caller may read each branch. */
   readonly compareToBase?: SliceCompareToBase;
+  /** `reads.compareToBase.metrics`: sanitized full-model snapshots for base and comparable options only (private notes stripped). */
+  readonly compareToBaseSnapshots?: SliceCompareToBaseSnapshots;
+  /** `reads.savedVersionGuard`: intervening-editor guard verdict on the current option branch (#2353 / #3485). */
+  readonly savedVersionGuard?: SliceSavedVersionGuard;
   /**
    * Optional revision used to seed deterministic `ctx.id(...)` / `ctx.random()` values.
    * When rebasing a previewed script onto a newer disjoint HEAD, passing the preview's
@@ -396,6 +531,10 @@ export interface SliceModelOptions {
   readonly orderedVariants?: SliceVariantReview;
   /** `reads.compareToBase`: ids and changed field groups per option, as far as the caller may read each branch. */
   readonly compareToBase?: SliceCompareToBase;
+  /** `reads.compareToBase.metrics`: sanitized full-model snapshots for base and comparable options only (private notes stripped). */
+  readonly compareToBaseSnapshots?: SliceCompareToBaseSnapshots;
+  /** `reads.savedVersionGuard`: intervening-editor guard verdict on the current option branch (#2353 / #3485). */
+  readonly savedVersionGuard?: SliceSavedVersionGuard;
   /** Optional revision used to seed deterministic IDs during disjoint HEAD rebase. */
   readonly seedRevision?: number;
   /** Linked architectural/IFC surface sources to expose via `ctx.model.linked*` and `ctx.model.snapToLinkedWall`. */
@@ -653,6 +792,8 @@ export const modelSliceSchema = z.object({
   coordination: sliceCoordinationSchema.optional(),
   orderedVariants: variantReviewSchema.optional(),
   compareToBase: compareToBaseSchema.optional(),
+  compareToBaseSnapshots: compareToBaseSnapshotsSchema.optional(),
+  savedVersionGuard: savedVersionGuardSchema.optional(),
   seedRevision: z.number().int().min(0).optional(),
   moveLinkInventoryComplete: z.literal(true).optional(),
   linkedSources: z.array(linkedSurfaceSourceSchema).max(32).optional(),
@@ -1320,6 +1461,8 @@ function sliceNow(
     ...(options.pullRequests !== undefined ? { pullRequests: options.pullRequests } : {}),
     ...(options.orderedVariants ? { orderedVariants: options.orderedVariants } : {}),
     ...(options.compareToBase ? { compareToBase: options.compareToBase } : {}),
+    ...(reads.compareToBase?.metrics && options.compareToBaseSnapshots ? { compareToBaseSnapshots: options.compareToBaseSnapshots } : {}),
+    ...(reads.savedVersionGuard && options.savedVersionGuard ? { savedVersionGuard: options.savedVersionGuard } : {}),
     ...(options.branchQuestions !== undefined ? { branchQuestions: options.branchQuestions } : {}),
     ...(options.coordination !== undefined ? { coordination: options.coordination } : {}),
     ...(options.branches !== undefined ? { branches: [...options.branches] } : {}),

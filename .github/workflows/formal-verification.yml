@@ -1,0 +1,141 @@
+name: Formal verification (opt-in)
+
+# Strictly manual / opt-in workflow (Part of #2370). Never runs on pull
+# requests, pushes, merge queues, or schedules, and is never a required check.
+# Runs repeatable verification tiers from packages/bim-formal, pins every
+# evidence packet by SHA-384 (with optional FIPS 204 ML-DSA-87 signing when the
+# runtime and signing key are configured; see docs/CRYPTOGRAPHY.md), verifies
+# all packet digests, writes a Markdown step summary, and uploads the evidence
+# and attestation bundle as a workflow artifact.
+on:
+  workflow_dispatch:
+    inputs:
+      tier:
+        description: Verification tier (quick, review, or full)
+        type: choice
+        options:
+          - quick
+          - review
+          - full
+        default: quick
+        required: true
+      strict_signing:
+        description: Require FIPS 204 ML-DSA-87 signing (fails closed if runtime or key is unavailable)
+        type: boolean
+        default: false
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: formal-verification-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  verify:
+    name: Formal verification (${{ inputs.tier }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      TIER: ${{ inputs.tier }}
+      STRICT_SIGNING: ${{ inputs.strict_signing }}
+      NODE_VERSION: "22"
+      ALLOY_VERSION: "6.2.0"
+      ALLOY_SHA256: "6b8c1cb5bc93bedfc7c61435c4e1ab6e688a242dc702a394628d9a9801edb78d"
+    steps:
+      - name: Validate dispatch inputs and prepare work folders
+        run: |
+          set -euo pipefail
+          case "$TIER" in
+            quick|review|full) ;;
+            *)
+              printf 'Unsupported verification tier: %s\n' "$TIER" >&2
+              exit 1
+              ;;
+          esac
+          case "$STRICT_SIGNING" in
+            true|false) ;;
+            *)
+              printf 'Unsupported strict_signing flag: %s\n' "$STRICT_SIGNING" >&2
+              exit 1
+              ;;
+          esac
+          mkdir -p "$RUNNER_TEMP/formal-verification"
+          echo "FORMAL_ROOT=$RUNNER_TEMP/formal-verification" >> "$GITHUB_ENV"
+          echo "FORMAL_OUT=$RUNNER_TEMP/formal-verification/run" >> "$GITHUB_ENV"
+          echo "ALLOY_JAR=$RUNNER_TEMP/formal-verification/alloy-6.2.0.jar" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+
+      - name: Install workspace dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Fetch and verify pinned Alloy release (full tier only)
+        if: env.TIER == 'full'
+        run: |
+          set -euo pipefail
+          if [ -n "${JAVA_HOME_17_X64:-}" ] && [ -x "${JAVA_HOME_17_X64}/bin/java" ]; then
+            echo "${JAVA_HOME_17_X64}/bin" >> "$GITHUB_PATH"
+            export PATH="${JAVA_HOME_17_X64}/bin:$PATH"
+          fi
+          java -version
+          curl --proto '=https' --tlsv1.2 --location --fail --silent --show-error \
+            --retry 2 --max-time 150 --max-filesize 23000000 --output "$ALLOY_JAR" \
+            "https://github.com/AlloyTools/org.alloytools.alloy/releases/download/v${ALLOY_VERSION}/org.alloytools.alloy.dist.jar"
+          printf '%s  %s\n' "$ALLOY_SHA256" "$ALLOY_JAR" | sha256sum --check
+
+      - name: Run selected formal verification tier
+        run: |
+          set -euo pipefail
+          unset NODE_OPTIONS
+          case "$TIER" in
+            quick)
+              node packages/bim-formal/run-tier.mjs --tier quick --out "$FORMAL_OUT"
+              node packages/bim-formal/run-report-tests.mjs --out "$FORMAL_OUT/report"
+              ;;
+            review)
+              node packages/bim-formal/run-tier.mjs --tier review --out "$FORMAL_OUT"
+              node packages/bim-formal/run-tier.mjs --replay "$FORMAL_OUT/run.json" --out "$FORMAL_OUT/replay"
+              ;;
+            full)
+              node packages/bim-formal/run-tier.mjs --tier deep --alloy-jar "$ALLOY_JAR" --out "$FORMAL_OUT"
+              npx jest --runInBand packages/bim-formal/__tests__/node-tests.test.js
+              ;;
+            *)
+              printf 'Unsupported verification tier: %s\n' "$TIER" >&2
+              exit 1
+              ;;
+          esac
+
+      - name: Attest evidence packets, verify SHA-384 digests, and write summary
+        env:
+          FORMAL_ATTESTATION_ML_DSA_87_PRIVATE_KEY: ${{ secrets.FORMAL_ATTESTATION_ML_DSA_87_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          node packages/bim-formal/attest-run.mjs \
+            --dir "$FORMAL_OUT" \
+            --tier "$TIER" \
+            --strict-signing "$STRICT_SIGNING" \
+            --signing-key-env FORMAL_ATTESTATION_ML_DSA_87_PRIVATE_KEY \
+            --summary-out "$FORMAL_OUT/SUMMARY.md"
+          cat "$FORMAL_OUT/SUMMARY.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload formal verification evidence and attestations
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: formal-verification-${{ env.TIER }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.FORMAL_OUT }}
+          retention-days: 14
+          if-no-files-found: error

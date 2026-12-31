@@ -12,7 +12,8 @@ export type Publication = Omit<LibraryRevision, "published"> & { base: number; b
 type Operation = { action: "catalog" } | { action: "read"; id: string; revision: number }
   | { action: "publish"; rows: Publication[] };
 const result = z.discriminatedUnion("status", [
-  z.object({ status: z.literal("catalog"), canPublish: z.boolean(), entries: z.array(metadata) }),
+  // Older hosts only report canPublish (full publication, including revisions).
+  z.object({ status: z.literal("catalog"), canAdd: z.boolean().optional(), canPublish: z.boolean(), entries: z.array(metadata) }),
   z.object({ status: z.literal("read"), body: z.string() }),
   z.object({ status: z.literal("saved") }), z.object({ status: z.literal("conflict") }),
   z.object({ status: z.literal("unavailable") }),
@@ -38,13 +39,14 @@ export function sqliteLibrary(db: DatabaseSync, transaction: <T>(fn: () => T) =>
     const canPublish = can(authority.parse(membership), "admin");
     if (request.action === "catalog") {
       const entries = db.prepare("SELECT id, kind, name, revision, label, published FROM organization_library WHERE team_id=? ORDER BY id, revision DESC").all(team);
-      return { status: "catalog", canPublish, entries: metadata.array().parse(entries) } as const;
+      return { status: "catalog", canAdd: true, canPublish, entries: metadata.array().parse(entries) } as const;
     }
     if (request.action === "read") {
       const row = db.prepare("SELECT body FROM organization_library WHERE team_id=? AND id=? AND revision=?").get(team, request.id, request.revision);
       return typeof row?.body === "string" ? { status: "read", body: row.body } as const : { status: "unavailable" } as const;
     }
-    if (!canPublish) return { status: "unavailable" } as const;
+    // A zero base must still match the stored head below, including after a competing insert.
+    if (!canPublish && request.rows.some(row => row.base !== 0)) return { status: "unavailable" } as const;
     const latest = db.prepare("SELECT kind, revision FROM organization_library WHERE team_id=? AND id=? ORDER BY revision DESC LIMIT 1");
     const ids = new Set<string>();
     for (const row of request.rows) {

@@ -20,6 +20,63 @@ export interface LayoutPointsLandXml {
   readonly rows: readonly (LayoutPoint & LayoutSiteCoordinates)[];
 }
 
+export interface LayoutPointGeoJsonProperties {
+  readonly name: string;
+  readonly id: string;
+  readonly code: string;
+  readonly northing: number;
+  readonly easting: number;
+  readonly elevation: number;
+  readonly unit: LayoutBasis["linearUnit"];
+  readonly anchor_type?: string;
+  readonly embedment_mm?: number;
+}
+
+export interface LayoutPointGeoJsonFeature {
+  readonly type: "Feature";
+  readonly id: string;
+  readonly geometry: {
+    readonly type: "Point";
+    readonly coordinates: readonly [number, number, number];
+  };
+  readonly properties: LayoutPointGeoJsonProperties;
+}
+
+export interface LayoutPointsGeoJson {
+  readonly text: string;
+  readonly rows: readonly (LayoutPoint & LayoutSiteCoordinates)[];
+  readonly features: readonly LayoutPointGeoJsonFeature[];
+}
+
+export interface ParsedLayoutPointsGeoJson {
+  readonly crs: string | null;
+  readonly coordinateSystem: string | null;
+  readonly unit: LayoutBasis["linearUnit"] | null;
+  readonly revision: number | null;
+  readonly basis: string | null;
+  readonly rows: readonly LayoutPointReadRow[];
+}
+
+/** Standard Leica GSI-16 distance/coordinate unit indicator digit. */
+export type GsiUnitIndicator = "0" | "1" | "6" | "7" | "8";
+
+export interface LayoutPointsGsi {
+  readonly text: string;
+  readonly rows: readonly (LayoutPoint & LayoutSiteCoordinates)[];
+  readonly unitIndicator: GsiUnitIndicator;
+}
+
+export interface ParsedLayoutPointGsiRow extends LayoutPointReadRow {
+  readonly lineIndex: number;
+  readonly unitIndicator: GsiUnitIndicator;
+}
+
+export interface ParsedLayoutPointsGsi {
+  readonly unitIndicator: GsiUnitIndicator;
+  readonly unit: "m" | "ft";
+  readonly rows: readonly ParsedLayoutPointGsiRow[];
+}
+
 export interface LayoutPointReadRow extends LayoutSiteCoordinates {
   readonly name: string;
   readonly code: string;
@@ -32,12 +89,18 @@ export type ParsedLayoutPointCsvRow = LayoutPointReadRow;
 function transformedRows(basis: LayoutBasis, points: readonly LayoutPoint[]): readonly (LayoutPoint & LayoutSiteCoordinates)[] {
   const problems = layoutPointProblems(points);
   if (problems.length) throw new ExportTargetError(`${problems.join(" ")} Nothing was written.`);
-  return points.map((p) => ({
-    ...p,
-    name: p.name.trim(),
-    ...(p.anchorType !== undefined ? { anchorType: p.anchorType.trim() } : {}),
-    ...layoutPointToSite(basis, p),
-  }));
+  return points.map((p) => {
+    const site = layoutPointToSite(basis, p);
+    if (!Number.isFinite(site.easting) || !Number.isFinite(site.northing) || !Number.isFinite(site.elevation)) {
+      throw new ExportTargetError(`Point ${JSON.stringify(p.name.trim())} produced a non-finite site coordinate. Check the saved survey basis. Nothing was written.`);
+    }
+    return {
+      ...p,
+      name: p.name.trim(),
+      ...(p.anchorType !== undefined ? { anchorType: p.anchorType.trim() } : {}),
+      ...site,
+    };
+  });
 }
 
 /**
@@ -55,7 +118,7 @@ export function writeLayoutPointsCsv(basis: LayoutBasis, points: readonly Layout
   const lines = rows.map((r) => {
     const base = [r.name, ...(order === "easting_northing" ? [n(r.easting), n(r.northing)] : [n(r.northing), n(r.easting)]), n(r.elevation), r.code];
     return hasAnchorMeta
-      ? csvLine([...base, r.anchorType ?? "", r.embedmentMm !== undefined ? String(r.embedmentMm) : ""])
+      ? [...base, csvLine([r.anchorType ?? ""]), r.embedmentMm !== undefined ? String(r.embedmentMm) : ""].join(",")
       : base.join(",");
   });
   return { text: [head, ...lines].join("\r\n") + "\r\n", rows };
@@ -328,6 +391,357 @@ export function readLayoutPointsLandXml(xml: string): readonly LayoutPointReadRo
   return out;
 }
 
+// ---- GeoJSON (RFC 7946 FeatureCollection in saved projected CRS) ----
+
+const r4 = (v: number): number => Number(layoutCoordinateText(v));
+
+function geoJsonCrsMember(basis: LayoutBasis): { readonly type: "name"; readonly properties: { readonly name: string } } | undefined {
+  const m = /^EPSG:(\d+)$/i.exec(basis.crsCode ?? "");
+  return m ? { type: "name", properties: { name: `urn:ogc:def:crs:EPSG::${m[1]}` } } : undefined;
+}
+
+/**
+ * Deterministic RFC 7946 GeoJSON `FeatureCollection` of 3D `Point` features in
+ * the saved projected CRS (`[easting, northing, elevation]` in the CRS linear
+ * unit). Top-level `mutinybim` metadata records the projected CRS, datums,
+ * linear unit, survey basis, model revision and coordinate-order note.
+ */
+export function writeLayoutPointsGeoJson(
+  basis: LayoutBasis,
+  points: readonly LayoutPoint[],
+  meta: { readonly name?: string; readonly modelId?: string; readonly revision?: number; readonly timeStamp?: string } = {},
+): LayoutPointsGeoJson {
+  const rows = transformedRows(basis, points);
+  const features: LayoutPointGeoJsonFeature[] = rows.map((r) => {
+    const easting = r4(r.easting);
+    const northing = r4(r.northing);
+    const elevation = r4(r.elevation);
+    return {
+      type: "Feature",
+      id: r.name,
+      geometry: {
+        type: "Point",
+        coordinates: [easting, northing, elevation],
+      },
+      properties: {
+        name: r.name,
+        id: r.name,
+        code: r.code,
+        northing,
+        easting,
+        elevation,
+        unit: basis.linearUnit,
+        ...(r.anchorType !== undefined ? { anchor_type: r.anchorType } : {}),
+        ...(r.embedmentMm !== undefined ? { embedment_mm: r.embedmentMm } : {}),
+      },
+    };
+  });
+  const crs = geoJsonCrsMember(basis);
+  const doc = {
+    type: "FeatureCollection" as const,
+    name: meta.name?.trim() || "layout-points",
+    ...(crs ? { crs } : {}),
+    mutinybim: {
+      kind: "layout_points" as const,
+      ...(meta.modelId !== undefined ? { model_id: meta.modelId } : {}),
+      ...(meta.revision !== undefined ? { model_revision: meta.revision } : {}),
+      ...(meta.timeStamp !== undefined ? { time_stamp: meta.timeStamp } : {}),
+      coordinate_system: basis.crsCode ?? basis.crsLabel ?? null,
+      ...(basis.crsCode ? { crs_code: basis.crsCode } : {}),
+      ...(basis.crsLabel ? { crs_label: basis.crsLabel } : {}),
+      ...(basis.horizontalDatum ? { horizontal_datum: basis.horizontalDatum } : {}),
+      vertical_datum: basis.verticalDatum ?? null,
+      linear_unit: basis.linearUnit,
+      grid_scale_factor: basis.gridScaleFactor,
+      true_north_deg: basis.trueNorthDeg,
+      coordinate_order: "easting_northing_elevation" as const,
+      rfc7946_crs_note:
+        "Coordinates are projected [easting, northing, elevation] in the saved coordinate_system and linear_unit, not WGS 84 longitude and latitude.",
+      basis: describeLayoutBasis(basis),
+    },
+    features,
+  };
+  return { text: `${JSON.stringify(doc, null, 2)}\n`, rows, features };
+}
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+/** Parse and validate a GeoJSON `FeatureCollection` written by `writeLayoutPointsGeoJson`. */
+export function parseLayoutPointsGeoJson(text: string): ParsedLayoutPointsGeoJson {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    throw new ExportTargetError("Layout point GeoJSON is not valid JSON.");
+  }
+  if (!isPlainObject(raw) || raw.type !== "FeatureCollection" || !Array.isArray(raw.features)) {
+    throw new ExportTargetError('Layout point GeoJSON must be a FeatureCollection with a "features" array.');
+  }
+  const crsObj = isPlainObject(raw.crs) && isPlainObject(raw.crs.properties) ? raw.crs.properties : null;
+  const crs = typeof crsObj?.name === "string" ? crsObj.name : null;
+  const meta = isPlainObject(raw.mutinybim) ? raw.mutinybim : null;
+  const coordinateSystem = typeof meta?.coordinate_system === "string" ? meta.coordinate_system : null;
+  const unitRaw = meta?.linear_unit;
+  const unit = unitRaw === "m" || unitRaw === "ft" || unitRaw === "ftUS" ? unitRaw : null;
+  const revision = typeof meta?.model_revision === "number" && Number.isFinite(meta.model_revision) ? meta.model_revision : null;
+  const basis = typeof meta?.basis === "string" ? meta.basis : null;
+
+  const rows: LayoutPointReadRow[] = [];
+  for (const [i, item] of raw.features.entries()) {
+    const label = `Feature ${i + 1}`;
+    if (!isPlainObject(item) || item.type !== "Feature") throw new ExportTargetError(`${label} is not a GeoJSON Feature.`);
+    const geom = item.geometry;
+    if (!isPlainObject(geom) || geom.type !== "Point" || !Array.isArray(geom.coordinates) || geom.coordinates.length < 3) {
+      throw new ExportTargetError(`${label} must have a 3D Point geometry [easting, northing, elevation].`);
+    }
+    const [cx, cy, cz] = geom.coordinates as unknown[];
+    if (typeof cx !== "number" || !Number.isFinite(cx) || typeof cy !== "number" || !Number.isFinite(cy) || typeof cz !== "number" || !Number.isFinite(cz)) {
+      throw new ExportTargetError(`${label} coordinates must be finite numbers.`);
+    }
+    const props = item.properties;
+    if (!isPlainObject(props) || typeof props.name !== "string" || !props.name.trim() || typeof props.code !== "string" || !props.code.trim()) {
+      throw new ExportTargetError(`${label} properties must include non-empty "name" and "code" strings.`);
+    }
+    if (
+      typeof props.easting !== "number" || !Number.isFinite(props.easting)
+      || typeof props.northing !== "number" || !Number.isFinite(props.northing)
+      || typeof props.elevation !== "number" || !Number.isFinite(props.elevation)
+    ) {
+      throw new ExportTargetError(`${label} properties must include finite easting, northing and elevation numbers.`);
+    }
+    if (Math.abs(cx - props.easting) > 1e-9 || Math.abs(cy - props.northing) > 1e-9 || Math.abs(cz - props.elevation) > 1e-9) {
+      throw new ExportTargetError(`${label} geometry coordinates do not match properties [easting, northing, elevation].`);
+    }
+    const anchorType = typeof props.anchor_type === "string" && props.anchor_type.trim() ? props.anchor_type.trim() : undefined;
+    const embedmentMm = typeof props.embedment_mm === "number" && Number.isFinite(props.embedment_mm) && props.embedment_mm > 0 ? props.embedment_mm : undefined;
+    rows.push({
+      name: props.name.trim(),
+      code: props.code.trim(),
+      northing: props.northing,
+      easting: props.easting,
+      elevation: props.elevation,
+      ...(anchorType !== undefined ? { anchorType } : {}),
+      ...(embedmentMm !== undefined ? { embedmentMm } : {}),
+    });
+  }
+  return { crs, coordinateSystem, unit, revision, basis, rows };
+}
+
+/** Read a GeoJSON file written by `writeLayoutPointsGeoJson` back into names, codes, site coordinates and optional point metadata. */
+export function readLayoutPointsGeoJson(text: string): readonly LayoutPointReadRow[] {
+  return parseLayoutPointsGeoJson(text).rows;
+}
+
+// ---- Leica GSI-16 (open ASCII total-station format) ----
+
+/**
+ * Standard Leica GSI-16 unit indicator digits for target coordinates (WI 81/82/83):
+ * - `6` = metres, last digit = 0.1 mm (0.0001 m)
+ * - `7` = feet, last digit = 1/10,000 ft (0.0001 ft)
+ * Both match the 4-decimal coordinate precision used across layout-point exports.
+ */
+const GSI_WRITE_UNITS: Readonly<Record<string, { readonly indicator: "6" | "7"; readonly scale: number }>> = {
+  m: { indicator: "6", scale: 10_000 },
+  ft: { indicator: "7", scale: 10_000 },
+  ftUS: { indicator: "7", scale: 10_000 },
+};
+
+/** Standard Leica GSI-16 distance/coordinate unit indicators accepted on parse. */
+const GSI_PARSE_UNITS: Readonly<Record<GsiUnitIndicator, { readonly unit: "m" | "ft"; readonly scale: number }>> = {
+  "0": { unit: "m", scale: 1_000 },
+  "1": { unit: "ft", scale: 1_000 },
+  "6": { unit: "m", scale: 10_000 },
+  "7": { unit: "ft", scale: 10_000 },
+  "8": { unit: "m", scale: 100_000 },
+};
+
+const GSI_MAX_RECORDS = 9999;
+const GSI_TEXT_PAYLOAD_RE = /^[\x21-\x7e]{1,16}$/;
+const GSI_WORD_RE = /^(\d{2})(.{4})([+-])(.{16})$/;
+const GSI_COORD_INFO_RE = /^\.\.[01]([01678])$/;
+const GSI_DIGITS_16_RE = /^\d{16}$/;
+
+function formatGsiTextPayload(value: string, fieldLabel: string, pointLabel: string): string {
+  if (!GSI_TEXT_PAYLOAD_RE.test(value)) {
+    throw new ExportTargetError(
+      `${pointLabel} ${fieldLabel} ${JSON.stringify(value)} cannot be written to Leica GSI-16: use 1 to 16 printable ASCII characters without spaces or control characters. Nothing was written.`,
+    );
+  }
+  return value.padStart(16, "0");
+}
+
+function formatGsiCoordinateWord(wi: "81" | "82" | "83", indicator: "6" | "7", scale: number, value: number, pointLabel: string): string {
+  if (!Number.isFinite(value)) {
+    throw new ExportTargetError(`${pointLabel} coordinate for GSI word ${wi} is not finite. Nothing was written.`);
+  }
+  const scaled = Math.round(value * scale);
+  if (!Number.isSafeInteger(scaled) || Math.abs(scaled) > Number.MAX_SAFE_INTEGER) {
+    throw new ExportTargetError(`${pointLabel} coordinate ${value} overflows the Leica GSI-16 16-digit numeric block. Nothing was written.`);
+  }
+  const sign = scaled < 0 ? "-" : "+";
+  const digits = String(Math.abs(scaled));
+  if (digits.length > 16) {
+    throw new ExportTargetError(`${pointLabel} coordinate ${value} overflows the Leica GSI-16 16-digit numeric block. Nothing was written.`);
+  }
+  return `${wi}..1${indicator}${sign}${digits.padStart(16, "0")}`;
+}
+
+/**
+ * Valid Leica GSI-16 ASCII point file prefixed with `*` (16-character data blocks):
+ * - `*11<nnnn>+<id>` (sequential 4-digit line index `0001`..`9999`, point ID)
+ * - `81..1<u_digit><sign><easting>` (Target Easting)
+ * - `82..1<u_digit><sign><northing>` (Target Northing)
+ * - `83..1<u_digit><sign><elevation>` (Target Elevation)
+ * - `71....+<code>` (point code when present)
+ *
+ * Uses unit indicator `6` (0.0001 m / 0.1 mm) for metric CRS bases and `7`
+ * (0.0001 ft) for imperial CRS bases. Fails closed on unsupported units,
+ * coordinate overflow, invalid ASCII/control characters, or point IDs exceeding
+ * 16 characters or colliding after zero-padding.
+ */
+export function writeLayoutPointsGsi(basis: LayoutBasis, points: readonly LayoutPoint[]): LayoutPointsGsi {
+  const unitCfg = Object.prototype.hasOwnProperty.call(GSI_WRITE_UNITS, basis.linearUnit) ? GSI_WRITE_UNITS[basis.linearUnit] : undefined;
+  if (!unitCfg) {
+    throw new ExportTargetError(`Linear unit ${JSON.stringify(basis.linearUnit)} is not supported by Leica GSI-16 export. Nothing was written.`);
+  }
+  const rows = transformedRows(basis, points);
+  if (rows.length > GSI_MAX_RECORDS) {
+    throw new ExportTargetError(`Leica GSI-16 holds at most ${GSI_MAX_RECORDS} sequential records, not ${rows.length}. Split the point set. Nothing was written.`);
+  }
+  const seenEncodedIds = new Set<string>();
+  const lines: string[] = [];
+  for (const [i, r] of rows.entries()) {
+    const pointLabel = `Point ${i + 1} (${JSON.stringify(r.name)})`;
+    const encodedId = formatGsiTextPayload(r.name, "ID", pointLabel);
+    if (seenEncodedIds.has(encodedId)) {
+      throw new ExportTargetError(`${pointLabel} encodes to the same 16-character GSI-16 point ID block (${encodedId}) as an earlier point. Rename one point so IDs stay distinct. Nothing was written.`);
+    }
+    seenEncodedIds.add(encodedId);
+    const lineNo = String(i + 1).padStart(4, "0");
+    const words = [
+      `*11${lineNo}+${encodedId}`,
+      formatGsiCoordinateWord("81", unitCfg.indicator, unitCfg.scale, r.easting, pointLabel),
+      formatGsiCoordinateWord("82", unitCfg.indicator, unitCfg.scale, r.northing, pointLabel),
+      formatGsiCoordinateWord("83", unitCfg.indicator, unitCfg.scale, r.elevation, pointLabel),
+    ];
+    if (r.code.length > 0) {
+      words.push(`71....+${formatGsiTextPayload(r.code, "code", pointLabel)}`);
+    }
+    lines.push(words.join(" "));
+  }
+  return { text: `${lines.join("\r\n")}\r\n`, rows, unitIndicator: unitCfg.indicator };
+}
+
+function decodeGsiText(payload: string): string {
+  return payload.replace(/^0+(?=.)/, "");
+}
+
+/** Strict Leica GSI-16 parser verifying every word, sign, unit indicator digit, point ID, coordinate and optional code. */
+export function parseLayoutPointsGsi(text: string): ParsedLayoutPointsGsi {
+  const rawLines = text.split(/\r?\n/).filter((l) => l.length > 0);
+  if (rawLines.length === 0) throw new ExportTargetError("Leica GSI-16 file contains no records.");
+  const rows: ParsedLayoutPointGsiRow[] = [];
+  const seenNames = new Set<string>();
+  let fileIndicator: GsiUnitIndicator | null = null;
+
+  for (const [lineIdx, line] of rawLines.entries()) {
+    const where = `Line ${lineIdx + 1}`;
+    if (!line.startsWith("*")) {
+      throw new ExportTargetError(`${where} is missing the Leica GSI-16 "*" prefix.`);
+    }
+    const tokens = line.slice(1).split(" ");
+    if (tokens.some((t) => t.length === 0)) {
+      throw new ExportTargetError(`${where} contains an unexpected blank separator.`);
+    }
+    let lineIndex: number | null = null;
+    let name: string | null = null;
+    let code = "";
+    let hasCode = false;
+    let easting: number | null = null;
+    let northing: number | null = null;
+    let elevation: number | null = null;
+    let rowIndicator: GsiUnitIndicator | null = null;
+
+    for (const [tokIdx, tok] of tokens.entries()) {
+      const m = GSI_WORD_RE.exec(tok);
+      const wi = m?.[1];
+      const info = m?.[2];
+      const sign = m?.[3];
+      const payload = m?.[4];
+      if (!wi || !info || (sign !== "+" && sign !== "-") || !payload) {
+        throw new ExportTargetError(`${where} word ${tokIdx + 1} (${JSON.stringify(tok)}) is not a valid 23-character GSI-16 word.`);
+      }
+
+      if (wi === "11") {
+        if (tokIdx !== 0 || name !== null) throw new ExportTargetError(`${where}: point ID word 11 must appear once at the start of the record.`);
+        if (!/^\d{4}$/.test(info) || sign !== "+") throw new ExportTargetError(`${where}: invalid word 11 header (${wi}${info}${sign}).`);
+        if (!GSI_TEXT_PAYLOAD_RE.test(payload)) throw new ExportTargetError(`${where}: invalid word 11 payload.`);
+        lineIndex = Number(info);
+        name = decodeGsiText(payload);
+      } else if (wi === "81" || wi === "82" || wi === "83") {
+        const infoMatch = GSI_COORD_INFO_RE.exec(info);
+        if (!infoMatch) throw new ExportTargetError(`${where}: unsupported coordinate header ${wi}${info}.`);
+        const indicator = infoMatch[1] as GsiUnitIndicator;
+        const unitCfg = GSI_PARSE_UNITS[indicator];
+        if (!GSI_DIGITS_16_RE.test(payload)) throw new ExportTargetError(`${where}: word ${wi} payload must be 16 ASCII digits.`);
+        if (rowIndicator !== null && rowIndicator !== indicator) {
+          throw new ExportTargetError(`${where}: mixed GSI unit indicators (${rowIndicator} vs ${indicator}) in one record.`);
+        }
+        rowIndicator = indicator;
+        const rawVal = Number(payload) / unitCfg.scale;
+        const signedVal = sign === "-" ? (rawVal === 0 ? 0 : -rawVal) : rawVal;
+        if (wi === "81") {
+          if (easting !== null) throw new ExportTargetError(`${where}: duplicate word 81.`);
+          easting = signedVal;
+        } else if (wi === "82") {
+          if (northing !== null) throw new ExportTargetError(`${where}: duplicate word 82.`);
+          northing = signedVal;
+        } else {
+          if (elevation !== null) throw new ExportTargetError(`${where}: duplicate word 83.`);
+          elevation = signedVal;
+        }
+      } else if (wi === "71") {
+        if (hasCode) throw new ExportTargetError(`${where}: duplicate word 71.`);
+        if (info !== "...." || sign !== "+") throw new ExportTargetError(`${where}: invalid word 71 header (${wi}${info}${sign}).`);
+        if (!GSI_TEXT_PAYLOAD_RE.test(payload)) throw new ExportTargetError(`${where}: invalid word 71 payload.`);
+        code = decodeGsiText(payload);
+        hasCode = true;
+      } else {
+        throw new ExportTargetError(`${where}: unsupported GSI word index "${wi}".`);
+      }
+    }
+
+    if (name === null || lineIndex === null || easting === null || northing === null || elevation === null || rowIndicator === null) {
+      throw new ExportTargetError(`${where}: incomplete GSI-16 record (requires words 11, 81, 82 and 83).`);
+    }
+    if (seenNames.has(name)) {
+      throw new ExportTargetError(`${where}: duplicate point ID ${JSON.stringify(name)}.`);
+    }
+    seenNames.add(name);
+    if (fileIndicator === null) fileIndicator = rowIndicator;
+    else if (fileIndicator !== rowIndicator) {
+      throw new ExportTargetError(`${where}: inconsistent GSI unit indicator (${rowIndicator}, expected ${fileIndicator}).`);
+    }
+    rows.push({ lineIndex, name, code, easting, northing, elevation, unitIndicator: rowIndicator });
+  }
+
+  if (fileIndicator === null) throw new ExportTargetError("Leica GSI-16 file contains no coordinate records.");
+  return { unitIndicator: fileIndicator, unit: GSI_PARSE_UNITS[fileIndicator].unit, rows };
+}
+
+/** Read a Leica GSI-16 file written by `writeLayoutPointsGsi` back into names, codes and site coordinates. */
+export function readLayoutPointsGsi(text: string): readonly LayoutPointReadRow[] {
+  return parseLayoutPointsGsi(text).rows.map(({ name, code, northing, easting, elevation }) => ({
+    name,
+    code,
+    northing,
+    easting,
+    elevation,
+  }));
+}
+
 // ---- Shared target helpers ----
 
 function pointsOption(raw: unknown, targetId: string): readonly LayoutPoint[] {
@@ -350,6 +764,12 @@ function fileNameOf(input: ExportTargetInput, ext: string): string {
   if (raw) return raw.toLowerCase().endsWith(ext) ? raw : `${raw}${ext}`;
   const stem = (input.project.number ?? input.project.name).replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 80) || "layout";
   return `${stem}-layout-points${ext}`;
+}
+
+function geoJsonFileNameOf(input: ExportTargetInput): string {
+  const raw = input.fileName?.trim();
+  if (raw) return /\.(geo)?json$/i.test(raw) ? raw : `${raw}.geojson`;
+  return fileNameOf(input, ".geojson");
 }
 
 function summarizeExport(basis: LayoutBasis, rows: readonly (LayoutPoint & LayoutSiteCoordinates)[]) {
@@ -458,6 +878,86 @@ export const LAYOUT_POINTS_LANDXML_TARGET: ExportTargetDef = {
   },
 };
 
+/**
+ * `layout-points-geojson`: an RFC 7946 GeoJSON `FeatureCollection` of 3D
+ * `Point` features in site `[easting, northing, elevation]` coordinates in the
+ * saved projected CRS and its linear unit, carrying top-level `mutinybim` CRS
+ * and survey-basis metadata and optional point metadata on each feature.
+ */
+export const LAYOUT_POINTS_GEOJSON_TARGET: ExportTargetDef = {
+  id: "layout-points-geojson",
+  label: "Layout points (GeoJSON)",
+  extension: ".geojson",
+  mediaType: "application/geo+json",
+  scopes: ["model"],
+  write(input): ExportTargetOutput {
+    const { basis, points } = requireBasisAndPoints(input, "layout-points-geojson");
+    const fileName = geoJsonFileNameOf(input);
+    const { text, rows, features } = writeLayoutPointsGeoJson(basis, points, {
+      name: fileName.replace(/\.(geo)?json$/i, ""),
+      modelId: input.model.modelId,
+      revision: input.model.revision,
+      timeStamp: input.timeStamp,
+    });
+    const { counts, byCode, warnings } = summarizeExport(basis, rows);
+    const crs = basis.crsCode ?? basis.crsLabel ?? "the saved coordinate system";
+    const geoWarnings = [
+      `Coordinates are ${crs} easting, northing and elevation in ${basis.linearUnit}, not WGS 84 longitude and latitude: configure the consumer to read ${crs}.`,
+      ...warnings,
+    ];
+    return {
+      bytes: new TextEncoder().encode(text),
+      fileName,
+      schema: "GeoJSON-RFC7946",
+      summary: `${rows.length} layout points (${byCode}) as GeoJSON Point features [easting, northing, elevation], model revision ${input.model.revision}. Basis: ${describeLayoutBasis(basis)}.`,
+      warnings: geoWarnings,
+      counts,
+      byEntity: { Feature: features.length },
+    };
+  },
+};
+
+/**
+ * `layout-points-gsi`: a Leica GSI-16 open ASCII point file (`*11` point ID,
+ * `81` Easting, `82` Northing, `83` Elevation, `71` code) using standard GSI
+ * unit indicator digits (`6` = 0.0001 m, `7` = 0.0001 ft).
+ */
+export const LAYOUT_POINTS_GSI_TARGET: ExportTargetDef = {
+  id: "layout-points-gsi",
+  label: "Layout points (Leica GSI-16)",
+  extension: ".gsi",
+  mediaType: "text/plain",
+  scopes: ["model"],
+  write(input): ExportTargetOutput {
+    const { basis, points } = requireBasisAndPoints(input, "layout-points-gsi");
+    const { text, rows, unitIndicator } = writeLayoutPointsGsi(basis, points);
+    const { counts, byCode, warnings } = summarizeExport(basis, rows);
+    const gsiWarnings = [...warnings];
+    if (basis.linearUnit === "ftUS" || basis.linearUnit === "ft") {
+      const crs = basis.crsCode ?? basis.crsLabel ?? "the saved coordinate system";
+      gsiWarnings.push(
+        `Leica GSI-16 unit indicator ${unitIndicator} records feet (0.0001 ft) without distinguishing international feet from US survey feet: set the instrument to ${crs} (${basis.linearUnit}).`,
+      );
+    }
+    const hasExtendedMeta = rows.some((r) => r.anchorType !== undefined || r.embedmentMm !== undefined);
+    const notes = hasExtendedMeta
+      ? ["Leica GSI-16 stores point ID, coordinates and code only; use layout-points-csv or layout-points-geojson to carry extended point metadata."]
+      : undefined;
+    return {
+      bytes: new TextEncoder().encode(text),
+      fileName: fileNameOf(input, ".gsi"),
+      schema: "Leica-GSI-16",
+      summary: `${rows.length} layout points (${byCode}) as Leica GSI-16 records (unit indicator ${unitIndicator}). Basis: ${describeLayoutBasis(basis)}.`,
+      warnings: gsiWarnings,
+      counts,
+      byEntity: { Record: rows.length },
+      ...(notes ? { notes } : {}),
+    };
+  },
+};
+
 registerBuiltinExportTarget(LAYOUT_POINTS_CSV_TARGET);
 registerBuiltinExportTarget(LAYOUT_POINTS_DXF_TARGET);
 registerBuiltinExportTarget(LAYOUT_POINTS_LANDXML_TARGET);
+registerBuiltinExportTarget(LAYOUT_POINTS_GEOJSON_TARGET);
+registerBuiltinExportTarget(LAYOUT_POINTS_GSI_TARGET);

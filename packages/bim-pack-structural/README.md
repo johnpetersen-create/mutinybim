@@ -76,6 +76,21 @@ contract only, with **no kernel edits**. It imports `@permitzip/bim-pack`,
   story weight carries `{ value, source }`; omitted `sds_g`/`ie` returns
   `f_px_kip: null` with a "Not checked" warning. Three hand-worked reference
   cases ship with it.
+- **Seismic story drift and P-Delta stability**
+  (`struct.asce7_seismic_drift`): ASCE 7-22 §12.8.6 amplified deflections
+  $\delta_x = C_d \delta_{xe} / I_e$ (Eq. 12.8-15), story drifts $\Delta_x$
+  and drift ratios $\Delta_x / h_{sx}$ checked against Table 12.12-1 allowable
+  drift $\Delta_a$, plus §12.8.7 P-Delta stability coefficient
+  $\theta_x = P_x \Delta_x I_e / (V_x h_{sx} C_d)$ (Eq. 12.8-16), upper limit
+  $\theta_{\max} = \min(0.5 / (\beta C_d), 0.25)$ (Eq. 12.8-17), regime
+  classification (`not_required` / `amplify` / `potentially_unstable` /
+  `not_checked`), and amplified drift check $a_d = 1 / (1 - \theta_x)$. Runs
+  standalone with `ctx.calc` / `structural.seismicDriftCheck` and as a live
+  calculation sheet block (`CALC_SHEET_POINT` / `structural.seismicDriftBlock`).
+  Every code coefficient carries `{ value, source }`; omitted
+  `allowable_drift_ratio` or per-story $P_x/V_x$ returns `null` /
+  `"not_checked"` with explicit "Not checked" warnings. Four hand-worked
+  reference cases ship with it.
 - **Wind MWFRS directional pressures** (`struct.asce7_wind_mwfrs_directional`):
   ASCE 7-22 Ch. 26 & Ch. 27 directional procedure velocity pressures `qz` / `qh`
   (Eq. 26.10-1) and net design wind pressures `p = Kd·[q·G·Cp - qh·(±GCpi)]`

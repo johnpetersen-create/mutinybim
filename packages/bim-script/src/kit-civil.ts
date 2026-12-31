@@ -40,6 +40,21 @@ import { layPool, reportPool, type PoolReport, type PoolReportSpec, type PoolSpe
 import { pointsBesideRoad, type RoadPoints, type RoadPointsSpec } from "./kit-road-points";
 import { compareRoadWithGround, drawAlignment, gradeRoadSurface, layRoad, reportRoad, type AlignmentSpec, type GradeRoadSpec, type RoadGroundReport, type RoadGroundSpec, type RoadReport, type RoadReportSpec, type RoadSpec, joinRoads, type JunctionSpec, type RoadJunctionReport, type RoadNetwork } from "./kit-roads";
 import { createSafetyZone, markSafetyZone, safetyZoneSeries, safetyZones, type CreateSafetyZoneSpec, type CreatedSafetyZone, type MarkSafetyZoneSpec, type SafetyZoneSeries, type SafetyZoneSeriesSpec, type SafetyZoneSet, type SafetyZonesSpec } from "./kit-site-zones";
+import {
+  placeNarrativeBlock,
+  placeStandardDetail,
+  standardDetails,
+  standardNarratives,
+  type CivilPlaceNarrativeBlockOptions,
+  type CivilPlaceStandardDetailOptions,
+  type CivilPlacedNarrativeBlock,
+  type CivilPlacedStandardDetail,
+  type CivilSheetPoint,
+  type CivilStandardDetailSummary,
+  type CivilStandardDetailsFilter,
+  type CivilStandardNarrativeSummary,
+  type CivilStandardNarrativesFilter,
+} from "./kit-civil-library";
 
 /**
  * `civil`: site engineering, grading authoring, earthwork, hydrology,
@@ -3337,5 +3352,37 @@ export const civil = {
   /** Reads combined live commercial site compliance (zoning/FAR/open-space/parking/ADA/ITE trips, phased E&SC, landscaping) via `civil.site_compliance`. */
   siteCompliance(ctx: ScriptContext, options: CivilSiteComplianceSpec = {}): unknown {
     return ctx.read("civil.site_compliance", options);
+  },
+
+  /** Lists/filters available versioned parametric civil standard details (pavement, curb & gutter, sidewalk, dumpster pad, bollard, ADA sign, hydrant/valve box, utility trench, cleanout, E&SC silt fence / construction entrance / inlet protection). Pure read. */
+  standardDetails(spec?: CivilStandardDetailsFilter): readonly CivilStandardDetailSummary[] {
+    return standardDetails(spec);
+  },
+
+  /** Places a parameterized, vector-clean civil standard detail onto a sheet at top-left paper position `at`, creating a linked civil detail view and viewport. */
+  placeStandardDetail(
+    ctx: ScriptContext,
+    sheet: string,
+    at: CivilSheetPoint,
+    detailId: string,
+    options?: CivilPlaceStandardDetailOptions,
+  ): CivilPlacedStandardDetail {
+    return placeStandardDetail(ctx, sheet, at, detailId, options);
+  },
+
+  /** Lists/filters structured civil narrative & specification table templates (general construction notes, utility notes, E&SC sequence, seeding schedule, certification/approval block). Pure read. */
+  standardNarratives(spec?: CivilStandardNarrativesFilter): readonly CivilStandardNarrativeSummary[] {
+    return standardNarratives(spec);
+  },
+
+  /** Places a structured civil narrative or specification table block onto a sheet at top-left paper position `at`, binding live site model quantities (disturbed area, pipe lengths, silt fence, etc.) or `"not modeled"` when absent. */
+  placeNarrativeBlock(
+    ctx: ScriptContext,
+    sheet: string,
+    at: CivilSheetPoint,
+    narrativeId: string,
+    options?: CivilPlaceNarrativeBlockOptions,
+  ): CivilPlacedNarrativeBlock {
+    return placeNarrativeBlock(ctx, sheet, at, narrativeId, options);
   },
 };

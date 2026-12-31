@@ -21,6 +21,7 @@ import {
   segmentAxis,
   sub3,
 } from "./geometry";
+import { isLevelRun, wouldTilt } from "./own-line";
 import { isGravity } from "./pipe/design";
 import { shortestStraightMm } from "./pipe/geometry";
 import { isPitchedOrLevel, isPumpedSegment, turnOrientation } from "./pipe/gravity";
@@ -202,6 +203,21 @@ function pickMoveEnd(
   return s >= planLen - s ? "end" : "start";
 }
 
+/** Why an air run can't be drawn to `corner`: it would tilt. */
+function tiltIssue(elements: ModelState["elements"], seg: RunSegment, fixed: RunPoint, corner: RunPoint): string | null {
+  if (!wouldTilt(seg, fixed, corner)) return null;
+  const name = runLabel(elements, seg);
+  return isLevelRun(seg)
+    ? `Meeting there would tilt the ${name}, which is level: the two ends aren't at one height. Set both to one height first`
+    : `Meeting there would tilt the ${name}: the corner is off the line it slopes along. Continue it along its slope first, or end the other one on that line`;
+}
+
+/** Why two runs can't meet at `corner` without one of them tilting, or null when they can. */
+export function cornerTiltIssue(elements: ModelState["elements"], segA: RunSegment, moveEndA: "start" | "end", segB: RunSegment, moveEndB: "start" | "end", corner: RunPoint): string | null {
+  const held = (seg: RunSegment, moves: "start" | "end") => (moves === "start" ? seg.end : seg.start);
+  return tiltIssue(elements, segA, held(segA, moveEndA), corner) ?? tiltIssue(elements, segB, held(segB, moveEndB), corner);
+}
+
 /**
  * Directly trim or extend two non-parallel open segment ends to meet at `corner`
  * with a single elbow (plus transition when sizes differ). Shared by
@@ -244,6 +260,9 @@ export function joinSegmentsAtCorner(
   if (lenB < shortestStraightMm(model.settings, segB.size) - 1e-3) {
     refuse("min_straight_length", `Trimming ${runLabel(model.elements, segB)} to the corner leaves less than the minimum straight length`, [segB.id]);
   }
+
+  const tilt = cornerTiltIssue(model.elements, segA, moveEndA, segB, moveEndB, c);
+  if (tilt) refuse("unsupported_geometry", tilt, [segA.id, segB.id]);
 
   const dirIntoA = dir3(sub3(fixedA, c));
   const dirIntoB = dir3(sub3(fixedB, c));

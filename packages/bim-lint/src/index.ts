@@ -12,6 +12,7 @@ export { NOT_READ_BY_CLASH_CHECKS, sameForClashChecks } from "./clash-inputs";
 export { effectiveLintConfig, evaluateRuleParamBasis, planRuleSettings, ruleSettingsEntryProblem, ruleSettingSources, rulesTurnedOff, severitySetBy, storedRuleOverrides, type LintRuleBasisReport, type RuleParamBasisEntry, type RuleTurnedOff, type RuleSettingPatch, type RuleSettingStagePatch, type RuleSettingsChange, type RuleSettingsPlan } from "./settings";
 export { ALL_RULES, LINT_RULE_POINT, activeLintRules, lintRuleRank, withLintRank } from "./rules";
 export { LOAD_RULE_FIX, loadRuleAt } from "./rules/packs/requirements";
+export { SUBMITTAL_MISSING_RULE } from "./rules/packs/submittals";
 export {
   RULESET_PACKS,
   effectiveRuleParams,

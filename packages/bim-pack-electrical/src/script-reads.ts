@@ -30,6 +30,7 @@ import { planCircuitTemplate } from "./connections/templates";
 import { reviewSelectedLuminaireSources } from "./photometrics/parameters";
 import { exportRadianceScene } from "./photometrics/radiance-export";
 import { DaylightStudyError, evaluateDaylightStudy } from "./photometrics/daylight-study";
+import { AnnualDaylightStudyError, evaluateAnnualDaylightStudy } from "./photometrics/annual-daylight";
 import { ELECTRICAL_TOOL_ARGS, type ElectricalPackRead } from "./agent-tools";
 import { LOAD_SCENARIO_KINDS, loadScenarioScopeProblem, loadScenarios, loadScenariosSchema, scenarioPanelId } from "./load-scenarios";
 import { readRacewayProduct } from "./conduit/manufactured";
@@ -587,6 +588,71 @@ function daylightStudyRead(model: ModelState, input: unknown, scope?: PackReadSc
   }
 }
 
+const ANNUAL_DAYLIGHT_STUDY_INPUT = z
+  .object({
+    rooms: z.array(z.string().trim().min(1).max(200)).max(500).optional(),
+    level: z.string().trim().min(1).max(120).optional(),
+    epw: z.string().min(1).max(5_000_000).optional(),
+    hourly: z
+      .array(
+        z
+          .object({
+            month: z.number().int().min(1).max(12),
+            day: z.number().int().min(1).max(31),
+            hour: z.number().int().min(0).max(24),
+            dniWm2: z.number().finite().min(0),
+            dhiWm2: z.number().finite().min(0),
+          })
+          .strict(),
+      )
+      .min(1)
+      .max(20_000)
+      .optional(),
+    source: z.string().trim().min(1).max(240).optional(),
+    location: z.string().trim().min(1).max(240).optional(),
+    site: z
+      .object({
+        latitudeDeg: z.number().finite().min(-90).max(90),
+        longitudeDeg: z.number().finite().min(-180).max(180),
+        trueNorthDeg: z.number().finite().optional(),
+        tzOffsetHours: z.number().finite().min(-12).max(14).optional(),
+      })
+      .strict()
+      .optional(),
+    occupiedHours: z
+      .object({
+        start: z.number().int().min(0).max(23),
+        end: z.number().int().min(1).max(24),
+      })
+      .strict()
+      .optional(),
+    thresholds: z
+      .object({
+        targetLux: z.number().finite().positive().optional(),
+        targetFraction: z.number().finite().gt(0).lte(1).optional(),
+        aseLux: z.number().finite().positive().optional(),
+        aseHours: z.number().finite().min(0).optional(),
+      })
+      .strict()
+      .optional(),
+    workplaneMm: z.number().finite().optional(),
+    gridMm: z.number().finite().optional(),
+  })
+  .strict();
+
+/** Climate-based annual daylight metrics (sDA, ASE, mean occupied illuminance) from caller-supplied EPW or hourly DNI/DHI sky data. */
+function annualDaylightStudyRead(model: ModelState, input: unknown, scope?: PackReadScope) {
+  if (!scope?.complete) return { refused: "An annual daylight study reads every wall, window, roof and room around: use reads: { all: true }, without a level or zone." };
+  const parsed = ANNUAL_DAYLIGHT_STUDY_INPUT.safeParse(input ?? {});
+  if (!parsed.success) return issuesIn(parsed.error);
+  try {
+    return evaluateAnnualDaylightStudy(model, parsed.data);
+  } catch (error) {
+    if (error instanceof AnnualDaylightStudyError) return { refused: error.message };
+    throw error;
+  }
+}
+
 const round3 = (v: number | null): number | null => (v === null ? null : Math.round(v * 1000) / 1000);
 const CONDUIT_INPUT = z.object({ type: z.enum(CONDUIT_TYPES).optional() }).strict();
 
@@ -838,4 +904,5 @@ export const ELECTRICAL_SCRIPT_READS: readonly ElectricalPackRead[] = [
   { id: "electrical.luminaire_source_evidence", label: "The distribution and aiming used by selected native luminaires", run: luminaireSourceRead },
   { id: "electrical.export_radiance", label: "Export LBNL Radiance .rad, .ies, and .pts scene files from the model", run: radianceExportRead },
   { id: "electrical.daylight_study", label: "Daylight factor and illuminance per room under an overcast or sunny sky, with the rooms not checked and why", run: daylightStudyRead },
+  { id: "electrical.annual_daylight_study", label: "Climate-based annual daylight study (sDA, ASE, occupied illuminance per IES LM-83) from caller-supplied EPW or hourly DNI/DHI sky data", run: annualDaylightStudyRead },
 ];

@@ -13,6 +13,7 @@ import { LOADS_FIELD_PROVIDER } from "./loads";
 import { PART_CLASSES, PLACEMENT_FIELD_PROVIDER } from "./placement";
 import { SERVES_PROVIDER } from "./serves";
 import { SHEET_FIELD_PROVIDER } from "./sheets";
+import { SUBMITTAL_COVERAGE_FIELD_PROVIDER } from "./submittal-coverage";
 import { baseFieldProvider, SPATIAL_FIELD_PROVIDER } from "./spatial";
 import { withQtoFieldProvider } from "../../qto/fields";
 import { useFieldProvider } from "../../use/settings";
@@ -25,6 +26,7 @@ export { PLACEMENT_FIELD_PROVIDER, PLACEMENT_PLACED, PLACEMENT_PLANNED } from ".
 export { RISER_FIELD_PROVIDER } from "./riser";
 export { SERVES_PROVIDER, SERVES_RULE_POINT, servesOf, sourceOf, type ServesRuleDef } from "./serves";
 export { SHEET_FIELD_PROVIDER } from "./sheets";
+export { SUBMITTAL_COVERAGE_FIELD_PROVIDER } from "./submittal-coverage";
 export { CODE_REFERENCE_FIELDS } from "./code-references";
 export { SPATIAL_FIELD_PROVIDER, baseFieldProvider, levelOf, roomOf, roomText, withBaseFields } from "./spatial";
 export { PARAMETER_SET_POINT, packParameterField, withPackParameters, yieldingValueRefusal, type PackParameter, type PackParameterSet } from "../pack-parameters";
@@ -60,6 +62,7 @@ const BUILTIN_PROVIDERS: readonly FieldProviderRow[] = [
   { id: "serves", provider: SERVES_PROVIDER, rank: 50 },
   { id: "placement", provider: PLACEMENT_FIELD_PROVIDER, rank: 60 },
   { id: "asset", provider: ASSET_FIELD_PROVIDER, rank: 65 },
+  { id: "submittal_coverage", provider: SUBMITTAL_COVERAGE_FIELD_PROVIDER, rank: 66 },
   { id: "loads", provider: LOADS_FIELD_PROVIDER, rank: 70 },
   { id: "sheets", provider: SHEET_FIELD_PROVIDER, rank: 75 },
   { id: "code_references", provider: CODE_REFERENCE_FIELDS, rank: 76 },

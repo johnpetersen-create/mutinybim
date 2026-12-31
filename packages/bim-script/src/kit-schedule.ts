@@ -2,6 +2,7 @@ import {
   addCalendarDays,
   computeGanttSchedule,
   constructionStages,
+  isPlannedDate,
   organizationOf,
   plannedProgressAt,
   plannedPhaseAt,
@@ -17,6 +18,7 @@ import {
   type StageSegment,
 } from "@permitzip/bim-kernel";
 import { compareStageAt, stageAtRowsInModel, type StageChangeCounts, type StageChangeRow, type StageChangeStatus } from "@permitzip/bim-kernel";
+import type { PdfGanttPageRegion, PdfGanttReview, PdfGanttRowReview, PdfGanttSource } from "@permitzip/bim-kernel/schedules";
 import { STAGE_MEMBERSHIP_SHEET_ID, stageMembershipIdsFromOptions, stageMembershipSheetOptions } from "@permitzip/bim-kernel/calc-sheets";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
@@ -280,7 +282,10 @@ export const schedule = {
    * `spaces`; omitted takes all, an empty list none) with its stable id, type, level, space found by
    * location, systems, manufacturer, model, warranty end, expected life and maintenance tasks. Each value
    * says where it came from (`type`, `instance`, `inferred`, `missing`); `missing` counts each field and
-   * `summary` says what share of rows lacks it. Stored values it can't read are in `problems`.
+   * `summary` says what share of rows lacks it. With `includeProcurement` (`true` or
+   * `{ longLeadOverWeeks, statusDate, atRiskWindowDays }`), each row and the register also include BOM
+   * selection state, lead time, cut sheet, submittal count, earliest 4D need stage, order-by date, float
+   * days and urgency rollup. Stored values it can't read are in `problems`.
    */
   assetRegister: assetRegisterRead,
 
@@ -424,6 +429,223 @@ export const schedule = {
     if ("refused" in checked) throw new ScriptRunError(`${helper}: ${checked.refused}`);
     return { template: STAGE_MEMBERSHIP_SHEET_ID, options: stageMembershipSheetOptions(checked) };
   },
+
+  /**
+   * Turn confirmed bands from `documents.reviewPdfGantt` into native 4D construction stages in one reviewable,
+   * single-undo batch (#2357). Uses only native `schedule.addStage` / `schedule.editStage` commands, mapping each
+   * confirmed band's half-open `[start, endExclusive)` dates to `plannedStart` and `plannedFinish` (matching the
+   * kernel's `[plannedStart, plannedFinish)` schedule convention). Refuses unconfirmed (`pending` or `invalid`)
+   * rows by default (`onUnconfirmed: "refuse"`) unless the caller explicitly chooses `onUnconfirmed: "skip"`.
+   * Records PDF source citations (file name, page, digest and confirmed page regions) on the returned report.
+   */
+  applyPdfGanttStages(
+    ctx: ScriptContext,
+    review: PdfGanttReview,
+    options?: ApplyPdfGanttStagesOptions,
+  ): ApplyPdfGanttStagesResult {
+    const helper = "schedule.applyPdfGanttStages";
+    if (options !== undefined) {
+      if (options === null || typeof options !== "object" || Array.isArray(options)) {
+        throw new ScriptRunError(`${helper}: options must be an object ({ stagePrefix?, onUnconfirmed?, updateExisting?, linkSequential?, phaseId?, startOrder? }).`);
+      }
+      assertKnownOptions(options, APPLY_PDF_GANTT_STAGES_OPTIONS, helper);
+    }
+    const stagePrefix = options?.stagePrefix ?? "";
+    if (options?.stagePrefix !== undefined) {
+      if (typeof options.stagePrefix !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,47}$/.test(options.stagePrefix)) {
+        throw new ScriptRunError(`${helper}: stagePrefix must be 1 to 48 characters of letters, digits, dot, dash or underscore, starting with a letter or digit.`);
+      }
+    }
+    const onUnconfirmed = options?.onUnconfirmed ?? "refuse";
+    if (onUnconfirmed !== "refuse" && onUnconfirmed !== "skip") {
+      throw new ScriptRunError(`${helper}: onUnconfirmed must be "refuse" or "skip".`);
+    }
+    const updateExisting = options?.updateExisting ?? false;
+    if (typeof updateExisting !== "boolean") throw new ScriptRunError(`${helper}: updateExisting must be true or false.`);
+    const linkSequential = options?.linkSequential ?? false;
+    if (typeof linkSequential !== "boolean") throw new ScriptRunError(`${helper}: linkSequential must be true or false.`);
+    const phaseId = options?.phaseId;
+    if (phaseId !== undefined && (typeof phaseId !== "string" || phaseId.trim() === "")) {
+      throw new ScriptRunError(`${helper}: phaseId must be a non-empty string when provided.`);
+    }
+    const startOrderOption = options?.startOrder;
+    if (startOrderOption !== undefined && (typeof startOrderOption !== "number" || !Number.isInteger(startOrderOption) || startOrderOption < 0)) {
+      throw new ScriptRunError(`${helper}: startOrder must be a non-negative integer.`);
+    }
+
+    if (
+      review === null || typeof review !== "object" || Array.isArray(review)
+      || review.scope !== "person_confirmed_dates_only"
+      || !review.source || typeof review.source !== "object"
+      || typeof review.source.underlayId !== "string" || typeof review.source.name !== "string" || !Number.isInteger(review.source.page)
+      || !Array.isArray(review.rows) || review.rows.length === 0
+    ) {
+      throw new ScriptRunError(`${helper}: pass the PdfGanttReview returned by documents.reviewPdfGantt(ctx, layout).`);
+    }
+
+    interface ConfirmedBand {
+      readonly row: PdfGanttRowReview;
+      readonly id: string;
+      readonly label: string;
+      readonly start: string;
+      readonly endExclusive: string;
+    }
+    const confirmed: ConfirmedBand[] = [];
+    const skipped: SkippedPdfGanttRow[] = [];
+    const rawRows: readonly PdfGanttRowReview[] = review.rows;
+    for (const row of rawRows) {
+      if (!row || typeof row !== "object") {
+        throw new ScriptRunError(`${helper}: review.rows contains an unreadable row. Re-run documents.reviewPdfGantt.`);
+      }
+      if (row.status === "confirmed") {
+        if (
+          typeof row.id !== "string" || row.id.trim() === ""
+          || typeof row.label !== "string" || row.label.trim() === ""
+          || typeof row.start !== "string" || !isPlannedDate(row.start)
+          || typeof row.endExclusive !== "string" || !isPlannedDate(row.endExclusive)
+          || row.endExclusive <= row.start
+        ) {
+          throw new ScriptRunError(`${helper}: confirmed row ${row.id ?? `#${row.index}`} is missing valid confirmed [start, endExclusive) dates. Re-run documents.reviewPdfGantt.`);
+        }
+        confirmed.push({ row, id: row.id, label: row.label, start: row.start, endExclusive: row.endExclusive });
+      } else if (row.status === "pending" || row.status === "invalid") {
+        skipped.push({
+          index: row.index,
+          id: row.id ?? null,
+          label: row.label ?? null,
+          status: row.status,
+          ...(row.pending ? { pending: [...row.pending] } : {}),
+          ...(row.reason ? { reason: row.reason } : {}),
+        });
+      } else {
+        throw new ScriptRunError(`${helper}: row ${String(row.id ?? `#${row.index}`)} has an unknown status. Re-run documents.reviewPdfGantt.`);
+      }
+    }
+
+    if (skipped.length > 0 && onUnconfirmed === "refuse") {
+      const sample = skipped.slice(0, 5).map((r) => `${r.id ?? `row ${r.index}`} (${r.status}${r.pending?.length ? `: waiting for ${r.pending.join(", ")}` : r.reason ? `: ${r.reason}` : ""})`).join("; ");
+      const more = skipped.length > 5 ? ` (+${skipped.length - 5} more)` : "";
+      throw new ScriptRunError(
+        `${helper}: refused because ${skipped.length} ${skipped.length === 1 ? "band is" : "bands are"} not confirmed (${sample}${more}). Confirm every date on the page, or pass { onUnconfirmed: "skip" } to stage only confirmed bands.`,
+      );
+    }
+
+    const slice = sliceOf(ctx);
+    if (slice && !slice.complete && !slice.reads.kinds?.includes("construction_stage")) {
+      throw new ScriptRunError(`${helper}: add "construction_stage" to reads.kinds so existing stages are checked before writing.`);
+    }
+
+    const existingById = onWorking(ctx, helper, (model) => {
+      const list = constructionStages(model.elements);
+      const map = new Map<string, { readonly order: number }>();
+      let maxOrder = 0;
+      for (const s of list) {
+        map.set(String(s.id), { order: s.stage.order });
+        if (s.stage.order > maxOrder) maxOrder = s.stage.order;
+      }
+      return { map, maxOrder };
+    });
+
+    // Validate all target stage IDs and collisions before emitting any edit (atomic refusal).
+    const plannedIds = new Set<string>();
+    const collisions: string[] = [];
+    const plan: Array<{
+      readonly band: ConfirmedBand;
+      readonly stageId: string;
+      readonly existingOrder?: number;
+    }> = [];
+    for (const band of confirmed) {
+      const stageId = `${stagePrefix}${band.id}`;
+      if (plannedIds.has(stageId)) {
+        throw new ScriptRunError(`${helper}: duplicate target stage id "${stageId}". Give each confirmed band a distinct id.`);
+      }
+      plannedIds.add(stageId);
+      const existing = existingById.map.get(stageId);
+      if (existing && !updateExisting) collisions.push(stageId);
+      plan.push({ band, stageId, ...(existing ? { existingOrder: existing.order } : {}) });
+    }
+    if (collisions.length > 0) {
+      throw new ScriptRunError(
+        `${helper}: stage ${collisions.length === 1 ? "id already exists" : "ids already exist"} (${collisions.join(", ")}). Pass { updateExisting: true } to update in place, or set stagePrefix to create separate stages.`,
+      );
+    }
+
+    let nextOrder = startOrderOption ?? (existingById.maxOrder + 1);
+    let prevStageId: string | undefined;
+    const staged: AppliedPdfGanttStage[] = [];
+    let createdCount = 0;
+    let updatedCount = 0;
+
+    for (const item of plan) {
+      const { band, stageId, existingOrder } = item;
+      const name = band.label;
+      const plannedStart = band.start;
+      const plannedFinish = band.endExclusive;
+      const predecessorId = linkSequential && prevStageId ? prevStageId : undefined;
+      const dependencies: readonly StageDependency[] | undefined = predecessorId ? [{ predecessorId, type: "FS" }] : undefined;
+      let order: number;
+      let action: "created" | "updated";
+      if (existingOrder !== undefined) {
+        order = existingOrder;
+        action = "updated";
+        updatedCount += 1;
+        schedule.editStage(ctx, stageId, {
+          name,
+          plannedStart,
+          plannedFinish,
+          ...(phaseId !== undefined ? { phaseId } : {}),
+          ...(dependencies ? { dependencies } : {}),
+        });
+      } else {
+        order = nextOrder++;
+        action = "created";
+        createdCount += 1;
+        schedule.addStage(ctx, {
+          id: stageId,
+          name,
+          kind: "task",
+          order,
+          plannedStart,
+          plannedFinish,
+          ...(phaseId !== undefined ? { phaseId } : {}),
+          ...(dependencies ? { dependencies } : {}),
+        });
+      }
+      const citation = buildPdfGanttCitation(review.source, band.row);
+      staged.push({
+        stageId,
+        rowId: band.id,
+        name,
+        action,
+        order,
+        plannedStart,
+        plannedFinish,
+        ...(predecessorId ? { predecessorId } : {}),
+        citation,
+      });
+      prevStageId = stageId;
+    }
+
+    const citations = staged.map((s) => `${s.stageId}: ${s.citation.note}`);
+    const summary = [
+      `Staged ${staged.length} ${staged.length === 1 ? "construction stage" : "construction stages"} (${createdCount} created, ${updatedCount} updated${skipped.length > 0 ? `, ${skipped.length} skipped` : ""}) from page ${review.source.page} of ${review.source.name}.`,
+      "Dates use half-open [plannedStart, plannedFinish) bounds matching the confirmed PDF Gantt bands.",
+    ].join(" ");
+
+    return {
+      source: review.source,
+      appliedCount: staged.length,
+      createdCount,
+      updatedCount,
+      skippedCount: skipped.length,
+      staged,
+      skipped,
+      citations,
+      endConvention: "exclusive",
+      summary,
+      scope: "person_confirmed_dates_only",
+    };
+  },
 } as const;
 
 /** What `schedule.stageAt` reads: one declared saved revision, and some or all of the declared ids. */
@@ -520,4 +742,102 @@ function readStageAtRevision(ctx: ScriptContext, spec: StageAtSpec, helper: stri
 
 const STAGE_AT_OPTIONS = knownOptionKeys<StageAtSpec>({ at: true, ids: true });
 const STAGE_CHANGES_OPTIONS = knownOptionKeys<StageChangesSpec>({ from: true, to: true, ids: true, onlyChanged: true });
+const APPLY_PDF_GANTT_STAGES_OPTIONS = knownOptionKeys<ApplyPdfGanttStagesOptions>({
+  stagePrefix: true,
+  onUnconfirmed: true,
+  updateExisting: true,
+  linkSequential: true,
+  phaseId: true,
+  startOrder: true,
+});
+
+/** Options for turning confirmed PDF Gantt bands into native 4D construction stages (`schedule.applyPdfGanttStages`). */
+export interface ApplyPdfGanttStagesOptions {
+  /** Prefix prepended to each confirmed row id to form its stage id (e.g. `"g949-"` -> `"g949-survey"`). */
+  readonly stagePrefix?: string;
+  /** `"refuse"` (default): refuse any review containing pending/invalid rows. `"skip"`: stage only confirmed rows. */
+  readonly onUnconfirmed?: "refuse" | "skip";
+  /** When true, update an existing stage with the same id via `schedule.editStage` instead of refusing. Default false. */
+  readonly updateExisting?: boolean;
+  /** When true, link each staged band to the prior staged band with a Finish-to-Start (FS) dependency. Default false. */
+  readonly linkSequential?: boolean;
+  /** Optional phase id assigned to created (or updated) stages. */
+  readonly phaseId?: string;
+  /** Optional starting sequence order for newly created stages (default: after the highest existing stage order). */
+  readonly startOrder?: number;
+}
+
+/** Source PDF citation recorded for one construction stage created or updated from a confirmed PDF Gantt band. */
+export interface PdfGanttStageCitation {
+  readonly underlayId: string;
+  readonly underlayName: string;
+  readonly page: number;
+  readonly sourceDigest: string | null;
+  readonly startAt?: PdfGanttPageRegion;
+  readonly endExclusiveAt?: PdfGanttPageRegion;
+  /** Human-readable citation naming the PDF file, page and confirmed endpoint regions. */
+  readonly note: string;
+}
+
+/** One construction stage created or updated by `schedule.applyPdfGanttStages`. */
+export interface AppliedPdfGanttStage {
+  readonly stageId: string;
+  readonly rowId: string;
+  readonly name: string;
+  readonly action: "created" | "updated";
+  readonly order: number;
+  readonly plannedStart: string;
+  readonly plannedFinish: string;
+  readonly predecessorId?: string;
+  readonly citation: PdfGanttStageCitation;
+}
+
+/** One pending or invalid PDF Gantt row skipped when `onUnconfirmed: "skip"` is explicitly set. */
+export interface SkippedPdfGanttRow {
+  readonly index: number;
+  readonly id: string | null;
+  readonly label: string | null;
+  readonly status: "pending" | "invalid";
+  readonly pending?: readonly ("start" | "endExclusive")[];
+  readonly reason?: string;
+}
+
+/** Report returned by `schedule.applyPdfGanttStages`. */
+export interface ApplyPdfGanttStagesResult {
+  readonly source: PdfGanttSource;
+  readonly appliedCount: number;
+  readonly createdCount: number;
+  readonly updatedCount: number;
+  readonly skippedCount: number;
+  readonly staged: readonly AppliedPdfGanttStage[];
+  readonly skipped: readonly SkippedPdfGanttRow[];
+  readonly citations: readonly string[];
+  readonly endConvention: "exclusive";
+  readonly summary: string;
+  readonly scope: "person_confirmed_dates_only";
+}
+
+function formatRegionBox(locator: PdfGanttPageRegion | undefined): string | null {
+  if (!locator) return null;
+  const { left, top, right, bottom } = locator.region;
+  const f = (n: number) => Number(n.toFixed(3));
+  return `[${f(left)},${f(top)}..${f(right)},${f(bottom)}]`;
+}
+
+function buildPdfGanttCitation(source: PdfGanttSource, row: PdfGanttRowReview): PdfGanttStageCitation {
+  const startBox = formatRegionBox(row.startAt);
+  const endBox = formatRegionBox(row.endExclusiveAt);
+  const loc = startBox && endBox ? ` start ${startBox} -> end ${endBox}` : startBox ? ` start ${startBox}` : endBox ? ` end ${endBox}` : "";
+  const note = `${source.name} p.${source.page} (${source.underlayId})${loc}`;
+  return {
+    underlayId: source.underlayId,
+    underlayName: source.name,
+    page: source.page,
+    sourceDigest: source.sourceDigest,
+    ...(row.startAt ? { startAt: row.startAt } : {}),
+    ...(row.endExclusiveAt ? { endExclusiveAt: row.endExclusiveAt } : {}),
+    note,
+  };
+}
+
 export type { CascadeShiftPreview, ConstructionStageBody, PlannedStageState, StageChangeCounts, StageChangeRow, StageChangeStatus, StageDependency, StageSegment };

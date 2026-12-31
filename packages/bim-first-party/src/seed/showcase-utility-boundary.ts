@@ -47,10 +47,10 @@ export const UTILITY_BOUNDARY_INPUT: UtilityBoundaryInput = {
 };
 
 const COLUMNS = [
-  { key: "item", label: "ITEM" },
-  { key: "model", label: "IN THE MODEL" },
-  { key: "stated", label: "AS STATED, AND ITS PIN" },
-  { key: "state", label: "STATE" },
+  { key: "item", label: "ITEM", widthMm: 68 },
+  { key: "model", label: "IN THE MODEL", widthMm: 76 },
+  { key: "stated", label: "AS STATED, AND ITS PIN", widthMm: 196 },
+  { key: "state", label: "STATE", widthMm: 36 },
 ] as const;
 
 type TableRow = Record<(typeof COLUMNS)[number]["key"], string>;
@@ -98,10 +98,10 @@ export function showcaseUtilityBoundaryTable(model: ModelState): readonly Comman
         scheduleV2: {
           name: "UTILITY SERVICE BOUNDARY (electrical.utilityBoundary)",
           source: { kind: "static", columns: COLUMNS.map((c) => ({ ...c })), rows: utilityBoundaryTableRows(report) },
-          columns: COLUMNS.map((c) => ({ id: c.key, kind: "field" as const, path: c.key, heading: c.label })),
+          columns: COLUMNS.map((c) => ({ id: c.key, kind: "field" as const, path: c.key, heading: c.label, widthMm: c.widthMm })),
           filters: [], sort: [], groups: [], grandTotals: false, itemize: true,
           presentation: { kind: "list" },
-          display: { textSizeMm: 2.0, emptyText: "—" },
+          display: { textSizeMm: 1.9, emptyText: "—" },
           footerNotes: [
             "Read-only on the saved model. The estimate and the utility's charge stay separate amounts in their own currency: never converted, added or compared.",
             "An amount or input counts only while its pin matches the digest saved on a linked page. Not a service size, an availability answer or a cost.",
@@ -110,13 +110,13 @@ export function showcaseUtilityBoundaryTable(model: ModelState): readonly Comman
       },
     },
     {
-      type: "create_text_note", itemId: "note-g942-utility-boundary", ownerId: FIRE_EVIDENCE_SHEET, at: { x: 45, y: 410 }, width: 600,
+      type: "create_text_note", itemId: "note-g942-utility-boundary", ownerId: FIRE_EVIDENCE_SHEET, at: { x: 22, y: 356 }, width: 376,
       paragraphs: [
         { runs: [{ text: "UTILITY SERVICE: WHAT AN ELECTRICAL ENGINEER WOULD STILL ASK FOR", bold: true }] },
         { runs: [{ text: "The service point is the feeder connector of switchboard MDP, read from the model: 480 V, 3 poles. The service letter and the estimate are pinned to pages that are not linked, so neither is evidenced. No charge from the utility is supplied, and the fault current and metering inputs have no page yet." }] },
         { runs: [{ text: "Run the utility-boundary script example to get the same report. Nothing is edited." }] },
       ],
     },
-    { type: "place_viewport", viewportId: "vp-g942-utility-boundary", sheetId: FIRE_EVIDENCE_SHEET, viewId: UTILITY_BOUNDARY_TABLE, center: { x: 290, y: 490 }, title: "none" },
+    { type: "place_viewport", viewportId: "vp-g942-utility-boundary", sheetId: FIRE_EVIDENCE_SHEET, viewId: UTILITY_BOUNDARY_TABLE, center: { x: 210, y: 454 }, title: "none" },
   ] as Command[];
 }

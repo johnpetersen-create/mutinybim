@@ -15,7 +15,7 @@ const at = (xFt: number, yFt: number) => ({ x: Math.round(X0 + xFt * FT), y: Mat
 export const DISCIPLINE_LABELS_GROUP = "group-e106-discipline-labels";
 export const DISCIPLINE_LABELS_SHEET = "sheet-e106-discipline-labels";
 export const DISCIPLINE_LABELS_PANEL = "e106-lp";
-export const DISCIPLINE_LABELS_VIEWS = { power: "view-e106-power", mechanical: "view-e106-mechanical", framing: "view-e106-framing" } as const;
+export const DISCIPLINE_LABELS_VIEWS = { power: "view-e106-power", mechanical: "view-e106-mechanical", framing: "view-e106-framing", every: "view-e106-every", everyLabeled: "view-e106-every-labeled" } as const;
 const PANEL_TYPE = "builtin:panelboard-125-208-1ph@3";
 const WALLS = ["e106-w-s", "e106-w-e", "e106-w-n", "e106-w-w"] as const;
 
@@ -28,10 +28,10 @@ export function showcaseDisciplineLabelsRoom(): readonly Command[] {
   const walls = [[south, sw, se], [east, se, ne], [north, ne, nw], [west, nw, sw]] as const;
   // G2-B2 and G2-B3 run along grid B on Level 2, from x=18 ft to x=34 ft.
   const bay = { min: { x: 14 * FT, y: 8 * FT }, max: { x: 38 * FT, y: 20 * FT } };
-  const referencePlan = (viewId: string, name: string, discipline: string): Command => ({
+  const referencePlan = (viewId: string, name: string, discipline: string, reference: { showReferenceDisciplines: string[]; referenceLabels?: string[] } = { showReferenceDisciplines: [] }): Command => ({
     type: "create_view", viewId, name, viewType: "floor_plan", crop: bay,
     props: {
-      level: "Level 2", scale: 32, discipline, showReferenceDisciplines: [],
+      level: "Level 2", scale: 32, discipline, ...reference,
       hiddenCategories: ["rooms", "grids", "doors_windows", "opening_tags", "run_labels", "space_labels", "part_marks",
         "duct", "duct_fitting", "pipe", "air_terminal", "equipment", "insulation", "electrical_devices", "lighting_fixtures", "electrical_equipment"],
     },
@@ -57,6 +57,9 @@ export function showcaseDisciplineLabelsRoom(): readonly Command[] {
     },
     referencePlan(DISCIPLINE_LABELS_VIEWS.mechanical, "E-106 Mechanical", "mechanical"),
     referencePlan(DISCIPLINE_LABELS_VIEWS.framing, "E-106 Framing", "structure"),
+    // Every trade for reference (#408): its geometry alone, then with the structure's sizes asked for.
+    referencePlan(DISCIPLINE_LABELS_VIEWS.every, "E-106 Mechanical, all trades for reference", "mechanical", { showReferenceDisciplines: ["all"] }),
+    referencePlan(DISCIPLINE_LABELS_VIEWS.everyLabeled, "E-106 Same, with structure's labels", "mechanical", { showReferenceDisciplines: ["all"], referenceLabels: ["structure"] }),
   ];
 }
 
@@ -73,13 +76,15 @@ export function showcaseDisciplineLabelsSheet(model: ModelState): readonly Comma
     { type: "place_viewport", viewportId: "vp-e106-power", sheetId: DISCIPLINE_LABELS_SHEET, viewId: DISCIPLINE_LABELS_VIEWS.power, center: { x: 118, y: 230 } },
     { type: "place_viewport", viewportId: "vp-e106-mechanical", sheetId: DISCIPLINE_LABELS_SHEET, viewId: DISCIPLINE_LABELS_VIEWS.mechanical, center: { x: 355, y: 230 } },
     { type: "place_viewport", viewportId: "vp-e106-framing", sheetId: DISCIPLINE_LABELS_SHEET, viewId: DISCIPLINE_LABELS_VIEWS.framing, center: { x: 625, y: 230 } },
+    { type: "place_viewport", viewportId: "vp-e106-every", sheetId: DISCIPLINE_LABELS_SHEET, viewId: DISCIPLINE_LABELS_VIEWS.every, center: { x: 355, y: 90 } },
+    { type: "place_viewport", viewportId: "vp-e106-every-labeled", sheetId: DISCIPLINE_LABELS_SHEET, viewId: DISCIPLINE_LABELS_VIEWS.everyLabeled, center: { x: 625, y: 90 } },
     {
       type: "create_text_note", itemId: "note-e106", ownerId: DISCIPLINE_LABELS_SHEET, at: { x: 60, y: 340 }, width: 600, textSize: 3.5,
       paragraphs: [
         { runs: [{ text: "TAGS AND REFERENCE LABELS ON DISCIPLINE PLANS", bold: true }] },
         { runs: [{ text: "POWER     THE PANEL TAG SITS CLEAR OF THE NEC 110.26 WORKING SPACE LABEL." }] },
         { runs: [{ text: "MECHANICAL AND FRAMING     BOTH PLANS SHOW CAMPUS GIRDERS G2-B2 AND G2-B3. ONLY THE FRAMING PLAN PRINTS THEIR SIZES." }] },
-        { runs: [{ text: "TO INCLUDE SIZES ON A REFERENCE PLAN, SELECT STRUCTURE IN showReferenceDisciplines OR OVERRIDE THE CATEGORY TONE." }] },
+        { runs: [{ text: "ALL TRADES FOR REFERENCE     showReferenceDisciplines: all BRINGS IN THE OTHER TRADES WITHOUT THEIR SIZES. referenceLabels: structure PRINTS THEM." }] },
       ],
     },
   ];
