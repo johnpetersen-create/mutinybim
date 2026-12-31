@@ -709,6 +709,15 @@ function ontoBase(input: IfcBaseExportInput, drawnAs: string, then?: ImportThen,
   /** Whether the file still gives an object the same source and property sets. */
   const sameData = (held: BimElement, made: BimElement): boolean =>
     sameOrigin(provenance(fieldsOf(held)), provenance(fieldsOf(made)), { ifcSets: 0, ifcSetsOf: 0 }) && equal(keptSetsOf(held, withSets), keptSetsOf(made, again.elements));
+  /**
+   * Whether two objects' sources differ only in where the same property sets are stored. The import keeps a set that one
+   * object uses on that object, and a set that several use as a record of its own. So a set moves from one to the other
+   * once this version makes more or fewer of the file's objects, though nobody edited it. One that names a shared set
+   * the model doesn't have, or had deleted, isn't the same.
+   */
+  const setsStoredElsewhere = (now: Fields, was: Fields, held: BimElement, made: BimElement): boolean =>
+    sameOrigin(provenance(now), provenance(was), { ifcSets: 0 }) && equal(keptSetsOf(held, withSets), keptSetsOf(made, again.elements)) &&
+    sharedKeptSetIds(held).every((id) => withSets[id] !== undefined && !gone(withSets[id]));
   const levelsHeld = Object.values(model.elements).filter((el) => el.kind === "level" && !gone(el));
   /**
    * The level an object stands on in the model, when it is at the height of the object's storey in the file. The mark
@@ -812,7 +821,8 @@ function ontoBase(input: IfcBaseExportInput, drawnAs: string, then?: ImportThen,
     const warning = keptFlowWarning(held);
     if (warning) flowWarnings.push(`${words(was)}: ${warning}`);
     const now = withMarkOf(fieldsOf(held), made, again);
-    const changed = changedFields(now, was);
+    const differing = changedFields(now, was);
+    const changed = differing.includes("provenance") && setsStoredElsewhere(now, was, held, made) ? differing.filter((k) => k !== "provenance") : differing;
     if (notesDiffer(now, was)) noted += 1;
     if (changed.length > 0 && unmarked(made) && toldByRecord(held, changed, `differs in ${whatChanged(now, was, changed)}`)) continue;
     // An edit never touches where a record came from, so a difference there is the file's, the link's or the importer's.
