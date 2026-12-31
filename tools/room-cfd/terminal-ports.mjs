@@ -3,6 +3,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
+import { hvacReport } from "./live-hvac.mjs";
 import { faceAxis, patches } from "./room-faces.mjs";
 
 const point = z.tuple([z.number().nonnegative(),z.number().nonnegative()]);
@@ -75,7 +76,22 @@ export function portMonitors(ports) {
     (key==="mass" ? 'fields (phi);' : key==="q" ? 'fields (portQ);' : 'weightField phi; fields (T);')+' }')).join("\n");
 }
 
+export function operatingPorts(ports, hvac) {
+  if (hvac === undefined) return ports;
+  const {massFlowKgS,temperatureK} = hvacReport.parse(hvac);
+  const flowM3s = massFlowKgS/1.2;
+  if (ports.length !== 2 || !ports.some(supply) || !ports.some(p => p.kind === "return")) {
+    throw Error("Live HVAC needs one supply and one return.");
+  }
+  return ports.map(p => {
+    const velocityMps = p.velocityMps.map(v => v*flowM3s/p.flowM3s);
+    if (flowM3s > 10 || !(Math.hypot(...velocityMps) <= 20)) throw Error("Check live air speed and flow.");
+    return {...p,flowM3s,velocityMps,...(supply(p) && {temperatureK})};
+  });
+}
+
 export function portVelocity(p) {
+  if (p.flowM3s === 0) return "type fixedValue; value uniform (0 0 0);";
   const type = supply(p) ? "Inlet" : "Outlet";
   return "type flowRate"+type+"Velocity; massFlowRate "+(1.2*p.flowM3s)+
     "; rho"+type+" 1.2; value uniform ("+p.velocityMps.join(" ")+");";
@@ -113,6 +129,12 @@ export async function terminalBudget(cwd,ports,start,dt,steps) {
     const mass = await read(p,"mass"), thermal = await read(p,"thermal"), q = await read(p,"q");
     let massKg = 0, advectiveJ = 0, diffusiveJ = 0;
     for (let i=0;i<steps;i++) {
+      if (p.flowM3s === 0) {
+        if (Math.abs(mass[i])>1e-10 || Math.abs(thermal[i])>1e-8 || Math.abs(q[i])>1e-8) {
+          throw Error("Unexpected flow or heat with HVAC off.");
+        }
+        continue;
+      }
       const kgS = mass[i], temperatureK = thermal[i]/kgS;
       if (Math.abs(kgS-sign(p)*p.flowM3s*1.2)>Math.max(1e-9,p.flowM3s*1e-4) ||
           !(temperatureK>=260 && temperatureK<=340) || (supply(p) && Math.abs(temperatureK-p.temperatureK)>1e-5)) {
@@ -123,7 +145,7 @@ export async function terminalBudget(cwd,ports,start,dt,steps) {
       advectiveJ -= 1005*(thermal[i]-293.15*kgS)*dt;
     }
     records.push({id:p.id,kind:p.kind,patch:p.patch,areaM2:p.areaM2,massKg,advectiveJ,diffusiveJ,
-      heatJ:advectiveJ+diffusiveJ,temperatureK:293.15-advectiveJ/(1005*massKg)});
+      heatJ:advectiveJ+diffusiveJ,temperatureK:p.flowM3s === 0 ? null : 293.15-advectiveJ/(1005*massKg)});
   }
   const netJ = records.reduce((s,p) => s+p.heatJ,0);
   const imbalanceKg = records.reduce((s,p) => s+p.massKg,0);

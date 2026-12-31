@@ -1,5 +1,10 @@
 import {
   activeClassRegistry,
+  componentBoxSpanMm,
+  componentPlanOutline,
+  isLiveElement,
+  kindBodyBox,
+  levelOf,
   beamDimensions,
   beamVerticalDepthMm,
   beamSectionPieces,
@@ -89,6 +94,7 @@ import {
   type Vec3,
   partTypeIsFabric,
 } from "@permitzip/bim-kernel";
+import { UniformGrid } from "./spatial/grid";
 import { areaConvexPieces, isConvexRing } from "./geometry/area-pieces";
 import { storedDuct, storedEquipment, storedMark } from "./stored-mechanical";
 import { PAST_SEAM_MM, recessedWallAsItIs, recessedWallPieces } from "./geometry/recessed-wall";
@@ -1629,6 +1635,54 @@ function levelLookupFor(elements: Elements): (name: string) => number | null {
 export function componentMissingClassBody(elements: Elements, el: BimElement): string | null {
   if (el.kind !== "component") return null;
   return classMissingBodyOf(el, elements, activeClassRegistry());
+}
+
+/**
+ * A scoped report must also name uncheckable obstacles in the path of a checked body.
+ * Use display bounds solely to narrow the warning, never as a collision or clearance.
+ * Keep separate query boxes for scattered edits and construct the index only on demand.
+ */
+export function clashObstaclesNear(model: ModelState, ids: ReadonlySet<string>, radiusMm: number): (el: BimElement) => boolean {
+  let grid: UniformGrid | undefined;
+  let count = 0;
+  return (el) => {
+    if (!grid) {
+      grid = new UniformGrid();
+      const levels = levelLookupFor(model.elements);
+      for (const id of ids) {
+        const subject = model.elements[id];
+        if (!isLiveElement(subject)) continue;
+        const shape = elementShape(model.elements, subject, levels);
+        if (shape) grid.insert(count++, growAabb(shape.box, radiusMm));
+      }
+    }
+    if (!count) return false;
+    const floor = levelOf(model.elements, el)?.elevationMm;
+    if (el.kind === "component") {
+      const outline = componentPlanOutline(el);
+      if (outline.length < 3) return true;
+      const span = floor === undefined ? null : componentBoxSpanMm(el, floor);
+      const box = aabbOfPoints(outline.map(({ x, y }) => p3(x, y, 0)));
+      return grid.query({
+        min: { ...box.min, z: span?.bottomMm ?? -Infinity },
+        max: { ...box.max, z: span?.topMm ?? Infinity },
+      }).length > 0;
+    }
+    // An add-on may display its stair without providing any check solid. Unknown
+    // display bounds cannot rule it out, so retain the warning in that case.
+    const body = kindBodyBox(model.elements, el, floor ?? 0);
+    return body === null || grid.query(body).length > 0;
+  };
+}
+
+/**
+ * "stair" or "cabinet" for one the clash check has no solid for; null for one it can measure, and for anything else.
+ * A cabinet whose class only lacks a dimension is left to `componentMissingClassBody`, which says what to set.
+ */
+export function withoutClashSolid(elements: Elements, el: BimElement): "stair" | "cabinet" | null {
+  const noun = el.kind === "architecture.stair" ? "stair" : el.kind === "component" && el.category === "casework" ? "cabinet" : null;
+  if (noun === null || componentMissingClassBody(elements, el) !== null) return null;
+  return elementShape(elements, el, levelLookupFor(elements)) === null ? noun : null;
 }
 
 /** Plain-words assumed-dimension basis when a structural component's clash body used a default dimension; null otherwise. */

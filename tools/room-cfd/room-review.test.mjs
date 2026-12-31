@@ -36,6 +36,16 @@ test("read the host's current binding again and refuse a changed model or zone",
   assert.throws(() => currentCase(file));
 });
 
+test("the local operator receives the exact approved live node names",t => {
+  const {file,data,save} = fixture(t);
+  data.liveHVAC = {supplyNode:"Supply",returnNode:"Return"};
+  save();
+  assert.deepEqual(currentCase(file).liveHVAC,data.liveHVAC);
+  data.liveHVAC.returnNode = "SUPPLY";
+  save();
+  assert.throws(() => currentCase(file));
+});
+
 test("reject missing, damaged, linked or oversized exports and script approval fields",async t => {
   const {file,plan} = fixture(t);
   await assert.rejects(localStudy(plan,file));

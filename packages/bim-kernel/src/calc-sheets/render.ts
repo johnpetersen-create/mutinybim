@@ -32,6 +32,9 @@ function governingText(g: GoverningCell): string {
   return `${CALC_GOVERNING_WORDS}: ${g.rowLabel} row, ${g.columnLabel} column`;
 }
 
+/** One row of a section. A lone cell keeps a separator after it, so it still reads as a table row and not as prose. */
+const sectionLine = (cells: readonly string[]): string => (cells.length === 1 ? `${cells[0]}${BLOCK_TABLE_SEPARATOR.trimEnd()}` : cells.join(BLOCK_TABLE_SEPARATOR));
+
 /** The sheet's text (deterministic). */
 export function renderCalcSheet(spec: CalcSheetSpec, ev: CalcSheetEvaluation, opts: { readonly withTitle?: boolean } = {}): RenderedBlock {
   // A block placed on a sheet draws its own title (bold) above the text, so it asks for none here.
@@ -53,10 +56,10 @@ export function renderCalcSheet(spec: CalcSheetSpec, ev: CalcSheetEvaluation, op
   }
   if (spec.sections && spec.sections.length > 0) {
     for (const sec of spec.sections) {
-      if (sec.headers.length < 2 || sec.rows.length === 0) continue;
+      if (sec.headers.length === 0 || sec.rows.length === 0) continue;
       lines.push(`Section: ${sec.title}`);
-      lines.push(sec.headers.join(BLOCK_TABLE_SEPARATOR));
-      for (const r of sec.rows) lines.push(r.join(BLOCK_TABLE_SEPARATOR));
+      lines.push(sectionLine(sec.headers));
+      for (const r of sec.rows) lines.push(sectionLine(r));
     }
   }
   const resultLabel = spec.result.label;

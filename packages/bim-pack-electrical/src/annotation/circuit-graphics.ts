@@ -1884,7 +1884,8 @@ export function deriveCircuitGraphics(model: ModelState, view: ViewElement, show
       const grp = settings.hints[g.linkId]?.mwbcGroup?.trim();
       const link = model.elements[g.linkId];
       if (!grp || link?.kind !== "service_link") return;
-      pushTo(mwbcBuckets, `${link.source.elementId}:${grp}`, { idx, g, link });
+      // Both the panel ID and the group name can contain colons.
+      pushTo(mwbcBuckets, JSON.stringify([link.source.elementId, grp]), { idx, g, link });
     });
     for (const linksInGroup of mwbcBuckets.values()) {
       linksInGroup.sort((a, b) => (a.link.source.positions[0] ?? 0) - (b.link.source.positions[0] ?? 0));

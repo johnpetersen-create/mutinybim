@@ -953,3 +953,19 @@ describe("explicit feeder paths", () => {
     }
   });
 });
+
+it("keeps home runs on different panels separate when group names contain colons", () => withUpgradePolicy(() => true, () => {
+  const b = new Building();
+  b.place("panel", "panel208", { panel_name: "P1" }, "P1", { x: -4000, y: 0 });
+  b.place("panel:east", "panel208", { panel_name: "P2" }, "P2", { x: 4000, y: 0 });
+  for (const [sourceId, position, x] of [["panel", 1, -2000], ["panel", 3, -1000], ["panel:east", 5, 2000]] as const) {
+    const id = `r${position}`;
+    b.place(id, "receptacle", { voltage: 120, load_va: 180 }, id, { x, y: 0 });
+    b.ok({ type: "create_service_link", linkId: `c${position}`, sourceId, positions: [position], members: [{ elementId: id }] });
+  }
+  plan(b, { style: "arcs", hints: { c1: { mwbcGroup: "east:lights" }, c3: { mwbcGroup: "east:lights" }, c5: { mwbcGroup: "lights" } } });
+  const runs = deriveCircuitGraphics(b.head, view(b.head), shownParts(b.head), SCALE);
+  expect(runs.find(g => g.linkId === "c1")?.homeRun).toMatchObject({ label: "P1-1,3", arrows: 2, mwbcHots: 2 });
+  expect(runs.find(g => g.linkId === "c3")?.homeRun).toBeNull();
+  expect(runs.find(g => g.linkId === "c5")?.homeRun?.label).toBe("P2-5");
+}));

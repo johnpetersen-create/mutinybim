@@ -331,6 +331,33 @@ export {
   rcBeamSheetSpec,
 } from "./rc-beam-sheet";
 export {
+  RC_BEAM_TORSION_CALC,
+  RC_BEAM_TORSION_CALC_ID,
+  RC_BEAM_TORSION_CALC_VERSION,
+  RC_BEAM_TORSION_EXAMPLE,
+  RC_BEAM_TORSION_INPUTS_NOTE,
+  RC_BEAM_TORSION_SCOPE_NOTE,
+  RC_BEAM_TORSION_TYPES,
+  evaluateRcBeamTorsion,
+  rcBeamTorsionInputSchema,
+  runRcBeamTorsion,
+  type RcBeamTorsionInput,
+  type RcBeamTorsionParsed,
+  type RcBeamTorsionResult,
+  type RcBeamTorsionStatus,
+  type RcBeamTorsionType,
+} from "./rc-beam-torsion";
+export { RC_BEAM_TORSION_REFERENCES } from "./rc-beam-torsion-references";
+export {
+  RC_BEAM_TORSION_NUMBER_FIELDS,
+  RC_BEAM_TORSION_SHEET,
+  RC_BEAM_TORSION_SHEET_ID,
+  RC_BEAM_TORSION_STRING_FIELDS,
+  rcBeamTorsionInputsFromOptions,
+  rcBeamTorsionSheetOptions,
+  rcBeamTorsionSheetSpec,
+} from "./rc-beam-torsion-sheet";
+export {
   NDS_TIMBER_COLUMN_CALC,
   NDS_TIMBER_COLUMN_CALC_ID,
   NDS_TIMBER_COLUMN_CALC_VERSION,

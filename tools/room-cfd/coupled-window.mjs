@@ -3,6 +3,7 @@
 import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
+import { checkHVAC, checkLiveCase, hvacBalance, hvacReport } from "./live-hvac.mjs";
 import { examineExchange } from "./surface-exchange.mjs";
 import { patches, thermalRoom } from "./thermal-foam.mjs";
 
@@ -17,12 +18,12 @@ const report = z.looseObject({
   zone:z.string().min(1), dimensionsM:z.array(number.positive()).length(3),
   steps:z.array(z.looseObject({
     index:z.int().nonnegative(), durationS:z.int().min(1).max(3600), environment:z.int(),
-    initialK:kelvin, airK:kelvin, internalW:number, faces:z.looseObject(byPatch(() => face)),
+    hvac:hvacReport.optional(), initialK:kelvin, airK:kelvin, internalW:number, faces:z.looseObject(byPatch(() => face)),
   })).min(1).max(48),
 });
 
 const adapter = fileURLToPath(new URL("./energyplus_exchange.py",import.meta.url));
-function replay(model,start,loads,weather,signal,terminalLoads) {
+function replay(model,start,loads,weather,signal,terminalLoads,liveHVAC) {
   return new Promise((resolve,reject) => {
     const child = execFile("python3",["-B",adapter,...(weather ? [weather] : [])],
       {signal,timeout:60000,maxBuffer:1024*1024}, (error,stdout) => {
@@ -33,13 +34,19 @@ function replay(model,start,loads,weather,signal,terminalLoads) {
               s.environment !== run.steps[0].environment || s.durationS !== run.steps[0].durationS)) {
             throw Error("EnergyPlus clock mismatch.");
           }
+          for (const step of run.steps) {
+            if (liveHVAC) checkHVAC(liveHVAC,step.hvac);
+            if ((!liveHVAC && step.hvac) || (liveHVAC && step.terminalW !== undefined)) {
+              throw Error("HVAC configuration changed.");
+            }
+          }
           resolve(run);
         } catch {
           reject(Error("Invalid EnergyPlus measurement or clock."));
         }
       });
     child.stdin.on("error",() => reject(Error("Could not deliver the approved export.")));
-    child.stdin.end(JSON.stringify({model,start,loads,terminalLoads}));
+    child.stdin.end(JSON.stringify({model,start,loads,terminalLoads,liveHVAC}));
   });
 }
 
@@ -59,15 +66,16 @@ function checkPrefix(parent,trial,accepted) {
 
 // Each trial starts from the same committed air fields and identical EnergyPlus
 // history. A failed window never returns its partial fields as a coupled result.
-export async function solveWindow({model,weather,dimensionsM,spec,terminals},signal = AbortSignal.timeout(1800000)) {
+export async function solveWindow({model,weather,dimensionsM,spec,terminals,liveHVAC},signal = AbortSignal.timeout(1800000)) {
   signal.throwIfAborted();
   z.array(number.positive()).length(3).parse(dimensionsM);
   z.looseObject({start:z.int().min(0).max(1439),intervals:z.int().min(1).max(48),
     maxCellM:number.positive(),substeps:z.int().min(1).max(2000)}).parse(spec);
   const { start, intervals, substeps, maxCellM } = spec;
-  const terminalLoads = terminals === undefined ? undefined : [];
+  checkLiveCase(liveHVAC,terminals);
+  const terminalLoads = terminals === undefined || liveHVAC ? undefined : [];
   const native = Array(intervals).fill(null);
-  const parent = await replay(model,start,native,weather,signal,terminalLoads && native);
+  const parent = await replay(model,start,native,weather,signal,terminalLoads && native,liveHVAC);
   if (dimensionsM.some((v,i) => Math.abs(parent.dimensionsM[i]-v) > 1e-6)) {
     throw Error("The thermal export dimensions differ from the room.");
   }
@@ -81,9 +89,9 @@ export async function solveWindow({model,weather,dimensionsM,spec,terminals},sig
       const durationS = base.durationS;
       const stepId = base.environment+"/"+base.index;
       const predictor = loads.length ? checkPrefix(parent,
-        await replay(model,start,[...loads,null],weather,signal,terminalLoads && [...terminalLoads,null]),accepted) : base;
+        await replay(model,start,[...loads,null],weather,signal,terminalLoads && [...terminalLoads,null],liveHVAC),accepted) : base;
       const gains = predictor.internalW;
-      let air, envelope, rates, terminalW, previousW;
+      let air, envelope, rates, terminalW, previousW, appliedHVAC;
       const interfaces = patches.map(p => {
         const { id, areaM2, temperatureK } = predictor.faces[p];
         if (Math.abs(areaM2-room.areas[p]) > areaM2*1e-6) throw Error("CFD area mismatch.");
@@ -97,7 +105,8 @@ export async function solveWindow({model,weather,dimensionsM,spec,terminals},sig
           const temperatureK = byPatch((_,i) => surfaces[i].temperatureK);
           deadline.throwIfAborted();
           try {
-            inFlight = room.trial({temperatureK,internalW:gains,durationS,steps:substeps});
+            appliedHVAC = (envelope ?? predictor).hvac;
+            inFlight = room.trial({temperatureK,internalW:gains,durationS,steps:substeps,hvac:appliedHVAC});
             air = await inFlight;
           } catch {
             throw Error("OpenFOAM trial failed. Check the engine, restart and heat samples.");
@@ -117,11 +126,12 @@ export async function solveWindow({model,weather,dimensionsM,spec,terminals},sig
             id:surfaces[i].id,faces:[{areaM2:room.areas[p],toAirWm2:air.energyJ[p]/(durationS*room.areas[p])}],
           }))};
         },
-        converged:() => !terminalLoads || Math.abs(previousW-terminalW)<=0.05,
+        converged:() => (!terminals || Math.abs(previousW-terminalW)<=0.05) &&
+          (!liveHVAC || checkHVAC(liveHVAC,envelope.hvac,appliedHVAC)),
         async trialEnvelope({replaceConvection},deadline) {
           rates = byPatch((_,i) => -replaceConvection[i].toSolidW);
           const run = await replay(model,start,[...loads,rates],weather,AbortSignal.any([deadline,signal]),
-            terminalLoads && [...terminalLoads,terminalW]);
+            terminalLoads && [...terminalLoads,terminalW],liveHVAC);
           envelope = checkPrefix(parent,run,accepted);
           if (terminalLoads && !(Math.abs(envelope.terminalW-terminalW)<=1e-6)) throw Error("Terminal heat was not applied.");
           if (Math.abs(envelope.internalW-gains) > 1e-5) throw Error("Internal gains depend on the candidate. Use a fixed sensible split.");
@@ -135,13 +145,17 @@ export async function solveWindow({model,weather,dimensionsM,spec,terminals},sig
       signal.throwIfAborted();
       if (outcome.mode !== "interface-test") return {mode:"one-way",parent,stepId,reason:outcome.reason,history:outcome.history};
       // Commit exactly the trial that satisfied both solvers. Never recompute it.
+      if (liveHVAC) {
+        try { hvacBalance(appliedHVAC,envelope.hvac,air.ventilation,durationS); }
+        catch { return fallback("Check the sensible heat difference between CFD and live HVAC."); }
+      }
       room.accept(air);
       accepted.push(envelope);
       loads.push(rates);
       terminalLoads?.push(terminalW);
       // The predictor gain was actually applied to this air solve. The envelope
       // replay checks that rate independently, with a tolerance expressed in watts.
-      steps.push({stepId,durationS,appliedGainsJ:gains*durationS,history:outcome.history,air,envelope});
+      steps.push({stepId,durationS,appliedGainsJ:gains*durationS,history:outcome.history,air,envelope,...(liveHVAC && {appliedHVAC})});
     }
     return {mode:"two-way",qualified:false,parent,counts:room.counts,steps};
   } catch {

@@ -8,7 +8,7 @@ import { middleBase, voidBase, voidBox } from "../../geometry/wall-cuts";
 import { heldToStructure, isMemberPart } from "../../body-pairs";
 import { boxGap, depthText, enoughDepthMm, leastNeighborGapMm, measureNeighborPair, moveOutText } from "../../measure-bodies";
 import { nearPlumb, type BodyRecord } from "../../index-state";
-import { clashSize, boreEntries, componentMissingClassBody, convexHull2, isHollowBody, isHollowPart, measuredFinding, measuredOnOutline, partMaterialPieces, levelElevation, roofOpeningPieces, wallHeightsAt, elementShape } from "../../shapes";
+import { clashSize, boreEntries, componentMissingClassBody, convexHull2, isHollowBody, isHollowPart, measuredFinding, measuredOnOutline, partMaterialPieces, levelElevation, roofOpeningPieces, wallHeightsAt, elementShape, withoutClashSolid } from "../../shapes";
 import { storedDuct } from "../../stored-mechanical";
 import { linkedMountOf, type LinkedMount } from "../../linked-mount";
 import { FIT_SLACK_MM, fitInStudSpace, squareToWall, studExitWords, studOverrunWords, type StudExit, withinWallHeights, type StudOverrun } from "../../stud-space";
@@ -1369,6 +1369,7 @@ export const coordinationRules: readonly RuleDef[] = [
       skips: (model, el) => componentMissingClassBody(model.elements, el) !== null,
       words: (n) => `not checked: ${n} structural component${n === 1 ? " has" : "s have"} no clash solid because a required dimension (such as footing thickness) is not stated`,
     },
+    noSolid: { kinds: ["architecture.stair", "component"], noun: (model, el) => withoutClashSolid(model.elements, el) },
     prepare: pairSteps,
     onUnreadBody: unreadClash("clash-hard"),
     run: (ctx, el) => {
