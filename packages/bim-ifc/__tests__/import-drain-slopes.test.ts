@@ -11,6 +11,7 @@ import {
   landImport, planIfcImport, slopeInPerFt, validateModel,
   type BimElement, type ImportSource, type ModelState, type RunFitting, type RunSegment,
 } from "@permitzip/bim-kernel";
+import * as renewedMarks from "../../bim-kernel/src/import/renewed-marks";
 import * as drainSlopes from "../../bim-kernel/src/import/drain-slopes";
 import { bytesOfText, textOfBytes } from "../src/step-patch";
 import { exportIfc, exportIfcOntoBase, IfcBaseRefusal, readIfcSource } from "../src";
@@ -395,9 +396,13 @@ describe("writing it out again", () => {
   // file again clears it. The drains themselves are still what the file gives.
   it("stops on a bend imported before this without its drain, and names it", () => {
     const text = pairs();
+    // Landing left such a bend the mark it was planned with, too.
+    const unrenewed = jest.spyOn(renewedMarks, "withMarkRenewed").mockImplementation((_planned, next) => next);
     const earlier = jest.spyOn(drainSlopes, "settleDrainSlopes").mockReturnValue(0);
     const { model } = importInto(hostModel(), text);
     expect(runsOf(model).length).toBeLessThan(12);
+    unrenewed.mockRestore();
+    const renewed = importInto(hostModel(), text).model;
     expect(onto(model, text)).toBe(text);
     earlier.mockRestore();
     const why = refusal(model, text);
@@ -405,5 +410,16 @@ describe("writing it out again", () => {
     expect(why).toMatch(/IfcPipeFitting "Bend \d".*ports/);
     expect(why).not.toContain("IfcPipeSegment");
     expect(refusal(model, text, true)).toMatch(/IfcPipeFitting "Bend \d".*ports/);
+
+    // With its mark renewed, the bend shows that nobody edited it: the export still stops, and can keep the file's own.
+    expect(Object.keys(renewed.elements).sort()).toEqual(Object.keys(model.elements).sort());
+    const now = refusal(renewed, text);
+    expect(now).toContain("add --keep-original");
+    expect(now).toMatch(/IfcPipeFitting "Bend \d".*ports/);
+    expect(now).not.toContain("IfcPipeSegment");
+    const { bytes, report } = exportIfcOntoBase({ model: renewed, base: bytesOfText(text), keepOriginal: true });
+    expect(textOfBytes(bytes)).toBe(text);
+    expect(report.keptOriginal.length).toBeGreaterThan(0);
+    for (const kept of report.keptOriginal) expect(kept).toMatch(/^IfcPipeFitting "Bend \d" .*untouched here, but differs from the file in: ports/);
   });
 });
