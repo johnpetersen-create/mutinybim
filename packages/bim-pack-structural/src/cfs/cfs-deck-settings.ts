@@ -5,7 +5,7 @@ import type { PackParameterSet } from "@permitzip/bim-pack/runtime";
 import { z } from "zod";
 import { cfsStiffenerSchema } from "./cfs-stiffener";
 import { cfsConnectorProductSchema, cfsInstalledSchema } from "./cfs-connector";
-import { jsonParameters, partKeys, readJson, writeJson, type JsonField } from "../json-parts";
+import { jsonParameters, partKeys, readJson, readJsonValues, writeJson, type JsonField } from "../json-parts";
 import { cfsDimensionsSchema, cfsProductSchema, cfsRollFormerSchema, sectionFor, selectedProduct, twiceSelected, type CfsProduct, type CfsRollFormer } from "./cfs-catalog";
 import { cfsDirectStrengthSchema } from "./cfs-direct-strength";
 import { designationKey, parseCfsDesignation, type CfsEnteredDimensions, type CfsParse } from "./cfs-section";
@@ -314,6 +314,20 @@ export function cfsDeckValues(s: CfsFloorSettingsInput | CfsRoofSettingsInput): 
     ?? (s.rollFormer ? writeJson(f.machine, s.rollFormer as CfsRollFormer, values) : clear(f.machine, values))
     ?? (s.fasteners ? writeJson(f.fasteners, s.fasteners as CfsDeckFastenerSettings, values) : clear(f.fasteners, values));
   return refused ? { refused } : { values };
+}
+
+/** Settings checked as they would be stored and read back, without storing them. Parts saved from an earlier layout are not theirs. */
+export function trialCfsDeckSettings(s: CfsFloorSettingsInput | CfsRoofSettingsInput): CfsDeckSettings | { readonly refused: string } {
+  const encoded = cfsDeckValues(s);
+  if ("refused" in encoded) return encoded;
+  const f = FIELDS[s.kind];
+  const problems: string[] = [];
+  const read = <T>(field: JsonField<T>): T | null => readJsonValues(encoded.values, field, problems) ?? null;
+  const out: CfsDeckSettings = {
+    kind: s.kind, hostId: s.hostId, floor: s.kind === "floor" ? read(f.layout as JsonField<CfsFloorLayout>) : null, roof: s.kind === "roof" ? read(f.layout as JsonField<CfsRoofLayout>) : null,
+    trusses: read(f.trusses), design: read(f.design), products: read(f.products) ?? [], rollFormer: read(f.machine), fasteners: read(f.fasteners), saved: null, shapes: {}, drawingOnly: false,
+  };
+  return problems[0] ? { refused: problems[0] } : out;
 }
 
 /** Only the loads and acceptance, for recording a decision on a set as it stands. */

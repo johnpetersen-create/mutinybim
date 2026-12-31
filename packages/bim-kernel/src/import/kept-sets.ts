@@ -1,3 +1,4 @@
+import { designFields } from "../elements/design-fields";
 import { isReadonlyArray } from "../is-readonly-array";
 import { canonicalJson } from "../canonical";
 import { elementTypeValue } from "../elements/types";
@@ -69,21 +70,6 @@ export function mergeKeptSets(sets: readonly IfcKeptSet[]): readonly IfcKeptSet[
   return out.length === sets.length ? sets : out;
 }
 
-/**
- * Fields an edit, a landing or a record upgrade changes without changing what the element is: its edit bookkeeping,
- * its schema version, and a class the upgrade fills in from recognition (`classSource: "recognised"`; such a class
- * follows the fields, so a change of class shows in them).
- */
-const NOT_FINGERPRINTED: ReadonlySet<string> = new Set(["provenance", "version", "authoredRev", "valueBasis", "locked", "schemaVersion", "classSource"]);
-
-/**
- * Fields the model works out from others whenever it lands or edits a record, by kind: a door's or window's place
- * on its wall follows its host and its offset, a tag's follows its target, a dimension measures what it points at.
- * Landing an import works them out again (a hosted opening's place to the wall's own rounding), so they are not part
- * of what the element is; the fields they follow are.
- */
-const DERIVED: Readonly<Record<string, readonly string[]>> = { opening: ["position"], tag: ["position"], dimension: ["valueMm"] };
-
 /** FNV-1a over the text, twice with different seeds: 64 bits, base 36. */
 function hash64(text: string): string {
   let a = 0x811c9dc5;
@@ -96,20 +82,10 @@ function hash64(text: string): string {
   return `${(a >>> 0).toString(36)}.${(b >>> 0).toString(36)}`;
 }
 
-/**
- * The element's own fields, without provenance, edit bookkeeping and what the model works out from the rest. A run's
- * `flow` is the sum of the loads beyond it, so it changes when something else is edited. It counts as `runFlow`: 0, which
- * is what an import gives every run, so a stamp is the same text as before flows were left out, for older versions too.
- */
+/** Provenance, locks and value basis affect review, but do not change a quantity. */
 function ownFields(el: BimElement, runFlow = 0): Record<string, unknown> {
-  const rest: Record<string, unknown> = {};
-  const recognised = Reflect.get(el, "classSource") === "recognised";
-  const derived = DERIVED[el.kind];
-  for (const [key, v] of Object.entries(el)) {
-    if (NOT_FINGERPRINTED.has(key) || (recognised && key === "classId") || derived?.includes(key)) continue;
-    rest[key] = key === "flow" && el.kind === "run_segment" ? runFlow : v;
-  }
-  return rest;
+  const { provenance, locked, valueBasis, ...fields } = designFields(el, runFlow);
+  return fields;
 }
 
 /** The openings (doors, windows, holes) each host holds, by host id: built once per element record. */
@@ -261,6 +237,11 @@ export function keptSetsCurrent(el: BimElement, elements: Readonly<Record<string
   return typeof stamp === "string" && stamp === keptSetsFingerprint(el, hostedCuts(elements, el.id));
 }
 
+/** Use the same landed fields for an initial import and a retry after a dropped joint. */
+export function landingSetsFingerprint(el: BimElement, cuts: readonly unknown[]): string {
+  return keptSetsFingerprint(withoutGroupPhasesAndStage(landingRecord(el)), cuts);
+}
+
 /**
  * The record with the file's sets kept on it (shared ones by reference), stamped with its fingerprint and that of
  * the openings it hosts among `records` (the import's own records). The fingerprint is of the record as it lands,
@@ -271,7 +252,7 @@ export function keptSetsCurrent(el: BimElement, elements: Readonly<Record<string
 export function withKeptSets<T extends BimElement>(el: T, sets: readonly IfcKeptSetEntry[] | undefined, records: readonly BimElement[] = [], sourceShapeChanged = false): T {
   if (!sets || sets.length === 0 || !("provenance" in el) || !el.provenance) return el;
   const { ifcSetsOf: _previous, ...provenance } = el.provenance;
-  const stamp = sourceShapeChanged ? {} : { ifcSetsOf: keptSetsFingerprint(withoutGroupPhasesAndStage(landingRecord(el)), hostedCuts(records, el.id)) };
+  const stamp = sourceShapeChanged ? {} : { ifcSetsOf: landingSetsFingerprint(el, hostedCuts(records, el.id)) };
   return { ...el, provenance: { ...provenance, ifcSets: sets, ...stamp } };
 }
 

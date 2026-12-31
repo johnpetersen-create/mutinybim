@@ -116,7 +116,7 @@ export function annotationGrips(model: ModelState, view: ViewElement | null, ite
     if (item.callout.boundary && item.callout.boundary.length >= 3) {
       const bnd = item.callout.boundary
       bnd.forEach((pt, index) => {
-        out.push({ key: `v${index}`, kind: 'callout-vertex', index, at: toPaper(pt), follows: false, label: `Drag callout corner ${index + 1} (snaps to walls & grids)` })
+        out.push({ key: `v${index}`, kind: 'callout-vertex', index, at: toPaper(pt), follows: false, label: `Drag callout corner ${index + 1} (snaps to walls & grids in a plan)` })
       })
       // Direct edge-slide handles for every P-line edge (like dragging a wall in/out without opening Edit Boundary).
       for (let i = 0; i < bnd.length; i++) {
@@ -135,7 +135,7 @@ export function annotationGrips(model: ModelState, view: ViewElement | null, ite
           ...(axis ? { axis } : {}),
           at: toPaper(mid),
           follows: false,
-          label: 'Drag callout edge in or out (snaps to walls & grids)',
+          label: 'Drag callout edge in or out (snaps to walls & grids in a plan)',
         })
       }
     } else if (item.points[0] && item.points[1]) {
@@ -147,14 +147,14 @@ export function annotationGrips(model: ModelState, view: ViewElement | null, ite
       const midY = (min.y + max.y) / 2
       const corners = [min, { x: max.x, y: min.y }, max, { x: min.x, y: max.y }]
       corners.forEach((c, index) => {
-        out.push({ key: `c${index}`, kind: 'callout-corner', index, at: toPaper(c), follows: false, label: 'Drag callout corner (snaps to walls & grids; syncs enlarged view crop)' })
+        out.push({ key: `c${index}`, kind: 'callout-corner', index, at: toPaper(c), follows: false, label: 'Drag callout corner (snaps to walls & grids in a plan; syncs enlarged view crop)' })
       })
       // 4 Revit-style edge extent grips: 0=north(+y), 1=east(+x), 2=south(-y), 3=west(-x)
       out.push(
-        { key: 'e0', kind: 'callout-edge', index: 0, axis: 'y', at: toPaper({ x: midX, y: max.y }), follows: false, label: 'Drag top extent (snaps to walls & grids)' },
-        { key: 'e1', kind: 'callout-edge', index: 1, axis: 'x', at: toPaper({ x: max.x, y: midY }), follows: false, label: 'Drag right extent (snaps to walls & grids)' },
-        { key: 'e2', kind: 'callout-edge', index: 2, axis: 'y', at: toPaper({ x: midX, y: min.y }), follows: false, label: 'Drag bottom extent (snaps to walls & grids)' },
-        { key: 'e3', kind: 'callout-edge', index: 3, axis: 'x', at: toPaper({ x: min.x, y: midY }), follows: false, label: 'Drag left extent (snaps to walls & grids)' },
+        { key: 'e0', kind: 'callout-edge', index: 0, axis: 'y', at: toPaper({ x: midX, y: max.y }), follows: false, label: 'Drag top extent (snaps to walls & grids in a plan)' },
+        { key: 'e1', kind: 'callout-edge', index: 1, axis: 'x', at: toPaper({ x: max.x, y: midY }), follows: false, label: 'Drag right extent (snaps to walls & grids in a plan)' },
+        { key: 'e2', kind: 'callout-edge', index: 2, axis: 'y', at: toPaper({ x: midX, y: min.y }), follows: false, label: 'Drag bottom extent (snaps to walls & grids in a plan)' },
+        { key: 'e3', kind: 'callout-edge', index: 3, axis: 'x', at: toPaper({ x: min.x, y: midY }), follows: false, label: 'Drag left extent (snaps to walls & grids in a plan)' },
       )
     }
     if (head) out.push({ key: 'head', kind: 'callout-head', index: 0, at: toPaper(head), follows: true, label: 'Drag the callout bubble' })

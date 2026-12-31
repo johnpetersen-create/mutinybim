@@ -216,7 +216,7 @@ export function matchCeilingDiffuserFace(
   }
 
   // Without verified solid ceiling coverage over the whole face, check every reported roof opening
-  // (including reason "ceiling", because the kernel counts cloud/soffit ceilings as closing holes).
+  // even if a ceiling covers part of the opening elsewhere on the same host.
   // Empty or incompletely described openings only carry area and host IDs in the shell, so read
   // the host's actual holes and refuse an uncertain match if that geometry is missing.
   if (!coveredBySolidCeiling) {

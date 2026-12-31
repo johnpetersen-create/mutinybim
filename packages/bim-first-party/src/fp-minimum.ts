@@ -1,4 +1,5 @@
 import { drawingCaps, elementsOfKind, formScheduleSupport as forms, type FormScheduleDef } from "@permitzip/bim-kernel";
+import { formUnits } from "./fp-form-units";
 import { readFpDevices } from "./fp-devices";
 import { demandGpm } from "./fp-water";
 
@@ -49,17 +50,23 @@ export const FP_MINIMUM: FormScheduleDef = {
       const columns = forms.templateColumnKeys(def);
       if (!columns.includes("device") || !columns.includes("run"))
         return forms.empty(def, def.template.title, "Include separate {device} and {run} columns to identify each outlet and its stored link");
+      const u = formUnits(model);
+      const paper = u.columns(def,FP_MINIMUM,false);
       const rows = devices.map(d => {
         const values: Record<string,string> = { device: d.id, run: d.runId, kind: d.kind,
-          k: rating(d.kGpmSqrtPsi), pressure: rating(d.minPsi),
+          k: rating(d.kGpmSqrtPsi === null ? null : u.sprinkler(d.kGpmSqrtPsi)), pressure: rating(d.minPsi === null ? null : u.p(d.minPsi)),
           flow: d.kind !== "sprinkler" ? "N/A" : d.kGpmSqrtPsi && d.minPsi ?
-            rating(demandGpm(d.kGpmSqrtPsi,d.minPsi)) : "Unrated" };
+            rating(u.q(demandGpm(d.kGpmSqrtPsi,d.minPsi))) : "Unrated" };
         return { ids: [d.id,d.runId], value: (path: string) => values[path] ?? "" };
       });
-      const form = forms.listForm(model,def,rows,sys.id);
+      const form = forms.listForm(model,paper,rows,sys.id);
       return forms.fitSingleLineList({ ...form, notes: [...form.notes,
         "Stored reciprocal links only; physical fit not checked.",
-        "Per linked outlet at authored minimum only. Not a balanced system demand."] },def);
-    } catch { return forms.empty(def, def.template.title, "Check linked device roles, ratings, units and numerical range"); }
+        "Per linked outlet at authored minimum only. Not a balanced system demand."] },paper);
+    } catch (error) {
+      const message = error instanceof Error && error.message.startsWith("Use the standard heading") ?
+        error.message : "Check linked device roles, ratings, units and numerical range";
+      return forms.empty(def, def.template.title, message);
+    }
   }
 };

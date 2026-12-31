@@ -38,7 +38,7 @@ export * from "../construction/install-status";
 export * from "../construction/install-progress";
 export * from "../construction/install-status-filter";
 export * from "../cost/sources";
-export { phasesWithWork } from "../cost/phase-work";
+export { existingPhaseReader, phasesWithWork } from "../cost/phase-work";
 export { priceTakeoff, priceTakeoffWithScope, pricingCoverage } from "../cost/price";
 export type { DerivedTotalProvenance, ExistingLine, NoRateLine, PricedAssumption, PricedBreakdownTotals, PricedLine, PricedTakeoff, PricedTwice, PriceTakeoffOptions, PricingCoverage, PricingCoverageStatus, TemporaryWork, UnpricedLine } from "../cost/price";
 export * from "../cost/earned-value";

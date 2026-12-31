@@ -144,7 +144,7 @@ export interface NormalPhotometricsOptions {
   readonly spaceIds?: readonly string[];
   /** Calculation grid spacing in feet (default 2.0 ft). */
   readonly gridSpacingFt?: number;
-  /** Workplane elevation above finished floor in inches (default 30"). */
+  /** Workplane elevation above finished floor in inches. When omitted, each room uses its own standard height (0 in a corridor). */
   readonly workplaneHeightIn?: number;
   /**
    * Calculation fidelity mode:
@@ -297,6 +297,7 @@ export interface PhotometricsNormalResult {
   readonly useMaterialReflectances: boolean;
   readonly includeFurnitureOcclusion: boolean;
   readonly gridSpacingFt: number;
+  /** The height asked for, held to 0 to 120, or 30 when none was. Each entry in `spaces` has the height it was calculated at. */
   readonly workplaneHeightIn: number;
   readonly interReflectance: boolean;
   /** Active inter-reflectance method (`"patch_radiosity"` = 4-bounce spatially-resolved patch radiosity; `"cavity"` = uniform zonal-cavity). */
@@ -1320,7 +1321,9 @@ export function evaluateNormalPhotometrics(
         l: options.level ?? "",
         s: options.spaceIds ?? null,
         g: options.gridSpacingFt ?? 2,
-        w: options.workplaneHeightIn ?? 30,
+        // Without a height, each room uses its own standard one. That is not the same as asking for 30.
+        w: options.workplaneHeightIn === undefined ? "room" : options.workplaneHeightIn,
+        zo: options.zonesOnly === true,
         cm: calculationMode,
         mr: useMaterialReflectances,
         fo: includeFurnitureOcclusion,

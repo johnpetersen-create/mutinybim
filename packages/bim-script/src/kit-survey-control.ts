@@ -2,10 +2,12 @@
 import {
   SITE_ID,
   SurveyControlListError,
+  compareBenchmarksWithTerrain,
   reviewSurveyControlList,
   siteOf,
   surveyControlBenchmark,
   unitSystemOf,
+  type BenchmarkTerrainReport,
   type ModelState,
   type SiteCrs,
   type SurveyControlPartCheckSpec,
@@ -20,6 +22,8 @@ import { ScriptReadError, sliceHoldsAll } from "./slice";
 import { onWorking, sliceOf } from "./working";
 
 export type {
+  BenchmarkTerrainReport,
+  BenchmarkTerrainRow,
   SurveyControlCsvDigest,
   SurveyControlFrame,
   SurveyControlPartCheck,
@@ -159,4 +163,31 @@ export function addSurveyBenchmark(ctx: ScriptContext, point: SurveyControlPoint
   });
   ctx.edit({ type: "set_site_crs", crs: { benchmarks: next } });
   return point.id;
+}
+
+/** What `building.compareBenchmarksWithTerrain` checks: one terrain surface, the height datum its source states, and how far apart is fine. */
+export interface BenchmarkTerrainCheckSpec {
+  readonly surface: string;
+  /** Such as "NAVD88" or "EGM2008". A surface doesn't store its datum. */
+  readonly terrainDatum: string;
+  readonly tolerance: Measure;
+}
+
+const TERRAIN_OPTIONS = knownOptionKeys<BenchmarkTerrainCheckSpec>({ surface: true, terrainDatum: true, tolerance: true });
+
+/** Read a terrain surface at each saved site benchmark and report how far apart they are. Read only. */
+export function compareBenchmarksTerrain(ctx: ScriptContext, spec: BenchmarkTerrainCheckSpec): BenchmarkTerrainReport {
+  const helper = "building.compareBenchmarksWithTerrain";
+  assertKnownOptions(spec, TERRAIN_OPTIONS, helper);
+  if (typeof spec.terrainDatum !== "string") throw new ScriptRunError(`${helper}: terrainDatum is the height datum the terrain's source states, such as "NAVD88".`);
+  const toleranceMm = lengthMm(helper, spec.tolerance, "tolerance");
+  return onWorking(ctx, helper, (model) => {
+    savedCrs(ctx, helper, model);
+    if (!model.elements[spec.surface] && sliceOf(ctx)) throw new ScriptReadError(`${helper}: there is no ${spec.surface} here. Add the surface to reads.ids, or "civil.grading_surface" to reads.kinds.`);
+    try {
+      return compareBenchmarksWithTerrain(model, { surfaceId: spec.surface, terrainDatum: spec.terrainDatum, toleranceMm });
+    } catch (error) {
+      throw new ScriptRunError(`${helper}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  });
 }

@@ -3,7 +3,7 @@
  */
 
 export const PACK_ID = "door_detailer";
-export const PACK_VERSION = "0.4.0";
+export const PACK_VERSION = "0.5.0";
 
 /** The Openings add-on this one reads (its hardware sets), and the version range it was built against. */
 export const OPENINGS_PACK_ID = "openings";
@@ -38,5 +38,5 @@ export type DoorDetailerRuleId = (typeof RULE_IDS)[keyof typeof RULE_IDS];
 export const ALL_RULE_IDS: readonly DoorDetailerRuleId[] = Object.values(RULE_IDS);
 
 /** The modelled openings this version can check. */
-export const OPENING_IDS = ["STR-1", "MOR-1", "STA-1", "CLS-1", "MAG-1"] as const;
+export const OPENING_IDS = ["STR-1", "MOR-1", "STA-1", "CLS-1", "MAG-1", "ELR-2"] as const;
 export type OpeningId = (typeof OPENING_IDS)[number];

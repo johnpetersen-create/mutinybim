@@ -79,3 +79,74 @@ fallback and access checks also withhold samples.
 Run `node --import tsx --test tools/room-cfd/occupied-sampling.test.mjs`.
 Source Foundation 14 for the hot and cold wall test. The full refinement
 test above checks 36 automatic locations on each accepted interval.
+
+## Mean radiant and operative temperatures
+
+Set `withRadiation: true` in `thermal.planRoomExchange` to request the
+additional calculation. The operator must independently set `radiation` on
+the protected record returned by `current()`. The following value is an
+illustration. Supply a defensible clothing **surface temperature** in kelvin
+for the window, distinct from clothing insulation in clo.
+
+```json
+{"radiation":{"clothingSurfaceK":306}}
+```
+
+The host accepts 260–340 K, the same numerical envelope as the thermal
+worker. That range does not establish physiological plausibility. No
+temperature is assumed by default. The request and binding must agree.
+The review shows the method, assumptions, clothing temperature and occupied
+locations. Decline if these are inappropriate. The fingerprint covers all
+of them. Changing them invalidates the decision.
+
+### Read a result
+
+Read `result.radiation` only from the authorized job after qualification.
+It retains the reviewed assumptions. Each `locations` entry includes the
+probe ID, model position in metres and six dimensionless `viewFactors`
+keyed by the same patch names as the heat ledger. For each `intervals` row,
+match `stepId` and `endS` to the ledger and `samples[].id` to that step's
+`air.occupied`. Check the CFD cell centre and local mesh resolution.
+The estimate uses the requested position for radiation and the containing
+cell for air temperature and speed. The report carries `meanRadiantK`,
+`operativeC`, `airK`, `speedMps` and both transfer coefficients. It never
+changes the raw air samples, surfaces or solver control. Fallback and stale
+jobs release no estimates.
+
+### Method and limits
+
+Use the six accepted EnergyPlus inside face temperatures in kelvin for
+the same interval as the OpenFOAM air samples. Treat each face as black
+and isothermal, including any terminal grilles at their host face
+temperature. The point sees an unobstructed rectangular enclosure.
+The calculation omits reflected longwave radiation, occupant orientation,
+furniture, direct shortwave gains and any grille temperature difference.
+Avoid this approximation where these effects matter.
+
+For an infinitesimal sphere, a face's view factor is its solid angle divided
+by 4π. Split the face about the point's perpendicular projection. Each
+quadrant with sides a and b and normal distance d, all in metres, subtends
+`atan2(a b, d sqrt(a² + b² + d²))` steradians. Check that the six factors
+sum to one. The Stefan–Boltzmann relation gives the mean radiant temperature
+Tr as the fourth root of the sum of each factor times its face temperature
+to the fourth power.
+
+Use the dry heat transfer terms of Fanger's thermal comfort model
+(P. O. Fanger, *Thermal Comfort*, 1970). Take local speed v in m/s relative
+to a stationary occupant, air temperature Ta, clothing surface temperature
+Tcl and Tr in K. The larger free or forced convection coefficient is
+`hc = max(2.38 |Tcl − Ta|^0.25, 12.1 sqrt(v))`. Factor the difference of
+fourth powers for `hr = 3.96e−8 (Tcl + Tr) (Tcl² + Tr²)`. Both coefficients
+are in W/(m² K). Weight the air and radiant temperatures by these coefficients
+to estimate `operativeC = (hc Ta + hr Tr)/(hc + hr) − 273.15`. This
+linearized estimate does not predict clothing temperature, vote, comfort
+or compliance. Heat qualification alone cannot validate local air speeds.
+
+For a cube centre with one wall at 320 K and the other five faces at 290 K,
+each factor is 1/6 and Tr is 295.663 K. With Ta at 292 K and Tcl at 306 K,
+the estimate falls from 20.622 °C in still air to 20.375 °C at 0.25 m/s.
+
+Run `node --import tsx --test tools/room-cfd/occupied-radiation.test.mjs`.
+Source Foundation 14 and set `RUN_ENERGYPLUS=1` with EnergyPlus 26.1 on the
+Python path for the coupled interval test. The slower reviewed refinement
+test above exercises the full release and revocation path.

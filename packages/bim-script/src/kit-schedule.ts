@@ -316,6 +316,14 @@ export const schedule = {
    */
   setInstallStatus: installStatusKit.setInstallStatus,
 
+  /**
+   * Advance elements to `"inspected"` (default) or `"installed"` from an inspection checklist and per-check
+   * outcomes (#2291 / #2286). Only elements whose required checks all pass with no conflicts advance through
+   * `set_install_status`; failed, missing, uninspected, or conflicting elements stay blocked with exact check IDs.
+   * Pass `dryRun: true` for a read-only audit with zero emitted commands.
+   */
+  setInstallStatusFromChecklist: installStatusKit.setInstallStatusFromChecklist,
+
   /** Each element's recorded installed status (`not_started`, `installed`, `inspected`), as of `on` when given, with each step's day and recorder. */
   installStatus: installStatusKit.installStatus,
 

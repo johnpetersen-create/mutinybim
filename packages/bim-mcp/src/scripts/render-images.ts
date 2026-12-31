@@ -25,7 +25,8 @@ import {
   type ViewElement,
   type ViewFrame,
 } from "@permitzip/bim-kernel";
-import { RENDER_DPI_LIMIT, type ScriptRenderRequest } from "@permitzip/bim-script";
+import type { ScriptRenderRequest } from "@permitzip/bim-script";
+import { RENDER_DPI_LIMIT } from "@permitzip/bim-script/render-limits";
 import type { ScriptRenderedImage } from "../host";
 
 const MM_PER_IN = 25.4;

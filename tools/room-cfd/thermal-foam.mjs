@@ -13,7 +13,8 @@ import { faceAxis, patches } from "./room-faces.mjs";
 import { compilePorts, operatingPorts, portDictionary, portMonitors, portVelocity, terminalBudget } from "./terminal-ports.mjs";
 import { velocityCells } from "./openfoam.mjs";
 import { verifyRans } from "./jet-rans.mjs";
-import { compileJets, jetComparison } from "./jet-profile.mjs";
+import { prepareJets } from "./live-jet.mjs";
+import { jetComparison } from "./jet-profile.mjs";
 export { patches };
 
 const run = promisify(execFile);
@@ -123,7 +124,7 @@ export function checkTerminals(terminals,mesh,jets,model) {
   if (terminals===undefined && jets===undefined) return;
   for (const layers of [4,6]) {
     const {widths} = graded(mesh,mesh.dimensionsM,layers);
-    compileJets(jets,compilePorts(terminals,mesh.dimensionsM,widths),widths,300,model);
+    prepareJets(jets,compilePorts(terminals,mesh.dimensionsM,widths),widths,300,model);
   }
 }
 
@@ -147,7 +148,7 @@ export async function thermalRoom({ dimensionsM, maxCellM, initialK, symmetry = 
   const grid = graded(mesh,dims,layers);
   const probes = occupied === undefined ? undefined : occupiedCells(occupied,grid.widths,originM,dims);
   const areas = Object.freeze(Object.fromEntries(patches.map((p,i) => [p,product(dims)/dims[faceAxis(i)]])));
-  const {ports,rans} = compileJets(jets,compilePorts(terminals,dims,grid.widths),grid.widths,initialK);
+  const {ports,rans,operate} = prepareJets(jets,compilePorts(terminals,dims,grid.widths),grid.widths,initialK);
   if (symmetry && ports.length) throw Error("No terminals on the reference cavity.");
   const solidAreas = {...areas};
   for (const port of ports) solidAreas[port.patch] -= port.areaM2;
@@ -193,8 +194,9 @@ export async function thermalRoom({ dimensionsM, maxCellM, initialK, symmetry = 
         !patches.every(p => temperatureK[p] === null || temperature(temperatureK[p]))) throw Error("Check thermal boundaries.");
     const dt = durationS/steps, end = start+durationS;
     if (end > 172800) throw Error("Limit a study to 48 hours.");
-    if (rans && hvac !== undefined) throw Error("A live flow cannot reuse fixed-flow jet observations.");
-    const operating = operatingPorts(ports,hvac);
+    if (rans && !operate && hvac !== undefined) throw Error("A live flow cannot reuse fixed-flow jet observations.");
+    const liveJet = operate?.(hvac);
+    const operating = liveJet?.ports ?? operatingPorts(ports,hvac);
     const bc = boundaries(p => temperatureK[p] === null ? "type zeroGradient;" :
       "type fixedValue; value uniform "+temperatureK[p]+";",operating,p => p.kind==="supply" && p.flowM3s>0
         ? "type fixedValue; value uniform "+p.temperatureK+";" : "type zeroGradient;");
@@ -217,10 +219,19 @@ export async function thermalRoom({ dimensionsM, maxCellM, initialK, symmetry = 
       if (hvac !== undefined) {
         // Replace the boundary values on every retry. Preserve the exact
         // accepted interior velocity field, including on a restart.
-        const velocity = join(cwd,String(start),"U");
-        const parts = (await readFile(velocity,"utf8")).split("boundaryField");
-        if (parts.length !== 2) throw Error("Invalid velocity checkpoint.");
-        await writeFile(velocity,parts[0]+boundaries(() => "type noSlip;",operating,portVelocity));
+        const replace = async (name,bc) => {
+          const path = join(cwd,String(start),name);
+          const parts = (await readFile(path,"utf8")).split("boundaryField");
+          if (parts.length !== 2 || !bc) throw Error("Invalid air checkpoint.");
+          await writeFile(path,parts[0]+bc);
+        };
+        await replace("U",boundaries(() => "type noSlip;",operating,portVelocity));
+        if (liveJet) {
+          for (const name of ["k","epsilon"]) {
+            const text = liveJet.rans.files["0/"+name];
+            await replace(name,text.slice(text.indexOf("boundaryField")));
+          }
+        }
       }
       const log = await execute("foamRun");
       if (rans) verifyRans(log);
@@ -241,7 +252,7 @@ export async function thermalRoom({ dimensionsM, maxCellM, initialK, symmetry = 
       const temperatures = temperatureCells(await readFile(join(cwd,String(end),"T"),"utf8"),grid.volumes.length);
       const meanK = temperatures.reduce((s,v,i) => s+v*grid.volumes[i],0)/grid.volumes.reduce((a,b) => a+b,0);
       const velocities = (rans || probes) && velocityCells(await readFile(join(cwd,String(end),"U"),"utf8"),grid.volumes.length);
-      const jetValidation = rans && jetComparison(ports,velocities);
+      const jetValidation = liveJet ? liveJet.compare(velocities) : rans && jetComparison(ports,velocities);
       const samples = probes && sampleOccupied(probes,temperatures,velocities);
       const storageJ = product(dims)*1.2*1005*(meanK-airK);
       const residualJ = storageJ-internalW*durationS-(ventilation?.netJ ?? 0)-Object.values(energyJ).reduce((a,b) => a+b,0);

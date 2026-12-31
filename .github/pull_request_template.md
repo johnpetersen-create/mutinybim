@@ -28,5 +28,6 @@
 - [ ] No client, project, building or personal data, and no secrets.
 - [ ] No new dependency on closed-source or copyleft code; any new third-party notice is in `NOTICE`.
 - [ ] Messages and labels are in plain words that tell a person what to do next.
-- [ ] Feature PRs are wired into the Showcase project (`npm run demo`), unified with `@permitzip/bim-script` (`npm run docs`), and exercised locally against a running `bim-devserver` + local `mutinybim-mcp` server.
+- [ ] Features and user-facing fixes include headless API evidence above. A fresh client read the authorized inputs and results, matched the editor after a change and verified access limits.
+- [ ] Features and user-facing fixes are wired into the Showcase project (`npm run demo`), unified with `@permitzip/bim-script` (`npm run docs`), and exercised locally against a running `bim-devserver` + local `mutinybim-mcp` server.
 - [ ] If this adds or changes an engineering calculation, code rule or design default: the method or clause is cited, and a worked example is in the tests.

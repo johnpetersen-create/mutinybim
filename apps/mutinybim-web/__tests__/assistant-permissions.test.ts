@@ -39,3 +39,17 @@ test("preferences survive restart but never follow a client across accounts, sig
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("saving several cards rolls back the entire update on a stale card and allows clearing all boxes", () => {
+  const rules = new AssistantPermissions(":memory:");
+  try {
+    const change = { grant: "one", previous: "initial", allowed: ["cover", "save"] };
+    expect(rules.saveBatch("user", [change, { ...change, grant: "two", previous: "stale" }])).toBe(false);
+    expect(rules.read("user", "one").allowed).toEqual([]);
+    expect(rules.saveBatch("user", [change, { ...change, grant: "two" }])).toBe(true);
+    const previous = rules.read("user", "one").version;
+    expect(rules.saveBatch("user", [{ ...change, previous, allowed: [] }])).toBe(true);
+    expect(rules.read("user", "one").allowed).toEqual([]);
+    expect(rules.read("user", "two").allowed).toEqual(["cover", "save"]);
+  } finally { rules.close(); }
+});

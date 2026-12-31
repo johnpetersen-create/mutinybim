@@ -872,7 +872,7 @@ export function sharedPhases(org: Organization, a: BimElement, b: BimElement): {
 }
 
 /** Last phase in which the element stands during new work. Temporary work stands in its creation phase. */
-function lastStandingPhase(org: Organization, el: BimElement, created: number): number {
+export function lastStandingPhase(org: Organization, el: BimElement, created = org.phaseIndex.get(phaseCreatedOf(org, el)) ?? 0): number {
   const id = phaseDemolishedOf(org, el);
   const demolished = id === null ? undefined : org.phaseIndex.get(id);
   return demolished === undefined ? org.phases.length - 1 : Math.max(created, demolished - 1);

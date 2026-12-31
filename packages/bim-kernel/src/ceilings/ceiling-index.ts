@@ -2,7 +2,7 @@ import { registerRevisionCarry } from "../revision-carry";
 import { cellRange } from "../spaces/cell-range";
 import { elementsOfKind } from "../store";
 import type { BimElement, ElementId, Vec2 } from "../types";
-import { ceilingCovers, ceilingForm, ceilingHeightAtPoint, ceilingRoleId, ceilingSlope, isCeiling } from "./read";
+import { ceilingCovers, ceilingForm, ceilingHeightAtPoint, ceilingRoleId, ceilingSlope, isCeiling, isOpenToStructure } from "./read";
 import type { Ceiling, CeilingForm, CeilingSlope } from "./types";
 
 /**
@@ -197,9 +197,9 @@ export function ceilingsAt(elements: Elements, levelId: ElementId, point: Vec2):
   return out;
 }
 
-/** The ceiling seen from below at a plan point on a level (the lowest that covers it), or null when none does. */
-export function ceilingHeightAt(elements: Elements, levelId: ElementId, point: Vec2): CeilingHeightAt | null {
-  return ceilingsAt(elements, levelId, point)[0] ?? null;
+/** The lowest physical ceiling over a point at or above a level-relative height. For plan markers too, use ceilingsAt. */
+export function ceilingHeightAt(elements: Elements, levelId: ElementId, point: Vec2, atOrAboveMm = -Infinity): CeilingHeightAt | null {
+  return ceilingsAt(elements, levelId, point).find((c) => c.heightMm >= atOrAboveMm && !isOpenToStructure(c)) ?? null;
 }
 
 /** The ceilings a space hosts (those that name it), in the order they were indexed. */

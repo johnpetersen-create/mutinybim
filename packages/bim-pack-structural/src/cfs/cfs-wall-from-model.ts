@@ -72,11 +72,16 @@ export function cfsWallTrial(elements: Elements, el: BimElement, settings: CfsWa
   const trial = trialCfsWallSettings(settings);
   return "refused" in trial ? trial : compute(new Asked(elements), el, units, undefined, { settings: trial, problems: [] }).read;
 }
+/** The same, laid out and not checked: its members, and what stops it being framed. Never read this for strength. */
+export function cfsWallTrialLayout(elements: Elements, el: BimElement, settings: CfsWallSettingsInput, units?: UnitSystem): CfsWallRead | { readonly refused: string } {
+  const trial = trialCfsWallSettings(settings);
+  return "refused" in trial ? trial : compute(new Asked(elements), el, units, undefined, { settings: trial, problems: [] }, "layout").read;
+}
 
 /** The design is most of the work. It is kept with all it was worked out from besides the set itself: an edit that lays the wall again and changes none of that keeps it. */
 const designs = new WeakMap<BimElement, { readonly from: unknown; readonly designed: ReturnType<typeof designCfsWall> }>();
 /** Reads the model only by asking, so that all of what it depends on is kept with it. */
-function compute(ask: Asked, el: BimElement, units: UnitSystem | undefined, had?: Laid, trial?: ReturnType<typeof readCfsWallSettings>): { readonly read: CfsWallRead; readonly laid?: Laid } {
+function compute(ask: Asked, el: BimElement, units: UnitSystem | undefined, had?: Laid, trial?: ReturnType<typeof readCfsWallSettings>, scope?: "layout"): { readonly read: CfsWallRead; readonly laid?: Laid } {
   const { settings, problems } = trial ?? readCfsWallSettings(el);
   const { code, seismicReason, editions, records, unavailable } = ask.of((m) => cfsCodes(m, !!settings.systems?.panels.some((p) => p.basis === "seismic")));
   const findings: FramingFinding[] = problems.map((p, i) => ({ code: "bad-setting", severity: "error", subject: String(i), message: `A stored steel framing setting can't be read: ${p}.` }));
@@ -125,6 +130,7 @@ function compute(ask: Asked, el: BimElement, units: UnitSystem | undefined, had?
   const cos = dx / length;
   const sin = dy / length;
   const members = result.members.map((m) => ({ ...m, id: framingMemberId(el.id, m.key) }));
+  if (scope === "layout") return { read: { ...base, members, findings, complete: isComplete(findings), baseMm, bracedMm: result.bracedMm, studMm: result.studMm } };
 
   // Everything the members, their loads and what they stand between are worked out from, and the editions.
   const basis = [settings.layout, { ...settings.design, acceptedFor: undefined, acceptedDespite: undefined }, settings.products, settings.fasteners, length, heightMm, baseMm, wall.thickness, openings, joins.start, joins.end, joins.tees, code.ok ? code.record.edition : code.state, ...(settings.systems ? [settings.systems] : []), ...(seismicReason ? ["no S400"] : []), ...editionMarks(editions), ...unavailable];

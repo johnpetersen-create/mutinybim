@@ -9,6 +9,7 @@ import { flatDrainOverlaps, openedModelIssues, overlappingFlatDrains } from "./f
 import { hasKeptSets } from "./kept-sets";
 import type { BimElement, ElementId, ModelState } from "../types";
 import { landingRecord, restoreRunEnds } from "./extension-origins";
+import { withMarkRenewed } from "./renewed-marks";
 import { provenanceOf } from "./source-of";
 import { validateModel } from "../validate";
 import { isProjectAssetRecord } from "../materials/project";
@@ -496,5 +497,6 @@ export function settleDropped(records: readonly BimElement[], dropped: ReadonlyS
     if (next.length === kept.length) break;
     kept = next;
   }
-  return { kept: restoreRunEnds(records, kept, gone).map((r) => unjoined(r, gone)), needing };
+  // Restoring run ends preserves order. Compare each record to its own original without a second full index.
+  return { kept: restoreRunEnds(records, kept, gone).map((r, i) => withMarkRenewed(kept[i] ?? r, unjoined(r, gone), records)), needing };
 }

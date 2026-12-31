@@ -536,6 +536,31 @@ describe("NFPA 101 §7.9.2.1 / IBC §1008.3.5 emergency egress pass/fail, calcs,
     expect(reflective.overallAvgFc).toBeGreaterThan(black.overallAvgFc);
   });
 
+  it("keeps each room's own workplane, a chosen 30 inches and zones-only results apart in either order", () => {
+    const asks = [{}, { workplaneHeightIn: 30 }, { zonesOnly: true }];
+    for (const order of [asks, [...asks].reverse()]) {
+      const m = buildCorridorModel({ emergencyMode: "none", fixtureCount: 2 });
+      const heights = new Map(order.map((ask) => [JSON.stringify(ask), evaluateNormalPhotometrics(m, ask).spaces.map((space) => space.workplaneHeightIn)]));
+      expect(asks.map((ask) => heights.get(JSON.stringify(ask)))).toEqual([[0], [30], []]);
+      expect(evaluateNormalPhotometrics(m)).toBe(evaluateNormalPhotometrics(m, { zonesOnly: false }));
+    }
+  });
+
+  it("says the workplane each normal calculation used, also when spaces used different ones", () => {
+    const m = buildCorridorModel({ emergencyMode: "none", fixtureCount: 2 });
+    const outline = [{ x: 0, y: 0 }, { x: 3 * FT, y: 0 }, { x: 3 * FT, y: 3 * FT }, { x: 0, y: 3 * FT }];
+    const desk = { id: "desk", name: "Desk", outline, workplaneHeightIn: 28 };
+    const setup = (inputs: Record<string, unknown>) => {
+      const result = builtinCalcRegistry().run({ calc: "electrical.photometrics_normal", model: m, inputs });
+      if (!result.ok) throw new Error(result.reason);
+      return result.run.steps.find((step) => step.label === "Calculation setup")?.detail;
+    };
+    expect(setup({})).toContain('workplane 0" AFF,');
+    expect(setup({ workplaneHeightIn: 30 })).toContain('workplane 30" AFF,');
+    expect(setup({ zones: [desk] })).toContain('workplane 0" or 28" AFF by space,');
+    expect(setup({ zonesOnly: true })).toContain("no workplane,");
+  });
+
   it("passes NFPA 101 initial and 90-min checks with 2 battery-backed corridor fixtures and populates calcs + schedules", () => {
     const m = buildCorridorModel({ emergencyMode: "battery_pack", emergencyLumens: 1400, fixtureCount: 2 });
     const reg = builtinCalcRegistry();

@@ -285,9 +285,16 @@ describe("a roof opening in the energy model", () => {
       const both = read(building([HOLE], all(skylight, ceiling([HOLE]), ceiling([], rect(1000, 1000, 2000, 3000), { heightMm: 2200, form: "cloud" }, "cloud"))));
       expect(both.roofed).toEqual([["cloud", "ceiling", 2]]);
       expectExposed(both, 2);
-      const lap = read(building([HOLE], all(skylight, ceiling([rect(1000, 1000, 2000, 3000)]), ceiling([], rect(1500, 1000, 3000, 3000), { heightMm: 2200, form: "cloud" }, "cloud"))));
+      const layered = building([HOLE], all(skylight, ceiling([rect(1000, 1000, 2000, 3000)]), ceiling([], rect(1500, 1000, 3000, 3000), { heightMm: 2200, form: "cloud" }, "cloud")));
+      const lap = read(layered);
       expect(lap.roofed).toEqual([["cloud", "ceiling", 3]]);
       expectExposed(lap, 1);
+      // Behind the cloud, the upper solid ceiling still covers half the opening.
+      expect(roofsOf(layered)[0]?.behindPartialCeilings).toMatchObject({
+        netAreaM2: 98,
+        subSurfaces: [{ elementId: "sk", grossAreaM2: 2 }],
+        roofedOpenings: [{ elementId: "act", reason: "ceiling", areaM2: 2 }],
+      });
       expectExposed(read(building([HOLE], all(skylight, ceiling([], ROOM, { form: "open_to_structure" })))), 4);
     });
 

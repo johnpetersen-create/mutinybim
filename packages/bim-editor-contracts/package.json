@@ -29,6 +29,7 @@
     "./bim/code-change/words": "./src/bim/code-change/words.ts",
     "./bim/cost-source/client": "./src/bim/cost-source/client.ts",
     "./bim/cost-source/cost-source": "./src/bim/cost-source/cost-source.ts",
+    "./bim/cost-source/private-book": "./src/bim/cost-source/private-book.ts",
     "./bim/cost-source/schemas": "./src/bim/cost-source/schemas.ts",
     "./bim/cost-source/types": "./src/bim/cost-source/types.ts",
     "./bim/drawing-set-results": "./src/bim/drawing-set-results.ts",
@@ -96,6 +97,7 @@
     "@permitzip/bim-kernel": "*",
     "@permitzip/bim-sheets": "*",
     "@permitzip/bim-sync": "*",
+    "@permitzip/bim-units": "*",
     "zod": "^4.0.0"
   }
 }

@@ -4,8 +4,9 @@ import { isVerticalDirection, verticalStubElevationMm } from './plus-tee'
 import type { RouteChoices } from './RoutePanel'
 import { slopeChoiceOf } from './route-slope'
 
-const inches = (mm: number) => String(Math.round((mm / MM_PER_IN) * 1000) / 1000)
-const feet = (mm: number) => String(Math.round((mm / MM_PER_FT) * 10000) / 10000)
+// Seven places: three made a 400 mm duct 399.999 mm when it was copied.
+const inches = (mm: number) => String(Math.round((mm / MM_PER_IN) * 1e7) / 1e7)
+const feet = (mm: number) => String(Math.round((mm / MM_PER_FT) * 1e7) / 1e7)
 
 /** The size a piece carries: a straight piece's own, or an in-line fitting's first opening. */
 function sizeOf(el: RunSegment | RunFitting): RunSize | null {

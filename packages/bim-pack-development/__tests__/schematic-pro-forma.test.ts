@@ -7,7 +7,7 @@
  * stalls only in the assumptions). Expected figures are worked by hand below
  * from the drawn areas (100 ft × 100 ft = 10,000 SF a floor), not from the code.
  */
-import { asElementId, DEFAULT_SETTINGS, executeCommand, isFloorAreaSlab, MEASURE_RULE_POINT, measuredValue, quantityDeltasBetween, slabClassMeasureRule, withUpgradePolicy, type Command, type ModelState, type Revision } from "@permitzip/bim-kernel";
+import { asElementId, DEFAULT_SETTINGS, designMetrics, designMetricsCost, executeCommand, isFloorAreaSlab, MEASURE_RULE_POINT, measuredValue, quantityDeltasBetween, slabClassMeasureRule, withUpgradePolicy, type Command, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { contribute, definePack, PackSet, withPackSet } from "@permitzip/bim-kernel/packs";
 import { ProFormaInputError, schematicProForma, type ProFormaInput, type ProFormaReport } from "../src";
 
@@ -381,6 +381,12 @@ describe("floors, units and stalls that were there before the job", () => {
         }
       }
     }
+  });
+
+  it("agrees with the live design metrics under the same rate", () => {
+    const model = pair("office");
+    const live = designMetricsCost(designMetrics(model), { rates: { currency: "USD", uses: { office: { hardCost: office.uses.office!.hardCost! } } } });
+    expect(live).toMatchObject({ state: "priced", total: schematicProForma(model, office).total.hardCost });
   });
 
   it("says nothing of existing work when there is none, or when nothing is priced", () => {

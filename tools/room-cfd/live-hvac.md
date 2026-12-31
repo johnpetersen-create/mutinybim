@@ -16,6 +16,8 @@ Check both node names, their mapping to the two physical terminals, the equipmen
 
 The [EnergyPlus adapter](energyplus-exchange.md) accepts one recirculating `ZoneHVAC:IdealLoadsAirSystem` with a dual-setpoint thermostat. Set both humidity controls explicitly to `None`. Use direct named nodes. Separate exhaust, outdoor air, latent control, equipment networks and multiple zones are outside this model. The parent keeps the same live system and native convection. It remains available if a numerical trial fails. This idealized system cannot establish real equipment or diffuser performance.
 
+To model turbulent discharge, provide the [measured operating points](jet-profile.md#live-hvac-supply) for the selected supply. A single fixed-flow profile cannot qualify a changing flow.
+
 ## What circulates in each trial
 
 1. EnergyPlus meters supply and return temperature and mass flow at every system reporting step, plus the system's zone sensible heating and cooling rates. Require a contiguous clock across the zone interval and balanced, nonnegative flow. Divide integrated mass and net heating by zone duration. Use mass-weighted temperatures. For a fully off interval, report time averages for diagnostics and impose zero velocity and zero temperature gradient at both terminals.

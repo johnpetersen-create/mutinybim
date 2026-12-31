@@ -1,12 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
   INSTALL_STATUSES,
+  checklistInstallStatusOptionsProblem,
+  checklistKeysProblem,
   installProgress,
   installProgressOptionsProblem,
   installStatusFilter,
   installStatusOn,
   isPlannedDate,
+  planInstallStatusFromChecklist,
   readInstallRecord,
+  type Checklist,
+  type ChecklistAlreadyAtStatusElement,
+  type ChecklistBlockedElement,
+  type ChecklistCheckResult,
+  type ChecklistEligibleElement,
+  type ChecklistInstallStatusPlan,
+  type ChecklistStatusProblem,
+  type ChecklistTargetStatus,
+  type ChecklistTemplate,
   type InstallProgress,
   type InstallStatus,
   type InstallStatusFilter,
@@ -32,18 +44,78 @@ export interface SetInstallStatusSpec {
   readonly on?: string;
   /** Who recorded it: a person, crew or role. */
   readonly by?: string;
+  /** Optional concise provenance note (for example, checklist name and check count). Leave out for not_started. */
+  readonly note?: string;
   /** Change a step already recorded with another day or name, or go back to not started. */
   readonly replace?: boolean;
 }
 
-const SET_OPTIONS = knownOptionKeys<SetInstallStatusSpec>({ status: true, on: true, by: true, replace: true });
+const SET_OPTIONS = knownOptionKeys<SetInstallStatusSpec>({ status: true, on: true, by: true, note: true, replace: true });
+
+export interface SetInstallStatusFromChecklistSpec {
+  /** An expanded Checklist from `documents.checklist` or a `ChecklistTemplate` `{ name, filter, items }`. */
+  readonly checklist: Checklist | ChecklistTemplate;
+  /** Per-(elementId, checkId) inspection outcomes (`pass`, `fail`, `not_inspected`). */
+  readonly results: readonly ChecklistCheckResult[];
+  /** The day (YYYY-MM-DD) to record on eligible elements. Never reads the clock. */
+  readonly on: string;
+  /** Optional recorder (person, crew, or role). */
+  readonly by?: string;
+  /** Optional note appended to the checklist provenance note on each recorded step. */
+  readonly note?: string;
+  /** When true, evaluate and return the report without emitting any edit commands. Default false. */
+  readonly dryRun?: boolean;
+  /** Target status for eligible elements: `"inspected"` (default) or `"installed"`. */
+  readonly targetStatus?: ChecklistTargetStatus;
+  /** When true, overwrite an existing step at targetStatus on another day or recorder. Default false. */
+  readonly replace?: boolean;
+}
+
+export interface SetInstallStatusFromChecklistResult {
+  readonly checklistName: string;
+  readonly targetStatus: ChecklistTargetStatus;
+  readonly on: string;
+  readonly by: string | null;
+  readonly dryRun: boolean;
+  /** Elements advanced to `targetStatus` (or eligible to advance when `dryRun: true`). */
+  readonly updated: readonly ChecklistEligibleElement[];
+  /** Elements already at (or past) `targetStatus` on or before `on`; no redundant edit emitted. */
+  readonly alreadyAtStatus: readonly ChecklistAlreadyAtStatusElement[];
+  /** Elements never advanced, with exact failed/pending/conflicting check IDs and reasons. */
+  readonly blocked: readonly ChecklistBlockedElement[];
+  /** Input, matching, conflict, or stored-record problems encountered. */
+  readonly problems: readonly ChecklistStatusProblem[];
+  /** Number of `set_install_status` commands emitted (always 0 when `dryRun: true` or `updated.length === 0`). */
+  readonly emittedCommands: number;
+  readonly summary: readonly string[];
+}
+
+const SET_FROM_CHECKLIST_OPTIONS = knownOptionKeys<SetInstallStatusFromChecklistSpec>({
+  checklist: true,
+  results: true,
+  on: true,
+  by: true,
+  note: true,
+  dryRun: true,
+  targetStatus: true,
+  replace: true,
+});
+
+const CHECKLIST_RESULT_OPTIONS = knownOptionKeys<ChecklistCheckResult>({
+  elementId: true,
+  checkId: true,
+  outcome: true,
+  on: true,
+  by: true,
+  note: true,
+});
 
 export interface InstallStatusRow {
   readonly id: string;
   /** The status on `on` when given, else with every step recorded. */
   readonly status: InstallStatus;
-  readonly installed: { readonly on: string; readonly by?: string } | null;
-  readonly inspected: { readonly on: string; readonly by?: string } | null;
+  readonly installed: { readonly on: string; readonly by?: string; readonly note?: string } | null;
+  readonly inspected: { readonly on: string; readonly by?: string; readonly note?: string } | null;
   /** Why the stored record can't be read (it then reads not started); absent when it reads. */
   readonly problem?: string;
 }
@@ -109,10 +181,117 @@ export const installStatusKit = {
           status: spec.status,
           ...(spec.on !== undefined ? { on: spec.on } : {}),
           ...(spec.by !== undefined ? { by: spec.by } : {}),
+          ...(spec.note !== undefined ? { note: spec.note } : {}),
           ...(spec.replace !== undefined ? { replace: spec.replace } : {}),
         });
       }
     });
+  },
+
+  /**
+   * Advance elements to `"inspected"` (default) or `"installed"` from an inspection checklist and per-check
+   * outcomes (#2291 / #2286). Every required check for an element must pass with no conflicts or invalid dates;
+   * elements with failed, missing, uninspected, or conflicting checks — or not yet recorded installed when
+   * advancing to inspected — are never advanced and are listed in `blocked` with exact check IDs and reasons.
+   * Eligible elements are batched through `set_install_status` (previewed before apply, never bypassing approval).
+   * Pass `dryRun: true` for a read-only audit that emits zero commands.
+   */
+  setInstallStatusFromChecklist(ctx: ScriptContext, spec: SetInstallStatusFromChecklistSpec): SetInstallStatusFromChecklistResult {
+    const helper = "schedule.setInstallStatusFromChecklist";
+    if (spec === null || typeof spec !== "object" || Array.isArray(spec)) {
+      throw new ScriptRunError(`${helper}(ctx, { checklist, results, on, ... }) takes a checklist, per-check results, and a YYYY-MM-DD day.`);
+    }
+    assertKnownOptions(spec, SET_FROM_CHECKLIST_OPTIONS, helper);
+    if (spec.dryRun !== undefined && typeof spec.dryRun !== "boolean") {
+      throw new ScriptRunError(`${helper}: dryRun must be true or false.`);
+    }
+    const dryRun = spec.dryRun === true;
+    const planOptions = {
+      on: spec.on,
+      ...(spec.by !== undefined ? { by: spec.by } : {}),
+      ...(spec.note !== undefined ? { note: spec.note } : {}),
+      ...(spec.targetStatus !== undefined ? { targetStatus: spec.targetStatus } : {}),
+      ...(spec.replace !== undefined ? { replace: spec.replace } : {}),
+    };
+    const optProblem = checklistInstallStatusOptionsProblem(planOptions);
+    if (optProblem) throw new ScriptRunError(`${helper}: ${optProblem}.`);
+    if (spec.checklist === null || typeof spec.checklist !== "object" || Array.isArray(spec.checklist)) {
+      throw new ScriptRunError(`${helper}: checklist must be a Checklist from documents.checklist or a ChecklistTemplate { name, filter, items }.`);
+    }
+    if (!Array.isArray(spec.results)) {
+      throw new ScriptRunError(`${helper}: results must be a list of { elementId, checkId, outcome } entries.`);
+    }
+    for (let i = 0; i < spec.results.length; i++) {
+      const entry: unknown = spec.results[i];
+      if (entry !== null && typeof entry === "object" && !Array.isArray(entry)) {
+        assertKnownOptions(entry, CHECKLIST_RESULT_OPTIONS, `${helper} results[${i}]`);
+      }
+    }
+    const isTemplate = "filter" in spec.checklist && !("rows" in spec.checklist);
+    if (isTemplate) {
+      const keysProblem = checklistKeysProblem(spec.checklist);
+      if (keysProblem) throw new ScriptRunError(`${helper}: ${keysProblem}.`);
+    }
+
+    const evaluate = (model: { readonly elements: Readonly<Record<string, import("@permitzip/bim-kernel").BimElement>> }): ChecklistInstallStatusPlan => {
+      try {
+        return planInstallStatusFromChecklist(model.elements, spec.checklist, spec.results, planOptions);
+      } catch (e) {
+        throw new ScriptRunError(`${helper}: ${e instanceof Error ? e.message : String(e)}.`);
+      }
+    };
+
+    const plan = isTemplate
+      ? onCompleteWorking(
+        ctx,
+        helper,
+        evaluate,
+        `${helper} with a checklist template reads every element the template could take: set reads: { all: true } and run the script again.`,
+      )
+      : onWorking(ctx, helper, evaluate);
+
+    let emittedCommands = 0;
+    if (!dryRun && plan.eligible.length > 0) {
+      const byNote = new Map<string, string[]>();
+      for (const entry of plan.eligible) {
+        let group = byNote.get(entry.note);
+        if (!group) {
+          group = [];
+          byNote.set(entry.note, group);
+        }
+        group.push(entry.elementId);
+      }
+      withWorkingEdits(ctx, helper, () => {
+        for (const [note, elementIds] of byNote) {
+          for (let i = 0; i < elementIds.length; i += BATCH) {
+            ctx.edit({
+              type: "set_install_status",
+              elementIds: elementIds.slice(i, i + BATCH),
+              status: plan.targetStatus,
+              on: plan.on,
+              ...(plan.by !== null ? { by: plan.by } : {}),
+              note,
+              ...(spec.replace === true ? { replace: true } : {}),
+            });
+            emittedCommands++;
+          }
+        }
+      });
+    }
+
+    return {
+      checklistName: plan.checklistName,
+      targetStatus: plan.targetStatus,
+      on: plan.on,
+      by: plan.by,
+      dryRun,
+      updated: plan.eligible,
+      alreadyAtStatus: plan.alreadyAtStatus,
+      blocked: plan.blocked,
+      problems: plan.problems,
+      emittedCommands,
+      summary: plan.summary,
+    };
   },
 
   /** Each element's recorded installed status, as of `on` when given. Ids not in the model are listed in `missing`. */
@@ -204,4 +383,27 @@ export const installStatusKit = {
 } as const;
 
 export { INSTALL_STATUS_HATCHES } from "@permitzip/bim-kernel";
-export type { InstallFilterClass, InstallFilterGroup, InstallProgress, InstallProgressProblem, InstallStatusFilter, InstallStatusHatchSpec, InstallStatusViewMode, InstallQuantity, InstallStatus, StageInstallProgress, ViewInstallStatusFilter } from "@permitzip/bim-kernel";
+export type {
+  ChecklistAlreadyAtStatusElement,
+  ChecklistBlockedElement,
+  ChecklistCheckRef,
+  ChecklistCheckResult,
+  ChecklistEligibleElement,
+  ChecklistInstallStatusOptions,
+  ChecklistInstallStatusPlan,
+  ChecklistOutcome,
+  ChecklistStatusProblem,
+  ChecklistStatusProblemKind,
+  ChecklistTargetStatus,
+  InstallFilterClass,
+  InstallFilterGroup,
+  InstallProgress,
+  InstallProgressProblem,
+  InstallStatusFilter,
+  InstallStatusHatchSpec,
+  InstallStatusViewMode,
+  InstallQuantity,
+  InstallStatus,
+  StageInstallProgress,
+  ViewInstallStatusFilter,
+} from "@permitzip/bim-kernel";

@@ -61,6 +61,8 @@ import {
   VIEW_EQUIPMENT_BELOW_FEATURE,
   VIEW_REFERENCE_LABELS_FEATURE,
   VIEW_PART_MARK_FILTER_FEATURE,
+  ROOM_LABEL_FORMATS,
+  VIEW_ROOM_LABEL_FORMAT_FEATURE,
   VIEW_TYPE_MARK_FALLBACK_FEATURE,
   VIEW_HIDE_UNPLACED_MARKS_FEATURE,
   VIEW_RUN_LABEL_MOVES_FEATURE,
@@ -506,6 +508,7 @@ const viewPropsPatchObject = z
     /** null: mark every part again. */
     partMarkFilter: partMarkFilterSchema.nullable(),
     typeMarkFallback: z.boolean(),
+    roomLabelFormat: z.enum(ROOM_LABEL_FORMATS),
     hideUnplacedMarks: z.boolean(),
     /** Grid head jogging and hand-placed heads; `null` returns to automatic jogging. Offsets are paper mm from the grid line. */
     gridHeads: gridHeadsSchema.nullable(),
@@ -630,6 +633,7 @@ function checkGridHeadsPatch(gridHeads: unknown, viewId: string): void {
 const CUT_FILL_UNREAD = "Cut fills by material can't be saved yet: the model server, or another page open on this model, is an older version. Try again once it is updated.";
 
 const PART_MARK_FILTER_UNREAD = "A part mark filter can't be saved on a view yet: the model server, or another page open on this model, is an older version. Try again once it is updated.";
+const ROOM_LABEL_FORMAT_UNREAD = "A room label format can't be saved on a view yet: the model server, or another page open on this model, is an older version. Try again once it is updated.";
 const TYPE_MARK_FALLBACK_UNREAD = "Turning off the type mark fallback can't be saved on a view yet: the model server, or another page open on this model, is an older version. Try again once it is updated.";
 const HIDE_UNPLACED_MARKS_UNREAD = "Hiding unplaced section and elevation marks can't be saved on a view yet: the model server, or another page open on this model, is an older version. Try again once it is updated.";
 const RUN_LABEL_MOVES_UNREAD = "A moved run label can't be saved yet: the model server, or another page open on this model, is an older version. Try again once it is updated.";
@@ -765,6 +769,7 @@ export function documentRestoreRefusal(restored: BimElement, current: BimElement
   if (restored.props?.cutFill !== undefined && restored.props.cutFill !== existing?.cutFill && !peersReadStoredFeature(VIEW_CUT_FILL_FEATURE)) return CUT_FILL_UNREAD;
   if (restored.props?.partMarkFilter !== undefined && canonicalJson(restored.props.partMarkFilter) !== canonicalJson(existing?.partMarkFilter ?? null) && !peersReadStoredFeature(VIEW_PART_MARK_FILTER_FEATURE)) return PART_MARK_FILTER_UNREAD;
   if (restored.props?.typeMarkFallback !== undefined && restored.props.typeMarkFallback !== existing?.typeMarkFallback && !peersReadStoredFeature(VIEW_TYPE_MARK_FALLBACK_FEATURE)) return TYPE_MARK_FALLBACK_UNREAD;
+  if (restored.props?.roomLabelFormat !== undefined && restored.props.roomLabelFormat !== existing?.roomLabelFormat && !peersReadStoredFeature(VIEW_ROOM_LABEL_FORMAT_FEATURE)) return ROOM_LABEL_FORMAT_UNREAD;
   if (restored.props?.hideUnplacedMarks !== undefined && restored.props.hideUnplacedMarks !== existing?.hideUnplacedMarks && !peersReadStoredFeature(VIEW_HIDE_UNPLACED_MARKS_FEATURE)) return HIDE_UNPLACED_MARKS_UNREAD;
   if (restored.props?.runLabelMoves !== undefined && !peersReadStoredFeature(VIEW_RUN_LABEL_MOVES_FEATURE) && canonicalJson(existing?.runLabelMoves ?? null) !== canonicalJson(restored.props.runLabelMoves)) return RUN_LABEL_MOVES_UNREAD;
   if (restored.props?.equipmentBelowBottom !== undefined && restored.props.equipmentBelowBottom !== existing?.equipmentBelowBottom && !peersReadStoredFeature(VIEW_EQUIPMENT_BELOW_FEATURE)) return EQUIPMENT_BELOW_UNREAD;
@@ -805,6 +810,7 @@ function checkViewGraphicsPatch(viewType: ViewElement["viewType"], patch: Readon
   if (patch?.cutFill !== undefined && !peerReads(VIEW_CUT_FILL_FEATURE)) fail(CUT_FILL_UNREAD, [viewId]);
   if (patch?.partMarkFilter != null && !peerReads(VIEW_PART_MARK_FILTER_FEATURE)) fail(PART_MARK_FILTER_UNREAD, [viewId]);
   if (patch?.typeMarkFallback !== undefined && !peerReads(VIEW_TYPE_MARK_FALLBACK_FEATURE)) fail(TYPE_MARK_FALLBACK_UNREAD, [viewId]);
+  if (patch?.roomLabelFormat !== undefined && !peerReads(VIEW_ROOM_LABEL_FORMAT_FEATURE)) fail(ROOM_LABEL_FORMAT_UNREAD, [viewId]);
   if (patch?.hideUnplacedMarks !== undefined && !peerReads(VIEW_HIDE_UNPLACED_MARKS_FEATURE)) fail(HIDE_UNPLACED_MARKS_UNREAD, [viewId]);
   if (patch?.runLabelMoves !== undefined && !peerReads(VIEW_RUN_LABEL_MOVES_FEATURE)) fail(RUN_LABEL_MOVES_UNREAD, [viewId]);
   if (patch?.equipmentBelowBottom !== undefined && !peerReads(VIEW_EQUIPMENT_BELOW_FEATURE)) fail(EQUIPMENT_BELOW_UNREAD, [viewId]);

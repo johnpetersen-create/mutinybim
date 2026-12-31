@@ -25,14 +25,14 @@ function solve(input: Parameters<typeof rcBeamTorsionInputSchema.parse>[0]) {
 }
 
 describe("struct.rc_beam_torsion (ACI 318-19 §22.7)", () => {
-  it("exposes calc metadata and 4 hand-worked reference cases pinned to v1.0.0", () => {
+  it("exposes calc metadata and 4 hand-worked reference cases pinned to the calc version", () => {
     expect(RC_BEAM_TORSION_CALC.info.id).toBe(RC_BEAM_TORSION_CALC_ID);
     expect(RC_BEAM_TORSION_CALC.info.version).toBe(RC_BEAM_TORSION_CALC_VERSION);
     expect(RC_BEAM_TORSION_REFERENCES).toHaveLength(4);
     expect(RC_BEAM_TORSION_REFERENCES.filter((r) => r.edge)).toHaveLength(1);
     for (const ref of RC_BEAM_TORSION_REFERENCES) {
       expect(ref.calc).toBe("struct.rc_beam_torsion");
-      expect(ref.version).toBe("1.0.0");
+      expect(ref.version).toBe("1.1.0");
     }
   });
 
@@ -164,6 +164,67 @@ describe("struct.rc_beam_torsion (ACI 318-19 §22.7)", () => {
     expect(tBeam.effective_flange_overhang_in).toBe(14);
     expect(tBeam.a_cp_in2).toBe(18 * 20 + 2 * 14 * 6);
     expect(tBeam.p_cp_in).toBe(2 * (18 + 20) + 4 * 14);
+  });
+
+  describe("a flange that would lower Acp^2/pcp (§9.2.4.4)", () => {
+    // 12 x 24 web alone: Acp = 288, pcp = 72, Acp^2/pcp = 1,152 in3. phi*Tcr = 0.75 x 4 x sqrt(4,000) x 1,152 / 12,000 = 18.21 kip-ft.
+    const web = {
+      web_width_in: 12, total_depth_in: 24, effective_depth_in: 21.5, fc_psi: 4000, vu_kips: 20, tu_kip_ft: 30, torsion_type: "compatibility",
+      provided_stirrup_spacing_in: 5, provided_stirrup_leg_area_in2: 0.2, provided_al_in2: 2, provided_al_bar_dia_in: 0.5, provided_al_spacing_in: 9,
+    } as const;
+    const flange = (thickness: number, sides: 1 | 2 = 1) => ({ ...web, flange_width_in: 36, flange_thickness_in: thickness, flange_sides: sides });
+
+    it.each([[2, 1], [3, 1], [3, 2]] as const)("leaves out a %s in flange on %s side(s) and designs for the web alone", (thickness, sides) => {
+      const alone = solve(web);
+      const r = solve(flange(thickness, sides));
+      expect(alone.tu_design_kip_ft).toBeCloseTo((3 * Math.sqrt(4000) * 1152) / 12_000, 9);
+      expect(r).toMatchObject({ flange_neglected: true, effective_flange_overhang_in: 0, flange_overhang_capped: false, a_cp_in2: 288, p_cp_in: 72, flange_thickness_in: thickness });
+      for (const key of ["t_th_kip_ft", "tu_design_kip_ft", "at_per_s_req_in2_per_in", "al_req_in2", "status"] as const) expect(r[key]).toBe(alone[key]);
+    });
+
+    it.each([1, 2] as const)("compares the whole section before rounding for %s side(s)", (sides) => {
+      // (288 + 3.75w)^2 / (72 + 2w) = 1152 when total projection w = 10.24 in.
+      const at = (w: number) => ({ ...flange(3.75, sides), flange_width_in: w / sides });
+      expect(solve(at(10.23)).flange_neglected).toBe(true);
+      expect(solve(at(10.24)).flange_neglected).toBe(false);
+      expect(solve(at(10.25)).flange_neglected).toBe(false);
+      const result = runRcBeamTorsion(rcBeamTorsionInputSchema.parse(at(10.23)));
+      expect(result.issues.map((row) => row.message).join(" ")).toContain("both values round to 1152 in3");
+    });
+
+    it("never redistributes equilibrium torque when discarding the flange", () => {
+      const r = solve({ ...flange(2), torsion_type: "equilibrium" });
+      expect(r).toMatchObject({ flange_neglected: true, redistribution_applied: false, tu_design_kip_ft: 30 });
+    });
+
+    it("still counts a flange that raises it", () => {
+      // 6 in thick: capped overhang min(18, 24) = 18, Acp = 396, pcp = 108, Acp^2/pcp = 1,452 in3.
+      const r = solve(flange(6));
+      expect(r).toMatchObject({ flange_neglected: false, effective_flange_overhang_in: 18, flange_overhang_capped: true, a_cp_in2: 396, p_cp_in: 108 });
+      expect(r.tu_design_kip_ft).toBeCloseTo((3 * Math.sqrt(4000) * 1452) / 12_000, 9);
+      expect(solve(web).flange_neglected).toBe(false);
+    });
+
+    it("says so in the results and on the sheet", () => {
+      const said = (input: Parameters<typeof solve>[0]) => runRcBeamTorsion(rcBeamTorsionInputSchema.parse(input)).issues.filter((i) => i.message.startsWith("Flange left out")).map((i) => i.message);
+      expect(said(flange(2))).toHaveLength(1);
+      // With the flange: (288 + 8 x 2)^2 / (72 + 2 x 8) = 304^2 / 88 = 1,050.2 in3.
+      expect(said(flange(2))[0]).toContain("1050.2 in3");
+      expect(said(flange(2))[0]).toContain("1152 in3");
+      expect(said(flange(6))).toEqual([]);
+      const printed = (input: Parameters<typeof rcBeamTorsionSheetOptions>[0]) => {
+        const built = rcBeamTorsionSheetOptions(input);
+        if ("refused" in built) throw new Error(built.refused);
+        const spec = rcBeamTorsionSheetSpec({ options: built.options });
+        if ("refused" in spec) throw new Error(spec.refused);
+        const ev = evaluateCalcSheet({ elements: {} }, spec, { tables: { table: () => null }, limits: {} });
+        if ("refused" in ev) throw new Error(ev.refused);
+        return renderCalcSheet(spec, ev).text;
+      };
+      expect(printed(flange(2))).toContain("flange left out (9.2.4.4)");
+      expect(printed(flange(6))).not.toContain("left out");
+      expect(printed(flange(6))).toContain("eff overhang 18.0 x 6.0 in");
+    });
   });
 
   it("caps sqrt(f'c) at 100 psi (§22.7.2.1) and fyt/fyl at 60,000 psi (Table 20.2.2.4(a))", () => {

@@ -1,6 +1,7 @@
 /**
  * The Door detailer add-on: wires an Openings hardware set into a modelled electrified opening (STR-1, MOR-1, STA-1,
- * CLS-1 or MAG-1) and checks every reachable state of it. It reads the Openings add-on's hardware sets and never edits them.
+ * CLS-1, MAG-1 or ELR-2) and checks every reachable state of it. It reads the Openings add-on's hardware sets and never
+ * edits them.
  * Its TLA+ models live in formal/, checked by TLC; the rules run TypeScript ports whose state graphs a test holds
  * equal to TLC's for every committed config (formal/README.md).
  */

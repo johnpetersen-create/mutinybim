@@ -9,10 +9,12 @@
  * (`sprinkler-heads.ts`), with no ratings.
  *
  * Wet systems can list minimum demand at each declared outlet from saved
- * type data and reciprocal links. This does not solve system hydraulics.
+ * type data and reciprocal links. Two separate forms read pinned synthetic
+ * wet-tree outlet and fitting studies from a complete model.
  */
 import { BUILTIN_LIBRARY_VERSION, FORM_SCHEDULE_POINT, PART_TYPE_POINT, DISCIPLINE_POINT, LINKED_PLAN_DISPLAY_POINT, SERVICES_REGISTRY_FEATURE, SERVICE_LINE_CODE_POINT, SERVICE_POINT, IFC_SYSTEM, importedClassesNamed, type DisciplineDef, type DisciplineGroup, type ImportedClass, type LinkedPlanDisplayRow, type ServiceLineCodeDef, type ServiceRow } from "@permitzip/bim-kernel";
 import { sprinklerHeads } from "./sprinkler-heads";
+import { FP_BALANCED, FP_LOSSES } from "./fp-balanced";
 import { FP_MINIMUM } from "./fp-minimum";
 import { FP_PIN, FP_PREPARE_SUPPLY, FP_PREPARE_TEE, FP_SCHEDULE } from "./fp-schedule";
 import { FIRE_PROTECTION_MANIFEST, PACK_READ_POINT, contribute, definePack, type Pack } from "@permitzip/bim-kernel/packs";
@@ -67,7 +69,7 @@ export const FIRE_PROTECTION_LINKED_PLAN_DISPLAY: readonly LinkedPlanDisplayRow[
 
 export const FIRE_PROTECTION_PACK: Pack = definePack(FIRE_PROTECTION_MANIFEST, [
   contribute(PACK_READ_POINT, [FP_PIN, FP_SCHEDULE, FP_PREPARE_TEE, FP_PREPARE_SUPPLY]),
-  contribute(FORM_SCHEDULE_POINT, [FP_MINIMUM]),
+  contribute(FORM_SCHEDULE_POINT, [FP_MINIMUM, FP_BALANCED, FP_LOSSES]),
   contribute(PART_TYPE_POINT, sprinklerHeads(BUILTIN_LIBRARY_VERSION).map((entry) => ({ entry }))),
   contribute(DISCIPLINE_POINT, FIRE_PROTECTION_DISCIPLINES),
   contribute(SERVICE_POINT, FIRE_PROTECTION_SERVICE_ROWS),

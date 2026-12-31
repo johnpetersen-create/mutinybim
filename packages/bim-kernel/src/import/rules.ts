@@ -911,13 +911,28 @@ function gapsAreOpenings(run: PieceRun, record: Wall, openings: readonly ImportP
 
 const SLAB_LAYERS = "it is made of several solids that aren't layers of one footprint stacked one on the next";
 
-/** The same loop of corners, from any corner and either way round, within 1 mm. */
-function sameLoop(a: readonly Vec2[], b: readonly Vec2[]): boolean {
-  const near = (p: Vec2, q: Vec2): boolean => Math.hypot(p.x - q.x, p.y - q.y) <= 1;
+/** The same loop of corners, from any corner and either way round, each within `withinMm`. */
+export function sameLoop(a: readonly Vec2[], b: readonly Vec2[], withinMm = 1): boolean {
+  if (a.length < 3 || a.length !== b.length) return false;
+  const near = (p: Vec2, q: Vec2): boolean => Math.hypot(p.x - q.x, p.y - q.y) <= withinMm;
   const start = b.findIndex((q) => near(a[0] as Vec2, q));
-  if (a.length !== b.length || start < 0) return false;
+  if (start < 0) return false;
   const at = (i: number, step: number) => b[(((start + i * step) % b.length) + b.length) % b.length] as Vec2;
   return [1, -1].some((step) => a.every((p, i) => near(p, at(i, step))));
+}
+
+/**
+ * An IFC profile and separate cuts can describe the very same hole. Match each profile hole
+ * at most once. Repeated cuts remain visible to the caller's overlap check.
+ */
+export function unmatchedProfileCuts<T extends readonly Vec2[]>(profile: readonly (readonly Vec2[])[], cuts: readonly T[], withinMm = 1): T[] {
+  const unclaimed = [...profile];
+  return cuts.filter((cut) => {
+    const i = unclaimed.findIndex((hole) => sameLoop(hole, cut, withinMm));
+    if (i < 0) return true;
+    unclaimed.splice(i, 1);
+    return false;
+  });
 }
 
 /**
@@ -939,7 +954,7 @@ function slabPrism(geometry: ImportProduct["geometry"]): HoledPrism | string {
   const stack = (layers as HoledPrism[]).sort((a, b) => a.bottom - b.bottom);
   const [first] = stack as [HoledPrism, ...HoledPrism[]];
   const alike = (l: HoledPrism): boolean => sameLoop(l.outline, first.outline) && l.holes.length === first.holes.length
-    && l.holes.every((h) => first.holes.some((g) => sameLoop(h, g)));
+    && unmatchedProfileCuts(first.holes, l.holes).length === 0;
   const touching = stack.every((l, i) => i === 0 || Math.abs(l.bottom - (stack[i - 1] as HoledPrism).top) <= 1);
   if (!touching || !stack.every(alike)) return SLAB_LAYERS;
   return { ...first, top: (stack[stack.length - 1] as HoledPrism).top };
@@ -965,14 +980,14 @@ const slab: ImportRuleDef = {
     const prism = slabPrism(p.geometry);
     // IfcRelVoidsElement can remove material even when the slab's own profile is complete: each opening must be a
     // hole the slab can keep, or it stays linked.
-    const cut = (p.openings ?? 0) > 0 ? slabOpeningHoles(p, typeof prism === "string" ? null : prism) : [];
+    const cut = (p.openings ?? 0) > 0 ? throughOpeningHoles(p, typeof prism === "string" ? null : prism) : [];
     if (typeof cut === "string") return fail(cut);
     if (typeof prism === "string") return fail(prism);
     const outline = prism.outline.map(roundPlan);
     // Holes cut right through it (a stair or a shaft) are the area placement's holes, clockwise, as the slab commands keep them.
     const own = prism.holes.map((h) => clockwise(h.map(roundPlan)));
     // An opening the file also draws as a hole in the slab's own outline is that hole, once.
-    const holes = [...own, ...cut.filter((h) => !own.some((g) => sameLoop(h, g)))];
+    const holes = [...own, ...unmatchedProfileCuts(own, cut)];
     const problem = areaHolesProblem(outline, holes);
     if (problem) return fail(cut.length > 0 ? `the holes its openings cut can't be kept (${problem})` : `its holes can't be kept (${problem})`);
     // Native slabs are placed by their top face. The IFC extrusion may start on
@@ -986,41 +1001,54 @@ const slab: ImportRuleDef = {
   },
 };
 
-/** Why a slab whose file cuts openings separately stays linked, when they aren't all holes it can keep. */
-export const SLAB_OPENINGS_NOT_EMPTY = "the file cuts openings separately, and not all of them are openings with nothing in them, so importing the slab outline alone would fill them in";
-export const SLAB_OPENING_NOT_PRISM = "an opening the file cuts through it isn't one upright solid of straight edges, which is the only hole a slab here keeps";
-export const SLAB_OPENING_ROUND = "an opening the file cuts through it is round, and a slab here keeps only holes of straight edges";
-export const SLAB_OPENING_TINY = "an opening the file cuts through it is under 1 mm across, too small for a slab here to keep as a hole";
-export const SLAB_OPENING_PART_WAY = "an opening the file cuts into it stops part way through it, and a slab here only keeps holes right through it";
+/** The geometry test is independent of the kind of flat element it cuts. */
+function openingIssues(host: string) {
+  return {
+    filled: `the file cuts openings separately, and not all of them are openings with nothing in them, so importing the ${host} outline alone would fill them in`,
+    notPrism: `an opening the file cuts through it isn't one upright solid of straight edges, which is the only hole a ${host} here keeps`,
+    round: `an opening the file cuts through it is round, and a ${host} here keeps only holes of straight edges`,
+    tooSmall: `an opening the file cuts through it is under 1 mm across, too small for a ${host} here to keep as a hole`,
+    partial: `an opening the file cuts into it stops part way through it, and a ${host} here only keeps holes right through it`,
+  };
+}
+
+const slabOpeningIssues = openingIssues("slab");
+export const SLAB_OPENINGS_NOT_EMPTY = slabOpeningIssues.filled;
+export const SLAB_OPENING_NOT_PRISM = slabOpeningIssues.notPrism;
+export const SLAB_OPENING_ROUND = slabOpeningIssues.round;
+export const SLAB_OPENING_TINY = slabOpeningIssues.tooSmall;
+export const SLAB_OPENING_PART_WAY = slabOpeningIssues.partial;
 
 /**
  * The holes the file's openings cut right through a flat slab, as the slab keeps its holes (plan corners, rounded,
  * clockwise): each opening one upright extrusion of straight edges (a box, an L, any polygon) reaching from the
  * slab's underside to its top or past them, so its plan outline is exactly the hole. Else, in words, why the slab
- * stays linked: an opening something fills, a recess, a round or sloped opening, or one that stops part way.
+ * stays linked: an opening something fills, a recess, a round or sloped opening, or one that stops part way. A flat
+ * roof reads its openings here too.
  */
-function slabOpeningHoles(p: ImportProduct, prism: HoledPrism | null): Vec2[][] | string {
+export function throughOpeningHoles(p: ImportProduct, prism: { readonly bottom: number; readonly top: number } | null, host = "slab"): Vec2[][] | string {
+  const issue = host === "slab" ? slabOpeningIssues : openingIssues(host);
   const empties = (p.features ?? []).filter((f) => f.kind === "empty");
-  if (empties.length !== p.openings) return SLAB_OPENINGS_NOT_EMPTY;
+  if (empties.length !== p.openings) return issue.filled;
   const holes: Vec2[][] = [];
   for (const f of empties) {
     const [solid] = f.extrusions ?? [];
-    if (!solid || f.extrusions?.length !== 1) return SLAB_OPENING_NOT_PRISM;
-    if (solid.circle) return SLAB_OPENING_ROUND;
+    if (!solid || f.extrusions?.length !== 1) return issue.notPrism;
+    if (solid.circle) return issue.round;
     const first = solid.base[0], last = solid.base.at(-1);
-    if (!first || !last || solid.base.length < 3) return SLAB_OPENING_NOT_PRISM;
+    if (!first || !last || solid.base.length < 3) return issue.notPrism;
     const up = solid.along;
     const rise = Math.abs(up.z);
     // Upright: straight up or down, its corners all on one level; within 1 mm over its height, as a wall is read.
-    if (solid.outerBound || solid.holes?.length || !(rise > 0) || Math.hypot(up.x, up.y) > CUT_MATCH_MM || solid.base.some((q) => Math.abs(q.z - first.z) > CUT_MATCH_MM)) return SLAB_OPENING_NOT_PRISM;
+    if (solid.outerBound || solid.holes?.length || !(rise > 0) || Math.hypot(up.x, up.y) > CUT_MATCH_MM || solid.base.some((q) => Math.abs(q.z - first.z) > CUT_MATCH_MM)) return issue.notPrism;
     if (prism) {
       const z0 = Math.min(first.z, first.z + up.z), z1 = Math.max(first.z, first.z + up.z);
-      if (z0 > prism.bottom + CUT_MATCH_MM || z1 < prism.top - CUT_MATCH_MM) return SLAB_OPENING_PART_WAY;
+      if (z0 > prism.bottom + CUT_MATCH_MM || z1 < prism.top - CUT_MATCH_MM) return issue.partial;
     }
     const ring = Math.hypot(first.x - last.x, first.y - last.y) < 1e-6 ? solid.base.slice(0, -1) : solid.base;
     // Under 1 mm across, as a wall's hole is too small to bring in; a slab has no allowance to leave it out by.
     const xs = ring.map((q) => q.x), ys = ring.map((q) => q.y);
-    if (Math.max(...xs) - Math.min(...xs) < 1 || Math.max(...ys) - Math.min(...ys) < 1) return SLAB_OPENING_TINY;
+    if (Math.max(...xs) - Math.min(...xs) < 1 || Math.max(...ys) - Math.min(...ys) < 1) return issue.tooSmall;
     holes.push(clockwise(ring.map((q) => roundPlan({ x: q.x, y: q.y }))));
   }
   return holes;

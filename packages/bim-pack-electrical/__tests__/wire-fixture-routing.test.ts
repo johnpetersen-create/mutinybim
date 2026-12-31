@@ -4,12 +4,12 @@ import { builtinPartType, clipSegment, partPlanOutline, type PartInstance, type 
 import { Building } from "../../bim-kernel/__tests__/fixtures/electrical-building";
 import { circuitJoinsOnPaper, deriveCircuitGraphics, layoutCircuitGraphics, type CircuitGraphicsProps } from "../src/annotation/circuit-graphics";
 
-function plan() {
+function plan(secondSwitchX = 3000) {
   const b = new Building();
   b.place("panel", "panel480", { panel_name: "H1" }, "H1", { x: -5000, y: 0 });
   for (const [id, typeId, x, leg] of [
     ["a", "builtin:switch-dimmer@1", -3000, "a"],
-    ["b", "builtin:switch-dimmer@1", 3000, "b"],
+    ["b", "builtin:switch-dimmer@1", secondSwitchX, "b"],
     ["f1", "builtin:downlight-6-led@1", -1500, "a"],
     ["f2", "builtin:downlight-6-led@1", 1500, "b"],
   ] as const) {
@@ -115,4 +115,31 @@ it.each(["orthogonal", "chamfered"] as const)("picks the printed %s switch leg a
   const paper = (p: Vec2) => ({ x: p.x / 24, y: -p.y / 24 });
   const pick = circuitJoinsOnPaper(m, view, shown, 24, paper).find(j => j.kind === "switch_leg" && j.a === "a" && j.b === "f1");
   expect(pick?.points).toEqual(layoutCircuitGraphics([leg], paper)[0]?.lines[0]);
+});
+
+it.each(["orthogonal", "chamfered"] as const)("routes a %s control leg past a dimmer on another leg", style => {
+  const m = plan(-2250), v = m.elements.v, dimmer = m.elements.b;
+  if (v?.kind !== "view" || dimmer?.kind !== "part") throw Error("missing test plan");
+  const view = { ...v, props: { ...v.props, circuitGraphics: {
+    style, showCircuits: false, homeRuns: false, switchLegs: true,
+  } } };
+  const shown = new Map<string, PartInstance>(Object.values(m.elements).flatMap(p => p.kind === "part" ? [[p.id, p] as const] : []));
+  const box = partPlanOutline(m, dimmer, { scale: 24 }).bounds;
+  if (!box) throw Error("missing dimmer symbol");
+  const hits = (path: readonly Vec2[]) => path.some((p, i) => {
+    const prev = path[i - 1];
+    return prev && clipSegment(prev, p, box.min, box.max) !== null;
+  });
+  const leg = deriveCircuitGraphics(m, view, shown, 24).find(g => g.joins.some(([a, b]) => a === "a" && b === "f1"));
+  if (!leg?.paths[0]) throw Error("missing control leg");
+  expect(leg.joins).toEqual([["a", "f1"]]);
+  expect(hits(leg.paths[0])).toBe(false);
+  const paper = (p: Vec2) => ({ x: p.x / 24, y: -p.y / 24 });
+  const pick = circuitJoinsOnPaper(m, view, shown, 24, paper).find(j => j.a === "a" && j.b === "f1");
+  expect(pick?.points).toEqual(layoutCircuitGraphics([leg], paper)[0]?.lines[0]);
+
+  shown.delete("b");
+  const direct = deriveCircuitGraphics(m, view, shown, 24).find(g => g.key === leg.key)?.paths[0];
+  if (!direct) throw Error("missing direct leg");
+  expect(hits(direct)).toBe(true);
 });

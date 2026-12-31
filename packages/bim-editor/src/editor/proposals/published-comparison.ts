@@ -1,4 +1,4 @@
-import type { PartInstance } from '@permitzip/bim-kernel'
+import type { BimElement, PartInstance } from '@permitzip/bim-kernel'
 
 /** Explicitly published fields, not a private element record or branch snapshot.
  * Types, levels, phases, sheets and all surrounding geometry must already be
@@ -21,4 +21,14 @@ export interface PublishedModelReview {
   readonly comparison: PublishedComparison
   /** Local UI mode for an authorized seller preview, never consent. */
   readonly publicationPreview?: boolean
+}
+
+export type ModelComparisonReview = Omit<PublishedModelReview, "comparison"> & {
+  readonly comparison: PublishedComparison | {
+    /** Only the authenticated native destination preview sets this. The publication parser never emits it. */
+    readonly native: true
+    readonly title: string
+    readonly summary: string
+    readonly changes: readonly { id: string; label: string; rationale: string; after: BimElement }[]
+  }
 }

@@ -5,16 +5,14 @@
  * kernel's commands or an add-on's code: a lookup has a small memory cap.
  */
 import { withPackSet } from "@permitzip/bim-kernel/packs";
-import { catalogAddOns, prepareDiscoveryCatalog, scriptAddOnsSchema, type LookupCatalog } from "@permitzip/bim-script/lookup";
+import { PREBUILT_LOOKUP_CATALOG, catalogAddOns, scriptAddOnsSchema } from "@permitzip/bim-script/lookup";
 import { answerOnce, scriptErrorWords } from "./answer-once";
 import { discover } from "./discovery";
 import { installPinnedAddOns } from "./install-add-ons";
 import type { ChildLine } from "./protocol";
 
-/** Defined by the build (`build.ts`). */
-declare const LOOKUP_CATALOG: LookupCatalog;
-
-const carried = catalogAddOns(LOOKUP_CATALOG);
+if (!PREBUILT_LOOKUP_CATALOG) throw new Error("The lookup program was built without its catalog.");
+const carried = catalogAddOns(PREBUILT_LOOKUP_CATALOG);
 
 async function lookUp(raw: string): Promise<ChildLine> {
   const request: unknown = JSON.parse(raw);
@@ -27,7 +25,7 @@ async function lookUp(raw: string): Promise<ChildLine> {
 }
 
 if (process.argv[2] !== "--warm-cache") {
-  // Index the option names before the ready signal. Only the request can select opt-in add-ons.
-  prepareDiscoveryCatalog();
+  // Option indexes build lazily on demand when a query searches them, keeping
+  // startup memory under the discovery headroom budget.
   answerOnce(lookUp, (err, words = scriptErrorWords(err)) => ({ ok: false, message: words }));
 }

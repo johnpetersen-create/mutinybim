@@ -195,6 +195,108 @@ describe("design metrics (#2295)", () => {
     expect(none).toMatchObject({ state: "priced", coverage: "unpriced", total: usd(0) });
   });
 
+  describe("floors that were there before the job", () => {
+    const cost = (m: ModelState, rates = RATES) => {
+      const c = designMetricsCost(designMetrics(m), { rates });
+      if (c.state !== "priced") throw new Error("expected a price");
+      return c;
+    };
+
+    it("count in every area, and rates price only what the job builds", () => {
+      const { run, now } = runner(massing());
+      const before = designMetrics(now());
+      const m = run({ type: "set_element_phases", ids: ["res-1"], phaseCreated: "phase-existing" });
+      const d = designMetrics(m);
+      expect(d.grossArea.total).toEqual(before.grossArea.total);
+      expect(d.grossArea.byLevel).toEqual(before.grossArea.byLevel);
+      expect(d.grossArea.byUse.map((u) => [u.use, sf(u.area), u.floors, sf(u.existing.area), u.existing.floors])).toEqual([
+        ["office_space", 5_000, 1, 0, 0],
+        ["residential", 15_000, 2, 10_000, 1],
+      ]);
+      expect(d.grossArea.existing).toMatchObject({ count: 1, elementIds: ["res-1"], message: expect.stringMatching(/^1 floor was there before the job/) });
+      expect(sf(d.grossArea.existing.area)).toBe(10_000);
+      // The carried figures equal a fresh read.
+      expect(d).toEqual(designMetrics({ ...m, elements: { ...m.elements } }));
+      // 5,000 sf of new residential at $200, not 15,000.
+      const c = cost(m);
+      expect(c.total).toEqual(usd(1_000_000));
+      expect(c.byUse.map((u) => [u.use, sf(u.area)])).toEqual([["residential", 5_000]]);
+      expect(c.message).toMatch(/1 floor was there before the job and adds no cost\.$/);
+    });
+
+    it("need no rate and no use: a use or an untagged floor that is all existing is not missing a price", () => {
+      const { run } = runner(massing());
+      run({ type: "set_element_phases", ids: ["off-2"], phaseCreated: "phase-existing" });
+      expect(cost(run({ type: "set_element_phases", ids: ["untagged"], phaseCreated: "phase-existing" }))).toMatchObject({ coverage: "complete", unpriced: [], total: usd(3_000_000) });
+      const none = cost(run({ type: "set_element_phases", ids: ["res-1", "res-2"], phaseCreated: "phase-existing" }));
+      expect(none).toMatchObject({ coverage: "complete", total: usd(0), byUse: [] });
+      expect(none.message).toMatch(/^The job builds no floor, so there is nothing to price\./);
+    });
+
+    it("follow the order of the phases, not a phase's name, and a demolished one is left out as before", () => {
+      const { run } = runner(massing());
+      run({ type: "create_phase", phaseId: "ph-0", name: "1960 wing", after: null });
+      run({ type: "update_phase", phaseId: "phase-existing", name: "As found" });
+      run({ type: "set_element_phases", ids: ["res-1"], phaseCreated: "ph-0" });
+      const m = run({ type: "set_element_phases", ids: ["old", "off-2"], phaseCreated: "phase-existing" });
+      const d = designMetrics(m);
+      expect(d.grossArea.existing.elementIds).toEqual(["off-2", "res-1"]);
+      expect(d.demolished.elementIds).toEqual(["old"]);
+      expect(cost(m).total).toEqual(usd(1_000_000));
+      // New construction moved before Existing: the floors that name no phase are in it, and move with it.
+      const moved = run({ type: "update_phase", phaseId: "phase-new", after: null });
+      expect(designMetrics(moved).grossArea.existing.count).toBe(4);
+      expect(cost(moved).total).toEqual(usd(0));
+    });
+
+    it("leave the new floors' cost exactly as it is without them, however the areas fall", () => {
+      for (const [a, b] of [[33.37, 10.01], [7.77, 91.13], [0.1, 0.2], [123.456, 65.43]] as const) {
+        const { run, now } = runner({ modelId: "split", revision: 0 as Revision, elements: {}, connections: [], settings: DEFAULT_SETTINGS });
+        run({ type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 });
+        const floor = (id: string, y: number, w: number) => run({ type: "create_element", elementId: id, kind: "slab", levelId: "L1", placement: { kind: "area", outline: rect(0, y, 50 + w, y + 10) }, size: { thicknessMm: 250 }, values: { "struct.occupancy": "residential" } });
+        for (let i = 0; i < 7; i++) floor(`new-${i}`, i * 20, a);
+        const alone = cost(now());
+        for (let i = 0; i < 5; i++) floor(`old-${i}`, 200 + i * 20, b);
+        const both = cost(run({ type: "set_element_phases", ids: [0, 1, 2, 3, 4].map((i) => `old-${i}`), phaseCreated: "phase-existing" }));
+        expect(both.total).toEqual(alone.total);
+        expect(both.byUse).toEqual(alone.byUse);
+      }
+    });
+
+    it("add no embodied carbon and need no factor; the count is of elements, not of their materials", () => {
+      const { run, now } = runner({ modelId: "carbon-existing", revision: 0 as Revision, elements: {}, connections: [], settings: DEFAULT_SETTINGS });
+      run({ type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 });
+      run({ type: "save_catalog_entry", entry: { type: "material", id: "project.conc", name: "Concrete", color: "#999999", densityKgPerM3: 2400 } });
+      run({ type: "save_catalog_entry", entry: { type: "material", id: "project.old", name: "Old brick", color: "#994433" } });
+      run({ type: "save_catalog_entry", entry: { type: "material_layer_set", id: "project.ls", name: "Old wall", layers: [{ materialId: "project.old", thicknessMm: 100, function: "structure" }, { materialId: "project.conc", thicknessMm: 100, function: "structure" }] } });
+      const square = [{ x: 0, y: 0 }, { x: 10_000, y: 0 }, { x: 10_000, y: 10_000 }, { x: 0, y: 10_000 }];
+      for (const id of ["new", "stays", "goes"]) run({ type: "create_element", elementId: id, kind: "slab", levelId: "L1", placement: { kind: "area", outline: square }, size: { thicknessMm: 200 }, values: { "material.id": "project.conc" } });
+      run({ type: "create_element", elementId: "old-wall", kind: "wall", levelId: "L1", placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 10_000, y: 0 } }, size: { thicknessMm: 200, heightMm: 3000 }, values: { "material.layer_set": "project.ls" } });
+      const source: CarbonFactorSourceDef = { id: "t", name: "Test", version: "1", factors: () => [{ id: "f", materialId: "project.conc", declaredUnit: "kg", kgCo2ePerUnit: 0.15, source: "Test", sourceVersion: "1" }] };
+      const read = (m: ModelState) => {
+        const c = designMetricsCarbon(m, source);
+        if (c.state !== "estimated") throw new Error("expected an estimate");
+        return c;
+      };
+      // Each slab: 20 m3 x 2,400 kg/m3 x 0.15 = 7,200. The wall's concrete layer: 3 m3 = 1,080.
+      expect(read(now())).toMatchObject({ totalKgCo2e: 22_680, coverage: "partial", existingElementCount: 0 });
+      const builds = materialQuantitiesWork().builds;
+      run({ type: "set_element_phases", ids: ["stays", "goes", "old-wall"], phaseCreated: "phase-existing" });
+      const m = run({ type: "set_element_phases", ids: ["goes"], phaseDemolished: "phase-new" });
+      const c = read(m);
+      expect(materialQuantitiesWork().builds).toBe(builds);
+      expect(c).toMatchObject({ totalKgCo2e: 7_200, coverage: "complete", notEstimated: [], estimatedElementCount: 1, existingElementCount: 2 });
+      expect(c.message).toBe("Every measured physical element the job builds is estimated (A1–A3) with Test. 2 elements were there before the job and add no carbon.");
+      expect(c).toEqual(read({ ...m, elements: { ...m.elements } }));
+      const none = read(run({ type: "set_element_phases", ids: ["new"], phaseCreated: "phase-existing" }));
+      expect(none).toMatchObject({ totalKgCo2e: 0, coverage: "complete", byMaterial: [], existingElementCount: 3 });
+      expect(none.message).toMatch(/^The job builds nothing that is measured/);
+      // Back to new: the first figure again.
+      run({ type: "set_element_phases", ids: ["new", "stays", "old-wall"], phaseCreated: "phase-new" });
+      expect(read(run({ type: "set_element_phases", ids: ["goes"], phaseCreated: "phase-new", phaseDemolished: null })).totalKgCo2e).toBe(22_680);
+    });
+  });
+
   it("refuses rates in words: wrong currency, a non-area unit, an unknown key", () => {
     expect(designMetricsRatesProblem(RATES)).toBeNull();
     expect(designMetricsRatesProblem({ currency: "usd", uses: {} })).toMatch(/three-letter/);

@@ -14,6 +14,7 @@ import {
 } from "@permitzip/bim-kernel";
 import { ELECTRICAL_MATERIAL } from "../materials";
 import { placedLuminaire, type PlacedLuminaire } from "./calc";
+import { siteLens } from "./site-lens";
 import { sampleCandela } from "./ies-parser";
 import { isOnEmergencyCircuit, photometricCatalogFor } from "./parameters";
 
@@ -118,7 +119,11 @@ function resolveFixtureLocalBounds(part: PartInstance, type: PartTypeElement, lu
   // - For ceiling/pendant fixtures, prefer the lower diffuser, even behind a bezel or louvers.
   let lensPrim = first;
   let lensZMm: number;
-  if (lum.mountKind === "pole") {
+  const siteFace = lum.mountKind === "pole" || lum.mountKind === "bollard" ? siteLens(prims) : undefined;
+  if (siteFace) {
+    lensPrim = siteFace;
+    lensZMm = siteFace.minZ - 4;
+  } else if (lum.mountKind === "pole") {
     lensPrim = boxes.reduce((best, cur) => (cur.maxZ > best.maxZ ? cur : best), first);
     lensZMm = lensPrim.minZ - 4;
   } else if (lum.mountKind === "bollard") {

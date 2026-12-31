@@ -6,7 +6,7 @@ import { cleanPolygon, clipPolygonToConvex, uncoveredPolygonPieces } from "../dr
 import { readFirstValue } from "../elements/suffix-value";
 import { elementTypeValue } from "../elements/types";
 import { ceilingsOnLevel } from "../ceilings/ceiling-index";
-import { ceilingForm, ceilingSlope, isOpenToStructure } from "../ceilings/read";
+import { ceilingCoverageKind, ceilingForm, ceilingSlope, isOpenToStructure } from "../ceilings/read";
 import type { Ceiling } from "../ceilings/types";
 import { distanceToOutline } from "../geometry";
 import { hostLineOf, OPENING_SILL_KEY, openingBore } from "../hosting/rows";
@@ -23,7 +23,7 @@ import { signedArea } from "../propose/perimeter";
 import { isBuildingStoryLevel } from "../routing/levels-across";
 import { elementsOfKind, recordsOfKinds } from "../store";
 import { elementLevel, isRoofSlab, surfaceFaceKinds, surfaceFaceRow } from "../surfaces/faces";
-import { convexPiecesOf, RoofHoles, sharedPieces, type RoofHoleFill } from "../surfaces/roof-holes";
+import { convexPiecesOf, RoofHoles, sharedPieces, type RoofHole, type RoofHoleFill } from "../surfaces/roof-holes";
 import { roofedPointIn, surfacesAt, type LinkedSurfaceSource, type SurfaceOrigin } from "../surfaces/surfaces-at";
 import type { BimElement, ElementId, Level, MaterialLayerSet, ModelState, Opening, Vec2, Wall, WallBodyPoint } from "../types";
 import { boundaryFactsIn, sideBeyondEdge, type BoundaryFact } from "./boundary-facts";
@@ -360,6 +360,12 @@ export interface AnalyticalSurface {
   readonly subSurfaces: readonly AnalyticalSubSurface[];
   /** On a roof: the openings over the room that are counted as roof, and why. Absent when there are none. */
   readonly roofedOpenings?: readonly RoofedOpening[];
+  /** Roof geometry behind clouds and soffits, where their projected cover differs from a continuous seal. */
+  readonly behindPartialCeilings?: {
+    readonly netAreaM2: number;
+    readonly subSurfaces: readonly AnalyticalSubSurface[];
+    readonly roofedOpenings: readonly RoofedOpening[];
+  };
 }
 
 /** Why a wall counts as fenestration rather than opaque wall. */
@@ -1735,7 +1741,7 @@ function horizontalOverlapAreaM2(outlineA: readonly Vec2[], outlinesB: ReadonlyA
 
 /** Only a continuous flat ceiling can cap the full room under a gable. */
 function flatCeilingCapMm(ceiling: BimElement | undefined, bounds: SpaceVerticalBounds, outline: readonly Vec2[]): number {
-  if (ceiling?.kind !== "ceiling" || isOpenToStructure(ceiling) || ceilingForm(ceiling) !== "flat" || ceilingSlope(ceiling) ||
+  if (ceiling?.kind !== "ceiling" || ceilingCoverageKind(ceiling) !== "solid" || ceilingForm(ceiling) !== "flat" || ceilingSlope(ceiling) ||
       Math.abs(ceiling.heightMm - bounds.heightMm) > LEN_EPS_MM) return Infinity;
   const area = outlineAreaMm2(outline);
   const tolerance = LEN_EPS_MM * Math.sqrt(area);
@@ -1810,8 +1816,7 @@ function pieceOutside(piece: readonly Vec2[], covers: readonly (readonly Vec2[])
 }
 
 /** What a ceiling leaves open of a region: what is beside it and what is over its cuts, as pieces that don't overlap. */
-function openPast(ceiling: Ceiling, region: readonly (readonly Vec2[])[]): ReadonlyArray<readonly Vec2[]> {
-  const cover = convexPiecesOf(ceiling.outline);
+function openPast(ceiling: Ceiling, cover: readonly (readonly Vec2[])[], region: readonly (readonly Vec2[])[]): ReadonlyArray<readonly Vec2[]> {
   const open = region.flatMap((piece) => pieceOutside(piece, cover) ?? []);
   // A cut is taken whole, not as what is left round it, so a round one stays one piece.
   for (const cut of ceiling.holes ?? []) if (cut.length >= 3) open.push(...sharedPieces(region, convexPiecesOf(cut)).flatMap((piece) => pieceOutside(piece, open) ?? []));
@@ -1834,13 +1839,53 @@ function openTopFacets(
   if (holes.length === 0) return facets;
   const { elements } = model;
   const levelId = spaceLevelIdOf(space);
-  const room = convexPiecesOf(outline);
-  const planes = facets.filter((f) => f.normal[2] > 0.05).map((facet) => {
-    const plan = facet.verticesMm.map(([x, y]): Vec2 => ({ x, y }));
-    return { facet, plan, pieces: convexPiecesOf(plan), subs: [] as AnalyticalSubSurface[], roofed: [] as RoofedOpening[] };
-  });
   const ceilings = (levelId ? ceilingsOnLevel(elements, levelId) : []).filter((c) => c.outline.length >= 3 && !isOpenToStructure(c))
     .sort((a, b) => a.heightMm - b.heightMm || (a.id < b.id ? -1 : 1));
+  const room = convexPiecesOf(outline);
+  const visible = holes.filter(hole => {
+    const inRoom = sharedPieces(hole.pieces, room);
+    const middle = [...inRoom].sort((a, b) => areaMm2Of([b]) - areaMm2Of([a])).map((p) => polygonAreaAndCentroid(p).centroid)[0] ?? hole.middle;
+    // A room on a level between here and the roof has the opening over it instead.
+    return !findAdjacentSpaceOnLevel(elements, upperLevels.filter((l) => l.elevationMm < hole.undersideMm - SUB_SURFACE_TOL_MM), middle, space.id);
+  });
+  if (!visible.length) return facets;
+
+  const planes = facets.filter(f => f.normal[2] > 0.05).map(facet => {
+    const plan = facet.verticesMm.map(([x, y]): Vec2 => ({ x, y }));
+    return { facet, plan, pieces: convexPiecesOf(plan) };
+  });
+  const covers = ceilings.map(ceiling => {
+    const kind = ceilingCoverageKind(ceiling);
+    return { ceiling, pieces: convexPiecesOf(ceiling.outline), partial: kind === "cloud" || kind === "soffit" };
+  });
+  const { projected: covered, affected } = projectRoofOpenings(elements, planes, roofHoles, visible, covers);
+  if (!affected.size) return facets.map(f => covered.get(f.id) ?? f);
+
+  // A cloud can shade a skylight without sealing it. Reuse the visible holes
+  // and their cached fills, reclipping only the planes behind partial cover.
+  const { projected: behind } = projectRoofOpenings(
+    elements, planes.filter(p => affected.has(p.facet.id)), roofHoles, visible, covers.filter(c => !c.partial),
+  );
+  return facets.map(facet => {
+    const surface = covered.get(facet.id) ?? facet;
+    if (!affected.has(facet.id)) return surface;
+    const { netAreaM2, subSurfaces, roofedOpenings = [] } = behind.get(facet.id) ?? facet;
+    return { ...surface, behindPartialCeilings: { netAreaM2, subSurfaces, roofedOpenings } };
+  });
+}
+
+interface RoofPlane {
+  readonly facet: AnalyticalSurface;
+  readonly plan: readonly Vec2[];
+  readonly pieces: readonly (readonly Vec2[])[];
+}
+
+function projectRoofOpenings(
+  elements: Elements, geometry: readonly RoofPlane[], roofHoles: RoofHoles, holes: readonly RoofHole[],
+  covers: readonly { ceiling: Ceiling; pieces: readonly (readonly Vec2[])[]; partial: boolean }[],
+) {
+  const affected = new Set<string>();
+  const planes = geometry.map(p => ({ ...p, subs: [] as AnalyticalSubSurface[], roofed: [] as RoofedOpening[] }));
   const inOrOn = (plan: readonly Vec2[]) => (p: Vec2) => containsPoint(plan, p) || distanceToOutline(p, plan) <= SUB_SURFACE_TOL_MM;
   /** The pieces of a region on one facet: a piece wholly on it stays whole, however the facet itself is divided. */
   const onFacet = (region: readonly (readonly Vec2[])[], { plan, pieces }: (typeof planes)[number]) => region.flatMap((piece) => {
@@ -1849,16 +1894,13 @@ function openTopFacets(
   }).filter(wideEnough);
 
   for (const hole of holes) {
-    const inRoom = sharedPieces(hole.pieces, room);
-    const middle = [...inRoom].sort((a, b) => areaMm2Of([b]) - areaMm2Of([a])).map((p) => polygonAreaAndCentroid(p).centroid)[0] ?? hole.middle;
-    // A room on a level between here and the roof has the opening over it instead.
-    if (findAdjacentSpaceOnLevel(elements, upperLevels.filter((l) => l.elevationMm < hole.undersideMm - SUB_SURFACE_TOL_MM), middle, space.id)) continue;
-
     /** Counts a region as roof, less a part of it. */
-    const roofed = (elementId: ElementId, reason: RoofedOpeningReason, region: readonly (readonly Vec2[])[], less: readonly (readonly Vec2[])[] = []): void => {
+    const roofed = (elementId: ElementId, reason: RoofedOpeningReason, region: readonly (readonly Vec2[])[], less: readonly (readonly Vec2[])[] = [], report = true, partial = false): void => {
       for (const p of planes) {
         const areaM2 = (areaMm2Of(onFacet(region, p)) - areaMm2Of(onFacet(less, p))) / MM2_PER_M2 / p.facet.normal[2];
-        if (areaM2 > 1e-4) p.roofed.push({ hostElementId: hole.hostId, elementId, reason, areaM2 });
+        // LEFT_BESIDE suppresses small thermal notices, never physical coverage.
+        if (partial && areaM2 > 0) affected.add(p.facet.id);
+        if (report && areaM2 > 1e-4) p.roofed.push({ hostElementId: hole.hostId, elementId, reason, areaM2 });
       }
     };
     const add = (region: readonly (readonly Vec2[])[], exact: boolean, sub: Pick<AnalyticalSubSurface, "elementId" | "openingType" | "role" | "uValue" | "shgc">): void => {
@@ -1887,17 +1929,20 @@ function openTopFacets(
 
     // The lowest ceiling takes what it covers first, then the ones above it.
     let exposed = hole.pieces;
-    const closedOff: (() => void)[] = [];
-    for (const ceiling of ceilings) {
+    const closedOff: ((report: boolean) => void)[] = [];
+    for (const { ceiling, pieces, partial } of covers) {
       const before = exposed;
-      if (sharedPieces(before, convexPiecesOf(ceiling.outline)).length === 0) continue;
-      const after = openPast(ceiling, before);
+      if (sharedPieces(before, pieces).length === 0) continue;
+      const after = openPast(ceiling, pieces, before);
       exposed = after;
-      closedOff.push(() => roofed(ceiling.id, "ceiling", before, after));
+      closedOff.push(report => {
+        if (report || partial) roofed(ceiling.id, "ceiling", before, after, report, partial);
+      });
     }
     exposed = exposed.filter(wideEnough);
     const exposedMm2 = areaMm2Of(exposed);
-    if (exposedMm2 < hole.areaMm2 * (1 - LEFT_BESIDE)) closedOff.forEach((say) => say());
+    const report = exposedMm2 < hole.areaMm2 * (1 - LEFT_BESIDE);
+    closedOff.forEach(say => say(report));
     if (exposed.length === 0) continue;
     const fills = roofHoles.fillsOf(hole).flatMap((fill) => {
       const pieces = closedOff.length > 0 ? sharedPieces(fill.pieces, exposed).filter(wideEnough) : fill.pieces;
@@ -1938,17 +1983,18 @@ function openTopFacets(
     else if (areaMm2Of(taken) < exposedMm2 * (1 - LEFT_BESIDE)) roofed(first.fill.elementId, "partly", exposed, taken);
   }
 
-  const byId = new Map(planes.map((p) => [p.facet.id, p]));
-  return facets.map((facet) => {
-    const p = byId.get(facet.id);
-    if (!p || (p.subs.length === 0 && p.roofed.length === 0)) return facet;
-    return {
+  const projected = new Map<string, AnalyticalSurface>();
+  for (const p of planes) {
+    if (p.subs.length === 0 && p.roofed.length === 0) continue;
+    const { facet } = p;
+    projected.set(facet.id, {
       ...facet,
       netAreaM2: Math.max(0, facet.grossAreaM2 - p.subs.reduce((sum, s) => sum + s.grossAreaM2, 0)),
       subSurfaces: p.subs,
       ...(p.roofed.length > 0 ? { roofedOpenings: p.roofed } : {}),
-    };
-  });
+    });
+  }
+  return { projected, affected };
 }
 
 function buildTopFacets(

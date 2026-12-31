@@ -53,6 +53,18 @@ describe("plans worked by hand", () => {
     expect(feet(p)).toEqual([10, 12]);
     expect(p.least).toBe(true);
   });
+  it("can give a fast first-fit estimate without claiming the optimal purchase", () => {
+    const pieces = pcs([40, 2], [30, 4], [105, 1]);
+    const p = planStock({ pieces, stockMm: [100 * IN], kerfMm: 0, firstFitOnly: true });
+    sound(p, pieces, 0);
+    expect(p.sticks).toHaveLength(3);
+    expect(p.tooLong.map(c => c.key)).toEqual(["p2"]);
+    expect(p.least).toBe(false);
+    const cut = pcs([48, 2]);
+    const saw = planStock({ pieces: cut, stockMm: [8 * FT], kerfMm: IN / 8, firstFitOnly: true });
+    sound(saw, cut);
+    expect(feet(saw)).toEqual([8, 8]);
+  });
   it("beats longest-first where that wastes a stick", () => {
     // 100 in sticks, no saw cut. Longest first gives 40 + 40, 30 + 30 + 30, 30: three. 40 + 30 + 30 twice is two, with nothing left.
     const p = planStock({ pieces: pcs([40, 2], [30, 4]), stockMm: [100 * IN], kerfMm: 0 });

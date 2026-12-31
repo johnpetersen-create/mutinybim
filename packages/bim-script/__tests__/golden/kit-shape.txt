@@ -99,6 +99,8 @@ branches.proposeQuestionResolution :: proposeQuestionResolution(ctx: ScriptConte
 branches.questions :: questions(ctx: ScriptContext, filter?: { readonly waiting?: boolean; readonly askOf?: string }): SliceBranchQuestions | null
 branches.rebase :: rebase(ctx: ScriptContext, spec?: BranchRebaseSpec): void
 branches.rebaseFromMain :: rebaseFromMain(ctx: ScriptContext, spec?: BranchRebaseFromMainSpec): void
+branches.reconcile :: reconcile(ctx: ScriptContext, incoming: readonly BimElement[]): readonly ReconciliationCandidate[]
+branches.reconcileModel :: reconcileModel(ctx: ScriptContext, modelId: string, request: ReconciliationRequest): ReconciliationCall
 branches.releaseWork :: releaseWork(ctx: ScriptContext, spec: BranchReleaseWorkSpec): void
 branches.removeDependency :: removeDependency(ctx: ScriptContext, spec: BranchRemoveDependencySpec): void
 branches.reopen :: reopen(ctx: ScriptContext, spec: BranchReopenSpec): void
@@ -133,6 +135,7 @@ building.classification :: classification(ctx: ScriptContext, elementId: string)
 building.column :: column(ctx: ScriptContext, spec: { readonly level: string; readonly at: PlanPoint; readonly width?: Measure; readonly depth?: Measure; readonly height?: Measure; readonly topLevel?: string; readonly topOffset?: Measure; readonly baseOffset?: Measure; readonly rotationDeg?: number; readonly typeId?: string; readonly classId?: string; readonly section?: string | WideFlangeSpec; readonly grade?: string; readonly mark?: string; readonly columnMaterial?: string; readonly material?: string; readonly outline?: readonly PlanPoint[]; readonly sectionHole?: readonly PlanPoint[]; readonly values?: Readonly<Record<string, number | string | boolean>>; readonly id?: string }): string
 building.columnHeadContact :: columnHeadContact(ctx: ScriptContext, spec: { readonly columnId: string; readonly targetId: string; readonly clearance?: Measure; readonly id?: string }): string
 building.compareAssetBases :: compareAssetBases(previous: AssetDesignBasis, revised: AssetDesignBasis): { previous: string; revised: string; frameChanged: boolean; added: readonly string[]; removed: readonly string[]; changed: readonly string[]; unchanged: readonly string[] }
+building.compareBenchmarksWithTerrain :: compareBenchmarksWithTerrain(ctx: ScriptContext, spec: BenchmarkTerrainCheckSpec): BenchmarkTerrainReport
 building.compareMaterialFlowAlternatives :: compareMaterialFlowAlternatives(ctx: ScriptContext, input: MaterialFlowAlternativesSpec): MaterialFlowAlternativesReview
 building.compareScanProgress :: compareScanProgress(ctx: ScriptContext, spec: CompareScanProgressSpec): CompareScanProgressReport
 building.compareScanToModel :: compareScanToModel(ctx: ScriptContext, spec: CompareScanToModelSpec): CompareScanToModelReport
@@ -400,6 +403,7 @@ checks.openSpaceBoundaries :: openSpaceBoundaries(ctx: ScriptContext, spec: Open
 checks.orphanRuns :: orphanRuns(ctx: ScriptContext, options?: OrphanRunsOptions): OrphanRunsReport
 checks.partInventory :: partInventory(ctx: ScriptContext, spec: PartInventorySpec): PartInventoryReport
 checks.partialApplyPlan :: partialApplyPlan(ctx: ScriptContext, spec: { commands: readonly Record<string, unknown>[]; keep: readonly string[] }): { ok: boolean; same: boolean; changes: readonly { id: string; kind: string; label: string; status: "added" | "modified" | "removed"; kept: boolean }[]; kept: readonly string[]; dropped: readonly string[]; unknown: readonly string[]; missingDependencies: readonly { kept: string; needs: string }[]; problem?: string; writes: readonly { elementId: string; removed: boolean }[] }
+checks.placedPartFit :: placedPartFit(ctx: ScriptContext, spec: PlacedPartFitSpec): Promise<PartPlacementAnswer>
 checks.rebaseCommands :: rebaseCommands(ctx: ScriptContext, spec: { base: Record<string, unknown>; head?: Record<string, unknown>; commands: readonly Record<string, unknown>[]; overrideDeterminationIds?: readonly string[] }): { status: "clean" | "rebased" | "conflict"; baseRevision: number; headRevision: number; conflicts: readonly { stepIndex: number; commandType: string; code: string; message: string; elementIds: readonly string[]; blockingDeterminationIds: readonly string[]; canResolveWithOverride: boolean }[]; canAutoRebaseWithOverrides: boolean; allBlockingDeterminationIds: readonly string[] }
 checks.removeFloorFinishCoverage :: removeFloorFinishCoverage(ctx: ScriptContext, targetId: string): { readonly targetId: string }
 checks.removeOperation :: removeOperation(ctx: ScriptContext, partId: string, operationId: string): void
@@ -427,6 +431,8 @@ checks.vehicleSteer :: vehicleSteer(input: VehicleSteerInput, replay?: { witness
 checks.verificationCoverage :: verificationCoverage(ctx: ScriptContext, spec?: VerificationCoverageSpec): VerificationCoverageReport
 checks.wallSlabContact :: wallSlabContact(ctx: ScriptContext, spec: WallSlabContactSpec): WallSlabContactReport
 checks.whichChanged :: whichChanged<T>(ctx: ScriptContext, spec: { groups: Record<string, readonly string[]>; result: (ctx: ScriptContext) => T; before?: T; tolerance?: number }): WhichChangedReport<T>
+civil.aashtoPavementDesign :: aashtoPavementDesign(ctx: ScriptContext, spec: CivilAashtoPavementSpec): CivilAashtoPavementResult
+civil.aashtoPavementDesignBlock :: aashtoPavementDesignBlock(spec: CivilAashtoPavementSpec): CivilAashtoPavementBlockResult
 civil.addCadSurveyPipe :: addCadSurveyPipe(ctx: ScriptContext, spec: CivilCadSurveyNewPipeSpec): CivilCadSurveyNewPipe
 civil.alignment :: alignment(ctx: ScriptContext, spec: AlignmentSpec): string
 civil.amenity :: amenity(ctx: ScriptContext, spec: CivilAmenitySpec): PlacedPart
@@ -439,6 +445,9 @@ civil.checkZoning :: checkZoning(ctx: ScriptContext, parcelId: string, spec: Civ
 civil.clearVision :: clearVision(ctx: ScriptContext, spec: CivilClearVisionSpec): CivilClearVisionReview
 civil.compareMassing :: compareMassing(ctx: ScriptContext, parcelId: string, spec: CompareMassingSpec): MassingComparison
 civil.createSafetyZone :: createSafetyZone(ctx: ScriptContext, spec: CreateSafetyZoneSpec): CreatedSafetyZone
+civil.culvertHydraulics :: culvertHydraulics(ctx: ScriptContext, spec: CivilCulvertHydraulicsSpec): RunResult
+civil.deepFoundationPile :: deepFoundationPile(ctx: ScriptContext, spec: CivilDeepFoundationPileSpec): RunResult
+civil.deepFoundationPileBlock :: deepFoundationPileBlock(spec: CivilDeepFoundationPileBlockSpec): CivilDeepFoundationPileBlock
 civil.designStorm :: designStorm(ctx: ScriptContext, spec: CivilDesignStormSpec): RunResult
 civil.detentionRouting :: detentionRouting(ctx: ScriptContext, spec: CivilDetentionRoutingSpec): RunResult
 civil.earthwork :: earthwork(ctx: ScriptContext, spec: CivilEarthworkSpec): RunResult
@@ -450,6 +459,8 @@ civil.featureLineExchange :: featureLineExchange(ctx: ScriptContext, spec?: Civi
 civil.fireFlow :: fireFlow(ctx: ScriptContext, spec: CivilFireFlowSpec): RunResult
 civil.gradeRoad :: gradeRoad(ctx: ScriptContext, spec: GradeRoadSpec): string
 civil.gradingDiagnostics :: gradingDiagnostics(ctx: ScriptContext, options?: { readonly surfaceId?: string; readonly elevations?: "datum" | "project"; readonly minPondingDepthMm?: number }): unknown
+civil.gravitySewer :: gravitySewer(ctx: ScriptContext, spec: CivilGravitySewerSpec): RunResult
+civil.gravitySewerBlock :: gravitySewerBlock(spec: CivilGravitySewerBlockSpec): CivilGravitySewerBlock
 civil.groundcover :: groundcover(ctx: ScriptContext, spec: CivilGroundcoverSpec): string
 civil.hec22Hgl :: hec22Hgl(ctx: ScriptContext, spec: CivilHec22Spec): RunResult
 civil.importLandXml :: importLandXml(ctx: ScriptContext, spec: CivilImportLandXmlSpec): void
@@ -466,6 +477,7 @@ civil.markSafetyZone :: markSafetyZone(ctx: ScriptContext, spec: { ids: readonly
 civil.massingFit :: massingFit(ctx: ScriptContext, parcelId: string, spec: MassingFitSpec): MassingFit
 civil.mulch :: mulch(ctx: ScriptContext, spec: CivilMulchSpec): CivilMulch
 civil.pathReview :: pathReview(ctx: ScriptContext, spec: CivilPathReviewSpec): CivilPathReview
+civil.placeCulvertHydraulics :: placeCulvertHydraulics(ctx: ScriptContext, sheet: string, at: { readonly x: Measure; readonly y: Measure }, spec: CivilCulvertHydraulicsSpec, options?: CivilCulvertHydraulicsBlockOptions): string
 civil.placeFeatureLineExchange :: placeFeatureLineExchange(ctx: ScriptContext, sheet: string, at: { x: Measure; y: Measure }, options?: { featureLineIds?: readonly string[]; id?: string; title?: string; textSize?: Measure }): string
 civil.placeInletChart :: placeInletChart(ctx: ScriptContext, sheet: string, box: CivilInletChartBoxSpec, options?: CivilInletChartOptions): string
 civil.placeMassingComparison :: placeMassingComparison(ctx: ScriptContext, sheet: string, at: { x: Measure; y: Measure }, parcelId: string, spec: Omit<CompareMassingSpec, "proForma">, options?: { id?: string; title?: string; textSize?: Measure }): string
@@ -492,9 +504,13 @@ civil.roadGround :: roadGround(ctx: ScriptContext, spec: RoadGroundSpec): RoadGr
 civil.roadNetwork :: roadNetwork(ctx: ScriptContext): RoadNetwork
 civil.roadPoints :: roadPoints(ctx: ScriptContext, spec: RoadPointsSpec): RoadPoints
 civil.roadReport :: roadReport(ctx: ScriptContext, spec: RoadReportSpec): RoadReport
+civil.roadwaySightDistance :: roadwaySightDistance(ctx: ScriptContext, spec: RoadwaySightDistanceSpec): RoadwaySightDistanceCheckResult
+civil.roadwaySightDistanceBlock :: roadwaySightDistanceBlock(spec: RoadwaySightDistanceSpec): RoadwaySightDistanceBlockResult
 civil.safetyZoneSeries :: safetyZoneSeries(ctx: ScriptContext, spec?: { include?: readonly ("restricted" | "hazard" | "muster" | "level_boundary")[]; levels?: readonly string[]; fallHazards?: SafetyZoneFallHazardsSpec; from?: string; to?: string }): SafetyZoneSeries
 civil.safetyZones :: safetyZones(ctx: ScriptContext, spec?: { include?: readonly ("restricted" | "hazard" | "muster" | "level_boundary")[]; levels?: readonly string[]; fallHazards?: SafetyZoneFallHazardsSpec }): SafetyZoneSet
 civil.sanitaryHydraulics :: sanitaryHydraulics(ctx: ScriptContext, spec: CivilSanitaryHydraulicsSpec): RunResult
+civil.sanitaryLiftStation :: sanitaryLiftStation(ctx: ScriptContext, spec: CivilSanitaryLiftStationSpec): CivilSanitaryLiftStationResult
+civil.sanitaryLiftStationBlock :: sanitaryLiftStationBlock(spec: CivilSanitaryLiftStationSpec): CivilSanitaryLiftStationBlockResult
 civil.scaleFigure :: scaleFigure(ctx: ScriptContext, spec: CivilScaleFigureSpec): PlacedPart
 civil.setSitePlanGraphics :: setSitePlanGraphics(ctx: ScriptContext, view: string, spec: CivilSitePlanGraphicsSpec): string
 civil.setZoningRequirements :: setZoningRequirements(ctx: ScriptContext, parcelId: string, spec: CivilZoningRequirementsSpec): void
@@ -508,7 +524,11 @@ civil.siteLight :: siteLight(ctx: ScriptContext, spec: CivilSiteLightSpec): Plac
 civil.siteStatistics :: siteStatistics(ctx: ScriptContext, options?: CivilSiteStatisticsSpec): RunResult
 civil.siteUtilities :: siteUtilities(ctx: ScriptContext, options?: CivilSiteUtilitiesSpec): unknown
 civil.siteZone :: siteZone(ctx: ScriptContext, spec: CivilSiteZoneSpec): string
+civil.slopeStability :: slopeStability(ctx: ScriptContext, spec: CivilSlopeStabilitySpec): CivilSlopeStabilityResult
+civil.slopeStabilityBlock :: slopeStabilityBlock(spec: CivilSlopeStabilityBlockSpec): CivilSlopeStabilityBlockResult
 civil.slopeTieIn :: slopeTieIn(ctx: ScriptContext, spec: CivilSlopeTieInSpec): CivilSlopeTieIn
+civil.soilConsolidation :: soilConsolidation(ctx: ScriptContext, spec: CivilSoilConsolidationSpec): CivilSoilConsolidationResult
+civil.soilConsolidationBlock :: soilConsolidationBlock(ctx: ScriptContext, spec: CivilSoilConsolidationBlockSpec): CivilSoilConsolidationBlockResult
 civil.spotElevation :: spotElevation(ctx: ScriptContext, spec: CivilSpotElevationSpec): string
 civil.standardDetails :: standardDetails(spec?: CivilStandardDetailsFilter): readonly CivilStandardDetailSummary[]
 civil.standardNarratives :: standardNarratives(spec?: CivilStandardNarrativesFilter): readonly CivilStandardNarrativeSummary[]
@@ -521,6 +541,8 @@ civil.terrainWallFindings :: terrainWallFindings(ctx: ScriptContext, id: string,
 civil.timeOfConcentration :: timeOfConcentration(ctx: ScriptContext, spec: CivilTimeOfConcentrationSpec): RunResult
 civil.utilityDemand :: utilityDemand(ctx: ScriptContext, spec: CivilUtilityDemandSpec): RunResult
 civil.utilityGroundProfile :: utilityGroundProfile(ctx: ScriptContext, spec: CivilUtilityGroundProfileSpec): CivilUtilityGroundProfile
+civil.weirOrificeSpillway :: weirOrificeSpillway(ctx: ScriptContext, spec: CivilWeirOrificeSpillwaySpec): RunResult
+civil.weirOrificeSpillwayBlock :: weirOrificeSpillwayBlock(spec: CivilWeirOrificeSpillwayBlockSpec): CivilWeirOrificeSpillwayBlock
 civil.yieldMassing :: yieldMassing(ctx: ScriptContext, parcelId: string, spec: CivilYieldStudySpec, options?: CivilYieldMassingOptions): CivilYieldMassing
 civil.yieldStudy :: yieldStudy(ctx: ScriptContext, parcelId: string, spec: CivilYieldStudySpec): CivilYieldStudy
 civil.zoningEnvelope :: zoningEnvelope(ctx: ScriptContext, parcelId: string, spec: CivilZoningEnvelopeSpec): CivilZoningEnvelope
@@ -549,6 +571,7 @@ cost.coatingQuantities :: coatingQuantities(products: readonly CoatingProduct[])
 cost.compareBids :: compareBids(ctx: ScriptContext, sourceIds: readonly string[], reader: ReaderParty, options?: CompareCostSourcesOptions): BidLevelingComparison
 cost.compareGates :: compareGates(ctx: ScriptContext, spec: CompareGatesSpec): GateRecordComparison
 cost.constructionAllowances :: constructionAllowances(currency: string, quantity: number, rates: readonly ConstructionCostRow[]): ConstructionCostSummary
+cost.constructionEstimate :: constructionEstimate(ctx: ScriptContext, priced: PricedTakeoff): ConstructionEstimate
 cost.constructionSummary :: constructionSummary(priced: PricedTakeoff): ConstructionCostSummary
 cost.convertCurrency :: convertCurrency(approvedNative: Money, fx: PinnedCurrencyRate): PinnedCurrencyView
 cost.earnedValue :: earnedValue(ctx: ScriptContext, sourceId: string, reader: ReaderParty, options: EarnedValueOptions): EarnedValueReport
@@ -1297,6 +1320,7 @@ routes.planLRoute :: planLRoute(from: { x: Measure; y: Measure }, to: { x: Measu
 routes.previewDelete :: previewDelete(ctx: ScriptContext, spec: DeleteRunSpec): RunDeletePreview
 routes.proposeSpools :: proposeSpools(ctx: ScriptContext, segmentIds: readonly string[], options?: ProposeSpoolsOptions): SpoolProposal
 routes.reachableFrom :: reachableFrom(ctx: ScriptContext, options: ReachableFromOptions): RunReachability
+routes.reconnectBranch :: reconnectBranch(ctx: ScriptContext, spec: { branch: string; into: string; height?: Measure; end?: "start" | "end"; id?: string }): ReconnectedBranch
 routes.rect :: rect(width: Measure, height: Measure): RunSize
 routes.removeBranch :: removeBranch(ctx: ScriptContext, spec: { from: string | RouteHandle | { part: string | { id: string }; connector: string }; includeSubBranches?: boolean; policy?: "disconnect" | "cascade"; openEnds?: "refuse" | "cap" | "leave"; keepTakeoff?: boolean }): { removedIds: readonly string[]; openPorts: readonly { elementId: string; port: string }[]; segmentIds: readonly string[]; fittingIds: readonly string[]; takeoffIds: readonly string[]; trunkIds: readonly string[]; freedParts: readonly { partId: string; connectorId: string }[] }
 routes.resize :: resize(ctx: ScriptContext, opts: ResizeRunsOptions): void
@@ -1345,6 +1369,7 @@ schedule.progressBlock :: progressBlock(options: ScheduleProgressOptions): Progr
 schedule.progressVsBaseline :: progressVsBaseline(ctx: ScriptContext, spec: ProgressVsBaselineSpec): ProgressVsBaselineResult
 schedule.reorderStages :: reorderStages(ctx: ScriptContext, stageIds: readonly string[]): void
 schedule.setInstallStatus :: setInstallStatus(ctx: ScriptContext, elementIds: readonly string[], spec: SetInstallStatusSpec): void
+schedule.setInstallStatusFromChecklist :: setInstallStatusFromChecklist(ctx: ScriptContext, spec: SetInstallStatusFromChecklistSpec): SetInstallStatusFromChecklistResult
 schedule.shiftStage :: shiftStage(ctx: ScriptContext, stageId: string, deltaDays: number, options?: { readonly cascade?: boolean }): CascadeShiftPreview
 schedule.stageAt :: stageAt(ctx: ScriptContext, spec: StageAtSpec): StageAtResult
 schedule.stageBlock :: stageBlock(ids: readonly string[]): { template: string; options: Record<string, string> }
@@ -1377,6 +1402,7 @@ structural.adoptConnector :: adoptConnector(ctx: ScriptContext, id: string, reco
 structural.applyHeaderDesign :: applyHeaderDesign(ctx: ScriptContext, framing: string, opening: string, opts?: { readonly replaceOverride?: boolean }): { readonly changed: boolean; readonly size: string }
 structural.applyHouseFraming :: applyHouseFraming(ctx: ScriptContext, items: readonly HouseFramingItem[], options?: ApplyHouseFramingOptions): Readonly<Record<string, string>>
 structural.applyPadFootingAssembly :: applyPadFootingAssembly(ctx: ScriptContext, spec: PadFootingApplySpec): PadFootingApplyResult
+structural.applySteelFraming :: applySteelFraming(ctx: ScriptContext, idOrHost: string, options: { readonly id: string; readonly basis: string; readonly search?: SteelFramingSearch; readonly keep?: boolean }): string
 structural.catalogHoleRules :: catalogHoleRules(ctx: ScriptContext, values: unknown, member: CatalogHoleRulesSpec): { readonly rules: readonly HoleRuleSpec[]; readonly notes: readonly string[] }
 structural.checkWoodAnchorage :: checkWoodAnchorage(ctx: ScriptContext, spec: Readonly<Record<string, unknown>>): WoodCheckInfo
 structural.checkWoodBearing :: checkWoodBearing(ctx: ScriptContext, spec: Readonly<Record<string, unknown>>): WoodCheckInfo
@@ -1429,6 +1455,7 @@ structural.gravityTransferOf :: gravityTransferOf(ctx: ScriptContext, id: string
 structural.gravityTransfers :: gravityTransfers(ctx: ScriptContext): GravityTransferInfo[]
 structural.holeRules :: holeRules(ctx: ScriptContext, framing: string, rules: readonly HoleRuleSpec[]): void
 structural.issueWoodPieces :: issueWoodPieces(ctx: ScriptContext, id: string, as: { readonly revision: string; readonly date: string; readonly note?: string }): void
+structural.keepSteelFramingSearch :: keepSteelFramingSearch(ctx: ScriptContext, idOrHost: string, search: SteelFramingSearch | null): void
 structural.lateralSystem :: lateralSystem(ctx: ScriptContext, spec: LateralSystemSpec): string
 structural.lateralSystemOf :: lateralSystemOf(ctx: ScriptContext, id: string): LateralSystemInfo
 structural.lateralSystems :: lateralSystems(ctx: ScriptContext): LateralSystemInfo[]
@@ -1449,10 +1476,12 @@ structural.metalDeckChecks :: metalDeckChecks(ctx: ScriptContext, deckIds?: stri
 structural.ndsCodeOfRecord :: ndsCodeOfRecord(ctx: ScriptContext): NdsCodeOfRecordInfo
 structural.ndsTimberColumnBlock :: ndsTimberColumnBlock(spec: NdsTimberColumnBlockSpec): NdsTimberColumnBlockResult
 structural.ndsTimberColumnCheck :: ndsTimberColumnCheck(ctx: ScriptContext, spec: NdsTimberColumnCheckSpec): NdsTimberColumnCheckResult
+structural.optimizeSteelFraming :: optimizeSteelFraming(ctx: ScriptContext, idOrHost: string, search?: SteelFramingSearch): SteelFramingComparison
 structural.padFootingAssembly :: padFootingAssembly(ctx: ScriptContext, input: PadFootingAssemblyInputSpec): PadFootingAssemblyResult
 structural.padFootingAssemblyFromModel :: padFootingAssemblyFromModel(ctx: ScriptContext, spec: PadFootingFromModelSpec): PadFootingFromModelResult
 structural.padFootingAssemblyStale :: padFootingAssemblyStale(ctx: ScriptContext, spec: { readonly footing: string; readonly column?: string; readonly input?: PadFootingAssemblyInputSpec }): PadFootingStaleResult
 structural.pathMembers :: pathMembers(ctx: ScriptContext, transfer: string): readonly string[]
+structural.previewSteelFraming :: previewSteelFraming(ctx: ScriptContext, idOrHost: string, id: string, search?: SteelFramingSearch): SteelFramingPreview
 structural.proposeHouseFraming :: proposeHouseFraming(ctx: ScriptContext, spec: ProposeHouseFramingSpec): readonly HouseFramingItem[]
 structural.proposeStudPacks :: proposeStudPacks(ctx: ScriptContext, transfer: string, spec: StudPackDesignSpec): readonly StudPackProposal[]
 structural.rcBeamBlock :: rcBeamBlock(spec: RcBeamCheckSpec): RcBeamBlockResult

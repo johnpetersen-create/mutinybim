@@ -103,6 +103,9 @@ export function sideSnapsIn(view: ViewElement, serverFeatures: readonly string[]
 
 const ANCHOR_WORDS: Record<AnchorName, string> = { start: 'end', end: 'end', mid: 'middle', center: 'centre', insertion: 'insertion point', edge_left: 'edge', edge_right: 'edge', edge_minx: 'side', edge_maxx: 'side', edge_miny: 'side', edge_maxy: 'side' }
 
+/** A section or elevation: across the page is along its cut line and up is height. With no cut line it draws none of the model. */
+const isUpright = (view: ViewElement): boolean => view.viewType === 'section' || view.viewType === 'elevation'
+
 /** Every point a dimension can follow in this drawing. */
 export function snapPoints(model: ModelState, view: ViewElement, items: readonly DrawingItem[], toPaper: (p: Vec2) => Vec2, options: { readonly serverFeatures?: readonly string[] } = {}): SnapPoint[] {
   const out: SnapPoint[] = []
@@ -117,6 +120,7 @@ export function snapPoints(model: ModelState, view: ViewElement, items: readonly
     }
     return out
   }
+  if (isUpright(view) && !view.props?.section) return out
   const sides = sideSnapsIn(view, options.serverFeatures)
   for (const el of viewLevelElements(model, view)) {
     if ('deleted' in el && el.deleted) continue
@@ -477,16 +481,20 @@ function projectPointOnSegment(p: Vec2, a: Vec2, b: Vec2): { readonly at: Vec2; 
  * Build a paper-space graphics snap index for a view: wall exterior & interior
  * face corners and face segments, structural grid lines and grid intersections,
  * plus column/opening/part corners so callout boundaries and P-lines snap
- * cleanly to real architectural & MEP graphics (Revit behavior).
+ * cleanly to real architectural & MEP graphics (Revit behavior). Walls, grids and
+ * columns are placed by their plan x and y, so a section or elevation leaves them out.
  */
 export function buildGraphicsSnapIndex(model: ModelState, view: ViewElement, toPaper: (p: Vec2) => Vec2): GraphicsSnapIndex {
   const points: { at: Vec2; label: string; kind: 'corner' | 'intersection' }[] = []
   const segments: { a: Vec2; b: Vec2; label: string }[] = []
   const grids: { a: Vec2; b: Vec2; label: string }[] = []
   const gridCurves: GridCurve[] = []
+  const upright = isUpright(view)
+  if (upright && !view.props?.section) return { points, segments }
 
   for (const el of viewLevelElements(model, view)) {
     if ('deleted' in el && el.deleted) continue
+    if (upright && el.kind !== 'opening' && el.kind !== 'part') continue
     if (el.kind === 'wall') {
       const dx = el.end.x - el.start.x
       const dy = el.end.y - el.start.y

@@ -1,7 +1,7 @@
 'use client'
 
 import { Check, CircleAlert, Pipette, X } from 'lucide-react'
-import { defaultPipeSpec, inPerFtLabel, isGravity, usualSlopeFor, takesSlope, pipeTurnAngles, runSlopeAngles, type BimElement, type Level, type SystemKind } from '@permitzip/bim-kernel'
+import { DEFAULT_UNIT_SYSTEM, defaultPipeSpec, inPerFtLabel, isGravity, usualSlopeFor, takesSlope, pipeTurnAngles, runSlopeAngles, type BimElement, type Level, type SystemKind, type UnitSystem } from '@permitzip/bim-kernel'
 import { Alert, AlertDescription, AlertTitle } from '../ui/alert'
 import { Button } from '../ui/button'
 import { Field, FieldDescription, FieldGroup, FieldLabel } from '../ui/field'
@@ -11,6 +11,7 @@ import { Separator } from '../ui/separator'
 import { ToggleGroup, ToggleGroupItem } from '../ui/toggle-group'
 import { ANGLE_SNAP_OPTIONS, SNAP_GRID_OPTIONS, isAngleSnapMode, setAngleSnap, setSnapGridMm, snapGridLabel, useAngleSnap, useSnapGridMm } from './snap-grid'
 import { RouteSections } from './contributions/route-sections'
+import { RouteLengthField } from './RouteLengthField'
 import { RouteDefaultsControl } from './RouteDefaultsControl'
 import { proposedSystemName } from './system-name'
 import type { RouteDefaultsApi } from './use-route-defaults'
@@ -62,6 +63,8 @@ function fromMaterialValue(v: string): Pick<RouteChoices, 'material' | 'pipeSpec
 
 interface Props {
   choices: RouteChoices
+  /** The model's units: sizes and the route height read and type in them. Absent: inches and feet. */
+  units?: UnitSystem
   onChange: (next: RouteChoices) => void
   systems: readonly ExistingSystem[]
   /** The project's catalog records by id: the adopted slope rule is one of them. */
@@ -96,7 +99,7 @@ export interface RouteCheckLine {
 }
 
 /** Left drawer while the Route tool is on: what to route, its system, size and height, on which level. */
-export function RoutePanel({ choices, onChange, systems, levels, catalog, levelId, onLevel, pointCount, finishBlocked, onFinish, onStop, myDefaults, checks, pipeTypes = null, inheritArmed = false, onInherit, onAddLevel, onUseArchitectLevels }: Props) {
+export function RoutePanel({ choices, units = DEFAULT_UNIT_SYSTEM, onChange, systems, levels, catalog, levelId, onLevel, pointCount, finishBlocked, onFinish, onStop, myDefaults, checks, pipeTypes = null, inheritArmed = false, onInherit, onAddLevel, onUseArchitectLevels }: Props) {
   const snapGridMm = useSnapGridMm()
   const angleSnap = useAngleSnap()
   const set = (patch: Partial<RouteChoices>) => onChange({ ...choices, ...patch })
@@ -115,7 +118,7 @@ export function RoutePanel({ choices, onChange, systems, levels, catalog, levelI
   const graded = choices.kind === 'pipe' && kindNow !== null && takesSlope(kindNow)
   const angles = pipeTypes && typeNow && kindNow ? pipeTypes.bendAngles(choices, kindNow) : []
   const mine = systems.filter((s) => s.domain === choices.kind)
-  const size = routeSize(choices)
+  const size = routeSize(choices, units)
   // The turns the route will take: the kernel reads them from the fitting families for this system and pipe.
   const turnAngles = choices.kind === 'pipe' && kindNow && typeof size !== 'string' && size.shape === 'pipe' ? pipeTurnAngles(kindNow, size) : angles
   const riseOffered = RISE_STYLES
@@ -197,20 +200,11 @@ export function RoutePanel({ choices, onChange, systems, levels, catalog, levelI
           </ToggleGroup>
           {choices.shape === 'rect' ? (
             <div className="grid grid-cols-2 gap-2">
-              <Field>
-                <FieldLabel htmlFor="bm-route-w">Width (in)</FieldLabel>
-                <Input id="bm-route-w" inputMode="decimal" value={choices.widthIn} onChange={(e) => set({ widthIn: e.target.value })} />
-              </Field>
-              <Field>
-                <FieldLabel htmlFor="bm-route-h">Height (in)</FieldLabel>
-                <Input id="bm-route-h" inputMode="decimal" value={choices.heightIn} onChange={(e) => set({ heightIn: e.target.value })} />
-              </Field>
+              <RouteLengthField id="bm-route-w" label="Width" what="duct" units={units} value={choices.widthIn} onChange={(v) => set({ widthIn: v })} />
+              <RouteLengthField id="bm-route-h" label="Height" what="duct" units={units} value={choices.heightIn} onChange={(v) => set({ heightIn: v })} />
             </div>
           ) : (
-            <Field>
-              <FieldLabel htmlFor="bm-route-d">Diameter (in)</FieldLabel>
-              <Input id="bm-route-d" inputMode="decimal" value={choices.diameterIn} onChange={(e) => set({ diameterIn: e.target.value })} />
-            </Field>
+            <RouteLengthField id="bm-route-d" label="Diameter" what="duct" units={units} value={choices.diameterIn} onChange={(v) => set({ diameterIn: v })} />
           )}
         </FieldGroup>
       ) : (
@@ -244,10 +238,7 @@ export function RoutePanel({ choices, onChange, systems, levels, catalog, levelI
               <FieldDescription>Fittings follow the type&apos;s material and any fitting picked on it in {pipeTypes?.home ?? 'Pipe types'}.</FieldDescription>
             </Field>
           )}
-          <Field>
-            <FieldLabel htmlFor="bm-route-n">Size (in)</FieldLabel>
-            <Input id="bm-route-n" inputMode="decimal" value={choices.nominalIn} onChange={(e) => set({ nominalIn: e.target.value })} />
-          </Field>
+          <RouteLengthField id="bm-route-n" label="Size" what="pipe" units={units} value={choices.nominalIn} onChange={(v) => set({ nominalIn: v })} />
           <Field className="col-span-2">
             <FieldLabel htmlFor="bm-route-mat">Material</FieldLabel>
             <Select value={materialValue(choices)} onValueChange={(v) => set({ ...(fromMaterialValue(v) ?? {}), pipeType: '' })}>
@@ -290,10 +281,8 @@ export function RoutePanel({ choices, onChange, systems, levels, catalog, levelI
             </SelectContent>
           </Select>
         </Field>
-        <Field>
-          <FieldLabel htmlFor="bm-route-elev">Height (ft)</FieldLabel>
-          <Input id="bm-route-elev" inputMode="decimal" value={choices.elevationFt} onChange={(e) => set({ elevationFt: e.target.value })} data-testid="route-elevation" />
-        </Field>
+        {/* In millimetres the duct's own Height field has the same unit, so this one says which height it is. */}
+        <RouteLengthField id="bm-route-elev" label={units === 'metric' ? 'Route height' : 'Height'} what="height" units={units} value={choices.elevationFt} onChange={(v) => set({ elevationFt: v })} testId="route-elevation" />
       </div>
       <Field>
         <FieldLabel htmlFor="bm-route-rise">Rises and drops</FieldLabel>
@@ -455,7 +444,7 @@ export function RoutePanel({ choices, onChange, systems, levels, catalog, levelI
       <FieldDescription>
         Click (or press and drag) from a connector, an open end, a run or a point; click or drag to each next point; click a connector or run to finish there. Enter finishes at the last point, Esc cancels. O then click offsets around what is in the way.
       </FieldDescription>
-      <Button size="sm" variant="outline" onClick={onFinish} disabled={finishBlocked !== null} title={finishBlocked ?? undefined} data-testid="route-finish">
+      <Button size="sm" variant="outline" onClick={onFinish} disabled={finishBlocked !== null || typeof size === 'string'} title={finishBlocked ?? undefined} data-testid="route-finish">
         <Check data-icon="inline-start" />
         {pointCount > 0 ? `Finish here (${pointCount} point${pointCount === 1 ? '' : 's'})` : 'Finish here'}
       </Button>

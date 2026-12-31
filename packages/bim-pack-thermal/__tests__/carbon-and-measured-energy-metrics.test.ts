@@ -344,6 +344,29 @@ describe("#2298 carbon.embodied METRIC_READ_POINT provider", () => {
     expect(pkg.values.find((v) => v.id === "c_slabs")).toMatchObject({ state: "computed", value: 7200, unit: "kgCO2e" });
   });
 
+  it("leaves out what was there before the job, the same for the whole model and for chosen kinds", () => {
+    const model = buildFixtureModel();
+    const clean: ModelState = { ...model, elements: Object.fromEntries(Object.entries(model.elements).filter(([id]) => id !== "win-1")) };
+    const set: MetricSet = {
+      id: "carbon-existing",
+      metrics: [
+        { id: "total", read: EMBODIED_CARBON_METRIC_READ_ID, options: { source: PLAIN_CARBON_SOURCE } },
+        { id: "m2", read: EMBODIED_CARBON_METRIC_READ_ID, options: { metric: "intensity_kgco2e_per_m2", source: PLAIN_CARBON_SOURCE } },
+        { id: "both", read: EMBODIED_CARBON_METRIC_READ_ID, options: { kinds: ["slab", "wall"], source: PLAIN_CARBON_SOURCE } },
+        { id: "slabs", read: EMBODIED_CARBON_METRIC_READ_ID, options: { kinds: ["slab"], source: EMBODIED_CARBON_BOOK } },
+      ],
+    };
+    const read = (m: ModelState) => Object.fromEntries(withTestPacks(() => metricsPackage(m, set)).values.map((v) => [v.id, v]));
+    const slabOld = runCmd(clean, { type: "set_element_phases", ids: ["slab-1"], phaseCreated: "phase-existing" });
+    const v = read(slabOld);
+    // Only the timber wall is new: 1,500 kg x 0.4 = 600 kgCO2e, over the whole 100 m2 floor.
+    expect(v.total).toMatchObject({ state: "computed", value: 600, source: expect.stringContaining("(1 elements, complete coverage, 1 existing left out)") });
+    expect(v.m2).toMatchObject({ state: "computed", value: 6 });
+    expect(v.both).toMatchObject({ state: "computed", value: 600, source: expect.stringContaining("(1 elements, complete coverage, 1 existing left out)") });
+    expect(v.slabs).toMatchObject({ state: "not_available", reason: expect.stringMatching(/there before the job/) });
+    expect(read(runCmd(slabOld, { type: "set_element_phases", ids: ["wall-1"], phaseCreated: "phase-existing" })).total).toMatchObject({ state: "not_available", reason: expect.stringMatching(/there before the job/) });
+  });
+
   it("fails closed as not_available when factors are missing, coverage is partial, model is empty, or floor area is absent", () => {
     const partialModel = buildFixtureModel({ includeUncoveredWall: true });
     const elementsWithoutWin = Object.fromEntries(Object.entries(partialModel.elements).filter(([id]) => id !== "win-1"));

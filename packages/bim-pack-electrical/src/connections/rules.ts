@@ -127,6 +127,8 @@ export interface ElectricalRules {
   readonly outsideNec?: string;
   /** A selected profile failed. Ordinary connected-only reports have no refusal. */
   readonly unavailableReason?: string;
+  /** Fields a saved profile gives that the calculation doesn't read, in words. Absent: none. */
+  readonly unread?: string;
   /** A floor-area profile belongs to one served area. Its supply gets its own calculation. */
   readonly areaUpstreamRulesId?: string;
   demand(input: DemandInput): DemandResult;

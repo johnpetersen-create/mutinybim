@@ -845,6 +845,10 @@ function executeCommandInScope(model: ModelState, command: KernelCommand, contex
   if (command.type === "import_elements") {
     const landing = context.importLanding;
     if (!landing) return { ok: false, error: { code: "forbidden", message: IMPORT_SERVER_ONLY_REFUSAL, elementIds: [] } };
+    if ("reconciliation" in landing) {
+      if (model.revision !== landing.revision || !parseBranchModelId(model.modelId)) return { ok: false, error: { code: "forbidden", message: "Reopen the reconciliation on a fresh destination branch.", elementIds: [] } };
+      return guard(() => landMergePart(model, landing.reconciliation.writes, { add: landing.reconciliation.add, remove: [] }));
+    }
     return guard(() => landImportChunk(model, landing.records));
   }
   if (isEditBatchCommand(command)) return warned(executeEditBatch(model, command, context));

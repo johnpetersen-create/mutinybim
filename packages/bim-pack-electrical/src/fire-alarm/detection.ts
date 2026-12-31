@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { ceilingsAt, distanceToOutline, elementsOfKind, isLiveElement, isPlaced, livePartType, paramValue, pushTo, type BimElement, type PartInstance, type Space } from "@permitzip/bim-kernel";
+import { ceilingHeightAt, distanceToOutline, elementsOfKind, isLiveElement, isPlaced, livePartType, paramValue, pushTo, type BimElement, type PartInstance, type Space } from "@permitzip/bim-kernel";
 import { spaceLabel, spaceOf, spaceOutlines } from "@permitzip/bim-kernel/spaces";
 import { FIRE_ALARM_LISTING_PARAM, FIRE_ALARM_SENSES_PARAM, fireAlarmRoleOf } from "./model";
 
@@ -99,7 +99,7 @@ export function detectionSenses(elements: Elements, part: PartInstance): readonl
 }
 
 function deviceIn(elements: Elements, part: PartInstance, senses: readonly DetectionSense[], space: Space | null): DetectionDevice {
-  const ceiling = ceilingsAt(elements, part.levelId, part.position).find((c) => c.heightMm >= part.offsetMm - TOLERANCE_MM);
+  const ceiling = ceilingHeightAt(elements, part.levelId, part.position, part.offsetMm - TOLERANCE_MM);
   const outlines = space ? spaceOutlines(elements, space) : [];
   return {
     id: part.id, mark: part.mark.trim() || part.id, senses, listing: stated(elements, part, FIRE_ALARM_LISTING_PARAM), onWall: part.host?.kind === "wall_face" || part.host?.kind === "linked_wall_face",

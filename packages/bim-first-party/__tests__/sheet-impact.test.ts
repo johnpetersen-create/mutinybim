@@ -2,6 +2,7 @@
 import { createShowcaseDemoModel } from "../src/seed/showcase";
 import {
   buildSheetDiffScenes,
+  buildSheetSceneFor,
   compareModels,
   diffSheetScenes,
   executeCommand,
@@ -87,9 +88,20 @@ describe("findImpactedSheets & diffSheetScenes — universal E2E coverage", () =
       },
     };
     const impacted = findImpactedSheets(base, after);
-    expect(impacted.map((s) => s.number)).toEqual(["G-706"]);
-    expect(impacted[0]?.reasons).toEqual(["Sheet note modified"]);
-    expect(impacted[0]?.highlights.length).toBeGreaterThanOrEqual(1);
+    // FP-606 prints the complete snapshot receipt. An unrelated edit
+    // changes the receipt while the hydraulic results remain unchanged.
+    expect(impacted.map((s) => s.number).sort()).toEqual(["FP-606", "G-706"]);
+    const edited = impacted.find((s) => s.number === "G-706");
+    expect(edited?.reasons).toEqual(["Sheet note modified"]);
+    expect(edited?.highlights.length).toBeGreaterThanOrEqual(1);
+    const printed = (model: typeof base) => buildSheetSceneFor(model, "sheet-fp606", { projectName: "Test" })
+      .primitives.flatMap((p) => p.kind === "text" ? [p.text] : []);
+    const beforeText = printed(base);
+    const afterText = printed(after);
+    expect(afterText).toHaveLength(beforeText.length);
+    const changed = afterText.filter((text, i) => text !== beforeText[i]);
+    expect(changed.length).toBeGreaterThan(0);
+    for (const text of changed) expect(text).toMatch(/sha(384|512):/i);
   });
 
   it("detects detail view item edits on detail sheets", () => {

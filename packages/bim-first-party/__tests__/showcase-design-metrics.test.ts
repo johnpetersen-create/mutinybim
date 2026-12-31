@@ -40,6 +40,9 @@ describe("G-012 design metrics", () => {
     expect(row("Gross area", "Total")?.slice(2, 5)).toEqual([sfText(d.grossArea.total.value), expect.any(String), String(d.grossArea.floors)]);
     for (const u of d.grossArea.byUse) expect(row("By use", u.use)?.[2]).toBe(sfText(u.area.value));
     expect(grid.rows.filter((r) => r[0] === "By level")).toHaveLength(d.grossArea.byLevel.length);
+    // The campus keeps existing floors (G-908's east wing among them): in the total, and named under it.
+    expect(d.grossArea.existing.count).toBeGreaterThan(0);
+    expect(row("Gross area", "Existing, in the total")?.slice(2, 5)).toEqual([sfText(d.grossArea.existing.area.value), expect.any(String), String(d.grossArea.existing.count)]);
     if (d.grossArea.untagged.count) expect(row("By use", `No use (${d.occupancyKey})`)?.[4]).toBe(String(d.grossArea.untagged.count));
   });
 

@@ -99,6 +99,10 @@ describe("detectionReview", () => {
   it("measures to the ceiling over it, and can't tell under a sloped ceiling or none", () => {
     const m = base();
     const ceiling = (more: object) => edit(edit(m, { type: "delete_elements", ids: ["c1"], policy: "disconnect" }), { type: "create_ceiling", ceilings: [{ ceilingId: "c2", levelId: "L1", outline: rect(0, 8000), heightMm: 2400, ...more }] });
+    const open = ceiling({ form: "open_to_structure" });
+    expect(ask(open, need("bed")).smoke).toEqual(["unknown", "no_ceiling_over_it"]);
+    const covered = edit(open, { type: "create_ceiling", ceilings: [{ ceilingId: "c3", levelId: "L1", outline: rect(0, 8000), heightMm: 2700 }] });
+    expect(ask(covered, need("bed")).smoke).toEqual(["not_as_stated", "too_far_below_ceiling"]);
     expect(ask(ceiling({ heightMm: 2700 }), need("bed")).smoke).toEqual(["not_as_stated", "too_far_below_ceiling"]);
     expect(ask(ceiling({ heightMm: 2650 }), need("bed")).smoke).toEqual(["as_stated"]);
     expect(ask(m, need("bed", { belowCeilingMinMm: 100 })).smoke).toEqual(["not_as_stated", "too_close_to_ceiling"]);

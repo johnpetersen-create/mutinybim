@@ -4,7 +4,7 @@
  * `layerTakeoff`: each material layer's area and volume, by material, function, thickness and kind. The layers here
  * are the model's own project records, so no add-on is needed. Roofs are an add-on kind, tested in the architecture add-on.
  */
-import { layerTakeoff, measuredValue, takeoffTotals, type BimElement, type LayerTakeoff, type MaterialLayer } from "../src";
+import { layerTakeoff, measuredValue, newWorkLayerTakeoff, takeoffTotals, type BimElement, type LayerTakeoff, type MaterialLayer } from "../src";
 import { twoLevels, type Log } from "./a13a-fixtures";
 
 const SET = "project.test_wall";
@@ -46,6 +46,24 @@ const line = (t: LayerTakeoff, material: string, kind = "wall") => {
 };
 
 describe("layerTakeoff", () => {
+  it("filters new work before measuring and keeps the ordinary takeoff intact", () => {
+    const m = model();
+    wall(m, "new", [0, 0], [4000, 0]);
+    wall(m, "old", [0, 5000], [4000, 5000], 268, {});
+    wall(m, "gone", [0, 8000], [4000, 8000]);
+    m.ok({ type: "set_element_phases", ids: ["old", "gone"], phaseCreated: "phase-existing" });
+    m.ok({ type: "set_element_phases", ids: ["gone"], phaseDemolished: "phase-new" });
+    const elements = m.head.elements;
+    const result = newWorkLayerTakeoff(elements);
+    expect(result.existingElementCount).toBe(1);
+    expect(result.takeoff).toEqual(layerTakeoff(elements, { elementIds: ["new"] }));
+    expect(layerTakeoff(elements).notMeasured).toContainEqual({ elementId: "old", reason: "no_layer_set" });
+    const subset = newWorkLayerTakeoff(elements, { elementIds: ["old", "old", "gone", "absent"] });
+    expect(subset.existingElementCount).toBe(1);
+    expect(subset.takeoff.lines).toEqual([]);
+    expect(subset.takeoff.notMeasured).toEqual([{ elementId: "absent", reason: "not_found" }]);
+  });
+
   it("measures four walls and a door, layer by layer, and adds up to the ordinary wall volume", () => {
     const m = room();
     const t = layerTakeoff(m.head.elements);

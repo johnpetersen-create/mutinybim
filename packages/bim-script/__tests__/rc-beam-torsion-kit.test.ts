@@ -202,6 +202,29 @@ describe("structural.rcBeamTorsion and structural.rcBeamTorsionBlock", () => {
     });
   });
 
+  it("reports the same web-only compatibility torque as the thin-flange sheet", async () => {
+    const study = defineScript({
+      kind: "check",
+      reads: {},
+      parameters: {},
+      run(ctx) {
+        const { detail } = structural.rcBeamTorsion(ctx, {
+          web_width_in: 12, total_depth_in: 24, effective_depth_in: 21.5,
+          flange_width_in: 36, flange_thickness_in: 2, flange_sides: 1,
+          fc_psi: 4000, vu_kips: 20, tu_kip_ft: 30, torsion_type: "compatibility",
+          provided_stirrup_spacing_in: 5, provided_stirrup_leg_area_in2: 0.2,
+          provided_al_in2: 2, provided_al_bar_dia_in: 0.5, provided_al_spacing_in: 9,
+        });
+        ctx.report("Web only", { leftOut: detail.flange_neglected, torque: detail.tu_design_kip_ft });
+      },
+    });
+    const out = await runScript(study, {
+      slice: sliceModel(EMPTY, study.manifest.reads, [], FEATURES), values: {}, scriptHash: "sha256:thin-flange",
+    });
+    expect(out.kind).toBe("edits");
+    if (out.kind === "edits") expect(out.report?.[0]?.value).toEqual({ leftOut: true, torque: expect.closeTo(18.21, 2) });
+  });
+
   it("discovers structural.rcBeamTorsion and rc-beam-torsion via searchReference", () => {
     const hits = searchReference("concrete beam torsion ACI 318 spandrel closed stirrups");
     const names = hits.slice(0, 3).map((h) => h.name);

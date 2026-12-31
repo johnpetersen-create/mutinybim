@@ -328,6 +328,11 @@ export const VIEW_CUT_FILL_FEATURE = "views:cut_fill";
 
 /** Peers that store a plan's part mark filter and leave the other parts unmarked (`ViewProps.partMarkFilter`). */
 export const VIEW_PART_MARK_FILTER_FEATURE = "views:part_mark_filter";
+/** How a plan prints a room's or space's own label: the number under the name, both on one line, or one of the two. */
+export const ROOM_LABEL_FORMATS = ["two_lines", "one_line", "name_only", "number_only"] as const;
+export type RoomLabelFormat = (typeof ROOM_LABEL_FORMATS)[number];
+/** Peers that store how a plan prints its rooms' and spaces' names and numbers (`ViewProps.roomLabelFormat`). */
+export const VIEW_ROOM_LABEL_FORMAT_FEATURE = "views:room_label_format";
 /** Peers that store whether a plan prints a type mark on a part with no mark of its own (`ViewProps.typeMarkFallback`). */
 export const VIEW_TYPE_MARK_FALLBACK_FEATURE = "views:type_mark_fallback";
 /** Peers that store whether a plan hides section and elevation marks of views not placed on any sheet (`ViewProps.hideUnplacedMarks`). */
@@ -387,7 +392,7 @@ export interface PartMarkFilter {
  * - `detail_level`: `detailLevel`, `scale`, `symbolScale`, `showLineCodes`, `offsetStackedRuns`, `stackedRunSpacingMm`, `stackedRunCallout`, `cutPattern`, `cutFill`, `embeddedBeyond`, `graphicStyleSetId`, `graphicsProfile`
  * - `visual_style`: `visualStyle`, `surfaceColors`, `showHiddenLines`, `hiddenLineCategories`, `atmosphere`, `siteImagery`
  * - `discipline`: `discipline`, `browserGroup`, `showReferenceDisciplines`, `referenceLabels`
- * - `annotations`: `hideDeviceMarks`, `partMarkFilter`, `typeMarkFallback`, `hideUnplacedMarks`, `showClearanceOutlines`, `showClearanceLabels`
+ * - `annotations`: `hideDeviceMarks`, `partMarkFilter`, `typeMarkFallback`, `roomLabelFormat`, `hideUnplacedMarks`, `showClearanceOutlines`, `showClearanceLabels`
  * - `pack_props`: any add-on `ViewGraphicsHints` records stored on the template
  */
 export const VIEW_TEMPLATE_LOCK_KEYS = [
@@ -408,7 +413,7 @@ export const VIEW_TEMPLATE_LOCK_GROUP_KEYS: Readonly<Record<ViewTemplateLockKey,
   detail_level: ["detailLevel", "scale", "symbolScale", "showLineCodes", "offsetStackedRuns", "stackedRunSpacingMm", "stackedRunCallout", "cutPattern", "cutFill", "embeddedBeyond", "graphicStyleSetId", "graphicsProfile"],
   visual_style: ["visualStyle", "surfaceColors", "showHiddenLines", "hiddenLineCategories", "atmosphere", "siteImagery"],
   discipline: ["discipline", "browserGroup", "showReferenceDisciplines", "referenceLabels"],
-  annotations: ["hideDeviceMarks", "partMarkFilter", "typeMarkFallback", "hideUnplacedMarks", "showClearanceOutlines", "showClearanceLabels", "gridHeads", "gridHeadOffsetsMm"],
+  annotations: ["hideDeviceMarks", "partMarkFilter", "typeMarkFallback", "roomLabelFormat", "hideUnplacedMarks", "showClearanceOutlines", "showClearanceLabels", "gridHeads", "gridHeadOffsetsMm"],
   pack_props: [],
 };
 
@@ -482,6 +487,7 @@ const KERNEL_VIEW_KEYS = [
   "hideDeviceMarks",
   "partMarkFilter",
   "typeMarkFallback",
+  "roomLabelFormat",
   "hideUnplacedMarks",
   "gridHeads",
   "hiddenDraftingCategories",
@@ -792,6 +798,8 @@ export interface ViewProps extends ViewGraphicsHints {
   readonly partMarkFilter?: PartMarkFilter;
   /** Plans: false leaves a part with no mark of its own unmarked. Absent or true: it prints its type mark. Marks of its own and placed tags print either way. */
   readonly typeMarkFallback?: boolean;
+  /** Plans: how rooms and spaces print the name and number they label themselves with. Placed tags keep their own format. Absent: two lines. */
+  readonly roomLabelFormat?: RoomLabelFormat;
   /**
    * Plans: how grid heads (the bubbles) print in this view. The grid lines never move: heads that would overlap are jogged
    * sideways on their own (`auto` is enabled on new plans only), and `manual` keeps a head where a person put it, in paper mm from its line.

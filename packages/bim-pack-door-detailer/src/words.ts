@@ -57,6 +57,16 @@ export const PROPERTY_MEANINGS: Readonly<Record<OpeningId, Readonly<Record<strin
     ButtonRelease: "exit button pressed but the mag lock stays powered",
     SecureAtRest: "mag lock released at rest",
   },
+  "ELR-2": {
+    TypeOK: COMMON.TypeOK,
+    FreeEgress: "the push bar alone doesn't open the door from inside",
+    FireRelatches: "latch stays retracted in a fire alarm",
+    NoUnauthorizedRetraction: "latch retracted without a card",
+    SecureAtRest: "latch retracted at rest",
+    PowerLossRelatches: "latch stays retracted with power off",
+    RequestServedByBound: "a card doesn't retract the latch in time",
+    NewStrokeStartsAtZero: "a new retraction stroke doesn't start from zero",
+  },
 };
 
 export function meaningOf(opening: OpeningId, property: string): string {
@@ -94,6 +104,15 @@ export const STEP_WORDS: Readonly<Record<string, string>> = {
   SensorLoss: "exit sensor power off",
   SensorReturn: "exit sensor power back",
   FireReset: "fire relay reset",
+  StartSchedule: "dogging schedule starts",
+  EndSchedule: "dogging schedule ends",
+  Egress: "push bar used",
+  ReleaseBar: "bar let go",
+  OutsideRequest: "outside plate",
+  Honour: "controller retracts latch",
+  Drop: "exit request lost",
+  Dog: "dogged by key",
+  Undog: "undogged",
 };
 
 const STEP_OVERRIDES: Readonly<Partial<Record<OpeningId, Readonly<Record<string, string>>>>> = {
@@ -102,6 +121,8 @@ const STEP_OVERRIDES: Readonly<Partial<Record<OpeningId, Readonly<Record<string,
   "CLS-1": { HonourExit: "controller unlocks" },
   // MAG-1's fire relay latches: the alarm clearing doesn't reset it (FireReset does).
   "MAG-1": { FireOff: "alarm clears" },
+  // ELR-2's shortest faults wait out several ticks; the short form keeps the set's id inside the message.
+  "ELR-2": { Tick: "0.5 s" },
 };
 
 export function stepWords(action: string, opening: OpeningId = "STR-1"): string {

@@ -1,4 +1,4 @@
-import { DOCUMENT_ZONE, ORGANIZATION_ZONE, partitionOf, type BimElement, type ModelState } from '@permitzip/bim-kernel'
+import { DOCUMENT_ZONE, ORGANIZATION_SETTINGS_ID, ORGANIZATION_ZONE, partitionOf, type BimElement, type ModelState } from '@permitzip/bim-kernel'
 import type { ModelSelector } from './model-store'
 
 /**
@@ -52,12 +52,13 @@ export const selectModelReady: ModelSelector<boolean> = (s) => s.model !== null
 
 /**
  * The model for readers of the selection (its label, totals, copy, the "+"
- * handles): the newest model when an edit touched one of `ids` (or the change
+ * handles, its locks): the newest model when an edit touched one of `ids` or the
+ * organization settings, which hold the locks set from a plan (or the change
  * is unknown), else the model it last returned. Make a new one when the
  * selection changes (`useMemo` on the ids).
  */
 export function createModelForIdsSelector(ids: readonly string[]): ModelSelector<ModelState | null> {
-  const watched = new Set(ids)
+  const watched = new Set([...ids, ORGANIZATION_SETTINGS_ID])
   let lastVersion = -1
   return (s, prev) => {
     const follows = s.version === lastVersion + 1

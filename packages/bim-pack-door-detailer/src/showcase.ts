@@ -3,7 +3,7 @@
  * with its own command schema in a pack set holding Openings, this add-on and Architecture. Nothing here runs unless a
  * host asks for it.
  *
- * Seven made-up doors, each with its own Openings hardware set and detailing record. Three STR-1 doors in one wall:
+ * Nine made-up doors, each with its own Openings hardware set and detailing record. Three STR-1 doors in one wall:
  * - DD-1: the outside plate wired to the controller's exit-request input, so the strike releases without a card or an
  *   inside exit (egress_model: AuthorizedRelease).
  * - DD-2: the same hardware wired as designed: no finding (the near miss).
@@ -13,6 +13,8 @@
  * - DD-4: an ordinary card still unlocks the door during lockdown (egress_model: LockdownBlocksElectricalEntry).
  * - DD-5: the same door with the card refused in lockdown: no finding (the near miss).
  * DD-6 and DD-7 share the MAG-1 design on a third wall. Only DD-6 fails FireRelease.
+ * DD-8 and DD-9 share the ELR-2 design on a fourth wall. Only DD-8 fails FireRelatches: its fire relay reaches a
+ * controller input, so the alarm leaves the latch retraction powered.
  * Every value is made up. Design intent only, never an approval.
  */
 import { DETAILING_TYPE } from "./ids";
@@ -35,6 +37,8 @@ export const DETAILER_SHOWCASE_DOORS = {
   "DD-5": "the same classroom door with the card refused in lockdown: no finding",
   "DD-6": "the MAG-1 door that fails FireRelease (egress_model)",
   "DD-7": "the same MAG-1 door with the design fire relay setting: no finding",
+  "DD-8": "the ELR-2 door whose latch stays retracted in a fire alarm (egress_model)",
+  "DD-9": "the same ELR-2 door with the design fire relay setting: no finding",
 } as const;
 
 /** The commands that add the doors. Every call returns new objects. */
@@ -53,17 +57,21 @@ export function doorDetailerShowcaseCommands(options: DetailerShowcaseOptions): 
   };
   const classroom = { opening: "CLS-1", exitSwitchInput: "other_input", outsidePlate: "none", powerTransfer: "ept", lockdownAfterRestart: "kept" };
   const mag = { opening: "MAG-1", exitSwitchInput: "lock_power", outsidePlate: "none" };
+  const exitDevice = { opening: "ELR-2", exitSwitchInput: "other_input", outsidePlate: "none" };
   const detailing: Record<number, Record<string, string>> = {
     ...Object.fromEntries([1, 2, 3].map((n) => [n, { opening: "STR-1", ...wiring[n] }])),
     4: { ...classroom, cardDuringLockdown: "granted" },
     5: { ...classroom, cardDuringLockdown: "refused" },
     6: { ...mag, fireRelayCuts: "main_supply_only" },
     7: { ...mag, fireRelayCuts: "lock_power" },
+    8: { ...exitDevice, fireRelayCuts: "controller_input" },
+    9: { ...exitDevice, fireRelayCuts: "lock_power" },
   };
   const rows = [
     { id: wall, doors: [1, 2, 3] },
     { id: `${p}-wall-2`, doors: [4, 5] },
     { id: `${p}-wall-3`, doors: [6, 7] },
+    { id: `${p}-wall-4`, doors: [8, 9] },
   ];
   const commands: Record<string, unknown>[] = rows.map(({ id, doors }, i) => ({
     type: "create_element", elementId: id, kind: "wall", levelId, size: { thicknessMm: 200, heightMm: 3000 },
@@ -75,9 +83,9 @@ export function doorDetailerShowcaseCommands(options: DetailerShowcaseOptions): 
         type: "save_catalog_entry",
         entry: {
           type: "openings.hardware_set", id: setId(n), name: `Door detailer example ${n}`, closingDevice: "closer",
-          holdOpen: "none", pairHardware: "none", handed: "RH", ...(n >= 6
+          holdOpen: "none", pairHardware: "none", handed: "RH", ...(n === 6 || n === 7
             ? { latching: "none", electrifiedLock: "fail_safe", egressSide: "held_when_locked", mechanicalLock: "none" }
-            : { latching: "positive_latch", electrifiedLock: "fail_secure", egressSide: "free" }),
+            : { latching: n >= 8 ? "fire_exit_hardware" : "positive_latch", electrifiedLock: "fail_secure", egressSide: "free" }),
         },
       });
       commands.push({ type: "save_catalog_entry", entry: { type: DETAILING_TYPE, id: setId(n), ...detailing[n] } });

@@ -45,6 +45,8 @@ import {
   routeFittingSlotsFor,
   segmentWidthAxis,
   collectHeightChange,
+  planBranchReconnect,
+  type BranchReconnectPlan,
   collectRunLevelChange,
   collectBranch,
   anchorPointsFieldPath,
@@ -81,7 +83,7 @@ import { runReachability, type ReachableFromOptions, type RunReachability } from
 import { reviewRouteProposals, useRouteProposal, type RouteProposalResult, type RouteProposalReview, type RouteReviewSpec } from "./kit-route-proposals";
 import { suggestConduitRoutes, type ConduitRouteSuggestions, type ConduitRouteSuggestionSpec } from "./kit-conduit-routes";
 import { compareRoutePreview, type RouteCompareSpec, type RouteComparison } from "./kit-route-compare";
-import { onCompleteWorking, onUneditedInput, onWorking, onWorkingIfAny, sliceOf } from "./working";
+import { onCompleteWorking, onUneditedInput, onWorking, onWorkingIfAny, sliceOf, withWorkingEdits } from "./working";
 import { ScriptReadError, sliceHoldsAll } from "./slice";
 import { slopeCommand, slopeOrder } from "./slope-steps";
 import { partTypeRef } from "./part-type-ref";
@@ -719,6 +721,24 @@ const CHANGE_HEIGHT_OPTIONS = knownOptionKeys<ChangeHeightSpec>({ ids: true, pre
 const HEIGHT_KINDS: ReadonlySet<string> = new Set(["run_segment", "run_fitting", "part"]);
 /** `move_elements` takes at most this many ids in one edit. */
 const MAX_HEIGHT_CHANGE_IDS = 500;
+
+export interface ReconnectBranchSpec {
+  /** The branch's run piece at the end being joined, next to the stack. */
+  readonly branch: string;
+  /** The stack or level collector it joins: the one it is on, or another. */
+  readonly into: string;
+  /** On a stack: how high the branch's centre meets it, above the branch's own level. Absent: where the branch's line is now. A level collector sets its own. */
+  readonly height?: Measure;
+  /** Which end of the piece. Absent: the one on a takeoff, else the only open one. */
+  readonly end?: "start" | "end";
+  /** Id of a new takeoff. */
+  readonly id?: string;
+}
+
+/** What changed: `commands` is left out, since they have been sent. */
+export type ReconnectedBranch = Omit<BranchReconnectPlan, "commands" | "byMm"> & { /** How far the branch moved up (more than 0) or down, mm. */ readonly by: number };
+
+const RECONNECT_BRANCH_OPTIONS = knownOptionKeys<ReconnectBranchSpec>({ branch: true, into: true, height: true, end: true, id: true });
 
 export interface ChangeRunLevelSpec {
   /** The runs: segment and fitting ids. Taps and valves on them, and fittings between them, go too. */
@@ -1486,6 +1506,29 @@ export const routes = {
     if (Math.abs(by) < 0.001) return { ...set, by: 0 };
     ctx.edit({ type: "move_elements", ids: [...set.elementIds], delta: { x: 0, y: 0 }, dzMm: by });
     return { ...set, by };
+  },
+
+  /**
+   * Join a branch to a stack at a new height, or to another stack or a level collector, keeping the branch (#379).
+   * It moves up or down as one, so its fall, its fittings and its own branches stay as they are, and only its
+   * takeoff changes. A shared fitting stays with the opposite arm, and opens lists the freed port.
+   * Its end is trimmed or extended along its own line
+   * to the new stack. An upright piece at its far end stretches; a fixture there refuses the move. Nothing is sent
+   * unless every step works. Reads: `{ all: true }`.
+   */
+  reconnectBranch(ctx: ScriptContext, spec: ReconnectBranchSpec): ReconnectedBranch {
+    assertKnownOptions(spec, RECONNECT_BRANCH_OPTIONS, "routes.reconnectBranch");
+    const heightMm = spec.height === undefined ? undefined : mm(spec.height, "routes.reconnectBranch height");
+    const plan = onCompleteWorking(ctx, "routes.reconnectBranch", (model) => planBranchReconnect(model, {
+      branch: spec.branch, into: spec.into, idPrefix: spec.id ?? ctx.id(`${spec.branch}-join`),
+      ...(heightMm === undefined ? {} : { heightMm }), ...(spec.end ? { end: spec.end } : {}),
+    }));
+    if ("refusal" in plan) throw new ScriptRunError(`routes.reconnectBranch: ${plan.refusal}`);
+    const { commands, byMm, ...rest } = plan;
+    withWorkingEdits(ctx, "routes.reconnectBranch", () => {
+      for (const command of commands) ctx.edit(command);
+    });
+    return { ...rest, by: byMm };
   },
 
   /**

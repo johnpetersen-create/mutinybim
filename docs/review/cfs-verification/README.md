@@ -37,6 +37,8 @@ other scripts say at the top how to run them and which versions were used.
 
 Beside it:
 
+- [FRAMING-OPTIONS.md](FRAMING-OPTIONS.md): how lighter framing is looked for, and what of that
+  was checked.
 - [CAPABILITIES.md](CAPABILITIES.md): every member and connection check, with its clause,
   factors, limits and tests, and what is missing.
 - [matrix.csv](matrix.csv): every comparison, one row each, with the reference,

@@ -3,6 +3,8 @@ import { readRunInsulation, type RunInsulationSpec, type RunInsulationTakeoff } 
 import {
   auditPricingIntegrity,
   constructionCostSummary,
+  constructionEstimate,
+  type ConstructionEstimate,
   constructionAllowances,
   bidPackageLedger,
   bidPackageLedgerProblems,
@@ -692,6 +694,10 @@ function checkElementIds(ids: readonly string[] | undefined, helper: string): vo
 export const cost = {
   /** Read-only construction discussion, grouped from the caller's priced takeoff. */
   constructionSummary: constructionCostSummary,
+  /** Private time and materials by 4D stage, with the same total as the discussion summary. */
+  constructionEstimate(ctx: ScriptContext, priced: PricedTakeoff): ConstructionEstimate {
+    return onWorking(ctx, "cost.constructionEstimate", (model) => constructionEstimate(model, priced));
+  },
   constructionAllowances,
   /** Apply a declared repeating pattern to one face, separately from model totals. */
   repeatingAssembly(ctx: ScriptContext, faceId: string, pattern: AssemblyPattern): AssemblyTakeoff {

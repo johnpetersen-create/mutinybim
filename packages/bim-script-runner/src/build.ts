@@ -20,7 +20,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { dirname, join, resolve } from "node:path";
 import { OPT_IN_INVENTORY_FILE, checkOptInProbe, optInAddOnNames, optInPacksModule, optInProbeModule, type OptInAddOn, type OptInProbe } from "./opt-in";
-import { CATALOG_LINE, childEnv, childNodeArgs, LOOKUP_MEMORY_MB, SCRIPT_RUNNER_CAPS, SCRIPT_CHILD_FILE, SCRIPT_RUNNER_FILE } from "./protocol";
+import { CATALOG_LINE, CTX_ENTRIES_LINE, childEnv, childNodeArgs, LOOKUP_MEMORY_MB, SCRIPT_RUNNER_CAPS, SCRIPT_CHILD_FILE, SCRIPT_RUNNER_FILE } from "./protocol";
 
 const HERE = "packages/bim-script-runner/src";
 
@@ -54,15 +54,82 @@ function optInPlugin(carried: readonly OptInAddOn[], resolveDir: string): Plugin
 const LOOKUP_IMPORTS: ReadonlySet<string> = new Set(["@permitzip/bim-kernel/lookup", "@permitzip/bim-kernel/packs", "@permitzip/bim-script/lookup"]);
 
 /** Gives a lookup's program the catalog in place of the kernel, bim-calc and the library (`reference-source.ts`), and refuses any other way to load them. */
-export const prebuiltReferencePlugin: Plugin = {
-  name: "mutinybim-prebuilt-reference",
-  setup(b) {
-    b.onLoad({ filter: /[\\/]bim-script[\\/]src[\\/]reference-source\.ts$/ }, ({ path }) => ({ contents: 'export * from "./reference-source.prebuilt";', loader: "ts", resolveDir: dirname(path) }));
-    b.onResolve({ filter: /^@permitzip\// }, ({ path, importer }) => (LOOKUP_IMPORTS.has(path) ? undefined : {
-      errors: [{ text: `${importer} imports ${path}, which every script-reference lookup would then load. Read the value in packages/bim-script/src/reference-source.ts and carry it in lookup-catalog.ts.` }],
-    }));
-  },
-};
+export function makePrebuiltReferencePlugin(catalogJson?: string): Plugin {
+  return {
+    name: "mutinybim-prebuilt-reference",
+    setup(b) {
+      b.onLoad({ filter: /[\\/]bim-script[\\/]src[\\/]reference-source\.ts$/ }, ({ path }) => ({
+        contents: catalogJson === undefined
+          ? 'export * from "./reference-source.prebuilt";'
+          : `import { catalogSource, type LookupCatalog } from "./lookup-catalog";\nexport const PREBUILT_LOOKUP_CATALOG: LookupCatalog = JSON.parse(${JSON.stringify(catalogJson)});\nexport const REFERENCE_SOURCE = catalogSource(PREBUILT_LOOKUP_CATALOG);`,
+        loader: "ts",
+        resolveDir: dirname(path),
+      }));
+      b.onResolve({ filter: /^@permitzip\// }, ({ path, importer }) => (LOOKUP_IMPORTS.has(path) ? undefined : {
+        errors: [{ text: `${importer} imports ${path}, which every script-reference lookup would then load. Read the value in packages/bim-script/src/reference-source.ts and carry it in lookup-catalog.ts.` }],
+      }));
+    },
+  };
+}
+
+/** Gives a lookup's program the catalog in place of the kernel, bim-calc and the library (`reference-source.ts`), and refuses any other way to load them. */
+export const prebuiltReferencePlugin: Plugin = makePrebuiltReferencePlugin();
+
+/**
+ * Strips documentation, reference tables, and example script source strings out of the
+ * shipped script-execution program (`child.ts`). Reference lookups run in `lookup-child.ts`
+ * from the prebuilt catalog; a running script only needs the tiny list of ctx-first
+ * namespace signatures that `guardKitNamespaces()` wraps on startup.
+ */
+function scriptRuntimeOnlyPlugin(ctxEntriesJson: string): Plugin {
+  return {
+    name: "mutinybim-script-runtime-only",
+    setup(b) {
+      b.onLoad({ filter: /[\\/]bim-script[\\/]src[\\/]examples\.generated\.ts$/ }, () => ({
+        contents: "export const KIT_EXAMPLE_SOURCES = {};\nexport const OPT_IN_EXAMPLE_SOURCES = {};\n",
+        loader: "ts",
+      }));
+      b.onLoad({ filter: /[\\/]bim-script[\\/]src[\\/]examples\.ts$/ }, () => ({
+        contents: 'export const KIT_EXAMPLE_SOURCES = {};\nexport const KIT_EXAMPLES_PATH = "packages/bim-script/examples";\nexport const KIT_EXAMPLES = [];\nexport function kitExample() { return undefined; }\n',
+        loader: "ts",
+      }));
+      b.onLoad({ filter: /[\\/]bim-script[\\/]src[\\/]reference-entries\.ts$/ }, () => ({
+        contents: "export const KIT_ENTRIES = [];\nexport const KIT_RECIPES = [];\nexport const KIT_NAMESPACE_SEARCH_PREFIXES = {};\n",
+        loader: "ts",
+      }));
+      b.onLoad({ filter: /[\\/]bim-script[\\/]src[\\/]reference\.ts$/ }, () => ({
+        contents: [
+          `export const KIT_ENTRIES = JSON.parse(${JSON.stringify(ctxEntriesJson)});`,
+          "export const KIT_RECIPES = [];",
+          "export const scriptCommands = () => [];",
+          "export const searchCommands = () => [];",
+          "export const allKitRecipes = () => [];",
+          "export const kitDeclarationBlocks = () => [];",
+          "export const kitFunctionIndex = () => new Map();",
+          "export const prepareDiscoveryCatalog = () => {};",
+          "export const searchReference = () => [];",
+          "export const commandNamed = () => null;",
+          "export const kitTypes = () => ({ blocks: new Map(), groups: new Map() });",
+          "export const referenceTopic = () => null;",
+          "export const scriptAddOnReadTopic = () => null;",
+        ].join("\n"),
+        loader: "ts",
+      }));
+      b.onLoad({ filter: /[\\/]bim-script[\\/]src[\\/]discovery\.ts$/ }, () => ({
+        contents: "export const DISCOVERY_LIMIT = 6000;\nexport const discoveryTopic = () => null;\nexport const searchHits = () => ({ hits: [], total: 0, shown: 0 });\n",
+        loader: "ts",
+      }));
+      b.onLoad({ filter: /[\\/]bim-script[\\/]src[\\/]recipe-catalog\.ts$/ }, () => ({
+        contents: "export const RECIPE_STAGES = [];\nexport const RECIPE_PACKS = [];\nexport const recipesForStage = () => [];\n",
+        loader: "ts",
+      }));
+      b.onLoad({ filter: /[\\/]bim-script[\\/]src[\\/]starters\.ts$/ }, () => ({
+        contents: 'export const STARTER_AUTHOR = { provider: "mutinybim", subject: "starter-scripts", kind: "organization", displayName: "MutinyBIM starter scripts" };\nexport const starterScriptItems = () => [];\n',
+        loader: "ts",
+      }));
+    },
+  };
+}
 
 type Common = Parameters<typeof build>[0];
 
@@ -301,12 +368,16 @@ export async function buildScriptRunner(outDir: string, repoRoot = process.cwd()
       });
       return stdout;
     };
-    const scripts = await program(entries.child, { plugins: [optInPlugin(optInAddOns, repoRoot)] });
-    // The program just built writes the catalog, so a lookup can't describe a kit other than the one beside it.
-    writeFileSync(child + ".bundle", `//${scripts.length}\n${scripts}`);
-    const catalog = (await ask(SCRIPT_RUNNER_CAPS.memoryMb, "--catalog")).toString("utf8").split("\n").findLast((line) => line.startsWith(CATALOG_LINE));
-    if (!catalog) throw new Error("The script machine didn't write its lookup catalog.");
-    const lookups = await program(join(dirname(entries.child), "lookup-child.ts"), { plugins: [prebuiltReferencePlugin], define: { ...childCommon.define, LOOKUP_CATALOG: catalog.slice(CATALOG_LINE.length) } });
+    // Build-time-only full bundle emits the lookup catalog and ctx-first guard list, so a lookup
+    // describes the exact kit beside it while the shipped script program carries no docs or examples.
+    const catalogBuilder = await program(entries.child, { plugins: [optInPlugin(optInAddOns, repoRoot)] });
+    writeFileSync(child + ".bundle", `//${catalogBuilder.length}\n${catalogBuilder}`);
+    const catalogLines = (await ask(SCRIPT_RUNNER_CAPS.memoryMb, "--catalog")).toString("utf8").split("\n");
+    const ctxEntries = catalogLines.findLast((line) => line.startsWith(CTX_ENTRIES_LINE));
+    const catalog = catalogLines.findLast((line) => line.startsWith(CATALOG_LINE));
+    if (!ctxEntries || !catalog) throw new Error("The script machine didn't write its lookup catalog.");
+    const scripts = await program(entries.child, { plugins: [optInPlugin(optInAddOns, repoRoot), scriptRuntimeOnlyPlugin(ctxEntries.slice(CTX_ENTRIES_LINE.length))] });
+    const lookups = await program(join(dirname(entries.child), "lookup-child.ts"), { plugins: [makePrebuiltReferencePlugin(catalog.slice(CATALOG_LINE.length))], define: childCommon.define });
     writeFileSync(child + ".bundle", `//${scripts.length}\n${scripts}${lookups}`);
     // Each with its own heap cap: on some Node versions the cap decides whether V8 takes the code.
     writeFileSync(child + ".cache", Buffer.concat([await ask(SCRIPT_RUNNER_CAPS.memoryMb, "--warm-cache"), await ask(LOOKUP_MEMORY_MB, "--warm-cache", "--discovery")]));

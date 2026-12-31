@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { ceilingsAt } from "../ceilings/ceiling-index";
-import { asCeiling, isOpenToStructure } from "../ceilings/read";
+import { isOpenToStructure } from "../ceilings/read";
 import { lineJoinsOf } from "../joins/solve";
 import { organizationOf, phasesCoexist } from "../organization/model";
 import { phasePairKey } from "../organization/standing";
@@ -252,14 +252,16 @@ export class OverheadReader {
     const floor = room.level.elevationMm;
     const first = structureAboveAt({ elements: this.elements }, p, floor, cover.coexists);
     if (!first || !cover.is(first)) return false;
-    const ceiling = ceilingsAt(this.elements, room.level.id, p).find((c) => {
+    let markedOpen = false;
+    for (const c of ceilingsAt(this.elements, room.level.id, p)) {
       const el = this.elements[c.ceilingId];
-      return el !== undefined && cover.coexists(el);
-    }) ?? null;
-    const drawn = asCeiling(ceiling ? this.elements[ceiling.ceilingId] : undefined);
-    if (ceiling && drawn && !isOpenToStructure(drawn) && floor + ceiling.heightMm < underside - CLOSES_MM) return false;
+      if (!el || !cover.coexists(el)) continue;
+      if (!isOpenToStructure(c)) return floor + c.heightMm >= underside - CLOSES_MM;
+      // The marker overrides the room's stated height, never a physical ceiling.
+      markedOpen = true;
+    }
     // A room open to a sloped roof often states the height at its eave.
-    return ceiling !== null || room.statedMm === undefined || !(room.statedMm > 0) || floor + room.statedMm >= Math.min(eave, underside) - CLOSES_MM;
+    return markedOpen || room.statedMm === undefined || !(room.statedMm > 0) || floor + room.statedMm >= Math.min(eave, underside) - CLOSES_MM;
   }
 
   private levelsBelow(mm: number): readonly Level[] {

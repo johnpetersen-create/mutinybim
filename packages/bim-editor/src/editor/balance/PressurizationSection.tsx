@@ -141,7 +141,7 @@ function RowDetail({ row, onSelectPart }: { readonly row: PressurizationRow; rea
       ) : (
         <ul className="flex flex-col gap-0.5">
           {row.items.map((it) => (
-            <li key={it.partId} className="flex items-center gap-2">
+            <li key={`${it.partId} ${it.role}`} className="flex items-center gap-2">
               {onSelectPart ? (
                 <Button variant="link" size="xs" className="h-auto p-0" onClick={() => onSelectPart(it.partId)} title={`Select ${it.label} in the model`}>
                   {it.label}
@@ -159,7 +159,7 @@ function RowDetail({ row, onSelectPart }: { readonly row: PressurizationRow; rea
         </ul>
       )}
       {row.items.filter((it) => it.missing).map((it) => (
-        <p key={it.partId} className="text-destructive">
+        <p key={`${it.partId} ${it.role}`} className="text-destructive">
           {it.missing}
         </p>
       ))}

@@ -9,8 +9,9 @@ import { Input } from '../ui/input'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '../ui/select'
 import { Separator } from '../ui/separator'
 import { ToggleGroup, ToggleGroupItem } from '../ui/toggle-group'
-import { MM_PER_IN, feetText } from './placement'
+import { feetText } from './placement'
 import { parseLengthMm } from './parse-feet'
+import { readPipeMm, readSizeMm, runSizeUnit, sizeUnit } from './run-size-text'
 import type { SelectionSize } from './resize-scope'
 
 export interface GroupTotals {
@@ -74,20 +75,22 @@ interface Props {
 
 /** Properties of a run, branch, system or box selection: its totals, and Move / Resize / Delete for all of it at once. */
 export function GroupProperties(props: Props) {
-  // Move inputs hold bare numbers in the model's current units; re-keying resets drafts on a unit switch.
+  // Move and size inputs hold bare numbers in the model's current units; re-keying resets drafts on a unit switch.
   return <GroupPropertiesFields key={props.units ?? 'imperial'} {...props} />
 }
 
 function GroupPropertiesFields({ scope, count, totals, canEdit, onMove, onResize, onDelete, units = 'imperial' }: Props) {
-  const moveUnit = units === 'metric' ? 'mm' : 'ft'
+  const metric = units === 'metric'
+  const moveUnit = metric ? 'mm' : 'ft'
+  const ductUnit = sizeUnit(units)
   const [dx, setDx] = useState('0')
   const [dy, setDy] = useState('0')
   const [dz, setDz] = useState('0')
   const [shape, setShape] = useState<Shape>('rect')
-  const [w, setW] = useState('14')
-  const [h, setH] = useState('10')
-  const [d, setD] = useState('12')
-  const [pipeIn, setPipeIn] = useState('2')
+  const [w, setW] = useState(metric ? '350' : '14')
+  const [h, setH] = useState(metric ? '250' : '10')
+  const [d, setD] = useState(metric ? '300' : '12')
+  const [pipeSize, setPipeSize] = useState(metric ? '50' : '2')
   const [transition, setTransition] = useState<TransitionPick>('auto')
   const [problem, setProblem] = useState<string | null>(null)
   const [done, setDone] = useState<string | null>(null)
@@ -102,13 +105,20 @@ function GroupPropertiesFields({ scope, count, totals, canEdit, onMove, onResize
   }
 
   const size = (): SelectionSize | string => {
-    const n = (v: string) => Number(v)
-    const mm = (inches: number) => Math.round(inches * MM_PER_IN * 1000) / 1000
-    if (isPipe) return n(pipeIn) > 0 ? { shape: 'pipe', nominalMm: mm(n(pipeIn)) } : 'Give the pipe size in inches.'
-    if (shape === 'round') return n(d) > 0 ? { shape: 'round', diameter: mm(n(d)) } : 'Give the diameter in inches.'
-    if (!(n(w) > 0 && n(h) > 0)) return 'Give the width and height in inches.'
-    if (shape === 'oval' && n(w) < n(h)) return 'A flat oval is wider than it is tall; swap the width and height.'
-    return { shape, width: mm(n(w)), height: mm(n(h)) }
+    const inUnits = metric ? 'in millimetres' : 'in inches'
+    if (isPipe) {
+      const nominalMm = readPipeMm(pipeSize, units)
+      return nominalMm === null ? `Give the pipe size ${metric ? 'as a DN, like 50' : 'in inches'}.` : { shape: 'pipe', nominalMm }
+    }
+    if (shape === 'round') {
+      const diameter = readSizeMm(d, units)
+      return diameter === null ? `Give the diameter ${inUnits}.` : { shape: 'round', diameter }
+    }
+    const width = readSizeMm(w, units)
+    const height = readSizeMm(h, units)
+    if (width === null || height === null) return `Give the width and height ${inUnits}.`
+    if (shape === 'oval' && width < height) return 'A flat oval is wider than it is tall; swap the width and height.'
+    return { shape, width, height }
   }
 
   return (
@@ -189,17 +199,17 @@ function GroupPropertiesFields({ scope, count, totals, canEdit, onMove, onResize
               </ToggleGroup>
               {shape === 'round' ? (
                 <Field>
-                  <FieldLabel htmlFor="bm-group-size">Diameter (in)</FieldLabel>
+                  <FieldLabel htmlFor="bm-group-size">Diameter ({ductUnit})</FieldLabel>
                   <Input id="bm-group-size" inputMode="decimal" value={d} onChange={(e) => setD(e.target.value)} />
                 </Field>
               ) : (
                 <div className="grid grid-cols-2 gap-2">
                   <Field>
-                    <FieldLabel htmlFor="bm-group-size">Width (in)</FieldLabel>
+                    <FieldLabel htmlFor="bm-group-size">Width ({ductUnit})</FieldLabel>
                     <Input id="bm-group-size" inputMode="decimal" value={w} onChange={(e) => setW(e.target.value)} />
                   </Field>
                   <Field>
-                    <FieldLabel htmlFor="bm-group-h">Height (in)</FieldLabel>
+                    <FieldLabel htmlFor="bm-group-h">Height ({ductUnit})</FieldLabel>
                     <Input id="bm-group-h" inputMode="decimal" value={h} onChange={(e) => setH(e.target.value)} />
                   </Field>
                 </div>
@@ -225,8 +235,8 @@ function GroupPropertiesFields({ scope, count, totals, canEdit, onMove, onResize
             </FieldGroup>
           ) : (
             <Field>
-              <FieldLabel htmlFor="bm-group-size">Pipe size (in)</FieldLabel>
-              <Input id="bm-group-size" inputMode="decimal" value={pipeIn} onChange={(e) => setPipeIn(e.target.value)} />
+              <FieldLabel htmlFor="bm-group-size">Pipe size ({runSizeUnit('pipe', units)})</FieldLabel>
+              <Input id="bm-group-size" inputMode="decimal" value={pipeSize} onChange={(e) => setPipeSize(e.target.value)} />
               <FieldDescription>Each piece keeps its own material.</FieldDescription>
             </Field>
           )}

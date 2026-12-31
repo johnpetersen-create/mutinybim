@@ -8,9 +8,9 @@ ID with `withTerminals: true`. A trusted case publisher can add `jets` to
 the local binding alongside `terminals`. Only the local operator can approve
 the resulting fingerprint. A change to the observations, flow, placement
 rotation, type or profile invalidates approval. Without `jets`, the existing
-laminar cases are unchanged. Use separate cases for live HVAC and for jet
-validation. Each observation set is tied to one measured discharge. A variable
-flow may cross that operating point and cannot inherit its validation.
+laminar cases are unchanged. Use the fixed-flow example below for prescribed
+discharge. A [live HVAC supply](#live-hvac-supply) requires measurements
+at multiple flows.
 
 The following synthetic fragment illustrates the format for a 3 × 3 × 2.5 m
 room with maxCellM 1. The flow is 100 cfm at the reference density. Replace the
@@ -72,6 +72,63 @@ discharge test and current model.
   Otherwise only a one-way result and diagnostics are available. The limit
   is a research screening choice. It does not establish wall attachment,
   swirl, room comfort, convergence to steady state or performance elsewhere.
+
+## Live HVAC supply
+
+Pass both `withTerminals: true` and `withLiveJets: true` to `thermal.planRoomExchange`. The protected case must match this request.
+
+Add the [live supply and return nodes](live-hvac.md) to the protected case.
+Use one jet, one supply and one return. Keep the connector, rated flow,
+rotation, profile and port mapping in the preceding example. Replace its
+`outlets` list with this synthetic example and document the independent test
+series in `observationSource`.
+
+```json
+[
+  {
+    "portId": "s",
+    "operatingPoints": [
+      {
+        "flowM3s": 0.01, "turbulenceIntensity": 0.25, "lengthScaleM": 0.04,
+        "observations": [{"distanceM":0.5,"axialMps":0.008},{"distanceM":1.5,"axialMps":0.004}]
+      },
+      {
+        "flowM3s": 0.09, "turbulenceIntensity": 0.12, "lengthScaleM": 0.06,
+        "observations": [{"distanceM":0.5,"axialMps":0.08},{"distanceM":1.5,"axialMps":0.045}]
+      }
+    ]
+  }
+]
+```
+
+Supply 2–16 strictly increasing positive flow measurements within the product
+range. Use the same 2–16 downstream stations in each row. Speed must fall with
+distance and rise with flow at each station. Check that the measured
+conditions, including supply temperatures, jet geometry and interval duration,
+represent this study. A single rated observation set is refused. The operator
+reviews the full table before approval. Any changed row invalidates the review.
+
+Each trial uses zone-interval mean supply mass flow divided by 1.2 kg/m³.
+The nominal connector and every positive applied and replayed operating
+flow must fall within the table. The worker interpolates intensity, length
+scale and each measured speed linearly between adjacent rows. It recomputes
+density-corrected velocity, k and ε using the current supply temperature,
+preserving the accepted interior fields on retries and restarts. There is
+no extrapolation. The model does not resolve shorter on/off cycles within
+an interval or interpolate temperature-dependent performance curves.
+
+Inspect `air.jetValidation` for the flow, bracketing measurements, inlet
+turbulence and station errors. Every active interval must meet the 20% decay
+test on all three refinements. The free-jet control, HVAC balance and room
+checks still apply. A fully off interval imposes zero supply velocity and
+zero gradients for supply temperature, k and ε. Its report has `state: "off"`
+and `passed: null`. Off intervals cannot qualify an all-off window or hide
+an earlier mismatch.
+
+Run `RUN_ENERGYPLUS=1 node --import tsx --test tools/room-cfd/live-jet.test.mjs`
+from the repository root with both engines configured. The synthetic coarse
+room switches on, off and back on. Its selected probes fail the supplied
+decay curve, exercising the refusal even when the engines exchange heat.
 
 ## Independent free-jet control
 

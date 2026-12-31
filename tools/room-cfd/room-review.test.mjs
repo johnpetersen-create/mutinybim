@@ -56,6 +56,16 @@ test("accept occupied probes only as data on the trusted binding", t => {
   assert.throws(() => currentCase(file));
 });
 
+test("the protected case supplies clothing temperature but cannot inject a method",t => {
+  const {file,data,save} = fixture(t);
+  data.radiation = {clothingSurfaceK:306};
+  save();
+  assert.deepEqual(currentCase(file).radiation,data.radiation);
+  data.radiation.method = "override";
+  save();
+  assert.throws(() => currentCase(file));
+});
+
 test("reject missing, damaged, linked or oversized exports and script approval fields",async t => {
   const {file,plan} = fixture(t);
   await assert.rejects(localStudy(plan,file));

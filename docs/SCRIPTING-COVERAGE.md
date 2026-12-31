@@ -1,5 +1,22 @@
 # Scripting coverage: what a script does of each tool
 
+## Script-first feature contract
+
+The scripting API is the primary product interface. A new capability needs a
+typed kit entry point, discovery through `bim_script_reference`, a runnable
+example and a test that checks the saved result. The UI uses the same
+domain operations and permissions. A button alone leaves the feature incomplete.
+
+For account operations, the kit prepares a request and the connected host
+executes it. [Personal invitations](CONNECT-AN-AGENT.md#invite-a-person-with-the-scripting-api)
+and [forking a shared model](CONNECT-AN-AGENT.md#fork-a-hosted-model-with-the-scripting-api)
+use `branches.modelAccess` and the core check, preview and apply tools.
+The person approves the exact change. The host rechecks access at apply.
+Credentials and account records stay outside the model sandbox.
+
+The counts below compare legacy tools with scripts. They do not measure
+coverage of every screen or hosted workflow.
+
 ## Retirement policy
 
 `@permitzip/bim-script` is the primary AI capability layer. The daily-driver MutinyBIM MCP server stays at **10 tools at most**: five script tools (`bim_script_reference`, `bim_check_output`, `bim_run_script`, `bim_apply_output`, `bim_save_part_type`), four reads (`bim_model_summary`, `bim_query_elements`, `bim_inspect_network`, `bim_validation_issues`) and `bim_enable_pack`.

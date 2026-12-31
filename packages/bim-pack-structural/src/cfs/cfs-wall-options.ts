@@ -1,15 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { BimElement, UnitSystem } from "@permitzip/bim-kernel";
-import { canRoll, selectedProduct, type CfsProduct, type CfsRollFormer } from "./cfs-catalog";
-import { cfsWallOf, cfsWallTrial } from "./cfs-wall-from-model";
+import { cfsProductSchema, selectedProduct, type CfsProduct, type CfsRollFormer } from "./cfs-catalog";
+import { carriedEvidence, cfsEvidence, type CfsDiffers } from "./cfs-evidence";
+import { judgeWallOption } from "./cfs-optimize";
+import { cfsStated, settingsFor, wallLayoutWith, type CfsChange, type CfsMade } from "./cfs-search";
+import { cfsWallOf } from "./cfs-wall-from-model";
 import type { CfsWallSettingsInput } from "./cfs-wall-settings";
-import { cfsTakeoff } from "./cfs-wall-views";
 
 /**
  * The same wall tried with other sections, each framed and checked in full
- * from the wall's own openings and loads. A list to choose from: nothing is
- * stored, and the engineer still rewrites the wall and accepts it.
+ * from the wall's own openings and loads (CFS-P5-09). A list to read: nothing
+ * is stored. Loads, systems, evidence and the verdict come from the code that
+ * structural.optimizeSteelFraming uses, so that an option fits here only where
+ * it would pass there with nobody's word taken for anything. That search is
+ * the one to choose by.
  */
+const KEYS = ["stud", "track", "spacingMm", "header", "jacks", "kings"] as const;
 
 export interface CfsWallOptionInput {
   readonly name: string;
@@ -25,7 +31,7 @@ export interface CfsWallOptionInput {
 
 export interface CfsWallOption {
   readonly name: string;
-  /** "fits": framed, and every member row passes. "open": framed, nothing over, something not checked. */
+  /** "fits": framed, every check passes and nothing is open. "open": nothing over, and something isn't checked, stated or shown to hold for it. */
   readonly verdict: "fits" | "open" | "rejected";
   readonly reasons: readonly string[];
   readonly weightLb: number | null;
@@ -42,31 +48,35 @@ export function cfsWallOptions(
   if (!s?.wallId || !s.layout) return { refused: `${el.id} states no wall and layout to try options on.` };
   const { wallId, layout, design } = s;
   const machine = limits.rollFormer ?? s.rollFormer ?? undefined;
+  const require = { ...(limits.verifiedOnly ? { verifiedProducts: true } : {}), ...(machine ? { rollFormer: machine } : {}) };
   const rows = options.map((o): CfsWallOption => {
-    const products = (o.products ?? s.products) as readonly CfsProduct[];
-    // Openings with their own header, jacks or kings keep them unless the option names one.
-    const openings = Object.fromEntries(Object.entries(layout.openings).map(([id, x]) => [id, { ...x, ...(o.header ? { header: o.header } : {}), ...(o.jacks ? { jacks: o.jacks } : {}), ...(o.kings ? { kings: o.kings } : {}) }]));
-    const tried = cfsWallTrial(elements, el, {
-      wallId, products, ...(design ? { design } : {}),
-      layout: { ...layout, openings, stud: o.stud ?? layout.stud, track: o.track ?? layout.track, spacingMm: o.spacingMm ?? layout.spacingMm, ...(o.header ? { header: o.header } : {}), ...(o.jacks ? { jacks: o.jacks } : {}), kings: o.kings ?? layout.kings },
-    }, units);
     const none = { name: o.name, weightLb: null, governs: null };
-    if ("refused" in tried) return { ...none, verdict: "rejected", reasons: [tried.refused] };
-    if (!tried.complete) return { ...none, verdict: "rejected", reasons: tried.findings.filter((f) => f.severity === "error" || f.incomplete).map((f) => f.message).slice(0, 5) };
-    const used = [...new Set(tried.members.filter((m) => m.role !== "strap").map((m) => m.designation))].sort();
-    const no: string[] = tried.design.filter((r) => r.status === "over").map((r) => `${r.target}: ${r.why}`);
-    const open: string[] = [...tried.design.filter((r) => r.status === "not_checked").map((r) => `${r.target}: ${r.why}`), ...(design ? [] : ["No loads are stated."])];
-    for (const d of used) {
-      const product = selectedProduct(products as CfsProduct[], d);
-      if (limits.verifiedOnly && product?.status !== "verified") no.push(`${d}: no verified product is selected for it`);
-      if (!machine) continue;
-      const r = canRoll(d, design?.fyKsi, machine, products as CfsProduct[]);
-      if (r.answer === "cannot") no.push(`${machine.machine} can't make ${d}: ${r.reasons.join(", ")}`);
-      else if (r.answer !== "can") (limits.verifiedOnly ? no : open).push(`Whether ${machine.machine} makes ${d} is ${r.answer}: ${r.reasons.join(", ")}`);
-    }
-    const worst = tried.design.flatMap((r) => r.checks.flatMap((c) => (c.ratio === null ? [] : [{ target: r.target, check: c.label, ratio: c.ratio }]))).sort((a, b) => b.ratio - a.ratio)[0] ?? null;
-    const weightLb = cfsTakeoff(tried).reduce((n, r) => n + (r.weightLb ?? 0), 0);
-    return { name: o.name, verdict: no.length ? "rejected" : open.length ? "open" : "fits", reasons: no.length ? no : open, weightLb, governs: worst };
+    const change: CfsChange = Object.fromEntries(KEYS.flatMap((k) => (o[k] === undefined ? [] : [[k, o[k]]])));
+    // Read as the wall's own are, so that the same product is the same. One that can't be read is refused with the wall below.
+    const products = (o.products ?? s.products).map((p) => { const read = cfsProductSchema.safeParse(p); return read.success ? read.data : (p as CfsProduct); });
+    const own = { kind: "wall", wall: { ...s, products: [...products] } } as const;
+    // The loads, systems and evidence of a wall with these sizes, worked out where the search works out its own.
+    const next: CfsMade | { readonly refused: string } = design ? settingsFor(own, { closePercent: 0 }, change) : { unproven: ["No loads are stated"], carried: [], input: { kind: "wall", wall: { wallId, products: [...products], layout: wallLayoutWith(layout, change), ...(s.fasteners ? { fasteners: s.fasteners } : {}), ...(s.systems ? { systems: s.systems } : {}) } } };
+    if ("refused" in next) return { ...none, verdict: "rejected", reasons: [next.refused] };
+    // The same size from another product is other steel, or another shape.
+    const was = { kind: "wall", wall: s } as const;
+    const swapped = o.products ? (["stud", "track", "header"] as const).flatMap((key): CfsDiffers[] => {
+      const size = o[key] ?? layout[key];
+      // Another size is asked about already.
+      if (!size || size !== layout[key] || JSON.stringify(selectedProduct(s.products, size)) === JSON.stringify(selectedProduct(products, size))) return [];
+      return [{ key, name: `${key} product`, was: size, now: size, value: size }];
+    }) : [];
+    const unproven = [...next.unproven, ...(design && swapped.length ? carriedEvidence(cfsEvidence(was, (key) => cfsStated(was, key)), swapped, []).unproven : [])];
+    const got = judgeWallOption(elements, el, own, { ...next, unproven }, change, require, units);
+    if ("refused" in got) return { ...none, verdict: "rejected", reasons: [got.refused] };
+    const { candidate: c, framed } = got;
+    if (!framed) return { ...none, verdict: "rejected", reasons: c.reasons };
+    // Only a machine known to make every section will do where records have to be verified.
+    const unmade = limits.verifiedOnly && machine && c.standing !== "failed" ? c.sections.filter((x) => x.machine !== "can").map((x) => `Whether ${machine.machine} makes ${x.designation} is ${x.machine}`) : [];
+    const verdict = c.standing === "failed" || unmade.length ? "rejected" : c.standing === "feasible" ? "fits" : "open";
+    // The list takes nobody's word for anything: the search does, for what a stated source can settle.
+    const why = c.standing === "incomplete" && design && (unproven.length || c.reasons.some((x) => x.includes("carries."))) ? ["To choose this one, use structural.optimizeSteelFraming. Its carries says what holds for it, and why"] : [];
+    return { name: o.name, verdict, reasons: [...unmade, ...c.reasons, ...why], weightLb: c.amounts.weightLb, governs: c.governs && { target: c.governs.target, check: c.governs.check, ratio: c.governs.ratio } };
   });
   const order = { fits: 0, open: 1, rejected: 2 } as const;
   return rows.sort((a, b) => order[a.verdict] - order[b.verdict] || (a.weightLb ?? Infinity) - (b.weightLb ?? Infinity) || a.name.localeCompare(b.name));

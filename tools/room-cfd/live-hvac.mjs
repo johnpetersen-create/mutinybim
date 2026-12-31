@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { liveJetSpec, jetSpec } from "./jet-profile.mjs";
 import { z } from "zod";
 
 const node = z.string().min(1).max(100).refine(v => v === v.trim() && !/\p{C}/u.test(v));
@@ -33,8 +34,13 @@ export function checkHVAC(liveHVAC, measured, applied) {
 }
 
 export function checkLiveCase(liveHVAC, terminals, jets) {
-  if (liveHVAC === undefined) return;
-  if (jets !== undefined) throw Error("A live flow cannot reuse fixed-flow jet observations.");
+  if (liveHVAC === undefined) {
+    if (jets !== undefined) jetSpec.parse(jets);
+    return;
+  }
+  if (jets !== undefined && !liveJetSpec.safeParse(jets).success) {
+    throw Error("A live flow cannot reuse fixed-flow jet observations. Supply an ordered measurement table.");
+  }
   liveHVACSchema.parse(liveHVAC);
   if (terminals?.length !== 2 || !terminals.some(p => p.kind==="supply") ||
       !terminals.some(p => p.kind==="return")) {

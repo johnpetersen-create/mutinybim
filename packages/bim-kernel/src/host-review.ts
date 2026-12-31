@@ -6,13 +6,13 @@
  */
 import { clipPolygonToConvex, signedPolygonArea } from "./drawing/polygon-clip";
 import { hostVoidsOf } from "./hosting/voids";
-import { organizationOf, phasesCoexist } from "./organization/model";
+import { isOrganized, organizationOf, lastStandingPhase, phasesCoexist, phaseStatusAt } from "./organization/model";
 import { isOpeningAccessory, paramNamed, partFootprint } from "./parts";
 import { sampleWallProfileMm, wallBaseAtMm } from "./placement/wall-span";
 import { pointInOutline } from "./propose/perimeter";
 import { hostName, hostState, isWallEndSide, partBaseMm, SEATED_TOLERANCE_MM, standsOnRow, wallFaceFrame, wallFaceSpan } from "./spatial";
 import { elementsOfKind, isLiveElement } from "./store";
-import type { ModelState, PartInstance, PartTypeElement, Wall } from "./types";
+import type { BimElement, ModelState, PartInstance, PartTypeElement, Wall } from "./types";
 
 export type HostReviewStatus =
   /** Its host is gone, or there is none of it where the part is. */
@@ -26,7 +26,8 @@ export type HostReviewStatus =
   | "sound";
 
 export type HostReviewReason =
-  | "host_gone" | "host_cannot_support" | "over_opening" | "off_slab"
+  /** `host_demolished`: the host is demolished while the part stays. */
+  | "host_gone" | "host_demolished" | "host_cannot_support" | "over_opening" | "off_slab"
   | "past_wall_end" | "above_wall_top" | "below_wall_base" | "in_wall_opening"
   | "off_host" | "sunk_into_host" | "partly_over_opening" | "linked_host";
 
@@ -118,10 +119,23 @@ function offSlab(model: ModelState, part: PartInstance): boolean {
   return Math.abs(signedPolygonArea(clipPolygonToConvex(outline, clip))) <= Math.max(1e-6, Math.abs(signed) * 1e-9);
 }
 
+/**
+ * True when the host is demolished while the part stays. A host built after the part isn't one: jobs often mark
+ * equipment as existing and leave its wall as it was drawn. A demolition phase the model doesn't have counts as gone.
+ */
+function demolishedFirst(model: ModelState, part: PartInstance, host: BimElement): boolean {
+  if (!isOrganized(host) || host.phaseDemolished === undefined) return false;
+  const org = organizationOf(model);
+  if (!org.phaseIndex.has(host.phaseDemolished)) return true;
+  const status = phaseStatusAt(org, host, lastStandingPhase(org, part));
+  return status === "gone" || status === "demolished";
+}
+
 function find(model: ModelState, part: PartInstance): Finding {
   if (part.host && "elementId" in part.host) {
     const host = model.elements[part.host.elementId];
     if (!isLiveElement(host)) return { status: "detached", reason: "host_gone" };
+    if (demolishedFirst(model, part, host)) return { status: "detached", reason: "host_demolished" };
   }
   const state = hostState(model, part);
   switch (state.status) {

@@ -88,6 +88,25 @@ function aliasedNativeCalls(source: string): string {
   return calls.join("\n");
 }
 
+/** A literal parameter such as { "part.description": "See the takeoff." }
+ * is metadata. Keep looking for a table title elsewhere, even on that line.
+ * scriptSourceParts leaves the opening quotes at their original offsets. */
+function hasTableKeyword(source: string): boolean {
+  if (!TABLE_KEYWORD_RE.test(source)) return false;
+  const { code, strings } = scriptSourceParts(source);
+  let start = 0;
+  for (const pair of code.matchAll(/[{,]\s*["'`]\s*:\s*["'`]/g)) {
+    const key = strings.get(pair.index + pair[0].search(/["'`]/));
+    if (!key || !/^[\w:-]+(?:\.[\w-]+)+$/.test(key)) continue;
+    const valueAt = pair.index + pair[0].length - 1;
+    const value = strings.get(valueAt);
+    if (value === undefined) continue;
+    if (TABLE_KEYWORD_RE.test(source.slice(start, pair.index))) return true;
+    start = valueAt + value.length + 2;
+  }
+  return TABLE_KEYWORD_RE.test(source.slice(start));
+}
+
 /** Static source-level native-first advisory warnings (runs nothing). */
 export function nativeFirstSourceWarnings(source: string): NativeFirstWarning[] {
   const out: NativeFirstWarning[] = [];
@@ -116,7 +135,7 @@ export function nativeFirstSourceWarnings(source: string): NativeFirstWarning[] 
 
   // An incidental legend/schedule reference alongside repeated linework is insufficient.
   const hasLabels = /\b(?:drafting\.(?:text|note)|documents\.note)\s*\(|type\s*:\s*["']create_text_note["']|shape\s*:\s*["']text["']/.test(codeOnly);
-  if (hasLabels && !NATIVE_SCHEDULE_SOURCE_RE.test(codeOnly) && !NATIVE_SCHEDULE_SOURCE_RE.test(nativeCalls) && TABLE_KEYWORD_RE.test(codeOnly)) {
+  if (hasLabels && !NATIVE_SCHEDULE_SOURCE_RE.test(codeOnly) && !NATIVE_SCHEDULE_SOURCE_RE.test(nativeCalls) && hasTableKeyword(codeOnly)) {
     const primitiveMatches = codeOnly.match(
       /\bdrafting\.(?:line|rect|polyline|chain|text|note)\s*\(|\bdocuments\.note\s*\(|type\s*:\s*["'](?:add_drawing_item|create_text_note)["']/g,
     );

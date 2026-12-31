@@ -1,6 +1,7 @@
 export {
   asCeiling,
   CEILING_KIND,
+  ceilingCoverageKind,
   ceilingCovers,
   ceilingForm,
   ceilingGrid,

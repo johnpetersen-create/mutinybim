@@ -7,7 +7,7 @@
 import { cardHref, openingSheet } from "./model-opening";
 import type { ReactNode } from "react";
 import { randomUUID } from "node:crypto";
-import { Button, buttonVariants, ChoiceChip, cn, Field, FieldHint, Input, Label, Menu, MenuItem, MenuPanel, MenuTrigger, NativeSelect, Paper, PaperDrawing } from "@permitzip/bim-ui";
+import { Badge, Button, buttonVariants, ChoiceChip, cn, Field, FieldHint, Input, Label, Menu, MenuItem, MenuPanel, MenuTrigger, NativeSelect, Paper, PaperDrawing } from "@permitzip/bim-ui";
 import { Ellipsis, Search } from "lucide-react";
 import type { OAuthProviderConfig, WebConfig } from "./config";
 import type { LinkedModelRow, ModelCreation, ModelRow, SharedModelRow, UserRow } from "./db";
@@ -37,6 +37,7 @@ export interface MyModels {
   readonly directory?: Directory;
   readonly models: readonly ModelRow[];
   readonly shared: readonly SharedModelRow[];
+  readonly forkable?: ReadonlyMap<string, number>;
   readonly flash?: Flash;
   readonly linked?: LinkedModelsView;
   readonly pending?: readonly ModelCreation[];
@@ -172,14 +173,17 @@ function OwnModel({ m, organizations }: { m: ModelRow; organizations: string }) 
   );
 }
 
-function SharedModel({ m }: { m: SharedModelRow }) {
+function SharedModel({ m, forkable }: { m: SharedModelRow; forkable: number | undefined }) {
   const whose = `${m.owner_name}${m.team_names.length > 0 ? ` via ${m.team_names.join(", ")}` : ""}`;
   return (
     <Tile name={m.name} find={`${m.name} ${whose}`} href={cardHref(m.id)} paper={<Picture id={m.id} />} testid="shared-model" actions={<>
       <ShareButton model={m} />
-      <MoreMenu name={m.name}><MenuLink href={`/models/${m.id}/files`}>Files</MenuLink></MoreMenu>
+      <MoreMenu name={m.name}>
+        <MenuLink href={`/models/${m.id}/files`}>Files</MenuLink>
+        {forkable !== undefined && <MenuLink href={`/models/${m.id}/fork`}>Check fork and copy to My models</MenuLink>}
+      </MoreMenu>
     </>}>
-      <MainLink id={m.id} />{whose}, <Day iso={m.updated_at} relative />{m.role === "edit" ? null : ", view only"}
+      {forkable !== undefined && <Badge variant="outline">Fork permission · Rev {forkable}</Badge>} <MainLink id={m.id} />{whose}, <Day iso={m.updated_at} relative />{m.role === "edit" ? null : ", view only"}
     </Tile>
   );
 }
@@ -377,7 +381,7 @@ function Templates({ templates, projects, canMake }: { templates: readonly Model
   );
 }
 
-/** Shown well before a file is too large for this app to open or save. Only the owner sees it: only they can fork. */
+/** Shown well before a file is too large for this app to open or save. Only the owner sees it. */
 function LargeFileNotice({ m, file }: { m: ModelRow; file: LargeModelFile }) {
   const mostlyHistory = file.historyBytes >= file.bytes / 2;
   return (
@@ -551,7 +555,7 @@ export function modelsPage(config: WebConfig, user: UserRow, view: MyModels): st
           {inbox.map((offer) => <OwnershipSheet key={offer.id} offer={offer} atLimit={atLimit} />)}
           {invitations.map((invite) => <InvitationSheet key={invite.id} invite={invite} />)}
           {pending.map((request) => <UnfinishedSheet key={request.model_id} request={request} />)}
-          {listed.map((row) => row.own ? <OwnModel key={row.m.id} m={row.m} organizations={byModel.get(row.m.id)?.join(", ") ?? ""} /> : <SharedModel key={row.m.id} m={row.m as SharedModelRow} />)}
+          {listed.map((row) => row.own ? <OwnModel key={row.m.id} m={row.m} organizations={byModel.get(row.m.id)?.join(", ") ?? ""} /> : <SharedModel key={row.m.id} m={row.m as SharedModelRow} forkable={view.forkable?.get(row.m.id)} />)}
         </ul>
         <div className="flex flex-wrap items-center gap-3">
           <Button asChild variant="outline"><a href="/organizations">Organizations</a></Button>

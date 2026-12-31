@@ -1,6 +1,8 @@
 /** @jest-environment node */
 import {
   constructionAllowances,
+  constructionEstimate,
+  type BimElement,
   constructionCostSummary,
   constructionTotal,
   type PricedTakeoff,
@@ -48,6 +50,30 @@ test("the discussion groups by division and only projects reconciled amounts", (
     coverage: { pricedCount: 3, unpricedCount: 2, status: "partial" },
     totalProvenance: { ...line.provenance, lines: ["scope"] },
   };
+  const stage = (id: string, order: number, start: string) => ({
+    id, kind: "construction_stage", stage: { name: id, kind: "milestone", plannedStart: start, order },
+  }) as unknown as BimElement;
+  const model = { elements: { roof: stage("roof", 2, "2026-08-10"), base: stage("base", 1, "2026-07-14") } };
+  const staged = { ...priced, lines: [
+    { ...line, stageId: "roof" }, { ...other, stageId: "base" }, line,
+  ] };
+  const forecast = constructionEstimate(model, staged);
+  expect(forecast.summary).toEqual(constructionCostSummary(staged));
+  expect(forecast.stages).toMatchObject([
+    { stageId: "base", amount: 800, plannedStart: "2026-07-14", plannedFinish: "2026-07-14", laborHours: 0, unsplit: 800 },
+    { stageId: "roof", amount: 800, plannedStart: "2026-08-10", laborHours: 2, labor: 200, material: 500 },
+    { stageId: null, amount: 800, name: "Unassigned" },
+  ]);
+  expect(forecast.total).toMatchObject({ amount: 2400, laborHours: 4, equipment: 200, labor: 400, material: 1000, unsplit: 800 });
+  expect(JSON.stringify(forecast)).not.toContain("secret");
+  const revised = constructionEstimate({ elements: { base: stage("base", 1, "2026-08-29") } }, staged);
+  expect(revised.stages[0]?.plannedStart).toBe("2026-08-29");
+  expect(revised.stages[1]).toMatchObject({ stageId: "roof", name: "Missing stage", amount: 800 });
+  expect(revised.total).toEqual(forecast.total);
+  const incomplete = constructionEstimate(model, {
+    ...priced, lines: [{ ...line, amount: usd(2400) }],
+  });
+  expect(incomplete.total).toMatchObject({ amount: 2400, unsplit: 2400, laborHours: 0, labor: 0 });
   const summary = constructionCostSummary(priced);
   expect(summary.missing).toBe(2);
   expect(summary.rows[0]).toEqual({ name: "CSI 23", material: 500, labor: 200, other: 100, unsplit: 800 });

@@ -116,6 +116,7 @@ describe("each opening checks only the operations it models (#877 review)", () =
       hardware: { electrifiedLock: "fail_safe", egressSide: "held_when_locked", latching: "none", mechanicalLock: "none" },
       detailing: { opening: "MAG-1", exitSwitchInput: "lock_power" },
     },
+    "ELR-2": { hardware: { latching: "panic_hardware" }, detailing: { opening: "ELR-2", exitSwitchInput: "other_input" } },
   };
   const NOT_A_SWING_LEAF = ["SLIDING_TO_LEFT", "SLIDING_TO_RIGHT", "FOLDING_TO_LEFT", "FOLDING_TO_RIGHT", "DOUBLE_SWING_LEFT", "DOUBLE_SWING_RIGHT"];
   const cases = Object.keys(AS_DESIGNED).flatMap((opening) => NOT_A_SWING_LEAF.map((op) => [opening, op] as const));
