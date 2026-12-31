@@ -35,7 +35,7 @@ import { SERVICE_NETWORKS_WATER, SERVICE_NETWORKS_DRAINS } from "./showcase-serv
 import { IFC_FITTINGS_DRAIN_SYSTEM_ID } from "./showcase-ifc-fittings";
 import { IFC_PITCHED_REDUCER_SYSTEM_ID } from "./showcase-ifc-pitched-reducer";
 import { CROSS_LEVEL_SYSTEM } from "./showcase-cross-level-branch";
-import { VENT_OPEN_ENDS_DRAIN_SYSTEM, VENT_OPEN_ENDS_SYSTEM } from "./showcase-vent-open-ends";
+import { VENT_OPEN_ENDS_DRAIN_SYSTEM, VENT_OPEN_ENDS_SYSTEM, VENT_OPEN_ENDS_TUB_FAMILY } from "./showcase-vent-open-ends";
 import { DOUBLE_FITTINGS_SYSTEM, DOUBLE_FITTINGS_VENT_SYSTEM } from "./showcase-double-fittings";
 
 /** Standalone water examples belong on their own sheets, outside both the building riser and legend. */
@@ -769,7 +769,7 @@ export function appendShowcasePlumbingDetails(model: ModelState): ModelState {
             template: "Legend",
             title: "PLUMBING LEGEND",
             // P-001 valve study and the other isolated studies are outside the building's plumbing network.
-            table: { kind: "legend", discipline: "plumbing", excludeSystemIds: [...DEMO_WATER_SYSTEMS, ...SERVICE_NETWORKS_DRAINS, IFC_FITTINGS_DRAIN_SYSTEM_ID, IFC_PITCHED_REDUCER_SYSTEM_ID, PIPE_GRADE_SYSTEM, DRAIN_OUTFALL_SYSTEM, DRAINAGE_ANGLES_SYSTEM, UNEQUAL_DRAINS_SYSTEM, CROSS_LEVEL_SYSTEM, ROUTE_PROPOSALS.systemId, VENT_OPEN_ENDS_SYSTEM, VENT_OPEN_ENDS_DRAIN_SYSTEM, CLEANOUT_TRIM_SYSTEM, DOUBLE_FITTINGS_SYSTEM, DOUBLE_FITTINGS_VENT_SYSTEM, RUN_PARTS_STORM_SYSTEM], excludeCategories: [...RUN_PARTS_FAMILIES, "Drain outfall"] },
+            table: { kind: "legend", discipline: "plumbing", excludeSystemIds: [...DEMO_WATER_SYSTEMS, ...SERVICE_NETWORKS_DRAINS, IFC_FITTINGS_DRAIN_SYSTEM_ID, IFC_PITCHED_REDUCER_SYSTEM_ID, PIPE_GRADE_SYSTEM, DRAIN_OUTFALL_SYSTEM, DRAINAGE_ANGLES_SYSTEM, UNEQUAL_DRAINS_SYSTEM, CROSS_LEVEL_SYSTEM, ROUTE_PROPOSALS.systemId, VENT_OPEN_ENDS_SYSTEM, VENT_OPEN_ENDS_DRAIN_SYSTEM, CLEANOUT_TRIM_SYSTEM, DOUBLE_FITTINGS_SYSTEM, DOUBLE_FITTINGS_VENT_SYSTEM, RUN_PARTS_STORM_SYSTEM], excludeCategories: [...RUN_PARTS_FAMILIES, "Drain outfall", VENT_OPEN_ENDS_TUB_FAMILY] },
           },
         },
       ]

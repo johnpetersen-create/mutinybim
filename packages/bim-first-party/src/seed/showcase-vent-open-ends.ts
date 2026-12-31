@@ -48,12 +48,14 @@ const VENTS: readonly { readonly id: string; readonly x: number; readonly topFt:
 /** Beside the roof: a vent with no roof over it, and three fixtures. Stations along the elevation, in feet. */
 const AT = { noRoof: 17.8, lav: 23, tub: 33, wc: 38 } as const;
 const VENT_E_TOP_FT = 8;
+/** The family name of P-119's bathtub, which P-001's plumbing legend leaves out with the rest of this study. */
+export const VENT_OPEN_ENDS_TUB_FAMILY = "Bathtub, vent at the foot";
 /** The Showcase bathtub with a vent connector at its foot. */
 const TUB_WITH_VENT: { readonly id: string; readonly definition: PartTypeDefinition } = {
   id: "showcase:bathtub-alcove-vented@1",
   definition: {
     ...SHOWCASE_BATHTUB_TYPE.definition,
-    typeName: "Alcove 60 x 30, vent at the foot",
+    familyName: VENT_OPEN_ENDS_TUB_FAMILY,
     description: "Showcase bathtub with a vent connector, for the wet vent on the vent ends sheet.",
     connectors: [
       ...SHOWCASE_BATHTUB_TYPE.definition.connectors,
