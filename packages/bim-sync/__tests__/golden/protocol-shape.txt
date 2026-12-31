@@ -155,6 +155,7 @@ routingConnectInto = routing:connect_into
 routingConnectIntoPoints = routing:connect_into_points
 routingDragGrade = routing:drag_grade
 routingFittingFinish = routing:fitting_finish
+routingImportSlope = routing:import_slope
 routingInsertPart = routing:insert_part
 routingPipePlanHeadings = routing:pipe_plan_headings
 routingPlusEveryRun = routing:plus_every_run
@@ -401,6 +402,7 @@ routing:connect_into
 routing:connect_into_points
 routing:drag_grade
 routing:fitting_finish
+routing:import_slope
 routing:insert_part
 routing:pipe_plan_headings
 routing:plus_every_run
@@ -634,6 +636,7 @@ routing:connect_into
 routing:connect_into_points
 routing:drag_grade
 routing:fitting_finish
+routing:import_slope
 routing:insert_part
 routing:pipe_plan_headings
 routing:plus_every_run

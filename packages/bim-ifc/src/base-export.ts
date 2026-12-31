@@ -121,11 +121,12 @@ function changedFields(now: Fields, was: Fields): string[] {
 
 /**
  * Whether two records say they came from the same place, whatever `apart` holds. Imports from before the file's own
- * subtype was kept (`ifcSubtype`) don't have it. No edit removes it, so a record without one isn't different for that.
+ * subtype was kept (`ifcSubtype`) don't have it. A drain's slope at import depends on the model's slope rules, which
+ * this reading doesn't have; its ends are compared. No edit removes it, so a record without one isn't different for that.
  */
 function sameOrigin(now: unknown, was: unknown, apart: Fields = {}): boolean {
   const older = isRecord(now) && now.ifcSubtype === undefined ? { ifcSubtype: undefined } : {};
-  const [a, b] = [now, was].map((v) => (isRecord(v) ? { ...v, basis: undefined, ifcFlowAtImport: undefined, ...older, ...apart } : v));
+  const [a, b] = [now, was].map((v) => (isRecord(v) ? { ...v, basis: undefined, ifcFlowAtImport: undefined, ifcSlopeAtImport: undefined, ...older, ...apart } : v));
   return equal(a, b);
 }
 const notesDiffer = (now: Fields, was: Fields): boolean =>

@@ -169,6 +169,9 @@ export function drainMinSlope(read: PipeSlopeRead, system: SlopedSystem, nominal
   return system.systemKind === "grease_waste" ? Math.max(byCode ?? 0, GREASE_MIN_SLOPE_IN_PER_FT) : byCode;
 }
 
+/** Fall an edit can lose, mm, only by storing both ends of a drain to a thousandth. */
+const STORED_FALL_MM = 0.002;
+
 /** Slope a gravity drain needs, or the reason it falls short. */
 export function slopeIssue(elements: Elements, seg: RunSegment): string | null {
   const system = systemOf(elements, seg);
@@ -182,6 +185,13 @@ export function slopeIssue(elements: Elements, seg: RunSegment): string | null {
   // table column and asks for verification.
   if (grade !== "below") return null;
   const name = runLabel(elements, seg);
+  // A drain an import brought in too flat may stay as flat as the file draws it, no flatter.
+  const came = seg.provenance?.ifcSlopeAtImport;
+  if (came !== undefined) {
+    const plan = Math.hypot(seg.end.x - seg.start.x, seg.end.y - seg.start.y);
+    return ((came - has) * plan) / 12 <= STORED_FALL_MM ? null
+      : `The ${name} slopes ${inPerFtLabel(has)}; it came in from its file at ${inPerFtLabel(came)}, and an edit can't make it flatter. ${inches}" ${system.name} drains need at least ${inPerFtLabel(need)}`;
+  }
   return has < 1e-3
     ? `The ${name} is level; ${inches}" ${system.name} drains need at least ${inPerFtLabel(need)}. Slope it (set_slope), or change the system's slope rule`
     : `The ${name} slopes ${inPerFtLabel(has)}; ${inches}" ${system.name} drains need at least ${inPerFtLabel(need)}`;
