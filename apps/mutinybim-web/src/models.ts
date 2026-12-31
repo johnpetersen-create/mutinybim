@@ -812,9 +812,12 @@ export class ModelStore {
     return served ? served.store.changesSince(revision) : null;
   }
 
-  /** Main's saved versions, for checking a person's private review marker names one of them. */
+  /** Saved versions on Main or one of its branches/copies, for checking a person's private review marker names one of them. */
   async savedVersions(modelId: string): Promise<readonly SavedVersion[]> {
-    return (await this.host(modelId)).registry.versions(modelId);
+    const branch = parseBranchModelId(modelId);
+    if (modelId.includes("~") && !branch) return [];
+    const baseModelId = branch?.baseModelId ?? modelId;
+    return (await this.host(baseModelId)).registry.versions(modelId);
   }
 
   /** #2390: one saved version of Main, rebuilt and summarized within the page's limits. Null: Main has no such saved version. */

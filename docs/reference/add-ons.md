@@ -131,7 +131,7 @@ Air and hydronic networks served by equipment; ventilation and pressurization.
 | Chart data sources | 5 |
 | Clearance purposes | 1 |
 | Code provision sets | 1 |
-| Commands | 10 |
+| Commands | 11 |
 | Connector end types | 7 |
 | Connector faces | 1 |
 | Design limit defaults | 1 |
@@ -139,8 +139,8 @@ Air and hydronic networks served by equipment; ventilation and pressurization.
 | Diagram graphs | 12 |
 | Diagram layouts | 12 |
 | Disciplines | 2 |
-| Element classes | 3 |
-| Element kinds | 9 |
+| Element classes | 4 |
+| Element kinds | 10 |
 | Export formats | 1 |
 | Field providers | 5 |
 | Field resolvers | 1 |
@@ -205,7 +205,7 @@ Grids, walls, doors, windows, openings, floors, ceilings, roofs, columns and sta
 | Assembly rating kinds | 3 |
 | Bodies by class | 6 |
 | Built-in part types | 4 |
-| Calculation sheets | 21 |
+| Calculation sheets | 22 |
 | Commands | 1 |
 | Derived-zone rules | 1 |
 | Element classes | 20 |

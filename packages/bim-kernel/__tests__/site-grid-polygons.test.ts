@@ -4,18 +4,19 @@
  * Several parcels in one GeoJSON or WKT file, for lot consolidation. Each parcel is placed through the saved site
  * frame and read or turned away on its own; a problem with the whole file refuses it. The text is untrusted.
  */
-import { DEFAULT_SITE, readSiteGridPolygon, readSiteGridPolygons, SITE_GRID_POLYGONS_MAX_FEATURES, type SiteFrame } from "../src";
+import { DEFAULT_SITE, outlineCornerGap, outlineEdgeGap, readSiteGridPolygon, readSiteGridPolygons, simplePolygonOverlapAreaMm2, SITE_GRID_POLYGONS_MAX_FEATURES, type SiteFrame } from "../src";
 
 /** US survey feet in millimetres. */
 const FTUS = 1_200_000 / 3937;
 const BASE_E = 1_500_000;
 const BASE_N = 2_000_000;
 
-function siteModel(crs: Partial<NonNullable<SiteFrame["crs"]>> = {}) {
+function siteModel(crs: Partial<NonNullable<SiteFrame["crs"]>> = {}, extra: Partial<SiteFrame> = {}) {
   const site = {
     ...DEFAULT_SITE, id: "site", kind: "site" as const,
     basePointShared: { eastWest: BASE_E * FTUS, northSouth: BASE_N * FTUS, elevation: 0 },
     trueNorthDeg: 0,
+    ...extra,
     crs: { crsCode: "EPSG:2283", linearUnit: "ftUS" as const, gridScaleFactor: 1, ...crs },
   };
   return { elements: { site } as Record<string, { readonly kind: string }> };
@@ -158,5 +159,200 @@ describe("readSiteGridPolygons", () => {
     const result = readSiteGridPolygons(siteModel({ linearUnit: "m" }), collection(parcels), { fileName: "lots.geojson", crsCode: "EPSG:2283" });
     expect(result.read).toBe(5);
     expect(result.totalAreaM2).toBe(5.002);
+    expect(result.overlaps).toEqual([]);
+  });
+
+  it("reads parcelId and apn label properties alongside name, parcel and id", () => {
+    const text = collection([
+      feature([lot(0)], { parcelId: "PID-101" }),
+      feature([lot(50)], { apn: "012-345-67" }),
+      feature([lot(100)], { name: "Named First", parcelId: "PID-ignored", apn: "APN-ignored" }),
+      feature([lot(150)], { parcel: "P-4", apn: "APN-ignored" }),
+    ]);
+    const read = readSiteGridPolygons(model, text, { fileName: "apns.geojson", crsCode: "EPSG:2283" });
+    expect(read.parcels.map((p) => p.label)).toEqual(["PID-101", "012-345-67", "Named First", "P-4"]);
+  });
+
+  it("reads WKT GEOMETRYCOLLECTION and turns away non-polygon or hole members individually", () => {
+    const wkt = `GEOMETRYCOLLECTION (\n  POLYGON ${wktBody([lot(0)])},\n  POLYGON ${wktBody([lot(50)])}\n)`;
+    const gc = readSiteGridPolygons(model, wkt, { fileName: "lots.wkt", crsCode: "EPSG:2283" });
+    const multi = readSiteGridPolygons(model, `MULTIPOLYGON (${wktBody([lot(0)])}, ${wktBody([lot(50)])})`, { fileName: "lots.wkt", crsCode: "EPSG:2283" });
+    expect(gc).toEqual(multi);
+
+    const hole: Ring = [[BASE_E + 110, BASE_N + 10], [BASE_E + 110, BASE_N + 20], [BASE_E + 120, BASE_N + 20], [BASE_E + 120, BASE_N + 10]];
+    const mixed = `GEOMETRYCOLLECTION (POLYGON ${wktBody([lot(0)])}, POINT (${BASE_E} ${BASE_N}), POLYGON ${wktBody([lot(100), hole])}, LINESTRING (${BASE_E} ${BASE_N}, ${BASE_E + 10} ${BASE_N}), POLYGON ${wktBody([lot(50)])})`;
+    const read = readSiteGridPolygons(model, mixed, { fileName: "mixed.wkt", crsCode: "EPSG:2283" });
+    expect(read).toMatchObject({ format: "wkt", features: 5, read: 2, refused: 3, overlaps: [] });
+    expect(read.parcels.map((p) => p.status)).toEqual(["read", "refused", "refused", "refused", "read"]);
+    expect(read.parcels[1]?.reason).toMatch(/Not a Polygon/);
+    expect(read.parcels[2]?.reason).toMatch(/holes/);
+    expect(read.parcels[3]?.reason).toMatch(/Not a Polygon/);
+
+    for (const bad of [
+      "GEOMETRYCOLLECTION ()",
+      "GEOMETRYCOLLECTION EMPTY",
+      `GEOMETRYCOLLECTION (POLYGON ${wktBody([lot(0)])},)`,
+      `GEOMETRYCOLLECTION (, POLYGON ${wktBody([lot(0)])})`,
+      `GEOMETRYCOLLECTION (POLYGON ${wktBody([lot(0)])} POLYGON ${wktBody([lot(50)])})`,
+      `GEOMETRYCOLLECTION (POLYGON ${wktBody([lot(0)])}`,
+      "GEOMETRYCOLLECTION (NOTWKT (1 2))",
+    ]) {
+      expect(() => readSiteGridPolygons(model, bad, { fileName: "bad.wkt", crsCode: "EPSG:2283" })).toThrow(/GEOMETRYCOLLECTION, MULTIPOLYGON, or one WKT POLYGON per line/);
+    }
+  });
+
+  it("keeps GeoJSON MultiPolygon refused both as root and as feature geometry", () => {
+    const rootMulti = JSON.stringify({
+      type: "MultiPolygon",
+      crs: { type: "name", properties: { name: "EPSG:2283" } },
+      coordinates: [[closed(lot(0))], [closed(lot(50))]],
+    });
+    expect(() => readSiteGridPolygons(model, rootMulti, { fileName: "multi.geojson", crsCode: "EPSG:2283" })).toThrow(/FeatureCollection/);
+    const featureMulti = collection([{ type: "Feature", properties: { name: "Multi" }, geometry: { type: "MultiPolygon", coordinates: [[closed(lot(0))]] } }]);
+    const read = readSiteGridPolygons(model, featureMulti, { fileName: "multi.geojson", crsCode: "EPSG:2283" });
+    expect(read).toMatchObject({ features: 1, read: 0, refused: 1, overlaps: [] });
+    expect(read.parcels[0]?.reason).toMatch(/Not a Polygon/);
+  });
+
+  it("detects pairwise interior overlaps in m² and ft² without subtracting from individual or total areas", () => {
+    // Lot A: [0, 50] x [0, 60]; Lot B: [40, 90] x [0, 60] -> 10 ftUS x 60 ftUS overlap.
+    // Lot C: [90, 140] x [0, 60] -> touches Lot B along x = 90, NOT an overlap.
+    const text = collection([
+      feature([lot(0)], { name: "Lot A" }),
+      feature([lot(40)], { apn: "APN-B" }),
+      feature([lot(90)], { parcelId: "PID-C" }),
+    ]);
+    const read = readSiteGridPolygons(model, text, { fileName: "overlap.geojson", crsCode: "EPSG:2283" });
+    expect(read.read).toBe(3);
+    expect(read.totalAreaM2).toBeCloseTo(3 * LOT_AREA_M2, 2);
+    expect(read.overlaps).toHaveLength(1);
+    const expectedOverlapM2 = 10 * 60 * (FTUS / 1000) ** 2;
+    const expectedOverlapFt2 = expectedOverlapM2 / (0.3048 ** 2);
+    expect(read.overlaps[0]).toMatchObject({
+      firstIndex: 1,
+      firstLabel: "Lot A",
+      secondIndex: 2,
+      secondLabel: "APN-B",
+    });
+    expect(read.overlaps[0]?.areaM2).toBeCloseTo(expectedOverlapM2, 3);
+    expect(read.overlaps[0]?.areaFt2).toBeCloseTo(expectedOverlapFt2, 2);
+  });
+
+  it("handles concave polygon overlaps accurately and reports zero overlap on rotated shared boundaries or nested notches", () => {
+    // Rotated site frame: two adjoining lots sharing an edge must produce zero overlap.
+    const rotated = siteModel({}, { trueNorthDeg: 33 });
+    const touching = readSiteGridPolygons(rotated, `MULTIPOLYGON (${wktBody([lot(0)])}, ${wktBody([lot(50)])})`, { fileName: "rot.wkt", crsCode: "EPSG:2283" });
+    expect(touching.overlaps).toEqual([]);
+
+    // L-shaped parcel (metric site): outer 20x20 with upper-right 10x10 cut out (area 300 m²).
+    const mModel = siteModel({ linearUnit: "m" });
+    const lShape: Ring = [[0, 0], [20, 0], [20, 10], [10, 10], [10, 20], [0, 20]];
+    // Square sitting neatly inside the notch [10,20] x [10,20]: AABBs overlap, interiors do NOT.
+    const inNotch: Ring = [[10, 10], [20, 10], [20, 20], [10, 20]];
+    // Square overlapping the L-shape on [5, 15] x [5, 15]: overlap is 100 m² minus the 5x5 = 25 m² notch = 75 m².
+    const acrossNotch: Ring = [[5, 5], [15, 5], [15, 15], [5, 15]];
+    const noHit = readSiteGridPolygons(mModel, collection([feature([lShape], { name: "L" }), feature([inNotch], { name: "Notch" })]), { fileName: "l.geojson", crsCode: "EPSG:2283" });
+    expect(noHit.overlaps).toEqual([]);
+
+    const hit = readSiteGridPolygons(mModel, collection([feature([lShape], { name: "L" }), feature([acrossNotch], { name: "Cross" })]), { fileName: "l2.geojson", crsCode: "EPSG:2283" });
+    expect(hit.overlaps).toHaveLength(1);
+    expect(hit.overlaps[0]?.areaM2).toBeCloseTo(75, 3);
+    expect(hit.overlaps[0]?.areaFt2).toBeCloseTo(75 / (0.3048 ** 2), 2);
+    expect(simplePolygonOverlapAreaMm2(
+      [{ x: 0, y: 0 }, { x: 1000, y: 0 }, { x: 1000, y: 1000 }, { x: 0, y: 1000 }],
+      [{ x: 1000, y: 0 }, { x: 2000, y: 0 }, { x: 2000, y: 1000 }, { x: 1000, y: 1000 }],
+    )).toBe(0);
+  });
+
+  it("computes exact edge-to-edge gap even when an edge midpoint is farther than every corner", () => {
+    // Polygon A: 1000x1000 square. Polygon B: same square with a slight V-dip at bottom midpoint (500, 200) -> corner gap = 200, edge gap >= 200.
+    // Even clearer: two congruent rectangles rotated 90° around the same centre (a plus sign): every corner of A is 2000 mm from B's edge,
+    // while an edge bridging a narrow concave bay can have midpoint farther from the other boundary than its endpoints.
+    const a = [{ x: 0, y: 0 }, { x: 10000, y: 0 }, { x: 10000, y: 10000 }, { x: 0, y: 10000 }];
+    const b = [{ x: 0, y: 0 }, { x: 2000, y: 0 }, { x: 2000, y: 1000 }, { x: 8000, y: 1000 }, { x: 8000, y: 0 }, { x: 10000, y: 0 }, { x: 10000, y: 10000 }, { x: 0, y: 10000 }];
+    expect(outlineCornerGap(a, b)).toBeCloseTo(1000, 3);
+    expect(outlineEdgeGap(a, b)).toBeCloseTo(1000, 3);
+    // Shifted square by 15 mm in X: both corner and edge gap equal 15 mm.
+    const shifted = a.map((p) => ({ x: p.x + 15, y: p.y }));
+    expect(outlineCornerGap(a, shifted)).toBeCloseTo(15, 3);
+    expect(outlineEdgeGap(a, shifted)).toBeCloseTo(15, 3);
+  });
+
+  it("compares read parcels against existing outlined zones by id, name, overlap or nearest without mutating the model", () => {
+    const mModel = siteModel({ linearUnit: "m" });
+    const rect = (x0: number, y0: number, w: number, h: number) => [
+      { x: x0, y: y0 }, { x: x0 + w, y: y0 }, { x: x0 + w, y: y0 + h }, { x: x0, y: y0 + h },
+    ];
+    // Existing zones in model mm (site basePointShared = BASE_E * FTUS, BASE_N * FTUS; with linearUnit="m", 1 m = 1000 mm).
+    // Note BASE_E * FTUS mm is the basePointShared; so grid easting in metres corresponding to model x = 0 is BASE_E * FTUS / 1000!
+    const baseEM = (BASE_E * FTUS) / 1000;
+    const baseNM = (BASE_N * FTUS) / 1000;
+    const mLot = (x0M: number, wM: number, hM: number): Ring => [
+      [baseEM + x0M, baseNM], [baseEM + x0M + wM, baseNM], [baseEM + x0M + wM, baseNM + hM], [baseEM + x0M, baseNM + hM],
+    ];
+    const elements = mModel.elements as Record<string, Record<string, unknown>>;
+    elements["zone-lot-1"] = { id: "zone-lot-1", kind: "zone", name: "Lot One", purpose: "lot.boundary", bounds: { kind: "outline", outline: rect(0, 0, 20000, 30000) } };
+    elements["zone-lot-2"] = { id: "zone-lot-2", kind: "zone", name: "Lot Two", purpose: "lot.boundary", bounds: { kind: "outline", outline: rect(20000, 0, 20000, 30000) } };
+    elements["zone-lot-3"] = { id: "zone-lot-3", kind: "zone", name: "Lot Three", purpose: "lot.boundary", bounds: { kind: "outline", outline: rect(60000, 0, 20000, 30000) } };
+    elements["zone-other"] = { id: "zone-other", kind: "zone", name: "Other Zone", purpose: "other.purpose", bounds: { kind: "outline", outline: rect(0, 0, 20000, 30000) } };
+    elements["zone-deleted"] = { id: "zone-deleted", kind: "zone", name: "Deleted", purpose: "lot.boundary", deleted: true, bounds: { kind: "outline", outline: rect(0, 0, 20000, 30000) } };
+
+    const before = JSON.stringify(mModel);
+    // Parcel 1 matches zone-lot-1 by name (shifted 0.005 m = 5 mm -> within 10 mm tolerance).
+    // Parcel 2 matches zone-lot-2 by overlap (wider by 1 m -> 1000 mm outside tolerance, +30 m² areaDelta).
+    // Parcel 3 is far away (x = 120 m) with no matching name/overlap -> unmatched under compareZonePurpose.
+    const text = collection([
+      feature([mLot(0.005, 20, 30)], { name: "lot one" }),
+      feature([mLot(20, 21, 30)], { apn: "APN-2" }),
+      feature([mLot(120, 10, 10)], { parcelId: "NEW-LOT" }),
+    ]);
+    const byPurpose = readSiteGridPolygons(mModel, text, { fileName: "cmp.geojson", crsCode: "EPSG:2283", compareZonePurpose: "lot.boundary", toleranceMm: 10 });
+    expect(byPurpose.comparisons).toEqual({
+      existingZones: 3,
+      matched: 2,
+      withinTolerance: 1,
+      outsideTolerance: 1,
+      unmatchedZoneIds: ["zone-lot-3"],
+    });
+    expect(byPurpose.parcels[0]?.comparison).toMatchObject({
+      zoneId: "zone-lot-1",
+      zoneName: "Lot One",
+      matchedBy: "name",
+      maxGapMm: 5,
+      maxEdgeGapMm: 5,
+      zoneAreaM2: 600,
+      areaDeltaM2: 0,
+      class: "within_tolerance",
+    });
+    expect(byPurpose.parcels[1]?.comparison).toMatchObject({
+      zoneId: "zone-lot-2",
+      zoneName: "Lot Two",
+      matchedBy: "overlap",
+      maxGapMm: 1000,
+      maxEdgeGapMm: 1000,
+      zoneAreaM2: 600,
+      areaDeltaM2: 30,
+      overlapAreaM2: 600,
+      class: "outside_tolerance",
+    });
+    expect(byPurpose.parcels[2]?.comparison).toBeUndefined();
+
+    // Explicit compareZoneIds matches by id and falls back to nearest when non-overlapping.
+    const textId = collection([
+      feature([mLot(0, 20, 30)], { parcelId: "zone-lot-1" }),
+      feature([mLot(120, 10, 10)], { name: "Far Lot" }),
+    ]);
+    const byIds = readSiteGridPolygons(mModel, textId, { fileName: "cmp2.geojson", crsCode: "EPSG:2283", compareZoneIds: ["zone-lot-1", "zone-lot-3"] });
+    expect(byIds.parcels[0]?.comparison).toMatchObject({ zoneId: "zone-lot-1", matchedBy: "id", maxGapMm: 0, class: "within_tolerance" });
+    expect(byIds.parcels[1]?.comparison).toMatchObject({ zoneId: "zone-lot-3", matchedBy: "nearest", overlapAreaM2: 0, class: "outside_tolerance" });
+    expect(byIds.comparisons).toMatchObject({ existingZones: 2, matched: 2, withinTolerance: 1, outsideTolerance: 1, unmatchedZoneIds: [] });
+
+    // Refusals for invalid comparison inputs.
+    expect(() => readSiteGridPolygons(mModel, text, { fileName: "cmp.geojson", crsCode: "EPSG:2283", compareZoneIds: [] })).toThrow(/at least one zone id/);
+    expect(() => readSiteGridPolygons(mModel, text, { fileName: "cmp.geojson", crsCode: "EPSG:2283", compareZoneIds: ["missing-zone"] })).toThrow(/isn't an outlined zone/);
+    expect(() => readSiteGridPolygons(mModel, text, { fileName: "cmp.geojson", crsCode: "EPSG:2283", compareZoneIds: ["zone-deleted"] })).toThrow(/isn't an outlined zone/);
+    expect(() => readSiteGridPolygons(mModel, text, { fileName: "cmp.geojson", crsCode: "EPSG:2283", compareZoneIds: ["zone-lot-1"], compareZonePurpose: "lot.boundary" })).toThrow(/not both/);
+    expect(() => readSiteGridPolygons(mModel, text, { fileName: "cmp.geojson", crsCode: "EPSG:2283", compareZoneIds: ["zone-lot-1"], toleranceMm: 0 })).toThrow(/positive tolerance/);
+    expect(JSON.stringify(mModel)).toBe(before);
   });
 });

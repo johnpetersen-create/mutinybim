@@ -28,7 +28,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`documents.gridHeads`](#documentsgridheads): Controls how a plan prints its grid heads (the bubbles).
 - [`documents.componentFootprints`](#documentscomponentfootprints): Shows or hides the outlines of furniture and casework (`building.furniture`) in one floor plan.
 - [`documents.structuralAnnotation`](#documentsstructuralannotation): Sets a plan view's structural annotation: `notation` (`"compact"` prints each steel beam and column with the compact key; `"legacy"` keeps the earlier labels) and `references`, the engineer's reference tops of steel.
-- [`documents.ffeSchedule`](#documentsffeschedule): Creates a live FF&E schedule view: furniture grouped by tag, item, item code and room (by location), with vendor, finish, fabric, the vendor's width, depth and height, and a count with a total. procurement: true adds the lead time, its source and the source's revision. rooms narrows it to furniture standing in those rooms, by space id or number.
+- [`documents.ffeSchedule`](#documentsffeschedule): Creates a live FF&E schedule view covering both native furniture and placed FF&E library parts, grouped by tag, source kind, item, item code and room (by location), with vendor, finish, fabric, vendor width/depth/height and a count with total. procurement: true adds LEAD TIME, SOURCE and SOURCE REV.; longLeadOver (e.g. units.of("time", 8, "wk")) also adds a live LONG LEAD column flagging only sourced lead times above the threshold. rooms narrows to spaces by id or number.
 - [`documents.previewPublicationMetadata`](#documentspreviewpublicationmetadata): Review client correspondence address, physical site location, official contact, contract ID and drawing code as separate sourced facts.
 - [`documents.stagePublicationMetadata`](#documentsstagepublicationmetadata): Stage the exact reviewed registry and an optional fresh native paper draft for ordinary model approval.
 - [`documents.reviewAudienceDates`](#documentsreviewaudiencedates): Preview dates explicitly scoped for one receiving audience.
@@ -100,6 +100,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`documents.calibrateUnderlay`](#documentscalibrateunderlay): Calibrates a linked PDF, image, or CAD underlay by two points and a real distance, a printed scale, or CAD units.
 - [`documents.recordReferenceMeasurement`](#documentsrecordreferencemeasurement): Records source points from a calibrated PDF as pending evidence.
 - [`documents.referenceMeasurement`](#documentsreferencemeasurement): Reads one reference measurement back from its linked PDF page: its quantity, and for an area with deductions the outlines' gross area and what the deductions took out, plus any named region and its X/Y scale.
+- [`documents.referenceMeasurements`](#documentsreferencemeasurements): Lists every reference measurement stored on a linked PDF page: each row's quantity, gross and deducted areas for areas with holes, outline and deduction counts, review state, and any governing named region and its X/Y scale.
 - [`documents.calibrateReferenceRegion`](#documentscalibratereferenceregion): Names a rectangle of a calibrated, pinned PDF page that is drawn at its own scale, such as a 1:20 detail on a 1:100 plan, from two points inside it and the real distance between them. `rect`, `a` and `b` are PDF page points from the lower left.
 - [`documents.referenceRegions`](#documentsreferenceregions): Lists the named regions of a linked PDF page, each with its rectangle, its X scale (`mmPerUnit`) and optional Y scale (`mmPerUnitY`, null when uniform) in model mm per page point, the paper scale it works out to and the distance it was calibrated from.
 - [`documents.reviewReferenceMeasurement`](#documentsreviewreferencemeasurement): Accept, omit, or reopen a reference PDF measurement with a reason.
@@ -195,7 +196,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`documents.designValue`](#documentsdesignvalue): A design value report, read-only: for each design decision you pick, what it changed.
 - [`documents.placeDesignValue`](#documentsplacedesignvalue): Puts the design value report on a sheet as a live calculation block: up to four decisions are stored on the block (each at most 400 characters as JSON, so use selectors such as `where: { classId }`), with optional EN 15978 A1–A3 `carbon` factor source (`carbon1..N`), and opt-in `energyPrice` and/or `maintenance` rates (both refused without `showAmounts: true`; label made-up rates in sheet notes).
 - [`documents.placeOptionComparison`](#documentsplaceoptioncomparison): Puts design options side by side on a sheet as a live calculation block: up to four `ScenarioOverlay` options are stored on the block (each at most 400 characters as JSON, so use selectors such as `where: { classId }`), and each time the sheet is drawn the comparison runs on the model as it stands.
-- [`documents.placeMeasuredEnergy`](#documentsplacemeasuredenergy): Puts one meter's measured series on a sheet as a live calculation block against the model's analytical annual estimate: each month's predicted, measured, difference and percent in kWh, the totals of the months compared, black-on-white text bars, the weather check, the months not compared and why, and the source of every reading.
+- [`documents.placeMeasuredEnergy`](#documentsplacemeasuredenergy): Puts one meter's measured series—either inline (`measured`) or bound to a versioned `mechanical.measured_energy` model record (`recordId`)—on a sheet as a live calculation block against the model's analytical annual estimate, with optional opt-in degree-day `weatherNormalization`.
 - [`documents.planVisibility`](#documentsplanvisibility): Why a plan draws what it draws, read-only: each element the script reads on the plan's level (and those reaching in from other levels) with `drawn`, `tone` (`ink`, or `halftone` for another discipline's reference), `drawnFor` (the disciplines whose plans draw it in ink) and, when not drawn, the reason (outside the view crop or view range, a roof, trim or framing above the cut plane, hidden category, another discipline's run, group or phase); each placed tag with whether its element is drawn (tags on beams, columns and components follow host range filters, but annotation can extend beyond the model crop); and `findings` that say whether a setting is the cause (`view_range_unset`, `discipline_unset`, `other_discipline_drawn`, `other_level_reaches_in`, `overhead_framing_left_out`, `overhead_parts_drawn`) with the view property or class that changes it.
 - [`documents.scheduleRows`](#documentsschedulerows): A schedule's rows as numbers and formatted display strings, on the model as the script has it so far: `rows[i].cells` (quantities in canonical SI by default, or converted into each column's resolved display unit when `{ units: "display" }` is passed), `rows[i].display` (formatted display-unit strings), `columns[i].unit` (resolved display unit), grand `totals` and formatted `displayTotals`, and `totalRows`.
 - [`documents.scheduleCsv`](#documentsschedulecsv): A schedule's rows as CSV text, the same file `documents.exportModel(ctx, { format: "csv", scope: { view: schedule } })` asks the host to write: a heading line from the columns, with the unit in brackets for a quantity (`RUN LENGTH (mm)`), then one line per row in the schedule's order.
@@ -2367,41 +2368,49 @@ export default defineScript({
 
 ## documents.ffeSchedule
 
-Creates a live FF&E schedule view: furniture grouped by tag, item, item code and room (by location), with vendor, finish, fabric, the vendor's width, depth and height, and a count with a total. procurement: true adds the lead time, its source and the source's revision. rooms narrows it to furniture standing in those rooms, by space id or number. It reads the model each time it draws; a blank prints blank. Place it on a sheet with documents.place. Returns the view id.
+Creates a live FF&E schedule view covering both native furniture and placed FF&E library parts, grouped by tag, source kind, item, item code and room (by location), with vendor, finish, fabric, vendor width/depth/height and a count with total. procurement: true adds LEAD TIME, SOURCE and SOURCE REV.; longLeadOver (e.g. units.of("time", 8, "wk")) also adds a live LONG LEAD column flagging only sourced lead times above the threshold. rooms narrows to spaces by id or number. Reads the model live; blanks print blank. Place on a sheet with documents.place, or export cleanly to CSV with documents.exportModel(ctx, { format: "csv", scope: { view } }) or documents.scheduleCsv(ctx, view). Returns the view id.
 
 ```ts
-ffeSchedule(ctx: ScriptContext, input?: { name?: string; id?: string; rooms?: readonly string[]; procurement?: boolean }): string
+ffeSchedule(ctx: ScriptContext, input?: FfeScheduleViewSpec): string
 ```
 
-Topics: FF&E, furniture schedule, schedule, sheet, interiors, A-1159
+Topics: FF&E, furniture schedule, library parts, lead time, long lead, CSV export, schedule, sheet, interiors, A-1159
 
-Search phrases: print an FF&E schedule on a sheet, furniture schedule view
+Search phrases: print an FF&E schedule on a sheet, furniture schedule view, export FF&E schedule to CSV, FF&E schedule with lead time and long-lead flag
 
 <details><summary>Example script</summary>
 
 ```ts
 // SPDX-License-Identifier: Apache-2.0
 /**
- * An FF&E schedule from furniture types.
+ * An FF&E schedule from furniture types and placed library parts, with lead-time
+ * long-lead flagging, a live finish legend, and CSV export.
  *
- * Builds two small rooms, an open office and a meeting room, and three
- * furniture types. Each type carries its FF&E values: tag, vendor, item code,
+ * Builds two small rooms, an open office and a meeting room, three furniture
+ * element types, and one placed library part (an open-shelf credenza). Each
+ * type or placed library part carries its FF&E values: tag, vendor, item code,
  * finish, fabric and the vendor's stated size, which is kept apart from the
  * modelled box. The meeting table has no item code on purpose, so it is
- * counted as missing, never filled in. The read gives each item's quantity
- * and the rooms it stands in, worked out from where each piece stands. A live
- * schedule prints the same items on sheet A-1161.
+ * counted as missing, never filled in. The read gives each item's sourceKind,
+ * quantity and the rooms it stands in, worked out from where each piece stands.
  *
- * The chair and the desk give a lead time with the quote it came from. The desk
- * quotes an older revision than the one listed as current, so it reads stale.
- * The table gives no lead time, so it is counted as missing.
+ * The chair, desk and library credenza give sourced lead times. Against an
+ * 8-week long-lead threshold, the 10-week desk and 12-week credenza flag as
+ * LONG LEAD; the 6-week chair and the table with no lead time do not (missing
+ * lead times are never guessed). The desk also quotes an older revision than
+ * current, so it reads stale.
+ *
+ * Sheet A-1161 places the live FF&E schedule beside a live FF&E finish legend
+ * block (`architecture.ffe_finish_legend`), and the script reads the exact
+ * RFC 4180 CSV text that `documents.exportModel(ctx, { format: "csv", scope: { view } })`
+ * exports.
  *
  * Vendor names and codes are invented and only illustrate the fields. No
  * prices are stored in the model.
  *
  * Run: npm run example -- ffe-schedule
  */
-import { building, defineScript, documents, units } from "@permitzip/bim-script";
+import { building, defineScript, documents, equipment, parts, units } from "@permitzip/bim-script";
 
 const { mm } = units;
 // Clear of anything else in the model.
@@ -2415,7 +2424,7 @@ export default defineScript({
   reads: { all: true },
   parameters: {},
   run(ctx) {
-    ctx.note({ publicNote: "Store FF&E values on furniture types and print an FF&E schedule with counts by room." });
+    ctx.note({ publicNote: "Store FF&E values on furniture types and a placed library part, print a live FF&E schedule with long-lead flags beside a finish legend, and preview its CSV." });
     const level = building.level(ctx, { name: "FF&E sample", elevation: mm(0) });
     const office = building.space(ctx, { level, number: "FFE-201", name: "Open office", outline: box(0, 7000) });
     const meeting = building.space(ctx, { level, number: "FFE-202", name: "Meeting", outline: box(7000, 12000) });
@@ -2436,19 +2445,46 @@ export default defineScript({
     piece("ffe-table", "Meeting table", 9500, 2500, 2400, 1100, 740);
     for (const [x, y] of [[8800, 1600], [10200, 1600], [8800, 3400], [10200, 3400]] as const) piece("ffe-chair", "Task chair", x, y, 650, 650, 1000);
 
+    // A placed library part carrying FF&E values and a 12-week sourced lead time.
+    const credenzaType = parts.part("Storage credenza", { type: "Two-bay oak", category: "generic" });
+    credenzaType.box({ length: mm(450), width: mm(1600), height: mm(760) });
+    ctx.edit({ type: "save_part_types", types: [{ typeId: "ffe-credenza", definition: credenzaType.build() }] });
+    parts.setLeadTime(ctx, "ffe-credenza", { weeks: 12, source: "Example millwork quote Q-310" });
+    const credenza = equipment.place(ctx, { id: "ffe-credenza-1", level, type: "ffe-credenza", at: at(11000, 2500), mark: "CR-1" });
+    ctx.edit({
+      type: "set_element_values",
+      elementIds: [credenza.id],
+      values: building.ffeValues({ tag: "CR-1", vendor: "Example Millwork Co.", itemCode: "MW-160", finish: "White oak", vendorSize: { width: units.in(63), depth: units.in(18), height: units.in(30) } }),
+    });
+
     // Only the two sample rooms: a real model would leave rooms out to read every piece.
-    const ffe = building.ffeSchedule(ctx, { rooms: [office, meeting], current: [{ source: "Example quote Q-118", revision: "B" }, { source: "Example quote Q-204", revision: "B" }] });
+    const ffe = building.ffeSchedule(ctx, {
+      rooms: [office, meeting],
+      current: [{ source: "Example quote Q-118", revision: "B" }, { source: "Example quote Q-204", revision: "B" }],
+      longLeadOver: weeks(8),
+    });
     ctx.report("FF&E schedule", ffe.rows.map((r) => ({
-      tag: r.tag, item: r.name, vendor: r.vendor, itemCode: r.itemCode, finish: r.finish, quantity: r.quantity,
+      tag: r.tag, item: r.name, sourceKind: r.sourceKind, vendor: r.vendor, itemCode: r.itemCode, finish: r.finish, quantity: r.quantity,
       rooms: r.rooms.map((x) => `${x.number} ${x.name} x${x.quantity} (${x.basis})`),
     })));
     ctx.report("Blank values, counted by item", ffe.missing);
-    ctx.report("Lead times and their sources", ffe.rows.map((r) => ({ tag: r.tag, leadTime: r.procurement.leadTime, source: r.procurement.source, sourceStatus: r.procurement.sourceStatus, missing: r.procurement.missing })));
+    ctx.report("Lead times and their sources", ffe.rows.map((r) => ({
+      tag: r.tag, leadTime: r.procurement.leadTime, source: r.procurement.source, sourceStatus: r.procurement.sourceStatus, longLead: r.procurement.longLead, missing: r.procurement.missing,
+    })));
 
-    const schedule = documents.ffeSchedule(ctx, { name: "FF&E schedule (sample)", rooms: [office, meeting], procurement: true });
+    const legend = building.ffeFinishLegend(ctx, { rooms: [office, meeting] });
+    ctx.report("FF&E finish legend", legend.entries.map((e) => ({
+      finish: e.finish, tags: e.tags, vendors: e.vendors, quantity: e.quantity,
+    })));
+
+    const schedule = documents.ffeSchedule(ctx, { name: "FF&E schedule (sample)", rooms: [office, meeting], procurement: true, longLeadOver: weeks(8) });
+    const csv = documents.scheduleCsv(ctx, schedule);
+    ctx.report("FF&E schedule CSV summary", { rows: csv.rows, headings: csv.columns.map((c) => c.csv) });
+
     const sheet = documents.sheet(ctx, { number: "A-1161", name: "FF&E SCHEDULE (SAMPLE)", discipline: "architecture" });
-    documents.place(ctx, sheet, schedule, { x: mm(200), y: mm(150) });
-    ctx.label("FF&E schedule from furniture types");
+    documents.place(ctx, sheet, schedule, { x: mm(200), y: mm(180) });
+    documents.placeCalcBlock(ctx, sheet, "architecture.ffe_finish_legend", { x: mm(200), y: mm(60) }, { title: "FF&E FINISH LEGEND", options: { roomIds: `${office},${meeting}` } });
+    ctx.label("FF&E schedule, library parts and finish legend");
   },
 });
 ```
@@ -5156,6 +5192,46 @@ export default defineScript({
     });
     const row = documents.referenceMeasurement(ctx, underlayId, id);
     ctx.report("Area", { gross: row?.gross, deducted: row?.deducted, net: row?.quantity });
+  },
+});
+```
+
+</details>
+
+## documents.referenceMeasurements
+
+Lists every reference measurement stored on a linked PDF page: each row's quantity, gross and deducted areas for areas with holes, outline and deduction counts, review state, and any governing named region and its X/Y scale. Empty when the page has none. Put the page's id in reads.ids.
+
+```ts
+referenceMeasurements(ctx: ScriptContext, underlayId: string): readonly ReferenceMeasurementReading[]
+```
+
+Topics: PDF, takeoff, list reference measurements, reference measurements, area deductions, mixed scale, read back measurements, G-929, G-956
+
+Search phrases: list all reference measurements on a pdf page, read back pdf takeoff measurements
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    // Synthetic demonstration. Use the actual verified source and calibration on a project.
+    const levelId = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Reference demo level", elevation: units.mm(0) });
+    const underlayId = ctx.id("reference");
+    const digest = "sha256:" + "0".repeat(64);
+    ctx.edit({ type: "place_underlay", underlayId, levelId, source: { format: "pdf", provider: "example.synthetic", ref: "reference-quantity", name: "Synthetic reference", page: 1, sourceDigest: digest } });
+    ctx.edit({ type: "calibrate_underlay", underlayId, expectedDigest: digest, calibration: { method: "two_points", a: { x: 20, y: 20 }, b: { x: 120, y: 20 }, distanceMm: 5000 } });
+    const measurement = {
+      underlayId, label: "Reference wall", kind: "length" as const,
+      expectedDigest: digest, expectedMmPerUnit: 50,
+      pageSize: { x: 250, y: 150 }, points: [{ x: 20, y: 20 }, { x: 120, y: 20 }],
+    };
+    documents.recordReferenceMeasurement(ctx, measurement);
+    ctx.report("PDF measurements", documents.referenceMeasurements(ctx, underlayId).map((r) => ({ id: r.id, label: r.label, quantity: r.quantity, region: r.region?.name ?? null })));
   },
 });
 ```
@@ -9387,41 +9463,44 @@ export default defineScript({
 
 ## documents.placeMeasuredEnergy
 
-Puts one meter's measured series on a sheet as a live calculation block against the model's analytical annual estimate: each month's predicted, measured, difference and percent in kWh, the totals of the months compared, black-on-white text bars, the weather check, the months not compared and why, and the source of every reading. The readings are stored on the block (a month with no reading is left out and printed as not compared); the prediction is read from the model each time the sheet is drawn, so an edit reprints it and an undo prints it as before. Compare a run's own results with `thermal.compareMeasured`. Returns the block id.
+Puts one meter's measured series—either inline (`measured`) or bound to a versioned `mechanical.measured_energy` model record (`recordId`)—on a sheet as a live calculation block against the model's analytical annual estimate, with optional opt-in degree-day `weatherNormalization`. Prints each month's predicted, measured, difference and percent in kWh, totals of months compared, optional weather-normalized table and formula, MEP system link status, black-on-white text bars, weather check, months not compared and why, and the source of every reading. When bound via `recordId`, updating the stored record with `thermal.saveMeasuredSeries` reprints the live block automatically. Returns the block id.
 
 ```ts
 placeMeasuredEnergy(ctx: ScriptContext, sheetRef: string, spec: PlaceMeasuredEnergySpec): string
 ```
 
-Topics: measured energy sheet, measured vs predicted sheet, utility bills on a sheet, monthly energy table, bar chart, calc block, live comparison table
+Topics: measured energy sheet, measured vs predicted sheet, utility bills on a sheet, monthly energy table, bar chart, calc block, live comparison table, stored measured energy block, weather normalized sheet
 
 <details><summary>Example script</summary>
 
 ```ts
 // SPDX-License-Identifier: Apache-2.0
 /**
- * Measured energy against predicted, month by month: one small office unit,
- * a named EnergyPlus run's monthly results, and a year of utility bills.
+ * Measured energy against predicted, month by month (#2297):
+ * 1. Save a versioned `mechanical.measured_energy` model record with
+ *    `thermal.saveMeasuredSeries` (preserving every reading's source pointer
+ *    and explicit `null` missing months — never zero) and read it back with
+ *    `thermal.listMeasuredSeries`.
+ * 2. Compare stored + inline series with `thermal.compareMeasured`, including
+ *    opt-in degree-day weather normalization (`weatherNormalization` using
+ *    caller-supplied monthly HDD/CDD) and per-meter / per-`mep_system`
+ *    breakdowns (`byMeter`, `bySystem`, `sharedMeters`, `unlinkedMeters`).
+ * 3. Place a live calculation block bound to the stored record (`recordId`)
+ *    and weather normalization on sheet `M-297` with `documents.placeMeasuredEnergy`.
  *
- * `thermal.compareMeasured` lines each meter up against the prediction per
- * fuel: predicted, measured, difference and percent for each month in kWh
- * (therms and GJ are converted), and the totals of the months both sides
- * have. Every reading carries its source: a bill page, or an export file and
- * its sha384 digest. The run and the bills here are made up and labelled as
- * synthetic.
- *
- * April's electricity bill is missing, so April is skipped and named, never
- * read as zero. The run used typical-year weather and the bills are from
- * 2026, so the report flags the weather mismatch. Nothing is adjusted for
- * weather and nothing is written to the model.
- *
- * `documents.placeMeasuredEnergy` puts the electricity meter on a sheet as a
- * live block against the model's own analytical estimate, drawn from the
- * model each time the sheet is.
- *
+ * All readings, degree days, and predictions here are synthetic.
  * Run it: `npm run example -- measured-energy`.
  */
-import { building, defineScript, documents, thermal, units, type MeasuredSeries, type PredictedRun } from "@permitzip/bim-script";
+import {
+  building,
+  defineScript,
+  documents,
+  thermal,
+  units,
+  type MeasuredSeries,
+  type PredictedRun,
+  type WeatherNormalizationInput,
+} from "@permitzip/bim-script";
 
 const { mm } = units;
 // Clear of the building in the Showcase demo.
@@ -9441,55 +9520,138 @@ const run: PredictedRun = {
 const BILL_DIGEST = `sha384:${"3c".repeat(48)}`;
 const months = (values: readonly (number | null)[]) => Object.fromEntries(values.map((v, i) => [`2026-${String(i + 1).padStart(2, "0")}`, v]));
 
-/** A synthetic year of bills. April's electricity bill is missing. */
-const measured: MeasuredSeries[] = [
-  {
-    meter: "EM-1 (synthetic)",
-    fuel: "electricity",
-    unit: "kWh",
-    source: { ref: "utility-export-2026.csv (synthetic)", digest: BILL_DIGEST },
-    months: { ...months([1250, 1120, 1160, null, 1240, 1530, 1780, 1700, 1390, 1180, 1150, 1260]), "2026-02": { value: 1120, source: "bill-2026-02.pdf#p2 (synthetic)" } },
+/** Caller-supplied monthly degree days (base 65 degF, synthetic NY-area TMY vs 2026). */
+const weatherNormalization: WeatherNormalizationInput = {
+  baseTemp: { value: 65, unit: "degF_day" },
+  source: "NOAA NCEI JFK synthetic 2026 vs TMY3",
+  target: "predicted_weather",
+  predictedHdd: [1010, 880, 720, 410, 145, 18, 0, 0, 42, 285, 555, 895],
+  actualHdd: [1110, 950, 770, 440, 155, 20, 0, 0, 46, 310, 600, 980],
+  predictedCdd: [0, 0, 0, 10, 68, 225, 380, 345, 155, 18, 0, 0],
+  actualCdd: [0, 0, 0, 12, 75, 250, 425, 380, 170, 20, 0, 0],
+  fuels: {
+    electricity: { mode: "cooling", baseloadFraction: 0.65, coolingFraction: 0.35 },
+    natural_gas: { mode: "heating", baseloadFraction: 0.15, heatingFraction: 0.85 },
   },
-  {
-    meter: "GM-1 (synthetic)",
-    fuel: "natural_gas",
-    unit: "therm",
-    source: "gas-bills-2026.pdf (synthetic)",
-    months: months([104, 90, 66, 35, 14, 6, 5, 5, 10, 31, 63, 99]),
+};
+
+/** Synthetic electricity bills. April's bill is missing (`null`, never zero). */
+const electricitySeries: MeasuredSeries = {
+  meter: "EM-1 (synthetic)",
+  fuel: "electricity",
+  unit: "kWh",
+  source: { ref: "utility-export-2026.csv (synthetic)", digest: BILL_DIGEST },
+  months: {
+    ...months([1250, 1120, 1160, null, 1240, 1530, 1780, 1700, 1390, 1180, 1150, 1260]),
+    "2026-02": { value: 1120, source: "bill-2026-02.pdf#p2 (synthetic)" },
   },
-];
+};
+
+/** Synthetic natural gas bills, optionally bound to Showcase gas meter `gm-1` when present. */
+const gasSeries = (hasGm1: boolean): MeasuredSeries => ({
+  meter: hasGm1 ? { element: "gm-1" } : "GM-1 (synthetic)",
+  fuel: "natural_gas",
+  unit: "therm",
+  source: "gas-bills-2026.pdf (synthetic)",
+  months: months([104, 90, 66, 35, 14, 6, 5, 5, 10, 31, 63, 99]),
+});
 
 export default defineScript({
   kind: "layout",
   reads: { all: true },
   parameters: {},
   run(ctx) {
-    ctx.note({ publicNote: "Compare a synthetic year of utility bills with a synthetic energy run, month by month, and put the electricity meter on a sheet against the model's own estimate." });
+    ctx.note({
+      publicNote:
+        "Save versioned synthetic measured-energy series, compare with opt-in degree-day weather normalization and mep_system breakdown, and place a live block bound to the stored record.",
+    });
     // Only seed an unlocated model.
     const site = building.siteLocation(ctx);
     if (!site.climate && !site.location) building.setSiteLocation(ctx, { climate: { climateZone: "4A" } });
     const level = building.level(ctx, { name: "Measured energy level", elevation: mm(0) });
     const outline = [at(0, 0), at(9000, 0), at(9000, 7000), at(0, 7000)];
-    const walls = building.walls(ctx, { level, points: outline, closed: true, thickness: mm(278), height: mm(3000), values: { "material.layer_set": "architecture.ext_wall_stucco_r20", "architecture.is_external": true } });
-    building.roof(ctx, { level, form: "flat", baseOffset: mm(3000), points: outline, values: { "material.layer_set": "architecture.roof_standing_seam_r30" } });
-    for (const along of [1500, 4500, 7500]) building.window(ctx, { wall: walls.element(1), along: mm(along), width: mm(1800), height: mm(1500), sill: mm(900) });
+    const walls = building.walls(ctx, {
+      level,
+      points: outline,
+      closed: true,
+      thickness: mm(278),
+      height: mm(3000),
+      values: { "material.layer_set": "architecture.ext_wall_stucco_r20", "architecture.is_external": true },
+    });
+    building.roof(ctx, {
+      level,
+      form: "flat",
+      baseOffset: mm(3000),
+      points: outline,
+      values: { "material.layer_set": "architecture.roof_standing_seam_r30" },
+    });
+    for (const along of [1500, 4500, 7500]) {
+      building.window(ctx, { wall: walls.element(1), along: mm(along), width: mm(1800), height: mm(1500), sill: mm(900) });
+    }
     building.spaceInWalls(ctx, { level, inside: at(4500, 3500), number: "101", name: "Office" });
 
-    const cmp = thermal.compareMeasured(ctx, { predicted: run, measured });
+    // 1. Save versioned measured-energy records in the model.
+    const hasGm1 = ctx.model.ofKind("part").some((p) => p.id === "gm-1");
+    const savedElec = thermal.saveMeasuredSeries(ctx, {
+      id: "me-example-elec-2026",
+      series: electricitySeries,
+      note: "Initial synthetic 2026 electricity bills (April missing)",
+      recordedAt: "2026-12-31",
+    });
+    const savedGas = thermal.saveMeasuredSeries(ctx, {
+      id: "me-example-gas-2026",
+      series: gasSeries(hasGm1),
+      note: "Initial synthetic 2026 natural gas bills",
+      recordedAt: "2026-12-31",
+    });
+    const stored = thermal.listMeasuredSeries(ctx);
+
+    // 2. Compare stored records with opt-in degree-day weather normalization and mep_system breakdowns.
+    const cmp = thermal.compareMeasured(ctx, {
+      predicted: run,
+      recordIds: [savedElec.id, savedGas.id],
+      weatherNormalization,
+    });
     const kwh = (v: number) => Math.round(v);
     ctx.report("Measured against predicted", {
+      storedRecords: stored.map((r) => ({ id: r.id, recordVersion: r.recordVersion, year: r.year, fuel: r.series.fuel })),
       measuredYear: cmp.measuredYear,
       weatherMismatch: cmp.weatherMismatch?.reason ?? null,
-      annual: cmp.annual.map((a) => ({ fuel: a.fuel, predictedKwh: kwh(a.predictedKwh), measuredKwh: kwh(a.measuredKwh), percent: a.percent, monthsCompared: a.monthsCompared })),
+      annualRaw: cmp.annual.map((a) => ({
+        fuel: a.fuel,
+        predictedKwh: kwh(a.predictedKwh),
+        measuredKwh: kwh(a.measuredKwh),
+        percent: a.percent,
+        monthsCompared: a.monthsCompared,
+      })),
+      annualNormalized: cmp.weatherNormalization?.annual.map((a) => ({
+        fuel: a.fuel,
+        formula: a.formula,
+        normalizedMeasuredKwh: kwh(a.normalizedMeasuredKwh),
+        normalizedPercent: a.normalizedPercent,
+        monthsNormalized: a.monthsNormalized,
+      })),
+      bySystem: cmp.bySystem.map((s) => ({
+        system: s.system.name,
+        fuel: s.fuel,
+        measuredKwh: kwh(s.measuredKwh),
+        meters: s.meters,
+      })),
+      unlinkedMeters: cmp.unlinkedMeters.map((u) => ({ label: u.label, fuel: u.fuel, reason: u.reason })),
       skipped: cmp.skippedMonths.map((s) => `${s.month} ${s.fuel} ${s.meter ?? ""}: ${s.reason}`.replace(/\s+:/, ":")),
-      january: cmp.months.filter((m) => m.month === "2026-01").map((m) => ({ fuel: m.fuel, predictedKwh: kwh(m.predictedKwh), measuredKwh: kwh(m.measuredKwh), percent: m.percent, source: m.sources[0]?.ref })),
     });
 
+    // 3. Place live measured-energy block bound to the stored record + degree-day weather normalization.
     const sheet = documents.sheet(ctx, { number: "M-297", name: "Measured against predicted energy" });
-    const [electricity] = measured;
-    if (electricity) documents.placeMeasuredEnergy(ctx, sheet, { measured: electricity, at: { x: mm(40), y: mm(30) } });
+    documents.placeMeasuredEnergy(ctx, sheet, {
+      recordId: savedElec.id,
+      weatherNormalization,
+      at: { x: mm(40), y: mm(30) },
+    });
     const elec = cmp.annual.find((a) => a.fuel === "electricity");
-    ctx.label(`Electricity ${elec?.percent ?? "—"}% over ${elec?.monthsCompared ?? 0} months; ${cmp.skippedMonths.length} month skipped; weather ${cmp.weatherMismatch ? "differs" : "matches"}`);
+    ctx.label(
+      `Electricity ${elec?.percent ?? "—"}% raw over ${elec?.monthsCompared ?? 0} months; ${cmp.skippedMonths.length} skipped; ${cmp.bySystem.length} linked system(s)`,
+    );
   },
 });
 ```

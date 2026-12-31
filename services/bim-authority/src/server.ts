@@ -60,6 +60,7 @@ import { loadConfig, servedModelId, type ServedModels } from "./config";
 import { OPENING_ELSEWHERE, RECONNECTING, REFRESHING_SIGN_IN, REVOKED, WRONG_MODEL } from "./messages";
 import { connect, LeaseHeldError, loadHeadTimed, PostgresCommitStore, type QuerySql } from "./pg-store";
 import { PgBranchRegistry, loadBranchHead, type BaseSource } from "./pg-branches";
+import { PgCoordinationStore } from "./pg-coordination";
 import { PgLineageStore } from "./lineages/store";
 import { PgLineageCheckpointStore, lineageCheckpointer } from "./lineages/checkpoints";
 import { connectionLineageFor, copyLine, recheckCopyRights } from "./lineages/admission";
@@ -550,9 +551,11 @@ async function createRuntime(modelId: string): Promise<ModelRuntime> {
   const received = parentLineageId && branchRef
     ? receivedReader({ baseModelId, rows: () => pgLineages.rows(baseModelId), line: mergeInto.line, decided: mergeInto.decided }, branchRef.branchId, () => parentLineageId)
     : undefined;
+  const pgCoordination = new PgCoordinationStore(sql);
   branchService = new BranchService({
     modelId,
     registry: branchRegistry,
+    coordination: pgCoordination,
     history: ownHistory,
     mergeInto,
     reverseMerge,
@@ -669,11 +672,19 @@ async function createRuntime(modelId: string): Promise<ModelRuntime> {
     headNow = next;
     bindServedModelState(next);
   };
-  sequencer.onCommit(() => {
+  sequencer.onCommit((changeset) => {
     sequencer
       .head()
       .then((next) => {
         headNow = next;
+        const allowInferred = (branchRef ? undefined : next.settings.coordinationPolicy?.allowInferredNotices) ?? true;
+        return pgCoordination.recordModelCommit(baseModelId, {
+          sourceBranchId: branchRef?.branchId ?? "main",
+          sourceBranchName: branchRef?.name ?? "Main",
+          changeset,
+          afterModel: next,
+          allowInferred,
+        });
       })
       .catch((err: unknown) => console.error("[bim-authority] reading the head after a commit failed", { modelId, err }));
   });

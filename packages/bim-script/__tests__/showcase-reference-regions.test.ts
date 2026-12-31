@@ -15,7 +15,7 @@ import {
   REFERENCE_REGIONS_SHAFT, REFERENCE_REGIONS_SHAFT_TABLE, REFERENCE_REGIONS_SHEET, REFERENCE_REGIONS_UNDERLAY,
 } from "@permitzip/bim-first-party/seed";
 import { cutTo, withShowcaseFixture } from "../../bim-first-party/testing/showcase";
-import { runScript, sliceModel } from "../src";
+import { defineScript, documents, runScript, sliceModel } from "../src";
 import example from "../examples/reference-region-scale";
 
 installFirstPartyAddOns();
@@ -81,4 +81,22 @@ it("the example measures shaft S1's width inside Detail 3 at the detail's scale"
   const sent = JSON.stringify(out.batches);
   expect(sent.match(/"type":"record_reference_measurement"/g)).toHaveLength(1);
   expect(sent).not.toContain("calibrate_reference_region");
+});
+
+it("lists every reference measurement on the page with documents.referenceMeasurements", async () => {
+  const script = defineScript({
+    kind: "layout",
+    reads: { ids: [REFERENCE_REGIONS_UNDERLAY] },
+    parameters: {},
+    run(ctx) {
+      const rows = documents.referenceMeasurements(ctx, REFERENCE_REGIONS_UNDERLAY);
+      ctx.report("All measurements", rows.map((r) => ({ id: r.id, label: r.label, region: r.region?.name ?? null, value: r.quantity.value })));
+    },
+  });
+  const out = await runScript(script, { slice: sliceModel(showcase(), script.manifest.reads), values: {}, scriptHash: "sha256:g956-list" });
+  if (out.kind !== "edits") throw new Error("expected report");
+  expect(out.report?.[0]?.value).toEqual([
+    { id: REFERENCE_REGIONS_ROOM, label: "Room 101 floor, on the plan", region: null, value: 150 },
+    { id: REFERENCE_REGIONS_SHAFT, label: "Shaft S1 opening, in Detail 3", region: "Detail 3", value: 1.68 },
+  ]);
 });

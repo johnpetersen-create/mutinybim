@@ -1820,6 +1820,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["branch", "message", "question", "rfi", "reply", "handoff", "other agent", "agent communication", "coordination", "askOf"],
   },
   {
+    name: "branch-coordination",
+    title: "Coordinate work, dependencies, and decisions across branches",
+    builds: "Reads active assignments, dependencies, unread change notices, and pending question resolution proposals across readable branches; claims scoped work (showing overlaps and who holds lead), records element/field dependencies, acknowledges unread notices, or proposes a source-cited question resolution.",
+    topics: ["branch", "branches", "coordination", "claim work", "assignments", "dependencies", "change notices", "assumptions", "question resolution", "multi-agent"],
+  },
+  {
     name: "branch-merge-into",
     title: "Merge one branch into another",
     builds: "Lists hosted branches with their parents, then starts a trade branch from a shared branch (step \"fork\"), merges a branch into another branch (step \"merge\", previewed with creates, edits, deletes and conflicts, including elements locked or pinned on the target, then approved by a person and landed as one revision on the target), or pulls the parent's changes into a branch (step \"rebase\"). \"ours\" keeps the target's copy of an element, conflicted or not. Main is never a target: it only changes through proposeMerge.",

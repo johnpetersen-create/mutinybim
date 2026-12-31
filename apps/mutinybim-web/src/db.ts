@@ -13,6 +13,7 @@
  * (linked-hosts.ts), and AI provider keys are not stored on the server at all
  * (they stay in the person's browser).
  */
+import { isBranchId } from "@permitzip/bim-kernel";
 import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
@@ -292,6 +293,15 @@ CREATE TABLE IF NOT EXISTS main_review_markers (
   PRIMARY KEY (user_id, model_id)
 );
 CREATE INDEX IF NOT EXISTS main_review_markers_model ON main_review_markers (model_id);
+CREATE TABLE IF NOT EXISTS branch_review_markers (
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  model_id TEXT NOT NULL REFERENCES models(id) ON DELETE CASCADE,
+  branch_id TEXT NOT NULL CHECK (length(branch_id) BETWEEN 1 AND 64 AND branch_id NOT GLOB '*[^A-Za-z0-9_-]*'),
+  version_id TEXT NOT NULL CHECK (length(version_id) BETWEEN 1 AND 160),
+  revision INTEGER NOT NULL CHECK (revision BETWEEN 0 AND 9007199254740991),
+  PRIMARY KEY (user_id, model_id, branch_id)
+);
+CREATE INDEX IF NOT EXISTS branch_review_markers_model ON branch_review_markers (model_id, branch_id);
 CREATE INDEX IF NOT EXISTS models_owner ON models(owner_id, updated_at);
 CREATE TABLE IF NOT EXISTS agent_keys (
   id TEXT PRIMARY KEY,
@@ -459,6 +469,8 @@ export interface WebStore {
   setColorScheme(id: string, scheme: ColorScheme): Promise<void>;
   mainReviewMarker?(userId: string, modelId: string): Promise<MainReviewMarker | null>;
   setMainReviewMarker?(userId: string, modelId: string, marker: MainReviewMarker): Promise<void>;
+  branchReviewMarker?(userId: string, modelId: string, branchId: string): Promise<MainReviewMarker | null>;
+  setBranchReviewMarker?(userId: string, modelId: string, branchId: string, marker: MainReviewMarker): Promise<void>;
 
   userByIdentity(provider: string, subject: string): Promise<UserRow | null>;
   linkIdentity(provider: string, subject: string, userId: string): Promise<void>;
@@ -967,6 +979,17 @@ export function openDb(file: string): WebStore {
       db.prepare(`INSERT INTO main_review_markers (user_id, model_id, version_id, revision) VALUES (?, ?, ?, ?)
         ON CONFLICT (user_id, model_id) DO UPDATE SET version_id = excluded.version_id, revision = excluded.revision`)
         .run(userId, modelId, marker.versionId, marker.revision);
+    },
+    async branchReviewMarker(userId, modelId, branchId) {
+      if (!isBranchId(branchId)) return null;
+      const marker = db.prepare("SELECT version_id AS versionId, revision FROM branch_review_markers WHERE user_id = ? AND model_id = ? AND branch_id = ?").get(userId, modelId, branchId);
+      return isMainReviewMarker(marker) ? { versionId: marker.versionId, revision: marker.revision } : null;
+    },
+    async setBranchReviewMarker(userId, modelId, branchId, marker) {
+      if (!isBranchId(branchId)) throw new Error("Invalid branch id.");
+      db.prepare(`INSERT INTO branch_review_markers (user_id, model_id, branch_id, version_id, revision) VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT (user_id, model_id, branch_id) DO UPDATE SET version_id = excluded.version_id, revision = excluded.revision`)
+        .run(userId, modelId, branchId, marker.versionId, marker.revision);
     },
 
     async userByIdentity(provider, subject) {

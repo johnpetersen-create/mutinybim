@@ -278,7 +278,7 @@ import { checkLayout } from "./kit-room-layout";
 import { proposeLayout } from "./kit-propose-layout";
 import { furnitureList } from "./kit-furniture-list";
 import { sunHours } from "./kit-sun-hours";
-import { ffeSchedule, ffeValues } from "./kit-ffe";
+import { ffeFinishLegend, ffeSchedule, ffeValues } from "./kit-ffe";
 import { roomProgramComparison, spaceAdjacency } from "./kit-room-program";
 import { turningSpace } from "./kit-turning-space";
 import { addSurveyBenchmark, reviewSurveyControl } from "./kit-survey-control";
@@ -2455,10 +2455,12 @@ export const building = {
   proposeLayout,
   furnitureList,
   sunHours,
-  /** Checks FF&E values (tag, vendor, item code, finish, fabric, the vendor's size) and keys them by parameter, to store on a furniture element type. */
+  /** Checks FF&E values (tag, vendor, item code, finish, fabric, the vendor's size, lead time and source) and keys them by parameter, to store on a furniture element type or placed library part. */
   ffeValues,
-  /** The FF&E schedule of the furniture placed: one row per item with its quantity, the rooms it stands in (inferred) and its values, blanks counted. Read-only. */
+  /** The FF&E schedule of furniture and placed FF&E library parts: one row per item with sourceKind, quantity, inferred rooms, values, lead time and long-lead status, blanks counted. Read-only. */
   ffeSchedule,
+  /** Unique stated finishes aggregated across scheduled FF&E items (furniture and placed library parts), with vendors, tags, item codes, rooms, quantities and missing-finish warnings. Read-only. */
+  ffeFinishLegend,
   /** For named pairs of spaces, what lies between them on plan and whether a door or open opening crosses it, checked as required, preferred or prohibited. Read-only. */
   spaceAdjacency,
   /** Counts and measures the supplied spaces per space use against a brief's counts and areas. Read-only. */

@@ -45,7 +45,7 @@ export interface WebModels extends Pick<ModelStore,
   /** Facts about a model without handing over all of it. Absent: they are read from its head. */
   summaryOf?: ModelStore["summaryOf"];
   revisionOf?: ModelStore["revisionOf"];
-  /** Main's saved versions. Absent: a person can't keep a private review marker on this host. */
+  /** Saved versions on Main or a branch/copy. Absent: a person can't keep a private review marker on this host. */
   savedVersions?: ModelStore["savedVersions"];
   /** #2390: a read-only summary of one saved version. Absent: this host can't show saved versions to people it is shared with. */
   savedVersionSummary?: ModelStore["savedVersionSummary"];

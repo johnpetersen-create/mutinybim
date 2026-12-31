@@ -701,6 +701,10 @@ export function DrawingCanvas({ target, drawingAliases, onTagAll, model, shapes,
   const snapReach = SNAP_REACH_MM / Math.max(zoom, 0.25)
   const snapTravel = (box: Rect, from: Vec2, to: Vec2): Vec2 => {
     const delta = snapSheetDelta(grid, box, { x: to.x - from.x, y: to.y - from.y }, snapReach)
+    // When sliding straight along the page, a nearby guide must not
+    // pull the stationary axis sideways. A drop has no travel and snaps both.
+    if (from.x === to.x && from.y !== to.y) return { x: from.x, y: from.y + delta.y }
+    if (from.y === to.y && from.x !== to.x) return { x: from.x + delta.x, y: from.y }
     return { x: from.x + delta.x, y: from.y + delta.y }
   }
   const noteCorner = (point: Vec2, altKey: boolean): Vec2 => {
@@ -1989,6 +1993,11 @@ export function DrawingCanvas({ target, drawingAliases, onTagAll, model, shapes,
           setDrag(null)
           break
         }
+        // Returning to the press point cancels the move, even beside a guide.
+        if (at.x === drag.from.x && at.y === drag.from.y) {
+          setDrag({ ...drag, to: drag.from })
+          break
+        }
         const orthoOn = draft.settings.ortho || e.shiftKey
         let snappedTo = dragTo(drag.from, at, orthoOn, trackBaseDeg)
         // Soft orthogonal alignment guide when dragging freely (snaps cleanly to pure H/V within 1.5 mm paper).
@@ -2202,6 +2211,7 @@ export function DrawingCanvas({ target, drawingAliases, onTagAll, model, shapes,
         }
         return
       }
+      if (d.to.x === d.from.x && d.to.y === d.from.y) return
       // One tag dragged away from what it tags gets an elbow leader; near it, the plain move.
       const lone = d.ids.length === 1 ? items.find((i) => i.id === d.ids[0]) : undefined
       const head = lone?.tag ? lone.points[0] : undefined

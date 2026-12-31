@@ -71,6 +71,7 @@ import type { ScriptDefinition } from "./define";
 import { deterministicId, seededRandom, type RunSeed } from "./determinism";
 import {
   MAX_SCRIPT_ANALYSES,
+  MAX_SCRIPT_COORDINATION_ACTIONS,
   MAX_SCRIPT_EXPORTS,
   acceptsRecordEvidence,
   RECORD_EVIDENCE_SCOPE_ERROR,
@@ -94,6 +95,7 @@ import {
   pngExportOptionsSchema,
   type ScriptPngExportOptions,
   type ScriptAnalysisRequest,
+  type ScriptCoordinationAction,
   SHOWCASE_ALONE,
   type ShowcaseRequest,
   type ScriptBranchAction,
@@ -580,6 +582,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
   const types: { typeId: string; definition: PartTypeDefinition }[] = [];
   const typeIds = new Set<string>();
   let branchAction: ScriptBranchAction | null = null;
+  const coordinationActions: ScriptCoordinationAction[] = [];
   const coverageConfirmations: SurfaceCoverageConfirmation[] = [];
   const BRANCH_MIXED_ERROR = "Create, switch, merge or close a branch in its own script first, then run your edit script on that branch.";
   let label = "";
@@ -611,7 +614,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
   let trial: { restore(): void; committedAt?: number } | undefined;
   const snapshot = () => {
     const model = working;
-    const queues = [steps, renders, refreshCrops, exportsList, analysesList, showcases].map(items => ({ items, length: items.length }));
+    const queues = [steps, renders, refreshCrops, exportsList, analysesList, showcases, coordinationActions].map(items => ({ items, length: items.length }));
     // Overflow can replace earlier entries with a notice, so length alone cannot restore reports.
     const savedReports = reports.slice();
     const sets = [touched, modifiedOrDeleted, deletedModelIds, recordedInRun, reportKeys(ctx)].map(set => ({ set, saved: [...set] }));
@@ -1434,6 +1437,14 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       }
       branchAction = action;
     },
+    recordCoordinationAction(action) {
+      readsOnly("Coordination actions");
+      if (branchAction !== null) throw new ScriptBuildError(BRANCH_MIXED_ERROR);
+      if (coordinationActions.length >= MAX_SCRIPT_COORDINATION_ACTIONS) {
+        throw new ScriptBuildError(`A script can emit at most ${MAX_SCRIPT_COORDINATION_ACTIONS} coordination actions per run.`);
+      }
+      coordinationActions.push(action);
+    },
     recordCoverageConfirmation(confirmation) {
       readsOnly("Coverage confirmations");
       const existing = coverageConfirmations.findIndex((c) => c.targetId === confirmation.targetId);
@@ -1470,11 +1481,12 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
   const renderPart = renders.length > 0 ? { renders } : {};
   const exportPart = exportsList.length > 0 ? { exports: exportsList } : {};
   const analysesPart = analysesList.length > 0 ? { analyses: analysesList } : {};
+  const coordinationPart = coordinationActions.length > 0 ? { coordinationActions } : {};
   const actionPart = reviewActions ? { reviewActions: true as const } : {};
   const publicNotePart = publicNote ? { publicNote } : {};
   const showcase = showcases[0];
   if (showcase) {
-    if (steps.length || branchAction || renders.length || exportsList.length || analysesList.length || reviewActions) {
+    if (steps.length || branchAction || renders.length || exportsList.length || analysesList.length || coordinationActions.length || reviewActions) {
       throw withReports(new ScriptBuildError(SHOWCASE_ALONE), reports);
     }
     return { kind: "edits", label: `Showcase release · ${showcase.action}`, steps: 0, batches: [], showcase, ...report, ...publicNotePart };
@@ -1525,16 +1537,18 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
     return { kind: "part_types", types, ...report, ...renderPart, ...exportPart, ...analysesPart, ...publicNotePart };
   }
   if (steps.length === 0) {
-    if (reports.length === 0 && renders.length === 0 && exportsList.length === 0 && analysesList.length === 0) throw new ScriptRunError("The script made no edits. To see values, images, exports, or simulations without editing, call ctx.report, markups.renderSheet, documents.exportModel, or ctx.analyze.");
+    if (reports.length === 0 && renders.length === 0 && exportsList.length === 0 && analysesList.length === 0 && coordinationActions.length === 0) throw new ScriptRunError("The script made no edits. To see values, images, exports, or simulations without editing, call ctx.report, markups.renderSheet, documents.exportModel, or ctx.analyze.");
     const defaultLabel =
-      analysesList.length > 0
+      coordinationActions.length > 0
+        ? coordinationActionsLabel(coordinationActions)
+        : analysesList.length > 0
         ? `Requested ${analysesList.length} external analysis run${analysesList.length === 1 ? "" : "s"}`
         : exportsList.length > 0
           ? `Requested ${exportsList.length} file export${exportsList.length === 1 ? "" : "s"}`
           : renders.length > 0
             ? "Rendered sheet/view images"
             : "Nothing changed: reports only";
-    return { kind: "edits", label: label || defaultLabel, steps: 0, batches: [], ...report, ...renderPart, ...exportPart, ...analysesPart, ...publicNotePart, ...actionPart };
+    return { kind: "edits", label: label || defaultLabel, steps: 0, batches: [], ...report, ...renderPart, ...exportPart, ...analysesPart, ...coordinationPart, ...publicNotePart, ...actionPart };
   }
   const updatedStorybook = Boolean(publicNote) || recordedInRun.size > 0 || supersededInRun.size > 0;
   if (initialModel.settings.strictProvenance === true && hasSubstantiveModelEdit && !updatedStorybook) {
@@ -1613,11 +1627,28 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
     ...renderPart,
     ...exportPart,
     ...analysesPart,
+    ...coordinationPart,
     ...actionPart,
     ...decisionImpactsPart,
     ...detailImpactsPart,
     ...publicNotePart,
   };
+}
+
+function coordinationActionsLabel(actions: readonly ScriptCoordinationAction[]): string {
+  const [first] = actions;
+  if (actions.length === 1 && first) {
+    switch (first.action) {
+      case "claim_work": return `Claim work: ${first.summary}`.slice(0, 160);
+      case "release_work": return `${first.status === "paused" ? "Pause" : first.status === "completed" ? "Complete" : "Release"} assignment ${first.assignmentId}`.slice(0, 160);
+      case "record_dependency": return `Record dependency on ${first.elementId}`.slice(0, 160);
+      case "remove_dependency": return `Resolve dependency ${first.dependencyId}`.slice(0, 160);
+      case "acknowledge_notices": return `Acknowledge coordination notices through #${first.upToSeq}`;
+      case "propose_question_resolution": return `Propose resolution for ${first.questionNumber ?? first.questionId}`.slice(0, 160);
+      case "confirm_question_resolution": return `${first.decision === "confirm" ? "Confirm" : "Reject"} question resolution ${first.proposalId}`.slice(0, 160);
+    }
+  }
+  return `Coordinate across branches (${actions.length} actions)`;
 }
 
 /** The report that stands in for those past the run's limit. */

@@ -141,6 +141,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 | [`mechanical.create_control_points`](#mechanicalcreate_control_points) | add-on |
 | [`mechanical.create_sequence_steps`](#mechanicalcreate_sequence_steps) | add-on |
 | [`mechanical.record_sequence_test`](#mechanicalrecord_sequence_test) | add-on |
+| [`mechanical.save_measured_energy`](#mechanicalsave_measured_energy) | add-on |
 | [`merge_space_children`](#merge_space_children) | kernel |
 | [`move_elements`](#move_elements) | kernel |
 | [`move_equipment`](#move_equipment) | kernel |
@@ -205,6 +206,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 | [`set_classification`](#set_classification) | kernel |
 | [`set_column_head_cut`](#set_column_head_cut) | kernel |
 | [`set_construction_stage`](#set_construction_stage) | kernel |
+| [`set_coordination_policy`](#set_coordination_policy) | kernel |
 | [`set_element_anchor`](#set_element_anchor) | kernel |
 | [`set_element_basis`](#set_element_basis) | kernel |
 | [`set_element_class`](#set_element_class) | kernel |
@@ -1434,6 +1436,14 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - result: "pass"|"fail"
 - observation: string
 
+## mechanical.save_measured_energy
+
+- id: string
+- expectedVersion?: number | null
+- series: { meter: string | { element: string }; fuel: "electricity"|"natural_gas"|"district_heating"|"district_cooling"|"propane"|"fuel_oil"; unit: "kWh"|"MWh"|"MJ"|"GJ"|"therm"|"kBtu"|"MMBtu"; scope?: string; source?: string | { ref: string; digest?: string }; systemIds?: string[]; months: object }
+- note?: string
+- recordedAt?: string
+
 ## merge_space_children
 
 - spaceId: string
@@ -1925,6 +1935,11 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 
 - elementIds: string[]
 - stageId: string | null
+
+## set_coordination_policy
+
+- policy: { assignments: "auto"|"require_approval"; dependencies: "auto"|"require_approval"; questionProposals: "auto"|"require_approval"; allowInferredNotices: boolean } (Project-level permissions for cross-branch agent coordination)
+- expected: { assignments: "auto"|"require_approval"; dependencies: "auto"|"require_approval"; questionProposals: "auto"|"require_approval"; allowInferredNotices: boolean } (The coordination policy in force now)
 
 ## set_element_anchor
 

@@ -11,6 +11,7 @@ import { validateBranchModelArgs, withBranchRouting } from "../branches";
 import type { ReadToolHost, RequirementsBinding } from "../host";
 import { BRANCH_ARG, PROJECT_SCHEMAS, area, type CoreSchemas } from "../schemas";
 import { readBranchQuestions, SUMMARY_BRANCH_QUESTION_LIMITS } from "../branch-questions";
+import { readCoordinationForSession, summaryCoordinationBlock } from "../branch-coordination";
 import { notPlacedYet, otherBranchQuestions, questionsList, servedFromLinks, withDesignFacts } from "./design-reads";
 import { agentImpactOfRemoving, agentWhy } from "./graph";
 import { waitForRequests } from "./asked";
@@ -128,6 +129,7 @@ export function registerBimSummaryReadTools(server: McpServer, rawHost: ReadTool
             const cur = s.branch();
             let elsewhere: ReturnType<typeof otherBranchQuestions> | undefined;
             let branches: readonly BranchRef[] | undefined;
+            let coordinationSummary: Record<string, unknown> | undefined;
             try {
               const ans = await s.request({ type: "branch_list" });
               if (ans.type === "branches") {
@@ -140,9 +142,16 @@ export function registerBimSummaryReadTools(server: McpServer, rawHost: ReadTool
             } catch {
               // Listing branches is advisory on summary; never fail summary if offline/unsupported.
             }
+            try {
+              const coordState = await readCoordinationForSession(s);
+              if (coordState) coordinationSummary = summaryCoordinationBlock(coordState);
+            } catch {
+              // Coordination summary is advisory; never fail summary if offline/unsupported.
+            }
             branchBlock = {
               ...summaryBranches(cur, branches),
               ...(elsewhere ? { questions_on_other_branches: elsewhere } : {}),
+              ...(coordinationSummary ? { coordination: coordinationSummary } : {}),
             };
           }
           const includePrivateNotes = (await host.reads?.includePrivateNotes?.(extra, args.project_id, model.modelId)) === true;

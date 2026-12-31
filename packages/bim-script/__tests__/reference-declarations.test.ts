@@ -76,17 +76,23 @@ describe("kit reference declarations and examples", () => {
     expect(() => dynamic("wall")).toThrow(kit.ScriptReadError);
   });
 
-  it("declares shared FF&E tags and procurement totals alongside the row status", () => {
+  it("declares shared FF&E tags, library parts, long-lead flags, finish legend and procurement totals", () => {
     const files = new Map<string, string>([
       ["/kit/bim-script.d.ts", kitDeclarations()],
       ["/ex/ffe-vendor.ts", `
-        import { building, type ScriptContext, type FfeSourceStatus } from "@permitzip/bim-script";
+        import { building, documents, units, type ScriptContext, type FfeSourceKind, type FfeSourceStatus, type FfeFinishLegendResult } from "@permitzip/bim-script";
         declare const ctx: ScriptContext;
-        const schedule = building.ffeSchedule(ctx, { current: [{ source: "Quote", revision: "B" }] });
+        const schedule = building.ffeSchedule(ctx, { current: [{ source: "Quote", revision: "B" }], longLeadOver: units.of("time", 8, "wk") });
         const items: number | undefined = schedule.sharedTags[0]?.items;
         const stale: number = schedule.procurement.stale;
+        const longLeadCount: number = schedule.procurement.longLead;
         const missingLead: number = schedule.procurement.missing.leadTime;
         const status: FfeSourceStatus | undefined = schedule.rows[0]?.procurement.sourceStatus;
+        const isLongLead: boolean | undefined = schedule.rows[0]?.procurement.longLead;
+        const kind: FfeSourceKind | undefined = schedule.rows[0]?.sourceKind;
+        const legend: FfeFinishLegendResult = building.ffeFinishLegend(ctx, { rooms: ["201"] });
+        const viewId: string = documents.ffeSchedule(ctx, { procurement: true, longLeadOver: units.of("time", 8, "wk") });
+        void [items, stale, longLeadCount, missingLead, status, isLongLead, kind, legend.missingFinishQuantity, viewId];
       `],
     ]);
     expect(typeCheck(files)).toEqual([]);

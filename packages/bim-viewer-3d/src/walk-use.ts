@@ -162,6 +162,8 @@ export class WalkUse {
   private hint = JSON.stringify(["", false, null]);
   /** The hint on screen offers the use key. */
   private offered = false;
+  /** Suspended while Walk navigation is paused (e.g. Live Edit), keeping ordinary door/light interactions separate. */
+  private paused = false;
   /** A reading or target changed, so the panel in front of the walker did too. */
   private changed = false;
   private previous = new THREE.Vector3();
@@ -310,13 +312,30 @@ export class WalkUse {
     }
   }
 
+  /** Pause or resume ordinary Walk use interactions (doors, lights, thermostats). */
+  setPaused(paused: boolean): void {
+    const next = Boolean(paused);
+    if (next === this.paused) return;
+    this.paused = next;
+    if (next) {
+      this.target = undefined;
+      this.ready = undefined;
+      this.showHint("", false);
+      this.markers.root.visible = false;
+      this.wrist?.hide();
+    } else {
+      this.changed = true;
+      this.elapsed = 1;
+    }
+  }
+
   /** Whether the walker is being told that the use key does something here, so it does nothing else. */
   offersUse(): boolean {
-    return this.offered;
+    return !this.paused && this.offered;
   }
 
   private key = (event: KeyboardEvent) => {
-    if (event.defaultPrevented || event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (this.paused || event.defaultPrevented || event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
     if (isTyping(event.target)) return;
     const code = event.code;
     const delta = code === "Minus" || code === "NumpadSubtract" ? -1 : code === "Equal" || code === "NumpadAdd" ? 1 : 0;
@@ -324,7 +343,7 @@ export class WalkUse {
   };
 
   private click = (event: MouseEvent) => {
-    if (event.button !== 0 || document.pointerLockElement !== this.canvas || this.parts?.driving?.()) return;
+    if (this.paused || event.button !== 0 || document.pointerLockElement !== this.canvas || this.parts?.driving?.()) return;
     if (this.activate(0)) {
       event.preventDefault();
       event.stopImmediatePropagation();
@@ -513,6 +532,7 @@ export class WalkUse {
 
   /** Advance one frame. True when something drawn changed. */
   step(dt: number): boolean {
+    if (this.paused) return false;
     // An unknown use after discovery must not take effect on a later edit.
     if (this.waiting.size && !this.parts?.links?.reading) this.waiting.clear();
     const moving = this.camera.position.distanceToSquared(this.previous) > 1e-7;
@@ -561,16 +581,17 @@ export class WalkUse {
   }
 
   show(visible: boolean, skipRestingHands = false) {
-    this.markers.root.visible = visible;
-    const t = visible && !this.target?.problem ? this.target : undefined;
+    const active = visible && !this.paused;
+    this.markers.root.visible = active;
+    const t = active && !this.target?.problem ? this.target : undefined;
     const shown = t && this.readout(t);
     for (const readout of this.readouts.values()) if (readout !== shown) readout.hide();
     if (t && shown) this.showReadout(t, shown);
-    if (visible) this.wrist?.show(this.camera, this.hands);
+    if (active) this.wrist?.show(this.camera, this.hands);
     else this.wrist?.hide();
     // Skinning the two resting gloves alone submits over 60,000 triangles. Keep all
     // interactions and the wrist readout, even when a walk drops that decoration or hides hands.
-    this.hands.group.visible = visible && this.hands.isShown() && (!skipRestingHands || this.hands.busy() || this.wrist?.group.visible === true);
+    this.hands.group.visible = active && this.hands.isShown() && (!skipRestingHands || this.hands.busy() || this.wrist?.group.visible === true);
   }
 
   dispose() {

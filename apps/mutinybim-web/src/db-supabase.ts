@@ -6,7 +6,7 @@
  * app self-contained while letting hosted deployments store accounts, sessions,
  * shares and assistant state in managed Postgres instead of a single SQLite file.
  */
-import { isReadonlyArray } from "@permitzip/bim-kernel";
+import { isBranchId, isReadonlyArray } from "@permitzip/bim-kernel";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
@@ -307,6 +307,18 @@ export function openSupabaseStore(options: SupabaseStoreOptions): WebStore {
       await request("/rest/v1/main_review_markers?on_conflict=user_id,model_id", {
         method: "POST", prefer: "resolution=merge-duplicates",
         body: { user_id: userId, model_id: modelId, version_id: marker.versionId, revision: marker.revision },
+      });
+    },
+    async branchReviewMarker(userId, modelId, branchId) {
+      if (!isBranchId(branchId)) return null;
+      const row = await selectOne("branch_review_markers", { select: "versionId:version_id,revision", user_id: eq(userId), model_id: eq(modelId), branch_id: eq(branchId) });
+      return isMainReviewMarker(row) ? { versionId: row.versionId, revision: row.revision } : null;
+    },
+    async setBranchReviewMarker(userId, modelId, branchId, marker) {
+      if (!isBranchId(branchId)) throw new Error("Invalid branch id.");
+      await request("/rest/v1/branch_review_markers?on_conflict=user_id,model_id,branch_id", {
+        method: "POST", prefer: "resolution=merge-duplicates",
+        body: { user_id: userId, model_id: modelId, branch_id: branchId, version_id: marker.versionId, revision: marker.revision },
       });
     },
 
