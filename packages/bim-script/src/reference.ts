@@ -14592,6 +14592,8 @@ export interface DrainFallReport {
   readonly planMm: number;
   readonly modelledDropMm: number;
   readonly modelledRatio: number | null;
+  /** The slope its IFC file drew a drain at (fall over plan), when that is under what its system asks for; else null. An edit can make it steeper, not flatter. */
+  readonly importedRatio: number | null;
   readonly design: { readonly ratio: number; readonly source: string } | null;
   readonly minimum: { readonly ratio: number; readonly source: string } | null;
   readonly designAgainstMinimum: "meets" | "short" | "unknown";

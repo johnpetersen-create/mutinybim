@@ -3956,6 +3956,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["ifc", "import", "imported", "fitting", "end cap", "takeoff", "tap", "tap offset", "IfcDuctFitting", "duct", "duct branches", "G-937", "upright duct", "which way is the riser turned"],
   },
   {
+    name: "ifc-flat-drain",
+    title: "Read a drain an IFC file draws too flat on sheet G-937",
+    builds: "Reads the two imported drains on Showcase G-937 with their fall and the slope the file drew: one at the least slope its size takes, one at a quarter of it that came in as drawn. Makes no edits.",
+    fixture: "showcase",
+    topics: ["ifc", "import", "imported", "drain slope", "flat drain", "level drain", "too flat", "slope at import", "G-937"],
+  },
+  {
     name: "ifc-pitched-reducer",
     title: "Read the pitched drain reducer an imported drain came in with on sheet G-938",
     builds: "Reads the imported 100 PVC drain on Showcase G-938, which falls 1/4\" per ft into a manhole's level inlet through a straight reducer laid along the drain: the transition on the drain's end, with the IFC file's GlobalId and its pitch in inches per foot. Makes no edits.",

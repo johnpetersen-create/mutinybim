@@ -1563,13 +1563,13 @@ export default defineScript({
 
 ## plumbing.drainFall
 
-Read signed downstream pipe fall using explicit upstream and downstream ends. Compare geometry to a sourced design and the design separately to a supplied minimum. Vertical runs have no horizontal ratio.
+Read signed downstream pipe fall using explicit upstream and downstream ends. Compare geometry to a sourced design and the design separately to a supplied minimum. Vertical runs have no horizontal ratio. `importedRatio` is the slope an IFC file drew a drain at when that is under what its system asks for (example `ifc-flat-drain`): the drain comes in as drawn, and an edit can make it steeper, not flatter.
 
 ```ts
 drainFall(ctx: ScriptContext, spec: DrainFallSpec): DrainFallReport
 ```
 
-Topics: signed fall, downstream, upstream, drain slope, pipe fall, design fall, reverse slope, check pipe slope against minimum, minimum drain slope
+Topics: signed fall, downstream, upstream, drain slope, pipe fall, design fall, reverse slope, check pipe slope against minimum, minimum drain slope, imported drain slope, flat drain from IFC, level drain
 
 <details><summary>Example script</summary>
 
