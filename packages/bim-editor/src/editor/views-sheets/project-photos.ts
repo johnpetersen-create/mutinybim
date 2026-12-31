@@ -35,6 +35,8 @@ export function photoCommand(name: string, walkPhoto: WalkPhoto, source: ViewPro
     ...(source.phaseFilterId && { phaseFilterId: source.phaseFilterId }),
     ...(source.hiddenCategories && { hiddenCategories: [...source.hiddenCategories] }),
     ...(source.hiddenElementIds && { hiddenElementIds: [...source.hiddenElementIds] }),
+    ...(source.showOnlyDisciplines && { showOnlyDisciplines: [...source.showOnlyDisciplines] }),
+    ...(source.showOnlyUnidentified !== undefined && { showOnlyUnidentified: source.showOnlyUnidentified }),
     ...(source.categoryOverrides && { categoryOverrides: source.categoryOverrides }),
     ...(source.visualStyle && { visualStyle: source.visualStyle }),
     ...(source.atmosphere && { atmosphere: source.atmosphere }),

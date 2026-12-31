@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { EditorDataHost } from '@permitzip/bim-editor-host'
 import { useSheetImagesFrom } from '../src/editor/views-sheets/use-sheet-images'
 import { ProjectPhotos } from '../src/editor/walk/WalkPhotos'
-import { asElementId, type ModelState, type ViewElement } from '@permitzip/bim-kernel'
+import { DEFAULT_SETTINGS, VIEW_SHOW_ONLY_FEATURE, asElementId, executeCommand, playCopy, withUpgradePolicy, type ModelState, type Revision, type ViewElement, type ViewProps } from '@permitzip/bim-kernel'
 import { WalkInspection } from '../src/editor/walk/WalkInspection'
 import { photoCommand, walkPicture, type WalkPhotos } from '../src/editor/views-sheets/project-photos'
 import { startsGameWalk } from '../src/editor/views-sheets/view-camera-memory'
@@ -61,6 +61,60 @@ test('project storage uses the file id, keeps the visible groups and propagates 
     { type: 'set_view_properties', props: { groupDisplay: { ceiling: 'show' } } },
   ] })
   expect(JSON.stringify(command)).not.toContain('workingFor')
+})
+
+describe('a photo of a view that shows only some disciplines', () => {
+  const start: ModelState = { modelId: 'photos', revision: 0 as Revision, elements: {}, connections: [], settings: DEFAULT_SETTINGS }
+  const run = (model: ModelState, command: unknown, reads = (_feature: string) => true) =>
+    withUpgradePolicy(reads, () => executeCommand(model, command as never))
+  const saved = (model: ModelState, source: ViewProps) => {
+    const done = run(model, photoCommand('Photo', { pose, image }, source))
+    if (!done.ok) throw new Error(done.error.message)
+    const photo = Object.values(done.model.elements).find((el): el is ViewElement => el.kind === 'view' && el.name === 'Photo')
+    if (!photo) throw new Error('No photo was saved')
+    return { model: done.model, photo }
+  }
+  const onlyPipes: ViewProps = { showOnlyDisciplines: ['plumbing'], showOnlyUnidentified: false }
+
+  test('keeps Show only, and whether unclear objects show', () => {
+    expect(saved(start, onlyPipes).photo.props).toMatchObject(onlyPipes)
+  })
+
+  test('says nothing of it when the view shows everything', () => {
+    const { props } = saved(start, { hiddenCategories: ['walls'] }).photo
+    expect(props).toMatchObject({ hiddenCategories: ['walls'] })
+    expect(props).not.toHaveProperty('showOnlyDisciplines')
+    expect(props).not.toHaveProperty('showOnlyUnidentified')
+  })
+
+  test('is refused in plain words while a page or server on the model is too old for it', () => {
+    const old = (feature: string) => feature !== VIEW_SHOW_ONLY_FEATURE
+    const { model, photo } = saved(start, {})
+    const direct = run(model, { type: 'set_view_properties', viewId: photo.id, props: onlyPipes }, old)
+    const refused = run(start, photoCommand('Photo', { pose, image }, onlyPipes), old)
+    for (const answer of [direct, refused]) {
+      expect(answer).toMatchObject({ ok: false, error: { message: expect.stringContaining("Show only can't be saved on a view yet") } })
+    }
+    expect(run(start, photoCommand('Photo', { pose, image }, {}), old).ok).toBe(true)
+  })
+
+  test('sends a guest who starts there nothing the view left out', () => {
+    let model = start
+    for (const command of [
+      { type: 'create_level', levelId: 'l1', name: 'Level 1', elevationMm: 0 },
+      { type: 'create_element', elementId: 'wall', kind: 'wall', levelId: 'l1', placement: { kind: 'line', start: { x: 0, y: 0 }, end: { x: 4000, y: 0 } } },
+    ]) {
+      const done = run(model, command)
+      if (!done.ok) throw new Error(done.error.message)
+      model = done.model
+    }
+    const sent = (source: ViewProps) => {
+      const { model: withPhoto, photo } = saved(model, source)
+      return playCopy(withPhoto, photo.id).model.elements[asElementId('wall')]
+    }
+    expect(sent({})).toBeDefined()
+    expect(sent(onlyPipes)).toBeUndefined()
+  })
 })
 
 test('a reader can preview nearby photos and choose a viewpoint without moving on click', async () => {
