@@ -14,6 +14,7 @@ import { occupiedPoints } from "./occupied-sampling.mjs";
 import { faceLedger } from "./face-ledger.mjs";
 import { cavityBenchmark } from "./cavity.mjs";
 import { solveWindow } from "./coupled-window.mjs";
+import { liveJetChecks } from "./live-jet.mjs";
 import { jetTolerance } from "./jet-profile.mjs";
 import { roundJetBenchmark } from "./round-jet.mjs";
 import { checkTerminals, patches } from "./thermal-foam.mjs";
@@ -23,7 +24,7 @@ const triple = z.array(z.number().finite()).length(3);
 const request = z.strictObject({
   status:z.literal("review"), revision:z.int().nonnegative(), originM:triple, dimensionsM:triple,
   counts:triple, cells:z.int().positive().max(ROOM_EXCHANGE_CELL_LIMIT), review:z.array(z.string().max(512)).max(12),
-  spec:z.strictObject({withTerminals:z.boolean().optional(),withRadiation:z.boolean().optional(),
+  spec:z.strictObject({withTerminals:z.boolean().optional(),withRadiation:z.boolean().optional(),withLiveJets:z.boolean().optional(),
     spaceId:id,caseId:id,maxCellM:z.number().positive().finite(),start:z.int().min(0).max(1439),
     intervals:z.int().min(1).max(48),substeps:z.int().min(1).max(1000)}),
 });
@@ -56,8 +57,9 @@ function snapshot(plan,current) {
   const occupied = occupiedPoints(selection,dimensionsM);
   const radiation = reviewRadiation(spec.withRadiation ?? false,assumptions);
   if ((spec.withTerminals ?? false) !== (terminals !== undefined)) throw Error("Terminal mode differs from the plan.");
-  checkTerminals(terminals,mesh,jets,model);
+  if ((spec.withLiveJets ?? false) !== Boolean(liveHVAC && jets)) throw Error("Live jet mode differs from the plan.");
   checkLiveCase(liveHVAC,terminals,jets);
+  checkTerminals(terminals,mesh,jets,model);
   const active = liveHVAC ? {terminals,liveHVAC,protocol:{...protocol,version:3,
     scope:"One sensible ideal loads system. Live nodes replace both nominal flows and supply temperature. Research only.",
     hvac:"Check 0.005 K, 0.00001 kg/s and 0.05 W convergence. Compare CFD and native heat within 5% or 0.1 W."
@@ -65,9 +67,10 @@ function snapshot(plan,current) {
     scope:"Dry opaque room with balanced prescribed terminals, laminar air. Passive parent excludes terminal heat. Research only."}};
   const receipt = {modelId:model.modelId,revision:model.revision,spec,originM,dimensionsM,counts,cells,
     protocol,epJSON,epw,occupied,...active,...(radiation && {radiation}),
-    ...(jets && {jets,protocol:{...protocol,version:4,jetTolerance,
+    ...(jets && {jets,protocol:{...active.protocol,version:liveHVAC ? 5 : 4,jetTolerance,
       budget:"Also run the 5,400-cell round jet for 1,400 iterations. "+protocol.budget,
-      scope:"Prescribed dry-air jets, realizable k-epsilon. Check measured axial decay at the final endpoint on all three runs. Research only."}})};
+      scope:liveHVAC ? "Live ideal loads and realizable k-epsilon. Check the measured flow range and axial decay each active interval on all three runs. Research only." :
+        "Prescribed dry-air jets, realizable k-epsilon. Check measured axial decay at the final endpoint on all three runs. Research only."}})};
   const fingerprint = computeAnalysisInputFingerprint(model,[asElementId(spaceId)],receipt);
   return structuredClone({...receipt,fingerprint});
 }
@@ -120,7 +123,7 @@ async function verifyWindow(input,signal) {
   const diagnostics = {reference,mesh,time,airDifferenceK};
   if (input.jets) {
     diagnostics.jetReference = jetReference;
-    diagnostics.jets = runs.map(r => r.steps.at(-1)?.air.jetValidation);
+    diagnostics.jets = input.liveHVAC ? liveJetChecks(runs) : runs.map(r => r.steps.at(-1)?.air.jetValidation);
     if (diagnostics.jets.some(report => !report?.passed)) {
       return {mode:"one-way",qualified:false,parent:refined.parent,diagnostics,reason:"Diffuser axial decay did not match the observations."};
     }

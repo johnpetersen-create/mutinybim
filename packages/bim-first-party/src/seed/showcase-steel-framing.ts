@@ -2,6 +2,7 @@
 import type { Command } from "@permitzip/bim-kernel";
 import {
   CFS_SHEAR_WALL_SHEET_ID, CFS_SHEET_ID, CFS_STRAP_WALL_SHEET_ID, CFS_WALL_CATEGORY, CFS_WALL_CLASS, cfsWallValues, FLOOR_FRAMING_CATEGORY, FLOOR_FRAMING_CLASS, floorSettingValues, FRAMING_KEYS, WALL_FRAMING_CATEGORY, WALL_FRAMING_CLASS, type CfsWallSettingsInput,
+  CFS_OPTIONS_SHEET_ID, cfsSearchValues, type CfsKeptSearch,
 } from "@permitzip/bim-pack-structural";
 
 /**
@@ -95,6 +96,13 @@ const SHEATHED_2020 = {
   "chord.designation": "600S162-68", "chord.count": 2, "chord.fyKsi": 50, "chord.fuKsi": 65, "chord.materialSource": SYN, "chord.gravityLb": 1500, "chord.leastGravityLb": 800, "chord.lyIn": 48, "chord.ltIn": 48, "chord.bracingSource": SYN, "chord.end.kind": "connector", "chord.end.source": SYN,
   "holdDown.availableLb": 14_000, "holdDown.stretchIn": 0.1, "holdDown.source": SYN, "shearAnchorage.availableLb": 12_000, "shearAnchorage.source": SYN, "collector.share": 0.5, "collector.availableLb": 6000, "collector.source": SYN, "drift.amplify": 4, "drift.limitIn": 2.7, "drift.source": SYN,
 };
+/** Thin sections that can be had in 50 ksi steel, each confirmed by itself. */
+export const inGrade50 = (...sections: readonly string[]) => sections.map((section) => ({ section, fyKsi: 50, fuKsi: 65, source: "Synthetic supplier's quote 12" }));
+/** Studs compared for the south wall. None passes: the strapped bay is open whatever the studs are. */
+export const STEEL_WALL_CHOICES: CfsKeptSearch = { search: { studs: ["600S162-33", "600S162-43", "600S162-54"], spacingsMm: [16 * IN, 24 * IN], carries: {
+  studLoad: SYN, steel: inGrade50("600S162-33", "600T125-33", "600S162-43", "600T125-43"),
+  evidence: [{ of: ["bracing", "opening_bracing", "opening_track_ends", "header_detail", "header_ends", "hold_downs", "opening_ties", "anchor_offset", "anchors", "separately.connections"], for: "listed", why: "Synthetic: worked out for every size and spacing listed" }],
+} } };
 type Ends = readonly [readonly [number, number], readonly [number, number]];
 type Side = readonly [string, Ends];
 const SIDES: readonly [Side, Side, Side, Side] = [
@@ -110,7 +118,7 @@ export function showcaseSteelFraming(): readonly Command[] {
     ({ type: "create_hosted", elementId, kind: "opening", openingType: "window", hostId, s: Math.round(sFt * FT), side: 1, mark, size: { widthMm: Math.round(widthIn * IN), heightMm: Math.round(heightIn * IN) }, values: { "opening.sill_mm": Math.round(36 * IN) } } as Command);
   const steel = (elementId: string, i: 0 | 1 | 2): Command => {
     const [wallId, [a, b]] = SIDES[i];
-    return component(elementId, "L1", CFS_WALL_CATEGORY, CFS_WALL_CLASS, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2, ok(cfsWallValues({
+    return component(elementId, "L1", CFS_WALL_CATEGORY, CFS_WALL_CLASS, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2, { ...(i === 0 ? ok(cfsSearchValues(STEEL_WALL_CHOICES)) : {}), ...ok(cfsWallValues({
       wallId,
       layout: {
         stud: "600S162-54", track: "600T125-54", spacingMm: 16 * IN, bearing: "bearing", header: "800S162-68", jacks: 1, kings: 1, coating: "G60",
@@ -125,7 +133,7 @@ export function showcaseSteelFraming(): readonly Command[] {
       },
       systems: i === 0 ? SOUTH : pairedHeader(i === 1),
       fasteners: { studToTrack: { size: "No. 8", perEnd: 2, source: SYN }, layers: [{ face: "left", board: "Gypsum board", screw: { size: "No. 6", source: SYN }, sheetWidthIn: 48, sheetHeightIn: 96, edgeIn: 12, fieldIn: 12 }], wastePercent: 10 },
-    })));
+    })) });
   };
   const record = (determinationId: string, key: string, instrument: string, edition: string, title: string): Command => ({
     type: "record_determination", determinationId, subject: { kind: "model" }, key: `code_of_record.structural.${key}`, title: `Structural Code of Record — ${title}`, value: title,
@@ -177,6 +185,10 @@ export function showcaseSteelFramingSheet(): readonly Command[] {
       type: "add_field_block", itemId: `calc-s631-headers-${side}`, sheetId: STEEL_FRAMING_SHEET, at: { x: 474, y }, textSize: 1.4,
       block: { template: "Steel wall framing schedule and checks", subjectId, title, calc: { template: CFS_SHEET_ID, options: { part: "headers" } } },
     } as Command)),
+    {
+      type: "add_field_block", itemId: "calc-s631-choices", sheetId: STEEL_FRAMING_SHEET, at: { x: 474, y: 400 }, textSize: 1.4,
+      block: { template: "Steel framing choices compared", subjectId: ids.steel[0], title: "SOUTH WALL STUDS, COMPARED (SYNTHETIC)", calc: { template: CFS_OPTIONS_SHEET_ID } },
+    } as Command,
     {
       type: "add_field_block", itemId: "calc-s631-strap-2020", sheetId: STEEL_FRAMING_SHEET, at: { x: 638, y: 24 }, textSize: 1.4,
       block: { template: "Strap-braced steel wall (AISI S400, S240)", title: "STRAP WALL UNDER S400-20 (SYNTHETIC, NOT IN THIS ROOM)", calc: { template: CFS_STRAP_WALL_SHEET_ID, options: { ...STRAP_2020 } } },

@@ -255,7 +255,8 @@ export interface RuleDef {
   /**
    * Elements the rule reads no solid for, whatever the model says about them, so it can't find anything against them.
    * Listed by a clash report (`ruleNoSolid`), apart from `notChecked`: nobody can clear these by filling in a value,
-   * so they leave the rule's availability alone, and a policy or a finding ledger that reads it.
+   * so they leave the rule's availability alone, and a finding ledger that reads it. A checkpoint names only the ones
+   * a change runs through.
    */
   readonly noSolid?: {
     /** The kinds to look through. They need not be kinds the rule runs on. */

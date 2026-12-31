@@ -25,19 +25,29 @@ installation, and no file describes a real door, building or product.
   - `MAG1Opening.tla` composes the four MAG-1 parts (`FireAlarmRelay.tla`, `MagLock.tla`, `RexSensor.tla`
     and `TimedExitButton.tla`) and checks eight invariants. Two disjuncts can generate the same labelled
     successor. The TypeScript port preserves its multiplicity when comparing against TLC.
+  - `ExitDeviceELR.tla`: an exit device with electric latch retraction. The push bar always retracts the latch.
+    Electrical retraction takes `RetractionTicks` ticks of an unbroken coil, and any break restarts the stroke at 0. Key
+    dogging is optional. Its latch monitor can signal early, which ELR-2 doesn't use.
+  - `ELR2Opening.tla`: ELR-2, that exit device fed through an EPT, with a card grant and a dogging schedule. Seven
+    invariants and one action property.
 - `openings/<ID>/`: `design.cfg` (the nominal settings and every check), one `.cfg` per injected fault or supporting
   check, and `cases.json`, the expected verdict for each config: the property TLC must name, the counterexample length,
   and the size of the complete graph. STR-1, MOR-1 and STA-1 also have `unequal-timers.cfg` (the design wiring with
   strike 8, entry window 3 and exit unlock 6 ticks), and MAG-1 has one with card grant 4, sensor hold 3 and button
   hold 6 ticks (its design.cfg gives the grant and the sensor the same 2, so a port that swapped them would pass every
-  other MAG-1 graph). MAG-1's fault cfgs are named as in the earlier project with hyphens for underscores. MOR-1's `egress-with-ept-fault.cfg` lets the EPT conductor open and
+  other MAG-1 graph). MAG-1's fault cfgs are named as in the earlier project with hyphens for underscores, and
+  ELR-2's `design.cfg` is that project's `normal.cfg`. ELR-2's `stroke-restart.cfg` is the design again, checking only
+  that a new stroke starts at zero. MOR-1's `egress-with-ept-fault.cfg` lets the EPT conductor open and
   checks that free egress, fire egress and fail-secure on power loss still hold.
   - TLC's output is committed beside them: `results.json` (the receipt), `proof/` (TLC's logs) and `graph/` (one
     canonical complete graph per config, for each graph under the file limit). The tests require the receipt and the
     logs for every opening, and a graph file exactly where the receipt names one. STR-1's come from the P8
     round; MOR-1's, STA-1's and CLS-1's from the step 2 run (TLC 2.19, Colab CPU, 4 Dec 2026, 17 configs); MAG-1's
     from the step 3 run (TLC 2.19, Colab CPU, 6 Dec 2026, 6 configs, every graph pinned by hash, so it has no
-    `graph/` folder). An opening added later may carry `graph/PENDING-TLC.md` until its TLC run lands, only while the
+    `graph/` folder); ELR-2's from the step 4 run (TLC 2.19, Colab CPU, 6 Dec 2026, 7 configs, every graph a file). That
+    run staged modules for openings this package doesn't have, so ELR-2's receipt lists their hashes too; the tests hold
+    it to the five modules ELR-2 reads. An opening added later may carry `graph/PENDING-TLC.md` until its TLC run
+    lands, only while the
     graph test lists it as allowed to wait.
   - A canonical graph over 512 KiB (`GRAPH_FILE_LIMIT_BYTES`) is not written as a file. The receipt pins it by the
     SHA-256 of TLC's canonical JSON (with `file: null` and its size), and the explorer's canonical JSON must hash the
@@ -52,13 +62,14 @@ instantly. TO MEASURE means an unknown that needs a bench, such as keeper releas
 
 ## Where these files came from
 
-The parts, the five opening wirings, the original configs of STR-1, MOR-1, STA-1, CLS-1 and MAG-1 and the expected
+The parts, the six opening wirings, the original configs of STR-1, MOR-1, STA-1, CLS-1, MAG-1 and ELR-2 and the expected
 verdicts in their `cases.json` files are ported from the author's private door detailer. Its owner owns that code and its TLA+
 parts, and on 3 Dec 2026 stated that they license them under Apache-2.0 (the package LICENSE). Every commit that adds
 them carries a Developer Certificate of Origin (DCO) `Signed-off-by` line. The `unequal-timers.cfg` files were written
 here, and so were the witness lengths, graph sizes and unequal-timer rows in the `cases.json` files. In porting, every
 maker name, model number, data-sheet or document id and bench-test reference was replaced by generic role words. The
-behaviour, every non-comment line of TLA+ and every config value are unchanged. Bibliographies, receipts from the
+behaviour, every non-comment line of TLA+ and every config value are unchanged, except that ELR-2 names its exit
+device's instance `Elr`. Bibliographies, receipts from the
 earlier project, bills of materials, generated sequences and graphs were not ported; receipts here are produced by this
 package's own runs.
 

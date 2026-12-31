@@ -7,8 +7,8 @@
  *
  * The gate is mandatory for every opening: without TLC's graphs this file fails. STR-1's graphs come from the P8 round;
  * MOR-1's, STA-1's and CLS-1's from the step 2 run (TLC 2.19, Colab CPU, 4 Dec 2026, 17 configurations); MAG-1's
- * from the step 3 run (TLC 2.19, Colab CPU, 6 Dec 2026, 6 configurations). An opening added later may wait on its TLC run
- * only while MAY_BE_PENDING names it: then graph/PENDING-TLC.md stands alone in its folder, its byte-for-byte gate is
+ * from the step 3 run (TLC 2.19, Colab CPU, 6 Dec 2026, 6 configurations); ELR-2's from the step 4 run (the same
+ * build and day, 7 configurations). An opening added later may wait on its TLC run only while MAY_BE_PENDING names it: then graph/PENDING-TLC.md stands alone in its folder, its byte-for-byte gate is
  * NOT checked, and the output lists it as a todo. Remove the id in the change that commits its graphs.
  *
  * A TLC graph over GRAPH_FILE_LIMIT_BYTES is not committed as a file (MAG-1's are 1.3 to 6.4 MB): the receipt pins
@@ -183,6 +183,10 @@ it("STR-1's receipt reads exactly the four STR-1 modules", () => {
 
 it("MAG-1's receipt reads Supply, Panel, the four step 3 parts and its own wiring", () => {
   expect(moduleClosure("MAG1Opening")).toEqual(["FireAlarmRelay.tla", "MAG1Opening.tla", "MagLock.tla", "Panel.tla", "RexSensor.tla", "Supply.tla", "TimedExitButton.tla"]);
+});
+
+it("ELR-2's receipt reads Supply, Panel, PowerTransfer, the exit device and its own wiring", () => {
+  expect(moduleClosure("ELR2Opening")).toEqual(["ELR2Opening.tla", "ExitDeviceELR.tla", "Panel.tla", "PowerTransfer.tla", "Supply.tla"]);
 });
 
 it("each step 2 opening reads Supply, Panel, PowerTransfer, ElectrifiedMortise and its own wiring", () => {

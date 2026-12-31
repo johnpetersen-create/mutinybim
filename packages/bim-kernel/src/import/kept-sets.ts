@@ -237,6 +237,11 @@ export function keptSetsCurrent(el: BimElement, elements: Readonly<Record<string
   return typeof stamp === "string" && stamp === keptSetsFingerprint(el, hostedCuts(elements, el.id));
 }
 
+/** Use the same landed fields for an initial import and a retry after a dropped joint. */
+export function landingSetsFingerprint(el: BimElement, cuts: readonly unknown[]): string {
+  return keptSetsFingerprint(withoutGroupPhasesAndStage(landingRecord(el)), cuts);
+}
+
 /**
  * The record with the file's sets kept on it (shared ones by reference), stamped with its fingerprint and that of
  * the openings it hosts among `records` (the import's own records). The fingerprint is of the record as it lands,
@@ -247,7 +252,7 @@ export function keptSetsCurrent(el: BimElement, elements: Readonly<Record<string
 export function withKeptSets<T extends BimElement>(el: T, sets: readonly IfcKeptSetEntry[] | undefined, records: readonly BimElement[] = [], sourceShapeChanged = false): T {
   if (!sets || sets.length === 0 || !("provenance" in el) || !el.provenance) return el;
   const { ifcSetsOf: _previous, ...provenance } = el.provenance;
-  const stamp = sourceShapeChanged ? {} : { ifcSetsOf: keptSetsFingerprint(withoutGroupPhasesAndStage(landingRecord(el)), hostedCuts(records, el.id)) };
+  const stamp = sourceShapeChanged ? {} : { ifcSetsOf: landingSetsFingerprint(el, hostedCuts(records, el.id)) };
   return { ...el, provenance: { ...provenance, ifcSets: sets, ...stamp } };
 }
 

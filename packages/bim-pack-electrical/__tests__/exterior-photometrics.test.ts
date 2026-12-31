@@ -21,6 +21,8 @@ import {
   type ModelState,
   type Revision,
 } from "@permitzip/bim-kernel";
+import { ELECTRICAL_MATERIAL } from "../src/materials";
+import { ELECTRICAL_LAMPS } from "../src/photometrics/lamps";
 import { parts, units } from "@permitzip/bim-script";
 import { PackSet, runPackCalc, runPackLint } from "@permitzip/bim-pack";
 import {
@@ -214,6 +216,99 @@ describe("Phase 3 (#318) Exterior Site Photometrics (Electrical Pack)", () => {
       expect(body.luminaires[0]?.mountingHeightFt).toBe(Math.round((baseMm + 6000) / FT * 10) / 10);
       expect(body.gridPoints).toEqual(point(baseMm + 6000).gridPoints);
     }
+  });
+
+  describe("a pole that doesn't start exactly at its base", () => {
+    const original = exteriorLightingModel(80, 30);
+    const pole = original.elements["t-ext-pole"];
+    if (pole?.kind !== "part_type") throw new Error("Missing test pole");
+    const { definition } = pole;
+    type Solid = (typeof definition.geometry)[number];
+    const shaft = (from: number, to: number): Solid => ({ kind: "cylinder", axis: "z", center: [0, 0, (from + to) / 2], radius: 80, height: to - from });
+    const box = (from: number, to: number): Solid => ({ kind: "box", center: [0, 0, (from + to) / 2], size: [450, 230, to - from] });
+    const placed = (geometry: typeof definition.geometry, offsetMm: number) => {
+      return runCmds(original, [
+        { type: "delete_elements", ids: ["lp-1"], policy: "disconnect" },
+        { type: "save_part_types", types: [{ typeId: "pole", definition: { ...definition, geometry } }] },
+        { type: "place_part", partId: "light", typeId: "pole", levelId: "L1", position: pt(80, 30), offsetMm, mark: "A1",
+          values: { "electrical.rated_lumens": 14000, "electrical.photometric_profile": "site_area_pole_type3_led" } },
+      ]);
+    };
+    const lit = (geometry: typeof definition.geometry, offsetMm: number) => {
+      const result = evaluateExteriorSitePhotometrics(placed(geometry, offsetMm));
+      return { heightFt: result.luminaires[0]?.mountingHeightFt, maxFc: result.overallMaxFc, grid: result.gridPoints };
+    };
+    // Its bottom works out to 5.6e-17 mm.
+    const base: Solid = { kind: "box", center: [0, 0, 0.1 + 0.2], size: [450, 230, 0.6] };
+    // A marker centered on the light: its insertion is the light.
+    const head = lit([box(-5, 5)], 6000);
+
+    test("the modeled diffuser below an overhead support sets the photometric point and rendered source", () => {
+      const lens: Solid = { ...box(6000, 6030), material: ELECTRICAL_MATERIAL.luminaireDiffuser };
+      const geometry = [shaft(0, 9000), lens];
+      expect(lit(geometry, 0)).toEqual(head);
+      const model = placed(geometry, 0);
+      const lamp = ELECTRICAL_LAMPS.read(model.elements.light!, model.elements)?.[0];
+      expect(lamp?.positionMm[2]).toBe(5996); // 4 mm below the lens to avoid self-shadow.
+    });
+
+    test.each([
+      ["from its base", [shaft(0, 6000)]],
+      ["over a 25 mm grout gap", [shaft(25, 6000)]],
+      ["as a head with no shaft", [box(5900, 6000)]],
+      // A body that reaches further above its insertion than below it stands there, so the buried length isn't height.
+      ["as one shaft buried 600 mm", [shaft(-600, 6000)]],
+      ["from a base a rounding error off zero", [base, shaft(0.6, 6000)]],
+      ["from that base, over anchors deeper than the pole is tall", [base, shaft(0.6, 6000), shaft(-6500, 10)]],
+    ])("modeled %s, it is lit from its head", (_, geometry) => {
+      expect(head.heightFt).toBe(19.7);
+      expect(head.maxFc).toBeGreaterThan(0);
+      expect(lit(geometry, 0)).toEqual(head);
+    });
+
+    test.each([
+      ["a shaft drawn down from the head", [shaft(-6000, 0)]],
+      ["a marker centered on the light", [box(-150, 150)]],
+      ["a centered marker with a rounding error", [box(-150, 150 + 1e-9)]],
+      ["a housing 2 mm off center", [box(-150, 152)]],
+      ["a head just above the shaft drawn down from it", [shaft(-6000, -10), box(10, 150)]],
+    ])("%s is already at the light", (_, geometry) => {
+      expect(lit(geometry, 6000)).toEqual(head);
+    });
+
+    // A head as wide as the shaft below it, or narrower, is not a post on a footing.
+    const narrow = (from: number, to: number): Solid => ({ kind: "cylinder", axis: "z", center: [0, 0, (from + to) / 2], radius: 60, height: to - from });
+    test.each([
+      ["a bollard's head as wide as its body", [shaft(-900, -100), shaft(-100, 150)], 900],
+      ["a small cap on a bollard", [shaft(-900, 0), shaft(20, 60)], 900],
+      ["a post-top lantern as wide as its shaft", [shaft(-6000, -50), shaft(-50, 400)], 6000],
+      ["a post-top lantern narrower than its shaft", [shaft(-6000, -50), narrow(-50, 400)], 6000],
+      ["a tall lantern as wide as its shaft", [shaft(-6000, -50), shaft(-50, 700)], 6000],
+      ["a tall lantern narrower than its shaft", [shaft(-6000, -50), narrow(-50, 700)], 6000],
+      ["a photocell on a wider head", [shaft(-6000, -100), box(-100, 0), narrow(2, 60)], 6000],
+    ])("%s, drawn down from the light, is already at the light", (_, geometry, offsetMm) => {
+      expect(lit(geometry, offsetMm)).toEqual(lit([box(-5, 5)], offsetMm));
+    });
+
+    // A short bollard on a footing deeper than the bollard is tall: more of it is below its insertion than above.
+    const footing = (from: number, to: number): Solid => ({ kind: "cylinder", axis: "z", center: [0, 0, (from + to) / 2], radius: 200, height: to - from });
+    test.each([
+      ["50 mm up, on a footing standing proud of grade", [shaft(50, 1000), footing(-1200, 50)]],
+      ["50 mm up, over a footing flush with grade", [shaft(50, 1000), footing(-1200, 0)]],
+      ["over a 25 mm grout gap", [shaft(25, 1000), footing(-1100, 0)]],
+      ["over that gap, the footing listed first", [footing(-1100, 0), shaft(25, 1000)]],
+      ["set 50 mm into its footing", [shaft(-50, 1000), footing(-1200, 0)]],
+      ["on a base plate over the gap", [shaft(45, 1000), footing(-1100, 0), box(25, 45)]],
+    ])("a bollard %s is lit from its top", (_, geometry) => {
+      const top = lit([box(-5, 5)], 1000);
+      expect(top.heightFt).toBe(3.3);
+      expect(top.maxFc).toBeGreaterThan(0);
+      expect(lit(geometry, 0)).toEqual(top);
+    });
+
+    test("one shaft buried almost as deep as it stands is lit from its top", () => {
+      expect(lit([shaft(-900, 1067)], 0)).toEqual(lit([box(-5, 5)], 1067));
+    });
   });
 
   test("below-grade anchors do not move the light source to the base of a bollard", () => {
@@ -503,6 +598,63 @@ describe("Phase 3 (#318) Exterior Site Photometrics (Electrical Pack)", () => {
     });
     const restored = runCmds(metric, [{ type: "set_model_unit_system", unitSystem: "imperial", expected: "metric" }]);
     expect(evaluateFormSchedule(restored, def)).toEqual(before);
+  });
+
+  describe("lamps of one part type on the luminaire schedule", () => {
+    const original = exteriorLightingModel(80, 30);
+    const pole = original.elements["t-ext-pole"];
+    if (pole?.kind !== "part_type") throw new Error("Missing test pole");
+    const { definition } = pole;
+    const kind = "exterior_luminaire_schedule";
+    const site = (lamps: readonly { id: string; values: Readonly<Record<string, string | number>> }[]) => {
+      const model = runCmds(original, [
+        { type: "delete_elements", ids: ["lp-1"], policy: "disconnect" },
+        { type: "save_part_types", types: [{ typeId: "pole", definition: { ...definition, instanceParams: [
+          { name: "lumens", label: "Lumens", kind: "number" }, { name: "watts", label: "Watts", kind: "number" },
+        ] } }] },
+        ...lamps.map(({ id, values }, i): Command => ({ type: "place_part", partId: id, typeId: "pole", levelId: "L1", position: pt(60 + i * 20, 30), offsetMm: 6096, mark: id, values })),
+      ]);
+      const { grid } = evaluateFormSchedule(model, { kind, template: builtinFormTemplate(kind) });
+      const columns = ["MARKS", "LUMENS", "WATTS", "QTY", "TOTAL W"].map((h) => grid.headings.indexOf(h));
+      return { result: evaluateExteriorSitePhotometrics(model), printed: grid.rows.map((row) => columns.map((c) => row[c])) };
+    };
+    const lamp = (id: string, lumens: number, watts: number) => ({ id, values: { lumens, watts, "electrical.photometric_profile": "site_area_pole_type3_led" } });
+    const bright = lamp("A", 14000, 100);
+    const dim = lamp("B", 7000, 50);
+
+    test.each([["bright first", [bright, dim]], ["dim first", [dim, bright]]])("get a row each when their lumens and watts differ, in the same order (%s)", (_, lamps) => {
+      const { result, printed } = site(lamps);
+      expect(printed).toEqual([["B", "7,000", "50 W", "1", "50 W"], ["A", "14,000", "100 W", "1", "100 W"]]);
+      expect(result.totalExteriorWatts).toBe(150);
+    });
+
+    test("get a row each from two pasted IES files with no name", () => {
+      const pasted = (id: "site_area_pole_type3_led" | "site_area_pole_type5_led") => builtinIesProfile(id)?.iesText.replace(/^\[(LUMCAT|TEST)\].*\r?\n/gm, "") ?? "";
+      const { result, printed } = site([
+        { id: "A", values: { "electrical.ies_file": pasted("site_area_pole_type3_led") } },
+        { id: "B", values: { "electrical.ies_file": pasted("site_area_pole_type5_led") } },
+      ]);
+      expect(result.luminaires.map((row) => row.profileId)).toEqual(["custom_ies", "custom_ies"]);
+      expect(printed).toEqual([["A", "14,000", "100 W", "1", "100 W"], ["B", "16,000", "115 W", "1", "115 W"]]);
+    });
+
+    test("same-rated anonymous distributions and different tilt settings stay distinct", () => {
+      const profile = (candela: string) => "IESNA:LM-63-2002\nTILT=NONE\n1 2000 1 3 1 1 2 0 0 0 1 1 50\n0 45 90\n0\n" + candela;
+      expect(parseIesFile(profile("400 250 0")).candela).toEqual([[400, 250, 0]]);
+      const light = (id: string, candela: string, tilt = 0) => ({ id, values: {
+        "electrical.ies_file": profile(candela), "electrical.tilt_deg": tilt,
+      } });
+      const { result } = site([light("A", "400 250 0"), light("B", "800 100 0"), light("C", "400 250 0"), light("D", "400 250 0", 20)]);
+      expect(result.luminaires.map(row => row.marks.join(",")).sort()).toEqual(["A,C", "B", "D"]);
+      expect(result.luminaires.find(row => row.marks.includes("D"))?.tiltDeg).toBe(20);
+      expect(result.totalExteriorWatts).toBe(200);
+    });
+
+    test("share one row when they match", () => {
+      const { result, printed } = site([bright, lamp("B", 14000, 100)]);
+      expect(printed).toEqual([["A, B", "14,000", "100 W", "2", "200 W"]]);
+      expect(result.totalExteriorWatts).toBe(200);
+    });
   });
 
   test("3D building shadow occlusion blocks direct light behind building footprint", () => {

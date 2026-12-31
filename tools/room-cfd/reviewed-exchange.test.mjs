@@ -236,6 +236,25 @@ test("recheck jet evidence and the live connector before starting the reviewed j
   }});
   assert.equal((await job.done).status,"stale");
   assert.throws(() => reviewedExchange({...active,jets:data.jets},{current}));
+  const dynamic = {...active,spec:{...active.spec,withLiveJets:true}};
+  assert.throws(() => reviewedExchange(dynamic,{current}),/Live jet mode/);
+  data.liveHVAC = {supplyNode:"Supply",returnNode:"Return"};
+  assert.throws(() => reviewedExchange(active,{current}),/Live jet mode/);
+  assert.throws(() => reviewedExchange(dynamic,{current}),/fixed-flow/);
+  const row = {turbulenceIntensity:0.1,lengthScaleM:0.02};
+  const operatingPoints = [
+    {...row,flowM3s:0.03,observations:[{distanceM:0.5,axialMps:0.02},{distanceM:1.5,axialMps:0.01}]},
+    {...row,flowM3s:0.06,observations:[{distanceM:0.5,axialMps:0.05},{distanceM:1.5,axialMps:0.03}]},
+  ];
+  data.jets[0].outlets = [{portId:"s",operatingPoints}];
+  const live = reviewedExchange(dynamic,{current,review:receipt => {
+    assert.equal(receipt.protocol.version,5);
+    assert.match(receipt.protocol.hvac,/convergence/);
+    assert.deepEqual(receipt.jets[0].outlets[0].operatingPoints,operatingPoints);
+    operatingPoints[1].observations[0].axialMps = 0.055;
+    return receipt.fingerprint;
+  }});
+  assert.equal((await live.done).status,"stale");
   neck.flow = 120;
-  assert.throws(() => reviewedExchange(active,{current}),/Match each diffuser/);
+  assert.throws(() => reviewedExchange(dynamic,{current}),/Match each diffuser/);
 });

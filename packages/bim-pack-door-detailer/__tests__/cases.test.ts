@@ -6,8 +6,8 @@
  * cases.json names, with a counterexample of TLC's length.
  *
  * Every opening's TLC receipt is required (STR-1's from the P8 round; MOR-1's, STA-1's and CLS-1's from the step 2 run:
- * TLC 2.19, Colab CPU, 4 Dec 2026; MAG-1's from the step 3 run, 6 Dec 2026), and its counterexamples and counts must be
- * the explorer's, state for state. An opening still waiting on its run (graph/PENDING-TLC.md) lists its receipt checks
+ * TLC 2.19, Colab CPU, 4 Dec 2026; MAG-1's and ELR-2's from the step 3 and step 4 runs, 6 Dec 2026), and its
+ * counterexamples and counts must be the explorer's, state for state. An opening still waiting on its run (graph/PENDING-TLC.md) lists its receipt checks
  * as todos.
  */
 import { existsSync } from "node:fs";
@@ -55,6 +55,15 @@ const EXPECTED: Readonly<Record<ModelId, readonly (readonly [string, string, str
     ["sensor-fail-secure", "invariant", "SensorLossRelease"],
     ["unequal-timers", "pass", null],
   ],
+  "ELR-2": [
+    ["design", "pass", null],
+    ["ept-open", "invariant", "RequestServedByBound"],
+    ["fire-bypass", "invariant", "FireRelatches"],
+    ["mechanically-dogged", "invariant", "FireRelatches"],
+    ["outside-wired-to-rex", "invariant", "NoUnauthorizedRetraction"],
+    ["retraction-exceeds-grant", "invariant", "RequestServedByBound"],
+    ["stroke-restart", "pass", null],
+  ],
 };
 
 /** Pass cases other than design, and the constants each may change from design.cfg (MAG-1 names its timers apart). */
@@ -62,7 +71,11 @@ const SUPPORTING: Readonly<Record<string, readonly string[]>> = {
   "unequal-timers": ["StrikeTime", "EntryWindow", "ExitUnlock"],
   "egress-with-ept-fault": ["AllowEPTBreak"],
   "MAG-1/unequal-timers": ["GrantTicks", "RexTicks", "PushTicks"],
+  // design.cfg's constants, checking NewStrokeStartsAtZero alone.
+  "ELR-2/stroke-restart": [],
 };
+/** The one fault that is a timer, not a switch. */
+const TIMER_FAULT: Readonly<Record<string, string>> = { "ELR-2/retraction-exceeds-grant": "StrikeTime" };
 const supporting = (id: ModelId, short: string) => SUPPORTING[`${id}/${short}`] ?? SUPPORTING[short];
 
 const OPENINGS = MODEL_IDS.map((id) => ({ id, model: OPENING_MODELS[id], dir: openingDir(id), cases: loadCases(openingDir(id)) }));
@@ -97,10 +110,12 @@ describe.each(OPENINGS)("$id cases, checked as TLC checks them", ({ id, model, d
     expect(x.violations.map((v) => [v.kind, v.property, v.trace.length])).toEqual([[c.expected.kind, c.expected.name, c.expected.witnessStates]]);
   });
 
-  it("each fault breaks only its own switch; each supporting pass case changes only what it names, and checks a subset of design's", () => {
+  it("each fault breaks only its own switch or timer; each supporting pass case changes only what it names, and checks a subset of design's", () => {
     const changed = (c: CaseRow) => Object.keys(design.constants).filter((k) => design.constants[k] !== c.cfg.constants[k]);
     for (const c of cases.filter((k) => k.expected.kind !== "pass")) {
-      expect([c.short, changed(c).length, model.switches.includes(changed(c)[0]!)]).toEqual([c.short, 1, true]);
+      const timer = TIMER_FAULT[`${id}/${c.short}`];
+      if (timer) expect([c.short, changed(c)]).toEqual([c.short, [timer]]);
+      else expect([c.short, changed(c).length, model.switches.includes(changed(c)[0]!)]).toEqual([c.short, 1, true]);
     }
     for (const c of cases.filter((k) => k.expected.kind === "pass" && k.short !== "design")) {
       expect([c.short, changed(c)]).toEqual([c.short, supporting(id, c.short)]);

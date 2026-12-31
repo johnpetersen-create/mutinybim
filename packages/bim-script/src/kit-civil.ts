@@ -50,6 +50,13 @@ import {
   type CivilSheetPileWallSpec,
 } from "./kit-sheet-pile";
 import {
+  gravitySewer,
+  gravitySewerBlock,
+  type CivilGravitySewerBlock,
+  type CivilGravitySewerBlockSpec,
+  type CivilGravitySewerSpec,
+} from "./kit-gravity-sewer";
+import {
   placeNarrativeBlock,
   placeStandardDetail,
   standardDetails,
@@ -72,6 +79,68 @@ import {
   type CivilBioretentionBasinCheckResult,
   type CivilBioretentionBasinSpec,
 } from "./kit-bioretention-basin";
+import {
+  aashtoPavementDesign,
+  aashtoPavementDesignBlock,
+  type CivilAashtoPavementBlockResult,
+  type CivilAashtoPavementResult,
+  type CivilAashtoPavementSpec,
+} from "./kit-pavement";
+import { liftStation } from "./kit-lift-station";
+import { roadwaySightDistanceKit } from "./kit-roadway-sight-distance";
+export type {
+  RoadwayDsdManeuver,
+  RoadwayHorizontalCurveResult,
+  RoadwayHorizontalCurveSpec,
+  RoadwaySightDistanceBlockResult,
+  RoadwaySightDistanceCheckResult,
+  RoadwaySightDistanceDetail,
+  RoadwaySightDistanceSpec,
+  RoadwaySightDistanceStatus,
+  RoadwayVerticalControllingCriterion,
+  RoadwayVerticalCurveKind,
+  RoadwayVerticalCurveRegime,
+  RoadwayVerticalCurveResult,
+  RoadwayVerticalCurveSpec,
+} from "./kit-roadway-sight-distance";
+import { slopeStabilityKit } from "./kit-slope-stability";
+import {
+  deepFoundationPile,
+  deepFoundationPileBlock,
+  type CivilDeepFoundationPileBlock,
+  type CivilDeepFoundationPileBlockSpec,
+  type CivilDeepFoundationPileSpec,
+} from "./kit-deep-foundation-pile";
+import {
+  weirOrificeSpillway,
+  weirOrificeSpillwayBlock,
+  type CivilWeirOrificeSpillwayBlock,
+  type CivilWeirOrificeSpillwayBlockSpec,
+  type CivilWeirOrificeSpillwaySpec,
+} from "./kit-weir-orifice-spillway";
+import {
+  soilConsolidation,
+  soilConsolidationBlock,
+  type CivilConsolidationRegime,
+  type CivilDrainageBoundary,
+  type CivilSoilConsolidationBlockResult,
+  type CivilSoilConsolidationBlockSpec,
+  type CivilSoilConsolidationResult,
+  type CivilSoilConsolidationSpec,
+  type CivilSoilConsolidationStatus,
+  type CivilStressDistributionMethod,
+} from "./kit-soil-consolidation";
+
+export type {
+  CivilConsolidationRegime,
+  CivilDrainageBoundary,
+  CivilSoilConsolidationBlockResult,
+  CivilSoilConsolidationBlockSpec,
+  CivilSoilConsolidationResult,
+  CivilSoilConsolidationSpec,
+  CivilSoilConsolidationStatus,
+  CivilStressDistributionMethod,
+};
 
 /**
  * `civil`: site engineering, grading authoring, earthwork, hydrology,
@@ -255,7 +324,13 @@ const LAND_XML_FILE_OPTIONS = knownOptionKeys<CivilExportLandXmlFileSpec>({
 });
 const STORM_DEPTH_OPTIONS = knownOptionKeys<NonNullable<CivilDesignStormSpec["depths"]>[number]>({ durationMin: true, depth: true });
 const DESIGN_STORM_OPTIONS = knownOptionKeys<CivilDesignStormSpec>({ durationMin: true, stepMin: true, returnPeriodYr: true, depths: true });
-const STORM_HYDRAULICS_OPTIONS = knownOptionKeys<CivilStormHydraulicsSpec>({ returnPeriodYr: true, useIdf: true, tailwaterElev: true, minFreeboard: true });
+const CULVERT_HYDRAULICS_OPTIONS = knownOptionKeys<CivilCulvertHydraulicsSpec>({
+  shape: true, barrels: true, diameter: true, span: true, rise: true, entranceType: true, flowCfs: true,
+  length: true, inletInvert: true, outletInvert: true, tailwaterDepth: true, roadwayCrestElev: true,
+  material: true, manningN: true, manningNSource: true, maxHwToD: true, minFreeboard: true, maxOutletVelocityFps: true,
+});
+const CULVERT_HYDRAULICS_BLOCK_OPTIONS = knownOptionKeys<CivilCulvertHydraulicsBlockOptions>({ id: true, title: true, mark: true, textSize: true });
+const STORM_HYDRAULICS_OPTIONS = knownOptionKeys<CivilStormHydraulicsSpec>({ returnPeriodYr: true, depths: true, useIdf: true, tailwaterElev: true, minFreeboard: true });
 const SWEPT_PATH_OPTIONS = knownOptionKeys<CivilSweptPathSpec>({
   vehicle: true, featureLineId: true, centerlineFt: true, clearanceBufferFt: true, terrain: true, stepFt: true,
 });
@@ -715,7 +790,13 @@ export interface CivilTimeOfConcentrationSpec {
 }
 
 export interface CivilStormHydraulicsSpec {
+  /** Default 10. Required with `depths`. */
   readonly returnPeriodYr?: number;
+  /**
+   * The site's own rainfall depths for `returnPeriodYr`, such as NOAA Atlas 14, in place of the built-in made-up table.
+   * A pipe whose time of concentration falls outside their durations is refused. A plain number is inches.
+   */
+  readonly depths?: CivilDesignStormSpec["depths"];
   readonly useIdf?: boolean;
   readonly tailwaterElev?: Measure | number;
   readonly minFreeboard?: Measure | number;
@@ -779,6 +860,54 @@ export interface CivilDetentionRoutingSpec {
   readonly dtMin?: number;
   readonly basin: Record<string, unknown>;
   readonly outlets: readonly Record<string, unknown>[];
+}
+
+export type CivilCulvertEntranceType =
+  | "concrete_square_edge_headwall"
+  | "concrete_groove_end_headwall"
+  | "concrete_groove_end_projecting"
+  | "cmp_headwall"
+  | "cmp_mitered_to_slope"
+  | "cmp_projecting"
+  | "box_wingwall_30_to_75"
+  | "box_wingwall_90_headwall"
+  | "box_wingwall_parallel";
+
+export interface CivilCulvertHydraulicsSpec {
+  readonly shape: "circular" | "box";
+  readonly barrels?: number;
+  /** Circular culvert diameter (plain number is inches). */
+  readonly diameter?: Measure | number;
+  /** Box culvert span / width (plain number is feet). */
+  readonly span?: Measure | number;
+  /** Box culvert rise / height (plain number is feet). */
+  readonly rise?: Measure | number;
+  readonly entranceType: CivilCulvertEntranceType;
+  readonly flowCfs: number;
+  /** Culvert barrel length (plain number is feet). */
+  readonly length: Measure | number;
+  /** Inlet invert elevation (plain number is feet). */
+  readonly inletInvert: Measure | number;
+  /** Outlet invert elevation (plain number is feet). */
+  readonly outletInvert: Measure | number;
+  /** Tailwater depth above outlet invert (plain number is feet; default 0). */
+  readonly tailwaterDepth?: Measure | number;
+  /** Roadway crest elevation for overtopping and freeboard checks (plain number is feet). */
+  readonly roadwayCrestElev: Measure | number;
+  readonly material?: "concrete" | "cmp" | "hdpe";
+  readonly manningN?: number;
+  readonly manningNSource?: string;
+  readonly maxHwToD?: number;
+  /** Minimum required roadway freeboard (plain number is feet; default 1.0 ft). */
+  readonly minFreeboard?: Measure | number;
+  readonly maxOutletVelocityFps?: number;
+}
+
+export interface CivilCulvertHydraulicsBlockOptions {
+  readonly id?: string;
+  readonly title?: string;
+  readonly mark?: string;
+  readonly textSize?: Measure;
 }
 
 export interface CivilInletChartBoxSpec {
@@ -1938,6 +2067,29 @@ function siteConstraintIn(rule: CivilSiteConstraint) {
   }
 }
 
+function culvertHydraulicsInputOf(spec: CivilCulvertHydraulicsSpec): Record<string, string | number> {
+  return {
+    shape: spec.shape,
+    ...(spec.barrels !== undefined ? { barrels: spec.barrels } : {}),
+    ...(spec.diameter !== undefined ? { diameter_in: lengthIn(spec.diameter, "Culvert diameter") } : {}),
+    ...(spec.span !== undefined ? { span_ft: lengthFt(spec.span, "Box culvert span") } : {}),
+    ...(spec.rise !== undefined ? { rise_ft: lengthFt(spec.rise, "Box culvert rise") } : {}),
+    entrance_type: spec.entranceType,
+    flow_cfs: spec.flowCfs,
+    length_ft: lengthFt(spec.length, "Culvert length"),
+    inlet_invert_ft: lengthFt(spec.inletInvert, "Inlet invert elevation"),
+    outlet_invert_ft: lengthFt(spec.outletInvert, "Outlet invert elevation"),
+    ...(spec.tailwaterDepth !== undefined ? { tailwater_depth_ft: lengthFt(spec.tailwaterDepth, "Tailwater depth") } : {}),
+    roadway_crest_elev_ft: lengthFt(spec.roadwayCrestElev, "Roadway crest elevation"),
+    ...(spec.material !== undefined ? { material: spec.material } : {}),
+    ...(spec.manningN !== undefined ? { manning_n: spec.manningN } : {}),
+    ...(spec.manningNSource !== undefined ? { manning_n_source: spec.manningNSource } : {}),
+    ...(spec.maxHwToD !== undefined ? { max_hw_to_d: spec.maxHwToD } : {}),
+    ...(spec.minFreeboard !== undefined ? { min_freeboard_ft: lengthFt(spec.minFreeboard, "Minimum roadway freeboard") } : {}),
+    ...(spec.maxOutletVelocityFps !== undefined ? { max_outlet_velocity_fps: spec.maxOutletVelocityFps } : {}),
+  };
+}
+
 export const civil = {
   /**
    * Site safety zones for a worker or equipment tracking system: every zone, space or slab marked with
@@ -2223,11 +2375,15 @@ export const civil = {
     return ctx.calc({ calc: "civil.time_of_concentration", inputs });
   },
 
-  /** Reads live 19-column Rational/IDF pipe capacity and 17-column FHWA HEC-22 HGL/EGL backwater results (`civil.storm_hydraulics`). */
+  /** Reads live 19-column Rational/IDF pipe capacity and 17-column FHWA HEC-22 HGL/EGL backwater results (`civil.storm_hydraulics`). `rainfall` says which rain it used. */
   stormHydraulics(ctx: ScriptContext, options: CivilStormHydraulicsSpec = {}): unknown {
     assertKnownOptions(options, STORM_HYDRAULICS_OPTIONS, "civil.stormHydraulics");
+    for (const d of options.depths ?? []) assertKnownOptions(d, STORM_DEPTH_OPTIONS, "civil.stormHydraulics rainfall depth");
     return ctx.read("civil.storm_hydraulics", {
       ...(options.returnPeriodYr !== undefined ? { returnPeriodYr: options.returnPeriodYr } : {}),
+      ...(options.depths !== undefined
+        ? { depths: options.depths.map((d) => ({ durationMin: d.durationMin, depthIn: lengthIn(d.depth, `${d.durationMin}-minute rainfall depth`) })) }
+        : {}),
       ...(options.useIdf !== undefined ? { useIdf: options.useIdf } : {}),
       ...(options.tailwaterElev !== undefined ? { tailwaterElevFt: lengthFt(options.tailwaterElev, "Tailwater elevation") } : {}),
       ...(options.minFreeboard !== undefined ? { minFreeboardFt: lengthFt(options.minFreeboard, "Minimum freeboard") } : {}),
@@ -2315,6 +2471,38 @@ export const civil = {
         basin: spec.basin,
         outlets: spec.outlets,
       },
+    });
+  },
+
+  /** Runs FHWA HDS-5 circular or box culvert inlet/outlet control headwater, HW/D, roadway overtopping/freeboard, and outlet velocity calculation (`civil.culvert_hydraulics`). */
+  culvertHydraulics(ctx: ScriptContext, spec: CivilCulvertHydraulicsSpec): RunResult {
+    assertKnownOptions(spec, CULVERT_HYDRAULICS_OPTIONS, "civil.culvertHydraulics");
+    return ctx.calc({
+      calc: "civil.culvert_hydraulics",
+      inputs: culvertHydraulicsInputOf(spec),
+    });
+  },
+
+  /** Places a live FHWA HDS-5 culvert hydraulics calculation block (`civil.culvert_hydraulics`) on `sheet` at top-left paper position `at`. Returns the block's id. */
+  placeCulvertHydraulics(
+    ctx: ScriptContext,
+    sheet: string,
+    at: { readonly x: Measure; readonly y: Measure },
+    spec: CivilCulvertHydraulicsSpec,
+    options: CivilCulvertHydraulicsBlockOptions = {},
+  ): string {
+    assertKnownOptions(options, CULVERT_HYDRAULICS_BLOCK_OPTIONS, "civil.placeCulvertHydraulics options");
+    assertKnownOptions(spec, CULVERT_HYDRAULICS_OPTIONS, "civil.placeCulvertHydraulics");
+    const inputs = culvertHydraulicsInputOf(spec);
+    return documents.placeCalcBlock(ctx, sheet, "civil.culvert_hydraulics", at, {
+      title: options.title ?? (options.mark ? `CULVERT HYDRAULICS - ${options.mark}` : "CULVERT HYDRAULICS (FHWA HDS-5)"),
+      caption: options.mark ? `Culvert hydraulics (${options.mark})` : "Culvert hydraulics (FHWA HDS-5)",
+      options: {
+        ...inputs,
+        ...(options.mark !== undefined ? { mark: options.mark } : {}),
+      },
+      ...(options.id !== undefined ? { id: options.id } : {}),
+      ...(options.textSize !== undefined ? { textSize: options.textSize } : {}),
     });
   },
 
@@ -3798,5 +3986,83 @@ export const civil = {
    */
   bioretentionBasinBlock(spec: CivilBioretentionBasinBlockSpec): CivilBioretentionBasinBlockResult {
     return bioretentionBasinBlock(spec);
+  },
+
+  /**
+   * Computes AASHTO 1993 flexible (HMA) or rigid (JPCP) pavement thickness design
+   * (`civil.aashto_pavement_design`): cumulative design 18-kip ESALs (direct or compound
+   * traffic growth), reliability normal deviate ZR, required structural number SN_req with
+   * layered SN / base-subbase protection / Table 3.1 minimum thickness checks (flexible),
+   * or required PCC slab thickness D_req with ESAL capacity, JPCP joint spacing, and dowel
+   * bar guidance (rigid). Read-only.
+   */
+  aashtoPavementDesign(ctx: ScriptContext, spec: CivilAashtoPavementSpec): CivilAashtoPavementResult {
+    return aashtoPavementDesign(ctx, spec);
+  },
+
+  /**
+   * Builds a live `civil.aashto_pavement_design` calculation sheet block spec (`{ template, options }`)
+   * ready for `documents.placeCalcBlock(ctx, sheet, block.template, at, { options: block.options })`.
+   */
+  aashtoPavementDesignBlock(spec: CivilAashtoPavementSpec): CivilAashtoPavementBlockResult {
+    return aashtoPavementDesignBlock(spec);
+  },
+  ...liftStation,
+  ...roadwaySightDistanceKit,
+  ...slopeStabilityKit,
+  /**
+   * FHWA GEC-10 (Drilled Shafts) / FHWA GEC-12 (Driven Piles) & AASHTO LRFD
+   * §10.7–10.8 axial compression, uplift, negative skin friction (downdrag),
+   * and pile group capacity across 1–10 soil or rock strata. Edits nothing.
+   * Needs `civil.deep_foundation_pile` in `reads.calc`.
+   */
+  deepFoundationPile(ctx: ScriptContext, spec: CivilDeepFoundationPileSpec): RunResult {
+    return deepFoundationPile(ctx, spec);
+  },
+
+  /**
+   * Live FHWA GEC-10/12 deep foundation axial capacity calculation sheet block
+   * (`civil.deep_foundation_pile`) ready to hand to `documents.placeCalcBlock`.
+   */
+  deepFoundationPileBlock(spec: CivilDeepFoundationPileBlockSpec): CivilDeepFoundationPileBlock {
+    return deepFoundationPileBlock(spec);
+  },
+
+  /**
+   * USBR Design of Small Dams / FHWA HDS-4 / HEC-22 hydraulic weir, orifice,
+   * and multi-stage outlet spillway rating curve and freeboard check. Edits
+   * nothing. Needs `civil.weir_orifice_spillway` in `reads.calc`.
+   */
+  weirOrificeSpillway(ctx: ScriptContext, spec: CivilWeirOrificeSpillwaySpec): RunResult {
+    return weirOrificeSpillway(ctx, spec);
+  },
+
+  /**
+   * Live USBR / FHWA HDS-4 hydraulic weir, orifice, and outlet spillway rating
+   * curve calculation sheet block (`civil.weir_orifice_spillway`) ready for
+   * `documents.placeCalcBlock`.
+   */
+  weirOrificeSpillwayBlock(spec: CivilWeirOrificeSpillwayBlockSpec): CivilWeirOrificeSpillwayBlock {
+    return weirOrificeSpillwayBlock(spec);
+  },
+
+  /** Evaluates Terzaghi 1D primary consolidation settlement (NC / OC elastic / OC yielding), Boussinesq or 2:1 stress distribution, Skempton-Bjerrum mu correction, exact time-rate (Tv, U, t50, t90), secondary compression creep, and preload/surcharge status per USACE EM 1110-1-1904 & FHWA GEC-5 via `civil.soil_consolidation`. Read-only. */
+  soilConsolidation(ctx: ScriptContext, spec: CivilSoilConsolidationSpec): CivilSoilConsolidationResult {
+    return soilConsolidation(ctx, spec);
+  },
+
+  /** Evaluates `civil.soil_consolidation` and places a live calculation sheet block on `spec.sheet` at `spec.at`, returning the block id, encoded options, and computed consolidation result. */
+  soilConsolidationBlock(ctx: ScriptContext, spec: CivilSoilConsolidationBlockSpec): CivilSoilConsolidationBlockResult {
+    return soilConsolidationBlock(ctx, spec);
+  },
+
+  /** Runs Ten States Standards Ch. 30 & ASCE MOP 60 / WEF FD-5 sanitary gravity sewer sizing, Harmon peaking, exact circular partial-flow Manning hydraulics, self-cleansing velocity, boundary tractive force, minimum slope, cover, and drop manhole check (`civil.gravity_sewer`). Read-only. */
+  gravitySewer(ctx: ScriptContext, spec: CivilGravitySewerSpec): RunResult {
+    return gravitySewer(ctx, spec);
+  },
+
+  /** Builds a live Ten States / ASCE MOP 60 sanitary gravity sewer sizing calculation sheet block payload (`{ template: "civil.gravity_sewer", options }`) for `documents.placeCalcBlock`. */
+  gravitySewerBlock(spec: CivilGravitySewerBlockSpec): CivilGravitySewerBlock {
+    return gravitySewerBlock(spec);
   },
 };

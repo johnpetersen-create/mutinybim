@@ -1019,6 +1019,10 @@ describe("analytical-boundaries (permitzip/mutinybim#304)", () => {
         expect(open).toBeCloseTo(6 * 4 * (7.3152 + 1 / 2), 5);
         expect(room(office, { ...ceiling, outline: box(0, 5400) }).volumeM3).toBe(open);
         expect(room(office, { ...ceiling, holes: [[at(100, 100), at(400, 100), at(400, 400), at(100, 400)]] }).volumeM3).toBe(open);
+        for (const role of ["cloud", "soffit"] as const) {
+          expect(room(office, { ...ceiling, role }).volumeM3).toBe(open);
+          expect(room(office, { ...ceiling, form: role }).volumeM3).toBe(open);
+        }
         expect(room(office, { ...ceiling, form: "open_to_structure" }).volumeM3).toBe(open);
       });
     });

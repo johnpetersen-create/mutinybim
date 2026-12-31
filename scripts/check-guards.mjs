@@ -41,6 +41,7 @@ const guards = [
   "packages/bim-pack-door-detailer/__tests__/clean-room.test.ts",
   "packages/bim-pack-electrical/__tests__/e12-trade-terms-drop.test.ts",
   "packages/bim-pack-electrical/__tests__/e13-trade-terms-drop.test.ts",
+  "packages/bim-pack-fabric/__tests__/sail-toy.test.ts",
   "packages/bim-pack-mechanical/__tests__/c6m-kernel-has-no-mechanical.test.ts",
   "packages/bim-pack-openings/__tests__/clean-room.test.ts",
   "packages/bim-pack-plumbing/__tests__/c6p-kernel-has-no-plumbing.test.ts",

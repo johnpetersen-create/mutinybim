@@ -106,6 +106,19 @@ describe("a rule asked for by name that can't run", () => {
     expect(output.report?.find((r) => r.label === "report")?.value).toMatchObject({ not_run: [{ rule: "no-host", reason: `${WHY} (in what this script read)` }] });
   });
 
+  it("keeps a named rule's reason when the script changes an earlier report", async () => {
+    const script = defineScript({
+      kind: "report", reads: { all: true }, parameters: {},
+      run(ctx) {
+        const first = checks.clashReport(ctx, NAMED);
+        Object.assign(first.not_run![0]!, { reason: "Edited by script" });
+        ctx.report("second", checks.clashReport(ctx, NAMED));
+      },
+    });
+    const output = await runScript(script, { slice: sliceModel(bare().head, script.manifest.reads), values: {}, scriptHash: "sha256:repeat" });
+    expect(output.report?.find((r) => r.label === "second")?.value).toMatchObject({ not_run: NOT_RUN });
+  });
+
   it("says when the types asked for leave the rule out, and lists no other rule they leave out", () => {
     const { head } = bare();
     const leftOut = [{ rule: "no-host", title: expect.stringContaining("made for a ceiling"), reason: "The types asked for (hard) leave it out" }];

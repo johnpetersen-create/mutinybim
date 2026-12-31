@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { takesStage } from "../construction/commands";
+import { takesInstallStatus } from "../construction/commands";
 import {
   INSTALL_BY_MAX_LENGTH,
   INSTALL_NOTE_MAX_LENGTH,
@@ -540,7 +540,7 @@ export function planInstallStatusFromChecklist(
     if (!el) {
       modelBlocker = "element is not in the model";
       problems.push({ kind: "missing_element", elementId, message: `${label}: ${modelBlocker}` });
-    } else if (!takesStage(el)) {
+    } else if (!takesInstallStatus(el)) {
       modelBlocker = "element isn't built, so it has no installed status";
       problems.push({ kind: "unsupported_element", elementId, message: `${label}: ${modelBlocker}` });
     } else {

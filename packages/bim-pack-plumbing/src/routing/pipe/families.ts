@@ -402,6 +402,35 @@ export const PIPE_FITTING_FAMILIES: readonly FittingFamily[] = [
       sizesIn: { min: 1.25, max: 2 }, direction: { vh: true, hv: false, hh: false } }),
     extra: [{ key: "seal_mm", label: "Trap seal depth", kind: "number", unit: "mm", default: 63.5, min: 50.8, max: 101.6 }],
     description: "Joins the tailpiece directly to the drain arm. Generic dimensions. Verify the actual fitting, joints and seal before fabrication." }),
+  // ------------------------------------------------------------ crosses for the services that had a tee and no double (appended: ids and order above are frozen)
+  family({
+    id: "pipe.gas.cross",
+    name: "Cross, threaded",
+    trade: "Cross (threaded malleable iron, straight or reducing)",
+    types: ["tee", "wye"],
+    loss: "pipe_k",
+    info: gas("tee", { branch: { angleDeg: 90, sweep: false }, lOverD: { branch: 60, main: 20 }, doubleOf: "pipe.gas.tee" }),
+    description: "Two branches leaving opposite sides of a threaded steel gas line at one point. Each opening loses pressure like a tee's.",
+  }),
+  family({
+    id: "pipe.cross",
+    name: "Cross",
+    trade: "Generic pipe cross (straight or reducing)",
+    types: ["tee", "wye"],
+    loss: "pipe_k",
+    info: {
+      // Fuel gas uses its own threaded family. A manual choice of the
+      // generic tee must not open gas service to water-only materials.
+      services: ["water"],
+      materials: ["copper", "pex", "cpvc", "pp_r", "pvc", "cast_iron", "steel", "black_steel", "galvanized"],
+      joints: ALL_JOINTS,
+      form: "tee",
+      branch: { angleDeg: 90, sweep: false },
+      lOverD: { branch: 60, main: 20 },
+      doubleOf: "pipe.tee",
+    },
+    description: "Two branches leaving opposite sides of a pressure line at one point, where the line's tee is the generic one (fire protection, buried water). Generic proportions; check the product before ordering.",
+  }),
 ];
 
 // ------------------------------------------------------------------ slot defaults
@@ -498,6 +527,14 @@ function inchesOf(size: Extract<RunSize, { shape: "pipe" }>): number {
   return Math.round((size.nominalMm / 25.4) * 1000) / 1000;
 }
 
+/**
+ * Systems with no pipe family of their own that a generic cross may join.
+ * Crosses are ordinary products on sprinkler and buried water mains. Other
+ * systems (refrigerant, steam, vacuum, pumped waste, relief vents) keep
+ * refusing a second branch at one point until someone confirms a fitting.
+ */
+const GENERIC_CROSS_SYSTEMS: ReadonlySet<string> = new Set(["fire_protection_wet", "fire_protection_dry", "civil.water", "civil.fire_water"]);
+
 const SERVICE_WORD: Readonly<Record<PipeServiceOf, string>> = { water: "water", drainage: "drainage", vent: "vent", gas: "fuel gas" };
 
 /** Why a pipe family can't be this fitting (material, size, service, a 45° wye on a square branch), or null. Round 11's kernel rule, word for word. */
@@ -507,6 +544,7 @@ export function pipeFamilyFit(family: FittingFamily, f: FittingFitContext): stri
   if (f.systemKind) {
     const service = serviceOf(f.systemKind);
     if (service && !info.services.includes(service)) return `${family.name} is a ${info.services.map((s) => SERVICE_WORD[s]).join(" / ")} fitting; this system carries ${SERVICE_WORD[service]}`;
+    if (!service && family.id === "pipe.cross" && !GENERIC_CROSS_SYSTEMS.has(f.systemKind)) return `No cross is set up for this system's service; move one branch along the run`;
     if (info.ventOnly && service === "drainage") return `A ${family.name.toLowerCase()} has no sweep, so it can't take drainage; use a sanitary tee or a combination wye & 1/8 bend`;
   }
   if (info.joinsMaterials && f.fittingType === "transition") {

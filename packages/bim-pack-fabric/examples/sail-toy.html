@@ -1,0 +1,2244 @@
+<!DOCTYPE html>
+<html lang="en" data-mutiny-scheme="system">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>MutinyBIM · Tensile Cable-Net Sail Toy (Metres &amp; kN)</title>
+<!-- ui:theme --><style>:root{--mutiny-surface:#FBFBFB;--mutiny-canvas:#F2F3F4;--mutiny-panel:#F2F3F4;--mutiny-text:#182126;--mutiny-muted:#626C73;--mutiny-subtle:#E9ECEE;--mutiny-field:#FFFFFF;--mutiny-border:#DDE1E4;--mutiny-control-border:#7D858B;--mutiny-accent:#D7E620;--mutiny-accent-foreground:#182126;--mutiny-accent-subtle:#F2F6D4;--mutiny-selection:#5C6B00;--mutiny-warning:#B7790E;--mutiny-danger:#B8402C;--mutiny-danger-foreground:#FFFFFF;--mutiny-focus-ring:#182126;--mutiny-paper:#FFFFFF;--mutiny-paper-text:#182126;--mutiny-paper-muted:#626C73;--mutiny-viewer-background:#F2F3F4;--mutiny-viewer-plan-background:#FFFFFF;--mutiny-viewer-selection:#D7E620;--mutiny-viewer-selection-outline:#5C6B00;--mutiny-viewer-hover:#2F5FBF;--mutiny-viewer-provisional:#E3A33A;--mutiny-viewer-edges:#182126;--mutiny-viewer-grid:#DDE1E4;--mutiny-viewer-axis-x:#C8402F;--mutiny-viewer-axis-y:#3E8A3A;--mutiny-viewer-axis-z:#2F5FBF;--mutiny-viewer-status-inspected:#2F5FBF;--mutiny-viewer-status-installed:#3E8A3A;--mutiny-viewer-status-late:#B8402C;--mutiny-viewer-status-not-started:#9AA3AA;--mutiny-viewer-status-unreadable:#B7790E;--mutiny-font-heading:'Roboto Slab', 'Zilla Slab', Rockwell, 'Courier New', Georgia, serif;--mutiny-font-body:ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;--mutiny-font-mono:ui-monospace, SFMono-Regular, Menlo, monospace;--mutiny-heading-weight:800;--mutiny-radius:0.375rem;color-scheme:light;}
+:root[data-mutiny-scheme="dark"]{--mutiny-surface:#161815;--mutiny-canvas:#1C1E1B;--mutiny-panel:#22251F;--mutiny-text:#FBF6EA;--mutiny-muted:#B5B1A4;--mutiny-subtle:#2E3129;--mutiny-field:#22251F;--mutiny-border:#40443A;--mutiny-control-border:#7E7C73;--mutiny-accent:#D7E620;--mutiny-accent-foreground:#1C1E1B;--mutiny-accent-subtle:#353B1B;--mutiny-selection:#819500;--mutiny-warning:#E3A33A;--mutiny-danger:#E8705A;--mutiny-danger-foreground:#1C1E1B;--mutiny-focus-ring:#D7E620;--mutiny-paper:#F3E9D2;--mutiny-paper-text:#1C1E1B;--mutiny-paper-muted:#625F54;--mutiny-viewer-background:#1C1E1B;--mutiny-viewer-plan-background:#22251F;--mutiny-viewer-selection:#D7E620;--mutiny-viewer-selection-outline:#D7E620;--mutiny-viewer-hover:#7AA5F5;--mutiny-viewer-provisional:#E3A33A;--mutiny-viewer-edges:#E8E2D2;--mutiny-viewer-grid:#40443A;--mutiny-viewer-axis-x:#E8705A;--mutiny-viewer-axis-y:#7BC46F;--mutiny-viewer-axis-z:#7AA5F5;--mutiny-viewer-status-inspected:#7AA5F5;--mutiny-viewer-status-installed:#7BC46F;--mutiny-viewer-status-late:#E8705A;--mutiny-viewer-status-not-started:#6E7468;--mutiny-viewer-status-unreadable:#E3A33A;--mutiny-font-heading:'Roboto Slab', 'Zilla Slab', Rockwell, 'Courier New', Georgia, serif;--mutiny-font-body:ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;--mutiny-font-mono:ui-monospace, SFMono-Regular, Menlo, monospace;--mutiny-heading-weight:800;--mutiny-radius:0.375rem;color-scheme:dark;}
+@media (prefers-color-scheme: dark){:root[data-mutiny-scheme="system"]{--mutiny-surface:#161815;--mutiny-canvas:#1C1E1B;--mutiny-panel:#22251F;--mutiny-text:#FBF6EA;--mutiny-muted:#B5B1A4;--mutiny-subtle:#2E3129;--mutiny-field:#22251F;--mutiny-border:#40443A;--mutiny-control-border:#7E7C73;--mutiny-accent:#D7E620;--mutiny-accent-foreground:#1C1E1B;--mutiny-accent-subtle:#353B1B;--mutiny-selection:#819500;--mutiny-warning:#E3A33A;--mutiny-danger:#E8705A;--mutiny-danger-foreground:#1C1E1B;--mutiny-focus-ring:#D7E620;--mutiny-paper:#F3E9D2;--mutiny-paper-text:#1C1E1B;--mutiny-paper-muted:#625F54;--mutiny-viewer-background:#1C1E1B;--mutiny-viewer-plan-background:#22251F;--mutiny-viewer-selection:#D7E620;--mutiny-viewer-selection-outline:#D7E620;--mutiny-viewer-hover:#7AA5F5;--mutiny-viewer-provisional:#E3A33A;--mutiny-viewer-edges:#E8E2D2;--mutiny-viewer-grid:#40443A;--mutiny-viewer-axis-x:#E8705A;--mutiny-viewer-axis-y:#7BC46F;--mutiny-viewer-axis-z:#7AA5F5;--mutiny-viewer-status-inspected:#7AA5F5;--mutiny-viewer-status-installed:#7BC46F;--mutiny-viewer-status-late:#E8705A;--mutiny-viewer-status-not-started:#6E7468;--mutiny-viewer-status-unreadable:#E3A33A;--mutiny-font-heading:'Roboto Slab', 'Zilla Slab', Rockwell, 'Courier New', Georgia, serif;--mutiny-font-body:ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;--mutiny-font-mono:ui-monospace, SFMono-Regular, Menlo, monospace;--mutiny-heading-weight:800;--mutiny-radius:0.375rem;color-scheme:dark;}}</style><!-- /ui -->
+<style>
+  :root {
+    --bg: var(--mutiny-canvas);
+    --panel: var(--mutiny-surface);
+    --border: var(--mutiny-control-border);
+    --text: var(--mutiny-text);
+    --muted: var(--mutiny-muted);
+    --accent: var(--mutiny-selection);
+    --hot: var(--mutiny-warning);
+    --flat: var(--mutiny-danger);
+    --ok: var(--mutiny-selection);
+    --mono: var(--mutiny-font-mono);
+    --sans: var(--mutiny-font-body);
+    --panel-solid: var(--mutiny-panel);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    height: 100%;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
+
+  .app {
+    display: grid;
+    grid-template-columns: 1fr 360px;
+    height: 100vh;
+    height: 100dvh;
+    width: 100vw;
+  }
+
+  .stage {
+    position: relative;
+    overflow: hidden;
+    user-select: none;
+    -webkit-user-select: none;
+    background:
+      radial-gradient(ellipse 80% 60% at 48% 36%, rgba(36, 74, 128, 0.24), transparent 70%),
+      radial-gradient(ellipse 50% 45% at 75% 80%, rgba(124, 58, 237, 0.12), transparent 70%),
+      var(--bg);
+  }
+
+  canvas#view {
+    display: block;
+    width: 100%;
+    height: 100%;
+    cursor: grab;
+    touch-action: none;
+  }
+  canvas#view.dragging { cursor: grabbing; }
+  canvas#view.hover-anchor { cursor: ns-resize; }
+  canvas#view.hover-anchor.xy-mode { cursor: move; }
+
+  .hud-top {
+    position: absolute;
+    top: 14px;
+    left: 16px;
+    right: 16px;
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 10px;
+    flex-wrap: wrap;
+    pointer-events: none;
+  }
+
+  .brand {
+    pointer-events: auto;
+    background: var(--panel);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 9px 13px;
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.35);
+  }
+  .brand h1 {
+    font-size: 14px;
+    font-weight: 650;
+    letter-spacing: 0.02em;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .brand h1 .dot {
+    width: 8px; height: 8px; border-radius: 50%;
+    background: var(--accent);
+    box-shadow: 0 0 10px var(--accent);
+  }
+  .brand .sub {
+    font-size: 11px;
+    color: var(--muted);
+    margin-top: 2px;
+  }
+
+  .hud-right {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    pointer-events: none;
+  }
+
+  .drag-toggle {
+    pointer-events: auto;
+    display: inline-flex;
+    background: var(--panel);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 3px;
+    gap: 2px;
+    box-shadow: 0 10px 24px rgba(0, 0, 0, 0.3);
+  }
+  .drag-toggle button {
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    font-family: var(--mono);
+    font-size: 11.5px;
+    font-weight: 600;
+    padding: 6px 11px;
+    border-radius: 999px;
+    cursor: pointer;
+    transition: background 120ms, color 120ms;
+  }
+  .drag-toggle button.active {
+    background: rgba(56, 189, 248, 0.24);
+    color: var(--text);
+  }
+
+  .status-pill {
+    pointer-events: auto;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 8px 13px;
+    border-radius: 999px;
+    font-family: var(--mono);
+    font-size: 12px;
+    font-weight: 650;
+    letter-spacing: 0.03em;
+    border: 1px solid var(--border);
+    background: var(--panel);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    transition: all 180ms ease;
+    box-shadow: 0 10px 26px rgba(0, 0, 0, 0.32);
+  }
+  .status-pill .led {
+    width: 9px; height: 9px; border-radius: 50%;
+    background: var(--ok);
+    box-shadow: 0 0 12px var(--ok);
+  }
+  .status-pill.is-flat {
+    border-color: rgba(251, 113, 133, 0.78);
+    background: var(--flat);
+    color: var(--mutiny-danger-foreground);
+    box-shadow: 0 0 28px rgba(251, 113, 133, 0.34);
+  }
+  .status-pill.is-flat .led {
+    background: var(--flat);
+    box-shadow: 0 0 14px var(--flat);
+  }
+  .status-pill.is-error {
+    border-color: rgba(245, 158, 11, 0.75);
+    background: var(--panel);
+    color: var(--text);
+  }
+  .status-pill.is-error .led {
+    background: var(--hot);
+    box-shadow: 0 0 14px var(--hot);
+  }
+
+  .hud-bottom {
+    position: absolute;
+    left: 16px;
+    right: 16px;
+    bottom: 12px;
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    gap: 10px;
+    pointer-events: none;
+  }
+
+  .hint, .scope-note {
+    background: var(--panel);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 7px 11px;
+    font-size: 11px;
+    color: var(--muted);
+    line-height: 1.42;
+  }
+  .hint kbd {
+    font-family: var(--mono);
+    font-size: 10px;
+    padding: 1px 4px;
+    border-radius: 4px;
+    background: rgba(148, 178, 218, 0.14);
+    border: 1px solid var(--border);
+    color: var(--text);
+  }
+  .scope-note { max-width: 370px; text-align: right; }
+
+  .sidebar {
+    background: var(--panel-solid);
+    border-left: 1px solid var(--border);
+    padding: 14px 15px 22px;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    display: flex;
+    flex-direction: column;
+    gap: 13px;
+  }
+
+  .section-title {
+    font-size: 10.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.11em;
+    color: var(--muted);
+    margin-bottom: 7px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+
+  .card {
+    background: rgba(255, 255, 255, 0.025);
+    border: 1px solid var(--border);
+    border-radius: 11px;
+    padding: 10px 12px;
+  }
+
+  .preset-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 6px;
+  }
+  button.btn {
+    appearance: none;
+    background: rgba(148, 178, 218, 0.08);
+    border: 1px solid var(--border);
+    color: var(--text);
+    font-family: var(--sans);
+    font-size: 12px;
+    font-weight: 550;
+    padding: 8px 9px;
+    min-height: 36px;
+    border-radius: 8px;
+    cursor: pointer;
+    transition: background 120ms, border-color 120ms;
+  }
+  button.btn:hover {
+    background: rgba(56, 189, 248, 0.16);
+    border-color: rgba(56, 189, 248, 0.45);
+  }
+  button.btn.warn:hover {
+    background: rgba(251, 113, 133, 0.18);
+    border-color: rgba(251, 113, 133, 0.55);
+  }
+
+  .seg {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 4px;
+    background: rgba(0, 0, 0, 0.3);
+    padding: 3px;
+    border-radius: 9px;
+    border: 1px solid var(--border);
+  }
+  .seg button {
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    font-size: 11.5px;
+    font-weight: 600;
+    padding: 7px 8px;
+    min-height: 34px;
+    border-radius: 6px;
+    cursor: pointer;
+  }
+  .seg button.active {
+    background: rgba(56, 189, 248, 0.22);
+    color: var(--text);
+  }
+
+  .slider-row {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    margin-bottom: 10px;
+  }
+  .slider-row:last-child { margin-bottom: 0; }
+  .slider-head {
+    display: flex;
+    justify-content: space-between;
+    font-size: 12px;
+  }
+  .slider-head .val {
+    font-family: var(--mono);
+    color: var(--accent);
+    font-size: 11.5px;
+  }
+  input[type="range"] {
+    width: 100%;
+    accent-color: var(--accent);
+    cursor: pointer;
+    height: 22px;
+  }
+
+  .anchor-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .anchor-card {
+    background: rgba(255, 255, 255, 0.025);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 9px 10px;
+    transition: border-color 120ms, background 120ms;
+  }
+  .anchor-card.selected {
+    border-color: var(--accent);
+    background: rgba(56, 189, 248, 0.08);
+  }
+  .anchor-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    margin-bottom: 4px;
+  }
+  .anchor-name {
+    font-family: var(--mono);
+    font-weight: 700;
+    font-size: 12.5px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .anchor-swatch {
+    width: 8px; height: 8px; border-radius: 50%; display: inline-block;
+  }
+  .anchor-mag {
+    font-family: var(--mono);
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--text);
+  }
+  .anchor-vec {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--muted);
+    display: flex;
+    justify-content: space-between;
+    margin-bottom: 5px;
+  }
+  .bar-track {
+    height: 4px;
+    border-radius: 99px;
+    background: rgba(148, 178, 218, 0.14);
+    overflow: hidden;
+    margin-bottom: 6px;
+  }
+  .bar-fill {
+    height: 100%;
+    border-radius: 99px;
+    background: linear-gradient(90deg, var(--accent), var(--hot));
+  }
+  .z-control {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .z-control input[type="range"] { flex: 1; }
+  .z-control span { min-width: 56px; text-align: right; color: var(--text); }
+
+  .diag-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 7px;
+  }
+  .metric {
+    background: rgba(0, 0, 0, 0.22);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 7px 9px;
+  }
+  .metric .k {
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--muted);
+  }
+  .metric .v {
+    font-family: var(--mono);
+    font-size: 12px;
+    font-weight: 650;
+    margin-top: 2px;
+    color: var(--text);
+  }
+  .metric .v.flat-val { color: var(--flat); }
+  .metric .v.ok-val { color: var(--ok); }
+
+  .toggle-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 12px;
+    color: var(--muted);
+    margin-top: 7px;
+    min-height: 28px;
+  }
+  .toggle-row input { accent-color: var(--accent); width: 18px; height: 18px; cursor: pointer; }
+
+  @media (pointer: coarse) {
+    button.btn { min-height: 42px; font-size: 13px; }
+    .seg button { min-height: 40px; font-size: 12.5px; }
+    .drag-toggle button { padding: 8px 13px; font-size: 12px; }
+  }
+
+  @media (max-width: 860px) {
+    .app { grid-template-columns: 1fr; grid-template-rows: 54dvh 46dvh; }
+    .sidebar { border-left: none; border-top: 1px solid var(--border); }
+    .scope-note { display: none; }
+    .brand .sub { display: none; }
+  }
+  button:focus-visible, input:focus-visible { outline: 2px solid var(--mutiny-focus-ring); outline-offset: 2px; }
+  button.active { box-shadow: inset 0 0 0 2px var(--mutiny-selection); }
+  @media (prefers-color-scheme: light) {
+    .seg, .bar-track { background: var(--mutiny-subtle); }
+    .seg button.active, #dragAxisToggle button.active { background: var(--mutiny-accent-subtle); }
+    .card, button.btn { background: var(--mutiny-field); }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="stage">
+    <canvas id="view"></canvas>
+
+    <div class="hud-top">
+      <div class="brand">
+        <h1><span class="dot"></span>MutinyBIM · Cable-Net Sail</h1>
+        <div class="sub">Metres &amp; kN · Force Density Method (`sail-math.js`)</div>
+      </div>
+
+      <div class="hud-right">
+        <div class="drag-toggle" id="dragAxisToggle" role="group" aria-label="Anchor drag axis">
+          <!-- ui:z --><button data-slot="button" data-variant="outline" data-size="sm" class="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-(--mutiny-radius) border font-medium whitespace-nowrap transition-colors outline-none select-none focus-visible:ring-2 focus-visible:ring-(--mutiny-focus-ring) focus-visible:ring-offset-1 disabled:pointer-events-none disabled:opacity-50 [&amp;_svg]:pointer-events-none [&amp;_svg]:shrink-0 border-(--mutiny-control-border) bg-(--mutiny-panel) text-(--mutiny-text) hover:bg-(--mutiny-subtle) h-7 px-2.5 text-[0.8rem] [&amp;_svg:not([class*=&#x27;size-&#x27;])]:size-3.5 active" type="button" data-axis="z" aria-pressed="true">Drag Z</button><!-- /ui -->
+          <!-- ui:xy --><button data-slot="button" data-variant="outline" data-size="sm" class="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-(--mutiny-radius) border font-medium whitespace-nowrap transition-colors outline-none select-none focus-visible:ring-2 focus-visible:ring-(--mutiny-focus-ring) focus-visible:ring-offset-1 disabled:pointer-events-none disabled:opacity-50 [&amp;_svg]:pointer-events-none [&amp;_svg]:shrink-0 border-(--mutiny-control-border) bg-(--mutiny-panel) text-(--mutiny-text) hover:bg-(--mutiny-subtle) h-7 px-2.5 text-[0.8rem] [&amp;_svg:not([class*=&#x27;size-&#x27;])]:size-3.5" type="button" data-axis="xy" aria-pressed="false">Drag XY</button><!-- /ui -->
+        </div>
+        <div id="statusPill" class="status-pill">
+          <span class="led"></span>
+          <span id="statusText">3D CURVED · 1.000 m</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="hud-bottom">
+      <div class="hint">
+        Drag anchor <strong>A1–A4</strong> (toggle <strong>Drag Z / XY</strong> or hold <kbd>Shift</kbd>) · Drag canvas to orbit · Pinch or scroll to zoom
+      </div>
+      <div class="scope-note">
+        Cable net by force density only — <strong>not a fabric membrane</strong>; says nothing about wind, stretch, or cutting patterns. Pull arrows show net force <em>on</em> anchors.
+      </div>
+    </div>
+  </div>
+
+  <aside class="sidebar">
+    <div>
+      <div class="section-title">
+        <span>Topology</span>
+        <span id="meshStats" style="font-family:var(--mono);font-weight:500;">49 nodes · 84 cables</span>
+      </div>
+      <div class="seg" id="modeSeg">
+        <!-- ui:grid --><button data-slot="button" data-variant="outline" data-size="sm" class="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-(--mutiny-radius) border font-medium whitespace-nowrap transition-colors outline-none select-none focus-visible:ring-2 focus-visible:ring-(--mutiny-focus-ring) focus-visible:ring-offset-1 disabled:pointer-events-none disabled:opacity-50 [&amp;_svg]:pointer-events-none [&amp;_svg]:shrink-0 border-(--mutiny-control-border) bg-(--mutiny-panel) text-(--mutiny-text) hover:bg-(--mutiny-subtle) h-7 px-2.5 text-[0.8rem] [&amp;_svg:not([class*=&#x27;size-&#x27;])]:size-3.5 active" type="button" data-mode="grid" aria-pressed="true">6×6 Hypar Net</button><!-- /ui -->
+        <!-- ui:spokes --><button data-slot="button" data-variant="outline" data-size="sm" class="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-(--mutiny-radius) border font-medium whitespace-nowrap transition-colors outline-none select-none focus-visible:ring-2 focus-visible:ring-(--mutiny-focus-ring) focus-visible:ring-offset-1 disabled:pointer-events-none disabled:opacity-50 [&amp;_svg]:pointer-events-none [&amp;_svg]:shrink-0 border-(--mutiny-control-border) bg-(--mutiny-panel) text-(--mutiny-text) hover:bg-(--mutiny-subtle) h-7 px-2.5 text-[0.8rem] [&amp;_svg:not([class*=&#x27;size-&#x27;])]:size-3.5" type="button" data-mode="spokes" aria-pressed="false">4-Spoke Surrogate</button><!-- /ui -->
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="section-title"><span>Presets (metres)</span></div>
+      <div class="preset-grid">
+        <!-- ui:saddle --><button data-slot="button" data-variant="outline" data-size="sm" class="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-(--mutiny-radius) border font-medium whitespace-nowrap transition-colors outline-none select-none focus-visible:ring-2 focus-visible:ring-(--mutiny-focus-ring) focus-visible:ring-offset-1 disabled:pointer-events-none disabled:opacity-50 [&amp;_svg]:pointer-events-none [&amp;_svg]:shrink-0 border-(--mutiny-control-border) bg-(--mutiny-panel) text-(--mutiny-text) hover:bg-(--mutiny-subtle) h-7 px-2.5 text-[0.8rem] [&amp;_svg:not([class*=&#x27;size-&#x27;])]:size-3.5 btn" type="button" data-preset="saddle">Saddle (±1 m)</button><!-- /ui -->
+        <!-- ui:high --><button data-slot="button" data-variant="outline" data-size="sm" class="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-(--mutiny-radius) border font-medium whitespace-nowrap transition-colors outline-none select-none focus-visible:ring-2 focus-visible:ring-(--mutiny-focus-ring) focus-visible:ring-offset-1 disabled:pointer-events-none disabled:opacity-50 [&amp;_svg]:pointer-events-none [&amp;_svg]:shrink-0 border-(--mutiny-control-border) bg-(--mutiny-panel) text-(--mutiny-text) hover:bg-(--mutiny-subtle) h-7 px-2.5 text-[0.8rem] [&amp;_svg:not([class*=&#x27;size-&#x27;])]:size-3.5 btn" type="button" data-preset="high">Deep Hypar (±2 m)</button><!-- /ui -->
+        <!-- ui:flat_level --><button data-slot="button" data-variant="outline" data-size="sm" class="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-(--mutiny-radius) border font-medium whitespace-nowrap transition-colors outline-none select-none focus-visible:ring-2 focus-visible:ring-(--mutiny-focus-ring) focus-visible:ring-offset-1 disabled:pointer-events-none disabled:opacity-50 [&amp;_svg]:pointer-events-none [&amp;_svg]:shrink-0 border-(--mutiny-control-border) bg-(--mutiny-panel) text-(--mutiny-text) hover:bg-(--mutiny-subtle) h-7 px-2.5 text-[0.8rem] [&amp;_svg:not([class*=&#x27;size-&#x27;])]:size-3.5 btn warn" type="button" data-preset="flat_level">Flatten (Level)</button><!-- /ui -->
+        <!-- ui:flat_tilted --><button data-slot="button" data-variant="outline" data-size="sm" class="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-(--mutiny-radius) border font-medium whitespace-nowrap transition-colors outline-none select-none focus-visible:ring-2 focus-visible:ring-(--mutiny-focus-ring) focus-visible:ring-offset-1 disabled:pointer-events-none disabled:opacity-50 [&amp;_svg]:pointer-events-none [&amp;_svg]:shrink-0 border-(--mutiny-control-border) bg-(--mutiny-panel) text-(--mutiny-text) hover:bg-(--mutiny-subtle) h-7 px-2.5 text-[0.8rem] [&amp;_svg:not([class*=&#x27;size-&#x27;])]:size-3.5 btn warn" type="button" data-preset="flat_tilted">Flatten (Tilted)</button><!-- /ui -->
+        <!-- ui:uneven --><button data-slot="button" data-variant="outline" data-size="sm" class="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-(--mutiny-radius) border font-medium whitespace-nowrap transition-colors outline-none select-none focus-visible:ring-2 focus-visible:ring-(--mutiny-focus-ring) focus-visible:ring-offset-1 disabled:pointer-events-none disabled:opacity-50 [&amp;_svg]:pointer-events-none [&amp;_svg]:shrink-0 border-(--mutiny-control-border) bg-(--mutiny-panel) text-(--mutiny-text) hover:bg-(--mutiny-subtle) h-7 px-2.5 text-[0.8rem] [&amp;_svg:not([class*=&#x27;size-&#x27;])]:size-3.5 btn" type="button" data-preset="uneven">Uneven q (A4 ×3)</button><!-- /ui -->
+        <!-- ui:raised --><button data-slot="button" data-variant="outline" data-size="sm" class="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-(--mutiny-radius) border font-medium whitespace-nowrap transition-colors outline-none select-none focus-visible:ring-2 focus-visible:ring-(--mutiny-focus-ring) focus-visible:ring-offset-1 disabled:pointer-events-none disabled:opacity-50 [&amp;_svg]:pointer-events-none [&amp;_svg]:shrink-0 border-(--mutiny-control-border) bg-(--mutiny-panel) text-(--mutiny-text) hover:bg-(--mutiny-subtle) h-7 px-2.5 text-[0.8rem] [&amp;_svg:not([class*=&#x27;size-&#x27;])]:size-3.5 btn" type="button" data-preset="raised">Raised +7 m</button><!-- /ui -->
+      </div>
+      <label class="toggle-row">
+        <span>Snap corner to plane (±0.035 m)</span>
+        <!-- ui:snapPlane --><input data-slot="input" type="checkbox" class="w-full min-w-0 rounded-(--mutiny-radius) border border-(--mutiny-control-border) bg-(--mutiny-field) px-2.5 text-sm text-(--mutiny-text) outline-none transition-colors placeholder:text-(--mutiny-muted) focus-visible:ring-2 focus-visible:ring-(--mutiny-focus-ring) focus-visible:ring-offset-1 disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-(--mutiny-danger) h-9" id="snapPlane" checked=""/><!-- /ui -->
+      </label>
+    </div>
+
+    <div class="card">
+      <div class="section-title"><span>Force Density &amp; Load</span></div>
+      <div class="slider-row">
+        <div class="slider-head">
+          <span>Interior q<sub>int</sub></span>
+          <span class="val" id="qIntVal">2.0 kN/m</span>
+        </div>
+        <!-- ui:qInt --><input data-slot="input" type="range" class="w-full min-w-0 rounded-(--mutiny-radius) border border-(--mutiny-control-border) bg-(--mutiny-field) px-2.5 text-sm text-(--mutiny-text) outline-none transition-colors placeholder:text-(--mutiny-muted) focus-visible:ring-2 focus-visible:ring-(--mutiny-focus-ring) focus-visible:ring-offset-1 disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-(--mutiny-danger) h-9" id="qInt" aria-label="Interior force density in kN/m" min="0.5" max="8" step="0.1" value="2"/><!-- /ui -->
+      </div>
+      <div class="slider-row" id="qEdgeRow">
+        <div class="slider-head">
+          <span>Edge cable q<sub>edge</sub></span>
+          <span class="val" id="qEdgeVal">6.0 kN/m</span>
+        </div>
+        <!-- ui:qEdge --><input data-slot="input" type="range" class="w-full min-w-0 rounded-(--mutiny-radius) border border-(--mutiny-control-border) bg-(--mutiny-field) px-2.5 text-sm text-(--mutiny-text) outline-none transition-colors placeholder:text-(--mutiny-muted) focus-visible:ring-2 focus-visible:ring-(--mutiny-focus-ring) focus-visible:ring-offset-1 disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-(--mutiny-danger) h-9" id="qEdge" aria-label="Edge force density in kN/m" min="1" max="16" step="0.2" value="6"/><!-- /ui -->
+      </div>
+      <div class="slider-row">
+        <div class="slider-head">
+          <span>Center load P<sub>z</sub></span>
+          <span class="val" id="loadZVal">0.0 kN</span>
+        </div>
+        <!-- ui:loadZ --><input data-slot="input" type="range" class="w-full min-w-0 rounded-(--mutiny-radius) border border-(--mutiny-control-border) bg-(--mutiny-field) px-2.5 text-sm text-(--mutiny-text) outline-none transition-colors placeholder:text-(--mutiny-muted) focus-visible:ring-2 focus-visible:ring-(--mutiny-focus-ring) focus-visible:ring-offset-1 disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-(--mutiny-danger) h-9" id="loadZ" aria-label="Center load in kN" min="-8" max="8" step="0.2" value="0"/><!-- /ui -->
+      </div>
+    </div>
+
+    <div>
+      <div class="section-title">
+        <span>Corner Pulls (Net → Anchor)</span>
+        <span style="font-family:var(--mono);font-size:10px;">kN</span>
+      </div>
+      <div class="anchor-list" id="anchorList"></div>
+    </div>
+
+    <div class="card">
+      <div class="section-title"><span>Equilibrium &amp; Planarity</span></div>
+      <div class="diag-grid">
+        <div class="metric">
+          <div class="k">Out-of-plane</div>
+          <div class="v" id="diagOop">1.000 m</div>
+        </div>
+        <div class="metric">
+          <div class="k">Max Residual</div>
+          <div class="v ok-val" id="diagRes">0.0e+0 kN</div>
+        </div>
+        <div class="metric">
+          <div class="k">Max Branch T</div>
+          <div class="v" id="diagMaxT">6.00 kN</div>
+        </div>
+        <div class="metric">
+          <div class="k">Σ Pull − Σ Load</div>
+          <div class="v ok-val" id="diagGlob">0.0e+0 kN</div>
+        </div>
+      </div>
+    </div>
+  </aside>
+</div>
+
+<!-- Pure sail maths in metres & kN, kept separate for direct reuse -->
+<script id="sail-math">
+/**
+ * MutinyBIM Tensile Fabric — standalone cable-net sail maths (metres & kN).
+ *
+ * Pure geometry and Force Density Method (Schek 1974) equilibrium solver with
+ * zero DOM, canvas, or network dependencies. Designed for direct reuse by
+ * other pages as well as `sail-toy.html`.
+ *
+ * Scope: pin-jointed cable nets in tension (q_e = T_e / L_e > 0).
+ * Not a fabric membrane solver; says nothing about wind, stretch, or cutting patterns.
+ */
+(function (root, factory) {
+  const api = factory();
+  if (typeof module === "object" && module.exports) {
+    module.exports = api;
+  }
+  if (root && typeof root === "object") {
+    root.MutinyFabricSail = api;
+  }
+})(typeof globalThis !== "undefined" ? globalThis : this, function () {
+  "use strict";
+
+  const DEFAULT_BALANCE_TOL_KN = 1e-9;
+  const COINCIDENT_ANCHOR_TOL_M = 1e-9;
+  const ZERO_LENGTH_BRANCH_TOL_M = 1e-9;
+  const CHOLESKY_REL_PIVOT_TOL = 1e-14;
+
+  function cleanZero(v) {
+    return v === 0 ? 0 : v;
+  }
+
+  function cleanVec3(x, y, z) {
+    return [cleanZero(x), cleanZero(y), cleanZero(z)];
+  }
+
+  function isVec3Tuple(v) {
+    return (
+      Array.isArray(v) &&
+      v.length === 3 &&
+      typeof v[0] === "number" &&
+      typeof v[1] === "number" &&
+      typeof v[2] === "number"
+    );
+  }
+
+  /** The value under an id itself, never one every object has: "constructor" can name a node. */
+  function own(from, id) {
+    return from && Object.hasOwn(from, id) ? from[id] : undefined;
+  }
+
+  /**
+   * Why a record of nodes can't be trusted to list all of its entries, or null.
+   * Hidden, inherited and symbol entries would be passed over without a word, and
+   * a getter could answer differently each time. None of them is run or read. An
+   * ordinary object is fine, also one from another realm or with no prototype.
+   * `{ "__proto__": [x, y, z] }` in source code sets a prototype and lists no id.
+   */
+  function recordProblem(ids) {
+    const base = Object.getPrototypeOf(ids);
+    if (Array.isArray(base)) return "was written with an entry named __proto__, which sets a prototype and lists no node";
+    if (base !== null && !(typeof base === "object" && Object.getPrototypeOf(base) === null && Object.hasOwn(base, "isPrototypeOf") && Object.keys(base).length === 0)) return "must be a plain object, not a class instance or one that inherits entries";
+    for (const id of Reflect.ownKeys(ids)) {
+      if (typeof id !== "string") return "has an entry under a symbol, not a node ID";
+      const entry = Object.getOwnPropertyDescriptor(ids, id);
+      if (!entry || !entry.enumerable || !("value" in entry)) return `has an entry "${id}" that is hidden or computed, not a plain value`;
+    }
+    return null;
+  }
+
+  function isFiniteVec3(v) {
+    return Number.isFinite(v[0]) && Number.isFinite(v[1]) && Number.isFinite(v[2]);
+  }
+
+  function fail(code, reason) {
+    return { ok: false, code, reason };
+  }
+
+  /**
+   * Dense Cholesky factorization A = L * L^T for an SPD n x n matrix,
+   * solving A * X = B for all three coordinate columns (x, y, z).
+   */
+  function solveSpdCholesky3(n, matrix, bx, by, bz) {
+    const L = new Float64Array(n * n);
+
+    for (let i = 0; i < n; i++) {
+      const origDiag = matrix[i * n + i];
+      const rowI = i * n;
+      for (let j = 0; j <= i; j++) {
+        let sum = matrix[rowI + j];
+        const rowJ = j * n;
+        for (let k = 0; k < j; k++) {
+          sum -= L[rowI + k] * L[rowJ + k];
+        }
+        if (i === j) {
+          if (!Number.isFinite(sum) || sum <= CHOLESKY_REL_PIVOT_TOL * Math.max(1, origDiag)) {
+            return { ok: false, pivotIndex: i };
+          }
+          L[rowI + i] = Math.sqrt(sum);
+        } else {
+          L[rowI + j] = sum / L[rowJ + j];
+        }
+      }
+    }
+
+    function solveOne(b) {
+      const y = new Float64Array(n);
+      for (let i = 0; i < n; i++) {
+        let sum = b[i];
+        const rowI = i * n;
+        for (let k = 0; k < i; k++) {
+          sum -= L[rowI + k] * y[k];
+        }
+        y[i] = sum / L[rowI + i];
+      }
+      const x = new Float64Array(n);
+      for (let i = n - 1; i >= 0; i--) {
+        let sum = y[i];
+        for (let k = i + 1; k < n; k++) {
+          sum -= L[k * n + i] * x[k];
+        }
+        x[i] = sum / L[i * n + i];
+      }
+      return x;
+    }
+
+    return { ok: true, x: solveOne(bx), y: solveOne(by), z: solveOne(bz) };
+  }
+
+  /** Symmetric 3x3 Jacobi eigensolver. */
+  function symmetricEigen3x3(s00, s01, s02, s11, s12, s22) {
+    const a = [
+      [s00, s01, s02],
+      [s01, s11, s12],
+      [s02, s12, s22],
+    ];
+    const v = [
+      [1, 0, 0],
+      [0, 1, 0],
+      [0, 0, 1],
+    ];
+    const trace = Math.abs(s00) + Math.abs(s11) + Math.abs(s22);
+    const eps = 1e-15 * Math.max(1, trace);
+
+    for (let iter = 0; iter < 50; iter++) {
+      let p = 0;
+      let q = 1;
+      let maxOff = Math.abs(a[0][1]);
+      if (Math.abs(a[0][2]) > maxOff) {
+        p = 0;
+        q = 2;
+        maxOff = Math.abs(a[0][2]);
+      }
+      if (Math.abs(a[1][2]) > maxOff) {
+        p = 1;
+        q = 2;
+        maxOff = Math.abs(a[1][2]);
+      }
+      if (maxOff <= eps) break;
+
+      const app = a[p][p];
+      const aqq = a[q][q];
+      const apq = a[p][q];
+      const tau = (aqq - app) / (2 * apq);
+      const t = tau >= 0 ? 1 / (tau + Math.hypot(1, tau)) : -1 / (-tau + Math.hypot(1, tau));
+      const c = 1 / Math.hypot(1, t);
+      const s = t * c;
+
+      a[p][p] = app - t * apq;
+      a[q][q] = aqq + t * apq;
+      a[p][q] = 0;
+      a[q][p] = 0;
+
+      for (let r = 0; r < 3; r++) {
+        if (r === p || r === q) continue;
+        const arp = a[r][p];
+        const arq = a[r][q];
+        a[r][p] = c * arp - s * arq;
+        a[p][r] = a[r][p];
+        a[r][q] = s * arp + c * arq;
+        a[q][r] = a[r][q];
+      }
+      for (let r = 0; r < 3; r++) {
+        const vrp = v[r][p];
+        const vrq = v[r][q];
+        v[r][p] = c * vrp - s * vrq;
+        v[r][q] = s * vrp + c * vrq;
+      }
+    }
+
+    return {
+      values: [a[0][0], a[1][1], a[2][2]],
+      vectors: [
+        [v[0][0], v[1][0], v[2][0]],
+        [v[0][1], v[1][1], v[2][1]],
+        [v[0][2], v[1][2], v[2][2]],
+      ],
+    };
+  }
+
+  /** The power of two just below the largest coordinate, or 1 when all are zero. */
+  function unitOf(points) {
+    const largest = points.reduce((most, p) => Math.max(most, Math.abs(p[0]), Math.abs(p[1]), Math.abs(p[2])), 0);
+    return largest === 0 ? 1 : 2 ** Math.min(1023, Math.floor(Math.log2(largest)));
+  }
+
+  /**
+   * Translation- and rotation-invariant planarity test in metres using the
+   * centroid-centered 3x3 scatter matrix best-fit plane.
+   */
+  function checkPlanarity(points_m, tolerance_m) {
+    if (tolerance_m !== undefined && (!Number.isFinite(tolerance_m) || tolerance_m < 0)) throw new RangeError("The planarity tolerance must be a finite number, zero or more.");
+    const m = points_m.length;
+    if (m === 0) {
+      return { planar: true, outOfPlaneMax_m: 0, span_m: 0, normal: null };
+    }
+    if (!points_m.every(isFiniteVec3)) throw new RangeError("Planarity needs finite points.");
+
+    // Work in units near 1, twice: once to add the points up, and once for their
+    // distances from the middle. Squares of very large or very small lengths
+    // would otherwise leave the range of a number. Powers of two change no digit.
+    // Measured from the first point, so points that are all the same are exactly so.
+    const far = unitOf(points_m);
+    const first = points_m[0];
+    const fromFirst = points_m.map((p) => [p[0] / far - first[0] / far, p[1] / far - first[1] / far, p[2] / far - first[2] / far]);
+    const c = [0, 1, 2].map((k) => fromFirst.reduce((sum, p) => sum + p[k], 0) / m);
+    const fromMiddle = fromFirst.map((p) => [p[0] - c[0], p[1] - c[1], p[2] - c[2]]);
+    const near = unitOf(fromMiddle);
+    const d = fromMiddle.map((p) => [p[0] / near, p[1] / near, p[2] / near]);
+
+    let s00 = 0;
+    let s01 = 0;
+    let s02 = 0;
+    let s11 = 0;
+    let s12 = 0;
+    let s22 = 0;
+    let reach = 0;
+    for (const [dx, dy, dz] of d) {
+      reach = Math.max(reach, Math.hypot(dx, dy, dz));
+      s00 += dx * dx;
+      s01 += dx * dy;
+      s02 += dx * dz;
+      s11 += dy * dy;
+      s12 += dy * dz;
+      s22 += dz * dz;
+    }
+    const inMetres = (size) => {
+      const metres = size * near * far;
+      // Rounding leaves about 1e-16 on points in one plane, and that may vanish.
+      if (!Number.isFinite(metres) || (metres === 0 && size > 1e-12)) throw new RangeError("These points are too far apart, or too close together, to measure.");
+      return metres;
+    };
+    const span_m = inMetres(reach);
+
+    if (reach === 0) {
+      return { planar: true, outOfPlaneMax_m: 0, span_m, normal: null };
+    }
+
+    const { values, vectors } = symmetricEigen3x3(s00, s01, s02, s11, s12, s22);
+    let minIdx = 0;
+    if (values[1] < values[minIdx]) minIdx = 1;
+    if (values[2] < values[minIdx]) minIdx = 2;
+
+    const rawN = vectors[minIdx];
+    const nLen = Math.hypot(rawN[0], rawN[1], rawN[2]);
+    if (nLen <= 1e-15) {
+      return { planar: true, outOfPlaneMax_m: 0, span_m, normal: null };
+    }
+    const normal = cleanVec3(rawN[0] / nLen, rawN[1] / nLen, rawN[2] / nLen);
+
+    // Any 3 or fewer points always lie in a single plane.
+    if (m <= 3) {
+      return { planar: true, outOfPlaneMax_m: 0, span_m, normal };
+    }
+
+    let off = 0;
+    for (const [dx, dy, dz] of d) {
+      off = Math.max(off, Math.abs(dx * normal[0] + dy * normal[1] + dz * normal[2]));
+    }
+    const outOfPlaneMax_m = inMetres(off);
+
+    const tol = tolerance_m ?? Math.max(1e-9, 1e-6 * span_m);
+    return {
+      planar: outOfPlaneMax_m <= tol,
+      outOfPlaneMax_m,
+      span_m,
+      normal,
+    };
+  }
+
+  /**
+   * Independent nodal equilibrium checker in kN.
+   * Evaluates r_i = p_i + sum_{e incident to i} q_e * (x_other - x_i) at every free node.
+   */
+  function checkEquilibrium(input, freePositions_m, tolerance_kN) {
+    const tol = tolerance_kN !== undefined ? tolerance_kN : DEFAULT_BALANCE_TOL_KN;
+    if (!Number.isFinite(tol) || tol < 0) throw new RangeError("The equilibrium tolerance must be a finite number, zero or more.");
+    for (const [name, record] of [["anchors_m", input.anchors_m], ["loads_kN", input.loads_kN], ["The free positions", freePositions_m]]) {
+      const problem = record === undefined ? null : recordProblem(record);
+      if (problem) throw new RangeError(`${name} ${problem}.`);
+    }
+    const anchorSet = new Set(Object.keys(input.anchors_m));
+    const freeSet = new Set();
+    for (let i = 0; i < input.branches.length; i++) {
+      const b = input.branches[i];
+      if (!anchorSet.has(b.from)) freeSet.add(b.from);
+      if (!anchorSet.has(b.to)) freeSet.add(b.to);
+    }
+    for (const id of Object.keys(freePositions_m)) {
+      if (!freeSet.has(id)) throw new RangeError(`There is a candidate position for "${id}", which isn't a free node of this net.`);
+    }
+
+    for (const id of Object.keys(input.loads_kN ?? {})) {
+      if (!freeSet.has(id)) throw new RangeError(`There is a load on "${id}", which isn't a free node of this net.`);
+    }
+    const freeIds = [...freeSet].sort();
+    function posOf(id) {
+      const a = own(input.anchors_m, id);
+      if (a) return a;
+      const f = own(freePositions_m, id);
+      if (!f) throw new Error(`Missing position for free node "${id}" in equilibrium check.`);
+      return f;
+    }
+
+    const residuals = new Map();
+    const sumLoads = [0, 0, 0];
+    for (let i = 0; i < freeIds.length; i++) {
+      const id = freeIds[i];
+      const load = own(input.loads_kN, id);
+      if (load) {
+        residuals.set(id, [load[0], load[1], load[2]]);
+        sumLoads[0] += load[0];
+        sumLoads[1] += load[1];
+        sumLoads[2] += load[2];
+      } else {
+        residuals.set(id, [0, 0, 0]);
+      }
+    }
+
+    const sumAnchorPull = [0, 0, 0];
+    for (let i = 0; i < input.branches.length; i++) {
+      const b = input.branches[i];
+      const pu = posOf(b.from);
+      const pv = posOf(b.to);
+      const q = b.q_kN_per_m;
+      const fx = q * (pv[0] - pu[0]);
+      const fy = q * (pv[1] - pu[1]);
+      const fz = q * (pv[2] - pu[2]);
+
+      if (anchorSet.has(b.from)) {
+        sumAnchorPull[0] += fx;
+        sumAnchorPull[1] += fy;
+        sumAnchorPull[2] += fz;
+      } else {
+        const r = residuals.get(b.from);
+        r[0] += fx;
+        r[1] += fy;
+        r[2] += fz;
+      }
+
+      if (anchorSet.has(b.to)) {
+        sumAnchorPull[0] -= fx;
+        sumAnchorPull[1] -= fy;
+        sumAnchorPull[2] -= fz;
+      } else {
+        const r = residuals.get(b.to);
+        r[0] -= fx;
+        r[1] -= fy;
+        r[2] -= fz;
+      }
+    }
+
+    const perNode = new Map();
+    const perNodeMagnitude = new Map();
+    let maxResidual_kN = 0;
+    let maxResidualNode = null;
+    const unbalanced = [];
+
+    for (let i = 0; i < freeIds.length; i++) {
+      const id = freeIds[i];
+      const r = residuals.get(id);
+      const vec = cleanVec3(r[0], r[1], r[2]);
+      const size = Math.hypot(vec[0], vec[1], vec[2]);
+      const mag = Number.isNaN(size) ? Infinity : size;
+      perNode.set(id, vec);
+      perNodeMagnitude.set(id, mag);
+      if (maxResidualNode === null || mag > maxResidual_kN) {
+        maxResidual_kN = mag;
+        maxResidualNode = id;
+      }
+      if (!Number.isFinite(mag) || mag > tol) {
+        unbalanced.push({ id, mag });
+      }
+    }
+
+    unbalanced.sort((a, b) => b.mag - a.mag || a.id.localeCompare(b.id));
+
+    const globalBalance_kN = cleanVec3(
+      sumAnchorPull[0] - sumLoads[0],
+      sumAnchorPull[1] - sumLoads[1],
+      sumAnchorPull[2] - sumLoads[2],
+    );
+    return {
+      balanced: unbalanced.length === 0 && isFiniteVec3(globalBalance_kN),
+      tolerance_kN: tol,
+      perNode_kN: Object.fromEntries(perNode),
+      perNodeMagnitude_kN: Object.fromEntries(perNodeMagnitude),
+      maxResidual_kN,
+      maxResidualNode,
+      unbalancedNodes: unbalanced.map((u) => u.id),
+      globalBalance_kN,
+    };
+  }
+
+  /**
+   * Solves a pin-jointed cable net in metres and kN via the linear Force Density Method.
+   */
+  function solveCableNet(input, options) {
+    const opts = options || {};
+    if (!input || typeof input !== "object") {
+      return fail("invalid_input", "Cable net input must be an object.");
+    }
+    if (!input.anchors_m || typeof input.anchors_m !== "object" || Array.isArray(input.anchors_m)) {
+      return fail("invalid_input", "anchors_m must be an object mapping anchor IDs to [x, y, z] metres.");
+    }
+    const anchorsProblem = recordProblem(input.anchors_m);
+    if (anchorsProblem) return fail("invalid_input", `anchors_m ${anchorsProblem}.`);
+    if (!Array.isArray(input.branches) || input.branches.length === 0) {
+      return fail("invalid_input", "branches must be a non-empty array of cable branches.");
+    }
+
+    const balanceTolerance_kN =
+      opts.balanceTolerance_kN !== undefined ? opts.balanceTolerance_kN : DEFAULT_BALANCE_TOL_KN;
+    if (!Number.isFinite(balanceTolerance_kN) || balanceTolerance_kN <= 0) {
+      return fail("invalid_input", "balanceTolerance_kN must be a finite positive number.");
+    }
+    if (
+      opts.planarityTolerance_m !== undefined &&
+      (!Number.isFinite(opts.planarityTolerance_m) || opts.planarityTolerance_m < 0)
+    ) {
+      return fail("invalid_input", "planarityTolerance_m must be a finite non-negative number.");
+    }
+
+    const anchorIds = Object.keys(input.anchors_m).sort();
+    if (anchorIds.length === 0) {
+      return fail("missing_anchors", "At least one anchor is required in anchors_m.");
+    }
+
+    const anchorsClean = new Map();
+    for (let i = 0; i < anchorIds.length; i++) {
+      const id = anchorIds[i];
+      if (id.trim().length === 0) {
+        return fail("invalid_input", "Anchor IDs must be non-blank strings.");
+      }
+      const coords = input.anchors_m[id];
+      if (!isVec3Tuple(coords)) {
+        return fail("invalid_input", `Anchor "${id}" must have a 3-number coordinate tuple [x, y, z].`);
+      }
+      if (!isFiniteVec3(coords)) {
+        return fail("non_finite", `Anchor "${id}" has a non-finite coordinate: [${coords.join(", ")}].`);
+      }
+      anchorsClean.set(id, cleanVec3(coords[0], coords[1], coords[2]));
+    }
+
+    for (let i = 0; i < anchorIds.length; i++) {
+      const idA = anchorIds[i];
+      const pA = anchorsClean.get(idA);
+      for (let j = i + 1; j < anchorIds.length; j++) {
+        const idB = anchorIds[j];
+        const pB = anchorsClean.get(idB);
+        const dist = Math.hypot(pA[0] - pB[0], pA[1] - pB[1], pA[2] - pB[2]);
+        if (dist <= COINCIDENT_ANCHOR_TOL_M) {
+          return fail(
+            "coincident_anchors",
+            `Anchors "${idA}" and "${idB}" occupy the same position ([${pA.join(", ")}] m, distance ${dist.toExponential(2)} m).`,
+          );
+        }
+      }
+    }
+
+    const anchorSet = new Set(anchorIds);
+    const usedAnchors = new Set();
+    const freeSet = new Set();
+    const adjacency = new Map();
+
+    function addAdj(u, v) {
+      let setU = adjacency.get(u);
+      if (!setU) {
+        setU = new Set();
+        adjacency.set(u, setU);
+      }
+      setU.add(v);
+    }
+
+    for (let idx = 0; idx < input.branches.length; idx++) {
+      const b = input.branches[idx];
+      if (!b || typeof b !== "object") {
+        return fail("invalid_input", `Branch ${idx} must be an object.`);
+      }
+      if (typeof b.from !== "string" || b.from.trim().length === 0) {
+        return fail("invalid_input", `Branch ${idx} has an invalid "from" node ID.`);
+      }
+      if (typeof b.to !== "string" || b.to.trim().length === 0) {
+        return fail("invalid_input", `Branch ${idx} has an invalid "to" node ID.`);
+      }
+      if (b.from === b.to) {
+        return fail(
+          "self_loop_branch",
+          `Branch ${idx} connects node "${b.from}" to itself (zero-length self-loop).`,
+        );
+      }
+      if (typeof b.q_kN_per_m !== "number" || !Number.isFinite(b.q_kN_per_m)) {
+        return fail(
+          "non_finite",
+          `Branch ${idx} ("${b.from}" -> "${b.to}") has non-finite force density: ${String(b.q_kN_per_m)}.`,
+        );
+      }
+      if (b.q_kN_per_m <= 0) {
+        return fail(
+          "non_positive_q",
+          `Branch ${idx} ("${b.from}" -> "${b.to}") has force density ${b.q_kN_per_m} kN/m; strictly positive force density (> 0) is required for tension.`,
+        );
+      }
+
+      if (anchorSet.has(b.from)) usedAnchors.add(b.from);
+      else freeSet.add(b.from);
+
+      if (anchorSet.has(b.to)) usedAnchors.add(b.to);
+      else freeSet.add(b.to);
+
+      addAdj(b.from, b.to);
+      addAdj(b.to, b.from);
+    }
+
+    const freeIds = [...freeSet].sort();
+    const unusedAnchors = anchorIds.filter((id) => !usedAnchors.has(id));
+
+    const loadsClean = new Map();
+    if (input.loads_kN !== undefined) {
+      if (!input.loads_kN || typeof input.loads_kN !== "object" || Array.isArray(input.loads_kN)) {
+        return fail("invalid_input", "loads_kN must be an object mapping free node IDs to [fx, fy, fz] kN.");
+      }
+      const loadsProblem = recordProblem(input.loads_kN);
+      if (loadsProblem) return fail("invalid_input", `loads_kN ${loadsProblem}.`);
+      for (const [nodeId, load] of Object.entries(input.loads_kN)) {
+        if (anchorSet.has(nodeId)) {
+          return fail(
+            "load_on_invalid_node",
+            `Load specified on anchor "${nodeId}"; external loads may only be applied to free nodes.`,
+          );
+        }
+        if (!freeSet.has(nodeId)) {
+          return fail(
+            "load_on_invalid_node",
+            `Load specified on node "${nodeId}", which does not appear in any branch.`,
+          );
+        }
+        if (!isVec3Tuple(load)) {
+          return fail("invalid_input", `Load on node "${nodeId}" must be a 3-number tuple [fx, fy, fz] kN.`);
+        }
+        if (!isFiniteVec3(load)) {
+          return fail("non_finite", `Load on node "${nodeId}" has a non-finite component: [${load.join(", ")}].`);
+        }
+        loadsClean.set(nodeId, cleanVec3(load[0], load[1], load[2]));
+      }
+    }
+
+    if (freeIds.length > 0) {
+      const visited = new Set(usedAnchors);
+      const queue = [...usedAnchors];
+      for (let head = 0; head < queue.length; head++) {
+        const neighbors = adjacency.get(queue[head]);
+        if (!neighbors) continue;
+        for (const next of neighbors) {
+          if (!visited.has(next)) {
+            visited.add(next);
+            queue.push(next);
+          }
+        }
+      }
+      const unanchored = freeIds.filter((id) => !visited.has(id));
+      if (unanchored.length > 0) {
+        return fail(
+          "unanchored_free_node",
+          `Free node(s) have no path to any anchor: ${unanchored.join(", ")}.`,
+        );
+      }
+    }
+
+    // Shift to a local origin (centroid of participating anchors) so large
+    // survey/UTM coordinates solve with full double precision, then shift back.
+    const originIds = usedAnchors.size > 0 ? [...usedAnchors].sort() : anchorIds;
+    let ox = 0;
+    let oy = 0;
+    let oz = 0;
+    for (let i = 0; i < originIds.length; i++) {
+      const p = anchorsClean.get(originIds[i]);
+      ox += p[0];
+      oy += p[1];
+      oz += p[2];
+    }
+    ox /= originIds.length;
+    oy /= originIds.length;
+    oz /= originIds.length;
+    const outOfRange = (what) =>
+      fail("out_of_range", `${what} is beyond what a number can hold, or lost to zero, so this net can't be solved.`);
+    if (!isFiniteVec3([ox, oy, oz])) return outOfRange("The middle of the anchors");
+
+    const anchorsLocal = new Map();
+    for (let i = 0; i < anchorIds.length; i++) {
+      const id = anchorIds[i];
+      const p = anchorsClean.get(id);
+      anchorsLocal.set(id, cleanVec3(p[0] - ox, p[1] - oy, p[2] - oz));
+    }
+
+    const freeLocal = new Map();
+    const free = new Map();
+    const n = freeIds.length;
+    if (n > 0) {
+      const freeIndex = new Map();
+      for (let i = 0; i < n; i++) freeIndex.set(freeIds[i], i);
+
+      const matrix = new Float64Array(n * n);
+      const bx = new Float64Array(n);
+      const by = new Float64Array(n);
+      const bz = new Float64Array(n);
+
+      for (let i = 0; i < n; i++) {
+        const load = loadsClean.get(freeIds[i]);
+        if (load) {
+          bx[i] = load[0];
+          by[i] = load[1];
+          bz[i] = load[2];
+        }
+      }
+
+      for (let idx = 0; idx < input.branches.length; idx++) {
+        const b = input.branches[idx];
+        const q = b.q_kN_per_m;
+        const iu = freeIndex.get(b.from);
+        const iv = freeIndex.get(b.to);
+
+        if (iu !== undefined && iv !== undefined) {
+          matrix[iu * n + iu] += q;
+          matrix[iv * n + iv] += q;
+          matrix[iu * n + iv] -= q;
+          matrix[iv * n + iu] -= q;
+        } else if (iu !== undefined) {
+          const anchor = anchorsLocal.get(b.to);
+          matrix[iu * n + iu] += q;
+          bx[iu] += q * anchor[0];
+          by[iu] += q * anchor[1];
+          bz[iu] += q * anchor[2];
+        } else if (iv !== undefined) {
+          const anchor = anchorsLocal.get(b.from);
+          matrix[iv * n + iv] += q;
+          bx[iv] += q * anchor[0];
+          by[iv] += q * anchor[1];
+          bz[iv] += q * anchor[2];
+        }
+      }
+
+      if (![matrix, bx, by, bz].every((part) => part.every(Number.isFinite))) return outOfRange("A sum of force densities and positions");
+      const solved = solveSpdCholesky3(n, matrix, bx, by, bz);
+      if (!solved.ok) {
+        return fail(
+          "singular_system",
+          `Force-density equilibrium matrix is singular or ill-conditioned near free node "${freeIds[solved.pivotIndex]}".`,
+        );
+      }
+
+      for (let i = 0; i < n; i++) {
+        const lx = solved.x[i];
+        const ly = solved.y[i];
+        const lz = solved.z[i];
+        const gx = lx + ox;
+        const gy = ly + oy;
+        const gz = lz + oz;
+        if (
+          !Number.isFinite(lx) ||
+          !Number.isFinite(ly) ||
+          !Number.isFinite(lz) ||
+          !Number.isFinite(gx) ||
+          !Number.isFinite(gy) ||
+          !Number.isFinite(gz)
+        ) {
+          return outOfRange(`The position of free node "${freeIds[i]}"`);
+        }
+        freeLocal.set(freeIds[i], cleanVec3(lx, ly, lz));
+        free.set(freeIds[i], cleanVec3(gx, gy, gz));
+      }
+    }
+
+    const nodesLocal = new Map([...anchorsLocal, ...freeLocal]);
+    const branchResults = [];
+    const tension_kN = [];
+    let maxTension_kN = 0;
+    const anchorPullAccum = new Map();
+    for (let i = 0; i < anchorIds.length; i++) {
+      anchorPullAccum.set(anchorIds[i], [0, 0, 0]);
+    }
+
+    for (let idx = 0; idx < input.branches.length; idx++) {
+      const b = input.branches[idx];
+      const pu = nodesLocal.get(b.from);
+      const pv = nodesLocal.get(b.to);
+      const dx = pv[0] - pu[0];
+      const dy = pv[1] - pu[1];
+      const dz = pv[2] - pu[2];
+      const length_m = Math.hypot(dx, dy, dz);
+
+      if (!Number.isFinite(length_m)) return outOfRange(`The length of branch ${idx} ("${b.from}" -> "${b.to}")`);
+      if (length_m <= ZERO_LENGTH_BRANCH_TOL_M) {
+        return fail(
+          "zero_length_branch",
+          `Branch ${idx} ("${b.from}" -> "${b.to}") collapsed to zero length (${length_m.toExponential(2)} m); check for a missing anchor, unloaded free end, or collapsing load.`,
+        );
+      }
+
+      const tension = b.q_kN_per_m * length_m;
+      if (!Number.isFinite(tension) || tension === 0) return outOfRange(`The tension in branch ${idx} ("${b.from}" -> "${b.to}")`);
+      if (tension > maxTension_kN) maxTension_kN = tension;
+      const entry = {
+        from: b.from,
+        to: b.to,
+        q_kN_per_m: b.q_kN_per_m,
+        length_m,
+        tension_kN: tension,
+      };
+      if (b.isEdge !== undefined) entry.isEdge = Boolean(b.isEdge);
+      branchResults.push(entry);
+      tension_kN.push(tension);
+
+      const fx = b.q_kN_per_m * dx;
+      const fy = b.q_kN_per_m * dy;
+      const fz = b.q_kN_per_m * dz;
+
+      const pullFrom = anchorPullAccum.get(b.from);
+      if (pullFrom) {
+        pullFrom[0] += fx;
+        pullFrom[1] += fy;
+        pullFrom[2] += fz;
+      }
+      const pullTo = anchorPullAccum.get(b.to);
+      if (pullTo) {
+        pullTo[0] -= fx;
+        pullTo[1] -= fy;
+        pullTo[2] -= fz;
+      }
+    }
+
+    const pulls = new Map();
+    const pullMagnitudes = new Map();
+    for (let i = 0; i < anchorIds.length; i++) {
+      const id = anchorIds[i];
+      const acc = anchorPullAccum.get(id);
+      const vec = cleanVec3(acc[0], acc[1], acc[2]);
+      const size = Math.hypot(vec[0], vec[1], vec[2]);
+      if (!Number.isFinite(size)) return outOfRange(`The pull on anchor "${id}"`);
+      pulls.set(id, vec);
+      pullMagnitudes.set(id, size);
+    }
+
+    const equilibrium = checkEquilibrium(
+      { anchors_m: Object.fromEntries(anchorsLocal), branches: input.branches, loads_kN: Object.fromEntries(loadsClean) },
+      Object.fromEntries(freeLocal),
+      balanceTolerance_kN,
+    );
+    if (!isFiniteVec3(equilibrium.globalBalance_kN)) return outOfRange("The balance of the whole net");
+    if (!equilibrium.balanced) {
+      return fail(
+        "unbalanced_solution",
+        `Solved cable net failed equilibrium check (max residual ${equilibrium.maxResidual_kN.toExponential(3)} kN at "${equilibrium.maxResidualNode}" > ${balanceTolerance_kN} kN).`,
+      );
+    }
+
+    const activePoints = [];
+    for (let i = 0; i < anchorIds.length; i++) {
+      const id = anchorIds[i];
+      if (usedAnchors.has(id)) activePoints.push(anchorsLocal.get(id));
+    }
+    for (let i = 0; i < freeIds.length; i++) {
+      activePoints.push(freeLocal.get(freeIds[i]));
+    }
+    let planarity;
+    try {
+      planarity = checkPlanarity(activePoints, opts.planarityTolerance_m);
+    } catch (error) {
+      if (error instanceof RangeError) return outOfRange("The size of the net");
+      throw error;
+    }
+
+    return {
+      ok: true,
+      solution: {
+        nodes_m: Object.fromEntries([...anchorsClean, ...free]),
+        free_m: Object.fromEntries(free),
+        anchors_m: Object.fromEntries(anchorsClean),
+        branches: branchResults,
+        tension_kN,
+        maxTension_kN,
+        pull_on_anchor_kN: Object.fromEntries(pulls),
+        pullMagnitude_kN: Object.fromEntries(pullMagnitudes),
+        equilibrium,
+        planar: planarity.planar,
+        outOfPlaneMax_m: planarity.outOfPlaneMax_m,
+        span_m: planarity.span_m,
+        unusedAnchors,
+        local: { origin_m: cleanVec3(ox, oy, oz), anchors_m: Object.fromEntries(anchorsLocal), free_m: Object.fromEntries(freeLocal) },
+      },
+    };
+  }
+
+  // =========================================================================
+  // Four-Corner Sail Topology & Geometry Helpers (all in metres & kN)
+  // =========================================================================
+
+  const FOUR_CORNER_IDS = ["A1", "A2", "A3", "A4"];
+
+  function gridNodeId(i, j, n) {
+    if (i === n && j === n) return "A1";
+    if (i === 0 && j === n) return "A2";
+    if (i === 0 && j === 0) return "A3";
+    if (i === n && j === 0) return "A4";
+    return `N_${i}_${j}`;
+  }
+
+  /** The dense solver's work grows with the sixth power of this, so a map can't be hung by a typing mistake. */
+  const MAX_DIVISIONS = 24;
+
+  /** Why a sail can't be built from `spec`, or null. The solver checks the anchors' values and the force densities. */
+  function sailSpecProblem(spec) {
+    if (!spec || !spec.anchors_m || !FOUR_CORNER_IDS.every((id) => isVec3Tuple(own(spec.anchors_m, id)))) return "A sail needs four corners, A1 to A4, each [x, y, z] in metres.";
+    const { divisions, centerLoadZ_kN } = spec;
+    if (divisions !== undefined && divisions !== 0 && !(Number.isInteger(divisions) && divisions >= 2 && divisions <= MAX_DIVISIONS)) return `divisions must be 0, or a whole number from 2 to ${MAX_DIVISIONS}.`;
+    if (centerLoadZ_kN !== undefined && !Number.isFinite(centerLoadZ_kN)) return "centerLoadZ_kN must be a finite number.";
+    return null;
+  }
+
+  /**
+   * Builds a 4-corner cable-net sail definition (in metres & kN) ready for `solveCableNet`.
+   *
+   * - `divisions === 0`: 4-spoke surrogate (`A1..A4` -> `C`), matching `fixtures.json`.
+   * - `divisions >= 2`: N x N subdivided hypar cable net with stiffer perimeter edge cables.
+   */
+  function buildFourCornerSailNet(spec) {
+    const problem = sailSpecProblem(spec);
+    if (problem) throw new RangeError(problem);
+    const divisions = spec.divisions !== undefined ? spec.divisions : 6;
+    const qInt = spec.qInterior_kN_per_m !== undefined ? spec.qInterior_kN_per_m : 2.0;
+    const qEdge = spec.qEdge_kN_per_m !== undefined ? spec.qEdge_kN_per_m : 6.0;
+    const qA4Factor = spec.qA4Factor !== undefined ? spec.qA4Factor : 1.0;
+    const centerLoadZ = spec.centerLoadZ_kN !== undefined ? spec.centerLoadZ_kN : 0;
+
+    const anchors_m = {
+      A1: [spec.anchors_m.A1[0], spec.anchors_m.A1[1], spec.anchors_m.A1[2]],
+      A2: [spec.anchors_m.A2[0], spec.anchors_m.A2[1], spec.anchors_m.A2[2]],
+      A3: [spec.anchors_m.A3[0], spec.anchors_m.A3[1], spec.anchors_m.A3[2]],
+      A4: [spec.anchors_m.A4[0], spec.anchors_m.A4[1], spec.anchors_m.A4[2]],
+    };
+    const branches = [];
+    const loads_kN = {};
+    const quads = [];
+
+    if (divisions === 0) {
+      branches.push(
+        { from: "A1", to: "C", q_kN_per_m: qInt, isEdge: true },
+        { from: "A2", to: "C", q_kN_per_m: qInt, isEdge: true },
+        { from: "A3", to: "C", q_kN_per_m: qInt, isEdge: true },
+        { from: "A4", to: "C", q_kN_per_m: qInt * qA4Factor, isEdge: true },
+      );
+      if (centerLoadZ !== 0) {
+        loads_kN.C = [0, 0, centerLoadZ];
+      }
+      return { anchors_m, branches, loads_kN, quads, centerNodeId: "C", divisions: 0 };
+    }
+
+    const n = divisions;
+    for (let j = 0; j <= n; j++) {
+      for (let i = 0; i < n; i++) {
+        const isEdge = j === 0 || j === n;
+        const touchesA4 = j === 0 && i === n - 1;
+        const q = (isEdge ? qEdge : qInt) * (touchesA4 ? qA4Factor : 1);
+        branches.push({
+          from: gridNodeId(i, j, n),
+          to: gridNodeId(i + 1, j, n),
+          q_kN_per_m: q,
+          isEdge,
+        });
+      }
+    }
+    for (let i = 0; i <= n; i++) {
+      for (let j = 0; j < n; j++) {
+        const isEdge = i === 0 || i === n;
+        const touchesA4 = i === n && j === 0;
+        const q = (isEdge ? qEdge : qInt) * (touchesA4 ? qA4Factor : 1);
+        branches.push({
+          from: gridNodeId(i, j, n),
+          to: gridNodeId(i, j + 1, n),
+          q_kN_per_m: q,
+          isEdge,
+        });
+      }
+    }
+    for (let j = 0; j < n; j++) {
+      for (let i = 0; i < n; i++) {
+        quads.push([
+          gridNodeId(i, j, n),
+          gridNodeId(i + 1, j, n),
+          gridNodeId(i + 1, j + 1, n),
+          gridNodeId(i, j + 1, n),
+        ]);
+      }
+    }
+
+    const mid = Math.floor(n / 2);
+    const centerNodeId = gridNodeId(mid, mid, n);
+    if (centerLoadZ !== 0) {
+      loads_kN[centerNodeId] = [0, 0, centerLoadZ];
+    }
+    return { anchors_m, branches, loads_kN, quads, centerNodeId, divisions: n };
+  }
+
+  /**
+   * One-call convenience solver for a four-corner sail in metres & kN.
+   * Ideal entry point for map/viewer integrations.
+   */
+  function solveFourCornerSail(spec, options) {
+    const problem = sailSpecProblem(spec);
+    if (problem) return { ok: false, code: "invalid_input", reason: problem, net: null };
+    const net = buildFourCornerSailNet(spec);
+    const result = solveCableNet(net, options);
+    if (!result.ok) {
+      return { ok: false, code: result.code, reason: result.reason, net };
+    }
+    return { ok: true, net, solution: result.solution };
+  }
+
+  /**
+   * Computes the Z coordinate (in metres) that puts `targetAnchorId` exactly
+   * in the plane defined by the other three anchors. Returns null if the other
+   * three anchors define a vertical or degenerate plane.
+   */
+  function planeZForFourthCorner(anchors_m, targetAnchorId) {
+    const others = FOUR_CORNER_IDS.filter((id) => id !== targetAnchorId).map((id) => anchors_m[id]);
+    if (others.length !== 3 || !anchors_m[targetAnchorId]) return null;
+    const p0 = others[0];
+    const p1 = others[1];
+    const p2 = others[2];
+    const ux = p1[0] - p0[0];
+    const uy = p1[1] - p0[1];
+    const uz = p1[2] - p0[2];
+    const vx = p2[0] - p0[0];
+    const vy = p2[1] - p0[1];
+    const vz = p2[2] - p0[2];
+    const nx = uy * vz - uz * vy;
+    const ny = uz * vx - ux * vz;
+    const nz = ux * vy - uy * vx;
+    if (!(Math.abs(nz) >= 1e-9)) return null;
+    const t = anchors_m[targetAnchorId];
+    const z = p0[2] - (nx * (t[0] - p0[0]) + ny * (t[1] - p0[1])) / nz;
+    return Number.isFinite(z) ? z : null;
+  }
+
+  return {
+    FOUR_CORNER_IDS,
+    solveCableNet,
+    checkEquilibrium,
+    checkPlanarity,
+    buildFourCornerSailNet,
+    solveFourCornerSail,
+    planeZForFourthCorner,
+  };
+});
+</script>
+<script>
+(() => {
+  "use strict";
+
+  const Sail = window.MutinyFabricSail;
+  if (!Sail) {
+    document.getElementById("statusText").textContent = "ERROR · sail-math.js not loaded";
+    return;
+  }
+
+  const ANCHOR_IDS = Sail.FOUR_CORNER_IDS;
+  const token = (name, fallback) => getComputedStyle(document.documentElement).getPropertyValue("--mutiny-" + name).trim() || fallback;
+  const ANCHOR_COLORS = { A1: "#38bdf8", A2: "#a78bfa", A3: "#34d399", A4: "#f59e0b" };
+  const SNAP_PLANE_TOL_M = 0.035;
+
+  const state = {
+    mode: "grid", // "grid" | "spokes"
+    dragAxis: "z", // "z" | "xy" (touch-friendly toggle; Shift also switches temporarily on mouse)
+    anchors_m: {
+      A1: [2, 2, 1],
+      A2: [-2, 2, -1],
+      A3: [-2, -2, 1],
+      A4: [2, -2, -1],
+    },
+    qInt: 2.0,
+    qEdge: 6.0,
+    qA4Boost: 1.0,
+    loadZ: 0.0,
+    snapPlane: true,
+    selectedAnchor: null,
+    hoveredAnchor: null,
+    // Camera orbit angles (radians) & distance (metres)
+    yaw: -0.68,
+    pitch: 0.48,
+    distance_m: 9.2,
+  };
+
+  // =========================================================================
+  // 3D Projection & Canvas Drawing (no solver math here — calls `sail-math.js`)
+  // =========================================================================
+  const canvas = document.getElementById("view");
+  const ctx = canvas.getContext("2d");
+  let dpr = Math.min(window.devicePixelRatio || 1, 2);
+  let viewW = 800, viewH = 600;
+  let lastResult = null;
+  let projectedAnchors = {};
+
+  function resize() {
+    const rect = canvas.parentElement.getBoundingClientRect();
+    viewW = rect.width;
+    viewH = rect.height;
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.round(viewW * dpr);
+    canvas.height = Math.round(viewH * dpr);
+    render();
+  }
+  window.addEventListener("resize", resize);
+
+  function cameraBasis(center) {
+    const cy = Math.cos(state.yaw), sy = Math.sin(state.yaw);
+    const cp = Math.cos(state.pitch), sp = Math.sin(state.pitch);
+    const eye = [
+      center[0] + state.distance_m * cp * cy,
+      center[1] + state.distance_m * cp * sy,
+      center[2] + state.distance_m * sp,
+    ];
+    let fx = center[0] - eye[0], fy = center[1] - eye[1], fz = center[2] - eye[2];
+    const fl = Math.hypot(fx, fy, fz) || 1;
+    fx /= fl; fy /= fl; fz /= fl;
+    let rx = fy, ry = -fx, rz = 0;
+    const rl = Math.hypot(rx, ry, rz) || 1;
+    rx /= rl; ry /= rl; rz /= rl;
+    const ux = ry * fz - rz * fy;
+    const uy = rz * fx - rx * fz;
+    const uz = rx * fy - ry * fx;
+    const fov = Math.min(viewW, viewH) * 0.92;
+    return { eye, forward: [fx, fy, fz], right: [rx, ry, rz], up: [ux, uy, uz], fov };
+  }
+
+  function project(pt, cam) {
+    const dx = pt[0] - cam.eye[0], dy = pt[1] - cam.eye[1], dz = pt[2] - cam.eye[2];
+    const cx = dx * cam.right[0] + dy * cam.right[1] + dz * cam.right[2];
+    const cy = dx * cam.up[0] + dy * cam.up[1] + dz * cam.up[2];
+    const cz = dx * cam.forward[0] + dy * cam.forward[1] + dz * cam.forward[2];
+    const depth = Math.max(0.25, cz);
+    const scale = cam.fov / depth;
+    return { x: viewW * 0.5 + cx * scale, y: viewH * 0.52 - cy * scale, depth: cz, scale };
+  }
+
+  function tensionColor(t, minT, maxT, isFlat) {
+    if (isFlat) return "rgba(251, 113, 133, 0.92)";
+    const u = maxT > minT + 1e-6 ? Math.max(0, Math.min(1, (t - minT) / (maxT - minT))) : 0.4;
+    const r = Math.round(56 + u * (245 - 56));
+    const g = Math.round(189 + u * (158 - 189));
+    const b = Math.round(248 + u * (11 - 248));
+    return `rgb(${r},${g},${b})`;
+  }
+
+  function drawArrow3D(origin, vec, cam, color, label) {
+    const mag = Math.hypot(vec[0], vec[1], vec[2]);
+    if (mag < 1e-6) return;
+    const visualLen_m = Math.min(2.1, Math.max(0.45, mag * 0.14));
+    const tip = [
+      origin[0] + (vec[0] / mag) * visualLen_m,
+      origin[1] + (vec[1] / mag) * visualLen_m,
+      origin[2] + (vec[2] / mag) * visualLen_m,
+    ];
+    const p0 = project(origin, cam);
+    const p1 = project(tip, cam);
+    const dx = p1.x - p0.x, dy = p1.y - p0.y;
+    const len = Math.hypot(dx, dy);
+    if (len < 3) return;
+    const ux = dx / len, uy = dy / len;
+
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.lineWidth = 2.6;
+    ctx.shadowColor = color;
+    ctx.shadowBlur = 10;
+    ctx.beginPath();
+    ctx.moveTo(p0.x, p0.y);
+    ctx.lineTo(p1.x - ux * 6, p1.y - uy * 6);
+    ctx.stroke();
+
+    const head = 9;
+    ctx.beginPath();
+    ctx.moveTo(p1.x, p1.y);
+    ctx.lineTo(p1.x - ux * head - uy * 4.5, p1.y - uy * head + ux * 4.5);
+    ctx.lineTo(p1.x - ux * head + uy * 4.5, p1.y - uy * head - ux * 4.5);
+    ctx.closePath();
+    ctx.fill();
+
+    if (label) {
+      ctx.shadowBlur = 0;
+      ctx.font = "600 11px ui-monospace, SF Mono, Menlo, monospace";
+      const lx = p1.x + ux * 10;
+      const ly = p1.y + uy * 10;
+      const tw = ctx.measureText(label).width;
+      ctx.fillStyle = "rgba(8, 12, 20, 0.8)";
+      ctx.fillRect(lx - tw / 2 - 4, ly - 8, tw + 8, 15);
+      ctx.fillStyle = color;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(label, lx, ly);
+    }
+    ctx.restore();
+  }
+
+  function solveAndRender() {
+    lastResult = Sail.solveFourCornerSail({
+      anchors_m: state.anchors_m,
+      divisions: state.mode === "grid" ? 6 : 0,
+      qInterior_kN_per_m: state.qInt,
+      qEdge_kN_per_m: state.qEdge,
+      qA4Factor: state.qA4Boost,
+      centerLoadZ_kN: state.loadZ,
+    });
+    updateSidebar();
+    render();
+  }
+
+  function render() {
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, viewW, viewH);
+
+    const center = [0, 0, 0];
+    for (const id of ANCHOR_IDS) {
+      center[0] += state.anchors_m[id][0] / 4;
+      center[1] += state.anchors_m[id][1] / 4;
+      center[2] += state.anchors_m[id][2] / 4;
+    }
+    const groundZ = Math.min(-1.8, Math.min(...ANCHOR_IDS.map((id) => state.anchors_m[id][2])) - 1.2);
+    const cam = cameraBasis(center);
+
+    // 1. 1-metre reference floor grid
+    ctx.save();
+    ctx.lineWidth = 1;
+    for (let g = -4; g <= 4; g++) {
+      const a = project([g, -4, groundZ], cam), b = project([g, 4, groundZ], cam);
+      ctx.strokeStyle = g === 0 ? "rgba(148, 178, 218, 0.2)" : "rgba(148, 178, 218, 0.08)";
+      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+
+      const c = project([-4, g, groundZ], cam), d = project([4, g, groundZ], cam);
+      ctx.beginPath(); ctx.moveTo(c.x, c.y); ctx.lineTo(d.x, d.y); ctx.stroke();
+    }
+
+    const footPts = ANCHOR_IDS.map((id) => project([state.anchors_m[id][0], state.anchors_m[id][1], groundZ], cam));
+    ctx.fillStyle = "rgba(56, 189, 248, 0.035)";
+    ctx.beginPath();
+    footPts.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+    ctx.closePath();
+    ctx.fill();
+
+    for (const id of ANCHOR_IDS) {
+      const a = state.anchors_m[id];
+      const base = project([a[0], a[1], groundZ], cam);
+      const top = project(a, cam);
+      ctx.strokeStyle = "rgba(148, 178, 218, 0.28)";
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(base.x, base.y); ctx.lineTo(top.x, top.y); ctx.stroke();
+      ctx.fillStyle = "rgba(148, 178, 218, 0.35)";
+      ctx.beginPath(); ctx.arc(base.x, base.y, 3.2, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.restore();
+
+    if (!lastResult || !lastResult.ok) {
+      projectedAnchors = {};
+      for (const id of ANCHOR_IDS) projectedAnchors[id] = project(state.anchors_m[id], cam);
+      drawAnchors(cam);
+      return;
+    }
+
+    const sol = lastResult.solution;
+    const net = lastResult.net;
+    const isFlat = sol.planar;
+
+    // 2. Shaded translucent sail facets
+    if (net.quads.length > 0) {
+      const lightDir = [0.42, -0.35, 0.84];
+      const lLen = Math.hypot(...lightDir);
+      lightDir[0] /= lLen; lightDir[1] /= lLen; lightDir[2] /= lLen;
+
+      const sortedQuads = net.quads.map((qIds) => {
+        const pts3 = qIds.map((id) => sol.nodes_m[id]);
+        const pts2 = pts3.map((p) => project(p, cam));
+        const avgDepth = (pts2[0].depth + pts2[1].depth + pts2[2].depth + pts2[3].depth) * 0.25;
+        const d1 = [pts3[2][0] - pts3[0][0], pts3[2][1] - pts3[0][1], pts3[2][2] - pts3[0][2]];
+        const d2 = [pts3[3][0] - pts3[1][0], pts3[3][1] - pts3[1][1], pts3[3][2] - pts3[1][2]];
+        let nx = d1[1] * d2[2] - d1[2] * d2[1];
+        let ny = d1[2] * d2[0] - d1[0] * d2[2];
+        let nz = d1[0] * d2[1] - d1[1] * d2[0];
+        const nl = Math.hypot(nx, ny, nz) || 1;
+        nx /= nl; ny /= nl; nz /= nl;
+        const ndl = Math.abs(nx * lightDir[0] + ny * lightDir[1] + nz * lightDir[2]);
+        return { pts2, avgDepth, ndl };
+      }).sort((a, b) => b.avgDepth - a.avgDepth);
+
+      for (const fq of sortedQuads) {
+        const shade = 0.35 + 0.65 * fq.ndl;
+        ctx.fillStyle = isFlat
+          ? `rgba(${Math.round(220 * shade)}, ${Math.round(80 * shade)}, ${Math.round(108 * shade)}, 0.34)`
+          : `rgba(${Math.round(180 * shade + 45)}, ${Math.round(215 * shade + 30)}, ${Math.round(248 * shade + 7)}, 0.24)`;
+        ctx.beginPath();
+        ctx.moveTo(fq.pts2[0].x, fq.pts2[0].y);
+        ctx.lineTo(fq.pts2[1].x, fq.pts2[1].y);
+        ctx.lineTo(fq.pts2[2].x, fq.pts2[2].y);
+        ctx.lineTo(fq.pts2[3].x, fq.pts2[3].y);
+        ctx.closePath();
+        ctx.fill();
+      }
+    } else {
+      const cPt = project(sol.nodes_m.C, cam);
+      const corners = ANCHOR_IDS.map((id) => project(sol.nodes_m[id], cam));
+      ctx.fillStyle = isFlat ? "rgba(251, 113, 133, 0.22)" : "rgba(160, 214, 255, 0.14)";
+      for (let i = 0; i < 4; i++) {
+        const a = corners[i], b = corners[(i + 1) % 4];
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.lineTo(cPt.x, cPt.y);
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+
+    // 3. Cable branches colored by tension (kN)
+    let minT = Infinity, maxT = 0;
+    for (const b of sol.branches) {
+      if (b.tension_kN < minT) minT = b.tension_kN;
+      if (b.tension_kN > maxT) maxT = b.tension_kN;
+    }
+
+    const sortedBranches = sol.branches.map((b) => {
+      const p0 = project(sol.nodes_m[b.from], cam);
+      const p1 = project(sol.nodes_m[b.to], cam);
+      return { b, p0, p1, depth: 0.5 * (p0.depth + p1.depth) };
+    }).sort((a, b) => b.depth - a.depth);
+
+    ctx.save();
+    ctx.lineCap = "round";
+    for (const item of sortedBranches) {
+      const { b, p0, p1 } = item;
+      ctx.strokeStyle = tensionColor(b.tension_kN, minT, maxT, isFlat);
+      ctx.lineWidth = b.isEdge || state.mode === "spokes" ? 2.8 : 1.35;
+      ctx.globalAlpha = b.isEdge || state.mode === "spokes" ? 0.96 : 0.72;
+      ctx.beginPath();
+      ctx.moveTo(p0.x, p0.y);
+      ctx.lineTo(p1.x, p1.y);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Free nodes + optional center point load arrow
+    ctx.save();
+    for (const [id, pt] of Object.entries(sol.free_m)) {
+      const p = project(pt, cam);
+      const isCenter = id === net.centerNodeId;
+      ctx.fillStyle = isCenter ? "#ffffff" : "rgba(226, 240, 255, 0.72)";
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, isCenter ? 4.2 : 2.1, 0, Math.PI * 2);
+      ctx.fill();
+      if (isCenter && Math.abs(state.loadZ) > 0.05) {
+        drawArrow3D(pt, [0, 0, state.loadZ], cam, "#f472b6", `Pz ${state.loadZ.toFixed(1)} kN`);
+      }
+    }
+    ctx.restore();
+
+    // 4. 3D anchor pull arrows (net -> anchor, kN)
+    projectedAnchors = {};
+    for (const id of ANCHOR_IDS) {
+      const pos = sol.nodes_m[id];
+      projectedAnchors[id] = project(pos, cam);
+      drawArrow3D(pos, sol.pull_on_anchor_kN[id], cam, ANCHOR_COLORS[id], `${sol.pullMagnitude_kN[id].toFixed(2)} kN`);
+    }
+
+    drawAnchors(cam);
+  }
+
+  function drawAnchors(cam) {
+    for (const id of ANCHOR_IDS) {
+      const p = projectedAnchors[id] || project(state.anchors_m[id], cam);
+      const active = state.selectedAnchor === id || state.hoveredAnchor === id;
+      const color = ANCHOR_COLORS[id];
+
+      ctx.save();
+      if (active) {
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 16, 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(56, 189, 248, 0.18)";
+        ctx.fill();
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+      }
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, active ? 8 : 6.5, 0, Math.PI * 2);
+      ctx.fillStyle = token("canvas", "#0b1120");
+      ctx.fill();
+      ctx.lineWidth = 2.6;
+      ctx.strokeStyle = color;
+      ctx.stroke();
+
+      ctx.font = "700 11.5px ui-monospace, SF Mono, Menlo, monospace";
+      const tag = `${id} z=${state.anchors_m[id][2].toFixed(2)}m`;
+      const tw = ctx.measureText(tag).width;
+      const tx = p.x + 12, ty = p.y - 12;
+      ctx.fillStyle = token("surface", "#0b1120");
+      ctx.strokeStyle = active ? color : "rgba(148, 178, 218, 0.28)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      if (ctx.roundRect) ctx.roundRect(tx - 5, ty - 9, tw + 10, 18, 5);
+      else ctx.rect(tx - 5, ty - 9, tw + 10, 18);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = token("text", "#f1f5f9");
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      ctx.fillText(tag, tx, ty);
+      ctx.restore();
+    }
+  }
+
+  // =========================================================================
+  // Mouse + Multi-Touch Controls (Anchor Drag Z/XY, Orbit, Two-Finger Pinch)
+  // =========================================================================
+  const activePointers = new Map();
+  let dragMode = null; // null | "orbit" | "anchor" | "pinch"
+  let dragAnchorId = null;
+  let primaryPointerId = null;
+  let lastPinchDist = 0;
+
+  function hitTestAnchor(mx, my, pointerType) {
+    let best = null;
+    let bestD = pointerType === "touch" ? 40 : 24;
+    for (const id of ANCHOR_IDS) {
+      const p = projectedAnchors[id];
+      if (!p) continue;
+      const d = Math.hypot(mx - p.x, my - p.y);
+      if (d < bestD) { bestD = d; best = id; }
+    }
+    return best;
+  }
+
+  function pinchDistance() {
+    const pts = [...activePointers.values()];
+    if (pts.length < 2) return 0;
+    return Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+  }
+
+  canvas.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    const rect = canvas.getBoundingClientRect();
+    const mx = e.clientX - rect.left, my = e.clientY - rect.top;
+    canvas.setPointerCapture(e.pointerId);
+    activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    if (activePointers.size >= 2) {
+      dragMode = "pinch";
+      dragAnchorId = null;
+      lastPinchDist = pinchDistance();
+      canvas.classList.add("dragging");
+      return;
+    }
+
+    primaryPointerId = e.pointerId;
+    const hit = hitTestAnchor(mx, my, e.pointerType);
+    if (hit) {
+      dragMode = "anchor";
+      dragAnchorId = hit;
+      state.selectedAnchor = hit;
+      canvas.classList.add("dragging");
+      updateSidebarHighlight();
+      render();
+    } else {
+      dragMode = "orbit";
+      state.selectedAnchor = null;
+      canvas.classList.add("dragging");
+      updateSidebarHighlight();
+    }
+  });
+
+  canvas.addEventListener("pointermove", (e) => {
+    const rect = canvas.getBoundingClientRect();
+    const mx = e.clientX - rect.left, my = e.clientY - rect.top;
+    const prev = activePointers.get(e.pointerId);
+
+    if (dragMode === "pinch" && prev) {
+      activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      const dist = pinchDistance();
+      if (lastPinchDist > 10 && dist > 10) {
+        const ratio = lastPinchDist / dist;
+        state.distance_m = Math.max(4.5, Math.min(20, state.distance_m * ratio));
+        render();
+      }
+      lastPinchDist = dist;
+      return;
+    }
+
+    if (prev && e.pointerId === primaryPointerId) {
+      const dx = e.clientX - prev.x;
+      const dy = e.clientY - prev.y;
+      activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+      if (dragMode === "orbit") {
+        state.yaw -= dx * 0.0075;
+        state.pitch = Math.max(-1.25, Math.min(1.38, state.pitch + dy * 0.0075));
+        render();
+        return;
+      }
+
+      if (dragMode === "anchor" && dragAnchorId) {
+        const a = state.anchors_m[dragAnchorId];
+        const mPerPx = state.distance_m / (Math.min(viewW, viewH) * 0.92);
+        const moveXY = state.dragAxis === "xy" || e.shiftKey;
+        if (moveXY) {
+          const cy = Math.cos(state.yaw), sy = Math.sin(state.yaw);
+          const rx = -sy, ry = cy;
+          const fx = -cy, fy = -sy;
+          a[0] = Math.max(-4, Math.min(4, a[0] + (dx * rx - dy * fx) * mPerPx));
+          a[1] = Math.max(-4, Math.min(4, a[1] + (dx * ry - dy * fy) * mPerPx));
+        } else {
+          let nextZ = Math.max(-3, Math.min(10, a[2] - dy * mPerPx * 1.15));
+          if (state.snapPlane) {
+            const pz = Sail.planeZForFourthCorner(state.anchors_m, dragAnchorId);
+            if (pz !== null && Math.abs(nextZ - pz) < SNAP_PLANE_TOL_M) nextZ = pz;
+          }
+          a[2] = nextZ;
+        }
+        solveAndRender();
+        return;
+      }
+    }
+
+    if (e.pointerType !== "touch" && activePointers.size === 0) {
+      const hit = hitTestAnchor(mx, my, e.pointerType);
+      if (hit !== state.hoveredAnchor) {
+        state.hoveredAnchor = hit;
+        canvas.classList.toggle("hover-anchor", Boolean(hit));
+        canvas.classList.toggle("xy-mode", Boolean(hit) && (state.dragAxis === "xy" || e.shiftKey));
+        render();
+      }
+    }
+  });
+
+  function endPointer(e) {
+    activePointers.delete(e.pointerId);
+    if (canvas.hasPointerCapture && canvas.hasPointerCapture(e.pointerId)) {
+      canvas.releasePointerCapture(e.pointerId);
+    }
+    if (activePointers.size === 1) {
+      // Transition cleanly from two-finger pinch back to single-finger orbit
+      primaryPointerId = [...activePointers.keys()][0];
+      dragMode = "orbit";
+      dragAnchorId = null;
+      return;
+    }
+    if (activePointers.size === 0) {
+      dragMode = null;
+      dragAnchorId = null;
+      primaryPointerId = null;
+      canvas.classList.remove("dragging");
+    }
+  }
+  canvas.addEventListener("pointerup", endPointer);
+  canvas.addEventListener("pointercancel", endPointer);
+
+  canvas.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    state.distance_m = Math.max(4.5, Math.min(20, state.distance_m * (1 + e.deltaY * 0.001)));
+    render();
+  }, { passive: false });
+
+  // =========================================================================
+  // Sidebar Controls & Presets (all distances in metres, forces in kN)
+  // =========================================================================
+  const anchorListEl = document.getElementById("anchorList");
+  const anchorDom = {};
+
+  for (const id of ANCHOR_IDS) {
+    const card = document.createElement("div");
+    card.className = "anchor-card";
+    card.innerHTML = `
+      <div class="anchor-top">
+        <span class="anchor-name"><span class="anchor-swatch" style="background:${ANCHOR_COLORS[id]}"></span>${id}</span>
+        <span class="anchor-mag" id="mag-${id}">6.00 kN</span>
+      </div>
+      <div class="anchor-vec" id="vec-${id}"></div>
+      <div class="bar-track"><div class="bar-fill" id="bar-${id}" style="width:50%"></div></div>
+      <div class="z-control">
+        <label for="z-${id}">Z</label>
+        <span data-anchor-control></span>
+        <span id="zval-${id}">${state.anchors_m[id][2].toFixed(2)} m</span>
+      </div>
+    `;
+    const slider = document.getElementById("qInt").cloneNode(false);
+    Object.assign(slider, { id: "z-" + id, min: "-3", max: "10", step: "0.01", value: state.anchors_m[id][2] });
+    slider.setAttribute("aria-label", "Height of " + id + " in metres");
+    card.querySelector("[data-anchor-control]").replaceWith(slider);
+    slider.addEventListener("input", () => {
+      let val = parseFloat(slider.value);
+      if (state.snapPlane) {
+        const pz = Sail.planeZForFourthCorner(state.anchors_m, id);
+        if (pz !== null && Math.abs(val - pz) < SNAP_PLANE_TOL_M) val = pz;
+      }
+      state.anchors_m[id][2] = val;
+      state.selectedAnchor = id;
+      solveAndRender();
+    });
+    card.addEventListener("pointerenter", (e) => { if (e.pointerType !== "touch") { state.hoveredAnchor = id; render(); } });
+    card.addEventListener("pointerleave", () => { if (state.hoveredAnchor === id) { state.hoveredAnchor = null; render(); } });
+    anchorListEl.appendChild(card);
+    anchorDom[id] = {
+      card,
+      mag: card.querySelector(`#mag-${id}`),
+      vec: card.querySelector(`#vec-${id}`),
+      bar: card.querySelector(`#bar-${id}`),
+      slider,
+      zval: card.querySelector(`#zval-${id}`),
+    };
+  }
+
+  function updateSidebarHighlight() {
+    for (const id of ANCHOR_IDS) {
+      anchorDom[id].card.classList.toggle("selected", state.selectedAnchor === id);
+    }
+  }
+
+  function updateSidebar() {
+    updateSidebarHighlight();
+    const statusPill = document.getElementById("statusPill");
+    const statusText = document.getElementById("statusText");
+
+    document.getElementById("qIntVal").textContent = `${state.qInt.toFixed(1)} kN/m`;
+    document.getElementById("qEdgeVal").textContent = `${state.qEdge.toFixed(1)} kN/m`;
+    document.getElementById("loadZVal").textContent = `${state.loadZ.toFixed(1)} kN`;
+    document.getElementById("qEdgeRow").style.display = state.mode === "grid" ? "flex" : "none";
+    for (const id of ANCHOR_IDS) {
+      anchorDom[id].slider.value = String(state.anchors_m[id][2]);
+      anchorDom[id].zval.textContent = `${state.anchors_m[id][2].toFixed(2)} m`;
+    }
+
+    if (!lastResult || !lastResult.ok) {
+      statusPill.className = "status-pill is-error";
+      statusText.textContent = `REFUSED · ${lastResult ? lastResult.reason : "Invalid net"}`;
+      // The numbers on screen are the last sail's. Take them down.
+      for (const id of ["meshStats", "diagOop", "diagRes", "diagMaxT", "diagGlob"]) document.getElementById(id).textContent = "–";
+      document.getElementById("diagOop").className = "v";
+      for (const id of ANCHOR_IDS) {
+        anchorDom[id].mag.textContent = "–";
+        anchorDom[id].vec.textContent = "–";
+        anchorDom[id].bar.style.width = "0%";
+      }
+      return;
+    }
+
+    const sol = lastResult.solution;
+    const nodeCount = Object.keys(sol.nodes_m).length;
+    document.getElementById("meshStats").textContent = `${nodeCount} nodes · ${sol.branches.length} cables`;
+
+    const oop_m = sol.outOfPlaneMax_m;
+    if (sol.planar) {
+      statusPill.className = "status-pill is-flat";
+      statusText.textContent = `FLAT · PLANAR (${oop_m.toFixed(4)} m)`;
+    } else {
+      statusPill.className = "status-pill";
+      statusText.textContent = `3D CURVED · ${oop_m.toFixed(3)} m`;
+    }
+
+    const maxPull = Math.max(1, ...ANCHOR_IDS.map((id) => sol.pullMagnitude_kN[id]));
+    for (const id of ANCHOR_IDS) {
+      const dom = anchorDom[id];
+      const pull = sol.pull_on_anchor_kN[id];
+      const mag = sol.pullMagnitude_kN[id];
+      dom.mag.textContent = `${mag.toFixed(2)} kN`;
+      dom.vec.innerHTML =
+        `<span>Fx ${pull[0].toFixed(2)}</span><span>Fy ${pull[1].toFixed(2)}</span><span>Fz ${pull[2].toFixed(2)}</span>`;
+      dom.bar.style.width = `${Math.min(100, (mag / Math.max(12, maxPull)) * 100)}%`;
+    }
+
+    const diagOop = document.getElementById("diagOop");
+    diagOop.textContent = sol.planar ? `FLAT (${oop_m.toFixed(4)} m)` : `${oop_m.toFixed(3)} m`;
+    diagOop.className = `v ${sol.planar ? "flat-val" : ""}`;
+
+    document.getElementById("diagRes").textContent = `${sol.equilibrium.maxResidual_kN.toExponential(1)} kN`;
+    document.getElementById("diagMaxT").textContent = `${sol.maxTension_kN.toFixed(2)} kN`;
+    const gMag = Math.hypot(...sol.equilibrium.globalBalance_kN);
+    document.getElementById("diagGlob").textContent = `${gMag.toExponential(1)} kN`;
+  }
+
+  document.getElementById("dragAxisToggle").addEventListener("click", (e) => {
+    const btn = e.target.closest("button[data-axis]");
+    if (!btn) return;
+    state.dragAxis = btn.dataset.axis;
+    for (const b of document.querySelectorAll("#dragAxisToggle button")) { b.classList.toggle("active", b === btn); b.setAttribute("aria-pressed", String(b === btn)); }
+  });
+
+  document.getElementById("modeSeg").addEventListener("click", (e) => {
+    const btn = e.target.closest("button[data-mode]");
+    if (!btn) return;
+    state.mode = btn.dataset.mode;
+    for (const b of document.querySelectorAll("#modeSeg button")) { b.classList.toggle("active", b === btn); b.setAttribute("aria-pressed", String(b === btn)); }
+    solveAndRender();
+  });
+
+  document.getElementById("qInt").addEventListener("input", (e) => { state.qInt = parseFloat(e.target.value); solveAndRender(); });
+  document.getElementById("qEdge").addEventListener("input", (e) => { state.qEdge = parseFloat(e.target.value); solveAndRender(); });
+  document.getElementById("loadZ").addEventListener("input", (e) => { state.loadZ = parseFloat(e.target.value); solveAndRender(); });
+  document.getElementById("snapPlane").addEventListener("change", (e) => { state.snapPlane = e.target.checked; });
+
+  const PRESETS = {
+    saddle() {
+      state.anchors_m = { A1: [2, 2, 1], A2: [-2, 2, -1], A3: [-2, -2, 1], A4: [2, -2, -1] };
+      state.qInt = 2.0; state.qEdge = 6.0; state.qA4Boost = 1.0; state.loadZ = 0;
+    },
+    high() {
+      state.anchors_m = { A1: [2, 2, 2.2], A2: [-2, 2, -1.6], A3: [-2, -2, 2.0], A4: [2, -2, -1.4] };
+      state.qInt = 2.4; state.qEdge = 8.0; state.qA4Boost = 1.0; state.loadZ = 0;
+    },
+    flat_level() {
+      state.anchors_m = { A1: [2, 2, 0], A2: [-2, 2, 0], A3: [-2, -2, 0], A4: [2, -2, 0] };
+      state.qInt = 2.0; state.qEdge = 6.0; state.qA4Boost = 1.0; state.loadZ = 0;
+    },
+    flat_tilted() {
+      state.anchors_m = { A1: [2, 2, 1.5], A2: [-2, 2, 0.5], A3: [-2, -2, -1.5], A4: [2, -2, -0.5] };
+      state.qInt = 2.0; state.qEdge = 6.0; state.qA4Boost = 1.0; state.loadZ = 0;
+    },
+    uneven() {
+      state.anchors_m = { A1: [2, 2, 1], A2: [-2, 2, -1], A3: [-2, -2, 1], A4: [2, -2, -1] };
+      state.qInt = 2.0; state.qEdge = 6.0; state.qA4Boost = 3.0; state.loadZ = 0;
+    },
+    raised() {
+      state.anchors_m = { A1: [2, 2, 8], A2: [-2, 2, 6], A3: [-2, -2, 8], A4: [2, -2, 6] };
+      state.qInt = 2.0; state.qEdge = 6.0; state.qA4Boost = 1.0; state.loadZ = 0;
+    },
+  };
+
+  document.querySelectorAll("button[data-preset]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const fn = PRESETS[btn.dataset.preset];
+      if (!fn) return;
+      fn();
+      document.getElementById("qInt").value = String(state.qInt);
+      document.getElementById("qEdge").value = String(state.qEdge);
+      document.getElementById("loadZ").value = String(state.loadZ);
+      solveAndRender();
+    });
+  });
+
+  window.matchMedia?.("(prefers-color-scheme: dark)").addEventListener("change", solveAndRender);
+  resize();
+  solveAndRender();
+})();
+</script>
+</body>
+</html>

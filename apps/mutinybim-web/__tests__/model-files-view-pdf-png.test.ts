@@ -8,10 +8,12 @@
  */
 import { readdir } from "node:fs/promises";
 import path from "node:path";
+import type { Command } from "@permitzip/bim-kernel";
 import { toolFamily } from "@permitzip/bim-mcp";
 import type { ObjectStore } from "@permitzip/bim-object-store";
 import { memoryObjectStore } from "@permitzip/bim-object-store/memory";
 import { ok, valueOrThrow } from "@permitzip/bim-object-store/result";
+import { LocalScriptRunner } from "@permitzip/bim-script-runner/local";
 import { AgentSession } from "@permitzip/bim-sync";
 import WebSocket from "ws";
 import { shareByInvitation } from "../__fixtures__/invitation";
@@ -31,10 +33,17 @@ import {
   userId,
 } from "../__fixtures__/model-files";
 import { HOSTED_PROJECT_ID } from "../src/assistant-tools";
-import { prepareStarterTemplates } from "../src/models";
+import { localScripts } from "../src/script-sandbox";
 
 useModelFilesHost();
-beforeAll(() => { prepareStarterTemplates(); });
+
+// As in the assistant script suite, bundle the real worker once, before
+// either store's first MCP call. Keep the request and render deadlines.
+const runner = new LocalScriptRunner({ repoRoot: path.resolve(__dirname, "../../..") });
+beforeAll(async () => {
+  expect(await runner.availability()).toEqual({ ok: true });
+}, 120_000);
+afterAll(() => runner.dispose());
 
 const VIEWS_FAMILY = toolFamily("bim_print_sheet_pdf") ?? "";
 const RENDER_FAMILY = toolFamily("bim_print_view_pdf") ?? "";
@@ -87,8 +96,8 @@ function createMockS3Bucket() {
   return { store, backing, signedUrls };
 }
 
-async function createPrivateBranch(modelId: string, cookie: string, email: string): Promise<string> {
-  const session = await AgentSession.open({
+function openOwner(modelId: string, cookie: string, email: string) {
+  return AgentSession.open({
     url: `${base.replace(/^http/, "ws")}/sync`,
     token: "local",
     modelId,
@@ -103,6 +112,32 @@ async function createPrivateBranch(modelId: string, cookie: string, email: strin
       return ws;
     },
   });
+}
+
+// Exercise real sheet and view exports without tying the Files lifecycle to
+// the size or order of the campus sample. Use the same model on both stores.
+async function createDrawing(modelId: string, cookie: string): Promise<void> {
+  const session = await openOwner(modelId, cookie, "owner@example.com");
+  const commands: Command[] = [
+    { type: "create_element", elementId: "wall-1", kind: "wall", levelId: "level-1",
+      placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 4200, y: 0 } },
+      size: { heightMm: 2700, thicknessMm: 150 } },
+    { type: "create_view", viewId: "v-plan", name: "Level 1 plan", viewType: "floor_plan", props: { level: "Level 1" } },
+    { type: "set_view_crop", viewId: "v-plan", crop: { min: { x: -1000, y: -1500 }, max: { x: 5500, y: 1500 } } },
+    { type: "create_sheet", sheetId: "s-plan", number: "A-101", name: "Level 1 plan" },
+    { type: "place_viewport", viewportId: "vp-plan", sheetId: "s-plan", viewId: "v-plan", center: { x: 400, y: 300 }, scale: 48 },
+  ];
+  try {
+    for (const command of commands) {
+      expect(await session.edit(command, { idempotencyKey: command.type })).toMatchObject({ status: "saved" });
+    }
+  } finally {
+    session.close();
+  }
+}
+
+async function createPrivateBranch(modelId: string, cookie: string, email: string): Promise<string> {
+  const session = await openOwner(modelId, cookie, email);
   try {
     const made = await session.lineageRequest({ type: "lineage_create", name: "Private review", role: "private_option" });
     if (made.type !== "lineage_saved") throw new Error(JSON.stringify(made));
@@ -128,28 +163,30 @@ export default defineScript({ kind: "layout", reads: { kinds: ["sheet", "view", 
 
 async function verifyLifecycle(mode: "disk" | "s3") {
   const mockS3 = mode === "s3" ? createMockS3Bucket() : null;
-  await start(mockS3?.store, undefined, true);
+  await start(mockS3?.store, undefined, localScripts(runner));
 
   const owner = await signUp("owner@example.com", "Olive Owner");
   const viewer = await signUp("viewer@example.com", "Vic Viewer");
   const stranger = await signUp("stranger@example.com", "Sid Stranger");
-  const modelId = await makeModel(owner, "Creative Studio", "sample");
+  const modelId = await makeModel(owner, "Creative Studio", "blank");
+  await createDrawing(modelId, owner);
   await shareByInvitation(base, dataDir, { owner, recipient: viewer, modelId, email: "viewer@example.com", role: "view" });
 
-  // Verify the sample model has a sheet and a view to target.
+  // Verify the saved model has a sheet and a view to target.
   const core = await connectAssistant(owner, "");
   try {
     const discovered = await runCoreScript(
       core,
       modelId,
       `const sheets = ctx.model.ofKind("sheet");
-       const sheet = sheets.find((s) => s.number === "M-501") ?? sheets[0];
+       const sheet = sheets[0];
        const view = ctx.model.ofKind("view").find((v) => v.viewType === "floor_plan");
        ctx.report("targets", { sheet: sheet?.number, view: view?.id });`,
     );
     expect(discovered).toMatchObject({ status: "reported" });
     const entry = (discovered.report as { label: string; value: { sheet: string; view: string } }[]).find((r) => r.label === "targets");
     if (!entry) throw new Error(`Missing targets report: ${JSON.stringify(discovered.report)}`);
+    expect(entry.value).toEqual({ sheet: "A-101", view: "v-plan" });
     const sheetRef = entry.value.sheet;
     const viewRef = entry.value.view;
 
@@ -161,7 +198,8 @@ async function verifyLifecycle(mode: "disk" | "s3") {
        documents.renderView(ctx, ${JSON.stringify(viewRef)}, { maxPx: 400 });`,
     );
     expect(preview.status).toBe("reported");
-    expect((preview.rendered_images as unknown[]).length).toBe(2);
+    expect(preview.render_note).toBeUndefined();
+    expect(preview.rendered_images).toHaveLength(2);
     expect(preview.exported_files).toBeUndefined();
     expect(rows("SELECT id FROM model_files WHERE model_id = ?", modelId)).toEqual([]);
 

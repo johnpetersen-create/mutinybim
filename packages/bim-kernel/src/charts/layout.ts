@@ -189,8 +189,8 @@ export function drawChart(result: ChartResult, min: Vec2, size: Vec2): Primitive
   const near = LABEL + GAP + yWide + (c.y.scale === "category" ? 2 : 1.4);
   const lastX = c.x.ticks[c.x.ticks.length - 1];
   const spill = c.x.scale === "category" || !lastX ? 0 : wide(lastX.label, TICK) / 2;
-  const x0 = min.x + (onRight ? Math.max(3, spill) : near);
-  const x1 = right - (onRight ? near : Math.max(1.5, spill));
+  let x0 = min.x + (onRight ? Math.max(3, spill) : near);
+  let x1 = right - (onRight ? near : Math.max(1.5, spill));
   if (c.x.label) {
     out.push({ kind: "text", at: { x: (x0 + x1) / 2, y: foot }, text: fitTextToWidth(c.x.label, LABEL, x1 - x0), size: LABEL, anchor: "middle" });
     foot -= LABEL + GAP;
@@ -201,8 +201,17 @@ export function drawChart(result: ChartResult, min: Vec2, size: Vec2): Primitive
   const upright = longest > pitch - 1;
   const xRoom = upright ? Math.min(longest, size.y * 0.3) + 1 : TICK + OFF_AXIS;
   const y1 = foot - xRoom;
-  const y0 = top;
+  let y0 = top;
   if (x1 - x0 < 15 || y1 - y0 < 12) return refusal("There is no room for the plot at this size. Make the chart larger.", min, size);
+  if (c.equalScale) {
+    const [across, up] = [c.x.max - c.x.min, c.y.max - c.y.min];
+    const mm = Math.min((x1 - x0) / across, (y1 - y0) / up);
+    // Centred across the paper and standing on its x axis, so the axis names stay beside it.
+    const spare = (x1 - x0 - across * mm) / 2;
+    x0 += spare;
+    x1 -= spare;
+    y0 = y1 - up * mm;
+  }
   const sy = (v: number) => y1 - axisPosition(c.y, v) * (y1 - y0);
   /** First category at the top, as the rows read. */
   const syOf = c.y.scale === "category" ? (v: number) => y0 + axisPosition(c.y, v) * (y1 - y0) : sy;
@@ -302,7 +311,7 @@ export function drawChart(result: ChartResult, min: Vec2, size: Vec2): Primitive
   c.y.ticks.forEach((t, i) => {
     if (yShown.has(i)) out.push({ kind: "text", at: { x: onRight ? x1 + 1.4 : x0 - 1.4, y: syOf(t.at) + TICK / 2 }, text: fitTextToWidth(t.label, TICK, yWide), size: TICK, anchor: onRight ? "start" : "end" });
   });
-  if (c.y.label) out.push({ kind: "text", at: { x: onRight ? right - 0.6 : min.x + LABEL, y: (y0 + y1) / 2 }, text: fitTextToWidth(c.y.label, LABEL, y1 - y0), size: LABEL, anchor: "middle", rotate: -90 });
+  if (c.y.label) out.push({ kind: "text", at: { x: onRight ? x1 + near - 0.6 : x0 - near + LABEL, y: (y0 + y1) / 2 }, text: fitTextToWidth(c.y.label, LABEL, y1 - y0), size: LABEL, anchor: "middle", rotate: -90 });
 
   if (numbers.every((n) => numberFits(n, c.barsLieDown))) for (const n of numbers) barNumber(out, taken, n, c.barsLieDown, lo, hi);
   const thick = (mmPerUnit * group) / bars;

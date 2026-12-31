@@ -259,8 +259,13 @@ function checkZones(e: Edit, zoneIds: readonly string[] | undefined): void {
   }
 }
 
-/** Kinds that carry a stage: built core/classified kinds, ceilings, fittings, and any registered physical add-on kind. */
+/** A service link can represent measurable work before individual runs are modeled.
+ * Schedule that work explicitly, never infer it from a connected part or mark the record installed. */
 export function takesStage(el: BimElement): boolean {
+  return el.kind === "service_link" || takesInstallStatus(el);
+}
+
+export function takesInstallStatus(el: BimElement): boolean {
   if (isCoreElement(el) || isClassifiedElement(el) || el.kind === "ceiling" || el.kind === "run_fitting") return true;
   const row = elementKindTable().row(el.kind);
   return row !== undefined && kindNatureOf(row) === "physical";
@@ -291,7 +296,7 @@ function setInstallStatus(e: Edit, command: Extract<ConstructionCommand, { type:
     const key = asElementId(raw);
     const el = e.reader.find(key);
     if (!el) refuse("element_not_found", `There is no element ${raw}. Pick it again`, [key]);
-    if (!takesStage(el)) refuse("wrong_kind", `${labelOf(el)} isn't built, so it has no installed status`, [key]);
+    if (!takesInstallStatus(el)) refuse("wrong_kind", `${labelOf(el)} isn't built, so it has no installed status`, [key]);
     const held = readInstallRecord(el);
     if ("problem" in held) {
       // A record this version can't read is cleared only on purpose, never written over.

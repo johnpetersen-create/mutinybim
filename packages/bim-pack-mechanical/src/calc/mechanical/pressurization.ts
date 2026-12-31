@@ -14,7 +14,7 @@ import { makeupAirHeatCalc, SENSIBLE_HEAT_CITE } from "./makeup-air";
  * this adds the run envelope, citations and issues an agent can act on.
  */
 
-export const PRESSURIZATION_CALC_VERSION = "1.0.1";
+export const PRESSURIZATION_CALC_VERSION = "1.0.2";
 
 const input = z
   .object({

@@ -206,6 +206,63 @@ it('takes back its own edit', async () => {
   expect(p.wall('w').height).toBe(3000)
 }, 120_000)
 
+it('Unlock clears a lock set from a plan, and one of its own, as one edit, and says why when it is refused', async () => {
+  const p = await open({ also: [
+    { type: 'lock_elements', elementIds: ['w'], state: 'existing', reason: 'Surveyed' },
+    { type: 'set_element_locks', ids: ['w'], locked: true },
+  ] })
+  const locks = () => {
+    const view = p.session.syncChannel()?.view()
+    if (!view) throw new Error('no model')
+    return [kernel.lockOf(view.elements.w)?.lock.reason, kernel.organizationOf(view).lockedElementIds.has('w')]
+  }
+  const pin = () => screen.getByTestId('selection-pin-button')
+  const before = await p.revision()
+  expect(pin()).toHaveTextContent('Unlock')
+  fireEvent.click(pin())
+  await p.saved()
+  expect(locks()).toEqual([undefined, false])
+  expect(await p.revision()).toBe(before + 1)
+  p.ctrlZ()
+  await p.saved()
+  expect(locks()).toEqual(['Surveyed', true])
+  fireEvent.click(pin())
+  await p.saved()
+  expect(locks()).toEqual([undefined, false])
+
+  await p.alex({ type: 'set_element_locks', ids: ['w'], locked: true })
+  fireEvent.click(pin())
+  await p.saved()
+  expect(locks()).toEqual([undefined, false])
+  p.ctrlZ()
+  await p.saved()
+  expect(locks()).toEqual([undefined, true])
+  act(() => { expect(p.session.redo()).toBeNull() })
+  await p.saved()
+  expect(locks()).toEqual([undefined, false])
+
+  // The button follows locks set after the wall was picked, by this person or another, and never replaces theirs.
+  fireEvent.click(pin())
+  await p.saved()
+  expect(locks()).toEqual(['Pinned by user', false])
+  expect(pin()).toHaveTextContent('Unlock')
+  fireEvent.click(pin())
+  await p.saved()
+  expect(locks()).toEqual([undefined, false])
+  await p.alex({ type: 'lock_elements', elementIds: ['w'], state: 'issued', reason: 'Permit' })
+  expect(pin()).toHaveTextContent('Unlock')
+  fireEvent.click(pin())
+  await p.saved()
+  expect(locks()).toEqual([undefined, false])
+
+  await p.alex({ type: 'lock_category', category: 'walls', locked: true })
+  expect(pin()).toHaveTextContent('Lock')
+  fireEvent.click(pin())
+  await settle()
+  expect(locks()).toEqual([undefined, false])
+  expect(said().join('\n')).toContain('Unlock the category first.')
+}, 120_000)
+
 describe('its Undo never takes back another edit', () => {
   it('after a newer edit with a notice of its own', async () => {
     const p = await open()

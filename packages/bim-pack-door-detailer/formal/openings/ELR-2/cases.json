@@ -1,0 +1,89 @@
+[
+  {
+    "id": "ELR-2/design",
+    "module": "ELR2Opening",
+    "config": "design.cfg",
+    "expected": {
+      "kind": "pass"
+    },
+    "category": "design",
+    "completeGraph": { "generated": 1196, "states": 158, "edges": 1195 },
+    "description": "Momentary card retraction, electrical dogging on a schedule, push-bar egress, fire and every supply state."
+  },
+  {
+    "id": "ELR-2/ept-open",
+    "module": "ELR2Opening",
+    "config": "ept-open.cfg",
+    "expected": {
+      "kind": "invariant",
+      "name": "RequestServedByBound",
+      "witnessStates": 6
+    },
+    "category": "fault",
+    "completeGraph": { "generated": 627, "states": 88, "edges": 626 },
+    "description": "Power transfer open from the start: push-bar egress remains, card access fails."
+  },
+  {
+    "id": "ELR-2/fire-bypass",
+    "module": "ELR2Opening",
+    "config": "fire-bypass.cfg",
+    "expected": {
+      "kind": "invariant",
+      "name": "FireRelatches",
+      "witnessStates": 5
+    },
+    "category": "fault",
+    "completeGraph": { "generated": 1034, "states": 146, "edges": 1033 },
+    "description": "The fire contact misses the electrical dogging feed, so the latch stays retracted in a fire."
+  },
+  {
+    "id": "ELR-2/mechanically-dogged",
+    "module": "ELR2Opening",
+    "config": "mechanically-dogged.cfg",
+    "expected": {
+      "kind": "invariant",
+      "name": "FireRelatches",
+      "witnessStates": 3
+    },
+    "category": "fault",
+    "completeGraph": { "generated": 2707, "states": 316, "edges": 2706 },
+    "description": "Mechanical (key) dogging stays on after fire removes electrical power."
+  },
+  {
+    "id": "ELR-2/outside-wired-to-rex",
+    "module": "ELR2Opening",
+    "config": "outside-wired-to-rex.cfg",
+    "expected": {
+      "kind": "invariant",
+      "name": "NoUnauthorizedRetraction",
+      "witnessStates": 5
+    },
+    "category": "fault",
+    "completeGraph": { "generated": 7755, "states": 900, "edges": 7754 },
+    "description": "An outside contact lands on the controller's exit-request input and retracts the latch without a card."
+  },
+  {
+    "id": "ELR-2/retraction-exceeds-grant",
+    "module": "ELR2Opening",
+    "config": "retraction-exceeds-grant.cfg",
+    "expected": {
+      "kind": "invariant",
+      "name": "RequestServedByBound",
+      "witnessStates": 6
+    },
+    "category": "fault",
+    "completeGraph": { "generated": 757, "states": 100, "edges": 756 },
+    "description": "The card grant (0.5 s) ends before the finite retraction stroke completes."
+  },
+  {
+    "id": "ELR-2/stroke-restart",
+    "module": "ELR2Opening",
+    "config": "stroke-restart.cfg",
+    "expected": {
+      "kind": "pass"
+    },
+    "category": "design",
+    "completeGraph": { "generated": 1196, "states": 158, "edges": 1195 },
+    "description": "Every new delivered-power edge starts a fresh retraction stroke at zero, including expiry and regrant, and schedule cycling without a tick."
+  }
+]

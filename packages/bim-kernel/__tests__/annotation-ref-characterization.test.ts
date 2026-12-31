@@ -210,6 +210,24 @@ describe("copy_drawing_items and references", () => {
   });
 });
 
+it("projects the local wall base on the correct storey, including side anchors on a stepped base", () => {
+  const m = twoLevels("wall-base");
+  m.ok({ type: "create_element", elementId: "w", kind: "wall", levelId: "L2", placement: { kind: "line", start: P(0, 300), end: P(4000, 300) }, size: { thicknessMm: 200, heightMm: 3000 } });
+  const wall = m.head.elements.w;
+  if (wall?.kind !== "wall") throw new Error("no wall");
+  expect(modelAnchor(m.head, { elementId: "w", anchor: "start" })?.z).toBe(4000);
+  const bodyProfile = [
+    { atMm: 0, baseMm: 100, topMm: 3000 },
+    { atMm: 2000, baseMm: 550, topMm: 3000 },
+    { atMm: 4000, baseMm: 300, topMm: 3000 },
+  ];
+  const stepped = { ...m.head, elements: { ...m.head.elements, w: { ...wall, bodyProfile } } };
+  expect(modelAnchor(stepped, { elementId: "w", anchor: "start" })?.z).toBe(4100);
+  expect(modelAnchor(stepped, { elementId: "w", anchor: "end" })?.z).toBe(4300);
+  expect(modelAnchor(stepped, { elementId: "w", anchor: "edge_left" })).toEqual({ x: 2000, y: 400, z: 4550 });
+  expect(anchorInView(stepped, null, { elementId: "w", anchor: "mid" })).toEqual(P(2000, 300));
+});
+
 describe("handed anchors", () => {
   it("HAZARD: edge_left and edge_right swap sides when a wall's direction is reversed", () => {
     const m = twoLevels("hand");

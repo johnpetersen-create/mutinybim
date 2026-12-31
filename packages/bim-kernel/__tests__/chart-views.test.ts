@@ -774,3 +774,79 @@ describe("sources and axes from an add-on, with no kernel edit", () => {
     expect(unlisted).not.toMatch(/SAVED|approved|certified|sealed/i);
   });
 });
+
+describe("a space at equal scale", () => {
+  const drawn = (size: { x: number; y: number }, equalScale: boolean, axes?: ChartDefinition["axes"]) => {
+    const set = PackSet.create([definePack({ id: "acme", version: "1.0.0", kernel: "^1.0.0", name: "Acme" }, [
+      contribute(CHART_SOURCE_POINT, [defineChartSource({
+        id: "acme.square", label: "Square", params: z.object({}),
+        read: () => ({
+          rowCount: 3,
+          columns: [{ id: "x", label: "X", values: { type: "quantity", kind: "length", values: Float64Array.of(1, 4, 4) } }, { id: "y", label: "Y", values: { type: "quantity", kind: "length", values: Float64Array.of(1, 1, 4) } }],
+          status: { kind: "live" }, reads: {},
+        }),
+      })]),
+      contribute(CHART_SPACE_POINT, [defineChartSpace({
+        id: "acme.view", label: "View", lineOrder: "rows",
+        positions: [[{ id: "x", label: "X", kind: "length" }, { id: "y", label: "Y", kind: "length" }]],
+        frame: () => ({
+          axes: { x: { label: "Across", kind: "length", unit: "m", min: 0, max: 18 }, y: { label: "Up", kind: "length", unit: "m", min: 0, max: 5 } },
+          ...(equalScale ? { equalScale: true } : {}),
+        }),
+      })]),
+    ])]);
+    return withPackSet(set, () => {
+      const result = evaluateChart(emptyModel(), chart({
+        space: "acme.view", size, ...(axes ? { axes } : {}),
+        sources: [{ id: "s", source: "acme.square", params: {} }],
+        layers: [{ id: "l", source: "s", mark: "line", fields: { x: "x", y: "y" }, style: { pen: "wide", dash: "solid" } }],
+      }));
+      if ("refused" in result) return { refused: result.refused };
+      const [flat, tall] = drawChart(result, { x: 0, y: 0 }, size).filter((p) => p.kind === "line" && p.pen === "wide");
+      if (flat?.kind !== "line" || tall?.kind !== "line") throw new Error("no line drawn");
+      const [a, b, c] = [flat.a, flat.b, tall.b];
+      return { across: b.x - a.x, up: b.y - c.y, box: [a, b, c] };
+    });
+  };
+
+  it("draws a square as a square, whatever shape the chart is", () => {
+    for (const size of [{ x: 358, y: 128 }, { x: 120, y: 200 }, { x: 300, y: 60 }]) {
+      const { across = 0, up = 1, box = [] } = drawn(size, true);
+      expect(across).toBeGreaterThan(1);
+      expect(across / up).toBeCloseTo(1, 9);
+      for (const p of box) expect(p.x > 0 && p.x < size.x && p.y > 0 && p.y < size.y).toBe(true);
+    }
+    const plain = drawn({ x: 120, y: 200 }, false);
+    expect((plain.across ?? 0) / (plain.up ?? 1)).toBeLessThan(0.5);
+  });
+
+  it("refuses two axes in different units", () => {
+    expect(drawn({ x: 358, y: 128 }, true, { x: { unit: "ft" } }).refused).toMatch(/one scale.*same unit/);
+  });
+});
+
+describe("sources that belong to one thing", () => {
+  it("draws together when they agree or don't say, and refuses when they differ", () => {
+    const set = PackSet.create([definePack({ id: "acme", version: "1.0.0", kernel: "^1.0.0", name: "Acme" }, [contribute(CHART_SOURCE_POINT, [defineChartSource({
+      id: "acme.forces", label: "Forces", params: z.object({ run: z.string().optional(), what: z.string().optional() }),
+      read: (_model, { run, what }) => ({
+        rowCount: 2,
+        columns: [{ id: "x", label: "X", values: { type: "quantity", kind: "dimensionless", values: Float64Array.of(1, 2) } }, { id: "y", label: "Y", values: { type: "quantity", kind: "dimensionless", values: Float64Array.of(3, 4) } }],
+        ...(run ? { belongsTo: { what: what ?? "load case", id: run, label: `Run ${run}` } } : {}),
+        status: { kind: "live" }, reads: { ids: [run ?? "none"] },
+      }),
+    })])])]);
+    const pair = (a: object, b: object) => withPackSet(set, () => evaluateChart(emptyModel(), chart({
+      sources: [{ id: "a", source: "acme.forces", params: { ...a } }, { id: "b", source: "acme.forces", params: { ...b } }],
+      layers: [{ id: "la", source: "a", mark: "line", fields: { x: "x", y: "y" } }, { id: "lb", source: "b", mark: "line", fields: { x: "x", y: "y" } }],
+    })));
+    const refusal = (r: ReturnType<typeof evaluateChart>) => ("refused" in r ? r.refused : null);
+    expect(refusal(pair({ run: "A" }, { run: "A" }))).toBeNull();
+    expect(refusal(pair({ run: "A" }, {}))).toBeNull();
+    expect(refusal(pair({ run: "A" }, { run: "B", what: "season" }))).toBeNull();
+    const mixed = pair({ run: "A" }, { run: "B" });
+    expect(refusal(mixed)).toBe("This chart mixes more than one load case: Run A, and Run B. Point all of it at one");
+    // It has to redraw when either is put right.
+    expect(mixed.reads.ids).toEqual(expect.arrayContaining(["A", "B"]));
+  });
+});

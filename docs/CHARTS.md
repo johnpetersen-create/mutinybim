@@ -118,6 +118,8 @@ const PUMP_POINTS = defineChartSource({
 - `rowsAre` names the rows in notes ("doors"). Without it they are "rows".
 - `notes` prints under the chart: say what the numbers rest on ("Quick estimate,
   not EnergyPlus").
+- `belongsTo` names the one thing every row was worked out for, such as a load
+  case. A chart refuses sources that name the same `what` with different ids.
 - When there is nothing to draw, return `{ refused, reads }` with a sentence
   that says what to do. It prints in place of the chart.
 - Don't walk every element in `read`. It runs on each print. Use the model's
@@ -131,6 +133,10 @@ lists the fields that can place a point, `frame` returns fixed axes, grid lines,
 the region that means anything, and `place`, which turns a row's fields into axis
 values or `null` when they are impossible. `guides` names other curves a
 reference line can follow, and the frame's `guide` returns one at a value.
+
+For a plan or an elevation, set the frame's `equalScale`. One metre then prints
+as long up the paper as across it, whatever shape the chart is, so angles read
+true. Both axes must be in the same unit.
 
 A space never draws. The kernel lays out every chart, so a new one prints like
 the others with no kernel change. The test

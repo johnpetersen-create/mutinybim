@@ -2,6 +2,7 @@ import { sha384Digest, utf8Bytes } from "@permitzip/bim-authorship";
 import { ANALYSIS_RESULT_KIND, analysisResultStatus, analysisResultWords, readAnalysisResult, type AnalysisResultElement } from "../analysis/result-record";
 import { canonicalJson } from "../canonical";
 import { addMoney, convert, isCurrencyCode, measure, multiplyMoney, unitAllowed, zeroMoney, type Measure, type MoneyAmount, type UnitCode } from "@permitzip/bim-units";
+import { existingPhaseReader } from "../cost/phase-work";
 import type { PricedTakeoff } from "../cost/price";
 import { IFC_IMPORT_KIND } from "../import/import-record";
 import { organizationOf } from "../organization/model";
@@ -35,8 +36,11 @@ import { elementsToRemeasure, warmReaders } from "./readers";
  * `struct.occupancy`). A floor with no use is counted in the gross area and
  * listed under `untagged`, never given a use or a cost. A floor whose outline
  * gives no area is listed under `notMeasured`, never counted as zero. A floor
- * demolished in a phase is listed under `demolished` and left out. Cost
- * assumptions are the reader's own: they are never written to the model.
+ * demolished in a phase is listed under `demolished` and left out. A floor
+ * that was there before the job (the Existing phase, or one before it) counts
+ * in every area and is listed under `existing`: rates per area don't price it,
+ * the rule the pro forma and `cost.price` follow. Cost assumptions are the
+ * reader's own: they are never written to the model.
  */
 
 type Elements = Readonly<Record<string, BimElement>>;
@@ -50,10 +54,18 @@ export interface DesignMetricsOptions {
   readonly occupancyKey?: string;
 }
 
+/** The part of an area that was there before the job: counted, and not work to price. */
+export interface DesignMetricsExisting {
+  readonly area: Measure;
+  readonly floors: number;
+}
+
 export interface DesignMetricsUseLine {
   readonly use: string;
   readonly area: Measure;
   readonly floors: number;
+  /** The part of `area` and `floors` that was there before the job. */
+  readonly existing: DesignMetricsExisting;
 }
 
 export interface DesignMetricsLevelLine {
@@ -82,8 +94,10 @@ export interface DesignMetrics {
     readonly floors: number;
     readonly byUse: readonly DesignMetricsUseLine[];
     /** Floors with no use: in the total and by level, never by use. */
-    readonly untagged: DesignMetricsListed;
+    readonly untagged: DesignMetricsListed & { readonly existing: DesignMetricsExisting };
     readonly byLevel: readonly DesignMetricsLevelLine[];
+    /** Floors there before the job (the Existing phase, or one before it): in every area above, with no cost from rates and no embodied carbon. */
+    readonly existing: DesignMetricsListed;
   };
   /** Floors whose outline gives no area: named, not counted as zero. Their area reads 0 because it is unknown. */
   readonly notMeasured: DesignMetricsListed;
@@ -102,7 +116,8 @@ interface FloorShare {
   readonly use: string | null;
   /** Whole mm²; 0 unless counted or no_use. */
   readonly mm2: number;
-  /** The stored demolition phase id, resolved against the phases when read. */
+  /** The stored phase ids, resolved against the phases when read. */
+  readonly createdRaw: string | null;
   readonly demolishedRaw: string | null;
 }
 
@@ -116,6 +131,7 @@ interface Bucket {
   readonly state: FloorState;
   readonly levelId: string | null;
   readonly use: string | null;
+  readonly createdRaw: string | null;
   readonly demolishedRaw: string | null;
   readonly mm2: number;
   readonly floors: number;
@@ -171,13 +187,14 @@ function floorShare(elements: Elements, el: BimElement, set: PackSet, key: strin
   const m2 = measureElement(elements, el, set)?.values["qto.area"];
   const levelId = elementLevel(elements, el)?.id ?? null;
   const use = useOf(el, key);
+  const createdRaw = typeof el.phaseCreated === "string" && el.phaseCreated !== "" ? el.phaseCreated : null;
   const demolishedRaw = typeof el.phaseDemolished === "string" && el.phaseDemolished !== "" ? el.phaseDemolished : null;
-  if (m2 === undefined || !(m2 > 0)) return { state: "no_area", levelId, use, mm2: 0, demolishedRaw };
-  return { state: use === null ? "no_use" : "counted", levelId, use, mm2: Math.round(m2 * MM2_PER_M2), demolishedRaw };
+  if (m2 === undefined || !(m2 > 0)) return { state: "no_area", levelId, use, mm2: 0, createdRaw, demolishedRaw };
+  return { state: use === null ? "no_use" : "counted", levelId, use, mm2: Math.round(m2 * MM2_PER_M2), createdRaw, demolishedRaw };
 }
 
 function bucketKey(s: FloorShare): string {
-  return [s.state, s.levelId ?? "", s.use ?? "", s.demolishedRaw ?? ""].join("\u0000");
+  return [s.state, s.levelId ?? "", s.use ?? "", s.createdRaw ?? "", s.demolishedRaw ?? ""].join("\u0000");
 }
 
 function applyShare(buckets: Map<string, Bucket>, s: FloorShare | null, sign: 1 | -1): void {
@@ -186,7 +203,7 @@ function applyShare(buckets: Map<string, Bucket>, s: FloorShare | null, sign: 1 
   const prior = buckets.get(k);
   const floors = (prior?.floors ?? 0) + sign;
   if (floors <= 0) buckets.delete(k);
-  else buckets.set(k, { state: s.state, levelId: s.levelId, use: s.use, demolishedRaw: s.demolishedRaw, mm2: (prior?.mm2 ?? 0) + sign * s.mm2, floors });
+  else buckets.set(k, { state: s.state, levelId: s.levelId, use: s.use, createdRaw: s.createdRaw, demolishedRaw: s.demolishedRaw, mm2: (prior?.mm2 ?? 0) + sign * s.mm2, floors });
 }
 
 function applyKind(kinds: Map<string, number>, el: BimElement | undefined, sign: 1 | -1): void {
@@ -315,16 +332,19 @@ export function designMetricsOf(elements: Elements, options: DesignMetricsOption
   const hit = byKey?.get(key);
   if (hit && hit.set === set && !packSetReadsRecorded()) return hit.core;
   const index = indexFor(elements, key);
-  // The phases are read only when some floor names a demolition phase.
+  // The phases are read only when some floor names one that needs them.
   let org: ReturnType<typeof organizationOf> | null = null;
+  let existingPhase: ReturnType<typeof existingPhaseReader> | null = null;
+  const isExisting = (raw: string | null): boolean => (existingPhase ??= existingPhaseReader(elements))(raw);
   // A stored demolition phase counts while that phase is live (as `phaseDemolishedOf` reads it).
   const demolished = (raw: string | null): boolean => raw !== null && (org ??= organizationOf({ elements, connections: [] })).phaseIndex.has(raw);
 
   let total = 0;
   let floors = 0;
-  const byUse = new Map<string, { mm2: number; floors: number }>();
+  const byUse = new Map<string, { mm2: number; floors: number; existingMm2: number; existingFloors: number }>();
   const byLevel = new Map<string, { mm2: number; floors: number }>();
-  const untagged = { mm2: 0, floors: 0 };
+  const untagged = { mm2: 0, floors: 0, existingMm2: 0, existingFloors: 0 };
+  const before = { mm2: 0, floors: 0 };
   const notMeasured = { floors: 0 };
   const gone = { mm2: 0, floors: 0 };
   for (const b of index.buckets.values()) {
@@ -344,15 +364,16 @@ export function designMetricsOf(elements: Elements, options: DesignMetricsOption
     l.mm2 += b.mm2;
     l.floors += b.floors;
     byLevel.set(lk, l);
-    if (b.state === "no_use" || b.use === null) {
-      untagged.mm2 += b.mm2;
-      untagged.floors += b.floors;
-      continue;
-    }
-    const u = byUse.get(b.use) ?? { mm2: 0, floors: 0 };
+    const u = b.state === "no_use" || b.use === null ? untagged : byUse.get(b.use) ?? { mm2: 0, floors: 0, existingMm2: 0, existingFloors: 0 };
     u.mm2 += b.mm2;
     u.floors += b.floors;
-    byUse.set(b.use, u);
+    if (isExisting(b.createdRaw)) {
+      u.existingMm2 += b.mm2;
+      u.existingFloors += b.floors;
+      before.mm2 += b.mm2;
+      before.floors += b.floors;
+    }
+    if (u !== untagged && b.use !== null) byUse.set(b.use, u);
   }
 
   const levelName = (id: string): string | null => {
@@ -370,7 +391,7 @@ export function designMetricsOf(elements: Elements, options: DesignMetricsOption
     grossArea: {
       total: area(total),
       floors,
-      byUse: [...byUse].sort((a, b) => cmp(a[0], b[0])).map(([use, v]) => ({ use, area: area(v.mm2), floors: v.floors })),
+      byUse: [...byUse].sort((a, b) => cmp(a[0], b[0])).map(([use, v]) => ({ use, area: area(v.mm2), floors: v.floors, existing: { area: area(v.existingMm2), floors: v.existingFloors } })),
       untagged: {
         count: untagged.floors,
         area: area(untagged.mm2),
@@ -378,10 +399,19 @@ export function designMetricsOf(elements: Elements, options: DesignMetricsOption
         message: untagged.floors
           ? `${untagged.floors} floor${s(untagged.floors)} ${untagged.floors === 1 ? "has" : "have"} no use (${key}): counted in the gross area, not by use, and not priced. Tag each floor with its use.`
           : `Every measured floor has a use (${key}).`,
+        existing: { area: area(untagged.existingMm2), floors: untagged.existingFloors },
       },
       byLevel: [...byLevel]
         .sort((a, b) => levelElevation(a[0]) - levelElevation(b[0]) || cmp(a[0], b[0]))
         .map(([id, v]) => ({ levelId: id === "" ? null : id, level: levelName(id), area: area(v.mm2), floors: v.floors })),
+      existing: {
+        count: before.floors,
+        area: area(before.mm2),
+        elementIds: ids((x) => x.state !== "no_area" && !demolished(x.demolishedRaw) && isExisting(x.createdRaw), before.floors),
+        message: before.floors
+          ? `${before.floors} floor${s(before.floors)} ${before.floors === 1 ? "was" : "were"} there before the job (in the Existing phase or an earlier one): counted in the gross area, with no new cost or embodied carbon.`
+          : "No floor was there before the job.",
+      },
     },
     notMeasured: {
       count: notMeasured.floors,
@@ -569,6 +599,7 @@ export type DesignMetricsCostBasis = { readonly rates: DesignMetricsRates } | { 
 
 export interface DesignMetricsCostUseLine {
   readonly use: string;
+  /** The area priced: what the job builds, without floors that were there before it. */
   readonly area: Measure;
   readonly rate: { readonly amount: MoneyAmount; readonly per: string };
   readonly amount: MoneyAmount;
@@ -630,7 +661,15 @@ function ratesKey(r: DesignMetricsRates): string {
   return `rates:${sha384Digest(utf8Bytes(canonicalJson([r.currency, uses])))}`;
 }
 
-/** The cost of the metrics under what the reader bound; `not_bound`, in words, when nothing is. */
+/** What the job builds of an area, worked in the whole mm² both parts were summed in, so no rounding slips into the cost. */
+function newArea(whole: Measure, existing: DesignMetricsExisting): Measure {
+  return area(Math.round(whole.value * MM2_PER_M2) - Math.round(existing.area.value * MM2_PER_M2));
+}
+
+/**
+ * The cost of the metrics under what the reader bound; `not_bound`, in words, when nothing is.
+ * Rates per area price what the job builds: a floor that was there before it has no cost and needs no rate.
+ */
 export function designMetricsCost(metrics: Pick<DesignMetrics, "grossArea">, basis: DesignMetricsCostBasis | undefined): DesignMetricsCost {
   if (basis === undefined) return { state: "not_bound", message: "No cost basis is bound in this session, so there is no cost. Bind your rates per area or a price list you may read." };
   if ("priced" in basis) return costFromPriced(basis.priced);
@@ -641,22 +680,28 @@ export function designMetricsCost(metrics: Pick<DesignMetrics, "grossArea">, bas
   const unpriced: DesignMetricsUnpriced[] = [];
   let total = zeroMoney(r.currency);
   for (const line of metrics.grossArea.byUse) {
+    const floors = line.floors - line.existing.floors;
+    if (floors <= 0) continue;
     const h = r.uses[line.use]?.hardCost;
     if (!h) {
-      unpriced.push({ identity: `use:${line.use}`, what: line.use, reason: r.uses[line.use] ? "its rates give no hardCost" : "the rates name no cost for this use", elementCount: line.floors });
+      unpriced.push({ identity: `use:${line.use}`, what: line.use, reason: r.uses[line.use] ? "its rates give no hardCost" : "the rates name no cost for this use", elementCount: floors });
       continue;
     }
-    const amount = multiplyMoney(h.amount, convert(line.area.value, "m2", h.per as UnitCode));
+    const built = newArea(line.area, line.existing);
+    const amount = multiplyMoney(h.amount, convert(built.value, "m2", h.per as UnitCode));
     total = addMoney(total, amount);
-    byUse.push({ use: line.use, area: line.area, rate: { amount: h.amount, per: h.per }, amount });
+    byUse.push({ use: line.use, area: built, rate: { amount: h.amount, per: h.per }, amount });
   }
   const untagged = metrics.grossArea.untagged;
-  if (untagged.count > 0) unpriced.push({ identity: "untagged", what: "floors with no use", reason: "a floor needs a use to take a rate", elementCount: untagged.count });
+  const untaggedNew = untagged.count - untagged.existing.floors;
+  if (untaggedNew > 0) unpriced.push({ identity: "untagged", what: "floors with no use", reason: "a floor needs a use to take a rate", elementCount: untaggedNew });
   const coverage = unpriced.length === 0 ? "complete" : byUse.length === 0 ? "unpriced" : "partial";
-  return {
-    state: "priced", from: "rates", basisKey: ratesKey(r), currency: r.currency, total, coverage, byUse, unpriced,
-    message: coverage === "complete" ? "Every use is priced with your rates." : `${unpriced.length} use${unpriced.length === 1 ? " has" : "s have"} no price: the total leaves ${unpriced.length === 1 ? "it" : "them"} out, never as zero.`,
-  };
+  const n = metrics.grossArea.existing.count;
+  const left = n > 0 ? ` ${n} floor${n === 1 ? " was" : "s were"} there before the job and ${n === 1 ? "adds" : "add"} no cost.` : "";
+  const words = coverage !== "complete"
+    ? `${unpriced.length} use${unpriced.length === 1 ? " has" : "s have"} no price: the total leaves ${unpriced.length === 1 ? "it" : "them"} out, never as zero.`
+    : n > 0 && byUse.length === 0 ? "The job builds no floor, so there is nothing to price." : "Every use is priced with your rates.";
+  return { state: "priced", from: "rates", basisKey: ratesKey(r), currency: r.currency, total, coverage, byUse, unpriced, message: words + left };
 }
 
 function costFromPriced(p: PricedTakeoff): DesignMetricsCost {

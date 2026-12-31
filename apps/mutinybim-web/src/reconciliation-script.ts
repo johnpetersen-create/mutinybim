@@ -5,7 +5,7 @@ import { canonicalJson } from "@permitzip/bim-kernel";
 import { agentActor } from "@permitzip/bim-sync";
 import { approvalIoFromRequest, type ApprovalGate } from "@permitzip/bim-mcp";
 import { reconciliationModelId, reconciliationScriptRef as script, reconciliationValuesSchema } from "@permitzip/bim-script";
-import { reconciliationRole, type hostedReconciliation } from "./reconciliation";
+import { previewOnly, reconciliationRole, type hostedReconciliation } from "./reconciliation";
 import type { ModelAccess } from "./db";
 import type { modelAccessPreviews } from "./model-access-script";
 
@@ -50,7 +50,7 @@ export function reconciliationScript(host: ReconciliationHost, session: Session)
     if (!parsed.success || (parsed.data.project_id !== undefined && !["local", projectId].includes(parsed.data.project_id)))
       return refuse("Use host.reconciliation version 1 on a native destination Main.");
     if (tool === "bim_check_output") return reply({ status: "ok", ok: true, findings: [], script,
-      next: "Call bim_run_script on the destination Main with values.source set to an owned model ID. See branches.reconcileModel." });
+      next: "Call bim_run_script on the destination Main with values.source set to a model you own or can edit. Shared sources are preview only. See branches.reconcileModel." });
     const { model_id: model, values } = parsed.data;
     const input = reconciliationValuesSchema.safeParse(values);
     if (!input.success || !model || input.data.source === model)
@@ -76,9 +76,10 @@ export function reconciliationScript(host: ReconciliationHost, session: Session)
         problems: problems.slice(0, 100), problemCount: problems.length,
         missing: missing.slice(0, 100), missingCount: missing.length,
         changes, connections: plan.connections.length };
-      if (!name || !records.length || problems.length || missing.length) {
+      if (!review.canStage || !name || !records.length || problems.length || missing.length) {
         if (kept) { previews.discard(hash); return refuse(stale); }
-        return reply({ status: "reported", reconciliation, nothing_changed: true });
+        return reply({ status: "reported", reconciliation, nothing_changed: true,
+          ...(!review.canStage && { message: previewOnly }) });
       }
       const summary = "Create review branch " + JSON.stringify(name) + " on Main r" + review.destination;
       const selected = rows.filter(row => row.action !== "defer" && row.state !== "accepted" && row.state !== "local edits");
@@ -121,7 +122,7 @@ export function reconciliationScript(host: ReconciliationHost, session: Session)
     } catch {
       if (kept) previews.discard(hash);
       return writing ? reply({ status: "unconfirmed", message: "Check the destination branch list before trying again." })
-        : refuse("Check source ownership, destination edit access, both revisions and object choices. Compare again.");
+        : refuse("Check edit access to both models, both revisions and object choices. Compare again.");
     } finally {
       if (kept) {
         if (writing) previews.retire(kept.target);

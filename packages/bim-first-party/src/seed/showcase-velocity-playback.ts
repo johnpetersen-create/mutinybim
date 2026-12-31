@@ -14,7 +14,7 @@ export function velocityPlans(): Command[] {
     { type: "create_text_note", itemId: "note-room-mesh", ownerId: sheetId, at: { x: 58, y: 26 }, width: 228, textSize: 2.8,
       paragraphs: [{ runs: [{ text: "Room mesh    room-mesh checks the analytical shell before building a box grid." }] }] },
     { type: "create_text_note", itemId: "note-diffuser-jets", ownerId: sheetId, at: { x: 536, y: 26 }, width: 228, textSize: 2.8,
-      paragraphs: [{ runs: [{ text: "Diffuser data    diffuser-jets checks a documented profile against live airflow." }] }] },
+      paragraphs: [{ runs: [{ text: "Diffuser jets    Check diffuser-jets profiles and review live flow ranges in room-exchange." }] }] },
     { type: "create_text_note", itemId: "note-occupied-air-speed", ownerId: sheetId, at: { x: 297, y: 43 }, width: 228, textSize: 2.8,
       paragraphs: [{ runs: [{ text: "Occupied seats    occupied-air-speed checks all frames on the lower velocity plan." }] }] },
     { type: "create_text_note", itemId: "note-seat-radiation", ownerId: sheetId, at: { x: 297, y: 77 }, width: 228, textSize: 2.8,

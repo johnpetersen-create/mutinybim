@@ -18,8 +18,10 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { SQLITE_PRIVATE_ESTIMATES, sqlitePrivateEstimates, type PrivateEstimates } from "./private-estimates";
 import { LIBRARY_SCHEMA, sqliteLibrary, type OrganizationLibrary } from "./organization-library-store";
 import { ORGANIZATION_SCHEMA, sqliteOrganizations, type Organizations, type Audience } from "./organizations";
+import { matchesForkOrigin, mayReserveFork, recordFork, sqliteForks, SQLITE_FORK_SCHEMA, type ForkPermissions, type ForkPin } from "./fork-permissions";
 import { occupiedSlots, sqliteTransfers, SQLITE_TRANSFER_SCHEMA, type Transfers } from "./model-transfers";
 import { sqliteInvitations, SQLITE_INVITATION_SCHEMA, type Invitations } from "./model-invitations";
 import { sqliteModelFiles, SQLITE_MODEL_FILES_SCHEMA, type ModelFiles } from "./model-files";
@@ -452,10 +454,12 @@ CREATE TABLE IF NOT EXISTS linked_offers (
 `;
 
 export interface WebStore {
+  readonly forks?: ForkPermissions;
   readonly transfers: Transfers;
   readonly invitations: Invitations;
   readonly organizations: Organizations;
   readonly organizationLibrary: OrganizationLibrary;
+  readonly privateEstimates: PrivateEstimates;
   readonly files: ModelFiles;
   readonly issuedSheetShares: IssuedSheetShares;
   close(): Promise<void>;
@@ -525,7 +529,7 @@ export interface WebStore {
   createModel(input: { id: string; ownerId: string; name: string }): Promise<ModelRow>;
   creationByKey(ownerId: string, key: string): Promise<ModelCreation | null>;
   pendingCreations(ownerId: string): Promise<readonly ModelCreation[]>;
-  reserveCreation(input: ModelCreation, limit: number): Promise<CreationReservation>;
+  reserveCreation(input: ModelCreation, limit: number, fork?: ForkPin): Promise<CreationReservation>;
   finishCreation(ownerId: string, key: string, state: "ready" | "abandoned"): Promise<ModelCreation>;
   modelsOf(userId: string): Promise<readonly ModelRow[]>;
   modelById(id: string): Promise<ModelRow | null>;
@@ -899,6 +903,7 @@ export function openDb(file: string): WebStore {
     db.exec(SQLITE_INVITATION_SCHEMA);
     db.exec(ORGANIZATION_SCHEMA);
     db.exec(LIBRARY_SCHEMA);
+    db.exec(SQLITE_PRIVATE_ESTIMATES);
     if (!db.prepare("SELECT 1 FROM pragma_table_info('model_creations') WHERE name = 'organization_id'").get()) {
       db.exec("ALTER TABLE model_creations ADD COLUMN organization_id TEXT");
       db.exec("ALTER TABLE model_creations ADD COLUMN organization_role TEXT CHECK (organization_role IN ('view','edit'))");
@@ -906,6 +911,7 @@ export function openDb(file: string): WebStore {
     db.exec(SQLITE_MODEL_FILES_SCHEMA);
     db.exec(SQLITE_ISSUED_SHEET_SHARES_SCHEMA);
     db.exec(SQLITE_SHARE_EVENTS_SCHEMA);
+    db.exec(SQLITE_FORK_SCHEMA);
   });
 
   function creationByKey(ownerId: string, key: string): ModelCreation | null {
@@ -932,9 +938,11 @@ export function openDb(file: string): WebStore {
   }
 
   return {
+    forks: sqliteForks(db, writeTransaction),
     transfers: sqliteTransfers(db, writeTransaction),
     organizations: sqliteOrganizations(db, writeTransaction),
     organizationLibrary: sqliteLibrary(db, writeTransaction),
+    privateEstimates: sqlitePrivateEstimates(db),
     invitations: sqliteInvitations(db, writeTransaction),
     files: sqliteModelFiles(db, writeTransaction),
     issuedSheetShares: sqliteIssuedSheetShares(db, writeTransaction),
@@ -1180,9 +1188,12 @@ export function openDb(file: string): WebStore {
       return db.prepare("SELECT * FROM model_creations WHERE owner_id = ? AND state = 'reserved' ORDER BY model_id")
         .all(ownerId).map(toModelCreation);
     },
-    async reserveCreation(input, limit) {
+    async reserveCreation(input, limit, fork) {
       return writeTransaction(() => {
+        if (fork && (input.audience || input.starter !== "blank" || input.owner_id !== fork.recipientId ||
+            !mayReserveFork(db, fork))) return "conflict";
         const prior = creationByKey(input.owner_id, input.creation_key);
+        if (prior && fork && !matchesForkOrigin(db, prior.model_id, fork)) return "conflict";
         if (prior) return prior.name === input.name && prior.starter === input.starter &&
           prior.audience?.organization_id === input.audience?.organization_id &&
           prior.audience?.organization_role === input.audience?.organization_role ? prior : "conflict";
@@ -1196,6 +1207,7 @@ export function openDb(file: string): WebStore {
           VALUES (?, ?, ?, ?, ?, ?, 'reserved', ?, ?)`)
           .run(input.owner_id, input.creation_key, input.model_id, input.name, input.starter, input.starter_hash,
             input.audience?.organization_id ?? null, input.audience?.organization_role ?? null);
+        if (fork) recordFork(db, input.model_id, fork);
         return { ...input, state: "reserved" as const };
       });
     },

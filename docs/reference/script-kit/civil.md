@@ -29,6 +29,8 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`civil.detentionRouting`](#civildetentionrouting): Computes USDA NRCS TR-55 Curve Number runoff, unit hydrograph, and Modified Puls detention pond or underground chamber routing (`civil.detention_routing`).
 - [`civil.bioretentionBasin`](#civilbioretentionbasin): Sizes or checks a stormwater bioretention cell, rain garden, or infiltration basin (`civil.bioretention_basin`, v1.0.0) per CWP / Maryland & Virginia Stormwater Design Manuals and FHWA HEC-22.
 - [`civil.bioretentionBasinBlock`](#civilbioretentionbasinblock): Validates stormwater bioretention / rain garden / infiltration basin inputs and returns flat live calculation sheet block options (`template: "civil.bioretention_basin"`, `title`, `options`) ready for `documents.placeCalcBlock`.
+- [`civil.culvertHydraulics`](#civilculverthydraulics): Evaluates FHWA HDS-5 (3rd Ed.) circular and box culvert inlet control (Appendix A Eqs.
+- [`civil.placeCulvertHydraulics`](#civilplaceculverthydraulics): Places a live FHWA HDS-5 culvert hydraulics calculation block (`civil.culvert_hydraulics`) on a sheet showing inlet vs. outlet control headwater, HW/D check, roadway overtopping/freeboard, outlet velocity, and HDS-5 citations.
 - [`civil.stormNetwork`](#civilstormnetwork): Reads per-pipe upstream and downstream inverts (mm), sump and orifice dimensions, chamber storage, storm runoff, Manning full-flow pipe capacity and upstream/downstream structure trace (`civil.storm_network`).
 - [`civil.siteDiagnostics`](#civilsitediagnostics): Reads storm pipe cover depths against grading surfaces and 3D utility crossing clearances (`civil.site_diagnostics`).
 - [`civil.utilityGroundProfile`](#civilutilitygroundprofile): Samples one grading surface above 1 to 16 straight pipes (`civil.utility_ground_profile`): at even stations, at most `spacing` apart with both ends included, it gives ground (null where the surface has no face), crown, invert and cover, plus how many stations had ground.
@@ -38,9 +40,13 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`civil.joinCadSurveyPipe`](#civiljoincadsurveypipe): Joins one named open end of a surveyed site pipe to one named open end of an existing site pipe (`civil.cad_survey_join`, then `connect_runs`).
 - [`civil.placeInletChart`](#civilplaceinletchart): Places a live printable FHWA HEC-22 Inlet Capacity Curve chart (`civil.inlet_capacity_curve`) onto a sheet.
 - [`civil.fireFlow`](#civilfireflow): ISO/IFC Appendix B fire flow, duration & storage (`civil.fire_flow`).
+- [`civil.aashtoPavementDesign`](#civilaashtopavementdesign): AASHTO 1993 flexible (HMA) and rigid (JPCP) pavement thickness design (`civil.aashto_pavement_design`): direct or compound-growth 18-kip ESALs, reliability ZR, exact required structural number SN_req with layered SN, base/subbase protection, and Table 3.1 minimum thickness checks (flexible), or exact required PCC slab thickness D_req with ESAL capacity, JPCP joint spacing (<= min(24*D, 15 ft)), and dowel bar recommendation (rigid).
+- [`civil.aashtoPavementDesignBlock`](#civilaashtopavementdesignblock): Build a live `civil.aashto_pavement_design` AASHTO 1993 pavement thickness design calculation sheet block (`{ template, options }`) ready for `documents.placeCalcBlock`.
 - [`civil.utilityDemand`](#civilutilitydemand): Potable water & Harmon sanitary GPD/GPM demand (`civil.utility_demand`).
 - [`civil.pressureHydraulics`](#civilpressurehydraulics): Hazen-Williams head loss, residual PSI & AWWA M41 thrust (`civil.pressure_hydraulics`).
 - [`civil.sanitaryHydraulics`](#civilsanitaryhydraulics): Ten States sanitary slope, Manning partial flow & velocity (`civil.sanitary_hydraulics`).
+- [`civil.sanitaryLiftStation`](#civilsanitaryliftstation): Sizes a sanitary sewer lift station wet well, duplex/triplex pump duty & NEMA motor HP, elevation schedule, anti-flotation safety factor, and force main Hazen-Williams TDH & scouring velocity per Ten States Standards Ch. 40 and WEF MOP FD-4 (`civil.sanitary_lift_station`).
+- [`civil.sanitaryLiftStationBlock`](#civilsanitaryliftstationblock): Builds a live `civil.sanitary_lift_station` calculation sheet block spec (`{ template, options }`) for `documents.placeCalcBlock` showing Ten States Ch. 40 / WEF MOP FD-4 force main hydraulics, wet well cycle/retention checks, elevation schedule, and anti-flotation safety factor.
 - [`civil.siteUtilities`](#civilsiteutilities): Reads site utility pipes, appurtenances, cover, separation & handoffs (`civil.site_utilities`).
 - [`civil.layoutStorm`](#civillayoutstorm): Design a pitched storm network at any bearing with per-connector inverts, a catch basin sump and orifice plate, manhole, tee, storage chamber and outfall.
 - [`civil.importLandXmlPipeNetworks`](#civilimportlandxmlpipenetworks): Imports LandXML 1.2 `<PipeNetworks>` & `<Alignments>` (`civil.import_landxml_pipe_networks`).
@@ -103,6 +109,18 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`civil.placeNarrativeBlock`](#civilplacenarrativeblock): Places a structured civil narrative (`civil_general_notes`, `civil_utility_notes`, `civil_esc_sequence`) or specification table (`civil_esc_seeding_table`, `civil_certification_block`) onto an Arch D sheet at top-left paper position `at`.
 - [`civil.sheetPileWall`](#civilsheetpilewall): USACE EM 1110-2-2504 / USS Steel Sheet Piling Design Manual cantilever and anchored (free-earth support) steel sheet pile wall design (`civil.sheet_pile_wall`).
 - [`civil.sheetPileWallBlock`](#civilsheetpilewallblock): Builds a live USACE EM 1110-2-2504 sheet pile wall calculation sheet block payload (`{ template: "civil.sheet_pile_wall", options }`) for `documents.placeCalcBlock`.
+- [`civil.roadwaySightDistance`](#civilroadwaysightdistance): Evaluates AASHTO Green Book (7th Ed., Chapter 3) roadway Stopping Sight Distance (SSD) on level and sloped grades, crest and sag vertical curve minimum lengths and K-values (both L >= S and L < S regimes, sag rider comfort, K <= 167 curbed drainage advisory), horizontal curve minimum radius R_min (Table 3-7 side friction) and sightline offset HSO (Eq. 3-38), Decision Sight Distance (Table 3-3 Maneuvers A-E), and two-lane Passing Sight Distance (Table 3-4) via `civil.roadway_sight_distance`.
+- [`civil.roadwaySightDistanceBlock`](#civilroadwaysightdistanceblock): Builds flat scalar sheet block options (`{ template: "civil.roadway_sight_distance", options }`) for a live AASHTO Green Book roadway sight distance calculation block to pass directly into `documents.placeCalcBlock`.
+- [`civil.slopeStability`](#civilslopestability): Deterministic USACE EM 1110-2-1902 / FHWA GEC-11 geotechnical slope stability analysis (`civil.slope_stability`): closed-form infinite slope translational check (with pore-water ratio `ru` or parallel seepage ratio `seepage_depth_ratio`) or circular slip Ordinary Method of Slices (Fellenius) plus Simplified Bishop iterative solver (`m_alpha > 0.2` guard, explicit slip circle or deterministic toe/base critical circle grid search), crest surcharge, and pseudostatic seismic loading (`kh`).
+- [`civil.slopeStabilityBlock`](#civilslopestabilityblock): Build a live `civil.slope_stability` calculation sheet block (`{ template, title, options }`) for Simplified Bishop, Fellenius OMS, or infinite slope stability to pass directly into `documents.placeCalcBlock(ctx, sheet, block.template, at, { title: block.title, options: block.options })`.
+- [`civil.deepFoundationPile`](#civildeepfoundationpile): Runs FHWA GEC-10 (Drilled Shafts) / FHWA GEC-12 (Driven Piles) & AASHTO LRFD §10.7–10.8 axial compression, uplift, negative skin friction (downdrag), and pile group capacity (`civil.deep_foundation_pile`).
+- [`civil.deepFoundationPileBlock`](#civildeepfoundationpileblock): Builds a live FHWA GEC-10/12 & AASHTO LRFD deep foundation axial capacity calculation sheet block payload (`{ template: "civil.deep_foundation_pile", options }`) ready to pass to `documents.placeCalcBlock`.
+- [`civil.weirOrificeSpillway`](#civilweirorificespillway): USBR Design of Small Dams / FHWA HDS-4 / HEC-22 hydraulic weir, orifice, and multi-stage (1–6) outlet spillway rating curve and freeboard check.
+- [`civil.weirOrificeSpillwayBlock`](#civilweirorificespillwayblock): Builds a live USBR / FHWA HDS-4 hydraulic weir, orifice, and multi-stage outlet spillway rating curve calculation sheet block (`{ template: "civil.weir_orifice_spillway", options }`) for `documents.placeCalcBlock`, chunking `stages_json` automatically when needed.
+- [`civil.soilConsolidation`](#civilsoilconsolidation): Runs Terzaghi 1D primary consolidation settlement (3-case NC / OC elastic / OC yielding), optional 2:1 or Boussinesq center footing stress distribution, Skempton-Bjerrum 3D pore-pressure mu correction, exact Terzaghi Fourier series time-rate (Tv, U, t50, t90, time to target), secondary compression creep (C_alpha), and post-construction residual / surcharge preload evaluation per USACE EM 1110-1-1904 and FHWA-NHI-06-088 (GEC-5).
+- [`civil.soilConsolidationBlock`](#civilsoilconsolidationblock): Runs `civil.soil_consolidation` and places a live Terzaghi 1D soil consolidation calculation block onto `spec.sheet` at `spec.at` (`CALC_SHEET_POINT`), returning `{ itemId, template, title, options, result }`.
+- [`civil.gravitySewer`](#civilgravitysewer): Ten States Standards (Ch. 30 & §11.243) and ASCE MOP 60 / WEF FD-5 sanitary gravity sewer sizing and partial-flow hydraulic check (`civil.gravity_sewer`).
+- [`civil.gravitySewerBlock`](#civilgravitysewerblock): Builds a live Ten States Standards / ASCE MOP 60 sanitary gravity sewer calculation sheet block payload (`{ template: "civil.gravity_sewer", options }`) for `documents.placeCalcBlock`.
 
 ## civil.importLandXml
 
@@ -607,13 +625,13 @@ export default defineScript({
 
 ## civil.stormHydraulics
 
-Reads live 19-column Rational/IDF pipe capacity and 17-column FHWA HEC-22 HGL/EGL backwater results from the model's storm network (`civil.storm_hydraulics`).
+Reads live 19-column Rational/IDF pipe capacity and 17-column FHWA HEC-22 HGL/EGL backwater results from the model's storm network (`civil.storm_hydraulics`). Give the site's own rainfall `depths` for one return period, or it uses a built-in made-up table; `rainfall` in the answer says which.
 
 ```ts
 stormHydraulics(ctx: ScriptContext, options?: CivilStormHydraulicsSpec): unknown
 ```
 
-Topics: civil, storm, hec-22, hgl, egl, hydraulics, pipe capacity, backwater
+Topics: civil, storm, hec-22, hgl, egl, hydraulics, pipe capacity, backwater, rainfall depth, noaa atlas 14
 
 <details><summary>Example script</summary>
 
@@ -624,7 +642,10 @@ export default defineScript({
   reads: { levels: true, kinds: ["part", "run_segment", "zone", "mep_system", "civil.grading_surface"] },
   parameters: {},
   run(ctx) {
-    const hyd = civil.stormHydraulics(ctx, { returnPeriodYr: 10, useIdf: true });
+    const hyd = civil.stormHydraulics(ctx, {
+      returnPeriodYr: 10,
+      depths: [{ durationMin: 5, depth: units.in(0.52) }, { durationMin: 10, depth: units.in(0.83) }, { durationMin: 60, depth: units.in(1.94) }],
+    });
     ctx.report("Storm hydraulics", hyd);
   },
 });
@@ -820,6 +841,194 @@ export default defineScript({
     const block = civil.bioretentionBasinBlock({ mark: "BIO-1", drainage_area_acres: 1.5, impervious_pct: 75, water_quality_rainfall_in: 1.2, basin_bottom_area_sf: 2700, subsoil_infiltration_in_per_hr: 2.4, water_table_depth_ft: 8.0 });
     documents.placeCalcBlock(ctx, sheet, block.template, { x: units.mm(22), y: units.mm(22) }, { title: block.title, options: block.options });
     ctx.report("Placed bioretention block", { template: block.template, title: block.title });
+  },
+});
+```
+
+</details>
+
+## civil.culvertHydraulics
+
+Evaluates FHWA HDS-5 (3rd Ed.) circular and box culvert inlet control (Appendix A Eqs. A.1-A.3, Table A.1, linear transition across 3.5 < Q/(A·D^0.5) < 4.0) and outlet control (Chapter 3 Eq. 3.4b full-flow energy balance), returning governing headwater HW, HW/D ratio, roadway overtopping/freeboard, normal/critical depth, and outlet velocity scour warning (`civil.culvert_hydraulics`).
+
+```ts
+culvertHydraulics(ctx: ScriptContext, spec: CivilCulvertHydraulicsSpec): RunResult
+```
+
+Topics: civil, culvert, hds-5, fhwa, hydraulics, inlet control, outlet control, headwater, hw/d, overtopping, freeboard, outlet velocity, scour, box culvert, rcp, cmp, civil.culvert_hydraulics
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+// FHWA HDS-5 highway culvert hydraulics (inlet control, outlet control,
+// roadway overtopping/freeboard, and outlet velocity) + live sheet block.
+import { civil, defineScript, documents, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["sheet"], calc: ["civil.culvert_hydraulics"] },
+  parameters: {},
+  notes: {
+    publicNote:
+      "Evaluate circular RCP (inlet control), long CMP (outlet control), and twin concrete box culverts per FHWA HDS-5 and place live calculation blocks on sheet C-501.",
+  },
+  run(ctx) {
+    ctx.label("FHWA HDS-5 culvert hydraulics analysis and live calc sheet");
+
+    const rcpSpec = {
+      shape: "circular" as const,
+      barrels: 1,
+      diameter: units.in(36),
+      entranceType: "concrete_square_edge_headwall" as const,
+      flowCfs: 35,
+      length: units.ft(80),
+      inletInvert: units.ft(100.0),
+      outletInvert: units.ft(98.4),
+      tailwaterDepth: units.ft(1.5),
+      roadwayCrestElev: units.ft(106.0),
+      maxHwToD: 1.2,
+    };
+
+    const boxSpec = {
+      shape: "box" as const,
+      barrels: 2,
+      span: units.ft(6),
+      rise: units.ft(4),
+      entranceType: "box_wingwall_30_to_75" as const,
+      flowCfs: 260,
+      length: units.ft(100),
+      inletInvert: units.ft(100.0),
+      outletInvert: units.ft(98.5),
+      tailwaterDepth: units.ft(2.0),
+      roadwayCrestElev: units.ft(108.0),
+      maxHwToD: 1.2,
+    };
+
+    const rcp = civil.culvertHydraulics(ctx, rcpSpec);
+    const box = civil.culvertHydraulics(ctx, boxSpec);
+
+    const sheet = documents.sheet(ctx, {
+      number: "C-501",
+      name: "CULVERT HYDRAULICS (FHWA HDS-5)",
+      discipline: "civil",
+    });
+
+    const rcpBlock = civil.placeCulvertHydraulics(
+      ctx,
+      sheet,
+      { x: units.mm(30), y: units.mm(45) },
+      rcpSpec,
+      { mark: "CULV-1 (36 in RCP)", textSize: units.mm(2.6) },
+    );
+    const boxBlock = civil.placeCulvertHydraulics(
+      ctx,
+      sheet,
+      { x: units.mm(30), y: units.mm(265) },
+      boxSpec,
+      { mark: "CULV-2 (Twin 6x4 Box)", textSize: units.mm(2.6) },
+    );
+
+    ctx.report("Culvert hydraulics summary", {
+      sheet,
+      blocks: [rcpBlock, boxBlock],
+      rcp: rcp.ok ? { values: rcp.run.values, issues: rcp.run.issues } : { ok: false, reason: rcp.reason },
+      box: box.ok ? { values: box.run.values, issues: box.run.issues } : { ok: false, reason: box.reason },
+    });
+  },
+});
+```
+
+</details>
+
+## civil.placeCulvertHydraulics
+
+Places a live FHWA HDS-5 culvert hydraulics calculation block (`civil.culvert_hydraulics`) on a sheet showing inlet vs. outlet control headwater, HW/D check, roadway overtopping/freeboard, outlet velocity, and HDS-5 citations.
+
+```ts
+placeCulvertHydraulics(ctx: ScriptContext, sheet: string, at: { readonly x: Measure; readonly y: Measure }, spec: CivilCulvertHydraulicsSpec, options?: CivilCulvertHydraulicsBlockOptions): string
+```
+
+Topics: civil, culvert, hds-5, calc block, sheet block, inlet control, outlet control, headwater, overtopping, freeboard, civil.culvert_hydraulics
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+// FHWA HDS-5 highway culvert hydraulics (inlet control, outlet control,
+// roadway overtopping/freeboard, and outlet velocity) + live sheet block.
+import { civil, defineScript, documents, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["sheet"], calc: ["civil.culvert_hydraulics"] },
+  parameters: {},
+  notes: {
+    publicNote:
+      "Evaluate circular RCP (inlet control), long CMP (outlet control), and twin concrete box culverts per FHWA HDS-5 and place live calculation blocks on sheet C-501.",
+  },
+  run(ctx) {
+    ctx.label("FHWA HDS-5 culvert hydraulics analysis and live calc sheet");
+
+    const rcpSpec = {
+      shape: "circular" as const,
+      barrels: 1,
+      diameter: units.in(36),
+      entranceType: "concrete_square_edge_headwall" as const,
+      flowCfs: 35,
+      length: units.ft(80),
+      inletInvert: units.ft(100.0),
+      outletInvert: units.ft(98.4),
+      tailwaterDepth: units.ft(1.5),
+      roadwayCrestElev: units.ft(106.0),
+      maxHwToD: 1.2,
+    };
+
+    const boxSpec = {
+      shape: "box" as const,
+      barrels: 2,
+      span: units.ft(6),
+      rise: units.ft(4),
+      entranceType: "box_wingwall_30_to_75" as const,
+      flowCfs: 260,
+      length: units.ft(100),
+      inletInvert: units.ft(100.0),
+      outletInvert: units.ft(98.5),
+      tailwaterDepth: units.ft(2.0),
+      roadwayCrestElev: units.ft(108.0),
+      maxHwToD: 1.2,
+    };
+
+    const rcp = civil.culvertHydraulics(ctx, rcpSpec);
+    const box = civil.culvertHydraulics(ctx, boxSpec);
+
+    const sheet = documents.sheet(ctx, {
+      number: "C-501",
+      name: "CULVERT HYDRAULICS (FHWA HDS-5)",
+      discipline: "civil",
+    });
+
+    const rcpBlock = civil.placeCulvertHydraulics(
+      ctx,
+      sheet,
+      { x: units.mm(30), y: units.mm(45) },
+      rcpSpec,
+      { mark: "CULV-1 (36 in RCP)", textSize: units.mm(2.6) },
+    );
+    const boxBlock = civil.placeCulvertHydraulics(
+      ctx,
+      sheet,
+      { x: units.mm(30), y: units.mm(265) },
+      boxSpec,
+      { mark: "CULV-2 (Twin 6x4 Box)", textSize: units.mm(2.6) },
+    );
+
+    ctx.report("Culvert hydraulics summary", {
+      sheet,
+      blocks: [rcpBlock, boxBlock],
+      rcp: rcp.ok ? { values: rcp.run.values, issues: rcp.run.issues } : { ok: false, reason: rcp.reason },
+      box: box.ok ? { values: box.run.values, issues: box.run.issues } : { ok: false, reason: box.reason },
+    });
   },
 });
 ```
@@ -1089,6 +1298,84 @@ export default defineScript({
 
 </details>
 
+## civil.aashtoPavementDesign
+
+AASHTO 1993 flexible (HMA) and rigid (JPCP) pavement thickness design (`civil.aashto_pavement_design`): direct or compound-growth 18-kip ESALs, reliability ZR, exact required structural number SN_req with layered SN, base/subbase protection, and Table 3.1 minimum thickness checks (flexible), or exact required PCC slab thickness D_req with ESAL capacity, JPCP joint spacing (<= min(24*D, 15 ft)), and dowel bar recommendation (rigid). Read-only.
+
+```ts
+aashtoPavementDesign(ctx: ScriptContext, spec: CivilAashtoPavementSpec): CivilAashtoPavementResult
+```
+
+Topics: civil, pavement, pavement design, pavement thickness, aashto, aashto 1993, flexible pavement, rigid pavement, hma, asphalt, jpcp, pcc slab, concrete pavement, structural number, esal, w18, resilient modulus, subgrade modulus, dowel bars, joint spacing, civil.aashto_pavement_design
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, civil } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    const flex = civil.aashtoPavementDesign(ctx, {
+      mark: "PV-FLEX-1",
+      pavement_type: "flexible",
+      design_esal_w18: 5_000_000,
+      reliability_pct: 95,
+      subgrade_mr_psi: 5_000,
+      base_mr_psi: 30_000,
+      layers: [
+        { name: "HMA Surface", role: "surface", thickness_in: 6.5, layer_coeff_a: 0.44 },
+        { name: "Crushed Base", role: "base", thickness_in: 10.0, layer_coeff_a: 0.14, drainage_coeff_m: 1.0 },
+        { name: "Granular Subbase", role: "subbase", thickness_in: 14.0, layer_coeff_a: 0.11, drainage_coeff_m: 1.0 },
+      ],
+    });
+    ctx.report("Flexible pavement", { status: flex.status, snReq: flex.detail.flexible?.snRequired, snProv: flex.detail.flexible?.snProvided });
+  },
+});
+```
+
+</details>
+
+## civil.aashtoPavementDesignBlock
+
+Build a live `civil.aashto_pavement_design` AASHTO 1993 pavement thickness design calculation sheet block (`{ template, options }`) ready for `documents.placeCalcBlock`. Supports both flexible (HMA layered section) and rigid (JPCP slab) pavement modes.
+
+```ts
+aashtoPavementDesignBlock(spec: CivilAashtoPavementSpec): CivilAashtoPavementBlockResult
+```
+
+Topics: civil, pavement, pavement design, pavement sheet block, aashto, aashto 1993, calc block, flexible pavement, rigid pavement, jpcp, hma, civil.aashto_pavement_design
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, civil, documents, units } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["sheet"] },
+  parameters: {},
+  run(ctx) {
+    const sheet = documents.sheet(ctx, { number: "C-502", name: "AASHTO 1993 Pavement Design", discipline: "civil" });
+    const block = civil.aashtoPavementDesignBlock({
+      mark: "PV-RIGID-1",
+      pavement_type: "rigid",
+      design_esal_w18: 5_100_000,
+      reliability_pct: 95,
+      pcc_modulus_rupture_sc_psi: 650,
+      pcc_elastic_modulus_ec_psi: 4_200_000,
+      subgrade_k_pci: 72,
+      load_transfer_j: 3.2,
+      drainage_coeff_cd: 1.0,
+      slab_thickness_in: 10.0,
+    });
+    documents.placeCalcBlock(ctx, sheet, block.template, { x: units.mm(25), y: units.mm(25) }, { title: "RIGID JPCP DESIGN", options: block.options });
+  },
+});
+```
+
+</details>
+
 ## civil.utilityDemand
 
 Potable water & Harmon sanitary GPD/GPM demand (`civil.utility_demand`).
@@ -1164,6 +1451,61 @@ export default defineScript({
   run(ctx) {
     const sh = civil.sanitaryHydraulics(ctx, { diameter: units.in(8), slopePct: 0.5, peakFlowGpm: 110, material: "civil.pvc_sdr26", pipeRole: "main" });
     ctx.report("Sanitary hydraulics", sh);
+  },
+});
+```
+
+</details>
+
+## civil.sanitaryLiftStation
+
+Sizes a sanitary sewer lift station wet well, duplex/triplex pump duty & NEMA motor HP, elevation schedule, anti-flotation safety factor, and force main Hazen-Williams TDH & scouring velocity per Ten States Standards Ch. 40 and WEF MOP FD-4 (`civil.sanitary_lift_station`). Read-only.
+
+```ts
+sanitaryLiftStation(ctx: ScriptContext, spec: CivilSanitaryLiftStationSpec): CivilSanitaryLiftStationResult
+```
+
+Topics: civil, lift station, pump station, wet well, force main, sanitary sewer, ten states, wef mop fd-4, scouring velocity, total dynamic head, tdh, cycle time, buoyancy, flotation, submersible pump, civil.sanitary_lift_station
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { calc: ["civil.sanitary_lift_station"] },
+  parameters: {},
+  run(ctx) {
+    const ls = civil.sanitaryLiftStation(ctx, { mark: "LS-1", peak_flow_gpm: 300, average_flow_gpm: 100, pump_configuration: "duplex_100_100", force_main_length_ft: 1200, force_main_diameter_in: 6, pipe_material: "pvc_c900", wet_well_diameter_ft: 8, active_depth_ft: 2.5, bottom_elev_ft: 80, pump_off_elev_ft: 82, influent_invert_elev_ft: 87.5, discharge_invert_ft: 112, rim_elev_ft: 98, groundwater_elev_ft: 90, base_projection_in: 12 });
+    ctx.report("Lift station", { status: ls.status, tdhAgedFt: ls.detail.tdhAgedFt, motorHp: ls.detail.selectedMotorHp });
+  },
+});
+```
+
+</details>
+
+## civil.sanitaryLiftStationBlock
+
+Builds a live `civil.sanitary_lift_station` calculation sheet block spec (`{ template, options }`) for `documents.placeCalcBlock` showing Ten States Ch. 40 / WEF MOP FD-4 force main hydraulics, wet well cycle/retention checks, elevation schedule, and anti-flotation safety factor.
+
+```ts
+sanitaryLiftStationBlock(spec: CivilSanitaryLiftStationSpec): CivilSanitaryLiftStationBlockResult
+```
+
+Topics: civil, lift station, wet well, force main, calc block, calculation sheet, ten states, wef mop fd-4, civil.sanitary_lift_station
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["sheet", "drawing_item"] },
+  parameters: {},
+  run(ctx) {
+    const block = civil.sanitaryLiftStationBlock({ mark: "LS-1", peak_flow_gpm: 300, average_flow_gpm: 100, pump_configuration: "duplex_100_100", force_main_length_ft: 1200, force_main_diameter_in: 6, pipe_material: "pvc_c900", wet_well_diameter_ft: 8, active_depth_ft: 2.5, bottom_elev_ft: 80, pump_off_elev_ft: 82, influent_invert_elev_ft: 87.5, discharge_invert_ft: 112, rim_elev_ft: 98, groundwater_elev_ft: 90, base_projection_in: 12 });
+    const sh = documents.sheet(ctx, { number: "C-503", name: "SANITARY LIFT STATION SIZING", discipline: "civil" });
+    documents.placeCalcBlock(ctx, sh, block.template, { x: units.mm(25), y: units.mm(25) }, { title: "LIFT STATION LS-1", options: block.options });
   },
 });
 ```
@@ -4652,6 +4994,472 @@ export default defineScript({
       mark: "SPW-1",
     });
     documents.placeCalcBlock(ctx, sheet, block.template, { x: units.mm(25), y: units.mm(25) }, { options: block.options });
+  },
+});
+```
+
+</details>
+
+## civil.roadwaySightDistance
+
+Evaluates AASHTO Green Book (7th Ed., Chapter 3) roadway Stopping Sight Distance (SSD) on level and sloped grades, crest and sag vertical curve minimum lengths and K-values (both L >= S and L < S regimes, sag rider comfort, K <= 167 curbed drainage advisory), horizontal curve minimum radius R_min (Table 3-7 side friction) and sightline offset HSO (Eq. 3-38), Decision Sight Distance (Table 3-3 Maneuvers A-E), and two-lane Passing Sight Distance (Table 3-4) via `civil.roadway_sight_distance`. Read-only.
+
+```ts
+roadwaySightDistance(ctx: ScriptContext, spec: RoadwaySightDistanceSpec): RoadwaySightDistanceCheckResult
+```
+
+Topics: civil, roadway, sight distance, stopping sight distance, SSD, AASHTO, Green Book, vertical curve, crest curve, sag curve, K-value, horizontal curve, HSO, sightline offset, decision sight distance, DSD, passing sight distance, PSD, superelevation, drainage K 167
+
+Search phrases: AASHTO stopping sight distance, vertical curve K value crest sag, horizontal sightline offset HSO, decision sight distance maneuver, passing sight distance two lane highway, minimum horizontal curve radius superelevation
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { ids: [] },
+  parameters: {},
+  run(ctx) {
+    const check = civil.roadwaySightDistance(ctx, {
+      mark: "STA 14+50 CREST VC-1",
+      design_speed_mph: 55,
+      grade_pct: -4,
+      vertical_curve: { kind: "crest", g1_pct: 3, g2_pct: -4, provided_length_ft: 950 },
+      dsd_maneuver: "A",
+      include_passing_sight: true,
+    });
+    ctx.report("AASHTO sight distance", { status: check.status, ssdDesignFt: check.detail.ssdDesignFt, kMin: check.detail.verticalCurve?.kMin });
+  },
+});
+```
+
+</details>
+
+## civil.roadwaySightDistanceBlock
+
+Builds flat scalar sheet block options (`{ template: "civil.roadway_sight_distance", options }`) for a live AASHTO Green Book roadway sight distance calculation block to pass directly into `documents.placeCalcBlock`.
+
+```ts
+roadwaySightDistanceBlock(spec: RoadwaySightDistanceSpec): RoadwaySightDistanceBlockResult
+```
+
+Topics: civil, roadway, sight distance, calc block, sheet block, AASHTO, Green Book, SSD, vertical curve, horizontal curve, HSO
+
+Search phrases: roadway sight distance calc block, place AASHTO sight distance on sheet, vertical curve sheet calculation block, HSO sheet block
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["sheet", "drawing_item"] },
+  parameters: {},
+  run(ctx) {
+    const sheet = documents.sheet(ctx, { number: "C-505", name: "Roadway Sight Distance", discipline: "civil" });
+    const block = civil.roadwaySightDistanceBlock({
+      mark: "STA 14+50 CREST VC-1",
+      design_speed_mph: 55,
+      grade_pct: -4,
+      vertical_curve: { kind: "crest", g1_pct: 3, g2_pct: -4, provided_length_ft: 950 },
+    });
+    documents.placeCalcBlock(ctx, sheet, block.template, { x: units.mm(25), y: units.mm(25) }, { options: block.options });
+  },
+});
+```
+
+</details>
+
+## civil.slopeStability
+
+Deterministic USACE EM 1110-2-1902 / FHWA GEC-11 geotechnical slope stability analysis (`civil.slope_stability`): closed-form infinite slope translational check (with pore-water ratio `ru` or parallel seepage ratio `seepage_depth_ratio`) or circular slip Ordinary Method of Slices (Fellenius) plus Simplified Bishop iterative solver (`m_alpha > 0.2` guard, explicit slip circle or deterministic toe/base critical circle grid search), crest surcharge, and pseudostatic seismic loading (`kh`). Read-only.
+
+```ts
+slopeStability(ctx: ScriptContext, spec: CivilSlopeStabilitySpec): CivilSlopeStabilityResult
+```
+
+Topics: civil, geotechnical, slope stability, bishop, simplified bishop, fellenius, ordinary method of slices, infinite slope, slip circle, factor of safety, pore water ratio, ru, pseudostatic, seismic slope, kh, embankment, cut slope, usace em 1110-2-1902, fhwa gec-11
+
+Search phrases: geotechnical slope stability, simplified bishop circular slip, ordinary method of slices fellenius, infinite slope factor of safety, pseudostatic seismic slope stability, embankment slope stability check, critical slip circle search
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    const res = civil.slopeStability(ctx, {
+      mode: "circular_bishop",
+      slope_height_ft: 25,
+      horizontal_to_vertical: 2.0,
+      c_psf: 250,
+      phi_deg: 28,
+      gamma_pcf: 120,
+      ru: 0.1,
+      kh: 0,
+      n_slices: 20,
+      required_fs_static: 1.5,
+      mark: "East Embankment 2H:1V",
+    });
+    ctx.report("Slope stability", { status: res.status, fsStatic: res.fsStatic, fsFellenius: res.detail.circular?.governingResult.fsFellenius });
+  },
+});
+```
+
+</details>
+
+## civil.slopeStabilityBlock
+
+Build a live `civil.slope_stability` calculation sheet block (`{ template, title, options }`) for Simplified Bishop, Fellenius OMS, or infinite slope stability to pass directly into `documents.placeCalcBlock(ctx, sheet, block.template, at, { title: block.title, options: block.options })`.
+
+```ts
+slopeStabilityBlock(spec: CivilSlopeStabilityBlockSpec): CivilSlopeStabilityBlockResult
+```
+
+Topics: civil, geotechnical, slope stability, bishop, fellenius, infinite slope, calc block, calculation sheet, C-506
+
+Search phrases: place slope stability calculation block on sheet, geotechnical slope stability sheet block, bishop slope stability calc block
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    const block = civil.slopeStabilityBlock({
+      mode: "circular_bishop",
+      slope_height_ft: 25,
+      horizontal_to_vertical: 2.0,
+      c_psf: 250,
+      phi_deg: 28,
+      gamma_pcf: 120,
+      ru: 0.1,
+      mark: "East Embankment 2H:1V",
+    });
+    const sheet = documents.sheet(ctx, { number: "C-506", name: "GEOTECHNICAL SLOPE STABILITY CALCULATIONS", discipline: "civil" });
+    documents.placeCalcBlock(ctx, sheet, block.template, { x: units.mm(25), y: units.mm(25) }, { title: block.title, options: block.options });
+  },
+});
+```
+
+</details>
+
+## civil.deepFoundationPile
+
+Runs FHWA GEC-10 (Drilled Shafts) / FHWA GEC-12 (Driven Piles) & AASHTO LRFD §10.7–10.8 axial compression, uplift, negative skin friction (downdrag), and pile group capacity (`civil.deep_foundation_pile`). Integrates effective overburden stress across 1–10 clay, sand, and bedrock strata with groundwater table splitting, computes alpha/beta/Horvath-Kenney side resistance and tip bearing, applies AASHTO LRFD resistance factors or ASD safety factors, checks buoyant self-weight in uplift and optional structural limits, and evaluates Converse-Labarre efficiency versus Terzaghi-Peck block failure for pile groups. Edits nothing.
+
+```ts
+deepFoundationPile(ctx: ScriptContext, spec: CivilDeepFoundationPileSpec): RunResult
+```
+
+Topics: civil, geotechnical, deep foundation, drilled shaft, caisson, driven pile, h-pile, pipe pile, precast pile, axial capacity, uplift, downdrag, negative skin friction, pile group, Converse-Labarre, block failure, bedrock embedment, FHWA GEC-10, FHWA GEC-12, AASHTO LRFD, alpha method, beta method, end bearing
+
+Search phrases: drilled shaft axial capacity, driven pile axial capacity, deep foundation pile capacity, pile group efficiency Converse-Labarre, negative skin friction downdrag pile, FHWA GEC-10 drilled shaft, FHWA GEC-12 driven pile, AASHTO LRFD pile resistance, bedrock drilled shaft capacity, pile uplift capacity buoyant weight, Terzaghi-Peck pile block failure
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { calc: ["civil.deep_foundation_pile"] },
+  parameters: {},
+  run(ctx) {
+    const res = civil.deepFoundationPile(ctx, {
+      foundationName: "DS-1 Bridge Pier Shaft",
+      foundationType: "drilled_shaft",
+      diameterOrWidth: units.in(36),
+      embedment: units.ft(45),
+      groundwaterDepth: units.ft(15),
+      designMethod: "LRFD",
+      factoredCompressionKips: 360,
+      factoredUpliftKips: 120,
+      layers: [
+        { name: "Stiff Clay", thickness: units.ft(25), soilType: "clay", gammaPcf: 120, suPsf: 2000 },
+        { name: "Dense Sand", thickness: units.ft(30), soilType: "sand", gammaPcf: 125, phiDeg: 36, n60: 35 },
+      ],
+    });
+    ctx.report("Drilled shaft axial capacity", res);
+  },
+});
+```
+
+</details>
+
+## civil.deepFoundationPileBlock
+
+Builds a live FHWA GEC-10/12 & AASHTO LRFD deep foundation axial capacity calculation sheet block payload (`{ template: "civil.deep_foundation_pile", options }`) ready to pass to `documents.placeCalcBlock`. Automatically chunks `layers_json` when longer than `CALC_OPTION_LENGTH` and validates all scalar, stratum, and pile group options against the same solver as `civil.deepFoundationPile`.
+
+```ts
+deepFoundationPileBlock(spec: CivilDeepFoundationPileBlockSpec): CivilDeepFoundationPileBlock
+```
+
+Topics: civil, geotechnical, deep foundation, drilled shaft, driven pile, calc block, calculation sheet, FHWA GEC-10, FHWA GEC-12, AASHTO LRFD
+
+Search phrases: deep foundation calculation sheet block, place drilled shaft calc block on sheet, place driven pile capacity block, civil.deep_foundation_pile sheet
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["sheet"], calc: ["civil.deep_foundation_pile"] },
+  parameters: {},
+  run(ctx) {
+    const sheet = documents.sheet(ctx, { number: "C-507", name: "Deep Foundation Axial Capacity", discipline: "civil" });
+    const block = civil.deepFoundationPileBlock({
+      mark: "DS-1",
+      foundationType: "drilled_shaft",
+      diameterOrWidth: units.in(36),
+      embedment: units.ft(45),
+      groundwaterDepth: units.ft(15),
+      factoredCompressionKips: 360,
+      layers: [
+        { name: "Stiff Clay", thickness: units.ft(25), soilType: "clay", gammaPcf: 120, suPsf: 2000 },
+        { name: "Dense Sand", thickness: units.ft(30), soilType: "sand", gammaPcf: 125, phiDeg: 36, n60: 35 },
+      ],
+    });
+    documents.placeCalcBlock(ctx, sheet, block.template, { x: units.mm(25), y: units.mm(25) }, { options: block.options });
+  },
+});
+```
+
+</details>
+
+## civil.weirOrificeSpillway
+
+USBR Design of Small Dams / FHWA HDS-4 / HEC-22 hydraulic weir, orifice, and multi-stage (1–6) outlet spillway rating curve and freeboard check. Supports Francis sharp-crested rectangular weirs with end contractions, broad-crested weirs, V-notch triangular weirs, Cipolletti trapezoidal weirs, USBR ogee crests with head-ratio adjustment, and circular/rectangular orifices with partial-flow weir transition and optional Villemonte tailwater submergence. Checks freeboard and overtopping and returns a stage-discharge rating curve. If `designWse` is omitted, bisection must balance flow. A rating gap leaves the trial level unresolved and fails the check. Needs `civil.weir_orifice_spillway` in `reads.calc`; edits nothing.
+
+```ts
+weirOrificeSpillway(ctx: ScriptContext, spec: CivilWeirOrificeSpillwaySpec): RunResult
+```
+
+Topics: civil, hydraulics, weir, orifice, spillway, rating curve, freeboard, USBR, HDS-4, HEC-22, Villemonte, ogee, v-notch, cipolletti, broad-crested, sharp-crested, Francis, detention riser, tailwater, submergence, civil.weir_orifice_spillway
+
+Search phrases: weir orifice spillway rating curve, USBR ogee spillway freeboard check, Villemonte submerged weir discharge, multi-stage detention riser outlet rating
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { calc: ["civil.weir_orifice_spillway"] },
+  parameters: {},
+  run(ctx) {
+    const res = civil.weirOrificeSpillway(ctx, {
+      structureName: "Detention Basin Riser",
+      designInflowCfs: 45,
+      topOfDamEl: units.ft(106),
+      minFreeboard: units.ft(1),
+      stages: [
+        { id: "low-orifice", type: "orifice_circular", invertEl: units.ft(100), diameter: units.in(12), cd: 0.6 },
+        { id: "main-weir", type: "sharp_crested_rect", invertEl: units.ft(103), crestLength: units.ft(8), cw: 3.33, nContractions: 2 },
+      ],
+    });
+    ctx.report("Outlet spillway rating", res);
+  },
+});
+```
+
+</details>
+
+## civil.weirOrificeSpillwayBlock
+
+Builds a live USBR / FHWA HDS-4 hydraulic weir, orifice, and multi-stage outlet spillway rating curve calculation sheet block (`{ template: "civil.weir_orifice_spillway", options }`) for `documents.placeCalcBlock`, chunking `stages_json` automatically when needed.
+
+```ts
+weirOrificeSpillwayBlock(spec: CivilWeirOrificeSpillwayBlockSpec): CivilWeirOrificeSpillwayBlock
+```
+
+Topics: civil, hydraulics, weir, orifice, spillway, rating curve, calc block, live block, sheet, placeCalcBlock, civil.weir_orifice_spillway
+
+Search phrases: place weir orifice spillway calc block on sheet, outlet spillway rating curve sheet block
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["sheet"] },
+  parameters: {},
+  run(ctx) {
+    const sheet = documents.sheet(ctx, { number: "C-508", name: "Outlet Spillway Rating Curve", discipline: "civil" });
+    const block = civil.weirOrificeSpillwayBlock({
+      mark: "OS-1",
+      designInflowCfs: 45,
+      topOfDamEl: units.ft(106),
+      minFreeboard: units.ft(1),
+      stages: [
+        { id: "low-orifice", type: "orifice_circular", invertEl: units.ft(100), diameter: units.in(12) },
+        { id: "main-weir", type: "sharp_crested_rect", invertEl: units.ft(103), crestLength: units.ft(8), nContractions: 2 },
+      ],
+    });
+    documents.placeCalcBlock(ctx, sheet, block.template, { x: units.mm(25), y: units.mm(25) }, { options: block.options });
+  },
+});
+```
+
+</details>
+
+## civil.soilConsolidation
+
+Runs Terzaghi 1D primary consolidation settlement (3-case NC / OC elastic / OC yielding), optional 2:1 or Boussinesq center footing stress distribution, Skempton-Bjerrum 3D pore-pressure mu correction, exact Terzaghi Fourier series time-rate (Tv, U, t50, t90, time to target), secondary compression creep (C_alpha), and post-construction residual / surcharge preload evaluation per USACE EM 1110-1-1904 and FHWA-NHI-06-088 (GEC-5). Read-only.
+
+```ts
+soilConsolidation(ctx: ScriptContext, spec: CivilSoilConsolidationSpec): CivilSoilConsolidationResult
+```
+
+Topics: civil, geotechnical, soil consolidation, terzaghi, consolidation settlement, primary consolidation, secondary compression, creep, ocr, overconsolidation ratio, preconsolidation, time rate, t50, t90, cv, clay settlement, surcharge, preload, skempton bjerrum, boussinesq, EM 1110-1-1904, FHWA GEC-5, civil.soil_consolidation
+
+Search phrases: Terzaghi 1D soil consolidation settlement, clay consolidation settlement and time rate t90, overconsolidation ratio OCR preconsolidation settlement, secondary compression creep settlement clay, preload surcharge residual clay settlement
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    const res = civil.soilConsolidation(ctx, {
+      mark: "B-1",
+      layer_thickness_ft: 20,
+      initial_void_ratio: 1.1,
+      compression_index_cc: 0.35,
+      initial_effective_stress_psf: 1200,
+      delta_stress_psf: 800,
+      drainage: "double",
+      cv_ft2_per_day: 0.08,
+      elapsed_time_years: 1.0,
+      allowable_total_settlement_in: 12.0,
+    });
+    ctx.report("Soil consolidation", { regime: res.consolidationRegime, primaryIn: res.primarySettlementIn, t90Yr: res.timeTo90PctYears, status: res.status });
+  },
+});
+```
+
+</details>
+
+## civil.soilConsolidationBlock
+
+Runs `civil.soil_consolidation` and places a live Terzaghi 1D soil consolidation calculation block onto `spec.sheet` at `spec.at` (`CALC_SHEET_POINT`), returning `{ itemId, template, title, options, result }`.
+
+```ts
+soilConsolidationBlock(ctx: ScriptContext, spec: CivilSoilConsolidationBlockSpec): CivilSoilConsolidationBlockResult
+```
+
+Topics: civil, geotechnical, soil consolidation, terzaghi, calc block, calculation sheet, clay settlement, civil.soil_consolidation, EM 1110-1-1904, FHWA GEC-5
+
+Search phrases: place soil consolidation calc block on sheet, Terzaghi consolidation sheet block, clay settlement calculation sheet
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    const sheet = documents.sheet(ctx, { number: "C-520", name: "SOIL CONSOLIDATION SETTLEMENT", discipline: "civil" });
+    const block = civil.soilConsolidationBlock(ctx, {
+      sheet,
+      at: { x: units.mm(20), y: units.mm(20) },
+      textSize: units.mm(2.0),
+      inputs: {
+        mark: "B-1",
+        layer_thickness_ft: 20,
+        initial_void_ratio: 1.1,
+        compression_index_cc: 0.35,
+        initial_effective_stress_psf: 1200,
+        delta_stress_psf: 800,
+        drainage: "double",
+        cv_ft2_per_day: 0.08,
+        allowable_total_settlement_in: 12.0,
+      },
+    });
+    ctx.report("Placed consolidation block", { itemId: block.itemId, totalIn: block.result.totalSettlementIn, status: block.result.status });
+  },
+});
+```
+
+</details>
+
+## civil.gravitySewer
+
+Ten States Standards (Ch. 30 & §11.243) and ASCE MOP 60 / WEF FD-5 sanitary gravity sewer sizing and partial-flow hydraulic check (`civil.gravity_sewer`). Computes Harmon peaking factor (`PF = 1 + 14 / (4 + sqrt(P))`, optional infiltration/inflow, or direct cfs/gpm/MGD peak flow), full-pipe Manning capacity and velocity, exact circular partial-flow central angle `theta`, normal depth ratio `d/D` (default max `0.75` for <= 15 in, `0.80` for > 15 in), peak partial-flow velocity (`>= 2.0` ft/s self-cleansing, `<= 15.0` ft/s abrasion limit), Froude number flow regime, boundary shear / tractive force (`tau = gamma_w * R * S >= 0.04` psf), Ten States minimum slope compliance, recommended standard pipe diameter, soil cover check, and `>= 2.0` ft drop manhole trigger. Read-only. Put `civil.gravity_sewer` in `reads.calc`.
+
+```ts
+gravitySewer(ctx: ScriptContext, spec: CivilGravitySewerSpec): RunResult
+```
+
+Topics: civil, gravity sewer, sanitary sewer, sewer sizing, ten states standards, asce mop 60, wef fd-5, harmon peaking factor, partial flow, manning, depth ratio, self-cleansing velocity, tractive force, scour, minimum slope, drop manhole, froude number, civil.gravity_sewer
+
+Search phrases: gravity sewer sizing Ten States Standards, sanitary sewer partial flow d/D and tractive force ASCE MOP 60, Harmon peaking factor sanitary gravity sewer, self-cleansing velocity and minimum slope gravity sewer, sanitary sewer drop manhole threshold check
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { calc: ["civil.gravity_sewer"] },
+  parameters: {},
+  run(ctx) {
+    const res = civil.gravitySewer(ctx, {
+      pipeDiameter: units.in(8),
+      slopeFtPerFt: 0.0045,
+      averageDailyFlowGpd: 120000,
+      manningN: 0.013,
+    });
+    if (res.ok) ctx.report("Gravity sewer sizing", res.run.values);
+  },
+});
+```
+
+</details>
+
+## civil.gravitySewerBlock
+
+Builds a live Ten States Standards / ASCE MOP 60 sanitary gravity sewer calculation sheet block payload (`{ template: "civil.gravity_sewer", options }`) for `documents.placeCalcBlock`. Validates diameter, slope/invert, flow, velocity, tractive force, cover, and drop manhole options upfront so sheet output matches `civil.gravitySewer` identically. Hand the returned `{ template, options }` to `documents.placeCalcBlock(ctx, sheet, block.template, at, { options: block.options })`.
+
+```ts
+gravitySewerBlock(spec: CivilGravitySewerBlockSpec): CivilGravitySewerBlock
+```
+
+Topics: civil, gravity sewer, sanitary sewer, calc block, live block, sheet, placeCalcBlock, ten states, asce mop 60, civil.gravity_sewer
+
+Search phrases: place gravity sewer calc block on sheet, sanitary sewer calculation block Ten States
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["sheet"] },
+  parameters: {},
+  run(ctx) {
+    const sheet = documents.sheet(ctx, { number: "C-502", name: "SANITARY GRAVITY SEWER SIZING", discipline: "civil" });
+    const block = civil.gravitySewerBlock({
+      pipeDiameter: units.in(8),
+      slopeFtPerFt: 0.0045,
+      averageDailyFlowGpd: 120000,
+      mark: "SS-1",
+    });
+    const id = documents.placeCalcBlock(ctx, sheet, block.template, { x: units.mm(25), y: units.mm(25) }, { options: block.options });
+    ctx.report("Gravity sewer block", { sheet, id, template: block.template });
   },
 });
 ```

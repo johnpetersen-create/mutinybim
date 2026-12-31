@@ -153,7 +153,7 @@ function acrossMm(size: RunSize): number {
   }
 }
 
-function takesInsulation(size: RunSize): boolean {
+export function takesInsulation(size: RunSize): boolean {
   return size.shape === "pipe" || size.shape === "rect" || size.shape === "round" || size.shape === "oval";
 }
 

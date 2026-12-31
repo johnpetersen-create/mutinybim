@@ -56,6 +56,8 @@ export interface ChartDrawing {
   readonly title?: string;
   readonly x: ChartAxisScale;
   readonly y: ChartAxisScale & { readonly side?: "left" | "right" };
+  /** One unit is as long up the paper as across it. */
+  readonly equalScale?: true;
   readonly grid: readonly ChartGridLine[];
   readonly region?: readonly Vec2[];
   readonly series: readonly ChartSeriesDrawn[];
@@ -426,7 +428,7 @@ function seriesLimit(list: readonly { readonly mark: ChartMark }[]): void {
   over("filled series", list.filter((s) => filled(s.mark)).length, CHART_MAX_SERIES.fill);
 }
 
-type Drawn = Pick<ChartDrawing, "x" | "y" | "series" | "references" | "barsLieDown" | "barSlots" | "noValue">;
+type Drawn = Pick<ChartDrawing, "x" | "y" | "equalScale" | "series" | "references" | "barsLieDown" | "barSlots" | "noValue">;
 
 /** An ordinary chart: the axes come from the data. */
 function drawFitted(def: ChartDefinition, layers: readonly LayerRows[], sources: ReadonlyMap<string, ChartRows>, model: ModelState, off: LeftOff, notes: string[]): Drawn {
@@ -569,6 +571,7 @@ function drawPlaced(def: ChartDefinition, space: ChartSpace, frame: ChartFrame &
   const size = def.size ?? CHART_SIZE_MM.default;
   const x = fixedAxis("x", frame.axes.x, def.axes?.x, model, size.x);
   const y = fixedAxis("y", frame.axes.y, def.axes?.y, model, size.y);
+  if (frame.equalScale && x.unit !== y.unit) refuse(`${space.label} prints both axes at one scale, so give them the same unit`);
   // Compared as fractions of the plot, so a point on the edge counts whatever the axes' units.
   const share = (p: Vec2): Vec2 => ({ x: (p.x - x.min) / (x.max - x.min), y: (p.y - y.min) / (y.max - y.min) });
   const region = frame.region?.map(share);
@@ -633,7 +636,7 @@ function drawPlaced(def: ChartDefinition, space: ChartSpace, frame: ChartFrame &
     if (!crossesPlot(path)) notes.push(`${referenceName(r)} is off the chart`);
     return { axis: id, at, path, unit: ("value" in r.at && r.at.unit !== undefined ? axisUnit(guide.label, guide.kind, r.at.unit) : undefined) ?? displayUnit(guide.kind, displayProfileOf(model)), ...rest };
   });
-  return { x, y: { ...y, ...(frame.axes.y.side ? { side: frame.axes.y.side } : {}) }, series, references, barsLieDown: false, barSlots: 0, noValue: [] };
+  return { ...(frame.equalScale ? { equalScale: true } : {}), x, y: { ...y, ...(frame.axes.y.side ? { side: frame.axes.y.side } : {}) }, series, references, barsLieDown: false, barSlots: 0, noValue: [] };
 }
 
 /** An id with a prefix comes from an add-on; one without is the kernel's, from a newer version. */
@@ -659,6 +662,13 @@ function evaluate(model: ModelState, def: ChartDefinition): ChartResult {
     }
     // Read every source first: the chart must redraw when any of them comes right.
     if (refused !== null) refuse(refused);
+    const owners = new Map<string, NonNullable<ChartRows["belongsTo"]>>();
+    for (const { belongsTo: mine } of sources.values()) {
+      if (!mine) continue;
+      const first = owners.get(mine.what);
+      if (first && first.id !== mine.id) refuse(`This chart mixes more than one ${mine.what}: ${first.label}, and ${mine.label}. Point all of it at one`);
+      owners.set(mine.what, mine);
+    }
     const layers = def.layers.map((layer) => {
       const rows = sources.get(layer.source) ?? refuse(`${layerName(layer)} reads "${layer.source}", which isn't one of this chart's sources`);
       const l = readLayer(layer, space, rows);

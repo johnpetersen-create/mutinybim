@@ -5,7 +5,7 @@ import { createInterface } from "node:readline/promises";
 import { pathToFileURL } from "node:url";
 import { z } from "zod";
 import { liveHVACSchema } from "./live-hvac.mjs";
-import { jetSpec } from "./jet-profile.mjs";
+import { jetSpec, liveJetSpec } from "./jet-profile.mjs";
 import { terminalSpec } from "./terminal-ports.mjs";
 import { radiationSpec } from "./occupied-radiation.mjs";
 import { occupiedSelection } from "./occupied-sampling.mjs";
@@ -20,7 +20,7 @@ const binding = z.strictObject({
   epJSON:z.looseObject({Zone:dictionary}),
   terminals:terminalSpec.optional(),
   liveHVAC:liveHVACSchema.optional(),
-  jets:jetSpec.optional(),
+  jets:z.union([jetSpec,liveJetSpec]).optional(),
   occupied:occupiedSelection.optional(),
   radiation:radiationSpec.optional(),
   epw:z.string().min(1).optional(),

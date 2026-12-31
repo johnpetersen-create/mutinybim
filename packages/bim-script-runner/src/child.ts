@@ -21,7 +21,7 @@ import { stripTypeScriptTypes } from "node:module";
 import { runInNewContext } from "node:vm";
 import { answerOnce, scriptErrorWords, scriptLineOf } from "./answer-once";
 import { OPT_IN_ADDONS } from "./opt-in-packs";
-import { CATALOG_LINE, type ChildLine } from "./protocol";
+import { CATALOG_LINE, CTX_ENTRIES_LINE, type ChildLine } from "./protocol";
 
 const KIT_MODULE = "@permitzip/bim-script";
 
@@ -130,6 +130,11 @@ export { scriptErrorWords, scriptLineOf };
 
 // Run as the bundled CommonJS entry only; an ES module import has no `require`.
 if (typeof require !== "undefined" && typeof module !== "undefined" && require.main === module) {
-  if (process.argv[2] === "--catalog") void import("./addons").then(async ({ lookupCatalog }) => process.stdout.write(`\n${CATALOG_LINE}${JSON.stringify(await lookupCatalog())}\n`));
-  else if (process.argv[2] !== "--warm-cache") answerOnce(runOnce, stoppedLine);
+  if (process.argv[2] === "--catalog") {
+    const ctxCalls = kit.ctxFirstKitCalls();
+    const ctxEntries = kit.KIT_ENTRIES.filter((entry) => ctxCalls.has(entry.name)).map(({ name, signature }) => ({ name, signature }));
+    void import("./addons").then(async ({ lookupCatalog }) => {
+      process.stdout.write(`\n${CTX_ENTRIES_LINE}${JSON.stringify(ctxEntries)}\n${CATALOG_LINE}${JSON.stringify(await lookupCatalog())}\n`);
+    });
+  } else if (process.argv[2] !== "--warm-cache") answerOnce(runOnce, stoppedLine);
 }

@@ -120,7 +120,11 @@ person directly to that assistant, even if several have the same name.
 Only share the link when the person wants to change their settings.
 
 On **Connect** under **Assistants signed in**, find the connection by name
-and sign-in time. Check the actions under **Allow without asking** and save.
+and the six-character code at the end of the link. Check the actions under
+**Allow without asking**. **Save all changes** saves edits across cards in
+one transaction. A stale version rejects the entire save. If this happens,
+reload to see the current choices. Use **Apply a template** to review one
+set of permissions across several connections.
 For example, choose **Change covers** alone to let the assistant upload,
 replace or restore pictures without interrupting you. On a public showcase
 the new image is immediately visible. You can still review each publication.
@@ -143,6 +147,35 @@ preview. Apply a requested change with the exact returned `apply_with.args`
 without asking again. Leave its `approval` field unchanged. The server checks
 the current rule and access again at apply time. A rule cannot be set by
 a script, and changing it does not approve a request already waiting.
+
+#### Propose permissions from a connected assistant
+
+An agent can prepare a review with no model open. Read the exact action keys
+and example from `bim_script_reference({ search: "assistant permissions" })`.
+Check the script with `bim_check_output`, then send the following example to
+`bim_run_script`.
+
+```json
+{
+  "model_id": "account",
+  "script": { "key": "host.assistant-permissions", "version": "1" },
+  "values": { "actions": "cover", "scope": "choose", "mode": "add" }
+}
+```
+
+Give the person the returned `reviewUrl`. They can narrow the selection
+and approve once or decline. Only a signed-in review can change permissions.
+The link expires after 30 minutes, on restart or when a targeted connection
+or its choices change. Reread the reference to verify this connection.
+
+- Use comma-separated `actions` such as `cover,withdraw,unshare`, or use
+  `template` instead. The presets are `covers` (cover), `showcase` (save and
+  cover), and `cleanup` (withdraw and remove company view access).
+- `mode` defaults to `add`. Use `remove` to restore prompts. Both preserve
+  unrelated settings. Removing a permission does not withdraw a release.
+- `scope` defaults to `current` for this connection only. Use `choose` to
+  show eligible connections with this one selected, or `all` to preselect
+  every connection shown. New connections never inherit the rule.
 
 ### Create a hosted model and manage company access
 
@@ -187,6 +220,94 @@ to prepare those arguments inside a script. Only the authenticated host
 can read or change account data. Sharing does not publish a walkthrough.
 For company credit, check `canRepresent` on the saved model. Withdraw any
 public release separately before removing the share.
+
+### Invite a person with the scripting API
+
+The owner can invite one person to an existing Main. The person reviews the
+model and requested role before deciding whether to join. Start with
+`bim_script_reference({ search: "model-access" })`. Send the following
+request to `bim_run_script` using the owner's connection.
+
+```json
+{
+  "model_id": "<owned Main ID>",
+  "script": { "key": "host.model-access", "version": "1" },
+  "values": { "action": "invite", "email": "engineer@example.test", "role": "view" }
+}
+```
+
+Use `view` for read access or `edit` to allow changes. Check the normalized
+email, model and role in the preview. For every change, send the exact
+`apply_with.args` to `bim_apply_output` for the acting person's approval.
+Standing permissions for model creation and company access do not cover
+personal invitations, replies, fork permissions or making a copy.
+The kit example `model-access` prepares the same requests. It sends nothing.
+
+Keep the same script key and version for the following calls.
+
+| Acting person | model_id | values |
+| --- | --- | --- |
+| Owner checks pending invitations | Owned Main ID | `{ "action": "outgoing" }` |
+| Owner cancels a pending invitation | Owned Main ID | `{ "action": "cancelInvite", "invitationId": "<UUID from outgoing>" }` |
+| Recipient checks their own inbox | `new` | `{ "action": "inbox" }` |
+| Recipient accepts | `new` | `{ "action": "answerInvite", "invitationId": "<UUID from inbox>", "answer": "accept" }` |
+| Recipient declines | `new` | `{ "action": "answerInvite", "invitationId": "<UUID from inbox>", "answer": "decline" }` |
+
+Both lists are read-only. Each entry in `modelAccess.invitations` includes
+`invitationId`, `role` and `expiresAt`. The owner also sees `email`. The
+recipient signs in with the confirmed invited account and checks `inviter`,
+`name` and `modelId` in their inbox. Here `new` selects the account and
+creates nothing. Use only the invitation ID from the corresponding list.
+Never paste an invitation link or token.
+
+If a reply is interrupted, check the list again before retrying. Acceptance
+grants direct access. The owner can separately allow a fork of one revision.
+
+### Fork a hosted model with the scripting API
+
+Use `bim_run_script` on the hosted connection. Choose the source **Main**
+ID from `bim_model_summary({ model_id: "list" })`. Start with a read-only
+request. The kit helper `branches.modelAccess(ctx, { action: "forkStatus" }, modelId)`
+prepares the same arguments.
+
+```json
+{
+  "model_id": "<source Main ID>",
+  "script": { "key": "host.model-access", "version": "1" },
+  "values": { "action": "forkStatus" }
+}
+```
+
+Check the returned `modelAccess.name`, `access` and `revision`. A fork creates
+a private model with its own Main in the recipient's My models. The recipient
+keeps that copy even if sharing ends. To propose changes within the original
+model, use a branch there under the original model's permissions.
+
+Keep the source Main ID and script above. Replace `values` with one request
+below, substituting the actual IDs and revision. Here the owner allows a copy
+of revision 42.
+
+| Person and action | values |
+| --- | --- |
+| Owner allows an existing direct recipient to fork | `{ "action": "allowFork", "recipientId": "<recipient ID>", "grantId": "<direct share ID>", "revision": 42 }` |
+| Recipient makes a private copy | `{ "action": "fork", "name": "Studio design", "requestId": "<fresh UUID>", "revision": 42, "permissionId": "<permission UUID>" }` |
+| Owner stops future copies under that permission | `{ "action": "stopFork", "recipientId": "<recipient ID>", "grantId": "<direct share ID>", "revision": 42, "permissionId": "<permission UUID>" }` |
+
+1. The owner checks the email in `modelAccess.shares` and uses the
+   `recipientId` and `grantId` from that same row. Company access alone is
+   insufficient. Allow the current Main revision only.
+2. The recipient runs `forkStatus` on their own connection. Use the
+   `permissionId` and `revision` from `modelAccess.permission`. If permission
+   is missing or Main has moved, ask the owner to review the current revision.
+   An owner making their own copy omits `permissionId`.
+3. To stop future forks, the owner reads the direct share again. Use the
+   ID and revision in that row's `permission` even if Main has advanced.
+   Existing copies and the direct share remain in place.
+
+For each change, show the person the source, revision and who will keep a
+copy. Send the preview's unchanged `apply_with.args` to `bim_apply_output`
+for personal approval. After a fork, open `modelAccess.url` or target the
+new `modelAccess.modelId`. On retry, reuse the same request UUID and values.
 
 ### Publish a read-only walkthrough from hosted Main
 

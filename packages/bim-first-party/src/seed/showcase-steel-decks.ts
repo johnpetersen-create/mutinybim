@@ -3,6 +3,7 @@ import type { Command, Vec2 } from "@permitzip/bim-kernel";
 import {
   CFS_DECK_SHEET_ID, CFS_FLOOR_CATEGORY, CFS_FLOOR_CLASS, CFS_ROOF_CATEGORY, CFS_ROOF_CLASS, CFS_SECTION_ID, CFS_TRUSS_CLASS, cfsDeckValues, parseCfsDesignation, planWoodTrussRun, STEEL_TRUSS_SCHEDULE, woodTrussLayout, woodTrussPartType,
   type CfsFloorSettingsInput, type CfsRoofSettingsInput, type WoodTrussData,
+  CFS_OPTIONS_SHEET_ID, cfsSearchValues, type CfsKeptSearch,
 } from "@permitzip/bim-pack-structural";
 
 /**
@@ -158,6 +159,22 @@ export const STEEL_DECK_SETTINGS: { readonly [K in keyof typeof STEEL_DECKS]: Cf
   } },
 };
 
+/** What a person says holds for the other framing compared as well as for this one, by name: what braces it and what is settled elsewhere for every choice, and its connections for the steel they were stated for. Nobody has confirmed that the 43 mil sections can be had in 50 ksi steel. */
+const holdsFor = (d: { readonly separately?: object; readonly connections?: object }, sections: Readonly<Record<string, { readonly leastMils: number }>>, more: readonly string[] = []) => ({
+  evidence: [
+    { of: ["bracing", "carrier_bracing", "pair_ties", ...more, ...Object.keys(d.separately ?? {}).map((k) => `separately.${k}`)], for: "listed" as const, why: "Synthetic: worked out for every size and spacing listed" },
+    { of: Object.keys(d.connections ?? {}), for: sections, why: "Synthetic: the same screws, in steel no thinner" },
+  ],
+});
+/**
+ * The choices compared for two of the sets, and what each had first. Both have had a lighter one put on them with
+ * structural.applySteelFraming; the schedules compare the choices again from the model each time.
+ */
+export const STEEL_DECK_CHOICES: { readonly [K in keyof typeof STEEL_DECKS]?: CfsKeptSearch } = {
+  rect: { search: { joists: ["1000S162-43", "1000S162-54", "1000S162-68"], spacingsMm: [12 * IN, 16 * IN, 24 * IN], carries: holdsFor(FLOOR, { joist: { leastMils: 54 }, rim: { leastMils: 54 } }, ["stiffeners"]) }, first: { joist: "1000S162-68", rim: "1000T200-68", spacingMm: 16 * IN } },
+  gable: { search: { rafters: ["800S162-43", "800S162-54", "800S162-68"], spacingsMm: [16 * IN, 24 * IN], ridge: { sizes: ["1200S250-97", "1200S250-68"] }, carries: holdsFor(ROOF, { rafter: { leastMils: 54 }, ridge: { leastMils: 68 } }) }, first: { rafter: "800S162-68", spacingMm: 24 * IN, ridge: "1200S250-97" } },
+};
+
 /** A fink truss of C-sections, as its shop drawing gives it. Its loads and reactions are the invented supplier's. */
 function steelTruss(): WoodTrussData {
   const [CHORD, WEB] = ["350S162-54", "350S137-43"];
@@ -194,10 +211,12 @@ export function showcaseSteelDecks(): readonly Command[] {
     const input = STEEL_DECK_SETTINGS[key];
     const out = cfsDeckValues(input);
     if ("refused" in out) throw new Error(`${STEEL_DECKS[key].set}: ${out.refused}`);
+    const kept = cfsSearchValues(STEEL_DECK_CHOICES[key] ?? null);
+    if ("refused" in kept) throw new Error(`${STEEL_DECKS[key].set}: ${kept.refused}`);
     const isFloor = input.kind === "floor";
     return {
       type: "create_element", elementId: STEEL_DECKS[key].set, levelId: isFloor ? "L2" : "L1", kind: "component", category: isFloor ? CFS_FLOOR_CATEGORY : CFS_ROOF_CATEGORY, classId: isFloor ? CFS_FLOOR_CLASS : CFS_ROOF_CLASS,
-      placement: { kind: "point", position, rotationDeg: 0 }, size: { widthMm: 300, depthMm: 300 }, values: Object.fromEntries(Object.entries(out.values).filter(([, v]) => v !== null)),
+      placement: { kind: "point", position, rotationDeg: 0 }, size: { widthMm: 300, depthMm: 300 }, values: Object.fromEntries(Object.entries({ ...out.values, ...kept.values }).filter(([, v]) => v !== null)),
     } as Command;
   };
   const four = (p: Place, x0: number, y0: number, x1: number, y1: number) => [p(x0, y0), p(x1, y0), p(x1, y1), p(x0, y1)];
@@ -267,6 +286,7 @@ export function showcaseSteelDeckSheets(): readonly Command[] {
   const sheet = (sheetId: string, number: string, name: string, sortOrder: number): Command => ({ type: "create_sheet", sheetId, number, name, discipline: "structure", group: "Structural", sortOrder } as Command);
   const put = (sheetId: string, viewId: string, x: number, y: number): Command => ({ type: "place_viewport", viewportId: viewId.replace("view-", "vp-"), sheetId, viewId, center: { x, y } });
   const schedule = (sheetId: string, subjectId: string, title: string, x: number, y: number): Command => ({ type: "add_field_block", itemId: `calc-${subjectId}`, sheetId, at: { x, y }, textSize: 1.4, block: { template: "Steel floor or roof framing schedule and checks", subjectId, title, calc: { template: CFS_DECK_SHEET_ID } } } as Command);
+  const choices = (sheetId: string, subjectId: string, title: string, x: number, y: number): Command => ({ type: "add_field_block", itemId: `calc-choices-${subjectId}`, sheetId, at: { x, y }, textSize: 1.4, block: { template: "Steel framing choices compared", subjectId, title, calc: { template: CFS_OPTIONS_SHEET_ID } } } as Command);
   const note = (sheetId: string, itemId: string, at: Vec2, width: number, title: string, lines: readonly string[]): Command => ({
     type: "create_text_note", itemId, ownerId: sheetId, at, width, textSize: 2.1, paragraphs: [{ runs: [{ text: title, bold: true }] }, ...[...lines, "SYNTHETIC LOADS AND STRENGTHS. NOT FOR CONSTRUCTION."].map((text) => ({ runs: [{ text }] }))],
   } as Command);
@@ -291,6 +311,7 @@ export function showcaseSteelDeckSheets(): readonly Command[] {
     ...threeD(r2, "Steel Floor Framing, 3D", four(RECT, -24, -24, 360, 216), RECT(168, 96), [15.5, 9.5, 7.2], 6.5, 48, [STEEL_DECKS.rect.host]),
     sheet(S.rect, "S-635", "STEEL FLOOR FRAMING", 367.999997), put(S.rect, r0, 150, 110), put(S.rect, r1, 150, 320), put(S.rect, r2, 610, 300),
     schedule(S.rect, STEEL_DECKS.rect.set, "STEEL FLOOR FRAMING SCHEDULE AND CHECKS (SYNTHETIC)", 312, 24),
+    choices(S.rect, STEEL_DECKS.rect.set, "LIGHTER JOISTS, COMPARED (SYNTHETIC)", 560, 420),
     note(S.rect, "note-s635-basis", { x: 560, y: 24 }, 200, "STEEL FLOOR FRAMING WORKED OUT FROM THE FLOOR", [
       "1. THE ENGINEER STATES THE JOIST, RIM TRACK, SPACING, DIRECTION, SUPPORTS, GIRDER AND BRACING ROWS. JOISTS, TRACK, HEADERS, TRIMMERS, TAILS, GIRDER AND POSTS FOLLOW THE FLOOR, ITS HOLE AND ITS WALLS, AND CHANGE WITH THEM.",
       "2. EACH MEMBER IS DRAWN AS ITS OWN WEB, FLANGES AND LIPS. PAIRS STAND BACK TO BACK.",
@@ -323,6 +344,7 @@ export function showcaseSteelDeckSheets(): readonly Command[] {
     ...threeD(g2, "Steel Gable Roof Framing, 3D", four(GABLE, -24, -36, 384, 324), GABLE(180, 144), [16.5, 14.5, 8.5], 7.8, 64, [STEEL_DECKS.gable.host]),
     sheet(S.gable, "S-637", "STEEL ROOF FRAMING, GABLE", 367.999998), put(S.gable, g0, 150, 120), put(S.gable, g1, 150, 330), put(S.gable, g2, 610, 300),
     schedule(S.gable, STEEL_DECKS.gable.set, "GABLE ROOF STEEL FRAMING SCHEDULE AND CHECKS (SYNTHETIC)", 290, 24),
+    choices(S.gable, STEEL_DECKS.gable.set, "LIGHTER RAFTERS AND RIDGE, COMPARED (SYNTHETIC)", 560, 420),
     note(S.gable, "note-s637-basis", { x: 560, y: 24 }, 200, "STEEL RAFTERS WORKED OUT FROM THE ROOF'S PLANES", [
       "1. EACH RAFTER FOLLOWS ITS ROOF PLANE, SQUARE TO THE SLOPE, WITH PLUMB CUTS AT THE EAVE AND RIDGE. THE CUT LIST GIVES THEIR SLOPE, IN DEGREES IN A METRIC MODEL.",
       "2. A STEEL RAFTER IS NEVER NOTCHED OVER THE WALL. IT STAYS WHOLE AND A CONNECTION CARRIES IT, DOWN AND UP, AT THE STRENGTH THE ENGINEER STATES.",

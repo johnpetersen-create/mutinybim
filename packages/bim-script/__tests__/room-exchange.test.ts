@@ -64,3 +64,13 @@ it("requires explicit radiant intent without accepting protected clothing inputs
   const extra = { ...requested, radiation: { clothingSurfaceK: 306 } };
   expect(() => thermal.planRoomExchange(ctx, extra)).toThrow(/radiation/);
 });
+
+it("requests variable-flow jet review only with terminals", () => {
+  const requested = { ...spec, withLiveJets: true, withTerminals: true };
+  expect(thermal.planRoomExchange(ctx, requested)).toMatchObject({
+    spec: requested, review: expect.arrayContaining([expect.stringContaining("operating points")]),
+  });
+  expect(thermal.planRoomExchange(ctx, { ...spec, withLiveJets: true })).toHaveProperty("refused");
+  const extra = { ...requested, operatingPoints: [] };
+  expect(() => thermal.planRoomExchange(ctx, extra)).toThrow(/operatingPoints/);
+});

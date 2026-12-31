@@ -1731,12 +1731,16 @@ function checkReorder(model: ModelState, org: Organization, phaseId: string, ord
   if (bad > 0) refuse("invalid_value", `Moving "${phaseName(org, phaseId)}" there would put ${plural(bad, "element")} demolished before ${bad === 1 ? "it is" : "they are"} created. Change their phases first.`, firstBad ? [firstBad] : []);
 }
 
-/** Organization records an undo would remove that elements or views now name (undo is refused then). */
-export function organizationUsers(model: ModelState, removedIds: readonly ElementId[]): ElementId[] {
-  const gone = new Set<string>(removedIds.filter((rid) => model.elements[rid]?.kind === "organization"));
+/** Organization records an undo would remove that elements or views still name in `restored`, the elements as it would leave them (undo is refused then). */
+export function organizationUsers(model: ModelState, removedIds: readonly ElementId[], restored: ModelState["elements"]): ElementId[] {
+  const records = removedIds.filter((rid) => model.elements[rid]?.kind === "organization");
+  if (records.length === 0) return [];
+  // Without its record, a group or phase every model has is there as it came, so nothing loses it.
+  const after = organizationOf({ elements: restored, connections: model.connections });
+  const gone = new Set<string>(records.filter((id) => !(after.groupById.has(id) || after.phaseIndex.has(id) || after.filterById.has(id) || after.tagStyleById.has(id))));
   if (gone.size === 0) return [];
   const users: ElementId[] = [];
-  for (const el of elementValues(model.elements)) {
+  for (const el of elementValues(restored)) {
     if (gone.has(el.id)) continue;
     if (isOrganized(el) && ((el.groupId !== undefined && gone.has(el.groupId)) || (el.phaseCreated !== undefined && gone.has(el.phaseCreated)) || (el.phaseDemolished !== undefined && gone.has(el.phaseDemolished)))) users.push(el.id);
     else if (el.kind === "view" && !el.deleted && ((el.props?.phaseId && gone.has(el.props.phaseId)) || (el.props?.phaseFilterId && gone.has(el.props.phaseFilterId)))) users.push(el.id);

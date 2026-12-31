@@ -15,6 +15,7 @@ import {
 import { qty, to, type Quantity } from "@permitzip/bim-units";
 import { z } from "zod";
 import { MANNING_EQUATION, type CivilCitation } from "./citations";
+import { siteRainfall, type RainfallDepth } from "./design-storm";
 import {
   DEFAULT_IDF_CURVES,
   DEFAULT_MIN_INLET_TIME_MIN,
@@ -476,6 +477,12 @@ export interface StormHydraulicsOptions {
   readonly useIdf?: boolean;
   /** IDF curve family (`Table2DColumn[]`). Defaults to `DEFAULT_IDF_CURVES`. */
   readonly idfCurves?: readonly Table2DColumn[];
+  /**
+   * The site's own rainfall depths for `returnPeriodYr`, such as NOAA Atlas 14,
+   * in place of `idfCurves`. A time of concentration outside their durations is
+   * refused: the nearest duration's intensity is another storm's.
+   */
+  readonly rainfallDepths?: readonly RainfallDepth[];
   /** Explicit constant intensity override (used when `useIdf === false`, or passed through to `solveStormNetwork`). */
   readonly intensity?: Quantity<"rainfall_intensity">;
   readonly minSlope?: Quantity<"slope">;
@@ -576,8 +583,10 @@ export interface StormHydraulicsResult {
   readonly network: StormNetworkResult;
   readonly returnPeriodYr: number;
   readonly useIdf: boolean;
-  /** Rainfall table the intensities came from. Null when one constant intensity was used. */
+  /** Rainfall table the intensities came from. Null when they came from the site's own depths, or one constant intensity was used. */
   readonly idfCurves: readonly Table2DColumn[] | null;
+  /** The site's own depths, when the intensities came from them. */
+  readonly rainfallDepths: readonly RainfallDepth[] | null;
   readonly units: UnitSystem;
   readonly minFreeboardFt: number;
   readonly minVelocityFps: number;
@@ -623,10 +632,18 @@ function angleDeflectionDeg(
  * through Manning friction loss `Sf·L` and HEC-22 access-hole energy losses `Ea`.
  */
 export function solveStormHydraulics(elements: Elements, options: StormHydraulicsOptions = {}): StormHydraulicsResult {
+  const siteDepths = options.rainfallDepths ?? null;
+  if (siteDepths) {
+    if (options.returnPeriodYr === undefined) throw new RangeError("[civil/hec22] rainfall depths need their return period, in years");
+    if (options.useIdf === false) throw new RangeError("[civil/hec22] give rainfall depths, or set useIdf to false for one constant intensity, not both");
+    if (options.idfCurves) throw new RangeError("[civil/hec22] give rainfall depths or a rainfall table, not both");
+  }
   const returnPeriodYr = options.returnPeriodYr ?? 10;
   const useIdf = options.useIdf ?? true;
+  if (!(Number.isFinite(returnPeriodYr) && returnPeriodYr > 0)) throw new RangeError(`[civil/hec22] the return period must be more than zero years, not ${returnPeriodYr}`);
+  const siteRain = siteDepths ? siteRainfall(siteDepths) : null;
   const idfCurves = options.idfCurves ?? DEFAULT_IDF_CURVES;
-  const uncovered = useIdf ? returnPeriodIssue(idfCurves, returnPeriodYr) : null;
+  const uncovered = useIdf && !siteRain ? returnPeriodIssue(idfCurves, returnPeriodYr) : null;
   if (uncovered) throw new RangeError(`[civil/hec22] ${uncovered}. Give a return period it covers, or set useIdf to false to use the storm system's design intensity`);
   const minInletTimeMin = options.minInletTimeMin ?? DEFAULT_MIN_INLET_TIME_MIN;
   const benching = options.benching ?? "half";
@@ -727,6 +744,19 @@ export function solveStormHydraulics(elements: Elements, options: StormHydraulic
   const pipeStateById = new Map<string, PipeHydroState>();
 
   const constantIntensityInPerHr = net.intensity !== null ? to(net.intensity, "in/h") : 0;
+  const intensityAt = (structId: string, tcMin: number): number => {
+    if (!useIdf) return constantIntensityInPerHr;
+    if (!siteDepths || !siteRain) return lookupIdfIntensity(idfCurves, returnPeriodYr, tcMin).intensityInPerHr;
+    const intensity = siteRain(tcMin);
+    if (intensity === null) {
+      const known = siteDepths.map((d) => d.durationMin);
+      throw new RangeError(
+        `[civil/hec22] ${structById.get(structId)?.name ?? structId} needs the rainfall for ${Number(tcMin.toFixed(2))} minutes, and the depths given cover ${Math.min(...known)} to ${Math.max(...known)}. ` +
+          `Add the ${returnPeriodYr}-year depth for a ${tcMin < Math.min(...known) ? "shorter" : "longer"} duration`,
+      );
+    }
+    return intensity;
+  };
 
   // Pass 1: Downstream hydrology & pipe Manning hydraulics.
   for (const nodeId of downstreamOrder) {
@@ -745,9 +775,7 @@ export function solveStormHydraulics(elements: Elements, options: StormHydraulic
       if (st.arrivalTimeMin > governingTc) governingTc = st.arrivalTimeMin;
     }
 
-    const intensityInPerHr = useIdf
-      ? lookupIdfIntensity(idfCurves, returnPeriodYr, governingTc).intensityInPerHr
-      : constantIntensityInPerHr;
+    const intensityInPerHr = intensityAt(nodeId, governingTc);
     const incrQ = incrCa * intensityInPerHr * AC_IN_HR_TO_CFS;
     const accumQ = accumCa * intensityInPerHr * AC_IN_HR_TO_CFS;
 
@@ -1009,7 +1037,7 @@ export function solveStormHydraulics(elements: Elements, options: StormHydraulic
       invertFt,
       surfaceElevFt,
       tcMin: structTcMin.get(s.id) ?? minInletTimeMin,
-      intensityInPerHr: structIntensity.get(s.id) ?? (useIdf ? lookupIdfIntensity(idfCurves, returnPeriodYr, minInletTimeMin).intensityInPerHr : constantIntensityInPerHr),
+      intensityInPerHr: structIntensity.get(s.id) ?? intensityAt(s.id, minInletTimeMin),
       incrQ: structIncrQ.get(s.id) ?? 0,
       accumQ: structAccumQ.get(s.id) ?? 0,
       hglFt,
@@ -1022,7 +1050,8 @@ export function solveStormHydraulics(elements: Elements, options: StormHydraulic
     network: net,
     returnPeriodYr,
     useIdf,
-    idfCurves: useIdf ? idfCurves : null,
+    idfCurves: useIdf && !siteDepths ? idfCurves : null,
+    rainfallDepths: siteDepths,
     units,
     minFreeboardFt,
     minVelocityFps,
@@ -1528,7 +1557,7 @@ export function pipeUndersizedFindings(hydraulics: StormHydraulicsResult): Hydra
           `Storm pipe ${row.pipeId} (${lengthText(diamMm, units)}) carries ${row.accumQ.toFixed(2)} cfs, exceeding full capacity ${row.capCfs.toFixed(2)} cfs`,
         ),
         fix: `Increase diameter of ${row.pipeId} or steepen its slope between ${row.fromName} and ${row.toName}`,
-        cite: [MANNING_EQUATION, IDF_CURVES_CITATION],
+        cite: hydraulics.rainfallDepths ? [MANNING_EQUATION] : [MANNING_EQUATION, IDF_CURVES_CITATION],
       });
     }
   }

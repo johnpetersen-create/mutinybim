@@ -1,3 +1,4 @@
+import { isReadonlyArray } from "../../is-readonly-array";
 import { drawingCaps, withDrawingCapitals } from "../../annotation/drawing-caps";
 import { paperTextWidth } from "../../annotation/text-layout";
 import { formatScheduleCell, isCutSheetColumn } from "../cell-links";
@@ -236,4 +237,13 @@ export function fitSingleLineList(form: EvaluatedForm, def: FormScheduleDefiniti
   if (limit !== undefined && total > limit)
     return fail("Allow " + Math.ceil(total) + " mm or reduce text size");
   return { ...form,grid:{ ...g,widths } };
+}
+
+/** A native snapshot includes all connections. A projection cannot certify absence of an incoming link. */
+export function completeModel(model: Pick<ModelState, "elements"> & Partial<ModelState>): model is ModelState {
+  return typeof model.modelId === "string" && model.modelId.length > 0
+    && Number.isSafeInteger(model.revision) && !!model.settings && isReadonlyArray(model.connections)
+    && model.storedFlows === undefined && model.partialRead === undefined
+    && !("areaOnly" in model && model.areaOnly)
+    && (!("reads" in model) && !("complete" in model) || "complete" in model && model.complete === true);
 }

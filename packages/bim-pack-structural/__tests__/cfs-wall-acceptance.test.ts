@@ -322,9 +322,10 @@ describe("accepting a steel wall", () => {
       verified = structural.steelWallOptions(ctx, w.set, options, { verifiedOnly: true });
       ctx.report("r", true);
     });
-    // 33 mil is lighter, and still ranks below what fits.
-    expect(rows.map((r) => [r.name, r.verdict])).toEqual([["68 mil", "fits"], ["33 mil", "rejected"], ["54 mil", "rejected"], ["mixed depths", "rejected"]]);
+    // 33 mil is lighter, and still ranks below one that passes. That one is open: this wall doesn't say who works out its screws, its anchors or its uplift.
+    expect(rows.map((r) => [r.name, r.verdict])).toEqual([["68 mil", "open"], ["33 mil", "rejected"], ["54 mil", "rejected"], ["mixed depths", "rejected"]]);
     expect(rows.find((r) => r.name === "mixed depths")).toMatchObject({ verdict: "rejected", reasons: [expect.stringMatching(/not made for 362S162-54 studs/)] });
+    expect(rows[0]!.reasons.join(" ")).toMatch(/screws.*anchorage.*state where uplift is worked out/);
     expect(rows[0]!.governs!.ratio).toBeLessThan(1);
     expect(verified.map((r) => r.verdict)).toEqual(Array(4).fill("rejected"));
   });

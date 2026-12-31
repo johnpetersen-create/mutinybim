@@ -132,5 +132,5 @@ export function designMetricsSchedule(ctx: ScriptContext, input: { readonly name
 }
 
 export type {
-  CarbonDeclaredUnit, CarbonFactor, CarbonFactorSourceDef, CarbonModule, DesignMetrics, DesignMetricsCarbon, DesignMetricsCarbonMaterialLine, DesignMetricsCarbonUncovered, DesignMetricsChange, DesignMetricsCost, DesignMetricsCostUseLine, DesignMetricsEnergy, DesignMetricsEnergyValue, DesignMetricsLevelLine, DesignMetricsListed, DesignMetricsRates, DesignMetricsUnpriced, DesignMetricsUseLine,
+  CarbonDeclaredUnit, CarbonFactor, CarbonFactorSourceDef, CarbonModule, DesignMetrics, DesignMetricsCarbon, DesignMetricsCarbonMaterialLine, DesignMetricsCarbonUncovered, DesignMetricsChange, DesignMetricsCost, DesignMetricsCostUseLine, DesignMetricsEnergy, DesignMetricsEnergyValue, DesignMetricsExisting, DesignMetricsLevelLine, DesignMetricsListed, DesignMetricsRates, DesignMetricsUnpriced, DesignMetricsUseLine,
 } from "@permitzip/bim-kernel";

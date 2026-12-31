@@ -1,5 +1,5 @@
 import { to } from "@permitzip/bim-units";
-import { makeupLoadOnUnit, pressurizationOf, type PressurizationSubtotals, type ZonePressurization } from "../balance/pressurization";
+import { AIR_ROLE_WORDS, makeupLoadOnUnit, pressurizationOf, type PressurizationSubtotals, type ZonePressurization } from "../balance/pressurization";
 import { finite, locked, textOrNull, type BimElement, type DependencySignature, type FieldReader, type ProviderField } from "@permitzip/bim-kernel";
 
 /**
@@ -73,8 +73,8 @@ export const PRESSURIZATION_FIELDS: readonly ProviderField[] = [
   text("pressurization.basis", "Pressurization", ZONE, (el, ctx) => textOrNull(zoneOf(el, ctx.elements)?.text ?? null)),
   text("pressurization.role", "Air in the balance", EQUIPMENT, (el, ctx) => {
     if (el.kind !== "part") return null;
-    const c = pressurizationOf(ctx.elements).contributors.find((x) => x.partId === el.id);
-    return c ? (c.role === "exhaust" ? "Exhaust" : c.role === "makeup_air" ? "Makeup air" : "Outdoor air") : null;
+    const roles = pressurizationOf(ctx.elements).contributors.flatMap((c) => (c.partId === el.id ? [AIR_ROLE_WORDS[c.role]] : []));
+    return roles.length > 0 ? roles.map((r, i) => (i === 0 ? r : r.toLowerCase())).join(", ") : null;
   }),
   {
     path: "pressurization.makeup_load_btuh",

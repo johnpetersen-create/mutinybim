@@ -49,6 +49,9 @@ export interface StockInput {
   readonly kerfMm: number;
   /** How many steps the search may take. Counted, never timed, so a slow machine gets the same plan. */
   readonly effort?: number;
+  /** For repeated estimates, pack longest pieces into the first stick with room.
+   * Skips the price and search stages. Check least before claiming an optimum. */
+  readonly firstFitOnly?: boolean;
 }
 
 /** In whole nanometres 1/16 in is exact, so pieces that just fill a stick do. */
@@ -275,7 +278,7 @@ export function planStock(input: StockInput): StockPlan {
   const counts = sizes.map((s) => bySize.get(s)?.length ?? 0);
   const count = counts.reduce((a, b) => a + b, 0);
   // Bound the dense price matrix and search depth independently of model size.
-  const r = sizes.length <= 256 && count <= 2048 ? solve(p, counts, input.effort ?? EFFORT) : null;
+  const r = !input.firstFitOnly && sizes.length <= 256 && count <= 2048 ? solve(p, counts, input.effort ?? EFFORT) : null;
   const boards = r ? r.plan.map((x): Board => ({
     cost: required(stock[x.stock]).cost,
     pieces: x.take.flatMap((n, i) => (bySize.get(sizes[i] ?? 0) ?? []).splice(0, n)),

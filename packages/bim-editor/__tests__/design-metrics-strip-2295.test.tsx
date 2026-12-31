@@ -279,6 +279,27 @@ describe('design metrics strip (#2295)', () => {
     expect(screen.getByTestId('design-metrics-carbon-change')).toHaveTextContent(/\+/)
   })
 
+  it('names what was there before the job and leaves it out of the carbon', async () => {
+    let m = modelOf([levelRecord()], 'existing-strip')
+    m = commit(m, { type: 'save_catalog_entry', entry: { type: 'material', id: 'project.conc', name: 'Concrete', color: '#999999', densityKgPerM3: 2400 } })
+    for (const [id, x] of [['new', 0], ['stays', 200]] as const) {
+      m = commit(m, { type: 'create_element', elementId: id, kind: 'slab', levelId: 'lvl-1', placement: { kind: 'area', outline: rect(100, 50, x) }, size: { thicknessMm: 200 }, values: { 'struct.occupancy': 'residential', 'material.id': 'project.conc' } })
+    }
+    const { rerender } = render(<DesignMetricsStrip projectId="p" model={m} />)
+    fireEvent.click(screen.getByTestId('design-metrics-open'))
+    expect(screen.queryByTestId('design-metrics-notes')).toBeNull()
+    await screen.findByRole('option', { name: mockCarbonSourceData.name })
+    fireEvent.change(screen.getByTestId('design-metrics-carbon-source'), { target: { value: mockCarbonSourceData.id } })
+    // 5,000 sf = 464.5152 m2, x 0.2 m x 2,400 kg/m3 x 0.15 = 33,445 kgCO2e a floor.
+    expect(await screen.findByTestId('design-metrics-carbon-total')).toHaveTextContent('66.89 tCO₂e')
+    expect(screen.queryByTestId('design-metrics-carbon-existing')).toBeNull()
+    rerender(<DesignMetricsStrip projectId="p" model={commit(m, { type: 'set_element_phases', ids: ['stays'], phaseCreated: 'phase-existing' })} />)
+    expect(screen.getByTestId('design-metrics-gross')).toHaveTextContent('10,000 sq ft')
+    expect(screen.getByTestId('design-metrics-notes')).toHaveTextContent(/1 floor was there before the job/)
+    expect(screen.getByTestId('design-metrics-carbon-total')).toHaveTextContent('33.45 tCO₂e')
+    expect(screen.getByTestId('design-metrics-carbon-existing')).toHaveTextContent('1 element was there before the job, not in this total.')
+  })
+
   it('shows recorded energy EUI as Current, keeps it Current on unrelated edits, and marks it Stale on envelope edits', () => {
     let m = modelOf([levelRecord()], 'energy-strip')
     m = commit(m, {

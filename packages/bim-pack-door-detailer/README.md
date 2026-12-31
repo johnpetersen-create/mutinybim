@@ -9,7 +9,7 @@ Every example and test uses made-up openings. The output is design intent only, 
 - It needs the Openings add-on (`requires: openings ^0.8.0`). It reads the Openings door field
   `openings.hardware_set` and the hardware-set record, and never edits either.
 - It is built only through the add-on contract: one catalog record type, four lint rules and one read
-  (`door_detailer.showcase_commands`). The opt-in Showcase uses seven synthetic doors.
+  (`door_detailer.showcase_commands`). The opt-in Showcase uses nine synthetic doors.
 
 | Opening | Detailer rules | Showcase findings and clean controls |
 | --- | --- | --- |
@@ -18,18 +18,20 @@ Every example and test uses made-up openings. The output is design intent only, 
 | STA-1 | `egress_model`, `fire_reentry`, `model_not_checked` | Covered by package fixtures. |
 | CLS-1 | `egress_model`, `model_not_checked` | DD-4 fails `LockdownBlocksElectricalEntry`, DD-5 is clean. |
 | MAG-1 | `egress_model`, `model_not_checked` | DD-6 fails `FireRelease`, DD-7 is clean. |
+| ELR-2 | `egress_model`, `model_not_checked` | DD-8 fails `FireRelatches`, DD-9 is clean. |
 
 ## Licence and provenance
 
 Apache-2.0 (see LICENSE).
 
-- The TLA+ modules in `formal/parts/`, the original configs of STR-1, MOR-1, STA-1, CLS-1 and MAG-1 (every cfg except
-  `unequal-timers.cfg`) and the expected verdicts in their `cases.json` files are ported from the author's private door
+- The TLA+ modules in `formal/parts/`, the original configs of STR-1, MOR-1, STA-1, CLS-1, MAG-1 and ELR-2 (every cfg
+  except `unequal-timers.cfg`) and the expected verdicts in their `cases.json` files are ported from the author's private door
   detailer, an earlier project. Its owner owns that code and its TLA+ parts, and on 3 Dec 2026 stated that they license
   them under Apache-2.0. Every commit that adds them carries a Developer Certificate of Origin (DCO) `Signed-off-by`
   line.
 - Porting replaced maker names, model numbers, document ids and bench references with generic role words. The behaviour,
-  every non-comment TLA+ line and every config value are unchanged. Nothing else came from that project: no
+  every non-comment TLA+ line and every config value are unchanged, except that ELR-2 names its exit device's instance
+  `Elr`. Nothing else came from that project: no
   bibliography, receipt, bill of materials, generated sequence or graph. `formal/README.md` has the detail.
 - Everything else was written or produced in this package: the `unequal-timers.cfg` files, the witness lengths, graph
   sizes and unequal-timer rows added to the `cases.json` files, the TypeScript explorer and ports, the rules, the check
@@ -148,6 +150,48 @@ latency and persistence of the timed hold across total power loss are outside th
 `openings.egress_held_fail_safe` warning where applicable. The Detailer reads the saved Openings data through the
 existing contract. It caches each verdict by model and constants. The largest supported timers reach 79,104 states.
 
+## Step 4: ELR-2
+
+ELR-2 is a manual door with an exit device whose latch can be retracted electrically (ELR), fed through a power
+transfer. A card retracts the latch for the grant time. A dogging schedule can hold it retracted. A fire alarm cuts the
+retraction feed and cancels the schedule, so the door latches again. The push bar opens the door in every state.
+
+| ELR-2 constant | Comes from |
+| --- | --- |
+| `FireBypass` | detailing `fireRelayCuts` (`controller_input`; absent: `lock_power`) |
+| `MechanicalDogAllowed` | detailing `mechanicalDogging` (`key_dogging`; absent: `none`) |
+| `WrongRexInput` | detailing `outsidePlate` (`exit_request_input`) |
+| `ExtraDeadbolt` | Openings set `mechanicalLock` (`several_operations`) |
+| `RetractionTicks` | detailing `retractionTicks` (1 to 4 ticks; absent: 2) |
+| `StrikeTime`, `EntryWindow`, `ExitUnlock` | the three timers, as for STR-1 (absent: 8, 4, 8) |
+| `ServiceBound` | always 4 ticks: a card must retract the latch within 2 s |
+| `InitialEPTBroken` | always FALSE in the rules: an open conductor is a hardware fault (the `ept-open` case) |
+
+The set must have panic or fire exit hardware, a fail-secure electrified lock, a free egress side and no powered
+operator. The device's own switch only monitors (`exitSwitchInput: other_input`). A separate one-operation lock, a
+separately released restraint, `powerTransfer: none` or `fireRelayCuts: main_supply_only` makes the door
+`model_not_checked`.
+
+`door_detailer.egress_model` (error) reports ELR-2's broken properties, for example `D-1: ELR-2 model fails
+FireRelatches (latch stays retracted in a fire alarm) in 4 steps: card, fire alarm, 0.5 s, 0.5 s; set HW-1.` The other
+faults a field can reach:
+
+- Key dogging: `SecureAtRest`, `FireRelatches` and `PowerLossRelatches`.
+- An outside plate on the exit-request input: `NoUnauthorizedRetraction`.
+- A card grant no longer than the retraction stroke: `RequestServedByBound`.
+- An added lock that takes several operations: `FreeEgress`.
+
+What it doesn't cover:
+
+- It doesn't read the door's fire rating. Every ELR-2 door is held to relatching in a fire alarm, so key dogging is an
+  error on an unrated door too.
+- No committed TLC case turns `ExtraDeadbolt` on. In the TLA+ it only disables the push bar, so `FreeEgress` fails in
+  the starting state.
+- The dogging schedule is always in the model, never a setting. The spring return is instant, and the stroke is a model
+  bound, not a product rating.
+
+The design has 158 reachable states, and the largest supported timers reach 22,696.
+
 ## Why the lint result can be trusted, and how far
 
 1. The TLA+ model in `formal/` is the authority. TLC checks it (see `formal/README.md`).
@@ -156,7 +200,8 @@ existing contract. It caches each verdict by model and constants. The largest su
    come from the P8 round. MOR-1's, STA-1's and CLS-1's 17 come from the step 2 run: TLC 2.19 (the pinned v1.7.4 jar)
    on a Colab CPU runtime, 4 Dec 2026. A graph over 512 KiB is pinned in the receipt by the SHA-256 of TLC's canonical
    JSON and its repeated-edge list instead of being committed (MAG-1's are 1.3 to 6.4 MB). MAG-1's 6 come from the
-   step 3 run: the same jar on a Colab CPU runtime, 6 Dec 2026, every graph pinned by hash.
+   step 3 run: the same jar on a Colab CPU runtime, 6 Dec 2026, every graph pinned by hash. ELR-2's 7 come from the
+   step 4 run: the same jar on a Colab CPU runtime, 6 Dec 2026, every graph a file.
 3. `src/models/` holds a literal port of each model, and `src/explore.ts` explores it breadth-first.
 4. A mandatory test requires the port's complete graph to be byte-identical to TLC's for every configuration of
    every opening. It also requires each fault to reproduce TLC's exact property and counterexample, state for state.
@@ -169,7 +214,8 @@ The limits:
   20 ticks, and for other combinations the port is a literal transcription that TLC hasn't checked. The unequal-timer
   case (strike 8, entry window 3, exit unlock 6), added here for STR-1, MOR-1 and STA-1, exists because the 4/2/4
   settings never reach the step where an exit request arrives while a longer strike timer is running. CLS-1 has none:
-  in its design the inside switch only monitors, so no exit request ever reaches the controller.
+  in its design the inside switch only monitors, so no exit request ever reaches the controller. ELR-2 has none
+  either: its only timer case is a 1-tick card grant.
 - Counts alone are not evidence. A test keeps two wrong ports whose counts all match and which only the graph
   comparison rejects: FireOn and FireOff named the other way round, and an exit that drops a longer strike timer.
   The first is now also caught in one step by a test of each fire event's transition (the P9 review's F1).

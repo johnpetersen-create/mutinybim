@@ -6,7 +6,7 @@ export * from "./beam-depth";
 export * from "./beam-prism";
 export * from "./column-prism";
 export * from "./member-section";
-export { catalogueSectionOf, hasSectionCatalogue } from "./member-catalogue";
+export { catalogueSectionOf, columnSectionOf, drawnSectionAreaMm2, hasSectionCatalogue } from "./member-catalogue";
 export * from "./section-sweep";
 export * from "./component-box";
 export * from "./material-layers";

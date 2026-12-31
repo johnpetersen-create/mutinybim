@@ -938,7 +938,7 @@ export class DrawnRuns {
   }
 
   /** Use the printed symbol, including its rotation and view scale. Only
-   * visible fixtures are obstacles, regardless of their branch membership. */
+   * visible lights and controls are obstacles, regardless of their branch membership. */
   addFixture(partId: string, bounds: PartLabelBox): void {
     const { min, max } = bounds;
     const pad = this.tolerance;
@@ -1828,7 +1828,7 @@ export function deriveCircuitGraphics(model: ModelState, view: ViewElement, show
   if ((settings.style === "orthogonal" || settings.style === "chamfered") && (settings.showCircuits || settings.switchLegs)) {
     for (const part of shown.values()) {
       const type = livePartType(model.elements, part);
-      if (type?.definition.category !== "lighting_fixture") continue;
+      if (!type || (type.definition.category !== "lighting_fixture" && !isLightingController(part, type))) continue;
       const { bounds } = symbolOutline(model, part, scale, detail, symbolScale);
       if (bounds) drawn.addFixture(part.id, bounds);
     }

@@ -199,6 +199,12 @@ describe("a slab under an attic", () => {
     drawn.ok({ type: "create_ceiling", ceilings: [{ ceilingId: "clg", levelId: "L1", heightMm: 12 * FT, form: "flat", outline: box(0, 0, 60, 40) }] });
     expect(about(check(drawn), "low-deck")).toEqual(UNROOMED);
 
+    // A lower plan marker cannot hide a physical panel over the room.
+    drawn.ok({ type: "create_ceiling", ceilings: [{ ceilingId: "marker", levelId: "L1", heightMm: 11 * FT, form: "open_to_structure", outline: box(0, 0, 60, 40) }] });
+    expect(about(check(drawn), "low-deck")).toEqual(UNROOMED);
+    drawn.ok({ type: "delete_elements", ids: ["clg"], policy: "disconnect" });
+    expect(about(check(drawn), "low-deck")).toEqual([]);
+
     const stated = hall();
     roof(stated);
     slab(stated, "low-deck", box(20, 10, 30, 20), 9);

@@ -1,4 +1,5 @@
 import {
+  anchorInView,
   DEFAULT_SETTINGS,
   drawDimension,
   enlargedPlanCommands,
@@ -14,7 +15,7 @@ import {
   type Vec2,
   type ViewElement,
 } from '@permitzip/bim-kernel'
-import { annotationBox, buildGraphicsSnapIndex, dimensionFromDrag, movedDimension, snapToGraphics } from '../src/editor/views-sheets/annotation-tools'
+import { annotationBox, buildGraphicsSnapIndex, dimensionFromDrag, movedDimension, snapPoints, snapToGraphics } from '../src/editor/views-sheets/annotation-tools'
 import { annotationGrips, gripCommand } from '../src/editor/views-sheets/draft/grips'
 
 let seq = 0
@@ -165,6 +166,60 @@ describe('Revit-style callout grips, live crop sync, and graphics snapping', () 
     expect(faceHit!.label).toBe('wall face')
     expect(toStored(faceHit!.at).y).toBeCloseTo(100, 0)
   })
+})
+
+test.each([
+  { viewType: 'floor_plan', snaps: true },
+  { viewType: 'ceiling_plan', snaps: true },
+  { viewType: 'section', snaps: false },
+  { viewType: 'elevation', snaps: false },
+] as const)('never offers the plan positions of walls, grids and columns in a section or elevation ($viewType)', ({ viewType, snaps }) => {
+  const m = runAll(emptyModel(), [
+    { type: 'create_level', levelId: 'L1', name: 'Level 1', elevationMm: 0 },
+    {
+      type: 'add_architecture',
+      levelId: 'L1',
+      walls: [{ wallId: 'w1', start: { x: 4000, y: 2000 }, end: { x: 4000, y: 4000 }, heightMm: 3000, thicknessMm: 200 }],
+      openings: [{ openingId: 'd1', wallId: 'w1', kind: 'door', offsetMm: 500, widthMm: 900, heightMm: 2100 }],
+      rooms: [],
+      casework: [],
+    },
+    { type: 'create_element', elementId: 'g-a', levelId: 'L1', kind: 'grid', label: 'A', placement: { kind: 'line', start: { x: 1000, y: -1000 }, end: { x: 1000, y: 5000 } } },
+    { type: 'create_element', elementId: 'c1', levelId: 'L1', kind: 'column', placement: { kind: 'point', position: { x: 6000, y: 1000 } }, size: { widthMm: 300, depthMm: 300, heightMm: 3000 } },
+    {
+      type: 'create_view', viewId: 'v', name: 'View', viewType, crop: { min: { x: -1000, y: -1000 }, max: { x: 7000, y: 5000 } },
+      props: { scale: 100, level: 'Level 1', ...(snaps ? {} : { section: { start: { x: -1200, y: 0 }, end: { x: 7000, y: 0 }, direction: 1, depthMm: 6000 } }) },
+    },
+  ])
+  const view = m.elements['v'] as ViewElement
+  const index = buildGraphicsSnapIndex(m, view, toPaper)
+  const near = (p: Vec2) => snapToGraphics(index, toPaper(p), 0.5)?.label ?? null
+  // Read as a section, 4000 is a height, a meter above the top of this wall.
+  expect(near({ x: 4000, y: 4000 })).toBe(snaps ? 'wall centerline end' : null)
+  expect(near({ x: 1000, y: 3000 })).toBe(snaps ? 'grid A' : null)
+  expect(near({ x: 6150, y: 1150 })).toBe(snaps ? 'column corner' : null)
+  // A door is projected onto the cut, so a section and an elevation keep it.
+  const door = anchorInView(m, view, { elementId: 'd1', anchor: 'mid' })
+  expect(door && near(door)).toBe('door')
+  // So are the points a dimension follows: the wall starts and ends 4000 + 1200 along the cut.
+  const wallEnds = snapPoints(m, view, [], toPaper).filter((p) => p.ref.elementId === 'w1' && (p.ref.anchor === 'start' || p.ref.anchor === 'end')).map((p) => toStored(p.at).x)
+  expect(wallEnds.map(Math.round)).toEqual(snaps ? [4000, 4000] : [5200, 5200])
+  const level = m.elements['L1']
+  if (level?.kind !== 'level') throw new Error('Missing level')
+  const upper = { ...m, elements: { ...m.elements, L1: { ...level, elevationMm: 3150 } } }
+  const start = snapPoints(upper, view, [], toPaper).find(p => p.ref.elementId === 'w1' && p.ref.anchor === 'start')
+  expect(start && Math.round(toStored(start.at).y)).toBe(snaps ? 2000 : 3150)
+})
+
+test.each(['section', 'elevation'] as const)('a stored %s with no cut line draws none of the model, so it offers none of its points', (viewType) => {
+  const m = runAll(emptyModel(), [
+    { type: 'create_level', levelId: 'L1', name: 'Level 1', elevationMm: 0 },
+    { type: 'create_element', elementId: 'w1', levelId: 'L1', kind: 'wall', placement: { kind: 'line', start: { x: 4000, y: 2000 }, end: { x: 4000, y: 4000 } }, size: { heightMm: 3000, thicknessMm: 200 } },
+    { type: 'create_view', viewId: 'v', name: 'Plan', viewType: 'floor_plan', crop: { min: { x: 0, y: 0 }, max: { x: 7000, y: 5000 } }, props: { scale: 100, level: 'Level 1' } },
+  ])
+  const view = { ...(m.elements['v'] as ViewElement), viewType }
+  expect(snapPoints(m, view, [], toPaper)).toEqual([])
+  expect(buildGraphicsSnapIndex(m, view, toPaper)).toEqual({ points: [], segments: [] })
 })
 
 test('classifies a drag by the plan axes after snapping on a turned view', () => {

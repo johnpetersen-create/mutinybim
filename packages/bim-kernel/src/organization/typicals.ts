@@ -125,14 +125,15 @@ export function typicalCopiesOf(model: Pick<ModelState, "elements" | "connection
 }
 
 /** The next mark after `mark` keeping its width and prefix ("001" → "002", "A9" → "A10"); marks with no trailing number get "-2", "-3"… */
-function nthMark(mark: string, n: number): string {
+export function typicalCopyMark(mark: string, n: number): string {
   // Quantifiers are bounded (marks are short) so "0"-repetition input cannot
   // backtrack polynomially (polynomial-redos CodeQL finding).
   const m = /^(.{0,64}?)(\d{1,64})$/.exec(mark);
   if (!m) return `${mark}-${n + 1}`;
   const prefix = m[1] ?? "";
   const digits = m[2] ?? "1";
-  return `${prefix}${String(Number(digits) + n).padStart(digits.length, "0")}`;
+  // Valid identifiers may end in 20 digits. Rounding at 2^53 can give two copies the same mark.
+  return `${prefix}${String(BigInt(digits) + BigInt(n)).padStart(digits.length, "0")}`;
 }
 
 /**
@@ -145,7 +146,7 @@ export function arrayCopies(groupId: string, mark: string, count: number, column
   for (let i = 1; i < count; i++) {
     const col = i % columns;
     const row = Math.floor(i / columns);
-    const copyMark = nthMark(mark, i);
+    const copyMark = typicalCopyMark(mark, i);
     out.push({ id: `${groupId}:${copyMark}`, mark: copyMark, offset: { x: col * spacing.x, y: row * spacing.y }, rotationDeg: 0 });
   }
   return out;

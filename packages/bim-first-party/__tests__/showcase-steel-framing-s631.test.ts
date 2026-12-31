@@ -9,7 +9,7 @@
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { buildSheetSceneFor, buildViewScene, commandSchema, executeCommand, playCopy, sheetProof, withUpgradePolicy, type BimElement, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
-import { CFS_WALL_CATEGORY, CFS_WALL_CLASS, cfsSolids, cfsWallOf, cfsWallValues, readCfsWallSettings, wallFramingOf, type CfsWallSettingsInput } from "@permitzip/bim-pack-structural";
+import { CFS_WALL_CATEGORY, CFS_WALL_CLASS, cfsKeptSearch, cfsSolids, cfsWallOf, compareCfsFraming, cfsWallValues, readCfsWallSettings, wallFramingOf, type CfsWallSettingsInput } from "@permitzip/bim-pack-structural";
 import { blocksOver, GUEST_STUDY, guestStudy } from "../testing/showcase";
 import { STEEL_FRAMING_GROUP, STEEL_FRAMING_IDS, STEEL_FRAMING_SHEET } from "../src/seed/showcase-steel-framing";
 
@@ -204,6 +204,15 @@ describe("Showcase S-631", () => {
       const words = [...drawn.matchAll(/"TEXT":"([^"]*)"/g)].map((m) => m[1]).join(" ");
       for (const said of ["ITS SPLIT SAID", "HALF TO EACH WEB", "JACK AND CRIPPLES CENTERED", "1555 LB", "2313 LB", "NOT STATED", "NOT CHECKED", "INCOMPLETE; THE WALL'S FRAMING IS NOT ACCEPTED", "STATE WHAT SHOWS EACH WEB TAKES HALF"]) expect(words).toContain(said);
     });
+  });
+
+  it("compares the choices kept on the south wall, and recommends none while the strapped bay is open", () => {
+    const r = withModelStatePacks(model, () => compareCfsFraming(model.elements, el(model, south), cfsKeptSearch(el(model, south)).kept!.search, "imperial"));
+    if ("refused" in r) throw new Error(r.refused);
+    expect(r).toMatchObject({ outcome: "none", recommended: null });
+    expect(r.candidates.length).toBeGreaterThan(2);
+    expect(r.candidates.filter((c) => c.standing === "feasible")).toEqual([]);
+    for (const c of r.candidates) expect(c.reasons.length).toBeGreaterThan(0);
   });
 
   it("prints with nothing overlapping or cut off", () => {

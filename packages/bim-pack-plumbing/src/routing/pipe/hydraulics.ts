@@ -1,5 +1,5 @@
 import { pipeRootElevationMm, pipeStationMm } from "./pressure-path";
-import { fittingFamily, slopeMeets, connectionTypeOf, connectorRoleOf, livePartType, paramValue, resolveCoefficient, tableSource, type CoefficientQuery, type CoefficientSource, type CoefficientValue, resolveFitting, type ResolvedFitting, len3, segmentAxis, sub3, isSourceNode, isHydronicReturnKind, isCouplingOutlet, runHeightMm, runNeighbours, type RunGraphNode, gravityOutfallNode, loadPointLoads, loadPointLabel, loadPointQuantities, primaryQuantity, QUANTITIES, frictionFactor, partLabelOf, runLabel, PIPE_DESIGN_DEFAULTS, gasProperties, mergePipeDesign, serviceOf, type PipeDesign, isVerticalLeg, nominalInOf, slopeInPerFt, pipeDims, pipeSizeIssue, specOfSize, accumulateBelow, sumMonoid, typicalEdgeFactor, elementsOfKind, pipeComponent as component, pipeNodeId as idOf, pipePositionOn as positionOn, pipeWalkTree as tree, type PipeWalk as Walk } from "@permitzip/bim-kernel";
+import { isDoubleBranch, fittingFamily, slopeMeets, connectionTypeOf, connectorRoleOf, livePartType, paramValue, resolveCoefficient, tableSource, type CoefficientQuery, type CoefficientSource, type CoefficientValue, resolveFitting, type ResolvedFitting, len3, segmentAxis, sub3, isSourceNode, isHydronicReturnKind, isCouplingOutlet, runHeightMm, runNeighbours, type RunGraphNode, gravityOutfallNode, loadPointLoads, loadPointLabel, loadPointQuantities, primaryQuantity, QUANTITIES, frictionFactor, partLabelOf, runLabel, PIPE_DESIGN_DEFAULTS, gasProperties, mergePipeDesign, serviceOf, type PipeDesign, isVerticalLeg, nominalInOf, slopeInPerFt, pipeDims, pipeSizeIssue, specOfSize, accumulateBelow, sumMonoid, typicalEdgeFactor, elementsOfKind, pipeComponent as component, pipeNodeId as idOf, pipePositionOn as positionOn, pipeWalkTree as tree, type PipeWalk as Walk } from "@permitzip/bim-kernel";
 import type { BimElement, ElementId, ModelState, PartInstance, MepSystem, RunFitting, RunSegment, RunSize } from "@permitzip/bim-kernel";
 import { ipcTables } from "@permitzip/bim-calc";
 import { fixtureLoad } from "../../load-points/fixture-load";
@@ -1538,13 +1538,21 @@ function pressureWalk(
       const flow = flowOf(effectiveLoad(n), ceilingOf(n));
       const paths: Array<FittingLossResult["paths"][number]> = [];
       if (f.host) {
-        const port = f.ports[0];
-        const v = port ? coefficient(ctx, system, rf, f, "branch", port.size) : null;
-        if (v && port) {
-          const fl = fittingLoss(ctx, v.c, port.size, flow, zoneIn0);
+        const double = isDoubleBranch(f);
+        for (const port of double ? f.ports : f.ports.slice(0, 1)) {
+          const v = coefficient(ctx, system, rf, f, "branch", port.size);
+          if (!v) continue;
+          // Each side of a double fitting carries only its own branch, through its own opening.
+          const side = double ? kids.find((k) => idOf(k) === port.link?.elementId) : undefined;
+          if (double && !side) continue;
+          const fl = fittingLoss(ctx, v.c, port.size, side ? flowOf(exitLoad(side, n), ceilingOf(side)) : flow, zoneIn0);
           paths.push({ role: "branch", k: r(v.c, 4), equivalentLengthFt: r(fl.equivalentLengthFt, 2), loss: r(fl.loss, 5), source: v.sourceLabel, verify: v.verify });
-          p -= fl.loss;
-          len += fl.equivalentLengthFt;
+          if (side) {
+            childStart.set(side, start - fl.loss);
+            childLength.set(side, len0 + fl.equivalentLengthFt);
+          }
+          p = Math.min(p, start - fl.loss);
+          len = Math.max(len, len0 + fl.equivalentLengthFt);
         }
         const main = mainPaths.get(f.id);
         if (main) paths.push({ role: "main", k: r(main.k, 4), equivalentLengthFt: r(main.le, 2), loss: r(main.loss, 5), source: main.source, verify: main.verify });

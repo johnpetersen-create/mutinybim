@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-import { diffuserJets, type DiffuserJetsSpec } from "../src/airflow/diffuser-jets";
-import { splitDischarge } from "../src/airflow/diffuser-jets";
+import { diffuserJets, diffuserJetsRead, splitDischarge, type DiffuserJetsSpec } from "../src/airflow/diffuser-jets";
+import { WHOLE_MODEL_READ_SCOPE } from "@permitzip/bim-kernel/packs";
+import { DIFFUSER, FT, K15Model } from "../../bim-kernel/__tests__/k15-fixtures";
 import { DEFAULT_SETTINGS, asRevision } from "@permitzip/bim-kernel";
 const spec: DiffuserJetsSpec = {
   elementId: "s", connectorId: "neck", typeId: "type", manufacturer: "Test", product: "A", source: "Table 1",
@@ -24,4 +25,52 @@ it("rejects sparse discharge profiles without skipping a missing jet", () => {
   jets[0] = jet;
   expect(() => splitDischarge({ ...spec, jets }, 0.2)).toThrow(/discharge fractions/);
   expect(splitDischarge({ ...spec, jets: [jet] }, 0.2).profile?.jets[0]?.localVelocityMps).toEqual([4, 0, 0]);
+});
+
+it("refuses malformed profile input at the read boundary with plain messages", () => {
+  const model = { modelId: "a", revision: asRevision(1), elements: {}, connections: [], settings: DEFAULT_SETTINGS };
+  const run = (input: unknown) => diffuserJetsRead.run(model, input, WHOLE_MODEL_READ_SCOPE);
+  const jet = { fraction: 1, effectiveAreaM2: 0.05, localDirection: [1, 0, 0] };
+  for (const [input, message] of [
+    [null, /Check the diffuser profile/],
+    [42, /Check the diffuser profile/],
+    [{ ...spec, elementId: "  " }, /elementId: Enter a non-empty value/],
+    [{ ...spec, manufacturer: 1 }, /manufacturer/],
+    [{ ...spec, typeId: undefined }, /typeId/],
+    [{ ...spec, minM3s: NaN }, /minM3s/],
+    [{ ...spec, minM3s: 0.5, maxM3s: 0.4 }, /minM3s at or below maxM3s/],
+    [{ ...spec, jets: [] }, /jets/],
+    [{ ...spec, jets: Array.from({ length: 33 }, () => jet) }, /jets/],
+    [{ ...spec, jets: [{ ...jet, fraction: 0.5 }] }, /discharge fractions summing to one/],
+    [{ ...spec, jets: [{ ...jet, localDirection: [0, 0, 0] }] }, /non-zero jet direction/],
+    [{ ...spec, jets: [{ ...jet, effectiveAreaM2: 0 }] }, /effectiveAreaM2/],
+    [{ ...spec, jets: [{ ...jet, localDirection: [1, 2] }] }, /localDirection/],
+  ] as const) {
+    expect(run(input)).toMatchObject({ refused: expect.stringMatching(message) });
+  }
+});
+
+it("reports only the first three problems with clean punctuation", () => {
+  const model = new K15Model().head;
+  const jets = Array.from({ length: 32 }, () => ({ fraction: 1 / 32, effectiveAreaM2: 0.05, localDirection: [0, 0, 0] }));
+  expect(diffuserJetsRead.run(model, { ...spec, jets }, WHOLE_MODEL_READ_SCOPE)).toEqual({
+    refused: "Check the diffuser profile: jets.0.localDirection: Set a non-zero jet direction. " +
+      "jets.1.localDirection: Set a non-zero jet direction. jets.2.localDirection: Set a non-zero jet direction.",
+  });
+});
+
+it("splits a placed diffuser's default 150 CFM despite extra fields from a newer caller", () => {
+  const model = new K15Model();
+  model.place(spec.elementId, DIFFUSER, 0, 0, 8 * FT, "SD-1");
+  const input = { ...spec, typeId: DIFFUSER.id, minM3s: 0, extra: "newer field" };
+  const flow = 150 * 0.3048 ** 3 / 60;
+  expect(diffuserJetsRead.run(model.head, input, WHOLE_MODEL_READ_SCOPE)).toMatchObject({
+    profile: {
+      elementId: spec.elementId, connectorId: "neck", flowM3s: expect.closeTo(flow, 8),
+      jets: [
+        { flowM3s: expect.closeTo(flow / 4, 8), localVelocityMps: [0, expect.closeTo(flow / 4 / 0.05, 8), 0] },
+        { flowM3s: expect.closeTo(3 * flow / 4, 8), localVelocityMps: [0, expect.closeTo(-3 * flow / 4 / 0.05, 8), 0] },
+      ],
+    },
+  });
 });

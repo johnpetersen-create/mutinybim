@@ -41,6 +41,18 @@ export interface ChartRows {
   readonly elementIds?: readonly (string | null)[];
   /** What the numbers rest on, printed under the chart ("Quick estimate, not EnergyPlus"). */
   readonly notes?: readonly string[];
+  /**
+   * The one thing every row was worked out for, when mixing two would mislead
+   * (forces from two load cases). A chart refuses sources that name the same
+   * `what` with different ids.
+   */
+  readonly belongsTo?: {
+    /** In the singular, as the refusal prints it ("load case"). */
+    readonly what: string;
+    readonly id: string;
+    /** What a person knows this one by. */
+    readonly label: string;
+  };
 }
 
 /**
@@ -170,6 +182,12 @@ export interface ChartGridLine {
 export interface ChartFrame {
   /** Absent: the axes fit the data, as an x–y chart's do. */
   readonly axes?: { readonly x: ChartSpaceAxis; readonly y: ChartSpaceAxis };
+  /**
+   * Both axes print at one scale, so lengths and angles read true (a plan, an
+   * elevation). The plot takes the largest size that fits and leaves the rest
+   * of the chart empty. Only with `axes`, both in the same unit.
+   */
+  readonly equalScale?: true;
   readonly grid?: readonly ChartGridLine[];
   /** The part of the plot that means anything, a closed outline in axis values. Marks outside it are left off and counted. */
   readonly region?: readonly Vec2[];

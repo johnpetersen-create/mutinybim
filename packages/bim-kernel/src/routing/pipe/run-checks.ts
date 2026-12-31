@@ -3,7 +3,7 @@ import { defineExtensionPoint } from "../../packs/contract";
 import { activePackSet } from "../../packs/scope";
 import type { BimElement, ElementId, ModelSettings } from "../../types";
 import { straightPiece } from "../fittings/geometry";
-import { fittingFamily, resolveFitting } from "../fittings/library";
+import { familyMismatch, fittingFamily, resolveFitting, type FittingFamily } from "../fittings/library";
 import { segmentAxis } from "../geometry";
 import { runLabel } from "../run-label";
 import type { MepSystem, RunFitting, RunSegment } from "../types";
@@ -282,7 +282,8 @@ function doubleHint(elements: Elements, seg: RunSegment, aId: string, bId: strin
   if (!opposite) return "";
   const system = systemOf(elements, a);
   const single = resolveFitting(system, a)?.family;
-  const double = single ? doubleFamiliesOf(single.id)[0] : undefined;
+  const fits = (f: FittingFamily) => !familyMismatch(f, { fittingType: a.fittingType, domain: "pipe", sizes: [...a.ports, ...b.ports].map((p) => p.size), ...(system ? { systemKind: system.systemKind } : {}), ...(a.angleDeg !== undefined ? { angleDeg: a.angleDeg } : {}), main: seg.size });
+  const double = single ? doubleFamiliesOf(single.id).find(fits) : undefined;
   if (!double) return "";
   return `, or bring both branches into it at the same ${riser ? "height" : "point"} (they are ${lengthText(Math.abs(a.host.s - b.host.s), units)} apart) and one ${double.name.toLowerCase()} takes both`;
 }

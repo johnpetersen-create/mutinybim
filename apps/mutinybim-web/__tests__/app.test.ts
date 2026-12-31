@@ -2641,6 +2641,42 @@ test("only the named model owner can create beyond the default slot limit", asyn
   expect((await post("/models", { name: "Second", start: "blank" }, other)).status).toBe(409);
 });
 
+test("the active estimate is private to this session identity and model copy even after reload", async () => {
+  await start();
+  const owner = await signUp("estimator@example.test");
+  const peer = await signUp("peer@example.test");
+  const model = await makeModel(owner, "Test estimate");
+  const second = await makeModel(owner, "Unpriced");
+  const user = (await app!.db.userByEmail("estimator@example.test"))!.id;
+  const colleague = (await app!.db.userByEmail("peer@example.test"))!.id;
+  const book = {
+    name: "Synthetic bid", currency: "USD", effectiveDate: "2026-01-01",
+    rates: [{ typeId: "test-door", measure: "qto.count", per: "ea", unitRate: { minor: 8000, currency: "USD" },
+      provenance: { ownedBy: { party: "local" }, source: "Synthetic", date: "2026-01-01" } }],
+  };
+  const get = (id: string, branch: string, cookie: string, account: string, revision?: string) =>
+    fetch(base + "/api/models/" + id + "/private-estimate?branch=" + branch, {
+      headers: { cookie, "x-estimate-user": account, ...(revision ? { "x-estimate-revision": revision } : {}) },
+    });
+  expect(await (await get(model, "main", owner, user)).json()).toEqual({ revision: "0", book: null });
+  const active = await app!.db.privateEstimates.replace(user, model, "main", "0", book);
+  expect(active).not.toBeNull();
+  const read = await get(model, "main", owner, user, "0");
+  expect(read.headers.get("cache-control")).toContain("no-store");
+  expect(await read.json()).toEqual({ revision: active!.revision, book });
+  expect((await get(model, "main", owner, user, active!.revision)).status).toBe(304);
+  expect((await get(model, "main", peer, user)).status).toBe(403);
+  expect((await get(model, "main", peer, colleague)).status).toBe(404);
+  expect((await get(model, "not-a-branch", owner, user)).status).toBe(404);
+  expect((await get(model, "main&branch=main", owner, user)).status).toBe(400);
+  expect(await (await get(second, "main", owner, user)).json()).toEqual({ revision: "0", book: null });
+  await shareByInvitation(base, dataDir, { owner, recipient: peer, modelId: model, email: "peer@example.test", role: "edit" });
+  expect(await (await get(model, "main", peer, colleague)).json()).toEqual({ revision: "0", book: null });
+  const clear = await app!.db.privateEstimates.replace(user, model, "main", active!.revision, null);
+  expect(await (await get(model, "main", owner, user, active!.revision)).json()).toEqual({ revision: clear!.revision, book: null });
+  expect((await app!.models.head(model)).revision).toBe(0);
+});
+
 test("native reconciliation requires source retention, pins both heads and writes only a new destination branch", async () => {
   await start();
   const owner = await signUp("survey@example.test");
@@ -2652,12 +2688,23 @@ test("native reconciliation requires source retention, pins both heads and write
   const url = base + "/api/models/" + destination + "/reconcile";
   const send = (cookie: string, body: object) => fetch(url, { method: "POST", headers: { origin: base, cookie, "content-type": "application/json" }, body: JSON.stringify(body) });
   const selection = { source, revision: 0, destination: 0, choices: [{ id: "level-1", action: "keep" }] };
+  const available = await fetch(url, { headers: { cookie: other } });
+  expect(await available.json()).toEqual({ sources: [{ id: source, name: "Reference", canStage: false }] });
+  const shared = await send(other, selection);
+  expect(shared.status).toBe(200);
+  expect(shared.headers.get("cache-control")).toContain("no-store");
+  expect(await shared.json()).toMatchObject({ canStage: false, records: [{ id: "level-1" }] });
+  const denied = await send(other, { ...selection, name: "Cannot keep shared records" });
+  expect(denied.status).toBe(409);
+  expect(await denied.text()).toContain("comparison only");
+  await shareByInvitation(base, dataDir, { owner, recipient: other, modelId: source, email: "writer@example.test", role: "view" });
+  expect(await (await fetch(url, { headers: { cookie: other } })).json()).toEqual({ sources: [] });
   expect((await send(other, selection)).status).toBe(409);
   expect((await send(owner, { ...selection, destination: 2 })).status).toBe(409);
   expect((await send(owner, { ...selection, revision: 2 })).status).toBe(409);
   const preview = await send(owner, selection);
   expect(preview.status).toBe(200);
-  expect(await preview.json()).toMatchObject({ destination: 0, revision: 0, records: [{ id: "level-1" }] });
+  expect(await preview.json()).toMatchObject({ canStage: true, destination: 0, revision: 0, records: [{ id: "level-1" }] });
   const host = await app!.models.host(destination);
   expect(await host.registry.list(destination)).toHaveLength(0);
   const staged = await send(owner, { ...selection, name: "Review survey" });

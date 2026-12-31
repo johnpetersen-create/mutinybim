@@ -15,16 +15,53 @@ const profile = z.strictObject({
     localDirection:z.tuple([z.number(),z.number(),z.number()]),
   })).min(1).max(23),
 });
+const discharge = {profile, rotationDeg:z.number().min(-360).max(360), observationSource:source};
+const measured = {
+  turbulenceIntensity:z.number().min(0.001).max(0.5),
+  lengthScaleM:z.number().min(1e-5).max(2),
+  observations:z.array(z.strictObject({
+    distanceM:z.number().positive(), axialMps:z.number().positive(),
+  })).min(2).max(16),
+};
 export const jetSpec = z.array(z.strictObject({
-  profile, rotationDeg:z.number().min(-360).max(360), observationSource:source,
-  outlets:z.array(z.strictObject({
-    portId:id, turbulenceIntensity:z.number().min(0.001).max(0.5),
-    lengthScaleM:z.number().min(1e-5).max(2),
-    observations:z.array(z.strictObject({
-      distanceM:z.number().positive(), axialMps:z.number().positive(),
-    })).min(2).max(16),
-  })).min(1).max(23),
+  ...discharge, outlets:z.array(z.strictObject({portId:id,...measured})).min(1).max(23),
 })).min(1).max(23);
+
+// The live adapter supports one physical supply. Independent rows must cover
+// the same ray and the same station positions at each measured flow.
+export const liveJetSpec = z.tuple([z.strictObject({
+  ...discharge, outlets:z.tuple([z.strictObject({
+    portId:id, operatingPoints:z.array(z.strictObject({
+      flowM3s:z.number().positive().max(10),...measured,
+    })).min(2).max(16),
+  })]),
+})]).refine(([{profile,outlets:[{operatingPoints:rows}]}]) =>
+  profile.jets.length===1 && rows.every(({flowM3s,observations},i) =>
+    flowM3s>=profile.minM3s && flowM3s<=profile.maxM3s && (!i || flowM3s>rows[i-1].flowM3s) &&
+    observations.length===rows[0].observations.length &&
+    observations.every(({distanceM,axialMps},j) => distanceM===rows[0].observations[j].distanceM &&
+      (!j || (distanceM>observations[j-1].distanceM && axialMps<observations[j-1].axialMps)) &&
+      (!i || axialMps>rows[i-1].observations[j].axialMps))),
+"Check the operating range, station distances and measured velocity decay.");
+
+export class JetRangeError extends Error {}
+
+/** Interpolate only between reviewed measurements. Never scale a single rated throw. */
+export function jetAtFlow([study],flowM3s) {
+  const [{portId,operatingPoints:rows}] = study.outlets;
+  const hi = rows.findIndex(row => row.flowM3s>=flowM3s);
+  if (hi<0 || flowM3s<rows[0].flowM3s) throw new JetRangeError("Live flow is outside the measured diffuser range.");
+  const b = rows[hi], a = flowM3s===b.flowM3s ? b : rows[hi-1];
+  const fraction = a===b ? 0 : (flowM3s-a.flowM3s)/(b.flowM3s-a.flowM3s);
+  const mix = (x,y) => x+(y-x)*fraction;
+  const outlet = {
+    portId, turbulenceIntensity:mix(a.turbulenceIntensity,b.turbulenceIntensity),
+    lengthScaleM:mix(a.lengthScaleM,b.lengthScaleM),
+    observations:a.observations.map(({distanceM,axialMps},j) =>
+      ({distanceM,axialMps:mix(axialMps,b.observations[j].axialMps)})),
+  };
+  return {jets:[{...study,outlets:[outlet]}],bracketM3s:[a.flowM3s,b.flowM3s]};
+}
 
 function checkModel(model, spec, rotationDeg, flow) {
   const {profile} = diffuserJets(model,spec);

@@ -7,14 +7,14 @@ import { Button, Dialog, DialogHeader, DialogTitle, DialogDescription, DialogCon
 import type { ReviewComparisonSession } from './Reviews'
 
 const words = z.string()
-const sources = z.looseObject({ sources: z.array(z.looseObject({ id: words, name: words })) })
+const sources = z.looseObject({ sources: z.array(z.looseObject({ id: words, name: words, canStage: z.boolean() })) })
 const row = z.looseObject({
   id: words, label: words, kind: words, state: words, target: words.optional(), baseline: z.number().optional(),
   differences: z.array(z.looseObject({ path: words, before: words, after: words })),
   candidates: z.array(words), impacts: z.array(words), dependencies: z.array(words), blocked: z.boolean(), caution: words.optional(),
 })
 const record = z.custom<BimElement>(v => z.looseObject({ id: words, kind: words, version: z.number() }).safeParse(v).success)
-const preview = z.looseObject({ revision: z.number(), destination: z.number(), rows: z.array(row), missing: z.array(words),
+const preview = z.looseObject({ canStage: z.boolean(), revision: z.number(), destination: z.number(), rows: z.array(row), missing: z.array(words),
   problems: z.array(words), removed: z.array(words), branches: z.array(words), records: z.array(record) })
 type Preview = z.infer<typeof preview>
 type Props = { destination: string; onComparison: (session: ReviewComparisonSession | null) => void; close: () => void }
@@ -95,22 +95,24 @@ export function Reconciliation({ destination, onComparison, close }: Props) {
     } })
   }
   const rows = data?.rows.filter(r => [r.id, r.label, r.kind, r.state, r.target, choices.get(r.id)?.action].join(' ').toLowerCase().includes(filter.toLowerCase())) ?? []
+  const canStage = data?.canStage ?? options?.sources.find(m => m.id === source)?.canStage
   const valid = ready && data && data.records.length > 0 && !data.missing.length && !data.problems.length
   return <Dialog open={!showing} onOpenChange={open => { if (!open && !busy) close() }}>
     <DialogContent className="max-h-[92vh] overflow-y-auto sm:max-w-4xl">
       <DialogHeader><DialogTitle>Reconcile another model</DialogTitle>
-        <DialogDescription>Start from Main. Only selected changes go to a new branch for proposal and review. Check engineering calculations and clearances before merging.</DialogDescription>
+        <DialogDescription>Compare with Main. Previewing changes leaves both models unchanged. Check engineering calculations and clearances before merging.</DialogDescription>
       </DialogHeader>
       <fieldset disabled={busy} className="grid min-w-0 gap-3">
         <div className="flex flex-wrap items-end gap-2">
           <label className="min-w-0 flex-1 text-sm">Source model<NativeSelect value={source} onChange={e => { reset(); setSource(e.target.value); setRevision('') }}>
-            {options?.sources.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
+            {options?.sources.map(m => <option key={m.id} value={m.id}>{m.name}{!m.canStage && ' · Preview only'}</option>)}
           </NativeSelect></label>
           <label className="w-32 text-sm">Main revision<Input type="number" min="0" value={revision} placeholder="Latest" onChange={e => { reset(); setRevision(e.target.value) }} /></label>
           <Button disabled={!source} onClick={() => { reset(); setRevision('') }} variant="outline">Reset</Button>
           <Button disabled={!source} onClick={() => void request()}>{data ? 'Preview selection' : 'Compare'}</Button>
         </div>
-        {options && !options.sources.length && <p>Import an authorized native package or choose another model you own.</p>}
+        {options && !options.sources.length && <p>Choose another model you own or ask its owner for edit access.</p>}
+        {canStage === false && <p role="status">Preview only. You can compare this shared model and inspect changes in 3D. To create a branch, use a source you own.</p>}
         {error && <p role="alert">{error}</p>}
         {busy && <p role="status">Checking model revisions…</p>}
         {data && <>
@@ -149,15 +151,15 @@ export function Reconciliation({ destination, onComparison, close }: Props) {
             <Button variant="outline" onClick={dependencies}>Include dependencies</Button>
             <span>Keep matched dependencies and adopt new ones. Resolve conflicts separately.</span>
           </div>
-          {ready && <div className="text-sm" role="status">{data.records.length} {data.records.length === 1 ? 'object' : 'objects'} to stage
+          {ready && <div className="text-sm" role="status">{data.records.length} {data.records.length === 1 ? 'object' : 'objects'} {canStage ? 'to stage' : 'in selection'}
             {!!data.missing.length && <p>Resolve dependencies first · {data.missing.join(', ')}</p>}
             {!!data.removed.length && <p>Missing from this revision. Retained locally for review · {data.removed.join(', ')}</p>}
             {data.problems.map(p => <p key={p}>{p}</p>)}
             {data.branches.map(b => <p key={b}>Recheck {b}</p>)}
           </div>}
-          <div className="flex flex-wrap gap-2"><Input className="min-w-40 flex-1" aria-label="Branch name" value={name} onChange={e => setName(e.target.value)} />
+          <div className="flex flex-wrap gap-2">{canStage && <Input className="min-w-40 flex-1" aria-label="Branch name" value={name} onChange={e => setName(e.target.value)} />}
             <Button variant="outline" disabled={!valid} onClick={() => compare(data)}>Compare in model</Button>
-            <Button disabled={!valid || !name.trim()} onClick={() => void request(true)}>Create review branch</Button>
+            {canStage && <Button disabled={!valid || !name.trim()} onClick={() => void request(true)}>Create review branch</Button>}
           </div>
         </>}
       </fieldset>

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { organizationMembersOf } from "../organization/members";
-import { isOrganized, organizationOf, phaseCreatedOf, phaseCreatedOfIds, phaseDemolishedOf, type Organization } from "../organization/model";
+import { DEFAULT_PHASE_ID, isOrganized, organizationOf, phaseCreatedOf, phaseCreatedOfIds, phaseDemolishedOf, type Organization } from "../organization/model";
 import { elementValues } from "../store";
 import type { BimElement, ModelState } from "../types";
 
@@ -24,6 +24,26 @@ export function phasesWithWork(model: Pick<ModelState, "elements">): readonly { 
   const org = organizationOf({ elements: model.elements, connections: [] });
   const baseline = org.phaseIndex.get(EXISTING_PHASE_ID) ?? -1;
   return org.phases.slice(baseline + 1).map((p) => ({ id: p.id, name: p.entry.name }));
+}
+
+/**
+ * Whether what was built in a stored `phaseCreated` was there before the job:
+ * the Existing phase, or one placed before it. Absent or a removed phase reads
+ * as the default phase, as everywhere else.
+ *
+ * The organization is read only when the answer needs it, so a live read of a
+ * large model with no phases doesn't pay for them on each edit: while neither
+ * built-in phase has a record of its own, New construction comes after Existing.
+ */
+export function existingPhaseReader(elements: ModelState["elements"]): (phaseCreated: string | null | undefined) => boolean {
+  const builtInOrder = !elements[EXISTING_PHASE_ID] && !elements[DEFAULT_PHASE_ID];
+  let org: Organization | null = null;
+  return (phaseCreated) => {
+    const id = phaseCreated ?? DEFAULT_PHASE_ID;
+    if (builtInOrder && (id === DEFAULT_PHASE_ID || id === EXISTING_PHASE_ID)) return id === EXISTING_PHASE_ID;
+    org ??= organizationOf({ elements, connections: [] });
+    return (org.phaseIndex.get(phaseCreatedOfIds(org, id)) ?? 0) <= (org.phaseIndex.get(EXISTING_PHASE_ID) ?? -1);
+  };
 }
 
 export interface PhaseWorkScope {

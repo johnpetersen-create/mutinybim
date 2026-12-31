@@ -226,6 +226,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.siteCrs`](#buildingsitecrs): Reads the project site's projected CRS, horizontal/vertical datum, grid scale factor, and benchmarks (`null` when unset).
 - [`building.reviewSurveyControl`](#buildingreviewsurveycontrol): Checks a received survey control list (CSV text, header `id,easting,northing,elevation`, optionally `,unit` per row) against the site's saved benchmarks and, optionally, placed part insertion points (`parts`: part ids/marks or `{ partId, pointId }`).
 - [`building.addSurveyBenchmark`](#buildingaddsurveybenchmark): Stages one site benchmark from a `new_point` row of `building.reviewSurveyControl`, through the normal preview and approval.
+- [`building.compareBenchmarksWithTerrain`](#buildingcomparebenchmarkswithterrain): Read a terrain surface (such as one from `rendering.importSiteDemGrid`) at each saved site benchmark and report how far apart they are.
 - [`building.surfaceElevation`](#buildingsurfaceelevation): Samples elevation and slope at plan coordinates `(x, y)` on registered terrain/grading surfaces (`null` outside coverage).
 - [`building.room`](#buildingroom): Draw a room on a level for schedules, receptacle spacing and circuit templates.
 - [`building.editRoom`](#buildingeditroom): Changes an existing room's `number`, `name`, or both in place (`edit_room`).
@@ -9643,7 +9644,7 @@ export default defineScript({
 
 ## building.hostReview
 
-Is what is mounted on a wall, slab, roof or another part still on it after edits? Lists each placed part that isn't, worst first, with its host, a reason and how far off it is. detached: host_gone, over_opening, off_slab (the slab was cut back from under it), past_wall_end (beyond a wall's visible face, including its joined outer-corner extension, or off a wall's start/end face width), above_wall_top, below_wall_base or in_wall_opening (a door or opening was cut where it hangs, named in openingId). out_of_place: off_host or sunk_into_host. look: partly_over_opening. linked_not_read: the host is in a linked file, so it is only compared with the position stored when it was mounted. Opening accessories may sit in openings. Devices seated on a wall's start/end face or on a joined outer-corner stretch are sound. Nothing is moved: fix it with equipment.setHost, equipment.hostOnWall, equipment.setPosition or a new wall edit, then run it again. A sound mount isn't a designed fixing. Needs reads: { all: true }.
+Is what is mounted on a wall, slab, roof or another part still on it after edits? Lists each placed part that isn't, worst first, with its host, a reason and how far off it is. detached: host_gone, host_demolished (while the part stays), over_opening, off_slab (the slab was cut back from under it), past_wall_end (beyond a wall's visible face, including its joined outer-corner extension, or off a wall's start/end face width), above_wall_top, below_wall_base or in_wall_opening (a door or opening was cut where it hangs, named in openingId). out_of_place: off_host or sunk_into_host. look: partly_over_opening. linked_not_read: the host is in a linked file, so it is only compared with the position stored when it was mounted. Opening accessories may sit in openings. Devices seated on a wall's start/end face or on a joined outer-corner stretch are sound. Nothing is moved: fix it with equipment.setHost, equipment.hostOnWall, equipment.setPosition or a new wall edit, then run it again. A sound mount isn't a designed fixing. Needs reads: { all: true }.
 
 ```ts
 hostReview(ctx: ScriptContext, spec?: HostReviewSpec): HostReview
@@ -10502,6 +10503,70 @@ export default defineScript({
       csv: "id,easting,northing,elevation\nCP-9,1620.000,455.000,97.400", tolerance: { horizontal: units.mm(10), vertical: units.mm(5) } });
     const fresh = review.points.find((p) => p.status === "new_point");
     if (fresh) building.addSurveyBenchmark(ctx, fresh);
+  },
+});
+```
+
+</details>
+
+## building.compareBenchmarksWithTerrain
+
+Read a terrain surface (such as one from `rendering.importSiteDemGrid`) at each saved site benchmark and report how far apart they are. State the height datum the terrain's source gives: heights in two datums are `not_comparable`, never converted. So is a benchmark with no easting and northing, or one off the terrain. `differenceMm` is terrain minus benchmark. Terrain can include trees and roofs, so a difference isn't proof of an error. Read only.
+
+```ts
+compareBenchmarksWithTerrain(ctx: ScriptContext, spec: BenchmarkTerrainCheckSpec): BenchmarkTerrainReport
+```
+
+Topics: terrain, benchmark, benchmarks, dem, downloaded terrain, survey, vertical datum, navd88, egm2008, ground elevation, site, civil, compareBenchmarksWithTerrain
+
+Search phrases: compare terrain with surveyed benchmarks, is the downloaded terrain right
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Compare terrain with the site's surveyed benchmarks.
+ *
+ * The site, benchmarks and terrain are synthetic. Project zero is at 34.20 m
+ * and the ground rises 0.1 m for each metre east. BM-1 is saved at 30.00 m, so
+ * the terrain reads 4.20 m above it; downloaded terrain often does, over trees
+ * and roofs. BM-2 agrees, BM-3 is off the terrain, and the same surface stated
+ * in EGM2008 isn't compared with NAVD88 benchmarks at all.
+ * Run: npm run example -- terrain-benchmarks
+ */
+import { building, defineScript, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["site", "civil.grading_surface"] },
+  parameters: {},
+  run(ctx) {
+    if (building.siteCrs(ctx)) {
+      ctx.report("Terrain against benchmarks", "This model already has a site. Run this example on a new model.");
+      return;
+    }
+    const m = units.m;
+    const benchmark = (id: string, east: number, elevation: number) => ({ id, name: id, easting: m(east), northing: m(0), elevation: m(elevation), description: "Synthetic" });
+    building.setSiteCrs(ctx, {
+      crsCode: "LOCAL:SYNTHETIC", horizontalDatum: "NAD83", verticalDatum: "NAVD88", linearUnit: "m", projectBaseElevation: m(34.2),
+      benchmarks: [benchmark("BM-1", 0, 30), benchmark("BM-2", 10, 35), benchmark("BM-3", 500, 40)],
+    });
+    const levelId = building.level(ctx, { name: "Site", elevation: m(0) });
+    const surface = ctx.id("terrain");
+    const corner = (x: number, y: number) => ({ xMm: x * 1000, yMm: y * 1000, elevationMm: x * 100 });
+    ctx.edit({
+      type: "civil.build_grading_surface", id: surface, name: "Synthetic terrain", role: "existing", linearUnit: "m", levelId, featureLineIds: [],
+      spotPoints: [corner(-100, -100), corner(100, -100), corner(100, 100), corner(-100, 100)],
+    });
+
+    const check = building.compareBenchmarksWithTerrain(ctx, { surface, terrainDatum: "NAVD88", tolerance: units.mm(500) });
+    const other = building.compareBenchmarksWithTerrain(ctx, { surface, terrainDatum: "EGM2008", tolerance: units.mm(500) });
+    ctx.report("Terrain against benchmarks", {
+      rows: check.rows.map((r) => ({ id: r.benchmarkId, status: r.status, differenceMm: r.differenceMm, reason: r.reason })),
+      basis: check.basis, note: check.note, inAnotherDatum: other.counts,
+    });
+    ctx.label(`Terrain against benchmarks: ${check.counts.differs} differ, ${check.counts.agrees} agree, ${check.counts.not_comparable} not comparable`);
   },
 });
 ```

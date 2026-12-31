@@ -69,7 +69,7 @@ export interface WebModels extends Pick<ModelStore,
 
 /** Hosts that support templates or portable imports supply the corresponding creator hooks. */
 export type WebModelCreator = Pick<ModelCreator, "create" | "fork" | "forkReceipt" | "recover" | "cancel"> &
-  Partial<Pick<ModelCreator, "fromTemplate" | "template" | "importPackage" | "importReceipt">>;
+  Partial<Pick<ModelCreator, "forkShared" | "fromTemplate" | "template" | "importPackage" | "importReceipt">>;
 
 /** One cohesive backend. A host must supply every member; no local fallback is mixed in. */
 export interface WebStorage<Models extends WebModels = WebModels> {

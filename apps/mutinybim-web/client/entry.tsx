@@ -167,6 +167,13 @@ const host = {
   ...localHost,
   data: {
     ...localHost.data,
+    privateEstimate: data.access === 'view' ? undefined : {
+      read: ({ branch, revision, signal }: { branch: string; revision?: string; signal: AbortSignal }) =>
+        fetch(`/api/models/${encodeURIComponent(data.modelId)}/private-estimate?branch=${encodeURIComponent(branch)}`, {
+          cache: 'no-store', signal,
+          headers: { 'x-estimate-user': data.userId, ...(revision ? { 'x-estimate-revision': revision } : {}) },
+        }),
+    },
     organizationLibrary: (input: object) => fetch('/api/organization-library', {
       method: 'POST', cache: 'no-store',
       headers: { 'content-type': 'application/json', 'x-library-user': data.userId },

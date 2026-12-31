@@ -1986,6 +1986,8 @@ export function readIfcStepSource(file: StepFile, opts: IfcReadOptions): ImportS
     const materialOwner = ownMaterial.has(e.id) ? e.id : type?.id;
     const conflictingMaterial = revitMaterial === null || (pipe && materialOwner !== undefined && conflictingMaterials.has(materialOwner))
       || (storedRun !== undefined && conflictingRunProduct(ownRunValues, typeRunValues));
+    // A coordination envelope cannot become a measured solid on a round trip.
+    if (column && sets[PLACEMENT_SET]?.SectionSource === "Placeholder") shape.unread ??= "a placeholder block for an unresolved column section";
     const axisOnly = entity === "IfcBeam" && sets[PLACEMENT_SET]?.SectionSource === "AxisOnly";
     const axisWidth = lengths?.[PLACEMENT_SET]?.SectionWidth;
     const axisDepth = lengths?.[PLACEMENT_SET]?.SectionDepth;

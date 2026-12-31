@@ -73,9 +73,35 @@ export { ScriptBuildError };
 const accessGrant = z.enum(["none", "view", "edit"]);
 export const modelAccessScriptRef = { key: "host.model-access", version: "1" } as const;
 export const modelAccessIdSchema = z.string().regex(/^[a-z0-9-]{1,120}$/);
+const forkRevision = z.int().nonnegative();
+const forkRecipient = {
+  recipientId: modelAccessIdSchema,
+  grantId: modelAccessIdSchema,
+  revision: forkRevision,
+};
 /** Values for host.model-access. Ownership and current membership are checked by the host. */
 export const modelAccessRequestSchema = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("status") }),
+  z.strictObject({ action: z.literal("inbox") }),
+  z.strictObject({ action: z.literal("outgoing") }),
+  z.strictObject({
+    action: z.literal("invite"),
+    email: z.string().trim().toLowerCase().max(254).pipe(z.email()),
+    role: z.enum(["view", "edit"]),
+  }),
+  z.strictObject({ action: z.literal("cancelInvite"), invitationId: z.uuid() }),
+  z.strictObject({ action: z.literal("answerInvite"), invitationId: z.uuid(), answer: z.enum(["accept", "decline"]) }),
+  z.strictObject({ action: z.literal("forkStatus") }),
+  z.strictObject({ action: z.literal("allowFork"), ...forkRecipient }),
+  z.strictObject({ action: z.literal("stopFork"), ...forkRecipient, permissionId: z.uuid() }),
+  z.strictObject({
+    action: z.literal("fork"),
+    name: z.string().trim().min(1).max(120),
+    requestId: z.uuid(),
+    revision: forkRevision,
+    // The host requires the exact permission for a recipient. Only the owner can omit it.
+    permissionId: z.uuid().optional(),
+  }),
   z.strictObject({
     action: z.literal("create"),
     requestId: z.uuid(),
@@ -556,7 +582,11 @@ export const branches = {
     if (values.action === "create" && modelId !== "new") {
       throw new ScriptBuildError('Use model id "new" to create a model.');
     }
-    if (!modelAccessIdSchema.safeParse(modelId).success || (values.action === "share" && modelId === "new")) {
+    const inbox = values.action === "inbox" || values.action === "answerInvite";
+    if (inbox && modelId !== "new") {
+      throw new ScriptBuildError('Use model id "new" for your invitation inbox and replies.');
+    }
+    if (!modelAccessIdSchema.safeParse(modelId).success || (modelId === "new" && !inbox && values.action !== "status" && values.action !== "create")) {
       throw new ScriptBuildError('Supply the Main model id from bim_model_summary({ model_id: "list" }).');
     }
     return { model_id: modelId, script: { ...modelAccessScriptRef }, values };

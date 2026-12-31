@@ -135,7 +135,7 @@ describe("p10-old-models-open-identically", () => {
       domain: "pipe", fittingTypes: ["elbow"],
       pipe: { form: "trap", services: ["drainage"], materials: ["pvc", "abs"], joints: ["solvent_weld"] },
     }]);
-    const added = new Set([fixtureTrap, "dwv.sixth_bend", "pipe.water.elbow_22", "dwv.double_sanitary_tee", "dwv.double_fixture_fitting", "dwv.double_wye", "dwv.double_combo_wye_eighth", "dwv.double_vent_tee", "dwv.transition_coupling", "pipe.water.cross", "pipe.water.pex_bend_45", "pipe.water.pex_bend_90", "pipe.valve.study_ball", "pipe.valve.study_gate", "pipe.valve.balancing"]);
+    const added = new Set([fixtureTrap, "dwv.sixth_bend", "pipe.water.elbow_22", "dwv.double_sanitary_tee", "dwv.double_fixture_fitting", "dwv.double_wye", "dwv.double_combo_wye_eighth", "dwv.double_vent_tee", "dwv.transition_coupling", "pipe.water.cross", "pipe.water.pex_bend_45", "pipe.water.pex_bend_90", "pipe.valve.study_ball", "pipe.valve.study_gate", "pipe.valve.balancing", "pipe.gas.cross", "pipe.cross"]);
     const families = fittingFamilies().filter((f) => f.domain === "pipe" && !added.has(f.id));
     expect(families.map((f) => f.id)).toEqual(Object.keys(R9.familyJoints));
     for (const f of families) {

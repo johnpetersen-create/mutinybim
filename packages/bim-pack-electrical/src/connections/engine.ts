@@ -646,7 +646,7 @@ export interface ElectricalNodeReport {
   readonly capacity: CapacityResult;
   readonly findings: readonly ElectricalFinding[];
   readonly links: readonly LinkLoad[];
-  readonly rules: Pick<ElectricalRules, "id" | "label" | "placeholder" | "unavailableReason">;
+  readonly rules: Pick<ElectricalRules, "id" | "label" | "placeholder" | "unavailableReason" | "unread">;
   /** Loads naming this node and on no circuit (estimates still uncovered, typed loads): counted in `connectedVa`. Absent: none. */
   readonly estimates?: readonly EstimateShare[];
 }
@@ -946,6 +946,7 @@ function buildNodeReport(engine: ElectricalLoadEngine, cache: Map<string, Report
       label: engine.rules.label,
       placeholder: engine.rules.placeholder,
       ...(engine.rules.unavailableReason !== undefined ? { unavailableReason: engine.rules.unavailableReason } : {}),
+      ...(engine.rules.unread !== undefined ? { unread: engine.rules.unread } : {}),
     },
     ...(loads.estimates ? { estimates: loads.estimates.shares } : {}),
   };

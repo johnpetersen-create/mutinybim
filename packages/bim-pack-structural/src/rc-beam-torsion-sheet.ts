@@ -154,8 +154,9 @@ export function rcBeamTorsionSheetSpec(request: CalcSheetBuildRequest): CalcShee
     maximumFractionDigits,
   });
 
-  const sectionLabel =
-    r.section_type === "l_spandrel"
+  const sectionLabel = r.flange_neglected
+    ? `flange left out (9.2.4.4): web only ${fmt(r.web_width_in, 1)} x ${fmt(r.total_depth_in, 1)} in; ${r.flange_sides} x ${fmt(r.flange_width_input_in ?? 0, 1)} in overhang, ${fmt(r.flange_thickness_in ?? 0, 1)} in thick, lowers Acp^2/pcp`
+    : r.section_type === "l_spandrel"
       ? `L-spandrel bw=${fmt(r.web_width_in, 1)} in, h=${fmt(r.total_depth_in, 1)} in, eff overhang ${fmt(r.effective_flange_overhang_in, 1)} x ${fmt(r.flange_thickness_in ?? 0, 1)} in`
       : r.section_type === "t_beam"
         ? `T-beam bw=${fmt(r.web_width_in, 1)} in, h=${fmt(r.total_depth_in, 1)} in, 2 overhangs ${fmt(r.effective_flange_overhang_in, 1)} x ${fmt(r.flange_thickness_in ?? 0, 1)} in`
@@ -240,7 +241,7 @@ export function rcBeamTorsionSheetSpec(request: CalcSheetBuildRequest): CalcShee
     ],
     checks: [],
     citations: [
-      { section: "ACI 318-19 22.7.3, 22.7.4, 22.7.5", edition: "2019", note: text("Threshold torsion Tth, cracking torsion Tcr, equilibrium vs compatibility redistribution") },
+      { section: "ACI 318-19 9.2.4.4, 22.7.3, 22.7.4, 22.7.5", edition: "2019", note: text("Flange limits, threshold torsion Tth, cracking torsion Tcr, equilibrium vs compatibility redistribution") },
       { section: "ACI 318-19 22.7.6, 22.7.7.1, 9.6.4, 9.7.5, 9.7.6.3", edition: "2019", note: text("Thin-walled tube stirrups At/s, solid crushing check, Al,min, smax, and longitudinal detailing") },
       { section: "Basis", note: text(RC_BEAM_TORSION_INPUTS_NOTE) },
       { section: "Not checked here", note: text(RC_BEAM_TORSION_SCOPE_NOTE) },

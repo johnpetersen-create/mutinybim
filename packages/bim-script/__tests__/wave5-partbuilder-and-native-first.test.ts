@@ -434,3 +434,23 @@ export default defineScript({
     }
   });
 });
+
+describe("table references in a labeled drawing", () => {
+  const detail = [
+    'const values = { "item.description": "Count each fitting once in the takeoff. Check quantities before ordering." };',
+    'const view = drafting.view(ctx, { name: "Connection detail", scale: 12 });',
+    'for (const p of points) drafting.note(ctx, { view, at: p, text: "Joint" });',
+  ].join("\n");
+
+  it("does not treat prose in metadata as a hand-drawn table", () => {
+    expect(nativeFirstSourceWarnings(detail)).toEqual([]);
+    expect(nativeFirstSourceWarnings(detail.replace("the takeoff", "the door schedule"))).toEqual([]);
+  });
+
+  it("still flags table titles alongside prose at the original drawing line", () => {
+    for (const heading of ["Fitting takeoff", "Opening schedule", "Material list"]) {
+      expect(nativeFirstSourceWarnings(detail.replace("Connection detail", heading)))
+        .toMatchObject([{ code: "hand_drawn_schedule_or_table", line: 3 }]);
+    }
+  });
+});

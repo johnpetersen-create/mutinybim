@@ -25,6 +25,9 @@ export const SCRIPT_CHILD_FILE = "script-child.cjs";
 /** What the child prints before the lookup catalog when the build asks for it (`--catalog`): an add-on may print while it loads. */
 export const CATALOG_LINE = "lookup-catalog ";
 
+/** What the child prints before the ctx-first namespace entries needed by `guardKitNamespaces` (`--catalog`). */
+export const CTX_ENTRIES_LINE = "ctx-entries ";
+
 /** The kit's runner contract (`RUNNER_CONTRACT` in @permitzip/bim-script), repeated so the supervisor bundles without the kit. */
 export const SCRIPT_RUNNER_CAPS = { memoryMb: 1024, wallMs: 30_000, outputBytes: 2 * 1024 * 1024 } as const;
 

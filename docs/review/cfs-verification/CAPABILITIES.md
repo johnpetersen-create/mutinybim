@@ -135,4 +135,5 @@ Three answers are kept apart: the screw, the sheets it joins, and the assembly.
 Z-purlins and lapped roofs are #203. Drift of unblocked, gypsum, fiberboard and
 Type II walls is #127: the standards have no equation for them. Diaphragms, B2 from
 a story's drift, the seismic design of a whole building, later editions of S100
-(#147), makers' catalogs (#129) and automatic optimization are other work.
+(#147) and makers' catalogs (#129) are other work. Comparing framing by weight
+uses these checks as they are: [how](FRAMING-OPTIONS.md).

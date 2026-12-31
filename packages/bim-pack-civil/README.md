@@ -20,7 +20,9 @@ it to that (`packages/bim-kernel/__tests__/c5k-proof-pack-isolation.test.ts`).
   the drawing; the fall check is the kernel's gravity regime; one catchment edit re-totals only
   its path to the outfall.
 - **Checks and calcs.** Lint rules `civil.inlet_overloaded` and `civil.slope_below_minimum`;
-  calcs `civil.rational_runoff`, `civil.manning_full_capacity` and `civil.surface_cut_fill`.
+  calcs `civil.rational_runoff`, `civil.manning_full_capacity`, `civil.surface_cut_fill`, and
+  `civil.culvert_hydraulics` (FHWA HDS-5 circular/box inlet & outlet control headwater,
+  roadway overtopping/freeboard, outlet velocity, and live `CALC_SHEET_POINT` block).
 - **Stationing.** Station of a point, point at a station, `10+00.00` / `1+000.000` labels, on the
   kernel's published placement math.
 - **Grading surfaces.** LandXML 1.2 TIN surfaces (`Pnts` + `Faces`) for existing and proposed

@@ -3000,7 +3000,7 @@ export function DrawingCanvas({ target, drawingAliases, onTagAll, model, shapes,
                 ? {
                     prompt:
                       plineSketch.points.length < 3
-                        ? 'Sketch P-line callout: click corners snapping to walls & grids (Shift = 90° ortho, Backspace = undo).'
+                        ? 'Sketch P-line callout: click corners snapping to walls & grids in a plan (Shift = 90° ortho, Backspace = undo).'
                         : `Sketch P-line callout (${plineSketch.points.length} corners): click first corner, double-click, or press Enter to close.`,
                     finishLabel: 'Close P-Line (Enter)',
                     onFinish: () => finishPlineSketch(),
@@ -3010,7 +3010,7 @@ export function DrawingCanvas({ target, drawingAliases, onTagAll, model, shapes,
                   ? {
                       prompt:
                         boundary.kind === 'callout'
-                          ? 'Edit callout boundary: drag corners (snaps to walls & grids), click/drag + to add an L-shape notch, Delete removes a corner.'
+                          ? 'Edit callout boundary: drag corners (snaps to walls & grids in a plan), click/drag + to add an L-shape notch, Delete removes a corner.'
                           : 'Edit boundary: drag a corner, click a + to add a corner, click a corner and press Delete to remove it.',
                       onFinish: finishBoundary,
                       onCancel: cancelBoundary,
@@ -3716,7 +3716,7 @@ export function DrawingCanvas({ target, drawingAliases, onTagAll, model, shapes,
                                 startDrag(e, { kind: 'boundary-edge', index: i, from: at, to: at })
                               }}
                             >
-                              <title>Drag this edge in or out (snaps to walls &amp; grids)</title>
+                              <title>Drag this edge in or out (snaps to walls &amp; grids in a plan)</title>
                             </line>
                           )
                         })}
@@ -3754,7 +3754,7 @@ export function DrawingCanvas({ target, drawingAliases, onTagAll, model, shapes,
                               startDrag(e, { kind: 'boundary-vertex', index: i, to: p })
                             }}
                           >
-                            <title>Drag this corner (snaps to walls &amp; grids); click it and press Delete to remove it</title>
+                            <title>Drag this corner (snaps to walls &amp; grids in a plan); click it and press Delete to remove it</title>
                           </rect>
                         ))}
                       </>

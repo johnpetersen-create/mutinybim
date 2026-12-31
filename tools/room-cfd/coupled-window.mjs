@@ -4,6 +4,7 @@ import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { checkHVAC, checkLiveCase, hvacBalance, hvacReport } from "./live-hvac.mjs";
+import { JetRangeError, jetAtFlow } from "./jet-profile.mjs";
 import { examineExchange } from "./surface-exchange.mjs";
 import { patches, thermalRoom } from "./thermal-foam.mjs";
 
@@ -108,7 +109,8 @@ export async function solveWindow({model,weather,dimensionsM,spec,originM,occupi
             appliedHVAC = (envelope ?? predictor).hvac;
             inFlight = room.trial({temperatureK,internalW:gains,durationS,steps:substeps,hvac:appliedHVAC});
             air = await inFlight;
-          } catch {
+          } catch (error) {
+            if (error instanceof JetRangeError) throw error;
             throw Error("OpenFOAM trial failed. Check the engine, restart and heat samples.");
           }
           deadline.throwIfAborted();
@@ -133,6 +135,8 @@ export async function solveWindow({model,weather,dimensionsM,spec,originM,occupi
           const run = await replay(model,start,[...loads,rates],weather,AbortSignal.any([deadline,signal]),
             terminalLoads && [...terminalLoads,terminalW],liveHVAC);
           envelope = checkPrefix(parent,run,accepted);
+          // Even a converged replay can lie just beyond the measured bracket.
+          if (liveHVAC && jets && envelope.hvac.massFlowKgS>0) jetAtFlow(jets,envelope.hvac.massFlowKgS/1.2);
           if (terminalLoads && !(Math.abs(envelope.terminalW-terminalW)<=1e-6)) throw Error("Terminal heat was not applied.");
           if (Math.abs(envelope.internalW-gains) > 1e-5) throw Error("Internal gains depend on the candidate. Use a fixed sensible split.");
           return {stepId,advanced:false,surfaces:patches.map(p => {

@@ -12,6 +12,7 @@ import {
   openEndsOf,
   partClearances,
   partGeometryEpoch,
+  recordsOfKinds,
   resolveCheckpointPolicy,
   validateEditLockPolicy,
   validateModelSteps,
@@ -31,6 +32,7 @@ import { LintEngine } from "./engine";
 import { aabbOverlap, growAabb, type Aabb } from "./geometry/convex";
 import { activeLintRules } from "./rules";
 import { isNotChecked } from "./rules/not-checked";
+import { clashObstaclesNear, elementName, obstacleBodyChanged } from "./shapes";
 import { finish } from "./turns";
 import { readLintConfig, type Finding, type LintConfig, type LinkedGap, type LinkedModelIndex } from "./types";
 
@@ -50,7 +52,8 @@ import { readLintConfig, type Finding, type LintConfig, type LinkedGap, type Lin
  *    exceptions as traceable records rather than silently dropping them.
  * 4. Emits explicit `unknown` evidence whenever a required linked model is
  *    missing/unread/excluded/partly read, the model slice is incomplete,
- *    impacted geometry is unreadable, or a required evaluator fails or is
+ *    impacted geometry is unreadable, a change runs through a stair or a cabinet
+ *    (which have no clash solid), or a required evaluator fails or is
  *    unavailable — never returning `"pass"` on incomplete evidence.
  */
 
@@ -434,6 +437,42 @@ function collectModelFindings(
   return { findings, notChecked };
 }
 
+/**
+ * The stairs and cabinets a change runs through, for each required rule that has no solid for them (`RuleDef.noSolid`).
+ * One that only the baseline meets is left out, unless the policy wants the baseline clean too.
+ */
+function noSolidUnknowns(input: CrossTradeFeasibilityInput, policy: ResolvedCheckpointPolicy, impact: FeasibilityImpact, ran: ReadonlySet<string>): UnknownEvidence[] {
+  const { baseline, candidate } = input;
+  return withDefaultModelStatePacks(candidate, () => {
+    const rules = activeLintRules().filter((r) => r.noSolid && ran.has(r.id) && policy.requiredChecks.some((c) => c.id === "*" || c.id === r.id));
+    const inTheWay = rules.flatMap((rule) => recordsOfKinds(candidate.elements, rule.noSolid?.kinds ?? []).flatMap((el) => {
+      const noun = isLiveElement(el) ? rule.noSolid?.noun(candidate, el) : null;
+      return noun ? [{ rule, el, noun }] : [];
+    }));
+    if (inTheWay.length === 0) return [];
+    const live = (ids: Iterable<string>): string[] => [...ids].filter((id) => isLiveElement(candidate.elements[id]));
+    const moved = (id: string) => obstacleBodyChanged(baseline, candidate, id);
+    const clean = policy.baselinePolicy === "require_clean";
+    // The impact lists leave out a stair that only its levels move, so each one here is compared itself.
+    const obstacles = inTheWay.map(({ el }) => el.id);
+    const changed = new Set(clean
+      ? input.scope === "all" ? live(elementKeys(candidate.elements)) : [...live(impact.allImpactedIds), ...obstacles.filter(moved)]
+      : live(new Set([...impact.directIds, ...impact.indirectIds, ...impact.typedIds, ...obstacles])).filter(moved));
+    if (changed.size === 0) return [];
+    const nearChanged = clashObstaclesNear(candidate, changed, 0);
+    // A stair or a cabinet that is itself new or moved can meet anything, changed or not.
+    // Do not enumerate every record for an edit that moved no obstacles.
+    const nearAny = obstacles.some(id => changed.has(id)) ? clashObstaclesNear(candidate, new Set(elementKeys(candidate.elements)), 0) : nearChanged;
+    return inTheWay.filter(({ el }) => (changed.has(el.id) ? nearAny : nearChanged)(el)).map(({ rule, el, noun }): UnknownEvidence => ({
+      kind: "unverified_geometry",
+      subject: el.id,
+      rule: rule.id,
+      elementIds: [el.id],
+      reason: `Something may run through the ${noun} ${elementName(candidate.elements, el)}, which has no clash solid, so "${rule.id}" can't tell whether they hit. Look at it in 3D or a section.`,
+    }));
+  });
+}
+
 const baselineEngineCache = new WeakMap<ModelState, { readonly linkedKey: string; readonly packs: unknown; readonly epoch: string; readonly engine: LintEngine }>();
 
 function linkedCacheKey(linked: readonly LinkedModelIndex[]): string {
@@ -574,6 +613,7 @@ export function evaluateCheckpointFeasibility(input: CrossTradeFeasibilityInput)
   const availability = candidateEngine.availability(config, { partial: input.partialSlice });
   const availByRule = new Map(availability.map((a) => [a.rule, a]));
   const rulesEvaluated = availability.filter((a) => a.available).map((a) => a.rule);
+  unknowns.push(...noSolidUnknowns(input, policy, impact, new Set(rulesEvaluated)));
   if (includeConnectivity) rulesEvaluated.push("connector-open-end");
 
   for (const req of policy.requiredChecks) {

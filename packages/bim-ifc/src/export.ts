@@ -1,3 +1,5 @@
+import { ratingKindRow } from "@permitzip/bim-kernel/rated-routes";
+import { AEC_LIBRARY } from "@permitzip/bim-library";
 import { geometryAt } from "@permitzip/bim-kernel";
 import {
   BUILDING_FALLBACK_CLASS_ID,
@@ -151,7 +153,7 @@ import {
 import { activePackSet, withModelInForce } from "@permitzip/bim-kernel/packs";
 import { SYSTEM_SLOPE_BANDS } from "./system-slope-evidence";
 import { SYSTEM_PIPE_PLAN_HEADINGS } from "./system-heading-evidence";
-import { beamDepthIsSquare, beamDepthScale, beamDimensions, beamSectionFromTop, beamSizeComponents, catalogueSectionOf, elementTypeOf, elementTypeValue, hasBeamEndCuts, hasSectionCatalogue, memberSectionHoleOutline, memberSectionOutline, rectangularBeamPrism, sectionOutlineBox, sectionProperties } from "@permitzip/bim-kernel/elements";
+import { beamDepthIsSquare, beamDepthScale, beamDimensions, beamSectionFromTop, beamSizeComponents, catalogueSectionOf, columnSectionOf, drawnSectionAreaMm2, elementTypeOf, elementTypeValue, hasBeamEndCuts, hasSectionCatalogue, memberSectionHoleOutline, memberSectionOutline, rectangularBeamPrism, sectionOutlineBox } from "@permitzip/bim-kernel/elements";
 import { LEGACY_QUANTITY_KEYS, QUANTITY_BINDINGS, fromSI, isUnitCode, toSI, unitAllowed, type LegacyQuantityKey, type UnitCode } from "@permitzip/bim-units";
 import { exportRecordEvidenceIds, type ExportRecordEvidence, type ExportRecordEvidenceRow } from "@permitzip/bim-kernel/formats";
 import { GeometryWriter, linearPoint, type Section, type Vec3 } from "./geometry";
@@ -383,6 +385,9 @@ export interface IfcExportResult<Schema extends string = typeof IFC_SCHEMA> {
   readonly bytes: Uint8Array;
   readonly report: IfcExportReport<Schema>;
 }
+
+/** The standard set other tools look for a fire rating in, by the class an element is written as. */
+const FIRE_RATING_SETS: Readonly<Record<string, string>> = { IfcWall: "Pset_WallCommon", IfcDoor: "Pset_DoorCommon" };
 
 /** Records the exporter writes in their own way (spatial tree, groups, ports), and the note an import leaves, which it never writes or counts. */
 const STRUCTURE_KINDS = new Set(["organization", "site", "level", "space", "room", "zone", "mep_system", "service_link", "load_point", "ifc_import"]);
@@ -1077,8 +1082,7 @@ function squareInFrame(p: readonly { readonly x: number; readonly y: number }[])
 function recordCatalogue(bag: PropertyBag, profile: NonNullable<ReturnType<typeof catalogueSectionOf>>): void {
   bag.set("MutinyBIM_Placement", { kind: "text", name: "SectionSource", value: profile.stated ? "Stated" : "Catalogue" });
   if (profile.areaMm2 !== undefined) bag.set("MutinyBIM_Placement", { kind: "number", name: profile.stated ? "StatedSectionArea" : "CatalogueSectionArea", value: profile.areaMm2 / 1e6, unit: "m2" });
-  const voidArea = (profile.holes ?? []).reduce((sum, hole) => sum + sectionProperties(hole).areaMm2, 0);
-  bag.set("MutinyBIM_Placement", { kind: "number", name: "DrawnSectionArea", value: (sectionProperties(profile.outline).areaMm2 - voidArea) / 1e6, unit: "m2" });
+  bag.set("MutinyBIM_Placement", { kind: "number", name: "DrawnSectionArea", value: drawnSectionAreaMm2(profile) / 1e6, unit: "m2" });
 }
 
 /** Build and check the same graph as a whole-model download. Skip only formatting
@@ -1117,6 +1121,7 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
   }
   const parameterRegistry = withPackParameters(registry);
   const homes = new ParameterHomes([...(opts.parameterHomes ?? []), ...registryParameterHomes(parameterRegistry), ...baselineParameterHomes()]);
+  const ratingLabel = ratingKindRow("fire_resistance")?.sourceLabel;
   const parameterUnits = new Map<string, string>();
   // Build the active class lookup once alongside its units. A part then visits only its stored keys.
   const partPsetKeys = new Map<string, ReadonlySet<string>>();
@@ -1130,6 +1135,10 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
       }
     }
     if (keys.size) partPsetKeys.set(cls.id, keys);
+  }
+  // The built-in library's own values (a wall's fire resistance, in hours) are not fields of a class registry.
+  for (const { key, storage, unit } of AEC_LIBRARY.fields ?? []) {
+    if (unit && storage?.kind === "values" && !parameterUnits.has(key)) parameterUnits.set(key, unit);
   }
   const warnings: string[] = [];
   const missingProxyClasses = new Map<string, number>();
@@ -1452,6 +1461,9 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
         parameterValues(bag, { ...values, [pocketKey]: activePocket(element) }, undefined, entity);
       } else if (values) parameterValues(bag, values, undefined, entity);
     }
+    const ratingSet = entity ? FIRE_RATING_SETS[entity] : undefined;
+    const rating = ratingSet && element ? ratingLabel?.(element, els) : null;
+    if (ratingSet && rating) bag.set(ratingSet, { kind: "text", name: "FireRating", value: rating });
     // A door's own host side overrides its swing direction and handing, and has no property of its own. Where they
     // would give the other side, the swing direction written says the side it is on, as its placement does.
     if (element?.kind === "opening" && element.openingType === "door" && doorSide(element) !== statedDoorSide(element)) {
@@ -2332,7 +2344,7 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
       const rotation = el.placement?.kind === "point" && el.placement.rotationDeg ? el.placement.rotationDeg : 0;
       const placement = geo.placement(frame, geo.turned({ x: el.position.x, y: el.position.y, z: span.baseZMm - floorMm }, rotation));
       // In the column's own turned frame. An instance outline takes precedence over the nominal profile.
-      const catalogue = el.sectionOutline ? null : catalogueSectionOf(el, els);
+      const { profile: catalogue, unresolvedName } = columnSectionOf(el, els);
       const own = memberSectionOutline(el) ?? catalogue?.outline;
       const hole = own && memberSectionHoleOutline(el);
       if (catalogue) recordCatalogue(bag, catalogue);
@@ -2345,6 +2357,10 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
               ? geo.blocks(columnLocalBlocks(el, span.heightMm))
               : geo.box({ x: -el.size.x / 2, y: -el.size.y / 2, z: 0 }, { x: el.size.x / 2, y: el.size.y / 2, z: span.heightMm })
             : null;
+      if (body && unresolvedName) {
+        bag.set("MutinyBIM_Placement", { kind: "text", name: "SectionSource", value: "Placeholder" });
+        approximate(el.id, "placeholder_body", `${el.id}: its section ${unresolvedName} has no unique profile in the model's catalogues. The solid block shows overall size only. Check the section name, or give the column its own outline`);
+      }
       const mark = stringField(el, "mark") ?? (typeof el.values?.mark === "string" && el.values.mark.trim() ? el.values.mark.trim() : null);
       const name = mark ?? catalogue?.name ?? (typeof el.values?.["struct.section"] === "string" ? el.values["struct.section"] : null) ?? el.material;
       product = writeElement(el, cls, name, mark, placement, body);

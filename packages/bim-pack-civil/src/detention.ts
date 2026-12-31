@@ -1070,6 +1070,7 @@ function clock(totalMin: number): string {
 
 function swmmRainfallDepths(hydraulics: StormHydraulicsResult, options: SwmmInpOptions): readonly RainfallDepth[] {
   if (options.rainfallDepths) return options.rainfallDepths;
+  if (hydraulics.rainfallDepths) return hydraulics.rainfallDepths;
   if (hydraulics.idfCurves) return rainfallDepthsFromIdf(hydraulics.idfCurves, hydraulics.returnPeriodYr);
   throw new RangeError(
     "[civil/detention] this storm network was solved with one constant intensity, which doesn't say how much rain falls over a whole storm. Solve it with useIdf: true, or give rainfallDepths",

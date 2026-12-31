@@ -20,6 +20,7 @@
     "./model-files": "./src/model-files.ts",
     "./examples": "./src/examples.ts",
     "./offered-figures": "./src/offered-figures.ts",
+    "./render-limits": "./src/render-limits.ts",
     "./lookup": "./src/lookup.ts",
     "./cli": "./src/cli.ts"
   },

@@ -370,6 +370,21 @@ function withMarkOf(now: Fields, made: BimElement, again: ModelState): Fields {
 }
 
 /**
+ * What landing gives, with the older mark where the model has that. Landing takes a joint to a refused record off what
+ * it was joined to, and renews the mark of that. Before it did, the object kept the mark it was planned with, though
+ * nobody edited it. Everything else of the two is compared as ever.
+ */
+function withMarksAsHeld(landed: ModelState, planned: readonly BimElement[], held: ModelState["elements"]): ModelState {
+  const older = planned.flatMap((was) => {
+    const made = landed.elements[was.id];
+    const mark = provenance(fields(was)).ifcSetsOf;
+    if (!made || typeof mark !== "string" || provenance(fields(made)).ifcSetsOf === mark || provenance(fields(held[was.id])).ifcSetsOf !== mark) return [];
+    return [[was.id, { ...made, provenance: { ...provenance(fields(made)), ifcSetsOf: mark } } as BimElement] as const];
+  });
+  return older.length === 0 ? landed : { ...landed, elements: { ...landed.elements, ...Object.fromEntries(older) } };
+}
+
+/**
  * How far above its level the file has an object that has no `placement` in the model, mm. A wall, a slab and a room
  * without one stand on their level. Null when nothing says where it stood: another kind, a room from before rooms kept
  * their height, or a place that says more than a height.
@@ -560,7 +575,7 @@ function ontoBase(input: IfcBaseExportInput, drawnAs: string, then?: ImportThen,
     const importBeside = (materials: readonly BimElement[]) => {
       const beside: ModelState = { ...neutral, elements: Object.fromEntries([...levelsBeside, ...standIns, ...materials].map((el) => [el.id, el])) };
       const plan = planIfcImport(read, { model: beside, referenceId: typeof referenceId === "string" ? referenceId : levelReference ?? "", sourceKey: key, ...(then ? then.options() : meshFiles ? { meshFiles: true } : {}) });
-      const landed = landImport(beside, plan.records).model;
+      const landed = withMarksAsHeld(landImport(beside, plan.records).model, plan.records, model.elements);
       const again: ModelState = standIns.length === 0 ? landed : { ...landed, elements: Object.fromEntries(Object.entries(landed.elements).filter(([id]) => !standIns.some((el) => el.id === id))) };
       return { files: plan.meshFiles, again, beside };
     };

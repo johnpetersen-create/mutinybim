@@ -22,7 +22,7 @@ export function jetRans({ supplies, returns, walls, symmetry = [], wedges = [], 
       names.some(n => typeof n !== "string" || !/^[a-zA-Z][a-zA-Z0-9]{0,31}$/.test(n))) {
     throw Error("Use unique, generated inlet, outlet and wall patch names.");
   }
-  const inlets = supplies.map(inletTurbulence);
+  const inlets = supplies.map(p => p.flowM3s===0 ? null : inletTurbulence(p));
   const files = {
     "constant/momentumTransport": foamHeader("momentumTransport")+
       "simulationType RAS; RAS { model realizableKE; turbulence on; kMin 1e-5; }",
@@ -35,7 +35,8 @@ export function jetRans({ supplies, returns, walls, symmetry = [], wedges = [], 
   ]) {
     const calculated = "type calculated; value uniform 0;";
     const boundaries = [
-      ...supplies.map(({name},i) => [name,initial ? "type fixedValue; value uniform "+inlets[i][field]+";" : calculated]),
+      ...supplies.map(({name},i) => [name,!initial ? calculated : inlets[i]===null ? "type zeroGradient;" :
+        "type fixedValue; value uniform "+inlets[i][field]+";"]),
       ...returns.map(n => [n,initial ? `type inletOutlet; inletValue uniform ${initial}; value uniform ${initial};` : calculated]),
       ...walls.map(n => [n,`type ${wallType}; value uniform ${initial};`]),
       ...symmetry.map(n => [n,"type zeroGradient;"]),

@@ -1,6 +1,6 @@
 import { STEEL_JOIST_CLASSES } from "./steel-joist";
 import { rectangularTube } from "./hss-designation";
-import { beamDepthScale, catalogueSectionOf, columnVerticalSpan, lineLengthsMm, elementsOfKind, memberSectionAreaMm2, QTO_MASS_PER_LENGTH_KEY, QTO_UNIT_MASS_KEY, sectionProperties, type BimElement, type MeasureDef, type MeasureRuleDef } from "@permitzip/bim-kernel";
+import { beamDepthScale, catalogueSectionOf, columnSectionOf, columnVerticalSpan, lineLengthsMm, elementsOfKind, memberSectionAreaMm2, QTO_MASS_PER_LENGTH_KEY, QTO_UNIT_MASS_KEY, sectionProperties, type BimElement, type MeasureDef, type MeasureRuleDef } from "@permitzip/bim-kernel";
 import { elementTypeValue } from "@permitzip/bim-pack/runtime";
 import { to } from "@permitzip/bim-units";
 import { assumedFootingVolume, footingButtReads, footingFootprintMm2, footingMeasuredAreaMm2, footingThicknessMm, footingVolumeMm3, pedestalHeightMm, pedestalIsRound, pileLengthMm, precastBlockoutsOf, precastSectionOf, statedFootingThicknessMm } from "./bodies";
@@ -149,7 +149,7 @@ export const SECTIONED_COLUMN_MEASURE_RULE: MeasureRuleDef = {
     const length = span.heightMm / MM_PER_M;
     const out: Record<string, number> = { "qto.count": 1, "qto.length": length };
     const sec = sectionAreaAndMass(elements, el);
-    const areaM2 = sec?.areaM2 ?? (el.size.x > 0 && el.size.y > 0 ? (el.size.x * el.size.y) / MM2_PER_M2 : null);
+    const areaM2 = sec?.areaM2 ?? (!columnSectionOf(el, elements).unresolvedName && el.size.x > 0 && el.size.y > 0 ? (el.size.x * el.size.y) / MM2_PER_M2 : null);
     if (areaM2 !== null && length > 0) out["qto.volume"] = areaM2 * length;
     const unit = num(elementTypeValue(elements, el, QTO_UNIT_MASS_KEY));
     if (unit !== null) out["qto.mass"] = unit;

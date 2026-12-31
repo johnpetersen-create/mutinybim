@@ -1043,6 +1043,53 @@ export function derivedDemandProfileProblems(stored: unknown): string[] {
   return problems;
 }
 
+// Every name a derived profile can hold, for the names below. Its rules are read as the base's are.
+const derivedProfile = storedChange.extend({
+  base: short,
+  overrides: z.array(storedChange.shape.overrides.element.extend({ rule: rule.optional(), factor: finite.optional() })),
+});
+
+const entriesOf = (value: unknown): [string, unknown][] => (typeof value === "object" && value !== null ? Object.entries(value) : []);
+
+/** The names in `value` that `schema` has no place for, each with the path to it. `depth`: how many levels to go down. */
+function unreadNames(schema: unknown, value: unknown, path: readonly string[], depth: number): string[] {
+  if (schema instanceof z.ZodOptional || schema instanceof z.ZodNullable || schema instanceof z.ZodLazy) return unreadNames(schema.unwrap(), value, path, depth);
+  if (schema instanceof z.ZodDiscriminatedUnion) {
+    const kind = (value as { readonly kind?: unknown } | null)?.kind;
+    const option = schema.options.find((o) => o instanceof z.ZodObject && (o.shape.kind as z.ZodType).safeParse(kind).success);
+    return unreadNames(option, value, path, depth);
+  }
+  if (schema instanceof z.ZodArray && isReadonlyArray(value)) {
+    // A line, table or override is named by its own key, as the other problems name it.
+    return value.flatMap((item: unknown, i) => {
+      const named = item as { readonly key?: unknown; readonly line?: unknown; readonly name?: unknown } | null;
+      const own = [named?.key, named?.line, named?.name].find((k) => typeof k === "string");
+      return unreadNames(schema.element, item, [...path, typeof own === "string" ? own.slice(0, 40) : String(i + 1)], depth);
+    });
+  }
+  if (!(schema instanceof z.ZodObject) || depth === 0) return [];
+  const shape: Readonly<Record<string, unknown>> = schema.shape;
+  return entriesOf(value).flatMap(([k, inner]) => {
+    if (Object.hasOwn(shape, k)) return unreadNames(shape[k], inner, [...path, k], depth - 1);
+    return inner === undefined ? [] : [[...path, k.slice(0, 40)].join(".")];
+  });
+}
+
+/**
+ * The fields a whole or derived profile gives that no calculation reads, such
+ * as a misspelled `inventoryonly`, by path (`lines.lighting.minUnits`). Empty
+ * when there are none. The caller decides what they mean: a profile given now
+ * is refused, and one already saved still opens and is named.
+ */
+export function demandProfileUnreadFields(stored: unknown): string[] {
+  if (typeof stored !== "object" || stored === null) return [];
+  const derived = "base" in stored && typeof stored.base === "string";
+  const overrides = "overrides" in stored && isReadonlyArray(stored.overrides) ? stored.overrides : [];
+  const sound = derived ? storedChange.safeParse(stored).success && !overrides.some((o) => ruleTooDeep((o as { readonly rule?: unknown }).rule)) : check(stored).problems.length === 0;
+  // Only a profile whose shape was checked is walked to the end, because its size and depth are bounded.
+  return unreadNames(derived ? derivedProfile : storedProfile, stored, [], sound ? Number.POSITIVE_INFINITY : 1);
+}
+
 /** What a derived profile changes: its own identity and the lines it departs on. */
 export interface DemandProfileChange {
   readonly inventoryOnly?: boolean;

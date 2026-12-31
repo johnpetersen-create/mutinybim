@@ -13,6 +13,14 @@ const organization = "40000000-1111-4000-8000-000000000002";
 const modelId = "m-00000000000000000001";
 const create = { action: "create", name: "Pavilion", requestId, start: "blank" } as const;
 const share = { action: "share", organization, previous: "none", grant: "edit" } as const;
+const invitationId = "40000000-1111-4000-8000-000000000004";
+const invite = { action: "invite", email: "engineer@example.test", role: "view" } as const;
+const cancel = { action: "cancelInvite", invitationId } as const;
+const answer = { action: "answerInvite", invitationId, answer: "accept" } as const;
+const permissionId = "40000000-1111-4000-8000-000000000003";
+const allowFork = { action: "allowFork", recipientId: "u-12", grantId: "g-34", revision: 7 } as const;
+const stopFork = { ...allowFork, action: "stopFork", permissionId } as const;
+const fork = { action: "fork", name: "Studio copy", requestId, revision: 7 } as const;
 
 function preview(values: Parameters<typeof resolveValues>[1]) {
   return runScript(example, {
@@ -43,6 +51,56 @@ it("prepares inert arguments for account status, private or shared creation, ins
   }
 });
 
+it("prepares owner invitations on Main and replies only from the invited account inbox", async () => {
+  const status = await preview({});
+  for (const request of [invite, { ...invite, role: "edit" }, { action: "outgoing" }, cancel] as const) {
+    const input = request.action === "invite" ? { ...request, email: " Engineer@Example.TEST " } : request;
+    expect(await preview({ modelId, ...input })).toEqual({ ...status, report: report(modelId, request) });
+    await expect(preview(input)).rejects.toThrow(/Main/);
+    await expect(preview({ modelId: modelId + "~option", ...input })).rejects.toThrow(/Main/);
+  }
+  for (const request of [{ action: "inbox" }, answer, { ...answer, answer: "decline" }] as const) {
+    expect(await preview(request)).toEqual({ ...status, report: report("new", request) });
+    await expect(preview({ modelId, ...request })).rejects.toThrow(/new/);
+  }
+});
+
+it("rejects ambiguous invitation requests and requires an explicit reply", async () => {
+  for (const request of [
+    { action: "inbox", email: invite.email }, { action: "outgoing", invitationId },
+    { ...invite, email: "bad address" }, { ...invite, role: "owner" }, { ...invite, role: undefined },
+    { ...cancel, invitationId: "bad-id" }, { ...cancel, email: invite.email },
+    { ...answer, invitationId: undefined }, { ...answer, answer: "yes" }, { ...answer, token: "unused" },
+  ]) expect(modelAccessRequestSchema.safeParse(request).success).toBe(false);
+  await expect(preview({ action: "answerInvite", invitationId })).rejects.toThrow(/accept or decline/);
+});
+
+it("prepares Main-only fork requests without changing a model or reading account data", async () => {
+  const status = await preview({});
+  for (const request of [
+    { action: "forkStatus" }, allowFork, stopFork, fork, { ...fork, permissionId }, { ...allowFork, revision: 0 },
+  ] as const) {
+    expect(await preview({ modelId, ...request })).toEqual({ ...status, report: report(modelId, request) });
+    await expect(preview(request)).rejects.toThrow(/Main/);
+    await expect(preview({ modelId: modelId + "~option", ...request })).rejects.toThrow(/Main/);
+  }
+});
+
+it("rejects incomplete or ambiguous fork requests", async () => {
+  for (const request of [
+    { action: "forkStatus", recipientId: "u-12" }, { ...allowFork, grantId: "" }, { ...allowFork, recipientId: "mail@example.test" },
+    { ...allowFork, permissionId }, { ...stopFork, permissionId: undefined }, { ...stopFork, grantId: "a b" },
+    { ...fork, permissionId: "unknown" }, { ...fork, requestId: "retry" }, { ...fork, name: " " },
+    { ...fork, name: "a".repeat(121) }, { ...fork, owner: true },
+  ]) expect(modelAccessRequestSchema.safeParse(request).success).toBe(false);
+  for (const request of [allowFork, stopFork, fork]) {
+    for (const revision of [-1, 0.5, Number.MAX_SAFE_INTEGER + 1, "7", undefined]) {
+      expect(modelAccessRequestSchema.safeParse({ ...request, revision }).success).toBe(false);
+    }
+  }
+  await expect(preview({ modelId, action: "fork", name: fork.name, requestId })).rejects.toThrow(/revision/);
+});
+
 it("refuses partial sharing, unknown fields, invalid identifiers and mismatched targets", async () => {
   for (const request of [
     { ...create, name: "  " }, { ...create, name: "x".repeat(121) }, { ...create, requestId: "retry" },
@@ -59,7 +117,9 @@ it("refuses partial sharing, unknown fields, invalid identifiers and mismatched 
 
 it("finds hosted model access in the first three hits and exposes a typed runnable example", () => {
   for (const query of ["create hosted model", "new model", "list organizations", "share with company",
-    "remove company access", "grant edit access", "create sample project", "unshare model"]) {
+    "remove company access", "grant edit access", "create sample project", "unshare model",
+    "fork shared model", "allow fork", "stop fork", "fork status",
+    "invite by email", "sent invitations", "my invitations", "accept invitation", "decline invitation", "cancel invitation"]) {
     expect(searchReference(query, 3).map(h => h.name)).toContain("branches.modelAccess");
   }
   for (const topic of ["branches.modelAccess", "model-access", "host.model-access"]) {

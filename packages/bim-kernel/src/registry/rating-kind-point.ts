@@ -35,6 +35,8 @@ export interface RatingKindRow {
   read(el: BimElement, elements: Elements): number | null;
   /** How a value reads ("1-hour"). Absent: the number and the unit. */
   format?(value: number): string;
+  /** Exchange label, preserving the author's wording even when it cannot be scored. */
+  sourceLabel?(el: BimElement, elements: Elements): string | null;
 }
 
 export const RATING_KIND_POINT = defineExtensionPoint<RatingKindRow>({
@@ -51,6 +53,7 @@ export function ratingKindRowProblems(rows: readonly RatingKindRow[]): string[] 
     if (row.label.trim().length === 0) out.push(`rating kind ${row.id} has no label`);
     if (typeof row.read !== "function") out.push(`rating kind ${row.id}: read must be a function`);
     if (row.format !== undefined && typeof row.format !== "function") out.push(`rating kind ${row.id}: format must be a function`);
+    if (row.sourceLabel !== undefined && typeof row.sourceLabel !== "function") out.push(`rating kind ${row.id}: sourceLabel must be a function`);
     const levels = row.levels ?? [];
     if (levels.some((v, i) => !Number.isFinite(v) || (i > 0 && v <= (levels[i - 1] ?? v)))) out.push(`rating kind ${row.id}: levels must be finite and rising`);
   }

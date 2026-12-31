@@ -38,4 +38,16 @@ describe("civil.stormHydraulics", () => {
     expect(() => solve({ tailwaterElev: "3" })).toThrow(/Tailwater elevation/);
     expect(() => solve({ minFreeboard: "1" })).toThrow(/Minimum freeboard/);
   });
+
+  it("takes the site's rainfall depths in any length unit", () => {
+    const five = { durationMin: 5, depth: units.in(0.75) };
+    const depths = [five, { durationMin: 60, depth: units.mm(76.2) }];
+    expect(solve({ returnPeriodYr: 25, depths })).toMatchObject({
+      return_period_yr: 25,
+      rainfall: { source: "site_depths", depths: [{ duration_min: 5, depth_in: 0.75 }, { duration_min: 60, depth_in: 3 }] },
+    });
+    expect(() => solve({ returnPeriodYr: 25, depths: [five, { duration: 60, depth: 3 }] })).toThrow(/rainfall depth option "duration"\. Use durationMin, depth/);
+    expect(solve({ returnPeriodYr: 25, depths: [five, { depth: 3 }] }).refused).toMatch(/depths\.1\.durationMin/);
+    expect(solve({ depths }).refused).toMatch(/returnPeriodYr/);
+  });
 });

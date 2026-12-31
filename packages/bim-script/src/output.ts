@@ -1,3 +1,4 @@
+import { RENDER_DPI_LIMIT, RENDER_MAX_LONG_EDGE_PX, RENDER_ONE_SIZE } from "./render-limits";
 import { z } from "zod";
 import { jsonBytes } from "./json-bytes";
 import { scriptPullCommentSchema, type ScriptPullComment } from "./pull-requests";
@@ -447,10 +448,7 @@ export type ScriptOutput =
 const reportSchema = z.array(z.object({ label: z.string().min(1).max(120), value: z.unknown() })).max(MAX_SCRIPT_REPORTS).optional();
 const ptSchema = z.object({ x: z.number().finite(), y: z.number().finite() }).strict();
 const pt3Schema = z.object({ x: z.number().finite(), y: z.number().finite(), z: z.number().finite().optional() }).strict();
-/** The largest dpi and longest side a script picture is drawn at. */
-export const RENDER_DPI_LIMIT = 400;
-export const RENDER_MAX_LONG_EDGE_PX = 2400;
-export const RENDER_ONE_SIZE = "Give dpi or longEdgePx, not both: longEdgePx works the dpi out.";
+export { RENDER_DPI_LIMIT, RENDER_MAX_LONG_EDGE_PX, RENDER_ONE_SIZE };
 
 const renderImageFieldsSchema = z
   .object({

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { sha384Digest } from "@permitzip/bim-authorship";
 import { designFields } from "../elements/design-fields";
+import { topTieRow, tiedHeightMm } from "../placement/top-tie";
 import { canonicalJson } from "../canonical";
 import { withModelStatePacks } from "../packs/scope";
 import { surfaceFaceRow } from "../surfaces/faces";
@@ -33,6 +34,21 @@ function point(o: unknown) {
   return typeof x === "number" && typeof y === "number" ? { x, y } : undefined;
 }
 
+/** Compare bases in the level's local frame. The level elevations are checked separately. */
+function verticalPlacement(el: BimElement, all: Map<string, BimElement>) {
+  const p = "placement" in el ? el.placement : null;
+  if (!p || (p.kind !== "line" && p.kind !== "point") || (p.kind === "line" && p.baseSurface)) return;
+  const row = topTieRow(el.kind);
+  if (!row) return;
+  const base = p.kind === "point" ? p.offsetMm : Math.min(p.startOffsetMm, p.endOffsetMm);
+  if (!Number.isFinite(base)) return;
+  const height = tiedHeightMm(p, id => {
+    const level = all.get(id);
+    return level?.kind === "level" ? level.elevationMm : null;
+  }) ?? row.height(el);
+  return { base, height: height && Number.isFinite(height) && height > 0 ? height : null };
+}
+
 function signature(el: BimElement, all: Map<string, BimElement>) {
   const bounds = field(el, "bounds");
   const polygon = field(el, "outline") ?? field(bounds, "outline");
@@ -59,7 +75,7 @@ function signature(el: BimElement, all: Map<string, BimElement>) {
     return key(String(field(ref, "number") ?? field(ref, "name") ?? field(field(ref, "definition"), "typeName") ?? ""));
   });
   const datum = el.kind === "level" && Number.isFinite(el.elevationMm) ? el.elevationMm : undefined;
-  return { el, context, center, length, datum, label: key(label), name: label || el.id, classification: field(el, "classId") ?? field(el, "openingType") };
+  return { el, context, center, length, datum, vertical: verticalPlacement(el, all), label: key(label), name: label || el.id, classification: field(el, "classId") ?? field(el, "openingType") };
 }
 
 type Signature = ReturnType<typeof signature>;
@@ -77,6 +93,12 @@ function buckets(s: Signature, search: boolean) {
 
 function evidence(a: Signature, b: Signature) {
   if (a.classification && b.classification && a.classification !== b.classification) return 0;
+  // A full storey and a parapet can have the same centreline and even overlap at the eave.
+  // Keep the candidate for manual review if its base has shifted by a whole member height.
+  const av = a.vertical, bv = b.vertical;
+  const shifted = av && bv
+    ? Math.abs(av.base - bv.base) >= Math.min(av.height ?? Infinity, bv.height ?? Infinity)
+    : ((av ?? bv)?.base ?? 0) !== 0;
   let score = a.label && a.label === b.label ? 6 : 0;
   if (a.datum !== undefined && a.datum === b.datum) score += 7;
   if (a.center && b.center) {
@@ -88,7 +110,11 @@ function evidence(a: Signature, b: Signature) {
   }
   if (a.context[0] && b.context[0] && a.context[0] !== b.context[0]) return 0;
   if (score) for (const [i, ref] of a.context.entries()) if (ref && ref === b.context[i]) score += 2;
-  return score;
+  // A single segment of a split run can share the centre of the entire run.
+  // A span under half its counterpart outside the length tolerance needs review.
+  const partial = a.length !== undefined && b.length !== undefined &&
+    Math.abs(a.length - b.length) >= 150 && 2 * Math.min(a.length, b.length) < Math.max(a.length, b.length);
+  return shifted || partial ? Math.min(score, 1) : score;
 }
 
 /** Index candidates once. Equal evidence and competing sources require an explicit choice. */

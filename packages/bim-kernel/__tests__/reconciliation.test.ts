@@ -142,3 +142,22 @@ test("automatic classification and recalculation do not turn the next update int
   const explicit = item("column", placed.id, { ...refreshed, classSource: undefined });
   expect(planReconciliation(design("destination", [explicit]), update, []).rows[0]?.state).toBe("conflict");
 });
+
+test("a raised parapet cannot win a plan match against a full-height wall", () => {
+  const level = item("level", "base", { elevationMm: 0 });
+  const placed = (id: string, offset: number, height: number) => item("wall", id, {
+    ...wall(id), height, placement: { kind: "line", levelId: "base", startOffsetMm: offset, endOffsetMm: offset },
+  });
+  const survey = design("survey", [level, placed("front", 0, 4100)]);
+  const raised = placed("parapet", 3600, 1200);
+  const before = design("local", [level, raised]);
+  expect(planReconciliation(before, survey, []).rows[1]).toMatchObject({ state: "ambiguous", candidates: ["parapet"] });
+  expect(() => planReconciliation(before, survey, [adopt("front")])).toThrow(/Resolve or defer/);
+  const segment = item("wall", "segment", { ...placed("segment", 0, 3900), start: { x: 0, y: 1500 }, end: { x: 0, y: 2500 } });
+  const split = design("local", [level, raised, segment]);
+  expect(planReconciliation(split, survey, []).rows[1]).toMatchObject({ state: "ambiguous", candidates: ["parapet", "segment"] });
+  const both = design("local", [level, raised, segment, placed("facade", 25, 3950)]);
+  expect(planReconciliation(both, survey, []).rows[1]?.target).toBe("facade");
+  const reduced = design("survey", [wall("front")]);
+  expect(planReconciliation(before, reduced, []).rows[0]?.state).toBe("ambiguous");
+});
