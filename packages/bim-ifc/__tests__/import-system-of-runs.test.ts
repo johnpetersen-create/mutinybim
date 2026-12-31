@@ -14,6 +14,7 @@ import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { elementsOfKind, ifcImportRecord, landImport, landImportChunk, planIfcImport, type ImportSource, type MepSystem, type ModelState } from "@permitzip/bim-kernel";
 import { IFC_PIPE_CHOICES_HOT, ifcPipeChoicesSource } from "../../bim-first-party/src/seed/showcase-ifc-pipe-choices";
 import * as flatDrains from "../../bim-kernel/src/import/flat-drains";
+import * as renewedMarks from "../../bim-kernel/src/import/renewed-marks";
 import { exportIfc, exportIfcOntoBase, readIfcFile, readIfcSource } from "../src";
 import { bytesOfText, textOfBytes } from "../src/step-patch";
 import { hostModel, type IfcText } from "./i9-fixtures";
@@ -440,7 +441,10 @@ describe("a model that holds an import made before", () => {
     return all(() => {
       const host = hostModel();
       const { records } = planIfcImport(source, { model: host, referenceId: "ref", sourceKey: "v1" });
+      // Landing left the mark it was planned with on what lost a joint.
+      const unrenewed = jest.spyOn(renewedMarks, "withMarkRenewed").mockImplementation((_planned, next) => next);
       const landed = landImport(host, records).model;
+      unrenewed.mockRestore();
       if (!record) return landed;
       const stored = landImportChunk(landed, [ifcImportRecord({ main: host, landed, source, referenceId: "ref", sourceKey: "v1", planned: records })!]);
       if (!stored.ok) throw new Error(stored.error.message);
@@ -529,7 +533,10 @@ describe("an older import of a hot pipe with fittings on its side", () => {
     const source: ImportSource = { ...now, products: now.products.map((p) => (ids.includes(p.sourceId) ? { ...p, groupIds: hot } : p)), groups: now.groups.map((g) => (hot.includes(g.sourceId) ? { ...g, memberIds: [...(g.memberIds ?? []), ...ids] } : g)) };
     return all(() => {
       const host = hostModel(), { records } = planIfcImport(source, { model: host, referenceId: "ref", sourceKey: "v1" });
+      // Landing left the mark it was planned with on what lost a joint.
+      const unrenewed = jest.spyOn(renewedMarks, "withMarkRenewed").mockImplementation((_planned, next) => next);
       const landed = landImport(host, records).model;
+      unrenewed.mockRestore();
       const stored = landImportChunk(landed, [ifcImportRecord({ main: host, landed, source, referenceId: "ref", sourceKey: "v1", planned: records })!]);
       if (!stored.ok) throw new Error(stored.error.message);
       return stored.model;
@@ -608,7 +615,10 @@ describe("an older import of a piece that has one more join in the file now", ()
     const source: ImportSource = { ...sourceOf(file), products };
     return all(() => {
       const host = hostModel(), { records } = planIfcImport(source, { model: host, referenceId: "ref", sourceKey: "v1" });
+      // Landing left the mark it was planned with on what lost a joint.
+      const unrenewed = jest.spyOn(renewedMarks, "withMarkRenewed").mockImplementation((_planned, next) => next);
       const landed = landImport(host, records).model;
+      unrenewed.mockRestore();
       if (!record) return landed;
       const stored = landImportChunk(landed, [ifcImportRecord({ main: host, landed, source, referenceId: "ref", sourceKey: "v1", planned: records })!]);
       if (!stored.ok) throw new Error(stored.error.message);
