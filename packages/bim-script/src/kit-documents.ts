@@ -103,7 +103,8 @@ import {
   findUnderlayVectorMarks, type VectorMarkSearch, type VectorMarkSearchSpec,
   traceUnderlayPolyline, type UnderlayPolylineTrace, type UnderlayPolylineTraceSpec, type UnderlayTraceMode,
   searchUnderlayText, type UnderlayTextBounds, type UnderlayTextMatchMode, type UnderlayTextSearch, type UnderlayTextSearchSpec,
-  readRegisteredPlan, type PlanFrame,
+  readRegisteredPlan, readPlanSet, vectorsForPlanRead,
+  type PlanFrame, type PlanSetEntrySpec, type PlanSetRead, type PlanSetSpec,
   crossCheckUnderlayPair,
   reviewUnderlayOpeningImpacts,
   createTagStyleFromPreset,
@@ -660,7 +661,13 @@ import { ffeScheduleView } from "./kit-ffe";
 import { moveRunLabel as moveRunLabelImpl, resetRunLabel as resetRunLabelImpl, type MoveRunLabelSpec, type ResetRunLabelSpec } from "./kit-run-labels";
 import { spoolInstallSequenceRead, spoolSheets } from "./kit-spools";
 import { assetRegisterSchedule } from "./kit-asset-register";
-import { commissioningChecklistBlock, commissioningChecklistRead } from "./kit-commissioning";
+import {
+  commissioningChecklistBlock,
+  commissioningChecklistRead,
+  commissioningSummaryBlock,
+  commissioningSummaryRead,
+  recordCommissioningResult,
+} from "./kit-commissioning";
 import { recordSetCheck, recordSetPlanRead, verifyRecordSetRead } from "./kit-record-set";
 import { checklistRead, checklistRollupBlock, checklistRollupRead, checklistSchedule } from "./kit-checklists";
 import { installSequenceRead, installSheet, proposeInstallSequenceRead } from "./kit-install-sheet";
@@ -702,7 +709,7 @@ const REVIEW_ASSIGNMENTS_OPTIONS = new Set(["template", "assignments", "deliveri
 const SET_REVIEW_ASSIGNMENT_OPTIONS = new Set(["recordId", "assignment", "arrivals", "responses"]);
 const REMOVE_REVIEW_ASSIGNMENT_OPTIONS = new Set(["assignmentId", "recordId"]);
 const SUGGEST_PDF_GANTT_BANDS_OPTIONS = knownOptionKeys<SuggestPdfGanttBandsOptions>({ layers: true, maxBands: true });
-const CAD_UNIT_BY_MM: Readonly<Record<number, CadUnit>> = { 1: "mm", 10: "cm", 1000: "m", 25.4: "in", 304.8: "ft" };
+
 
 const PLAN_FRAME_OPTIONS = knownOptionKeys<ReadPlanFrame>({
   crop: true,
@@ -721,6 +728,38 @@ const PLAN_FRAME_OPTIONS = knownOptionKeys<ReadPlanFrame>({
 });
 const PLAN_CROP_OPTIONS = knownOptionKeys<PlanFrame["crop"]>({ minX: true, minY: true, maxX: true, maxY: true });
 const PLAN_CONTROL_OPTIONS = knownOptionKeys<PlanFrame["controls"][number]>({ sheet: true, modelMm: true });
+const PLAN_SET_OPTIONS = knownOptionKeys<PlanSetSpec>({
+  plans: true,
+  crop: true,
+  controls: true,
+  maxResidualMm: true,
+  layers: true,
+  doorLayers: true,
+  windowLayers: true,
+  wallThicknessMm: true,
+  doorWidthMm: true,
+  windowWidthMm: true,
+  maxGapMm: true,
+  assumedThicknessMm: true,
+  includeOpenings: true,
+  stackToleranceMm: true,
+});
+const PLAN_SET_ENTRY_OPTIONS = knownOptionKeys<PlanSetEntrySpec>({
+  level: true,
+  underlayId: true,
+  crop: true,
+  controls: true,
+  maxResidualMm: true,
+  layers: true,
+  doorLayers: true,
+  windowLayers: true,
+  wallThicknessMm: true,
+  doorWidthMm: true,
+  windowWidthMm: true,
+  maxGapMm: true,
+  assumedThicknessMm: true,
+  includeOpenings: true,
+});
 
 export type {
   AudienceCalendarInput,
@@ -1258,6 +1297,8 @@ export interface TagSpec {
   readonly anchorT?: number;
   /** Explicit plan attachment point on the host element or rim for the leader dot. */
   readonly anchorPoint?: { readonly x: Measure; readonly y: Measure };
+  /** A fixed leader end in the same view coordinates as at. Stays put when the host moves. */
+  readonly freeEnd?: { readonly x: Measure; readonly y: Measure };
   /** Append a `"SEE DETAIL X/P-501"` line referencing the element's linked detail view. */
   readonly showDetailRef?: boolean;
   /** Explicit detail view id when `showDetailRef` is enabled and multiple details link to the element. */
@@ -3231,7 +3272,7 @@ const VIEWPORT_TITLE_OPTIONS = knownOptionKeys<Parameters<typeof documents.setVi
 const NORTH_ARROW_OPTIONS = knownOptionKeys<Parameters<typeof documents.setViewportNorthArrow>[2]>({ show: true, offset: true });
 const TAG_OPTIONS = knownOptionKeys<TagSpec>({
   view: true, element: true, at: true, anchor3d: true, template: true, fields: true, leader: true, leaderOverride: true, mask: true,
-  textSizeMm: true, styleId: true, elbow: true, anchorT: true, anchorPoint: true, showDetailRef: true, detailViewId: true, id: true,
+  textSizeMm: true, styleId: true, elbow: true, anchorT: true, anchorPoint: true, freeEnd: true, showDetailRef: true, detailViewId: true, id: true,
 });
 const DIMENSION_KEYS = { view: true, from: true, to: true, offset: true, textMove: true, mask: true, id: true } as const;
 const DIMENSION_IN_VIEW_OPTIONS = knownOptionKeys<DimensionInViewSpec>({ ...DIMENSION_KEYS, refs: true, kind: true, direction: true });
@@ -4065,6 +4106,7 @@ export interface KeynoteTagSpec {
   readonly at: { readonly x: Measure; readonly y: Measure };
   readonly leader?: boolean;
   readonly elbow?: "auto" | { readonly x: Measure; readonly y: Measure };
+  readonly freeEnd?: { readonly x: Measure; readonly y: Measure };
   readonly mask?: boolean;
   readonly textSizeMm?: number;
 }
@@ -5580,11 +5622,17 @@ export const documents = {
   checklistRollup: checklistRollupRead,
   /** A live checklist rollup block for `documents.placeCalcBlock`: stores the template (and optional `on` day) and reads per-level and per-stage counts live on every draw. */
   checklistRollupBlock,
-  /** A commissioning checklist from supplied templates: one row per placed part and step that applies, each design target read from the model (or MISSING), and every step that dropped out with the reason. */
+  /** A commissioning checklist from supplied templates: one row per placed part and step that applies, each design target read from the model (or MISSING), any recorded field result with deviation & tolerance check, and every step that dropped out with the reason. */
   commissioningChecklist: commissioningChecklistRead,
+  /** Record or update a commissioning test result (`pass`, `fail`, `not_tested`, optional measured value, unit, tolerance, recorder, date, note) on a placed part's step. */
+  recordCommissioningResult,
+  /** Commissioning step counts grouped by system (`mep_system` and served-from supply links, plus `"Unassigned"` for unlinked equipment). Pure counts, no pass grade. */
+  commissioningSummary: commissioningSummaryRead,
   /** A live commissioning checklist block for `documents.placeCalcBlock`: stores one template (and optionally the parts) and reads the model each time the sheet draws. */
   commissioningChecklistBlock,
-  /** Proposes a deterministic, connection-based install order for an assembly for human review (writes nothing; surfaces disconnected and cyclic items explicitly). */
+  /** A live commissioning summary block by system for `documents.placeCalcBlock`: stores one or several templates (and optionally parts) and reads live systems and results each draw. */
+  commissioningSummaryBlock,
+    /** Proposes a deterministic, connection-based install order for an assembly for human review (writes nothing; surfaces disconnected and cyclic items explicitly). */
   proposeInstallSequence: proposeInstallSequenceRead,
   /** Reads an assembly's install sequence against the model: each step's parts list, live inspection checkpoints, and what doesn't add up. */
   installSequence: installSequenceRead,
@@ -8329,7 +8377,7 @@ export const documents = {
     return viewId;
   },
   /**
-   * Repositions a live diagram callout label (`textKey`) and/or sets its leader `elbow` and host-constrained `anchor` point (drawing mm).
+   * Reposition a live label or adjust its bend and tip in drawing mm. A freeEnd overrides the snapped anchor until freeEnd: null.
    * Pass `null` to reset that label and its leader back to automatic layout.
    */
   setDiagramLabel(
@@ -8344,6 +8392,7 @@ export const documents = {
           readonly leader?: boolean;
           readonly elbow?: { readonly x: number | Measure; readonly y: number | Measure } | null;
           readonly anchor?: { readonly x: number | Measure; readonly y: number | Measure } | null;
+          readonly freeEnd?: { readonly x: number | Measure; readonly y: number | Measure } | null;
         },
   ): void {
     const toMm = (v: number | Measure): number => {
@@ -8365,6 +8414,7 @@ export const documents = {
         const dy = spec.dy !== undefined ? Math.round(toMm(spec.dy) * 10) / 10 : cur.dy;
         const deltaX = dx - cur.dx;
         const deltaY = dy - cur.dy;
+        const freeEnd = spec.freeEnd === undefined ? cur.freeEnd : spec.freeEnd === null ? undefined : { x: Math.round(toMm(spec.freeEnd.x) * 10) / 10, y: Math.round(toMm(spec.freeEnd.y) * 10) / 10 };
         const anchor = spec.anchor === undefined ? cur.anchor : spec.anchor === null ? undefined : { x: Math.round(toMm(spec.anchor.x) * 10) / 10, y: Math.round(toMm(spec.anchor.y) * 10) / 10 };
         let elbow: { x: number; y: number } | undefined;
         if (spec.elbow === null) {
@@ -8376,14 +8426,14 @@ export const documents = {
           // and slide 90°-aligned elbows when moving the anchor point without an explicit elbow override.
           let ex = cur.elbow.x + deltaX;
           let ey = cur.elbow.y + deltaY;
-          if (anchor && cur.anchor && deltaX === 0 && deltaY === 0) {
+          if (!freeEnd && anchor && cur.anchor && deltaX === 0 && deltaY === 0) {
             if (Math.abs(cur.elbow.x - cur.anchor.x) <= 1.5) ex = anchor.x;
             if (Math.abs(cur.elbow.y - cur.anchor.y) <= 1.5) ey = anchor.y;
           }
           elbow = { x: Math.round(ex * 10) / 10, y: Math.round(ey * 10) / 10 };
         }
         const leader = spec.leader !== undefined ? spec.leader : cur.leader;
-        if (Math.hypot(dx, dy) < 0.2 && elbow === undefined && anchor === undefined && leader === undefined) {
+        if (Math.hypot(dx, dy) < 0.2 && elbow === undefined && anchor === undefined && freeEnd === undefined && leader === undefined) {
           delete offsets[textKey];
         } else {
           offsets[textKey] = {
@@ -8392,6 +8442,7 @@ export const documents = {
             ...(leader !== undefined ? { leader } : {}),
             ...(elbow ? { elbow } : {}),
             ...(anchor ? { anchor } : {}),
+            ...(freeEnd ? { freeEnd } : {}),
           };
         }
       }
@@ -8702,6 +8753,7 @@ export const documents = {
         ...(spec.textSizeMm !== undefined ? { textSizeMm: spec.textSizeMm } : {}),
         ...(spec.styleId !== undefined ? { styleId: spec.styleId } : {}),
         ...(elbow !== undefined ? { elbow } : {}),
+        ...(spec.freeEnd !== undefined ? { freeEnd: { x: mm(spec.freeEnd.x, "Leader end x"), y: mm(spec.freeEnd.y, "Leader end y") } } : {}),
         ...(spec.anchorT !== undefined ? { anchorT: spec.anchorT } : {}),
         ...(spec.anchorPoint !== undefined
           ? { anchorPoint: { x: mm(spec.anchorPoint.x, "Tag anchor x"), y: mm(spec.anchorPoint.y, "Tag anchor y") } }
@@ -9079,6 +9131,8 @@ export const documents = {
       readonly elbow?: "auto" | { readonly x: Measure; readonly y: Measure } | null;
       readonly anchorT?: number | null;
       readonly anchorPoint?: { readonly x: Measure; readonly y: Measure } | null;
+      /** Set a free end in view coordinates, or null to restore the host attachment. */
+      readonly freeEnd?: { readonly x: Measure; readonly y: Measure } | null;
       readonly showDetailRef?: boolean;
       readonly detailViewId?: string | null;
     },
@@ -9110,6 +9164,8 @@ export const documents = {
     if (changes.elbow === null) delete nextTag.elbow;
     else if (changes.elbow === "auto") nextTag.elbow = "auto";
     else if (changes.elbow !== undefined) nextTag.elbow = { x: mm(changes.elbow.x, "Tag elbow x"), y: mm(changes.elbow.y, "Tag elbow y") };
+    if (changes.freeEnd === null) delete nextTag.freeEnd;
+    else if (changes.freeEnd !== undefined) nextTag.freeEnd = { x: mm(changes.freeEnd.x, "Leader end x"), y: mm(changes.freeEnd.y, "Leader end y") };
     if (changes.anchorT === null) delete nextTag.anchorT;
     else if (changes.anchorT !== undefined) nextTag.anchorT = changes.anchorT;
     if (changes.anchorPoint === null) delete nextTag.anchorPoint;
@@ -9317,6 +9373,7 @@ export const documents = {
       at: spec.at,
       template: "fields",
       fields: [KEYNOTE_FIELD],
+      ...(spec.freeEnd !== undefined ? { freeEnd: spec.freeEnd } : {}),
       leader: spec.leader ?? true,
       ...(spec.elbow !== undefined ? { elbow: spec.elbow } : {}),
       ...(spec.mask !== undefined ? { mask: spec.mask } : {}),
@@ -10905,15 +10962,45 @@ export const documents = {
       if (resolved.status === "none") throw new ScriptRunError(`documents.readPlan: "${id}" is no linked drawing with stored vectors this script read. Add "drawing_underlay" to reads.kinds and pass an id from documents.underlays.`);
       if (underlay.placement && underlay.placement.kind !== "level")
         throw new ScriptRunError(`documents.readPlan: "${id}" is hosted on a ${underlay.placement.kind.replace("_", " ")}, not a level. Read a plan linked to a level.`);
-      // Carry the calibrated CAD unit into the reader when a DWG/DXF underlay omitted vectors.cadUnit.
-      const inferredCadUnit =
-        underlay.source.format !== "pdf" && !resolved.vectors.cadUnit
-          ? (underlay.calibration?.method === "cad_units" ? CAD_UNIT_BY_MM[underlay.calibration.mmPerUnit] : undefined) ?? "mm"
-          : undefined;
-      const vectors = inferredCadUnit ? { ...resolved.vectors, cadUnit: inferredCadUnit } : resolved.vectors;
+      const vectors = vectorsForPlanRead(underlay, resolved.vectors);
       const basePlan = readRegisteredPlan(vectors, frame, unitSystemOf(model));
       return joinPlanTagsAndFixtures(model, underlay, vectors, frame, basePlan);
     });
+  },
+  /**
+   * Reads several level-hosted vector PDF or CAD (DWG/DXF) plan sheets in one call, checking each sheet's grid
+   * controls and reporting a grid residual per level (`maxMm`, `rmsMm`, `perPointMm`, `withinLimit`, `limitMm`)
+   * plus cross-level vertical wall alignment (`verticalAlignment`) and set summary (`exceededLevelIds`,
+   * `worstResidualMm`, `worstLevelId`, candidate counts). Strictly read-only: places nothing and never mutates
+   * the model. Refuses empty or oversized (> 32) sets, duplicate levels or underlays, unknown levels/underlays,
+   * and underlays hosted on the wrong level.
+   */
+  readPlanSet(ctx: ScriptContext, spec: PlanSetSpec): PlanSetRead {
+    assertKnownOptions(spec, PLAN_SET_OPTIONS, "documents.readPlanSet");
+    if (spec.crop && typeof spec.crop === "object") assertKnownOptions(spec.crop, PLAN_CROP_OPTIONS, "documents.readPlanSet.crop");
+    if (Array.isArray(spec.controls as unknown)) {
+      spec.controls?.forEach((control, index) => {
+        if (control && typeof control === "object") assertKnownOptions(control, PLAN_CONTROL_OPTIONS, `documents.readPlanSet.controls[${index}]`);
+      });
+    }
+    if (Array.isArray(spec.plans as unknown)) {
+      spec.plans.forEach((entry, index) => {
+        if (entry && typeof entry === "object") {
+          assertKnownOptions(entry, PLAN_SET_ENTRY_OPTIONS, `documents.readPlanSet.plans[${index}]`);
+          if (entry.crop && typeof entry.crop === "object") {
+            assertKnownOptions(entry.crop, PLAN_CROP_OPTIONS, `documents.readPlanSet.plans[${index}].crop`);
+          }
+          if (Array.isArray(entry.controls as unknown)) {
+            entry.controls?.forEach((control, cIdx) => {
+              if (control && typeof control === "object") {
+                assertKnownOptions(control, PLAN_CONTROL_OPTIONS, `documents.readPlanSet.plans[${index}].controls[${cIdx}]`);
+              }
+            });
+          }
+        }
+      });
+    }
+    return onWorking(ctx, "documents.readPlanSet", (model) => readPlanSet(model, spec));
   },
   /**
    * Compares the stored linework and vector text of two placed drawing underlays, without editing either.

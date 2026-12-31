@@ -31,7 +31,7 @@ function paperDistance(view: ViewElement, a: Vec2, b: Vec2): number {
 export function tagMoveCommand(model: ModelState, view: ViewElement | null, item: DrawingItem, head: Vec2, perpendicular = false): TagCommand {
   const plain: TagCommand = { command: { type: 'update_drawing_item', itemId: item.id, points: [head] }, label: item.tag ? 'move the tag' : 'move it' }
   const tag = item.tag
-  if (!tag || !view) return plain
+  if (!tag || !view || tag.freeEnd) return plain
   if (perpendicular) {
     const move = perpendicularTagMove(model, item, head)
     if (move) return { command: { type: 'update_drawing_item', itemId: item.id, ...move }, label: 'move the tag onto a perpendicular leader' }
@@ -68,10 +68,20 @@ export function elbowGripCommand(item: DrawingItem, elbow: Vec2): TagCommand | n
   return { command: { type: 'update_drawing_item', itemId: item.id, tag: { ...item.tag, elbow } }, label: 'bend the leader' }
 }
 
+/** Moving just the end keeps the head, style, hand bend and previous host attachment. */
+export function freeEndCommand(item: DrawingItem, freeEnd: Vec2 | null): TagCommand | null {
+  if (!item.tag || (!freeEnd && !item.tag.freeEnd)) return null
+  const { freeEnd: _previous, ...attached } = item.tag
+  return {
+    command: { type: 'update_drawing_item', itemId: item.id, tag: freeEnd ? { ...attached, freeEnd } : attached },
+    label: freeEnd ? 'move the free leader end' : 'reattach the leader end',
+  }
+}
+
 /** The leader attachment dot dragged along its hosted pipe segment (`anchorT`) or element rim (`anchorPoint`), maintaining smart 90° orthogonal legs. */
 export function leaderAnchorCommand(item: DrawingItem, anchor: { readonly anchorT?: number; readonly anchorPoint?: Vec2 }): TagCommand | null {
   if (!item.tag) return null
-  const { anchorT: _oldT, anchorPoint: _oldPt, ...rest } = item.tag
+  const { anchorT: _oldT, anchorPoint: _oldPt, freeEnd: _oldEnd, ...rest } = item.tag
   const nextAnchor =
     anchor.anchorT !== undefined
       ? { anchorT: Math.round(Math.max(0.02, Math.min(0.98, anchor.anchorT)) * 1000) / 1000 }

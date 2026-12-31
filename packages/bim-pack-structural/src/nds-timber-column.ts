@@ -495,6 +495,31 @@ function wetServiceFactors(
   return { cmFc: 0.8, cmFb: 0.85, cmEmin: 0.9, cmFcPerp: 0.67 };
 }
 
+const REFERENCE_KEYS = ["Fc_psi", "Fb_psi", "Fb2_psi", "E_min_psi", "E_min_y_psi", "Fv_psi", "Fc_perp_psi"] as const;
+
+function materialSource(i: NdsTimberColumnParsed) {
+  const preset = i.preset ? NDS_TIMBER_COLUMN_PRESETS[i.preset] : undefined;
+  const overrides = REFERENCE_KEYS.filter((key) => i[key] !== undefined);
+  if (!preset || i.design_value_source || overrides.length > 0) {
+    return {
+      code: "Given with the inputs",
+      edition: null,
+      clause: i.design_value_source ?? (preset
+        ? `Project overrides (${overrides.join(", ")}) on ${preset.source}`
+        : "Custom reference design values supplied with the inputs"),
+    };
+  }
+  return preset.id === "psl_2_0e"
+    ? { code: "Generic PSL benchmark", edition: null, clause: preset.source }
+    : { code: "AWC NDS-2024 Supplement", edition: "2024", clause: preset.source };
+}
+
+/** Keep a visible ratio on the same side of unity as the actual decision. */
+export function timberColumnRatioDigits(value: number): number {
+  if (value === 1 || roundTo(value, 3) !== 1) return 3;
+  return roundTo(value, 6) === 1 ? 16 : 6;
+}
+
 /** Pure AWC NDS-2024 timber column buckling & combined bending solver. */
 export function evaluateNdsTimberColumn(i: NdsTimberColumnParsed): NdsTimberColumnResult {
   const presetRow = i.preset ? NDS_TIMBER_COLUMN_PRESETS[i.preset] : null;
@@ -505,12 +530,13 @@ export function evaluateNdsTimberColumn(i: NdsTimberColumnParsed): NdsTimberColu
 
   const fcRefPsi = i.Fc_psi ?? presetRow?.Fc_psi;
   const fbRefPsi = i.Fb_psi ?? presetRow?.Fb_psi ?? null;
-  const fb2RefPsi = i.Fb2_psi ?? (i.Fb_psi === undefined ? presetRow?.Fb2_psi : undefined) ?? fbRefPsi;
+  // A strong-axis override must not displace independent weak-axis preset values.
+  const fb2RefPsi = i.Fb2_psi ?? presetRow?.Fb2_psi ?? fbRefPsi;
   const eMinXRefPsi = i.E_min_psi ?? presetRow?.E_min_psi;
   if (fcRefPsi === undefined || eMinXRefPsi === undefined) {
     throw new CalcRangeError();
   }
-  const eMinYRefPsi = i.E_min_y_psi ?? (i.E_min_psi === undefined ? presetRow?.E_min_y_psi : undefined) ?? eMinXRefPsi;
+  const eMinYRefPsi = i.E_min_y_psi ?? presetRow?.E_min_y_psi ?? eMinXRefPsi;
   const fvRefPsi = i.Fv_psi ?? presetRow?.Fv_psi ?? null;
   const fcPerpRefPsi = i.Fc_perp_psi ?? presetRow?.Fc_perp_psi ?? null;
   const southernPine = i.southern_pine ?? presetRow?.southern_pine ?? false;
@@ -522,8 +548,7 @@ export function evaluateNdsTimberColumn(i: NdsTimberColumnParsed): NdsTimberColu
       : memberType === "glulam"
         ? "Custom Glulam"
         : "Custom Structural Composite Lumber (SCL)";
-  const designValueSource =
-    i.design_value_source ?? (presetRow ? presetRow.source : "Custom reference design values supplied by engineer");
+  const designValueSource = materialSource(i).clause;
 
   const cFactor = isSawn ? 0.8 : 0.9;
 
@@ -654,7 +679,8 @@ export function evaluateNdsTimberColumn(i: NdsTimberColumnParsed): NdsTimberColu
   }
 
   // Utilizations and NDS Eq. 3.9-3 interaction
-  const axialUtilization = fcStressPsi / fcPrimePsi;
+  // Use the sheet's P / P_cap. Converting both to stress can turn equality into a failure.
+  const axialUtilization = pKips / axialCapacityKips;
   const axialOk = axialUtilization <= 1.0;
   const bendingXUtilization = hasStrongBending && fb1PrimePsi !== null ? fb1StressPsi / fb1PrimePsi : 0;
   const bendingYUtilization = hasWeakBending && fb2PrimePsi !== null ? fb2StressPsi / fb2PrimePsi : 0;
@@ -696,6 +722,7 @@ export function evaluateNdsTimberColumn(i: NdsTimberColumnParsed): NdsTimberColu
     bearingPerpAdvisory = bearingPerpRatio > 1.0 ? "exceeds_fc_perp" : "ok";
   }
 
+  if (combinedDcr !== null && !Number.isFinite(combinedDcr)) throw new CalcRangeError();
   const failedChecks: string[] = [];
   if (!slendernessOk) failedChecks.push("slenderness_limit");
   if (!rbOk) failedChecks.push("beam_slenderness_rb");
@@ -821,9 +848,7 @@ export function runNdsTimberColumn(i: NdsTimberColumnParsed): CalcOutput<NdsTimb
   const basisCite = r.designBasis === "LRFD" ? CITE_LRFD_N : CITE_ASD_CD;
   const materialCite: CalcCitation = {
     source: "design_criteria",
-    code: r.preset ? "AWC NDS-2024 Supplement" : "Given with the inputs",
-    edition: r.preset ? "2024" : null,
-    clause: r.designValueSource,
+    ...materialSource(i),
     detail: `${r.materialLabel}: Fc = ${r.fcRefPsi} psi, Emin = ${r.eMinXRefPsi} psi`,
     text: `${r.materialLabel} (${r.designValueSource})`,
   };
@@ -845,12 +870,12 @@ export function runNdsTimberColumn(i: NdsTimberColumnParsed): CalcOutput<NdsTimb
     { key: "fce1_psi", label: "Strong-axis critical buckling stress FcE1", value: roundTo(r.fcE1Psi, 1), unit: "psi", cite: [CITE_CP] },
     { key: "fce2_psi", label: "Weak-axis critical buckling stress FcE2", value: roundTo(r.fcE2Psi, 1), unit: "psi", cite: [CITE_CP] },
     { key: "fce_governing_psi", label: "Governing critical buckling stress FcE", value: roundTo(r.fcEGoverningPsi, 1), unit: "psi", cite: [CITE_CP] },
-    { key: "fc_star_psi", label: "Unadjusted-for-CP compression value Fc*", value: roundTo(r.fcStarPsi, 1), unit: "psi", cite: [memberTableCite, basisCite, materialCite] },
-    { key: "cp", label: "Column stability factor CP", value: roundTo(r.factors.CP, 4), unit: "1", cite: [CITE_CP] },
-    { key: "fc_prime_psi", label: "Adjusted compression design value F'c", value: roundTo(r.fcPrimePsi, 1), unit: "psi", cite: [CITE_CP, memberTableCite, basisCite] },
-    { key: "p_cap_kips", label: "Adjusted axial compression capacity P_cap", value: roundTo(r.axialCapacityKips, 2), unit: "kip", cite: [CITE_SECTION, CITE_CP] },
+    { key: "fc_star_psi", label: "Unadjusted-for-CP compression value Fc*", value: r.fcStarPsi, unit: "psi", cite: [memberTableCite, basisCite, materialCite] },
+    { key: "cp", label: "Column stability factor CP", value: r.factors.CP, unit: "1", cite: [CITE_CP] },
+    { key: "fc_prime_psi", label: "Adjusted compression design value F'c", value: r.fcPrimePsi, unit: "psi", cite: [CITE_CP, memberTableCite, basisCite] },
+    { key: "p_cap_kips", label: "Adjusted axial compression capacity P_cap", value: r.axialCapacityKips, unit: "kip", cite: [CITE_SECTION, CITE_CP] },
     { key: "fc_stress_psi", label: "Applied axial compressive stress fc", value: roundTo(r.fcStressPsi, 1), unit: "psi", cite: [CITE_SECTION] },
-    { key: "axial_utilization", label: "Pure axial utilization fc / F'c", value: roundTo(r.axialUtilization, 3), unit: "ratio", cite: [CITE_SECTION, CITE_CP] },
+    { key: "axial_utilization", label: "Pure axial utilization fc / F'c", value: r.axialUtilization, unit: "ratio", cite: [CITE_SECTION, CITE_CP] },
     { key: "cl", label: "Beam stability factor CL", value: roundTo(r.factors.CL, 4), unit: "1", cite: [CITE_CL] },
     { key: "cv", label: "Volume factor CV", value: roundTo(r.factors.CV, 4), unit: "1", cite: [memberTableCite] },
     { key: "fb1_stress_psi", label: "Strong-axis bending stress fb1", value: roundTo(r.fb1StressPsi, 1), unit: "psi", cite: [CITE_COMBINED] },
@@ -873,7 +898,7 @@ export function runNdsTimberColumn(i: NdsTimberColumnParsed): CalcOutput<NdsTimb
     {
       key: "combined_dcr",
       label: "Combined interaction DCR (NDS Eq. 3.9-3)",
-      value: r.combinedDcr !== null ? roundTo(r.combinedDcr, 3) : null,
+      value: r.combinedDcr,
       unit: r.combinedDcr !== null ? "ratio" : null,
       cite: [CITE_COMBINED],
     },
@@ -887,6 +912,8 @@ export function runNdsTimberColumn(i: NdsTimberColumnParsed): CalcOutput<NdsTimb
     { key: "status", label: "Governing column check status", value: r.status, unit: null, cite: [CITE_SLENDERNESS, CITE_CP, CITE_COMBINED] },
   ];
 
+  const axialDigits = timberColumnRatioDigits(r.axialUtilization);
+  const loadDigits = axialDigits === 3 ? 2 : axialDigits;
   const basisSummary =
     r.designBasis === "LRFD"
       ? `LRFD (Appendix N): lambda = ${r.factors.lambda}, KF(Fc) = ${r.factors.kfFc}, phi_c = ${r.factors.phiC}, KF(Fb) = ${r.factors.kfFb}, phi_b = ${r.factors.phiB}, KF(Emin) = ${r.factors.kfEmin}, phi_s = ${r.factors.phiS}`
@@ -910,18 +937,18 @@ export function runNdsTimberColumn(i: NdsTimberColumnParsed): CalcOutput<NdsTimb
     },
     {
       label: "Column stability CP (Eq. 3.7-1)",
-      detail: `E'min,x = ${roundTo(r.eMinXAdjustedPsi, 0)} psi → FcE1 = ${roundTo(r.fcE1Psi, 1)} psi; E'min,y = ${roundTo(r.eMinYAdjustedPsi, 0)} psi → FcE2 = ${roundTo(r.fcE2Psi, 1)} psi; governing FcE = ${roundTo(r.fcEGoverningPsi, 1)} psi (${r.governingAxis}); Fc* = ${roundTo(r.fcStarPsi, 1)} psi, alpha_c = ${roundTo(r.alphaC, 4)} → CP = ${roundTo(r.factors.CP, 4)}; F'c = ${roundTo(r.fcPrimePsi, 1)} psi, P_cap = ${roundTo(r.axialCapacityKips, 2)} kip`,
+      detail: `E'min,x = ${roundTo(r.eMinXAdjustedPsi, 0)} psi → FcE1 = ${roundTo(r.fcE1Psi, 1)} psi; E'min,y = ${roundTo(r.eMinYAdjustedPsi, 0)} psi → FcE2 = ${roundTo(r.fcE2Psi, 1)} psi; governing FcE = ${roundTo(r.fcEGoverningPsi, 1)} psi (${r.governingAxis}); Fc* = ${roundTo(r.fcStarPsi, 1)} psi, alpha_c = ${roundTo(r.alphaC, 4)} → CP = ${roundTo(r.factors.CP, 4)}; F'c = ${roundTo(r.fcPrimePsi, 1)} psi, P_cap = ${roundTo(r.axialCapacityKips, loadDigits)} kip`,
       cite: [CITE_CP],
     },
     {
       label: "Axial & bending stresses",
-      detail: `P = ${roundTo(r.pKips, 2)} kip → fc = ${roundTo(r.fcStressPsi, 1)} psi (fc/F'c = ${roundTo(r.axialUtilization, 3)}); Mx,tot = ${roundTo(r.mxTotalKipFt, 2)} kip·ft → fb1 = ${roundTo(r.fb1StressPsi, 1)} psi${r.fb1PrimePsi !== null ? ` vs F'b1 = ${roundTo(r.fb1PrimePsi, 1)} psi (CL = ${roundTo(r.factors.CL, 4)})` : ""}; My,tot = ${roundTo(r.myTotalKipFt, 2)} kip·ft → fb2 = ${roundTo(r.fb2StressPsi, 1)} psi${r.fb2PrimePsi !== null ? ` vs F'b2 = ${roundTo(r.fb2PrimePsi, 1)} psi` : ""}`,
+      detail: `P = ${roundTo(r.pKips, loadDigits)} kip → fc = ${roundTo(r.fcStressPsi, 1)} psi (fc/F'c = ${roundTo(r.axialUtilization, axialDigits)}); Mx,tot = ${roundTo(r.mxTotalKipFt, 2)} kip·ft → fb1 = ${roundTo(r.fb1StressPsi, 1)} psi${r.fb1PrimePsi !== null ? ` vs F'b1 = ${roundTo(r.fb1PrimePsi, 1)} psi (CL = ${roundTo(r.factors.CL, 4)})` : ""}; My,tot = ${roundTo(r.myTotalKipFt, 2)} kip·ft → fb2 = ${roundTo(r.fb2StressPsi, 1)} psi${r.fb2PrimePsi !== null ? ` vs F'b2 = ${roundTo(r.fb2PrimePsi, 1)} psi` : ""}`,
       cite: [CITE_SECTION, CITE_CL],
     },
     {
       label: "Combined interaction (Eq. 3.9-3)",
       detail: r.combinedDcr !== null
-        ? `1 - fc/FcE1 = ${roundTo(r.magnificationDenom1, 4)}${r.isBiaxial ? `, 1 - fc/FcE2 - (fb1/FbE)^2 = ${roundTo(r.magnificationDenom2, 4)}` : ""}; DCR = ${roundTo(r.combinedDcr, 3)} ${r.combinedOk ? "<= 1.000 (OK)" : "> 1.000 (FAIL)"}`
+        ? `1 - fc/FcE1 = ${roundTo(r.magnificationDenom1, 4)}${r.isBiaxial ? `, 1 - fc/FcE2 - (fb1/FbE)^2 = ${roundTo(r.magnificationDenom2, 4)}` : ""}; DCR = ${roundTo(r.combinedDcr, timberColumnRatioDigits(r.combinedDcr))} ${r.combinedOk ? "<= 1.000 (OK)" : "> 1.000 (FAIL)"}`
         : `Euler buckling limit exceeded (1 - fc/FcE1 = ${roundTo(r.magnificationDenom1, 4)}, 1 - fc/FcE2 - (fb1/FbE)^2 = ${roundTo(r.magnificationDenom2, 4)}): Eq. 3.9-3 magnification unstable (FAIL)`,
       cite: [CITE_COMBINED],
     },
@@ -952,14 +979,14 @@ export function runNdsTimberColumn(i: NdsTimberColumnParsed): CalcOutput<NdsTimb
   if (!r.axialOk) {
     issues.push({
       severity: "error",
-      message: `Axial compression FAIL (AWC NDS-2024 §3.7.1): P = ${roundTo(r.pKips, 2)} kip (fc = ${roundTo(r.fcStressPsi, 1)} psi) exceeds P_cap = ${roundTo(r.axialCapacityKips, 2)} kip (F'c = ${roundTo(r.fcPrimePsi, 1)} psi; fc/F'c = ${roundTo(r.axialUtilization, 3)}).`,
+      message: `Axial compression FAIL (AWC NDS-2024 §3.7.1): P = ${roundTo(r.pKips, loadDigits)} kip (fc = ${roundTo(r.fcStressPsi, 1)} psi) exceeds P_cap = ${roundTo(r.axialCapacityKips, loadDigits)} kip (F'c = ${roundTo(r.fcPrimePsi, 1)} psi; fc/F'c = ${roundTo(r.axialUtilization, axialDigits)}).`,
       cite: [CITE_SECTION, CITE_CP],
     });
   }
   if (r.hasBending && r.combinedDcr !== null && !r.combinedOk) {
     issues.push({
       severity: "error",
-      message: `Combined axial + bending interaction FAIL (AWC NDS-2024 Eq. 3.9-3): DCR = ${roundTo(r.combinedDcr, 3)} exceeds 1.000.`,
+      message: `Combined axial + bending interaction FAIL (AWC NDS-2024 Eq. 3.9-3): DCR = ${roundTo(r.combinedDcr, timberColumnRatioDigits(r.combinedDcr))} exceeds 1.000.`,
       cite: [CITE_COMBINED],
     });
   }

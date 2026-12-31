@@ -1,7 +1,16 @@
+import type { PartInstance } from "../types";
 import { canonicalJson } from "../canonical";
 import { isHungHosting, knownHostingMode, type PartCategory, type PartHostingMode, type PartTypeDefinition } from "../parts";
 import { mountPoint, type PartMount } from "../part-mount";
 import { builtinPartType, isLibraryCopy } from "./builtin";
+
+/** Whether the part, or its type, says it belongs outdoors: `site` true (or "yes"), or `location` "site". */
+export function partBelongsOnSite(part: Pick<PartInstance, "values">, definition: Pick<PartTypeDefinition, "typeValues">): boolean {
+  const flag = (v: unknown) => v === true || (typeof v === "string" && /^(site|true|yes)$/i.test(v));
+  const defaults = definition.typeValues;
+  const location = part.values.location ?? defaults.location;
+  return flag(part.values.site) || flag(defaults.site) || (typeof location === "string" && location.toLowerCase() === "site");
+}
 
 /** What a part mounts on, and which source said so. */
 export interface PartHosting {

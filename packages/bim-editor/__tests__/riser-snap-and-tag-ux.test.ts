@@ -1,7 +1,7 @@
 import { asElementId, asRevision, tagLines, viewOnPaper, type BimElement, type DrawingItem, type ModelState, type RunSegment, type ViewElement, type ViewFrame } from '@permitzip/bim-kernel'
 import { snapDiagramDrag, DIAGRAM_ALIGN_SNAP_MM, type DiagramRect } from '../src/editor/diagrams/diagram-snap'
 import { computeRunTagSlideCommand } from '../src/editor/view-input/ModelDrawingLayer'
-import { leaderAnchorCommand } from '../src/editor/views-sheets/tag-elbow/tag-elbow-commands'
+import { freeEndCommand, leaderAnchorCommand } from '../src/editor/views-sheets/tag-elbow/tag-elbow-commands'
 
 function makeModel(modelId: string): { model: ModelState; elements: Record<string, BimElement> } {
   const elements: Record<string, BimElement> = {}
@@ -97,6 +97,21 @@ describe('Pipe tag drag promotion & leader dot anchor command', () => {
       expect(res!.command.tag?.template).toBe('pipe_size')
       expect(tagLines(model, res!.command.tag!)).toEqual(['1¼" black steel'])
     }
+  })
+
+  test('free end moves and resets independently of the tag head, hand elbow, host station and style', () => {
+    const item: DrawingItem = {
+      id: asElementId('tag-2'), kind: 'drawing_item', ownerId: asElementId('view-1'), shape: 'tag',
+      points: [{ x: 1200, y: 3000 }], version: 1, authoredRev: {},
+      tag: { elementId: 'seg-1', styleId: 'pipe-material', template: 'pipe_size', leader: true, anchorT: 0.4, elbow: { x: 840, y: 3000 } },
+    }
+    const freeEnd = { x: 845.75, y: 135 }
+    const move = freeEndCommand(item, freeEnd)
+    expect(move?.command).toEqual({ type: 'update_drawing_item', itemId: item.id, tag: { ...item.tag, freeEnd } })
+    if (move?.command.type !== 'update_drawing_item') throw new Error('Expected a tag update')
+    const free = { ...item, tag: move.command.tag }
+    expect(freeEndCommand(free, null)?.command).toEqual({ type: 'update_drawing_item', itemId: item.id, tag: item.tag })
+    expect(freeEndCommand(item, null)).toBeNull()
   })
 
   test('leaderAnchorCommand updates anchorT with leader=true and elbow=auto while preserving tag style', () => {

@@ -33,6 +33,7 @@ import { measure, measureIn } from "@permitzip/bim-units";
 import { SERVICE_COORDINATION_WATER } from "./showcase-service-coordination";
 import { SERVICE_NETWORKS_WATER, SERVICE_NETWORKS_DRAINS } from "./showcase-service-networks";
 import { IFC_FITTINGS_DRAIN_SYSTEM_ID } from "./showcase-ifc-fittings";
+import { IFC_IMPORT_CHECKS_RETURN_SYSTEM_ID } from "./showcase-ifc-import-checks";
 import { IFC_PITCHED_REDUCER_SYSTEM_ID } from "./showcase-ifc-pitched-reducer";
 import { CROSS_LEVEL_SYSTEM } from "./showcase-cross-level-branch";
 import { VENT_OPEN_ENDS_DRAIN_SYSTEM, VENT_OPEN_ENDS_SYSTEM, VENT_OPEN_ENDS_TUB_FAMILY } from "./showcase-vent-open-ends";
@@ -41,7 +42,7 @@ import { DOUBLE_FITTINGS_SYSTEM, DOUBLE_FITTINGS_VENT_SYSTEM } from "./showcase-
 /** Standalone water examples belong on their own sheets, outside both the building riser and legend. */
 export const DEMO_WATER_SYSTEMS = [
   ...STUDY_WATER_SYSTEMS, ...SERVICE_COORDINATION_WATER, ...SERVICE_NETWORKS_WATER,
-  ...RUN_PARTS_WATER_SYSTEMS, WALL_HEAD_SYSTEM, HIDE_CATEGORIES_SYSTEM,
+  ...RUN_PARTS_WATER_SYSTEMS, WALL_HEAD_SYSTEM, HIDE_CATEGORIES_SYSTEM, IFC_IMPORT_CHECKS_RETURN_SYSTEM_ID,
 ];
 
 const IN = 25.4;

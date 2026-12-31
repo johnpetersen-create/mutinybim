@@ -138,7 +138,7 @@ import { noteLabel, richTextNoteSchema, type NoteLeader } from "../annotation/ri
 import { detachNoteReferences, leadersOf, noteHasRefs, resolveReference } from "../annotation/anchor-resolution";
 import { NOTE_ABOUT_UNREAD, NOTE_ALIGN_GROUP_UNREAD, NOTE_FIELDS, aboutElementIdsSchema, alignGroupSchema, checkLeaderRouting, executeTextNoteCommand, isTextNoteCommand, normalizeAboutElementIds, normalizeAlignGroup, noteFieldValue, textNoteCommandSchemas } from "../annotation/text-note-commands";
 import { DOCUMENT_FIELDS, documentFieldValue, isDocument, propValue } from "../document-fields";
-import { ANCHORS, angularDimensionProblem, canFollowAnchor, BOX_EDGE_ANCHORS, dimensionPoints, dimensionPointRange, dimSpecNeedsTextPeers, dimSpecSchema, dimTextMovesProblem, tagSpecNeedsMaskLeaderPeers, tagSpecSchema, tagStyleCategoryOf, type AnchorRef, type DimSpec, type TagSpec } from "../annotation/annotations";
+import { ANCHORS, FREE_LEADER_END_FEATURE, angularDimensionProblem, canFollowAnchor, BOX_EDGE_ANCHORS, dimensionPoints, dimensionPointRange, dimSpecNeedsTextPeers, dimSpecSchema, dimTextMovesProblem, tagSpecNeedsMaskLeaderPeers, tagSpecSchema, tagStyleCategoryOf, type AnchorRef, type DimSpec, type TagSpec } from "../annotation/annotations";
 import { DRAFTING_COMPONENT_OPTIONS_FEATURE, componentFormOf, componentOptionProblems } from "../annotation/component-forms";
 import { DRAFTING_CAD_STANDARDS_FEATURE, DRAFTING_CALLOUTS_FEATURE, DRAFTING_LINE_COLOUR_FEATURE, DRAFTING_REGION_COLOUR_FEATURE, DRAFTING_CATEGORIES, battSpecSchema, componentPlacementSchema, detailComponent, detailPointRange, lineStyleSchema, regionFillNeedsCadStandards, regionFillSchema } from "../annotation/detailing";
 import { carryOrganization, organizationOf, viewOrganizationProblem } from "../organization/model";
@@ -2002,6 +2002,8 @@ function checkProps(viewType: ViewElement["viewType"], props: ViewProps, viewId:
   }
   if (viewType !== "section" && viewType !== "elevation" && props.section) fail("Only section and elevation views have a cut line.", [viewId]);
   const isPlan = viewType === "floor_plan" || viewType === "ceiling_plan";
+  const offsets = props.diagram?.hints?.textOffsets;
+  if (offsets && !peerReads(FREE_LEADER_END_FEATURE) && Object.values(offsets).some(o => o.freeEnd)) refuseFreeEnd(viewId);
   if (props.diagram?.hints?.faultCurrent !== undefined && !peerReads(DIAGRAM_FAULT_CURRENT_FEATURE)) fail("Show fault current can't be saved yet: the model server this model is open on is an older version. Try again once the server is updated.", [viewId]);
   if (props.diagram?.hints?.showLinkLoads !== undefined && !peerReads(DIAGRAM_LINK_LOADS_FEATURE)) fail("Show link loads can't be saved yet: the model server this model is open on is an older version. Try again once the server is updated.", [viewId]);
   if (
@@ -2527,8 +2529,13 @@ function refuseUngatedCallouts(id: string, drafting: string | readonly string[] 
   }
 }
 
+function refuseFreeEnd(id: string): never {
+  fail("This session cannot save a free leader end yet. Reattach the end or update the server and connected editors.", [id]);
+}
+
 /** A tag's background, own leader choice or name-and-number words are stored only by peers that read them. */
 function checkTagStored(itemId: string, tag: TagSpec | undefined): void {
+  if (tag?.freeEnd && !peerReads(FREE_LEADER_END_FEATURE)) refuseFreeEnd(itemId);
   if (tag && tagSpecNeedsMaskLeaderPeers(tag) && !peerReads(TAGS_MASK_LEADER_FEATURE)) {
     fail("This tag's background, leader or room words can't be saved yet: the model server this model is open on is an older version. Try again once it is updated.", [itemId]);
   }

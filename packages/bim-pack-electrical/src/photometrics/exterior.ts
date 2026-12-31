@@ -3,11 +3,13 @@ import {
   areaRingsProblem,
   elementsOfKind,
   outlineAreaMm2,
+  localBounds,
+  partHosting,
+  placedGeometry,
   querySurfaceElevation,
   type BimElement,
   type ElementId,
   type ModelState,
-  type PartInstance,
   type Slab,
   type Vec2,
   type Zone,
@@ -283,35 +285,48 @@ function uplightOf(lums: readonly PlacedLuminaire[]): ExteriorUplight {
   return { status, marks, uncheckedMarks, ...(inconclusiveMarks.length ? { inconclusiveMarks } : {}) };
 }
 
-/** Determine whether a placed luminaire is an exterior site fixture (pole, bollard, wall pack, or placed outside building slabs). */
-function isExteriorLuminaire(
-  model: ModelState,
-  lum: PlacedLuminaire,
-  buildingOutlines: readonly (readonly Vec2[])[],
-): { readonly exterior: boolean; readonly mountingKind: "pole" | "wall_pack" | "bollard"; readonly familyName: string; readonly typeName: string } {
-  const part = model.elements[lum.id] as PartInstance | undefined;
-  const pt = part ? model.elements[part.typeId] : undefined;
-  const familyName = pt?.kind === "part_type" ? pt.definition.familyName : "Exterior Luminaire";
-  const typeName = pt?.kind === "part_type" ? pt.definition.typeName : lum.mark;
-  const text = `${familyName} ${typeName} ${lum.photo.profileId ?? ""}`.toLowerCase();
+/** The host determines how a fixture mounts. Only the site designation,
+ * product evidence or location can establish that it belongs outside. */
+function exteriorEntry(model: ModelState, lum: PlacedLuminaire, buildingOutlines: readonly (readonly Vec2[])[]) {
+  const part = model.elements[lum.id];
+  if (part?.kind !== "part" || part.planned) return null;
+  const type = model.elements[part.typeId];
+  if (type?.kind !== "part_type") return null;
+  const { familyName, typeName } = type.definition;
+  const text = `${familyName} ${typeName} ${lum.photo.profileId}`.toLowerCase();
+  const pole = /\b(pole|area\s*light|site_area_pole|site\s*light|parking|shoebox)\b/.test(text);
+  const bollard = /\bbollard\b/.test(text);
+  const named = /\b(exterior|wall\s*pack|sconce|flood|site)\b/.test(text) && !/\bexit\b/.test(text);
+  const onFace = part.host?.kind === "wall_face" || part.host?.kind === "linked_wall_face";
+  // A product label cannot put a wall fixture outside when its modeled
+  // face points indoors. Keep explicit site designations authoritative.
+  if (!lum.site && ((onFace && buildingOutlines.length > 0) || (!pole && !bollard && !named))) {
+    // Local +Y faces out of the host. Probe 1 mm into that side so a
+    // fixture exactly on a slab edge is independent of polygon winding.
+    const point = onFace ? { x: lum.xMm - lum.sinRot, y: lum.yMm + lum.cosRot } : part.position;
+    if (!buildingOutlines.length || buildingOutlines.some(poly => pointInPoly(point, poly))) return null;
+  }
 
-  if (/\b(pole|area\s*light|site_area_pole|site\s*light|parking|shoebox)\b/.test(text)) {
-    return { exterior: true, mountingKind: "pole", familyName, typeName };
+  const mountingKind: ExteriorLuminaireScheduleRow["mountingKind"] =
+    lum.mountKind === "wall" ? "wall_pack"
+      : bollard ? "bollard"
+      : lum.mountKind === "pole" || pole || (!named && lum.zMm - lum.levelElevationMm > 4200) ? "pole"
+      : "wall_pack";
+  // A floor body modeled up from its base moves with its pedestal at
+  // every elevation. A marker centered on the light or a pole modeled
+  // down from its head already places the source at the insertion.
+  if (mountingKind !== "wall_pack" && partHosting(part.typeId, type.definition, part.mount)?.mode === "floor") {
+    const solids = placedGeometry(type, part);
+    const { min, max } = localBounds(solids);
+    // Anchor rods can extend below the mounting plane. Look for a
+    // base resting on that plane even when the whole assembly spans it.
+    const hasBase = min[2] === 0 || (min[2] < 0 && solids.some(solid => {
+      const bounds = localBounds([solid]);
+      return bounds.min[2] === 0 && bounds.max[2] > 0;
+    }));
+    if (hasBase && max[2] > 0) lum = { ...lum, zMm: lum.zMm + max[2] };
   }
-  if (/\b(bollard)\b/.test(text)) {
-    return { exterior: true, mountingKind: "bollard", familyName, typeName };
-  }
-  if (/\b(exterior|wall\s*pack|sconce|flood|site)\b/.test(text) && !/\b(exit)\b/.test(text)) {
-    return { exterior: true, mountingKind: "wall_pack", familyName, typeName };
-  }
-  // Fallback: placed outside all ground building footprints
-  if (buildingOutlines.length > 0) {
-    const insideBuilding = buildingOutlines.some((poly) => pointInPoly({ x: lum.xMm, y: lum.yMm }, poly));
-    if (!insideBuilding) {
-      return { exterior: true, mountingKind: lum.zMm > 4200 ? "pole" : "wall_pack", familyName, typeName };
-    }
-  }
-  return { exterior: false, mountingKind: "wall_pack", familyName, typeName };
+  return { lum, mountingKind, familyName, typeName };
 }
 
 function findGradingSurfaceId(model: ModelState): ElementId | null {
@@ -331,29 +346,6 @@ function sampleGradeZMm(model: ModelState, surfaceId: ElementId | null, xMm: num
 }
 
 const EXTERIOR_MEMO = new WeakMap<ModelState["elements"], Map<string, ExteriorSitePhotometricsResult>>();
-
-/** Compute the top Z height (mm) of a floor-hosted part type's geometry (e.g. 18 ft pole luminaire head or 3.5 ft bollard head). */
-function partTypeTopZMm(model: ModelState, partId: string): number {
-  const part = model.elements[partId] as PartInstance | undefined;
-  if (!part || part.kind !== "part") return 0;
-  const pt = model.elements[part.typeId];
-  if (!pt || pt.kind !== "part_type") return 0;
-  let maxZ = 0;
-  for (const g of pt.definition.geometry) {
-    if (g.kind === "box") {
-      const top = (typeof g.center[2] === "number" ? g.center[2] : 0) + (typeof g.size[2] === "number" ? g.size[2] * 0.5 : 0);
-      if (top > maxZ) maxZ = top;
-    } else if (g.kind === "cylinder") {
-      const cz = typeof g.center[2] === "number" ? g.center[2] : 0;
-      const half = g.axis === "z" ? (typeof g.height === "number" ? g.height * 0.5 : 0) : (typeof g.radius === "number" ? g.radius : 0);
-      if (cz + half > maxZ) maxZ = cz + half;
-    } else if (g.kind === "extrusion") {
-      const top = (typeof g.z === "number" ? g.z : 0) + (typeof g.height === "number" ? g.height : 0);
-      if (top > maxZ) maxZ = top;
-    }
-  }
-  return maxZ;
-}
 
 export function evaluateExteriorSitePhotometrics(
   model: ModelState,
@@ -388,21 +380,10 @@ export function evaluateExteriorSitePhotometrics(
     }
   }
 
-  const allLuminaires = collectPlacedLuminaires(model);
-  const exteriorEntries: { readonly lum: PlacedLuminaire; readonly mountingKind: "pole" | "wall_pack" | "bollard"; readonly familyName: string; readonly typeName: string }[] = [];
-  for (const lum of allLuminaires) {
-    const info = isExteriorLuminaire(model, lum, buildingOutlines);
-    if (info.exterior) {
-      // Floor-hosted site poles & bollards sit at offsetMm=0 with their 3D pole/head height in geometry;
-      // use the actual luminaire head elevation so 3D poles stay grounded AND photometric calculations stay accurate!
-      const geomTopMm = partTypeTopZMm(model, lum.id);
-      const effectiveZMm =
-        (info.mountingKind === "pole" || info.mountingKind === "bollard") && lum.zMm - lum.levelElevationMm < 500 && geomTopMm > 300
-          ? lum.levelElevationMm + geomTopMm
-          : lum.zMm;
-      const effectiveLum = effectiveZMm !== lum.zMm ? { ...lum, zMm: effectiveZMm } : lum;
-      exteriorEntries.push({ lum: effectiveLum, mountingKind: info.mountingKind, familyName: info.familyName, typeName: info.typeName });
-    }
+  const exteriorEntries = [];
+  for (const lum of collectPlacedLuminaires(model)) {
+    const entry = exteriorEntry(model, lum, buildingOutlines);
+    if (entry) exteriorEntries.push(entry);
   }
   const exteriorLums = exteriorEntries.map((e) => e.lum).filter(emitsNormalLight);
 
@@ -431,7 +412,7 @@ export function evaluateExteriorSitePhotometrics(
     const lumens = Math.round(entry.lum.photo.normalLumens);
     const watts = roundNum(entry.lum.photo.watts, 1);
     const profileId = entry.lum.photo.profileId ?? "custom_ies";
-    const key = `${entry.familyName}|${entry.typeName}|${profileId}|${mhFt}`;
+    const key = `${entry.familyName}|${entry.typeName}|${profileId}|${entry.mountingKind}|${mhFt}`;
     totalExteriorWatts += watts;
     const prev = schedMap.get(key);
     if (prev) {

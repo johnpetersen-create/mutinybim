@@ -3110,6 +3110,21 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
     }
   }, [viewer])
 
+  // Whether the 3D/plan viewer still has unrendered scene geometry, deferred draws, outlines, or shader compilation pending.
+  const [viewerDrawing, setViewerDrawing] = useState(false)
+  useEffect(() => {
+    if (!viewer || typeof viewer.isDrawing !== 'function' || typeof viewer.onDrawingChange !== 'function') {
+      setViewerDrawing(false)
+      return undefined
+    }
+    setViewerDrawing(Boolean(viewer.isDrawing()))
+    const off = viewer.onDrawingChange((drawing) => setViewerDrawing(Boolean(drawing)))
+    return () => {
+      off()
+      setViewerDrawing(false)
+    }
+  }, [viewer])
+
   const pendingChunks = usePendingClientOnly()
   const fontsReady = useFontsReady()
   const [sheetPreviewBusy, setSheetPreviewBusy] = useState(false)
@@ -5011,7 +5026,7 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
     loadingPanel: pendingChunks.panel > 0,
     drawing:
       (showDrawing && open.kind !== 'sheet' && sheetPreviewBusy) ||
-      (canvasVisible && (!cameraStill || cameraPlacingBusy || loadingReferenceIds.size > 0)),
+      (canvasVisible && (!cameraStill || cameraPlacingBusy || viewerDrawing || loadingReferenceIds.size > 0)),
     fontsLoading: !fontsReady || (showDrawing && sheetNoteFontsLoading),
   })
 

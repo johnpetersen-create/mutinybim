@@ -88,6 +88,13 @@ import {
   type CondensationRiskBlockSpec,
   type CondensationRiskSpec,
 } from "./kit-condensation-risk";
+import {
+  plateHeatExchanger,
+  plateHeatExchangerBlock,
+  type PlateHeatExchangerBlock,
+  type PlateHeatExchangerBlockSpec,
+  type PlateHeatExchangerSpec,
+} from "./kit-plate-heat-exchanger";
 import { runFlowReadIssue, ScriptReadError, sliceHoldsAll } from "./slice";
 import { dwellingVentilation, type DwellingVentilationSpec } from "./kit-dwelling-ventilation";
 import { ductAcoustics, roomCrosstalk, type DuctAcousticsResult, type DuctAcousticsSpec, type RoomCrosstalkResult, type RoomCrosstalkSpec } from "./kit-duct-acoustics";
@@ -2779,6 +2786,24 @@ export const mechanical = {
    */
   condensationRiskBlock(spec: CondensationRiskBlockSpec): CondensationRiskBlock {
     return condensationRiskBlock(spec);
+  },
+
+  /**
+   * AHRI Standard 400 / ASHRAE HVAC Systems & Equipment Ch. 44 / ASHRAE 90.1
+   * §6.5.1.2 counterflow plate-and-frame liquid-to-liquid heat exchanger
+   * thermal and hydraulic sizing. Edits nothing. Put
+   * `mech.plate_heat_exchanger` in `reads.calc`.
+   */
+  plateHeatExchanger(ctx: ScriptContext, spec: PlateHeatExchangerSpec): RunResult {
+    return plateHeatExchanger(ctx, spec);
+  },
+
+  /**
+   * Live AHRI 400 plate-and-frame heat exchanger sizing calculation sheet block
+   * (`mech.plate_heat_exchanger`) ready to hand to `documents.placeCalcBlock`.
+   */
+  plateHeatExchangerBlock(spec: PlateHeatExchangerBlockSpec): PlateHeatExchangerBlock {
+    return plateHeatExchangerBlock(spec);
   },
 
   /**

@@ -42,6 +42,7 @@ import {
   type PlayLeftOut,
   type Revision,
   timedWork,
+  withCommissioningResults,
   withInstallRecord,
   withoutInternalNotesOnWire,
   writeModelSettings,
@@ -1799,13 +1800,15 @@ export class SyncHub {
     const flyTheme = !peerHas(peer, PROTOCOL_FEATURES.viewsFlythroughTheme);
     const flyReveal = !peerHas(peer, PROTOCOL_FEATURES.viewsFlythroughReveal);
     const status = !peerHas(peer, PROTOCOL_FEATURES.constructionInstallStatus);
-    if (!behind && !wear && !flyTheme && !flyReveal && !status) return null;
+    const cxResults = !peerHas(peer, PROTOCOL_FEATURES.commissioningResults);
+    if (!behind && !wear && !flyTheme && !flyReveal && !status && !cxResults) return null;
     return (el) => {
       const own = behind ? lowerWalkBehindForOlderPeer(el) : el;
       const view = wear ? lowerWalkWearForOlderPeer(own) : own;
       const themed = flyTheme ? lowerFlythroughThemeForOlderPeer(view) : view;
       const revealed = flyReveal ? lowerFlythroughRevealForOlderPeer(themed) : themed;
-      return status ? withInstallRecord(revealed, null) : revealed;
+      const inst = status ? withInstallRecord(revealed, null) : revealed;
+      return cxResults ? withCommissioningResults(inst, null) : inst;
     };
   }
 

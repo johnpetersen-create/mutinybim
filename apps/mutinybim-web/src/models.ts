@@ -1046,6 +1046,7 @@ export class ModelStore {
       if (!opened) continue;
       opened.saver.stop("stopping");
       await opened.host.drain().catch((err: unknown) => console.error("[mutinybim-web] a model's last edits could not be saved before stopping", { modelId, err }));
+      await opened.merges?.settleUpdates();
       await opened.saver.idle();
       await opened.saving;
     }

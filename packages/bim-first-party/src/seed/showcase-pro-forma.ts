@@ -6,7 +6,8 @@ import { schematicProForma, type ProFormaInput, type ProFormaReport } from "@per
  * G-908: a schematic development pro forma worked from a massing in the model.
  * Two buildings in two construction stages, clear of the campus in their own
  * hidden group: a residential wrap round a two-deck garage (stage 1) and a
- * residential liner beside a one-deck garage (stage 2). The sheet's figures are
+ * residential liner beside a one-deck garage (stage 2). A third building was
+ * there before the job, so its floor earns rent and adds no hard cost. The sheet's figures are
  * `schematicProForma` (the script kit's `cost.proForma`) over those floors, with
  * PLACEHOLDER assumptions that live here, never in the model: the floors carry
  * only their use, building and stall count.
@@ -14,6 +15,8 @@ import { schematicProForma, type ProFormaInput, type ProFormaReport } from "@per
 const FT = 304.8;
 export const PRO_FORMA_GROUP = "group-g908-pro-forma";
 export const PRO_FORMA_STAGES = ["stage-g908-phase-1", "stage-g908-phase-2"] as const;
+/** The pro forma's column for the building already there, which no construction stage builds. */
+export const PRO_FORMA_EXISTING = "unstaged";
 const VIEW = "view-g908-pro-forma-massing";
 const SHEET = "sheet-g908-pro-forma";
 
@@ -29,7 +32,8 @@ interface Floor {
   readonly use: "residential" | "parking_garage";
   readonly building: string;
   readonly stalls?: number;
-  readonly stage: (typeof PRO_FORMA_STAGES)[number];
+  /** Absent: there before the job, in the Existing phase. */
+  readonly stage?: (typeof PRO_FORMA_STAGES)[number];
 }
 
 const CORE = rect(30, 30, 150, 90);
@@ -43,12 +47,14 @@ const FLOORS: readonly Floor[] = [
   { id: "g908-liner-garage-L1", level: "L1", outline: rect(200, 0, 290, 60), use: "parking_garage", building: "Building 2 (liner)", stage: PRO_FORMA_STAGES[1] },
   { id: "g908-liner-res-L1", level: "L1", outline: rect(200, 60, 290, 90), use: "residential", building: "Building 2 (liner)", stage: PRO_FORMA_STAGES[1] },
   { id: "g908-liner-res-L2", level: "L2", outline: rect(200, 60, 290, 90), use: "residential", building: "Building 2 (liner)", stage: PRO_FORMA_STAGES[1] },
+  // Building 3: a 90 x 25 ft row of apartments that stays.
+  { id: "g908-existing-res-L1", level: "L1", outline: rect(200, 100, 290, 125), use: "residential", building: "Building 3 (existing)" },
 ];
 
 /** The massing: floors with a use, a building and (where modelled) a stall count. No money. */
 export function showcaseProFormaMassing(): readonly Command[] {
   return [
-    { type: "create_group", groupId: PRO_FORMA_GROUP, name: "G-908 Pro forma massing", description: "A schematic two-building massing the G-908 pro forma reads, shown only on G-908.", defaultVisibility: "hide" },
+    { type: "create_group", groupId: PRO_FORMA_GROUP, name: "G-908 Pro forma massing", description: "A schematic massing, two new buildings and one existing, the G-908 pro forma reads, shown only on G-908.", defaultVisibility: "hide" },
     { type: "add_construction_stage", stageId: PRO_FORMA_STAGES[0], name: "PF-1 Wrap and garage" },
     { type: "add_construction_stage", stageId: PRO_FORMA_STAGES[1], name: "PF-2 Liner and garage" },
     ...FLOORS.map((f): Command => ({
@@ -59,6 +65,7 @@ export function showcaseProFormaMassing(): readonly Command[] {
     })),
     { type: "assign_elements_to_group", groupId: PRO_FORMA_GROUP, ids: FLOORS.map((f) => f.id) },
     ...PRO_FORMA_STAGES.map((stageId): Command => ({ type: "set_construction_stage", elementIds: FLOORS.filter((f) => f.stage === stageId).map((f) => f.id), stageId })),
+    { type: "set_element_phases", ids: FLOORS.filter((f) => !f.stage).map((f) => f.id), phaseCreated: "phase-existing" },
     {
       type: "create_view", viewId: VIEW, name: "Pro forma massing, Level 1", viewType: "floor_plan",
       crop: { min: placed(-10, -10), max: placed(300, 130) },
@@ -86,7 +93,7 @@ export const SHOWCASE_PRO_FORMA_ASSUMPTIONS: ProFormaInput = {
       hardCost: { amount: usd(185), per: "ft2" },
       rent: { amount: usd(2_600), per: "unit", period: "month" },
       // No units drawn yet: the counts come from here.
-      units: { [PRO_FORMA_STAGES[0]]: 32, [PRO_FORMA_STAGES[1]]: 6 },
+      units: { [PRO_FORMA_STAGES[0]]: 32, [PRO_FORMA_STAGES[1]]: 6, [PRO_FORMA_EXISTING]: 2 },
     },
     parking_garage: {
       label: "Structured parking",

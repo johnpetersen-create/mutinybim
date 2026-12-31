@@ -102,6 +102,7 @@ export const diagramHintsSchema = z
           dy: z.number().finite().min(-5000).max(5000),
           leader: z.boolean().optional(),
           elbow: z.object({ x: z.number().finite().min(-50000).max(50000), y: z.number().finite().min(-50000).max(50000) }).strict().optional(),
+          freeEnd: z.object({ x: z.number().finite().min(-50000).max(50000), y: z.number().finite().min(-50000).max(50000) }).strict().optional(),
           anchor: z.object({ x: z.number().finite().min(-50000).max(50000), y: z.number().finite().min(-50000).max(50000) }).strict().optional(),
         })
         .strict(),

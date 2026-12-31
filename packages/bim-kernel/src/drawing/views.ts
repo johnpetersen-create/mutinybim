@@ -6392,11 +6392,16 @@ function planLineObstacles(
       else for (const piece of clipSegmentToPolygon(...segment, p.clipPoly)) onPage(...piece);
     };
     // A pinned leader takes precedence over a movable code. Read only its
-    // stored fraction here: automatic leaders depend on the completed layout.
+    // stored tip or fraction here: automatic leaders depend on the completed layout.
     const prints = placedTagFilter(model, view, p);
     for (const item of documentIndex(model).itemsByOwner.get(view.id) ?? []) {
       const spec = item.tag;
-      if (spec?.anchorT === undefined || item.deleted || !prints(item) || !tagHasLeader(model, spec)) continue;
+      if (!spec || item.deleted || !prints(item) || !tagHasLeader(model, spec)) continue;
+      if (spec.freeEnd) {
+        lines.add(around(p.page.to(spec.freeEnd), frame.scale, frame.scale));
+        continue;
+      }
+      if (spec.anchorT === undefined) continue;
       const seg = model.elements[spec.elementId];
       if (seg?.kind !== "run_segment" || seg.flex) continue;
       const offset = layout.offsets.get(seg.id);
