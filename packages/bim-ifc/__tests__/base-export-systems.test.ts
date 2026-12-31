@@ -16,7 +16,7 @@ import { join, material, port, segment, start } from "./revit-mep-fixtures";
 
 installFirstPartyAddOns();
 
-interface Stated { readonly name: string; readonly objectType?: string; readonly type?: string }
+interface Stated { readonly name: string; readonly objectType?: string; /** Null: an IfcSystem, which has none. Empty: none given. */ readonly type?: string | null }
 
 /** Two joined pipes in a system called `stated`, or in none, and a cold water pipe apart from them: in system objects, or only in Revit's words. */
 function fileWith(stated: Stated | null, words: boolean, valve = false): string {
@@ -29,12 +29,16 @@ function fileWith(stated: Stated | null, words: boolean, valve = false): string 
     const size = t.add("IFCPROPERTYSINGLEVALUE", "'NominalDiameter',$,IFCPOSITIVELENGTHMEASURE(38.1),$");
     t.add("IFCRELDEFINESBYPROPERTIES", `${t.guid()},$,$,$,(#${port(t, id, "Out", [1050, 8000, 3000], [1, 0, 0])}),#${t.add("IFCPROPERTYSET", `${t.guid()},$,'Pset_DistributionPortTypePipe',$,(#${size})`)}`);
   }
+  const system = (name: string, objectType: string | undefined, type: string | null): number => {
+    const said = `${t.guid()},$,'${name}',$,${objectType ? `'${objectType}'` : "$"}`;
+    return type === null ? t.add("IFCSYSTEM", said) : t.add("IFCDISTRIBUTIONSYSTEM", `${said},$,${type ? `.${type}.` : "$"}`);
+  };
   const cw: Stated = { name: "Domestic Cold Water" };
   for (const [ids, said, id] of [[[a.id, b.id], stated, "S 1"], [[cold.id], cw, "S 2"]] as const) {
     if (!said) continue;
     const { name, objectType, type = "NOTDEFINED" } = said;
     if (words) t.pset("Mechanical", [...ids], { "System Name": id, "System Classification": objectType ?? name });
-    else t.add("IFCRELASSIGNSTOGROUP", `${t.guid()},$,$,$,(${ids.map((one) => `#${one}`).join(",")}),$,#${t.add("IFCDISTRIBUTIONSYSTEM", `${t.guid()},$,'${name}',$,${objectType ? `'${objectType}'` : "$"},$,.${type}.`)}`);
+    else t.add("IFCRELASSIGNSTOGROUP", `${t.guid()},$,$,$,(${ids.map((one) => `#${one}`).join(",")}),$,#${system(name, objectType, type)}`);
   }
   material(t, "PVC", [a.id, b.id, cold.id]);
   return t.text();
@@ -118,8 +122,13 @@ describe("a model that holds an import made before", () => {
     }
   });
 
-  it("whose pipes came in as vents for \"Ventilation\" in Revit's words, and stay linked now, needs keepOriginal and its record", () => {
-    const text = fileWith(VENTILATION, true);
+  it.each<[string, Stated, boolean]>([
+    ["only in Revit's words", VENTILATION, true],
+    ["an IfcSystem", { ...VENTILATION, type: null }, false],
+    ["with an empty IFC type", { ...VENTILATION, type: "" }, false],
+    ["with IFC type VENTILATION", { ...VENTILATION, type: "VENTILATION" }, false],
+  ])("whose pipes came in as vents for \"Ventilation\", %s, and stay linked now, needs keepOriginal and its record", (_, stated, words) => {
+    const text = fileWith(stated, words);
     expect(pipesOf(importInto(hostModel(), text).model)).toBe(1);
     const back = (record: boolean, keepOriginal: boolean) => writtenBack(olderImport(text, "vent", record), text, keepOriginal).same;
     expect([back(true, false), back(true, true), back(false, false), back(false, true)]).toEqual([false, true, false, false]);

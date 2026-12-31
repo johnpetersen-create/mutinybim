@@ -1714,25 +1714,31 @@ type ServiceRow = ReturnType<typeof activeServiceRegistry>["rows"][number];
 /** The longest label of one word that other words can hold by chance. */
 const SHORT_LABEL = 4;
 
+/** Whether a word is one of a text's own, or its plural is. A capital can start one inside a longer word. */
+function hasWord(text: string, word: string): boolean {
+  const words = text.replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2").replace(/(\p{Lu})(\p{Lu}\p{Ll}{2})/gu, "$1 $2").toLowerCase().split(/[^\p{L}\p{M}]+/u);
+  return words.includes(word) || words.includes(`${word}s`);
+}
+
 /**
- * Whether a text says a service's label: every word of it, anywhere in the letters. A comma in the label is no part
- * of a word, and a parenthesis is: "(site)" has to be written so. A label that is one short word has to be a word of
- * the text or its plural, and so does the catch-all's; a capital can start one inside a longer word. The examples are
- * in `import-system-names.test.ts` in bim-ifc.
+ * Whether a text says a service's label: every word of it, anywhere in the letters. Two kinds of label have to be words
+ * of their own: a pipe service's that is one short word, or the catch-all's; and one with a comma, unless the text
+ * writes the comma too. The examples are in `import-system-names.test.ts` in bim-ifc.
  */
 function saysLabel(text: string, row: ServiceRow): boolean {
-  const label = row.label.toLowerCase().split(/\s+/).map((word) => word.replace(/[,.;:]+$/, "")), [one = ""] = label;
-  if (label.length > 1 || (one.length > SHORT_LABEL && row.id !== UNKNOWN_SYSTEM_KIND)) return label.every((word) => text.toLowerCase().includes(word));
-  const words = text.replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2").replace(/(\p{Lu})(\p{Lu}\p{Ll}{2})/gu, "$1 $2").toLowerCase().split(/[^\p{L}\p{M}]+/u);
-  return words.includes(one) || words.includes(`${one}s`);
+  const label = row.label.toLowerCase(), words = label.split(/\s+/);
+  if (row.connector === "pipe" && words.length === 1 && (label.length <= SHORT_LABEL || row.id === UNKNOWN_SYSTEM_KIND)) return hasWord(text, label);
+  if (words.every((word) => text.toLowerCase().includes(word))) return true;
+  return label.includes(",") && label.split(/[\s,]+/).every((word) => hasWord(text, word));
 }
 
 /**
  * The registered system kind a file group reads as: the one the file names, when this model has it; else the one
  * whose IFC home and words match it best (two kinds can share one IFC home). Of two that match alike it is the first,
- * unless the other's label says the first's and more. A service's own IFC object type says more than a name.
- * USERDEFINED says only that no IFC type fits, so it matches none, and a group that says nothing else known is of the
- * catch-all kind (`UNKNOWN_SYSTEM_KIND`). `connector`: only among the kinds that connector carries.
+ * unless the other's label says the first's and more; a routing profile's never does, since it describes a path. A
+ * service's own IFC object type says more than a name. USERDEFINED says only that no IFC type fits, so it counts for a
+ * service that something else matches and matches none by itself: such a group is of the catch-all kind
+ * (`UNKNOWN_SYSTEM_KIND`). `connector`: only among the kinds that connector carries.
  */
 function systemRowOf(group: ImportGroup, connector: string | null): ServiceRow | null {
   const text = `${group.name ?? ""} ${group.objectType ?? ""}`;
@@ -1745,10 +1751,10 @@ function systemRowOf(group: ImportGroup, connector: string | null): ServiceRow |
   for (const row of rows) {
     const said = saysLabel(text, row);
     let score = said ? 3 : 0;
-    if (group.predefinedType && !userDefined && row.ifc.predefinedType === group.predefinedType) score += 2;
     if (group.objectType && row.ifc.objectType && row.ifc.objectType.toLowerCase() === group.objectType.toLowerCase()) score += 4;
+    if (group.predefinedType && row.ifc.predefinedType === group.predefinedType && (!userDefined || score > 0)) score += 2;
     if (score === 0) continue;
-    const saysMore = best !== null && score === best.score && said && best.said && saysLabel(row.label, best.row) && !saysLabel(best.row.label, row);
+    const saysMore = best !== null && score === best.score && said && best.said && !row.routeProfile && saysLabel(row.label, best.row) && !saysLabel(best.row.label, row);
     if (!best || score > best.score || saysMore) best = { row, score, said };
   }
   return best?.row ?? (userDefined ? kind(UNKNOWN_SYSTEM_KIND) : undefined) ?? null;

@@ -4,12 +4,12 @@
  * What a file's name for a system comes in as, against main's rule before this one (`before`, a copy). It looked for
  * the words of a service's label anywhere in the letters and took the first that matched best. That still holds, but:
  *
- * a. "Vent", a label of one short word, and the catch-all's "Other" have to be a word of the name or its plural.
- *    "Ventilation" and "Event hall" held a "vent", and "Another" an "other".
- * b. The comma in "Fire protection, wet" is no part of a word.
+ * a. "Vent", a pipe service's label of one short word, and the catch-all's "Other" have to be a word of the name or its
+ *    plural. "Ventilation" and "Event hall" held a "vent", and "Another" an "other".
+ * b. "Fire protection, wet" also matches a name without the comma that has all three words as its own.
  * c. Of two that match alike, one whose label says the other's and more wins: a hot water return over hot water.
- * d. USERDEFINED says nothing, and a service's own IFC object type beats a name. A system of the author's own kind came
- *    in as hydronic supply, the first service whose IFC type is also USERDEFINED.
+ * d. USERDEFINED alone matches nothing, and a service's own IFC object type beats a name. A system of the author's own
+ *    kind came in as hydronic supply, the first service whose IFC type is also USERDEFINED.
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { elementsOfKind, landImport, type RunSegment } from "@permitzip/bim-kernel";
@@ -20,14 +20,20 @@ import { join, linkedReasons, material, plan, port, segment, start } from "./rev
 
 installFirstPartyAddOns();
 
-type Domain = "pipe" | "duct";
+type Domain = "pipe" | "duct" | "electrical";
 interface Stated { readonly name: string; readonly objectType?: string; /** Null: an IfcSystem, which has none. */ readonly type?: string | null; /** Only in the piece's own Revit words, with no system object. */ readonly words?: boolean }
 
-/** The kind each stated system comes in as, a run of its own for each; "linked" for one whose run stays on the linked model. */
+/** The kind each stated system comes in as, a run of its own for each; "linked" for one whose run stays on the linked model. Electrical: what an outlet's cable port carries. */
 function kindsOf(domain: Domain, stated: readonly Stated[]): readonly string[] {
   const t = start();
+  const outlet = (y: number) => {
+    const id = t.product("Level 1", "IFCOUTLET", `Outlet ${y}`, [0, 0, 0], t.body([t.extrude(t.rect(100, 100), 50, t.axis3([0, y, 1000]))]), "$");
+    const at = t.place(t.storeyPlacements.get("Level 1") ?? null, t.axis3([0, y, 1050]));
+    t.add("IFCRELCONNECTSPORTTOELEMENT", `${t.guid()},$,$,$,#${t.add("IFCDISTRIBUTIONPORT", `${t.guid()},$,'In',$,$,#${at},$,.SINK.,.CABLE.,$`)},#${id}`);
+    return { id };
+  };
   const runs = stated.map(({ name, objectType, type = "NOTDEFINED", words }, i) => {
-    const piece = segment(t, domain === "pipe" ? "IFCPIPESEGMENT" : "IFCDUCTSEGMENT", `Run ${i}`, [0, i * 1000, 3000], [3000, i * 1000, 3000], domain === "pipe" ? { r: 24.13 } : { w: 400, h: 300 });
+    const piece = domain === "electrical" ? outlet(i * 1000) : segment(t, domain === "pipe" ? "IFCPIPESEGMENT" : "IFCDUCTSEGMENT", `Run ${i}`, [0, i * 1000, 3000], [3000, i * 1000, 3000], domain === "pipe" ? { r: 24.13 } : { w: 400, h: 300 });
     if (words) t.pset("Mechanical", [piece.id], { "System Name": `S ${i}`, "System Classification": name });
     else {
       const said = `${t.guid()},$,'${name}',$,${objectType ? `'${objectType}'` : "$"}`;
@@ -40,6 +46,8 @@ function kindsOf(domain: Domain, stated: readonly Stated[]): readonly string[] {
   const { records } = plan(t);
   const kinds = new Map(records.flatMap((r) => (r.kind === "mep_system" ? [[r.id, r.systemKind] as const] : [])));
   const at = new Map(records.filter((r): r is RunSegment => r.kind === "run_segment").map((r) => [Math.round(r.start.y / 1000), kinds.get(r.systemId)]));
+  const carried = new Map(records.flatMap((r) => (r.kind === "part_type" ? [[r.id, r.definition.connectors[0]?.systemKind] as const] : [])));
+  for (const r of records) if (domain === "electrical" && r.kind === "part") at.set(Math.round(r.position.y / 1000), carried.get(r.typeId));
   return stated.map((_, i) => at.get(i) ?? "linked");
 }
 
@@ -59,19 +67,22 @@ function before(domain: Domain, { name, objectType, type = "NOTDEFINED", words: 
     if (row.label.toLowerCase().split(/\s+/).every((w) => words.includes(w))) score += 3;
     if (score > 0 && (!best || score > best.score)) best = { row, score };
   }
+  // A port isn't given a routing profile's kind, and one that nothing says the kind of is of the catch-all kind.
+  if (domain === "electrical") return best && !best.row.routeProfile ? best.row.id : "other";
   return best?.row.id ?? "linked";
 }
 
 /** Which of the four explains that a system read as `was` and reads as `now`; "none" when none does. */
 function why({ name, objectType, type, words: revit }: Stated, was: string, now: string): string {
-  const of = (id: string) => services.find((row) => row.id === id), said = `${name} ${objectType ?? ""}`.toLowerCase();
-  const kind = (revit ? name : objectType)?.toLowerCase(), label = (id: string) => of(id)?.label.toLowerCase() ?? "";
+  const of = (id: string) => services.find((row) => row.id === id), label = (id: string) => of(id)?.label.toLowerCase() ?? "";
+  const kind = (revit ? name : objectType)?.toLowerCase(), said = `${name} ${objectType ?? ""}`.replace(/(\p{Ll}|AHU)(\p{Lu}\p{Ll})/gu, "$1 $2").toLowerCase();
+  const ownWord = (word: string) => new RegExp(`(?<!\\p{L})${word}s?(?!\\p{L})`, "u").test(said);
   if (kind && of(now)?.ifc.objectType?.toLowerCase() === kind) return "d";
-  if (label(now).includes(",") && label(now).replace(",", "").split(" ").every((w) => said.includes(w))) return "b";
-  if (label(now).length > label(was).length && label(was).split(" ").every((w) => label(now).includes(w))) return "c";
-  if (["vent", "other"].includes(was) && !new RegExp(`(?<!\\p{L})${was}s?(?!\\p{L})`, "u").test(said)) return "a";
-  // Main counted the type as a match with every service that has none of its own.
-  return type === "USERDEFINED" && of(was)?.ifc.predefinedType === "USERDEFINED" ? "d" : "none";
+  if (label(now).includes(",") && label(now).split(/[ ,]+/).every(ownWord)) return "b";
+  if (of(was) && label(now).length > label(was).length && label(was).split(" ").every((w) => label(now).includes(w))) return "c";
+  if (["vent", "other"].includes(was) && !ownWord(was)) return "a";
+  // Main took a USERDEFINED system for the first service of that type, also when nothing else of it matches.
+  return type === "USERDEFINED" && now === "other" && of(was)?.ifc.predefinedType === "USERDEFINED" && !label(was).split(" ").every((w) => said.includes(w)) ? "d" : "none";
 }
 
 /** Every one that reads otherwise than on main: why, what it was and what it is. */
@@ -96,55 +107,73 @@ const EVERY: readonly Stated[] = [
   ...OBJECT_TYPES.flatMap((objectType) => ["S", "Vent 1", "Sanitary", "Grease waste vent"].flatMap((name) => [...NO_TYPE, "WASTEWATER"].map((type) => ({ name, objectType, type })))),
 ];
 
+/** Every name in `EVERY` that reads otherwise on a pipe. */
+const PIPES = {
+  named: {
+    "a: other => linked": ["AHUOTHER"],
+    "a: vent => linked": ["AHUVENT"],
+    "a: vent => other": ["AHUVENT"],
+    "b: hydronic_supply => fire_protection_dry": ["Fire protection dry", "FireProtectionDry", "AHUFireProtectionDry"],
+    "b: hydronic_supply => fire_protection_wet": ["Fire protection wet", "FireProtectionWet", "AHUFireProtectionWet"],
+    "b: linked => fire_protection_dry": ["Fire protection dry", "FireProtectionDry", "AHUFireProtectionDry"],
+    "b: linked => fire_protection_wet": ["Fire protection wet", "FireProtectionWet", "AHUFireProtectionWet"],
+    "b: other => fire_protection_dry": ["Fire protection dry", "FireProtectionDry", "AHUFireProtectionDry"],
+    "b: other => fire_protection_wet": ["Fire protection wet", "FireProtectionWet", "AHUFireProtectionWet"],
+    "c: civil.water => civil.fire_water": ["Fire water (site)", "FIRE WATER (SITE)", "Fire water (site)s", "Fire water (site) 1", "Fire water (site)1", "Site Fire water (site)", "Fire water (site) branch"],
+    "c: condensate => mechanical.steam_condensate_return": ["Steam condensate return", "STEAM CONDENSATE RETURN", "Steam condensate returns", "Steam condensate return 1", "Steam condensate return1", "SteamCondensateReturn", "steamcondensatereturn", "AHUSteamCondensateReturn", "AHUSTEAMCONDENSATERETURN", "Site Steam condensate return", "Steam condensate return branch"],
+    "c: domestic_hot_water => domestic_hot_water_return": ["Domestic hot water return", "DOMESTIC HOT WATER RETURN", "Domestic hot water returns", "Domestic hot water return 1", "Domestic hot water return1", "DomesticHotWaterReturn", "domestichotwaterreturn", "AHUDomesticHotWaterReturn", "AHUDOMESTICHOTWATERRETURN", "Site Domestic hot water return", "Domestic hot water return branch"],
+    "c: sanitary => civil.sanitary": ["Sanitary sewer (site)", "SANITARY SEWER (SITE)", "Sanitary sewer (site)s", "Sanitary sewer (site) 1", "Sanitary sewer (site)1", "Site Sanitary sewer (site)", "Sanitary sewer (site) branch"],
+    "c: storm => civil.storm": ["Storm (site)", "STORM (SITE)", "Storm (site)s", "Storm (site) 1", "Storm (site)1", "Site Storm (site)", "Storm (site) branch"],
+    "c: storm => plumbing_gas.sump_discharge": ["Pumped stormwater", "PUMPED STORMWATER", "Pumped stormwaters", "Pumped stormwater 1", "Pumped stormwater1", "PumpedStormwater", "pumpedstormwater", "AHUPumpedStormwater", "AHUPUMPEDSTORMWATER", "Site Pumped stormwater", "Pumped stormwater branch"],
+    "c: vent => plumbing_gas.regulator_vent": ["Gas regulator vent", "GAS REGULATOR VENT", "Gas regulator vents", "Gas regulator vent 1", "Gas regulator vent1", "GasRegulatorVent", "gasregulatorvent", "AHUGasRegulatorVent", "AHUGASREGULATORVENT", "Site Gas regulator vent", "Gas regulator vent branch"],
+    "d: grease_waste => civil.fire_water": ["Grease waste vent / SITE_FIRE_WATER"],
+    "d: grease_waste => civil.gas_site": ["Grease waste vent / SITE_GAS"],
+    "d: grease_waste => civil.sanitary": ["Grease waste vent / SITE_SANITARY"],
+    "d: grease_waste => civil.water": ["Grease waste vent / SITE_WATER"],
+    "d: other => civil.fire_water": ["S / SITE_FIRE_WATER"],
+    "d: other => civil.gas_site": ["S / SITE_GAS"],
+    "d: other => civil.water": ["S / SITE_WATER"],
+    "d: sanitary => civil.fire_water": ["S / SITE_FIRE_WATER", "Sanitary / SITE_FIRE_WATER"],
+    "d: sanitary => civil.gas_site": ["S / SITE_GAS", "Sanitary / SITE_GAS"],
+    "d: sanitary => civil.sanitary": ["S / SITE_SANITARY", "Vent 1 / SITE_SANITARY", "Sanitary / SITE_SANITARY", "Grease waste vent / SITE_SANITARY"],
+    "d: sanitary => civil.water": ["S / SITE_WATER", "Sanitary / SITE_WATER"],
+    "d: sanitary => grease_waste": ["Sanitary / GreaseWaste"],
+    "d: sanitary => hydronic_return": ["Sanitary / HydronicReturn"],
+    "d: sanitary => hydronic_supply": ["Sanitary / HydronicSupply"],
+    "d: sanitary => indirect_waste": ["Sanitary / IndirectWaste"],
+    "d: sanitary => mechanical.steam_condensate_return": ["Sanitary / SteamCondensateReturn"],
+    "d: sanitary => mechanical.steam_supply": ["Sanitary / SteamSupply"],
+    "d: sanitary => plumbing_gas.detergent": ["Sanitary / Detergent"],
+    "d: sanitary => plumbing_gas.diesel_return": ["Sanitary / DieselReturn"],
+    "d: sanitary => plumbing_gas.diesel_supply": ["Sanitary / DieselSupply"],
+    "d: sanitary => plumbing_gas.regulator_vent": ["Sanitary / GasRegulatorVent"],
+    "d: sanitary => plumbing_gas.rinse_agent": ["Sanitary / RinseAgent"],
+    "d: sanitary => process_water": ["Sanitary / ProcessWater"],
+    "d: vent => civil.fire_water": ["Vent 1 / SITE_FIRE_WATER", "Grease waste vent / SITE_FIRE_WATER"],
+    "d: vent => civil.gas_site": ["Vent 1 / SITE_GAS", "Grease waste vent / SITE_GAS"],
+    "d: vent => civil.water": ["Vent 1 / SITE_WATER", "Grease waste vent / SITE_WATER"],
+  },
+  alone: ["d: hydronic_supply => other"],
+};
+
 describe("against main's rule", () => {
-  it("every other reading of a pipe is one of the four, and a duct has none", () => {
-    expect([...new Set(differences("pipe", EVERY).map(({ change }) => change))].sort()).toEqual([
-      "a: other => linked",
-      "a: vent => linked",
-      "a: vent => other",
-      "b: hydronic_supply => fire_protection_dry",
-      "b: hydronic_supply => fire_protection_wet",
-      "b: linked => fire_protection_dry",
-      "b: linked => fire_protection_wet",
-      "b: other => fire_protection_dry",
-      "b: other => fire_protection_wet",
-      "c: civil.water => civil.fire_water",
-      "c: condensate => mechanical.steam_condensate_return",
-      "c: domestic_hot_water => domestic_hot_water_return",
-      "c: sanitary => civil.sanitary",
-      "c: storm => civil.storm",
-      "c: storm => plumbing_gas.sump_discharge",
-      "c: vent => plumbing_gas.regulator_vent",
-      "d: grease_waste => civil.fire_water",
-      "d: grease_waste => civil.gas_site",
-      "d: grease_waste => civil.sanitary",
-      "d: grease_waste => civil.water",
-      "d: grease_waste => vent",
-      "d: hydronic_supply => other",
-      "d: other => civil.fire_water",
-      "d: other => civil.gas_site",
-      "d: other => civil.water",
-      "d: sanitary => civil.fire_water",
-      "d: sanitary => civil.gas_site",
-      "d: sanitary => civil.sanitary",
-      "d: sanitary => civil.water",
-      "d: sanitary => grease_waste",
-      "d: sanitary => hydronic_return",
-      "d: sanitary => hydronic_supply",
-      "d: sanitary => indirect_waste",
-      "d: sanitary => mechanical.steam_condensate_return",
-      "d: sanitary => mechanical.steam_supply",
-      "d: sanitary => plumbing_gas.detergent",
-      "d: sanitary => plumbing_gas.diesel_return",
-      "d: sanitary => plumbing_gas.diesel_supply",
-      "d: sanitary => plumbing_gas.regulator_vent",
-      "d: sanitary => plumbing_gas.rinse_agent",
-      "d: sanitary => process_water",
-      "d: vent => civil.fire_water",
-      "d: vent => civil.gas_site",
-      "d: vent => civil.water",
-    ]);
-    expect(differences("duct", EVERY)).toEqual([]);
+  /** The names that read otherwise, under each change. Those with no word any service has, which only USERDEFINED put somewhere, are left out: `alone` counts on them. */
+  const changes = (domain: Domain): { readonly named: Readonly<Record<string, readonly string[]>>; readonly alone: readonly string[] } => {
+    const names = new Map<string, Set<string>>(), alone = new Set<string>();
+    for (const { stated, change } of differences(domain, EVERY)) {
+      if (/^d: .* => other$/.test(change) && ["linked", "other"].includes(before(domain, { ...stated, type: null }))) alone.add(change);
+      else names.set(change, (names.get(change) ?? new Set()).add(stated.objectType ? `${stated.name} / ${stated.objectType}` : stated.name));
+    }
+    return { named: Object.fromEntries([...names].sort(([a], [b]) => (a < b ? -1 : 1)).map(([change, of]) => [change, [...of]])), alone: [...alone] };
+  };
+
+  it("every other reading of a pipe is one of the four", () => {
+    expect(changes("pipe")).toEqual(PIPES);
+  });
+
+  it("a duct has none, and what a cable port carries only that USERDEFINED alone says nothing", () => {
+    expect(changes("duct")).toEqual({ named: {}, alone: [] });
+    expect(changes("electrical")).toEqual({ named: {}, alone: ["d: civil.electric_site => other"] });
   });
 
   it("names a file has, on pipes", () => {
@@ -152,8 +181,10 @@ describe("against main's rule", () => {
       "Grease Waste Vent", "Indirect Waste Vent", "Compressed Air Condensate Drain", "Steam Supply Condensate", "Site Wastewater", "Site Chilled Water", "Site Hot Water", "Site Domestic Hot Water", "Site storm", "Site sanitary sewer", "Site water",
       "VRFRefrigerant", "SDStorm", "SDSTORM", "Natural gases", "Sanitarybranch", "Stormleader", "Condensatepump", "Stormwater", "Stormdrain 2", "Greasewaste", "Domestic Coldwater", "DomesticHotWater", "Sanitary vent", "SAN_VENT", "Vents", "Vent1", "VentStack", "SANVent", "VTRVent", "VENTs",
       "Ventilation", "Venting", "Vented", "Event hall", "Prevent", "Ventstack", "Soilvent", "VENTSTACK", "Another", "Others", "Other 3", "Domestic Hot Water Recirculation", "Domestic Hot Water Return", "Steam condensate return 3", "Gas regulator vent", "Pumped stormwater", "Storm (site)", "Fire Water (site)", "Fire Protection Wet", "Fire Protection Dry",
+      "Laundry Fire Protection", "Foundry Fire Protection", "Wetlands Fire Protection", "Fire Protection Drying", "Fireprotection wet", "Fire protection, wet", "Laundry Fire Protection, wet", "Domestic Hot Water Supply and Return",
     ];
-    const typed: readonly Stated[] = [{ name: "Site Wastewater", type: "WASTEWATER" }, { name: "Site Chilled Water", type: "CHILLEDWATER" }, { name: "Fire Protection Dry", type: "FIREPROTECTION" }, { name: "S", objectType: "SITE_SANITARY", type: "USERDEFINED" }, { name: "Ventstack", type: "VENT" }, { name: "Domestic Hot Water Return", type: "DOMESTICHOTWATER" }];
+    const typed: readonly Stated[] = [{ name: "Site Wastewater", type: "WASTEWATER" }, { name: "Site Chilled Water", type: "CHILLEDWATER" }, { name: "Fire Protection Dry", type: "FIREPROTECTION" }, { name: "S", objectType: "SITE_SANITARY", type: "USERDEFINED" }, { name: "Ventstack", type: "VENT" }, { name: "Laundry Fire Protection", type: "FIREPROTECTION" },
+      ...["Sanitary Grease Waste", "Process Water Condensate", "Steam Supply Condensate", "Grease Waste Vent", "X-7"].map((name) => ({ name, type: "USERDEFINED" })), { name: "Domestic Hot Water Return", type: "DOMESTICHOTWATER" }];
     expect(differences("pipe", [...names.map((name) => ({ name, type: null })), ...typed]).map(({ stated, change }) => `${stated.name} ${change}`)).toEqual([
       "Ventilation a: vent => linked",
       "Venting a: vent => linked",
@@ -172,9 +203,17 @@ describe("against main's rule", () => {
       "Fire Water (site) c: civil.water => civil.fire_water",
       "Fire Protection Wet b: linked => fire_protection_wet",
       "Fire Protection Dry b: linked => fire_protection_dry",
+      "Domestic Hot Water Supply and Return c: domestic_hot_water => domestic_hot_water_return",
       "Fire Protection Dry b: fire_protection_wet => fire_protection_dry",
+      "X-7 d: hydronic_supply => other",
       "Domestic Hot Water Return c: domestic_hot_water => domestic_hot_water_return",
     ]);
+  });
+
+  it("names a file has, on cable ports", () => {
+    const names = ["Datacom", "Voicedata", "Datacenter", "Data", "DATA-01", "Data Cable Tray 1", "Battery DC bus", "Power 1", "Fire alarm loop", "Electric (site)", "Another", "S-1"];
+    expect(differences("electrical", names.flatMap((name) => (["NOTDEFINED", null, "DATA", "ELECTRICAL"] as const).map((type) => ({ name, type }))))).toEqual([]);
+    expect(kindsOf("electrical", names.slice(0, 6).map((name) => ({ name })))).toEqual(names.slice(0, 6).map(() => "data"));
   });
 
   it("names a file has, on ducts", () => {
