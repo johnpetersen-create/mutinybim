@@ -104,3 +104,11 @@ test("aluminum, small-conductor limits and kcmil sizes use the same breaker basi
   expect(fixture(250)("4/0", "2023")).toMatchObject({ refused: expect.stringContaining("250 kcmil") });
   expect(fixture(250)("500 kcmil", "2023")).toMatchObject({ minimum: "250", tableGround: "4", conductors: { groundSize: "1" } });
 });
+
+test("matching wire sizes do not turn a supply-side bonding jumper into an equipment ground", () => {
+  const set = { sets: 1, phaseSize: "4", groundSize: "10", material: "cu" } as const;
+  expect(fixture(60, { ...set, groundRole: "egc" })("2", "2023"))
+    .toMatchObject({ conductors: { groundSize: "8", groundRole: "egc" } });
+  expect(fixture(60, { ...set, groundRole: "ssbj" })("2", "2023"))
+    .toMatchObject({ refused: expect.stringContaining("bonding jumper") });
+});
