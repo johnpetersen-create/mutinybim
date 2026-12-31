@@ -1,4 +1,4 @@
-import { asCeiling, ceilingsAt, ceilingThicknessMm, elementsOfKind, hostState, isNonStandingHosting, isOpenToStructure, lengthText, partHosting, unitSystemOf, type BimElement, type PartInstance, type PartTypeElement, partTypeIsFabric } from "@permitzip/bim-kernel";
+import { asCeiling, ceilingsAt, ceilingThicknessMm, elementsOfKind, hostState, isNonStandingHosting, isOpenToStructure, lengthText, partBelongsOnSite, partHosting, unitSystemOf, type BimElement, type PartInstance, type PartTypeElement, partTypeIsFabric } from "@permitzip/bim-kernel";
 import { growAabb } from "../../geometry/convex";
 import { surfaceHoldsUp, type Surface } from "../../index-state";
 import { clip, feet } from "../format";
@@ -84,14 +84,6 @@ const onWall = (part: PartInstance): boolean => part.host?.kind === "wall_face" 
 
 /** Categories whose parts mount on something and are small enough to lose: the ones worth counting when their type doesn't say what they mount on. */
 const HOSTED_DEVICES: ReadonlySet<string> = new Set(["lighting_fixture", "electrical_device", "air_terminal"]);
-
-/** Whether the part, or its type, says it belongs outdoors: `site` true (or "yes"), or `location` "site". */
-function isSite(part: PartInstance, type: PartTypeElement): boolean {
-  const flag = (v: unknown) => v === true || (typeof v === "string" && /^(site|true|yes)$/i.test(v));
-  const defaults = type.definition.typeValues;
-  const location = part.values.location ?? defaults.location;
-  return flag(part.values.site) || flag(defaults.site) || (typeof location === "string" && location.toLowerCase() === "site");
-}
 
 interface Placed {
   readonly part: PartInstance;
@@ -196,7 +188,7 @@ export const placementRules: readonly RuleDef[] = [
     run: (ctx, el) => {
       const p = placed(ctx, el);
       // A slab or a member brought in from IFC as a part is building fabric, which this rule never checks: a balcony or a rafter's tail past the floor edge is not equipment.
-      if (!p || partTypeIsFabric(p.type) || isSite(p.part, p.type) || onWallFace(ctx, p.part)) return;
+      if (!p || partTypeIsFabric(p.type) || partBelongsOnSite(p.part, p.type.definition) || onWallFace(ctx, p.part)) return;
       const band = bandSurfacesNear(ctx, p);
       if (band.length === 0) return;
       // Inside the footprint: over (or under) any slab, roof, space or room of the building at this point, on any level.
@@ -261,7 +253,7 @@ export const placementRules: readonly RuleDef[] = [
         return;
       }
       const p = placed(ctx, el);
-      if (!p || isSite(p.part, p.type) || mountingOf(p.part, p.type) !== "standing") return;
+      if (!p || partBelongsOnSite(p.part, p.type.definition) || mountingOf(p.part, p.type) !== "standing") return;
       if (bandSurfacesNear(ctx, p).length === 0) return;
       const tol = ctx.config.tolerance_in * MM_PER_IN;
       // Outside the footprint and bearing on a wall's outside face or a roof's edge: that holds it up, as outside-building reads it.
@@ -298,7 +290,7 @@ export const placementRules: readonly RuleDef[] = [
     kinds: ["part"],
     run: (ctx, el) => {
       const p = placed(ctx, el);
-      if (!p || isSite(p.part, p.type) || mountingOf(p.part, p.type) !== "standing") return;
+      if (!p || partBelongsOnSite(p.part, p.type.definition) || mountingOf(p.part, p.type) !== "standing") return;
       const tol = ctx.config.tolerance_in * MM_PER_IN;
       for (const s of ctx.surfacesAt(p.cx, p.cy)) {
         // Our roofs and decks: a unit set on a roof from its underside up stands on it (`faceHoldsUp`), so its thickness

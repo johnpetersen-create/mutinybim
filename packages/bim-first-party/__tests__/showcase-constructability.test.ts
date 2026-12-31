@@ -47,7 +47,14 @@ describe("Showcase G-955: constructability review", () => {
     expect(text).toContain(`FINDINGS (FIRST ${review.shown} OF ${review.total})`);
     expect(text).toContain(drawingCaps("a202-p1, a202-slab"));
     expect(text).toContain("COULD NOT JUDGE");
+    expect(text).toContain(drawingCaps(`AREA (${review.areaRisk.areaUnit})`));
+    expect(text).toContain(drawingCaps(`PER ${review.areaRisk.densityPer}`));
     expect(text).not.toMatch(/NaN|undefined/);
+
+    // Opt-in roomRows renders the per-room area-weighted density table too.
+    const withRooms = constructabilitySheetSpec(model, { options: { rows: 4, roomRows: 5 } });
+    if ("refused" in withRooms) throw new Error(withRooms.refused);
+    expect(withRooms.sections?.some((s) => s.title.startsWith("By room"))).toBe(true);
   });
 
   it("filters the Elsewhere section by both category and severity", () => {

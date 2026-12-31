@@ -242,3 +242,20 @@ describe("point-to-point fault current (preview)", () => {
     expect(() => transformerFaultStep(-100, { kva: 1000, primaryV: 12_470, secondaryV: 480, impedancePct: 5.75, phases: 3 })).toThrow(RangeError);
   });
 });
+
+describe("phase markings on equipment rows without headers", () => {
+  it.each(["3Ø", "3φ", "3Φ", "3-phase", "3 PH"])("uses %s instead of the single-phase default", phase => {
+    const [row] = parseEquipmentList(nec, `Pump 208V/${phase} 10A`, { phases: 1 });
+    expect(row).toMatchObject({ phases: 3, va: 3603, problem: null });
+  });
+
+  it.each(["1Ø", "1φ", "1-phase", "1PH"])("uses %s instead of the three-phase default", phase => {
+    const [row] = parseEquipmentList(nec, `Pump 208V ${phase} 10A`, { phases: 3 });
+    expect(row).toMatchObject({ phases: 1, va: 2080, problem: null });
+  });
+
+  it.each(["3ØX", "3PHX", "13φ"])("does not read %s as a three-phase marking", code => {
+    const [row] = parseEquipmentList(nec, `Pump ${code} 208V 10A`, { phases: 1 });
+    expect(row).toMatchObject({ phases: 1, va: 2080 });
+  });
+});

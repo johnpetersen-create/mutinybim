@@ -34,7 +34,7 @@ function rectangleFaces(outline: readonly PlanOutline[]) {
 export function perpendicularTagMove(model: ModelState, item: DrawingItem, head: Vec2): { points: Vec2[]; tag: TagSpec } | null {
   const owner = model.elements[item.ownerId];
   const spec = item.tag;
-  if (!spec || item.deleted || owner?.kind !== "view" || owner.deleted || (owner.viewType !== "floor_plan" && owner.viewType !== "ceiling_plan")) return null;
+  if (!spec || spec.freeEnd || item.deleted || owner?.kind !== "view" || owner.deleted || (owner.viewType !== "floor_plan" && owner.viewType !== "ceiling_plan")) return null;
   const part = model.elements[spec.elementId];
   if (part?.kind !== "part") return null;
   const view = resolveViewElement(model.elements, owner);

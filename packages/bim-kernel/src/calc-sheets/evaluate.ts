@@ -220,7 +220,8 @@ export function evaluateSheet(model: Pick<ModelState, "elements">, spec: CalcShe
     const out = evaluateRow(c.formula, { field: (p) => fromCanonical("dimensionless", values.get(p) as number), related: () => [] });
     const n = out.type === "quantity" ? (out.value as number) : out.type === "boolean" ? (out.value ? 1 : 0) : null;
     if (out.type === "text") missing.push(`${step.label}: it gives words, not a number`);
-    values.set(step.key, n !== null && Number.isFinite(n) ? Number(n.toPrecision(12)) : null);
+    const value = n !== null && Number.isFinite(n) ? n : null;
+    values.set(step.key, value === null || spec.retainStepPrecision ? value : Number(value.toPrecision(12)));
   }
 
   const checks: CalcCheckResult[] = spec.checks.map((c) => {

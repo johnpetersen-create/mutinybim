@@ -14,6 +14,7 @@ import {
   PARTS_BEAM_FOLLOW_XY_FEATURE,
   PARTS_LINE_HOST_FEATURE,
   PARTS_LINKED_WALL_FACE_FEATURE,
+  PARTS_LINKED_WALL_FRONT_FEATURE,
   PARTS_PART_HOST_FEATURE,
   PARTS_POINT_COMPONENT_HOST_FEATURE,
   PARTS_WALL_END_HOST_FEATURE,
@@ -110,6 +111,9 @@ function checkWallFaceHosts(base: ModelState, working: Readonly<Record<string, B
       if (prior?.kind === "part" && prior.host === next.host) continue;
       const { start, end } = next.host;
       if (Math.hypot(end.x - start.x, end.y - start.y) < 0.001) refuse("invalid_value", "A linked wall face needs a nonzero length", [id]);
+      if (next.host.frontAxis !== undefined && !peerReads(PARTS_LINKED_WALL_FRONT_FEATURE)) {
+        refuse("invalid_value", "Update the model server and connected editors to save the front axis of a part on a linked wall", [id]);
+      }
       if (!peerReads(PARTS_LINKED_WALL_FACE_FEATURE)) refuse("invalid_value", "Update the model server to mount parts on linked wall faces", [id]);
       continue;
     }

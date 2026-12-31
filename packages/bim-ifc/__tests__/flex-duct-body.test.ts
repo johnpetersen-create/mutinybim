@@ -106,6 +106,6 @@ describe("flex duct", () => {
         pairs++;
       }
     }
-    expect(pairs).toBe(2 * flexTargets.length + 1); // The imported M-720 run has one open end.
+    expect(pairs).toBe(2 * flexTargets.length + 2); // Each of the two imported M-720 runs has one open end.
   });
 });

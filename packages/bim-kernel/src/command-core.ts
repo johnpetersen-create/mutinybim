@@ -153,6 +153,8 @@ export function authoredFieldValue(el: BimElement, field: string): AuthoredValue
   switch (field) {
     case "installStatus":
       return "installStatus" in el && el.installStatus !== undefined ? canonicalJson(el.installStatus) : "";
+    case "commissioningResults":
+      return el.kind === "part" && el.commissioningResults !== undefined ? canonicalJson(el.commissioningResults) : "";
     case "s":
       return el.kind === "run_fitting" ? el.host?.s : placedAlong(el, "s");
     case "family":

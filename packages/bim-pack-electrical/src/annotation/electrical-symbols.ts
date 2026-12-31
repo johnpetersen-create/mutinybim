@@ -1,3 +1,4 @@
+import { dimmerModifier } from "../library/dimmer-modifier";
 import type { Symbol2D, SymbolDef, SymbolPrim } from "@permitzip/bim-kernel";
 
 /**
@@ -398,10 +399,10 @@ export const ELECTRICAL_PLAN_SYMBOLS: readonly SymbolDef[] = [
     connectionPoint: [0, 2.2],
     primitives: [
       { kind: "line", from: [0, 0], to: [0, 0.75], pen: "thin", units: "paper" },
-      { kind: "text", at: [0, 2.2], text: "S", heightMm: 2.5, units: "paper" },
+      { kind: "text", at: [0, 2.2], text: "S", heightMm: 2.5, mask: true, units: "paper" },
       { kind: "line", from: [0.3, 0.55], to: [-0.3, 3.85], pen: "medium", units: "paper", upright: true },
       // The dimmer's D is a superscript (raised above the S's middle); the 3 of a three-way stays a subscript.
-      { kind: "text", at: [0, 2.2], uprightOffset: [1.55, 0.85], text: "D", heightMm: 1.4, units: "paper" },
+      dimmerModifier(2.2, "upright"),
     ],
   },
   {

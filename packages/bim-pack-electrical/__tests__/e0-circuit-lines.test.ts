@@ -681,6 +681,24 @@ describe("power and switched lighting on the same plan", () => {
     expect(labels.find(l => l.memberId === "f1")).toMatchObject({ custom: true, hintKey: "switch:a", atPaper: { x: 280, y: 75 } });
   });
 
+  it("keeps a letter-based label editable beside a controller's saved wire route", () => {
+    const m = row();
+    const v = view(m);
+    const bend = { x: 1000, y: 350 };
+    const offset = { x: 280, y: 75 };
+    const hints = {
+      "switch:sw": { waypoints: { "f1|f2": [bend] }, memberLabelOffsets: { f2: { x: 120, y: 50 } } },
+      "switch:a": { memberLabelOffsets: { f1: offset, f2: offset } },
+    };
+    const edited = { ...v, props: { ...v.props, circuitGraphics: { hints } } };
+    const shown = shownParts(m);
+    const joins = circuitJoinsOnPaper(m, edited, shown, SCALE, p => p);
+    expect(joins.find(j => j.waypointsModel.length)).toMatchObject({ linkId: "switch:sw", waypointsModel: [bend] });
+    const labels = circuitSwitchLegLabelsOnPaper(m, edited, shown, SCALE, p => p);
+    expect(labels.find(l => l.memberId === "f1")).toMatchObject({ custom: true, hintKey: "switch:a", atPaper: offset });
+    expect(labels.find(l => l.memberId === "f2")).toMatchObject({ custom: true, hintKey: "switch:sw", atPaper: { x: 2120, y: 50 } });
+  });
+
   it("leaves manual bends, reversed arcs and switch-only drawings alone", () => {
     const m = row();
     const v = view(m);
@@ -935,3 +953,19 @@ describe("explicit feeder paths", () => {
     }
   });
 });
+
+it("keeps home runs on different panels separate when group names contain colons", () => withUpgradePolicy(() => true, () => {
+  const b = new Building();
+  b.place("panel", "panel208", { panel_name: "P1" }, "P1", { x: -4000, y: 0 });
+  b.place("panel:east", "panel208", { panel_name: "P2" }, "P2", { x: 4000, y: 0 });
+  for (const [sourceId, position, x] of [["panel", 1, -2000], ["panel", 3, -1000], ["panel:east", 5, 2000]] as const) {
+    const id = `r${position}`;
+    b.place(id, "receptacle", { voltage: 120, load_va: 180 }, id, { x, y: 0 });
+    b.ok({ type: "create_service_link", linkId: `c${position}`, sourceId, positions: [position], members: [{ elementId: id }] });
+  }
+  plan(b, { style: "arcs", hints: { c1: { mwbcGroup: "east:lights" }, c3: { mwbcGroup: "east:lights" }, c5: { mwbcGroup: "lights" } } });
+  const runs = deriveCircuitGraphics(b.head, view(b.head), shownParts(b.head), SCALE);
+  expect(runs.find(g => g.linkId === "c1")?.homeRun).toMatchObject({ label: "P1-1,3", arrows: 2, mwbcHots: 2 });
+  expect(runs.find(g => g.linkId === "c3")?.homeRun).toBeNull();
+  expect(runs.find(g => g.linkId === "c5")?.homeRun?.label).toBe("P2-5");
+}));

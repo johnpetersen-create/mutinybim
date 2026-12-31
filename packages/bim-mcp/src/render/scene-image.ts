@@ -10,6 +10,7 @@ import {
   modelToPaper,
   sceneToSvg,
   sheetViewports,
+  unionSheetPaperRects,
   viewMapping,
   type DrawingItem,
   type ModelState,
@@ -93,11 +94,7 @@ export function padBox(box: PaperBox, pad: number): PaperBox {
 }
 
 export function unionBoxes(boxes: readonly PaperBox[]): PaperBox | null {
-  if (boxes.length === 0) return null;
-  return {
-    min: { x: Math.min(...boxes.map((b) => b.min.x)), y: Math.min(...boxes.map((b) => b.min.y)) },
-    max: { x: Math.max(...boxes.map((b) => b.max.x)), y: Math.max(...boxes.map((b) => b.max.y)) },
-  };
+  return unionSheetPaperRects(boxes);
 }
 
 /**

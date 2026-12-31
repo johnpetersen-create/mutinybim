@@ -58,6 +58,27 @@ test("withdraw approval on revision, case, weather, access or model changes",asy
   }
 });
 
+test("only the approved host binding can select live HVAC nodes",async () => {
+  const active = {...plan,spec:{...spec,withTerminals:true}};
+  const liveHVAC = {supplyNode:"In",returnNode:"Out"};
+  const terminals = [
+    {id:"s",kind:"supply",patch:"zMax",fromM:[1.04,1.04],toM:[1.96,1.96],flowM3s:0.01,temperatureK:294},
+    {id:"r",kind:"return",patch:"zMin",fromM:[1.04,1.04],toM:[1.96,1.96],flowM3s:0.01},
+  ];
+  const current = () => ({...binding(),terminals,liveHVAC});
+  assert.throws(() => reviewedExchange({...active,liveHVAC},{current}));
+  assert.throws(() => reviewedExchange(plan,{current:() => ({...binding(),liveHVAC})}));
+  let shown;
+  const job = reviewedExchange(active,{current,review:receipt => {
+    shown = receipt;
+    liveHVAC.returnNode = "Changed";
+    return receipt.fingerprint;
+  }});
+  assert.deepEqual(await job.done,{status:"stale"});
+  assert.equal(shown.liveHVAC.returnNode,"Out");
+  assert.equal(shown.protocol.version,3);
+});
+
 test("completion access rechecks authorization even after a previous read",async () => {
   const data = binding();
   const job = reviewedExchange(plan,{current:() => data,review:() => "decline"});
@@ -113,4 +134,27 @@ test("reference cavity, occupied room and post-run revocation", {skip:process.en
   data.model.revision++;
   assert.deepEqual(job.read(),{status:"stale"});
   assert.deepEqual(await job.done,{status:"stale"});
+});
+
+test("a terminal run requires explicit intent and a fresh host-owned flow schedule",async () => {
+  const active = {...plan,spec:{...spec,withTerminals:true}};
+  const data = {...binding(),terminals:[
+    {id:"s",kind:"supply",patch:"zMax",fromM:[1.04,1.04],toM:[1.96,1.96],flowM3s:0.01,temperatureK:294},
+    {id:"r",kind:"return",patch:"zMin",fromM:[1.04,1.04],toM:[1.96,1.96],flowM3s:0.01},
+  ]};
+  const current = () => data;
+  assert.throws(()=>reviewedExchange(plan,{current}),/Terminal mode/);
+  assert.throws(()=>reviewedExchange(active,{current:binding}),/Terminal mode/);
+  assert.throws(()=>reviewedExchange({...active,terminals:data.terminals},{current}));
+  let shown;
+  const job = reviewedExchange(active,{current,review:receipt => {
+    shown = receipt;
+    data.terminals[0].temperatureK++;
+    return receipt.fingerprint;
+  }});
+  assert.deepEqual(await job.done,{status:"stale"});
+  assert.equal(shown.terminals[0].temperatureK,294);
+  assert.match(shown.protocol.scope,/balanced/);
+  data.terminals[0].fromM[0] = 0.93;
+  assert.throws(()=>reviewedExchange(active,{current}),/Align/);
 });

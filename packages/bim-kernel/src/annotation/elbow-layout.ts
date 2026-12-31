@@ -2,7 +2,7 @@ import { documentIndex } from "../commands/views";
 import { planTagRunOffset } from "../drawing/views";
 import type { DrawingItem } from "../documents";
 import type { ModelState, Vec2, ViewElement } from "../types";
-import { tagHasLeader, tagItemBox, tagLeaderTarget, tagTarget, type TagSpec } from "./annotations";
+import { tagHasLeader, tagItemBox, tagLeaderTarget, tagTarget, tagUsesOrthogonalLeader, type TagSpec } from "./annotations";
 import { annotationBoxes, paperMapping } from "./auto-tag";
 import { elbowLeaderPath, placeTagsClear, type ElbowLeader, type PlaceTagsOptions, type ElbowTagRequest } from "./elbow-leader";
 
@@ -56,7 +56,7 @@ export function planTagSpread(model: ModelState, viewId: string, itemIds: readon
   const requests: ElbowTagRequest[] = [];
   for (const item of moving.values()) {
     const box = tagItemBox(model, view, item, toPaper);
-    const target = tagTarget(model, view, item.tag, item.points[0]);
+    const target = item.tag.freeEnd ? tagLeaderTarget(model, view, item.tag, item.points[0]) : tagTarget(model, view, item.tag, item.points[0]);
     if (!box || !target) {
       kept.push({ itemId: item.id, reason: target ? "the tag has no head to place" : "the tagged element is not in this view" });
       moving.delete(item.id);
@@ -86,6 +86,6 @@ export function tagElbowLeader(model: ModelState, view: ViewElement, item: Drawi
   const toward = spec.elbow !== "auto" ? spec.elbow : item.points[0];
   const target = tagLeaderTarget(model, view, spec, toward, offset === undefined ? planTagRunOffset(model, view, spec.elementId) : offset);
   if (!box || !target) return null;
-  const useOrtho = spec.anchorT !== undefined || spec.anchorPoint !== undefined;
+  const useOrtho = tagUsesOrthogonalLeader(spec);
   return elbowLeaderPath(box, toPaper(target), spec.elbow === "auto" ? undefined : toPaper(spec.elbow), useOrtho ? { orthogonal: true } : undefined);
 }

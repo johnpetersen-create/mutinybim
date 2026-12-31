@@ -605,11 +605,22 @@ export function strictProvenanceRefusal(
 ): ExecuteResult {
   if (!result.ok || beforeModel.settings.strictProvenance !== true) return result;
   const touchedSet = new Set<string>();
+  const removedSet = new Set<string>(result.removedIds);
+  const authoredFieldsById = new Map<string, Set<string>>();
+  for (const write of result.authored) {
+    let fields = authoredFieldsById.get(write.elementId);
+    if (!fields) authoredFieldsById.set(write.elementId, (fields = new Set()));
+    fields.add(write.field);
+  }
   const candidateIds = directTouchedIdsOf(result);
   for (const eid of [...candidateIds, ...result.removedIds]) {
     const prior = beforeModel.elements[eid];
     if (!prior) continue;
     if (prior.kind === "determination" || prior.kind === "rule" || prior.kind === "requirement_state") continue;
+    // Field commissioning test records observe a built part without altering any design value,
+    // so they never overturn an active engineering determination unless the edit also modifies design fields.
+    const fields = authoredFieldsById.get(eid);
+    if (!removedSet.has(eid) && fields && fields.size > 0 && [...fields].every((f) => f === "commissioningResults")) continue;
     touchedSet.add(eid);
   }
   // An edit to a shared part type changes every placed part of that type (#275).

@@ -11,6 +11,7 @@ import {
   DEFAULT_SETTINGS,
   ELEMENTS_CREATE_FEATURE,
   VIEW_FLYTHROUGH_FEATURE,
+  VIEW_FLYTHROUGH_REVEAL_FEATURE,
   VIEW_FLYTHROUGH_THEME_FEATURE,
   asRevision,
   canonicalJson,
@@ -306,5 +307,117 @@ describe("rendering.saveFlythrough", () => {
     await expect(
       runScript(partialScript, { slice: sliceModel(house, partialScript.manifest.reads, [], both), values: {}, scriptHash: "sha256:tpl-partial" }),
     ).rejects.toThrow(/reads: \{ all: true \}/);
+  });
+
+  it("supports drawing_to_building and design_alternatives templates, reveal fields in saveFlythrough, and views:flythrough-reveal gating", async () => {
+    const allFeatures = [
+      ELEMENTS_CREATE_FEATURE,
+      VIEW_FLYTHROUGH_FEATURE,
+      VIEW_FLYTHROUGH_THEME_FEATURE,
+      VIEW_FLYTHROUGH_REVEAL_FEATURE,
+    ];
+    const buildHouse = defineScript({
+      kind: "layout",
+      reads: { all: true },
+      parameters: {},
+      run(ctx) {
+        const lvl = building.level(ctx, { name: "Ground", elevation: m(0) });
+        const rect = [{ x: m(0), y: m(0) }, { x: m(10), y: m(0) }, { x: m(10), y: m(8) }, { x: m(0), y: m(8) }];
+        building.walls(ctx, { level: lvl, points: rect, closed: true, thickness: units.mm(250), height: m(3.2) });
+        building.room(ctx, { level: lvl, number: "101", name: "Living Room", outline: [{ x: m(0.25), y: m(0.25) }, { x: m(9.75), y: m(0.25) }, { x: m(9.75), y: m(7.75) }, { x: m(0.25), y: m(7.75) }] });
+        rendering.realisticView(ctx, { id: "v-shared", name: "Living Perspective", eye: [m(1.5), m(1.5), m(1.68)], target: [m(8.5), m(6.5), m(1.6)] });
+      },
+    });
+    const houseOut = await runScript(buildHouse, { slice: sliceModel(emptyModel(), { all: true }, [], allFeatures), values: {}, scriptHash: "sha256:house-s2" });
+    const house = applyOutput(emptyModel(), houseOut);
+    const nonViewBefore = canonicalJson(Object.values(house.elements).filter((e) => e.kind !== "view"));
+
+    const applySlice2 = defineScript({
+      kind: "layout",
+      reads: { all: true },
+      parameters: {},
+      run(ctx) {
+        const reveal = rendering.presentationTemplate(ctx, {
+          id: "tpl-reveal",
+          template: "drawing_to_building",
+          cutMode: "section",
+          title: "Section Reveal",
+          presentationTheme: { preset: "blueprint_minimal" },
+        });
+        const alt = rendering.presentationTemplate(ctx, {
+          id: "tpl-alt",
+          template: "design_alternatives",
+          title: "Partition Study",
+          comparison: {
+            before: { label: "Before — Open", branchName: "Main", revision: 10 },
+            after: { label: "After — Study", branchName: "opt-study", revision: 12 },
+            viewpointViewIds: ["v-shared"],
+            changeSummary: "Acoustic partition",
+          },
+          presentationTheme: { preset: "editorial_light" },
+        });
+        ctx.report("slice2", { reveal, alt });
+      },
+    });
+
+    // Refused when server lacks views:flythrough-reveal
+    await expect(
+      runScript(applySlice2, {
+        slice: sliceModel(house, { all: true }, [], [ELEMENTS_CREATE_FEATURE, VIEW_FLYTHROUGH_FEATURE, VIEW_FLYTHROUGH_THEME_FEATURE]),
+        values: {},
+        scriptHash: "sha256:s2-old-server",
+      }),
+    ).rejects.toThrow(/reveal and state-comparison fields can't be saved yet/);
+
+    // Accepted with views:flythrough-reveal and mutates zero native building elements
+    const out = await runScript(applySlice2, { slice: sliceModel(house, { all: true }, [], allFeatures), values: {}, scriptHash: "sha256:s2-ok" });
+    const after = applyOutput(house, out);
+    expect(canonicalJson(Object.values(after.elements).filter((e) => e.kind !== "view"))).toBe(nonViewBefore);
+
+    // Read back via rendering.flythroughs
+    const back = await runScript(read, { slice: sliceModel(after, read.manifest.reads, [], allFeatures), values: {}, scriptHash: "sha256:s2-read" });
+    const list = back.report?.find((r) => r.label === "flythroughs")?.value as SavedFlythroughInfo[];
+    const revealInfo = list.find((f) => f.id === "tpl-reveal")!;
+    const altInfo = list.find((f) => f.id === "tpl-alt")!;
+    expect(revealInfo.shots).toHaveLength(4);
+    expect(revealInfo.shots[0]!.visualStyle).toBe("hidden_line");
+    expect(revealInfo.shots[0]!.cropBox3d).toBeDefined();
+    expect(revealInfo.shots[3]!.visualStyle).toBe("realistic");
+    expect(revealInfo.shots[3]!.finishReveal).toBe(1);
+    expect(altInfo.shots).toHaveLength(2);
+    expect(altInfo.shots[0]!.stateBadge).toMatchObject({ role: "before", label: "Before — Open", stateRef: "Main · Rev 10" });
+    expect(altInfo.shots[1]!.stateBadge).toMatchObject({ role: "after", label: "After — Study", stateRef: "opt-study · Rev 12" });
+    expect(altInfo.shots[0]!.eyeMm).toEqual(altInfo.shots[1]!.eyeMm);
+
+    // Refuses missing comparison metadata & unknown keys in comparison / stateBadge
+    const missingCmp = defineScript({
+      kind: "layout",
+      reads: { all: true },
+      parameters: {},
+      run(ctx) {
+        rendering.presentationTemplate(ctx, { template: "design_alternatives" });
+      },
+    });
+    await expect(
+      runScript(missingCmp, { slice: sliceModel(house, { all: true }, [], allFeatures), values: {}, scriptHash: "sha256:s2-missing-cmp" }),
+    ).rejects.toThrow(/comparison\.before and comparison\.after/i);
+
+    const badBadgeKey = defineScript({
+      kind: "layout",
+      reads: { kinds: ["view"] },
+      parameters: {},
+      run(ctx) {
+        rendering.saveFlythrough(ctx, {
+          name: "Bad Badge",
+          shots: [
+            { eye: [m(5), m(-5), m(2)], target: [m(0), m(0), m(1)], stateBadge: { role: "before", label: "A", stateRef: "Rev 1", bogus: true } as never },
+            { eye: [m(5), m(-5), m(2)], target: [m(0), m(0), m(1)], travelSec: 2 },
+          ],
+        });
+      },
+    });
+    await expect(
+      runScript(badBadgeKey, { slice: sliceModel(house, badBadgeKey.manifest.reads, [], allFeatures), values: {}, scriptHash: "sha256:s2-bad-badge" }),
+    ).rejects.toThrow(/Unknown .*"bogus"/);
   });
 });

@@ -44,6 +44,12 @@ export default defineScript({
 
     const review = checks.constructability(ctx, { levels: [level], maxFindings: 20 });
     ctx.report("Constructability: counts", { total: review.total, byCategory: review.byCategory, byLevel: review.byLevel.map((r) => [r.level, r.total]), outside: review.outside });
+    ctx.report("Constructability: area-weighted density", {
+      unitBasis: review.areaRisk.unitBasis,
+      byLevel: review.areaRisk.byLevel.map((b) => ({ level: b.levelName, total: b.total, area: b.area, density: b.density })),
+      byRoom: review.areaRisk.byRoom.slice(0, 10).map((b) => ({ key: b.key, room: b.roomName ?? null, total: b.total, area: b.area, density: b.density })),
+      unlocated: review.areaRisk.unlocated.total,
+    });
     ctx.report("Constructability: findings", review.findings.map((f) => `${f.category} | ${f.rule} | ${f.elementIds.join(", ")} | ${f.message}`));
     // A zero is only as good as what ran: rules with nothing to check, and elements no rule could judge.
     ctx.report("Constructability: what it could not judge", {

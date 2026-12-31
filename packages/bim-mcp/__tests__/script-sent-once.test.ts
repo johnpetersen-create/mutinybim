@@ -14,11 +14,13 @@
  * The runner here answers every run with one fixed output (the real runner is
  * proved by oss-local-end-to-end), so the cases read what the tools sent it.
  */
+import { renderScriptRequests } from "../src/scripts/render-images";
 import { assertBudget, indexBudget } from "../scripts/budgets";
 import { compactNamespaceHints, compactReferenceHints, compactTaskHints, exampleIndex, examplePage, FEATURED_EXAMPLES, fitReferenceIndex } from "../src/scripts/example-index";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
+import { ToolListChangedNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { allKitRecipes, formatKitNamespaceLine, kitNamespaceCatalog, KIT_EXAMPLES, type ScriptRunRequest, type ScriptRunResult } from "@permitzip/bim-script";
@@ -65,12 +67,25 @@ describe("script-sent-once", () => {
 
   const localHost = (options: Partial<LocalHostOptions> = {}) => createLocalHost({ server: models, repoRoot: REPO_ROOT, runner: fixedRunner, approve: "auto", ...options });
 
-  async function connect(host: BimToolHost) {
+  async function connect(host: BimToolHost, rejectRefresh?: () => void) {
     const server = createBimToolServer({ host, schemas: LOCAL_SCHEMAS });
     const c = new Client({ name: "sent-once", version: "1.0.0" });
+    let refreshes = 0;
+    c.setNotificationHandler(ToolListChangedNotificationSchema, async () => { refreshes++; });
     const [a, b] = InMemoryTransport.createLinkedPair();
+    if (rejectRefresh) {
+      const send = b.send.bind(b);
+      b.send = async (message, ...options) => {
+        if ("method" in message && message.method === "notifications/tools/list_changed") {
+          rejectRefresh();
+          throw new Error("This connector cannot receive notifications.");
+        }
+        return send(message, ...options);
+      };
+    }
     await Promise.all([server.connect(b), c.connect(a)]);
     return {
+      refreshes: () => refreshes,
       listTools: () => c.listTools(),
       call: async (name: string, args: Body) => answerOf(await c.callTool({ name, arguments: args })),
       callRaw: async (name: string, args: Body) => {
@@ -119,7 +134,13 @@ describe("script-sent-once", () => {
   it("keeps linked-model render opt-outs out of the script slice and reports missing 3D context", async () => {
     const provider = jest.fn(async () => ({ sources: [], note: "Link index unavailable." }));
     const render = async (host: BimToolHost, linkedModels?: boolean) => {
-      const c = await connect(host);
+      // Exercise the same 3D renderer without a fresh process per test. The
+      // worker path and its linked PNG parity live in render-views-apart.
+      const c = await connect({
+        ...host,
+        renderImages: (_extra, _args, model, requests, context) =>
+          renderScriptRequests(model, requests, context?.linkedSources ? { linked3d: context.linkedSources } : {}),
+      });
       try {
         const source = SOURCE.replace("run(ctx) {}", `run(ctx) {
           const id = documents.view3d(ctx, { name: "Iso" });
@@ -132,6 +153,7 @@ describe("script-sent-once", () => {
         fixedRunner.answer = { ok: true, output, bytes: 100, ms: 1 };
         const result = await c.call("bim_run_script", { model_id: "demo", script: { source, reads: READS } });
         expect(result.status).toBe("previewed");
+        expect(result.rendered_images).toMatchObject([{ target_id: "v-iso" }]);
         return result.render_note;
       } finally {
         await c.close();
@@ -188,6 +210,55 @@ describe("script-sent-once", () => {
     }
   });
 
+  it("asks a client using a cached script form to refresh once and accepts the exact preview", async () => {
+    const c = await connect(localHost());
+    try {
+      const preview = await c.call("bim_run_script", { model_id: "demo", script: { source: SOURCE, reads: READS } });
+      const args = argsOf(preview);
+      expect(args.script).toEqual({ id: expect.stringMatching(KEPT_SCRIPT_ID) });
+      await c.call("bim_script_reference", {});
+      expect(c.refreshes()).toBe(1);
+      const { tools } = await c.listTools();
+      const apply = tools.find(t => t.name === "bim_apply_output");
+      if (!apply) throw new Error("Missing apply tool");
+      const validate = new AjvJsonSchemaValidator().getValidator(apply.inputSchema);
+      expect(validate({ ...args, ask_first: true })).toMatchObject({ valid: true });
+      expect(validate({ ...args, script: { id: "" } })).toMatchObject({ valid: false });
+      expect(await c.call("bim_apply_output", args)).toMatchObject({ status: "saved" });
+      expect(c.refreshes()).toBe(1);
+    } finally {
+      await c.close();
+    }
+  });
+
+  it("keeps a current tool list quiet and scopes refreshes to each connection", async () => {
+    const listed = await connect(localHost());
+    const cached = await connect(localHost());
+    try {
+      await listed.listTools();
+      await listed.call("bim_script_reference", {});
+      await Promise.all([cached.call("bim_script_reference", {}), cached.call("bim_script_reference", {})]);
+      expect(listed.refreshes()).toBe(0);
+      expect(cached.refreshes()).toBe(1);
+    } finally {
+      await Promise.all([listed.close(), cached.close()]);
+    }
+  });
+
+  it("keeps a preview usable when neither notification channel can send", async () => {
+    const rejected = jest.fn();
+    const c = await connect(localHost(), rejected);
+    try {
+      const preview = await c.call("bim_run_script", { model_id: "demo", script: { source: SOURCE, reads: READS } });
+      expect(preview.status).toBe("previewed");
+      expect(rejected).toHaveBeenCalledTimes(2);
+      expect(await c.call("bim_apply_output", argsOf(preview))).toMatchObject({ status: "saved" });
+      expect(rejected).toHaveBeenCalledTimes(2);
+    } finally {
+      await c.close();
+    }
+  });
+
   it("advertises the kept script from a preview on all four script tools", async () => {
     const c = await connect(localHost());
     try {
@@ -238,6 +309,7 @@ describe("script-sent-once", () => {
     expect(await c.call("bim_apply_output", argsOf(preview))).toMatchObject({ status: "saved" });
     const byId = await c.call("bim_run_script", { model_id: "other", script: { id: `scr_${"0".repeat(32)}` } });
     expect(byId).toMatchObject({ status: "refused", message: expect.stringContaining("keeps no scripts") });
+    expect(c.refreshes()).toBe(0);
     await c.close();
   });
 

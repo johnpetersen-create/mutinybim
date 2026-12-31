@@ -1,4 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
+import {
+  commissioningChecklist,
+  commissioningChecklistOptionsProblem,
+  type CommissioningTemplate,
+} from "../commissioning/checklist";
+import {
+  summarizePartChecklistRows,
+  type AssetCommissioningStatus,
+  type AssetCommissioningSummary,
+} from "../commissioning/results";
 import { isPlannedDate } from "../construction/stage-dates";
 import { PART_CATEGORIES, type ParamDef, type PartCategory, type PartTypeDefinition } from "../parts";
 import { elementsOfKind } from "../store";
@@ -122,6 +132,8 @@ export interface AssetRegisterOptions {
   readonly families?: readonly string[];
   /** The spaces (or older rooms) the part must stand in, by id. A part in no space is left out. */
   readonly spaces?: readonly string[];
+  /** Optional commissioning templates to evaluate applicable checklist steps per asset (#2287). */
+  readonly commissioningTemplates?: readonly CommissioningTemplate[];
   /** Opt in to attach BOM and long-lead timeline procurement data to each row and the register summary. */
   readonly includeProcurement?: boolean | AssetRegisterProcurementOptions;
 }
@@ -134,6 +146,8 @@ export interface AssetRegisterRow extends Omit<AssetValues, "problems"> {
   /** The part's mark (`AHU-1`); null when it has none. */
   readonly mark: string | null;
   readonly type: { readonly id: string; readonly family: string; readonly typeName: string; readonly label: string; readonly category: string };
+  /** Commissioning completion status (`passed` | `failed` | `in_progress` | `not_tested`) rolled up from recorded results (#2287). */
+  readonly commissioningStatus: AssetCommissioningStatus;
   /** The fields with no value, in register order. */
   readonly missing: readonly AssetRegisterField[];
   /** Present only when `includeProcurement` is enabled. */
@@ -169,6 +183,13 @@ export function assetRegisterOptionsProblem(options: AssetRegisterOptions): stri
   if (shape) return shape;
   const unknown = (options.categories ?? []).filter((c) => !(PART_CATEGORIES as readonly string[]).includes(c));
   if (unknown.length) return `${unknown.map((c) => `"${c}"`).join(", ")} isn't a part category; use ${PART_CATEGORIES.join(", ")}`;
+  if (options.commissioningTemplates !== undefined) {
+    if (!Array.isArray(options.commissioningTemplates)) return "commissioningTemplates must be a list of commissioning templates";
+    if (options.commissioningTemplates.length > 0) {
+      const cxProblem = commissioningChecklistOptionsProblem({ templates: options.commissioningTemplates });
+      if (cxProblem) return `commissioningTemplates: ${cxProblem}`;
+    }
+  }
   const proc = options.includeProcurement;
   if (proc !== undefined && proc !== false && proc !== true) {
     if (proc === null || typeof proc !== "object" || Array.isArray(proc)) {
@@ -335,6 +356,19 @@ export function assetRegister(elements: Readonly<Record<string, BimElement>>, op
   const rows: AssetRegisterRow[] = [];
   const problems: AssetRegisterProblem[] = [];
   const notPlaced: string[] = [];
+  const cxByPart = new Map<string, AssetCommissioningSummary>();
+  if (options.commissioningTemplates && options.commissioningTemplates.length > 0) {
+    const cx = commissioningChecklist(elements, { templates: options.commissioningTemplates });
+    const grouped = new Map<string, typeof cx.rows[number][]>();
+    for (const r of cx.rows) {
+      const bucket = grouped.get(r.elementId);
+      if (bucket) bucket.push(r);
+      else grouped.set(r.elementId, [r]);
+    }
+    for (const id of cx.equipment) {
+      cxByPart.set(id, summarizePartChecklistRows(grouped.get(id) ?? []));
+    }
+  }
   const includedTypeIds = new Set<string>();
   for (const part of elementsOfKind(elements, "part")) {
     const type = elements[part.typeId];
@@ -354,10 +388,13 @@ export function assetRegister(elements: Readonly<Record<string, BimElement>>, op
     if (!values) continue;
     if (spaces && (values.space.value === null || !spaces.has(values.space.value.id))) continue;
     const { problems: own, ...rest } = values;
+    const commissioning = cxByPart.get(part.id) ?? rest.commissioning;
     for (const message of own) problems.push({ elementId: part.id, message: `${part.mark || part.id}: ${message}` });
     includedTypeIds.add(type.id);
     rows.push({
       ...rest,
+      commissioning,
+      commissioningStatus: commissioning.status,
       assetId: part.id,
       elementId: part.id,
       mark: part.mark.trim() || null,

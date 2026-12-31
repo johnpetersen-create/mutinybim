@@ -9,6 +9,7 @@ import {
   FLYTHROUGH_REDUCED_MOTION_MODES,
   FLYTHROUGH_THEME_PRESETS,
   FLYTHROUGH_TITLE_PLACEMENTS,
+  PRESENTATION_CUT_MODES,
   PRESENTATION_TEMPLATE_IDS,
   STILL_RESOLUTION_PRESETS,
   cameraPathDurationSec,
@@ -19,13 +20,17 @@ import {
   type FlythroughFrameSample,
   type FlythroughPresentationTheme,
   type FlythroughReducedMotionMode,
+  type FlythroughStateBadge,
   type FlythroughThemePreset,
   type FlythroughTitlePlacement,
+  type PresentationComparisonOptions,
+  type PresentationCutMode,
   type PresentationTemplateId,
   type StillRenderBackendId,
   type StillRenderFormat,
   type StillRenderSpec,
   type StillResolutionPreset,
+  type VisualStyle,
 } from '@permitzip/bim-kernel'
 import { StoryboardOverlayCanvas, type FlythroughAspectPreset } from './FlythroughPreviewOverlay'
 import { Alert, AlertDescription, AlertTitle } from '../../ui/alert'
@@ -41,6 +46,7 @@ import {
   DialogTrigger,
 } from '../../ui/dialog'
 import { Field, FieldDescription, FieldLabel } from '../../ui/field'
+import { Input } from '../../ui/input'
 import { Progress } from '../../ui/progress'
 import {
   Select,
@@ -97,6 +103,8 @@ export interface ApplyPresentationTemplateRequest {
   readonly template: PresentationTemplateId
   readonly themePreset: PresentationThemeChoice
   readonly roomId?: string
+  readonly cutMode?: PresentationCutMode
+  readonly comparison?: PresentationComparisonOptions
 }
 
 /** A saved presentation flythrough (a 3D view's `flythrough`) offered in the Flythrough tab, keyed by its camera path id. */
@@ -104,7 +112,15 @@ export interface RenderExportStoryboardInfo {
   readonly viewId: string
   /** Video length with title cards and holds. */
   readonly durationSec: number
-  readonly shots: readonly { readonly label?: string; readonly caption?: string; readonly holdSec?: number }[]
+  readonly shots: readonly {
+    readonly label?: string
+    readonly caption?: string
+    readonly holdSec?: number
+    readonly visualStyle?: VisualStyle
+    readonly finishReveal?: number
+    readonly hasCropBox?: boolean
+    readonly stateBadge?: FlythroughStateBadge
+  }[]
   readonly titleCards: readonly { readonly title: string; readonly subtitle?: string; readonly atShot: number; readonly durationSec: number }[]
   readonly soundtrack?: { readonly uri: string; readonly title?: string; readonly credit?: string }
   readonly presentationTheme?: FlythroughPresentationTheme
@@ -116,6 +132,8 @@ export interface RenderFlythroughPreviewFrame {
   readonly caption?: string
   readonly title?: string
   readonly subtitle?: string
+  readonly finishReveal?: number
+  readonly stateBadge?: FlythroughStateBadge
 }
 
 /** Live frame readout for an in-flight flythrough export. */
@@ -157,6 +175,8 @@ export interface RenderExportDialogProps {
   readonly stillError?: string | null
   /** True when the current user has edit access to save/update storyboards (false in read-only sharing). */
   readonly canEditStoryboards?: boolean
+  /** Current saved model revision number (prefills Design Alternatives comparison metadata). */
+  readonly currentRevision?: number
   /** Rooms/spaces available in the model for the Plan to Room template. */
   readonly availableRooms?: readonly RenderExportAvailableRoom[]
   /** Build a new CameraPath from saved 3D views (shown when >= 2 camera views exist). */
@@ -277,6 +297,13 @@ const FLYTHROUGH_ASPECT_OPTIONS: readonly { readonly id: FlythroughAspectPreset;
 const PRESENTATION_TEMPLATE_LABELS: Readonly<Record<PresentationTemplateId, string>> = {
   arrival: 'Arrival (Exterior -> Approach -> Interior)',
   plan_to_room: 'Plan to Room (Overview -> Interior)',
+  drawing_to_building: 'Drawing to Building (Cut -> 3D -> Finishes)',
+  design_alternatives: 'Design Alternatives (Before / After)',
+}
+
+const PRESENTATION_CUT_MODE_LABELS: Readonly<Record<PresentationCutMode, string>> = {
+  plan: 'Plan Cut (Horizontal)',
+  section: 'Section Cut (Vertical)',
 }
 
 const PRESENTATION_THEME_LABELS: Readonly<Record<PresentationThemeChoice, string>> = {
@@ -318,6 +345,10 @@ const EMPTY_VIEWS: readonly RenderExportSavedViewItem[] = []
 
 function isPresentationTemplateId(value: string): value is PresentationTemplateId {
   return (PRESENTATION_TEMPLATE_IDS as readonly string[]).includes(value)
+}
+
+function isPresentationCutMode(value: string): value is PresentationCutMode {
+  return (PRESENTATION_CUT_MODES as readonly string[]).includes(value)
 }
 
 function isPresentationThemeChoice(value: string): value is PresentationThemeChoice {
@@ -406,6 +437,7 @@ export function RenderExportDialog({
   defaultFilename,
   canSaveRender,
   canEditStoryboards = true,
+  currentRevision,
   availableRooms = EMPTY_ROOMS,
   onRenderStill,
   onCancelStill,
@@ -448,6 +480,16 @@ export function RenderExportDialog({
   const [templateId, setTemplateId] = useState<PresentationTemplateId>('arrival')
   const [templateThemePreset, setTemplateThemePreset] = useState<PresentationThemeChoice>('editorial_light')
   const [templateRoomId, setTemplateRoomId] = useState<string>('')
+  const [templateCutMode, setTemplateCutMode] = useState<PresentationCutMode>('plan')
+  const [beforeLabel, setBeforeLabel] = useState<string>('Before — Baseline')
+  const [beforeStateRef, setBeforeStateRef] = useState<string>(() =>
+    currentRevision !== undefined ? `Rev ${Math.max(0, currentRevision - 1)}` : 'Rev 1',
+  )
+  const [afterLabel, setAfterLabel] = useState<string>('After — Proposed Option')
+  const [afterStateRef, setAfterStateRef] = useState<string>(() =>
+    currentRevision !== undefined ? `Rev ${Math.max(1, currentRevision)}` : 'Rev 2',
+  )
+  const [comparisonViewId, setComparisonViewId] = useState<string>('')
   const [overlaySampleKind, setOverlaySampleKind] = useState<'title' | 'caption'>('title')
   const [localFlythroughError, setLocalFlythroughError] = useState<string | null>(null)
 
@@ -561,6 +603,16 @@ export function RenderExportDialog({
           template: templateId,
           themePreset: templateThemePreset,
           ...(templateId === 'plan_to_room' && templateRoomId ? { roomId: templateRoomId } : {}),
+          ...(templateId === 'drawing_to_building' ? { cutMode: templateCutMode } : {}),
+          ...(templateId === 'design_alternatives'
+            ? {
+                comparison: {
+                  before: { label: beforeLabel.trim(), stateRef: beforeStateRef.trim() },
+                  after: { label: afterLabel.trim(), stateRef: afterStateRef.trim() },
+                  ...(comparisonViewId ? { viewpointViewIds: [comparisonViewId] } : {}),
+                },
+              }
+            : {}),
         }),
       )
         .then((created) => {
@@ -622,17 +674,21 @@ export function RenderExportDialog({
           },
         }
       }
-      if (previewFrame.caption) {
+      if (previewFrame.caption || previewFrame.stateBadge || previewFrame.finishReveal !== undefined) {
         return {
           timeSec: 0,
           shotIndex: 0,
           pose: dummyPose,
-          caption: { text: previewFrame.caption, opacity: 1 },
+          ...(previewFrame.caption ? { caption: { text: previewFrame.caption, opacity: 1 } } : {}),
+          ...(previewFrame.stateBadge ? { stateBadge: previewFrame.stateBadge } : {}),
+          ...(previewFrame.finishReveal !== undefined ? { finishReveal: previewFrame.finishReveal } : {}),
         }
       }
     }
     const firstCard = selectedStoryboard.titleCards[0]
-    const firstCaption = selectedStoryboard.shots.find((s) => s.caption)?.caption
+    const sampleShot =
+      selectedStoryboard.shots.find((s) => s.stateBadge || s.finishReveal !== undefined || s.caption) ??
+      selectedStoryboard.shots[0]
     if (overlaySampleKind === 'title' && firstCard) {
       return {
         timeSec: 0,
@@ -645,12 +701,14 @@ export function RenderExportDialog({
         },
       }
     }
-    if (firstCaption) {
+    if (sampleShot && (sampleShot.caption || sampleShot.stateBadge || sampleShot.finishReveal !== undefined)) {
       return {
         timeSec: 0,
         shotIndex: 0,
         pose: dummyPose,
-        caption: { text: firstCaption, opacity: 1 },
+        ...(sampleShot.caption ? { caption: { text: sampleShot.caption, opacity: 1 } } : {}),
+        ...(sampleShot.stateBadge ? { stateBadge: sampleShot.stateBadge } : {}),
+        ...(sampleShot.finishReveal !== undefined ? { finishReveal: sampleShot.finishReveal } : {}),
       }
     }
     if (firstCard) {
@@ -695,7 +753,7 @@ export function RenderExportDialog({
       )}
 
       <DialogContent
-        className="max-h-[85vh] overflow-y-auto border-border bg-popover text-foreground sm:max-w-lg"
+        className="max-h-[85vh] overflow-x-hidden overflow-y-auto border-border bg-popover text-foreground sm:max-w-xl"
         data-testid="render-export-dialog"
       >
         <DialogHeader>
@@ -711,6 +769,7 @@ export function RenderExportDialog({
 
         <Tabs
           value={activeTab}
+          className="min-w-0"
           onValueChange={(next) => {
             if (next === 'still' || next === 'flythrough') {
               setActiveTab(next)
@@ -915,10 +974,10 @@ export function RenderExportDialog({
           </TabsContent>
 
           {/* Tab 2: Flythrough */}
-          <TabsContent value="flythrough" className="mt-3 flex flex-col gap-3">
+          <TabsContent value="flythrough" className="mt-3 flex min-w-0 flex-col gap-3">
             {onApplyPresentationTemplate ? (
               <div
-                className="flex flex-col gap-2 rounded-md border border-border bg-muted/40 px-3 py-2.5"
+                className="flex min-w-0 flex-col gap-2 rounded-md border border-border bg-muted/40 px-3 py-2.5"
                 data-testid="render-presentation-templates"
               >
                 <div className="flex items-center justify-between gap-2">
@@ -932,7 +991,7 @@ export function RenderExportDialog({
                     </Badge>
                   ) : null}
                 </div>
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2">
                   <Select
                     value={templateId}
                     disabled={!canEditStoryboards || applyingTemplate || exportingFlythrough}
@@ -942,6 +1001,7 @@ export function RenderExportDialog({
                   >
                     <SelectTrigger
                       size="sm"
+                      className="w-full min-w-0 [&>span]:truncate"
                       aria-label="Presentation template"
                       data-testid="render-template-select"
                     >
@@ -967,6 +1027,7 @@ export function RenderExportDialog({
                   >
                     <SelectTrigger
                       size="sm"
+                      className="w-full min-w-0 [&>span]:truncate"
                       aria-label="Template theme preset"
                       data-testid="render-template-theme-select"
                     >
@@ -1012,6 +1073,105 @@ export function RenderExportDialog({
                   </Select>
                 ) : null}
 
+                {templateId === 'drawing_to_building' ? (
+                  <Select
+                    value={templateCutMode}
+                    disabled={!canEditStoryboards || applyingTemplate || exportingFlythrough}
+                    onValueChange={(next) => {
+                      if (isPresentationCutMode(next)) setTemplateCutMode(next)
+                    }}
+                  >
+                    <SelectTrigger
+                      size="sm"
+                      aria-label="Initial cut mode for Drawing to Building"
+                      data-testid="render-template-cut-mode-select"
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectGroup>
+                        {PRESENTATION_CUT_MODES.map((mode) => (
+                          <SelectItem key={mode} value={mode} className="text-xs">
+                            {PRESENTATION_CUT_MODE_LABELS[mode]}
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
+                ) : null}
+
+                {templateId === 'design_alternatives' ? (
+                  <div className="flex flex-col gap-1.5" data-testid="render-template-comparison-fields">
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <Input
+                        value={beforeLabel}
+                        disabled={!canEditStoryboards || applyingTemplate || exportingFlythrough}
+                        onChange={(e) => setBeforeLabel(e.target.value)}
+                        placeholder="Before label"
+                        aria-label="Before state label"
+                        data-testid="render-comparison-before-label"
+                        className="h-7 text-xs"
+                      />
+                      <Input
+                        value={beforeStateRef}
+                        disabled={!canEditStoryboards || applyingTemplate || exportingFlythrough}
+                        onChange={(e) => setBeforeStateRef(e.target.value)}
+                        placeholder="Before state / rev"
+                        aria-label="Before state reference"
+                        data-testid="render-comparison-before-ref"
+                        className="h-7 text-xs"
+                      />
+                      <Input
+                        value={afterLabel}
+                        disabled={!canEditStoryboards || applyingTemplate || exportingFlythrough}
+                        onChange={(e) => setAfterLabel(e.target.value)}
+                        placeholder="After label"
+                        aria-label="After state label"
+                        data-testid="render-comparison-after-label"
+                        className="h-7 text-xs"
+                      />
+                      <Input
+                        value={afterStateRef}
+                        disabled={!canEditStoryboards || applyingTemplate || exportingFlythrough}
+                        onChange={(e) => setAfterStateRef(e.target.value)}
+                        placeholder="After state / rev"
+                        aria-label="After state reference"
+                        data-testid="render-comparison-after-ref"
+                        className="h-7 text-xs"
+                      />
+                    </div>
+                    {cameraViewCount > 0 ? (
+                      <Select
+                        value={comparisonViewId || '__auto__'}
+                        disabled={!canEditStoryboards || applyingTemplate || exportingFlythrough}
+                        onValueChange={(next) => setComparisonViewId(next === '__auto__' ? '' : next)}
+                      >
+                        <SelectTrigger
+                          size="sm"
+                          aria-label="Matched viewpoint for Design Alternatives"
+                          data-testid="render-comparison-viewpoint-select"
+                        >
+                          <SelectValue placeholder="Derived matched viewpoints (auto)" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectGroup>
+                            <SelectItem value="__auto__" className="text-xs">
+                              Derived matched viewpoints (auto)
+                            </SelectItem>
+                            {savedViews
+                              .filter((v) => v.hasCamera)
+                              .map((v) => (
+                                <SelectItem key={v.id} value={v.id} className="text-xs">
+                                  Matched view: {v.name}
+                                </SelectItem>
+                              ))}
+                          </SelectGroup>
+                        </SelectContent>
+                      </Select>
+                    ) : null}
+                  </div>
+                ) : null}
+
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[11px] text-muted-foreground">
                     Frames the saved native model without editing any building elements.
@@ -1035,8 +1195,8 @@ export function RenderExportDialog({
               </div>
             ) : null}
 
-            <Field className="gap-1.5">
-              <div className="flex items-center justify-between gap-2">
+            <Field className="min-w-0 gap-1.5">
+              <div className="flex min-w-0 items-center justify-between gap-2">
                 <FieldLabel
                   htmlFor="render-path-select"
                   className="text-xs font-medium text-foreground"
@@ -1071,6 +1231,7 @@ export function RenderExportDialog({
                   <SelectTrigger
                     id="render-path-select"
                     size="sm"
+                    className="w-full min-w-0 [&>span]:truncate"
                     aria-label="Camera path"
                     data-testid="render-path-select"
                   >
@@ -1128,10 +1289,10 @@ export function RenderExportDialog({
 
             {selectedStoryboard ? (
               <div
-                className="flex flex-col gap-2 rounded-md border border-border px-3 py-2.5 text-xs"
+                className="flex min-w-0 flex-col gap-2 rounded-md border border-border px-3 py-2.5 text-xs"
                 data-testid="render-storyboard"
               >
-                <div className="flex flex-col gap-2 border-b border-border pb-2" data-testid="render-storyboard-theme">
+                <div className="flex min-w-0 flex-col gap-2 border-b border-border pb-2" data-testid="render-storyboard-theme">
                   <div className="flex items-center justify-between gap-2">
                     <span className="flex items-center gap-1.5 font-medium text-foreground">
                       <Palette className="size-3.5 text-muted-foreground" aria-hidden />
@@ -1176,7 +1337,7 @@ export function RenderExportDialog({
                   </div>
 
                   {resolvedStoryboardTheme && onUpdateStoryboardTheme && canEditStoryboards ? (
-                    <div className="grid grid-cols-2 gap-2" data-testid="render-theme-controls">
+                    <div className="grid min-w-0 grid-cols-2 gap-2" data-testid="render-theme-controls">
                       <Select
                         value={resolvedStoryboardTheme.titlePlacement}
                         disabled={exportingFlythrough}
@@ -1188,7 +1349,7 @@ export function RenderExportDialog({
                           })
                         }}
                       >
-                        <SelectTrigger size="sm" className="h-7 text-[11px]" aria-label="Title placement" data-testid="render-theme-title-placement">
+                        <SelectTrigger size="sm" className="h-7 w-full min-w-0 text-[11px] [&>span]:truncate" aria-label="Title placement" data-testid="render-theme-title-placement">
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
@@ -1213,7 +1374,7 @@ export function RenderExportDialog({
                           })
                         }}
                       >
-                        <SelectTrigger size="sm" className="h-7 text-[11px]" aria-label="Caption placement" data-testid="render-theme-caption-placement">
+                        <SelectTrigger size="sm" className="h-7 w-full min-w-0 text-[11px] [&>span]:truncate" aria-label="Caption placement" data-testid="render-theme-caption-placement">
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
@@ -1238,7 +1399,7 @@ export function RenderExportDialog({
                           })
                         }}
                       >
-                        <SelectTrigger size="sm" className="h-7 text-[11px]" aria-label="Overlay font family" data-testid="render-theme-font-family">
+                        <SelectTrigger size="sm" className="h-7 w-full min-w-0 text-[11px] [&>span]:truncate" aria-label="Overlay font family" data-testid="render-theme-font-family">
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
@@ -1263,7 +1424,7 @@ export function RenderExportDialog({
                           })
                         }}
                       >
-                        <SelectTrigger size="sm" className="h-7 text-[11px]" aria-label="Motion preference" data-testid="render-theme-reduced-motion">
+                        <SelectTrigger size="sm" className="h-7 w-full min-w-0 text-[11px] [&>span]:truncate" aria-label="Motion preference" data-testid="render-theme-reduced-motion">
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
@@ -1330,9 +1491,26 @@ export function RenderExportDialog({
                     ))}
                   {selectedStoryboard.shots.map((shot, i) => (
                     <li key={`shot-${i}`} className="flex flex-col">
-                      <span className="font-medium text-foreground">
-                        {i + 1}. {shot.label ?? `Shot ${i + 1}`}
-                        {shot.holdSec ? <span className="font-normal text-muted-foreground"> · hold {formatDurationSec(shot.holdSec)}</span> : null}
+                      <span className="flex flex-wrap items-center gap-1 font-medium text-foreground">
+                        <span>
+                          {i + 1}. {shot.label ?? `Shot ${i + 1}`}
+                          {shot.holdSec ? <span className="font-normal text-muted-foreground"> · hold {formatDurationSec(shot.holdSec)}</span> : null}
+                        </span>
+                        {shot.stateBadge ? (
+                          <Badge variant="secondary" className="px-1 py-0 text-[10px] uppercase">
+                            {shot.stateBadge.role} · {shot.stateBadge.stateRef}
+                          </Badge>
+                        ) : null}
+                        {shot.finishReveal !== undefined ? (
+                          <Badge variant="outline" className="px-1 py-0 text-[10px]">
+                            Finish {Math.round(shot.finishReveal * 100)}%
+                          </Badge>
+                        ) : null}
+                        {shot.hasCropBox ? (
+                          <Badge variant="outline" className="px-1 py-0 text-[10px]">
+                            Cut
+                          </Badge>
+                        ) : null}
                       </span>
                       {shot.caption ? <span className="text-muted-foreground">“{shot.caption}”</span> : null}
                       {selectedStoryboard.titleCards
@@ -1368,8 +1546,8 @@ export function RenderExportDialog({
               </div>
             ) : null}
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <Field className="gap-1.5">
+            <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
+              <Field className="min-w-0 gap-1.5">
                 <FieldLabel
                   htmlFor="render-flythrough-mode-select"
                   className="text-xs font-medium text-foreground"
@@ -1386,6 +1564,7 @@ export function RenderExportDialog({
                   <SelectTrigger
                     id="render-flythrough-mode-select"
                     size="sm"
+                    className="w-full min-w-0 [&>span]:truncate"
                     aria-label="Flythrough export mode"
                     data-testid="render-flythrough-mode-select"
                   >
@@ -1403,7 +1582,7 @@ export function RenderExportDialog({
                 </Select>
               </Field>
 
-              <Field className="gap-1.5">
+              <Field className="min-w-0 gap-1.5">
                 <FieldLabel
                   htmlFor="render-flythrough-aspect-select"
                   className="text-xs font-medium text-foreground"
@@ -1420,6 +1599,7 @@ export function RenderExportDialog({
                   <SelectTrigger
                     id="render-flythrough-aspect-select"
                     size="sm"
+                    className="w-full min-w-0 [&>span]:truncate"
                     aria-label="Flythrough aspect ratio"
                     data-testid="render-flythrough-aspect-select"
                   >

@@ -32,9 +32,9 @@ const KINDS = ["part", "part_type", "level", "space", "room", "run_segment", "ru
 /** Extra kinds read when `includeProcurement` is enabled so submittals and 4D stages never read missing. */
 const PROCUREMENT_KINDS = ["submittal", "construction_stage"] as const;
 
-type ScheduleOptions = AssetRegisterReadOptions & { readonly name?: string; readonly id?: string };
+type ScheduleOptions = Omit<AssetRegisterReadOptions, "commissioningTemplates"> & { readonly name?: string; readonly id?: string };
 const filters = { categories: true, families: true, spaces: true, includeProcurement: true } as const;
-const READ_OPTIONS = knownOptionKeys<AssetRegisterReadOptions>(filters);
+const READ_OPTIONS = knownOptionKeys<AssetRegisterReadOptions>({ ...filters, commissioningTemplates: true });
 const SCHEDULE_OPTIONS = knownOptionKeys<ScheduleOptions>({ ...filters, name: true, id: true });
 const PROCUREMENT_OPTIONS = knownOptionKeys<AssetRegisterProcurementOptions>({ longLeadOverWeeks: true, statusDate: true, atRiskWindowDays: true });
 
@@ -51,6 +51,7 @@ function checked(helper: string, options: AssetRegisterReadOptions, keys: Readon
     ...(options.categories !== undefined ? { categories: options.categories } : {}),
     ...(options.families !== undefined ? { families: options.families } : {}),
     ...(options.spaces !== undefined ? { spaces: options.spaces } : {}),
+    ...(options.commissioningTemplates !== undefined ? { commissioningTemplates: options.commissioningTemplates } : {}),
     ...(options.includeProcurement !== undefined ? { includeProcurement: options.includeProcurement } : {}),
   };
 }
@@ -99,5 +100,5 @@ export function assetRegisterSchedule(ctx: ScriptContext, input: ScheduleOptions
 
 export type {
   AssetHandoverCell, AssetHandoverSheet, AssetHandoverWorkbook,
-  AssetBasis, AssetCareInput, AssetProcurementUrgency, AssetRegister, AssetRegisterField, AssetRegisterProblem, AssetRegisterProcurementOptions, AssetRegisterProcurementSummary, AssetRegisterRow, AssetRegisterRowProcurement, AssetFeedStep, AssetSpace, AssetSystem, AssetValue, MaintenanceTask,
+  AssetBasis, AssetCareInput, AssetCommissioningStatus, AssetCommissioningSummary, AssetProcurementUrgency, AssetRegister, AssetRegisterField, AssetRegisterProblem, AssetRegisterProcurementOptions, AssetRegisterProcurementSummary, AssetRegisterRow, AssetRegisterRowProcurement, AssetFeedStep, AssetSpace, AssetSystem, AssetValue, MaintenanceTask,
 } from "@permitzip/bim-kernel";

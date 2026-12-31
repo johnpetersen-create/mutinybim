@@ -9,6 +9,7 @@ import type { CalcSheetEvaluation, CalcSheetSpec, CalcTableSource } from "./type
 import { QUANTITY_CHANGE_SHEET } from "./quantity-change";
 import { CHECKLIST_ROLLUP_SHEET } from "./checklist-rollup";
 import { COMMISSIONING_CHECKLIST_SHEET } from "./commissioning-checklist";
+import { COMMISSIONING_SUMMARY_SHEET } from "./commissioning-summary";
 import { INSTALL_PROGRESS_SHEET } from "./install-progress";
 import { INSTALL_STATUS_KEY_SHEET } from "./install-status-key";
 import { BID_PACKAGES_SHEET } from "./bid-packages";
@@ -83,18 +84,23 @@ export function calcSheetSpecProblems(spec: CalcSheetSpec): string[] {
     if (known.has(key)) out.push(`${spec.title}: ${what} ${key} is defined twice`);
     known.add(key);
   };
+  const precision = (kind: string, key: string, digits: number | undefined) => {
+    if (digits !== undefined && (!Number.isInteger(digits) || digits < 0 || digits > 20)) {
+      out.push(`${spec.title}: ${kind} ${key} needs an integer from 0 to 20 for maximumFractionDigits`);
+    }
+  };
   for (const i of spec.inputs) {
     define(i.key, "input");
-    const digits = i.maximumFractionDigits;
-    if (digits !== undefined && (!Number.isInteger(digits) || digits < 0 || digits > 20)) {
-      out.push(`${spec.title}: input ${i.key} needs an integer from 0 to 20 for maximumFractionDigits`);
-    }
+    precision("input", i.key, i.maximumFractionDigits);
   }
   for (const l of spec.lookups) {
     for (const ref of [l.row.input, l.column.input]) if (!known.has(ref)) out.push(`${spec.title}: lookup ${l.key} reads ${ref}, which isn't an input`);
     define(l.key, "lookup");
   }
-  for (const s of spec.steps) define(s.key, "step");
+  for (const s of spec.steps) {
+    define(s.key, "step");
+    precision("step", s.key, s.maximumFractionDigits);
+  }
   for (const c of spec.checks) if (!known.has(c.value)) out.push(`${spec.title}: check ${c.key} compares ${c.value}, which isn't defined`);
   if (!known.has(spec.result.key)) out.push(`${spec.title}: the result ${spec.result.key} isn't defined`);
   return out;
@@ -107,6 +113,7 @@ const KERNEL_CALC_SHEETS: ReadonlyMap<string, CalcSheetTemplateRow> = new Map([
   [QUANTITY_CHANGE_SHEET.id, QUANTITY_CHANGE_SHEET],
   [CHECKLIST_ROLLUP_SHEET.id, CHECKLIST_ROLLUP_SHEET],
   [COMMISSIONING_CHECKLIST_SHEET.id, COMMISSIONING_CHECKLIST_SHEET],
+  [COMMISSIONING_SUMMARY_SHEET.id, COMMISSIONING_SUMMARY_SHEET],
   [INSTALL_PROGRESS_SHEET.id, INSTALL_PROGRESS_SHEET],
   [INSTALL_STATUS_KEY_SHEET.id, INSTALL_STATUS_KEY_SHEET],
   [BID_PACKAGES_SHEET.id, BID_PACKAGES_SHEET],

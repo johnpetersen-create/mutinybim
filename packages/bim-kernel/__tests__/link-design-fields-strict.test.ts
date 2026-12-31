@@ -30,8 +30,23 @@ describe("a link's design fields are checked, not dropped", () => {
   it("creating a link with one is refused too, and a misspelt conductor field names the conductor fields", () => {
     expect(refusal({ type: "create_service_link", linkId: "c1", sourceId: "p1", members: [], electrical: { ratingA: 20, poles: 2 } })).toMatch(/^create_service_link doesn't take poles \(at electrical\), .* electrical takes: ratingA, /);
     expect(refusal({ type: "create_service_link", linkId: "c1", sourceId: "p1", members: [], electrical: { conductors: { sets: 1, phaseSize: "12", material: "cu", groundsize: "12" } } })).toMatch(
-      /^create_service_link doesn't take groundsize \(at electrical\.conductors\), .* electrical\.conductors takes: sets, phaseSize, neutralSize, groundSize, material\.$/,
+      /^create_service_link doesn't take groundsize \(at electrical\.conductors\), .* electrical\.conductors takes: sets, phaseSize, neutralSize, groundSize, groundRole, material\.$/,
     );
+  });
+
+  it("requires a ground size for either bonding role on creation and edit", () => {
+    const conductors = { sets: 1, phaseSize: "4/0", material: "cu" };
+    for (const link of [
+      { type: "create_service_link", linkId: "c1", sourceId: "p1", members: [] },
+      { type: "edit_service_link", linkId: "c1" },
+    ]) {
+      for (const groundRole of ["ssbj", "egc"]) {
+        const withRole = { ...conductors, groundRole };
+        expect(commandSchema.safeParse({ ...link, electrical: { conductors: withRole } }).success).toBe(false);
+        const electrical = { conductors: { ...withRole, groundSize: "2" } };
+        expect(commandSchema.parse({ ...link, electrical })).toMatchObject({ electrical });
+      }
+    }
   });
 
   it("the fields it has still parse, and null still clears one", () => {

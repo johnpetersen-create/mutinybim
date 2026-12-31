@@ -6,10 +6,10 @@
  * Code of Record. The sheets print clean, in both units, and a guest gets boxes only.
  */
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
-import { buildSheetBaseScene, buildViewScene, commandSchema, executeCommand, playCopy, sheetProof, updatePlayCopy, withUpgradePolicy, type BimElement, type Command, type ModelState } from "@permitzip/bim-kernel";
+import { buildSheetSceneFor, buildSheetBaseScene, buildViewScene, commandSchema, executeCommand, playCopy, sheetProof, updatePlayCopy, withUpgradePolicy, type BimElement, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
 import { connectorSetOf, fireBlockingOf, lateralSheetSpec, lateralSystemOf } from "@permitzip/bim-pack-structural";
-import { GUEST_STUDY, guestStudy } from "../testing/showcase";
+import { blocksOver, GUEST_STUDY, guestStudy } from "../testing/showcase";
 import { RESIDENTIAL_DESIGN_GROUP, RESIDENTIAL_DESIGN_IDS, RESIDENTIAL_DESIGN_SHEETS } from "../src/seed/showcase-residential-design";
 
 const model = guestStudy("showcase-s613", RESIDENTIAL_DESIGN_GROUP);
@@ -42,6 +42,15 @@ describe("Showcase S-613 and S-614", () => {
       expect(sections(show).length).toBeGreaterThan(0);
     }
     expect(printed.flatMap(([, show]) => sections(show))).toEqual(sections("checks"));
+  });
+  it("prints which SDPWS edition is on record, a section of one column, clear of the schedule below it", () => {
+    withModelStatePacks(model, () => {
+      const sheet = RESIDENTIAL_DESIGN_SHEETS.design;
+      const words = buildSheetSceneFor(model, sheet, { projectName: "Showcase" }).primitives.flatMap((p) => (p.kind === "text" ? [p.text.toUpperCase()] : []));
+      expect(words).toContain("SDPWS CODE OF RECORD");
+      expect(words.some((w) => /^SDPWS 2021 RECORDED/.test(w))).toBe(true);
+      expect(blocksOver(model, sheet)).toEqual([]);
+    });
   });
   it("shear walls: 700 plf x 0.92 / 2.0 for wind and / 2.8 for seismic; every check stated passes", () => {
     const r = lateral(model);

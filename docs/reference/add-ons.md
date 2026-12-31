@@ -71,8 +71,8 @@ Water, drainage, vent and fuel gas networks; fixture units; plumbing and gas siz
 | Agent tools | 3 |
 | Block tables | 1 |
 | Built-in part types | 137 |
-| Calculation sheets | 10 |
-| Calculations | 16 |
+| Calculation sheets | 11 |
+| Calculations | 17 |
 | Catalog record types | 2 |
 | Commands | 4 |
 | Connection fields | 2 |
@@ -124,8 +124,8 @@ Air and hydronic networks served by equipment; ventilation and pressurization.
 | Add-on library rows | 7 |
 | Block tables | 7 |
 | Built-in part types | 44 |
-| Calculation sheets | 6 |
-| Calculations | 25 |
+| Calculation sheets | 7 |
+| Calculations | 26 |
 | Catalog record types | 3 |
 | Chart coordinate spaces | 1 |
 | Chart data sources | 5 |
@@ -153,7 +153,7 @@ Air and hydronic networks served by equipment; ventilation and pressurization.
 | Load sections | 1 |
 | Materials | 7 |
 | Measure rules | 2 |
-| Metric reads | 1 |
+| Metric reads | 3 |
 | Metrics package sections | 1 |
 | Network adapters | 1 |
 | Network couplings | 3 |
@@ -186,6 +186,7 @@ Fire protection and its two disciplines, fire alarm and fire suppression, each w
 
 | What it contributes | Items |
 | --- | --- |
+| Built-in part types | 3 |
 | Disciplines | 3 |
 | Form schedules | 1 |
 | Linked model categories in plans | 1 |
@@ -244,8 +245,8 @@ Steel and precast concrete beams, columns and pad footings, wide-flange and prec
 | Bodies by class | 26 |
 | Built-in graphic styles | 7 |
 | Built-in part types | 83 |
-| Calculation sheets | 45 |
-| Calculations | 63 |
+| Calculation sheets | 47 |
+| Calculations | 65 |
 | Catalog record types | 1 |
 | Commands | 6 |
 | Derived-zone rules | 1 |
@@ -291,8 +292,8 @@ Storm catchments, inlets, manholes, outfalls and alignments; rational-method run
 | Add-on library rows | 11 |
 | Block dependencies | 1 |
 | Built-in part types | 17 |
-| Calculation sheets | 12 |
-| Calculations | 17 |
+| Calculation sheets | 14 |
+| Calculations | 19 |
 | Commands | 15 |
 | Element classes | 56 |
 | Element kinds | 10 |

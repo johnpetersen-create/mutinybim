@@ -67,6 +67,9 @@ const EXPECTED: Readonly<Record<string, readonly [string, string]>> = {
   "builtin:plumbing-sewage-ejector@1": ["IfcPump", "SUBMERSIBLEPUMP"],
   "builtin:plumbing-condensate-pump@1": ["IfcPump", "SUMPPUMP"],
   "builtin:plumbing-grease-interceptor@1": ["IfcInterceptor", "GREASE"],
+  "builtin:fp-sprinkler-pendent@1": ["IfcFireSuppressionTerminal", "SPRINKLER"],
+  "builtin:fp-sprinkler-upright@1": ["IfcFireSuppressionTerminal", "SPRINKLER"],
+  "builtin:fp-sprinkler-sidewall@1": ["IfcFireSuppressionTerminal", "SPRINKLER"],
   "builtin:plumbing-roof-drain@1": ["IfcWasteTerminal", "ROOFDRAIN"],
   "builtin:plumbing-overflow-roof-drain@1": ["IfcWasteTerminal", "ROOFDRAIN"],
   "builtin:plumbing-vtr@1": ["IfcStackTerminal", "USERDEFINED"],
@@ -211,6 +214,9 @@ describe("a part is written as what it is (#258 item 6)", () => {
     expect(partHomes("IfcDiscreteAccessory", "USERDEFINED", "pipe_hanger")).toEqual(["IfcValve"]);
     expect(partHomes("IfcDiscreteAccessory", "USERDEFINED", "Firm brace")).toEqual([]);
     expect(partHomes("IfcDiscreteAccessory", "BRACKET", "pipe_hanger")).toEqual([]);
+    // Another program's sprinkler carries no role, so it keeps its own mapping (#419).
+    expect(partHomes("IfcFireSuppressionTerminal", "SPRINKLER", "sprinkler_head")).toEqual(["IfcValve"]);
+    expect(partHomes("IfcFireSuppressionTerminal", "SPRINKLER")).toEqual([]);
     expect(partEntity("IfcValve", {}, "Pipe hanger, clevis")?.entity).toBe("IfcValve");
     expect(partEntity("IfcValve", {}, "Condensate pump")?.entity).toBe("IfcValve");
     expect(partEntity("IfcValve", { accessory_role: "condensate_pump" }, "Bomba de condensado")).toEqual({ entity: "IfcPump", predefinedType: "SUMPPUMP" });
@@ -223,7 +229,7 @@ describe("a part is written as what it is (#258 item 6)", () => {
       if (w.predefinedType === "USERDEFINED") expect(w.objectType).toBe(row.entry.definition.familyName);
     });
     // Each type object is the entity's own type entity, with the same PredefinedType.
-    const types = [...file.entities.values()].filter((e) => /^IFC(DISCRETEACCESSORY|VALVE|SANITARYTERMINAL|WASTETERMINAL|BOILER|BURNER|ELECTRICAPPLIANCE|TANK|FLOWMETER|PUMP|INTERCEPTOR|STACKTERMINAL|FILTER)TYPE$/.test(e.type));
+    const types = [...file.entities.values()].filter((e) => /^IFC(DISCRETEACCESSORY|VALVE|SANITARYTERMINAL|WASTETERMINAL|BOILER|BURNER|ELECTRICAPPLIANCE|TANK|FLOWMETER|PUMP|INTERCEPTOR|STACKTERMINAL|FILTER|FIRESUPPRESSIONTERMINAL)TYPE$/.test(e.type));
     expect(new Set(types.map((t) => t.type))).toEqual(new Set(Object.values(EXPECTED).map(([entity]) => `${entity.toUpperCase()}TYPE`)));
     expect(out.report.warnings.filter((w) => /is not a .* type/.test(w))).toEqual([]);
   });

@@ -4,6 +4,7 @@ import {
   ELEMENTS_LINKED_COPY_FEATURE,
   PARTS_LINKED_COPY_FEATURE,
   PARTS_LINKED_WALL_FACE_FEATURE,
+  PARTS_LINKED_WALL_FRONT_FEATURE,
   asRevision,
   executeCommand,
   referenceDisplayPreset,
@@ -34,6 +35,7 @@ const LINKED_FEATURES = [
   ELEMENTS_LINKED_COPY_FEATURE,
   PARTS_LINKED_COPY_FEATURE,
   PARTS_LINKED_WALL_FACE_FEATURE,
+  PARTS_LINKED_WALL_FRONT_FEATURE,
   "views:linked_hidden_elements",
 ];
 
@@ -297,7 +299,7 @@ describe("issue #834: linked IFC fixture converter, delta tracking, linked-wall 
       reads: { levels: true, linked: true, kinds: ["part", "part_type"] },
       parameters: {},
       run(ctx) {
-        ifc.convertLinkedParts(ctx, {
+        const result = ifc.convertLinkedParts(ctx, {
           level: "L1",
           linkedModelId: "arch-bg",
           rules: [
@@ -307,6 +309,8 @@ describe("issue #834: linked IFC fixture converter, delta tracking, linked-wall 
             { ifcClass: "IfcOutlet", partType: "builtin:duplex-receptacle@1", markPrefix: "R-", hostOnLinkedWall: { maxDistance: units.in(18) } },
           ],
         });
+        const wc = result.converted.find(item => item.globalId === "fix-wc-1")!;
+        equipment.hostOnLinkedWall(ctx, wc.partId, { linkedModelId: "arch-bg", frontAxis: "+x" });
       },
     });
 
@@ -416,6 +420,7 @@ describe("issue #834: linked IFC fixture converter, delta tracking, linked-wall 
     const partsAfter = Object.values(model.elements).filter((e): e is PartInstance => e.kind === "part");
     const wcAfter = partsAfter.find((p) => p.provenance?.linkedCopy?.globalId === "fix-wc-1")!;
     expect(wcAfter.position.y).toBe(4100);
+    expect(wcAfter).toMatchObject({ rotationDeg: 270, host: { frontAxis: "+x" } });
     const lavAfter = partsAfter.find((p) => p.provenance?.linkedCopy?.globalId === "fix-lav-1")!;
     expect(lavAfter.position.x).toBe(3350);
     const lt1After = partsAfter.find((p) => p.provenance?.linkedCopy?.globalId === "fix-lt-1")!;
