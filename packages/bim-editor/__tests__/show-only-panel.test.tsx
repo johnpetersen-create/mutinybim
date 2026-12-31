@@ -186,6 +186,11 @@ it('says nothing on a drafted detail, which has no objects to leave out', () => 
 
 describe('objects with no clear discipline', () => {
   const box = () => screen.queryByTestId('vp-show-unidentified')
+  // Check the name of this checkbox directly. Rebuilding every label's controls
+  // across the full editor on each count update is very expensive in jsdom.
+  const expectCount = (n: number) => waitFor(() => {
+    expect(box()).toHaveAccessibleName(`Objects with no clear discipline (${n})`)
+  }, LONG)
   const hide = { type: 'set_view_properties', viewId: 'v', props: { showOnlyUnidentified: false } }
   /** Walls filed under no discipline. */
   const withNobodys = (count: number, base = modelOf()) => {
@@ -197,7 +202,8 @@ describe('objects with no clear discipline', () => {
     const panel = open(withNobodys(3), true, scheme)
     expect(box()).toBeNull()
     await choose('vp-show-only', 'Plumbing')
-    expect(await screen.findByLabelText('Objects with no clear discipline (3)', {}, LONG)).toBeChecked()
+    await expectCount(3)
+    expect(box()).toBeChecked()
     fireEvent.click(screen.getByTestId('vp-show-unidentified'))
     expect(panel.props()).toMatchObject({ showOnlyDisciplines: ['plumbing'], showOnlyUnidentified: false })
     expect(box()).not.toBeChecked()
@@ -217,7 +223,8 @@ describe('objects with no clear discipline', () => {
     expect(box()).toBeNull()
     cleanup()
     open(run(none, hide))
-    expect(await screen.findByLabelText('Objects with no clear discipline (0)', {}, LONG)).not.toBeChecked()
+    await expectCount(0)
+    expect(box()).not.toBeChecked()
   })
 
   it('are counted after the edit that asks for them, which never waits for it', async () => {
@@ -225,7 +232,8 @@ describe('objects with no clear discipline', () => {
     await choose('vp-show-only', 'Plumbing')
     expect(notice()).toHaveTextContent('Shows only Plumbing')
     expect(box()).toBeNull()
-    expect(await screen.findByLabelText('Objects with no clear discipline (2)', {}, LONG)).toBeChecked()
+    await expectCount(2)
+    expect(box()).toBeChecked()
   })
 
   it('are counted a little at a time, and start over at the next edit', async () => {

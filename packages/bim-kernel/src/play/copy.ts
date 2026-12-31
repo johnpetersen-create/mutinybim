@@ -290,9 +290,14 @@ function maker(model: ModelState, startViewId: string | null, { views, kept, hid
     for (const el of elementValues(model.elements)) {
       if (!standsSomewhere(el.kind) || !faceOf(el.kind) || gone(el) || (el.kind === "part" && el.planned)) continue;
       const own = had(el.id);
-      const said = own && storedField(own, "leftOutOf"), saidOf = Array.isArray(said) ? said.join() : "";
-      const { result: other, reads } = withElementReads(model.elements, (elements) =>
-        shown.mayShow(el, elements) !== (own !== undefined) || (own !== undefined && leftOutOf(el, elements).join() !== saidOf));
+      const { result: other, reads } = withElementReads(model.elements, (elements) => {
+        if (shown.mayShow(el, elements) !== (own !== undefined)) return true;
+        if (!own) return false;
+        // A view id can contain a comma. Compare the actual ids, never their joined text.
+        const said = storedField(own, "leftOutOf"), previous = Array.isArray(said) ? said : [];
+        const next = leftOutOf(el, elements);
+        return previous.length !== next.length || next.some((id, at) => previous[at] !== id);
+      });
       readers.add(el.id, reads);
       if (other) out.push(el.id);
     }

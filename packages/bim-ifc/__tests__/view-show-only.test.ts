@@ -564,6 +564,18 @@ describe("someone who came in by a guest link", () => {
     expect(standing(guest).map((el) => el.id as string)).not.toContain("pipe-heat");
   });
 
+  it("keeps each game's visibility separate when a view id looks like two joined ids", () => {
+    const id = "walk,guest:game", first = withGame([A], [A]), game = view(first, "game");
+    const before = only(put(first, { ...game, id, name: "Other game" }), id, P);
+    const guest = playCopy(before, "walk");
+    expect(shownIn(before, id, guest.model)).toContain("pipe-cold");
+    const after = only(only(only(before, "walk", P), "game", P), id, A);
+    const changed = updatePlayCopy(guest, after, ["walk", "game", id]);
+    if (!changed) throw new Error("expected an incremental change");
+    for (const shared of ["walk", "game", id]) expect(shownIn(after, shared, changed.copy.model)).toEqual(shownIn(after, shared));
+    expect(shownIn(after, id, changed.copy.model)).not.toContain("pipe-cold");
+  });
+
   it("goes on seeing the same while the host changes what is shown, a system or a type", () => {
     let host = withGame([P], [A, F]);
     let guest = playCopy(host, "walk");

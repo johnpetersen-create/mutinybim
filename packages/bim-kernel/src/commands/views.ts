@@ -158,7 +158,7 @@ import { diagramDefinitionSchema, diagramHintsSchema } from "../diagrams/definit
 import { SYSTEM_LINE_PATTERNS } from "../routing/system-graphics";
 import { categoryOverridesWritable } from "../categories/feature";
 import { VIEW_SCHEMATIC_DETAIL_FEATURE, VIEW_SYMBOL_SCALE_FEATURE } from "../categories/types";
-import { DETAIL_GROUP_MAX_LENGTH, ELEMENT_ID_MAX_LENGTH, isRegistryIdShape } from "../ids";
+import { DETAIL_GROUP_MAX_LENGTH, ELEMENT_ID_MAX_LENGTH, REGISTRY_ID_MAX_LENGTH, isRegistryIdShape } from "../ids";
 import { DETAIL_SOURCE_FEATURE, detailSourceSchema } from "../annotation/detail-source";
 import { diagramItemsOf } from "../diagrams/evaluate";
 import { diagramKindStoreRefusal } from "../diagrams/kinds";
@@ -527,7 +527,7 @@ const viewPropsPatchObject = z
     /** null: back to the disciplines named in `showReferenceDisciplines`. */
     referenceLabels: referenceLabelsSchema.nullable(),
     /** Show only these disciplines' objects. Replaces the whole list; [] clears it, and "all" shows everything whatever a view of the template says. */
-    showOnlyDisciplines: z.array(z.string().min(1).max(64)).max(40),
+    showOnlyDisciplines: z.array(z.string().min(1).max(REGISTRY_ID_MAX_LENGTH)).max(40),
     /** Beside `showOnlyDisciplines`: false also leaves out the objects nothing says whose they are. Clearing the list clears it. */
     showOnlyUnidentified: z.boolean(),
     /** Plans: multiplier for annotative paper-space symbols and `minPaperMm` floors (0.5–3.0). */

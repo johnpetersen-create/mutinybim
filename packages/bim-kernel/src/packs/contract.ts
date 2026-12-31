@@ -26,6 +26,12 @@ export { PACK_CONTRACT_VERSION } from "./version";
 export const RESERVED_PACK_NAMESPACES: readonly string[] = ["firm", "core", "kernel", "builtin", "project", "user", "use"];
 
 const PACK_NAMESPACE_PATTERN = /^[a-z][a-z0-9_]{1,23}$/;
+
+/** True for a namespace an add-on can claim, excluding the kernel and firm library. */
+export function isPackNamespace(id: string): boolean {
+  return PACK_NAMESPACE_PATTERN.test(id) && !RESERVED_PACK_NAMESPACES.includes(id);
+}
+
 const SEMVER_PATTERN = /^(\d+)\.(\d+)\.(\d+)(?:-[0-9A-Za-z.-]+)?$/;
 
 /**
@@ -134,8 +140,11 @@ export class PackDefinitionError extends Error {
 /** Check a manifest's shape. Returns problems in plain words; empty when it is valid. */
 export function manifestProblems(manifest: PackManifest): string[] {
   const problems: string[] = [];
-  if (!PACK_NAMESPACE_PATTERN.test(manifest.id)) problems.push(`pack id "${manifest.id}" must be 2–24 lower-case letters, digits or underscores, starting with a letter`);
-  if (RESERVED_PACK_NAMESPACES.includes(manifest.id)) problems.push(`pack id "${manifest.id}" is reserved`);
+  if (!isPackNamespace(manifest.id)) {
+    problems.push(RESERVED_PACK_NAMESPACES.includes(manifest.id)
+      ? `pack id "${manifest.id}" is reserved`
+      : `pack id "${manifest.id}" must be 2–24 lower-case letters, digits or underscores, starting with a letter`);
+  }
   if (!manifest.name.trim()) problems.push(`pack ${manifest.id}: name is empty`);
   if (!SEMVER_PATTERN.test(manifest.version)) problems.push(`pack ${manifest.id}: version "${manifest.version}" is not semver (1.2.3)`);
   if (!isRangeShape(manifest.kernel)) problems.push(`pack ${manifest.id}: kernel range "${manifest.kernel}" is not a supported range (^1.0.0, ~1.2.0, >=1.0.0 <2.0.0, 1.2.3, *)`);

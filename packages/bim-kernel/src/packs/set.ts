@@ -250,7 +250,8 @@ export interface PackSetOptions {
   readonly firm?: readonly ErasedContribution[];
 }
 
-const FIRM_ROW_ID = /^firm:[a-z0-9][a-z0-9_]*$/;
+/** A row the firm library can contribute to any extension point. */
+export const isFirmRowId = (id: string): boolean => /^firm:[a-z0-9][a-z0-9_]*$/.test(id);
 
 /** Problems with firm rows: every id must be `firm:<slug>`, once per point. */
 function firmProblems(firm: readonly ErasedContribution[]): string[] {
@@ -260,7 +261,7 @@ function firmProblems(firm: readonly ErasedContribution[]): string[] {
     if (!c.idOf) continue;
     for (const item of c.items) {
       const id = c.idOf(item);
-      if (!FIRM_ROW_ID.test(id)) problems.push(`the firm library's ${c.pointLabel} id "${id}" must be "firm:<name>" (lower case letters, digits and underscores)`);
+      if (!isFirmRowId(id)) problems.push(`the firm library's ${c.pointLabel} id "${id}" must be "firm:<name>" (lower case letters, digits and underscores)`);
       const key = `${c.pointId}\u0000${id}`;
       if (seen.has(key)) problems.push(`the firm library has ${c.pointLabel} "${id}" twice`);
       seen.add(key);

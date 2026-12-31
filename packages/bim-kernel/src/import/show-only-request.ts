@@ -8,36 +8,41 @@ import { z } from "zod";
 import { linkedServicesOf, listDisciplines } from "../disciplines/registry";
 import { DISCIPLINE_POINT, type DisciplineDef } from "../disciplines/types";
 import type { ViewProps } from "../documents";
-import { contribute, definePack, type ErasedContribution } from "../packs/contract";
+import { REGISTRY_ID_MAX_LENGTH, isRegistryIdShape } from "../ids";
+import { contribute, definePack, isPackNamespace, type ErasedContribution } from "../packs/contract";
 import { withPackSet } from "../packs/scope";
 import { isFirstPartyPackId } from "../packs/first-party/manifests";
-import { PackSet } from "../packs/set";
+import { PackSet, isFirmRowId } from "../packs/set";
 import { SERVICE_POINT, activeServiceRegistry } from "../services/registry";
 import type { ServiceDef } from "../services/types";
 import { hidesUnidentified, linkedLeftOutByShowOnly, showOnlyOf } from "./show-only";
 
-/** `firm:<name>` or `<add-on>.<name>`: the model's own. A built-in id has neither. */
-const OWN_ID = /^(?:firm:|[a-z][a-z0-9_]{1,23}\.)[a-z0-9][a-z0-9_.-]*$/;
-const ownerOf = (id: string): string => (id.startsWith("firm:") ? "firm:" : id.slice(0, Math.max(0, id.indexOf("."))));
-/** Whether a row is the model's own. One of a built-in add-on is in every process, and none may stand in for it. */
-const isOwn = ({ id }: { readonly id: string }): boolean => OWN_ID.test(id) && !isFirstPartyPackId(ownerOf(id));
+/** Carry only the model's own rows. A valid pack row can itself contain dots or colons. */
+const ownerOf = (id: string): string => (isFirmRowId(id) ? "firm:" : id.slice(0, Math.max(0, id.indexOf("."))));
+function isOwn({ id }: { readonly id: string }): boolean {
+  const owner = ownerOf(id);
+  return isRegistryIdShape(id) && (owner === "firm:" || (isPackNamespace(owner) && !isFirstPartyPackId(owner)));
+}
+const registryId = z.string().min(1).max(REGISTRY_ID_MAX_LENGTH);
+const ownId = registryId.refine((id) => isOwn({ id }), "Expected a firm or add-on registry id.");
+
 /** The request goes to the other process as one argument, which has a length limit. */
 const MAX_LENGTH = 60_000;
 const text = z.string().min(1).max(240);
 const names = z.array(z.string().max(120)).max(400);
 
 export const showOnlyRequestSchema = z.object({
-  disciplines: z.array(z.string().min(1).max(64)).min(1).max(40),
+  disciplines: z.array(registryId).min(1).max(40),
   /** Whether what nothing says whose it is shows. Absent: it does. */
   unidentified: z.literal(false).optional(),
   /** The model's own disciplines and what each says of a file. */
   ownDisciplines: z.array(z.object({
-    id: z.string().max(64).regex(OWN_ID), parent: z.string().max(64).optional(),
+    id: ownId, parent: registryId.optional(),
     importedClasses: z.array(z.object({ entity: z.string().max(120), only: names.optional(), except: names.optional(), unknownSystem: z.literal(true).optional() })).max(1000).optional(),
-    linkedServices: z.array(z.string().max(64)).max(500).optional(),
+    linkedServices: z.array(registryId).max(500).optional(),
   }).strict()).max(200).optional(),
   /** The model's own systems, by which a file's systems are known. */
-  ownSystems: z.array(z.object({ id: z.string().max(64).regex(OWN_ID), label: text, discipline: z.string().max(64), objectType: text.optional(), medium: z.string().max(64).optional() }).strict()).max(500).optional(),
+  ownSystems: z.array(z.object({ id: ownId, label: text, discipline: registryId, objectType: text.optional(), medium: z.string().max(64).optional() }).strict()).max(500).optional(),
 }).strict().refine((request) => JSON.stringify(request).length <= MAX_LENGTH, "This model adds too many disciplines and systems for a view to show some only.");
 export type ShowOnlyRequest = z.infer<typeof showOnlyRequestSchema>;
 

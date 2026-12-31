@@ -6,7 +6,7 @@
 // plan cutter's real worker process.
 import * as WebIFC from "web-ifc";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { DEFAULT_SETTINGS, DISCIPLINE_POINT, SERVICE_POINT, asRevision, executeCommand, linkedLeftOutByShowOnly, linkedPlanDisplay, listDisciplines, modelLevels, showOnlyRequest, showOnlyTest, withUpgradePolicy, type ModelState, type ReferencePlan, type ServiceRow, type ViewElement } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, DISCIPLINE_POINT, SERVICE_POINT, asRevision, commandSchema, executeCommand, linkedLeftOutByShowOnly, linkedPlanDisplay, listDisciplines, modelLevels, showOnlyRequest, showOnlyTest, withUpgradePolicy, type ModelState, type ReferencePlan, type ServiceRow, type ViewElement } from "@permitzip/bim-kernel";
 import { backgroundCutFor } from "@permitzip/bim-editor-contracts/building-model/view-background-request";
 import { PackSet, bindModelPacks, contribute, definePack, unbindModelPacks, withPackSet } from "@permitzip/bim-kernel/packs";
 import { stepOwners } from "@permitzip/bim-ifc/linked/step-owners";
@@ -124,6 +124,22 @@ const OWN = PackSet.create(
 describe("the request for a cut", () => {
   const asked = (...only: string[]) => showOnlyRequest({ showOnlyDisciplines: only });
 
+  it.each(["zz.trades:rails", "zz." + "r".repeat(93)])("keeps the registered discipline %s in linked prints", (id) => {
+    const set = PackSet.create([definePack({ id: "zz", name: "Rails", version: "1.0.0", kernel: "*" }, [
+      contribute(DISCIPLINE_POINT, [{ id, label: "Rails", display: { colour: "#112233" }, importedClasses: [{ entity: "IfcRailing" }] }]),
+    ])]);
+    const props = { showOnlyDisciplines: [id] }, rail = { ifcClass: "IFCRAILING" };
+    commandSchema.parse({ type: "set_view_properties", viewId: "v", props });
+    const request = withPackSet(set, () => {
+      expect(linkedLeftOutByShowOnly(props, rail)).toBe(false);
+      return asked(id);
+    });
+    const sent = planRequest.parse(JSON.parse(JSON.stringify({ kind: "plan", level: "L1", cutHeightMm: 1200, showOnly: request }))).showOnly;
+    if (!sent) throw new Error("no request");
+    expect(showOnlyTest(sent)(rail)).toBe(false);
+    expect(showOnlyTest(sent)({ ifcClass: "IFCWALL" })).toBe(true);
+  });
+
   it("carries what the model adds, so that another process reads the file as the model does", () => {
     const railing = { ifcClass: "IFCRAILING" }, pipe = { ifcClass: "IFCPIPESEGMENT", systems: [{ name: "Beer 1", objectType: "BEER" }] };
     const request = withPackSet(OWN, () => asked(RAILS));
@@ -186,6 +202,9 @@ describe("the request for a cut", () => {
   it("takes no row that would redefine a built-in discipline, and nothing it doesn't know", () => {
     const parse = (showOnly: unknown) => planRequest.safeParse({ kind: "plan", level: "L1", cutHeightMm: 1200, showOnly }).success;
     expect(parse({ disciplines: [P] })).toBe(true);
+    for (const id of ["core.trades", "firm.bad", "firm:bad.row", "zz..rails", "zz.bad-id", "zz." + "r".repeat(94)]) {
+      expect(parse({ disciplines: [P], ownDisciplines: [{ id }] })).toBe(false);
+    }
     const many = Array.from({ length: 500 }, (_, i) => ({ id: `zz.s${i}`, label: "x".repeat(200), discipline: P }));
     for (const bad of [{ disciplines: [P], ownSystems: many }, { disciplines: [] }, { disciplines: [P], ownDisciplines: [{ id: P }] }, { disciplines: [P], ownSystems: [{ id: "domestic_cold_water", label: "x", discipline: A }] }, { disciplines: [P], more: 1 }, [P]]) expect(parse(bad)).toBe(false);
   });
