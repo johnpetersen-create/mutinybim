@@ -1,4 +1,4 @@
-import { angleBetween, connectorAccepts, cutWallReason, dist3, linksOf, portInfo, resolveConnectors, sameSize, type BimElement, type PartInstance, type PartTypeElement, type PortRef, type RunSize, distance, openingPosition, openingSillMm, wallLength, type ModelState } from "@permitzip/bim-kernel";
+import { angleBetween, connectorAccepts, cutWallReason, dist3, linksOf, portInfo, resolveConnectors, sameSize, wallCutsOf, type BimElement, type PartInstance, type PartTypeElement, type PortRef, type RunSize, distance, openingPosition, openingSillMm, wallLength, type ModelState } from "@permitzip/bim-kernel";
 import { IFC_LABEL_MAX } from "./labels";
 import type { StepEntity, StepGraph, StepHeader, StepValue } from "./step";
 
@@ -156,6 +156,7 @@ const terrainFaceCount = (row: BimElement): number => {
 const TERRAIN_TYPE = new Set(["TERRAIN"]);
 const BEND_TYPE = new Set(["BEND"]);
 const PIPE_TYPES = new Set(["RIGIDSEGMENT", "CULVERT", "NOTDEFINED"]);
+const OPENING_TYPES = new Set(["OPENING", "RECESS"]);
 const bodyType = new Map([
   ["IFCWALL", "SweptSolid"], ["IFCDOOR", "SweptSolid"], ["IFCWINDOW", "SweptSolid"], ["IFCOPENINGELEMENT", "SweptSolid"],
   ["IFCDUCTSEGMENT", "SweptSolid"], ["IFCPIPESEGMENT", "SweptSolid"], ["IFCAIRTERMINAL", "SweptSolid"], ["IFCUNITARYEQUIPMENT", "SweptSolid"],
@@ -285,9 +286,8 @@ export function assertIfc4ArchitectureSource(model: ModelState, projectName: str
         reject(`${el.id} is not a straight, constant-height wall based at its storey.`);
       }
       const cut = cutWallReason(model.elements, el);
-      // This profile writes only what it can hold exactly. IFC4X3 writes the wall whole, and its report names it.
-      if (cut === "recess") reject(`${el.id} has a recess, and an IFC file would show the wall without it.`, "Use IFC4X3_ADD2, which writes the wall without its recess and names it in the report, or remove the recess first.");
       if (cut === "unread") reject(`${el.id} has a cut that can't be read, so the shape of the wall isn't known.`, "Remove that cut first, then export again.");
+      for (const r of wallCutsOf(model.elements, el).recesses) checkLabel(`${el.id} recess`, r.id);
       if (p?.kind === "line" && p.levelId !== levelId) reject(`${el.id} names different placement and containment storeys.`);
       // The STEP writer uses the wall endpoints. A conflicting saved placement would silently disappear.
       if (p?.kind === "line" && (!p.start || !p.end || !(distance(p.start, el.start) <= 0.1 && distance(p.end, el.end) <= 0.1))) {
@@ -371,6 +371,7 @@ export function assertIfc4ArchitectureGraph(model: ModelState, graph: StepGraph,
     }
     if (type === "IFCDOOR") requireEnum(attrs[11], DOOR_OPERATIONS, type);
     if (type === "IFCWINDOW") requireEnum(attrs[11], WINDOW_PARTITIONS, type);
+    if (type === "IFCOPENINGELEMENT") requireEnum(attrs[8], OPENING_TYPES, type);
     if (type === "IFCDISTRIBUTIONSYSTEM") systems.set(readText(attrs[0]) ?? "", handle);
     if (type === "IFCDISTRIBUTIONPORT") {
       if (!readRef(attrs[5])) reject("A service port has no placement.");
@@ -413,7 +414,10 @@ export function assertIfc4ArchitectureGraph(model: ModelState, graph: StepGraph,
   total("IFCWINDOW", selected.filter((el) => el.kind === "opening" && el.openingType === "window").length);
   total("IFCBUILDINGSTOREY", selected.filter((el) => el.kind === "level").length);
   const openings = (expected.get("IFCDOOR") ?? 0) + (expected.get("IFCWINDOW") ?? 0);
-  for (const type of ["IFCOPENINGELEMENT", "IFCRELVOIDSELEMENT", "IFCRELFILLSELEMENT"]) total(type, openings);
+  const recesses = selected.reduce((sum, el) => sum + (el.kind === "wall" ? wallCutsOf(model.elements, el).recesses.length : 0), 0);
+  total("IFCOPENINGELEMENT", openings + recesses);
+  total("IFCRELVOIDSELEMENT", openings + recesses);
+  total("IFCRELFILLSELEMENT", openings);
   const routes = selected.filter((el) => el.kind === "run_segment" || el.kind === "run_fitting");
   total("IFCDUCTSEGMENT", routes.filter((el) => el.kind === "run_segment" && el.domain === "duct").length);
   const kindOf = (el: BimElement & { readonly systemId: string }) => { const system = model.elements[el.systemId]; return system?.kind === "mep_system" ? system.systemKind : ""; };

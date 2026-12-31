@@ -59,7 +59,7 @@ import { actorColor, type ActorRef, type ScheduleServerMessage } from "./schedul
 import { ScheduleSubscriptions, type ScheduleMetrics } from "./schedules/subscriptions";
 import type { Sequencer } from "./sequencer";
 import { StaleLeaseError, type CommitOutcome } from "./store";
-import { BRANCHES_DISCARD_CHANGES_FEATURE, BRANCHES_REOPEN_FEATURE, BRANCHES_MERGE_INTO_FEATURE, BRANCHES_MERGE_REVERSAL_FEATURE, MERGE_SELECTION_FEATURE, BRANCHES_SESSIONS_FEATURE, BRANCHES_STATE_BROADCAST_FEATURE, BRANCHES_UNAVAILABLE, HISTORY_REVISION_READS_FEATURE, HISTORY_UNDO_READS_FEATURE, isBranchClientMessage } from "./branches/protocol";
+import { BRANCHES_COORDINATION_FEATURE, BRANCHES_DISCARD_CHANGES_FEATURE, BRANCHES_REOPEN_FEATURE, BRANCHES_MERGE_INTO_FEATURE, BRANCHES_MERGE_REVERSAL_FEATURE, MERGE_SELECTION_FEATURE, BRANCHES_SESSIONS_FEATURE, BRANCHES_STATE_BROADCAST_FEATURE, BRANCHES_UNAVAILABLE, HISTORY_REVISION_READS_FEATURE, HISTORY_UNDO_READS_FEATURE, isBranchClientMessage } from "./branches/protocol";
 import { BranchRefusal } from "./branches/registry";
 import { answerUndoHistory } from "./branches/undo-history";
 import type { PrincipalLineage } from "./authorization";
@@ -443,6 +443,7 @@ export class SyncHub {
       ...(options.branches?.servesCoverage() ? [HISTORY_COVERAGE_READ_FEATURE] : []),
       ...(options.branches?.servesReopen() ? [BRANCHES_REOPEN_FEATURE] : []),
       ...(options.branches?.servesMergeInto() ? [BRANCHES_MERGE_INTO_FEATURE, MERGE_SELECTION_FEATURE] : []),
+      ...(options.branches?.servesCoordination() ? [BRANCHES_COORDINATION_FEATURE] : []),
       ...(options.branches?.servesMergeReversal() ? [BRANCHES_MERGE_REVERSAL_FEATURE] : []),
       ...(options.merge ? [MERGE_FEATURE] : []),
       ...(options.quantityDelta ? [QUANTITY_DELTA_FEATURE] : []),
@@ -942,12 +943,17 @@ export class SyncHub {
     }
     if (isBranchClientMessage(msg)) {
       const branches = this.options.branches;
-      // A local demo admits everyone as "*". Attribute new branches to the
+      const bound = this.boundActor(conn.id, principal);
+      // A local demo admits everyone as "*". Attribute new branches and coordination records to the
       // hello actor there, without changing the principal used for access checks.
-      const actorId = (msg.type === "branch_create" || msg.type === "branch_reverse_merge") && principal.actorId === "*"
-        ? this.boundActor(conn.id, principal)?.id ?? principal.actorId
+      const isCoordinationMsg = msg.type.startsWith("coordination_");
+      const actorId = (msg.type === "branch_create" || msg.type === "branch_reverse_merge" || isCoordinationMsg) && principal.actorId === "*"
+        ? bound?.id ?? principal.actorId
         : principal.actorId;
-      const reply = branches ? await branches.handle(msg, { ...principal, actorId, current: () => this.principalOf(conn.id) }, (head) => this.visibleRevision(conn.id, head)) : { type: "request_refused" as const, requestId: msg.requestId, reason: BRANCHES_UNAVAILABLE };
+      const actorName = principal.displayName ?? bound?.name;
+      const canReadRestrictedSources = principal.privateNotesHidden !== true;
+      const wildcardLocal = principal.actorId === "*";
+      const reply = branches ? await branches.handle(msg, { ...principal, actorId, ...(actorName ? { actorName } : {}), canReadRestrictedSources, wildcardLocal, current: () => this.principalOf(conn.id) }, (head) => this.visibleRevision(conn.id, head)) : { type: "request_refused" as const, requestId: msg.requestId, reason: BRANCHES_UNAVAILABLE };
       if (reply.type === "branch_rebase_result" && reply.status === "rebased") {
         await this.broadcastWelcome();
       }

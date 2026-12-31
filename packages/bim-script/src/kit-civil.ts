@@ -209,6 +209,7 @@ const LAND_XML_FILE_OPTIONS = knownOptionKeys<CivilExportLandXmlFileSpec>({
 });
 const STORM_DEPTH_OPTIONS = knownOptionKeys<NonNullable<CivilDesignStormSpec["depths"]>[number]>({ durationMin: true, depth: true });
 const DESIGN_STORM_OPTIONS = knownOptionKeys<CivilDesignStormSpec>({ durationMin: true, stepMin: true, returnPeriodYr: true, depths: true });
+const STORM_HYDRAULICS_OPTIONS = knownOptionKeys<CivilStormHydraulicsSpec>({ returnPeriodYr: true, useIdf: true, tailwaterElev: true, minFreeboard: true });
 const SWEPT_PATH_OPTIONS = knownOptionKeys<CivilSweptPathSpec>({
   vehicle: true, featureLineId: true, centerlineFt: true, clearanceBufferFt: true, terrain: true, stepFt: true,
 });
@@ -1998,6 +1999,7 @@ export const civil = {
 
   /** Reads live 19-column Rational/IDF pipe capacity and 17-column FHWA HEC-22 HGL/EGL backwater results (`civil.storm_hydraulics`). */
   stormHydraulics(ctx: ScriptContext, options: CivilStormHydraulicsSpec = {}): unknown {
+    assertKnownOptions(options, STORM_HYDRAULICS_OPTIONS, "civil.stormHydraulics");
     return ctx.read("civil.storm_hydraulics", {
       ...(options.returnPeriodYr !== undefined ? { returnPeriodYr: options.returnPeriodYr } : {}),
       ...(options.useIdf !== undefined ? { useIdf: options.useIdf } : {}),

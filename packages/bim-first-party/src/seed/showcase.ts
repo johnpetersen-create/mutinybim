@@ -234,7 +234,7 @@ import {
 import { showcaseRtuBranches, showcaseRtuDamper, showcaseRtuOpenings, showcaseReturnDucts, showcaseCurbOpenings } from "./showcase-rtu-air";
 import { siteLight } from "./showcase-lighting";
 import { SHOWCASE_SHEET_MARKUPS } from "./showcase-markups";
-import { appendShowcaseDetails } from "./showcase-details";
+import { appendShowcaseDetails, DEMO_WATER_SYSTEMS } from "./showcase-details";
 import { appendShowcasePrecastDetails } from "./showcase-precast-details";
 import { appendShowcaseStepSymbol } from "./showcase-step-symbol";
 import { FOOTING_STEP_GROUP, appendShowcaseFootingStep } from "./showcase-footing-step";
@@ -299,7 +299,7 @@ import { showcaseEmergencySourcePorts, showcaseEmergencySourceRuns, showcaseEmer
 import { showcaseSweepPrecision, showcaseSweepPrecisionSheet } from "./showcase-sweep-precision";
 import { showcaseFixtureUnitSources } from "./showcase-fixture-unit-sources";
 import { airRing, airRingSheet } from "./showcase-compressed-air";
-import { RUN_PARTS_STORM_SYSTEM, RUN_PARTS_WATER_SYSTEMS, showcaseRunPartsPipes, showcaseRunPartsPrint, showcaseRunPartsSheet } from "./showcase-run-parts";
+import { RUN_PARTS_STORM_SYSTEM, showcaseRunPartsPipes, showcaseRunPartsPrint, showcaseRunPartsSheet } from "./showcase-run-parts";
 import { showcaseSheetScripting } from "./showcase-sheet-scripting";
 import { showcaseStructuralStyles } from "./showcase-structural-styles";
 import { showcaseStructuralReinforcement } from "./showcase-structural-reinforcement";
@@ -352,8 +352,8 @@ import { showcaseWoodPieces, showcaseWoodPiecesSheets } from "./showcase-wood-pi
 import { showcaseHouseSetup, showcaseHouseSetupFraming, showcaseHouseSetupSheet } from "./showcase-house-setup";
 import { showcaseFloorOpenings } from "./showcase-floor-openings";
 import { showcaseLoadPath, showcaseLoadPathSheet } from "./showcase-load-path";
-import { SERVICE_NETWORKS_AIR, SERVICE_NETWORKS_DRAINS, SERVICE_NETWORKS_WATER, showcaseServiceNetworks, showcaseServiceNetworksSheets } from "./showcase-service-networks";
-import { SERVICE_COORDINATION_AIR, SERVICE_COORDINATION_WATER, showcaseServiceCoordination, showcaseServiceCoordinationSheet } from "./showcase-service-coordination";
+import { SERVICE_NETWORKS_AIR, SERVICE_NETWORKS_DRAINS, showcaseServiceNetworks, showcaseServiceNetworksSheets } from "./showcase-service-networks";
+import { SERVICE_COORDINATION_AIR, showcaseServiceCoordination, showcaseServiceCoordinationSheet } from "./showcase-service-coordination";
 import { showcaseWoodProducts, showcaseWoodProductsDesign, showcaseWoodProductsSheet } from "./showcase-wood-products";
 import { showcasePortalFrames } from "./showcase-portal-frames";
 import { HOUSE_IDS, showcaseHouse, showcaseHouseChoices, showcaseHouseConnectors, showcaseHouseSheets } from "./showcase-residential-house";
@@ -494,13 +494,13 @@ import {
 } from "./showcase-duct-pressure-parts";
 import { FABRIC_DUCT_GROUP, FABRIC_DUCT_SYSTEM, showcaseFabricDuctRuns, showcaseFabricDuctSheet } from "./showcase-fabric-duct";
 import { LINED_RETURN_GROUP, LINED_RETURN_SYSTEMS, showcaseLinedReturnRuns, showcaseLinedReturnSheet } from "./showcase-lined-return-sound";
-import { STUDY_WATER_SYSTEMS, showcaseStudyValves } from "./showcase-study-valves";
+import { showcaseStudyValves } from "./showcase-study-valves";
 import { SHORT_TAKEOFF_SYSTEM, showcaseShortTakeoffRuns, showcaseShortTakeoffSheet } from "./showcase-short-takeoff";
 import { showcaseBoxFillSheet } from "./showcase-box-fill";
 import { showcaseCrossBusLineup, showcaseSwitchgearVoltage, showcaseWirewayFill } from "./showcase-cross-bus";
 import { showcaseDualRatedUnit } from "./showcase-dual-rated";
 import { TYPICAL_FLOOR_GROUP, TYPICAL_FLOOR_SYSTEM, showcaseTypicalFloorCopy, showcaseTypicalFloorSheet, showcaseTypicalFloorUnit } from "./showcase-typical-floors";
-import { showcaseWallOpeningRuns, showcaseWallOpeningSheet, WALL_HEAD_SYSTEM, WALL_OPENINGS_SYSTEM_EA, WALL_OPENINGS_SYSTEM_OA } from "./showcase-wall-openings";
+import { showcaseWallOpeningRuns, showcaseWallOpeningSheet, WALL_OPENINGS_SYSTEM_EA, WALL_OPENINGS_SYSTEM_OA } from "./showcase-wall-openings";
 import { showcaseElectricalRiserFit } from "./showcase-electrical-riser-fit";
 import { AIR_SCHEMATIC_FIT_GROUP, AIR_SCHEMATIC_FIT_STEPS, AIR_SCHEMATIC_FIT_SYSTEM, showcaseAirSchematicFitDamper, showcaseAirSchematicFitPlanTags, showcaseAirSchematicFitRuns, showcaseAirSchematicFitSheet } from "./showcase-air-schematic-fit";
 import { CHANGE_HEIGHT_GROUP, CHANGE_HEIGHT_SYSTEM, showcaseChangeHeight, showcaseChangeHeightRuns, showcaseChangeHeightSheet } from "./showcase-change-height";
@@ -558,6 +558,7 @@ import { KEEP_STACKS_AFTER, keepStacksDelete, showcaseKeepStacksRuns, showcaseKe
 import { showcaseKeepTagsRuns, showcaseKeepTagsSheet } from "./showcase-keep-tags";
 import { PIPE_GRADE_SYSTEM, showcasePipeGradeRuns, showcasePipeGradeSheet } from "./showcase-pipe-grade";
 import { RUN_END_MEASURE_SYSTEM, showcaseRunEndMeasureRuns, showcaseRunEndMeasureSheet } from "./showcase-run-end-measure";
+import { showcaseHideCategories } from "./showcase-hide-categories";
 import { UPWARD_OUTLETS_SYSTEM, showcaseUpwardOutletRuns, showcaseUpwardOutletSheet } from "./showcase-upward-outlets";
 import { showcaseDrainageAnglesRuns, showcaseDrainageAnglesSheet, DRAINAGE_ANGLES_SYSTEM } from "./showcase-drainage-angles";
 import { showcaseUnequalDrainsRuns, showcaseUnequalDrainsSheet, UNEQUAL_DRAINS_SYSTEM } from "./showcase-unequal-drains";
@@ -6192,7 +6193,7 @@ function buildShowcase(modelId: string): ModelState {
       viewId: "view-plumb-riser-water",
       name: "Domestic Water & DHWR Riser Diagram",
       viewType: "detail",
-      props: { discipline: reviewPartition(waterReturn).discipline, browserGroup: "Plumbing / Domestic Water", diagram: { kind: "plumbing_riser", hints: { systemKinds: ["domestic_cold_water", "domestic_hot_water", "domestic_hot_water_return"], showLoads: true, hidden: [...STUDY_WATER_SYSTEMS, SHORT_TAKEOFF_SYSTEM, PARTS_ON_SIDE_SYSTEM, OPEN_ENDS_SYSTEM, WALL_HEAD_SYSTEM, RUN_END_MEASURE_SYSTEM, PIPE_PLAN_HEADINGS_SYSTEM, SEE_INSIDE_WATER_SYSTEM, IFC_PIPE_CHOICES_WATER_SYSTEM, HOUSE_IDS.plumbing.water, ...SERVICE_COORDINATION_WATER, ...SERVICE_NETWORKS_WATER, ...RUN_PARTS_WATER_SYSTEMS] } } },
+      props: { discipline: reviewPartition(waterReturn).discipline, browserGroup: "Plumbing / Domestic Water", diagram: { kind: "plumbing_riser", hints: { systemKinds: ["domestic_cold_water", "domestic_hot_water", "domestic_hot_water_return"], showLoads: true, hidden: [...DEMO_WATER_SYSTEMS, SHORT_TAKEOFF_SYSTEM, PARTS_ON_SIDE_SYSTEM, OPEN_ENDS_SYSTEM, RUN_END_MEASURE_SYSTEM, PIPE_PLAN_HEADINGS_SYSTEM, SEE_INSIDE_WATER_SYSTEM, IFC_PIPE_CHOICES_WATER_SYSTEM, HOUSE_IDS.plumbing.water] } } },
     },
     { type: "create_view", viewId: "view-sched-plumb", name: "Plumbing Fixture Schedule", viewType: "schedule", props: { discipline: "plumbing", scheduleV2: plumbingScheduleDef } },
     { type: "create_view", viewId: "view-sched-wh", name: "Water Heater Schedule", viewType: "schedule", props: { discipline: "plumbing", browserGroup: "Plumbing / Domestic Water", scheduleV2: waterHeaterScheduleDef } },
@@ -10181,6 +10182,8 @@ function buildShowcase(modelId: string): ModelState {
   // P-153 (#383): a 1½ in. drain made 3 in. before a 3 in. drain joins it.
   m = runCmds(m, showcaseUnequalDrainsRuns());
   m = runCmds(m, showcaseUnequalDrainsSheet(m));
+  // P-157 (#403): one room on two plumbing plans, one with its walls hidden.
+  m = runCmds(m, showcaseHideCategories());
   // P-164 (#414): two drains filed on Level 2 joined to a trunk filed on Level 1, at one true height.
   m = runCmds(m, showcaseCrossLevelRuns());
   m = runCmds(m, showcaseCrossLevelJoins());

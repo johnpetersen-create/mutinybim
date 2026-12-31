@@ -6,10 +6,11 @@
  * nothing: the same bodies, and the same findings in the same order, whatever the edit was. So must an index that is
  * moved along by the edit.
  */
+import { hash } from "node:crypto";
 import type { TriangleMesh } from "@permitzip/bim-geometry";
 import { addImportedBodyFallback, exampleFoldingLeaves, isPartModel3, type PartTypeDefinition, CLASS_POINT, CLASS_SOLIDS_POINT, DEFAULT_SETTINGS, executeCommand, importedBodiesChanged, withUpgradePolicy, type BimElement, type Command, type LinkedSurfaceSource, type ModelState } from "@permitzip/bim-kernel";
 import { modelInForce, contribute, definePack, PACK_CONTRACT_VERSION, PackSet, setModelStateBinder, withModelStatePacks } from "@permitzip/bim-kernel/packs";
-import { finish, lintEdit, LintEngine, mergeProposalChecks, mergeProposalChecksAsync, ProposalCheckReuse, readLintConfig } from "@permitzip/bim-lint";
+import { finish, keepingShapes, KeptShapes, lintEdit, LintEngine, mergeProposalChecks, mergeProposalChecksAsync, ProposalCheckReuse, readLintConfig, type ModelShapes } from "@permitzip/bim-lint";
 import { landedDiff, verifyLanded, verifyLandedInTurns, type VerifyLandedInput } from "../src";
 import { clashSteps, evaluateClashes, evaluateTrialClashes, type ClashIndexReuse, type TrialClashIndex } from "../src/kit-checks";
 
@@ -290,6 +291,171 @@ describe("one index for many trial copies", () => {
   });
 });
 
+describe("part boxes a host keeps between calls", () => {
+  const store = (...limits: number[]) => new KeptShapes((text) => hash("sha512", text, "base64"), ...limits);
+  const everyPart = PARTS + 1;
+  /** One call: the model is read afresh, so no record in it is one an earlier call had. */
+  const call = (model: ModelState, kept: ModelShapes | null) => {
+    const at = reread(model);
+    const engines: ClashIndexReuse = { changedIds: new Set() };
+    const findings = withModelStatePacks(at, () => finish(keepingShapes(kept, clashSteps(at, OPTIONS, [], undefined, undefined, engines))));
+    return { findings, bodies: bodiesIn(engines.last, at) };
+  };
+  /** The same call, and how many boxes it took from the ones kept. */
+  const counted = (model: ModelState, kept: ModelShapes) => {
+    const had = kept.work.reused;
+    return { answer: call(model, kept), reused: kept.work.reused - had };
+  };
+
+  it("works out no box again for a model read twice at one revision", () => {
+    const kept = store().of("m");
+    const first = counted(base, kept);
+    const second = counted(base, kept);
+    expect([first.reused, second.reused]).toEqual([0, everyPart]);
+    expect(first.answer).toEqual(call(base, null));
+    expect(second.answer).toEqual(first.answer);
+    expect(second.answer.findings.length).toBeGreaterThan(0);
+  });
+
+  it.each(EDITS)("answers as if nothing were kept after %s, and after undoing it", (_name, edit, left) => {
+    const kept = store().of("m");
+    const after = edit(base);
+    call(base, kept);
+    for (const [i, model] of [after, base, after].entries()) {
+      const { answer, reused } = counted(model, kept);
+      expect(answer).toEqual(call(model, null));
+      // Exactly the parts the edit left alone: more would be an old box, fewer would be needless work.
+      if (i === 0) expect(reused).toBe(left);
+    }
+  });
+
+  it("does not take the revision's word for it: a branch reset and edited again to the same number", () => {
+    const kept = store().of("m");
+    const moved = { ...apply(base, { type: "move_elements", ids: ["p-3"], delta: { x: 200, y: 0 } }), revision: base.revision };
+    call(base, kept);
+    const { answer, reused } = counted(moved, kept);
+    expect(reused).toBe(everyPart - 1);
+    expect(answer).toEqual(call(moved, null));
+    expect(answer).not.toEqual(call(base, null));
+  });
+
+  it("answers two readers of one revision from what each was given, in either order", () => {
+    // The second reader gets one part elsewhere and is not given another at all.
+    const other = changed(base, (r) => { if (r["p-3"]) r["p-3"].position = { x: 90_000, y: 0 }; delete r["p-7"]; });
+    for (const order of [[base, other, base], [other, base, other]]) {
+      const kept = store().of("m");
+      for (const model of order) expect(call(model, kept)).toEqual(call(model, null));
+    }
+    const kept = store().of("m");
+    call(base, kept);
+    expect(call(other, kept).bodies.some(({ id }) => id === "p-7")).toBe(false);
+  });
+
+  it("keeps each model and branch apart", () => {
+    const all = store();
+    call(base, all.of("main"));
+    expect(all.of("main").size).toBe(everyPart);
+    expect(all.of("branch").size).toBe(0);
+    expect(counted(base, all.of("branch")).reused).toBe(0);
+  });
+
+  it("holds digests and boxes, and no record a reader was given", () => {
+    const kept = store().of("m");
+    call(changed(base, (r) => { if (r["p-3"]) r["p-3"].note = "for the office only"; }), kept);
+    const seen = new Set<unknown>();
+    const texts: string[] = [];
+    const walk = (value: unknown): void => {
+      if (typeof value === "string") texts.push(value);
+      if (typeof value !== "object" || value === null || seen.has(value) || value instanceof PackSet) return;
+      seen.add(value);
+      for (const inner of value instanceof Map ? [...value].flat() : Object.values(value)) walk(inner);
+    };
+    walk(kept);
+    expect(texts.length).toBeGreaterThan(everyPart);
+    expect(texts.join(" ")).not.toContain("office");
+    expect([...seen].filter((value) => "kind" in (value as object))).toEqual([]);
+  });
+
+  // Inspect what the host still owns before another lookup can hide an overrun.
+  const retained = (host: KeptShapes) => [...host["models"].values()].reduce((sum, entry) => sum + entry.size, 0);
+
+  it("enforces the part budget as the second model fills, before another lookup", () => {
+    const host = store(everyPart);
+    call(base, host.of("first"));
+    const second = host.of("second");
+    expect(call(base, second)).toEqual(call(base, null));
+    expect(retained(host)).toBe(everyPart);
+    expect(counted(base, host.of("second")).reused).toBe(everyPart);
+    expect(host.of("first").size).toBe(0);
+  });
+
+  it("accounts for trim, invalidation, replacement and stale work without charging them twice", () => {
+    const host = store(everyPart + 1);
+    const first = host.of("first");
+    call(base, first);
+    call(apply(base, { type: "move_elements", ids: ["p-3"], delta: { x: 200, y: 0 } }), first);
+    importedBodiesChanged();
+    expect(counted(base, first).reused).toBe(0);
+    const few = changed(base, (r) => { for (const id of Object.keys(r)) if (id.startsWith("p-") && id !== "p-0") delete r[id]; });
+    call(few, first);
+    expect(first.size).toBe(1);
+    const second = host.of("second");
+    call(base, second);
+    expect(retained(host)).toBe(everyPart + 1);
+    expect(host.of("first")).toBe(first);
+    // First is now the most recent. Growing it displaces second.
+    call(base, first);
+    const replacement = host.of("second");
+    expect(replacement).not.toBe(second);
+    second.trim({});
+    call(base, replacement);
+    expect(retained(host)).toBe(everyPart);
+    expect(counted(base, host.of("second")).reused).toBe(everyPart);
+  });
+
+  it("keeps a single oversize model whole until another model displaces it", () => {
+    const host = store(everyPart - 1);
+    call(base, host.of("only"));
+    expect(retained(host)).toBe(everyPart);
+    expect(counted(base, host.of("only")).reused).toBe(everyPart);
+    expect(host.of("next").size).toBe(0);
+    expect(retained(host)).toBe(0);
+  });
+
+  it("lets go of parts long gone, and of the models checked longest ago", () => {
+    const kept = store().of("m");
+    call(base, kept);
+    const few = changed(base, (r) => { for (const id of Object.keys(r)) if (id.startsWith("p-") && id !== "p-0") delete r[id]; });
+    call(few, kept);
+    expect(kept.size).toBe(1);
+    const byParts = store(everyPart);
+    for (const id of ["a", "b", "c"]) call(base, byParts.of(id));
+    expect(byParts.of("c").size).toBe(everyPart);
+    expect(byParts.of("a").size).toBe(0);
+    const byModels = store(100_000, 2);
+    for (const id of ["a", "b", "c"]) call(base, byModels.of(id));
+    expect(byModels.of("c").size).toBe(everyPart);
+    expect(byModels.of("a").size).toBe(0);
+  });
+
+  it("starts over when a shape file loads", () => {
+    const kept = store().of("m");
+    call(base, kept);
+    importedBodiesChanged();
+    expect(counted(base, kept).reused).toBe(0);
+  });
+
+  it("is in force for its own steps only, never for work in their pauses", () => {
+    const kept = store().of("m");
+    const steps = keepingShapes(kept, (function* () { yield; })());
+    steps.next();
+    const engine = new LintEngine();
+    withModelStatePacks(base, () => engine.build(base));
+    expect(kept.size).toBe(0);
+    steps.return();
+  });
+});
+
 it("reads every part again when a shape file loads between the two sides", () => {
   const reuse: ClashIndexReuse = { changedIds: new Set() };
   check(base, "all", [], undefined, reuse);
@@ -413,6 +579,17 @@ it("updates a clash box when a vendor body becomes available in this model witho
     expect(mixed.localBody("p-by-wall")?.box).toEqual(before.localBody("p-by-wall")?.box);
     expect(read(mixed).localBody("p-0")?.box).toEqual(before.localBody("p-0")?.box);
     expect(read(after).localBody("p-0")?.box).toEqual(before.localBody("p-0")?.box);
+    // Nor are boxes kept between calls taken for a part whose file came or went without a word.
+    const shapes = new KeptShapes((text) => hash("sha512", text, "base64")).of(demo.modelId);
+    const keeping = () => withModelStatePacks(demo, () => {
+      const engine = new LintEngine();
+      finish(keepingShapes(shapes, engine.buildSteps(demo)));
+      return engine.localBody("p-0")?.box;
+    });
+    for (const [holder, box] of [[null, before.localBody("p-0")?.box], [demo.modelId, expected], [demo.modelId, expected], [null, before.localBody("p-0")?.box]] as const) {
+      loadedFor = holder;
+      expect(keeping()).toEqual(box);
+    }
     // An index moved along by an edit elsewhere takes the file up too, and so does one whose model has not changed.
     const moved = changed(demo, (records) => { if (records.w1) records.w1.height = 3100; });
     for (const [to, ids] of [[moved, ["w1"]], [demo, []]] as const) {

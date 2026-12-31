@@ -10,7 +10,7 @@ import { PROTOCOL_FEATURES, serverProtocol } from "@permitzip/bim-sync";
 import { building, cost, defineScript, kitDeclarations, runScript, schedule, sliceModel, units, type CashFlowInput, type CashFlowReport, type ScriptContext } from "../src";
 import { typeCheck } from "./support/type-check";
 
-it("declares CashFlowInput and CashFlowReport cleanly in the script editor", () => {
+it("declares CashFlowInput, CashFlowLoanInput and CashFlowReport cleanly in the script editor", () => {
   expect(
     typeCheck(
       new Map([
@@ -18,14 +18,18 @@ it("declares CashFlowInput and CashFlowReport cleanly in the script editor", () 
         [
           "/script.ts",
           `
-          import { cost, type CashFlowInput, type CashFlowReport, type ScriptContext } from "@permitzip/bim-script";
+          import { cost, type CashFlowInput, type CashFlowLoanInput, type CashFlowLoanSummary, type CashFlowMonthLoan, type CashFlowReport, type ScriptContext } from "@permitzip/bim-script";
           declare const ctx: ScriptContext;
           declare const input: CashFlowInput;
-          const report: CashFlowReport = cost.cashFlow(ctx, input);
+          const loanInput: CashFlowLoanInput = { maxLtc: 0.65, annualInterestRate: 0.08, originationFeeShare: 0.01 };
+          const report: CashFlowReport = cost.cashFlow(ctx, { ...input, loan: loanInput });
           const irr: number | null = report.summary.annualIrr;
           const reason: string | null = report.summary.irrReason;
+          const loanSummary: CashFlowLoanSummary | null = report.loan;
+          const leveredIrr: number | null | undefined = loanSummary?.leveredIrr;
+          const m0Loan: CashFlowMonthLoan | undefined = report.months[0]?.loan;
           const m0: string | undefined = report.months[0]?.month;
-          void irr; void reason; void m0;
+          void irr; void reason; void leveredIrr; void m0Loan; void m0;
           `,
         ],
       ]),
@@ -144,7 +148,7 @@ describe("cost.cashFlow from a script", () => {
     await expect(run({}, (ctx) => cost.cashFlow(ctx, INPUT))).rejects.toThrow(/set reads: \{ all: true \}/);
   });
 
-  it("refuses misspelt options in input, timing and stageDates before reading the model", async () => {
+  it("refuses misspelt options in input, timing, stageDates and loan before reading the model", async () => {
     const fakeCtx = { edit: () => undefined, id: () => "x", report: () => undefined } as unknown as ScriptContext;
     expect(() => cost.cashFlow(fakeCtx, { ...INPUT, extraKey: 1 } as unknown as CashFlowInput)).toThrow(/"extraKey"/);
     expect(() =>
@@ -156,6 +160,57 @@ describe("cost.cashFlow from a script", () => {
         timing: { ...INPUT.timing, stageDates: { "st-1": { start: "2027-01-01", end: "2027-12-31" } } },
       } as unknown as CashFlowInput),
     ).toThrow(/"end"/);
+    expect(() =>
+      cost.cashFlow(fakeCtx, {
+        ...INPUT,
+        loan: { maxLTC: 0.65, annualInterestRate: 0.08 },
+      } as unknown as CashFlowInput),
+    ).toThrow(/"maxLTC".*"maxLtc"/);
+  });
+
+  it("computes construction loan monthly balances and levered equity IRR without writing money", async () => {
+    const output = await run({ all: true }, (ctx) => {
+      const slab = building.floor(ctx, { level: "Level 1", points: rect(0, 0, 200, 120), thickness: units.in(10), occupancy: "residential" });
+      schedule.addStage(ctx, {
+        id: "st-main",
+        name: "Main Build",
+        plannedStart: "2027-01-01",
+        plannedFinish: "2027-12-31",
+        elementIds: [slab],
+      });
+      const unlev = cost.cashFlow(ctx, INPUT);
+      const lev = cost.cashFlow(ctx, {
+        ...INPUT,
+        loan: { maxLtc: 0.65, annualInterestRate: 0.08, originationFeeShare: 0.01 },
+      });
+      return {
+        unlevLoan: unlev.loan,
+        unlevIrr: unlev.summary.annualIrr,
+        leveredIrr: lev.loan?.leveredIrr ?? null,
+        loanCommitment: lev.loan?.loanCommitment.minor ?? 0,
+        totalDrawn: lev.loan?.totalDrawn.minor ?? 0,
+        totalInterest: lev.loan?.totalInterest.minor ?? 0,
+        totalFees: lev.loan?.totalFees.minor ?? 0,
+        totalRepayments: lev.loan?.totalRepayments.minor ?? 0,
+        shortfall: lev.loan?.shortfall.minor ?? -1,
+        peakEquity: lev.loan?.peakEquityNeeded?.minor ?? 0,
+        leveredProfit: lev.loan?.leveredProfit?.minor ?? 0,
+        unlevProfit: lev.summary.totalProfit.minor,
+      };
+    });
+
+    expect(output.kind).toBe("edits");
+    const res = output.report?.[0]?.value as Record<string, number | null>;
+    expect(res.unlevLoan).toBeNull();
+    expect(res.loanCommitment).toBe(455_000_000);
+    expect(res.totalDrawn).toBe(455_000_000);
+    expect(res.totalFees).toBe(4_550_000);
+    expect(res.shortfall).toBe(0);
+    expect(res.peakEquity).toBe(245_000_000);
+    expect(res.totalRepayments).toBe((res.totalDrawn as number) + (res.totalInterest as number) + (res.totalFees as number));
+    expect(res.leveredProfit).toBe((res.unlevProfit as number) - (res.totalInterest as number) - (res.totalFees as number));
+    expect(res.leveredIrr!).toBeGreaterThan(res.unlevIrr!);
+    expect(JSON.stringify(output.kind === "edits" ? output.batches : null)).not.toMatch(/minor|maxLtc|USD|irr|loan/i);
   });
 
   it("refuses malformed inputs and wrong ctx in the kit's words", async () => {

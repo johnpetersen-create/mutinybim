@@ -26,6 +26,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`schedule.analyzeGantt`](#scheduleanalyzegantt): Run the kernel Critical Path Method (CPM) engine on the working model: computes critical path, total/free float, WBS parent Design Phase summary rollups, baseline slippage, unscheduled stages, dependency violations, and cycle checks. `dataDate` is the option, else 35% through the planned span, else null with `dataDateSource: "none"`; the kit never reads the clock.
 - [`schedule.previewCascadeShift`](#schedulepreviewcascadeshift): Read-only preview of how shifting one stage by deltaDays cascades across downstream FS/SS/FF/SF dependents.
 - [`schedule.stageAt`](#schedulestageat): Which construction stage some elements were in at one saved revision of this model, without restoring it.
+- [`schedule.stageChanges`](#schedulestagechanges): Compare which construction stage elements were in between two saved revisions (from -> to), without restoring either version.
 - [`schedule.stageNow`](#schedulestagenow): The same rows as schedule.stageAt for the model as it stands: the stage each named element stores now, with the stage's name, order and planned dates from its record.
 - [`schedule.stageBlock`](#schedulestageblock): A live construction stage table for a sheet: pass template and options to documents.placeCalcBlock.
 
@@ -1232,27 +1233,29 @@ export default defineScript({
 
 ## schedule.stageAt
 
-Which construction stage some elements were in at one saved revision of this model, without restoring it. Declare reads: { stageAt: { ids, at } } with the element ids and each revision as a saved version's id or exact name from the Versions panel, or a revision number (at most 10); the host reads only those elements, and the stages they store, from the model's history before the script runs. Pass at (one declared revision) and optionally ids (some declared ids). Each row is assigned (stageId, and stage: its name, order and planned start and finish as saved then, or null when that stage record can't be read), unassigned, absent (the element didn't exist then) or unread. The first 40 ids are read; the rest come back in notAssessed. Refuses an undeclared revision or id, an unknown or ambiguous version name, another model's version and a revision not saved yet, in words. Compare two calls to list elements that changed stage.
+Which construction stage some elements were in at one saved revision of this model, without restoring it. Declare reads: { stageAt: { ids, at } } with the element ids and each revision as a saved version's id or exact name from the Versions panel, or a revision number (at most 10); the host reads only those elements, and the stages they store, from the model's history before the script runs. Pass at (one declared revision) and optionally ids (some declared ids). Each row is assigned (stageId, and stage: its name, order and planned start and finish as saved then, or null when that stage record can't be read), unassigned, absent (the element didn't exist then) or unread. The first 40 ids are read; the rest come back in notAssessed. Refuses an undeclared revision or id, an unknown or ambiguous version name, another model's version and a revision not saved yet, in words. Use schedule.stageChanges to compare two revisions and filter elements whose stage changed.
 
 ```ts
 stageAt(ctx: ScriptContext, spec: StageAtSpec): StageAtResult
 ```
 
-Topics: schedule, 4d, construction stage, saved version, versions, revision, stage history, stage changed, playback, what changed, as saved
+Topics: schedule, 4d, construction stage, saved version, versions, revision, stage history, playback, as saved
 
 <details><summary>Example script</summary>
 
 ```ts
 /**
- * Which construction stage some elements were in at two saved versions (#2350).
+ * Which construction stage some elements were in at two saved versions, and
+ * which elements changed stage between them (#2350).
  *
  * Save a version named "Stage plan A" in the Versions panel, move an element
  * to another stage, then save "Stage plan B". This script reads the stage of
- * the Showcase's four E&SC elements at both versions with schedule.stageAt:
+ * the Showcase's four E&SC elements at both versions with schedule.stageAt and
+ * compares them with schedule.stageChanges({ from, to, onlyChanged: true }):
  * the host reads only those elements, and the stages they store, from the
  * model's history before the script runs. Each row says assigned (with the
  * stage as it was saved then), unassigned, absent (not in the model then) or
- * unread. It lists the elements whose stage differs between the two.
+ * unread, and unreadable rows are never silently counted as unchanged.
  *
  * It also reads the same rows for the model as it stands (schedule.stageNow)
  * and puts them on a new sheet G-996 as a live block (schedule.stageBlock with
@@ -1277,24 +1280,107 @@ export default defineScript({
     kinds: ["sheet", "construction_stage"],
     stageAt: { ids: ["esc-lod-1", "esc-ce-1", "esc-ps-1", "fl-esc-sf-south"], at: ["Stage plan A", "Stage plan B"] },
   },
-  notes: { publicNote: "Read which construction stage four elements were in at two saved versions, and place a live stage table." },
+  notes: { publicNote: "Read which construction stage four elements were in at two saved versions, filter stage changes, and place a live stage table." },
   parameters: {},
   run(ctx) {
     const stageWords = (row: { state: string; stageId?: string; stage?: { name: string } | null }) =>
       row.state === "assigned" ? (row.stage?.name ?? `${row.stageId} (stage record unreadable)`) : row.state;
     try {
-      const [a, b] = VERSIONS.map((at) => schedule.stageAt(ctx, { at }));
-      const before = new Map(a!.rows.map((r) => [r.id, r] as const));
-      const changed = b!.rows.filter((r) => {
-        const was = before.get(r.id);
-        return !was || was.state !== r.state || (was.state === "assigned" && r.state === "assigned" && was.stageId !== r.stageId);
-      });
+      const first = schedule.stageAt(ctx, { at: VERSIONS[0]! });
+      const comparison = schedule.stageChanges(ctx, { from: VERSIONS[0]!, to: VERSIONS[1]! });
+      const changedOnly = schedule.stageChanges(ctx, { from: VERSIONS[0]!, to: VERSIONS[1]!, onlyChanged: true });
       ctx.report("Saved stages", {
         read: true,
-        versions: [a!, b!].map((v) => `${v.name ?? v.at} (revision ${v.revision})`),
-        rows: b!.rows.map((r) => ({ element: r.id, [VERSIONS[0]!]: stageWords(before.get(r.id) ?? { state: "unread" }), [VERSIONS[1]!]: stageWords(r) })),
-        changedStage: changed.map((r) => r.id),
-        notAssessed: b!.notAssessed,
+        firstRevision: first.revision,
+        versions: [comparison.from, comparison.to].map((v) => `${v.name ?? v.at} (revision ${v.revision})`),
+        counts: comparison.counts,
+        rows: comparison.rows.map((r) => ({ element: r.id, status: r.status, [VERSIONS[0]!]: stageWords(r.from), [VERSIONS[1]!]: stageWords(r.to) })),
+        changedStage: changedOnly.rows.map((r) => ({ element: r.id, from: stageWords(r.from), to: stageWords(r.to) })),
+        notAssessed: comparison.notAssessed,
+      });
+    } catch (err) {
+      ctx.report("Saved stages", { read: false, reason: err instanceof Error ? err.message : String(err) });
+    }
+    const now = schedule.stageNow(ctx, ELEMENTS);
+    ctx.report("Stages now", now.rows.map((r) => ({ element: r.id, stage: stageWords(r) })));
+    const block = schedule.stageBlock(ELEMENTS);
+    const sheet = documents.sheet(ctx, { number: "G-996", name: "CONSTRUCTION STAGE (LIVE)" });
+    documents.placeCalcBlock(ctx, sheet, block.template, { x: units.mm(19), y: units.mm(40) }, { title: "CONSTRUCTION STAGE OF FOUR SITE ELEMENTS", options: block.options, textSize: units.mm(2.6) });
+    ctx.label("Read saved construction stages and placed a live stage table on G-996");
+  },
+});
+```
+
+</details>
+
+## schedule.stageChanges
+
+Compare which construction stage elements were in between two saved revisions (from -> to), without restoring either version. Declare both revisions in reads: { stageAt: { ids, at: [from, to] } }. Classifies each assessed element as changed (different stage id, assigned <-> unassigned, or absent <-> present), unchanged, or unread (history unreadable at either revision; never silently counted as unchanged), keeping full from and to stage records (id, name, order, planned dates). Pass onlyChanged: true to filter rows to elements whose stage changed while keeping counts across all assessed elements. Caps at 40 elements with the rest in notAssessed.
+
+```ts
+stageChanges(ctx: ScriptContext, spec: StageChangesSpec): StageChangesResult
+```
+
+Topics: schedule, 4d, construction stage, stage changed, stage changes, stage diff, compare stages, compare versions, saved version, versions, revision, stage history, onlyChanged, before after, playback, what changed
+
+Search phrases: stage changed, stage changes, compare construction stages, which elements changed stage, stage diff between revisions, stage changes between saved versions, filter stage changed
+
+<details><summary>Example script</summary>
+
+```ts
+/**
+ * Which construction stage some elements were in at two saved versions, and
+ * which elements changed stage between them (#2350).
+ *
+ * Save a version named "Stage plan A" in the Versions panel, move an element
+ * to another stage, then save "Stage plan B". This script reads the stage of
+ * the Showcase's four E&SC elements at both versions with schedule.stageAt and
+ * compares them with schedule.stageChanges({ from, to, onlyChanged: true }):
+ * the host reads only those elements, and the stages they store, from the
+ * model's history before the script runs. Each row says assigned (with the
+ * stage as it was saved then), unassigned, absent (not in the model then) or
+ * unread, and unreadable rows are never silently counted as unchanged.
+ *
+ * It also reads the same rows for the model as it stands (schedule.stageNow)
+ * and puts them on a new sheet G-996 as a live block (schedule.stageBlock with
+ * documents.placeCalcBlock), which reads the stages again each time the sheet
+ * draws. It never restores a version.
+ *
+ * On a model server without saved versions (or before both are saved) the
+ * script says why, in words, and still places the live block.
+ *
+ * Run it: npm run example -- stage-at --showcase
+ */
+import { defineScript, documents, schedule, units } from "@permitzip/bim-script";
+
+const ELEMENTS = ["esc-lod-1", "esc-ce-1", "esc-ps-1", "fl-esc-sf-south"];
+const VERSIONS = ["Stage plan A", "Stage plan B"];
+
+export default defineScript({
+  kind: "layout",
+  // Reads are plain values (the host reads them before the script runs): the same ids and versions as above.
+  reads: {
+    ids: ["esc-lod-1", "esc-ce-1", "esc-ps-1", "fl-esc-sf-south"],
+    kinds: ["sheet", "construction_stage"],
+    stageAt: { ids: ["esc-lod-1", "esc-ce-1", "esc-ps-1", "fl-esc-sf-south"], at: ["Stage plan A", "Stage plan B"] },
+  },
+  notes: { publicNote: "Read which construction stage four elements were in at two saved versions, filter stage changes, and place a live stage table." },
+  parameters: {},
+  run(ctx) {
+    const stageWords = (row: { state: string; stageId?: string; stage?: { name: string } | null }) =>
+      row.state === "assigned" ? (row.stage?.name ?? `${row.stageId} (stage record unreadable)`) : row.state;
+    try {
+      const first = schedule.stageAt(ctx, { at: VERSIONS[0]! });
+      const comparison = schedule.stageChanges(ctx, { from: VERSIONS[0]!, to: VERSIONS[1]! });
+      const changedOnly = schedule.stageChanges(ctx, { from: VERSIONS[0]!, to: VERSIONS[1]!, onlyChanged: true });
+      ctx.report("Saved stages", {
+        read: true,
+        firstRevision: first.revision,
+        versions: [comparison.from, comparison.to].map((v) => `${v.name ?? v.at} (revision ${v.revision})`),
+        counts: comparison.counts,
+        rows: comparison.rows.map((r) => ({ element: r.id, status: r.status, [VERSIONS[0]!]: stageWords(r.from), [VERSIONS[1]!]: stageWords(r.to) })),
+        changedStage: changedOnly.rows.map((r) => ({ element: r.id, from: stageWords(r.from), to: stageWords(r.to) })),
+        notAssessed: comparison.notAssessed,
       });
     } catch (err) {
       ctx.report("Saved stages", { read: false, reason: err instanceof Error ? err.message : String(err) });
@@ -1325,15 +1411,17 @@ Topics: schedule, 4d, construction stage, stage of element, which stage, stage m
 
 ```ts
 /**
- * Which construction stage some elements were in at two saved versions (#2350).
+ * Which construction stage some elements were in at two saved versions, and
+ * which elements changed stage between them (#2350).
  *
  * Save a version named "Stage plan A" in the Versions panel, move an element
  * to another stage, then save "Stage plan B". This script reads the stage of
- * the Showcase's four E&SC elements at both versions with schedule.stageAt:
+ * the Showcase's four E&SC elements at both versions with schedule.stageAt and
+ * compares them with schedule.stageChanges({ from, to, onlyChanged: true }):
  * the host reads only those elements, and the stages they store, from the
  * model's history before the script runs. Each row says assigned (with the
  * stage as it was saved then), unassigned, absent (not in the model then) or
- * unread. It lists the elements whose stage differs between the two.
+ * unread, and unreadable rows are never silently counted as unchanged.
  *
  * It also reads the same rows for the model as it stands (schedule.stageNow)
  * and puts them on a new sheet G-996 as a live block (schedule.stageBlock with
@@ -1358,24 +1446,23 @@ export default defineScript({
     kinds: ["sheet", "construction_stage"],
     stageAt: { ids: ["esc-lod-1", "esc-ce-1", "esc-ps-1", "fl-esc-sf-south"], at: ["Stage plan A", "Stage plan B"] },
   },
-  notes: { publicNote: "Read which construction stage four elements were in at two saved versions, and place a live stage table." },
+  notes: { publicNote: "Read which construction stage four elements were in at two saved versions, filter stage changes, and place a live stage table." },
   parameters: {},
   run(ctx) {
     const stageWords = (row: { state: string; stageId?: string; stage?: { name: string } | null }) =>
       row.state === "assigned" ? (row.stage?.name ?? `${row.stageId} (stage record unreadable)`) : row.state;
     try {
-      const [a, b] = VERSIONS.map((at) => schedule.stageAt(ctx, { at }));
-      const before = new Map(a!.rows.map((r) => [r.id, r] as const));
-      const changed = b!.rows.filter((r) => {
-        const was = before.get(r.id);
-        return !was || was.state !== r.state || (was.state === "assigned" && r.state === "assigned" && was.stageId !== r.stageId);
-      });
+      const first = schedule.stageAt(ctx, { at: VERSIONS[0]! });
+      const comparison = schedule.stageChanges(ctx, { from: VERSIONS[0]!, to: VERSIONS[1]! });
+      const changedOnly = schedule.stageChanges(ctx, { from: VERSIONS[0]!, to: VERSIONS[1]!, onlyChanged: true });
       ctx.report("Saved stages", {
         read: true,
-        versions: [a!, b!].map((v) => `${v.name ?? v.at} (revision ${v.revision})`),
-        rows: b!.rows.map((r) => ({ element: r.id, [VERSIONS[0]!]: stageWords(before.get(r.id) ?? { state: "unread" }), [VERSIONS[1]!]: stageWords(r) })),
-        changedStage: changed.map((r) => r.id),
-        notAssessed: b!.notAssessed,
+        firstRevision: first.revision,
+        versions: [comparison.from, comparison.to].map((v) => `${v.name ?? v.at} (revision ${v.revision})`),
+        counts: comparison.counts,
+        rows: comparison.rows.map((r) => ({ element: r.id, status: r.status, [VERSIONS[0]!]: stageWords(r.from), [VERSIONS[1]!]: stageWords(r.to) })),
+        changedStage: changedOnly.rows.map((r) => ({ element: r.id, from: stageWords(r.from), to: stageWords(r.to) })),
+        notAssessed: comparison.notAssessed,
       });
     } catch (err) {
       ctx.report("Saved stages", { read: false, reason: err instanceof Error ? err.message : String(err) });
@@ -1406,15 +1493,17 @@ Topics: schedule, 4d, construction stage, live block, calc block, sheet, stage t
 
 ```ts
 /**
- * Which construction stage some elements were in at two saved versions (#2350).
+ * Which construction stage some elements were in at two saved versions, and
+ * which elements changed stage between them (#2350).
  *
  * Save a version named "Stage plan A" in the Versions panel, move an element
  * to another stage, then save "Stage plan B". This script reads the stage of
- * the Showcase's four E&SC elements at both versions with schedule.stageAt:
+ * the Showcase's four E&SC elements at both versions with schedule.stageAt and
+ * compares them with schedule.stageChanges({ from, to, onlyChanged: true }):
  * the host reads only those elements, and the stages they store, from the
  * model's history before the script runs. Each row says assigned (with the
  * stage as it was saved then), unassigned, absent (not in the model then) or
- * unread. It lists the elements whose stage differs between the two.
+ * unread, and unreadable rows are never silently counted as unchanged.
  *
  * It also reads the same rows for the model as it stands (schedule.stageNow)
  * and puts them on a new sheet G-996 as a live block (schedule.stageBlock with
@@ -1439,24 +1528,23 @@ export default defineScript({
     kinds: ["sheet", "construction_stage"],
     stageAt: { ids: ["esc-lod-1", "esc-ce-1", "esc-ps-1", "fl-esc-sf-south"], at: ["Stage plan A", "Stage plan B"] },
   },
-  notes: { publicNote: "Read which construction stage four elements were in at two saved versions, and place a live stage table." },
+  notes: { publicNote: "Read which construction stage four elements were in at two saved versions, filter stage changes, and place a live stage table." },
   parameters: {},
   run(ctx) {
     const stageWords = (row: { state: string; stageId?: string; stage?: { name: string } | null }) =>
       row.state === "assigned" ? (row.stage?.name ?? `${row.stageId} (stage record unreadable)`) : row.state;
     try {
-      const [a, b] = VERSIONS.map((at) => schedule.stageAt(ctx, { at }));
-      const before = new Map(a!.rows.map((r) => [r.id, r] as const));
-      const changed = b!.rows.filter((r) => {
-        const was = before.get(r.id);
-        return !was || was.state !== r.state || (was.state === "assigned" && r.state === "assigned" && was.stageId !== r.stageId);
-      });
+      const first = schedule.stageAt(ctx, { at: VERSIONS[0]! });
+      const comparison = schedule.stageChanges(ctx, { from: VERSIONS[0]!, to: VERSIONS[1]! });
+      const changedOnly = schedule.stageChanges(ctx, { from: VERSIONS[0]!, to: VERSIONS[1]!, onlyChanged: true });
       ctx.report("Saved stages", {
         read: true,
-        versions: [a!, b!].map((v) => `${v.name ?? v.at} (revision ${v.revision})`),
-        rows: b!.rows.map((r) => ({ element: r.id, [VERSIONS[0]!]: stageWords(before.get(r.id) ?? { state: "unread" }), [VERSIONS[1]!]: stageWords(r) })),
-        changedStage: changed.map((r) => r.id),
-        notAssessed: b!.notAssessed,
+        firstRevision: first.revision,
+        versions: [comparison.from, comparison.to].map((v) => `${v.name ?? v.at} (revision ${v.revision})`),
+        counts: comparison.counts,
+        rows: comparison.rows.map((r) => ({ element: r.id, status: r.status, [VERSIONS[0]!]: stageWords(r.from), [VERSIONS[1]!]: stageWords(r.to) })),
+        changedStage: changedOnly.rows.map((r) => ({ element: r.id, from: stageWords(r.from), to: stageWords(r.to) })),
+        notAssessed: comparison.notAssessed,
       });
     } catch (err) {
       ctx.report("Saved stages", { read: false, reason: err instanceof Error ? err.message : String(err) });

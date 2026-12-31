@@ -96,3 +96,40 @@ test("equal-length partial reads of one linked revision use their own bounds", (
   expect(ask(right, 22000)).toMatchObject({ floor: { elevationMm: 350, source: { globalId: "right" } } });
   expect(ask(left, 2000)).toMatchObject({ floor: { elevationMm: 200, source: { globalId: "left" } } });
 });
+
+test("a rotated placement and a partial read cannot borrow another placement's warm grid", () => {
+  // Rotate 90 degrees around Z and translate by (20000, 4000) in host mm.
+  const turned: LinkedSurfaceElement = {
+    ...deck, box: [16000, 4000, 4000, 20000, 14000, 5200],
+    trianglesMm: deck.trianglesMm!.map((v, i, xyz) =>
+      i % 3 === 0 ? 20000 - xyz[i + 1]! : i % 3 === 1 ? 4000 + xyz[i - 1]! : v),
+  };
+  const first = { ...link(deck), revision: "rotated", linkId: "first" };
+  const second = { ...first, linkId: "second", elements: [turned] };
+  const ask = (source: LinkedSurfaceSource, x: number, y: number) =>
+    surfacesAt(model, { point: { x, y }, elevationMm: 6000 }, [{ ...source }]);
+  expect(ask(first, 1000, 2000)).toMatchObject({ floor: { elevationMm: 4300 } });
+  expect(ask(second, 18000, 5000)).toMatchObject({ floor: { elevationMm: 4300 } });
+  expect(ask(second, 18000, 9000)).toMatchObject({ floor: null });
+  expect(ask({ ...second, partlyRead: true, elements: [deck] }, 1000, 2000)).toMatchObject({ floor: { elevationMm: 4300 } });
+  expect(ask(second, 18000, 12000)).toMatchObject({ floor: { elevationMm: 5000 } });
+  expect(ask(first, 18000, 5000)).toMatchObject({ floor: null });
+});
+
+test("revision cache fields stay separate even when a placement ID contains the separator", () => {
+  // The old delimited key was identical for these different model and placement pairs.
+  const placed = (modelId: string, linkId: string, x: number): LinkedSurfaceSource => ({
+    modelId, linkId, label: "Level", revision: "rev",
+    elements: [{ globalId: "same", name: "Slab", kind: "slab", ifcClass: "IfcSlab", box: [x, 0, 0, x + 1000, 1000, 150] }],
+  });
+  const ask = (source: LinkedSurfaceSource, x: number) => surfacesAt(model, { point: { x: x + 500, y: 500 }, elevationMm: 500 }, [{ ...source }]);
+  const a = placed("campus", "left\u0000A", 0);
+  const b = placed("campus\u0000left", "A", 20000);
+  expect(ask(a, 0)).toMatchObject({ floor: { elevationMm: 150, source: { modelId: a.modelId } } });
+  expect(ask(b, 20000)).toMatchObject({ floor: { elevationMm: 150, source: { modelId: b.modelId } } });
+  expect(ask(b, 0)).toMatchObject({ floor: null });
+  expect(ask(a, 20000)).toMatchObject({ floor: null });
+  expect(ask({ ...b, label: "Renamed" }, 20000)).toMatchObject({ floor: { source: { modelLabel: "Renamed" } } });
+  expect(ask({ ...b, partlyRead: true, elements: a.elements }, 0)).toMatchObject({ floor: { elevationMm: 150 } });
+  expect(ask(b, 20000)).toMatchObject({ floor: { elevationMm: 150 } });
+});

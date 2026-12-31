@@ -61,6 +61,34 @@ test.each([[true, false, 26.925], [true, true, 26], [false, false, 26]] as const
   expect(submit).toHaveBeenCalledWith(expect.objectContaining({ type: 'move_text_note', at: { x: expect.closeTo(x, 5), y: 120 } }), expect.anything())
 })
 
+test.each([false, true])('returning a line to its start makes no edit near a margin (Alt %s)', altKey => {
+  const m = twoLevels('return-drag')
+  m.ok({ type: 'create_sheet', sheetId: 's', number: 'A-1', name: 'Lines', showAlignmentGuides: true })
+  m.ok({ type: 'add_drawing_item', itemId: 'edge', ownerId: 's', shape: 'line', points: [{ x: 26, y: 50 }, { x: 26, y: 100 }] })
+  const submit = jest.fn(() => null)
+  global.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} }
+  render(<TooltipProvider>
+    <DrawingCanvas target={{ kind: 'sheet', sheetId: 's' }} model={m.head} sheetTitle={{ projectName: 'Guides', projectNumber: '1', firmName: 'Test' }}
+      canEdit blockedReason="" submit={submit} onOpenView={() => undefined} tool="select" />
+  </TooltipProvider>)
+  const line = screen.getByTestId('drawn-line')
+  const svg = line.closest('svg')!
+  jest.spyOn(svg, 'getBoundingClientRect').mockReturnValue({ left: 0, top: 0, width: 914.4, height: 609.6 } as DOMRect)
+  svg.setPointerCapture = jest.fn()
+  const pointer = (el: Element, type: string, clientX: number) => fireEvent(el, new MouseEvent(type, { bubbles: true, clientX, clientY: 70, altKey }))
+  pointer(line, 'pointerdown', 26)
+  pointer(svg, 'pointermove', 51)
+  pointer(svg, 'pointermove', 26)
+  pointer(svg, 'pointerup', 26)
+  expect(submit).not.toHaveBeenCalled()
+})
+
+test('sliding a note vertically keeps its right edge beside a column guide', () => {
+  // The right edge starts at 204 mm, within reach of the 204.725 mm guide.
+  const submit = sheet(true, 104)('note-hit-n', 0, false, 13)
+  expect(submit).toHaveBeenCalledWith(expect.objectContaining({ type: 'move_text_note', at: { x: 100, y: 133 } }), expect.anything())
+})
+
 test.each([[true, false, 104.725], [true, true, 104], [false, false, 104]] as const)('a note right grip uses the clear guide with visibility %s and Alt %s', (visible, alt, width) => {
   const submit = sheet(visible)('note-grip-right', 64, alt)
   expect(submit).toHaveBeenCalledWith(expect.objectContaining({ type: 'resize_text_note', width: expect.closeTo(width, 5) }), expect.anything())

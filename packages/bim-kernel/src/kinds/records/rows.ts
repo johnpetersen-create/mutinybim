@@ -8,6 +8,7 @@ import { IFC_IMPORT_KIND, ifcImportOf } from "../../import/import-record";
 import { IFC_SET_KIND } from "../../import/kept-sets";
 import { MESH_FILE_KIND, storedFileInfoOf } from "../../part-model/mesh-file";
 import { UNDERLAY_VECTORS_KIND, UNDERLAYS_VECTOR_RECORDS_FEATURE, underlayVectorsRecordData } from "../../spaces/underlay-vectors";
+import { REVIEW_ASSIGNMENTS_FEATURE, REVIEW_ASSIGNMENT_KIND, readReviewAssignmentElement } from "../../drawing/review-assignment-records";
 
 /**
  * Record kinds the kernel keeps through a kind row (submittals,
@@ -114,4 +115,15 @@ export const UNDERLAY_VECTORS_KIND_ROW: ElementKindItem = {
   read: (record) => (underlayVectorsRecordData(record) ? { ok: true } : { ok: false, reason: "a linked drawing vector record has no valid digest or linework" }),
 };
 
-export const RECORD_KIND_ROWS: readonly ElementKindItem[] = [SUBMITTAL_KIND_ROW, DIVERGENCE_KIND_ROW, QUESTION_ANSWER_KIND_ROW, QUESTION_REPLY_KIND_ROW, IFC_SET_KIND_ROW, MESH_FILE_KIND_ROW, IFC_IMPORT_KIND_ROW, UNDERLAY_VECTORS_KIND_ROW];
+export const REVIEW_ASSIGNMENT_KIND_ROW: ElementKindItem = {
+  kind: REVIEW_ASSIGNMENT_KIND,
+  label: "Review assignment",
+  nature: "record",
+  upgrade: { feature: REVIEW_ASSIGNMENTS_FEATURE },
+  read: (record) => {
+    const result = readReviewAssignmentElement(record);
+    return result.ok ? { ok: true } : { ok: false, reason: result.reason };
+  },
+};
+
+export const RECORD_KIND_ROWS: readonly ElementKindItem[] = [SUBMITTAL_KIND_ROW, DIVERGENCE_KIND_ROW, QUESTION_ANSWER_KIND_ROW, QUESTION_REPLY_KIND_ROW, IFC_SET_KIND_ROW, MESH_FILE_KIND_ROW, IFC_IMPORT_KIND_ROW, UNDERLAY_VECTORS_KIND_ROW, REVIEW_ASSIGNMENT_KIND_ROW];

@@ -203,6 +203,55 @@ describe("bim-script linked architectural geometry & wall-face snapping", () => 
     ] }] });
   });
 
+  it("uses a snapped wall's link id to query adjacent doors, spaces and coverings in just that instance", async () => {
+    const script = defineScript({
+      kind: "layout",
+      reads: { levels: true, linked: true },
+      parameters: {},
+      run(ctx) {
+        for (const x of [3000, 13000]) {
+          const snap = ctx.model.snapToLinkedWall({ x, y: 3650 }, { levelId: "L1", maxDistanceMm: 500 });
+          if (!snap) throw new Error("No wall");
+          const filter = { modelId: snap.wall.linkedModelId, levelId: "L1" };
+          const surfaces = building.surfacesAt(ctx, { at: { x: units.mm(x), y: units.mm(2000) }, level: "L1" });
+          ctx.report("same link", {
+            host: snap.host.linkedModelId,
+            doors: ctx.model.linkedOpenings({ ...filter, kind: "door" }).map(o => [o.globalId, o.center.x, o.linkedModelId]),
+            spaces: ctx.model.linkedSpaces(filter).map(s => [s.globalId, s.box[0]]),
+            ceilings: ctx.model.linkedElements({ ...filter, ifcClass: "IfcCovering" }).map(e => [e.globalId, e.box[0]]),
+            height: surfaces.ceiling?.elevationMm ?? null,
+          });
+        }
+        ctx.report("other filters", {
+          unrelated: ctx.model.linkedOpenings({ modelId: "missing" }).length,
+          original: ctx.model.linkedOpenings({ modelId: "arch-ifc-1", kind: "door" }).length,
+          rooms: ctx.model.linkedSpaces({ modelId: "arch-ifc-1" }).length,
+          ceilings: ctx.model.linkedElements({ modelId: "arch-ifc-1", ifcClass: "IfcCovering" }).length,
+        });
+      },
+    });
+    // Same file, revision and GlobalIds. Only the placement and host coordinates differ.
+    const first = { ...LINKED_SOURCES[0]!, linkId: "architect" };
+    const second: LinkedSurfaceSource = {
+      ...first, linkId: "second",
+      elements: first.elements.map(({ box: [x, y, z, x1, y1, z1], wallCuts, ...el }) => ({
+        ...el, box: [x + 10000, y, z, x1 + 10000, y1, z1],
+        ...(wallCuts ? { wallCuts: wallCuts.map(cut => ({
+          ...cut, segments: cut.segments.map((value, i) => i % 2 ? value : value + 10000),
+        })) } : {}),
+      })),
+    };
+    const linkedSources = [first, second];
+    const slice = sliceModel(baseModel(), script.manifest.reads, [], [], {}, { linkedSources });
+    const output = await runScript(script, { slice: modelSliceSchema.parse(slice), values: {}, scriptHash: "linked-instance-query" });
+    if (output.kind !== "edits") throw new Error("expected edits");
+    expect(output.report?.map(row => row.value)).toEqual([
+      { host: "architect", doors: [["d-1", 2450, "arch-ifc-1"]], spaces: [["sp-1", 0]], ceilings: [["clg-1", 0]], height: 2743 },
+      { host: "second", doors: [["d-1", 12450, "arch-ifc-1"]], spaces: [["sp-1", 10000]], ceilings: [["clg-1", 10000]], height: 2743 },
+      { unrelated: 0, original: 2, rooms: 2, ceilings: 2 },
+    ]);
+  });
+
   it("carries what the linked file states through a serialized slice, and still reads an index without it", async () => {
     const script = defineScript({
       kind: "layout",

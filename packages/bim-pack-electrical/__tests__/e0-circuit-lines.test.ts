@@ -11,7 +11,7 @@
  */
 import { lightingControlsDiagramGraph } from "../src/diagrams/controls-diagram";
 import { rotatePlanVector, builtinFormTemplate, diagramHintsSchema, evaluateFormSchedule, builtinPartType, drawPartSymbol, type PartLabelBox, visiblePlanParts, withUpgradePolicy, type ModelState, type PartInstance, type Primitive, type Vec2, type ViewElement } from "@permitzip/bim-kernel";
-import { circuitGraphicsSchema, circuitJoinNear, circuitJoinsOnPaper, circuitSwitchLegLabelsOnPaper, layoutCircuitGraphics, deriveCircuitGraphics, drawCircuitGraphics, type CircuitGraphic, type CircuitGraphicsProps } from "../src/annotation/circuit-graphics";
+import { circuitGraphicsSchema, circuitHomeRunsOnPaper, circuitJoinNear, circuitJoinsOnPaper, circuitSwitchLegLabelsOnPaper, layoutCircuitGraphics, deriveCircuitGraphics, drawCircuitGraphics, type CircuitGraphic, type CircuitGraphicsProps } from "../src/annotation/circuit-graphics";
 import { Building, TYPES } from "../../bim-kernel/__tests__/fixtures/electrical-building";
 import { EffectGraph, effectReads, EffectRun } from "@permitzip/bim-kernel";
 import { ELECTRICAL_EFFECTS } from "../src/connections/effects";
@@ -413,6 +413,31 @@ describe("power and switched lighting on the same plan", () => {
     plan(b, {});
     return b.head;
   }
+
+  it("keeps the editor's wire handles in sync with circuit category visibility", () => {
+    const model = row(true);
+    const plan = view(model);
+    const toPaper = (p: Vec2) => ({ x: p.x / SCALE, y: -p.y / SCALE });
+    const inspect = (visible: boolean) => {
+      const v = { ...plan, props: { ...plan.props, categoryOverrides: { "mep.service_link": { visible, halftone: true } } } };
+      const shown = visiblePlanParts(model, v);
+      expect(shown.has("sw")).toBe(true);
+      const prims: Primitive[] = [];
+      drawCircuitGraphics({ scale: SCALE, toPaper, window: { min: { x: -200, y: -100 }, max: { x: 200, y: 100 } }, prims }, model, v, shown);
+      return {
+        ink: prims.length,
+        joins: circuitJoinsOnPaper(model, v, shown, SCALE, toPaper).length,
+        arrows: circuitHomeRunsOnPaper(model, v, shown, SCALE, toPaper).length,
+        letters: circuitSwitchLegLabelsOnPaper(model, v, shown, SCALE, toPaper).length,
+      };
+    };
+    expect(inspect(false)).toEqual({ ink: 0, joins: 0, arrows: 0, letters: 0 });
+    const screened = inspect(true);
+    expect(screened.ink).toBeGreaterThan(0);
+    expect(screened.joins).toBeGreaterThan(0);
+    expect(screened.arrows).toBe(1);
+    expect(screened.letters).toBeGreaterThan(0);
+  });
 
   it.each(["arcs", "orthogonal", "chamfered"] as const)("joins powered switches with %s and reaches each light by its leg alone", style => {
     const m = row(true);

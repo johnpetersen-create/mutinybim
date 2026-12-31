@@ -1,6 +1,33 @@
 import { z } from "zod";
-import { mergeResolutionInputSchema, mergeIncludeIdsSchema, mergeIntoResolutionsInputSchema, mergeResolutionsInputSchema } from "@permitzip/bim-kernel";
-import type { BimElement, BranchApprovals, BranchBase, BranchRef, Changeset, HistoryCommitSummary, MergeConflict, MergeResolutionOutcome, MergeReversalKeptRevision, MergeReversalTarget, RecordNotDeleted, SavedVersion } from "@permitzip/bim-kernel";
+import {
+  COORDINATION_ASSIGNMENT_ROLES,
+  COORDINATION_ASSIGNMENT_STATUSES,
+  coordinationScopeSchema,
+  coordinationSourceCitationSchema,
+  MAX_COORDINATION_SOURCES,
+  mergeResolutionInputSchema,
+  mergeIncludeIdsSchema,
+  mergeIntoResolutionsInputSchema,
+  mergeResolutionsInputSchema,
+  type BimElement,
+  type BranchApprovals,
+  type BranchBase,
+  type BranchRef,
+  type Changeset,
+  type CoordinationAssignment,
+  type CoordinationDependency,
+  type CoordinationNotice,
+  type CoordinationOverlap,
+  type CoordinationPolicy,
+  type CoordinationQuestionProposal,
+  type HistoryCommitSummary,
+  type MergeConflict,
+  type MergeResolutionOutcome,
+  type MergeReversalKeptRevision,
+  type MergeReversalTarget,
+  type RecordNotDeleted,
+  type SavedVersion,
+} from "@permitzip/bim-kernel";
 import { coverageCheckSchema, type CoverageResult } from "./coverage";
 import { STATE_AT_MAX_IDS, UNDO_HISTORY_MAX_CHANGESETS } from "./limits";
 
@@ -47,6 +74,8 @@ export const BRANCHES_STATE_BROADCAST_FEATURE = "branches:state_broadcast";
 export const BRANCHES_MERGE_INTO_FEATURE = "branches:merge_into";
 /** Older hosts may drop unknown options. Only send an include list to an advertising peer. */
 export const MERGE_SELECTION_FEATURE = "branches:merge_selection";
+/** #2793: Model-level cross-branch coordination record (assignments, dependencies, notices, question proposals). */
+export const BRANCHES_COORDINATION_FEATURE = "branches:coordination";
 /** #1488: the server previews and starts a reviewed reversal branch for a specific merge revision on Main (`branch_reverse_merge`). */
 export const BRANCHES_MERGE_REVERSAL_FEATURE = "branches:merge_reversal";
 
@@ -168,6 +197,78 @@ export const branchClientMessageSchemas = [
   z.object({ type: z.literal("branch_base"), requestId, ids: z.array(z.string().min(1).max(200)).min(1).max(500) }),
   /** Round 9: who covers a change, read by the server from its own history (`history:coverage_read`). */
   coverageCheckSchema,
+  /** #2793: read cross-branch coordination state (filtered by caller's branch & restricted-source access). */
+  z.strictObject({
+    type: z.literal("coordination_read"),
+    requestId,
+    sinceSeq: z.number().int().min(0).optional(),
+    unreadOnly: z.boolean().optional(),
+    branchId: branchRef.optional(),
+    includeClosed: z.boolean().optional(),
+  }),
+  /** #2793: declare or update a scoped work assignment on the current (or named) branch. */
+  z.strictObject({
+    type: z.literal("coordination_upsert_assignment"),
+    requestId,
+    assignmentId: z.string().min(1).max(80).optional(),
+    summary: z.string().trim().min(1).max(300),
+    scope: coordinationScopeSchema,
+    role: z.enum(COORDINATION_ASSIGNMENT_ROLES).optional(),
+    status: z.enum(COORDINATION_ASSIGNMENT_STATUSES).optional(),
+  }),
+  /** #2793: pause, complete, or release an existing assignment. */
+  z.strictObject({
+    type: z.literal("coordination_release_assignment"),
+    requestId,
+    assignmentId: z.string().min(1).max(80),
+    status: z.enum(["paused", "completed", "released"]).optional(),
+  }),
+  /** #2793: record an assumption / dependency on a model element (and optional fields). */
+  z.strictObject({
+    type: z.literal("coordination_record_dependency"),
+    requestId,
+    dependencyId: z.string().min(1).max(80).optional(),
+    assignmentId: z.string().min(1).max(80).optional(),
+    elementId: z.string().trim().min(1).max(200),
+    fields: z.array(z.string().trim().min(1).max(120)).max(32).optional(),
+    sourceBranchId: branchRef.optional(),
+    dependentElementIds: z.array(z.string().trim().min(1).max(200)).max(200).optional(),
+    assumption: z.string().trim().min(1).max(400),
+    baseline: z.record(z.string(), z.unknown()).optional(),
+  }),
+  /** #2793: resolve or remove a recorded dependency. */
+  z.strictObject({
+    type: z.literal("coordination_remove_dependency"),
+    requestId,
+    dependencyId: z.string().min(1).max(80),
+  }),
+  /** #2793: advance this principal's catch-up cursor up to `upToSeq`. */
+  z.strictObject({
+    type: z.literal("coordination_ack_notices"),
+    requestId,
+    upToSeq: z.number().int().min(0),
+    branchId: branchRef.optional(),
+  }),
+  /** #2793: propose resolving an existing open question citing internal project docs/correspondence/transcripts. */
+  z.strictObject({
+    type: z.literal("coordination_propose_resolution"),
+    requestId,
+    questionId: z.string().trim().min(1).max(200),
+    questionNumber: z.string().trim().min(1).max(60).optional(),
+    questionBranchId: branchRef.optional(),
+    proposedAnswer: z.string().trim().min(1).max(1000),
+    sources: z.array(coordinationSourceCitationSchema).min(1).max(MAX_COORDINATION_SOURCES),
+  }),
+  /** #2793: confirm or reject a proposed question resolution (requires human confirmation). */
+  z.strictObject({
+    type: z.literal("coordination_confirm_resolution"),
+    requestId,
+    proposalId: z.string().min(1).max(80),
+    decision: z.enum(["confirm", "reject"]),
+    note: z.string().trim().min(1).max(400).optional(),
+    /** Set only by a local MCP host after explicit human elicitation on a wildcard local server; ignored on authenticated servers. */
+    humanConfirmed: z.literal(true).optional(),
+  }),
 ] as const;
 
 export type BranchClientMessage = z.infer<(typeof branchClientMessageSchemas)[number]>;
@@ -297,6 +398,39 @@ export type BranchServerMessage =
       readonly branchCommits: Readonly<Record<string, readonly HistoryCommitSummary[]>>;
     }
   | CoverageResult
+  | {
+      readonly type: "coordination_state";
+      readonly requestId: string;
+      readonly policy: CoordinationPolicy;
+      readonly cursorSeq: number;
+      readonly latestSeq: number;
+      readonly assignments: readonly CoordinationAssignment[];
+      readonly dependencies: readonly CoordinationDependency[];
+      readonly notices: readonly CoordinationNotice[];
+      readonly proposals: readonly CoordinationQuestionProposal[];
+      readonly decisions: readonly CoordinationQuestionProposal[];
+    }
+  | {
+      readonly type: "coordination_assignment_saved";
+      readonly requestId: string;
+      readonly assignment: CoordinationAssignment;
+      readonly overlaps: readonly CoordinationOverlap[];
+    }
+  | {
+      readonly type: "coordination_dependency_saved";
+      readonly requestId: string;
+      readonly dependency: CoordinationDependency;
+    }
+  | {
+      readonly type: "coordination_proposal_saved";
+      readonly requestId: string;
+      readonly proposal: CoordinationQuestionProposal;
+    }
+  | {
+      readonly type: "coordination_ok";
+      readonly requestId: string;
+      readonly cursorSeq?: number;
+    }
   /** Not done, in words a person can act on. */
   | { readonly type: "request_refused"; readonly requestId: string; readonly reason: string };
 
@@ -315,6 +449,11 @@ export const BRANCH_SERVER_TYPES: readonly BranchServerMessage["type"][] = [
   "branch_base_result",
   "history_log_result",
   "coverage_result",
+  "coordination_state",
+  "coordination_assignment_saved",
+  "coordination_dependency_saved",
+  "coordination_proposal_saved",
+  "coordination_ok",
   "request_refused",
 ];
 

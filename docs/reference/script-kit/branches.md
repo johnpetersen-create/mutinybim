@@ -20,6 +20,16 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`branches.mergeInto`](#branchesmergeinto): Requests merging one hosted branch into another.
 - [`branches.setApprovals`](#branchessetapprovals): A model manager sets this rule on Main with human approval. `each_step` (default) asks for every step.
 - [`branches.approvals`](#branchesapprovals): Read the owner’s rule on Main. `each_step` (default) requires approval. `none` enables unattended work on eligible development branches.
+- [`branches.coordination`](#branchescoordination): Read the model-level cross-branch coordination record (stored outside branch revisions): active work assignments across readable branches, recorded dependencies and assumptions, structured change notices (with previous and new values, including deterministically inferred impacts), pending source-cited question resolution proposals, confirmed project decisions, and coordination permissions.
+- [`branches.coordinationPolicy`](#branchescoordinationpolicy): Read the project's cross-branch coordination permissions from Main: whether routine work claims (`assignments`), dependencies (`dependencies`), and source-cited question resolution proposals (`questionProposals`) proceed automatically (`"auto"`) or require approval (`"require_approval"`), and whether deterministic inferred change notices (`allowInferredNotices`) are enabled.
+- [`branches.setCoordinationPolicy`](#branchessetcoordinationpolicy): Main's owner (model manager) only: configure project-level cross-branch coordination permissions alongside `branches.setApprovals`.
+- [`branches.claimWork`](#branchesclaimwork): Declare scoped responsibility on the current branch before or while editing (disciplines, levelIds, spaceIds, elementIds, and/or zoneTags such as `"interior"` vs `"exterior"`), stored outside branch revisions so every readable branch sees it—including paused work you intend to return to later.
+- [`branches.releaseWork`](#branchesreleasework): Pause (`"paused"`), complete (`"completed"`), or release (`"released"`) one of your work assignments on the model's shared coordination record.
+- [`branches.dependOn`](#branchesdependon): Record an explicit assumption and model-element dependency (optional specific fields such as `["values.weight"]`, optional `dependentElementIds`, and plain-language `assumption`).
+- [`branches.removeDependency`](#branchesremovedependency): Mark a previously recorded cross-branch dependency as resolved so it no longer triggers change notices.
+- [`branches.acknowledgeNotices`](#branchesacknowledgenotices): Advance your durable catch-up cursor through `upToSeq` after reviewing unread cross-branch change notices and project decisions.
+- [`branches.proposeQuestionResolution`](#branchesproposequestionresolution): Propose resolving an existing open project question using evidence found in internal project documents, correspondence, or meeting transcripts (`sources`).
+- [`branches.confirmQuestionResolution`](#branchesconfirmquestionresolution): Confirm or reject a pending source-cited question resolution proposal so it becomes a shared project decision visible across branches.
 - [`branches.rebase`](#branchesrebase): Requests pulling the parent's latest changes into the current open branch with a field-level three-way merge: its parent branch, or Main for a branch started from Main (`onto` defaults to `"parent"`; `"main"` is for a branch started from Main).
 - [`branches.reopen`](#branchesreopen): Reopen a closed branch from Main by its exact id.
 - [`branches.close`](#branchesclose): Requests closing a finished or abandoned hosted branch by id, composite `<model>~<id>` or exact name, with an optional `reason`.
@@ -449,6 +459,305 @@ export default defineScript({
   parameters: {},
   run(ctx) {
     ctx.report("Branch approval rule", { approvals: branches.approvals(ctx) });
+  },
+});
+```
+
+</details>
+
+## branches.coordination
+
+Read the model-level cross-branch coordination record (stored outside branch revisions): active work assignments across readable branches, recorded dependencies and assumptions, structured change notices (with previous and new values, including deterministically inferred impacts), pending source-cited question resolution proposals, confirmed project decisions, and coordination permissions. Declare `reads: { coordination: true }`. Reading creates no assignments or notifications, and restricted branches or restricted source documents are never disclosed to unauthorized callers.
+
+```ts
+coordination(ctx: ScriptContext, filter?: BranchCoordinationFilter): SliceCoordination | null
+```
+
+Topics: coordination, assignments, claims, dependencies, notices, decisions, multi-agent
+
+Search phrases: cross branch coordination, who is working on what, agent coordination, unread change notices, returning agent catch up, active assignments across branches, check other agents work, project decisions and proposals
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { coordination: true },
+  parameters: {},
+  run(ctx) {
+    const state = branches.coordination(ctx, { unreadOnly: true });
+    ctx.report("Coordination", state ? { assignments: state.assignments.length, unreadNotices: state.notices, pendingProposals: state.proposals, decisions: state.decisions } : "Unavailable");
+  },
+});
+```
+
+</details>
+
+## branches.coordinationPolicy
+
+Read the project's cross-branch coordination permissions from Main: whether routine work claims (`assignments`), dependencies (`dependencies`), and source-cited question resolution proposals (`questionProposals`) proceed automatically (`"auto"`) or require approval (`"require_approval"`), and whether deterministic inferred change notices (`allowInferredNotices`) are enabled.
+
+```ts
+coordinationPolicy(ctx: ScriptContext): CoordinationPolicy
+```
+
+Topics: coordination, policy, permissions, settings
+
+Search phrases: coordination permissions, coordination policy, inferred change notices setting
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    ctx.report("Coordination permissions", branches.coordinationPolicy(ctx));
+  },
+});
+```
+
+</details>
+
+## branches.setCoordinationPolicy
+
+Main's owner (model manager) only: configure project-level cross-branch coordination permissions alongside `branches.setApprovals`. Routine claims, dependencies, and proposals can be set to `"auto"` or `"require_approval"`, and deterministic inferred notices can be toggled on or off. Confirming a proposed question resolution into a project decision always requires human confirmation. Run on Main; always asks a person to confirm.
+
+```ts
+setCoordinationPolicy(ctx: ScriptContext, spec: BranchCoordinationPolicySpec): void
+```
+
+Topics: coordination, policy, permissions, settings, owner, main
+
+Search phrases: set coordination permissions, configure agent coordination policy, require approval for work claims
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    branches.setCoordinationPolicy(ctx, { assignments: "auto", dependencies: "require_approval", questionProposals: "auto", allowInferredNotices: true });
+    ctx.label("Configure cross-branch coordination permissions");
+  },
+});
+```
+
+</details>
+
+## branches.claimWork
+
+Declare scoped responsibility on the current branch before or while editing (disciplines, levelIds, spaceIds, elementIds, and/or zoneTags such as `"interior"` vs `"exterior"`), stored outside branch revisions so every readable branch sees it—including paused work you intend to return to later. The first agent to claim overlapping scope takes `"lead"`; later overlapping claimants see the overlap in preview and result and can adjust scope, contribute (`"contributor"`), or propose an `"alternative"`. Creates no model revision on its own.
+
+```ts
+claimWork(ctx: ScriptContext, spec: BranchClaimWorkSpec): void
+```
+
+Topics: coordination, claim, assignment, work, scope, overlap, lead
+
+Search phrases: claim work on branch, say what you are working on, declare assignment, avoid duplicate agent work, divide scope interior exterior, claim responsibility before drawing
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { coordination: true },
+  parameters: {},
+  run(ctx) {
+    branches.claimWork(ctx, {
+      summary: "Laying out rooftop mechanical equipment (not roof framing)",
+      scope: { disciplines: ["mechanical"], levelIds: ["Roof"], zoneTags: ["equipment"] },
+    });
+  },
+});
+```
+
+</details>
+
+## branches.releaseWork
+
+Pause (`"paused"`), complete (`"completed"`), or release (`"released"`) one of your work assignments on the model's shared coordination record.
+
+```ts
+releaseWork(ctx: ScriptContext, spec: BranchReleaseWorkSpec): void
+```
+
+Topics: coordination, assignment, release, pause, handoff
+
+Search phrases: release work claim, pause assignment, complete work assignment, handoff branch work
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { coordination: true },
+  parameters: {},
+  run(ctx) {
+    branches.releaseWork(ctx, { assignmentId: "asgn-1", status: "completed" });
+  },
+});
+```
+
+</details>
+
+## branches.dependOn
+
+Record an explicit assumption and model-element dependency (optional specific fields such as `["values.weight"]`, optional `dependentElementIds`, and plain-language `assumption`). When that element changes on another branch or Main, MutinyBIM deterministically emits a structured change notice with previous value, new value, and your recorded assumption—even if you disconnect and return later.
+
+```ts
+dependOn(ctx: ScriptContext, spec: BranchDependOnSpec): void
+```
+
+Topics: coordination, dependency, assumption, change notice, impact
+
+Search phrases: record dependency between branches, watch element weight change, track design assumption across branches, notify me when equipment changes, cross discipline dependency
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { coordination: true },
+  parameters: {},
+  run(ctx) {
+    branches.dependOn(ctx, {
+      elementId: "rtu-3",
+      fields: ["values.weight", "position"],
+      assumption: "Roof support framing sized for 10,800 lb operating weight",
+    });
+  },
+});
+```
+
+</details>
+
+## branches.removeDependency
+
+Mark a previously recorded cross-branch dependency as resolved so it no longer triggers change notices.
+
+```ts
+removeDependency(ctx: ScriptContext, spec: BranchRemoveDependencySpec): void
+```
+
+Topics: coordination, dependency, resolve
+
+Search phrases: remove coordination dependency, resolve stale assumption, stop watching element
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { coordination: true },
+  parameters: {},
+  run(ctx) {
+    branches.removeDependency(ctx, { dependencyId: "dep-2" });
+  },
+});
+```
+
+</details>
+
+## branches.acknowledgeNotices
+
+Advance your durable catch-up cursor through `upToSeq` after reviewing unread cross-branch change notices and project decisions.
+
+```ts
+acknowledgeNotices(ctx: ScriptContext, spec: BranchAcknowledgeNoticesSpec): void
+```
+
+Topics: coordination, notices, cursor, unread, catch up
+
+Search phrases: acknowledge coordination notices, mark change notices read, advance catch up cursor
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { coordination: true },
+  parameters: {},
+  run(ctx) {
+    const state = branches.coordination(ctx, { unreadOnly: true });
+    if (state && state.latestSeq > state.cursorSeq) {
+      branches.acknowledgeNotices(ctx, { upToSeq: state.latestSeq });
+    } else {
+      ctx.report("Coordination", "No unread notices.");
+    }
+  },
+});
+```
+
+</details>
+
+## branches.proposeQuestionResolution
+
+Propose resolving an existing open project question using evidence found in internal project documents, correspondence, or meeting transcripts (`sources`). Stays `pending_confirmation` until a person explicitly confirms it (via the editor or `branches.confirmQuestionResolution`). Restricted sources remain private to authorized viewers.
+
+```ts
+proposeQuestionResolution(ctx: ScriptContext, spec: BranchProposeQuestionResolutionSpec): void
+```
+
+Topics: coordination, question, rfi, decision, proposal, citation, transcript
+
+Search phrases: propose question resolution, answer question from meeting transcript, resolve rfi from project document, cite source for question answer
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { coordination: true },
+  parameters: {},
+  run(ctx) {
+    branches.proposeQuestionResolution(ctx, {
+      questionId: "q-1",
+      questionNumber: "Q-1",
+      proposedAnswer: "Use 460V 3-phase feeder per electrical narrative rev 2.",
+      sources: [{ kind: "transcript", title: "Weekly MEP Coordination Meeting", reference: "2026-12-10#00:18:40", excerpt: "Owner confirmed 460V 3-phase service for rooftop units." }],
+    });
+  },
+});
+```
+
+</details>
+
+## branches.confirmQuestionResolution
+
+Confirm or reject a pending source-cited question resolution proposal so it becomes a shared project decision visible across branches. ALWAYS requires explicit human confirmation before applying (never auto-approved by branch rules or coordination permissions).
+
+```ts
+confirmQuestionResolution(ctx: ScriptContext, spec: BranchConfirmQuestionResolutionSpec): void
+```
+
+Topics: coordination, question, decision, confirm, approval
+
+Search phrases: confirm question resolution, approve project decision, accept proposed question answer
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { coordination: true },
+  parameters: {},
+  run(ctx) {
+    branches.confirmQuestionResolution(ctx, { proposalId: "qprop-5", decision: "confirm", note: "Confirmed with electrical lead." });
   },
 });
 ```

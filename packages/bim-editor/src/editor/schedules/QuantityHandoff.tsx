@@ -120,7 +120,7 @@ function QuantityHandoffDialog({ model, projectId, submit, editBlocked, onClose 
           <NativeSelect aria-label="Reference PDF page" value={selected.id} onChange={(e) => setUnderlayId(e.target.value)}>
             {underlays.map((u) => <option key={u.id} value={u.id}>{u.source.name} · page {u.source.page}</option>)}
           </NativeSelect>
-          <ReferenceMeasurements key={selected.id} projectId={projectId} underlay={selected} submit={submit} editBlocked={editBlocked} />
+          <ReferenceMeasurements key={selected.id} projectId={projectId} underlay={selected} elements={model.elements} submit={submit} editBlocked={editBlocked} />
         </> : <p className="text-sm">No PDF underlays. Add a PDF page from the Spaces panel on a floor plan.</p>)}
         <div hidden={tab !== 'handoff'} className="space-y-3">
           <p className="text-sm">{report.modelQuantities.length} model quantity rows · revision {report.capture.revision} plus any working edits.</p>

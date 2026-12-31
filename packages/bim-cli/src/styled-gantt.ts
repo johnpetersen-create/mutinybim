@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
 import { readStyledGanttLayout, reviewStyledGantt } from "@permitzip/bim-kernel/received-files";
 import type { MutinyIo } from "./cli";
-import { readXlsxGanttEvidence } from "./xlsx-gantt-workbook";
+import { readXlsxGanttEvidence } from "@permitzip/bim-sheets/xlsx-workbook";
 
 export const STYLED_GANTT_USAGE = "schedule gantt <file.xlsx> --layout <file.json> [--out <review.json>] [--evidence <cells.json>] [--json]";
 

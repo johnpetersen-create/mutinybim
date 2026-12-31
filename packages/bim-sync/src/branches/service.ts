@@ -2,6 +2,7 @@ import {
   DISCARD_ON_MAIN,
   ForkHistoryError,
   HISTORY_MAIN_LINEAGE_ID,
+  MAIN_LINE_ID,
   MERGE_INTO_MAIN_REFUSED,
   MERGE_REVERSAL_ALREADY_REVERSED_REFUSAL,
   MergeSelectionError,
@@ -18,20 +19,29 @@ import {
   branchApprovalsOf,
   branchClosedMessage,
   branchModelId,
+  captureElementBaseline,
+  coordinationOwnerKey,
+  coordinationPolicyOf,
+  DEFAULT_COORDINATION_POLICY,
+  filterCoordinationForViewer,
   forkSteps,
+  isAgentOwner,
   mergeIntoPlanHasWrites,
+  ownerFromActorId,
   parseBranchModelId,
   sha256HexOf,
   summarizeChangeset,
   type BranchApprovals,
   type BranchBase,
   type BranchRef,
+  type CoordinationPolicy,
   type HistoryCommitSummary,
   type MergeResolution,
   type ModelState,
 } from "@permitzip/bim-kernel";
 import { commonAncestor, LineageError, lineageChain, lineageLookup, lineageModelId, mergeTarget, ROOT_LINEAGE_ID } from "@permitzip/bim-kernel/lineages";
 import { answerCoverage, COVERAGE_WORDS, CoverageRefusal } from "./coverage";
+import type { CoordinationStore } from "./coordination-store";
 import { BRANCH_EDIT_REQUIRED, type BranchClientMessage, type BranchServerMessage } from "./protocol";
 import { answerUndoHistory } from "./undo-history";
 import { idsChangedBetween, idsChangedMainVsBranch, type HistoryReader } from "./history";
@@ -48,8 +58,14 @@ import type { LineageStore } from "../lineages/service";
 /** Who is asking (the hub's principal for the connection). */
 export interface BranchCaller {
   readonly actorId: string;
+  /** Optional display label (never used for ownership matching). */
+  readonly actorName?: string;
   readonly canWrite: boolean;
   readonly canManage?: boolean;
+  /** False when restricted/private notes and sources are withheld from this caller. */
+  readonly canReadRestrictedSources?: boolean;
+  /** True only on unauthenticated local wildcard dev sessions (`actorId === "*"`). */
+  readonly wildcardLocal?: boolean;
   /** Round 11 (W11): the caller's rights per copy; with it, lists show only copies they can read and closing a copy needs edit on it. */
   readonly lineage?: PrincipalLineage;
   /** Current access for a second write after landing, or null if the caller has gone away. */
@@ -92,6 +108,8 @@ export interface BranchServiceOptions {
    * Absent: a branch started from another branch rebases onto that branch only.
    */
   readonly rebaseReparents?: boolean;
+  /** #2793: model-level shared coordination record (assignments, dependencies, notices, proposals). */
+  readonly coordination?: CoordinationStore;
 }
 
 /** Round 8b words, no longer said by this service (a branch session makes a copy of itself, round 11); kept for callers that still read it. */
@@ -159,6 +177,11 @@ export class BranchService {
   /** This service answers `coverage_check` (its host gave it the model's head). */
   servesCoverage(): boolean {
     return this.opts.head !== undefined;
+  }
+
+  /** This service answers cross-branch coordination messages (#2793). */
+  servesCoordination(): boolean {
+    return this.opts.coordination !== undefined;
   }
 
   /** The branch this hub serves (null on Main). */
@@ -484,6 +507,15 @@ export class BranchService {
         const main = msg.target.kind === "branch" && this.branch && this.opts.main ? await this.mainHistory(who) : null;
         return answerCoverage(msg, { history: this.opts.history, main, branch: this.branch, head });
       }
+      case "coordination_read":
+      case "coordination_upsert_assignment":
+      case "coordination_release_assignment":
+      case "coordination_record_dependency":
+      case "coordination_remove_dependency":
+      case "coordination_ack_notices":
+      case "coordination_propose_resolution":
+      case "coordination_confirm_resolution":
+        return this.answerCoordination(msg, who);
     }
   }
 
@@ -850,6 +882,223 @@ export class BranchService {
     } catch (err) {
       console.error("[bim-sync] reading the branch approval rule failed", { modelId: this.opts.modelId, err });
       return undefined;
+    }
+  }
+
+  private async coordinationPolicyFor(who: BranchCaller): Promise<CoordinationPolicy> {
+    const { registry, mainHead, head } = this.opts;
+    const read = this.branch ? mainHead : head;
+    if (!read) return DEFAULT_COORDINATION_POLICY;
+    try {
+      if (this.branch && who.lineage && isLineageStore(registry)) {
+        const rows = await registry.rows(this.baseModelId);
+        const root = rows.find((r) => r.lineage.parent === null);
+        if (root && !rightsOn(who.lineage.rightsOf([root]), root.lineage.id).has("read")) {
+          return DEFAULT_COORDINATION_POLICY;
+        }
+      }
+      return coordinationPolicyOf((await read()).settings);
+    } catch {
+      return DEFAULT_COORDINATION_POLICY;
+    }
+  }
+
+  private async readableBranchIdSet(who: BranchCaller): Promise<Set<string>> {
+    const registry = this.opts.registry;
+    const ids = new Set<string>();
+    if (who.lineage && isLineageStore(registry)) {
+      const rows = await registry.rows(this.baseModelId);
+      const byId = new Map(rows.map((r) => [r.lineage.id, r]));
+      const lookup = lineageLookup(rows.map((r) => r.lineage));
+      for (const row of rows) {
+        const chain = lineageChain(lookup, row.lineage.id).flatMap((l) => byId.get(l.lineage.id) ?? []);
+        const rights = who.lineage.rightsOf(chain);
+        if (!rightsOn(rights, row.lineage.id).has("read")) continue;
+        ids.add(row.lineage.parent === null ? MAIN_LINE_ID : row.lineage.id);
+      }
+      return ids;
+    }
+    ids.add(MAIN_LINE_ID);
+    const listed = await registry.list(this.baseModelId);
+    for (const ref of listed) ids.add(ref.branchId);
+    return ids;
+  }
+
+  private requireCoordinationEdit(who: BranchCaller): void {
+    if (!who.canWrite) throw new BranchRefusal(BRANCH_EDIT_REQUIRED);
+  }
+
+  private async requireBranchCoordinationEdit(who: BranchCaller, branchId: string): Promise<void> {
+    this.requireCoordinationEdit(who);
+    if (branchId !== MAIN_LINE_ID && who.lineage && isLineageStore(this.opts.registry)) {
+      this.requireEditOn(await this.opts.registry.rows(this.baseModelId), who.lineage, branchId);
+    }
+  }
+
+  private async answerCoordination(
+    msg: Extract<
+      BranchClientMessage,
+      {
+        type:
+          | "coordination_read"
+          | "coordination_upsert_assignment"
+          | "coordination_release_assignment"
+          | "coordination_record_dependency"
+          | "coordination_remove_dependency"
+          | "coordination_ack_notices"
+          | "coordination_propose_resolution"
+          | "coordination_confirm_resolution";
+      }
+    >,
+    who: BranchCaller,
+  ): Promise<BranchServerMessage> {
+    const store = this.opts.coordination;
+    if (!store) throw new BranchRefusal("Cross-branch coordination isn't available on this model server yet.");
+    const { requestId } = msg;
+    const owner = ownerFromActorId(who.actorId, who.actorName);
+    const principalKey = coordinationOwnerKey(owner);
+    const currentBranchId = this.branch?.branchId ?? MAIN_LINE_ID;
+    const currentBranchName = this.branch?.name ?? "Main";
+
+    switch (msg.type) {
+      case "coordination_read": {
+        const readableBranchIds = await this.readableBranchIdSet(who);
+        if (msg.branchId && !readableBranchIds.has(msg.branchId)) {
+          throw new BranchRefusal(LINEAGE_RIGHTS_WORDS.noRead);
+        }
+        const [record, policy] = await Promise.all([store.read(this.baseModelId), this.coordinationPolicyFor(who)]);
+        const filtered = filterCoordinationForViewer(record, {
+          readableBranchIds,
+          canReadRestrictedSources: who.canReadRestrictedSources !== false,
+          branchId: msg.branchId ?? currentBranchId,
+          principalKey,
+          ...(msg.sinceSeq !== undefined ? { sinceSeq: msg.sinceSeq } : {}),
+          ...(msg.unreadOnly !== undefined ? { unreadOnly: msg.unreadOnly } : {}),
+          ...(msg.includeClosed !== undefined ? { includeClosed: msg.includeClosed } : {}),
+        });
+        return { type: "coordination_state", requestId, policy, ...filtered };
+      }
+      case "coordination_upsert_assignment": {
+        await this.requireBranchCoordinationEdit(who, currentBranchId);
+        const readableBranchIds = await this.readableBranchIdSet(who);
+        const saved = await store.upsertAssignment(this.baseModelId, {
+          ...(msg.assignmentId ? { assignmentId: msg.assignmentId } : {}),
+          branchId: currentBranchId,
+          branchName: currentBranchName,
+          owner,
+          ...(who.canManage ? { canManage: true } : {}),
+          summary: msg.summary,
+          scope: msg.scope,
+          ...(msg.role ? { role: msg.role } : {}),
+          ...(msg.status ? { status: msg.status } : {}),
+        });
+        // Never leak overlapping assignments from restricted branches this caller cannot read.
+        const overlaps = saved.overlaps.filter((o) => readableBranchIds.has(o.existingBranchId));
+        return { type: "coordination_assignment_saved", requestId, assignment: saved.assignment, overlaps };
+      }
+      case "coordination_release_assignment": {
+        await this.requireBranchCoordinationEdit(who, currentBranchId);
+        const assignment = await store.releaseAssignment(this.baseModelId, {
+          assignmentId: msg.assignmentId,
+          owner,
+          ...(who.canManage ? { canManage: true } : {}),
+          ...(msg.status ? { status: msg.status } : {}),
+        });
+        return { type: "coordination_assignment_saved", requestId, assignment, overlaps: [] };
+      }
+      case "coordination_record_dependency": {
+        await this.requireBranchCoordinationEdit(who, currentBranchId);
+        const readableBranchIds = await this.readableBranchIdSet(who);
+        if (msg.sourceBranchId && !readableBranchIds.has(msg.sourceBranchId)) {
+          throw new BranchRefusal(LINEAGE_RIGHTS_WORDS.noRead);
+        }
+        let baseline = msg.baseline;
+        if (!baseline && this.opts.head) {
+          const headModel = await this.opts.head();
+          const el = headModel.elements[msg.elementId];
+          if (el) baseline = captureElementBaseline(el, msg.fields);
+        }
+        const dependency = await store.recordDependency(this.baseModelId, {
+          ...(msg.dependencyId ? { dependencyId: msg.dependencyId } : {}),
+          ...(msg.assignmentId ? { assignmentId: msg.assignmentId } : {}),
+          branchId: currentBranchId,
+          branchName: currentBranchName,
+          owner,
+          ...(who.canManage ? { canManage: true } : {}),
+          target: {
+            elementId: msg.elementId,
+            ...(msg.fields && msg.fields.length > 0 ? { fields: msg.fields } : {}),
+            ...(msg.sourceBranchId ? { sourceBranchId: msg.sourceBranchId } : {}),
+          },
+          ...(msg.dependentElementIds ? { dependentElementIds: msg.dependentElementIds } : {}),
+          assumption: msg.assumption,
+          ...(baseline ? { baseline } : {}),
+        });
+        return { type: "coordination_dependency_saved", requestId, dependency };
+      }
+      case "coordination_remove_dependency": {
+        await this.requireBranchCoordinationEdit(who, currentBranchId);
+        await store.removeDependency(this.baseModelId, {
+          dependencyId: msg.dependencyId,
+          owner,
+          ...(who.canManage ? { canManage: true } : {}),
+        });
+        return { type: "coordination_ok", requestId };
+      }
+      case "coordination_ack_notices": {
+        const targetBranch = msg.branchId ?? currentBranchId;
+        const readableBranchIds = await this.readableBranchIdSet(who);
+        if (!readableBranchIds.has(targetBranch)) {
+          throw new BranchRefusal(LINEAGE_RIGHTS_WORDS.noRead);
+        }
+        const cursorSeq = await store.acknowledgeNotices(this.baseModelId, {
+          principalKey,
+          branchId: targetBranch,
+          upToSeq: msg.upToSeq,
+        });
+        return { type: "coordination_ok", requestId, cursorSeq };
+      }
+      case "coordination_propose_resolution": {
+        await this.requireBranchCoordinationEdit(who, currentBranchId);
+        const readableBranchIds = await this.readableBranchIdSet(who);
+        if (msg.questionBranchId && !readableBranchIds.has(msg.questionBranchId)) {
+          throw new BranchRefusal(LINEAGE_RIGHTS_WORDS.noRead);
+        }
+        const proposal = await store.proposeResolution(this.baseModelId, {
+          questionId: msg.questionId,
+          ...(msg.questionNumber ? { questionNumber: msg.questionNumber } : {}),
+          ...(msg.questionBranchId ? { questionBranchId: msg.questionBranchId } : {}),
+          sourceBranchId: currentBranchId,
+          sourceBranchName: currentBranchName,
+          proposedBy: owner,
+          proposedAnswer: msg.proposedAnswer,
+          sources: msg.sources,
+        });
+        return { type: "coordination_proposal_saved", requestId, proposal };
+      }
+      case "coordination_confirm_resolution": {
+        await this.requireBranchCoordinationEdit(who, currentBranchId);
+        const confirmedByHuman = !isAgentOwner(owner) || who.canManage === true || (who.wildcardLocal === true && msg.humanConfirmed === true);
+        if (!confirmedByHuman) {
+          throw new BranchRefusal("Confirming a proposed question resolution into a project decision requires a person's confirmation.");
+        }
+        const readableBranchIds = await this.readableBranchIdSet(who);
+        const currentRecord = await store.read(this.baseModelId);
+        const existing = currentRecord.proposals.find((p) => p.id === msg.proposalId);
+        if (existing && (!readableBranchIds.has(existing.sourceBranchId) || (existing.questionBranchId && !readableBranchIds.has(existing.questionBranchId)))) {
+          throw new BranchRefusal(LINEAGE_RIGHTS_WORDS.noRead);
+        }
+        const proposal = await store.confirmResolution(this.baseModelId, {
+          proposalId: msg.proposalId,
+          decision: msg.decision,
+          confirmedBy: {
+            accountId: owner.accountId,
+            ...(owner.displayName ? { displayName: owner.displayName } : {}),
+          },
+          ...(msg.note ? { note: msg.note } : {}),
+        });
+        return { type: "coordination_proposal_saved", requestId, proposal };
+      }
     }
   }
 

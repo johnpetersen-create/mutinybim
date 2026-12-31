@@ -1,4 +1,4 @@
-import { asElementId, checkImportedObject, fittingInsulationShell, readonlyElementValues, hostedOpenings, hostVoidsOf, keptFlowWarning, keptProperty, keptQuantitiesHold, keptSetsOf, meshFileBodies, meshFileBodyOf, meshFileInfoOf, importLevelSource, roomBody, type BimElement, type IfcKeptSet, type IfcKeptValue, type ImportDecision, type MeshFileBounds, type ModelState } from "@permitzip/bim-kernel";
+import { asElementId, checkImportedObject, fittingInsulationShell, readonlyElementValues, hostedOpenings, hostVoidsOf, keptFlowWarning, keptProperty, keptQuantitiesHold, keptSetsOf, meshFileBodies, meshFileBodyOf, meshFileInfoOf, importLevelSource, previewImportedPlacementRepair, roomBody, verifyPlacementRepairPreview, type BimElement, type IfcKeptSet, type IfcKeptValue, type ImportDecision, type ImportPlacementRepairBasis, type ImportPlacementRepairField, type ImportPlacementRepairPreview, type MeshFileBounds, type ModelState } from "@permitzip/bim-kernel";
 import { ExportTargetError, exportReportOf, exportTargets, projectModelForExport, type ExportClassCoverage, type ExportSkippedKind } from "@permitzip/bim-kernel/formats";
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { prepareIdsCheck, readIfcForIds, type IdsFindingReason, type IdsIfcFile, type IdsRule } from "@permitzip/bim-ifc/ids-check";
@@ -229,6 +229,8 @@ export interface IfcImportFileReads {
   readonly entity?: string | null;
   /** The GlobalId of the storey that one explicit containment relationship puts it in; not one reached through a parent or a space. */
   readonly storeyId?: string | null;
+  /** Unique name of that explicit building storey in the file, when checking a level tied to a storey by name (`linkedStoreys`). */
+  readonly storeyName?: string | null;
   /** The GlobalId of the one distribution system the file assigns it to directly. */
   readonly systemId?: string | null;
   /** A plain flat slab's bottom, mm, in the model's coordinates (the same frame as its level elevations). */
@@ -262,6 +264,46 @@ export interface IfcImportChecksRead {
   /** Its GlobalId in the file it came from. */
   readonly ifcGlobalId: string;
   readonly checks: readonly IfcImportCheck[];
+}
+
+/** Which imported placement face `ifc.previewPlacementRepair` inspects. */
+export type IfcPlacementRepairField = ImportPlacementRepairField;
+
+/** Inputs for `ifc.previewPlacementRepair`. */
+export interface IfcPlacementRepairSpec {
+  /** Imported wall or slab id on the active/proposal branch. */
+  readonly elementId: string;
+  /** `"wall_base"` for one plain imported wall, or `"slab_top"` for one plain flat imported slab. */
+  readonly field: IfcPlacementRepairField;
+  /** Desired offset from the element's level in mm (defaults to 0, the level elevation). Mutually exclusive with `targetElevationMm`. */
+  readonly targetOffsetMm?: number;
+  /** Desired absolute elevation in model coordinates in mm. Mutually exclusive with `targetOffsetMm`. */
+  readonly targetElevationMm?: number;
+  /** Maximum allowed shift in mm (defaults to 1000 mm / 1 m; cannot exceed 1000 mm). */
+  readonly maxDeltaMm?: number;
+  /** Pass `false` when the source IFC file's length units were unknown so repair refuses cleanly. */
+  readonly unitsKnown?: boolean;
+}
+
+/** Exact branch revision and element fingerprint captured by `ifc.previewPlacementRepair`. */
+export type IfcPlacementRepairBasis = ImportPlacementRepairBasis;
+
+/** Preview returned by `ifc.previewPlacementRepair` (`proposed` with one native placement command, or `not_offered` with a plain-word reason). */
+export type IfcPlacementRepairPreview = ImportPlacementRepairPreview;
+
+/** Summary returned by `ifc.applyPlacementRepair` after staging the single native placement edit. */
+export interface IfcPlacementRepairApplied {
+  readonly elementId: string;
+  readonly field: IfcPlacementRepairField;
+  readonly ifcGlobalId: string;
+  readonly levelId: string;
+  readonly levelName: string;
+  readonly fromOffsetMm: number;
+  readonly toOffsetMm: number;
+  readonly fromElevationMm: number;
+  readonly toElevationMm: number;
+  readonly deltaMm: number;
+  readonly summary: string;
 }
 
 /** One applicable element that failed an IDS requirement, as `ifc.checkIds` reads it. */
@@ -318,7 +360,23 @@ const IDS_EXPORT_MAX_BYTES = 256 * 1024 * 1024;
  */
 const IDS_EXPORTS = new WeakMap<ScriptContext, { readonly model: ModelState; readonly projectId: string; readonly file: IdsIfcFile | { readonly status: "not-checked"; readonly code: string; readonly reason: string }; readonly elementOfGuid: ReadonlyMap<string, string> }>();
 
-const IMPORT_READ_KEYS = knownOptionKeys<IfcImportFileReads>({ entity: true, storeyId: true, systemId: true, slabBottomMm: true, slabThicknessMm: true });
+const IMPORT_READ_KEYS = knownOptionKeys<IfcImportFileReads>({ entity: true, storeyId: true, storeyName: true, systemId: true, slabBottomMm: true, slabThicknessMm: true });
+const PLACEMENT_REPAIR_KEYS = knownOptionKeys<IfcPlacementRepairSpec>({ elementId: true, field: true, targetOffsetMm: true, targetElevationMm: true, maxDeltaMm: true, unitsKnown: true });
+
+function assertRepairSliceReads(ctx: ScriptContext, helper: string, field: IfcPlacementRepairField): void {
+  const slice = sliceOf(ctx);
+  if (!slice) return;
+  if (!sliceHoldsAll(slice, "level")) {
+    throw new ScriptReadError(`To check levels with ${helper}, set reads.levels to true and run without a level or zone filter.`);
+  }
+  const missing: string[] = [];
+  if (!sliceHoldsAll(slice, "opening")) missing.push('"opening"');
+  if (!sliceHoldsAll(slice, "part")) missing.push('"part"');
+  if (field === "slab_top" && !sliceHoldsAll(slice, "wall")) missing.push('"wall"');
+  if (missing.length > 0) {
+    throw new ScriptReadError(`To verify hosted objects before repair with ${helper}, include ${missing.join(", ")} in reads.kinds or set reads.all to true.`);
+  }
+}
 
 export const ifc = {
   /**
@@ -606,7 +664,7 @@ export const ifc = {
     const el = elementOf(ctx, "ifc.importChecks", elementId);
     if (!file || typeof file !== "object" || Array.isArray(file)) throw new ScriptRunError("ifc.importChecks needs what the file says of the element, such as { entity: \"IfcWall\" }.");
     assertKnownOptions(file, IMPORT_READ_KEYS, "ifc.importChecks file");
-    const text = (key: "entity" | "storeyId" | "systemId") => {
+    const text = (key: "entity" | "storeyId" | "storeyName" | "systemId") => {
       const v = file[key];
       if (v !== undefined && v !== null && typeof v !== "string") throw new ScriptRunError(`ifc.importChecks: file.${key} must be a string or null.`);
       return v ?? null;
@@ -616,7 +674,7 @@ export const ifc = {
       if (v !== undefined && v !== null && (typeof v !== "number" || !Number.isFinite(v))) throw new ScriptRunError(`ifc.importChecks: file.${key} must be a number of mm or null.`);
       return v ?? null;
     };
-    const reads = { entity: text("entity"), storeyId: text("storeyId"), systemId: text("systemId"), slabBottomMm: mm("slabBottomMm"), slabThicknessMm: mm("slabThicknessMm") };
+    const reads = { entity: text("entity"), storeyId: text("storeyId"), storeyName: text("storeyName"), systemId: text("systemId"), slabBottomMm: mm("slabBottomMm"), slabThicknessMm: mm("slabThicknessMm") };
     const ifcGlobalId = globalIdOf(el);
     if (!ifcGlobalId) throw new ScriptRunError(`ifc.importChecks compares an element brought in from an IFC file; ${elementId} was drawn here.`);
     return onWorking(ctx, "ifc.importChecks", (model) => {
@@ -643,6 +701,86 @@ export const ifc = {
       }));
       return { elementId, ifcGlobalId, checks };
     });
+  },
+
+  /**
+   * Preview restoring a raised or lowered base on one plain imported wall (`field: "wall_base"`) or the top face of
+   * one plain horizontal imported slab (`field: "slab_top"`), within the 1 m (1000 mm) review cap. Fails closed with
+   * `status: "not_offered"` and a plain-word `reason` if the element is not imported, has hosted openings or parts,
+   * wall cuts/recesses, slab holes/slopes/edge thickenings, surface bindings, unknown units, or needs a shift over
+   * 1000 mm. Read-only: makes no edits. Pass a `"proposed"` preview to `ifc.applyPlacementRepair` to stage the single
+   * native `set_element_placement` edit on the proposal branch.
+   */
+  previewPlacementRepair(ctx: ScriptContext, spec: IfcPlacementRepairSpec): IfcPlacementRepairPreview {
+    if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+      throw new ScriptRunError('ifc.previewPlacementRepair needs { elementId, field: "wall_base" | "slab_top" }.');
+    }
+    assertKnownOptions(spec, PLACEMENT_REPAIR_KEYS, "ifc.previewPlacementRepair");
+    if (typeof spec.elementId !== "string" || !spec.elementId) {
+      throw new ScriptRunError("ifc.previewPlacementRepair: elementId must be a non-empty string.");
+    }
+    if (spec.field !== "wall_base" && spec.field !== "slab_top") {
+      throw new ScriptRunError('ifc.previewPlacementRepair: field must be "wall_base" or "slab_top".');
+    }
+    if (spec.targetOffsetMm !== undefined && (typeof spec.targetOffsetMm !== "number" || !Number.isFinite(spec.targetOffsetMm))) {
+      throw new ScriptRunError("ifc.previewPlacementRepair: targetOffsetMm must be a finite number in mm.");
+    }
+    if (spec.targetElevationMm !== undefined && (typeof spec.targetElevationMm !== "number" || !Number.isFinite(spec.targetElevationMm))) {
+      throw new ScriptRunError("ifc.previewPlacementRepair: targetElevationMm must be a finite number in mm.");
+    }
+    if (spec.maxDeltaMm !== undefined && (typeof spec.maxDeltaMm !== "number" || !Number.isFinite(spec.maxDeltaMm))) {
+      throw new ScriptRunError("ifc.previewPlacementRepair: maxDeltaMm must be a finite number in mm.");
+    }
+    if (spec.unitsKnown !== undefined && typeof spec.unitsKnown !== "boolean") {
+      throw new ScriptRunError("ifc.previewPlacementRepair: unitsKnown must be a boolean.");
+    }
+    assertRepairSliceReads(ctx, "ifc.previewPlacementRepair", spec.field);
+    return onWorking(ctx, "ifc.previewPlacementRepair", (model) =>
+      previewImportedPlacementRepair(model, spec.elementId, spec.field, {
+        ...(spec.targetOffsetMm !== undefined ? { targetOffsetMm: spec.targetOffsetMm } : {}),
+        ...(spec.targetElevationMm !== undefined ? { targetElevationMm: spec.targetElevationMm } : {}),
+        ...(spec.maxDeltaMm !== undefined ? { maxDeltaMm: spec.maxDeltaMm } : {}),
+        ...(spec.unitsKnown !== undefined ? { unitsKnown: spec.unitsKnown } : {}),
+      }),
+    );
+  },
+
+  /**
+   * Stage the single native `set_element_placement` edit from a `"proposed"` `ifc.previewPlacementRepair` result on
+   * the active/proposal branch. Verifies the preview's branch id, revision, element fingerprint, and safety guards
+   * before editing; refuses if the preview was `not_offered`, if the branch moved, or if the element changed since
+   * preview. Leaves Main and any linked IFC file untouched.
+   */
+  applyPlacementRepair(ctx: ScriptContext, preview: IfcPlacementRepairPreview): IfcPlacementRepairApplied {
+    if (!preview || typeof preview !== "object" || Array.isArray(preview)) {
+      throw new ScriptRunError("ifc.applyPlacementRepair needs a preview returned by ifc.previewPlacementRepair.");
+    }
+    if (preview.status !== "proposed") {
+      const reason = typeof preview.reason === "string" && preview.reason ? preview.reason : "Repair was not offered.";
+      throw new ScriptRunError(`Cannot apply placement repair: ${reason}`);
+    }
+    if (preview.field !== "wall_base" && preview.field !== "slab_top") {
+      throw new ScriptRunError('ifc.applyPlacementRepair: preview.field must be "wall_base" or "slab_top".');
+    }
+    assertRepairSliceReads(ctx, "ifc.applyPlacementRepair", preview.field);
+    const verified = onWorking(ctx, "ifc.applyPlacementRepair", (model) => verifyPlacementRepairPreview(model, preview));
+    if (!verified.ok) {
+      throw new ScriptRunError(`Cannot apply placement repair: ${verified.reason}`);
+    }
+    ctx.edit(preview.command);
+    return {
+      elementId: preview.elementId,
+      field: preview.field,
+      ifcGlobalId: preview.ifcGlobalId,
+      levelId: preview.levelId,
+      levelName: preview.levelName,
+      fromOffsetMm: preview.currentOffsetMm,
+      toOffsetMm: preview.targetOffsetMm,
+      fromElevationMm: preview.currentElevationMm,
+      toElevationMm: preview.targetElevationMm,
+      deltaMm: preview.deltaMm,
+      summary: preview.summary,
+    };
   },
 
   /** A room's floor offset from its level and its stated height: the body an IFC export writes for it. Reads the model only. */

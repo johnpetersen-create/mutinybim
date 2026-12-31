@@ -788,7 +788,7 @@ function typeOfRule(rule: Pick<RuleDef, "id" | "coordinationGroup">): ClashType 
 /** Kinds with no body, that size, place or type nothing with one: drawings, and records of what was asked or decided. */
 const BODILESS_KINDS: ReadonlySet<string> = new Set([
   "view", "view_template", "sheet", "sheet_set", "viewport", "tag", "dimension", "drawing_item",
-  "determination", "question", "requirement_state", "observation", "issued_artifact",
+  "determination", "question", "requirement_state", "observation", "issued_artifact", "review_assignment",
 ]);
 
 /**

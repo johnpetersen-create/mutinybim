@@ -56,6 +56,7 @@ interface PageData {
   readonly uploads: boolean
   readonly canShareSavedVersions: boolean
   readonly accountReviewMarkers: boolean
+  readonly accountBranchReviewMarkers: boolean
   readonly reviewsEnabled?: boolean
   /** owner, edit or view (view: the model server refuses edits). */
   readonly access: 'owner' | 'edit' | 'view'
@@ -90,6 +91,7 @@ function readPageData(): PageData {
     uploads: p.uploads === true,
     canShareSavedVersions: p.canShareSavedVersions === true,
     accountReviewMarkers: p.accountReviewMarkers === true,
+    accountBranchReviewMarkers: p.accountBranchReviewMarkers === true,
     reviewsEnabled: p.reviewsEnabled === true,
     access,
     mergeReviews: p.mergeReviews === true,
@@ -177,11 +179,14 @@ const host = {
   shell: createLocalShellHost({ connectAgentHref: '/connect' }),
   links: data.canShareSavedVersions ? { hrefFor: hostedHrefFor(localHost.links.hrefFor, data.modelId, data.access) } : localHost.links,
   preferences: data.accountReviewMarkers ? hostedReviewPreferences(localHost.preferences, {
-    providerId: localHost.identity.provider?.id ?? 'host', userId: data.userId, modelId: data.modelId,
+    providerId: localHost.identity.provider?.id ?? 'host', userId: data.userId, modelId: data.modelId, branches: data.accountBranchReviewMarkers,
   }) : localHost.preferences,
   capabilities: {
     ...localHost.capabilities, hostName: 'MutinyBIM', browserPrintSets: true,
-    ...(data.accountReviewMarkers ? { reviewerProgress: 'account' as const, accountReviewModelId: data.modelId } : { reviewerProgress: undefined }),
+    ...(data.accountReviewMarkers ? {
+      reviewerProgress: 'account' as const,
+      ...(data.accountBranchReviewMarkers ? {} : { accountReviewModelId: data.modelId }),
+    } : { reviewerProgress: undefined }),
   },
 }
 

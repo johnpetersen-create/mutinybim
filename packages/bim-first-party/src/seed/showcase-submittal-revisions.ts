@@ -25,6 +25,12 @@ function buswayRuns(model: ModelState): string[] {
 export function submittalRevisionsInput(model: ModelState): SubmittalRevisionCompareInput {
   const rev1 = submittalLinesInput();
   const need = rev1.lines[0]?.need;
+  const coverR0 = "sha384:" + "1".repeat(96);
+  const coverR1 = "sha384:" + "2".repeat(96);
+  const crahPage1 = "sha384:" + "3".repeat(96);
+  const crahPage2 = "sha384:" + "4".repeat(96);
+  const buswayPage1 = "sha384:" + "5".repeat(96);
+  const cduPage1 = "sha384:" + "6".repeat(96);
   return {
     reviewDate: SUBMITTAL_REVISIONS_REVIEW_DATE,
     previous: {
@@ -39,6 +45,12 @@ export function submittalRevisionsInput(model: ModelState): SubmittalRevisionCom
         { id: "crah-cut-sheet", label: "CRAH cut sheet", validUntil: "2026-12-31" },
         { id: "busway-cut-sheet", label: "Busway cut sheet", validUntil: "2027-12-31" },
       ],
+      pages: [
+        { documentId: "cover", page: 1, role: "cover", label: "Cover Rev 0", digest: coverR0 },
+        { documentId: "crah-cut-sheet", page: 1, role: "datasheet", label: "CRAH capacity table", digest: crahPage1 },
+        { documentId: "crah-cut-sheet", page: 2, role: "datasheet", label: "CRAH fan curve", digest: crahPage2 },
+        { documentId: "busway-cut-sheet", page: 1, role: "datasheet", label: "Busway schedule", digest: buswayPage1 },
+      ],
     },
     current: {
       submittalId: rev1.submittalId,
@@ -48,6 +60,13 @@ export function submittalRevisionsInput(model: ModelState): SubmittalRevisionCom
       documents: [
         { id: "crah-cut-sheet", label: "CRAH cut sheet", validUntil: "2027-06-30" },
         { id: "cdu-datasheet", label: "CDU datasheet", validFrom: "2027-03-01" },
+      ],
+      pages: [
+        { documentId: "cover", page: 1, role: "cover", label: "Cover Rev 1", digest: coverR1 },
+        { documentId: "crah-cut-sheet", page: 1, role: "datasheet", label: "CRAH capacity table", digest: crahPage1 },
+        { documentId: "crah-cut-sheet", page: 2, role: "datasheet", label: "CRAH fan curve", digest: crahPage2 },
+        { documentId: "cdu-datasheet", page: 1, role: "datasheet", label: "CDU datasheet", digest: cduPage1 },
+        { documentId: "appendix", page: 1, role: "datasheet", label: "Duplicate CRAH capacity table", digest: crahPage1 },
       ],
     },
     ...(rev1.catalog ? { catalog: rev1.catalog } : {}),
@@ -68,6 +87,7 @@ export function submittalRevisionLines(r: SubmittalRevisionComparison): { readon
     ...(r.noLongerBilled.length > 0 ? [`Selected, no longer billed: ${r.noLongerBilled.map((s) => s.label).join(", ")}`] : []),
     ...(r.nowBilled.length > 0 ? [`Selected, now billed: ${r.nowBilled.map((s) => s.label).join(", ")}`] : []),
     ...(r.coverDisagrees.current > r.coverDisagrees.previous ? [`The cover disagrees with the bill on ${r.coverDisagrees.current} value${r.coverDisagrees.current === 1 ? "" : "s"} in ${r.current.revision} (M-156)`] : []),
+    ...(r.pageDigests ? [`Pinned pages (sha384): ${r.pageDigests.totals.unchanged} unchanged · ${r.pageDigests.totals.changed} changed · ${r.pageDigests.totals.added} added · ${r.pageDigests.totals.removed} removed · ${r.pageDigests.totals.duplicatePagesWithinCurrent} duplicate in ${r.current.revision} · ${r.pageDigests.totals.identicalGroups} identical-page group${r.pageDigests.totals.identicalGroups === 1 ? "" : "s"}`] : []),
   ];
   return {
     totals: `${r.previous.revision} → ${r.current.revision} on ${r.reviewDate}: ${t.added} added · ${t.removed} removed · ${t.changed} changed · ${t.unchanged} unchanged · ${t.worsens} worsen · ${t.improves} improve · ${t.noLongerBilled} selected no longer billed · ${t.documentsNotValid} document${t.documentsNotValid === 1 ? "" : "s"} not valid`,
