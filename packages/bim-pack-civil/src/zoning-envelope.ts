@@ -1,4 +1,5 @@
 import { areaRingsProblem, clipConvexHalfPlane, isConvexRing, isLiveElement, segmentCovered3, signedPolygonArea, stockSizeText, type Vec2, type Zone } from "@permitzip/bim-kernel";
+import { BASIS_NOT_RECORDED, basisInputOf, basisInputsOf, basisTable, basisWordsOf, rollupBasis, valueBasisProblem, valueBasisSchema, type BasisInput, type BasisRollup, type ValueBasis } from "@permitzip/bim-kernel/basis";
 import type { ModelState, PackReadDef, PackReadScope } from "@permitzip/bim-pack/runtime";
 import { z } from "zod";
 import { SITE_LAYOUT_CLASS, SITE_LAYOUT_PARAM } from "./site-layout";
@@ -44,26 +45,26 @@ const heightBasisSchema = z.string().trim().min(1).max(160);
 const verified = z.boolean().optional();
 
 export const setbackControlSchema = z.union([
-  z.strictObject({ valueMm: z.number().finite().min(0).max(1e7), source, verified }),
+  z.strictObject({ valueMm: z.number().finite().min(0).max(1e7), source, verified, valueBasis: valueBasisSchema.optional() }),
   z.strictObject({ fromParcel: z.literal(true), source: source.optional(), verified }),
 ]);
 
 export const heightCapControlSchema = z.union([
-  z.strictObject({ valueMm: z.number().finite().positive().max(1e7), basis: heightBasisSchema, source, verified }),
+  z.strictObject({ valueMm: z.number().finite().positive().max(1e7), basis: heightBasisSchema, source, verified, valueBasis: valueBasisSchema.optional() }),
   z.strictObject({ fromParcel: z.literal(true), basis: heightBasisSchema.optional(), source: source.optional(), verified }),
-  z.strictObject({ none: z.literal(true), source, verified }),
+  z.strictObject({ none: z.literal(true), source, verified, valueBasis: valueBasisSchema.optional() }),
 ]);
 
 export const maxFarControlSchema = z.union([
-  z.strictObject({ value: z.number().finite().positive().max(1000), source, verified }),
+  z.strictObject({ value: z.number().finite().positive().max(1000), source, verified, valueBasis: valueBasisSchema.optional() }),
   z.strictObject({ fromParcel: z.literal(true), source: source.optional(), verified }),
-  z.strictObject({ none: z.literal(true), source, verified }),
+  z.strictObject({ none: z.literal(true), source, verified, valueBasis: valueBasisSchema.optional() }),
 ]);
 
 export const maxLotCoverageControlSchema = z.union([
-  z.strictObject({ value: z.number().finite().gt(0).max(100), source, verified }),
+  z.strictObject({ value: z.number().finite().gt(0).max(100), source, verified, valueBasis: valueBasisSchema.optional() }),
   z.strictObject({ fromParcel: z.literal(true), source: source.optional(), verified }),
-  z.strictObject({ none: z.literal(true), source, verified }),
+  z.strictObject({ none: z.literal(true), source, verified, valueBasis: valueBasisSchema.optional() }),
 ]);
 
 export const zoningEnvelopeInputSchema = z.strictObject({
@@ -109,6 +110,10 @@ export interface ZoningControlSummary {
   readonly source: string | null;
   readonly verified: boolean;
   readonly status: ZoningControlStatus;
+  /** Shared `ValueBasis` recorded for this control (or weakest across setback roles), null when not recorded. */
+  readonly valueBasis: ValueBasis | null;
+  /** Rung label ("Assumed", "Measured"), unknown rung id as stored, or "not recorded". */
+  readonly valueBasisWords: string;
 }
 
 export interface ZoningLotAreaInfo {
@@ -153,6 +158,9 @@ export interface ZoningEnvelopeEdge {
   readonly setbackMm: number | null;
   readonly source: string | null;
   readonly verified: boolean;
+  /** Shared `ValueBasis` for this edge's setback control, null when not recorded. */
+  readonly valueBasis: ValueBasis | null;
+  readonly valueBasisWords: string;
 }
 
 export interface ZoningEnvelopeDrawn {
@@ -191,6 +199,8 @@ export interface ZoningEnvelopeResult {
   readonly edges: readonly ZoningEnvelopeEdge[];
   /** Typed control summaries for setbacks, height cap, lot coverage, and FAR (unset controls report status "not_set"). */
   readonly controls: readonly ZoningControlSummary[];
+  /** Shared `ValueBasis` rollup across all resolved zoning controls used in this envelope. */
+  readonly basisSummary: BasisRollup;
   readonly drawn: ZoningEnvelopeDrawn | null;
 }
 
@@ -201,8 +211,56 @@ function empty(base: Base, state: ZoningEnvelopeResult["state"], reasons: readon
     schema: "civil-zoning-envelope/1", ...base, state, geometry: null, approximate: false, reasons, missing: [], unverified: [],
     parcelAreaMm2: null,
     lotArea: { drawnMm2: null, recordedMm2: null, usedMm2: null, basis: "drawn", basisNote: "No parcel area available." },
-    footprint: null, footprintAreaMm2: null, envelope3d: null, edges: [], controls: [], drawn: null,
+    footprint: null, footprintAreaMm2: null, envelope3d: null, edges: [], controls: [], basisSummary: rollupBasis([]), drawn: null,
   };
+}
+
+/** Pick the weakest recorded `ValueBasis` among `bases` using the active basis table (null when none recorded). */
+function weakestRecordedBasis(bases: readonly (ValueBasis | null)[]): ValueBasis | null {
+  const table = basisTable();
+  let best: { basis: ValueBasis; order: number } | null = null;
+  let fallback: ValueBasis | null = null;
+  for (const b of bases) {
+    if (!b) continue;
+    const row = table.row(b.maturity);
+    if (!row) {
+      if (!fallback) fallback = b;
+      continue;
+    }
+    if (!best || row.order < best.order) best = { basis: b, order: row.order };
+  }
+  return best?.basis ?? fallback;
+}
+
+/** Resolve parcel-stored basis inputs for one parameter key and return both the raw inputs and weakest effective basis. */
+function parcelControlBasis(parcel: Zone, paramKey: string): { readonly inputs: readonly BasisInput[]; readonly basis: ValueBasis | null; readonly words: string } {
+  const inputs = basisInputsOf(parcel, paramKey);
+  const basis = weakestRecordedBasis(inputs.map((i) => i.basis));
+  return { inputs, basis, words: basisWordsOf(basis) };
+}
+
+/** Validate any inline `valueBasis` fields against the active pack set's registered rungs and known sources. */
+function inlineValueBasisProblem(request: z.infer<typeof zoningEnvelopeInputSchema>): string | null {
+  for (const role of EDGE_ROLES) {
+    const s = request.setbacks?.[role];
+    if (s && "valueBasis" in s && s.valueBasis !== undefined) {
+      const problem = valueBasisProblem(s.valueBasis);
+      if (problem) return `setbacks.${role}.valueBasis: ${problem}`;
+    }
+  }
+  if (request.heightCap && "valueBasis" in request.heightCap && request.heightCap.valueBasis !== undefined) {
+    const problem = valueBasisProblem(request.heightCap.valueBasis);
+    if (problem) return `heightCap.valueBasis: ${problem}`;
+  }
+  if (request.maxLotCoverage && "valueBasis" in request.maxLotCoverage && request.maxLotCoverage.valueBasis !== undefined) {
+    const problem = valueBasisProblem(request.maxLotCoverage.valueBasis);
+    if (problem) return `maxLotCoverage.valueBasis: ${problem}`;
+  }
+  if (request.maxFar && "valueBasis" in request.maxFar && request.maxFar.valueBasis !== undefined) {
+    const problem = valueBasisProblem(request.maxFar.valueBasis);
+    if (problem) return `maxFar.valueBasis: ${problem}`;
+  }
+  return null;
 }
 
 /** Compare the whole boundary both ways. A drawing can split one edge into several. */
@@ -322,6 +380,8 @@ export function evaluateUncheckedZoningEnvelope(model: ModelState, input: unknow
     return { refused: issue ? `${issue.path.join(".") || "input"}: ${issue.message}` : "Supply a parcel id, a display system, edge roles and setbacks." };
   }
   const request = parsed.data;
+  const basisIssue = inlineValueBasisProblem(request);
+  if (basisIssue) return { refused: basisIssue };
   const fmt = formatter(request.display);
   const record = Object.hasOwn(model.elements, request.parcelId) ? model.elements[request.parcelId] : undefined;
   const parcel = isLiveElement(record) ? record : undefined;
@@ -377,8 +437,16 @@ export function evaluateUncheckedZoningEnvelope(model: ModelState, input: unknow
     return { ...empty(base, "blocked", [`Parcel "${request.parcelId}" has ${n} edges but ${roles.length} roles were given. Give one role per edge, in outline order, starting with the edge from the first point.`]), parcelAreaMm2, lotArea };
   }
 
+  const basisInputMap = new Map<string, BasisInput>();
+  const recordBasisInputs = (rows: readonly BasisInput[]) => {
+    for (const row of rows) {
+      const k = JSON.stringify([row.elementId, row.key ?? null, row.from === "value"]);
+      if (!basisInputMap.has(k)) basisInputMap.set(k, row);
+    }
+  };
+
   // 1. Setbacks per role (prefer exact mm stored on parcel, fall back to legacy ft).
-  const stated = new Map<EdgeRole, { readonly mm: number; readonly source: string; readonly verified: boolean }>();
+  const stated = new Map<EdgeRole, { readonly mm: number; readonly source: string; readonly verified: boolean; readonly valueBasis: ValueBasis | null; readonly valueBasisWords: string }>();
   const used = new Set(roles ?? []);
   for (const role of EDGE_ROLES) {
     if (!used.has(role)) continue;
@@ -393,9 +461,14 @@ export function evaluateUncheckedZoningEnvelope(model: ModelState, input: unknow
         missing.push(`setbacks.${role} (parcel "${parcel.id}" stores no ${role} setback; set it with civil.setZoningRequirements or state it here)`);
         continue;
       }
-      stated.set(role, { mm: stored.mm, source: s.source ?? `Stored on the parcel as ${stored.paramKey} (${parcel.name || parcel.id})`, verified: s.verified === true });
+      const b = parcelControlBasis(parcel, stored.paramKey);
+      recordBasisInputs(b.inputs);
+      stated.set(role, { mm: stored.mm, source: s.source ?? `Stored on the parcel as ${stored.paramKey} (${parcel.name || parcel.id})`, verified: s.verified === true, valueBasis: b.basis, valueBasisWords: b.words });
     } else {
-      stated.set(role, { mm: s.valueMm, source: s.source, verified: s.verified === true });
+      const vb = s.valueBasis ?? null;
+      const input = basisInputOf({ elementId: parcel.id, key: `setbacks.${role}`, kind: "zone" }, vb);
+      recordBasisInputs([input]);
+      stated.set(role, { mm: s.valueMm, source: s.source, verified: s.verified === true, valueBasis: vb, valueBasisWords: input.words });
     }
     if (s.verified !== true) unverified.push(`${role} setback`);
   }
@@ -404,7 +477,11 @@ export function evaluateUncheckedZoningEnvelope(model: ModelState, input: unknow
     const to = outline[(index + 1) % n] as Vec2;
     const role = roles?.[index] ?? null;
     const s = role ? stated.get(role) : undefined;
-    return { index, from, to, lengthMm: Math.hypot(to.x - from.x, to.y - from.y), role, setbackMm: s?.mm ?? null, source: s?.source ?? null, verified: s?.verified ?? false };
+    return {
+      index, from, to, lengthMm: Math.hypot(to.x - from.x, to.y - from.y), role,
+      setbackMm: s?.mm ?? null, source: s?.source ?? null, verified: s?.verified ?? false,
+      valueBasis: s?.valueBasis ?? null, valueBasisWords: s?.valueBasisWords ?? BASIS_NOT_RECORDED,
+    };
   });
 
   // 2. Typed bulk controls: heightCap, maxLotCoverage, maxFar (never silently defaulted).
@@ -413,6 +490,7 @@ export function evaluateUncheckedZoningEnvelope(model: ModelState, input: unknow
   const setbacksUnverified = [...stated.values()].some((s) => !s.verified);
   const setbackRolesText = [...stated.entries()].map(([role, s]) => `${role} ${fmt.length(s.mm)}`).join(", ");
   const setbackSources = [...new Set([...stated.values()].map((s) => s.source))];
+  const setbackBasis = setbacksMissing ? null : weakestRecordedBasis([...stated.values()].map((s) => s.valueBasis));
   controls.push({
     control: "setbacks",
     label: "Setbacks",
@@ -422,92 +500,119 @@ export function evaluateUncheckedZoningEnvelope(model: ModelState, input: unknow
     source: setbacksMissing ? null : setbackSources.join("; "),
     verified: !setbacksMissing && !setbacksUnverified,
     status: setbacksMissing ? "not_set" : setbacksUnverified ? "unverified" : "verified",
+    valueBasis: setbackBasis,
+    valueBasisWords: basisWordsOf(setbackBasis),
   });
 
   let heightCapMm: number | null = null;
   let heightBasis: string | null = null;
   const hc = request.heightCap;
   if (!hc) {
-    controls.push({ control: "height", label: "Height cap", limit: "not set", numericLimit: null, basis: null, source: null, verified: false, status: "not_set" });
+    controls.push({ control: "height", label: "Height cap", limit: "not set", numericLimit: null, basis: null, source: null, verified: false, status: "not_set", valueBasis: null, valueBasisWords: BASIS_NOT_RECORDED });
   } else if ("none" in hc) {
     const isVerified = hc.verified === true;
     if (!isVerified) unverified.push("height cap");
-    controls.push({ control: "height", label: "Height cap", limit: "none applies", numericLimit: null, basis: null, source: hc.source, verified: isVerified, status: isVerified ? "none" : "unverified" });
+    const vb = hc.valueBasis ?? null;
+    const input = basisInputOf({ elementId: parcel.id, key: "heightCap", kind: "zone" }, vb);
+    recordBasisInputs([input]);
+    controls.push({ control: "height", label: "Height cap", limit: "none applies", numericLimit: null, basis: null, source: hc.source, verified: isVerified, status: isVerified ? "none" : "unverified", valueBasis: vb, valueBasisWords: input.words });
   } else if ("fromParcel" in hc) {
     const storedMm = parcel.values?.[SITE_LAYOUT_PARAM.heightCapMm];
     const storedBasis = parcel.values?.[SITE_LAYOUT_PARAM.heightCapBasis];
     const resolvedBasis = hc.basis ?? (typeof storedBasis === "string" && storedBasis.trim() !== "" ? storedBasis.trim() : null);
     if (typeof storedMm !== "number" || !Number.isFinite(storedMm) || storedMm <= 0) {
       missing.push(`heightCap (parcel "${parcel.id}" stores no height cap; set it with civil.setZoningRequirements or state it here)`);
-      controls.push({ control: "height", label: "Height cap", limit: "not set", numericLimit: null, basis: resolvedBasis, source: null, verified: false, status: "not_set" });
+      controls.push({ control: "height", label: "Height cap", limit: "not set", numericLimit: null, basis: resolvedBasis, source: null, verified: false, status: "not_set", valueBasis: null, valueBasisWords: BASIS_NOT_RECORDED });
     } else if (!resolvedBasis) {
       missing.push(`heightCap.basis (parcel "${parcel.id}" stores no height measurement basis; state "grade", "datum", or the ordinance basis)`);
-      controls.push({ control: "height", label: "Height cap", limit: "not set", numericLimit: null, basis: null, source: null, verified: false, status: "not_set" });
+      controls.push({ control: "height", label: "Height cap", limit: "not set", numericLimit: null, basis: null, source: null, verified: false, status: "not_set", valueBasis: null, valueBasisWords: BASIS_NOT_RECORDED });
     } else {
       heightCapMm = storedMm;
       heightBasis = resolvedBasis;
       const isVerified = hc.verified === true;
       if (!isVerified) unverified.push("height cap");
+      const b = parcelControlBasis(parcel, SITE_LAYOUT_PARAM.heightCapMm);
+      recordBasisInputs(b.inputs);
       const src = hc.source ?? `Stored on the parcel as ${SITE_LAYOUT_PARAM.heightCapMm} (${parcel.name || parcel.id})`;
-      controls.push({ control: "height", label: "Height cap", limit: `${fmt.length(storedMm)} (${resolvedBasis})`, numericLimit: storedMm, basis: resolvedBasis, source: src, verified: isVerified, status: isVerified ? "verified" : "unverified" });
+      controls.push({ control: "height", label: "Height cap", limit: `${fmt.length(storedMm)} (${resolvedBasis})`, numericLimit: storedMm, basis: resolvedBasis, source: src, verified: isVerified, status: isVerified ? "verified" : "unverified", valueBasis: b.basis, valueBasisWords: b.words });
     }
   } else {
     heightCapMm = hc.valueMm;
     heightBasis = hc.basis;
     const isVerified = hc.verified === true;
     if (!isVerified) unverified.push("height cap");
-    controls.push({ control: "height", label: "Height cap", limit: `${fmt.length(hc.valueMm)} (${hc.basis})`, numericLimit: hc.valueMm, basis: hc.basis, source: hc.source, verified: isVerified, status: isVerified ? "verified" : "unverified" });
+    const vb = hc.valueBasis ?? null;
+    const input = basisInputOf({ elementId: parcel.id, key: "heightCap", kind: "zone" }, vb);
+    recordBasisInputs([input]);
+    controls.push({ control: "height", label: "Height cap", limit: `${fmt.length(hc.valueMm)} (${hc.basis})`, numericLimit: hc.valueMm, basis: hc.basis, source: hc.source, verified: isVerified, status: isVerified ? "verified" : "unverified", valueBasis: vb, valueBasisWords: input.words });
   }
 
   const cov = request.maxLotCoverage;
   if (!cov) {
-    controls.push({ control: "coverage", label: "Lot coverage", limit: "not set", numericLimit: null, basis: null, source: null, verified: false, status: "not_set" });
+    controls.push({ control: "coverage", label: "Lot coverage", limit: "not set", numericLimit: null, basis: null, source: null, verified: false, status: "not_set", valueBasis: null, valueBasisWords: BASIS_NOT_RECORDED });
   } else if ("none" in cov) {
     const isVerified = cov.verified === true;
     if (!isVerified) unverified.push("lot coverage limit");
-    controls.push({ control: "coverage", label: "Lot coverage", limit: "none applies", numericLimit: null, basis: null, source: cov.source, verified: isVerified, status: isVerified ? "none" : "unverified" });
+    const vb = cov.valueBasis ?? null;
+    const input = basisInputOf({ elementId: parcel.id, key: "maxLotCoverage", kind: "zone" }, vb);
+    recordBasisInputs([input]);
+    controls.push({ control: "coverage", label: "Lot coverage", limit: "none applies", numericLimit: null, basis: null, source: cov.source, verified: isVerified, status: isVerified ? "none" : "unverified", valueBasis: vb, valueBasisWords: input.words });
   } else if ("fromParcel" in cov) {
     const storedPct = parcel.values?.[SITE_LAYOUT_PARAM.maxLotCoveragePct];
     if (typeof storedPct !== "number" || !Number.isFinite(storedPct) || storedPct <= 0 || storedPct > 100) {
       missing.push(`maxLotCoverage (parcel "${parcel.id}" stores no lot coverage limit; set it with civil.setZoningRequirements or state it here)`);
-      controls.push({ control: "coverage", label: "Lot coverage", limit: "not set", numericLimit: null, basis: null, source: null, verified: false, status: "not_set" });
+      controls.push({ control: "coverage", label: "Lot coverage", limit: "not set", numericLimit: null, basis: null, source: null, verified: false, status: "not_set", valueBasis: null, valueBasisWords: BASIS_NOT_RECORDED });
     } else {
       const isVerified = cov.verified === true;
       if (!isVerified) unverified.push("lot coverage limit");
+      const b = parcelControlBasis(parcel, SITE_LAYOUT_PARAM.maxLotCoveragePct);
+      recordBasisInputs(b.inputs);
       const src = cov.source ?? `Stored on the parcel as ${SITE_LAYOUT_PARAM.maxLotCoveragePct} (${parcel.name || parcel.id})`;
-      controls.push({ control: "coverage", label: "Lot coverage", limit: `${fmt.ratio(storedPct)}%`, numericLimit: storedPct, basis: null, source: src, verified: isVerified, status: isVerified ? "verified" : "unverified" });
+      controls.push({ control: "coverage", label: "Lot coverage", limit: `${fmt.ratio(storedPct)}%`, numericLimit: storedPct, basis: null, source: src, verified: isVerified, status: isVerified ? "verified" : "unverified", valueBasis: b.basis, valueBasisWords: b.words });
     }
   } else {
     const isVerified = cov.verified === true;
     if (!isVerified) unverified.push("lot coverage limit");
-    controls.push({ control: "coverage", label: "Lot coverage", limit: `${fmt.ratio(cov.value)}%`, numericLimit: cov.value, basis: null, source: cov.source, verified: isVerified, status: isVerified ? "verified" : "unverified" });
+    const vb = cov.valueBasis ?? null;
+    const input = basisInputOf({ elementId: parcel.id, key: "maxLotCoverage", kind: "zone" }, vb);
+    recordBasisInputs([input]);
+    controls.push({ control: "coverage", label: "Lot coverage", limit: `${fmt.ratio(cov.value)}%`, numericLimit: cov.value, basis: null, source: cov.source, verified: isVerified, status: isVerified ? "verified" : "unverified", valueBasis: vb, valueBasisWords: input.words });
   }
 
   const far = request.maxFar;
   if (!far) {
-    controls.push({ control: "far", label: "FAR", limit: "not set", numericLimit: null, basis: null, source: null, verified: false, status: "not_set" });
+    controls.push({ control: "far", label: "FAR", limit: "not set", numericLimit: null, basis: null, source: null, verified: false, status: "not_set", valueBasis: null, valueBasisWords: BASIS_NOT_RECORDED });
   } else if ("none" in far) {
     const isVerified = far.verified === true;
     if (!isVerified) unverified.push("FAR limit");
-    controls.push({ control: "far", label: "FAR", limit: "none applies", numericLimit: null, basis: null, source: far.source, verified: isVerified, status: isVerified ? "none" : "unverified" });
+    const vb = far.valueBasis ?? null;
+    const input = basisInputOf({ elementId: parcel.id, key: "maxFar", kind: "zone" }, vb);
+    recordBasisInputs([input]);
+    controls.push({ control: "far", label: "FAR", limit: "none applies", numericLimit: null, basis: null, source: far.source, verified: isVerified, status: isVerified ? "none" : "unverified", valueBasis: vb, valueBasisWords: input.words });
   } else if ("fromParcel" in far) {
     const storedFar = parcel.values?.[SITE_LAYOUT_PARAM.maxFar];
     if (typeof storedFar !== "number" || !Number.isFinite(storedFar) || storedFar <= 0) {
       missing.push(`maxFar (parcel "${parcel.id}" stores no FAR; set it with civil.setZoningRequirements or state it here)`);
-      controls.push({ control: "far", label: "FAR", limit: "not set", numericLimit: null, basis: null, source: null, verified: false, status: "not_set" });
+      controls.push({ control: "far", label: "FAR", limit: "not set", numericLimit: null, basis: null, source: null, verified: false, status: "not_set", valueBasis: null, valueBasisWords: BASIS_NOT_RECORDED });
     } else {
       const isVerified = far.verified === true;
       if (!isVerified) unverified.push("FAR limit");
+      const b = parcelControlBasis(parcel, SITE_LAYOUT_PARAM.maxFar);
+      recordBasisInputs(b.inputs);
       const src = far.source ?? `Stored on the parcel as ${SITE_LAYOUT_PARAM.maxFar} (${parcel.name || parcel.id})`;
-      controls.push({ control: "far", label: "FAR", limit: fmt.ratio(storedFar), numericLimit: storedFar, basis: null, source: src, verified: isVerified, status: isVerified ? "verified" : "unverified" });
+      controls.push({ control: "far", label: "FAR", limit: fmt.ratio(storedFar), numericLimit: storedFar, basis: null, source: src, verified: isVerified, status: isVerified ? "verified" : "unverified", valueBasis: b.basis, valueBasisWords: b.words });
     }
   } else {
     const isVerified = far.verified === true;
     if (!isVerified) unverified.push("FAR limit");
-    controls.push({ control: "far", label: "FAR", limit: fmt.ratio(far.value), numericLimit: far.value, basis: null, source: far.source, verified: isVerified, status: isVerified ? "verified" : "unverified" });
+    const vb = far.valueBasis ?? null;
+    const input = basisInputOf({ elementId: parcel.id, key: "maxFar", kind: "zone" }, vb);
+    recordBasisInputs([input]);
+    controls.push({ control: "far", label: "FAR", limit: fmt.ratio(far.value), numericLimit: far.value, basis: null, source: far.source, verified: isVerified, status: isVerified ? "verified" : "unverified", valueBasis: vb, valueBasisWords: input.words });
   }
 
-  const withParcel = { ...base, parcelAreaMm2, lotArea, edges, controls };
+  const basisSummary = rollupBasis([...basisInputMap.values()]);
+  const withParcel = { ...base, parcelAreaMm2, lotArea, edges, controls, basisSummary };
   if (setbacksMissing) {
     return {
       ...empty(base, "not_checked", missing.map((m) => `Missing input: ${m}. Nothing is assumed in its place.`)),

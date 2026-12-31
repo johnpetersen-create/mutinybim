@@ -31,6 +31,7 @@ const NEEDS_MODEL_CONTENT = new Set([
   "building.fitHorizontalPlanes",
   "building.fitWallOpenings",
   "building.scanDeviation",
+  "building.compareScanToModel",
   "routes.atConnector",
   "routes.connectInto",
   "equipment.place",

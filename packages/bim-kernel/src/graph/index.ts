@@ -150,6 +150,7 @@ export {
 export {
   asBuiltDifferences,
   NO_RECORDED_REASON,
+  recordedReasonsForElements,
   type AsBuiltChangeCategory,
   type AsBuiltDifferencesCounts,
   type AsBuiltDifferencesOptions,

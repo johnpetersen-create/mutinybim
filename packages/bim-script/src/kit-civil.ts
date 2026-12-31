@@ -1,5 +1,7 @@
 import { isReadonlyArray, optionPieces, type Command, type PackCommand, type ViewElement, type ViewProps } from "@permitzip/bim-kernel";
+import { valueBasisProblem } from "@permitzip/bim-kernel/basis";
 import { compareMassing, massingCompareReadInput, massingFitReadInput, readMassingFit, type CompareMassingSpec, type MassingComparison, type MassingFit, type MassingFitSpec } from "./kit-massing";
+import { type ValueBasisInput } from "./kit-value-basis";
 import { type RunResult } from "@permitzip/bim-calc";
 import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
@@ -518,6 +520,25 @@ export interface CivilFeatureLineSpec {
   readonly level?: string;
 }
 
+/** Zoning requirement field names accepted by `civil.setZoningRequirements` and its per-field `valueBasis` map. */
+export type CivilZoningRequirementField =
+  | "parcelNumber"
+  | "zoningDistrict"
+  | "deedRef"
+  | "maxFar"
+  | "maxImperviousPct"
+  | "minOpenSpacePct"
+  | "maxLotCoveragePct"
+  | "iteLandUseCode"
+  | "parkingRatioPer1000Sf"
+  | "requiredLoadingSpaces"
+  | "frontSetback"
+  | "sideSetback"
+  | "rearSetback"
+  | "heightCap"
+  | "heightCapBasis"
+  | "recordedLotArea";
+
 export interface CivilZoningRequirementsSpec {
   readonly parcelNumber?: string;
   readonly zoningDistrict?: string;
@@ -535,6 +556,12 @@ export interface CivilZoningRequirementsSpec {
   readonly heightCap?: Measure;
   readonly heightCapBasis?: string;
   readonly recordedLotArea?: Measure;
+  /**
+   * Optional shared `ValueBasis` provenance recorded on the parcel (`set_element_basis`):
+   * pass one `ValueBasisInput` to apply to every requirement written in this call, or a
+   * per-field map (with `null` to clear a field's recorded basis).
+   */
+  readonly valueBasis?: ValueBasisInput | Readonly<Partial<Record<CivilZoningRequirementField, ValueBasisInput | null>>>;
 }
 
 export interface CivilTerrainWallContactSpec {
@@ -927,6 +954,30 @@ export interface CivilSitePlanGraphicsSpec {
 
 const CIVIL_SITE_PLAN_KEYS = ["mode", "maskBuildingInterior", "showMetesAndBounds", "showParkingStriping", "showSweptPath", "pondingSurfaceId", "escStageId", "showLegend", "elevations", "finishedFloorSlabId", "showFills", "showOutlines", "showHatching", "showZoneLabels", "zoneStyles", "zoningEnvelope"] as const;
 const ZONING_REQUIREMENTS_OPTIONS = knownOptionKeys<CivilZoningRequirementsSpec>({
+  parcelNumber: true, zoningDistrict: true, deedRef: true, maxFar: true, maxImperviousPct: true, minOpenSpacePct: true,
+  maxLotCoveragePct: true, iteLandUseCode: true, parkingRatioPer1000Sf: true, requiredLoadingSpaces: true,
+  frontSetback: true, sideSetback: true, rearSetback: true, heightCap: true, heightCapBasis: true, recordedLotArea: true,
+  valueBasis: true,
+});
+const ZONING_REQUIREMENT_PARAM_KEY: Readonly<Record<CivilZoningRequirementField, string>> = {
+  parcelNumber: "civil.parcel_number",
+  zoningDistrict: "civil.zoning_district",
+  deedRef: "civil.deed_ref",
+  maxFar: "civil.max_far",
+  maxImperviousPct: "civil.max_impervious_pct",
+  minOpenSpacePct: "civil.min_open_space_pct",
+  maxLotCoveragePct: "civil.max_lot_coverage_pct",
+  iteLandUseCode: "civil.ite_land_use_code",
+  parkingRatioPer1000Sf: "civil.parking_ratio_per_1000sf",
+  requiredLoadingSpaces: "civil.required_loading_spaces",
+  frontSetback: "civil.front_setback_mm",
+  sideSetback: "civil.side_setback_mm",
+  rearSetback: "civil.rear_setback_mm",
+  heightCap: "civil.height_cap_mm",
+  heightCapBasis: "civil.height_cap_basis",
+  recordedLotArea: "civil.recorded_lot_area_mm2",
+};
+const ZONING_REQUIREMENT_FIELD_KEYS = knownOptionKeys<Record<CivilZoningRequirementField, true>>({
   parcelNumber: true, zoningDistrict: true, deedRef: true, maxFar: true, maxImperviousPct: true, minOpenSpacePct: true,
   maxLotCoveragePct: true, iteLandUseCode: true, parkingRatioPer1000Sf: true, requiredLoadingSpaces: true,
   frontSetback: true, sideSetback: true, rearSetback: true, heightCap: true, heightCapBasis: true, recordedLotArea: true,
@@ -2962,47 +3013,91 @@ export const civil = {
   setZoningRequirements(ctx: ScriptContext, parcelId: string, spec: CivilZoningRequirementsSpec): void {
     assertKnownOptions(spec, ZONING_REQUIREMENTS_OPTIONS, "civil.setZoningRequirements");
     const values: Record<string, string | number> = {};
-    if (spec.parcelNumber !== undefined) values["civil.parcel_number"] = spec.parcelNumber;
-    if (spec.zoningDistrict !== undefined) values["civil.zoning_district"] = spec.zoningDistrict;
-    if (spec.deedRef !== undefined) values["civil.deed_ref"] = spec.deedRef;
-    if (spec.maxFar !== undefined) values["civil.max_far"] = spec.maxFar;
-    if (spec.maxImperviousPct !== undefined) values["civil.max_impervious_pct"] = spec.maxImperviousPct;
-    if (spec.minOpenSpacePct !== undefined) values["civil.min_open_space_pct"] = spec.minOpenSpacePct;
-    if (spec.maxLotCoveragePct !== undefined) values["civil.max_lot_coverage_pct"] = spec.maxLotCoveragePct;
-    if (spec.iteLandUseCode !== undefined) values["civil.ite_land_use_code"] = spec.iteLandUseCode;
-    if (spec.parkingRatioPer1000Sf !== undefined) values["civil.parking_ratio_per_1000sf"] = spec.parkingRatioPer1000Sf;
-    if (spec.requiredLoadingSpaces !== undefined) values["civil.required_loading_spaces"] = spec.requiredLoadingSpaces;
+    const writtenFields: CivilZoningRequirementField[] = [];
+    const setField = (field: CivilZoningRequirementField, key: string, value: string | number) => {
+      values[key] = value;
+      if (!writtenFields.includes(field)) writtenFields.push(field);
+    };
+    if (spec.parcelNumber !== undefined) setField("parcelNumber", "civil.parcel_number", spec.parcelNumber);
+    if (spec.zoningDistrict !== undefined) setField("zoningDistrict", "civil.zoning_district", spec.zoningDistrict);
+    if (spec.deedRef !== undefined) setField("deedRef", "civil.deed_ref", spec.deedRef);
+    if (spec.maxFar !== undefined) setField("maxFar", "civil.max_far", spec.maxFar);
+    if (spec.maxImperviousPct !== undefined) setField("maxImperviousPct", "civil.max_impervious_pct", spec.maxImperviousPct);
+    if (spec.minOpenSpacePct !== undefined) setField("minOpenSpacePct", "civil.min_open_space_pct", spec.minOpenSpacePct);
+    if (spec.maxLotCoveragePct !== undefined) setField("maxLotCoveragePct", "civil.max_lot_coverage_pct", spec.maxLotCoveragePct);
+    if (spec.iteLandUseCode !== undefined) setField("iteLandUseCode", "civil.ite_land_use_code", spec.iteLandUseCode);
+    if (spec.parkingRatioPer1000Sf !== undefined) setField("parkingRatioPer1000Sf", "civil.parking_ratio_per_1000sf", spec.parkingRatioPer1000Sf);
+    if (spec.requiredLoadingSpaces !== undefined) setField("requiredLoadingSpaces", "civil.required_loading_spaces", spec.requiredLoadingSpaces);
     if (spec.frontSetback !== undefined) {
       values["civil.front_setback_ft"] = lengthFt(spec.frontSetback, "Front setback");
-      values["civil.front_setback_mm"] = lengthMm(spec.frontSetback, "Front setback");
+      setField("frontSetback", "civil.front_setback_mm", lengthMm(spec.frontSetback, "Front setback"));
     }
     if (spec.sideSetback !== undefined) {
       values["civil.side_setback_ft"] = lengthFt(spec.sideSetback, "Side setback");
-      values["civil.side_setback_mm"] = lengthMm(spec.sideSetback, "Side setback");
+      setField("sideSetback", "civil.side_setback_mm", lengthMm(spec.sideSetback, "Side setback"));
     }
     if (spec.rearSetback !== undefined) {
       values["civil.rear_setback_ft"] = lengthFt(spec.rearSetback, "Rear setback");
-      values["civil.rear_setback_mm"] = lengthMm(spec.rearSetback, "Rear setback");
+      setField("rearSetback", "civil.rear_setback_mm", lengthMm(spec.rearSetback, "Rear setback"));
     }
     if (spec.heightCap !== undefined) {
       refuseExtraUnit(spec.heightCap, "Height cap");
       if (spec.heightCap.kind !== "length") throw new ScriptRunError("civil.setZoningRequirements: heightCap must be a length measure such as units.ft(35) or units.m(12).");
-      values["civil.height_cap_mm"] = lengthMm(spec.heightCap, "Height cap");
+      setField("heightCap", "civil.height_cap_mm", lengthMm(spec.heightCap, "Height cap"));
     }
-    if (spec.heightCapBasis !== undefined) values["civil.height_cap_basis"] = spec.heightCapBasis;
+    if (spec.heightCapBasis !== undefined) setField("heightCapBasis", "civil.height_cap_basis", spec.heightCapBasis);
     if (spec.recordedLotArea !== undefined) {
       refuseExtraUnit(spec.recordedLotArea, "Recorded lot area");
       if (spec.recordedLotArea.kind !== "area") throw new ScriptRunError('civil.setZoningRequirements: recordedLotArea must be an area measure such as units.of("area", 42000, "ft2").');
       const mm2 = measureIn(spec.recordedLotArea, "mm2");
       if (!Number.isFinite(mm2) || mm2 <= 0) throw new ScriptRunError("civil.setZoningRequirements: recordedLotArea must be a positive area measure.");
-      values["civil.recorded_lot_area_mm2"] = mm2;
+      setField("recordedLotArea", "civil.recorded_lot_area_mm2", mm2);
     }
-    if (Object.keys(values).length === 0) return;
-    ctx.edit({
-      type: "set_element_values",
-      elementIds: [parcelId],
-      values,
-    } satisfies Command);
+
+    const basisWrites: { readonly key: string; readonly basis: ValueBasisInput | null }[] = [];
+    if (spec.valueBasis !== undefined) {
+      const vb = spec.valueBasis;
+      if (!vb || typeof vb !== "object" || Array.isArray(vb)) {
+        throw new ScriptRunError("civil.setZoningRequirements: valueBasis must be a ValueBasis object ({ maturity, source?, confidence?, at? }) or a per-field map.");
+      }
+      if ("maturity" in vb) {
+        const problem = onWorking(ctx, "civil.setZoningRequirements", () => valueBasisProblem(vb));
+        if (problem) throw new ScriptRunError(`civil.setZoningRequirements: valueBasis: ${problem}`);
+        if (writtenFields.length === 0) {
+          throw new ScriptRunError('civil.setZoningRequirements: a single valueBasis applies to the requirement fields written in this call; supply at least one requirement field or pass a per-field map like { maxFar: { maturity: "measured" } }.');
+        }
+        const single = vb as ValueBasisInput;
+        for (const field of writtenFields) {
+          basisWrites.push({ key: ZONING_REQUIREMENT_PARAM_KEY[field], basis: single });
+        }
+      } else {
+        assertKnownOptions(vb, ZONING_REQUIREMENT_FIELD_KEYS, "civil.setZoningRequirements valueBasis");
+        for (const [field, entry] of Object.entries(vb) as [CivilZoningRequirementField, ValueBasisInput | null | undefined][]) {
+          if (entry === undefined) continue;
+          if (entry !== null) {
+            const problem = onWorking(ctx, "civil.setZoningRequirements", () => valueBasisProblem(entry));
+            if (problem) throw new ScriptRunError(`civil.setZoningRequirements: valueBasis.${field}: ${problem}`);
+          }
+          basisWrites.push({ key: ZONING_REQUIREMENT_PARAM_KEY[field], basis: entry });
+        }
+      }
+    }
+
+    if (Object.keys(values).length > 0) {
+      ctx.edit({
+        type: "set_element_values",
+        elementIds: [parcelId],
+        values,
+      } satisfies Command);
+    }
+    for (const write of basisWrites) {
+      ctx.edit({
+        type: "set_element_basis",
+        elementId: parcelId,
+        key: write.key,
+        basis: write.basis,
+      } satisfies Command);
+    }
   },
 
   /**

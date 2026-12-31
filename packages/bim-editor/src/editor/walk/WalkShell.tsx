@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import Footprints from 'lucide-react/icons/footprints'
 import { toast } from 'sonner'
-import type { UnitSystem } from '@permitzip/bim-kernel'
+import type { ModelState, UnitSystem } from '@permitzip/bim-kernel'
 import { dialogOwnsWalkKey } from '@permitzip/bim-viewer-3d/walk-keys'
 import type { ModelViewer3D, WalkDriving } from '@permitzip/bim-viewer-3d'
 import { clientOnly } from '../../client-only'
@@ -18,13 +18,30 @@ import { WalkGames } from '../WalkGameHud'
 import type { WalkPhotos } from '../views-sheets/project-photos'
 import { WalkInspection } from './WalkInspection'
 import { WalkInside } from './WalkInside'
-import { WalkLiveEdit } from './WalkLiveEdit'
+import {
+  WalkLiveEdit,
+  type WalkAssistantHandoffResult,
+  type WalkSuggestionSubmitResult,
+} from './WalkLiveEdit'
+import {
+  formatWalkChangeSuggestionText,
+  type WalkAssistantContext,
+  type WalkChangeSuggestion,
+} from './walk-live-edit'
 import { WalkMap } from './WalkMap'
 import { WalkStressPanel } from './WalkStressPanel'
 import { WalkTools } from './WalkTools'
 import { TouchWalkKeys } from './TouchWalkKeys'
 import type { Walk } from './use-walk'
 import { useWallPull, type WalkEdit } from './use-wall-pull'
+
+export {
+  formatWalkChangeSuggestionText,
+  type WalkAssistantContext,
+  type WalkAssistantHandoffResult,
+  type WalkChangeSuggestion,
+  type WalkSuggestionSubmitResult,
+}
 
 const MeetPanel = clientOnly(() => import('../meet/MeetPanel'), { ssr: false })
 
@@ -42,6 +59,12 @@ interface Props {
   readonly edit?: WalkEdit | null
   /** The model as this person's assistant names it, for asking it for changes from inside the walk. */
   readonly assistant?: AssistantTarget
+  /** Optional read-only model getter for revision-linked change suggestions when `edit` is null. */
+  readonly readOnlyModel?: (() => ModelState | null) | undefined
+  /** Optional editor-only assistant context attachment handler from Walk Live Edit. */
+  readonly onAskAssistant?: ((context: WalkAssistantContext) => void | WalkAssistantHandoffResult | Promise<void | WalkAssistantHandoffResult>) | undefined
+  /** Optional read-only viewer change suggestion handler (never mutates the model). */
+  readonly onSubmitSuggestion?: ((suggestion: WalkChangeSuggestion) => void | WalkSuggestionSubmitResult | Promise<void | WalkSuggestionSubmitResult>) | undefined
   /** Walking is all this page does, so the walk brings its own meeting button, tools and way back in. An editor has places for them. */
   readonly alone?: boolean
   /** A saved release cannot join the live room. */
@@ -51,13 +74,28 @@ interface Props {
 type WalkHint = { text: string; usable: boolean; driving?: WalkDriving | undefined }
 
 /** Everything drawn over a walk: what you can use, the course, the meeting and the keys. */
-export function WalkShell({ walk, album, shown, units, link, invite, assistant, edit = null, alone = false, solo = false }: Props) {
+export function WalkShell({
+  walk,
+  album,
+  shown,
+  units,
+  link,
+  invite,
+  assistant,
+  edit = null,
+  readOnlyModel,
+  onAskAssistant,
+  onSubmitSuggestion,
+  alone = false,
+  solo = false,
+}: Props) {
   const { viewer, walking, meet } = walk
   const [hint, setHint] = useState<WalkHint>({ text: '', usable: false })
   const [liveEditActive, setLiveEditActive] = useState(false)
+  const canSuggest = !edit && Boolean(onSubmitSuggestion && readOnlyModel)
   useEffect(() => {
-    if (!walking || !shown || !edit) setLiveEditActive(false)
-  }, [walking, shown, edit])
+    if (!walking || !shown || (!edit && !canSuggest)) setLiveEditActive(false)
+  }, [walking, shown, edit, canSuggest])
   useEffect(() => {
     if (!walking || !viewer || !shown) return
     const stop = viewer.startWalkUse((text, usable, driving) => setHint({ text, usable, driving }), walk.me.id)
@@ -77,7 +115,19 @@ export function WalkShell({ walk, album, shown, units, link, invite, assistant, 
         </div>
         {walking && viewer && shown && <WalkMap viewer={viewer} />}
         {walking && viewer && shown && <WalkInside viewer={viewer} units={units} />}
-        {walking && viewer && shown && <WalkLiveEdit viewer={viewer} edit={edit} units={units} active={liveEditActive} onActiveChange={setLiveEditActive} />}
+        {walking && viewer && shown && (
+          <WalkLiveEdit
+            viewer={viewer}
+            edit={edit}
+            units={units}
+            active={liveEditActive}
+            onActiveChange={setLiveEditActive}
+            readOnlyModel={readOnlyModel}
+            viewerLabel={walk.me.name}
+            onAskAssistant={onAskAssistant}
+            onSubmitSuggestion={onSubmitSuggestion}
+          />
+        )}
         {walking && viewer && shown && <Keys album={album} viewer={viewer} walk={walk} hint={hint} units={units} />}
       </div>
       {alone && viewer && (

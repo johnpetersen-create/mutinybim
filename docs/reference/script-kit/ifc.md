@@ -28,15 +28,15 @@ Every example below is a complete script that passes the kit's checks; the kit's
 
 ## ifc.checkIds
 
-Check the IFC file an export of the whole model writes against a buildingSMART IDS 1.0 document, given as its XML text (a script can't open files): `ifc.checkIds(ctx, idsXml)`. It runs the same writer as documents.exportModel(ctx, { format: "ifc" }) on the model as the script has it now, its own edits included, reads the file back and checks it. Answers `status` pass, fail or not_checked; `specs` gives each specification's `applicable`, `passed`, `failedCount` and the first 100 `failed`, each with its `globalId`, the model `elementId` and a `reason` (missing-name, different-name, missing-property, different-data-type, different-value). This first step reads one specification for IFC4X3_ADD2 with required IFCDOOR applicability and one requirement: a literal Name, or one literal text property (IFCLABEL, IFCIDENTIFIER or IFCTEXT) in a named property set, the door's own set first, then its type's. Any other IDS (more specifications, other entities or facets, restrictions, optional cardinality) and any value it can't pin down is not_checked with the reason, never a pass. Writes no file and makes no edit. Needs reads: { all: true }. It writes the whole export once and reuses it for further checks until the script edits the model, so check several IDS documents before editing. Showcase sheet G-944 shows a pass, a fail and a not-checked IDS on its doors.
+Check the IFC file an export of the whole model writes against a buildingSMART IDS 1.0 document, given as its XML text (a script can't open files): `ifc.checkIds(ctx, idsXml)`. It runs the same writer as documents.exportModel(ctx, { format: "ifc" }) on the model as the script has it now, its own edits included, reads the file back and checks it. Answers `status` pass, fail or not_checked; `specs` gives each specification's `applicable`, `passed`, `failedCount` and the first 100 `failed`, each with its `globalId`, the model `elementId` and a `reason`. Checks one IFC4X3_ADD2 specification with required rooted-entity applicability (e.g. `IFCDOOR`, `IFCWALL`, `IFCBUILDINGSTOREY`, with optional `predefinedType`, `classification`, `material`, or `partOf` filters) and one or more literal requirements: `Name` attribute, text property (`IFCLABEL`, `IFCIDENTIFIER` or `IFCTEXT`, occurrence first then type), `classification` (system and optional code, direct or type-inherited), `material` (optional material name/category across `IfcMaterial`, layer/profile/constituent sets and lists, direct or type-inherited), and `partOf` (`IFCRELAGGREGATES`, `IFCRELCONTAINEDINSPATIALSTRUCTURE`, `IFCRELNESTS`, `IFCRELASSIGNSTOGROUP`, `IFCRELVOIDSELEMENT`, `IFCRELFILLSELEMENT`, or any of them when `relation` is omitted), including `cardinality="prohibited"`. Any other IDS (more specifications, XSD restrictions, optional cardinality, unknown facets) and any value it can't pin down is not_checked with the reason, never a pass. Writes no file and makes no edit. Needs reads: { all: true }. Reuses the written export across checks until the script edits the model. Showcase sheet G-944 shows property, partOf, material, classification, and not-checked IDS results on its doors.
 
 ```ts
 checkIds(ctx: ScriptContext, ids: string, options?: IfcCheckIdsOptions): IfcIdsCheckRead
 ```
 
-Topics: ifc, ids, IDS 1.0, information delivery specification, buildingSMART, export, check, validation, requirements, property set, pset, IfcDoor, door, attribute, Name, GlobalId, not_checked, G-944
+Topics: ifc, ids, IDS 1.0, information delivery specification, buildingSMART, export, check, validation, requirements, property set, pset, classification, Uniclass, material, partOf, IfcRelContainedInSpatialStructure, IfcRelAggregates, IfcRelAssignsToGroup, IfcRelNests, IfcDoor, IfcWall, attribute, Name, GlobalId, not_checked, G-944
 
-Search phrases: check the model against an IDS file, check the IFC export against an IDS, buildingSMART IDS check in a script, information delivery specification check, does every door have the required property, client IDS requirements for the IFC, which doors fail the IDS, validate IFC against IDS 1.0
+Search phrases: check the model against an IDS file, check the IFC export against an IDS, buildingSMART IDS check in a script, information delivery specification check, does every door have the required property, check IDS classification facet on IFC, check IDS material facet on IFC, check IDS partOf spatial containment and group, client IDS requirements for the IFC, which doors fail the IDS, validate IFC against IDS 1.0
 
 <details><summary>Example script</summary>
 
@@ -49,16 +49,17 @@ Search phrases: check the model against an IDS file, check the IFC export agains
  * `ifc.checkIds` runs the same IFC writer as an export, reads the file back
  * and checks it against one buildingSMART IDS 1.0 document, given as text (a
  * script can't open files). It answers pass, fail or not checked, and names
- * each failing door by its GlobalId and by the model element it came from.
+ * each failing element by its GlobalId and by the model element it came from.
  *
- * This first step reads one specification on IFCDOOR with one requirement:
- * a literal Name, or one literal text property in a named property set. Any
- * other IDS is "not_checked" with the reason, never a pass.
+ * It checks one IFC4X3_ADD2 specification with required rooted-entity
+ * applicability and literal Name, text property, classification, material, or
+ * partOf requirements. Unsupported rules (such as XSD pattern restrictions)
+ * are "not_checked" with the reason, never a pass.
  *
  * On a model with walls or openings the script checks the existing doors
- * without edits, using the three checks printed on Showcase sheet G-944.
- * On an empty model it creates a sample level, wall and two doors. It checks
- * new work (passes), the name D-1 (fails on D-2) and classification (not checked).
+ * without edits, using the checks printed on Showcase sheet G-944.
+ * On an empty model it creates a sample level, wall and two doors and checks
+ * property, Name, partOf, classification, and an unsupported pattern rule.
  * Run with npm run example -- ifc-check-ids or add --showcase to check G-944.
  */
 import { building, defineScript, ifc, units } from "@permitzip/bim-script";
@@ -94,10 +95,20 @@ const NAMED_D1 = doorIds("Every door is named D-1", `
           <name><simpleValue>Name</simpleValue></name>
           <value><simpleValue>D-1</simpleValue></value>
         </attribute>`);
+const IN_STOREY = doorIds("Every door sits in a storey", `
+        <partOf relation="IFCRELCONTAINEDINSPATIALSTRUCTURE">
+          <entity><name><simpleValue>IFCBUILDINGSTOREY</simpleValue></name></entity>
+        </partOf>`);
+const HAS_MATERIAL = doorIds("Every door carries a material", "<material/>");
 const CLASSIFIED = doorIds("Every door is classified", `
         <classification>
           <system><simpleValue>Uniclass 2015</simpleValue></system>
         </classification>`);
+const PATTERN_NAME = doorIds("Every door name matches a pattern", `
+        <attribute>
+          <name><simpleValue>Name</simpleValue></name>
+          <value><xs:restriction xmlns:xs="http://www.w3.org/2001/XMLSchema" base="xs:string"><xs:pattern value="D-[0-9]+"/></xs:restriction></value>
+        </attribute>`);
 
 export default defineScript({
   kind: "layout",
@@ -107,7 +118,7 @@ export default defineScript({
   run(ctx) {
     const sample = ctx.model.ofKind("wall").length === 0 && ctx.model.ofKind("opening").length === 0;
     if (sample) {
-      ctx.note({ publicNote: "Added a sample level, wall and two doors for three IDS checks." });
+      ctx.note({ publicNote: "Added a sample level, wall and two doors for IDS checks." });
       const mm = units.mm;
       const level = building.level(ctx, { name: "IDS check", elevation: mm(0) });
       const wall = building.wall(ctx, { level, from: { x: mm(0), y: mm(0) }, to: { x: mm(6000), y: mm(0) }, thickness: mm(150), height: mm(2700) });
@@ -117,8 +128,8 @@ export default defineScript({
 
     // Every document uses the same IFC export. No edits between checks.
     const checks = sample
-      ? [["New work", NEW_WORK], ["Named D-1", NAMED_D1], ["Classified", CLASSIFIED]] as const
-      : [["Opens toward +Y", ORIENTATION], ["Existing work", EXISTING], ["Classified", CLASSIFIED]] as const;
+      ? [["New work", NEW_WORK], ["In storey", IN_STOREY], ["Named D-1", NAMED_D1], ["Classified", CLASSIFIED], ["Name pattern", PATTERN_NAME]] as const
+      : [["Opens toward +Y", ORIENTATION], ["Existing work", EXISTING], ["In storey", IN_STOREY], ["Has material", HAS_MATERIAL], ["Classified", CLASSIFIED], ["Name pattern", PATTERN_NAME]] as const;
     for (const [name, ids] of checks) {
       const result = ifc.checkIds(ctx, ids);
       const spec = result.specs[0];
@@ -126,7 +137,7 @@ export default defineScript({
         ? { status: spec.status, doors: spec.applicable, passed: spec.passed, failed: spec.failed.map((f) => `${f.elementId ?? f.globalId}: ${f.reason}`) }
         : { status: result.status, reason: result.reason });
     }
-    ctx.label(sample ? "Check two sample doors against three IDS files" : "Check the model’s doors against three IDS files");
+    ctx.label(sample ? "Check two sample doors against IDS files" : "Check the model’s doors against IDS files");
   },
 });
 ```

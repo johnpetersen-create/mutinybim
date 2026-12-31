@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { CREATE_MAX_BASE_OFFSET_MM, ELEMENT_LABEL_MAX_LENGTH, PLACEMENT_MAX_OFFSET_MM, lengthText, explicitGroupMemberIds, isReadonlyArray, insetPlanOutline, planOutlineProblem, polygonAreaAndCentroid, unitSystemOf, type Command, type Vec2 } from "@permitzip/bim-kernel";
+import { CREATE_MAX_BASE_OFFSET_MM, ELEMENT_LABEL_MAX_LENGTH, PLACEMENT_MAX_OFFSET_MM, areaRingsProblem, lengthText, explicitGroupMemberIds, isReadonlyArray, insetPlanOutline, planOutlineProblem, polygonAreaAndCentroid, unitSystemOf, type Command, type Vec2 } from "@permitzip/bim-kernel";
 import { schematicProForma, type ProFormaInput, type ProFormaSource } from "@permitzip/bim-pack-development";
 import { measure, measureIn, type Measure, type MoneyAmount } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
@@ -12,14 +12,15 @@ import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import { onCompleteWorking, onWorkingIfAny, withWorkingEdits } from "./working";
 
 /**
- * Massing options as reviewable scripts (#2290, first slice). `building.stackFloors` turns a plan outline and bands
- * of storeys into ordinary slabs, tagged with their use, in a group of their own, so every read that measures slabs
- * (planArea, cost.proForma, schedules) works on the option. It never trims: an option that breaks the zoning envelope
- * is written as drawn and reported with by how much and where (`civil.massing_fit`, the same envelope the site yield
- * study reads).
+ * Massing options as reviewable scripts (#2290). `building.stackFloors` turns one plan outline (with optional
+ * courtyard/lightwell `holes`) or multiple `buildings` and bands of storeys into ordinary slabs, tagged with their use
+ * (`struct.occupancy`) and optional building name (`development.building`), in a group of their own, so every read that
+ * measures slabs (planArea, cost.proForma, civil.massingFit, schedules) works on the option. It never trims: an option
+ * that breaks the zoning envelope is written as drawn and reported with by how much and where (`civil.massing_fit`, the
+ * same envelope the site yield study reads).
  */
 
-/** One band of storeys: how many, their use, their floor-to-floor height and an optional inset from the outline. */
+/** One band of storeys: how many, their use, their floor-to-floor height, an optional inset from the outline, and optional courtyard/lightwell holes. */
 export interface MassingBandSpec {
   /** Whole storeys, 1 or more. */
   readonly storeys: number;
@@ -28,6 +29,26 @@ export interface MassingBandSpec {
   readonly floorToFloor: Measure;
   /** How far each edge moves in from the outline for this band (a tower on a podium). Measured from the outline, not from the band below. Default 0. */
   readonly inset?: Measure;
+  /** Courtyard or lightwell cutouts for this band, overriding any holes on the outline (pass [] for solid floors over or under a courtyard). Each hole must be a simple polygon strictly inside this band's outline and disjoint from other holes. */
+  readonly holes?: readonly (readonly PlanPoint[])[];
+}
+
+/** One building or wing in a multi-building massing option staged into the same option group. */
+export interface MassingBuildingSpec {
+  /** Building name, written as `development.building` so cost.proForma and schedules break down area by building. Must be unique within the option. */
+  readonly name: string;
+  /** The building's ground outline, in plan. A simple polygon: one that crosses itself is refused. */
+  readonly outline: readonly PlanPoint[];
+  /** Courtyard or lightwell cutouts in the ground outline, inherited by bands unless a band sets its own `holes`. */
+  readonly holes?: readonly (readonly PlanPoint[])[];
+  /** Bottom to top. */
+  readonly bands: readonly MassingBandSpec[];
+  /** Slab thickness for this building. Default: the option's thickness (or 300 mm). */
+  readonly thickness?: Measure;
+  /** Draw a roof slab on top of this building (use `struct.roof_ordinary`, not floor area). Default: the option's roof (or true). */
+  readonly roof?: boolean;
+  /** Height of this building's first floor top above the level. Default: the option's baseOffset (or 0). */
+  readonly baseOffset?: Measure;
 }
 
 /** The zoning envelope to check the option against: a parcel and the controls, as `civil.yieldStudy` states them. */
@@ -41,12 +62,18 @@ export interface MassingEnvelopeSpec {
 }
 
 export interface StackFloorsSpec {
-  /** The ground outline, in plan. A simple polygon: one that crosses itself is refused. */
-  readonly outline: readonly PlanPoint[];
+  /** The ground outline, in plan, for a single-building option. Omit when `buildings` is given. A simple polygon: one that crosses itself is refused. */
+  readonly outline?: readonly PlanPoint[];
+  /** Courtyard or lightwell cutouts in the ground outline, inherited by bands unless a band sets its own `holes`. Omit when `buildings` is given. */
+  readonly holes?: readonly (readonly PlanPoint[])[];
   /** The level the stack starts on (id, or the name of one level). */
   readonly level: string;
-  /** Bottom to top. */
-  readonly bands: readonly MassingBandSpec[];
+  /** Bottom to top, for a single-building option. Omit when `buildings` is given. */
+  readonly bands?: readonly MassingBandSpec[];
+  /** Optional building name for a single-building option, written as `development.building`. Omit when `buildings` is given. */
+  readonly building?: string;
+  /** Multiple buildings or wings staged into the same option group. Mutually exclusive with top-level `outline`, `holes`, `bands`, and `building`. */
+  readonly buildings?: readonly MassingBuildingSpec[];
   /** The group the option's slabs go in, by id. Made if it isn't there; refused if it already holds anything. */
   readonly group: string;
   /** The group's name when it is made. Default: the id. */
@@ -97,16 +124,45 @@ export interface MassingFit {
   readonly breaches: readonly MassingFitBreachRead[];
 }
 
-export interface StackedOption {
-  readonly group: string;
-  /** The floor slabs, bottom to top. */
+export interface StackedBandResult {
+  readonly use: string;
+  readonly storeys: number;
+  readonly floorToFloor: Measure;
+  readonly inset: Measure;
+  /** Net floor area per storey (outer outline minus any courtyard/lightwell holes). */
+  readonly floorArea: Measure;
+  /** Number of courtyard/lightwell holes cut out of each floor in this band. */
+  readonly holeCount: number;
+  readonly slabIds: readonly string[];
+}
+
+export interface StackedBuildingResult {
+  readonly name: string;
   readonly slabIds: readonly string[];
   readonly roofId: string | null;
   readonly storeys: number;
-  /** Top of the first floor to the top of the roof slab (without a roof, to the top of the highest floor), as `civil.massing_fit` measures it. */
   readonly height: Measure;
   readonly grossArea: Measure;
-  readonly bands: readonly { readonly use: string; readonly storeys: number; readonly floorToFloor: Measure; readonly inset: Measure; readonly floorArea: Measure; readonly slabIds: readonly string[] }[];
+  readonly bands: readonly StackedBandResult[];
+}
+
+export interface StackedOption {
+  readonly group: string;
+  /** The floor slabs, building by building, bottom to top. */
+  readonly slabIds: readonly string[];
+  /** The roof slab id (or first building's roof slab id in multi-building mode; null when no roofs are drawn). See `roofIds` for all roofs. */
+  readonly roofId: string | null;
+  /** All roof slab ids across the option. */
+  readonly roofIds: readonly string[];
+  /** Storey count (in multi-building mode, the tallest building's storey count, as `civil.massing_fit` measures it). */
+  readonly storeys: number;
+  /** Top of the lowest floor to the top of the highest slab across the option, as `civil.massing_fit` measures it. */
+  readonly height: Measure;
+  /** Net gross floor area across all floor slabs (holes subtracted). */
+  readonly grossArea: Measure;
+  readonly bands: readonly StackedBandResult[];
+  /** Per-building summary (length 1 for single-building calls, N for multi-building calls). */
+  readonly buildings: readonly StackedBuildingResult[];
   readonly target: { readonly area: Measure; readonly difference: Measure; readonly met: boolean } | null;
   /** "unknown" when no envelope was given or a check is open; see `fit`. */
   readonly envelope: "inside" | "outside" | "unknown";
@@ -124,17 +180,21 @@ export interface MassingFitSpec {
   readonly target?: Measure;
 }
 
-const STACK_OPTIONS = knownOptionKeys<StackFloorsSpec>({ outline: true, level: true, bands: true, group: true, groupName: true, visibility: true, thickness: true, roof: true, baseOffset: true, target: true, envelope: true });
-const BAND_OPTIONS = knownOptionKeys<MassingBandSpec>({ storeys: true, use: true, floorToFloor: true, inset: true });
+const STACK_OPTIONS = knownOptionKeys<StackFloorsSpec>({ outline: true, holes: true, level: true, bands: true, building: true, buildings: true, group: true, groupName: true, visibility: true, thickness: true, roof: true, baseOffset: true, target: true, envelope: true });
+const BUILDING_OPTIONS = knownOptionKeys<MassingBuildingSpec>({ name: true, outline: true, holes: true, bands: true, thickness: true, roof: true, baseOffset: true });
+const BAND_OPTIONS = knownOptionKeys<MassingBandSpec>({ storeys: true, use: true, floorToFloor: true, inset: true, holes: true });
 const ENVELOPE_OPTIONS = knownOptionKeys<MassingEnvelopeSpec>({ parcel: true, controls: true, buildableZone: true, display: true });
 const CONTROL_OPTIONS = knownOptionKeys<NonNullable<CivilYieldStudySpec["controls"]>>({ maxHeight: true, maxFar: true, maxCoveragePct: true });
 const FIT_OPTIONS = knownOptionKeys<MassingFitSpec>({ group: true, controls: true, buildableZone: true, display: true, target: true });
 
 const MAX_STOREYS = 200;
-// Keep the kit independent of the optional Civil pack. Its massing_fit
-// read reserves this prefix for slabs that set height but add no floor area.
+const MAX_BUILDINGS = 24;
+const MAX_HOLES = 200;
+// Keep the kit independent of optional packs. Civil's massing_fit reserves
+// this roof prefix, and Development's proForma groups slabs by building key.
 const ROOF_USE_PREFIX = "struct.roof";
 const ROOF_USE = `${ROOF_USE_PREFIX}_ordinary`;
+const BUILDING_KEY = "development.building";
 const FN = "building.stackFloors";
 
 function lengthMm(value: Measure | undefined, what: string, fn: string): number {
@@ -374,61 +434,208 @@ export function compareMassing(ctx: ScriptContext, parcelId: string, spec: Compa
   };
 }
 
-function planPoints(points: readonly PlanPoint[] | undefined): Vec2[] {
-  if (!isReadonlyArray(points)) throw new ScriptRunError(`${FN}: outline is a list of plan points, { x: units.ft(0), y: units.ft(0) }, …`);
+function planPoints(points: readonly PlanPoint[] | undefined, what = "outline"): Vec2[] {
+  if (!isReadonlyArray(points)) throw new ScriptRunError(`${FN}: ${what} is a list of plan points, { x: units.ft(0), y: units.ft(0) }, …`);
   return points.map((p: PlanPoint, i) => {
-    if (!p || typeof p !== "object") throw new ScriptRunError(`${FN}: outline point ${i + 1} is not a point.`);
-    return { x: lengthMm(p.x, `outline point ${i + 1} x`, FN), y: lengthMm(p.y, `outline point ${i + 1} y`, FN) };
+    if (!p || typeof p !== "object") throw new ScriptRunError(`${FN}: ${what} point ${i + 1} is not a point.`);
+    return { x: lengthMm(p.x, `${what} point ${i + 1} x`, FN), y: lengthMm(p.y, `${what} point ${i + 1} y`, FN) };
   });
+}
+
+function planHoles(holes: readonly (readonly PlanPoint[])[] | undefined, what: string): Vec2[][] {
+  if (holes === undefined) return [];
+  if (!isReadonlyArray(holes)) throw new ScriptRunError(`${FN}: ${what} holes must be a list of polygon outlines (each a list of plan points).`);
+  if (holes.length > MAX_HOLES) throw new ScriptRunError(`${FN}: ${what} has ${holes.length} holes, more than the ${MAX_HOLES} one slab takes.`);
+  return holes.map((ring, i) => planPoints(ring, `${what} hole ${i + 1}`));
+}
+
+function checkedBuildingName(value: unknown, what: string): string {
+  if (typeof value !== "string" || value.trim() === "" || value.trim().length > 80) {
+    throw new ScriptRunError(`${FN}: ${what} must be non-empty text, at most 80 characters.`);
+  }
+  return value.trim();
+}
+
+interface CheckedBand {
+  readonly use: string;
+  readonly storeys: number;
+  readonly floorToFloorMm: number;
+  readonly insetMm: number;
+  readonly outline: readonly Vec2[];
+  readonly holes: readonly (readonly Vec2[])[];
+  readonly floorAreaMm2: number;
+}
+
+interface CheckedBuilding {
+  readonly labelName: string;
+  /** Written as `development.building` when set (always in multi-building mode; only when `building` is given in single-building mode). */
+  readonly tagName: string | null;
+  readonly thicknessMm: number;
+  readonly roof: boolean;
+  readonly baseMm: number;
+  readonly highestMm: number;
+  readonly storeys: number;
+  readonly bands: readonly CheckedBand[];
 }
 
 export const massing = {
   /**
-   * A massing option: floors stacked from a plan outline in bands of storeys, as ordinary slabs tagged with their use
-   * (`struct.occupancy`) in a group of their own, with a roof slab on top. Each band has a storey count, a use, a
-   * floor-to-floor height and an optional inset from the outline (a tower on a podium). Reports storeys, height and
-   * gross area against an optional target, and, given `envelope`, the fit in the parcel's zoning envelope
+   * A massing option: floors stacked from a plan outline (with optional courtyard/lightwell `holes`) or multiple
+   * `buildings` in bands of storeys, as ordinary slabs tagged with their use (`struct.occupancy`, and
+   * `development.building` when named) in a group of their own, with a roof slab on top. Each band has a storey count,
+   * a use, a floor-to-floor height, an optional inset from the outline (a tower on a podium), and optional band `holes`
+   * (for example, a solid podium under a courtyard residential block). Reports storeys, height and net gross area
+   * against an optional target, per-building totals, and, given `envelope`, the fit in the parcel's zoning envelope
    * (`civil.massing_fit`: setbacks, height, coverage, FAR). It never trims: an option that breaks the envelope is drawn
    * as asked and each breach says by how much and where. Run each option on its own branch to compare them.
    */
   stackFloors(ctx: ScriptContext, spec: StackFloorsSpec): StackedOption {
-    if (!spec || typeof spec !== "object") throw new ScriptRunError(`${FN}(ctx, spec) takes your script's ctx, then { outline, level, bands, group }.`);
+    if (!spec || typeof spec !== "object") throw new ScriptRunError(`${FN}(ctx, spec) takes your script's ctx, then { outline, level, bands, group } or { buildings, level, group }.`);
     assertKnownOptions(spec, STACK_OPTIONS, FN);
-    const outline = planPoints(spec.outline);
-    const problem = planOutlineProblem(outline);
-    if (problem) throw new ScriptRunError(`${FN}: the outline can't be built on: ${problem}.`);
-    if (!isReadonlyArray(spec.bands) || spec.bands.length === 0) throw new ScriptRunError(`${FN}: give at least one band, { storeys, use, floorToFloor }.`);
     if (typeof spec.group !== "string" || spec.group.trim() === "") throw new ScriptRunError(`${FN}: name the group the option's slabs go in (group: "massing-option-a").`);
+    if (spec.groupName !== undefined && typeof spec.groupName !== "string") throw new ScriptRunError(`${FN}: groupName must be text.`);
+    if (spec.roof !== undefined && typeof spec.roof !== "boolean") throw new ScriptRunError(`${FN}: roof must be true or false.`);
     if (spec.envelope !== undefined) {
       if (!spec.envelope || typeof spec.envelope !== "object") throw new ScriptRunError(`${FN}: envelope is { parcel, controls }.`);
       assertKnownOptions(spec.envelope, ENVELOPE_OPTIONS, `${FN} envelope`);
     }
-    const thicknessMm = spec.thickness === undefined ? 300 : lengthMm(spec.thickness, "thickness", FN);
-    if (thicknessMm <= 0) throw new ScriptRunError(`${FN}: thickness must be more than zero.`);
-    const baseMm = spec.baseOffset === undefined ? 0 : lengthMm(spec.baseOffset, "baseOffset", FN);
+    const defaultThicknessMm = spec.thickness === undefined ? 300 : lengthMm(spec.thickness, "thickness", FN);
+    if (defaultThicknessMm <= 0) throw new ScriptRunError(`${FN}: thickness must be more than zero.`);
+    const defaultBaseMm = spec.baseOffset === undefined ? 0 : lengthMm(spec.baseOffset, "baseOffset", FN);
+    const defaultRoof = spec.roof ?? true;
     const targetMm2 = spec.target === undefined ? undefined : areaMm2(spec.target, "target", FN);
+    const unitSystem = onWorkingIfAny(ctx, unitSystemOf);
+    const groupDisplayName = (spec.groupName?.trim() || spec.group.trim()).slice(0, 80);
 
-    // Every band checked before anything is written, so a bad band leaves the model as it was.
-    let total = 0;
-    const bands = spec.bands.map((band, i) => {
-      const what = `band ${i + 1}`;
-      if (!band || typeof band !== "object") throw new ScriptRunError(`${FN}: ${what} is not { storeys, use, floorToFloor }.`);
-      assertKnownOptions(band, BAND_OPTIONS, `${FN} ${what}`);
-      if (!Number.isInteger(band.storeys) || band.storeys < 1) throw new ScriptRunError(`${FN}: ${what} storeys must be a whole number, 1 or more.`);
-      total += band.storeys;
-      if (typeof band.use !== "string" || band.use.trim() === "" || band.use.length > 120) throw new ScriptRunError(`${FN}: ${what} needs its use as text ("residential"), at most 120 characters.`);
-      const use = band.use.trim();
-      if (use.startsWith(ROOF_USE_PREFIX)) throw new ScriptRunError(`${FN}: ${what} needs a floor use. Uses starting with "${ROOF_USE_PREFIX}" are reserved for roofs, which add no floor area. The roof slab is added automatically unless roof is false.`);
-      const floorToFloorMm = lengthMm(band.floorToFloor, `${what} floorToFloor`, FN);
-      if (floorToFloorMm <= thicknessMm) throw new ScriptRunError(`${FN}: ${what} floorToFloor must be more than the slab thickness.`);
-      const insetMm = band.inset === undefined ? 0 : lengthMm(band.inset, `${what} inset`, FN);
-      if (insetMm < 0) throw new ScriptRunError(`${FN}: ${what} inset can't be negative.`);
-      const inset = insetPlanOutline(outline, insetMm, onWorkingIfAny(ctx, unitSystemOf));
-      if (!inset.ok) throw new ScriptRunError(`${FN}: ${what}: ${inset.message}`);
-      const floorAreaMm2 = Math.abs(polygonAreaAndCentroid(inset.points).areaMm2);
-      return { use, storeys: band.storeys, floorToFloorMm, insetMm, outline: inset.points, floorAreaMm2 };
+    const hasMulti = spec.buildings !== undefined;
+    const hasSingle = spec.outline !== undefined || spec.bands !== undefined || spec.holes !== undefined || spec.building !== undefined;
+    if (hasMulti && hasSingle) {
+      throw new ScriptRunError(`${FN}: give either outline and bands (for one building) or buildings (for a multi-building option), not both.`);
+    }
+
+    const rawBuildings: {
+      readonly prefix: string;
+      readonly labelName: string;
+      readonly tagName: string | null;
+      readonly outline: readonly PlanPoint[] | undefined;
+      readonly holes: readonly (readonly PlanPoint[])[] | undefined;
+      readonly bands: readonly MassingBandSpec[] | undefined;
+      readonly thicknessMm: number;
+      readonly roof: boolean;
+      readonly baseMm: number;
+    }[] = [];
+
+    if (hasMulti) {
+      if (!isReadonlyArray(spec.buildings) || spec.buildings.length === 0) {
+        throw new ScriptRunError(`${FN}: buildings must be a list of at least one building, { name, outline, bands }.`);
+      }
+      if (spec.buildings.length > MAX_BUILDINGS) {
+        throw new ScriptRunError(`${FN}: ${spec.buildings.length} buildings is more than the ${MAX_BUILDINGS} one massing option takes.`);
+      }
+      const seenNames = new Set<string>();
+      for (const [i, b] of spec.buildings.entries()) {
+        const prefix = `building ${i + 1}`;
+        if (!b || typeof b !== "object") throw new ScriptRunError(`${FN}: ${prefix} is not { name, outline, bands }.`);
+        assertKnownOptions(b, BUILDING_OPTIONS, `${FN} ${prefix}`);
+        const bName = checkedBuildingName(b.name, `${prefix} name`);
+        if (seenNames.has(bName)) throw new ScriptRunError(`${FN}: building name "${bName}" is used more than once. Give each building a distinct name.`);
+        seenNames.add(bName);
+        if (b.roof !== undefined && typeof b.roof !== "boolean") throw new ScriptRunError(`${FN}: ${prefix} roof must be true or false.`);
+        const bThicknessMm = b.thickness === undefined ? defaultThicknessMm : lengthMm(b.thickness, `${prefix} thickness`, FN);
+        if (bThicknessMm <= 0) throw new ScriptRunError(`${FN}: ${prefix} thickness must be more than zero.`);
+        const bBaseMm = b.baseOffset === undefined ? defaultBaseMm : lengthMm(b.baseOffset, `${prefix} baseOffset`, FN);
+        rawBuildings.push({
+          prefix: `${prefix} ("${bName}") `,
+          labelName: bName,
+          tagName: bName,
+          outline: b.outline,
+          holes: b.holes,
+          bands: b.bands,
+          thicknessMm: bThicknessMm,
+          roof: b.roof ?? defaultRoof,
+          baseMm: bBaseMm,
+        });
+      }
+    } else {
+      const singleTag = spec.building === undefined ? null : checkedBuildingName(spec.building, "building");
+      rawBuildings.push({
+        prefix: "",
+        labelName: singleTag ?? groupDisplayName,
+        tagName: singleTag,
+        outline: spec.outline,
+        holes: spec.holes,
+        bands: spec.bands,
+        thicknessMm: defaultThicknessMm,
+        roof: defaultRoof,
+        baseMm: defaultBaseMm,
+      });
+    }
+
+    // Every building and band checked before anything is written, so a bad spec leaves the model as it was.
+    let totalFloorSlabs = 0;
+    const checkedBuildings: CheckedBuilding[] = rawBuildings.map((rb) => {
+      const outline = planPoints(rb.outline, `${rb.prefix}outline`);
+      const problem = planOutlineProblem(outline);
+      if (problem) throw new ScriptRunError(`${FN}: ${rb.prefix}the outline can't be built on: ${problem}.`);
+      const baseHoles = planHoles(rb.holes, `${rb.prefix}outline`);
+      if (baseHoles.length > 0) {
+        const holeProblem = areaRingsProblem(outline, baseHoles);
+        if (holeProblem) throw new ScriptRunError(`${FN}: ${rb.prefix}outline holes can't be built on: ${holeProblem}.`);
+      }
+      if (!isReadonlyArray(rb.bands) || rb.bands.length === 0) {
+        throw new ScriptRunError(`${FN}: ${rb.prefix}give at least one band, { storeys, use, floorToFloor }.`);
+      }
+      let buildingStoreys = 0;
+      const checkedBands: CheckedBand[] = rb.bands.map((band, i) => {
+        const what = `${rb.prefix}band ${i + 1}`;
+        if (!band || typeof band !== "object") throw new ScriptRunError(`${FN}: ${what} is not { storeys, use, floorToFloor }.`);
+        assertKnownOptions(band, BAND_OPTIONS, `${FN} ${what}`);
+        if (!Number.isInteger(band.storeys) || band.storeys < 1) throw new ScriptRunError(`${FN}: ${what} storeys must be a whole number, 1 or more.`);
+        buildingStoreys += band.storeys;
+        totalFloorSlabs += band.storeys;
+        if (typeof band.use !== "string" || band.use.trim() === "" || band.use.length > 120) throw new ScriptRunError(`${FN}: ${what} needs its use as text ("residential"), at most 120 characters.`);
+        const use = band.use.trim();
+        if (use.startsWith(ROOF_USE_PREFIX)) throw new ScriptRunError(`${FN}: ${what} needs a floor use. Uses starting with "${ROOF_USE_PREFIX}" are reserved for roofs, which add no floor area. The roof slab is added automatically unless roof is false.`);
+        const floorToFloorMm = lengthMm(band.floorToFloor, `${what} floorToFloor`, FN);
+        if (floorToFloorMm <= rb.thicknessMm) throw new ScriptRunError(`${FN}: ${what} floorToFloor must be more than the slab thickness.`);
+        const insetMm = band.inset === undefined ? 0 : lengthMm(band.inset, `${what} inset`, FN);
+        if (insetMm < 0) throw new ScriptRunError(`${FN}: ${what} inset can't be negative.`);
+        const inset = insetPlanOutline(outline, insetMm, unitSystem);
+        if (!inset.ok) throw new ScriptRunError(`${FN}: ${what}: ${inset.message}`);
+        const bandHoles = band.holes !== undefined ? planHoles(band.holes, what) : baseHoles;
+        if (bandHoles.length > 0) {
+          const holeProblem = areaRingsProblem(inset.points, bandHoles);
+          if (holeProblem) {
+            const hint = band.holes === undefined && insetMm > 0
+              ? " Use a smaller inset or pass explicit holes for this band."
+              : "";
+            throw new ScriptRunError(`${FN}: ${what}: ${holeProblem}.${hint}`);
+          }
+        }
+        const floorAreaMm2 = polygonAreaAndCentroid(inset.points, bandHoles).areaMm2;
+        if (!Number.isFinite(floorAreaMm2) || floorAreaMm2 <= 0) {
+          throw new ScriptRunError(`${FN}: ${what}: the outline minus its holes leaves no floor area.`);
+        }
+        return { use, storeys: band.storeys, floorToFloorMm, insetMm, outline: inset.points, holes: bandHoles, floorAreaMm2 };
+      });
+      const highestMm = rb.baseMm + checkedBands.reduce((height, band) => height + band.storeys * band.floorToFloorMm, 0)
+        - (rb.roof === false ? checkedBands[checkedBands.length - 1]?.floorToFloorMm ?? 0 : 0);
+      if (Math.max(Math.abs(rb.baseMm), Math.abs(highestMm)) > PLACEMENT_MAX_OFFSET_MM) {
+        throw new ScriptRunError(`${FN}: ${rb.prefix}keep every floor within ${lengthText(PLACEMENT_MAX_OFFSET_MM, unitSystem)} of its level.`);
+      }
+      return {
+        labelName: rb.labelName,
+        tagName: rb.tagName,
+        thicknessMm: rb.thicknessMm,
+        roof: rb.roof,
+        baseMm: rb.baseMm,
+        highestMm,
+        storeys: buildingStoreys,
+        bands: checkedBands,
+      };
     });
-    if (total > MAX_STOREYS) throw new ScriptRunError(`${FN}: ${total} storeys is more than the ${MAX_STOREYS} one stack takes.`);
+
+    if (totalFloorSlabs > MAX_STOREYS) throw new ScriptRunError(`${FN}: ${totalFloorSlabs} floor slabs is more than the ${MAX_STOREYS} one stack takes.`);
     const level = levelOf(ctx, spec.level, `${FN}: the level`);
 
     // Never add to or replace an option already drawn.
@@ -440,58 +647,104 @@ export const massing = {
       const count = onCompleteWorking(ctx, FN, (model) => [...explicitGroupMemberIds(model.elements, spec.group)].length);
       if (count > 0) throw new ScriptRunError(`${FN}: group "${spec.group}" already holds ${count} element${count === 1 ? "" : "s"}. An option goes in a group of its own: pick a new group id, or delete what is there first.`);
     }
-    const highest = baseMm + bands.reduce((height, band) => height + band.storeys * band.floorToFloorMm, 0)
-      - (spec.roof === false ? bands[bands.length - 1]?.floorToFloorMm ?? 0 : 0);
-    if (Math.max(Math.abs(baseMm), Math.abs(highest)) > PLACEMENT_MAX_OFFSET_MM) {
-      throw new ScriptRunError(`${FN}: keep every floor within ${lengthText(PLACEMENT_MAX_OFFSET_MM, onWorkingIfAny(ctx, unitSystemOf))} of its level.`);
-    }
-    if (spec.groupName !== undefined && typeof spec.groupName !== "string") throw new ScriptRunError(`${FN}: groupName must be text.`);
-    const name = (spec.groupName?.trim() || spec.group.trim()).slice(0, 80);
+
     return withWorkingEdits(ctx, FN, () => {
       if (!existing) {
-        ctx.edit({ type: "create_group", groupId: spec.group, name, ...(spec.visibility !== undefined ? { defaultVisibility: spec.visibility } : {}) });
+        ctx.edit({ type: "create_group", groupId: spec.group, name: groupDisplayName, ...(spec.visibility !== undefined ? { defaultVisibility: spec.visibility } : {}) });
       }
 
-      // Preserve the storey number and retain the full use in the slab's values.
-      const slabLabel = (storey: number, use: string) => {
-        const prefix = `${name}: storey ${storey} (`;
+      const fitLabel = (prefix: string, detail: string) => {
         const space = ELEMENT_LABEL_MAX_LENGTH - prefix.length - 1;
-        return prefix + (use.length > space ? use.slice(0, space - 1) + "…" : use) + ")";
+        return space > 1 ? prefix + (detail.length > space ? detail.slice(0, space - 1) + "…" : detail) + ")" : prefix.slice(0, ELEMENT_LABEL_MAX_LENGTH);
       };
-      const slab = (outlinePts: readonly Vec2[], offsetMm: number, use: string, label: string): string => {
+      const slabLabel = (tagName: string | null, storey: number, use: string) => {
+        const head = tagName ? `${groupDisplayName} / ${tagName}` : groupDisplayName;
+        return fitLabel(`${head}: storey ${storey} (`, use);
+      };
+      const roofLabel = (tagName: string | null) => {
+        const text = tagName ? `${groupDisplayName} / ${tagName}: roof` : `${groupDisplayName}: roof`;
+        return text.length > ELEMENT_LABEL_MAX_LENGTH ? text.slice(0, ELEMENT_LABEL_MAX_LENGTH - 1) + "…" : text;
+      };
+      const slab = (
+        outlinePts: readonly Vec2[],
+        holePts: readonly (readonly Vec2[])[],
+        offsetMm: number,
+        use: string,
+        label: string,
+        thicknessMm: number,
+        tagName: string | null,
+      ): string => {
+        const holes = holePts.length > 0 ? { holes: holePts.map((h) => h.map((p) => ({ x: p.x, y: p.y }))) } : {};
+        const values: Record<string, string> = tagName ? { "struct.occupancy": use, [BUILDING_KEY]: tagName } : { "struct.occupancy": use };
         const command: CreateElement = {
           type: "create_element", elementId: ctx.id("slab"), levelId: level, kind: "slab",
-          placement: { kind: "area", outline: outlinePts.map((p) => ({ x: p.x, y: p.y })) },
-          ...(Math.abs(offsetMm) <= CREATE_MAX_BASE_OFFSET_MM ? { baseOffsetMm: offsetMm } : {}), size: { thicknessMm }, values: { "struct.occupancy": use }, label,
+          placement: { kind: "area", outline: outlinePts.map((p) => ({ x: p.x, y: p.y })), ...holes },
+          ...(Math.abs(offsetMm) <= CREATE_MAX_BASE_OFFSET_MM ? { baseOffsetMm: offsetMm } : {}), size: { thicknessMm }, values, label,
         };
         ctx.edit(command);
         // Beyond the short create offset, place the slab with the same
         // command used to raise an existing floor, within this same undo step.
         if (Math.abs(offsetMm) > CREATE_MAX_BASE_OFFSET_MM) {
           ctx.edit({ type: "set_element_placement", elementId: command.elementId,
-            placement: { kind: "area", levelId: level, outline: outlinePts.map(({ x, y }) => ({ x, y })), offsetMm, vertical: "top" } });
+            placement: { kind: "area", levelId: level, outline: outlinePts.map(({ x, y }) => ({ x, y })), ...holes, offsetMm, vertical: "top" } });
         }
         return command.elementId;
       };
-      const slabIds: string[] = [];
-      const bandRows: StackedOption["bands"][number][] = [];
-      let atMm = baseMm;
-      let storey = 0;
-      let grossMm2 = 0;
-      for (const band of bands) {
-        const ids: string[] = [];
-        for (let s = 0; s < band.storeys; s++) {
-          storey++;
-          ids.push(slab(band.outline, atMm, band.use, slabLabel(storey, band.use)));
-          atMm += band.floorToFloorMm;
-          grossMm2 += band.floorAreaMm2;
+
+      const allSlabIds: string[] = [];
+      const allRoofIds: string[] = [];
+      const allBandRows: StackedBandResult[] = [];
+      const buildingResults: StackedBuildingResult[] = [];
+      let totalGrossMm2 = 0;
+      let minBaseMm = Infinity;
+      let maxTopMm = -Infinity;
+
+      for (const b of checkedBuildings) {
+        const bSlabIds: string[] = [];
+        const bBandRows: StackedBandResult[] = [];
+        let atMm = b.baseMm;
+        let storey = 0;
+        let bGrossMm2 = 0;
+        for (const band of b.bands) {
+          const ids: string[] = [];
+          for (let s = 0; s < band.storeys; s++) {
+            storey++;
+            ids.push(slab(band.outline, band.holes, atMm, band.use, slabLabel(b.tagName, storey, band.use), b.thicknessMm, b.tagName));
+            atMm += band.floorToFloorMm;
+            bGrossMm2 += band.floorAreaMm2;
+          }
+          bSlabIds.push(...ids);
+          bBandRows.push({
+            use: band.use,
+            storeys: band.storeys,
+            floorToFloor: len(band.floorToFloorMm),
+            inset: len(band.insetMm),
+            floorArea: area(band.floorAreaMm2),
+            holeCount: band.holes.length,
+            slabIds: ids,
+          });
         }
-        slabIds.push(...ids);
-        bandRows.push({ use: band.use, storeys: band.storeys, floorToFloor: len(band.floorToFloorMm), inset: len(band.insetMm), floorArea: area(band.floorAreaMm2), slabIds: ids });
+        const top = b.bands[b.bands.length - 1];
+        const bRoofId = !b.roof || !top ? null : slab(top.outline, top.holes, atMm, ROOF_USE, roofLabel(b.tagName), b.thicknessMm, b.tagName);
+        const bTopMm = bRoofId || !top ? atMm : atMm - top.floorToFloorMm;
+        minBaseMm = Math.min(minBaseMm, b.baseMm);
+        maxTopMm = Math.max(maxTopMm, bTopMm);
+        totalGrossMm2 += bGrossMm2;
+        allSlabIds.push(...bSlabIds);
+        if (bRoofId) allRoofIds.push(bRoofId);
+        allBandRows.push(...bBandRows);
+        buildingResults.push({
+          name: b.labelName,
+          slabIds: bSlabIds,
+          roofId: bRoofId,
+          storeys: b.storeys,
+          height: len(bTopMm - b.baseMm),
+          grossArea: area(bGrossMm2),
+          bands: bBandRows,
+        });
       }
-      const top = bands[bands.length - 1];
-      const roofId = spec.roof === false || !top ? null : slab(top.outline, atMm, ROOF_USE, `${name}: roof`);
-      ctx.edit({ type: "assign_elements_to_group", groupId: spec.group, ids: roofId ? [...slabIds, roofId] : slabIds });
+
+      ctx.edit({ type: "assign_elements_to_group", groupId: spec.group, ids: [...allSlabIds, ...allRoofIds] });
 
       const fit = spec.envelope === undefined ? null : readMassingFit(ctx, spec.envelope.parcel, {
         group: spec.group,
@@ -500,10 +753,18 @@ export const massing = {
         ...(spec.envelope.display !== undefined ? { display: spec.envelope.display } : {}),
         ...(spec.target !== undefined ? { target: spec.target } : {}),
       }, FN);
+      const maxStoreys = Math.max(...buildingResults.map((b) => b.storeys));
       return {
-        group: spec.group, slabIds, roofId, storeys: total,
-        height: len((roofId || !top ? atMm : atMm - top.floorToFloorMm) - baseMm), grossArea: area(grossMm2), bands: bandRows,
-        target: targetMm2 === undefined ? null : { area: area(targetMm2), difference: area(grossMm2 - targetMm2), met: grossMm2 >= targetMm2 },
+        group: spec.group,
+        slabIds: allSlabIds,
+        roofId: allRoofIds[0] ?? null,
+        roofIds: allRoofIds,
+        storeys: maxStoreys,
+        height: len(maxTopMm - minBaseMm),
+        grossArea: area(totalGrossMm2),
+        bands: allBandRows,
+        buildings: buildingResults,
+        target: targetMm2 === undefined ? null : { area: area(targetMm2), difference: area(totalGrossMm2 - targetMm2), met: totalGrossMm2 >= targetMm2 },
         envelope: fit?.envelope ?? "unknown",
         breaches: fit?.breaches ?? [],
         fit,

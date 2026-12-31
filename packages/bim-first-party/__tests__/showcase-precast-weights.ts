@@ -93,8 +93,12 @@ export const G962_WEIGHT_WARNINGS: readonly string[] = ["B-1's section \"Beam\" 
 /** G-465's plain 8 x 18 in. beam B-1 over a round duct (showcase-round-clearance.ts), no catalogue section. */
 export const G464_WEIGHT_WARNINGS: readonly string[] = ["B-1's section \"Beam\" isn't in the catalogue, so its own weight isn't counted"];
 
+/** S-605 models no wall or beam under these deck edges. */
+const S605_EDGE_WARNINGS = [["D-1", "10'-0\"", "B1"], ["D-1", "10'-0\"", "B2"], ["D-2", "4'-0 1/16\"", "B3"], ["D-2", "4'-0\"", "B3"]].map(([deck, past, beam]) =>
+  `${deck} runs ${past} past ${beam} with no beam under that edge, so ${beam} is given all of that part's load. If a wall or another support holds the edge, ${beam}'s real load is less.`);
+
 export const SHOWCASE_LOAD_PATH_WARNINGS: readonly string[] = [
-  ...S602_WEIGHT_WARNINGS, ...S601_WEIGHT_WARNINGS, ...S506_WEIGHT_WARNINGS, ...S510_WEIGHT_WARNINGS, ...S508_WEIGHT_WARNINGS, ...S535_WEIGHT_WARNINGS,
+  ...S605_EDGE_WARNINGS, ...S602_WEIGHT_WARNINGS, ...S601_WEIGHT_WARNINGS, ...S506_WEIGHT_WARNINGS, ...S510_WEIGHT_WARNINGS, ...S508_WEIGHT_WARNINGS, ...S535_WEIGHT_WARNINGS,
   ...S520_WEIGHT_WARNINGS, ...S522_WEIGHT_WARNINGS, ...S522_SUPPORT_WARNINGS, ...S529_WEIGHT_WARNINGS, ...S532_WEIGHT_WARNINGS,
   ...A203_WEIGHT_WARNINGS, ...A204_WEIGHT_WARNINGS, ...A1120_WEIGHT_WARNINGS, ...S605_LIVE_WARNINGS, ...S629_WEIGHT_WARNINGS, ...G962_WEIGHT_WARNINGS,
   ...G464_WEIGHT_WARNINGS,

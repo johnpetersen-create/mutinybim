@@ -13,14 +13,17 @@
  * `schedule.stageAt` resolves that version through the same Versions panel read,
  * on this branch only: a version saved on Main or another branch is refused.
  * The note ties the sheet to the save only when the branch is still at the
- * saved revision, so what the sheet draws is what was saved. Otherwise, on
- * Main, or on a host without saved versions, the sheet is still drawn and
- * the note says, in words, why it is not tied. Nothing is issued, approved,
- * merged or published. Branches edited by someone else between two saves
- * are not checked yet.
+ * saved revision, so what the sheet draws is what was saved. `branches.savedVersionGuard`
+ * checks the branch commit history between the previous saved version (or branch fork base)
+ * and this saved version: if another actor made intervening edits or saved one of the two
+ * versions (or if commit history is incomplete), the script refuses to draw or record the
+ * review sheet (0 edits) and reports why. Otherwise, on Main, on a stale head, or on a host
+ * without saved versions, the sheet is still drawn as a draft and the note says why it is
+ * not tied. Nothing is issued, approved, merged or published.
  *
- * `compare-to-base` lists what each option changed against its base. Showcase
- * G-979 shows this sheet for the model as it stands.
+ * `compare-to-base` lists what each option changed against its base;
+ * `compare-to-base-metrics` evaluates energy, quantities, cost and embodied carbon
+ * across saved option branches. Showcase G-979 shows this sheet for the model as it stands.
  *
  * Run it: npm run example -- option-review-sheet --showcase
  */
@@ -36,6 +39,7 @@ export default defineScript({
   reads: {
     all: true,
     stageAt: { ids: ["sp-101", "sp-102", "sp-103", "sp-104"], at: ["West layout for review"] },
+    savedVersionGuard: { version: "West layout for review" },
   },
   notes: { publicNote: "Drew live views on a draft review sheet and recorded the source revision at creation." },
   parameters: {
@@ -47,6 +51,23 @@ export default defineScript({
     if (!review || version === undefined) throw new Error("Set the saved version and room ids in reads.stageAt.");
     const branch = branches.current(ctx);
     const revision = branch?.revision ?? ctx.model.revision;
+    const guard = branches.savedVersionGuard(ctx);
+    if (
+      guard.status === "refused" &&
+      (guard.reason === "intervening_edits" || guard.reason === "boundary_actor_mismatch" || guard.reason === "history_incomplete")
+    ) {
+      ctx.report("Option sheet refused", {
+        sheet: number,
+        branch: branch ? branch.name : "Main",
+        revision,
+        reason: guard.reason,
+        message: guard.message,
+        ...(guard.interveningRevisions ? { interveningRevisions: guard.interveningRevisions } : {}),
+        ...(guard.interveningActorCount !== undefined ? { interveningActorCount: guard.interveningActorCount } : {}),
+      });
+      ctx.label(`Refused draft review sheet ${number}: ${guard.reason}`);
+      return;
+    }
     let tie: { readonly tied: true; readonly name: string; readonly versionId: string } | { readonly tied: false; readonly why: string };
     if (!branch) {
       tie = { tied: false, why: "This run reads Main, not an option branch." };

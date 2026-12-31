@@ -170,9 +170,11 @@ export function zoningEnvelopeSheetSpec(env: ZoningEnvelopeResult, check?: Zonin
     }] : []),
   ];
 
+  const hasRecordedControlBasis = env.basisSummary.inputs.some((i) => i.basis !== null);
   const resultRows: string[][] = [
     ["Result", zoningEnvelopeStateWords(env)],
     ...(check ? [["Massing check", check.overall === "pass" ? "PASS" : check.overall === "fail" ? "FAIL" : check.overall === "blocked" ? "BLOCKED" : "NOT CHECKED"]] : []),
+    ...(hasRecordedControlBasis ? [["Control basis", env.basisSummary.summary]] : []),
     ...(env.drawn ? [["Drawn setback zone", env.drawn.message]] : []),
     ...env.reasons.map((r) => ["Why", r]),
   ];

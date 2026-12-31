@@ -26,7 +26,7 @@ import { BRANCHES_COORDINATION_FEATURE, BRANCHES_DISCARD_CHANGES_FEATURE, BRANCH
 import { HISTORY_COVERAGE_READ_FEATURE } from "./branches/coverage";
 import { MERGE_FEATURE } from "./merge/messages";
 import { QUANTITY_DELTA_FEATURE } from "./delta/messages";
-import { REFERENCE_AREA_DEDUCTIONS_FEATURE, REFERENCE_MEASUREMENTS_FEATURE, REFERENCE_REGIONS_FEATURE, REFERENCE_STRETCHED_SCALE_FEATURE, UNDERLAYS_CAD_3D_FEATURE, UNDERLAYS_VECTOR_RECORDS_FEATURE } from "@permitzip/bim-kernel";
+import { REFERENCE_AREA_DEDUCTIONS_FEATURE, REFERENCE_MEASUREMENTS_FEATURE, REFERENCE_REGIONS_FEATURE, REFERENCE_STRETCHED_SCALE_FEATURE, UNDERLAYS_CAD_3D_FEATURE, UNDERLAYS_REVISION_METADATA_FEATURE, UNDERLAYS_VECTOR_RECORDS_FEATURE } from "@permitzip/bim-kernel";
 import { VIEW_FLYTHROUGH_FEATURE, VIEW_LINKED_HIDDEN_ELEMENTS_FEATURE, VIEW_WALK_COURSE_FEATURE, VIEW_WALK_PHOTO_FEATURE, VIEW_WALK_GAME_FEATURE, VIEW_WALKER_FEATURE, VIEW_WALK_BEHIND_FEATURE, VIEW_WALK_WEAR_FEATURE } from "@permitzip/bim-kernel";
 import { SHEET_PDF_FEATURE, SHEET_INLINE_IMAGES_FEATURE, TITLE_BLOCK_BINDINGS_FEATURE, TITLE_BLOCK_BORDERS_FEATURE } from "@permitzip/bim-kernel";
 import { DIMENSION_FIXED_UNITS_FEATURE, DIMENSION_TEXT_FEATURE, PLACEMENT_ANCHORS_FEATURE, VIEW_LINK_CORNER_RADIUS_FEATURE, VIEW_LINK_LOAD_LINES_FEATURE, LEADER_ROUTING_FEATURE, NOTE_ABOUT_ELEMENTS_FEATURE, NOTE_ALIGN_GROUP_FEATURE, VIEW_LINK_SWEEP_FEATURE, NOTE_LEADER_REFS_FEATURE } from "@permitzip/bim-kernel";
@@ -517,6 +517,8 @@ export const PROTOCOL_FEATURES = {
   underlaysCad3d: UNDERLAYS_CAD_3D_FEATURE,
   /** Content-addressed `underlay_vectors` records referenced by `DrawingUnderlay.vectorsDigest`, so setting changes never rewrite drawing lines. */
   underlaysVectorRecords: UNDERLAYS_VECTOR_RECORDS_FEATURE,
+  /** Structured drawing revision metadata (`drawingKey`, `revision`, `revisionDate`, `supersedes`) on `DrawingUnderlay.source`. */
+  underlaysRevisionMetadata: UNDERLAYS_REVISION_METADATA_FEATURE,
   /** `asin`, `acos`, `atan` and `atan2` in part formulas. A peer from before them can't evaluate such a formula, so writers refuse to store one while it is connected, and a model server doesn't send one to it. Advertised by both peers. */
   partsFormulaInverseTrig: PARTS_FORMULA_INVERSE_TRIG_FEATURE,
   /** Composable ordered sub-component sections, inline performance curves, and schedule keys on `PartTypeDefinition`. */
@@ -794,6 +796,7 @@ export const CLIENT_FEATURES: readonly string[] = [
   PROTOCOL_FEATURES.partsLinkedCopy,
   PROTOCOL_FEATURES.partsSavedOperations,
   PROTOCOL_FEATURES.surfaceCoverageTargets,
+  PROTOCOL_FEATURES.underlaysRevisionMetadata,
 ];
 
 /** Features a model server of this release stores and forwards. */
@@ -1005,6 +1008,7 @@ export const SERVER_FEATURES: readonly string[] = [
   PROTOCOL_FEATURES.partsLinkedCopy,
   PROTOCOL_FEATURES.partsSavedOperations,
   PROTOCOL_FEATURES.surfaceCoverageTargets,
+  PROTOCOL_FEATURES.underlaysRevisionMetadata,
 ];
 
 /** A feature an earlier release's model server advertised and this release no longer does. */

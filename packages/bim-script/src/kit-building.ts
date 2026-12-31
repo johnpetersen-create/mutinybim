@@ -57,12 +57,15 @@ export type {
 } from "./kit-member-joint";
 import { alignWall as alignWallImpl, type AlignWallSpec, stemWall as stemWallImpl, stemWallRun as stemWallRunImpl, setWallSupport as setWallSupportImpl, wallSupport as wallSupportImpl, type SetWallSupportSpec, type StemWallRunSpec, type StemWallSpec } from "./kit-stem-walls";
 import {
+  compareScanToModel as compareScanToModelImpl,
   fitHorizontalPlanes as fitHorizontalPlanesImpl,
   fitWallOpenings as fitWallOpeningsImpl,
   fitWalls as fitWallsImpl,
   scanDeviation as scanDeviationImpl,
   scanLinks as scanLinksImpl,
   scanSlice as scanSliceImpl,
+  type CompareScanToModelReport,
+  type CompareScanToModelSpec,
   type FitHorizontalPlanesSpec,
   type FitWallOpeningsSpec,
   type FitWallsSpec,
@@ -352,6 +355,7 @@ export type { PassageBottleneckEvidence, PassageBottleneckSpec, PassageSection, 
 type CreateElements = Extract<Command, { type: "create_elements" }>;
 type CreateHosted = Extract<Command, { type: "create_hosted" }>;
 type CreateSpace = Extract<Command, { type: "create_space" }>;
+type EditRoom = Extract<Command, { type: "edit_room" }>;
 type EditSpace = Extract<Command, { type: "edit_space" }>;
 type RedrawSpacesInRegion = Extract<Command, { type: "redraw_spaces_in_region" }>;
 type CreateElement = Extract<Command, { type: "create_element" }>;
@@ -1745,6 +1749,13 @@ export type SpaceRegionLayoutReport =
     readonly editBasis?: SpaceRegionEditBasis;
     readonly carried?: { readonly adoptedSpaceIds: readonly string[]; readonly fromRevision: number; readonly toRevision: number } };
 
+export interface RoomEditSpec {
+  /** New room number (trimmed; empty string clears the number). Omit to keep the current number. */
+  readonly number?: string;
+  /** New room name (trimmed, non-empty). Omit to keep the current name. */
+  readonly name?: string;
+}
+
 export interface SpaceEditSpec {
   /** With a complete read, recover the boundary of an unsplit room using its saved seed. */
   readonly retrace?: true;
@@ -1974,6 +1985,7 @@ const TRIM_PROFILE_OPTIONS = knownOptionKeys<{ readonly projection?: Measure; re
 const LEVEL_OPTIONS = knownOptionKeys<LevelSpec>({ name: true, elevation: true, buildingStory: true, id: true });
 const SPACE_IN_WALLS_OPTIONS = knownOptionKeys<SpaceInWallsSpec>({ level: true, inside: true, number: true, name: true, use: true, occupants: true, occupantsBasis: true, id: true });
 const CHAIN_OPTIONS = knownOptionKeys<ChainSpec>({ level: true, points: true, closed: true, typeId: true, thickness: true, height: true, top: true, base: true, topLevel: true, topOffset: true, material: true, classId: true, values: true, label: true, id: true });
+const ROOM_EDIT_OPTIONS = knownOptionKeys<RoomEditSpec>({ number: true, name: true });
 const SPACE_EDIT_OPTIONS = knownOptionKeys<SpaceEditSpec>({ retrace: true, number: true, name: true, level: true, outline: true, use: true, occupants: true, occupantsBasis: true, ceilingHeight: true, slabToSlab: true, note: true });
 const WALL_OPTIONS = knownOptionKeys<WallSpec>({ level: true, from: true, to: true, typeId: true, thickness: true, height: true, top: true, base: true, topLevel: true, topOffset: true, material: true, classId: true, values: true, label: true, id: true });
 const STRUCTURAL_WALL_OPTIONS = knownOptionKeys<StructuralWallSpec>({ level: true, from: true, to: true, typeId: true, thickness: true, height: true, top: true, base: true, topLevel: true, topOffset: true, material: true, values: true, label: true, id: true, kind: true, mark: true, fc: true, reinforcementNotes: true });
@@ -2383,7 +2395,7 @@ function reviewScopeIssue(ctx: ScriptContext): string | null {
   return slice?.complete === true ? null : "Include all model kinds (set reads: { all: true }) so the review sees phase order and the current group, category and element locks.";
 }
 
-export type { ValueBasisResult, ValueBasisWrite, ValueRef } from "./kit-value-basis";
+export type { ValueBasisInput, ValueBasisResult, ValueBasisWrite, ValueRef } from "./kit-value-basis";
 const PHASE_OPTIONS = knownOptionKeys<PhaseSpec>({ name: true, after: true, id: true });
 const SET_PHASES_OPTIONS = knownOptionKeys<Parameters<typeof building.setPhases>[2]>({ created: true, demolished: true });
 const MOVE_WALL_OPTIONS = knownOptionKeys<NonNullable<Parameters<typeof building.moveWall>[3]>>({ disjoin: true });
@@ -2665,6 +2677,17 @@ export const building = {
       }],
     });
     return roomId;
+  },
+  /** Changes an existing room's number, name, or both in place, keeping its id, outline, tags, and history. Call multiple times in one script to renumber or swap rooms in one atomic step and one undo. */
+  editRoom(ctx: ScriptContext, roomId: string, changes: RoomEditSpec): void {
+    assertKnownOptions(changes, ROOM_EDIT_OPTIONS, "editRoom");
+    const command: EditRoom = {
+      type: "edit_room",
+      roomId,
+      ...(changes.number !== undefined ? { number: changes.number } : {}),
+      ...(changes.name !== undefined ? { name: changes.name } : {}),
+    };
+    ctx.edit(command);
   },
   /**
    * Read only. Finds unclaimed/overlapping plan area on one slab of any straight-edged outline (notched, with openings, diagonal or sloped), considering only the supplied rooms.
@@ -3074,6 +3097,14 @@ export const building = {
   /** Mean, 95th percentile and largest distance of each wall's faces from the linked scan, against a tolerance. */
   scanDeviation(ctx: ScriptContext, spec: ScanDeviationSpec): ScanDeviationReport {
     return scanDeviationImpl(ctx, spec);
+  },
+  /**
+   * Compare a linked as-built point cloud against modeled walls, slabs, and ceilings: classifies each element as
+   * `"matches"`, `"out_of_tolerance"`, or `"unverified"` (never falsely `"missing"`), surfaces strong unmodeled scan
+   * planes, and attaches #2261 recorded reasons (or `"no recorded reason"`) onto out-of-tolerance elements. Read-only.
+   */
+  compareScanToModel(ctx: ScriptContext, spec: CompareScanToModelSpec): CompareScanToModelReport {
+    return compareScanToModelImpl(ctx, spec);
   },
   /** How a structural wall stands against its footing: ok, moved, stale, off_footing, broken (footing deleted), incompatible or unlinked, with the reason. */
   wallSupport(ctx: ScriptContext, wallId: string): SupportStatus {

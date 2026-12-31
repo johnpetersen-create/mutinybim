@@ -1,7 +1,7 @@
 /** @jest-environment node */
 // SPDX-License-Identifier: Apache-2.0
-import { asElementId, asRevision, DEFAULT_SETTINGS, issueVariantSnapshotPin, projectIssueVariant, type BimElement, type DrawingItem, type IssueVariantSelection,
-  type ModelState, type Sheet, type ViewElement, type Viewport, type Wall } from "@permitzip/bim-kernel";
+import { asElementId, asRevision, buildSheetSceneFor, DEFAULT_SETTINGS, issueVariantSnapshotPin, projectIssueVariant, sceneToSvg, type BimElement, type DrawingItem, type IssueVariantSelection,
+  type ModelState, type Sheet, type ViewElement, type Viewport, type Wall, type WallRecess } from "@permitzip/bim-kernel";
 import { decodePDFRawStream, PDFArray, PDFDocument, PDFName, PDFRawStream } from "pdf-lib";
 import { prepareIssueVariants } from "../src/issue-variants";
 
@@ -106,14 +106,72 @@ it("refuses a stale snapshot and an unreviewable variant before generating any b
   expect(JSON.stringify(reduced)).not.toMatch(/OWNER-ONLY|PRIVATE-PARAMETER|original private view|PRIVATE-NATIVE-TITLE-FIELD/i);
 });
 
-it("refuses a wall with a recess, which the variant would print as a plain one", () => {
+it("projects validated wall recesses with synthetic IDs, renders the notch in PDF/SVG, and strips private recess data", async () => {
   const model = fixture();
-  const cuts = [{ id: "r", kind: "recess", face: "left", fromMm: 100, toMm: 600, bottomMm: 0, topMm: 1000, depthMm: 50 }] as const;
-  const cut: ModelState = { ...model, elements: { ...model.elements, "private-wall": { ...wall("private-wall", 3300), cuts } } };
-  expect(() => projectIssueVariant(cut, selections[0])).toThrow("has a recess");
-  expect(() => projectIssueVariant(cut, selections[1])).not.toThrow();
-  // One that changes nothing is no reason to refuse; one that can't be read is.
-  const stored = (more: object) => ({ ...cut, elements: { ...cut.elements, "private-wall": { ...cut.elements["private-wall"], ...more } } }) as ModelState;
-  expect(() => projectIssueVariant(stored({ values: { "architecture.wall_function": "CURTAIN" } }), selections[0])).not.toThrow();
+  const baseOwner = projectIssueVariant(model, selections[0]);
+  const baseSubmission = projectIssueVariant(model, selections[1]);
+  const cuts = [
+    { id: "PRIVATE-VAULT-RECESS", kind: "recess", face: "left", fromMm: 800, toMm: 2000, bottomMm: 0, topMm: 2200, depthMm: 80, secretNote: "INTERNAL-SAFE-NOTE" },
+    { id: "PRIVATE-CHASE-RECESS", kind: "recess", face: "right", fromMm: 2400, toMm: 3600, bottomMm: 600, topMm: 2100, depthMm: 60 },
+  ] as unknown as readonly WallRecess[];
+  const recessed: ModelState = { ...model, elements: { ...model.elements, "private-wall": { ...wall("private-wall", 3300), cuts } } };
+  const ownerProjected = projectIssueVariant(recessed, selections[0]);
+  const submissionProjected = projectIssueVariant(recessed, selections[1]);
+
+  // Projected walls keep only allowlisted geometric recess fields with synthetic IDs; zero source metadata leaks.
+  const projectedWalls = Object.values(ownerProjected.pages[0]!.model.elements).filter((el): el is Wall => el.kind === "wall");
+  expect(projectedWalls).toHaveLength(2);
+  const plainProjected = projectedWalls.find((w) => !w.cuts);
+  const recessedProjected = projectedWalls.find((w) => w.cuts);
+  expect(plainProjected).toBeDefined();
+  expect(recessedProjected?.cuts).toEqual([
+    { id: `${recessedProjected!.id}-recess-1`, kind: "recess", face: "left", fromMm: 800, toMm: 2000, bottomMm: 0, topMm: 2200, depthMm: 80 },
+    { id: `${recessedProjected!.id}-recess-2`, kind: "recess", face: "right", fromMm: 2400, toMm: 3600, bottomMm: 600, topMm: 2100, depthMm: 60 },
+  ]);
+  expect(JSON.stringify(ownerProjected)).not.toMatch(/PRIVATE-VAULT-RECESS|PRIVATE-CHASE-RECESS|INTERNAL-SAFE-NOTE|secretNote|private-wall|PRIVATE-PARAMETER/);
+
+  // Plan scene & SVG reflect the recess notch on Owner page 1 while Submission stays byte-identical.
+  expect(ownerProjected.plan.sheets[0]!.appearanceDigest).not.toBe(baseOwner.plan.sheets[0]!.appearanceDigest);
+  expect(submissionProjected.plan.sheets[0]!.appearanceDigest).toBe(baseSubmission.plan.sheets[0]!.appearanceDigest);
+  const baseSvg = sceneToSvg(buildSheetSceneFor(baseOwner.pages[0]!.model, baseOwner.pages[0]!.sheetId, { projectName: "Sample building" }));
+  const recessedSvg = sceneToSvg(buildSheetSceneFor(ownerProjected.pages[0]!.model, ownerProjected.pages[0]!.sheetId, { projectName: "Sample building" }));
+  expect(recessedSvg).not.toBe(baseSvg);
+  expect(recessedSvg).not.toMatch(/PRIVATE-VAULT-RECESS|PRIVATE-CHASE-RECESS|INTERNAL-SAFE-NOTE|private-wall/);
+
+  // End-to-end PDF preparation draws the notched wall on Owner PDF and leaves Submission PDF identical.
+  const [baseOwnerPdf, baseSubPdf] = await prepareIssueVariants(model, issueVariantSnapshotPin(model), selections);
+  const [recOwnerPdf, recSubPdf] = await prepareIssueVariants(recessed, issueVariantSnapshotPin(recessed), selections);
+  const [opBase, opRec, spBase, spRec] = await Promise.all([
+    PDFDocument.load(baseOwnerPdf!.pdf, { updateMetadata: false }),
+    PDFDocument.load(recOwnerPdf!.pdf, { updateMetadata: false }),
+    PDFDocument.load(baseSubPdf!.pdf, { updateMetadata: false }),
+    PDFDocument.load(recSubPdf!.pdf, { updateMetadata: false }),
+  ]);
+  expect(pageOperators(opRec, 0)).not.toEqual(pageOperators(opBase, 0));
+  expect(pageOperators(spRec, 0)).toEqual(pageOperators(spBase, 0));
+  expect(new TextDecoder().decode(recOwnerPdf!.receiptBytes)).not.toMatch(/PRIVATE-VAULT-RECESS|PRIVATE-CHASE-RECESS|INTERNAL-SAFE-NOTE|private-wall/);
+});
+
+it("keeps failing closed on unreadable, unknown, or unfit wall cuts while allowing framed walls without cut recesses", () => {
+  const model = fixture();
+  const validCut = { id: "r", kind: "recess", face: "left", fromMm: 100, toMm: 600, bottomMm: 0, topMm: 1000, depthMm: 50 } as const;
+  const stored = (more: object) => ({ ...model, elements: { ...model.elements, "private-wall": { ...wall("private-wall", 3300), ...more } } }) as ModelState;
+
+  // Framed / curtain wall cuts no recess in the source model, so projecting omits cuts without refusing.
+  const framed = projectIssueVariant(stored({ cuts: [validCut], values: { "architecture.wall_function": "CURTAIN" } }), selections[0]);
+  expect(Object.values(framed.pages[0]!.model.elements).filter((el): el is Wall => el.kind === "wall").every((w) => w.cuts === undefined)).toBe(true);
+
+  // Unreadable cuts and unknown kinds still fail closed.
   expect(() => projectIssueVariant(stored({ cuts: [{ id: "g", kind: "groove" }] }), selections[0])).toThrow("can't be read");
+  expect(() => projectIssueVariant(stored({ cuts: {} }), selections[0])).toThrow("can't be read");
+  expect(() => projectIssueVariant(stored({ cuts: [{ id: "r", kind: "recess", face: "left", fromMm: 100, toMm: 600, bottomMm: 0, topMm: 1000 }] }), selections[0])).toThrow("can't be read");
+  // Unselected wall with unreadable cut does not block Submission.
+  expect(() => projectIssueVariant(stored({ cuts: [{ id: "g", kind: "groove" }] }), selections[1])).not.toThrow();
+
+  // Out-of-bounds, too-shallow, too-deep, and overlapping recesses fail closed.
+  expect(() => projectIssueVariant(stored({ cuts: [{ ...validCut, fromMm: -100 }] }), selections[0])).toThrow(/does not fit cleanly/);
+  expect(() => projectIssueVariant(stored({ cuts: [{ ...validCut, fromMm: 5000, toMm: 5500 }] }), selections[0])).toThrow(/does not fit cleanly/);
+  expect(() => projectIssueVariant(stored({ cuts: [{ ...validCut, depthMm: 4 }] }), selections[0])).toThrow(/does not fit cleanly/);
+  expect(() => projectIssueVariant(stored({ cuts: [{ ...validCut, depthMm: 158 }] }), selections[0])).toThrow(/does not fit cleanly/);
+  expect(() => projectIssueVariant(stored({ cuts: [validCut, { ...validCut, id: "r2", fromMm: 400, toMm: 900 }] }), selections[0])).toThrow(/does not fit cleanly/);
 });

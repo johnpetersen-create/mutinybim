@@ -33,7 +33,7 @@ import { onCompleteWorking, onWorking } from "./working";
  * Layout points for field layout crews: named points (grid intersections, wall
  * corners, wall sleeves, floor sleeves, column centres, part insertion points,
  * ceiling anchor drill points) with their site coordinates in the model's saved
- * survey system, ready for `documents.exportModel(ctx, { format: "layout-points-csv" | "layout-points-dxf" | "layout-points-landxml", points })`
+ * survey system, ready for `documents.exportModel(ctx, { format: "layout-points-csv" | "layout-points-dxf" | "layout-points-landxml" | "layout-points-geojson" | "layout-points-gsi", points })`
  * or a live field sheet via `documents.layoutPointsSheet`.
  * Any other reader can hand the same `{ name, code, local }` rows to the export.
  */

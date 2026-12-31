@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import { canonicalBytes, payloadDigest } from "../authorship/canonical";
 import { PAPER_SIZES, type DrawingItem, type TitleBlockType, type Viewport } from "../documents";
-import { asElementId, DEFAULT_SETTINGS, type BimElement, type Level, type ModelState, type Sheet, type Vec2, type ViewElement, type Wall } from "../types";
+import { asElementId, DEFAULT_SETTINGS, type BimElement, type Level, type ModelState, type Sheet, type Vec2, type ViewElement, type Wall, type WallRecess } from "../types";
 import { issueHoldsForSheets } from "../questions/holds";
-import { cutWallReason } from "../hosting/wall-cuts";
+import { recessProblems } from "../hosting/recess-problems";
+import { wallCutsOf } from "../hosting/wall-cuts";
+import { wallBodyProfile } from "../placement/wall-span";
 import { GLOBAL_PARTITION } from "../partition";
 import { elementsOfKind } from "../store";
 import { buildSheetSceneFor, visibleViewLevelElements } from "./views";
@@ -118,14 +120,39 @@ function sourceLevel(source: ModelState, name: string): Level {
   return levels.length === 1 && levels[0] && finite(levels[0].elevationMm) ? levels[0] : fail("A plan does not name one readable model level.");
 }
 
+function safeWallRecesses(elements: ModelState["elements"], wall: Wall, projectedWallId: string): readonly WallRecess[] | undefined {
+  if (wall.cuts === undefined) return undefined;
+  const { recesses, unfit } = wallCutsOf(elements, wall);
+  if (unfit.some((u) => u.reason === "unreadable" || u.reason === "unknown_kind") ||
+      new Set(recesses.map((r) => r.id)).size !== recesses.length) {
+    fail("A selected wall has a cut that can't be read, so its shape isn't known. Leave that wall out.");
+  }
+  if (unfit.some((u) => u.reason !== "framed")) {
+    fail("A selected wall has a recess that does not fit cleanly. Fix the recess or leave that wall out.");
+  }
+  if (recesses.length === 0) return undefined;
+  if (wallBodyProfile(wall) !== null || recessProblems(elements, wall).length > 0) {
+    fail("A selected wall has a recess that does not fit cleanly. Fix the recess or leave that wall out.");
+  }
+  return recesses.map((r, i): WallRecess => ({
+    id: `${projectedWallId}-recess-${i + 1}`,
+    kind: "recess",
+    face: r.side === 1 ? "left" : "right",
+    fromMm: r.a,
+    toMm: r.b,
+    bottomMm: r.lo,
+    topMm: r.hi,
+    depthMm: r.depthMm,
+  }));
+}
+
 function safeWall(elements: ModelState["elements"], wall: Wall, id: string, level: Level, projectedLevel: Level, view: ViewElement): Wall {
   const start = xy(wall.start);
   const end = xy(wall.end);
   if (wall.partition?.level !== level.name && wall.partition?.level !== String(level.id)) fail("A selected wall is not on its floor plan's own level.");
   if (!finite(wall.thickness) || wall.thickness <= 0 || !finite(wall.height) || wall.height <= 0 || wall.bodyProfile ||
-      (start.x === end.x && start.y === end.y)) fail("Selected walls need straight, unprofiled geometry with a positive thickness and height.");
-  const cut = cutWallReason(elements, wall);
-  if (cut) fail(`A selected wall has a ${cut === "recess" ? "recess, which an issue variant can't draw yet" : "cut that can't be read, so its shape isn't known"}. Leave that wall out.`);
+      wall.placement?.kind === "path" || (start.x === end.x && start.y === end.y)) fail("Selected walls need straight, unprofiled geometry with a positive thickness and height.");
+  const cuts = safeWallRecesses(elements, wall, id);
   const dx = end.x - start.x, dy = end.y - start.y;
   const length = Math.hypot(dx, dy), ox = wall.thickness / 2 * dy / length, oy = wall.thickness / 2 * dx / length;
   if (![start, end].every((p) => Math.min(p.x + ox, p.x - ox) >= view.cropMin.x && Math.max(p.x + ox, p.x - ox) <= view.cropMax.x &&
@@ -133,6 +160,7 @@ function safeWall(elements: ModelState["elements"], wall: Wall, id: string, leve
     fail("A selected wall crosses its plan crop. Expand the rectangular crop or change the wall inclusion list.");
   }
   return { ...meta(id), kind: "wall", start, end, thickness: wall.thickness, height: wall.height, wallType: "variant-plan-wall",
+    ...(cuts ? { cuts } : {}),
     partition: { ...GLOBAL_PARTITION, level: projectedLevel.name, zone: "default" } };
 }
 
@@ -181,8 +209,11 @@ export function projectIssueVariant(source: ModelState, input: IssueVariantSelec
       const level = sourceLevel(source, usablePlan(actualView));
       const projectedLevel: Level = { ...meta(next("level")), kind: "level", name: next("Floor").replace("-", " "), elevationMm: level.elevationMm };
       elements[projectedLevel.id] = projectedLevel;
+      const cutHeightMm = actualView.props?.cutHeightMm;
+      if (cutHeightMm !== undefined && (!finite(cutHeightMm) || cutHeightMm < 0)) fail("The selected plan does not have a readable cut height.");
       const view: ViewElement = { ...meta(next("view")), kind: "view", name: text(chosen.title, "the public plan title"), viewType: "floor_plan",
-        cropMin: xy(actualView.cropMin), cropMax: xy(actualView.cropMax), props: { level: projectedLevel.name, levelElevationMm: level.elevationMm }, partition: DOCUMENTS };
+        cropMin: xy(actualView.cropMin), cropMax: xy(actualView.cropMax),
+        props: { level: projectedLevel.name, levelElevationMm: level.elevationMm, ...(cutHeightMm !== undefined ? { cutHeightMm } : {}) }, partition: DOCUMENTS };
       elements[view.id] = view;
       projectedViewIds.push(view.id);
       if (!finite(old.scale) || old.scale <= 0) fail("The selected viewport does not have a readable scale.");

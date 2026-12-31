@@ -250,7 +250,7 @@ import { clipOf, copiedHint, currentClip, pasteBlocked, pasteIds, pasteNear, rem
 import { isDetailShape, type DetailShape } from './ribbon/annotate-tab'
 import type { PrintChoice } from './views-sheets/ViewsSheetsDialogs'
 import { DrawingSetRequests } from './views-sheets/DrawingSetRequests'
-import { captureAssistantSelection, sameAssistantTarget } from './connect-agent/selection-context'
+import { captureAssistantSelection, assistantSelectionPrompt, sameAssistantTarget } from './connect-agent/selection-context'
 import { ASSISTANT_SELECTION_MAX, applyLibraryMaterialCommand, checkAssistantSelection, installStatusFilter, isPlannedDate, withPartVisual, type AssistantSelectionContext } from '@permitzip/bim-kernel'
 import type { PanelRequest } from './views-sheets/ViewsSheetsPanel'
 import { sheetCategoryCommandFields } from './views-sheets/sheet-category'
@@ -310,7 +310,7 @@ import { MeetButton } from './meet/MeetButton'
 import { useGuestLink } from './meet/use-guest-link'
 import { useWalk, useWalking } from './walk/use-walk'
 import { ConstructionCost } from './cost/ConstructionCost'
-import { WalkShell } from './walk/WalkShell'
+import { WalkShell, formatWalkChangeSuggestionText, type WalkAssistantContext, type WalkChangeSuggestion, type WalkSuggestionSubmitResult } from './walk/WalkShell'
 import { pinWalkWallPull, wallPullRefusal } from './wall-change-revision'
 import { place3dView } from './walk/show-view-3d'
 import { NewVersionNotice, reloadWaitReason } from './page-build/NewVersionNotice'
@@ -386,6 +386,8 @@ interface Props {
   compareMergeItems?: boolean
   /** Display the connected branch in host controls. Clear it on disconnect or navigation. */
   onBranchChange?: (branch: Pick<BranchRef, 'branchId' | 'name'> | null) => void
+  /** Optional host handler for revision-linked Walk change suggestions submitted by read-only viewers. */
+  onWalkChangeSuggestion?: (suggestion: WalkChangeSuggestion) => void | WalkSuggestionSubmitResult | Promise<void | WalkSuggestionSubmitResult>
 }
 
 interface SurfaceConfig {
@@ -458,7 +460,7 @@ export function BuildingModelSurface(props: Props) {
   return <ClientOnlyScope><EditorSurfaceContent {...props} /></ClientOnlyScope>
 }
 
-function EditorSurfaceContent({ projectId, projectName, projectNumber, userName, userId, initialView, preferInitial3D, initialSheetNumber, initialHubSection, workspaceActions, openViewId, sidebarShortcuts, onSignOut, onOpenedNewWindow, onBranchChange, reviewGuide, branchReview, compareMergeItems, publishedReview, onClosePublishedReview, onPublishedReviewDetails, publishedReviewDetailsLabel }: Props) {
+function EditorSurfaceContent({ projectId, projectName, projectNumber, userName, userId, initialView, preferInitial3D, initialSheetNumber, initialHubSection, workspaceActions, openViewId, sidebarShortcuts, onSignOut, onOpenedNewWindow, onBranchChange, onWalkChangeSuggestion, reviewGuide, branchReview, compareMergeItems, publishedReview, onClosePublishedReview, onPublishedReviewDetails, publishedReviewDetailsLabel }: Props) {
   const host = useEditorHost()
   const { openConfig: openModelConfig, getAccessToken } = host.session
   const referencesPort = host.data.references
@@ -673,6 +675,7 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
   const [linkOpen, setLinkOpen] = useState(false)
   const [connectAgentOpen, setConnectAgentOpen] = useState(false)
   const [assistantSelection, setAssistantSelection] = useState<AssistantSelectionContext | null>(null)
+  const [walkAssistantDraft, setWalkAssistantDraft] = useState<{ readonly context: AssistantSelectionContext; readonly promptText: string } | null>(null)
   const [canLink, setCanLink] = useState(false)
   const [unplaced, setUnplaced] = useState<ReadonlyMap<string, UnplacedState>>(new Map())
   const [tool, setTool] = useState<BuildingModelTool>('select')
@@ -1486,6 +1489,17 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
   useLayoutEffect(() => {
     if (assistantSelection && !activeDraft) setAssistantSelection(null)
   }, [assistantSelection, activeDraft])
+  useLayoutEffect(() => {
+    if (!walkAssistantDraft) return
+    const currentBranch = pageBranch ?? parseBranchModelId(projectId)?.branchId ?? null
+    if (
+      walkAssistantDraft.context.project_id !== assistantProjectId
+      || walkAssistantDraft.context.model_id !== authorityModelId
+      || walkAssistantDraft.context.branch_id !== currentBranch
+    ) {
+      setWalkAssistantDraft(null)
+    }
+  }, [walkAssistantDraft, assistantProjectId, authorityModelId, pageBranch, projectId])
   const assistantViewBlocked = !socketLive || !authorityModelId ? 'Wait for the model to connect before attaching a selection.' : save.pending > 0 ? 'Wait for your edits to finish saving before attaching a selection.' : null
   const assistantSelectionBlocked = selectedIds.length > ASSISTANT_SELECTION_MAX
     ? `Select at most ${ASSISTANT_SELECTION_MAX} model elements to attach.`
@@ -1702,6 +1716,54 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
       canUndo: () => Boolean(sessionRef.current?.undoState().undo),
     },
   } : null, [mayEditInWalk, switchModelId, currentModel, modelStore])
+  const handleWalkAskAssistant = useCallback((walkContext: WalkAssistantContext) => {
+    const session = sessionRef.current
+    const shown = session?.confirmedModel()
+    if (!shown || !authorityModelId || assistantViewBlocked || (session?.syncChannel()?.pendingCount() ?? 0) > 0) {
+      const msg = assistantViewBlocked ?? 'Wait for your edits to finish saving before attaching to the assistant.'
+      return { ok: false as const, message: msg }
+    }
+    const got = captureAssistantSelection({
+      model: shown,
+      projectId: assistantProjectId,
+      modelId: authorityModelId,
+      branchId: pageBranch ?? parseBranchModelId(projectId)?.branchId ?? null,
+      open,
+      ids: [walkContext.elementId],
+    })
+    if ('error' in got) {
+      return { ok: false as const, message: got.error }
+    }
+    const basePrompt = assistantSelectionPrompt(got.context).replace(/\nMy request: $/, '')
+    const promptText = `${basePrompt}\n\n${walkContext.prompt}`
+    if (host.agent?.seedComposer) {
+      host.agent.seedComposer({ text: promptText, modelRef: projectId })
+      return { ok: true as const, message: `Attached ${walkContext.elementLabel} (rev ${walkContext.savedRevision}) to assistant.` }
+    }
+    setWalkAssistantDraft({ context: got.context, promptText })
+    return { ok: true as const, message: `Opened assistant draft for ${walkContext.elementLabel} (rev ${walkContext.savedRevision}).` }
+  }, [authorityModelId, assistantViewBlocked, assistantProjectId, pageBranch, projectId, open, host.agent])
+
+  const handleWalkSubmitSuggestion = useCallback(async (suggestion: WalkChangeSuggestion): Promise<WalkSuggestionSubmitResult> => {
+    if (onWalkChangeSuggestion) {
+      const result = await onWalkChangeSuggestion(suggestion)
+      if (result) return result
+      return { ok: true, message: `Suggestion submitted for editor review (rev ${suggestion.savedRevision}).` }
+    }
+    const formatted = formatWalkChangeSuggestionText(suggestion)
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(formatted)
+        toast.success(`Copied change suggestion for ${suggestion.elementLabel} (rev ${suggestion.savedRevision}).`)
+        return { ok: true, message: `Suggestion copied for editor review (rev ${suggestion.savedRevision}). Model unchanged.` }
+      } catch {
+        // Clipboard may be unavailable; still confirm read-only suggestion capture without mutating the model.
+      }
+    }
+    toast.success(`Change suggestion recorded for ${suggestion.elementLabel} (rev ${suggestion.savedRevision}).`)
+    return { ok: true, message: `Suggestion recorded for editor review (rev ${suggestion.savedRevision}). Model unchanged.` }
+  }, [onWalkChangeSuggestion])
+
   const photoTarget = usePictureTarget(sheetImages, JSON.stringify([projectId, walkModelId, pageBranch, walk.view?.id]), mayEditInWalk)
   const photoViews = useMemo(() => (index?.views ?? [])
     .filter(v => v.viewType === 'three_d' && v.props?.walkPhoto && !v.props.workingFor && !v.deleted)
@@ -6030,7 +6092,7 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
               onUseArchitectLevels={() => setLevelRequest('architect')}
             />
           )}
-          <WalkShell walk={walk} album={album} edit={walkEdit} shown={live3dOpen} units={unitSystem} link={meetLink} invite={invite} assistant={{ projectId: assistantProjectId, modelId: authorityModelId ?? '' }} />
+          <WalkShell walk={walk} album={album} edit={walkEdit} readOnlyModel={!walkEdit ? currentModel : undefined} onAskAssistant={walkEdit ? handleWalkAskAssistant : undefined} onSubmitSuggestion={!walkEdit ? handleWalkSubmitSuggestion : undefined} shown={live3dOpen} units={unitSystem} link={meetLink} invite={invite} assistant={{ projectId: assistantProjectId, modelId: authorityModelId ?? '' }} />
           {!gameWalking && toolHint && !dragHint && !blocker && (
             <ToolHintBar text={toolHint} tone={toolHint === refusal ? 'warning' : 'info'} style={propertiesOpen ? { right: propertiesWidth + 24 } : undefined} />
           )}
@@ -6710,6 +6772,15 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
           context={assistantSelection}
           blocked={() => assistantReceiptBlocked(assistantSelection)}
           onClose={() => setAssistantSelection(null)}
+          draft={host.agent?.seedComposer ? (text) => host.agent?.seedComposer?.({ text, modelRef: projectId }) : undefined}
+        />
+      )}
+      {walkAssistantDraft && (
+        <AssistantSelectionDialog
+          context={walkAssistantDraft.context}
+          promptText={walkAssistantDraft.promptText}
+          blocked={() => assistantReceiptBlocked(walkAssistantDraft.context)}
+          onClose={() => setWalkAssistantDraft(null)}
           draft={host.agent?.seedComposer ? (text) => host.agent?.seedComposer?.({ text, modelRef: projectId }) : undefined}
         />
       )}

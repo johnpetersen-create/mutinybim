@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { PLACEMENT_PLACED } from "../../fields/providers/placement";
 import { PART_CATEGORIES, type PartCategory } from "../../parts";
+import { assetRegisterOptionsProblem, type AssetRegisterProcurementOptions } from "../../qto/asset-register";
 import { PART_CATEGORY_CLASSES } from "../../registry/builtin";
 import type { ScheduleColumnDef, ScheduleDefinitionV2, ScheduleFilter } from "../definition";
 
@@ -26,15 +27,20 @@ export interface AssetRegisterScheduleOptions {
   readonly families?: readonly string[];
   /** Space (or room) ids the part stands in. Omitted: anywhere. Empty: none. */
   readonly spaces?: readonly string[];
+  /** Opt in to append live procurement columns (selection state, lead time, cut sheet, stage, need by, order by). */
+  readonly includeProcurement?: boolean | AssetRegisterProcurementOptions;
 }
 
 const missingOr = (id: string, heading: string, path: string, widthMm: number): ScheduleColumnDef =>
   ({ id, kind: "formula", heading, expression: `coalesce({${path}}, "${ASSET_MISSING_TEXT}")`, widthMm });
 
-/** The template's definition. Throws when a category isn't one. */
+/** The template's definition. Throws when options are refused. */
 export function assetRegisterScheduleDefinition(options: AssetRegisterScheduleOptions = {}): ScheduleDefinitionV2 {
-  const unknown = (options.categories ?? []).filter((c) => !(PART_CATEGORIES as readonly string[]).includes(c));
-  if (unknown.length) throw new Error(`${unknown.map((c) => `"${c}"`).join(", ")} isn't a part category`);
+  const refused = assetRegisterOptionsProblem(options);
+  if (refused) throw new Error(refused);
+  const proc = options.includeProcurement;
+  const includeProc = Boolean(proc);
+  const longLeadOverWeeks = typeof proc === "object" && proc !== null ? proc.longLeadOverWeeks : undefined;
   // A schedule always needs a source class. The placement filter below
   // excludes all rows when the caller selected no categories.
   const categories = options.categories?.length ? options.categories : PART_CATEGORIES;
@@ -63,6 +69,19 @@ export function assetRegisterScheduleDefinition(options: AssetRegisterScheduleOp
       missingOr("warranty_end", "WARRANTY TO", "asset_warranty_end", 24),
       missingOr("life", "LIFE (YR)", "asset_expected_life", 17),
       missingOr("maintenance", "MAINTENANCE", "asset_maintenance", 38),
+      ...(includeProc
+        ? [
+            { id: "selection_state", kind: "field" as const, path: "product_selection_state", heading: "SELECTION", widthMm: 22 },
+            { id: "lead_weeks", kind: "field" as const, path: "sourced_lead_weeks", heading: "LEAD (WK)", widthMm: 18, precision: { kind: "decimals" as const, digits: 0 } },
+            ...(longLeadOverWeeks !== undefined
+              ? [{ id: "long_lead", kind: "formula" as const, heading: `LONG LEAD (OVER ${longLeadOverWeeks} WK)`, expression: `if({sourced_lead_weeks} > ${longLeadOverWeeks}, "LONG LEAD", "")`, widthMm: 28 }]
+              : []),
+            { id: "own.cut_sheet", kind: "parameter" as const, path: "cut_sheet", heading: "CUT SHEET", widthMm: 22 },
+            missingOr("need_stage", "STAGE", "construction_stage_name", 26),
+            missingOr("need_by", "NEED BY", "stage_need_by", 22),
+            missingOr("order_by", "ORDER BY", "lead_order_by", 22),
+          ]
+        : []),
       { id: "missing", kind: "field", path: "asset_missing", heading: "NOT RECORDED", widthMm: 38 },
       { id: "missing_count", kind: "field", path: "asset_missing_count", heading: "GAPS", widthMm: 12, total: true },
     ],

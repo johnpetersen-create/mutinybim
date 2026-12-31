@@ -18,7 +18,7 @@ import { GUEST_CLOSED, GUEST_LINE, personAsked, shapeAsked } from "./walk-contra
 import { folderChange } from "./upload-folders";
 import { z } from "zod";
 import { byteRange, canReadUpload, mediaType, uploadAudienceChange, uploadInput } from "./uploads";
-import { copyMeshFiles, GUEST_FILE_READS, hasMeshFile, MESH_FILE_READS, meshFilesToCopy, MeshFileReads, namedMeshFile, type ModelMeshFiles } from "./model-mesh-files";
+import { copyMeshFiles, GUEST_FILE_READS, hasMeshFile, importMeshFiles, MESH_FILE_READS, meshFilesToCopy, MeshFileReads, namedMeshFile, type ModelMeshFiles } from "./model-mesh-files";
 import { showcaseMeshFile } from "@permitzip/bim-first-party/seed";
 import { promisify } from "node:util";
 import { gzip } from "node:zlib";
@@ -571,11 +571,19 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
   const proposalStarts = new Throttle(20, 60_000);
   const proposalSource = ifc?.proposalSource;
   const importLandDeps = models.importLandDeps?.bind(models);
+  const hostedImportMeshes = content ? importMeshFiles({ content, db, accountQuota: Boolean(uploads) }) : undefined;
   const proposals = proposalSource && importLandDeps
     ? new WebProposals({
         source: (modelId, referenceId) => proposalSource(modelId, referenceId),
         mainHead: (modelId) => models.head(modelId),
-        landDeps: (modelId) => importLandDeps(modelId),
+        landDeps: (modelId) => {
+          const deps = importLandDeps(modelId);
+          if (!hostedImportMeshes) {
+            const { meshFiles: _omitted, ...withoutMeshes } = deps;
+            return withoutMeshes;
+          }
+          return deps.meshFiles ? deps : { ...deps, meshFiles: hostedImportMeshes };
+        },
         ...(options.ifcProposalReader ? { read: options.ifcProposalReader } : {}),
       })
     : null;

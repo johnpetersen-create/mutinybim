@@ -11,7 +11,7 @@ import { DEFAULT_SETTINGS, executeCommand, withUpgradePolicy, type Command, gate
 import { PackSet, bindModelPacks } from "@permitzip/bim-pack";
 import { CIVIL_PACK } from "@permitzip/bim-pack-civil";
 import { PROTOCOL_FEATURES } from "@permitzip/bim-sync";
-import { building, civil, defineScript, runScript, searchReference, sliceModel, units, type StackedOption } from "../src";
+import { building, civil, cost, defineScript, runScript, searchReference, sliceModel, units, type StackedOption } from "../src";
 
 const FT = 304.8;
 const ft = units.ft;
@@ -313,6 +313,322 @@ describe("massing options in the kit (#2290)", () => {
     expect(searchReference("compare gross floor area", 3).map((r) => r.name)).toContain("civil.compareMassing");
     expect(searchReference("stack floors massing option").slice(0, 5).map((r) => r.name)).toContain("building.stackFloors");
     expect(searchReference("massing fit zoning envelope").slice(0, 5).map((r) => r.name)).toContain("civil.massingFit");
+    expect(searchReference("courtyard massing option").slice(0, 5).map((r) => r.name)).toContain("building.stackFloors");
+    expect(searchReference("multi-building massing option").slice(0, 5).map((r) => r.name)).toContain("building.stackFloors");
+  });
+
+  describe("courtyard massing shapes (#2290)", () => {
+    it("cuts full-height courtyard holes from floors and roof, measuring net area and open footprint coverage", async () => {
+      await run((ctx) => {
+        const level = lot(ctx);
+        // 160 x 80 = 12,800 sf outer; two disjoint holes: 40 x 30 (1,200 sf) + 30 x 30 (900 sf) = 2,100 sf -> 10,700 sf net.
+        const courtA = rect(35, 35, 75, 65);
+        const courtB = rect(115, 35, 145, 65);
+        const opt = building.stackFloors(ctx, {
+          outline: rect(20, 18, 180, 98),
+          holes: [courtA, courtB],
+          level,
+          group: "opt-court",
+          bands: [{ storeys: 3, use: "residential", floorToFloor: ft(11) }],
+          envelope: { parcel: "lot", controls },
+        });
+        expect(opt.envelope).toBe("inside");
+        expect(opt.bands[0]).toMatchObject({ holeCount: 2 });
+        expect(sf(opt.bands[0]!.floorArea)).toBe(10_700);
+        expect(sf(opt.grossArea)).toBe(32_100);
+        expect(sf(opt.fit!.grossArea)).toBe(32_100);
+        // Open courtyard is subtracted from lot coverage footprint.
+        expect(sf(opt.fit!.footprint)).toBe(10_700);
+        // Both floor slabs and roof slab carry the real courtyard cutouts readable by building.planArea.
+        const floorArea = building.planArea(ctx, opt.slabIds[0]!);
+        expect(floorArea.holes).toHaveLength(2);
+        expect(sf(floorArea.netArea)).toBe(10_700);
+        const roofArea = building.planArea(ctx, opt.roofId!);
+        expect(roofArea.holes).toHaveLength(2);
+        expect(sf(roofArea.netArea)).toBe(10_700);
+      });
+    });
+
+    it("supports a solid podium under courtyard upper bands, and band holes: [] overriding outline holes", async () => {
+      await run((ctx) => {
+        const level = lot(ctx);
+        const outer = rect(20, 18, 180, 98); // 12,800 sf
+        const court = rect(70, 43, 130, 73); // 1,800 sf -> 11,000 sf net
+        const podiumCourt = building.stackFloors(ctx, {
+          outline: outer,
+          level,
+          group: "opt-podium-court",
+          bands: [
+            { storeys: 1, use: "retail", floorToFloor: ft(15) },
+            { storeys: 3, use: "residential", floorToFloor: ft(11), holes: [court] },
+          ],
+          envelope: { parcel: "lot", controls },
+        });
+        expect(podiumCourt.bands.map((b) => [b.use, b.holeCount, sf(b.floorArea)])).toEqual([
+          ["retail", 0, 12_800],
+          ["residential", 1, 11_000],
+        ]);
+        expect(sf(podiumCourt.grossArea)).toBe(12_800 + 3 * 11_000);
+        expect(sf(podiumCourt.fit!.grossArea)).toBe(45_800);
+        // Solid ground podium covers the full 12,800 sf footprint.
+        expect(sf(podiumCourt.fit!.footprint)).toBe(12_800);
+        expect(building.planArea(ctx, podiumCourt.roofId!).holes).toHaveLength(1);
+
+        // Ground courtyard spanned by a solid top floor via holes: [].
+        const bridged = building.stackFloors(ctx, {
+          outline: outer,
+          holes: [court],
+          level,
+          group: "opt-bridge",
+          bands: [
+            { storeys: 1, use: "retail", floorToFloor: ft(15) },
+            { storeys: 1, use: "office", floorToFloor: ft(12), holes: [] },
+          ],
+          envelope: { parcel: "lot", controls },
+        });
+        expect(bridged.bands.map((b) => [b.holeCount, sf(b.floorArea)])).toEqual([[1, 11_000], [0, 12_800]]);
+        expect(sf(bridged.fit!.footprint)).toBe(12_800);
+        expect(building.planArea(ctx, bridged.roofId!).holes).toHaveLength(0);
+      });
+    });
+
+    it("preserves courtyard holes on high floors placed beyond CREATE_MAX_BASE_OFFSET_MM", async () => {
+      await run((ctx) => {
+        const level = lot(ctx);
+        const opt = building.stackFloors(ctx, {
+          outline: rect(20, 18, 180, 98),
+          holes: [rect(70, 43, 130, 73)],
+          level,
+          group: "opt-tall-court",
+          bands: [{ storeys: 34, use: "office", floorToFloor: units.mm(3000) }],
+        });
+        const topFloor = building.planArea(ctx, opt.slabIds[33]!);
+        const roof = building.planArea(ctx, opt.roofId!);
+        expect(topFloor.holes).toHaveLength(1);
+        expect(sf(topFloor.netArea)).toBe(11_000);
+        expect(roof.holes).toHaveLength(1);
+      });
+    });
+
+    it("refuses out-of-bounds, touching, overlapping, or inset-breached courtyard holes before writing anything", async () => {
+      const outside = await refusal((ctx) => {
+        building.stackFloors(ctx, {
+          outline: rect(20, 20, 100, 80),
+          holes: [rect(90, 30, 110, 60)],
+          level: lot(ctx),
+          group: "bad-out",
+          bands: [{ storeys: 1, use: "office", floorToFloor: ft(12) }],
+        });
+      });
+      expect(outside).toMatch(/strictly inside the outline/);
+
+      const touching = await refusal((ctx) => {
+        building.stackFloors(ctx, {
+          outline: rect(20, 20, 100, 80),
+          holes: [rect(20, 30, 50, 60)],
+          level: lot(ctx),
+          group: "bad-touch",
+          bands: [{ storeys: 1, use: "office", floorToFloor: ft(12) }],
+        });
+      });
+      expect(touching).toMatch(/strictly inside the outline/);
+
+      const overlapping = await refusal((ctx) => {
+        building.stackFloors(ctx, {
+          outline: rect(20, 20, 120, 80),
+          holes: [rect(30, 30, 70, 70), rect(60, 30, 100, 70)],
+          level: lot(ctx),
+          group: "bad-overlap",
+          bands: [{ storeys: 1, use: "office", floorToFloor: ft(12) }],
+        });
+      });
+      expect(overlapping).toMatch(/holes 1 and 2 overlap/);
+
+      const insetHitsHole = await refusal((ctx) => {
+        building.stackFloors(ctx, {
+          outline: rect(20, 20, 120, 80),
+          holes: [rect(35, 35, 105, 65)],
+          level: lot(ctx),
+          group: "bad-inset-hole",
+          bands: [
+            { storeys: 1, use: "retail", floorToFloor: ft(14) },
+            { storeys: 2, use: "residential", floorToFloor: ft(11), inset: ft(20) },
+          ],
+        });
+      });
+      expect(insetHitsHole).toMatch(/band 2.*strictly inside.*explicit holes/i);
+    });
+  });
+
+  describe("multi-building massing shapes (#2290)", () => {
+    it("stages multiple buildings into one group, tags development.building, checks combined coverage/FAR/height/setbacks, and breaks down proForma by building", async () => {
+      const usd = (dollars: number) => ({ minor: Math.round(dollars * 100), currency: "USD" });
+      await run((ctx) => {
+        const level = lot(ctx);
+        // West: 75 x 70 = 5,250 sf with 25 x 20 = 500 sf courtyard on residential floors (4,750 sf net)
+        // East: 70 x 70 = 4,900 sf, 4 storeys at 11 ft (different floor-to-floor from West's 15 + 3x11)
+        const campus = building.stackFloors(ctx, {
+          level,
+          group: "opt-campus",
+          groupName: "Two-building campus",
+          buildings: [
+            {
+              name: "West Building",
+              outline: rect(15, 20, 90, 90),
+              bands: [
+                { storeys: 1, use: "retail", floorToFloor: ft(15) },
+                { storeys: 3, use: "residential", floorToFloor: ft(11), holes: [rect(40, 45, 65, 65)] },
+              ],
+            },
+            {
+              name: "East Building",
+              outline: rect(115, 20, 185, 90),
+              bands: [
+                { storeys: 4, use: "residential", floorToFloor: ft(12) },
+              ],
+            },
+          ],
+          target: units.of("area", 35_000, "ft2"),
+          envelope: { parcel: "lot", controls },
+        });
+        expect(campus.envelope).toBe("inside");
+        expect(campus.buildings).toHaveLength(2);
+        expect(campus.roofIds).toHaveLength(2);
+        expect(campus.roofId).toBe(campus.roofIds[0]);
+        expect(campus.slabIds).toHaveLength(8);
+        // Both buildings are 4 storeys even though floor-to-floor heights differ (15+11+11+11 vs 12+12+12+12).
+        expect(campus.storeys).toBe(4);
+        expect(campus.fit!.storeys).toBe(4);
+        expect(units.in_(campus.height, "ft")).toBeCloseTo(48);
+        expect(units.in_(campus.fit!.height!, "ft")).toBeCloseTo(48);
+        // West gross: 5,250 + 3*4,750 = 19,500; East gross: 4*4,900 = 19,600 -> total 39,100 sf.
+        expect(sf(campus.buildings[0]!.grossArea)).toBe(19_500);
+        expect(sf(campus.buildings[1]!.grossArea)).toBe(19_600);
+        expect(sf(campus.grossArea)).toBe(39_100);
+        expect(sf(campus.fit!.grossArea)).toBe(39_100);
+        // Combined lot coverage footprint: West podium 5,250 + East 4,900 = 10,150 sf.
+        expect(sf(campus.fit!.footprint)).toBe(10_150);
+        // Every slab carries development.building so proForma columns: "building" splits cleanly.
+        expect(ctx.model.get(campus.buildings[0]!.slabIds[0]!)).toMatchObject({ values: { "development.building": "West Building" } });
+        expect(ctx.model.get(campus.buildings[1]!.slabIds[0]!)).toMatchObject({ values: { "development.building": "East Building" } });
+
+        const pf = cost.proForma(ctx, {
+          currency: "USD",
+          columns: "building",
+          groups: [campus.group],
+          ignore: ["struct.roof_ordinary"],
+          capRate: 0.05,
+          vacancy: 0.05,
+          opex: { shareOfIncome: 0.3 },
+          softCostShare: 0.2,
+          uses: {
+            retail: { hardCost: { amount: usd(200), per: "ft2" } },
+            residential: { hardCost: { amount: usd(180), per: "ft2" } },
+          },
+        });
+        expect(pf.columns.map((c) => [c.label, sf(c.gsf)])).toEqual([
+          ["East Building", 19_600],
+          ["West Building", 19_500],
+        ]);
+
+        // Side-by-side comparison with a single courtyard option works seamlessly.
+        const court = building.stackFloors(ctx, {
+          outline: rect(20, 18, 180, 98),
+          holes: [rect(70, 43, 130, 73)],
+          level,
+          group: "opt-single-court",
+          bands: [{ storeys: 3, use: "residential", floorToFloor: ft(11) }],
+        });
+        const cmp = civil.compareMassing(ctx, "lot", {
+          options: [court.group, campus.group],
+          controls,
+          target: units.of("area", 35_000, "ft2"),
+          proForma: {
+            currency: "USD", columns: "none", capRate: 0.05, vacancy: 0.05, opex: { shareOfIncome: 0.3 }, softCostShare: 0.2,
+            uses: { retail: { hardCost: { amount: usd(200), per: "ft2" } }, residential: { hardCost: { amount: usd(180), per: "ft2" } } },
+          },
+        });
+        expect(cmp.rows.map((r) => [r.option, sf(r.grossArea), sf(r.footprint), r.storeys, r.envelope])).toEqual([
+          ["opt-single-court", 33_000, 11_000, 3, "inside"],
+          ["opt-campus", 39_100, 10_150, 4, "inside"],
+        ]);
+        expect(cmp.rows[0]!.cost).not.toBeNull();
+        expect(cmp.rows[1]!.cost).not.toBeNull();
+      });
+    });
+
+    it("reports setback and height breaches on the offending building without trimming", async () => {
+      await run((ctx) => {
+        const level = lot(ctx);
+        // Setback zone is 10..190 x 15..100, height cap 75 ft.
+        // West is inside; East extends 5 ft past east setback (to x=195) and tops out at 84 ft (9 ft over).
+        const opt = building.stackFloors(ctx, {
+          level,
+          group: "opt-breach-campus",
+          buildings: [
+            {
+              name: "West Low",
+              outline: rect(15, 20, 75, 80),
+              bands: [{ storeys: 2, use: "retail", floorToFloor: ft(15) }],
+            },
+            {
+              name: "East Tall",
+              outline: rect(155, 20, 195, 80),
+              bands: [{ storeys: 7, use: "residential", floorToFloor: ft(12) }],
+            },
+          ],
+          envelope: { parcel: "lot", controls },
+        });
+        expect(opt.envelope).toBe("outside");
+        const by = Object.fromEntries(opt.breaches.map((b) => [b.control, b]));
+        expect(by.setbacks).toBeDefined();
+        // Only East Tall's 7 floors breach setbacks (5 x 60 = 300 sf per floor = 2,100 sf total).
+        expect(by.setbacks!.elementIds).toEqual(opt.buildings[1]!.slabIds);
+        expect(sf(by.setbacks!.over)).toBe(7 * 300);
+        expect(by.height).toBeDefined();
+        expect(units.in_(by.height!.over!, "ft")).toBeCloseTo(9);
+        expect(by.height!.elementIds).toEqual([opt.buildings[1]!.roofId]);
+      });
+    });
+
+    it("refuses mixing outline/bands with buildings, empty buildings, duplicate names, and unknown building keys", async () => {
+      const both = await refusal((ctx) => {
+        building.stackFloors(ctx, {
+          outline: rect(15, 20, 80, 80),
+          bands: [{ storeys: 1, use: "office", floorToFloor: ft(12) }],
+          buildings: [{ name: "A", outline: rect(15, 20, 80, 80), bands: [{ storeys: 1, use: "office", floorToFloor: ft(12) }] }],
+          level: lot(ctx),
+          group: "g-both",
+        });
+      });
+      expect(both).toMatch(/not both/);
+
+      const empty = await refusal((ctx) => {
+        building.stackFloors(ctx, { buildings: [], level: lot(ctx), group: "g-empty" });
+      });
+      expect(empty).toMatch(/at least one building/);
+
+      const dup = await refusal((ctx) => {
+        building.stackFloors(ctx, {
+          level: lot(ctx),
+          group: "g-dup",
+          buildings: [
+            { name: "Tower", outline: rect(15, 20, 60, 80), bands: [{ storeys: 1, use: "office", floorToFloor: ft(12) }] },
+            { name: "Tower", outline: rect(80, 20, 125, 80), bands: [{ storeys: 1, use: "office", floorToFloor: ft(12) }] },
+          ],
+        });
+      });
+      expect(dup).toMatch(/used more than once/);
+
+      const typo = await refusal((ctx) => {
+        building.stackFloors(ctx, {
+          level: lot(ctx),
+          group: "g-typo",
+          buildings: [{ name: "A", outline: rect(15, 20, 60, 80), bands: [{ storeys: 1, use: "office", floorToFloor: ft(12) }], rof: false } as never],
+        });
+      });
+      expect(typo).toMatch(/"rof".*"roof"/);
+    });
   });
 
   it("insets an L at its reflex corner", () => {

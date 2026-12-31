@@ -50,7 +50,7 @@ export function showcaseOptionVsBaseSheet(): readonly Command[] {
         { runs: [{ text: "Field groups only, never values. An element either side can't read, or one that is another kind on one side, says \"not compared\" and why. An interface group with such a member reads unresolved, never untouched." }] },
         { runs: [{ text: "Rename reception to RECEIVING & BREAK in the model and the west option no longer changes it. Undo and the sheet prints as before." }] },
         { runs: [{ text: "ON SAVED BRANCHES", bold: true }] },
-        { runs: [{ text: "Save the base, branch each option from that saved revision and save each. branches.compareToBase(ctx) with reads.compareToBase compares them the same way. A branch made from another revision, saved again since, or not yours to read is reported, not compared. The compare-to-base example runs it." }] },
+        { runs: [{ text: "Save the base, branch each option from that saved revision and save each. branches.compareToBase(ctx) with reads.compareToBase compares them the same way; branches.compareToBaseMetrics(ctx) with metrics: true feeds comparable branches into energy, quantities, first cost and A1–A3 embodied carbon using your own in-memory books. A branch made from another revision, saved again since, or not yours to read is reported, not compared. See compare-to-base and compare-to-base-metrics." }] },
       ],
     },
     {

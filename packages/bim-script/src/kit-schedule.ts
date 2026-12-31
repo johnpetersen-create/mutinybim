@@ -280,7 +280,10 @@ export const schedule = {
    * `spaces`; omitted takes all, an empty list none) with its stable id, type, level, space found by
    * location, systems, manufacturer, model, warranty end, expected life and maintenance tasks. Each value
    * says where it came from (`type`, `instance`, `inferred`, `missing`); `missing` counts each field and
-   * `summary` says what share of rows lacks it. Stored values it can't read are in `problems`.
+   * `summary` says what share of rows lacks it. With `includeProcurement` (`true` or
+   * `{ longLeadOverWeeks, statusDate, atRiskWindowDays }`), each row and the register also include BOM
+   * selection state, lead time, cut sheet, submittal count, earliest 4D need stage, order-by date, float
+   * days and urgency rollup. Stored values it can't read are in `problems`.
    */
   assetRegister: assetRegisterRead,
 

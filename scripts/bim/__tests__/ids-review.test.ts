@@ -85,7 +85,7 @@ it("doesn't silently pass extra specifications, different cardinality, or unsupp
     text.replace('<attribute cardinality="required">', '<attribute cardinality="optional">'),
     text.replace('minOccurs="1"', 'minOccurs="0"'),
     text.replace("<simpleValue>Name</simpleValue>", "<simpleValue>Description</simpleValue>"),
-    text.replace("<simpleValue>IFCDOOR</simpleValue>", "<simpleValue>IFCWALL</simpleValue>"),
+    text.replace("<simpleValue>IFCDOOR</simpleValue>", "<simpleValue>IFCCARTESIANPOINT</simpleValue>"),
     text.replace("IDS/1.0/ids.xsd", "IDS/0.9/ids.xsd"),
     text.replace("<value>", '<value xmlns:xs="http://www.w3.org/2001/XMLSchema"><xs:restriction base="xs:string"><xs:pattern value=".*"/></xs:restriction>').replace("<simpleValue>Entrée &amp; Est</simpleValue>", ""),
     text.replace("<ids ", '<!DOCTYPE ids SYSTEM "https://example.invalid/never-load.dtd"><ids '),
@@ -264,7 +264,7 @@ describe("a literal text property requirement", () => {
       source.replace("<property dataType", '<property uri="https://identifier.buildingsmart.org/uri/example" dataType'),
       source.replace("<value><simpleValue>NEW</simpleValue></value>", ""),
       source.replace("<value><simpleValue>NEW</simpleValue></value>", '<value><xs:restriction xmlns:xs="http://www.w3.org/2001/XMLSchema" base="xs:string"><xs:enumeration value="NEW"/></xs:restriction></value>'),
-      source.replace("</property>", "</property><attribute><name><simpleValue>Name</simpleValue></name><value><simpleValue>Entrée</simpleValue></value></attribute>"),
+      source.replace("</property>", "</property><attribute><name><simpleValue>Description</simpleValue></name><value><simpleValue>Entrée</simpleValue></value></attribute>"),
     ]) expect(checkStatus(bytes, encode(outside))).toMatchObject({ status: "not-checked", code: "unsupported-ids" });
 
     const { door, set, line } = statusLineOf(text, report.globalIds["door-0"]!);

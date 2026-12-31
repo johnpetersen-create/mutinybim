@@ -18,8 +18,10 @@ import { arrivalReadIssue, previousArrivalReaders } from "./stair-reads";
 export type { DecisionReview } from "@permitzip/bim-lint";
 import { clashDelta, type ClashDelta } from "./merge-clash-comparison";
 import { layerThicknessRule } from "@permitzip/bim-pack-architecture";
-import { clashComparisonKey, componentAssumedBody, DUPLICATE_PIPE_RULE, STRUCTURAL_PART_RULE, NEARBY_FAMILY_RULE, prepareClashDecision, type DecisionReview, type Steps, ALL_RULES, CHECK_RULE_STAGES, RULE_UNAVAILABLE_SUBJECT, findingId, finish, stepsWithin, findingOnLevel, LintEngine, lintStageProblem, ruleNotChecked, activeLintRules, ruleOverrideProblems, type LintStage, type RuleParamValue, type RuleSettingStagePatch, type StageSeverityFloors, effectiveLintConfig, effectiveRuleParams, inspectLintRules, linkedIndexesFromSources, notCheckedWords, planRuleSettings, readLintConfig, RULESETS, constructabilityOptionsProblem, constructabilityReview, type ConstructabilityCategory, type ConstructabilityOptions, type ConstructabilityReview, ruleSettingSources, rulesFor, rulesTurnedOff, type RuleDef, type RuleTurnedOff, type Finding, type LinkedRef, type RuleParamEntry, type RuleSettingPatch, type RuleSettingSource, type Ruleset, type Severity, type VerificationCoverageItem, type VerificationCoverageReport, type VerificationCoverageSummary, type VerificationPoint, type VerificationRuleCoverageCounts, type VerificationStatus } from "@permitzip/bim-lint";
-export type { VerificationCoverageItem, VerificationCoverageReport, VerificationCoverageSummary, VerificationPoint, VerificationRuleCoverageCounts, VerificationStatus };
+import { clashComparisonKey, componentAssumedBody, DUPLICATE_PIPE_RULE, STRUCTURAL_PART_RULE, NEARBY_FAMILY_RULE, prepareClashDecision, type DecisionReview, type Steps, ALL_RULES, CHECK_RULE_STAGES, RULE_UNAVAILABLE_SUBJECT, findingId, finish, stepsWithin, findingOnLevel, LintEngine, lintStageProblem, ruleNotChecked, activeLintRules, ruleOverrideProblems, type LintStage, type RuleParamValue, type RuleSettingStagePatch, type StageSeverityFloors, effectiveLintConfig, effectiveRuleParams, evaluateRuleParamBasis, inspectLintRules, linkedIndexesFromSources, notCheckedWords, planRuleSettings, readLintConfig, RULESETS, constructabilityOptionsProblem, constructabilityReview, type ConstructabilityCategory, type ConstructabilityOptions, type ConstructabilityReview, type LintRuleBasisReport, type RuleParamBasisEntry, ruleSettingSources, rulesFor, rulesTurnedOff, type RuleDef, type RuleTurnedOff, type Finding, type LinkedRef, type RuleParamEntry, type RuleSettingPatch, type RuleSettingSource, type Ruleset, type Severity, type VerificationCoverageItem, type VerificationCoverageReport, type VerificationCoverageSummary, type VerificationPoint, type VerificationRuleCoverageCounts, type VerificationStatus } from "@permitzip/bim-lint";
+import { valueBasisProblem, type BasisRollup } from "@permitzip/bim-kernel/basis";
+import type { ValueBasisInput } from "./kit-value-basis";
+export type { LintRuleBasisReport, RuleParamBasisEntry, VerificationCoverageItem, VerificationCoverageReport, VerificationCoverageSummary, VerificationPoint, VerificationRuleCoverageCounts, VerificationStatus };
 import {
   DEFAULT_SETTINGS,
   MAX_REFERENCE_TRIANGLES,
@@ -113,7 +115,7 @@ import {
 } from "./floor-finish-coverage";
 import { readFindingLedger, type FindingLedgerSpec } from "./finding-trace";
 import type { FindingTrace } from "@permitzip/bim-kernel/findings";
-import { servicesIn } from "./services-in";
+import { servicesIn, servicesInLayoutPoints } from "./services-in";
 import { orphanRuns, type OrphanRunsOptions, type OrphanRunsReport } from "./kit-reachability";
 import { whichChanged, type WhichChangedReport, type WhichChangedSpec } from "./which-changed";
 import { evaluateBuildingCode, type BuildingCodeReport, type BuildingCodeSpec } from "./kit-building-code";
@@ -187,7 +189,19 @@ export type {
   FloorFinishCoverageValidationSpec,
   FloorFinishExclusionConfirmationSpec,
 } from "./floor-finish-coverage";
-export type { ServiceCircuit, ServiceInZone, ServicesInPlanRegion, ServicesInRegion, ServicesInResult, ServicesInSpec } from "./services-in";
+export type {
+  ServiceCircuit,
+  ServiceInZone,
+  ServicesInLayoutPoint,
+  ServicesInLayoutPointRole,
+  ServicesInLayoutPointsOptions,
+  ServicesInLayoutPointSet,
+  ServicesInLayoutPointTrade,
+  ServicesInPlanRegion,
+  ServicesInRegion,
+  ServicesInResult,
+  ServicesInSpec,
+} from "./services-in";
 export type { InsulationFitResult, InsulationFitSpec, InsulationPenetrationResult, InsulationPenetrationSpec };
 
 /**
@@ -253,6 +267,7 @@ export interface RawVerificationCoverageOptions {
   readonly skipRules?: readonly string[];
   readonly onlyRules?: readonly string[];
   readonly ruleParams?: Readonly<Record<string, Readonly<Record<string, RuleParamValue>>>>;
+  readonly ruleParamBasis?: Readonly<Record<string, Readonly<Record<string, ValueBasisInput>>>>;
 }
 
 export const CLASH_DETAIL_LEVELS = ["summary", "compact", "full"] as const;
@@ -451,6 +466,12 @@ export interface ClashCheckSpec {
    * A rule or parameter that doesn't exist, or a value of the wrong type or out of range, is refused.
    */
   readonly ruleParams?: Readonly<Record<string, Readonly<Record<string, RuleParamValue>>>>;
+  /**
+   * Optional shared `ValueBasis` provenance for session-overridden rule parameters, keyed by rule id
+   * then parameter name. When supplied (or stored in `checks.configureRules` `paramBasis`), the check
+   * report surfaces `ruleBasis` and `basisSummary`.
+   */
+  readonly ruleParamBasis?: Readonly<Record<string, Readonly<Record<string, ValueBasisInput>>>>;
 }
 
 /** `checks.doorClearance`: which doors to check, and the depth of each landing or rolling door approach. */
@@ -516,6 +537,7 @@ export interface RawClashReportOptions {
   readonly skipRules?: readonly string[];
   readonly onlyRules?: readonly string[];
   readonly ruleParams?: Readonly<Record<string, Readonly<Record<string, RuleParamValue>>>>;
+  readonly ruleParamBasis?: Readonly<Record<string, Readonly<Record<string, ValueBasisInput>>>>;
 }
 
 /** One check rule as `checks.rules` lists it: what it is, what it ships with, and what is in force on this model. */
@@ -663,6 +685,10 @@ export interface ClashReport {
   readonly not_checked?: readonly ClashNotChecked[];
   /** Per-connection verification coverage evaluated before finding/severity filters (present when `verificationCoverage: true`). */
   readonly verification_coverage?: VerificationCoverageReport;
+  /** Overridden rule parameters evaluated in this check with their `ValueBasis` provenance (present when any evaluated rule carries `paramBasis`). */
+  readonly ruleBasis?: readonly RuleParamBasisEntry[];
+  /** Shared kernel `ValueBasis` rollup across `ruleBasis` (present when any evaluated rule carries `paramBasis`). */
+  readonly basisSummary?: BasisRollup;
   readonly findings?: readonly (CompactClashFinding | Finding)[];
 }
 
@@ -738,24 +764,72 @@ export function listCheckRules(model: Pick<ModelState, "elements">, spec: CheckR
   return out;
 }
 
-/** `ruleParams` as the session layer of rule settings: every rule named, every parameter declared and in range. */
-function sessionRuleParams(params: RawClashReportOptions["ruleParams"]): Record<string, { readonly params: Readonly<Record<string, RuleParamValue>> }> | undefined {
-  if (params === undefined) return undefined;
+/** `ruleParams` and `ruleParamBasis` as the session layer of rule settings: every rule named, every parameter declared and in range, every basis valid. */
+function sessionRuleParams(
+  params: RawClashReportOptions["ruleParams"],
+  paramBasis?: RawClashReportOptions["ruleParamBasis"],
+): Record<string, { readonly params?: Readonly<Record<string, RuleParamValue>>; readonly paramBasis?: Readonly<Record<string, ValueBasisInput>> }> | undefined {
+  if (params === undefined && paramBasis === undefined) return undefined;
   const rules = new Map([...activeLintRules(), ...REVIEWS_ON_REQUEST].map((r) => [r.id, r]));
-  const out: Record<string, { readonly params: Readonly<Record<string, RuleParamValue>> }> = {};
-  for (const [id, values] of Object.entries(params)) {
-    const rule = rules.get(id);
-    if (!rule) throw new ScriptBuildError(`ruleParams names "${id}", which is no check rule. checks.rules(ctx, { search }) lists the rule ids.`);
-    const declared = Object.keys(rule.params ?? {});
-    const unknown = Object.keys(values).find((k) => !declared.includes(k));
-    if (unknown !== undefined) {
-      throw new ScriptBuildError(`${id} has no parameter "${unknown}". ${declared.length > 0 ? `It takes ${declared.join(", ")}.` : "It takes none."}`);
+  const out: Record<string, { params?: Readonly<Record<string, RuleParamValue>>; paramBasis?: Readonly<Record<string, ValueBasisInput>> }> = {};
+  if (params !== undefined) {
+    for (const [id, values] of Object.entries(params)) {
+      const rule = rules.get(id);
+      if (!rule) throw new ScriptBuildError(`ruleParams names "${id}", which is no check rule. checks.rules(ctx, { search }) lists the rule ids.`);
+      const declared = Object.keys(rule.params ?? {});
+      const unknown = Object.keys(values).find((k) => !declared.includes(k));
+      if (unknown !== undefined) {
+        throw new ScriptBuildError(`${id} has no parameter "${unknown}". ${declared.length > 0 ? `It takes ${declared.join(", ")}.` : "It takes none."}`);
+      }
+      const problems = ruleOverrideProblems(rule, { params: values });
+      if (problems.length > 0) throw new ScriptBuildError(`ruleParams for ${id}: ${problems[0]}`);
+      out[id] = { ...(out[id] ?? {}), params: { ...values } };
     }
-    const problems = ruleOverrideProblems(rule, { params: values });
-    if (problems.length > 0) throw new ScriptBuildError(`ruleParams for ${id}: ${problems[0]}`);
-    out[id] = { params: { ...values } };
+  }
+  if (paramBasis !== undefined) {
+    if (!paramBasis || typeof paramBasis !== "object" || Array.isArray(paramBasis)) {
+      throw new ScriptBuildError("ruleParamBasis must be an object keyed by rule id.");
+    }
+    for (const [id, bases] of Object.entries(paramBasis)) {
+      const rule = rules.get(id);
+      if (!rule) throw new ScriptBuildError(`ruleParamBasis names "${id}", which is no check rule. checks.rules(ctx, { search }) lists the rule ids.`);
+      if (!bases || typeof bases !== "object" || Array.isArray(bases)) {
+        throw new ScriptBuildError(`ruleParamBasis for ${id} must be an object keyed by parameter name.`);
+      }
+      const declared = Object.keys(rule.params ?? {});
+      for (const [name, basis] of Object.entries(bases)) {
+        if (!declared.includes(name)) {
+          throw new ScriptBuildError(`${id} has no parameter "${name}" for ruleParamBasis. ${declared.length > 0 ? `It takes ${declared.join(", ")}.` : "It takes none."}`);
+        }
+        const problem = valueBasisProblem(basis);
+        if (problem) throw new ScriptBuildError(`ruleParamBasis for ${id}.${name}: ${problem}`);
+      }
+      out[id] = { ...(out[id] ?? {}), paramBasis: { ...bases } };
+    }
   }
   return out;
+}
+
+/** Rule parameter `ValueBasis` rollup for the rules evaluated by these clash options; null when no rule carries any `paramBasis`. */
+function clashRuleParamBasis(model: ModelState, options: RawClashReportOptions): LintRuleBasisReport | null {
+  const ruleset: Ruleset = options.ruleset ?? (options.onlyRules ? "issue" : "coordination");
+  const named = namedRules(model, options.onlyRules, options.ruleset, options.skipRules ?? []);
+  const sessionParams = sessionRuleParams(options.ruleParams, options.ruleParamBasis);
+  const sessionOverrides: Record<string, { readonly enabled?: boolean; readonly params?: Readonly<Record<string, RuleParamValue>>; readonly paramBasis?: Readonly<Record<string, ValueBasisInput>> }> = { ...(sessionParams ?? {}) };
+  for (const id of named?.extraEnabled ?? []) {
+    sessionOverrides[id] = { ...(sessionOverrides[id] ?? {}), enabled: true };
+  }
+  const config = readLintConfig({
+    ruleset,
+    ...(options.skipRules ? { disabled_rules: [...options.skipRules] } : {}),
+    ...(Object.keys(sessionOverrides).length > 0 ? { rule_overrides: sessionOverrides } : {}),
+  });
+  const types = allowedRules(options.types);
+  const only = named ? new Set(named.ids) : null;
+  const candidates = [...activeLintRules(), ...requestedReviews(types, options.onlyRules)];
+  const active = rulesFor(candidates, effectiveLintConfig(model, config))
+    .filter((r) => (!types || types.has(r.id)) && (!only || only.has(r.id)));
+  return evaluateRuleParamBasis(model, config, active);
 }
 
 /** `onlyRules` as the check takes it: every name a rule this rule set runs, or a refusal that says which name is wrong and what is close. */
@@ -979,8 +1053,8 @@ function* scopedClashSteps(
   const effectiveIncludeLinked = options.includeLinked !== false && resolvedLinked.length > 0;
   const linkedInForce = effectiveIncludeLinked ? resolvedLinked : NO_LINKED;
 
-  const sessionParams = sessionRuleParams(options.ruleParams);
-  const sessionOverrides: Record<string, { readonly enabled?: boolean; readonly params?: Readonly<Record<string, RuleParamValue>> }> = { ...(sessionParams ?? {}) };
+  const sessionParams = sessionRuleParams(options.ruleParams, options.ruleParamBasis);
+  const sessionOverrides: Record<string, { readonly enabled?: boolean; readonly params?: Readonly<Record<string, RuleParamValue>>; readonly paramBasis?: Readonly<Record<string, ValueBasisInput>> }> = { ...(sessionParams ?? {}) };
   for (const id of named?.extraEnabled ?? []) {
     sessionOverrides[id] = { ...(sessionOverrides[id] ?? {}), enabled: true };
   }
@@ -1575,11 +1649,13 @@ function clashSummary(
   const assumedBodies = assumedBodiesNotChecked(model, options, scoped, unavailable);
   const notChecked = [...(junctions ? [junctions] : []), ...rulesNotChecked(model, options, scoped, unavailable), ...(assumedBodies ? [assumedBodies] : [])];
   const notRun = namedNotRun(options, unavailable);
+  const ruleParamBasis = clashRuleParamBasis(model, options);
   const warnings = [failed, unreadLinksWords(unread), incompleteLinks, warning, namedScope, capped, reachCut, past, unmatched].filter(Boolean);
   const report = {
     ...(turnedOff.length > 0 ? { turned_off: turnedOff } : {}),
     ...(notRun.length > 0 ? { not_run: notRun } : {}),
     ...(notChecked.length > 0 ? { not_checked: notChecked } : {}),
+    ...(ruleParamBasis ? { ruleBasis: ruleParamBasis.parameters, basisSummary: ruleParamBasis.summary } : {}),
     ...(changes ? { changes } : {}),
     scope, coverage, detail, total: all.length, ...(filters.length > 0 ? { filtered_by: filters } : {}),
     include_linked: effectiveIncludeLinked, linked_models: linkedModels,
@@ -1619,6 +1695,7 @@ function toRawOptions(spec: ClashReportSpec): RawClashReportOptions {
     ...(spec.skipRules ? { skipRules: spec.skipRules } : {}),
     ...(spec.onlyRules ? { onlyRules: spec.onlyRules } : {}),
     ...(spec.ruleParams ? { ruleParams: spec.ruleParams } : {}),
+    ...(spec.ruleParamBasis ? { ruleParamBasis: spec.ruleParamBasis } : {}),
     ...(spec.verificationCoverage !== undefined ? { verificationCoverage: spec.verificationCoverage } : {}),
   };
 }
@@ -1945,8 +2022,9 @@ export interface RiskReportSpec extends Omit<RiskReportOptions, "changes"> {
 const RISK_CLASH_OPTIONS = knownOptionKeys<NonNullable<RiskReportSpec["clashes"]>>({
   stage: true, types: true, minSeverity: true, scope: true, level: true, ids: true, involving: true,
   idPrefix: true, includeLinked: true, tolerance: true, softClearance: true, structureClearance: true,
-  skipRules: true, onlyRules: true, ruleParams: true,
+  skipRules: true, onlyRules: true, ruleParams: true, ruleParamBasis: true,
 });
+const CONFIGURE_RULES_OPTIONS = knownOptionKeys<ConfigureRulesSpec>({ layer: true, rules: true, replace: true, note: true });
 const RISK_OPTIONS = knownOptionKeys<RiskReportSpec>({ sources: true, clashes: true, bucket: true, levels: true, rooms: true, units: true, maxBuckets: true, changes: true });
 const RISK_CHANGE_OPTIONS = knownOptionKeys<Omit<RiskChangeInput, "completeRead">>({ label: true, elementIds: true, changedCount: true });
 
@@ -2063,6 +2141,14 @@ export function runClashCheck(ctx: ScriptContext, spec: ClashCheckSpec, checked?
       };
       reportNew("Rules the stored settings turned off", clashRulesTurnedOff(model, raw));
       reportNew("Rules that did not run", namedNotRun(raw, unavailable));
+      const ruleParamBasis = clashRuleParamBasis(model, raw);
+      if (ruleParamBasis) {
+        const key = `rule-param-basis:${JSON.stringify(ruleParamBasis.parameters)}`;
+        if (!seen.has(key)) {
+          ctx.report("Rule parameter basis", { ruleBasis: ruleParamBasis.parameters, basisSummary: ruleParamBasis.summary });
+          seen.add(key);
+        }
+      }
     }
     return spec.maxFindings !== undefined ? all.slice(0, clashFindingCap(spec.maxFindings)) : all;
   });
@@ -2238,6 +2324,14 @@ export const checks = {
    * it never says a circuit is off. Needs `reads: { all: true }`.
    */
   servicesIn,
+  /**
+   * Hidden services in a cut/core zone as field layout points with `#2277` survey site coordinates
+   * (`northing`, `easting`, `elevation`), directly accepted by `documents.exportModel` for
+   * `layout-points-csv`, `layout-points-dxf`, and `layout-points-landxml`. Reuses `checks.servicesIn`
+   * and the model's saved survey basis (refusing without one, never guessing coordinates), carrying
+   * circuit/system metadata, `notChecked`, and the live-circuit safety note. Needs `reads: { all: true }`.
+   */
+  servicesInLayoutPoints,
   /** Check a selected insulation proxy against one solid, without inferring material or intent. */
   insulationPenetration(ctx: ScriptContext, spec: InsulationPenetrationSpec): InsulationPenetrationResult {
     return onWorking(ctx, "checks.insulationPenetration", model =>
@@ -2257,7 +2351,11 @@ export const checks = {
    * declare, in words.
    */
   configureRules(ctx: ScriptContext, spec: ConfigureRulesSpec): ConfigureRulesResult {
-    if (!spec || typeof spec !== "object" || typeof spec.rules !== "object" || spec.rules === null) {
+    if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+      throw new ScriptBuildError('checks.configureRules needs the rules to set, e.g. { rules: { "clash-soft": { severity: "error" } } }. List them with checks.rules(ctx).');
+    }
+    assertKnownOptions(spec, CONFIGURE_RULES_OPTIONS, "checks.configureRules");
+    if (typeof spec.rules !== "object" || spec.rules === null) {
       throw new ScriptBuildError('checks.configureRules needs the rules to set, e.g. { rules: { "clash-soft": { severity: "error" } } }. List them with checks.rules(ctx).');
     }
     const layer: RuleSettingLayer = spec.layer ?? "project";

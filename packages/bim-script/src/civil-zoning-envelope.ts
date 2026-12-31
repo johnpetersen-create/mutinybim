@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
+import type { BasisRollup, ValueBasis } from "@permitzip/bim-kernel/basis";
 import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import { lengthOptionIn, refuseExtraUnit } from "./length-option";
 import { ScriptRunError, type ScriptContext } from "./context";
 import type { PlanPoint } from "./kit-building";
+import type { ValueBasisInput } from "./kit-value-basis";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 
 /**
@@ -23,7 +25,7 @@ export type CivilHeightBasis = "grade" | "datum" | (string & {});
  * counts as checked against the code.
  */
 export type CivilSetbackControl =
-  | { readonly value: Measure; readonly source: string; readonly verified?: boolean }
+  | { readonly value: Measure; readonly source: string; readonly verified?: boolean; readonly valueBasis?: ValueBasisInput }
   | { readonly fromParcel: true; readonly source?: string; readonly verified?: boolean };
 
 /**
@@ -31,21 +33,21 @@ export type CivilSetbackControl =
  * "datum", or custom ordinance text), `fromParcel: true`, or `{ none: true }`.
  */
 export type CivilHeightCapControl =
-  | { readonly value: Measure; readonly basis: CivilHeightBasis; readonly source: string; readonly verified?: boolean }
+  | { readonly value: Measure; readonly basis: CivilHeightBasis; readonly source: string; readonly verified?: boolean; readonly valueBasis?: ValueBasisInput }
   | { readonly fromParcel: true; readonly basis?: CivilHeightBasis; readonly source?: string; readonly verified?: boolean }
-  | { readonly none: true; readonly source: string; readonly verified?: boolean };
+  | { readonly none: true; readonly source: string; readonly verified?: boolean; readonly valueBasis?: ValueBasisInput };
 
 /** Maximum Floor Area Ratio (numeric ratio > 0), `fromParcel: true`, or `{ none: true }`. */
 export type CivilRatioControl =
-  | { readonly value: number; readonly source: string; readonly verified?: boolean }
+  | { readonly value: number; readonly source: string; readonly verified?: boolean; readonly valueBasis?: ValueBasisInput }
   | { readonly fromParcel: true; readonly source?: string; readonly verified?: boolean }
-  | { readonly none: true; readonly source: string; readonly verified?: boolean };
+  | { readonly none: true; readonly source: string; readonly verified?: boolean; readonly valueBasis?: ValueBasisInput };
 
 /** Maximum lot coverage percentage (0 < value <= 100), `fromParcel: true`, or `{ none: true }`. */
 export type CivilCoverageControl =
-  | { readonly value: number; readonly source: string; readonly verified?: boolean }
+  | { readonly value: number; readonly source: string; readonly verified?: boolean; readonly valueBasis?: ValueBasisInput }
   | { readonly fromParcel: true; readonly source?: string; readonly verified?: boolean }
-  | { readonly none: true; readonly source: string; readonly verified?: boolean };
+  | { readonly none: true; readonly source: string; readonly verified?: boolean; readonly valueBasis?: ValueBasisInput };
 
 export type CivilZoningControlStatus = "verified" | "unverified" | "not_set" | "none";
 export type CivilZoningCheckResultCode = "pass" | "fail" | "not_checked" | "not_set";
@@ -89,6 +91,8 @@ export interface CivilZoningControlSummary {
   readonly source: string | null;
   readonly verified: boolean;
   readonly status: CivilZoningControlStatus;
+  readonly valueBasis: ValueBasis | null;
+  readonly valueBasisWords: string;
 }
 
 export interface CivilZoningEnvelopeSpec {
@@ -143,8 +147,11 @@ export interface CivilZoningEnvelope {
   readonly edges: readonly {
     readonly index: number; readonly role: CivilEdgeRole | null; readonly from: PlanPoint; readonly to: PlanPoint; readonly length: Measure;
     readonly setback: Measure | null; readonly source: string | null; readonly verified: boolean;
+    readonly valueBasis: ValueBasis | null; readonly valueBasisWords: string;
   }[];
   readonly controls: readonly CivilZoningControlSummary[];
+  /** Shared `ValueBasis` rollup across all resolved zoning controls used in this envelope. */
+  readonly basisSummary: BasisRollup;
   /** The drawn setback zone, checked against the footprint. matches / inside: it fits. outside: it reaches past a setback. */
   readonly drawn: {
     readonly zoneId: string; readonly zoneName: string | null; readonly area: Measure;
@@ -163,6 +170,8 @@ export interface CivilZoningCheckControlRow {
   readonly verified: boolean;
   readonly result: CivilZoningCheckResultCode;
   readonly detail: string;
+  readonly valueBasis: ValueBasis | null;
+  readonly valueBasisWords: string;
 }
 
 export interface CivilZoningEncroachment {
@@ -198,6 +207,8 @@ export interface CivilZoningCheck {
   readonly lotArea: CivilZoningLotArea;
   readonly building: CivilZoningCheckBuildingSummary;
   readonly controls: readonly CivilZoningCheckControlRow[];
+  /** Shared `ValueBasis` rollup across all resolved zoning controls used in this check. */
+  readonly basisSummary: BasisRollup;
   readonly encroachments: readonly CivilZoningEncroachment[];
   readonly reasons: readonly string[];
 }
@@ -235,8 +246,9 @@ interface ZoningEnvelopeRead {
   readonly lotArea: LotAreaRaw;
   readonly footprint: readonly Mm[] | null; readonly footprintAreaMm2: number | null;
   readonly envelope3d: Envelope3dRaw | null;
-  readonly edges: readonly { readonly index: number; readonly role: CivilEdgeRole | null; readonly from: Mm; readonly to: Mm; readonly lengthMm: number; readonly setbackMm: number | null; readonly source: string | null; readonly verified: boolean }[];
+  readonly edges: readonly { readonly index: number; readonly role: CivilEdgeRole | null; readonly from: Mm; readonly to: Mm; readonly lengthMm: number; readonly setbackMm: number | null; readonly source: string | null; readonly verified: boolean; readonly valueBasis: ValueBasis | null; readonly valueBasisWords: string }[];
   readonly controls: readonly CivilZoningControlSummary[];
+  readonly basisSummary: BasisRollup;
   readonly drawn: {
     readonly zoneId: string; readonly zoneName: string | null; readonly areaMm2: number; readonly fit: "matches" | "inside" | "outside"; readonly message: string;
     readonly breaches: readonly { readonly edge: number; readonly role: CivilEdgeRole; readonly overMm: number }[];
@@ -258,6 +270,7 @@ interface ZoningCheckRead {
     readonly coveragePct: number | null; readonly far: number | null;
   };
   readonly controls: readonly CivilZoningCheckControlRow[];
+  readonly basisSummary: BasisRollup;
   readonly encroachments: readonly {
     readonly elementId: string; readonly areaMm2: number;
     readonly vertices: readonly { readonly at: Mm; readonly overMm: number | null }[];
@@ -275,12 +288,12 @@ export const ZONING_CHECK_OPTIONS = knownOptionKeys<CivilZoningCheckSpec>({
   maxFar: true, maxLotCoverage: true, recordedLotArea: true, lotAreaBasis: true, drawnZone: true, group: true,
 });
 const SETBACK_ROLES = knownOptionKeys<NonNullable<CivilZoningEnvelopeSpec["setbacks"]>>({ front: true, side: true, rear: true });
-const SETBACK_VALUE_KEYS = knownOptionKeys<{ value: Measure; source: string; verified?: boolean }>({ value: true, source: true, verified: true });
+const SETBACK_VALUE_KEYS = knownOptionKeys<{ value: Measure; source: string; verified?: boolean; valueBasis?: ValueBasisInput }>({ value: true, source: true, verified: true, valueBasis: true });
 const SETBACK_PARCEL_KEYS = knownOptionKeys<{ fromParcel: true; source?: string; verified?: boolean }>({ fromParcel: true, source: true, verified: true });
-const HEIGHT_VALUE_KEYS = knownOptionKeys<{ value: Measure; basis: CivilHeightBasis; source: string; verified?: boolean }>({ value: true, basis: true, source: true, verified: true });
+const HEIGHT_VALUE_KEYS = knownOptionKeys<{ value: Measure; basis: CivilHeightBasis; source: string; verified?: boolean; valueBasis?: ValueBasisInput }>({ value: true, basis: true, source: true, verified: true, valueBasis: true });
 const HEIGHT_PARCEL_KEYS = knownOptionKeys<{ fromParcel: true; basis?: CivilHeightBasis; source?: string; verified?: boolean }>({ fromParcel: true, basis: true, source: true, verified: true });
-const NONE_CONTROL_KEYS = knownOptionKeys<{ none: true; source: string; verified?: boolean }>({ none: true, source: true, verified: true });
-const RATIO_VALUE_KEYS = knownOptionKeys<{ value: number; source: string; verified?: boolean }>({ value: true, source: true, verified: true });
+const NONE_CONTROL_KEYS = knownOptionKeys<{ none: true; source: string; verified?: boolean; valueBasis?: ValueBasisInput }>({ none: true, source: true, verified: true, valueBasis: true });
+const RATIO_VALUE_KEYS = knownOptionKeys<{ value: number; source: string; verified?: boolean; valueBasis?: ValueBasisInput }>({ value: true, source: true, verified: true, valueBasis: true });
 
 function areaMm2Option(value: Measure, what: string): number {
   refuseExtraUnit(value, what);
@@ -421,8 +434,10 @@ function mapEnvelope(out: ZoningEnvelopeRead): CivilZoningEnvelope {
     edges: out.edges.map((e) => ({
       index: e.index, role: e.role, from: at2(e.from), to: at2(e.to), length: len(e.lengthMm),
       setback: lenOrNull(e.setbackMm), source: e.source, verified: e.verified,
+      valueBasis: e.valueBasis, valueBasisWords: e.valueBasisWords,
     })),
     controls: out.controls,
+    basisSummary: out.basisSummary,
     drawn: out.drawn === null ? null : {
       zoneId: out.drawn.zoneId, zoneName: out.drawn.zoneName, area: area(out.drawn.areaMm2), fit: out.drawn.fit, message: out.drawn.message,
       breaches: out.drawn.breaches.map((b) => ({ edge: b.edge, role: b.role, over: len(b.overMm) })),
@@ -468,6 +483,7 @@ export function checkZoning(ctx: ScriptContext, parcelId: string, spec: CivilZon
       far: out.building.far,
     },
     controls: out.controls,
+    basisSummary: out.basisSummary,
     encroachments: out.encroachments.map((enc) => ({
       elementId: enc.elementId,
       area: area(enc.areaMm2),

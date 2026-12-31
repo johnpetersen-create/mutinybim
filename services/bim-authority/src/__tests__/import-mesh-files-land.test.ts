@@ -171,4 +171,44 @@ describe("landing an import with mesh files", () => {
     expect(result.report.stayLinked).toBe(2);
     expect(result.report.classes.flatMap((c) => c.linked.map((l) => l.reason))).toContain("its shape is a mesh, and a generic model here can only be a box, upright prism or cylinder");
   });
+
+  it("prefers putAll when supplied, passes every planned mesh with the actor once before any submit, and preserves ImportRefusal", async () => {
+    const host = await InMemoryBranchHost.start({ ...hostModel(), modelId: "site-1" });
+    const main = await host.main.store.head();
+    const store = memoryMeshFileStore();
+    const events: string[] = [];
+    const seenActors: string[] = [];
+    const put = jest.fn(async () => { throw new Error("single put should not run when putAll is provided"); });
+    const batchMeshFiles: NonNullable<ImportLandDeps["meshFiles"]> = {
+      put,
+      putAll: async (files, modelId, actor) => {
+        events.push(`putAll:${files.size}`);
+        seenActors.push(actor.id);
+        for (const [digest, bytes] of files) await store.put(digest, bytes, modelId);
+      },
+    };
+    const base = depsFor(host, batchMeshFiles);
+    const twice = readIfcSource(twoShapes(), { sourceId: "mesh-batch", label: "Meshes", disciplines: ["architecture"] });
+    const landed = await landImportOnBranch({
+      ...base,
+      openBranch: async (id) => {
+        const seq = await base.openBranch(id);
+        return { ...seq, head: seq.head.bind(seq), submit: (...a: Parameters<typeof seq.submit>) => { events.push("submit"); return seq.submit(...a); } };
+      },
+    }, { main, source: twice, referenceId: "ref", sourceKey: "v1", branchName: "Batch Proposal", actor: rao });
+    expect(landed.status).toBe("done");
+    expect(put).not.toHaveBeenCalled();
+    expect(events[0]).toBe("putAll:2");
+    expect(events.slice(1).every((e) => e === "submit")).toBe(true);
+    expect(seenActors).toEqual([rao.id]);
+    expect(store.files.size).toBe(2);
+
+    const { ImportRefusal } = await import("../import");
+    const refusing: NonNullable<ImportLandDeps["meshFiles"]> = {
+      put,
+      putAll: async () => { throw new ImportRefusal("Storage quota reached; nothing was imported."); },
+    };
+    await expect(landImportOnBranch(depsFor(host, refusing), { main, source: twice, referenceId: "ref", sourceKey: "v1", branchName: "Refused Batch", actor: rao }))
+      .rejects.toThrow("Storage quota reached; nothing was imported.");
+  });
 });

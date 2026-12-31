@@ -137,8 +137,18 @@ describe("servicesInZone (@permitzip/bim-lint shared primitive)", () => {
     expect(pipe.carries).toBe("Domestic cold water");
     expect(pipe.depthFromFaceMm).toBe(0);
     expect(pipe.gapMm).toBe(0);
+    // Pipe crosses the 8 in. wall along y at x = 5 ft, y = 0, z = 4 ft
+    expect(pipe.atMm.x).toBeCloseTo(5 * FT, 1);
+    expect(pipe.atMm.y).toBeCloseTo(0, 1);
+    expect(pipe.atMm.z).toBeCloseTo(4 * FT, 1);
+    expect(pipe.endpointsMm).toBeDefined();
+    expect(pipe.endpointsMm![0].y).toBeCloseTo(-4 * IN, 1);
+    expect(pipe.endpointsMm![1].y).toBeCloseTo(4 * IN, 1);
 
     const sw = byId.get("sw-1")!;
+    expect(sw.atMm.x).toBeCloseTo(16 * FT, 1);
+    expect(Math.abs(sw.atMm.y)).toBeLessThan(20);
+    expect(sw.endpointsMm).toBeUndefined();
     expect(sw.circuits).toEqual([
       expect.objectContaining({
         linkId: "ckt-3",

@@ -469,7 +469,7 @@ export function ProjectHub(props: Pick<SurfaceRailProps, 'store' | 'projectId' |
   const [changeOrderCount, setChangeOrderCount] = useState<number | null>(null)
   const [costBookCount, setCostBookCount] = useState<number | null>(null)
   const openHubSection = props.open.kind === 'hub' ? props.open.section : null
-  const { layout } = useLayoutPrefs()
+  const { layout, focusedPreset } = useLayoutPrefs()
   const [moreOpen, setMoreOpen] = useState(false)
   const moreId = useId()
 
@@ -520,7 +520,7 @@ export function ProjectHub(props: Pick<SurfaceRailProps, 'store' | 'projectId' |
     { id: 'governance' as const, label: 'Codes & Sign-off', count: model ? codeCount : null, icon: BookOpenCheck },
     { id: 'versions' as const, label: 'Versions & Groups', count: model ? groupCount : null, icon: GitBranch },
   ]
-  const { shown, more } = focusedHubItems(hubItems, layout, openHubSection)
+  const { shown, more } = focusedHubItems(hubItems, layout, openHubSection, focusedPreset)
   return (
     <nav className="flex flex-col gap-0.5" aria-label="Project hub sections">
       {shown.map((item) => <HubButton key={item.id} item={item} open={props.open} onOpen={props.onOpen} />)}

@@ -1,19 +1,37 @@
 import {
+  ceilingReference,
+  ceilingSlope,
+  compareScanToSurfaces,
   fitHorizontalPlaneCandidates,
   fitWallCandidates,
   fitWallOpeningCandidates,
+  isLiveElement,
+  isOpenToStructure,
   lengthText,
   levelOf as levelOfElement,
+  NO_RECORDED_REASON,
+  readableSlab,
+  recordedReasonsForElements,
   scanCut,
   scanWallDeviation,
+  slabTop,
   unitSystemOf,
   wallBodyProfile,
+  type AsBuiltReason,
+  type BimElement,
+  type Ceiling,
   type HorizontalPlaneRole,
   type OpeningFitWall,
   type ScanBasis,
   type ScanCloud,
+  type ScanCompareElementKind,
+  type ScanCompareStatus,
+  type ScanCompareSurfaceInput,
+  type ScanCompareWallInput,
   type ScanCrsCitation,
   type ScanUnit,
+  type Slab,
+  type Tilt,
   type Wall,
   type WallDeviation,
   type WallOpeningCandidate,
@@ -26,7 +44,7 @@ import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import { ScriptReadError } from "./slice";
 import { onWorking, sliceOf } from "./working";
 
-export type { HorizontalPlaneRole, WallOpeningCandidate, WallOpeningKind };
+export type { HorizontalPlaneRole, ScanCompareElementKind, ScanCompareStatus, WallOpeningCandidate, WallOpeningKind };
 
 const mmLength = (v: number): Measure => measure("length", v, "mm");
 
@@ -477,5 +495,510 @@ export function fitWallOpenings(ctx: ScriptContext, spec: FitWallOpeningsSpec): 
     link: cloud.linkId,
     wallId,
     ...result,
+  };
+}
+
+export type ScanCompareReasonStatus = "recorded" | "no recorded reason" | "not_applicable" | "not_checked";
+
+export interface CompareScanToModelSpec {
+  /** Linked point cloud id (as listed by `building.scanLinks`). */
+  readonly scan: string;
+  /** Optional level id or name filter. */
+  readonly level?: string;
+  /** Optional explicit wall, slab, or ceiling element ids to compare. */
+  readonly elementIds?: readonly string[];
+  /** Element kinds to compare (default `["wall", "slab", "ceiling"]`). */
+  readonly include?: readonly ScanCompareElementKind[];
+  /** Allowed face/surface deviation (default `15 mm`). */
+  readonly tolerance?: Measure;
+  /** Optional hard cap on largest single-point deviation for `"matches"` (must be `>= tolerance`). */
+  readonly maxTolerance?: Measure;
+  /** Distance from modeled faces/surfaces within which scan points associate (default `250 mm`, must be `>= tolerance`). */
+  readonly searchBand?: Measure;
+  /** Minimum associated scan points required before classifying as `"matches"` or `"out_of_tolerance"` instead of `"unverified"` (default `10`). */
+  readonly minPoints?: number;
+  /** Detect strong fitted scan planes that match no modeled element (default `true`). */
+  readonly includeUnmodeled?: boolean;
+  /** Attach linked #2261 questions, field-verify records, divergences, finding decisions, and determinations to out-of-tolerance elements (default `true`). */
+  readonly includeReasons?: boolean;
+}
+
+export interface CompareScanToModelElement {
+  readonly elementId: string;
+  readonly kind: ScanCompareElementKind;
+  readonly label: string;
+  readonly levelId: string | null;
+  readonly status: ScanCompareStatus;
+  readonly pointCount: number;
+  /** Fraction of wall length or horizontal surface area covered by scan points (0 to 1). */
+  readonly coverage: number;
+  /** Signed normal offset (walls) or elevation offset (slabs/ceilings); null when unverified. */
+  readonly signedOffset: Measure | null;
+  readonly signedOffsetMm: number | null;
+  /** Root mean square deviation from the modeled face(s); null when unverified. */
+  readonly rmsDeviation: Measure | null;
+  readonly rmsDeviationMm: number | null;
+  /** Largest single-point deviation from the modeled face(s); null when unverified. */
+  readonly maxDeviation: Measure | null;
+  readonly maxDeviationMm: number | null;
+  /** Wall only: top-minus-bottom normal shift over wall height (out-of-plumb); null otherwise. */
+  readonly outOfPlumb: Measure | null;
+  readonly outOfPlumbMm: number | null;
+  /** Wall only: measured thickness when both opposite faces were scanned; null otherwise. */
+  readonly measuredThickness: Measure | null;
+  readonly measuredThicknessMm: number | null;
+  /** Wall only: `measuredThickness - modeledThickness` when both faces were scanned; null otherwise. */
+  readonly thicknessDelta: Measure | null;
+  readonly thicknessDeltaMm: number | null;
+  /** Wall only: 0, 1, or 2 faces seen in scan; null for slabs and ceilings. */
+  readonly facesSeen: 0 | 1 | 2 | null;
+  /** Slab/ceiling only: signed vertical elevation offset (`scan - modeled`); null for walls or when unverified. */
+  readonly elevationOffset: Measure | null;
+  readonly elevationOffsetMm: number | null;
+  /** Linked #2261 recorded reasons for out-of-tolerance elements. */
+  readonly reasons: readonly AsBuiltReason[];
+  readonly hasRecordedReason: boolean;
+  readonly reasonStatus: ScanCompareReasonStatus;
+  /** Joined summaries of linked reasons, `"no recorded reason"`, or null when not applicable/checked. */
+  readonly reasonSummary: string | null;
+}
+
+export type CompareScanUnmodeledPlane =
+  | {
+      readonly orientation: "vertical";
+      readonly cutElevation: Measure;
+      readonly cutElevationMm: number;
+      readonly from: { readonly x: Measure; readonly y: Measure };
+      readonly to: { readonly x: Measure; readonly y: Measure };
+      readonly length: Measure;
+      readonly lengthMm: number;
+      readonly thickness: Measure | null;
+      readonly thicknessMm: number | null;
+      readonly faces: 1 | 2;
+      readonly residualMm: number;
+      readonly confidence: number;
+      readonly pointCount: number;
+    }
+  | {
+      readonly orientation: "horizontal";
+      readonly role: HorizontalPlaneRole;
+      readonly elevation: Measure;
+      readonly elevationMm: number;
+      readonly residualMm: number;
+      readonly pointCount: number;
+      readonly bounds: { readonly min: { readonly x: number; readonly y: number }; readonly max: { readonly x: number; readonly y: number } };
+      readonly outline: readonly { readonly x: Measure; readonly y: Measure }[];
+      readonly outlineMm: readonly { readonly x: number; readonly y: number }[];
+      readonly areaMm2: number;
+      readonly confidence: number;
+    };
+
+export interface CompareScanToModelCounts {
+  readonly total: number;
+  readonly matches: number;
+  readonly outOfTolerance: number;
+  readonly unverified: number;
+  readonly unmodeled: number;
+  readonly withRecordedReason: number;
+  readonly withoutRecordedReason: number;
+}
+
+export interface CompareScanToModelReport {
+  readonly scan: string;
+  readonly tolerance: Measure;
+  readonly toleranceMm: number;
+  readonly maxTolerance: Measure | null;
+  readonly maxToleranceMm: number | null;
+  readonly searchBand: Measure;
+  readonly searchBandMm: number;
+  readonly minPoints: number;
+  readonly include: readonly ScanCompareElementKind[];
+  readonly counts: CompareScanToModelCounts;
+  readonly elements: readonly CompareScanToModelElement[];
+  readonly unmodeledPlanes: readonly CompareScanUnmodeledPlane[];
+  readonly notes: readonly string[];
+}
+
+const COMPARE_SCAN_TO_MODEL_OPTIONS = knownOptionKeys<CompareScanToModelSpec>({
+  scan: true,
+  level: true,
+  elementIds: true,
+  include: true,
+  tolerance: true,
+  maxTolerance: true,
+  searchBand: true,
+  minPoints: true,
+  includeUnmodeled: true,
+  includeReasons: true,
+});
+
+const VALID_COMPARE_KINDS: ReadonlySet<string> = new Set<ScanCompareElementKind>(["wall", "slab", "ceiling"]);
+
+function scanElementLabel(el: BimElement): string {
+  const vals = "values" in el && el.values && typeof el.values === "object" ? el.values : undefined;
+  const rawMark: unknown = vals && "mark" in vals ? vals.mark : undefined;
+  const mark = typeof rawMark === "string" && rawMark.trim() ? rawMark.trim() : "";
+  const rawName: unknown = "name" in el ? el.name : undefined;
+  const name = typeof rawName === "string" && rawName.trim() ? rawName.trim() : "";
+  const rawLabel: unknown = "label" in el ? el.label : undefined;
+  const label = typeof rawLabel === "string" && rawLabel.trim() ? rawLabel.trim() : "";
+  if (mark && name) return `${mark} — ${name}`;
+  return mark || name || label || String(el.id);
+}
+
+/**
+ * Compare a linked as-built point cloud against modeled building elements (`wall`, `slab`, `ceiling`),
+ * classifying each element as `"matches"`, `"out_of_tolerance"`, or `"unverified"` (never falsely `"missing"`),
+ * detecting strong unmodeled scan planes, and joining #2261 recorded reasons (questions, field-verify records,
+ * divergences, finding decisions, and determinations) onto out-of-tolerance elements. Read-only.
+ */
+export function compareScanToModel(ctx: ScriptContext, spec: CompareScanToModelSpec): CompareScanToModelReport {
+  const helper = "building.compareScanToModel";
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new ScriptRunError(`${helper} takes an options object.`);
+  }
+  assertKnownOptions(spec, COMPARE_SCAN_TO_MODEL_OPTIONS, helper);
+  if (typeof spec.scan !== "string" || spec.scan.trim() === "") {
+    throw new ScriptRunError(`${helper}: scan must be the non-empty id of a linked point cloud.`);
+  }
+  const cloud = cloudOf(ctx, spec.scan);
+
+  const toleranceMm = spec.tolerance === undefined ? 15 : lengthMm(spec.tolerance, "tolerance");
+  if (!(toleranceMm > 0)) throw new ScriptRunError(`${helper}: tolerance must be greater than 0.`);
+
+  const maxToleranceMm = spec.maxTolerance === undefined ? undefined : lengthMm(spec.maxTolerance, "maxTolerance");
+  if (maxToleranceMm !== undefined && maxToleranceMm < toleranceMm) {
+    throw new ScriptRunError(`${helper}: maxTolerance cannot be less than tolerance.`);
+  }
+
+  const searchBandMm = spec.searchBand === undefined ? 250 : lengthMm(spec.searchBand, "searchBand");
+  if (!(searchBandMm > 0) || searchBandMm > 5000) {
+    throw new ScriptRunError(`${helper}: searchBand must be greater than 0 and at most 5 m.`);
+  }
+  if (searchBandMm < toleranceMm) {
+    throw new ScriptRunError(`${helper}: searchBand cannot be less than tolerance.`);
+  }
+
+  const minPoints = spec.minPoints === undefined ? 10 : spec.minPoints;
+  if (!Number.isInteger(minPoints) || minPoints < 1) {
+    throw new ScriptRunError(`${helper}: minPoints must be a positive integer.`);
+  }
+
+  const includeUnmodeled = spec.includeUnmodeled === undefined ? true : spec.includeUnmodeled;
+  if (typeof includeUnmodeled !== "boolean") {
+    throw new ScriptRunError(`${helper}: includeUnmodeled must be a boolean.`);
+  }
+  const includeReasons = spec.includeReasons === undefined ? true : spec.includeReasons;
+  if (typeof includeReasons !== "boolean") {
+    throw new ScriptRunError(`${helper}: includeReasons must be a boolean.`);
+  }
+
+  let include: ScanCompareElementKind[];
+  if (spec.include === undefined) {
+    include = ["wall", "slab", "ceiling"];
+  } else {
+    if (!Array.isArray(spec.include) || spec.include.length === 0) {
+      throw new ScriptRunError(`${helper}: include must be a non-empty list of "wall", "slab", or "ceiling".`);
+    }
+    const seen = new Set<ScanCompareElementKind>();
+    for (const k of spec.include) {
+      if (typeof k !== "string" || !VALID_COMPARE_KINDS.has(k)) {
+        throw new ScriptRunError(`${helper}: unknown include kind ${JSON.stringify(k)}; use "wall", "slab", or "ceiling".`);
+      }
+      seen.add(k as ScanCompareElementKind);
+    }
+    include = [...seen];
+  }
+  const includeSet = new Set<ScanCompareElementKind>(include);
+
+  let explicitIds: readonly string[] | undefined;
+  if (spec.elementIds !== undefined) {
+    if (!Array.isArray(spec.elementIds) || spec.elementIds.length === 0) {
+      throw new ScriptRunError(`${helper}: elementIds must be a non-empty list of element ids.`);
+    }
+    for (const id of spec.elementIds) {
+      if (typeof id !== "string" || id.trim() === "") {
+        throw new ScriptRunError(`${helper}: every entry in elementIds must be a non-empty string.`);
+      }
+    }
+    explicitIds = [...new Set(spec.elementIds)];
+  }
+
+  if (spec.level !== undefined && (typeof spec.level !== "string" || spec.level.trim() === "")) {
+    throw new ScriptRunError(`${helper}: level must be a non-empty level id or name.`);
+  }
+
+  const extracted = onWorking(ctx, helper, (model) => {
+    let filterLevelId: string | null = null;
+    if (spec.level !== undefined) {
+      const lvl = levelOf(ctx, spec.level, `${helper}: level`);
+      const el = model.elements[lvl];
+      if (!isLiveElement(el) || el.kind !== "level") {
+        throw new ScriptRunError(`${helper}: no level ${JSON.stringify(spec.level)} in this model.`);
+      }
+      filterLevelId = String(el.id);
+    }
+
+    const targets: BimElement[] = [];
+    let skippedOpenCeilings = 0;
+
+    if (explicitIds) {
+      for (const id of explicitIds) {
+        const el = model.elements[id];
+        if (!isLiveElement(el)) throw new ScriptRunError(`${helper}: no live element ${JSON.stringify(id)} in this model.`);
+        if (!VALID_COMPARE_KINDS.has(el.kind)) {
+          throw new ScriptRunError(`${helper}: element ${JSON.stringify(id)} has kind ${JSON.stringify(el.kind)}; only wall, slab, and ceiling are supported.`);
+        }
+        if (!includeSet.has(el.kind as ScanCompareElementKind)) continue;
+        if (filterLevelId !== null) {
+          const elLevel = levelOfElement(model.elements, el);
+          if (elLevel?.id !== filterLevelId) continue;
+        }
+        targets.push(el);
+      }
+    } else {
+      for (const raw of Object.values(model.elements)) {
+        if (!isLiveElement(raw)) continue;
+        if (!includeSet.has(raw.kind as ScanCompareElementKind)) continue;
+        if (raw.kind === "ceiling" && isOpenToStructure(raw as Ceiling)) {
+          skippedOpenCeilings++;
+          continue;
+        }
+        if (filterLevelId !== null) {
+          const elLevel = levelOfElement(model.elements, raw);
+          if (elLevel?.id !== filterLevelId) continue;
+        }
+        targets.push(raw);
+      }
+    }
+
+    const walls: ScanCompareWallInput[] = [];
+    const surfaces: ScanCompareSurfaceInput[] = [];
+
+    for (const el of targets) {
+      const level = levelOfElement(model.elements, el);
+      const levelId = level ? String(level.id) : null;
+      const z = level?.elevationMm ?? 0;
+      const label = scanElementLabel(el);
+
+      if (el.kind === "wall") {
+        const w = el as Wall;
+        const profile = wallBodyProfile(w);
+        const path = w.placement?.kind === "path" ? w.placement : undefined;
+        const base = profile ? Math.min(...profile.map((p) => p.baseMm)) : (path?.offsetMm ?? 0);
+        const top = profile ? Math.max(...profile.map((p) => p.topMm)) : base + w.height;
+        walls.push({
+          id: String(w.id),
+          label,
+          levelId,
+          start: w.start,
+          end: w.end,
+          thicknessMm: w.thickness,
+          baseMm: z + base,
+          topMm: z + top,
+          ...(path ? { path } : {}),
+          ...(profile ? { profile: profile.map((p) => ({ ...p, baseMm: z + p.baseMm, topMm: z + p.topMm })) } : {}),
+        });
+      } else if (el.kind === "slab") {
+        const slab = readableSlab(el as Slab, "drawing");
+        if (!slab || slab.outline.length < 3) continue;
+        const top = slabTop(slab);
+        const holes = slab.placement?.kind === "area" ? slab.placement.holes : undefined;
+        surfaces.push({
+          id: String(slab.id),
+          kind: "slab",
+          label,
+          levelId,
+          outline: slab.outline,
+          ...(holes?.length ? { holes } : {}),
+          elevationMm: z + top.topMm,
+          ...(top.tilt ? { tilt: top.tilt } : {}),
+          thicknessMm: slab.thickness,
+        });
+      } else if (el.kind === "ceiling") {
+        const c = el as Ceiling;
+        if (c.outline.length < 3) continue;
+        const slope = ceilingSlope(c);
+        let tilt: Tilt | undefined;
+        if (slope) {
+          const rad = (slope.directionDeg * Math.PI) / 180;
+          tilt = {
+            at: ceilingReference(c),
+            rise: { x: Math.cos(rad) * slope.pitch, y: Math.sin(rad) * slope.pitch },
+          };
+        }
+        surfaces.push({
+          id: String(c.id),
+          kind: "ceiling",
+          label,
+          levelId,
+          outline: c.outline,
+          ...(c.holes?.length ? { holes: c.holes } : {}),
+          elevationMm: z + c.heightMm,
+          ...(tilt ? { tilt } : {}),
+          ...(c.thicknessMm !== undefined ? { thicknessMm: c.thicknessMm } : {}),
+        });
+      }
+    }
+
+    return { walls, surfaces, skippedOpenCeilings, unitSystem: unitSystemOf(model) };
+  });
+
+  const gapMm = Math.max(250, 2 * cloud.voxelMm);
+  const geom = compareScanToSurfaces(cloud.points, extracted.walls, extracted.surfaces, {
+    toleranceMm,
+    ...(maxToleranceMm !== undefined ? { maxToleranceMm } : {}),
+    searchBandMm,
+    minPoints,
+    gapMm,
+    includeUnmodeled,
+    detectUnmodeledVertical: includeUnmodeled && includeSet.has("wall"),
+    detectUnmodeledHorizontal: includeUnmodeled && (includeSet.has("slab") || includeSet.has("ceiling")),
+  });
+
+  const outOfTolIds = geom.elements.filter((e) => e.status === "out_of_tolerance").map((e) => e.elementId);
+  const reasonsByElement: ReadonlyMap<string, readonly AsBuiltReason[]> =
+    includeReasons && outOfTolIds.length > 0
+      ? onWorking(ctx, helper, (model) => recordedReasonsForElements(model, outOfTolIds))
+      : new Map();
+
+  let matches = 0;
+  let outOfTolerance = 0;
+  let unverified = 0;
+  let withRecordedReason = 0;
+  let withoutRecordedReason = 0;
+
+  const optLength = (v: number | null): Measure | null => (v === null ? null : mmLength(v));
+
+  const elements: CompareScanToModelElement[] = geom.elements.map((e) => {
+    if (e.status === "matches") matches++;
+    else if (e.status === "out_of_tolerance") outOfTolerance++;
+    else unverified++;
+
+    let reasons: readonly AsBuiltReason[] = [];
+    let hasRecordedReason = false;
+    let reasonStatus: ScanCompareReasonStatus = includeReasons ? "not_applicable" : "not_checked";
+    let reasonSummary: string | null = null;
+
+    if (includeReasons && e.status === "out_of_tolerance") {
+      reasons = reasonsByElement.get(e.elementId) ?? [];
+      hasRecordedReason = reasons.length > 0;
+      if (hasRecordedReason) {
+        withRecordedReason++;
+        reasonStatus = "recorded";
+        reasonSummary = reasons.map((r) => `${r.label} (${r.status}): ${r.summary}`).join("; ");
+      } else {
+        withoutRecordedReason++;
+        reasonStatus = NO_RECORDED_REASON;
+        reasonSummary = NO_RECORDED_REASON;
+      }
+    }
+
+    return {
+      elementId: e.elementId,
+      kind: e.kind,
+      label: e.label,
+      levelId: e.levelId,
+      status: e.status,
+      pointCount: e.pointCount,
+      coverage: e.coverage,
+      signedOffset: optLength(e.signedOffsetMm),
+      signedOffsetMm: e.signedOffsetMm,
+      rmsDeviation: optLength(e.rmsDeviationMm),
+      rmsDeviationMm: e.rmsDeviationMm,
+      maxDeviation: optLength(e.maxDeviationMm),
+      maxDeviationMm: e.maxDeviationMm,
+      outOfPlumb: optLength(e.outOfPlumbMm),
+      outOfPlumbMm: e.outOfPlumbMm,
+      measuredThickness: optLength(e.measuredThicknessMm),
+      measuredThicknessMm: e.measuredThicknessMm,
+      thicknessDelta: optLength(e.thicknessDeltaMm),
+      thicknessDeltaMm: e.thicknessDeltaMm,
+      facesSeen: e.facesSeen,
+      elevationOffset: optLength(e.elevationOffsetMm),
+      elevationOffsetMm: e.elevationOffsetMm,
+      reasons,
+      hasRecordedReason,
+      reasonStatus,
+      reasonSummary,
+    };
+  });
+
+  const unmodeledPlanes: CompareScanUnmodeledPlane[] = geom.unmodeledPlanes.map((p) =>
+    p.orientation === "vertical"
+      ? {
+          orientation: "vertical",
+          cutElevation: mmLength(p.cutElevationMm),
+          cutElevationMm: p.cutElevationMm,
+          from: { x: mmLength(p.start.x), y: mmLength(p.start.y) },
+          to: { x: mmLength(p.end.x), y: mmLength(p.end.y) },
+          length: mmLength(p.lengthMm),
+          lengthMm: p.lengthMm,
+          thickness: p.thicknessMm === null ? null : mmLength(p.thicknessMm),
+          thicknessMm: p.thicknessMm,
+          faces: p.faces,
+          residualMm: p.residualMm,
+          confidence: p.confidence,
+          pointCount: p.pointCount,
+        }
+      : {
+          orientation: "horizontal",
+          role: p.role,
+          elevation: mmLength(p.elevationMm),
+          elevationMm: p.elevationMm,
+          residualMm: p.residualMm,
+          pointCount: p.pointCount,
+          bounds: p.boundsMm,
+          outline: p.outlineMm.map((pt) => ({ x: mmLength(pt.x), y: mmLength(pt.y) })),
+          outlineMm: p.outlineMm,
+          areaMm2: p.areaMm2,
+          confidence: p.confidence,
+        },
+  );
+
+  const notes: string[] = [];
+  if (cloud.synthetic) {
+    notes.push(`Point cloud ${cloud.linkId} is marked synthetic (demo data, not a survey of a real building).`);
+  }
+  if (unverified > 0) {
+    notes.push(`${unverified} element(s) had fewer than ${minPoints} scan points within ${lengthText(searchBandMm, extracted.unitSystem)} and are reported as unverified (not missing or demolished).`);
+  }
+  if (includeReasons && withoutRecordedReason > 0) {
+    notes.push(`${withoutRecordedReason} out-of-tolerance element(s) have no recorded reason (question, field-verify record, divergence, finding decision, or determination).`);
+  }
+  const slice = sliceOf(ctx);
+  if (includeReasons && slice && slice.complete !== true) {
+    const kinds = slice.reads.kinds;
+    const loadedReasons = kinds?.includes("question") && kinds?.includes("determination");
+    if (!loadedReasons) {
+      notes.push("Run loaded a partial model slice; recorded reasons reflect only records present in this run (declare reads: { all: true, pointClouds: true } to include every question and determination).");
+    }
+  }
+  if (extracted.skippedOpenCeilings > 0) {
+    notes.push(`Skipped ${extracted.skippedOpenCeilings} open-to-structure ceiling(s).`);
+  }
+
+  return {
+    scan: cloud.linkId,
+    tolerance: mmLength(toleranceMm),
+    toleranceMm,
+    maxTolerance: maxToleranceMm === undefined ? null : mmLength(maxToleranceMm),
+    maxToleranceMm: maxToleranceMm ?? null,
+    searchBand: mmLength(searchBandMm),
+    searchBandMm,
+    minPoints,
+    include,
+    counts: {
+      total: elements.length,
+      matches,
+      outOfTolerance,
+      unverified,
+      unmodeled: unmodeledPlanes.length,
+      withRecordedReason,
+      withoutRecordedReason,
+    },
+    elements,
+    unmodeledPlanes,
+    notes,
   };
 }

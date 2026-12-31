@@ -52,6 +52,7 @@ From an add-on.
 | `architecture.garage_vehicle_barrier` | error | 2 | `default`, `issue` | [`min_height_in`](#architecturegarage_vehicle_barrier), [`drop_in`](#architecturegarage_vehicle_barrier), [`band_in`](#architecturegarage_vehicle_barrier), [`max_gap_in`](#architecturegarage_vehicle_barrier), [`vehicle_area_words`](#architecturegarage_vehicle_barrier); limits: Parameters default to IBC 2021 406.4.3; a project sets its own with checks.configureRules. | Parking deck edge dropping more than 1 ft without a 2'-9" vehicle barrier (IBC 2021 406.4.3; loads per ASCE 7 4.5.3 not checked) |
 | `architecture.garage_openness` | warning | 2 | `default`, `issue` | [`min_open_area_pct`](#architecturegarage_openness), [`min_open_length_pct`](#architecturegarage_openness), [`min_open_sides`](#architecturegarage_openness), [`band_in`](#architecturegarage_openness), [`vehicle_area_words`](#architecturegarage_openness); limits: Parameters default to IBC 2021 406.5.2; a project sets its own with checks.configureRules. | Open parking garage tier with openings under 20% of the perimeter wall area or 40% of its length, or on fewer than 2 sides (IBC 2021 406.5.2) |
 | `architecture.building_code_unverified` | info | 2 | `default`, `issue` | limits: Uses the enabled building-code checks and their configured limits. checks.buildingCode lists missing evidence alongside passes and failures. | Missing model evidence for stair, guard or parking garage checks, or linked stairs they can't check |
+| `architecture.fall_hazard` | warning | 1 | `default`, `issue`, `constructability` | [`guard_height_in`](#architecturefall_hazard), [`min_drop_in`](#architecturefall_hazard), [`near_equipment_ft`](#architecturefall_hazard), [`min_opening_in`](#architecturefall_hazard), [`include_construction_only`](#architecturefall_hazard); limits: Design review of what is modelled, not a code compliance check or safety certification. No guard height or drop is assumed: set guard_height_in and min_drop_in with checks.configureRules (or ruleParams in checks.clashes). Reuses checks.fallHazards. | Unguarded slab or roof edge, low parapet or open floor/roof opening above the supplied drop |
 
 ## civil
 
@@ -534,6 +535,18 @@ Open parking garage tier with openings under 20% of the perimeter wall area or 4
 | `min_open_sides` | number | `2` | sides | 1 to 4 | Fewest sides (N, E, S, W) the openings are spread over (IBC 2021 406.5.2). |
 | `band_in` | number | `24` | in | 0 to 72 | How far either side of the deck edge a spandrel, wall, column or beam counts as perimeter construction. |
 | `vehicle_area_words` | string list | `parking`, `garage`, `ramp`, `vehicle`, `drive aisle` |  |  | Words that mark a slab as a vehicle area: matched against the slab's mark, live-load use and other text values, and its type's name. |
+
+### architecture.fall_hazard
+
+Unguarded slab or roof edge, low parapet or open floor/roof opening above the supplied drop. Pack `architecture`, warning.
+
+| Parameter | Type | Default | Unit | Range | What it changes |
+| --- | --- | --- | --- | --- | --- |
+| `guard_height_in` | number | `0` | in | 0 to 120 | Lowest guard top that counts, above the walking surface (in.). 0 leaves the rule unconfigured: supply the project's height with checks.configureRules (no height is assumed). |
+| `min_drop_in` | number | `0` | in | 0 to 240 | Report an edge or opening only where the drop below exceeds this (in.). Set alongside guard_height_in with checks.configureRules (no drop is assumed). |
+| `near_equipment_ft` | number | `0` | ft | 0 to 100 | Distance from an unguarded edge within which nearby parts are noted (ft). 0 omits nearby parts. |
+| `min_opening_in` | number | `0` | in | 0 to 120 | Ignore floor and roof openings whose smaller plan dimension is under this (in.). 0 checks every opening. |
+| `include_construction_only` | boolean | `false` |  |  | Also flag edges and openings guarded in the finished model but open during an earlier construction stage. |
 
 ### civil.water_trapped
 

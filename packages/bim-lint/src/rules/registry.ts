@@ -1,4 +1,5 @@
 import { recordsOfKinds, sha384Digest, type BimElement, type Component, type ADDON_HOSTED_ELEMENT_KINDS, type ElementKind, type ModelState, type Vec2 } from "@permitzip/bim-kernel";
+import { valueBasisProblem, type ValueBasis } from "@permitzip/bim-kernel/basis";
 import type { PackReadScope } from "@permitzip/bim-kernel/packs";
 import type { PolicyContext, PolicyDependency } from "@permitzip/bim-kernel/policy";
 import type { Aabb, PairMeasure } from "../geometry/convex";
@@ -123,6 +124,8 @@ export interface AvailabilityContext {
   /** A before/after comparison with explicit pair subjects, rather than a catalog or full scan. */
   readonly scopedEdit?: boolean;
   readonly model: ModelState;
+  /** Effective lint configuration (firm, project and session overrides merged). */
+  readonly config?: LintConfig;
   /** Linked inputs in scope for this run. Empty when include_linked is false. */
   readonly linked: readonly LinkedModelIndex[];
   readonly hasNativeCeilings: boolean;
@@ -344,6 +347,8 @@ export interface RuleOverride {
   readonly stages?: StageSeverityFloors;
   readonly requireAvailable?: boolean;
   readonly params?: Readonly<Record<string, RuleParamValue>>;
+  /** Per-parameter value basis (shared `ValueBasis` schema, #2315). */
+  readonly paramBasis?: Readonly<Record<string, ValueBasis>>;
   /** Why the rule departs from how it ships. */
   readonly note?: string;
 }
@@ -365,6 +370,8 @@ export interface RuleParamEntry extends RuleParamDef {
   readonly value: RuleParamValue;
   /** True when a setting replaced the default. */
   readonly overridden: boolean;
+  /** Recorded `ValueBasis` for this parameter when supplied in firm, project, or session settings. */
+  readonly basis?: ValueBasis;
 }
 
 /** Inspectable metadata for one lint rule under a given configuration. */
@@ -413,12 +420,28 @@ export function mergeRuleOverrides(base?: RuleOverrideMap, patch?: RuleOverrideM
       merged[ruleId] = next;
     } else {
       const params = prev.params || next.params ? { ...(prev.params ?? {}), ...(next.params ?? {}) } : undefined;
+      let paramBasis: Record<string, ValueBasis> | undefined;
+      if (prev.paramBasis || next.paramBasis) {
+        paramBasis = { ...(prev.paramBasis ?? {}) };
+        // Honesty invariant: a higher layer overriding a parameter's value without supplying
+        // a new basis must not silently inherit the lower layer's provenance.
+        for (const name of Object.keys(next.params ?? {})) {
+          if (!next.paramBasis || !Object.hasOwn(next.paramBasis, name)) delete paramBasis[name];
+        }
+        for (const [name, basis] of Object.entries(next.paramBasis ?? {})) {
+          paramBasis[name] = basis;
+        }
+        if (Object.keys(paramBasis).length === 0) paramBasis = undefined;
+      }
       const stages = prev.stages || next.stages ? { ...(prev.stages ?? {}), ...(next.stages ?? {}) } : undefined;
+      const { paramBasis: _prevBasis, ...prevRest } = prev;
+      const { paramBasis: _nextBasis, ...nextRest } = next;
       merged[ruleId] = {
-        ...prev,
-        ...next,
+        ...prevRest,
+        ...nextRest,
         ...(stages ? { stages } : {}),
         ...(params ? { params } : {}),
+        ...(paramBasis ? { paramBasis } : {}),
       };
     }
   }
@@ -463,6 +486,15 @@ export function ruleOverrideProblems(rule: Pick<RuleDef, "id" | "params">, overr
     }
     const problem = ruleParamProblem(name, def, value);
     if (problem) out.push(`${rule.id}: ${problem}`);
+  }
+  for (const [name, basis] of Object.entries(override.paramBasis ?? {})) {
+    if (!declared[name]) {
+      const names = Object.keys(declared);
+      out.push(`${rule.id} has no parameter "${name}" for paramBasis${names.length > 0 ? ` (it takes ${names.join(", ")})` : " (it takes none)"}`);
+      continue;
+    }
+    const problem = valueBasisProblem(basis);
+    if (problem) out.push(`${rule.id} paramBasis.${name}: ${problem}`);
   }
   return out;
 }
@@ -524,7 +556,8 @@ export function resolveRuleConfig(
   const params = effectiveRuleParams(rule, override?.params);
   const parameters = Object.entries(rule.params ?? {}).map(([name, def]): RuleParamEntry => {
     const value = params[name] ?? def.default;
-    return { name, ...def, value, overridden: !sameValue(value, def.default) };
+    const basis = override?.paramBasis?.[name];
+    return { name, ...def, value, overridden: !sameValue(value, def.default), ...(basis ? { basis } : {}) };
   });
   const hasStages = override?.stages !== undefined && Object.keys(override.stages).length > 0;
   const hasOverride =
@@ -533,7 +566,8 @@ export function resolveRuleConfig(
       override.severity !== undefined ||
       hasStages ||
       override.requireAvailable !== undefined ||
-      (override.params !== undefined && Object.keys(override.params).length > 0));
+      (override.params !== undefined && Object.keys(override.params).length > 0) ||
+      (override.paramBasis !== undefined && Object.keys(override.paramBasis).length > 0));
   return {
     id: rule.id,
     version: rule.version,

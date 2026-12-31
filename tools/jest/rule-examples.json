@@ -548,6 +548,9 @@
   "packages/bim-pack-architecture/__tests__/opening-rating-rule.test.ts": [
     "architecture.opening_rating_below_wall"
   ],
+  "packages/bim-pack-architecture/__tests__/fall-hazards.test.ts": [
+    "architecture.fall_hazard"
+  ],
   "packages/bim-lint/__tests__/saved-operations.test.ts": [
     "saved-operation-blocked"
   ],

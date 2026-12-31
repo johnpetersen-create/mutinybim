@@ -55,6 +55,7 @@ import { isSpacesZone, KNOWN_ZONE_PURPOSES, withZoneSpaceIds, zoneBoundsOf, zone
 import { calibrateReferenceRegionAxes, referenceRegionFor, referenceRegionScaleText, REFERENCE_REGION_MAX, REFERENCE_REGIONS_FEATURE, REFERENCE_STRETCHED_SCALE_FEATURE } from "./reference-measurement";
 import { measureReferenceArea, measureReferencePoints, referenceMeasurementStatus, REFERENCE_AREA_MAX_RINGS, REFERENCE_MEASUREMENT_MAX_POINTS, REFERENCE_MEASUREMENT_MAX_ROWS, REFERENCE_MEASUREMENTS_FEATURE, REFERENCE_AREA_DEDUCTIONS_FEATURE, REFERENCE_SOURCE_DIGEST } from "./reference-measurement";
 import { UNDERLAY_MAX_LAYERS, UNDERLAY_MAX_SEGMENTS, UNDERLAY_MAX_TEXTS, UNDERLAYS_CAD_3D_FEATURE } from "./underlay-plane";
+import { drawingKeySupersedesConflict, isValidIsoDate, supersedesLinkProblem, UNDERLAYS_REVISION_METADATA_FEATURE } from "./underlay-revisions";
 import { resolveUnderlayVectors, underlayHasVectorSource, underlayVectorsRecord, underlayVectorsRecordData, UNDERLAYS_VECTOR_RECORDS_FEATURE } from "./underlay-vectors";
 import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
@@ -73,6 +74,7 @@ const text = (max: number) => z.string().trim().max(max);
 const mm = z.number().finite().min(0).max(1_000_000);
 const signedMm = z.number().finite().min(-1_000_000).max(1_000_000);
 const hexColor = z.string().regex(/^#[0-9a-fA-F]{6}$/);
+const isoDate = z.string().trim().refine(isValidIsoDate, "Use a valid ISO calendar date (YYYY-MM-DD)");
 
 const underlayPlacementSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("level"), levelId: id, elevationOffsetMm: signedMm.optional() }).strict(),
@@ -309,6 +311,10 @@ export const spaceCommandSchemas = [
           name: text(200).min(1),
           sourceDigest: sourceDigest.optional(),
           sourceFileDigest: sourceDigest.optional(),
+          drawingKey: text(80).min(1).optional(),
+          revision: text(40).min(1).optional(),
+          revisionDate: isoDate.optional(),
+          supersedes: id.optional(),
         })
         .strict(),
       opacityPct: z.number().finite().min(0).max(100).optional(),
@@ -348,6 +354,10 @@ export const spaceCommandSchemas = [
         name: text(200).min(1),
         sourceFileDigest: sourceDigest,
         page: z.number().int().min(1).max(10_000).optional(),
+        drawingKey: text(80).min(1).optional(),
+        revision: text(40).min(1).optional(),
+        revisionDate: isoDate.optional(),
+        supersedes: id.optional(),
       }).strict().optional(),
       underlayId: id,
       opacityPct: z.number().finite().min(0).max(100).optional(),
@@ -363,6 +373,14 @@ export const spaceCommandSchemas = [
       colorMode: z.enum(["preserve", "halftone", "monochrome"]).optional(),
       hiddenLayers: z.array(text(120).min(1)).max(UNDERLAY_MAX_LAYERS).optional(),
       vectors: underlayVectorDataSchema.optional(),
+      /** Drawing series key, or `null` to clear. */
+      drawingKey: text(80).min(1).nullable().optional(),
+      /** Revision label, or `null` to clear. */
+      revision: text(40).min(1).nullable().optional(),
+      /** ISO calendar date (`YYYY-MM-DD`), or `null` to clear. */
+      revisionDate: isoDate.nullable().optional(),
+      /** Prior underlay id superseded by this drawing, or `null` to clear. */
+      supersedes: id.nullable().optional(),
     })
     .strict(),
   z.object({ type: z.literal("delete_underlays"), underlayIds: z.array(id).min(1).max(100) }).strict(),
@@ -1224,6 +1242,12 @@ function requireCad3dPlacement(): void {
   }
 }
 
+function requireRevisionMetadata(): void {
+  if (!peerReadsServiceFeature(UNDERLAYS_REVISION_METADATA_FEATURE)) {
+    refuse("invalid_value", "This model server does not store linked drawing revision metadata yet. Update the server and reload.");
+  }
+}
+
 const VECTOR_RECORDS_UNREAD =
   "This linked drawing stores its linework in a separate vector record. Update the model server and all open pages before editing it.";
 
@@ -1312,9 +1336,36 @@ function placeUnderlay(model: ModelState, command: Extract<SpaceDesignCommand, {
   const uid = asElementId(command.underlayId);
   if (e.reader.find(uid)) refuse("already_exists", `${command.underlayId} already exists; choose a new id for the underlay`, [uid]);
   const levelId = requireLevel(e, command.levelId);
-  const { page, ...source } = command.source;
+  const { page, drawingKey: rawDrawingKey, revision, revisionDate, supersedes: rawSupersedes, ...source } = command.source;
   if (source.format === "pdf" && page === undefined) refuse("invalid_value", "Say which page of the PDF to place");
   if (source.sourceDigest !== undefined) requireReferenceMeasurements();
+  const hasRevisionMetadata =
+    rawDrawingKey !== undefined ||
+    revision !== undefined ||
+    revisionDate !== undefined ||
+    rawSupersedes !== undefined;
+  if (hasRevisionMetadata) requireRevisionMetadata();
+  if (revisionDate !== undefined && !isValidIsoDate(revisionDate)) {
+    refuse("invalid_value", `Invalid revisionDate "${revisionDate}". Use a valid ISO calendar date (YYYY-MM-DD).`, [uid]);
+  }
+  let drawingKey = rawDrawingKey?.trim() || undefined;
+  if (rawDrawingKey !== undefined && !drawingKey) {
+    refuse("invalid_value", "drawingKey cannot be empty.", [uid]);
+  }
+  const cleanRevision = revision?.trim() || undefined;
+  if (revision !== undefined && !cleanRevision) {
+    refuse("invalid_value", "revision cannot be empty.", [uid]);
+  }
+  let supersedes: ElementId | undefined;
+  if (rawSupersedes !== undefined) {
+    supersedes = asElementId(rawSupersedes);
+    const prior = e.reader.find(supersedes);
+    const problem = supersedesLinkProblem(e.working, uid, supersedes, drawingKey);
+    if (problem) refuse(problem.code, problem.message, [uid, supersedes]);
+    if (drawingKey === undefined && prior?.kind === "drawing_underlay" && prior.source.drawingKey !== undefined) {
+      drawingKey = prior.source.drawingKey;
+    }
+  }
   const usesCad3d =
     command.placement !== undefined ||
     command.viewOnlyId !== undefined ||
@@ -1337,7 +1388,14 @@ function placeUnderlay(model: ModelState, command: Extract<SpaceDesignCommand, {
     authoredRev: {},
     partition: GLOBAL_PARTITION,
     levelId,
-    source: { ...source, ...(page !== undefined ? { page } : {}) },
+    source: {
+      ...source,
+      ...(page !== undefined ? { page } : {}),
+      ...(drawingKey !== undefined ? { drawingKey } : {}),
+      ...(cleanRevision !== undefined ? { revision: cleanRevision } : {}),
+      ...(revisionDate !== undefined ? { revisionDate } : {}),
+      ...(supersedes !== undefined ? { supersedes } : {}),
+    },
     ...(command.opacityPct !== undefined ? { opacityPct: command.opacityPct } : {}),
     ...(placement !== undefined ? { placement } : {}),
     ...(viewOnlyId !== undefined ? { viewOnlyId } : {}),
@@ -1451,6 +1509,51 @@ function editUnderlay(model: ModelState, command: Extract<SpaceDesignCommand, { 
     command.vectors !== undefined;
   if (usesCad3d) requireCad3dPlacement();
   const replacement = command.replacement;
+  const touchesRevisionMetadata =
+    command.drawingKey !== undefined ||
+    command.revision !== undefined ||
+    command.revisionDate !== undefined ||
+    command.supersedes !== undefined ||
+    replacement?.drawingKey !== undefined ||
+    replacement?.revision !== undefined ||
+    replacement?.revisionDate !== undefined ||
+    replacement?.supersedes !== undefined;
+  if (touchesRevisionMetadata) requireRevisionMetadata();
+  const rawNextDrawingKey = command.drawingKey === null ? undefined : (command.drawingKey ?? replacement?.drawingKey ?? u.source.drawingKey);
+  if ((command.drawingKey !== undefined && command.drawingKey !== null && !command.drawingKey.trim()) || (replacement?.drawingKey !== undefined && !replacement.drawingKey.trim())) {
+    refuse("invalid_value", "drawingKey cannot be empty.", [u.id]);
+  }
+  let nextDrawingKey = rawNextDrawingKey?.trim() || undefined;
+  if ((command.revision !== undefined && command.revision !== null && !command.revision.trim()) || (replacement?.revision !== undefined && !replacement.revision.trim())) {
+    refuse("invalid_value", "revision cannot be empty.", [u.id]);
+  }
+  const nextRevision = (command.revision === null ? undefined : (command.revision ?? replacement?.revision ?? u.source.revision))?.trim() || undefined;
+  const nextRevisionDate = command.revisionDate === null ? undefined : (command.revisionDate ?? replacement?.revisionDate ?? u.source.revisionDate);
+  if (nextRevisionDate !== undefined && (command.revisionDate !== undefined || replacement?.revisionDate !== undefined) && !isValidIsoDate(nextRevisionDate)) {
+    refuse("invalid_value", `Invalid revisionDate "${nextRevisionDate}". Use a valid ISO calendar date (YYYY-MM-DD).`, [u.id]);
+  }
+  const nextSupersedes =
+    command.supersedes === null
+      ? undefined
+      : command.supersedes !== undefined
+        ? asElementId(command.supersedes)
+        : replacement?.supersedes !== undefined
+          ? asElementId(replacement.supersedes)
+          : u.source.supersedes;
+  const supersedesChanged = command.supersedes !== undefined || replacement?.supersedes !== undefined;
+  const drawingKeyChanged = command.drawingKey !== undefined || replacement?.drawingKey !== undefined;
+  if (nextSupersedes !== undefined && (supersedesChanged || drawingKeyChanged)) {
+    const prior = e.reader.find(nextSupersedes);
+    const problem = supersedesLinkProblem(e.working, u.id, nextSupersedes, nextDrawingKey);
+    if (problem) refuse(problem.code, problem.message, [u.id, nextSupersedes]);
+    if (supersedesChanged && nextDrawingKey === undefined && command.drawingKey !== null && prior?.kind === "drawing_underlay" && prior.source.drawingKey !== undefined) {
+      nextDrawingKey = prior.source.drawingKey;
+    }
+  }
+  if (nextDrawingKey !== undefined && drawingKeyChanged) {
+    const conflict = drawingKeySupersedesConflict(e.working, u.id, nextDrawingKey, nextSupersedes);
+    if (conflict) refuse("invalid_value", conflict, [u.id]);
+  }
   const prevResolved = command.vectors ? resolveUnderlayVectors(e.working, u) : undefined;
   if (replacement) {
     const previous = u.source;
@@ -1485,12 +1588,32 @@ function editUnderlay(model: ModelState, command: Extract<SpaceDesignCommand, { 
         : prevInlineVectors !== undefined
           ? { vectors: prevInlineVectors }
           : {};
+  const { drawingKey: _dk, revision: _rev, revisionDate: _rd, supersedes: _sup, ...baseSource } = u.source;
+  const nextSource = replacement
+    ? {
+        name: replacement.name,
+        provider: replacement.provider,
+        ref: replacement.ref,
+        format: replacement.format,
+        sourceFileDigest: replacement.sourceFileDigest,
+        ...(replacement.page ? { page: replacement.page } : {}),
+        ...(nextDrawingKey !== undefined ? { drawingKey: nextDrawingKey } : {}),
+        ...(nextRevision !== undefined ? { revision: nextRevision } : {}),
+        ...(nextRevisionDate !== undefined ? { revisionDate: nextRevisionDate } : {}),
+        ...(nextSupersedes !== undefined ? { supersedes: nextSupersedes } : {}),
+      }
+    : touchesRevisionMetadata
+      ? {
+          ...baseSource,
+          ...(nextDrawingKey !== undefined ? { drawingKey: nextDrawingKey } : {}),
+          ...(nextRevision !== undefined ? { revision: nextRevision } : {}),
+          ...(nextRevisionDate !== undefined ? { revisionDate: nextRevisionDate } : {}),
+          ...(nextSupersedes !== undefined ? { supersedes: nextSupersedes } : {}),
+        }
+      : undefined;
   const candidate: DrawingUnderlay = {
     ...rest,
-    ...(replacement ? { source: {
-      name: replacement.name, provider: replacement.provider, ref: replacement.ref, format: replacement.format,
-      sourceFileDigest: replacement.sourceFileDigest, ...(replacement.page ? { page: replacement.page } : {}),
-    } } : {}),
+    ...(nextSource ? { source: nextSource } : {}),
     ...(command.opacityPct !== undefined ? { opacityPct: command.opacityPct } : {}),
     ...(command.locked !== undefined ? { locked: command.locked } : {}),
     ...(command.hidden !== undefined ? { hidden: command.hidden } : {}),
@@ -1523,6 +1646,7 @@ function editUnderlay(model: ModelState, command: Extract<SpaceDesignCommand, { 
     command.viewOnlyId !== undefined ? (command.viewOnlyId === null ? "shown in all views" : "bound to view") : null,
     replacement ? `reloaded from ${replacement.name}` : command.vectors !== undefined ? "geometry updated" : null,
     command.modelAt !== undefined || command.rotationDeg !== undefined ? "moved" : null,
+    touchesRevisionMetadata ? "revision metadata updated" : null,
   ].filter((w): w is string => w !== null);
   e.summary.push(`${u.source.name}: ${what.join(", ")}`);
   return done(e);

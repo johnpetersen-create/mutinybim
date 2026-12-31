@@ -36,12 +36,12 @@ export const LOAD_BASIS_ROWS: readonly LoadBasisConsumerInput[] = [
 ];
 
 const COLUMNS = [
-  { key: "id", label: "CONSUMER" },
-  { key: "model", label: "IN THE MODEL" },
-  { key: "declared", label: "DECLARED AND ITS PIN" },
-  { key: "counted", label: "COUNTED" },
-  { key: "state", label: "STATE" },
-  { key: "missing", label: "STILL MISSING" },
+  { key: "id", label: "CONSUMER", widthMm: 46 },
+  { key: "model", label: "IN THE MODEL", widthMm: 56 },
+  { key: "declared", label: "DECLARED AND ITS PIN", widthMm: 86 },
+  { key: "counted", label: "COUNTED", widthMm: 56 },
+  { key: "state", label: "STATE", widthMm: 26 },
+  { key: "missing", label: "STILL MISSING", widthMm: 106 },
 ] as const;
 
 type TableRow = Record<(typeof COLUMNS)[number]["key"], string>;
@@ -85,10 +85,10 @@ export function showcaseLoadBasisTable(model: ModelState): readonly Command[] {
         scheduleV2: {
           name: "ELECTRICAL LOAD BASIS BY CONSUMER (electrical.loadBasis)",
           source: { kind: "static", columns: COLUMNS.map((c) => ({ ...c })), rows: loadBasisTableRows(report) },
-          columns: COLUMNS.map((c) => ({ id: c.key, kind: "field" as const, path: c.key, heading: c.label })),
+          columns: COLUMNS.map((c) => ({ id: c.key, kind: "field" as const, path: c.key, heading: c.label, widthMm: c.widthMm })),
           filters: [], sort: [], groups: [], grandTotals: false, itemize: true,
           presentation: { kind: "list" },
-          display: { textSizeMm: 2.0, emptyText: "—" },
+          display: { textSizeMm: 1.9, emptyText: "—" },
           footerNotes: [
             "Read-only on the saved model. Real power, apparent power, frequency, coincidence and inrush stay separate; none is worked out from another.",
             "Declared values count only while their pin matches the digest saved on a linked page. The page itself is never opened.",
@@ -97,13 +97,13 @@ export function showcaseLoadBasisTable(model: ModelState): readonly Command[] {
       },
     },
     {
-      type: "create_text_note", itemId: "note-g942-load-basis", ownerId: FIRE_EVIDENCE_SHEET, at: { x: 45, y: 318 }, width: 600,
+      type: "create_text_note", itemId: "note-g942-load-basis", ownerId: FIRE_EVIDENCE_SHEET, at: { x: 22, y: 232 }, width: 376,
       paragraphs: [
         { runs: [{ text: "ELECTRICAL LOADS: WHAT AN ELECTRICAL ENGINEER WOULD STILL ASK FOR", bold: true }] },
         { runs: [{ text: "Receptacle R-04 is read from its part: 180 VA at 120 V and nothing more. The pump's schedule page is not linked, so its pin is missing and none of its values is counted. The future line is listed and left out." }] },
         { runs: [{ text: "Run the electrical-load-basis script example to get the same report. Nothing is edited." }] },
       ],
     },
-    { type: "place_viewport", viewportId: "vp-g942-load-basis", sheetId: FIRE_EVIDENCE_SHEET, viewId: LOAD_BASIS_TABLE, center: { x: 290, y: 370 }, title: "none" },
+    { type: "place_viewport", viewportId: "vp-g942-load-basis", sheetId: FIRE_EVIDENCE_SHEET, viewId: LOAD_BASIS_TABLE, center: { x: 210, y: 294 }, title: "none" },
   ] as Command[];
 }

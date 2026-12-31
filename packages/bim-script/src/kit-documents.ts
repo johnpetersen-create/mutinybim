@@ -1,5 +1,6 @@
 import { changedComponentFootprints } from "@permitzip/bim-pack-architecture";
 import { withCircuitChamferRadius } from "@permitzip/bim-pack-electrical";
+import { buildFallHazardSheet, type FallHazardSheetSpec, type FallHazardSheetsResult } from "./kit-fall-hazards";
 import { projectIntake } from "./kit-project-intake";
 import { projectTemplates } from "./kit-project-template";
 import { runClashCheck } from "./kit-checks";
@@ -92,11 +93,12 @@ import {
   checkReferenceMatchLine,
   checkUnderlayAlignment,
   compareUnderlayLinework,
+  resolveLatestUnderlay,
   resolveUnderlayVectors,
   underlayTruncationOf,
   reviewUnderlayVectorMarks, type VectorMarkReview, type VectorMarkReviewSpec, type VectorMarkTransform,
   findUnderlayVectorMarks, type VectorMarkSearch, type VectorMarkSearchSpec,
-  readRegisteredPlan, type PlanFrame, type RegisteredPlan,
+  readRegisteredPlan, type PlanFrame,
   crossCheckUnderlayPair,
   reviewUnderlayOpeningImpacts,
   createTagStyleFromPreset,
@@ -324,6 +326,9 @@ import {
   type UnderlayAlignmentOptions,
   type UnderlayAlignmentReport,
   type UnderlayLineworkComparison,
+  type LatestUnderlayOrder,
+  type LatestUnderlayResult,
+  type UnderlayRevisionEntry,
   type UnderlayPairCrossCheck,
   type UnderlayTextCrossCheck,
   type UnderlayOpeningImpactReport,
@@ -535,7 +540,16 @@ export type {
 import { asMeasure, planOpeningFromCad, type OpeningFromCadResult, type OpeningFromCadSpec } from "./underlay-opening";
 import { readDrawingSchedule, type ReadDrawingScheduleSpec, type DrawingScheduleRead } from "./underlay-schedule";
 export type { ReadDrawingScheduleSpec, DrawingScheduleRead } from "./underlay-schedule";
-import { readDrawingTags, type ReadDrawingTagsSpec, type DrawingTagRead } from "./underlay-reads";
+import {
+  joinPlanTagsAndFixtures,
+  READ_DRAWING_TAGS_OPTIONS,
+  READ_FIXTURE_SYMBOLS_OPTIONS,
+  readDrawingTags,
+  type DrawingTagRead,
+  type ReadDrawingTagsSpec,
+  type ReadPlanFrame,
+  type RegisteredPlanReport,
+} from "./underlay-reads";
 import { billOfMaterialsSchedule, longLeadTimelineSchedule, runBillOfMaterialsSchedule } from "./kit-bill-of-materials";
 import { ffeScheduleView } from "./kit-ffe";
 import { moveRunLabel as moveRunLabelImpl, resetRunLabel as resetRunLabelImpl, type MoveRunLabelSpec, type ResetRunLabelSpec } from "./kit-run-labels";
@@ -548,7 +562,20 @@ import { installSequenceRead, installSheet, proposeInstallSequenceRead } from ".
 import { designMetricsChangeOf, designMetricsRead, designMetricsSchedule } from "./kit-design-metrics";
 import { checkedMetricSections, checkedMetricSet, metricsPackageRead, type DesignValueMetricsExportSpec } from "./kit-metrics-package";
 import type { MetricSet, MetricsSectionRequest } from "@permitzip/bim-kernel";
-export type { DrawingTag, DrawingTagRead, ReadDrawingTagsSpec } from "./underlay-reads";
+export type {
+  DrawingTag,
+  DrawingTagRead,
+  PlanReadFixture,
+  PlanReadFixtures,
+  PlanReadFixtureTagMatch,
+  PlanReadNearestLabel,
+  PlanReadSummary,
+  PlanReadTag,
+  PlanReadTags,
+  ReadDrawingTagsSpec,
+  ReadPlanFrame,
+  RegisteredPlanReport,
+} from "./underlay-reads";
 
 /**
  * `documents`: sheets, views and schedules, each one of the
@@ -570,7 +597,7 @@ const SET_REVIEW_ASSIGNMENT_OPTIONS = new Set(["recordId", "assignment", "arriva
 const REMOVE_REVIEW_ASSIGNMENT_OPTIONS = new Set(["assignmentId", "recordId"]);
 const CAD_UNIT_BY_MM: Readonly<Record<number, CadUnit>> = { 1: "mm", 10: "cm", 1000: "m", 25.4: "in", 304.8: "ft" };
 
-const PLAN_FRAME_OPTIONS = knownOptionKeys<PlanFrame>({
+const PLAN_FRAME_OPTIONS = knownOptionKeys<ReadPlanFrame>({
   crop: true,
   controls: true,
   toleranceMm: true,
@@ -582,6 +609,8 @@ const PLAN_FRAME_OPTIONS = knownOptionKeys<PlanFrame>({
   windowWidthMm: true,
   maxGapMm: true,
   assumedThicknessMm: true,
+  tags: true,
+  fixtures: true,
 });
 const PLAN_CROP_OPTIONS = knownOptionKeys<PlanFrame["crop"]>({ minX: true, minY: true, maxX: true, maxY: true });
 const PLAN_CONTROL_OPTIONS = knownOptionKeys<PlanFrame["controls"][number]>({ sheet: true, modelMm: true });
@@ -3605,6 +3634,8 @@ const CSV_FILL_OPTIONS = knownOptionKeys<ScheduleCsvFillSpec>({ csv: true, expec
 const VECTOR_MARK_OPTIONS = knownOptionKeys<VectorMarkReviewSpec>({ underlayId: true, exemplar: true, candidate: true, allow: true });
 const VECTOR_MARK_TRANSFORMS: readonly VectorMarkTransform[] = ["quarter_turn", "uniform_scale", "mirror"];
 const VECTOR_MARK_SEARCH_OPTIONS = knownOptionKeys<VectorMarkSearchSpec>({ underlayId: true, exemplar: true, allow: true, region: true, includeAttached: true });
+const LATEST_UNDERLAY_OPTIONS = knownOptionKeys<LatestUnderlayOptions>({ format: true, level: true, includeHidden: true });
+const LATEST_UNDERLAY_FORMATS = new Set<DrawingUnderlay["source"]["format"]>(["pdf", "image", "dxf", "dwg"]);
 const COMPARE_UNDERLAY_OPTIONS = new Set<string>(["grid", "limit", "sheets", "pairTolerance", "includeText", "textTolerance"]);
 const COMPARE_UNDERLAY_SHEETS_OPTIONS = new Set<string>(["before", "after"]);
 
@@ -4147,7 +4178,7 @@ export interface ExportModelSpec {
   readonly mode?: "3d" | "2d";
   /** Package a DWG or DXF sheet or view with its embedded pictures and PDF pages. Defaults to R2018. Extract together before opening. */
   readonly zip?: boolean;
-  /** `layout-points-csv`, `layout-points-dxf`, or `layout-points-landxml` only: the points to write, the result of `documents.layoutPoints` or its `points`. */
+  /** `layout-points-csv`, `layout-points-dxf`, `layout-points-landxml`, `layout-points-geojson`, or `layout-points-gsi` only: the points to write, the result of `documents.layoutPoints` or its `points`. */
   readonly points?: LayoutPointSet | readonly LayoutPointRow[];
   /** `layout-points-csv` only: coordinate column order, `"northing_easting"` (default) or `"easting_northing"`. */
   readonly columns?: "northing_easting" | "easting_northing";
@@ -4196,6 +4227,14 @@ export interface ReloadCadSpec {
   readonly page?: number;
   readonly sourceFileDigest: string;
   readonly vectors: UnderlayVectorData;
+  /** Optional drawing series identifier shared across revisions (e.g. `"A-101"`). */
+  readonly drawingKey?: string;
+  /** Optional revision label (e.g. `"A"`, `"B"`, `"1"`, `"Rev 2"`, `"2026-03-15"`). */
+  readonly revision?: string;
+  /** Optional ISO calendar date (`YYYY-MM-DD`) when this revision was issued. */
+  readonly revisionDate?: string;
+  /** Optional prior `drawing_underlay` element id superseded by this revision. */
+  readonly supersedes?: string;
 }
 
 export type LinkCadUnderlaySpec = {
@@ -4209,6 +4248,14 @@ export type LinkCadUnderlaySpec = {
   readonly ref?: string;
   /** SHA-256 (sha256:<hex>) of the exact original bytes, from the reader that supplied the vectors. */
   readonly sourceFileDigest?: string;
+  /** Optional drawing series identifier shared across revisions of the same drawing (e.g. `"A-101"`). */
+  readonly drawingKey?: string;
+  /** Optional revision label on this issued drawing (e.g. `"A"`, `"B"`, `"1"`, `"Rev 2"`, `"2026-03-15"`). */
+  readonly revision?: string;
+  /** Optional ISO calendar date (`YYYY-MM-DD`) when this revision was issued. */
+  readonly revisionDate?: string;
+  /** Optional prior `drawing_underlay` element id directly superseded by this revision. */
+  readonly supersedes?: string;
   /** Optional PDF page number (1-indexed, for `"pdf"`). */
   readonly page?: number;
   /** 3D host plane: a level, a reference plane, a section/elevation view plane, or an explicit 3D plane. */
@@ -4261,7 +4308,26 @@ export interface EditCadUnderlayPatch {
   readonly locked?: boolean;
   readonly modelAt?: { readonly x: Measure; readonly y: Measure };
   readonly rotationDeg?: number;
+  /** Drawing series identifier (e.g. `"A-101"`), or `null` to clear. */
+  readonly drawingKey?: string | null;
+  /** Revision label (e.g. `"B"`, `"Rev 2"`), or `null` to clear. */
+  readonly revision?: string | null;
+  /** ISO calendar date (`YYYY-MM-DD`), or `null` to clear. */
+  readonly revisionDate?: string | null;
+  /** Prior `drawing_underlay` element id directly superseded by this revision, or `null` to clear. */
+  readonly supersedes?: string | null;
 }
+
+export interface LatestUnderlayOptions {
+  /** Filter to one file format (`"pdf"`, `"dwg"`, `"dxf"`, or `"image"`). */
+  readonly format?: DrawingUnderlay["source"]["format"];
+  /** Filter to underlays hosted on one level (level id or level name). */
+  readonly level?: string;
+  /** Include hidden underlays (default `true`, because prior or paired revisions are commonly hidden). */
+  readonly includeHidden?: boolean;
+}
+
+export type { LatestUnderlayOrder, LatestUnderlayResult, UnderlayRevisionEntry };
 
 export interface UnderlaySummary {
   readonly modelFileId?: string;
@@ -4271,6 +4337,14 @@ export interface UnderlaySummary {
   readonly format: DrawingUnderlay["source"]["format"];
   /** Original file SHA-256, if recorded at intake. */
   readonly sourceFileDigest?: string;
+  /** Drawing series identifier shared across revisions of the same drawing, if recorded. */
+  readonly drawingKey?: string;
+  /** Revision label on this issued drawing, if recorded. */
+  readonly revision?: string;
+  /** ISO calendar date (`YYYY-MM-DD`) when this revision was issued, if recorded. */
+  readonly revisionDate?: string;
+  /** Prior `drawing_underlay` element id directly superseded by this revision, if recorded. */
+  readonly supersedes?: string;
   readonly hostKind: "level" | "reference_plane" | "view_plane" | "plane";
   /** Level used for plan tracing. A custom or vertical plane has no host level. */
   readonly hostLevelId: string | null;
@@ -4424,7 +4498,8 @@ export const documents = {
    * (`"column_center"` or `{ columns: ids }`), named parts' insertion points (code `part`), and run supports' ceiling
    * anchor drill points (`<support>-A1`, code `anchor`). Honours explicit stored `layout.point_name` values so point IDs
    * stay stable across re-exports and flags duplicates cleanly. Export them with `documents.exportModel` in
-   * `"layout-points-csv"`, `"layout-points-dxf"`, or `"layout-points-landxml"`, or plot a live field sheet with
+   * `"layout-points-csv"`, `"layout-points-dxf"`, `"layout-points-landxml"`, `"layout-points-geojson"`, or
+   * `"layout-points-gsi"`, or plot a live field sheet with
    * `documents.layoutPointsSheet`.
    */
   layoutPoints(ctx: ScriptContext, spec: LayoutPointsSpec): LayoutPointSet {
@@ -4937,6 +5012,16 @@ export const documents = {
     ctx.edit({ type: "create_sheet", sheetId, number, name, discipline: "general", group: "General" });
     for (const command of notes) ctx.edit(command);
     return { ...summary, sheetId, number, refreshed: false };
+  },
+
+  /**
+   * Create one tagged fall-hazard plan sheet per level (or for a single named level): crops a floor plan around the
+   * level's walked slabs and roofs, marks permanent unguarded runs dashed (`FH-n`), construction-only runs dotted,
+   * and openings (`FO-n`), and prints the edge table, openings, 4D per-stage exposure and guarded lengths beside it.
+   * `guardHeight` and `minDrop` are required (no height is assumed). Needs `reads: { all: true }`.
+   */
+  fallHazardSheet(ctx: ScriptContext, spec: FallHazardSheetSpec): FallHazardSheetsResult {
+    return buildFallHazardSheet(ctx, spec);
   },
 
   /**
@@ -9529,9 +9614,14 @@ export const documents = {
     if (target === "png" && (!spec.scope || spec.scope === "model" || (!("sheet" in spec.scope) && !("view" in spec.scope)))) {
       throw new ScriptRunError('PNG requires scope: { sheet: "M-101" } or scope: { view: "Floor Plan - Level 1" }.');
     }
-    const isPointFile = target === "layout-points-csv" || target === "layout-points-dxf" || target === "layout-points-landxml";
+    const isPointFile =
+      target === "layout-points-csv"
+      || target === "layout-points-dxf"
+      || target === "layout-points-landxml"
+      || target === "layout-points-geojson"
+      || target === "layout-points-gsi";
     if (isPointFile && spec.points === undefined) throw new ScriptRunError(`A layout point file needs its points: documents.exportModel(ctx, { format: "${target}", points: documents.layoutPoints(ctx, { level, include }) }).`);
-    if (!isPointFile && spec.points !== undefined) throw new ScriptRunError('points is for format "layout-points-csv", "layout-points-dxf", or "layout-points-landxml" only.');
+    if (!isPointFile && spec.points !== undefined) throw new ScriptRunError('points is for format "layout-points-csv", "layout-points-dxf", "layout-points-landxml", "layout-points-geojson", or "layout-points-gsi" only.');
     if (target !== "layout-points-csv" && spec.columns !== undefined) throw new ScriptRunError('columns is for format "layout-points-csv" only.');
     if (isPointFile && spec.scope !== undefined && spec.scope !== "model") throw new ScriptRunError("A layout point file writes the points it is given, not a part of the model: leave scope out.");
     const points = spec.points === undefined ? undefined : layoutPointsForExport(spec.points);
@@ -9710,6 +9800,10 @@ export const documents = {
           name: u.source.name,
           format: u.source.format,
           ...(u.source.sourceFileDigest !== undefined ? { sourceFileDigest: u.source.sourceFileDigest } : {}),
+          ...(u.source.drawingKey !== undefined ? { drawingKey: u.source.drawingKey } : {}),
+          ...(u.source.revision !== undefined ? { revision: u.source.revision } : {}),
+          ...(u.source.revisionDate !== undefined ? { revisionDate: u.source.revisionDate } : {}),
+          ...(u.source.supersedes !== undefined ? { supersedes: u.source.supersedes } : {}),
           hostKind: u.placement?.kind ?? "level",
           hostLevelId: underlayHostLevelId(u) ?? null,
           hostLabel: frame?.hostLabel ?? u.levelId,
@@ -9891,6 +9985,10 @@ export const documents = {
         ...(format === "pdf" ? { page: spec.page ?? 1 } : {}),
         name: spec.name.trim(),
         ...(spec.sourceFileDigest !== undefined ? { sourceFileDigest: spec.sourceFileDigest } : {}),
+        ...(spec.drawingKey !== undefined ? { drawingKey: spec.drawingKey.trim() } : {}),
+        ...(spec.revision !== undefined ? { revision: spec.revision.trim() } : {}),
+        ...(spec.revisionDate !== undefined ? { revisionDate: spec.revisionDate.trim() } : {}),
+        ...(spec.supersedes !== undefined ? { supersedes: spec.supersedes.trim() } : {}),
       },
       placement: resolved.placement,
       ...(resolved.viewOnlyId ? { viewOnlyId: resolved.viewOnlyId } : {}),
@@ -9977,6 +10075,51 @@ export const documents = {
       ...(patch.locked !== undefined ? { locked: patch.locked } : {}),
       ...(patch.modelAt ? { modelAt: { x: mm(patch.modelAt.x, "modelAt.x"), y: mm(patch.modelAt.y, "modelAt.y") } } : {}),
       ...(patch.rotationDeg !== undefined ? { rotationDeg: patch.rotationDeg } : {}),
+      ...(patch.drawingKey !== undefined ? { drawingKey: patch.drawingKey === null ? null : patch.drawingKey.trim() } : {}),
+      ...(patch.revision !== undefined ? { revision: patch.revision === null ? null : patch.revision.trim() } : {}),
+      ...(patch.revisionDate !== undefined ? { revisionDate: patch.revisionDate === null ? null : patch.revisionDate.trim() } : {}),
+      ...(patch.supersedes !== undefined ? { supersedes: patch.supersedes === null ? null : patch.supersedes.trim() } : {}),
+    });
+  },
+  /**
+   * Resolves the latest revision of a linked drawing by drawing series key (e.g. `"A-101"`)
+   * or any linked underlay id in its series. Follows explicit `supersedes` chains first, then
+   * `revisionDate` (ISO `YYYY-MM-DD`) and deterministic revision labels (`1 < 2 < 10`,
+   * `A < B < AA`, `Rev 1 < Rev 2`) only when unambiguous; fails closed with
+   * `status: "ambiguous"` and all competing `candidates` whenever heads fork, conflict,
+   * cycle, or cannot be unambiguously ordered. Read-only.
+   */
+  latestUnderlay(ctx: ScriptContext, drawing: string, opts?: LatestUnderlayOptions): LatestUnderlayResult {
+    if (opts !== undefined) assertKnownOptions(opts, LATEST_UNDERLAY_OPTIONS, "documents.latestUnderlay");
+    if (typeof drawing !== "string" || !drawing.trim()) {
+      throw new ScriptRunError('documents.latestUnderlay needs a drawing key (such as "A-101") or a linked underlay id.');
+    }
+    if (opts?.format !== undefined && !LATEST_UNDERLAY_FORMATS.has(opts.format)) {
+      throw new ScriptRunError(`documents.latestUnderlay: format "${String(opts.format)}" is not supported. Use "pdf", "dwg", "dxf", or "image".`);
+    }
+    if (opts?.includeHidden !== undefined && typeof opts.includeHidden !== "boolean") {
+      throw new ScriptRunError("documents.latestUnderlay: includeHidden must be a boolean.");
+    }
+    return onWorking(ctx, "documents.latestUnderlay", (model) => {
+      let levelId: ElementId | undefined;
+      if (opts?.level !== undefined) {
+        const wanted = opts.level.trim();
+        const direct = model.elements[wanted];
+        const found =
+          direct && direct.kind === "level"
+            ? direct
+            : elementsOfKind(model.elements, "level").find(
+                (el) => el.name.toLowerCase() === wanted.toLowerCase(),
+              );
+        if (!found) throw new ScriptRunError(`documents.latestUnderlay: level "${opts.level}" was not found.`);
+        levelId = found.id;
+      }
+      return resolveLatestUnderlay(model, {
+        drawing,
+        ...(opts?.format !== undefined ? { format: opts.format } : {}),
+        ...(levelId !== undefined ? { levelId } : {}),
+        ...(opts?.includeHidden !== undefined ? { includeHidden: opts.includeHidden } : {}),
+      });
     });
   },
   /**
@@ -10040,21 +10183,37 @@ export const documents = {
     });
   },
   /**
-   * Reads wall candidates, doors, windows and room labels from a checked window on a level-hosted vector PDF or
-   * CAD (DWG/DXF) underlay. Read-only: places nothing. Each wall says why it was read (`paired`, `gap_closed`,
-   * `single_face`, `layer_only`) and which source segments it came from; doors report host-wall coordinates
-   * (`wallIndex`, `alongMm`, `widthMm`, `hingeSide`, `swingSide`, `confidence`, `evidence`) and windows report
-   * glazed or layered wall breaks (`wallIndex`, `alongMm`, `widthMm`, `center`, `from`, `to`, `confidence`,
-   * `evidence`). Ambiguous wall breaks, hatches and anything else unclear go in `notes` with their segment ids.
-   * Place what the person accepts with `building.wall`, `building.door`, `building.window` and `building.spaceInWalls`.
+   * Reads wall candidates, doors, windows, room labels, and optional drawing tags (`frame.tags`) and fixture
+   * symbols (`frame.fixtures`) from a checked window on a level-hosted vector PDF or CAD (DWG/DXF) underlay.
+   * Read-only: places nothing. Each wall says why it was read (`paired`, `gap_closed`, `single_face`, `layer_only`)
+   * and which source segments it came from; doors report host-wall coordinates (`wallIndex`, `alongMm`, `widthMm`,
+   * `hingeSide`, `swingSide`, `confidence`, `evidence`) and windows report glazed or layered wall breaks
+   * (`wallIndex`, `alongMm`, `widthMm`, `center`, `from`, `to`, `confidence`, `evidence`). When `tags` and/or
+   * `fixtures` are requested, they reuse the same checked grid transform and `crop` window, reporting source
+   * text/segment ids, nearest room labels, and unambiguous fixture-to-tag links (`matchedTag`). Ambiguous wall
+   * breaks, hatches, unresolved fixture outlines, and ambiguous tag links go in `notes`, never guessed.
+   * Place what the person accepts with `building.wall`, `building.door`, `building.window`, `building.spaceInWalls`,
+   * and `equipment.place`.
    */
-  readPlan(ctx: ScriptContext, id: string, frame: PlanFrame): RegisteredPlan & { readonly underlayId: string; readonly levelId: string } {
+  readPlan(ctx: ScriptContext, id: string, frame: ReadPlanFrame): RegisteredPlanReport {
     assertKnownOptions(frame, PLAN_FRAME_OPTIONS, "documents.readPlan");
     if (frame.crop && typeof frame.crop === "object") assertKnownOptions(frame.crop, PLAN_CROP_OPTIONS, "documents.readPlan.crop");
     if (Array.isArray(frame.controls)) {
       frame.controls.forEach((control, index) => {
         if (control && typeof control === "object") assertKnownOptions(control, PLAN_CONTROL_OPTIONS, `documents.readPlan.controls[${index}]`);
       });
+    }
+    if (frame.tags !== undefined) {
+      if (typeof frame.tags !== "object" || frame.tags === null || Array.isArray(frame.tags)) {
+        throw new ScriptRunError('documents.readPlan: tags must be an options object with prefixes (for example { prefixes: ["WC", "LAV"] }).');
+      }
+      assertKnownOptions(frame.tags, READ_DRAWING_TAGS_OPTIONS, "documents.readPlan.tags");
+    }
+    if (frame.fixtures !== undefined) {
+      if (typeof frame.fixtures !== "object" || frame.fixtures === null || Array.isArray(frame.fixtures)) {
+        throw new ScriptRunError('documents.readPlan: fixtures must be an options object (for example {} or { layers: ["A-FIXT"] }).');
+      }
+      assertKnownOptions(frame.fixtures, READ_FIXTURE_SYMBOLS_OPTIONS, "documents.readPlan.fixtures");
     }
     return onWorking(ctx, "documents.readPlan", (model) => {
       const underlay = allUnderlays(model.elements).find(u => u.id === id);
@@ -10070,7 +10229,8 @@ export const documents = {
           ? (underlay.calibration?.method === "cad_units" ? CAD_UNIT_BY_MM[underlay.calibration.mmPerUnit] : undefined) ?? "mm"
           : undefined;
       const vectors = inferredCadUnit ? { ...resolved.vectors, cadUnit: inferredCadUnit } : resolved.vectors;
-      return { ...readRegisteredPlan(vectors, frame, unitSystemOf(model)), underlayId: underlay.id, levelId: underlay.levelId };
+      const basePlan = readRegisteredPlan(vectors, frame, unitSystemOf(model));
+      return joinPlanTagsAndFixtures(model, underlay, vectors, frame, basePlan);
     });
   },
   /**
@@ -10215,6 +10375,7 @@ export const documents = {
    * It places nothing: place what the tags name with `equipment.place`.
    */
   readDrawingTags(ctx: ScriptContext, drawingRef: string, spec: ReadDrawingTagsSpec): DrawingTagRead {
+    assertKnownOptions(spec, READ_DRAWING_TAGS_OPTIONS, "documents.readDrawingTags");
     return onWorking(ctx, "documents.readDrawingTags", (model) => readDrawingTags(model, drawingRef, spec));
   },
 };

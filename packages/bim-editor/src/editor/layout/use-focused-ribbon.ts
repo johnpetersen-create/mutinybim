@@ -6,33 +6,35 @@ import { useModelSelector } from '../use-model-selector'
 import type { ModelStore } from '../model-store'
 import { addonTabDisciplines } from '../contributions/registry'
 import { useContributionsVersion } from '../contributions/AddonComponent'
-import { createUsedDisciplinesSelector, sameDisciplines, focusedTabs, type FocusedTabs } from './focused-layout'
+import { createUsedDisciplinesSelector, sameDisciplines, focusedTabs, type FocusedRolePreset, type FocusedTabs } from './focused-layout'
 import { useLayoutPrefs } from './LayoutPrefsProvider'
 
 /** What the Building Model tells its ribbon for the Focused layout. A ribbon given none shows every tab. */
 export interface RibbonFocus {
-  /** The model's disciplines (`createUsedDisciplinesSelector`); null while unknown, when nothing is hidden. */
+  /** The model's disciplines (`createUsedDisciplinesSelector`); null while unknown, when `auto` hides nothing. */
   readonly used: readonly string[] | null
   /** Each add-on tab's discipline, from its UI data (`addonTabsWith('discipline')`). */
   readonly tabDiscipline: ReadonlyMap<string, string>
 }
 
-// A new tab can arrive without a model edit. Full needs no model scan.
+// A new tab can arrive without a model edit. Full and explicit role presets need no model scan.
 export function useRibbonFocus(store: ModelStore): RibbonFocus {
-  const { layout } = useLayoutPrefs()
+  const { layout, focusedPreset } = useLayoutPrefs()
   useContributionsVersion()
   const [selector] = useState(createUsedDisciplinesSelector)
-  const used = useModelSelector(layout === 'focused' ? store : null, selector, sameDisciplines)
+  const used = useModelSelector(layout === 'focused' && focusedPreset === 'auto' ? store : null, selector, sameDisciplines)
   const tabDiscipline = addonTabDisciplines()
   return useMemo(() => ({ used, tabDiscipline }), [used, tabDiscipline])
 }
 
 const NO_DISCIPLINES: ReadonlyMap<string, string> = new Map()
+const NO_REVEALED: ReadonlySet<string> = new Set()
 
 /** The tab that tool search just opened from under More tabs, for the one-time hint (`MoreTabsHint`). */
 export interface MoreTabsHintFor {
   readonly tabId: string
   readonly label: string
+  readonly preset?: FocusedRolePreset
 }
 
 export interface FocusedRibbon extends FocusedTabs {
@@ -51,33 +53,43 @@ export interface FocusedRibbon extends FocusedTabs {
 /**
  * The ribbon's tabs in the person's layout (Full or Focused). A tab picked
  * from More tabs, or reached through tool search, stays shown until the
- * editor closes. The first time a search reaches a hidden tab, a short hint
- * says where that tab lives; once dismissed it never shows again, for any
- * tab: the lesson (hidden tabs wait under More tabs) is the same for each.
+ * editor closes (or the person switches role preset). The first time a search
+ * reaches a hidden tab, a short hint says where that tab lives; once dismissed
+ * it never shows again, for any tab: the lesson (hidden tabs wait under More
+ * tabs) is the same for each.
  */
 export function useFocusedRibbon(tabs: readonly RibbonTab[], active: string, focus: RibbonFocus | null, onValueChange: (tabId: string) => void): FocusedRibbon {
-  const { layout, setLayout, moreTabsHintSeen, dismissMoreTabsHint } = useLayoutPrefs()
-  const [revealed, setRevealed] = useState<ReadonlySet<string>>(() => new Set())
+  const { layout, setLayout, focusedPreset, moreTabsHintSeen, dismissMoreTabsHint } = useLayoutPrefs()
+  const [revealedFor, setRevealedFor] = useState<{ readonly preset: FocusedRolePreset; readonly ids: ReadonlySet<string> }>(() => ({ preset: focusedPreset, ids: NO_REVEALED }))
+  const revealed = revealedFor.preset === focusedPreset ? revealedFor.ids : NO_REVEALED
   const [raised, setRaised] = useState<MoreTabsHintFor | null>(null)
   const used = focus ? focus.used : null
   const tabDiscipline = focus?.tabDiscipline ?? NO_DISCIPLINES
   const effective = focus ? layout : 'full'
-  const split = useMemo(() => focusedTabs({ tabs, layout: effective, used, tabDiscipline, revealed, active }), [tabs, effective, used, tabDiscipline, revealed, active])
+  const split = useMemo(
+    () => focusedTabs({ tabs, layout: effective, preset: focusedPreset, used, tabDiscipline, revealed, active }),
+    [tabs, effective, focusedPreset, used, tabDiscipline, revealed, active],
+  )
   const { more } = split
   const open = useCallback(
     (tabId: string) => {
-      if (more.some((t) => t.id === tabId)) setRevealed((was) => new Set([...was, tabId]))
+      if (more.some((t) => t.id === tabId)) {
+        setRevealedFor((was) => ({
+          preset: focusedPreset,
+          ids: new Set([...(was.preset === focusedPreset ? was.ids : NO_REVEALED), tabId]),
+        }))
+      }
       onValueChange(tabId)
     },
-    [more, onValueChange],
+    [more, focusedPreset, onValueChange],
   )
   const openFromSearch = useCallback(
     (tabId: string) => {
       const hidden = more.find((t) => t.id === tabId)
-      if (hidden && effective === 'focused' && !moreTabsHintSeen) setRaised({ tabId: hidden.id, label: hidden.label })
+      if (hidden && effective === 'focused' && !moreTabsHintSeen) setRaised({ tabId: hidden.id, label: hidden.label, preset: focusedPreset })
       open(tabId)
     },
-    [more, effective, moreTabsHintSeen, open],
+    [more, effective, focusedPreset, moreTabsHintSeen, open],
   )
   const dismissHint = useCallback(() => {
     setRaised(null)
