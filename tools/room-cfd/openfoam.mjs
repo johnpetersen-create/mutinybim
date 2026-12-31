@@ -26,7 +26,7 @@ function parseVector(text) {
   return values;
 }
 
-function velocityCells(fieldText, cells) {
+export function velocityCells(fieldText, cells) {
   const uniform = /\binternalField\s+uniform\s+\(([^()]*)\)\s*;/.exec(fieldText);
   if (uniform) {
     const vector = parseVector(uniform[1]);

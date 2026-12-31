@@ -45,7 +45,7 @@ function startFindings(m: ModelState) {
 const precast = (m: ModelState) => patch(m, "B2", (el) => {
   if (el.kind !== "beam") throw new Error("missing B2");
   const { typeId: _type, ...own } = el;
-  return { ...own, classId: "struct.beam_precast", values: { mark: "B2", "struct.section": "PC24X36" } };
+  return { ...own, classId: "struct.beam_precast", values: { mark: "B2", "struct.section": "RB36/24" } };
 });
 
 describe("what the checks say of a column that is tied to the beam's level but doesn't carry it", () => {

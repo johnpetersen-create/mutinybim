@@ -1195,15 +1195,15 @@ export default defineScript({
 
 ## thermal.planRoomExchange
 
-Prepare a read-only EnergyPlus and OpenFOAM two-way coupling request. Set withTerminals to request balanced supply, return or exhaust in the host case. The host verifies the mesh and needs human approval to run either solver.
+Prepare a read-only EnergyPlus and OpenFOAM two-way coupling request. Set withTerminals to request balanced supply, return or exhaust in the host case. Review occupied-zone air temperature and velocity sample locations with the operator before approving the mesh and solver run.
 
 ```ts
 planRoomExchange(ctx: ScriptContext, spec: RoomExchangeSpec): RoomExchangePlan
 ```
 
-Topics: two-way coupling, EnergyPlus OpenFOAM, surface heat exchange, coupled room simulation, wall heat flux, CFD heat transfer, convection replacement, transient room CFD, room coupling, supply return exhaust, active air terminals, ventilated room CFD
+Topics: two-way coupling, EnergyPlus OpenFOAM, surface heat exchange, coupled room simulation, wall heat flux, CFD heat transfer, convection replacement, transient room CFD, room coupling, supply return exhaust, active air terminals, ventilated room CFD, occupied zone samples, seat temperature and velocity, live HVAC coupling, turbulent diffuser jets
 
-Search phrases: two-way coupling, EnergyPlus OpenFOAM, surface heat exchange, coupled room simulation, wall heat flux, CFD heat transfer, convection replacement, transient room CFD, room coupling, supply return exhaust, active air terminals, ventilated room CFD
+Search phrases: two-way coupling, EnergyPlus OpenFOAM, surface heat exchange, coupled room simulation, wall heat flux, CFD heat transfer, convection replacement, transient room CFD, room coupling, supply return exhaust, active air terminals, ventilated room CFD, occupied zone samples, seat temperature and velocity, live HVAC coupling, turbulent diffuser jets
 
 <details><summary>Example script</summary>
 
@@ -1211,6 +1211,7 @@ Search phrases: two-way coupling, EnergyPlus OpenFOAM, surface heat exchange, co
 // SPDX-License-Identifier: Apache-2.0
 import { defineScript, thermal } from "@permitzip/bim-script";
 
+// The operator verifies occupied sample locations in the trusted case before either solver runs.
 // The default case label is illustrative. Supply a trusted case ID for the active project.
 export default defineScript({
   kind: "layout",

@@ -112,9 +112,12 @@ it("runs the standalone example through the script runner and virtual kit types"
   const output = await runScript(example, { slice: sliceModel(model, example.manifest.reads), values, scriptHash: "sha256:clock-example" });
   expect(checkScriptOutput(model, output, { pictures: false }).ok).toBe(true);
   expect(output.kind === "edits" ? output.batches.flatMap(b => b.commands) : []).toEqual([]);
-  expect(output.report?.map(r => r.value)).toMatchObject([{ state: "clear" }, { state: "blocked" }]);
+  expect(output.report?.map(r => r.value)).toMatchObject([
+    { state: "clear" }, { state: "blocked" },
+    { state: "blocked", gapMm: 0 }, { state: "clear", gapMm: expect.closeTo(0.001, 6) },
+  ]);
   const moved = withUpgradePolicy(() => true, () => executeCommand(model, { type: "move_elements", ids: ["showcase-clock-b"], delta: { x: 20000, y: 0 } }));
   if (!moved.ok) throw Error(moved.error.message);
   const revised = await runScript(example, { slice: sliceModel(moved.model, example.manifest.reads), values, scriptHash: "sha256:clock-example-2" });
-  expect(revised.report?.map(r => r.value)).toMatchObject([{ state: "clear" }, { state: "clear" }]);
+  expect(revised.report?.map(r => r.value)).toMatchObject(Array.from({ length: 4 }, () => ({ state: "clear" })));
 }, 120_000);

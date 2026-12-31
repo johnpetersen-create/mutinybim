@@ -40,6 +40,8 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`mechanical.condensationRiskBlock`](#mechanicalcondensationriskblock): Builds a live Glaser condensation & dew-point profile calculation sheet block (`mech.condensation_risk`) for `documents.placeCalcBlock`.
 - [`mechanical.plateHeatExchanger`](#mechanicalplateheatexchanger): AHRI Standard 400 / ASHRAE HVAC Systems & Equipment Ch. 44 / ASHRAE 90.1 §6.5.1.2 counterflow plate-and-frame liquid-to-liquid heat exchanger thermal and hydraulic sizing.
 - [`mechanical.plateHeatExchangerBlock`](#mechanicalplateheatexchangerblock): Builds a live AHRI 400 / ASHRAE Ch. 44 plate-and-frame heat exchanger sizing calculation sheet block payload (`{ template: "mech.plate_heat_exchanger", options }`) for `documents.placeCalcBlock`.
+- [`mechanical.dataCenterCooling`](#mechanicaldatacentercooling): Sizes data center cooling by both sensible load and airflow for N, N+1, N+2 or 2N.
+- [`mechanical.dataCenterCoolingBlock`](#mechanicaldatacentercoolingblock): Builds a live ASHRAE TC 9.9 / ASHRAE 90.4 data center cooling & PUE calculation sheet block (`mech.data_center_cooling`) for `documents.placeCalcBlock`.
 - [`mechanical.ductAcoustics`](#mechanicalductacoustics): What a duct path takes off a sound per octave band (63 to 8000 Hz): duct, lined duct, 90° elbows, branch splits, end reflection, a plenum, or a manufacturer's insertion loss.
 - [`mechanical.roomCrosstalk`](#mechanicalroomcrosstalk): How much sound passes from one room to another by a return opening, its duct and the ceiling plenum: the level difference per octave band and its mean over 500 to 4000 Hz.
 - [`mechanical.outdoorAirDelivery`](#mechanicaloutdoorairdelivery): One modeled room on one site summer day, 08–17 solar time.
@@ -2591,6 +2593,99 @@ export default defineScript({
     });
     const itemId = documents.placeCalcBlock(ctx, sheet, block.template, { x: units.mm(25), y: units.mm(25) }, { options: block.options });
     ctx.report("Placed plate HX block", { itemId });
+  },
+});
+```
+
+</details>
+
+## mechanical.dataCenterCooling
+
+Sizes data center cooling by both sensible load and airflow for N, N+1, N+2 or 2N. Checks ASHRAE TC 9.9 (5th Ed.) A1–A4 limits at site elevation and the recommended range. The recommended RH ceiling rises from 50% to 70% with low corrosion evidence from silverCorrosionAngstromPerMonth or copperCorrosionAngstromPerMonth. Dew point still limits moisture. Reports containment bypass, tile count, surviving CRAC/CRAH capacity and airflow, chilled-water flow or DX heat rejection, design MLC, ELC and PUE. Use coolingKwPerTon or give fanKw, chillerOrDxKw and pumpTowerKw together, with zero for absent components. Edits nothing. Put `mech.data_center_cooling` in reads.calc.
+
+```ts
+dataCenterCooling(ctx: ScriptContext, spec: DataCenterCoolingSpec): RunResult
+```
+
+Topics: mechanical, hvac, data center, data hall, server room, ashrae tc 9.9, ashrae 90.4, crac, crah, hot aisle containment, cold aisle containment, in-row cooling, pue, mlc, uptime redundancy, raised floor tiles, mech.data_center_cooling
+
+Search phrases: data center cooling CRAC CRAH sizing ASHRAE TC 9.9, hot aisle containment airflow and PUE calculation, size CRAH units with N+1 redundancy for data hall, data center raised floor perforated tile airflow at altitude
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "route",
+  reads: { calc: ["mech.data_center_cooling"] },
+  parameters: {},
+  run(ctx) {
+    const res = mechanical.dataCenterCooling(ctx, {
+      hallName: "DH-1 Enterprise Data Hall",
+      itLoadKw: 500,
+      hallAreaSf: 4000,
+      rackCount: 60,
+      supplyAirTemp: units.of("temperature", 72, "degF"),
+      supplyRhPct: 45,
+      containmentType: "hot_aisle_containment",
+      serverDeltaTF: 22,
+      coolingSystemType: "crah_chw",
+      unitSensibleKw: 150,
+      unitAirflowCfm: 25000,
+      redundancyMode: "N+1",
+      chwDeltaTF: 12,
+      coolingKwPerTon: 0.85,
+      targetPue: 1.4,
+    });
+    if (res.ok) ctx.report("Data center cooling", res.run.values);
+  },
+});
+```
+
+</details>
+
+## mechanical.dataCenterCoolingBlock
+
+Builds a live ASHRAE TC 9.9 / ASHRAE 90.4 data center cooling & PUE calculation sheet block (`mech.data_center_cooling`) for `documents.placeCalcBlock`. Validates thermal envelope, airflow, redundancy, and efficiency options upfront and hands back `{ template, title, options }` ready for `documents.placeCalcBlock(ctx, sheet, block.template, at, { title: block.title, options: block.options })`.
+
+```ts
+dataCenterCoolingBlock(spec: DataCenterCoolingBlockSpec): DataCenterCoolingBlock
+```
+
+Topics: mechanical, data center, crac, crah, pue, ashrae tc 9.9, calc block, live block, sheet, placeCalcBlock, mech.data_center_cooling
+
+Search phrases: place data center cooling calc block on sheet, CRAC CRAH PUE calculation sheet block
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["sheet"] },
+  parameters: {},
+  run(ctx) {
+    const sheet = documents.sheet(ctx, { number: "M-510", name: "DATA CENTER COOLING & PUE SIZING" });
+    const block = mechanical.dataCenterCoolingBlock({
+      mark: "DH-1",
+      hallName: "DH-1 Enterprise Data Hall",
+      itLoadKw: 500,
+      hallAreaSf: 4000,
+      rackCount: 60,
+      supplyAirTemp: units.of("temperature", 72, "degF"),
+      supplyRhPct: 45,
+      containmentType: "hot_aisle_containment",
+      serverDeltaTF: 22,
+      coolingSystemType: "crah_chw",
+      unitSensibleKw: 150,
+      unitAirflowCfm: 25000,
+      redundancyMode: "N+1",
+      chwDeltaTF: 12,
+      coolingKwPerTon: 0.85,
+      targetPue: 1.4,
+    });
+    const blockId = documents.placeCalcBlock(ctx, sheet, block.template, { x: units.mm(25), y: units.mm(20) }, { title: block.title, options: block.options });
+    ctx.report("Data center calc block", { blockId, title: block.title });
   },
 });
 ```

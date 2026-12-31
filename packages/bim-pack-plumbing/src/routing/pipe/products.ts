@@ -1,5 +1,5 @@
 import {
-  pipeFamilyOf, pipeJointEndType, pipeSizeIssue,
+  livePartType, pipeFamilyOf, pipeJointEndType, pipeSizeIssue,
   type PipeHub, type PipeProduct, type PipeProductSize, type PipeRunCheckDef,
 } from "@permitzip/bim-kernel";
 
@@ -472,9 +472,9 @@ export const GROOVED_WATER_CHECK: PipeRunCheckDef = {
       if (!link) continue;
       const other = elements[link.elementId];
       if (other?.kind !== "part" && other?.kind !== "run_fitting") continue;
-      const type = other.kind === "part" ? elements[other.typeId] : undefined;
+      const type = other.kind === "part" ? livePartType(elements, other) : undefined;
       const end = other.kind === "run_fitting" ? pipeJointEndType(other.params)
-        : type?.kind === "part_type" ? type.definition.connectors.find(c => c.id === link.port)?.endType : undefined;
+        : type?.definition.connectors.find(c => c.id === link.port)?.endType;
       if (end !== undefined && (end === GROOVED_END) !== grooved) {
         return [{
           code: "profile_incompatible", elementIds: [seg.id, other.id],

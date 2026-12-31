@@ -39,9 +39,12 @@ import {
   AIR_RECOVERY_COUPLING,
   HYDRONIC_PLANT_COUPLING,
   MECHANICAL_NETWORK_COUPLINGS,
+  coilConnectorGpm,
   mechanicalEquipmentCouplings,
   mechanicalLogicalLinks,
 } from "../src/connections/couplings";
+import { airLinkFlow } from "../src/connections/air-link-flow";
+import { airConnectSources } from "../src/connect/terminals";
 import {
   HYDRONIC_SCHEMATIC_GRAPH_ROW,
   HYDRONIC_SCHEMATIC_KIND,
@@ -1270,5 +1273,48 @@ describe("Track A1: Composable HVAC & hydronic schematics, glyphs, and couplings
       expect(names).toEqual(expect.arrayContaining(["AHU-1", "VAV-101"]));
       expect(names).not.toContain("SD-9");
     });
+  });
+
+  it("ignores soft-deleted part types in coil sizing, air-link flow, and air connect sources", () => {
+    const ahuType = makePartType("pt-ahu", modularAhuDef());
+    const sdType = makePartType("pt-sd", diffuserDef());
+    const ahu = makePart("ahu-1", "pt-ahu", "AHU-1");
+    const sd = makePart("sd-1", "pt-sd", "SD-1");
+    const base: Record<string, BimElement> = {
+      [ahuType.id]: ahuType,
+      [sdType.id]: sdType,
+      [ahu.id]: ahu,
+      [sd.id]: sd,
+    };
+    const without = (id: ElementId): Record<string, BimElement> => {
+      const next = { ...base };
+      delete next[id];
+      return next;
+    };
+    const softDeleted = (type: PartTypeElement): Record<string, BimElement> => ({
+      ...base,
+      [type.id]: { ...type, deleted: true } as BimElement,
+    });
+    const restored = (type: PartTypeElement): Record<string, BimElement> => ({
+      ...softDeleted(type),
+      [type.id]: type,
+    });
+
+    for (const els of [base, restored(ahuType)]) {
+      expect(coilConnectorGpm(els, ahu, "chw_in", "chilled_water_supply")).toBe(48);
+      expect(airLinkFlow(els, { elementId: ahu.id, port: "sa_out", positions: [] }, { elementId: sd.id, connector: "neck" })).not.toBeNull();
+    }
+    for (const els of [softDeleted(ahuType), without(ahuType.id)]) {
+      expect(coilConnectorGpm(els, ahu, "chw_in", "chilled_water_supply")).toBe(0);
+      expect(airLinkFlow(els, { elementId: ahu.id, port: "sa_out", positions: [] }, { elementId: sd.id, connector: "neck" })).toBeNull();
+    }
+    for (const els of [base, restored(sdType)]) {
+      expect(airConnectSources(els, [sd.id])).toEqual([{ elementId: sd.id, port: "neck" }]);
+      expect(airLinkFlow(els, { elementId: ahu.id, port: "sa_out", positions: [] }, { elementId: sd.id, connector: "neck" })).not.toBeNull();
+    }
+    for (const els of [softDeleted(sdType), without(sdType.id)]) {
+      expect(airConnectSources(els, [sd.id])).toEqual([]);
+      expect(airLinkFlow(els, { elementId: ahu.id, port: "sa_out", positions: [] }, { elementId: sd.id, connector: "neck" })).toBeNull();
+    }
   });
 });

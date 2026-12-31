@@ -7,7 +7,7 @@
  */
 import { buildSheetSceneFor, frameForViewport, sheetProof, sheetViewports, titleBlockTextWidthMm, type Primitive } from "@permitzip/bim-kernel";
 import { openScheduleWithFallback } from "@permitzip/bim-kernel/schedules";
-import { createShowcaseDemoModel } from "../src/seed/showcase";
+import { createShowcaseDemoModel, showcaseInUnits } from "../src/seed/showcase";
 
 const PROJECT = "MutinyBIM Showcase";
 type TextPrim = Extract<Primitive, { kind: "text" }>;
@@ -62,6 +62,16 @@ describe("Showcase title blocks fit their slots", () => {
       if (!printed) throw new Error(`${line} not printed`);
       expect(titleBlockTextWidthMm(printed.text, printed.size, true)).toBeLessThanOrEqual(fit.widthMm + 1e-6);
     }
+  });
+
+  it.each(["imperial", "metric"] as const)("keeps all three E-202 panel feeds on the %s sheet", (units) => {
+    const finished = showcaseInUnits(model, units);
+    const scene = buildSheetSceneFor(finished, "sheet-e202", { projectName: PROJECT });
+    const labels = (scene.textBlocks ?? []).flatMap(b => b.layout.lines.map(l => l.pieces.map(p => p.text).join("").replace(/\u00a0/g, " ").trim()));
+    expect(labels).toEqual(expect.arrayContaining(["PANEL HP-1", "PANEL LP-1", "PANEL PWR-P1", "HP-1-7, LP-1-3", "CONSTANT HOT / EM"]));
+    expect(sheetProof(finished, "sheet-e202", { projectName: PROJECT }).counts).toMatchObject({
+      viewport_overhang: 0, viewport_overlap: 0, title_block_overflow: 0,
+    });
   });
 
   it("keeps the full column schedule above the S-301 design basis note", () => {

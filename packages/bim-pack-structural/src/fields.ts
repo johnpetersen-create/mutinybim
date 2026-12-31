@@ -1,12 +1,12 @@
 import { beamSizeComponents, fineLengthText, columnVerticalSpan, lineLengthsMm, memberSectionOutline, DEFAULT_SETTINGS, type BimElement, type FieldProvider, type FieldWriter, type ModelState } from "@permitzip/bim-kernel";
-import { elementTypeValue } from "@permitzip/bim-pack/runtime";
+import { activePackSet, elementTypeValue } from "@permitzip/bim-pack/runtime";
 import { to, type Quantity } from "@permitzip/bim-units";
 import { foundationPart, laidFootingFamily } from "./foundation-layout/footing-links";
 import { readFootingButts } from "./footing-butt";
 import { outlineExtent, readFootingOutline, readFootingSteps, perimeter, polygonArea } from "./footing-outline";
 import { drawnFootingThicknessMm, pedestalHeightMm, pedestalIsRound, pileLengthMm, precastSectionOf } from "./bodies";
 import { beamDepthMm, beamLabelOf, STRUCT_KEYS, frameSupportsOf, memberSectionOf, sectionNameOf, type FrameSupports, type FrameFooting } from "./frame";
-import { hasFootingReaction, LOAD_PATH_READ_KINDS, pedestalFootings, supportBearings, structuralLoadPath, type BeamLoadResult, type ColumnLoadResult, type FootingLoadResult } from "./load-path";
+import { foundationCandidates, hasFootingReaction, LOAD_PATH_READ_KINDS, pedestalFootings, supportBearings, structuralLoadPath, type BeamLoadResult, type ColumnLoadResult, type FootingLoadResult } from "./load-path";
 import { evaluateBeamServiceability, STRUCTURAL_SERVICEABILITY_POLICY_DEPS, STRUCTURAL_SERVICEABILITY_READ_KINDS } from "./serviceability";
 import { SLAB_TYPE_FIELDS } from "./slab-types";
 import { FOUNDATION_INSTANCE_FIELDS, FOUNDATION_TYPE_FIELDS } from "./foundation-types";
@@ -31,8 +31,8 @@ const deflectionRatio = (span: Quantity<"length">, deflection: Quantity<"length"
   return ratio > 9999 ? ">L/9999" : `L/${ratio}`;
 };
 
-const READS_TYPE = { elementKinds: ["element_type"] } as const;
-const READS_PEDESTAL = { elementKinds: ["level", "column", "component", "element_type"] } as const;
+const READS_TYPE = { elementKinds: ["element_type", "part_type"] } as const;
+const READS_PEDESTAL = { elementKinds: ["level", "column", "component", "element_type", "part_type", "organization"] } as const;
 // One index per support set, reused for every pedestal schedule row.
 const foundationRows = new WeakMap<FrameSupports, {
   byId: ReadonlyMap<string, FrameFooting>;
@@ -45,14 +45,32 @@ function foundationIndex(elements: Elements) {
   if (hit) return hit;
   const byId = new Map(supports.footings.map(f => [f.id, f]));
   const columns = new Map<string, string[]>();
+  const pads = new Map<string, string>(pedestalFootings(supports.footings, { elements }));
+  const columnResolvedPads = new Map<string, Set<string>>();
   for (const [id, on] of supportBearings(supports)) {
     if (on?.kind !== "pedestal") continue;
+    const col = supports.columnById.get(id);
     const row = columns.get(on.id) ?? [];
-    row.push(supports.columnById.get(id)?.label ?? id);
+    row.push(col?.label ?? id);
     columns.set(on.id, row);
+    if (col) {
+      for (const pad of foundationCandidates(supports.footings, col, { elements })) {
+        let set = columnResolvedPads.get(on.id);
+        if (!set) columnResolvedPads.set(on.id, (set = new Set<string>()));
+        set.add(pad.id);
+      }
+    }
+  }
+  for (const [pedId, padIds] of columnResolvedPads) {
+    if (padIds.size === 1) {
+      const [onlyPad] = padIds;
+      if (onlyPad) pads.set(pedId, onlyPad);
+    } else {
+      pads.delete(pedId);
+    }
   }
   for (const names of columns.values()) names.sort();
-  const index = { byId, columns, pads: pedestalFootings(supports.footings) };
+  const index = { byId, columns, pads };
   foundationRows.set(supports, index);
   return index;
 }
@@ -66,13 +84,19 @@ interface LoadPathIndex {
   readonly footings: ReadonlyMap<string, FootingLoadResult>;
 }
 
-const loadPathCache = new WeakMap<Elements, Map<number, LoadPathIndex>>();
+const loadPathCache = new WeakMap<Elements, WeakMap<object, Map<number, LoadPathIndex>>>();
 
 function loadPathFor(elements: Elements, connectorToleranceMm = DEFAULT_SETTINGS.connectorToleranceMm): LoadPathIndex {
-  let byTolerance = loadPathCache.get(elements);
+  const packSet = activePackSet();
+  let bySet = loadPathCache.get(elements);
+  if (!bySet) {
+    bySet = new WeakMap();
+    loadPathCache.set(elements, bySet);
+  }
+  let byTolerance = bySet.get(packSet);
   if (!byTolerance) {
     byTolerance = new Map();
-    loadPathCache.set(elements, byTolerance);
+    bySet.set(packSet, byTolerance);
   }
   const hit = byTolerance.get(connectorToleranceMm);
   if (hit) return hit;

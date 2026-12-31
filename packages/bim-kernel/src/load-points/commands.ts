@@ -5,7 +5,7 @@ import type { ServiceCatalogElement } from "../catalog/types";
 import { finish, guard, refuse, type AuthoredWrite, type ExecuteResult, type IntentPredicate } from "../command-core";
 import { sourceTradeOf } from "../connections/model";
 import { starterConnectionType } from "./starter-types";
-import { TrackedReader } from "../model";
+import { TrackedReader, requireLivePartType } from "../model";
 import { canNameConnectionType, resolveConnectors } from "../parts";
 import { GLOBAL_PARTITION } from "../partition";
 import { bagFromTotals, bagSummary, QUANTITIES, QUANTITY_KEYS, quantityBagSchema, subtractTotals, addTotals, ZERO_TOTALS, totalsOf, mergeBags, type QuantityBag, type QuantityTotals } from "../quantities";
@@ -360,6 +360,7 @@ function checkAnchor(e: Edit, anchor: LoadAnchor, movingId?: string): { readonly
       if (part?.kind !== "part") refuse(part ? "wrong_kind" : "element_not_found", part ? `${anchor.partId} is not a fixture, device or piece of equipment` : `There is no part ${anchor.partId}`, [anchor.partId]);
       if (anchor.connector) {
         const type = e.reader.find(part.typeId);
+        if (type?.kind === "part_type") requireLivePartType(type, `anchoring a load to ${part.mark || part.id}`, "invalid_value");
         const connectors = type?.kind === "part_type" ? resolveConnectors(type.definition, part.values).map((c) => c.id) : [];
         if (!connectors.includes(anchor.connector)) refuse("invalid_value", `${part.mark || part.id} has no connector "${anchor.connector}"; it has ${connectors.join(", ") || "none"}`, [part.id]);
       }
@@ -577,6 +578,7 @@ function attach(model: ModelState, command: Extract<LoadPointCommand, { type: "a
   if (lp.attachedPartId) refuse("in_use", `This load point already stands for ${lp.attachedPartId}; detach it first`, [lp.id, lp.attachedPartId]);
   const type = e.reader.find(part.typeId);
   if (type?.kind !== "part_type") refuse("element_not_found", `${part.mark || part.id} has no part type`, [part.id]);
+  requireLivePartType(type, `attaching ${part.mark || part.id} to a load point`);
   if (lp.connectionType && !canNameConnectionType(type.definition)) refuse("wrong_kind", `${type.definition.familyName} parts can't take a connection type; attach a fixture or piece of equipment`, [part.id]);
   const next: LoadPointElement = { ...lp, attachedPartId: part.id, ...(lp.mark || !part.mark ? {} : { mark: part.mark }) };
   put(e, next);

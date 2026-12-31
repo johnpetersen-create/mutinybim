@@ -1,29 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 import { randomUUID } from "node:crypto";
 import { pdfLimit } from "./pdf-file";
+import { decodeUploadParts } from "./upload-parts";
 import { uploadInput } from "./uploads";
 
-const chunkLimit = 2 * 1024 ** 2;
 export { pdfLimit };
 type Session = { readonly user: string; readonly grantId: string; readonly runId: string };
 type Transfer = Session & {
   model: string; name: string; data: Buffer; offset: number; expires: number; timer: NodeJS.Timeout;
 };
 export type PdfPart = { bytes: Buffer; name: string } | { upload: string; offset: string };
-/** MCP values have a 400-character limit and each request must fit inside 4 MiB of JSON. */
-function decode(parts: Record<string, string>) {
-  const count = Object.keys(parts).length;
-  if (!count || count > Math.ceil(chunkLimit / 300)) return;
-  let encoded = "";
-  for (let i = 0; i < count; i++) {
-    const part = parts["part" + i];
-    if (!part || (i < count - 1 && part.length !== 400)) return;
-    encoded += part;
-  }
-  const bytes = Buffer.from(encoded, "base64");
-  if (!bytes.length || bytes.length > chunkLimit || bytes.toString("base64") !== encoded) return;
-  return bytes;
-}
 /** Transient, sequential uploads. One partial PDF per user, 64 MiB per host. */
 export function pdfParts() {
   const pending = new Map<string, Transfer>();
@@ -32,7 +18,7 @@ export function pdfParts() {
     bytes.subarray(-1024).toString("latin1").trimEnd().endsWith("%%EOF") ? { name, bytes } : undefined;
   return (session: Session, model: string, values: Record<string, string>): PdfPart | undefined => {
     const { name, totalBytes, upload, offset, ...parts } = values;
-    const chunk = decode(parts);
+    const chunk = decodeUploadParts(parts);
     if (!chunk || !name || !/\.pdf$/i.test(name) || /[\u202a-\u202e\u2066-\u2069]/u.test(name)) return;
     const size = totalBytes === undefined ? chunk.length : Number(totalBytes);
     const input = uploadInput.safeParse({ name, size });

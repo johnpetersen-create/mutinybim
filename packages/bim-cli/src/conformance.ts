@@ -3,17 +3,10 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { z } from "zod";
-import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
-import { danglingReferences, exportIfc, readStep, scoreIfcExport } from "@permitzip/bim-ifc";
-import { canonicalJson, executeCommand, type ModelState } from "@permitzip/bim-kernel";
+import { canonicalJson, executeCommand, starterModel, type ModelState } from "@permitzip/bim-kernel";
 import { FindingLedger } from "@permitzip/bim-kernel/findings";
 import { bindModelPacks, installedFirstPartyPacks, PackSet, PackSetError, unbindModelPacks, type Pack } from "@permitzip/bim-kernel/packs";
-import { runPackConformance, type KnownPoint } from "@permitzip/bim-pack";
-import { ELECTRICAL_POINTS } from "@permitzip/bim-pack-electrical";
-import { THERMAL_POINTS } from "@permitzip/bim-pack-thermal";
-import { runExample } from "@permitzip/bim-mcp/examples";
-import { starterModel } from "@permitzip/bim-mcp/local";
-import { KIT_EXAMPLES, KIT_EXAMPLE_SOURCES, KIT_EXAMPLES_PATH, RUNNER_CONTRACT } from "@permitzip/bim-script";
+import type { KnownPoint } from "@permitzip/bim-pack";
 import { summarizeModel, validationIssues } from "@permitzip/bim-sync";
 import { parseModelFile } from "./model-file";
 import { UsageError } from "./options";
@@ -85,6 +78,8 @@ export interface ConformanceReport {
 /** One example run, as the kit profile needs it: throws when the example didn't run. */
 export type KitExampleRun = (name: string, source: string) => Promise<ModelState>;
 
+type KitExamples = readonly { readonly name: string; readonly source: string }[];
+
 /** What the suite reaches outside itself; tests replace these. */
 export interface ConformanceDeps {
   /** The module at a path (a .ts file runs through tsx, as `mutiny` registers it). */
@@ -92,7 +87,7 @@ export interface ConformanceDeps {
   /** Runs a command in a folder; resolves with its exit code and the end of its output. */
   runCommand(command: string, args: readonly string[], cwd: string): Promise<{ readonly code: number; readonly output: string }>;
   /** The kit examples to run: their names and sources. */
-  kitExamples(): readonly { readonly name: string; readonly source: string }[];
+  kitExamples(): KitExamples | Promise<KitExamples>;
   /** Runs one kit example on a new model through the core tools. Built per run of the profile; disposed after. */
   kitRunner(repoRoot: string): Promise<{ readonly run: KitExampleRun; dispose(): Promise<void> | void }>;
 }
@@ -253,6 +248,9 @@ async function packEntry(target: string): Promise<{ readonly entry: string; read
 
 async function packProfile(target: string | undefined, deps: ConformanceDeps): Promise<ConformanceCheck[]> {
   const results: ConformanceCheck[] = [];
+  const { runPackConformance } = await import("@permitzip/bim-pack");
+  const { ELECTRICAL_POINTS } = await import("@permitzip/bim-pack-electrical");
+  const { THERMAL_POINTS } = await import("@permitzip/bim-pack-thermal");
   let packs: Pack[];
   const points: KnownPoint[] = [...ELECTRICAL_POINTS, ...THERMAL_POINTS];
   let packageDir: string | null = null;
@@ -405,6 +403,7 @@ export function openValuesProblems(packs: readonly Pack[]): string[] {
 
 /** Every kit example file is in the catalogue the reference serves, with the same source (as examples-run.test.ts holds it). */
 async function kitCatalogue(repoRoot: string): Promise<ConformanceCheck> {
+  const { KIT_EXAMPLES, KIT_EXAMPLE_SOURCES, KIT_EXAMPLES_PATH } = await import("@permitzip/bim-script/examples");
   const id = "kit:catalogue";
   // The packaged CLI runs from the containing node_modules directory.
   const dir = basename(repoRoot) === "node_modules" ? join(repoRoot, "@permitzip/bim-script/examples") : join(repoRoot, KIT_EXAMPLES_PATH);
@@ -433,7 +432,7 @@ async function kitCatalogue(repoRoot: string): Promise<ConformanceCheck> {
 
 async function kitProfile(repoRoot: string, only: readonly string[] | undefined, deps: ConformanceDeps): Promise<ConformanceCheck[]> {
   if (only?.length === 0) throw new UsageError("--only needs at least one kit example name.");
-  const all = deps.kitExamples();
+  const all = await deps.kitExamples();
   const unknown = (only ?? []).filter((n) => !all.some((e) => e.name === n));
   if (unknown.length) throw new UsageError(`No kit example named ${unknown.join(", ")}. List them with \`mutiny examples\`.`);
   const chosen = only ? all.filter((e) => only.includes(e.name)) : all;
@@ -462,8 +461,9 @@ async function kitProfile(repoRoot: string, only: readonly string[] | undefined,
 const INTERCHANGE_TIME = "2026-12-10T00:00:00Z";
 
 async function interchangeProfile(target: string | undefined): Promise<ConformanceCheck[]> {
+  const { danglingReferences, exportIfc, readStep, scoreIfcExport } = await import("@permitzip/bim-ifc");
   let model: ModelState;
-  if (target === undefined) model = createShowcaseDemoModel("showcase");
+  if (target === undefined) model = (await import("@permitzip/bim-first-party/seed")).createShowcaseDemoModel("showcase");
   else {
     try {
       model = parseModelFile(await readFile(resolve(target), "utf8"), target);
@@ -518,9 +518,11 @@ function defaultDeps(): ConformanceDeps {
         child.on("error", failed);
         child.on("close", (code) => done({ code: code ?? 1, output }));
       }),
-    kitExamples: () => KIT_EXAMPLES.map(({ name }) => ({ name, source: KIT_EXAMPLE_SOURCES[name] ?? "" })),
+    kitExamples: async () => (await import("@permitzip/bim-script/examples")).KIT_EXAMPLES,
     kitRunner: async (repoRoot) => {
       // One runner, bundled once; each example still runs in its own fresh capped process (as examples-run.test.ts does).
+      const { RUNNER_CONTRACT } = await import("@permitzip/bim-script");
+      const { runExample } = await import("@permitzip/bim-mcp/examples");
       const { LocalScriptRunner } = await import("@permitzip/bim-script-runner/local");
       const runner = new LocalScriptRunner({ repoRoot, limits: RUNNER_CONTRACT });
       return {

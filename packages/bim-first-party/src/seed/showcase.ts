@@ -563,6 +563,8 @@ import { showcaseKeepTagsRuns, showcaseKeepTagsSheet } from "./showcase-keep-tag
 import { showcaseDrainOutfallRuns, showcaseDrainOutfallSheet } from "./showcase-drain-outfall";
 import { PIPE_GRADE_SYSTEM, showcasePipeGradeRuns, showcasePipeGradeSheet } from "./showcase-pipe-grade";
 import { RUN_END_MEASURE_SYSTEM, showcaseRunEndMeasureRuns, showcaseRunEndMeasureSheet } from "./showcase-run-end-measure";
+import { showcaseHorizontalBranchRuns, showcaseHorizontalBranchSheet } from "./showcase-horizontal-branches";
+import { DRAIN_DIRECTION_SYSTEM, showcaseDrainDirectionFix, showcaseDrainDirectionRuns, showcaseDrainDirectionSheet } from "./showcase-drain-direction";
 import { showcaseHideCategories } from "./showcase-hide-categories";
 import { UPWARD_OUTLETS_SYSTEM, showcaseUpwardOutletRuns, showcaseUpwardOutletSheet } from "./showcase-upward-outlets";
 import { showcaseEquipmentBelowSlab } from "./showcase-equipment-below-slab";
@@ -3954,6 +3956,13 @@ function buildShowcase(modelId: string): ModelState {
       elementIds: ["wp-1", "wp-2"],
       values: { "electrical.photometric_profile": "exterior_wall_pack_led", "electrical.emergency_mode": "battery_pack", "electrical.emergency_runtime_min": 90, "electrical.emergency_end_factor": 0.6, "electrical.emergency_lumens": 1800, "electrical.egress_fixture": true, "electrical.lld": 0.9, "electrical.ldd": 0.9 },
     },
+    // One occupancy signal commands the studio across separate power feeds.
+    // The unswitched emergency fixture remains on its constant supply.
+    {
+      type: "set_element_values",
+      elementIds: ["sw-b1", "sw-b2", "os-b1", "lt-5", "lt-21", "lt-22", "lt-6", "lt-7", "lt-23", "lt-24", "lt-8", "rec-110", "rec-111"],
+      values: { "electrical.control_signal": "Studio occupancy OS-1" },
+    },
     // ASHRAE 90.1 / IECC controlled studio workstation receptacles bound to Zone B (OS-1) via pack electrical control parameters
     {
       type: "set_element_values",
@@ -4067,7 +4076,7 @@ function buildShowcase(modelId: string): ModelState {
     DWV_RULES_SYSTEM, DWV_MATERIAL_SYSTEM, ...AAV_SYSTEMS, MOVED_STACK_SYSTEM, DOUBLE_FITTINGS_SYSTEM, DOUBLE_FITTINGS_VENT_SYSTEM, CLOSET_BEND_SYSTEM, CLOSET_BEND_VENT_SYSTEM,
     VENT_DEAD_LEG_SYSTEM, VENT_DEAD_LEG_DRAIN_SYSTEM, VENT_OPEN_ENDS_SYSTEM, VENT_OPEN_ENDS_DRAIN_SYSTEM, VENT_HEADER_SLOPE_SYSTEM, VENT_HEADER_SLOPE_DRAIN_SYSTEM,
     VENT_HEADER_SYSTEM, VENT_HEADER_DRAIN_SYSTEM, DOOR_CLEARANCE_SYSTEM, ...CLEANOUT_SYSTEMS, IFC_PIPE_CHOICES_SANITARY_SYSTEM, IFC_FITTINGS_DRAIN_SYSTEM_ID, IFC_PITCHED_REDUCER_SYSTEM_ID, HOUSE_IDS.plumbing.drain,
-    MEDITERRANEAN_DRAIN_SYSTEM, PIPE_GRADE_SYSTEM, DRAINAGE_ANGLES_SYSTEM, UNEQUAL_DRAINS_SYSTEM, CROSS_LEVEL_SYSTEM, ROUTE_PROPOSALS.systemId, PIPE_GROUND_SYSTEM, ...SERVICE_NETWORKS_DRAINS, RUN_PARTS_STORM_SYSTEM,
+    MEDITERRANEAN_DRAIN_SYSTEM, PIPE_GRADE_SYSTEM, DRAINAGE_ANGLES_SYSTEM, UNEQUAL_DRAINS_SYSTEM, CROSS_LEVEL_SYSTEM, ROUTE_PROPOSALS.systemId, DRAIN_DIRECTION_SYSTEM, PIPE_GROUND_SYSTEM, ...SERVICE_NETWORKS_DRAINS, RUN_PARTS_STORM_SYSTEM,
   ];
   // Fire-alarm connectivity on Level 1: a control panel, two smoke detectors, a pull station and a horn/strobe,
   // an SLC for the initiating devices and an NAC for the notification appliance. Free-standing in the open
@@ -10246,6 +10255,10 @@ function buildShowcase(modelId: string): ModelState {
   // P-151 (#382): drains joined through a wye with no elbow and with one, and a 45° bend off a 30° leg.
   m = runCmds(m, showcaseDrainageAnglesRuns());
   m = runCmds(m, showcaseDrainageAnglesSheet(m));
+  // P-163 (#412): two tank drains at the right grade that fell back to their tanks, turned round by setting the same grade.
+  m = runCmds(m, showcaseDrainDirectionRuns());
+  m = runCmds(m, showcaseDrainDirectionFix());
+  m = runCmds(m, showcaseDrainDirectionSheet(m));
   // P-160 (#406): outlets that face up, each to its own riser or header.
   m = runCmds(m, showcaseUpwardOutletRuns());
   m = runCmds(m, showcaseUpwardOutletSheet(m));
@@ -10254,6 +10267,10 @@ function buildShowcase(modelId: string): ModelState {
   // P-153 (#383): a 1½ in. drain made 3 in. before a 3 in. drain joins it.
   m = runCmds(m, showcaseUnequalDrainsRuns());
   m = runCmds(m, showcaseUnequalDrainsSheet(m));
+
+  // P-158 (#404): horizontal branches joined to a chilled water main at its height, below it and above it.
+  m = runCmds(m, showcaseHorizontalBranchRuns());
+  m = runCmds(m, showcaseHorizontalBranchSheet(m));
   // P-157 (#403): one room on two plumbing plans, one with its walls hidden.
   m = runCmds(m, showcaseHideCategories());
   // P-164 (#414): two drains filed on Level 2 joined to a trunk filed on Level 1, at one true height.
@@ -11189,7 +11206,7 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(ifcCodes.model, showcaseIfcClassificationImportSheet(ifcCodes.model, ifcCodes.leftOut));
   // Sheet G-934 (#2339): the import report checks whether each object kept its IFC class, storey and system, and a plain slab its bottom and thickness.
   const ifcChecks = showcaseIfcImportChecks(m);
-  m = runCmds(ifcChecks.model, showcaseIfcImportChecksSheet(ifcChecks.model, ifcChecks.rows));
+  m = runCmds(ifcChecks.model, showcaseIfcImportChecksSheet(ifcChecks.model, ifcChecks.rows, ifcChecks.linkedReason));
   // Sheet M-720 (#2332): a flex duct written to IFC with its centreline as an Axis comes back as an editable flex run joined to its duct.
   m = showcaseIfcFlex(m);
   m = runCmds(m, showcaseIfcFlexSheet(m));
@@ -11493,6 +11510,9 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseBulkPhaseReview(m));
   // G-476 (#2340): one instance field (acoustic rating) reviewed on the same walls and Level 1, nothing applied.
   m = runCmds(m, showcaseBulkFieldReview(m));
+  // The PWR-P1 fixtures have joined the two studio panels since E-202 was
+  // placed. Re-anchor the live diagram at its full printed size.
+  m = runCmds(m, [{ type: "move_viewport", viewportId: "vp-controls", center: { x: 410, y: 175 } }]);
   // G-985 (#2294): an as-built record set of A-101 and A-106, checked live against how they print. Late, so the record is of the finished sheets.
   m = runCmds(m, showcaseRecordSet(m));
   // G-942's fifth & sixth tables (#2348): roof equipment interface and foundation / pad anchor handoff.

@@ -40,6 +40,11 @@ export const DEFAULT_APPROVAL_MARKER_ATTRS = [
   "data-bim-approval",
 ] as const;
 
+/** Host extensions add markers. Built-in approval labels always apply. */
+export function approvalMarkerNames(extra?: readonly string[]): readonly string[] {
+  return [...new Set([...DEFAULT_APPROVAL_MARKER_ATTRS, ...(extra ?? [])])];
+}
+
 /**
  * Three-state approval marker policy (fail-closed):
  * - `"approval"` -> positively carries an approval marker -> REFUSE.
@@ -1810,7 +1815,7 @@ export function collectHitStackProbe(
   point: Point2D,
   options: DomHitStackProbeOptions = {},
 ): HitStackSnapshot {
-  const attrs = options.approvalMarkerAttrs ?? DEFAULT_APPROVAL_MARKER_ATTRS;
+  const attrs = approvalMarkerNames(options.approvalMarkerAttrs);
   const maxAncestryDepth = options.maxAncestryDepth ?? DEFAULT_MAX_ANCESTRY_DEPTH;
   const maxShadowDepth = options.maxShadowDepth ?? DEFAULT_MAX_SHADOW_DEPTH;
   const registry = createElementIdRegistry();
@@ -2131,7 +2136,7 @@ export function collectElementReachabilityProbe(
   targetEl: Element,
   options: DomReachabilityProbeOptions = {},
 ): ElementReachabilitySnapshot {
-  const attrs = options.approvalMarkerAttrs ?? DEFAULT_APPROVAL_MARKER_ATTRS;
+  const attrs = approvalMarkerNames(options.approvalMarkerAttrs);
   const maxAncestryDepth = options.maxAncestryDepth ?? DEFAULT_MAX_ANCESTRY_DEPTH;
   const registry = createElementIdRegistry();
 

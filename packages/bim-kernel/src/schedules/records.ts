@@ -1,5 +1,5 @@
 import { partDisplayName } from "../part-display-name";
-import { formatParam, paramsOfDims, resolveConnectors, type ParamDef, type PartTypeDefinition, type SystemKind } from "../parts";
+import { formatParam, livePartType, paramsOfDims, resolveConnectors, type ParamDef, type PartTypeDefinition, type SystemKind } from "../parts";
 import { DEFAULT_PARTITION, DEFAULT_SETTINGS, asRevision, type BimElement, type ModelSettings, type ModelState, type ParamValue, type RunSegment } from "../types";
 import { lengthText, unitSystemOf, type UnitSystem } from "../display-units";
 import { measuredRunPiece } from "../routing/fittings/geometry";
@@ -115,8 +115,8 @@ export type RecordModel = Pick<ModelState, "elements"> & { readonly settings?: P
 /** One row's raw values for an element of the category. */
 export function elementRecord(model: RecordModel, el: BimElement, levels: LevelNames): Record_ | null {
   if (el.kind === "part") {
-    const type = model.elements[el.typeId];
-    if (type?.kind !== "part_type") return null;
+    const type = livePartType(model.elements, el);
+    if (!type) return null;
     const def = type.definition;
     const name = partDisplayName(def, unitSystemOf(model));
     const values: Record<string, string> = {

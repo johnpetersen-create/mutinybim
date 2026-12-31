@@ -21,7 +21,7 @@ const NEC = "2023";
 
 export default defineScript({
   kind: "layout",
-  reads: { levels: true },
+  reads: { levels: true, kinds: ["wall", "opening", "component", "part", "part_type"] },
   parameters: {},
   run(ctx) {
     const level = building.level(ctx, { name: "Level 1", elevation: ft(0) });
@@ -42,7 +42,7 @@ export default defineScript({
 
     // One circuit per room, from a room template the script saves into the model.
     ctx.edit({ type: "save_catalog_entry", entry: { type: "circuit_template", name: "One-bedroom unit", description: "Each room's receptacles on their own circuit", rules: [{ room: "bedroom", devices: "receptacles" }, { room: "living", devices: "receptacles" }] } });
-    const circuits = ctx.read<{ command: unknown; message: string }>("electrical.circuit_template_plan", { template: "One-bedroom unit", units: [{ panel: "LP-1", rooms: ["101", "102"] }] });
+    const circuits = ctx.read<{ command: unknown; message: string }>("electrical.circuit_template_plan", { template: "One-bedroom unit", units: [{ panel: panel.id, rooms: ["101", "102"] }] });
     ctx.editSteps(circuits.command);
 
     // The panel's loads with the code's demand factors, and its schedule on a sheet printed by the same rules.
@@ -50,7 +50,7 @@ export default defineScript({
     // sum of what is on it. `demand.demandVa` is what the selected rules (`loads.rules.id`, the NEC 220 demand
     // factors for the edition asked for) make of those same loads. Both are VA, and the demand figure is not a
     // second circuit or an extra load to add on top: it is the connected load after the factors.
-    const loads = ctx.read<{ connectedVa: number; demand: { demandVa: number }; rules: { id: string } }>("electrical.loads", { panel: "LP-1", nec_edition: NEC });
+    const loads = ctx.read<{ connectedVa: number; demand: { demandVa: number }; rules: { id: string } }>("electrical.loads", { panel: panel.id, nec_edition: NEC });
     const schedule = documents.formSchedule(ctx, { kind: "panel", name: "Panel LP-1 schedule", element: panel.id, rules: loads.rules.id });
     const sheet = documents.sheet(ctx, { number: "E-601", name: "Panel schedules" });
     documents.place(ctx, sheet, schedule, { x: units.mm(250), y: units.mm(350) });

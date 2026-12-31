@@ -34,6 +34,14 @@ import {
  * no planned dates (and no script-supplied override) are explicitly named as
  * unscheduled rather than guessed.
  *
+ * New floors earn nothing until the build ends, then lease up in a straight
+ * line. What was there before the job (the pro forma's `existing` part) earns
+ * from the month the land is paid, or from the first month when there is no
+ * land month. `timing.existingIncomeShare` says how much of that income keeps
+ * coming in until the build ends, since a renovation can empty a building; the
+ * rest leases up with the new floors. Absent, all of it does, with a warning
+ * that gives the amount.
+ *
  * When `loan` is supplied, one construction loan is layered on top:
  * - Loan principal commitment is `maxLtc * totalCost` (before interest & fees).
  * - Equity funds project costs first up to `totalCost - loanCommitment`, then
@@ -62,6 +70,13 @@ export interface CashFlowTimingInput {
   readonly softCostSpread?: SoftCostSpreadMode;
   /** Whole months (>= 0) of linear lease-up starting the month after construction ends. */
   readonly leaseUpMonths: number;
+  /**
+   * Share of the existing floors', units' and stalls' net operating income that keeps coming in until
+   * construction ends, 0 to 1: 1 stays let throughout, 0 is empty for the work. It counts from the land
+   * month, or the first month without one. The rest leases up after construction with the new floors.
+   * Absent: 1, with a warning when there is any.
+   */
+  readonly existingIncomeShare?: number;
   /** Whole months (>= 1) after the final build month when the project sells. Mutually exclusive with saleMonth. */
   readonly holdMonthsAfterBuild?: number;
   /** Calendar month ("YYYY-MM") when the project sells. Mutually exclusive with holdMonthsAfterBuild. */
@@ -163,7 +178,7 @@ export interface CashFlowUnscheduledStage {
 }
 
 export interface CashFlowWarning {
-  readonly code: ProFormaWarning["code"] | "unscheduled_stage" | "no_selling_cost" | "no_scheduled_build" | "unused_stage_date" | "loan_shortfall";
+  readonly code: ProFormaWarning["code"] | "unscheduled_stage" | "no_selling_cost" | "no_scheduled_build" | "unused_stage_date" | "loan_shortfall" | "existing_income";
   readonly quantity?: "units" | "stalls";
   readonly message: string;
   readonly ids?: readonly string[];
@@ -194,7 +209,7 @@ export interface CashFlowLoanSummary {
   readonly peakEquityNeeded: MoneyAmount | null;
   /** Net levered profit to equity (`totalEquityOut - totalEquityIn`); null when schedule is incomplete. */
   readonly leveredProfit: MoneyAmount | null;
-  /** Total equity inflows divided by total equity outflows; null when outflows are zero or schedule is incomplete. */
+  /** Equity's net inflows divided by its net outflows, netted month by month like `equityMultiple`; null when outflows are zero or schedule is incomplete. */
   readonly leveredEquityMultiple: number | null;
   /** Monthly levered equity IRR; null when undefined, non-existent, multi-root or incomplete. */
   readonly leveredMonthlyIrr: number | null;
@@ -258,6 +273,8 @@ export interface CashFlowReport {
     readonly softCostSpread: SoftCostSpreadMode;
     readonly landMonth: string | null;
     readonly leaseUpMonths: number;
+    /** The share used, given or not. */
+    readonly existingIncomeShare: number;
     readonly holdMonthsAfterBuild: number | null;
     readonly saleMonth: string | null;
     readonly sellingCostShare: number;
@@ -340,7 +357,7 @@ export function checkCashFlowInput(input: CashFlowInput): void {
   checkProFormaInput({ ...proFormaRest, columns: "stage" });
 
   if (!timing || typeof timing !== "object" || Array.isArray(timing)) {
-    throw new ProFormaInputError("timing is required: { leaseUpMonths, holdMonthsAfterBuild | saleMonth, landMonth?, softCostSpread?, sellingCostShare?, exitCapRate?, stageDates? }.");
+    throw new ProFormaInputError("timing is required: { leaseUpMonths, holdMonthsAfterBuild | saleMonth, landMonth?, softCostSpread?, existingIncomeShare?, sellingCostShare?, exitCapRate?, stageDates? }.");
   }
   if (timing.landMonth !== undefined && (typeof timing.landMonth !== "string" || !isCalendarMonth(timing.landMonth))) {
     throw new ProFormaInputError(`timing.landMonth must be a calendar month "YYYY-MM" (for example "2026-12"); got ${JSON.stringify(timing.landMonth)}.`);
@@ -372,6 +389,7 @@ export function checkCashFlowInput(input: CashFlowInput): void {
   if (hasSale && (typeof timing.saleMonth !== "string" || !isCalendarMonth(timing.saleMonth))) {
     throw new ProFormaInputError(`timing.saleMonth must be a calendar month "YYYY-MM" (for example "2029-06"); got ${JSON.stringify(timing.saleMonth)}.`);
   }
+  if (timing.existingIncomeShare !== undefined) checkShare("timing.existingIncomeShare", timing.existingIncomeShare);
   if (timing.sellingCostShare !== undefined) checkShare("timing.sellingCostShare", timing.sellingCostShare);
   if (timing.exitCapRate !== undefined) checkShare("timing.exitCapRate", timing.exitCapRate, true);
   if (timing.stageDates !== undefined) {
@@ -740,6 +758,7 @@ export function developmentCashFlow(model: ModelState, input: CashFlowInput): Ca
   const softCostSpread: SoftCostSpreadMode = timing.softCostSpread ?? "with_hard_cost";
   const exitCapRate = timing.exitCapRate ?? input.capRate;
   const sellingCostShare = timing.sellingCostShare ?? 0;
+  const existingIncomeShare = timing.existingIncomeShare ?? 1;
   const loanTerms = loan ? resolveLoanTerms(loan, proForma.total.totalDevelopmentCost, currency) : null;
 
   if (proForma.total.land.minor !== 0 && !timing.landMonth) {
@@ -810,6 +829,7 @@ export function developmentCashFlow(model: ModelState, input: CashFlowInput): Ca
     softCostSpread,
     landMonth: timing.landMonth ?? null,
     leaseUpMonths: timing.leaseUpMonths,
+    existingIncomeShare,
     holdMonthsAfterBuild: timing.holdMonthsAfterBuild ?? null,
     saleMonth: timing.saleMonth ?? null,
     sellingCostShare,
@@ -944,6 +964,17 @@ export function developmentCashFlow(model: ModelState, input: CashFlowInput): Ca
 
   const buildEndIdx = buildEndMonth !== null ? calendarMonthIndex(buildEndMonth) : null;
   const monthlyNoiExact = proForma.total.noi.minor / 12;
+  // What the existing floors keep earning until the build ends. The rest of the income leases up after it.
+  const monthlyExistingExact = proForma.total.existing.noi.minor / 12;
+  const monthlyKeptExact = monthlyExistingExact * existingIncomeShare;
+  const existingFromMonth = timing.landMonth ?? firstMonth;
+  const existingFromIdx = calendarMonthIndex(existingFromMonth);
+  if (timing.existingIncomeShare === undefined && proForma.total.existing.noi.minor !== 0 && existingFromIdx <= (buildEndIdx ?? calendarMonthIndex(resolvedSaleMonth))) {
+    warnings.push({
+      code: "existing_income",
+      message: `No timing.existingIncomeShare given, so what was there before the job is counted as let from ${existingFromMonth}${buildEndIdx === null ? "" : ", through construction"}: ${formatMoney(money(roundMinor(monthlyKeptExact), currency))} a month of net operating income. If the work empties some of it, give the share that keeps coming in until construction ends (0 for none).`,
+    });
+  }
 
   const rows: CashFlowMonthRow[] = [];
   const netSeries: number[] = [];
@@ -968,6 +999,8 @@ export function developmentCashFlow(model: ModelState, input: CashFlowInput): Ca
   let maxLoanBalanceMinor = 0;
   let totalEquityInMinor = 0;
   let totalEquityOutMinor = 0;
+  let leveredInvestedMinor = 0;
+  let leveredReturnedMinor = 0;
   let cumulativeEquityMinor = 0;
   let peakEquityMinor = 0;
   const leveredSeries: number[] = [];
@@ -977,16 +1010,19 @@ export function developmentCashFlow(model: ModelState, input: CashFlowInput): Ca
     const hardMinor = hardByMonth.get(month) ?? 0;
     const softMinor = softByMonth.get(month) ?? 0;
 
+    // With no build at all, only what was already there earns: nothing says when anything else would open.
+    const monthIdx = calendarMonthIndex(month);
+    const k = buildEndIdx === null ? 0 : monthIdx - buildEndIdx;
     let opIncMinor = 0;
-    if (buildEndIdx !== null) {
-      const k = calendarMonthIndex(month) - buildEndIdx;
-      if (k >= 1) {
-        const occ = timing.leaseUpMonths > 0 && k <= timing.leaseUpMonths ? k / timing.leaseUpMonths : 1;
-        opIncMinor = roundMinor(monthlyNoiExact * occ);
-      }
-    } else if (proForma.total.noi.minor !== 0 && month === resolvedSaleMonth) {
-      // No build stages at all; no assumed operating period before sale.
-      opIncMinor = 0;
+    if (k >= 1) {
+      const occ = timing.leaseUpMonths > 0 && k <= timing.leaseUpMonths ? k / timing.leaseUpMonths : 1;
+      // The build and purchase have separate dates. New space leases up on
+      // schedule, but none of the existing floor's NOI accrues before purchase.
+      opIncMinor = roundMinor(monthIdx < existingFromIdx
+        ? (monthlyNoiExact - monthlyExistingExact) * occ
+        : monthlyKeptExact + (monthlyNoiExact - monthlyKeptExact) * occ);
+    } else if (monthIdx >= existingFromIdx) {
+      opIncMinor = roundMinor(monthlyKeptExact);
     }
 
     const saleMinor = month === resolvedSaleMonth ? grossSaleMinor : 0;
@@ -1054,6 +1090,9 @@ export function developmentCashFlow(model: ModelState, input: CashFlowInput): Ca
       totalRepaymentsMinor += repaymentMinor;
       totalEquityInMinor += equityInMinor;
       totalEquityOutMinor += equityOutMinor;
+      // Rent can come back in a month equity also pays in, so the multiple nets each month, as the unlevered one does.
+      if (leveredNetMinor < 0) leveredInvestedMinor += -leveredNetMinor;
+      else leveredReturnedMinor += leveredNetMinor;
       leveredSeries.push(leveredNetMinor);
 
       monthLoan = {
@@ -1126,7 +1165,7 @@ export function developmentCashFlow(model: ModelState, input: CashFlowInput): Ca
       totalEquityOut: money(totalEquityOutMinor, currency),
       peakEquityNeeded: money(peakEquityMinor, currency),
       leveredProfit: money(cumulativeEquityMinor, currency),
-      leveredEquityMultiple: totalEquityInMinor === 0 ? null : totalEquityOutMinor / totalEquityInMinor,
+      leveredEquityMultiple: leveredInvestedMinor === 0 ? null : leveredReturnedMinor / leveredInvestedMinor,
       leveredMonthlyIrr: leveredIrr.monthlyIrr,
       leveredIrr: leveredIrr.annualIrr,
       leveredIrrReason: leveredIrr.reason,

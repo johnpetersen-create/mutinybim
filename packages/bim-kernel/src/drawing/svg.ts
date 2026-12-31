@@ -1,9 +1,9 @@
 import { printedTextWidthMm, textMaskReach } from "./printed-text";
 import { MARKUP_LABEL_COLOR, MARKUP_LABEL_FRAME_MM, smoothStrokeSvgPath } from "../annotation/markups";
-import { baselineDropMm } from "../annotation/text-layout";
+import { baselineDropMm, faceOf, textWidth } from "../annotation/text-layout";
 import { textBlockToSvg } from "../annotation/text-note";
 import { collectConnectedSolidLineChain, detectCircularFill, detectSquareJunctionDot } from "./plan-graphics";
-import { drawingCaps } from "../annotation/drawing-caps";
+import { drawingCaps, withDrawingCapitals } from "../annotation/drawing-caps";
 import { printedScene } from "./printed-scene";
 import { TEXT_TONE_GREY, TONE_GREY, fillGrey, lineWidthMm, sheetPaintOrder, type SheetScene, type Tone } from "./sheet";
 
@@ -180,7 +180,12 @@ export function sceneToSvg(drawn: SheetScene, opts: { readonly hideNoteIds?: Rea
       const transform = p.rotate ? ` transform="rotate(${p.rotate.toFixed(2)} ${p.at.x.toFixed(2)} ${p.at.y.toFixed(2)})"` : "";
       if (p.mask && p.text.length > 0) {
         const { side: padX, above: padY } = textMaskReach(p.size);
-        const w = Math.max(p.size * 0.65, p.text.length * p.size * 0.64, scene.printCapitals ? printedTextWidthMm(p.text, p.size, p.bold) : 0) + padX * 2;
+        // This writer can run outside the sheet's layout scope. Measure the letters
+        // as drawn, even when the project keeps lower-case and mixed-case labels.
+        const span = scene.printCapitals
+          ? printedTextWidthMm(p.text, p.size, p.bold)
+          : withDrawingCapitals(false, () => textWidth(faceOf(p), p.text, Number(fontSize)));
+        const w = Math.max(p.size * 0.65, p.text.length * p.size * 0.64, span) + padX * 2;
         const h = p.size * 1.24 + padY * 2;
         const rx = p.anchor === "start" ? p.at.x - padX : p.anchor === "end" ? p.at.x - w + padX : p.at.x - w / 2;
         const ry = p.vAlign === "middle" ? p.at.y - h / 2 : p.at.y - p.size - padY;

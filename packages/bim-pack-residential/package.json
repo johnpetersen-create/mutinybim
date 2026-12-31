@@ -1,0 +1,18 @@
+{
+  "name": "bim-pack-residential",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "description": "An opt-in add-on for MutinyBIM: reactive residential exterior cladding/WRB/trim, wood and composite decks, interiors, roofing and crawlspaces, remodel demolition/tie-ins, unified takeoff manifest and parameterized IRC 2021 screening checks.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "peerDependencies": {
+    "@permitzip/bim-kernel": "*",
+    "@permitzip/bim-pack": "*",
+    "@permitzip/bim-pack-architecture": "*",
+    "@permitzip/bim-units": "*",
+    "zod": "^4.0.0"
+  }
+}

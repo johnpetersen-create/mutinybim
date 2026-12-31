@@ -523,8 +523,8 @@ export function partTypeIsSlab(type: PartTypeElement): boolean {
 /** Whether an element is a part whose type stands for a slab (`partTypeIsSlab`). False for a part whose type is missing. */
 export function partIsSlab(elements: Readonly<Record<string, BimElement | undefined>>, el: BimElement): boolean {
   if (el.kind !== "part") return false;
-  const type = elements[el.typeId];
-  return type?.kind === "part_type" && partTypeIsSlab(type);
+  const type = livePartType(elements, el);
+  return type !== undefined && partTypeIsSlab(type);
 }
 
 /**

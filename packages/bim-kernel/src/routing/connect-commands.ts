@@ -13,7 +13,7 @@ import { dir3, hostHalfHeight, isPlumbLeg, isVertical, portInfo } from "./geomet
 import { riserWidthAxis, segmentCutback, straightPiece } from "./fittings/geometry";
 import { ROUTING_TAP_FACES_FEATURE } from "../connections/connector-faces";
 import { peerReads } from "../elements/feature";
-import { MAX_PITCH_IN_PER_FT, serviceOf } from "./pipe/design";
+import { isGravity, MAX_PITCH_IN_PER_FT, serviceOf } from "./pipe/design";
 import { leastSlopeFor } from "./pipe/run-checks";
 import { branchOrientation, isPitchedOrLevel, isPumpedSegment, nominalInOf, slopeInPerFt } from "./pipe/gravity";
 import { chooseFitting } from "./follow-core";
@@ -674,11 +674,17 @@ function stretchToSide(model: ModelState, cmd: Extract<ConnectCommand, { type: "
     }
   }
   let first: string | null = null;
-  for (const points of attempts) {
-    const r = exec(model, { ...base, points });
-    if (r.ok) return { ...r, summary: [`Continued into the ${runLabel(model.elements, trunk)} with a tap`] };
-    first ??= r.error.message;
-  }
+  const tryWith = (more: { readonly riseStyle?: "45" }): ExecuteResult | null => {
+    for (const points of attempts) {
+      const r = exec(model, { ...base, ...more, points });
+      if (r.ok) return { ...r, summary: [`Continued into the ${runLabel(model.elements, trunk)} with a tap`] };
+      first ??= r.error.message;
+    }
+    return null;
+  };
+  // A small height change with no room for two square elbows may still fit on a 45° slope. A drain keeps to its own fall.
+  const joined = tryWith({}) ?? (piece.domain === "pipe" && !sloped && attempts === rises && !isGravity(system.kind) ? tryWith({ riseStyle: "45" }) : null);
+  if (joined) return joined;
   refuse("unsupported_geometry", `It can't tap into the ${runLabel(model.elements, trunk)} from there: ${first ?? "no room"}`, [piece.id, trunk.id]);
 }
 

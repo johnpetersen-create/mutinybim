@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { finish, refuse, type ExecuteResult } from "../command-core";
 import { peerReads } from "../elements/feature";
-import { requireKind, TrackedReader } from "../model";
+import { requireKind, TrackedReader, requireLivePartType } from "../model";
 import { mountPoint, type PartMount } from "../part-mount";
 import type { ResolvedConnector, Vec3 } from "../parts";
 import { draftElements } from "../store";
@@ -61,7 +61,7 @@ export function attachRunFace(model: ModelState, cmd: AttachRunFaceCommand): Exe
   const segment = requireKind(reader.get(asElementId(cmd.segmentId)), "run_segment");
   const system = requireKind(reader.get(segment.systemId), "mep_system");
   const part = requireKind(reader.get(asElementId(cmd.partId)), "part");
-  const type = requireKind(reader.get(part.typeId), "part_type");
+  const type = requireLivePartType(reader.get(part.typeId), `mounting ${part.mark || part.id} on the run`);
   const fittingId = asElementId(cmd.fittingId);
   if (!peerReads(RUN_FACE_FEATURE)) refuse("invalid_value", "Update the server before mounting parts directly on runs.");
   if (reader.find(fittingId)) refuse("already_exists", "A fitting needs an unused id.", [fittingId]);

@@ -1,33 +1,67 @@
 import { isSteelJoist } from "./steel-joist";
-import { CONTACT_MM, extendChain, lastsAsLongAs, momentsOf, NEAR_MISS_MM, sameStructureAs, type StructureModel, type SupportChain } from "./support-chain";
+import { CONTACT_MM, extendChain, extendPhaseOnlyChain, lastsAsLongAs, mergeChains, momentsOf, NEAR_MISS_MM, phasesOverlap, restrictChainToPhases, sameStructureAs, type StructureModel, type SupportChain } from "./support-chain";
 import { plateShares, type ColumnShare, type PlateShares } from "./plate-shares";
 import { containsPoint, toLocal } from "./footing-outline";
 import { activePackSet, elementPlacementOf, serviceNetworkTotals, type NetworkAdapter, type NetworkAdapterItem, type NetworkAggregation, type NetworkQuantities } from "@permitzip/bim-pack/runtime";
 import { derivedZoneRule, derivedZonesOfHost } from "@permitzip/bim-kernel/spaces";
-import { elementsOfKind, len3, lengthText, unitSystemOf, type UnitSystem } from "@permitzip/bim-kernel";
+import { beamPlanOutline, clipPolygonToConvex, convexHullCcw, elementsOfKind, len3, lengthText, signedPolygonArea, unitSystemOf, type UnitSystem } from "@permitzip/bim-kernel";
 import type { BimElement, ModelState, Vec2 } from "@permitzip/bim-kernel/types";
 import { fromCanonical, qty, to, type Quantity } from "@permitzip/bim-units";
 import { GRAVITY_LOAD_SERVICE_ID, LOAD_KEYS, LOAD_PATH_ADAPTER_ID, METAL_DECK_CLASS } from "./catalog";
-import { frameOf, frameSupportsOf, linkedBeamOf, type BeamBody, type Frame, type FrameBeam, type FrameColumn, type FrameDeck, type FrameFooting, type FrameSupportColumn, type FrameSupports, type LinkedBeam } from "./frame";
 import { deckOverhangs } from "./deck-check";
+import { frameElementsOf, frameOf, frameSupportElementsOf, frameSupportsOf, linkedBeamOf, type BeamBody, type Frame, type FrameBeam, type FrameColumn, type FrameDeck, type FrameFooting, type FrameSupportColumn, type FrameSupports, type LinkedBeam } from "./frame";
 import { liveLoadRate } from "./live-loads";
+import { referencesProjectMaterial } from "./member-material";
+import { beamCrossSectionReachMm, beamsUnderFrameColumn, clipPolygonByMaxLinear, columnPlanPolygonsOf, DEFAULT_POST_SEAT_TOLERANCES } from "./post-seat";
 import { sectionKey } from "./sections-precast";
 import type { StatedWideFlangeSection } from "./sections-stated";
 import { simpleBeam, simpleBeamWithShear, SimpleBeamInputError, type PointLoad } from "./simple-beam";
 import { stripSteps, type StripStep } from "./strip-steps";
 import { carriesDeck, deckPointShares } from "./tributary";
-import { TRIBUTARY_RULE_ID } from "./tributary-zone";
+import { deckConflictingBeams, TRIBUTARY_RULE_ID } from "./tributary-zone";
 
 /** Shared by field invalidation and the script guard against incomplete frames. */
-export const LOAD_PATH_READ_KINDS = ["level", "beam", "column", "slab", "component", "part", "part_type", "element_type", "organization"] as const;
+export const LOAD_PATH_READ_KINDS = ["level", "beam", "column", "slab", "component", "part", "part_type", "element_type", "organization", "service_catalog"] as const;
+
+const PHASABLE_FRAME_KINDS = ["beam", "column", "component", "slab", "part"] as const;
+
+/** Whether `elements` contains demolitions or multiple creation phases across `kinds`, requiring `organization` for phase ordering. */
+export function needsPhaseOrganization(elements: ModelState["elements"], kinds: readonly (typeof PHASABLE_FRAME_KINDS)[number][]): boolean {
+  const created = new Set<string>();
+  for (const k of kinds) {
+    for (const el of elementsOfKind(elements, k)) {
+      if (el.phaseDemolished !== undefined) return true;
+      created.add(el.phaseCreated ?? "");
+      if (created.size > 1) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Required model kinds missing from `scope` for a gravity-load-path or serviceability read.
+ * `organization` is required whenever structural/equipment elements carry `phaseDemolished` or distinct `phaseCreated` values;
+ * `service_catalog` is required whenever any beam references a non-builtin project material ID.
+ */
+export function missingLoadPathReadKinds(
+  elements: ModelState["elements"],
+  scope: { readonly holdsAll: (kind: string) => boolean },
+  requiredKinds: readonly string[] = LOAD_PATH_READ_KINDS,
+): string[] {
+  const needsOrg = needsPhaseOrganization(elements, PHASABLE_FRAME_KINDS);
+  const hasProjectMat = elementsOfKind(elements, "beam").some((el) => referencesProjectMaterial(elements, el));
+  return requiredKinds.filter(
+    (kind) => !scope.holdsAll(kind) && (kind !== "organization" || needsOrg) && (kind !== "service_catalog" || hasProjectMat),
+  );
+}
 
 /**
  * The gravity load path (KERNEL-FOUNDATION §3.5): a `struct.gravity_load`
  * network whose nodes are members and supports. Each beam is a simple span:
  * its own weight, its deck load (self-weight and live load over its tributary strip, stepped where the strip steps) and
- * its point loads (equipment and incoming secondary-beam reactions) give two
+ * its point loads (equipment and incoming secondary-beam or transfer-column reactions) give two
  * end reactions. An end bears on a column or explicitly named girder; each
- * column bears on a footing or the column below. The pack contributes that
+ * column bears on a footing, the column below, or a transfer beam's top face. The pack contributes that
  * network (`LOAD_PATH_ADAPTER`)
  * and the kernel totals it downward (`serviceNetworkTotals`: `networkTotals`
  * over `accumulateBelow`, each load-case key summed), the same core electrical
@@ -164,7 +198,7 @@ export function combinedBeamDeflection(
 export interface ColumnLoadResult {
   readonly id: string;
   readonly label: string;
-  /** What it bears on: a footing, a pedestal on a footing, the column below, or nothing. */
+  /** What it bears on: a footing, a pedestal on a footing, the column below, a transfer beam, or nothing. */
   readonly bearsOn: Bearing;
   /** Everything it carries down, its own weight included. */
   readonly load: CaseLoads;
@@ -476,36 +510,115 @@ interface Landing {
   readonly z: number;
 }
 
+const POLY_AREA_EPS_MM2 = 0.05 * 0.05;
+
+function beamBodyPlanPolygon(elements: ModelState["elements"], b: BeamBody): readonly Vec2[] | null {
+  const w = b.widthMm ?? 0;
+  if (!(w > 0)) return null;
+  const el = elements[b.id];
+  if (el?.kind === "beam") {
+    const raw = beamPlanOutline(el, elements, w);
+    return raw && raw.length >= 3 ? convexHullCcw(raw) : null;
+  }
+  const d = sub(b.end, b.start);
+  const len = Math.hypot(d.x, d.y);
+  if (!(len > 0)) return null;
+  const nx = (-d.y / len) * (w / 2);
+  const ny = (d.x / len) * (w / 2);
+  return convexHullCcw([
+    { x: b.start.x + nx, y: b.start.y + ny },
+    { x: b.end.x + nx, y: b.end.y + ny },
+    { x: b.end.x - nx, y: b.end.y - ny },
+    { x: b.start.x - nx, y: b.start.y - ny },
+  ]);
+}
+
+function pointSquarePolygon(at: Vec2, halfMm: number): readonly Vec2[] {
+  return [
+    { x: at.x - halfMm, y: at.y - halfMm },
+    { x: at.x + halfMm, y: at.y - halfMm },
+    { x: at.x + halfMm, y: at.y + halfMm },
+    { x: at.x - halfMm, y: at.y + halfMm },
+  ];
+}
+
 /**
  * Where `under` holds up what comes down at `at`, or null when it doesn't. `run` is the way the upper beam goes from
- * there, `lengthMm` how far, and `undersideMm` the height of its underside after a distance that way. The lower beam's
- * top must come up to that underside, within `BEARING_SLACK_MM`, somewhere across its width: a sloped rafter touches
- * a plate only at its inner edge. It must also go down below it, so it fills some of the gap to a column.
+ * there, `lengthMm` how far, and `undersideMm` the height of its underside after a distance that way. Uses the actual
+ * cut 2D plan polygons of both members when available so nearby non-touching plates and cut-away mitres never register
+ * false contact. The lower beam's top must come up to that underside within `BEARING_SLACK_MM` and go down below it.
  */
-function landsOn(under: BeamBody, at: Vec2, run: Vec2, lengthMm: number, undersideMm: (distance: number) => number): Landing | null {
+function landsOn(
+  elements: ModelState["elements"],
+  under: BeamBody,
+  upperPoly: readonly Vec2[] | null,
+  at: Vec2,
+  run: Vec2,
+  lengthMm: number,
+  undersideMm: (distance: number) => number,
+): Landing | null {
   const d = sub(under.end, under.start);
   const length = Math.hypot(d.x, d.y);
   if (!(length > 0)) return null;
+  const lineAt = (s: number) => under.startZMm + (under.endZMm - under.startZMm) * (Math.min(length, Math.max(0, s)) / length);
+  const underPoly = beamBodyPlanPolygon(elements, under);
+  if (upperPoly && underPoly) {
+    const rawPatch = clipPolygonToConvex(upperPoly, underPoly);
+    if (rawPatch.length < 3 || signedPolygonArea(rawPatch) <= POLY_AREA_EPS_MM2) return null;
+    let patch: readonly Vec2[] = rawPatch;
+    if (lengthMm > 0) {
+      let minDistFromEnd = Infinity;
+      for (const p of rawPatch) {
+        const alongEnd = (p.x - at.x) * run.x + (p.y - at.y) * run.y;
+        if (alongEnd < minDistFromEnd) minDistFromEnd = alongEnd;
+      }
+      if (minDistFromEnd > BEARING_SLACK_MM + HEIGHT_ROUNDOFF_MM) return null;
+      const localReachMm = Math.max(minDistFromEnd, 0) + Math.max((under.widthMm ?? 0) * 2, BEARING_SLACK_MM * 2);
+      const clipped = clipPolygonByMaxLinear(rawPatch, (p) => (p.x - at.x) * run.x + (p.y - at.y) * run.y, localReachMm);
+      if (clipped.length >= 3 && signedPolygonArea(clipped) > POLY_AREA_EPS_MM2) patch = clipped;
+    }
+    let gapMm = Infinity;
+    let minS = Infinity;
+    let maxS = -Infinity;
+    for (const p of patch) {
+      const s = ((p.x - under.start.x) * d.x + (p.y - under.start.y) * d.y) / length;
+      if (s < minS) minS = s;
+      if (s > maxS) maxS = s;
+      const distAlongUpper = lengthMm > 0 ? Math.min(lengthMm, Math.max(0, (p.x - at.x) * run.x + (p.y - at.y) * run.y)) : 0;
+      const line = lineAt(s);
+      const underside = undersideMm(distAlongUpper);
+      const top = under.dropMm === null || under.verticalDepthMm === null ? line : line - under.dropMm + under.verticalDepthMm;
+      const bottom = under.dropMm === null ? -Infinity : line - under.dropMm;
+      if (bottom < underside - HEIGHT_ROUNDOFF_MM) gapMm = Math.min(gapMm, Math.max(0, underside - top));
+    }
+    if (gapMm > BEARING_SLACK_MM) return null;
+    const queryStation = ((at.x - under.start.x) * d.x + (at.y - under.start.y) * d.y) / length;
+    const loS = Math.max(0, minS);
+    const hiS = Math.min(length, maxS);
+    const stationC = loS <= hiS ? Math.min(hiS, Math.max(loS, queryStation)) : Math.min(length, Math.max(0, (minS + maxS) / 2));
+    const t = stationC / length;
+    return { gapMm, at: { x: under.start.x + d.x * t, y: under.start.y + d.y * t }, z: lineAt(stationC) };
+  }
   const q = sub(at, under.start);
   const station = (q.x * d.x + q.y * d.y) / length;
   if (station < -BEARING_SLACK_MM || station > length + BEARING_SLACK_MM) return null;
   const off = (q.y * d.x - q.x * d.y) / length;
   const half = (under.widthMm ?? 0) / 2;
   if (Math.abs(off) > half + BEARING_SLACK_MM) return null;
-  // The part of the upper beam that is over the lower one's width, as distances from its end.
   const across = (run.y * d.x - run.x * d.y) / length;
   let from = 0;
   let to = lengthMm;
   if (Math.abs(across) < 1e-6) {
     if (Math.abs(off) > half) return null;
   } else {
-    const edges = [(-half - off) / across, (half - off) / across];
-    from = Math.min(Math.max(Math.min(...edges), 0), lengthMm);
-    to = Math.min(Math.max(...edges, 0), lengthMm);
+    const rawEdges = [(-half - off) / across, (half - off) / across];
+    const lo = Math.min(...rawEdges);
+    const hi = Math.max(...rawEdges);
+    if (hi < -HEIGHT_ROUNDOFF_MM || lo > lengthMm + HEIGHT_ROUNDOFF_MM) return null;
+    from = Math.min(Math.max(lo, 0), lengthMm);
+    to = Math.min(Math.max(hi, 0), lengthMm);
   }
   const along = (run.x * d.x + run.y * d.y) / length;
-  const lineAt = (s: number) => under.startZMm + (under.endZMm - under.startZMm) * (Math.min(length, Math.max(0, s)) / length);
-  // Both heights are straight lines, so the closest approach is at one end of that part.
   let gapMm = Infinity;
   for (const distance of [from, to]) {
     const line = lineAt(station + along * distance);
@@ -519,6 +632,31 @@ function landsOn(under: BeamBody, at: Vec2, run: Vec2, lengthMm: number, undersi
   return { gapMm, at: { x: under.start.x + d.x * t, y: under.start.y + d.y * t }, z: lineAt(station) };
 }
 
+function addChainFor(map: Map<string, SupportChain[]>, colId: string, chain: SupportChain): void {
+  const list = map.get(colId);
+  if (!list) {
+    map.set(colId, [chain]);
+    return;
+  }
+  if (!list.some((c) => c.key === chain.key)) list.push(chain);
+}
+
+function isColumnShareList(cols: PlateShares["columns"]): cols is readonly ColumnShare[] {
+  return cols !== null && cols !== "differs" && cols !== "ambiguous";
+}
+
+function mergeChainMaps(
+  a: ReadonlyMap<string, readonly SupportChain[]> | undefined,
+  b: ReadonlyMap<string, readonly SupportChain[]> | undefined,
+): ReadonlyMap<string, readonly SupportChain[]> | undefined {
+  if (!a) return b;
+  if (!b) return a;
+  const out = new Map<string, SupportChain[]>();
+  for (const [colId, list] of a) for (const ch of list) addChainFor(out, colId, ch);
+  for (const [colId, list] of b) for (const ch of list) addChainFor(out, colId, ch);
+  return out;
+}
+
 /**
  * The columns that carry a beam end through the beams between them: a rafter on a stud wall's double top plate comes
  * down on the stud under it. `through` lists the beams the end itself meets. The reaction belongs to that column: as a
@@ -527,8 +665,9 @@ function landsOn(under: BeamBody, at: Vec2, run: Vec2, lengthMm: number, undersi
  * plate gives the studs on both sides of it (`plateShares`). `steady` when one column carries it, through beams that
  * stand as long as it does.
  */
-function columnsThrough<C extends FrameSupportColumn>(model: StructureModel, beam: BeamBody, end: "start" | "end", beamsNear: (p: Vec2) => readonly BeamBody[], columns: Buckets<C>, taking?: ReadonlySet<string>): { readonly columns: readonly C[]; readonly through: readonly string[]; readonly steady: boolean; readonly plate?: PlateShares & { readonly id: string } } {
+function columnsThrough<C extends FrameSupportColumn>(model: StructureModel, beam: BeamBody, end: "start" | "end", beamsNear: (p: Vec2) => readonly BeamBody[], columns: Buckets<C>, taking?: ReadonlySet<string>): { readonly columns: readonly C[]; readonly chains?: ReadonlyMap<string, readonly SupportChain[]>; readonly through: readonly string[]; readonly steady: boolean; readonly plate?: PlateShares & { readonly id: string } } {
   const found = new Map<string, C>();
+  const chains = new Map<string, SupportChain[]>();
   const through: string[] = [];
   let steady = false;
   const { dropMm } = beam;
@@ -555,81 +694,238 @@ function columnsThrough<C extends FrameSupportColumn>(model: StructureModel, bea
     return carried;
   };
   const columnUnder = (under: BeamBody, landing: Landing, chain: SupportChain): boolean => {
+    const underPoly = beamBodyPlanPolygon(model.elements, under);
     // The 50 mm end tolerance exceeds a 38 mm plate. Applying it again at each step
     // would let the path jump over a missing, demolished or separate lower plate.
-    const here = columns.near(landing.at).filter((c) => columnBearingDistanceMm(c, under.dropMm, landing.at, landing.z, CONTACT_MM) !== null && extendChain(model, c.id, chain) !== null);
+    const here = columns.near(landing.at).filter((c) => {
+      if (columnBearingDistanceMm(c, under.dropMm, landing.at, landing.z, CONTACT_MM) === null || extendChain(model, c.id, chain) === null) return false;
+      if (!underPoly) return true;
+      return columnPlanPolygonsOf(model.elements, c).some((cp) => {
+        const patch = clipPolygonToConvex(cp, underPoly);
+        return patch.length >= 3 && signedPolygonArea(patch) > POLY_AREA_EPS_MM2;
+      });
+    });
     for (const c of here) {
       found.set(c.id, c);
-      steady ||= [c, ...(extendChain(model, c.id, chain)?.phases ?? [])].every((el) => lastsAsLongAs(model, el.id, beam.id));
+      const colChain = extendChain(model, c.id, chain);
+      if (colChain) addChainFor(chains, c.id, colChain);
+      steady ||= colChain?.onlyPhases === undefined && [c, ...(colChain?.phases ?? [])].every((el) => lastsAsLongAs(model, el.id, beam.id));
     }
     if (here.length > 0) return true;
     if (under.dropMm === null) return false;
     const underside = landing.z - under.dropMm;
+    const spotHalf = Math.max((under.widthMm ?? 0) / 2, CONTACT_MM);
+    const spotBox = pointSquarePolygon(landing.at, spotHalf);
+    const upperSpot = underPoly ? clipPolygonToConvex(underPoly, spotBox) : spotBox;
+    if (upperSpot.length < 3) return false;
+    const upperSpotCcw = convexHullCcw(upperSpot);
     let carried = false;
     for (const next of beamsNear(landing.at)) {
-      const on = landsOn(next, landing.at, { x: 0, y: 0 }, 0, () => underside);
+      if (next.id === under.id) continue;
+      const on = landsOn(model.elements, next, upperSpotCcw, landing.at, { x: 0, y: 0 }, 0, () => underside);
       if (on && on.gapMm <= CONTACT_MM && down(next, on, chain)) carried = true;
     }
     return carried;
   };
   // Keep the end-gap diagnostic for near misses, but do not reach past the
-  // nearest member to the next plate just because the first is excluded.
-  const landings: { under: BeamBody; landing: Landing }[] = [];
+  // nearest physically-present member in a phase to the next plate just because the first is in another group.
+  const upperPoly = beamBodyPlanPolygon(model.elements, beam);
+  const rawLandings: { under: BeamBody; landing: Landing; phaseChain: SupportChain }[] = [];
+  const beamPhaseRoot = extendPhaseOnlyChain(model, beam.id);
+  if (!beamPhaseRoot) return { columns: [], through, steady };
   for (const under of beamsNear(at)) {
-    if (under.id === beam.id) continue;
-    const landing = landsOn(under, at, run, lengthMm, (distance) => z + (otherZ - z) * (distance / lengthMm) - dropMm);
-    if (landing) landings.push({ under, landing });
+    if (under.id === beam.id || !phasesOverlap(model, beam.id, under.id)) continue;
+    const phaseChain = extendPhaseOnlyChain(model, under.id, beamPhaseRoot);
+    if (!phaseChain) continue;
+    const landing = landsOn(model.elements, under, upperPoly, at, run, lengthMm, (distance) => z + (otherZ - z) * (distance / lengthMm) - dropMm);
+    if (landing) rawLandings.push({ under, landing, phaseChain });
   }
-  const nearestMm = Math.min(...landings.map(({ landing }) => landing.gapMm));
-  for (const { under, landing } of landings) {
-    if (landing.gapMm > nearestMm + CONTACT_MM) continue;
-    if (down(under, landing, root)) through.push(under.id);
+  // A lower course of a compatible stacked plate assembly is reached through its upper plate, never jumped to across a missing upper course.
+  const landings = rawLandings.filter((lo) => {
+    if (lo.under.dropMm === null || lo.under.verticalDepthMm === null) return true;
+    const loTop = lo.landing.z - lo.under.dropMm + lo.under.verticalDepthMm;
+    const loPoly = beamBodyPlanPolygon(model.elements, lo.under);
+    return !rawLandings.some((hi) => {
+      if (hi.under.id === lo.under.id || hi.under.dropMm === null) return false;
+      if (hi.landing.gapMm + CONTACT_MM >= lo.landing.gapMm) return false;
+      const hiBottom = hi.landing.z - hi.under.dropMm;
+      if (loTop > hiBottom + CONTACT_MM) return false;
+      const hiChain = extendChain(model, hi.under.id, root);
+      if (!hiChain || !extendChain(model, lo.under.id, hiChain)) return false;
+      const hiPoly = beamBodyPlanPolygon(model.elements, hi.under);
+      if (loPoly && hiPoly) {
+        const overlap = clipPolygonToConvex(loPoly, hiPoly);
+        return overlap.length >= 3 && signedPolygonArea(overlap) > POLY_AREA_EPS_MM2;
+      }
+      return true;
+    });
+  });
+  const phaseMoments = landings.length > 0 ? momentsOf(model, beamPhaseRoot, landings.map((l) => l.phaseChain)) : [];
+  const unrestrictedNearest = new Set<string>();
+  const nearestPhasesByUnder = new Map<string, string[]>();
+  const allRootPhases: string[] = [];
+  for (const moment of phaseMoments) {
+    if (moment.phase !== null && !allRootPhases.includes(moment.phase)) allRootPhases.push(moment.phase);
+    const active = landings.filter((l) => moment.stands(l.phaseChain));
+    if (active.length === 0) continue;
+    const nearestInMoment = Math.min(...active.map((l) => l.landing.gapMm));
+    for (const l of active) {
+      if (l.landing.gapMm > nearestInMoment + CONTACT_MM) continue;
+      if (moment.phase === null) {
+        unrestrictedNearest.add(l.under.id);
+      } else {
+        let list = nearestPhasesByUnder.get(l.under.id);
+        if (!list) nearestPhasesByUnder.set(l.under.id, (list = []));
+        if (!list.includes(moment.phase)) list.push(moment.phase);
+      }
+    }
+  }
+  const eligibleLandings = landings.flatMap((l) => {
+    if (unrestrictedNearest.has(l.under.id)) return [{ ...l, allowedPhases: undefined as readonly string[] | undefined }];
+    const allowed = nearestPhasesByUnder.get(l.under.id);
+    if (!allowed || allowed.length === 0) return [];
+    return [{ ...l, allowedPhases: allowed.length === allRootPhases.length ? undefined : allowed }];
+  });
+  for (const { under, landing, allowedPhases } of eligibleLandings) {
+    const landingRoot = allowedPhases ? restrictChainToPhases(model, root, allowedPhases) : root;
+    if (!landingRoot) continue;
+    if (down(under, landing, landingRoot)) through.push(under.id);
   }
   steady &&= found.size === 1;
   if (taking && !steady) {
     let plate: (PlateShares & { readonly id: string }) | undefined;
     const all = new Set([...taking, ...found.keys()]);
     const others: SupportChain[] = [];
-    // One that stands as long as the beam does speaks for it first.
-    const nearest = landings.filter(({ landing }) => landing.gapMm <= nearestMm + CONTACT_MM).map((l) => ({ ...l, lasts: lastsAsLongAs(model, l.under.id, beam.id) }))
+    // One that stands as long as the beam does speaks for its primary id, while every active plate is checked symmetrically for conflicts.
+    const nearest = eligibleLandings.map((l) => ({ ...l, lasts: l.allowedPhases === undefined && lastsAsLongAs(model, l.under.id, beam.id) }))
       .sort((a, b) => Number(b.lasts) - Number(a.lasts) || (a.under.id < b.under.id ? -1 : 1));
-    let lasts = false;
-    for (const { under, landing, ...by } of nearest) {
-      const chain = extendChain(model, under.id, root);
+    const evaluated: { readonly underId: string; readonly shares: PlateShares }[] = [];
+    for (const { under, landing, allowedPhases } of nearest) {
+      const effectiveRoot = allowedPhases ? restrictChainToPhases(model, root, allowedPhases) : root;
+      if (!effectiveRoot) continue;
+      const chain = extendChain(model, under.id, effectiveRoot);
       if (!chain) continue;
-      const shares = plateShares(model, under, at, run, (beam.widthMm ?? 0) / 2, root, beamsNear(landing.at).filter((b) => b.id !== beam.id), columns.near(landing.at), all, taking);
-      if (!shares) {
+      const rawShares = plateShares(model, under, at, run, (beam.widthMm ?? 0) / 2, root, beamsNear(landing.at).filter((b) => b.id !== beam.id), columns.near(landing.at), all, taking);
+      if (!rawShares) {
         others.push(chain);
         continue;
       }
+      let shares: PlateShares = rawShares;
+      if (allowedPhases) {
+        const blockedOpen = allRootPhases.filter((ph) => !allowedPhases.includes(ph));
+        const mergedOpen = [...new Set([...rawShares.open, ...blockedOpen])];
+        if (isColumnShareList(rawShares.columns) && rawShares.chains) {
+          const restrictedMap = new Map<string, SupportChain[]>();
+          for (const [colId, chList] of rawShares.chains) {
+            for (const ch of chList) {
+              const restricted = restrictChainToPhases(model, ch, allowedPhases);
+              if (restricted) addChainFor(restrictedMap, colId, restricted);
+            }
+          }
+          const allStudsCovered = rawShares.columns.every((cs) => (restrictedMap.get(cs.id)?.length ?? 0) > 0);
+          shares = allStudsCovered
+            ? { ...rawShares, chains: restrictedMap, open: mergedOpen }
+            : { columns: null, open: mergedOpen };
+        } else {
+          shares = { ...rawShares, open: mergedOpen };
+        }
+      }
+      evaluated.push({ underId: under.id, shares });
+    }
+    if (evaluated.length > 0) {
       // Where two plates meet under the end, or one replaces another, it is open only while neither is carried.
-      const open = plate ? plate.open.filter((phase) => shares.open.includes(phase)) : shares.open;
-      if (!plate?.columns) {
-        plate = { ...shares, id: under.id, open };
-        lasts = by.lasts;
-      } else plate = { ...plate, open, ...(!lasts && otherStuds(plate.columns, shares.columns) ? { columns: "differs" as const } : {}) };
+      let open = evaluated[0]?.shares.open ?? [];
+      for (let i = 1; i < evaluated.length; i++) {
+        const nextOpen = evaluated[i]?.shares.open ?? [];
+        open = open.filter((phase) => nextOpen.includes(phase));
+      }
+      const answered = evaluated.filter((e) => e.shares.columns !== null);
+      const firstEntry = answered[0] ?? evaluated[0];
+      if (firstEntry) {
+        if (answered.length === 0) {
+          plate = { ...firstEntry.shares, id: firstEntry.underId, open };
+        } else if (answered.some((e) => e.shares.columns === "ambiguous")) {
+          const tied = [...new Set(answered.flatMap((e) => (e.shares.columns === "ambiguous" ? (e.shares.tied ?? []) : [])))].sort();
+          plate = { columns: "ambiguous", tied, id: firstEntry.underId, open };
+        } else if (answered.some((e) => e.shares.columns === "differs") || answered.slice(1).some((e) => otherStuds(firstEntry.shares.columns, e.shares.columns))) {
+          plate = { columns: "differs", id: firstEntry.underId, open };
+        } else {
+          let mergedChains: ReadonlyMap<string, readonly SupportChain[]> | undefined;
+          for (const e of answered) mergedChains = mergeChainMaps(mergedChains, e.shares.chains);
+          plate = { columns: firstEntry.shares.columns, ...(mergedChains ? { chains: mergedChains } : {}), id: firstEntry.underId, open };
+        }
+      }
     }
     // A beam that isn't a plate holds the end while it stands: nothing here says it is open then.
     if (plate?.open.length && others.length > 0) {
       const held = new Set(momentsOf(model, root, others).filter(({ stands }) => others.some(stands)).map((m) => m.phase));
       plate = { ...plate, open: plate.open.filter((phase) => !held.has(null) && !held.has(phase)) };
     }
-    if (plate) return { columns: [...found.values()], through, steady, plate };
+    if (plate) return { columns: [...found.values()], chains, through, steady, plate };
   }
-  return { columns: [...found.values()], through, steady };
+  return { columns: [...found.values()], chains, through, steady };
 }
 
-/** Whether two plates give the end to different studs. */
+/** Whether two plates give the end to different studs or different lever-rule shares. */
+const SHARE_EPS = 1e-6;
 const otherStuds = (a: PlateShares["columns"], b: PlateShares["columns"]): boolean =>
-  b === "differs" || (Array.isArray(a) && Array.isArray(b) && (a.length !== b.length || a.some((x: ColumnShare) => !b.some((y: ColumnShare) => y.id === x.id))));
+  b === "differs" || (isColumnShareList(a) && isColumnShareList(b) && (a.length !== b.length || a.some((x) => !b.some((y) => y.id === x.id && Math.abs(y.share - x.share) <= SHARE_EPS))));
+
+/** Whether a physical member (such as an incompatible or demolished wood top plate) blocks direct bearing between `beam`'s underside and `col`. */
+function hasMemberInGap(model: StructureModel, beam: BeamBody, end: "start" | "end", col: FrameSupportColumn, beamsNear: (p: Vec2) => readonly BeamBody[]): boolean {
+  const { dropMm } = beam;
+  if (dropMm === null) return false;
+  const lengthMm = dist(beam.start, beam.end);
+  if (!(lengthMm > 0)) return false;
+  const [at, other, z, otherZ] = end === "start" ? [beam.start, beam.end, beam.startZMm, beam.endZMm] : [beam.end, beam.start, beam.endZMm, beam.startZMm];
+  const beamUnderside = z - dropMm;
+  if (col.topZMm >= beamUnderside - CONTACT_MM) return false;
+  const beamPhase = extendPhaseOnlyChain(model, beam.id);
+  const pairPhase = beamPhase ? extendPhaseOnlyChain(model, col.id, beamPhase) : null;
+  if (!pairPhase) return false;
+  const beamChain = extendChain(model, beam.id);
+  const directChain = beamChain ? extendChain(model, col.id, beamChain) : null;
+  if (!directChain) return false;
+  const run = { x: (other.x - at.x) / lengthMm, y: (other.y - at.y) / lengthMm };
+  const upperPoly = beamBodyPlanPolygon(model.elements, beam);
+  const colPolys = columnPlanPolygonsOf(model.elements, col);
+  for (const under of beamsNear(at)) {
+    if (under.id === beam.id || under.dropMm === null || under.verticalDepthMm === null) continue;
+    if (extendPhaseOnlyChain(model, under.id, pairPhase) === null) continue;
+    const throughUnder = extendChain(model, under.id, directChain);
+    if (throughUnder && throughUnder.key === directChain.key) continue;
+    const underPoly = beamBodyPlanPolygon(model.elements, under);
+    const landing = landsOn(model.elements, under, upperPoly, at, run, lengthMm, (d) => z + (otherZ - z) * (d / lengthMm) - dropMm);
+    const overlapsCol = underPoly !== null && colPolys.some((cp) => {
+      const patch = clipPolygonToConvex(cp, underPoly);
+      return patch.length >= 3 && signedPolygonArea(patch) > POLY_AREA_EPS_MM2;
+    });
+    const coversWholeCol = underPoly !== null && colPolys.length > 0 && colPolys.every((cp) => {
+      const patch = clipPolygonToConvex(cp, underPoly);
+      return patch.length >= 3 && signedPolygonArea(patch) >= signedPolygonArea(cp) - 1;
+    });
+    if (!landing && !coversWholeCol) continue;
+    if (landing && !overlapsCol) continue;
+    const refZ = landing ? landing.z : (() => {
+      const ud = sub(under.end, under.start);
+      const uLen = Math.hypot(ud.x, ud.y);
+      if (!(uLen > 0)) return under.startZMm;
+      const s = ((col.position.x - under.start.x) * ud.x + (col.position.y - under.start.y) * ud.y) / uLen;
+      return under.startZMm + (under.endZMm - under.startZMm) * (Math.min(1, Math.max(0, s / uLen)));
+    })();
+    const underBottom = refZ - under.dropMm;
+    const underTop = underBottom + under.verticalDepthMm;
+    if (underTop <= beamUnderside + CONTACT_MM && underBottom >= col.topZMm - CONTACT_MM) return true;
+  }
+  return false;
+}
 
 /**
- * Whether one column near enough to take an end does so for as long as the beam stands. A stud under a single thin plate
- * is that near, and carries nothing before the plate is there, so a plate that comes later or goes sooner is looked at.
+ * Whether one column near enough to take an end does so directly for as long as the beam stands, without relying on an intermediate plate.
  */
 function takesAlways(model: StructureModel, beam: BeamBody, z: number, at: Vec2, c: FrameSupportColumn, beamsNear: (p: Vec2) => readonly BeamBody[]): boolean {
   return lastsAsLongAs(model, c.id, beam.id)
-    && (beam.dropMm === null || c.topZMm >= z - beam.dropMm - CONTACT_MM || beamsNear(at).every((b) => b.id === beam.id || lastsAsLongAs(model, b.id, beam.id)));
+    && (beam.dropMm === null || c.topZMm >= z - beam.dropMm - CONTACT_MM || beamsNear(at).every((b) => b.id === beam.id));
 }
 
 function nearestColumn<C extends FrameSupportColumn>(columns: Buckets<C>, at: Vec2, distanceOf: (c: C) => number | null): C | null {
@@ -645,7 +941,10 @@ function nearestColumn<C extends FrameSupportColumn>(columns: Buckets<C>, at: Ve
   return best;
 }
 
-export type Bearing = { readonly kind: "footing" | "pedestal" | "column"; readonly id: string } | null;
+export type Bearing =
+  | { readonly kind: "footing" | "pedestal" | "column"; readonly id: string }
+  | { readonly kind: "beam"; readonly id: string; readonly station: Quantity<"length">; readonly projectedStation?: Quantity<"length"> }
+  | null;
 
 const supportBucketCache = new WeakMap<FrameSupports, Buckets<FrameSupportColumn>>();
 
@@ -669,7 +968,7 @@ const bodiesByRecord = new WeakMap<ModelState["elements"], (p: Vec2) => LinkedBe
 function beamBodiesNear(elements: ModelState["elements"]): (p: Vec2) => LinkedBeam[] {
   const cached = bodiesByRecord.get(elements);
   if (cached) return cached;
-  const index = new BeamBuckets(elementsOfKind(elements, "beam"), 2000);
+  const index = new BeamBuckets(elementsOfKind(elements, "beam"), 2000, elements);
   const bodies = new Map<string, LinkedBeam | null>();
   const near = (p: Vec2) => index.near(p).flatMap((b) => {
     let body = bodies.get(b.id);
@@ -719,9 +1018,9 @@ export function beamEndColumnFit(model: StructureModel, beamId: string, end: "st
   const buckets = supportColumns(model);
   const at = end === "start" ? body.start : body.end;
   const z = end === "start" ? body.startZMm : body.endZMm;
-  const concentric = columnSupportCandidates(model, buckets, body, at, z);
-  const bearings = concentric.length > 0 ? concentric : columnFaceSupportCandidates(model, buckets, body, end);
   const beamsNear = beamBodiesNear(model.elements);
+  const concentric = columnSupportCandidates(model, buckets, body, at, z).filter((c) => !hasMemberInGap(model, body, end, c, beamsNear));
+  const bearings = concentric.length > 0 ? concentric : columnFaceSupportCandidates(model, buckets, body, end).filter((c) => !hasMemberInGap(model, body, end, c, beamsNear));
   const [sole] = bearings;
   const always = sole !== undefined && bearings.length === 1 && takesAlways(model, body, z, at, sole, beamsNear);
   const reached = always ? null : columnsThrough(model, body, end, beamsNear, buckets, new Set(bearings.map((c) => c.id)));
@@ -737,8 +1036,17 @@ export function beamEndColumnFit(model: StructureModel, beamId: string, end: "st
   return missed && { column: missed, fit: startsTooHigh(missed, z) ? "too_high" : "too_low" };
 }
 
+interface FrameColumnBearings {
+  readonly bearings: ReadonlyMap<string, Bearing>;
+  readonly ambiguous: ReadonlyMap<string, readonly FrameBeam[]>;
+  readonly ambiguousColumns: ReadonlyMap<string, readonly FrameColumn[]>;
+  readonly unmeasured: ReadonlyMap<string, readonly FrameBeam[]>;
+  readonly overhanging: ReadonlyMap<string, FrameBeam>;
+}
+
 const columnBucketCache = new WeakMap<Frame, Buckets<FrameColumn>>();
-const bearingCache = new WeakMap<object, ReadonlyMap<string, Bearing>>();
+const frameBearingCache = new WeakMap<Frame, WeakMap<object, FrameColumnBearings>>();
+const supportBearingCache = new WeakMap<FrameSupports, WeakMap<object, ReadonlyMap<string, Bearing>>>();
 
 function columnBucketsOf(frame: Frame): Buckets<FrameColumn> {
   let b = columnBucketCache.get(frame);
@@ -749,25 +1057,80 @@ function columnBucketsOf(frame: Frame): Buckets<FrameColumn> {
   return b;
 }
 
+function resolveColumnBearings(
+  frame: Frame,
+  packSet: object,
+  explicitModel?: StructureModel,
+  existingBeamBuckets?: BeamBuckets<FrameBeam>,
+): FrameColumnBearings {
+  let bySet = frameBearingCache.get(frame);
+  if (!bySet) {
+    bySet = new WeakMap();
+    frameBearingCache.set(frame, bySet);
+  }
+  const hit = bySet.get(packSet);
+  if (hit) return hit;
+  const elements = explicitModel?.elements ?? frameElementsOf(frame);
+  const model: StructureModel | undefined = explicitModel ?? (elements ? { elements } : undefined);
+  const ambiguousColumns = new Map<string, readonly FrameColumn[]>();
+  const bearings = bearingsOf(frame.columns, columnBucketsOf(frame), frame.footings, model, ambiguousColumns);
+  const ambiguous = new Map<string, readonly FrameBeam[]>();
+  const unmeasured = new Map<string, readonly FrameBeam[]>();
+  const overhanging = new Map<string, FrameBeam>();
+  if (model && frame.beams.length > 0) {
+    let beamBuckets: BeamBuckets<FrameBeam> | null = existingBeamBuckets ?? null;
+    for (const c of frame.columns) {
+      if (bearings.get(c.id) !== null || ambiguousColumns.has(c.id)) continue;
+      if (!beamBuckets) beamBuckets = new BeamBuckets(frame.beams, 2000, elements);
+      const { matched, unmeasured: rawUnmeasured, overhanging: rawOverhanging } = beamsUnderFrameColumn(model, c, beamBuckets.near(c.position), DEFAULT_POST_SEAT_TOLERANCES, packSet);
+      if (rawUnmeasured.length > 0) unmeasured.set(c.id, rawUnmeasured);
+      const totalMeasured = matched.length + rawOverhanging.length;
+      if (totalMeasured > 1) {
+        const allMeasured = [...matched, ...rawOverhanging].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+        ambiguous.set(c.id, allMeasured);
+      } else if (matched.length === 1) {
+        const [beam] = matched;
+        if (beam) {
+          const proj = onBeam(beam, c.position);
+          const stationMm = Math.min(proj.length, Math.max(0, proj.station));
+          const station = fromCanonical("length", stationMm / 1000);
+          const projectedStation = stationMm === proj.station ? undefined : fromCanonical("length", proj.station / 1000);
+          bearings.set(c.id, { kind: "beam", id: beam.id, station, ...(projectedStation === undefined ? {} : { projectedStation }) });
+        }
+      } else if (rawOverhanging.length === 1) {
+        const [beam] = rawOverhanging;
+        if (beam) overhanging.set(c.id, beam);
+      }
+    }
+  }
+  const built: FrameColumnBearings = { bearings, ambiguous, ambiguousColumns, unmeasured, overhanging };
+  bySet.set(packSet, built);
+  return built;
+}
+
 /**
  * What each column bears on: a footing under its base (in plan, top of
  * footing within a bearing height of the column's base), else a column whose
- * top meets its base, else nothing. Once per frame read.
+ * top meets its base, else a single beam with resolved dimensions whose top
+ * face carries its base, else nothing. Scoped to the active pack set.
  */
 export function columnBearings(frame: Frame): ReadonlyMap<string, Bearing> {
-  const hit = bearingCache.get(frame);
-  if (hit) return hit;
-  const out = bearingsOf(frame.columns, columnBucketsOf(frame), frame.footings);
-  bearingCache.set(frame, out);
-  return out;
+  return resolveColumnBearings(frame, activePackSet()).bearings;
 }
 
-/** `columnBearings` from the columns and footings alone (`frameSupportsOf`), once per supports read. */
+/** `columnBearings` from the columns and footings alone (`frameSupportsOf`), once per supports read and pack set. */
 export function supportBearings(supports: FrameSupports): ReadonlyMap<string, Bearing> {
-  const hit = bearingCache.get(supports);
+  const packSet = activePackSet();
+  let bySet = supportBearingCache.get(supports);
+  if (!bySet) {
+    bySet = new WeakMap();
+    supportBearingCache.set(supports, bySet);
+  }
+  const hit = bySet.get(packSet);
   if (hit) return hit;
-  const out = bearingsOf(supports.columns, new Buckets(supports.columns, 2000), supports.footings);
-  bearingCache.set(supports, out);
+  const elements = frameSupportElementsOf(supports);
+  const out = bearingsOf(supports.columns, new Buckets(supports.columns, 2000), supports.footings, elements ? { elements } : undefined);
+  bySet.set(packSet, out);
   return out;
 }
 
@@ -790,13 +1153,17 @@ function bearingAt(near: readonly FrameFooting[], point: Vec2, z: number, matche
 
 /** Use the load path's elevation and footprint rules but keep ties for the designer to resolve.
  * The column key names a foundation, never the intermediate pedestal. */
-export function foundationCandidates(footings: readonly FrameFooting[], column: FrameSupportColumn): readonly FrameFooting[] {
+export function foundationCandidates(footings: readonly FrameFooting[], column: FrameSupportColumn, model?: StructureModel): readonly FrameFooting[] {
   const matches: FrameFooting[] = [];
   const index = footingBuckets(footings);
-  const only = bearingAt(index.near(column.position), column.position, column.baseZMm, matches);
+  const near = model ? index.near(column.position).filter((f) => sameStructureAs(model, column.id, f.id)) : index.near(column.position);
+  const only = bearingAt(near, column.position, column.baseZMm, matches);
   if (!only?.pedestal) return matches;
   const pads: FrameFooting[] = [];
-  bearingAt(index.near(only.position).filter(f => !f.pedestal), only.position, only.pedestal.baseZMm, pads);
+  const colChain = model ? extendChain(model, column.id) : null;
+  const pedChain = model && colChain ? extendChain(model, only.id, colChain) : null;
+  const nearPads = index.near(only.position).filter((f) => !f.pedestal && (!model || (pedChain !== null && extendChain(model, f.id, pedChain) !== null)));
+  bearingAt(nearPads, only.position, only.pedestal.baseZMm, pads);
   return pads;
 }
 
@@ -822,36 +1189,124 @@ export function foundationPad(footings: readonly FrameFooting[], id: string): Fr
 }
 
 const padCache = new WeakMap<readonly FrameFooting[], ReadonlyMap<string, string>>();
+const modelPadCache = new WeakMap<ModelState["elements"], WeakMap<readonly FrameFooting[], ReadonlyMap<string, string>>>();
 /** Pad under each pedestal, shared by the load path and the schedule. */
-export function pedestalFootings(list: readonly FrameFooting[]): ReadonlyMap<string, string> {
-  const cached = padCache.get(list);
-  if (cached) return cached;
+export function pedestalFootings(list: readonly FrameFooting[], model?: StructureModel): ReadonlyMap<string, string> {
+  if (!model) {
+    const cached = padCache.get(list);
+    if (cached) return cached;
+  } else {
+    const byList = modelPadCache.get(model.elements);
+    const cached = byList?.get(list);
+    if (cached) return cached;
+  }
   const out = new Map<string, string>();
   if (list.some(f => f.pedestal)) {
     const pads = footingBuckets(list);
     for (const p of list) {
       if (!p.pedestal) continue;
-      const pad = bearingAt(pads.near(p.position).filter(f => !f.pedestal), p.position, p.pedestal.baseZMm);
+      const candidatePads = pads.near(p.position).filter((f) => !f.pedestal && (!model || sameStructureAs(model, p.id, f.id)));
+      const pad = bearingAt(candidatePads, p.position, p.pedestal.baseZMm);
       if (pad) out.set(p.id, pad.id);
     }
   }
-  padCache.set(list, out);
+  if (!model) {
+    padCache.set(list, out);
+  } else {
+    let byList = modelPadCache.get(model.elements);
+    if (!byList) {
+      byList = new WeakMap();
+      modelPadCache.set(model.elements, byList);
+    }
+    byList.set(list, out);
+  }
   return out;
 }
 
-function bearingsOf<C extends FrameSupportColumn>(list: readonly C[], columns: Buckets<C>, footingList: readonly FrameFooting[]): Map<string, Bearing> {
+function pedestalPadForColumn(
+  footings: FootingIndex,
+  pedestal: FrameFooting,
+  columnId: string,
+  model?: StructureModel,
+): FrameFooting | undefined {
+  if (!pedestal.pedestal) return undefined;
+  const colChain = model ? extendChain(model, columnId) : null;
+  const pedChain = model && colChain ? extendChain(model, pedestal.id, colChain) : null;
+  if (model && !pedChain) return undefined;
+  const nearPads = footings.near(pedestal.position).filter((f) => !f.pedestal && (!model || (pedChain !== null && extendChain(model, f.id, pedChain) !== null)));
+  return bearingAt(nearPads, pedestal.position, pedestal.pedestal.baseZMm);
+}
+
+function selectLowerColumn<C extends FrameSupportColumn>(
+  c: C,
+  columns: Buckets<C>,
+  compatible: (a: string, b: string) => boolean,
+  elements?: ModelState["elements"],
+): { readonly chosen: C | null; readonly tied: readonly C[] } {
+  const upperPolys = columnPlanPolygonsOf(elements, c);
+  if (upperPolys.length === 0) return { chosen: null, tied: [] };
+  const slack = Math.min(BEARING_SLACK_MM, c.sizeMm.x / 2, c.sizeMm.y / 2);
+  let bestZGap = Infinity;
+  let bestPlan = Infinity;
+  let tied: C[] = [];
+  for (const o of columns.near(c.position)) {
+    if (o === c || !compatible(c.id, o.id)) continue;
+    const zGap = Math.abs(o.topZMm - c.baseZMm);
+    if (zGap > BEARING_HEIGHT_MM) continue;
+    const local = toLocal(c.position, o.position, o.rotationDeg);
+    const dx = Math.max(0, Math.abs(local.x) - o.sizeMm.x / 2);
+    const dy = Math.max(0, Math.abs(local.y) - o.sizeMm.y / 2);
+    if (dx > slack + HEIGHT_ROUNDOFF_MM || dy > slack + HEIGHT_ROUNDOFF_MM || Math.hypot(dx, dy) > slack * Math.SQRT2 + HEIGHT_ROUNDOFF_MM) continue;
+    const lowerPolys = columnPlanPolygonsOf(elements, o);
+    const hasContact = upperPolys.some((up) =>
+      lowerPolys.some((lo) => {
+        const patch = clipPolygonToConvex(up, lo);
+        return patch.length >= 3 && signedPolygonArea(patch) > POLY_AREA_EPS_MM2;
+      }),
+    );
+    if (!hasContact) continue;
+    const plan = dist(o.position, c.position);
+    if (zGap < bestZGap - HEIGHT_ROUNDOFF_MM || (Math.abs(zGap - bestZGap) <= HEIGHT_ROUNDOFF_MM && plan < bestPlan - HEIGHT_ROUNDOFF_MM)) {
+      bestZGap = zGap;
+      bestPlan = plan;
+      tied = [o];
+    } else if (Math.abs(zGap - bestZGap) <= HEIGHT_ROUNDOFF_MM && Math.abs(plan - bestPlan) <= HEIGHT_ROUNDOFF_MM) {
+      tied.push(o);
+    }
+  }
+  if (tied.length > 1) {
+    tied.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    return { chosen: null, tied };
+  }
+  return { chosen: tied[0] ?? null, tied: [] };
+}
+
+function bearingsOf<C extends FrameSupportColumn>(
+  list: readonly C[],
+  columns: Buckets<C>,
+  footingList: readonly FrameFooting[],
+  model?: StructureModel,
+  ambiguousLowerColumns?: Map<string, readonly C[]>,
+): Map<string, Bearing> {
   const footings = footingBuckets(footingList);
-  const pads = pedestalFootings(footingList);
+  const compatible = (a: string, b: string) => !model || sameStructureAs(model, a, b);
   const out = new Map<string, Bearing>();
   for (const c of list) {
-    const footing = bearingAt(footings.near(c.position), c.position, c.baseZMm);
+    const candidateFootings = model ? footings.near(c.position).filter((f) => compatible(c.id, f.id)) : footings.near(c.position);
+    const footing = bearingAt(candidateFootings, c.position, c.baseZMm);
     // A free-standing pier cannot establish a path to a foundation.
     if (footing?.pedestal) {
-      out.set(c.id, pads.has(footing.id) ? { kind: "pedestal", id: footing.id } : null);
+      const pad = pedestalPadForColumn(footings, footing, c.id, model);
+      out.set(c.id, pad ? { kind: "pedestal", id: footing.id } : null);
       continue;
     }
-    const below = footing ? null : columns.near(c.position).find((o) => o !== c && Math.abs(o.topZMm - c.baseZMm) <= BEARING_HEIGHT_MM && dist(o.position, c.position) <= o.radiusMm + BEARING_SLACK_MM);
-    out.set(c.id, footing ? { kind: "footing", id: footing.id } : below ? { kind: "column", id: below.id } : null);
+    if (footing) {
+      out.set(c.id, { kind: "footing", id: footing.id });
+      continue;
+    }
+    const { chosen: below, tied } = selectLowerColumn(c, columns, compatible, model?.elements);
+    if (tied.length > 1 && ambiguousLowerColumns) ambiguousLowerColumns.set(c.id, tied);
+    out.set(c.id, below ? { kind: "column", id: below.id } : null);
   }
   return out;
 }
@@ -860,13 +1315,98 @@ function vectorOf(c: LoadCase, newtons: number): Vector {
   return { ...ZERO, [c]: newtons };
 }
 
+interface ChainSet {
+  readonly key: string;
+  readonly chains: readonly SupportChain[];
+}
+
+function chainSetSingle(chain: SupportChain): ChainSet {
+  return { key: chain.key, chains: [chain] };
+}
+
+function chainSetOf(list: readonly SupportChain[]): ChainSet | null {
+  if (list.length === 0) return null;
+  if (list.length === 1) {
+    const [only] = list;
+    return only ? chainSetSingle(only) : null;
+  }
+  const byKey = new Map<string, SupportChain>();
+  for (const ch of list) if (!byKey.has(ch.key)) byKey.set(ch.key, ch);
+  if (byKey.size === 1) {
+    const [only] = byKey.values();
+    return only ? chainSetSingle(only) : null;
+  }
+  const sorted = [...byKey.values()].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+  return { key: sorted.map((c) => c.key).join("\0"), chains: sorted };
+}
+
+function extendChainSet(model: StructureModel, id: string, set: ChainSet): ChainSet | null {
+  const out: SupportChain[] = [];
+  for (const ch of set.chains) {
+    const next = extendChain(model, id, ch);
+    if (next) out.push(next);
+  }
+  return chainSetOf(out);
+}
+
+function mergeChainSetWithVia(model: StructureModel, set: ChainSet, viaList: readonly SupportChain[]): ChainSet | null {
+  const out: SupportChain[] = [];
+  for (const ch of set.chains) {
+    for (const via of viaList) {
+      const next = mergeChains(model, ch, via);
+      if (next) out.push(next);
+    }
+  }
+  return chainSetOf(out);
+}
+
+/**
+ * Whether every load `ChainSet` in `sets` can stand simultaneously in at least one phase moment and one separation
+ * group on `root`. False when mutually exclusive replacement phases or conflicting separation groups are combined.
+ */
+function chainSetsShareState(model: StructureModel, root: SupportChain, sets: readonly ChainSet[]): boolean {
+  if (sets.length <= 1) return true;
+  const uniqueSets: ChainSet[] = [];
+  const seenSetKeys = new Set<string>();
+  for (const s of sets) {
+    if (!seenSetKeys.has(s.key)) {
+      seenSetKeys.add(s.key);
+      uniqueSets.push(s);
+    }
+  }
+  if (uniqueSets.length <= 1) return true;
+  const allChains: SupportChain[] = [];
+  const seenChainKeys = new Set<string>();
+  const candidateGroups = new Set<string>([""]);
+  for (const s of uniqueSets) {
+    for (const c of s.chains) {
+      if (!seenChainKeys.has(c.key)) {
+        seenChainKeys.add(c.key);
+        allChains.push(c);
+      }
+      if (c.group) candidateGroups.add(c.group);
+    }
+  }
+  const moments = momentsOf(model, root, allChains);
+  const groups = [...candidateGroups];
+  return moments.some(({ stands }) =>
+    groups.some((g) =>
+      uniqueSets.every((s) => s.chains.some((c) => stands(c) && (!c.group || c.group === g))),
+    ),
+  );
+}
+
 interface BeamWork {
   readonly beam: FrameBeam;
   readonly lengthM: number;
   deadNPerM: number;
   liveNPerM: number;
+  /** Whole-span deck uniform loads tagged with their originating support chains (distinct from the beam's own section self-weight). */
+  readonly uniformChainLoads: { readonly loadCase: "dead" | "live"; readonly nPerM: number; readonly chains: ChainSet }[];
   /** Deck load over part of the span. The two numbers above run the whole span. */
-  readonly parts: { readonly loadCase: "dead" | "live"; readonly nPerM: number; readonly fromM: number; readonly toM: number }[];
+  readonly parts: { readonly loadCase: "dead" | "live"; readonly nPerM: number; readonly fromM: number; readonly toM: number; readonly chains?: ChainSet }[];
+  /** Chain-scoped provenance for counted or incomplete live-load inputs, even when the numerical force is zero. */
+  readonly chainNotes: { readonly chains: ChainSet; readonly counted: boolean; readonly liveIncomplete: boolean }[];
   liveIncomplete: boolean;
   /** Set by the first load counted, even one that comes to zero. */
   loadCounted: boolean;
@@ -880,10 +1420,21 @@ interface BeamPoint {
   readonly loadCase: LoadCase;
   readonly sourceMemberId?: string;
   readonly sourceEnd?: "start" | "end";
+  readonly chains?: ChainSet;
+  readonly counted?: boolean;
+  readonly liveIncomplete?: boolean;
 }
 
-function readBeams(model: ModelState, frame: Frame, problems: string[], units: UnitSystem): Map<string, BeamWork> {
+function readBeams(model: ModelState, frame: Frame, problems: string[], units: UnitSystem): { readonly work: Map<string, BeamWork>; readonly conflictedBeams: ReadonlySet<string> } {
   const work = new Map<string, BeamWork>();
+  const conflictedBeams = new Set<string>();
+  const notedBeamConflicts = new Set<string>();
+  const noteBeamConflict = (beamId: string, key: string, message: string): void => {
+    conflictedBeams.add(beamId);
+    if (notedBeamConflicts.has(key)) return;
+    notedBeamConflicts.add(key);
+    problems.push(message);
+  };
   for (const beam of frame.beams) {
     const lengthM = dist(beam.start, beam.end) / 1000;
     if (!(lengthM > 0)) {
@@ -891,7 +1442,7 @@ function readBeams(model: ModelState, frame: Frame, problems: string[], units: U
       continue;
     }
     if (!beam.section) problems.push(`${beam.label}'s section "${beam.sectionName}" isn't in the catalogue, so its own weight isn't counted`);
-    work.set(beam.id, { beam, lengthM, deadNPerM: beam.section?.weight ?? 0, liveNPerM: 0, parts: [], liveIncomplete: false, loadCounted: beam.section !== null, points: [] });
+    work.set(beam.id, { beam, lengthM, deadNPerM: beam.section?.weight ?? 0, liveNPerM: 0, uniformChainLoads: [], parts: [], chainNotes: [], liveIncomplete: false, loadCounted: beam.section !== null, points: [] });
   }
 
   const tributaryOn = derivedZoneRule(TRIBUTARY_RULE_ID) !== null;
@@ -906,8 +1457,24 @@ function readBeams(model: ModelState, frame: Frame, problems: string[], units: U
     if (deck.selfWeightPsf === null) problems.push(`${deck.label} has no stated self-weight, so its own weight isn't counted`);
   }
   if (tributaryOn) {
+    const carriedDecks = new Set<string>();
+    const conflictedDecks = new Set<string>();
     for (const deck of frame.decks) {
-      for (const { beamIds, pastMm, square, bare, sharedWithOutside } of deckOverhangs(deck, frame.beamsByLevel.get(deck.levelId) ?? [])) {
+      for (const beamId of deckConflictingBeams(frame, deck)) {
+        conflictedDecks.add(deck.id);
+        const w = work.get(beamId);
+        if (w) {
+          noteBeamConflict(
+            beamId,
+            `trib:${deck.id}:${beamId}`,
+            `${w.beam.label}'s tributary load on ${deck.label} changes across phases or separation groups or coincides with another carrier beam, so its combined load path isn't analyzed`,
+          );
+        }
+      }
+      const deckChain = extendChain(model, deck.id);
+      if (!deckChain || conflictedDecks.has(deck.id)) continue;
+      const compatibleLevelBeams = (frame.beamsByLevel.get(deck.levelId) ?? []).filter((b) => extendChain(model, b.id, deckChain) !== null);
+      for (const { beamIds, pastMm, square, bare, sharedWithOutside } of deckOverhangs(deck, compatibleLevelBeams)) {
         const labels = beamIds.map((id) => work.get(id)?.beam.label ?? id), one = labels.length === 1;
         const beams = labels.length > 3 ? `${labels.slice(0, 3).join(", ")} and ${labels.length - 3} more` : labels.join(", ");
         if (labels.length === 0) {
@@ -933,34 +1500,62 @@ function readBeams(model: ModelState, frame: Frame, problems: string[], units: U
     }
     for (const w of work.values()) {
       const el = model.elements[w.beam.id];
-      if (!el) continue;
+      const baseChain = extendChain(model, w.beam.id);
+      if (!el || !baseChain) continue;
       for (const region of derivedZonesOfHost(model, el, TRIBUTARY_RULE_ID)) {
         const deck = decks.get(region.clearanceId);
+        const deckChain = deck ? extendChain(model, deck.id, baseChain) : baseChain;
+        if (!deckChain) continue;
+        if (deck) carriedDecks.add(deck.id);
+        const deckChains = chainSetSingle(deckChain);
         // The strip can step where a neighbouring support ends, so each step stays where it is along the member.
         const steps = stripSteps(region.outline, w.beam.start, w.beam.end);
         const deadPsf = (deck?.selfWeightPsf ?? 0) + (deck?.superimposedDeadPsf ?? 0);
         if (deadPsf > 0 && steps.length > 0) {
-          spread(w, "dead", qty("area_load", deadPsf, "psf"), steps);
+          spread(w, "dead", qty("area_load", deadPsf, "psf"), steps, deckChains);
           w.loadCounted = true;
+          w.chainNotes.push({ chains: deckChains, counted: true, liveIncomplete: false });
         }
         const rate = deck?.useId ? liveLoadRate(deck.useId) : null;
         if (!rate) {
           w.liveIncomplete = true;
+          w.chainNotes.push({ chains: deckChains, counted: false, liveIncomplete: true });
           continue;
         }
         if (steps.length === 0) continue;
-        spread(w, "live", rate.value, steps);
+        spread(w, "live", rate.value, steps, deckChains);
         w.loadCounted = true;
+        w.chainNotes.push({ chains: deckChains, counted: true, liveIncomplete: false });
+      }
+    }
+    for (const deck of frame.decks) {
+      if (carriedDecks.has(deck.id) || conflictedDecks.has(deck.id)) continue;
+      const hasGeometricCarrier = (frame.beamsByLevel.get(deck.levelId) ?? []).some((b) => carriesDeck(deck, b));
+      if (hasGeometricCarrier) {
+        problems.push(`${deck.label} has no compatible supporting beam in its phase or separation group, so its load doesn't reach the load path`);
       }
     }
   } else if (frame.decks.length > 0) {
     for (const w of work.values()) {
+      const baseChain = extendChain(model, w.beam.id);
+      if (!baseChain) continue;
       const levelDecks = frame.decksByLevel.get(w.beam.levelId) ?? [];
-      if (levelDecks.some((d) => carriesDeck(d, w.beam))) w.liveIncomplete = true;
+      for (const d of levelDecks) {
+        if (!carriesDeck(d, w.beam)) continue;
+        const deckChain = extendChain(model, d.id, baseChain);
+        if (!deckChain) continue;
+        w.liveIncomplete = true;
+        w.chainNotes.push({ chains: chainSetSingle(deckChain), counted: false, liveIncomplete: true });
+      }
     }
   }
 
   const decksById = new Map<string, FrameDeck>(frame.decks.map((d) => [d.id, d]));
+  interface CachedDeckCarriers {
+    readonly entries: readonly { readonly beam: FrameBeam; readonly chain: SupportChain }[];
+    readonly uniformBeams: readonly FrameBeam[] | null;
+  }
+  const compatibleDeckBeams = new Map<string, CachedDeckCarriers>();
   for (const eq of frame.equipment) {
     const host = eq.host;
     if (host?.kind === "line") {
@@ -969,10 +1564,18 @@ function readBeams(model: ModelState, frame: Frame, problems: string[], units: U
         problems.push(`${eq.label} stands on ${host.elementId}, which isn't a beam the Structural pack reads, so its weight isn't in the load path`);
         continue;
       }
+      const beamChain = extendChain(model, w.beam.id);
+      const eqChain = beamChain ? extendChain(model, eq.id, beamChain) : null;
+      if (!eqChain) {
+        problems.push(`${eq.label} stands on ${w.beam.label}, which is in another phase or separation group, so its weight isn't in the load path`);
+        continue;
+      }
+      const eqChains = chainSetSingle(eqChain);
       const lengthMm = w.lengthM * 1000;
       if (host.stationMm > lengthMm + 1) problems.push(`${eq.label} stands ${lengthText(host.stationMm, units)} along ${w.beam.label}, past its end; it is taken at the end`);
-      w.points.push({ from: eq.label, newtons: eq.weight, atM: Math.min(host.stationMm, lengthMm) / 1000, loadCase: "equipment" });
+      w.points.push({ from: eq.label, newtons: eq.weight, atM: Math.min(host.stationMm, lengthMm) / 1000, loadCase: "equipment", chains: eqChains, counted: true, liveIncomplete: false });
       w.loadCounted = true;
+      w.chainNotes.push({ chains: eqChains, counted: true, liveIncomplete: false });
       continue;
     }
     const deck = host?.kind === "slab" ? decksById.get(host.elementId) : undefined;
@@ -980,31 +1583,124 @@ function readBeams(model: ModelState, frame: Frame, problems: string[], units: U
       problems.push(`${eq.label} stands on no beam or deck the Structural pack reads, so its weight isn't in the load path`);
       continue;
     }
-    const { shares, cantilever } = deckPointShares(deck, frame.beamsByLevel.get(deck.levelId) ?? [], eq.position);
-    if (shares.length === 0) problems.push(`${eq.label} stands on ${deck.label}, which no beam carries, so its weight isn't in the load path`);
-    if (cantilever) problems.push(`${eq.label} stands on ${deck.label} past its last beam; that beam takes all of its weight`);
-    for (const sh of shares) {
-      const w = work.get(sh.supportId);
+    const deckChain = extendChain(model, deck.id);
+    const eqDeckChain = deckChain ? extendChain(model, eq.id, deckChain) : null;
+    if (!eqDeckChain) {
+      problems.push(`${eq.label} stands on ${deck.label}, which is in another phase or separation group, so its weight isn't in the load path`);
+      continue;
+    }
+    const deckKey = `${deck.id}|${eqDeckChain.key}`;
+    let cachedCarriers = compatibleDeckBeams.get(deckKey);
+    if (!cachedCarriers) {
+      const candidates = (frame.beamsByLevel.get(deck.levelId) ?? []).filter((b) => carriesDeck(deck, b));
+      const entries: { readonly beam: FrameBeam; readonly chain: SupportChain }[] = [];
+      for (const b of candidates) {
+        const ch = extendChain(model, b.id, eqDeckChain);
+        if (ch) entries.push({ beam: b, chain: ch });
+      }
+      const firstKey = entries[0]?.chain.key;
+      const isUniform = entries.every((e) => e.chain.key === firstKey);
+      const uniformBeams = isUniform ? (entries.length === candidates.length ? candidates : entries.map((e) => e.beam)) : null;
+      cachedCarriers = { entries, uniformBeams };
+      compatibleDeckBeams.set(deckKey, cachedCarriers);
+    }
+    if (cachedCarriers.uniformBeams) {
+      const { shares, cantilever } = deckPointShares(deck, cachedCarriers.uniformBeams, eq.position);
+      if (shares.length === 0) problems.push(`${eq.label} stands on ${deck.label}, which no beam carries, so its weight isn't in the load path`);
+      if (cantilever) problems.push(`${eq.label} stands on ${deck.label} past its last beam; that beam takes all of its weight`);
+      for (const sh of shares) {
+        const w = work.get(sh.supportId);
+        if (!w) continue;
+        const eqBeamChain = extendChain(model, w.beam.id, eqDeckChain);
+        if (!eqBeamChain) continue;
+        const eqBeamChains = chainSetSingle(eqBeamChain);
+        const o = onBeam(w.beam, eq.position);
+        w.points.push({ from: eq.label, newtons: eq.weight * sh.fraction, atM: Math.min(Math.max(o.station, 0), o.length) / 1000, loadCase: "equipment", chains: eqBeamChains, counted: true, liveIncomplete: false });
+        w.loadCounted = true;
+        w.chainNotes.push({ chains: eqBeamChains, counted: true, liveIncomplete: false });
+      }
+      continue;
+    }
+
+    // Phased or multi-group carrier beams under `deck`: evaluate `deckPointShares` separately in each active state.
+    const moments = momentsOf(model, eqDeckChain, cachedCarriers.entries.map((e) => e.chain));
+    const firstFraction = new Map<string, number>();
+    const conflictingEqBeams = new Set<string>();
+    let anyShares = false;
+    let anyCantilever = false;
+    for (const moment of moments) {
+      const activeInMoment = cachedCarriers.entries.filter((e) => moment.stands(e.chain));
+      if (activeInMoment.length === 0) continue;
+      const momentGroups = [...new Set(activeInMoment.map((e) => e.chain.group).filter(Boolean))];
+      if (momentGroups.length > 1) {
+        const { shares, cantilever } = deckPointShares(deck, activeInMoment.map((e) => e.beam), eq.position);
+        if (shares.length > 0) anyShares = true;
+        if (cantilever) anyCantilever = true;
+        for (const { beam } of activeInMoment) conflictingEqBeams.add(beam.id);
+        continue;
+      }
+      const groups = momentGroups.length > 0 ? momentGroups : [""];
+      for (const g of groups) {
+        const subset = activeInMoment.filter((e) => !e.chain.group || !g || e.chain.group === g);
+        const subsetBeams = subset.map((e) => e.beam);
+        const { shares, cantilever } = deckPointShares(deck, subsetBeams, eq.position);
+        if (shares.length > 0) anyShares = true;
+        if (cantilever) anyCantilever = true;
+        const byBeam = new Map(shares.map((s) => [s.supportId, s.fraction]));
+        for (const { beam } of subset) {
+          const frac = byBeam.get(beam.id) ?? 0;
+          const prev = firstFraction.get(beam.id);
+          if (prev === undefined) firstFraction.set(beam.id, frac);
+          else if (Math.abs(prev - frac) > SHARE_EPS) conflictingEqBeams.add(beam.id);
+        }
+      }
+    }
+    if (!anyShares) problems.push(`${eq.label} stands on ${deck.label}, which no beam carries, so its weight isn't in the load path`);
+    if (anyCantilever) problems.push(`${eq.label} stands on ${deck.label} past its last beam; that beam takes all of its weight`);
+    for (const beamId of conflictingEqBeams) {
+      const w = work.get(beamId);
+      if (w) {
+        noteBeamConflict(
+          beamId,
+          `eq:${eq.id}:${beamId}`,
+          `${w.beam.label}'s share of ${eq.label} on ${deck.label} changes across phases or separation groups or coincides with another carrier beam, so its combined load path isn't analyzed`,
+        );
+      }
+    }
+    for (const [beamId, fraction] of firstFraction) {
+      if (!(fraction > 0) || conflictingEqBeams.has(beamId)) continue;
+      const w = work.get(beamId);
       if (!w) continue;
+      const eqBeamChain = extendChain(model, w.beam.id, eqDeckChain);
+      if (!eqBeamChain) continue;
+      const eqBeamChains = chainSetSingle(eqBeamChain);
       const o = onBeam(w.beam, eq.position);
-      w.points.push({ from: eq.label, newtons: eq.weight * sh.fraction, atM: Math.min(Math.max(o.station, 0), o.length) / 1000, loadCase: "equipment" });
+      w.points.push({ from: eq.label, newtons: eq.weight * fraction, atM: Math.min(Math.max(o.station, 0), o.length) / 1000, loadCase: "equipment", chains: eqBeamChains, counted: true, liveIncomplete: false });
       w.loadCounted = true;
+      w.chainNotes.push({ chains: eqBeamChains, counted: true, liveIncomplete: false });
     }
   }
-  return work;
+  return { work, conflictedBeams };
 }
 
 /** A deck load over a strip's steps. One step the whole length of the beam is the beam's uniform load. */
-function spread(w: BeamWork, loadCase: "dead" | "live", pressure: number, steps: readonly StripStep[]): void {
+function spread(w: BeamWork, loadCase: "dead" | "live", pressure: number, steps: readonly StripStep[], chains: ChainSet): void {
   const lengthMm = w.lengthM * 1000;
   for (const step of steps) {
     const fromM = step.fromMm / 1000;
     const toM = step.toMm / 1000;
     const newtons = (pressure * step.areaMm2) / 1e6;
     const whole = steps.length === 1 && step.fromMm <= 1 && step.toMm >= lengthMm - 1;
-    if (!whole && toM > fromM) w.parts.push({ loadCase, nPerM: newtons / (toM - fromM), fromM, toM });
-    else if (loadCase === "dead") w.deadNPerM += newtons / w.lengthM;
-    else w.liveNPerM += newtons / w.lengthM;
+    if (!whole && toM > fromM) w.parts.push({ loadCase, nPerM: newtons / (toM - fromM), fromM, toM, chains });
+    else if (loadCase === "dead") {
+      const rate = newtons / w.lengthM;
+      w.deadNPerM += rate;
+      w.uniformChainLoads.push({ loadCase: "dead", nPerM: rate, chains });
+    } else {
+      const rate = newtons / w.lengthM;
+      w.liveNPerM += rate;
+      w.uniformChainLoads.push({ loadCase: "live", nPerM: rate, chains });
+    }
   }
 }
 
@@ -1024,15 +1720,26 @@ const partOf = (v: Vector, share: number): Vector => (share === 1 ? v : { dead: 
 interface BeamSupportResolution {
   readonly support: MemberSupport | null;
   readonly reason: string | null;
+  readonly viaChains?: ReadonlyMap<string, readonly SupportChain[]>;
 }
 
-/** Spatial index of beam centerlines: what an end rests on or crosses. */
-class BeamBuckets<T extends Pick<FrameBeam, "start" | "end"> & { readonly id: string }> {
+/**
+ * Spatial index of beams in plan, grouped by transverse/longitudinal reach so wide or rolled
+ * beams are covered across their full section width while keeping longitudinal step expansion bounded.
+ */
+const MAX_BEAM_BUCKET_STEPS = 1024;
+type SizedBeamRef = Pick<FrameBeam, "start" | "end"> & {
+  readonly id: string;
+  readonly widthMm?: number | null;
+  readonly depthMm?: number | null;
+  readonly verticalDepthMm?: number | null;
+};
+class BeamBucketGroup<T extends SizedBeamRef> {
   private readonly cells = new Map<string, T[]>();
   constructor(beams: readonly T[], private readonly cellMm: number) {
     for (const beam of beams) {
       const length = dist(beam.start, beam.end);
-      const steps = Math.max(1, Math.ceil(length / (cellMm / 2)));
+      const steps = Math.min(MAX_BEAM_BUCKET_STEPS, Math.max(1, Math.ceil(length / (cellMm / 2))));
       const seen = new Set<string>();
       for (let i = 0; i <= steps; i++) {
         const t = i / steps;
@@ -1050,11 +1757,31 @@ class BeamBuckets<T extends Pick<FrameBeam, "start" | "end"> & { readonly id: st
   private key(x: number, y: number): string {
     return `${Math.floor(x / this.cellMm)},${Math.floor(y / this.cellMm)}`;
   }
-  near(p: Vec2): T[] {
+  nearInto(p: Vec2, out: Map<string, T>): void {
     const cx = Math.floor(p.x / this.cellMm);
     const cy = Math.floor(p.y / this.cellMm);
-    const out = new Map<string, T>();
     for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (const beam of this.cells.get(`${cx + dx},${cy + dy}`) ?? []) out.set(beam.id, beam);
+  }
+}
+
+class BeamBuckets<T extends SizedBeamRef> {
+  private readonly groups: readonly BeamBucketGroup<T>[];
+  constructor(beams: readonly T[], baseCellMm: number, elements?: Readonly<Record<string, BimElement>>) {
+    const byCell = new Map<number, T[]>();
+    for (const beam of beams) {
+      const halfAcross = beamCrossSectionReachMm(elements as ModelState["elements"] | undefined, beam) + BEARING_SLACK_MM;
+      const minForLength = dist(beam.start, beam.end) / (MAX_BEAM_BUCKET_STEPS / 2);
+      const needed = Math.max(baseCellMm, halfAcross, Number.isFinite(minForLength) ? minForLength : baseCellMm);
+      const cell = needed <= baseCellMm ? baseCellMm : baseCellMm * 2 ** Math.ceil(Math.log2(needed / baseCellMm));
+      const list = byCell.get(cell);
+      if (list) list.push(beam);
+      else byCell.set(cell, [beam]);
+    }
+    this.groups = Array.from(byCell, ([cell, list]) => new BeamBucketGroup(list, cell));
+  }
+  near(p: Vec2): T[] {
+    const out = new Map<string, T>();
+    for (const g of this.groups) g.nearInto(p, out);
     return [...out.values()];
   }
 }
@@ -1093,13 +1820,13 @@ function columnPath<C extends FrameSupportColumn>(
 ) {
   const at = end === "start" ? beam.start : beam.end;
   const z = end === "start" ? beam.startZMm : beam.endZMm;
-  const contactColumns = columnSupportCandidates(model, columns, beam, at, z);
+  const contactColumns = columnSupportCandidates(model, columns, beam, at, z).filter((c) => !hasMemberInGap(model, beam, end, c, beamsNear));
   // A named girder is what carries the end, so the column under that girder is no rival to it.
   const [first] = contactColumns;
   const under = explicitId || (first && contactColumns.length === 1 && takesAlways(model, beam, z, at, first, beamsNear))
     ? null : columnsThrough(model, beam, end, beamsNear, columns, new Set(contactColumns.map((c) => c.id)));
   const directColumns = contactColumns.length > 0 || !under ? contactColumns : under.columns;
-  return { under, directColumns };
+  return { under, directColumns, contactColumns };
 }
 
 /** A stud may touch the plate while several studs compete for its load. A stud right under
@@ -1144,7 +1871,7 @@ function beamSupportAt<C extends FrameSupportColumn>(
   const at = end === "start" ? beam.start : beam.end;
   const z = end === "start" ? beam.startZMm : beam.endZMm;
   const explicitId = end === "start" ? beam.startSupportId : beam.endSupportId;
-  const { under, directColumns } = columnPath(model, beam, end, columns, beamsNear, explicitId);
+  const { under, directColumns, contactColumns } = columnPath(model, beam, end, columns, beamsNear, explicitId);
   const invalid = end === "start" ? beam.invalidStartSupport : beam.invalidEndSupport;
   if (invalid) {
     return { support: null, reason: `${beam.label}'s ${end} support reference isn't a member id` };
@@ -1165,7 +1892,7 @@ function beamSupportAt<C extends FrameSupportColumn>(
     if (shared && shared !== "differs") {
       const [one, other] = shared;
       const support: MemberSupport | null = one && !other ? { kind: "column", id: one.id } : { kind: "plate", id: under.plate.id, columns: shared };
-      return { support, reason: openIn(shared.map((c) => c.id)) };
+      return { support, reason: openIn(shared.map((c) => c.id)), ...(under.plate.chains ? { viaChains: under.plate.chains } : {}) };
     }
   }
   if (directColumns.length > 1) return { support: null, reason: `${beam.label}'s ${end} is within bearing range of multiple columns (${directColumns.map((c) => c.label).join(", ")})` };
@@ -1189,7 +1916,10 @@ function beamSupportAt<C extends FrameSupportColumn>(
     return { support: girderSupportOf(target.id, stationMm, projectedMm), reason: null };
   }
   const column = directColumns[0];
-  if (directColumns.length === 1 && column) return { support: { kind: "column", id: column.id }, reason: openIn([column.id]) };
+  if (directColumns.length === 1 && column) {
+    const viaChains = contactColumns.length === 0 ? under?.chains : undefined;
+    return { support: { kind: "column", id: column.id }, reason: openIn([column.id]), ...(viaChains ? { viaChains } : {}) };
+  }
   if (shared) return { support: null, reason: `${beam.label}'s ${end} rests on a plate between different studs in different phases or separation groups, so its load isn't shared between them` };
   const ledgeMatches = beamsNear(at).flatMap((target) => {
     if (target.id === beam.id || target.ledges.length === 0 || !sameStructureAs(model, beam.id, target.id)) return [];
@@ -1203,7 +1933,7 @@ function beamSupportAt<C extends FrameSupportColumn>(
   if (ledgeMatch) {
     return { support: girderSupportOf(ledgeMatch.target.id, ledgeMatch.seat.stationMm, ledgeMatch.seat.projectedMm), reason: null };
   }
-  const faceColumns = columnFaceSupportCandidates(model, columns, beam, end);
+  const faceColumns = columnFaceSupportCandidates(model, columns, beam, end).filter((c) => !hasMemberInGap(model, beam, end, c, beamsNear));
   if (faceColumns.length > 1) {
     return { support: null, reason: `${beam.label}'s ${end} is within bearing range of multiple columns (${faceColumns.map((c) => c.label).join(", ")})` };
   }
@@ -1220,47 +1950,65 @@ function beamSupportAt<C extends FrameSupportColumn>(
   return { support: null, reason: null };
 }
 
-function dependencyOrder(beams: readonly FrameBeam[], supports: ReadonlyMap<string, { readonly start: MemberSupport | null; readonly end: MemberSupport | null }>): { readonly order: readonly FrameBeam[]; readonly blocked: ReadonlySet<string> } {
-  const byId = new Map(beams.map((b) => [b.id, b]));
-  const pending = new Map(beams.map((b) => [b.id, 0]));
-  const children = new Map<string, Set<string>>();
+function memberDependencyOrder(
+  beams: readonly FrameBeam[],
+  columns: readonly FrameColumn[],
+  supports: ReadonlyMap<string, { readonly start: MemberSupport | null; readonly end: MemberSupport | null }>,
+  bearsOn: ReadonlyMap<string, Bearing>,
+): { readonly order: readonly string[]; readonly blocked: ReadonlySet<string> } {
+  const allIds = [...beams.map((b) => b.id), ...columns.map((c) => c.id)];
+  const nodeSet = new Set(allIds);
+  const parentsOf = new Map<string, Set<string>>();
+  const childrenOf = new Map<string, Set<string>>();
+  const link = (child: string, parent: string) => {
+    if (!nodeSet.has(parent)) return;
+    let ps = parentsOf.get(child);
+    if (!ps) parentsOf.set(child, (ps = new Set()));
+    ps.add(parent);
+    let cs = childrenOf.get(parent);
+    if (!cs) childrenOf.set(parent, (cs = new Set()));
+    cs.add(child);
+  };
   for (const beam of beams) {
-    const seen = new Set<string>();
-    for (const support of [supports.get(beam.id)?.start, supports.get(beam.id)?.end]) {
-      if (support?.kind !== "girder" || seen.has(support.id)) continue;
-      seen.add(support.id);
-      pending.set(support.id, (pending.get(support.id) ?? 0) + 1);
-      const list = children.get(support.id) ?? new Set<string>();
-      list.add(beam.id);
-      children.set(support.id, list);
+    const s = supports.get(beam.id);
+    for (const r of [...receivers(s?.start ?? null), ...receivers(s?.end ?? null)]) link(beam.id, r.id);
+  }
+  for (const col of columns) {
+    const on = bearsOn.get(col.id);
+    if (on && (on.kind === "column" || on.kind === "beam")) link(col.id, on.id);
+  }
+  // Reverse Kahn from support sinks: every node whose support path reaches no cycle reduces to 0.
+  // Nodes remaining > 0 are in a cycle or send load into one, while supports downstream of a cycle stay unblocked.
+  const outRem = new Map(allIds.map((id) => [id, parentsOf.get(id)?.size ?? 0]));
+  const sinks = allIds.filter((id) => outRem.get(id) === 0);
+  for (const v of sinks) {
+    for (const child of childrenOf.get(v) ?? []) {
+      const next = (outRem.get(child) ?? 0) - 1;
+      outRem.set(child, next);
+      if (next === 0) sinks.push(child);
     }
   }
-  const ready = beams.filter((b) => pending.get(b.id) === 0);
-  const order: FrameBeam[] = [];
-  // The array iterator also visits girders released by earlier reactions.
-  for (const beam of ready) {
-    order.push(beam);
-    const released = new Set<string>();
-    for (const support of [supports.get(beam.id)?.start, supports.get(beam.id)?.end]) {
-      if (support?.kind !== "girder" || released.has(support.id)) continue;
-      released.add(support.id);
-      const next = (pending.get(support.id) ?? 0) - 1;
-      pending.set(support.id, next);
-      if (next === 0) {
-        const parent = byId.get(support.id);
-        if (parent) ready.push(parent);
-      }
+  const blocked = new Set(allIds.filter((id) => (outRem.get(id) ?? 0) > 0));
+  // Forward Kahn over the unblocked DAG, from topmost carried members down to supports.
+  const inRem = new Map<string, number>();
+  for (const id of allIds) {
+    if (blocked.has(id)) continue;
+    let count = 0;
+    for (const child of childrenOf.get(id) ?? []) if (!blocked.has(child)) count += 1;
+    inRem.set(id, count);
+  }
+  const ready = allIds.filter((id) => !blocked.has(id) && inRem.get(id) === 0);
+  const order: string[] = [];
+  for (const u of ready) {
+    order.push(u);
+    for (const parent of parentsOf.get(u) ?? []) {
+      if (blocked.has(parent)) continue;
+      const next = (inRem.get(parent) ?? 0) - 1;
+      inRem.set(parent, next);
+      if (next === 0) ready.push(parent);
     }
   }
-  const orderedIds = new Set(order.map((beam) => beam.id));
-  const blocked = new Set(beams.filter((beam) => !orderedIds.has(beam.id)).map((beam) => beam.id));
-  // Any beam that sends a reaction into a cyclic girder is also blocked from the footings.
-  // Set iterators visit newly added members once, so even long chains into
-  // a cycle take one visit per blocked member and connection.
-  for (const parentId of blocked) {
-    for (const childId of children.get(parentId) ?? []) blocked.add(childId);
-  }
-  return { order: order.filter((b) => !blocked.has(b.id)), blocked };
+  return { order, blocked };
 }
 
 interface Built {
@@ -1335,30 +2083,86 @@ function build(model: ModelState): Built {
   warnOnConflictingSections(frame, problems);
   for (const id of frame.unplaced) problems.push(`${id} has no placement with a level, so the Structural pack can't place it in the load path`);
   const columnBuckets = columnBucketsOf(frame);
-  const beamBuckets = new BeamBuckets(frame.beams, 2000);
+  const beamBuckets = new BeamBuckets(frame.beams, 2000, model.elements);
   const beamById = new Map(frame.beams.map((beam) => [beam.id, beam]));
   const beamsNear = (p: Vec2) => beamBuckets.near(p);
   const beamOf = (id: string) => beamById.get(id);
   // Explicit beam-to-girder support references use the same project connector
   // tolerance as other model connection checks.
   const toleranceMm = connectorToleranceMm;
-  const supports = new Map<string, { readonly start: MemberSupport | null; readonly end: MemberSupport | null }>();
+  const supports = new Map<string, { readonly start: MemberSupport | null; readonly end: MemberSupport | null; readonly startVia?: ReadonlyMap<string, readonly SupportChain[]>; readonly endVia?: ReadonlyMap<string, readonly SupportChain[]> }>();
   for (const beam of frame.beams) {
     const start = beamSupportAt(model, beam, "start", columnBuckets, beamsNear, beamOf, toleranceMm);
     const end = beamSupportAt(model, beam, "end", columnBuckets, beamsNear, beamOf, toleranceMm);
     if (start.reason) problems.push(start.reason);
     if (end.reason) problems.push(end.reason);
-    supports.set(beam.id, { start: start.support, end: end.support });
+    supports.set(beam.id, {
+      start: start.support,
+      end: end.support,
+      ...(start.viaChains ? { startVia: start.viaChains } : {}),
+      ...(end.viaChains ? { endVia: end.viaChains } : {}),
+    });
   }
-  const dependencies = dependencyOrder(frame.beams, supports);
+  const columnById = new Map(frame.columns.map((col) => [col.id, col]));
+  const { bearings: rawBearsOn, ambiguous: ambiguousColumnBeams, ambiguousColumns, unmeasured: unmeasuredColumnBeams, overhanging: overhangingColumnBeams } = resolveColumnBearings(frame, set, model, beamBuckets);
+  for (const [colId, matches] of ambiguousColumns) {
+    const col = columnById.get(colId);
+    problems.push(`${col?.label ?? colId} stands on multiple columns (${matches.map((c) => c.label).join(", ")}), so its load isn't transferred`);
+  }
+  for (const [colId, matches] of ambiguousColumnBeams) {
+    const col = columnById.get(colId);
+    problems.push(`${col?.label ?? colId} stands on multiple beams (${matches.map((b) => b.label).join(", ")}), so its load isn't transferred`);
+  }
+  for (const [colId, beam] of overhangingColumnBeams) {
+    const col = columnById.get(colId);
+    problems.push(`${col?.label ?? colId} bears on ${beam.label} beyond its supported centreline span, so simple-span load transfer is withheld`);
+  }
+  for (const [colId, matches] of unmeasuredColumnBeams) {
+    const col = columnById.get(colId);
+    const carried = rawBearsOn.get(colId);
+    const names = matches.map((b) => b.label).join(", ");
+    problems.push(
+      carried?.kind === "beam"
+        ? `${col?.label ?? colId} also touches ${names}, which states no section or cross-section dimensions and was ignored in favour of ${beamById.get(carried.id)?.label ?? carried.id}`
+        : `${col?.label ?? colId} stands on ${names}, which states no section or cross-section dimensions, so its load isn't transferred`,
+    );
+  }
+  const dependencies = memberDependencyOrder(frame.beams, frame.columns, supports, rawBearsOn);
   for (const id of dependencies.blocked) {
     const beam = beamById.get(id);
-    problems.push(`${beam?.label ?? id} is not analyzed or transferred because its beam-support dependencies contain a circular load path`);
+    if (beam) {
+      problems.push(`${beam.label} is not analyzed or transferred because its beam-support dependencies contain a circular load path`);
+      continue;
+    }
+    const col = columnById.get(id);
+    problems.push(`${col?.label ?? id} is not transferred because its support dependencies contain a circular load path`);
   }
-  const work = readBeams(model, frame, problems, units);
+  const bearsOn = new Map<string, Bearing>();
+  for (const [id, on] of rawBearsOn) bearsOn.set(id, dependencies.blocked.has(id) ? null : on);
+  const { work, conflictedBeams } = readBeams(model, frame, problems, units);
+  const conflictedMembers = new Set<string>(conflictedBeams);
+  const footingIncomingChains = new Map<string, ChainSet[]>();
+  const addFootingIncomingChain = (footingId: string, chains: ChainSet): void => {
+    let list = footingIncomingChains.get(footingId);
+    if (!list) {
+      list = [];
+      footingIncomingChains.set(footingId, list);
+    }
+    list.push(chains);
+  };
 
   const own = new Map<string, NetworkQuantities>();
   const shares = new Map<string, BeamShare>();
+  const colAcross = new Map<string, Map<string, { readonly passed: Vector; readonly whole: Vector }>>();
+  const setAcross = (child: string, parent: string, share: { readonly passed: Vector; readonly whole: Vector }) => {
+    let byParent = colAcross.get(child);
+    if (!byParent) {
+      byParent = new Map();
+      colAcross.set(child, byParent);
+    }
+    byParent.set(parent, share);
+  };
+  const getAcross = (child: string, parent: string) => colAcross.get(child)?.get(parent);
   const children = new Map<string, string[]>();
   const addChild = (parent: string, child: string) => {
     const list = children.get(parent);
@@ -1367,18 +2171,195 @@ function build(model: ModelState): Built {
   };
   const roots: string[] = [];
   const beams: BeamLoadResult[] = [];
-  const bearsOn = columnBearings(frame);
-  const pedestalOn = pedestalFootings(frame.footings);
+  const analyzedBeams = new Map<string, { readonly startSupport: MemberSupport | null; readonly endSupport: MemberSupport | null; readonly start: Vector; readonly end: Vector }>();
+  const pedestalOn = pedestalFootings(frame.footings, model);
+  const footingIdx = footingBuckets(frame.footings);
   const counted = new Set<string>();
-  // Follow each support down once: a column, what it bears on, and the footing under a pedestal.
-  const countFrom = (id: string) => {
-    for (let at: string | undefined = id; at !== undefined && !counted.has(at); at = bearsOn.get(at)?.id ?? pedestalOn.get(at)) counted.add(at);
+  interface ChainLoad {
+    readonly chains: ChainSet;
+    load: Vector;
+    counted: boolean;
+    liveIncomplete: boolean;
+  }
+  const colChains = new Map<string, Map<string, ChainLoad>>();
+  const addColChain = (colId: string, chains: ChainSet, load: Vector, isCounted: boolean, isLiveIncomplete: boolean) => {
+    let entries = colChains.get(colId);
+    if (!entries) {
+      entries = new Map<string, ChainLoad>();
+      colChains.set(colId, entries);
+    }
+    const existing = entries.get(chains.key);
+    if (existing) {
+      existing.load = addVectors(existing.load, load);
+      existing.counted ||= isCounted;
+      existing.liveIncomplete ||= isLiveIncomplete;
+    } else {
+      entries.set(chains.key, { chains, load, counted: isCounted, liveIncomplete: isLiveIncomplete });
+    }
   };
   const unsupportedEnds: { beamId: string; end: "start" | "end"; load: Vector }[] = [];
+  const pedestalWhole = new Map<string, Vector>();
+  const pedestalPadPassed = new Map<string, Map<string, Vector>>();
+  const pedestalPads = new Map<string, Set<string>>();
+  const hasForce = (v: Vector): boolean => v.dead !== 0 || v.live !== 0 || v.equipment !== 0;
+  const targetLabelOf = (id: string): string => beamById.get(id)?.label ?? columnById.get(id)?.label ?? footingIdx.byId.get(id)?.label ?? id;
+  const notedFiltered = new Set<string>();
+  const noteFilteredTransfer = (key: string, message: string): void => {
+    if (notedFiltered.has(key)) return;
+    notedFiltered.add(key);
+    problems.push(message);
+  };
 
-  for (const beam of dependencies.order) {
+  for (const memberId of dependencies.order) {
+    const col = columnById.get(memberId);
+    if (col) {
+      const heightM = Math.max(0, col.topZMm - col.baseZMm) / 1000;
+      const ownDead = (col.section?.weight ?? 0) * heightM;
+      const ownChain = extendChain(model, col.id);
+      if (ownChain) addColChain(col.id, chainSetSingle(ownChain), { ...ZERO, dead: ownDead }, col.section !== null, false);
+      const entries = [...(colChains.get(col.id)?.values() ?? [])];
+      const nonZeroColSets = entries.filter((e) => hasForce(e.load)).map((e) => e.chains);
+      if (ownChain && nonZeroColSets.length > 1 && !chainSetsShareState(model, ownChain, nonZeroColSets)) {
+        conflictedMembers.add(col.id);
+        counted.delete(col.id);
+        bearsOn.set(col.id, null);
+        problems.push(`${col.label} receives loads from mutually exclusive phases or separation groups, so its combined load isn't totalled or transferred`);
+        continue;
+      }
+      const wholeVec = entries.reduce((sum, e) => addVectors(sum, e.load), ZERO);
+      const anyCounted = col.section !== null || entries.some((e) => e.counted);
+      if (anyCounted) counted.add(col.id);
+      const on = bearsOn.get(col.id) ?? null;
+      if (on?.kind === "pedestal") {
+        const ped = footingIdx.byId.get(on.id);
+        const resolvedPadId = (ped && pedestalPadForColumn(footingIdx, ped, col.id, model)?.id) ?? pedestalOn.get(on.id);
+        if (resolvedPadId) {
+          let setForPed = pedestalPads.get(on.id);
+          if (!setForPed) pedestalPads.set(on.id, (setForPed = new Set<string>()));
+          setForPed.add(resolvedPadId);
+        }
+      }
+      if (on?.kind === "column") {
+        let passedVec = ZERO;
+        for (const entry of entries) {
+          const next = extendChainSet(model, on.id, entry.chains);
+          if (!next) {
+            if (hasForce(entry.load)) noteFilteredTransfer(`col:${col.id}->${on.id}`, `${col.label} carries load from another phase or separation group that does not transfer to ${targetLabelOf(on.id)}`);
+            continue;
+          }
+          passedVec = addVectors(passedVec, entry.load);
+          addColChain(on.id, next, entry.load, entry.counted, entry.liveIncomplete);
+        }
+        setAcross(col.id, on.id, { passed: passedVec, whole: wholeVec });
+      } else if (on?.kind === "beam") {
+        const target = work.get(on.id);
+        let passedVec = ZERO;
+        const grouped = new Map<string, { chains: ChainSet; load: Vector; counted: boolean; liveIncomplete: boolean }>();
+        for (const entry of entries) {
+          const next = extendChainSet(model, on.id, entry.chains);
+          if (!next) {
+            if (hasForce(entry.load)) noteFilteredTransfer(`col:${col.id}->${on.id}`, `${col.label} carries load from another phase or separation group that does not transfer to ${targetLabelOf(on.id)}`);
+            continue;
+          }
+          passedVec = addVectors(passedVec, entry.load);
+          const g = grouped.get(next.key);
+          if (g) {
+            g.load = addVectors(g.load, entry.load);
+            g.counted ||= entry.counted;
+            g.liveIncomplete ||= entry.liveIncomplete;
+          } else {
+            grouped.set(next.key, { chains: next, load: entry.load, counted: entry.counted, liveIncomplete: entry.liveIncomplete });
+          }
+        }
+        setAcross(col.id, on.id, { passed: passedVec, whole: wholeVec });
+        if (target) {
+          for (const g of grouped.values()) {
+            if (g.counted) target.loadCounted = true;
+            if (g.liveIncomplete) target.liveIncomplete = true;
+            if (g.counted || g.liveIncomplete) {
+              target.chainNotes.push({ chains: g.chains, counted: g.counted, liveIncomplete: g.liveIncomplete });
+            }
+            for (const loadCase of LOAD_CASES) {
+              const newtons = g.load[loadCase];
+              if (newtons === 0) continue;
+              target.points.push({
+                from: `${col.label} reaction`,
+                newtons,
+                atM: to(on.station, "m"),
+                loadCase,
+                sourceMemberId: col.id,
+                chains: g.chains,
+                counted: g.counted,
+                liveIncomplete: g.liveIncomplete,
+              });
+            }
+          }
+        }
+      } else if (on && anyCounted) {
+        let passedVec = ZERO;
+        let passedCounted = false;
+        const ped = on.kind === "pedestal" ? footingIdx.byId.get(on.id) : undefined;
+        const padId = on.kind === "pedestal" ? ((ped && pedestalPadForColumn(footingIdx, ped, col.id, model)?.id) ?? pedestalOn.get(on.id)) : undefined;
+        let padPassedVec = ZERO;
+        let padPassedCounted = false;
+        for (const entry of entries) {
+          const next = extendChainSet(model, on.id, entry.chains);
+          if (!next) {
+            if (hasForce(entry.load)) noteFilteredTransfer(`col:${col.id}->${on.id}`, `${col.label} carries load from another phase or separation group that does not transfer to ${targetLabelOf(on.id)}`);
+            continue;
+          }
+          passedVec = addVectors(passedVec, entry.load);
+          passedCounted ||= entry.counted;
+          if (hasForce(entry.load)) addFootingIncomingChain(on.id, next);
+          if (padId) {
+            const toPad = extendChainSet(model, padId, next);
+            if (toPad) {
+              padPassedVec = addVectors(padPassedVec, entry.load);
+              padPassedCounted ||= entry.counted;
+              if (hasForce(entry.load)) addFootingIncomingChain(padId, toPad);
+            } else if (hasForce(entry.load)) {
+              noteFilteredTransfer(`col:${col.id}->${padId}`, `${col.label} carries load from another phase or separation group that does not transfer to ${targetLabelOf(padId)}`);
+            }
+          }
+        }
+        setAcross(col.id, on.id, { passed: passedVec, whole: wholeVec });
+        if (passedCounted) {
+          counted.add(on.id);
+          if (padId) {
+            pedestalWhole.set(on.id, addVectors(pedestalWhole.get(on.id) ?? ZERO, passedVec));
+            let byPad = pedestalPadPassed.get(on.id);
+            if (!byPad) pedestalPadPassed.set(on.id, (byPad = new Map<string, Vector>()));
+            byPad.set(padId, addVectors(byPad.get(padId) ?? ZERO, padPassedVec));
+            if (padPassedCounted) counted.add(padId);
+          }
+        }
+      }
+      continue;
+    }
+    const beam = beamById.get(memberId);
+    if (!beam || conflictedMembers.has(beam.id)) continue;
     const w = work.get(beam.id);
     if (!w) continue;
+    const preBeamChain = extendChain(model, w.beam.id);
+    const preBeamChains = preBeamChain ? chainSetSingle(preBeamChain) : null;
+    if (preBeamChain && preBeamChains) {
+      const activeSets: ChainSet[] = [];
+      if ((w.beam.section?.weight ?? 0) > 0) activeSets.push(preBeamChains);
+      for (const u of w.uniformChainLoads) {
+        if (u.nPerM !== 0) activeSets.push(u.chains);
+      }
+      for (const q of w.parts) {
+        if (q.nPerM * (q.toM - q.fromM) !== 0) activeSets.push(q.chains ?? preBeamChains);
+      }
+      for (const p of w.points) {
+        if (p.newtons !== 0) activeSets.push(p.chains ?? preBeamChains);
+      }
+      if (activeSets.length > 1 && !chainSetsShareState(model, preBeamChain, activeSets)) {
+        conflictedMembers.add(w.beam.id);
+        problems.push(`${w.beam.label} receives loads from mutually exclusive phases or separation groups, so its combined load path isn't analyzed`);
+        continue;
+      }
+    }
     const span = fromCanonical("length", w.lengthM);
     const point = (c: LoadCase): PointLoad[] => w.points.filter((p) => p.loadCase === c).map((p) => ({ load: fromCanonical("force", p.newtons), at: fromCanonical("length", p.atM), label: p.from }));
     const uniform = (c: LoadCase) => fromCanonical("line_load", c === "dead" ? w.deadNPerM : c === "live" ? w.liveNPerM : 0);
@@ -1470,11 +2451,7 @@ function build(model: ModelState): Built {
     // Incoming reactions are separate network children. Store only loads
     // applied directly to this beam or they would be counted twice.
     own.set(w.beam.id, toQuantities(direct));
-    shares.set(w.beam.id, { startSupport, endSupport, start, end });
-    for (const id of new Set([...receivers(startSupport), ...receivers(endSupport)].map((r) => r.id))) addChild(id, w.beam.id);
-    if (!startSupport) unsupportedEnds.push({ beamId: w.beam.id, end: "start", load: start });
-    if (!endSupport) unsupportedEnds.push({ beamId: w.beam.id, end: "end", load: end });
-    if (!startSupport && !endSupport) roots.push(w.beam.id);
+    analyzedBeams.set(w.beam.id, { startSupport, endSupport, start, end });
     beams.push({
       id: w.beam.id,
       label: w.beam.label,
@@ -1502,49 +2479,219 @@ function build(model: ModelState): Built {
         ? { maxLiveDeflection: live.maxDeflection, maxLiveDeflectionAt: live.maxDeflectionAt }
         : {}),
     });
-    // A receiving girder is processed after its supported beams. Keep every end
-    // reaction as a separate point action with its case and source provenance.
+    // A receiving girder or column is processed after its supported beams. Keep every end
+    // reaction as a separate point action with its case and source provenance, preserving support-chain lifetimes/groups.
+    const baseBeamChain = extendChain(model, w.beam.id);
+    const baseBeamChains = baseBeamChain ? chainSetSingle(baseBeamChain) : null;
+    const hasRestrictedPointChains = baseBeamChains !== null && (
+      w.uniformChainLoads.some((u) => u.chains.key !== baseBeamChains.key)
+      || w.parts.some((q) => q.chains !== undefined && q.chains.key !== baseBeamChains.key)
+      || w.points.some((p) => p.chains !== undefined && p.chains.key !== baseBeamChains.key)
+      || w.chainNotes.some((n) => n.chains.key !== baseBeamChains.key)
+    );
+    const endChainReactions = (endName: "start" | "end", fullReaction: Vector): readonly { readonly chains: ChainSet; readonly load: Vector; readonly counted: boolean; readonly liveIncomplete: boolean }[] => {
+      if (!baseBeamChains) return [];
+      if (!hasRestrictedPointChains) return [{ chains: baseBeamChains, load: fullReaction, counted: w.loadCounted, liveIncomplete: w.liveIncomplete }];
+      const byChain = new Map<string, { chains: ChainSet; load: Vector; counted: boolean; liveIncomplete: boolean }>();
+      const put = (ch: ChainSet, c: LoadCase, n: number, isCounted: boolean, isLiveInc: boolean) => {
+        const cur = byChain.get(ch.key);
+        if (cur) {
+          if (n !== 0) cur.load = addVectors(cur.load, vectorOf(c, n));
+          cur.counted ||= isCounted;
+          cur.liveIncomplete ||= isLiveInc;
+        } else if (n !== 0 || isCounted || isLiveInc) {
+          byChain.set(ch.key, { chains: ch, load: n === 0 ? ZERO : vectorOf(c, n), counted: isCounted, liveIncomplete: isLiveInc });
+        }
+      };
+      const L = w.lengthM;
+      const ownDeadNPerM = w.beam.section?.weight ?? 0;
+      if (w.beam.section !== null) put(baseBeamChains, "dead", (ownDeadNPerM * L) / 2, true, false);
+      for (const u of w.uniformChainLoads) {
+        if (u.nPerM !== 0) put(u.chains, u.loadCase, (u.nPerM * L) / 2, true, false);
+      }
+      for (const q of w.parts) {
+        const tot = q.nPerM * (q.toM - q.fromM);
+        const centre = (q.fromM + q.toM) / 2;
+        put(q.chains ?? baseBeamChains, q.loadCase, endName === "start" ? (tot * (L - centre)) / L : (tot * centre) / L, true, false);
+      }
+      for (const p of w.points) {
+        const ch = p.chains ?? baseBeamChains;
+        put(ch, p.loadCase, endName === "start" ? (p.newtons * (L - p.atM)) / L : (p.newtons * p.atM) / L, p.counted ?? true, p.liveIncomplete ?? false);
+      }
+      for (const note of w.chainNotes) {
+        put(note.chains, "dead", 0, note.counted, note.liveIncomplete);
+      }
+      if (byChain.size === 0) return [{ chains: baseBeamChains, load: ZERO, counted: w.beam.section !== null, liveIncomplete: false }];
+      return [...byChain.values()];
+    };
+    const beamTransferShares = new Map<string, Vector>();
     for (const [endName, support, reaction] of [["start", startSupport, start], ["end", endSupport, end]] as const) {
-      if (support && support.kind !== "girder" && w.loadCounted) for (const { id } of receivers(support)) countFrom(id);
+      const chainParts = endChainReactions(endName, reaction);
+      if (support && support.kind !== "girder") {
+        const viaMap = endName === "start" ? endSupports.startVia : endSupports.endVia;
+        for (const { id: colId, share } of receivers(support)) {
+          let passed = ZERO;
+          const viaList = viaMap?.get(colId);
+          for (const cp of chainParts) {
+            const part = partOf(cp.load, share);
+            const next = viaList ? mergeChainSetWithVia(model, cp.chains, viaList) : extendChainSet(model, colId, cp.chains);
+            if (!next) {
+              if (hasForce(part)) noteFilteredTransfer(`beam:${w.beam.id}:${endName}->${colId}`, `${w.beam.label}'s ${endName} carries load from another phase or separation group that does not transfer to ${targetLabelOf(colId)}`);
+              continue;
+            }
+            passed = addVectors(passed, part);
+            addColChain(colId, next, part, cp.counted, cp.liveIncomplete);
+          }
+          beamTransferShares.set(colId, addVectors(beamTransferShares.get(colId) ?? ZERO, passed));
+        }
+      }
       if (support?.kind !== "girder") continue;
       const target = work.get(support.id);
       if (!target) continue;
-      if (w.loadCounted) target.loadCounted = true;
-      // A girder's live load is only as complete as the beams that frame into it.
-      if (w.liveIncomplete) target.liveIncomplete = true;
-      for (const loadCase of LOAD_CASES) {
-        const newtons = reaction[loadCase];
-        if (newtons === 0) continue;
-        target.points.push({
-          from: `${w.beam.label} ${endName} reaction`,
-          newtons,
-          atM: to(support.station, "m"),
-          loadCase,
-          sourceMemberId: w.beam.id,
-          sourceEnd: endName,
-        });
+      let passed = ZERO;
+      for (const cp of chainParts) {
+        const next = extendChainSet(model, support.id, cp.chains);
+        if (!next) {
+          if (hasForce(cp.load)) noteFilteredTransfer(`beam:${w.beam.id}:${endName}->${support.id}`, `${w.beam.label}'s ${endName} carries load from another phase or separation group that does not transfer to ${targetLabelOf(support.id)}`);
+          continue;
+        }
+        passed = addVectors(passed, cp.load);
+        if (cp.counted) target.loadCounted = true;
+        if (cp.liveIncomplete) target.liveIncomplete = true;
+        if (cp.counted || cp.liveIncomplete) {
+          target.chainNotes.push({ chains: next, counted: cp.counted, liveIncomplete: cp.liveIncomplete });
+        }
+        for (const loadCase of LOAD_CASES) {
+          const newtons = cp.load[loadCase];
+          if (newtons === 0) continue;
+          target.points.push({
+            from: `${w.beam.label} ${endName} reaction`,
+            newtons,
+            atM: to(support.station, "m"),
+            loadCase,
+            sourceMemberId: w.beam.id,
+            sourceEnd: endName,
+            chains: next,
+            counted: cp.counted,
+            liveIncomplete: cp.liveIncomplete,
+          });
+        }
       }
+      beamTransferShares.set(support.id, addVectors(beamTransferShares.get(support.id) ?? ZERO, passed));
+    }
+    if (hasRestrictedPointChains) {
+      const whole = addVectors(start, end);
+      for (const [parentId, passed] of beamTransferShares) {
+        setAcross(w.beam.id, parentId, { passed, whole });
+      }
+    }
+  }
+
+  for (const f of frame.footings) {
+    const incoming = footingIncomingChains.get(f.id);
+    if (!incoming || incoming.length <= 1) continue;
+    const fChain = extendChain(model, f.id);
+    if (fChain && !chainSetsShareState(model, fChain, incoming)) {
+      conflictedMembers.add(f.id);
+      counted.delete(f.id);
+      if (f.pedestal) {
+        for (const pId of pedestalPads.get(f.id) ?? []) {
+          conflictedMembers.add(pId);
+          counted.delete(pId);
+        }
+      }
+      problems.push(`${f.label} receives loads from mutually exclusive phases or separation groups, so its combined reaction isn't totalled`);
+    }
+  }
+
+  // Finalize beam network edges and published support records after knowing which girders were actually analyzed,
+  // promoting any beam whose only girder support was skipped so counted loads are never orphaned.
+  const isLiveParent = (id: string): boolean => !conflictedMembers.has(id) && ((!beamById.has(id) && !dependencies.blocked.has(id)) || analyzedBeams.has(id));
+  for (const [i, b] of beams.entries()) {
+    const rec = analyzedBeams.get(b.id);
+    if (!rec) continue;
+    const liveStart = rec.startSupport && receivers(rec.startSupport).every((r) => isLiveParent(r.id)) ? rec.startSupport : null;
+    const liveEnd = rec.endSupport && receivers(rec.endSupport).every((r) => isLiveParent(r.id)) ? rec.endSupport : null;
+    if (liveStart !== b.startSupport || liveEnd !== b.endSupport) {
+      beams[i] = {
+        ...b,
+        startSupport: liveStart,
+        endSupport: liveEnd,
+        startColumnId: liveStart?.kind === "column" ? liveStart.id : null,
+        endColumnId: liveEnd?.kind === "column" ? liveEnd.id : null,
+      };
+    }
+    if (!liveStart) unsupportedEnds.push({ beamId: b.id, end: "start", load: rec.start });
+    if (!liveEnd) unsupportedEnds.push({ beamId: b.id, end: "end", load: rec.end });
+    shares.set(b.id, { startSupport: liveStart, endSupport: liveEnd, start: rec.start, end: rec.end });
+    const parents = new Set([...receivers(liveStart), ...receivers(liveEnd)].map((r) => r.id));
+    if (parents.size > 0) {
+      for (const pid of parents) addChild(pid, b.id);
+    } else {
+      roots.push(b.id);
     }
   }
 
   for (const c of frame.columns) {
     const heightM = Math.max(0, c.topZMm - c.baseZMm) / 1000;
     if (!c.section) problems.push(`${c.label}'s section "${c.sectionName}" isn't in the catalogue, so its own weight isn't counted`);
-    else countFrom(c.id);
+    else if (dependencies.blocked.has(c.id)) counted.add(c.id);
+    if (conflictedMembers.has(c.id)) {
+      own.set(c.id, toQuantities(ZERO));
+      bearsOn.set(c.id, null);
+      roots.push(c.id);
+      continue;
+    }
     own.set(c.id, toQuantities({ ...ZERO, dead: (c.section?.weight ?? 0) * heightM }));
-    const on = bearsOn.get(c.id) ?? null;
+    let on = bearsOn.get(c.id) ?? null;
+    if (
+      on && (
+        conflictedMembers.has(on.id)
+        || (on.kind === "beam" && !analyzedBeams.has(on.id))
+        || (on.kind === "pedestal" && [...(pedestalPads.get(on.id) ?? [])].some((pId) => conflictedMembers.has(pId)))
+      )
+    ) {
+      bearsOn.set(c.id, null);
+      on = null;
+    }
     if (on) addChild(on.id, c.id);
     else roots.push(c.id);
   }
-  // Each loaded pedestal passes its column reactions to its own foundation.
-  for (const [pedestalId, footingId] of pedestalOn) if (children.has(pedestalId)) addChild(footingId, pedestalId);
-  roots.unshift(...frame.footings.filter((f) => children.has(f.id) && !pedestalOn.has(f.id)).map((f) => f.id));
+  // Each loaded pedestal passes its phase-compatible column reactions to its resolved foundation pad(s).
+  const linkedPedestals = new Set<string>();
+  for (const [pedestalId, fallbackPadId] of pedestalOn) {
+    if (!pedestalPads.has(pedestalId)) pedestalPads.set(pedestalId, new Set([fallbackPadId]));
+  }
+  for (const [pedestalId, padIds] of pedestalPads) {
+    if (!children.has(pedestalId) || conflictedMembers.has(pedestalId)) continue;
+    const whole = pedestalWhole.get(pedestalId);
+    const byPad = pedestalPadPassed.get(pedestalId);
+    for (const footingId of padIds) {
+      if (conflictedMembers.has(footingId)) continue;
+      if (whole) setAcross(pedestalId, footingId, { passed: byPad?.get(footingId) ?? ZERO, whole });
+      addChild(footingId, pedestalId);
+      linkedPedestals.add(pedestalId);
+    }
+  }
+  roots.unshift(...frame.footings.filter((f) => children.has(f.id) && !linkedPedestals.has(f.id)).map((f) => f.id));
 
   const network: NetworkAdapter<string, NetworkQuantities> = {
     roots: () => roots,
     children: (n) => children.get(n) ?? [],
     ownQuantities: (n) => own.get(n),
     across: (child, parent, total) => {
+      const ca = getAcross(child, parent);
+      if (ca) {
+        if (ca.passed.dead === ca.whole.dead && ca.passed.live === ca.whole.live && ca.passed.equipment === ca.whole.equipment) {
+          return total;
+        }
+        const out: Record<string, number> = {};
+        for (const [key, v] of Object.entries(total)) {
+          const c = CASE_OF_KEY.get(key);
+          out[key] = c === undefined ? v : ca.whole[c] === 0 ? 0 : (v * ca.passed[c]) / ca.whole[c];
+        }
+        return out;
+      }
       const sh = shares.get(child);
       if (!sh) return total;
       const from = [[sh.startSupport, sh.start], [sh.endSupport, sh.end]] as const;
@@ -1597,14 +2744,18 @@ export function structuralLoadPath(model: ModelState): LoadPathResult {
   const loadCounted = (n: string) => walked.ok && built.counted.has(n);
   const frame = frameOf(model);
   const onFooting = new Map<string, string[]>();
-  const pedestalOn = pedestalFootings(frame.footings);
+  const pedestalOn = pedestalFootings(frame.footings, model);
+  const footingIdx = footingBuckets(frame.footings);
   for (const c of frame.columns) {
     const on = built.bearsOn.get(c.id);
-    if (!on || on.kind === "column") continue;
+    if (!on || on.kind === "column" || on.kind === "beam") continue;
     onFooting.set(on.id, [...(onFooting.get(on.id) ?? []), c.id]);
-    // A column on a pedestal also reaches the footing under it.
-    const under = pedestalOn.get(on.id);
-    if (under) onFooting.set(under, [...(onFooting.get(under) ?? []), c.id]);
+    // A column on a pedestal also reaches the compatible footing pad under it.
+    if (on.kind === "pedestal") {
+      const ped = footingIdx.byId.get(on.id);
+      const under = (ped && pedestalPadForColumn(footingIdx, ped, c.id, model)?.id) ?? pedestalOn.get(on.id);
+      if (under) onFooting.set(under, [...(onFooting.get(under) ?? []), c.id]);
+    }
   }
   const reaction = (f: FrameFooting): FootingLoadResult => ({ id: f.id, label: f.label, columnIds: onFooting.get(f.id) ?? [], load: total(f.id), loadCounted: loadCounted(f.id) });
   return {

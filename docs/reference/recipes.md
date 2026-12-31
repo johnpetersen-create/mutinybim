@@ -551,7 +551,7 @@ Task: cash flow
 Project monthly development outlays, optional construction loan draws and capitalized interest, lease-up NOI, exit sale proceeds, peak equity needed, equity multiple and unlevered or levered equity IRR from construction stage planned dates and private script assumptions.
 
 1. Give each floor its use tag (building.floor occupancy, stored as struct.occupancy) and assign elements to construction stages with plannedStart and plannedFinish dates (schedule.addStage).
-2. Call cost.cashFlow(ctx, { currency, uses, capRate, vacancy, opex, softCostShare, land, timing: { landMonth, leaseUpMonths, holdMonthsAfterBuild, sellingCostShare, stageDates? }, loan?: { maxLtc, annualInterestRate, originationFeeShare? } }) with reads: { all: true }.
+2. Call cost.cashFlow(ctx, { currency, uses, capRate, vacancy, opex, softCostShare, land, timing: { landMonth, leaseUpMonths, holdMonthsAfterBuild, existingIncomeShare?, sellingCostShare, stageDates? }, loan?: { maxLtc, annualInterestRate, originationFeeShare? } }) with reads: { all: true }.
 3. Inspect report.status and report.unscheduledStages (stages with cost lacking planned dates are named rather than guessed), then read report.months (including row.loan when financed), report.summary (unlevered totals and annualIrr) and report.loan (loanCommitment, totalDrawn, totalInterest, totalFees, maxLoanBalance, peakEquityNeeded, leveredProfit, leveredEquityMultiple, leveredIrr and leveredIrrReason). Nothing about money is written to the model.
 
 Uses: `cost.cashFlow`, `schedule.addStage`, `building.floor`

@@ -27,6 +27,8 @@ export function showcaseTimedVehiclePairSheet(): Command[] {
         { runs: [{ text: "CHECK THE TWO SAVED STARTS", bold: true }] },
         { runs: [{ text: "Each declared box is 2,000 × 1,000 × 1,000 mm. Saved marks give axle starts and headings. Drive 10,000 mm straight at 1 m/s, then park." }] },
         { runs: [{ text: "Run check-timed-vehicle-pair with B starting at 5 s and 0 s. It reports the lower gap and closest time, first-contact bracket, or not proven. Move a marked box and rerun." }] },
+        { runs: [{ text: "MIXED UNITS AT THE CROSSING", bold: true }] },
+        { runs: [{ text: "The last two runs use the same paths and start together. A trial box on A ends 3 in above the level. B starts at 76.2 mm (touch) or 76.201 mm (0.001 mm gap). These heights replace the saved boxes for the test." }] },
         { runs: [{ text: "Declared shapes and schedules, not model-obstacle checks. No arcs, start ranges, or equipment safety approval." }] },
       ] },
   ];

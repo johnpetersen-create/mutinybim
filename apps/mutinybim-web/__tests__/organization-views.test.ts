@@ -6,11 +6,11 @@ import type { Directory, Organization } from "../src/organizations";
 
 const restricted: Organization["policy"] = { admin: ["publish"], manager: [], member: ["invite"] };
 
-function render(actor: string, policy: Organization["policy"], confirmed = true) {
+function render(actor: string, policy: Organization["policy"], confirmed = true, coOwner = false) {
   const common = { team: "studio", since: "2026-01-01", policy };
   const members: Directory["members"] = [
     { ...common, id: "a", name: "Alex", role: "owner", rights: [] },
-    { ...common, id: "b", name: "Bea", role: "manager", rights: ["admin"] },
+    { ...common, id: "b", name: "Bea", role: coOwner ? "owner" : "manager", rights: ["admin"] },
     { ...common, id: "c", name: "Chris", role: "manager", rights: [] },
     { ...common, id: "d", name: "Dee", role: "member", rights: ["share"] },
   ];
@@ -98,4 +98,17 @@ test("an older database still has the original forms without role settings or pu
   expect(data("assignRole")).toBeUndefined();
   expect(data("permissions", "c")!.getAll("permission")).toEqual(["invite", "remove"]);
   expect(document.querySelector('input[value="publish"]')).toBeNull();
+});
+
+test("both confirmed owners can edit policy and neither can change the other owner's role", () => {
+  for (const actor of ["a", "b"]) {
+    const { document, data } = render(actor, restricted, true, true);
+    expect(document.body.textContent).toContain("You’re an owner");
+    expect(data("roles")!.get("previous")).toBe(JSON.stringify(restricted));
+    expect(data("assignRole", "c")).toBeDefined();
+    for (const owner of ["a", "b"]) {
+      expect(data("assignRole", owner)).toBeUndefined();
+      expect(data("remove", owner)).toBeUndefined();
+    }
+  }
 });

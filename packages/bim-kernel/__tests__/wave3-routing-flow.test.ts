@@ -16,20 +16,29 @@ import {
   DEFAULT_SETTINGS,
   PIPE_RUN_CHECK_POINT,
   asElementId,
+  connectorLoadOf,
   connectorRoleOf,
+  declaredConnectorDemand,
   executeCommand,
   insertPartOnRun,
+  integrityPortsOf,
   isConnectIntoRefusal,
   isFullyDerived,
   isGravity,
   isPumpedDischargeConnector,
   isPumpedEndpoint,
   isPumpedSegment,
+  isSource,
+  partConnector,
   partNode,
+  partOpenConnectors,
   planCommit,
   planConnectInto,
+  portInfo,
   runNeighbours,
+  runNodeConnected,
   slopeInPerFt,
+  terminalFlowOf,
   validateModel,
   withUpgradePolicy,
   type BimElement,
@@ -40,6 +49,10 @@ import {
   type PipeRunCheckDef,
   type RunSegment,
 } from "../src";
+import { partTypeSnapshots } from "./fixtures/part-type-snapshots";
+import { partDisciplines } from "../src/connections/trades";
+import { TrackedReader } from "../src/model";
+import { carryCappedEnd } from "../src/routing/trim-capped-end";
 import { PUMPED_SEGMENT_KEY } from "../src/connections/regimes";
 import { PackSet, contribute, definePack, withPackSet } from "../src/packs";
 
@@ -220,9 +233,9 @@ function damperType(opts: {
   };
 }
 
-function buildDuctWithDamper(damperDef: PartTypeDefinition): ModelState {
+function buildDuctWithDamper(damperDef: PartTypeDefinition, unit = ahuType()): ModelState {
   let m = baseModel("wave3-871");
-  m = commit(m, { type: "place_part", partId: "ahu-1", typeId: "pt-ahu", partType: ahuType(), levelId: "lvl-1", position: { x: 0, y: 0 }, mark: "AHU-1" });
+  m = commit(m, { type: "place_part", partId: "ahu-1", typeId: "pt-ahu", partType: unit, levelId: "lvl-1", position: { x: 0, y: 0 }, mark: "AHU-1" });
   m = commit(m, { type: "place_part", partId: "diff-1", typeId: "pt-diff", partType: diffuserType(450), levelId: "lvl-1", position: { x: 12 * FT, y: 0 }, mark: "SD-1" });
   m = commit(m, {
     type: "route_run",
@@ -250,6 +263,160 @@ function buildDuctWithDamper(damperDef: PartTypeDefinition): ModelState {
   for (const cmd of plan) m = commit(m, cmd);
   return m;
 }
+
+it("reads only available types along the route from a scheduled source through a damper to a terminal", () => {
+  const unit = ahuType();
+  const m = buildDuctWithDamper(damperType({ flowIn: "in", flowOut: "out" }), {
+    ...unit, connectors: unit.connectors.map(c => ({ ...c, flow: 450 })),
+  });
+  const source = partTypeSnapshots(m, "ahu-1");
+  const terminal = partTypeSnapshots(m, "diff-1");
+  const damper = partTypeSnapshots(m, "dmp-part");
+  const read = (model: ModelState) => terminalFlowOf(model.elements, source.part, "supply");
+  expect(read(m)).toMatchObject({ scheduledFlow: 450, scheduledFrom: "connector", connectedFlow: 450, state: "matches" });
+  for (const snapshot of [source.deleted, source.missing]) {
+    expect(isSource(snapshot.elements, source.part)).toBe(false);
+    expect(connectorRoleOf(snapshot.elements, source.part, "supply")).toBe("load");
+    expect(read(snapshot)).toMatchObject({ scheduledFlow: null, scheduledFrom: "not_set", state: "unknown" });
+    expect(terminalFlowOf(snapshot.elements, source.part, "supply", 500)).toMatchObject({ scheduledFlow: 500, scheduledFrom: "given" });
+  }
+  for (const { elements } of [terminal.deleted, terminal.missing]) {
+    expect(declaredConnectorDemand(elements, terminal.part, "inlet")).toBeNull();
+    expect(connectorLoadOf(elements, terminal.part, "inlet")).toEqual({ role: "load", value: 0, known: false });
+    expect(runNodeConnected(elements, partNode(terminal.part.id, "inlet"))).toBe(false);
+    expect(portInfo(elements, { elementId: terminal.part.id, port: "inlet" })).toBeNull();
+    expect(integrityPortsOf(elements, terminal.part)).toEqual([]);
+    expect(read({ ...m, elements })).toMatchObject({ connectedFlow: 0, unknownTerminals: 1, state: "unknown" });
+  }
+  for (const snapshot of [damper.deleted, damper.missing]) {
+    expect(runNeighbours(snapshot.elements, partNode(damper.part.id, "in"))).toEqual(["sa-s1"]);
+    // The join remains, but the missing damper definition cannot carry flow through to the diffuser.
+    expect(read(snapshot)).toMatchObject({ state: "unknown", unknownTerminals: 1,
+      terminals: [{ partId: damper.part.id, connector: "in", flow: null }] });
+  }
+  expect(runNodeConnected(terminal.restored.elements, partNode(terminal.part.id, "inlet"))).toBe(true);
+  expect(integrityPortsOf(terminal.restored.elements, terminal.part)).toHaveLength(1);
+  for (const snapshot of [source.restored, terminal.restored, damper.restored]) expect(read(snapshot)).toEqual(read(m));
+});
+
+it("refuses routing, load-point, resize, capped-end, and inline-part edits when a part type is soft-deleted", () => {
+  const m = buildDuctWithDamper(damperType({ flowIn: "in", flowOut: "out" }));
+  const source = partTypeSnapshots(m, "ahu-1");
+  const terminal = partTypeSnapshots(m, "diff-1");
+  const damper = partTypeSnapshots(m, "dmp-part");
+
+  // insertPartOnRun refuses even when a replacement partType is passed alongside a deleted stored id.
+  expect(
+    insertPartOnRun(damper.deleted, {
+      runId: asElementId("sa-s1"),
+      atMm: 6 * FT,
+      partDefinitionId: damper.part.typeId,
+      partType: damperType({ flowIn: "in", flowOut: "out" }),
+      idPrefix: "ins-del",
+    }),
+  ).toEqual({ refused: expect.stringMatching(/was deleted.*Restore/i) });
+
+  // route_run from a part whose type is soft-deleted refuses with element_not_found + next step.
+  const routeRes = executeCommand(source.deleted, {
+    type: "route_run",
+    idPrefix: "r-del",
+    levelId: "lvl-1",
+    domain: "duct",
+    size: DUCT_20x12,
+    elevationMm: 9 * FT,
+    system: { id: "sys-sa", name: "SA", kind: "supply_air" },
+    from: { kind: "part", partId: "ahu-1", connectorId: "supply" },
+    points: [{ x: 6 * FT, y: 0 }],
+  });
+  expect(routeRes.ok).toBe(false);
+  if (!routeRes.ok) {
+    expect(routeRes.error.code).toBe("element_not_found");
+    expect(routeRes.error.message).toMatch(/was deleted.*Restore/i);
+  }
+
+  // route_flex to a part whose type is soft-deleted refuses with element_not_found + next step.
+  const openRun = terminal.deleted.elements["dmp-cut-s1"] as RunSegment;
+  const openLinks = { ...openRun.links };
+  delete openLinks.end;
+  const flexModel: ModelState = {
+    ...terminal.deleted,
+    elements: { ...terminal.deleted.elements, [openRun.id]: { ...openRun, links: openLinks } },
+  };
+  const flexRes = executeCommand(flexModel, {
+    type: "route_flex",
+    segmentId: "fx-del",
+    from: { elementId: "dmp-cut-s1", port: "end" },
+    to: { partId: "diff-1", connectorId: "inlet" },
+  });
+  expect(flexRes.ok).toBe(false);
+  if (!flexRes.ok) {
+    expect(flexRes.error.code).toBe("element_not_found");
+    expect(flexRes.error.message).toMatch(/was deleted.*Restore/i);
+  }
+
+  // attach_run_face on a part whose type is soft-deleted refuses before reading deleted connectors.
+  const faceRes = executeCommand(terminal.deleted, {
+    type: "attach_run_face",
+    fittingId: "rf-del",
+    segmentId: "sa-s1",
+    partId: "diff-1",
+    connectorId: "inlet",
+    s: 3 * FT,
+    face: "right",
+  });
+  expect(faceRes.ok).toBe(false);
+  if (!faceRes.ok) {
+    expect(faceRes.error.code).toBe("element_not_found");
+    expect(faceRes.error.message).toMatch(/was deleted.*Restore/i);
+  }
+
+  // resize_stretch connected to a part whose type is soft-deleted refuses cleanly.
+  const stretchRes = executeCommand(terminal.deleted, {
+    type: "resize_stretch",
+    idPrefix: "rs-del",
+    segmentIds: ["dmp-cut-s1"],
+    size: { shape: "rect", width: 24 * IN, height: 12 * IN },
+  });
+  expect(stretchRes.ok).toBe(false);
+  if (!stretchRes.ok) {
+    expect(stretchRes.error.code).toBe("element_not_found");
+    expect(stretchRes.error.message).toMatch(/was deleted.*Restore/i);
+  }
+
+  // carryCappedEnd refuses when the inline part's type is soft-deleted.
+  const segEl = damper.deleted.elements["sa-s1"] as RunSegment;
+  expect(() =>
+    carryCappedEnd(
+      new TrackedReader(damper.deleted),
+      { ...damper.deleted.elements },
+      new Set(),
+      segEl,
+      "end",
+      "missing-cap",
+      { x: 0, y: 0, z: 0 },
+    ),
+  ).toThrow(/was deleted.*Restore/i);
+
+  // load-point commands: anchor rejects soft-deleted connector and attach rejects soft-deleted type.
+  const anchorRes = executeCommand(terminal.deleted, {
+    type: "create_load",
+    loads: [{ id: "lp-del", anchor: { kind: "part", partId: "diff-1", connector: "inlet" } }],
+  });
+  expect(anchorRes.ok).toBe(false);
+  if (!anchorRes.ok) expect(anchorRes.error.code).toBe("invalid_value");
+
+  const withLp = commit(m, { type: "create_load", loads: [{ id: "lp-1" }] });
+  const lpDel = partTypeSnapshots(withLp, "diff-1").deleted;
+  const attachRes = executeCommand(lpDel, { type: "attach_part_to_load_point", loadPointId: "lp-1", partId: "diff-1" });
+  expect(attachRes.ok).toBe(false);
+  if (!attachRes.ok) {
+    expect(attachRes.error.code).toBe("element_not_found");
+    expect(attachRes.error.message).toMatch(/was deleted.*Restore/i);
+  }
+
+  // partDisciplines matches missing-type behavior for soft-deleted types.
+  expect(partDisciplines(terminal.deleted.elements, terminal.part)).toEqual(partDisciplines(terminal.missing.elements, terminal.part));
+});
 
 describe("#871 generalized inline accessory flow pass-through", () => {
   it("passes flow upstream through a directional duct_accessory damper (in/out)", () => {
@@ -617,6 +784,31 @@ function modelWithOverheadGravityMain(modelId = "wave3-839"): ModelState {
 }
 
 describe("#839 pumped / lifted discharge routing on gravity systems", () => {
+  it("cannot lift a discharge into a routed main from an unavailable pump type", () => {
+    withPackSet(TEST_GRAVITY_SET, () => {
+      const m = commit(modelWithOverheadGravityMain(), {
+        type: "place_part", partId: "pump", typeId: "pt-pump", partType: sumpPumpType({ withPumpParam: true }),
+        levelId: "lvl-1", position: { x: 10 * FT, y: 2 * FT }, mark: "SP",
+      });
+      const { part, missing, deleted, restored } = partTypeSnapshots(m, "pump");
+      const request = { from: [{ elementId: part.id, port: "discharge" }], into: "main-s1", idPrefix: "lift" };
+      const plan = (model: ModelState) => withUpgradePolicy(() => true, () => planConnectInto(model, request));
+      for (const snapshot of [m, restored]) {
+        expect(isPumpedDischargeConnector(snapshot.elements, part, "discharge")).toBe(true);
+        expect(partOpenConnectors(snapshot.elements, part)).toHaveLength(1);
+        expect(plan(snapshot).sources).toMatchObject([{ slope: null }]);
+      }
+      const removed = deleted.elements[part.typeId];
+      if (removed?.kind !== "part_type") throw new Error("Missing pump type record");
+      expect(partConnector(part, removed, "discharge")).toBeNull();
+      for (const snapshot of [deleted, missing]) {
+        expect(isPumpedDischargeConnector(snapshot.elements, part, "discharge")).toBe(false);
+        expect(partOpenConnectors(snapshot.elements, part)).toEqual([]);
+        expect(plan(snapshot)).toMatchObject({ sources: [{ refused: expect.stringMatching(/no part type/) }], commands: [] });
+      }
+    });
+  });
+
   it("explicit pumped: true rises to an overhead gravity main, stamps flow.pumped, and skips gravity checks while gravity rules stay active on the main", () => {
     withPackSet(TEST_GRAVITY_SET, () => {
       let m = modelWithOverheadGravityMain("wave3-839-explicit");

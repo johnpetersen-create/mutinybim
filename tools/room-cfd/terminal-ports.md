@@ -37,3 +37,5 @@ cd tools/room-cfd
 RUN_ENERGYPLUS=1 node --import tsx --test terminal-ports.test.mjs reviewed-exchange.test.mjs
 RUN_ENERGYPLUS=1 python3 -B -m unittest test_energyplus_exchange.py
 ```
+
+For a connector with discharge and velocity evidence, see [turbulent jet validation](jet-profile.md).

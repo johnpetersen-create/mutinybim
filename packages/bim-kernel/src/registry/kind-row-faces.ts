@@ -336,6 +336,12 @@ export interface KindCreateFace {
   readonly values?: Readonly<Record<string, KindCreateValueDef>>;
   make(input: KindCreateInput, elements: Elements, trackRead?: TrackKindRead): BimElement | { readonly refused: string };
   /**
+   * Optional: the value keys that say where a saved record is, over the place its own fields keep (a railing's typed
+   * path). A move then counts as a change to them too, so a value sent by someone who hadn't seen the move conflicts
+   * with it instead of putting the record back.
+   */
+  readonly placeValues?: readonly string[];
+  /**
    * Optional: how `set_element_placement` moves a saved record on its own level. It gets the record as stored and
    * the new plan placement, and returns the record moved and checked by the kind's own rules against what that record
    * keeps (an imported riser count, a path drawn through several points), or a refusal in words. The command keeps the
@@ -381,6 +387,8 @@ function createFaceProblems(kind: string, face: unknown): string[] {
   if (typeof (face as { make?: unknown }).make !== "function") out.push(`element kind ${kind}: create.make must be a function`);
   const relocate: unknown = (face as { relocate?: unknown }).relocate;
   if (relocate !== undefined && typeof relocate !== "function") out.push(`element kind ${kind}: create.relocate must be a function`);
+  const placeValues: unknown = (face as { placeValues?: unknown }).placeValues;
+  if (placeValues !== undefined && !(Array.isArray(placeValues) && placeValues.every((key) => typeof key === "string" && key !== ""))) out.push(`element kind ${kind}: create.placeValues must list value keys`);
   out.push(...createValuesProblems(kind, (face as { values?: unknown }).values));
   return out;
 }

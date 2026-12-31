@@ -81,3 +81,17 @@ it('flags a pinned phase when its work moves even though the whole job price sta
   rerender(view(early))
   expect(screen.getByTestId('pricing-integrity-banner')).toHaveTextContent('Pricing drift detected')
 })
+
+it('gives no cost change when work has moved to a code with no rate', async () => {
+  const model = renovation()
+  const view = (m: ModelState) => <PriceWith projectId="sample" model={m} />
+  const { rerender } = render(view(model))
+  fireEvent.keyDown(await screen.findByTestId('price-with-select'), { key: 'ArrowDown' })
+  fireEvent.click(await screen.findByRole('option', { name: 'Test book (your company)' }))
+  await screen.findByTestId('price-with-total')
+  fireEvent.click(screen.getByTestId('price-with-pin-baseline'))
+  const banner = () => screen.getByTestId('pricing-integrity-banner')
+  expect(banner()).toHaveTextContent('Live cost delta: +$0.00')
+  rerender(view(commit(model, { type: 'set_classification', elementIds: ['new'], system: 'firm:codes', code: 'W9' })))
+  expect(banner()).toHaveTextContent("Live cost delta: not given, because W9 isn't fully priced both then and now")
+})

@@ -1,4 +1,4 @@
-import { paramValue, type BimElement, type PartInstance, type MemberCandidate, type SourceInfo, type TradeAdapter, type ServiceRole } from "@permitzip/bim-kernel";
+import { livePartType, paramValue, type BimElement, type PartInstance, type MemberCandidate, type SourceInfo, type TradeAdapter, type ServiceRole } from "@permitzip/bim-kernel";
 import { bestBalancedGroup, membersVa } from "./balance";
 import { equipmentNameplate } from "./equipment";
 import { supplyStandardOf } from "../catalog/supply-standard";
@@ -23,8 +23,8 @@ export const electricalAdapter: TradeAdapter = {
   },
 
   displayName(elements, part) {
-    const type = elements[part.typeId];
-    const named = type?.kind === "part_type" ? paramValue(type.definition, part.values, "panel_name") : undefined;
+    const type = livePartType(elements, part);
+    const named = type ? paramValue(type.definition, part.values, "panel_name") : undefined;
     return typeof named === "string" && named.trim() !== "" ? named.trim() : part.mark || null;
   },
 

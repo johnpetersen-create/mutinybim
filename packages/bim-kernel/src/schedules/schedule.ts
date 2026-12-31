@@ -1,7 +1,8 @@
 import { drawingCaps } from "../annotation/drawing-caps";
 import { phaseMembership, type SchedulePhase } from "./phase";
 import { emForCapHeight, textWidth } from "../annotation/text-layout";
-import { elementsOfKind, recordsOfKinds } from "../store";
+import { livePartType } from "../parts";
+import { elementsOfKind, isLiveElement, recordsOfKinds } from "../store";
 import { elementKindTable, type ElementKindTable } from "../registry/element-kind-point";
 import type { BimElement, ModelState, Vec2 } from "../types";
 import type { Primitive } from "../drawing/sheet";
@@ -113,7 +114,7 @@ function scheduleIndex(model: Pick<ModelState, "elements">): ScheduleIndex {
   const elements = model.elements;
   const levels = new Map<string, string>();
   for (const el of elementsOfKind(elements, "level")) levels.set(el.id, el.name);
-  const partTypes = elementsOfKind(elements, "part_type");
+  const partTypes = elementsOfKind(elements, "part_type").filter(isLiveElement);
   // Which kinds a category lists is the set in force's, so the lists are kept per kind table.
   const listsByTable = new WeakMap<ElementKindTable, Map<ScheduleCategory, readonly BimElement[]>>();
   const built: ScheduleIndex = {
@@ -127,8 +128,7 @@ function scheduleIndex(model: Pick<ModelState, "elements">): ScheduleIndex {
       if (known) return known;
       const out = categoryKinds(elements, c, table);
       for (const part of elementsOfKind(elements, "part")) {
-        const type = elements[part.typeId];
-        if (type?.kind === "part_type" && type.definition.category === c) out.push(part);
+        if (livePartType(elements, part)?.definition.category === c) out.push(part);
       }
       lists.set(c, out);
       return out;

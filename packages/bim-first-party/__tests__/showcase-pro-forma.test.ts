@@ -29,6 +29,9 @@ describe("Showcase G-908: schematic development pro forma", () => {
     expect(note).toContain("Existing GSF, no hard cost (SF) | 0 | 0 | 2,250 | 2,250");
     expect(note).toContain("Hard cost | $7,088,000.00 | $1,659,000.00 | $0.00 | $8,747,000.00");
     expect(note).toContain("WARNING: 1 floor was there before the job");
+    // That $38,532 is $3,211 a month, over the 24 months the other two are built.
+    expect(note).toContain("built 2027-01 to 2028-12: the existing building brings in $77,064.00 of net operating income over those 24 months.");
+    expect(note).toMatch(/WARNING: No timing\.existingIncomeShare given.*\$3,211\.00 a month/);
     expect(note).toContain("WARNING: PF-1 Wrap and garage, Structured parking: the model counts 80 stalls, the input says 76.");
   });
 

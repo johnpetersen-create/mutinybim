@@ -116,9 +116,12 @@ function prepareQuantityPackage(model: ModelState, options: QuantityPackageSelec
     }
     contributors.forEach(({ elementId }) => counted.add(elementId));
     const value = contributors.reduce((sum, item) => sum + item.value, 0);
+    const assumed = new Map<string, number>();
+    for (const { assumed: basis } of contributors) if (basis !== undefined) assumed.set(basis, (assumed.get(basis) ?? 0) + 1);
+    const notes = [...assumed].sort(([a], [b]) => a < b ? -1 : 1).map(([basis, n]) => `; for ${n} of ${contributors.length}, ${basis}`);
     return [{
       label: line.group.label, group: line.group.key, size: line.sizeGroup ?? "", stageId: line.stageId ?? "", typeId: line.typeId ?? "",
-      measure: line.measure.key, kind: line.measure.kind, unit: line.measure.unit, basis: line.measure.from, value, contributors,
+      measure: line.measure.key, kind: line.measure.kind, unit: line.measure.unit, basis: `${line.measure.from}${notes.join("")}`, value, contributors,
     }];
   });
   if (counted.size === 0) throw new QuantityPackageError("The selected schedule rows are not backed by native takeoff measurements.");

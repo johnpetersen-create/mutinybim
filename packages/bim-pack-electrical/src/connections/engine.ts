@@ -1,4 +1,4 @@
-import { elementsOfKind, type BimElement, type ElementId, type ModelState, type PartInstance, combineNode, catalogElementId, linkAdapterId, serviceLinkName, type ConductorSet, type ServiceLink, rotatesPhases, rotationCounts, typicalMultiplier, loadIndexOf, partsHostedOnParts } from "@permitzip/bim-kernel";
+import { elementsOfKind, isLiveElement, type BimElement, type ElementId, type ModelState, type PartInstance, combineNode, catalogElementId, linkAdapterId, serviceLinkName, type ConductorSet, type ServiceLink, rotatesPhases, rotationCounts, typicalMultiplier, loadIndexOf, partsHostedOnParts } from "@permitzip/bim-kernel";
 import { supplyStandardRecordId } from "../catalog/supply-standard";
 import { branchRefusal, electricalAdapter } from "./adapter";
 import { electricalLinkDesign, linkConstruction } from "../catalog/feeder-types";
@@ -511,7 +511,7 @@ export class ElectricalLoadEngine {
     if (this.index?.elements === model.elements) return this.index.ids;
     const ids = new Set<ElementId>();
     const types = new Set<string>();
-    for (const el of elementsOfKind(model.elements, "part_type")) if (el.definition.category === "electrical_equipment") types.add(el.id);
+    for (const el of elementsOfKind(model.elements, "part_type")) if (isLiveElement(el) && el.definition.category === "electrical_equipment") types.add(el.id);
     for (const el of elementsOfKind(model.elements, "part")) if (types.has(el.typeId) && distributionOf(model.elements, el)) ids.add(el.id);
     this.index = { elements: model.elements, ids };
     return ids;

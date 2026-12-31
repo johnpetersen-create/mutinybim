@@ -71,8 +71,8 @@ Water, drainage, vent and fuel gas networks; fixture units; plumbing and gas siz
 | Agent tools | 3 |
 | Block tables | 1 |
 | Built-in part types | 137 |
-| Calculation sheets | 11 |
-| Calculations | 17 |
+| Calculation sheets | 12 |
+| Calculations | 18 |
 | Catalog record types | 2 |
 | Commands | 4 |
 | Connection fields | 2 |
@@ -124,8 +124,8 @@ Air and hydronic networks served by equipment; ventilation and pressurization.
 | Add-on library rows | 7 |
 | Block tables | 7 |
 | Built-in part types | 44 |
-| Calculation sheets | 7 |
-| Calculations | 26 |
+| Calculation sheets | 8 |
+| Calculations | 27 |
 | Catalog record types | 3 |
 | Chart coordinate spaces | 1 |
 | Chart data sources | 5 |
@@ -245,8 +245,8 @@ Steel and precast concrete beams, columns and pad footings, wide-flange and prec
 | Bodies by class | 26 |
 | Built-in graphic styles | 7 |
 | Built-in part types | 83 |
-| Calculation sheets | 46 |
-| Calculations | 64 |
+| Calculation sheets | 47 |
+| Calculations | 65 |
 | Catalog record types | 1 |
 | Commands | 6 |
 | Derived-zone rules | 1 |

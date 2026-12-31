@@ -1,4 +1,4 @@
-import { isConnectIntoRefusal, physicalConnect, physicalSourcesFor, planConnectInto, type BimElement, type ConnectFace, type ConnectInto, type ConnectIntoPlan, type ConnectIntoSource, type ModelState, type PartConnector, type SourceEndRef, type SourcesForFace } from "@permitzip/bim-kernel";
+import { isConnectIntoRefusal, livePartType, physicalConnect, physicalSourcesFor, planConnectInto, type BimElement, type ConnectFace, type ConnectInto, type ConnectIntoPlan, type ConnectIntoSource, type ModelState, type PartConnector, type SourceEndRef, type SourcesForFace } from "@permitzip/bim-kernel";
 import { AIR_CONNECT_WORDS as W } from "../ui";
 
 /**
@@ -21,8 +21,7 @@ const DUCT = "duct";
 
 function connectorsOf(elements: Elements, el: BimElement): readonly PartConnector[] {
   if (el.kind !== "part") return [];
-  const type = elements[el.typeId];
-  return type?.kind === "part_type" ? type.definition.connectors : [];
+  return livePartType(elements, el)?.definition.connectors ?? [];
 }
 
 /**

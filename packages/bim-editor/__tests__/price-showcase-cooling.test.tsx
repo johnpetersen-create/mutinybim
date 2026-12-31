@@ -6,7 +6,7 @@ import { render, screen } from '@testing-library/react'
 import { createShowcaseDemoModel } from '@permitzip/bim-first-party/seed'
 import { priceWithBook } from '../src/contracts/bim/cost-source/cost-source'
 import { readablePriceBookResponse } from '../src/contracts/bim/cost-source/schemas'
-import { PricedTwiceNotice } from '../src/editor/schedules/PriceWith'
+import { AssumedQuantitiesNotice, PricedTwiceNotice } from '../src/editor/schedules/PriceWith'
 import { createLocalDataHost } from '../src/host/local-data'
 
 const CODE = '23 64 26'
@@ -42,5 +42,18 @@ describe('Price with: elements priced two ways', () => {
     render(<PricedTwiceNotice items={[{ system: 'firm:a', code: 'A1', classId: 'mep.pipe', measures: ['qto.count', 'qto.length'], elementIds: ['p'], message: 'A1: 1 element (Pipes) is priced by count and by length, and the total adds them.' }]} />)
     expect(screen.getByTestId('price-with-priced-twice')).toHaveTextContent('Some elements are priced two ways under one code')
     expect(screen.getByTestId('price-with-priced-twice-item')).toHaveTextContent('priced by count and by length')
+  })
+})
+
+describe('Price with: assumed quantities', () => {
+  it('shows nothing when every quantity is stated', () => {
+    const { container } = render(<AssumedQuantitiesNotice items={undefined} />)
+    expect(container).toBeEmptyDOMElement()
+  })
+
+  it('names them in words', () => {
+    render(<AssumedQuantitiesNotice items={[{ system: 'firm:a', code: 'A1', classId: null, measure: 'qto.volume', basis: 'no thickness stated', elementIds: ['p'], message: "A1: the volume of 1 element isn't fully known: no thickness stated" }]} />)
+    expect(screen.getByTestId('price-with-assumed')).toHaveTextContent('Some prices use an assumed quantity')
+    expect(screen.getByTestId('price-with-assumed-item')).toHaveTextContent('the volume of 1 element')
   })
 })

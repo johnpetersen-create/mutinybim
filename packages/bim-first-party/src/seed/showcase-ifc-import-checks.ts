@@ -9,6 +9,7 @@ import { activeServiceRegistry, importObjectCheckRows, landImport, lengthText, l
  *
  * - W-CHK-1, a wall in one explicit storey: the class is Preserved. Its storey is Not carried: the file's "Level 1"
  *   lands on the Showcase's own Level 1, matched by name and height, which carries no storey GlobalId.
+ * - W-CHK-3, a hollow wall read only to its outside size, stays linked. Its reason comes from the same import receipt.
  * - W-CHK-2, an IFC2X3 IfcWallStandardCase the file puts in two storeys: its class is Changed (a wall here is
  *   registered to IfcWall, which an export writes) and its storey stays Unread.
  * - F-CHK-1, a 200 slab with its top on Level 1: bottom and thickness Preserved.
@@ -95,13 +96,16 @@ function product(globalId: string, entity: string, name: string, predefinedType:
   };
 }
 
-/** The six objects as the IFC reader hands them over with its object receipt on (`collectObjectEvidence`). */
+/** Six converted objects and one retained link as the IFC reader hands them over with its object receipt on (`collectObjectEvidence`). */
 export function ifcImportChecksSource(): ImportSource {
   const products = [
     // Contained in Level 1 by one relationship: the reader states that storey.
     product(G.wall, "IfcWall", "W-CHK-1", "STANDARD", upright(0, -THICK / 2, 6000, THICK / 2, 0, 2800), { verifiedStoreyId: IFC_IMPORT_CHECKS_STOREY, typeName: "Wall" }),
     // An IFC2X3 IfcWallStandardCase, contained in Level 1 and in Level 2: two containments, so the reader states no storey.
     product(G.wallTwice, "IfcWallStandardCase", "W-CHK-2", "STANDARD", upright(0, 1500 - THICK / 2, 6000, 1500 + THICK / 2, 0, 2800), { typeName: "Wall", generalEntities: ["IfcWall"] }),
+    // Same size as the first wall. The IFC reader recovered only the profile bounds.
+    product("0cHeCkWaLlBoUnD0dQX3x7", "IfcWall", "W-CHK-3", "STANDARD",
+      { ...upright(0, -1500 - THICK / 2, 6000, -1500 + THICK / 2, 0, 2800), outerBound: true }, { verifiedStoreyId: IFC_IMPORT_CHECKS_STOREY, typeName: "Wall" }),
     // 200 thick, its top on Level 1.
     product(G.floor, "IfcSlab", "F-CHK-1", "FLOOR", upright(0, 3000, 4000, 6000, -200, 0), { verifiedStoreyId: IFC_IMPORT_CHECKS_STOREY, measuredSlabBody: true }),
     // 200 thick, its top 300 below Level 1.
@@ -144,7 +148,7 @@ function shown(value: ImportFieldValue | null, missing: string): string {
 }
 
 /** The Showcase with the six objects landed, and the receipt's object checks for them. */
-export function showcaseIfcImportChecks(model: ModelState): { readonly model: ModelState; readonly rows: readonly IfcImportCheckRow[] } {
+export function showcaseIfcImportChecks(model: ModelState): { readonly model: ModelState; readonly rows: readonly IfcImportCheckRow[]; readonly linkedReason: string } {
   const plan = planIfcImport(ifcImportChecksSource(), { model, referenceId: "showcase-ifc-checks", sourceKey: SOURCE_KEY });
   for (const elementId of [...Object.values(IFC_IMPORT_CHECKS_IDS), IFC_IMPORT_CHECKS_SYSTEM_ID, IFC_IMPORT_CHECKS_RETURN_SYSTEM_ID]) {
     if (!plan.records.some((r) => r.id === elementId)) throw new Error(`G-934: ${elementId} didn't convert (${JSON.stringify(plan.report.classes)})`);
@@ -163,7 +167,9 @@ export function showcaseIfcImportChecks(model: ModelState): { readonly model: Mo
       result: RESULT[check.outcome],
     })));
   if (rows.length === 0) throw new Error("G-934: the receipt made no object checks");
-  return { model: landed.model, rows };
+  const linkedWall = plan.report.classes.find((line) => line.classId === "arch.wall")?.linked[0];
+  if (plan.report.stayLinked !== 1 || linkedWall?.count !== 1) throw new Error("G-934: W-CHK-3 should stay linked");
+  return { model: landed.model, rows, linkedReason: linkedWall.reason };
 }
 
 /** The `create_view` the import makes for the file's floor, asked of the six objects and the levels alone. */
@@ -186,7 +192,7 @@ function cameInAs(model: ModelState, systemId: string): string {
 }
 
 /** Sheet G-934: the receipt's object checks for the six objects, a plan of them, and what the checks prove. */
-export function showcaseIfcImportChecksSheet(model: ModelState, rows: readonly IfcImportCheckRow[]): Command[] {
+export function showcaseIfcImportChecksSheet(model: ModelState, rows: readonly IfcImportCheckRow[], linkedReason: string): Command[] {
   const landed = Object.values(IFC_IMPORT_CHECKS_IDS).filter((elementId) => model.elements[elementId]);
   const columns = [
     { key: "object", label: "OBJECT" },
@@ -222,7 +228,8 @@ export function showcaseIfcImportChecksSheet(model: ModelState, rows: readonly I
       type: "create_text_note", itemId: "note-g934-ifc-import-checks", ownerId: SHEET, at: { x: 19, y: 21 }, width: 290, textSize: 2.5,
       paragraphs: [
         { runs: [{ text: "DID EACH OBJECT KEEP ITS IFC CLASS, STOREY AND SYSTEM ON IMPORT?", bold: true }] },
-        { runs: [{ text: "For each sampled object, the import receipt compares the file's IFC entity with the landed class's registered entity, the storey of one explicit containment with the level used, the one directly assigned system with a run's system, and a plain flat slab's bottom and thickness." }] },
+        { runs: [{ text: "The table compares six imported objects with their source. It also checks the bottom and thickness of plain flat slabs." }] },
+        { runs: [{ text: `W-CHK-3 stays linked because ${linkedReason}. Making it solid would overstate the material.` }] },
         { runs: [{ text: "Preserved: kept. Changed: another value. Unread: the file doesn't say it unambiguously (two storeys, two systems, a sloped or cut slab), so nothing is guessed from height or name. Not carried: a level matched to the storey only by name and height carries no storey GlobalId." }] },
         { runs: [{ text: `Where a system's name says two services, the one whose label says the other's and more wins. ${cameInAs(model, IFC_IMPORT_CHECKS_RETURN_SYSTEM_ID)}` }] },
         { runs: [{ text: "The receipt samples up to 60 objects per outcome. It is not a whole-file fidelity check. Run ifc-import-checks to make the same comparison with ifc.importChecks(ctx, id, file)." }] },

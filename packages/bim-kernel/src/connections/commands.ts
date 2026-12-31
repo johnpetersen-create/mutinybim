@@ -8,7 +8,7 @@ import { finish, guard, refuse, type ExecuteResult, type IntentPredicate } from 
 import { peerReads } from "../elements/feature";
 import { LINKS_DESIGN_FEATURE } from "../services/types";
 import { DEFAULT_SETTINGS, asElementId, asRevision, type BimElement, type ElementId, type ModelState, type PartInstance } from "../types";
-import { resolveConnectors } from "../parts";
+import { livePartType, resolveConnectors } from "../parts";
 import type { MemberCandidate, SourcePortRules, TradeAdapter } from "./adapter";
 import { SINGLE_DESTINATION_GUIDANCE } from "./links";
 import { serviceHasMember, linkServing, occupiedPositions, serviceFingerprint, serviceLinkName, linkPortRules, sourceTradeOf, usesLogicalPorts, connectionPartName } from "./model";
@@ -157,8 +157,8 @@ function nameOf(elements: Readonly<Record<string, BimElement>>, part: PartInstan
 
 /** A part's connectors and what each carries, for a refusal: "a (kind), b (kind)" or "it has no connectors". */
 function connectorsText(elements: Readonly<Record<string, BimElement>>, part: PartInstance): string {
-  const type = elements[part.typeId];
-  const list = type?.kind === "part_type" ? resolveConnectors(type.definition, part.values).map((c) => `${c.id} (${c.systemKind})`) : [];
+  const type = livePartType(elements, part);
+  const list = type ? resolveConnectors(type.definition, part.values).map((c) => `${c.id} (${c.systemKind})`) : [];
   return list.length > 0 ? `its connectors are ${list.slice(0, 12).join(", ")}${list.length > 12 ? ", …" : ""}` : "it has no connectors";
 }
 

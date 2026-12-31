@@ -2,10 +2,11 @@ import type { ExtensionOrigin } from "./extension-origins";
 import type { ElementId, RunSegment } from "../types";
 import type { ImportRuleContext } from "./rule-point";
 import { importedRunPoint } from "./rules";
-import type { ImportPoint, ImportPort, ImportProduct } from "./types";
+import type { ImportPoint, ImportPort, ImportProduct, ImportRoundArcEnd } from "./types";
 import { type AsDrawn, drawnOnLevel } from "./level-runs";
 import { runSweep, straightSweep, type StraightSweep } from "./shape";
 import { capFace, offsetFaceHit } from "./fitting-kinds";
+import { nominalDn } from "../routing/pipe/nominal-size";
 
 /**
  * Fittings the file draws with length (round 9 I9). Here a fitting sits at the one point where the centre lines of
@@ -29,7 +30,11 @@ import { capFace, offsetFaceHit } from "./fitting-kinds";
  *
  * A run is drawn on only forward (never cut back), only within the fitting's box, and only at an end no other
  * fitting moves; otherwise the fitting is left as the file writes it, and its rule says why it stays linked. The
- * report says how many fittings were read so. O(connection points in the file).
+ * report says how many fittings were read so.
+ *
+ * A bend whose surface isn't read has no box. It is read all the same when its body is one round section swept along
+ * one arc, which has no third opening to miss, and that arc runs from one of its openings to the other (`sweptBend`).
+ * O(connection points in the file).
  */
 
 /** The file's fitting kinds this pass names (the run-fitting rule's words for them). */
@@ -42,6 +47,14 @@ const CAP = "OBSTRUCTION";
 const MEET_MM = 1;
 /** Two runs run straight on when their lines are within this of one line, degrees. */
 const STRAIGHT_DEG = 0.5;
+
+/**
+ * What working out a length or an angle from coordinates can add to it, mm and degrees: high up or far from the
+ * origin a distance of exactly 1 mm can come out as 1.0000000005. A limit is compared with this much to spare, so
+ * the same fitting is read the same wherever it stands.
+ */
+const ROUNDING = 1e-5;
+const within = (value: number, limit: number): boolean => value <= limit + ROUNDING;
 
 /** Whether the file leaves a fitting's kind unsaid (USERDEFINED says it is a kind of the file's own, so isn't). */
 function unsaid(type: string | null): boolean {
@@ -61,6 +74,84 @@ type Box = NonNullable<ImportProduct["geometry"]["bounds"]>;
 /** Whether a point is in a box grown by `reach` on every side. */
 function inBox(box: Box | null, p: ImportPoint, reach: number): boolean {
   return !!box && p.x >= box.min.x - reach && p.x <= box.max.x + reach && p.y >= box.min.y - reach && p.y <= box.max.y + reach && p.z >= box.min.z - reach && p.z <= box.max.z + reach;
+}
+
+/** The angle between two directions, degrees. */
+const angle = (a: ImportPoint, b: ImportPoint): number => (2 * Math.atan2(dist(unit(a), unit(b)), len(add(unit(a), unit(b)))) * 180) / Math.PI;
+/** Whether two directions are one, within `STRAIGHT_DEG`. */
+const alongside = (a: ImportPoint, b: ImportPoint): boolean => within(angle(a, b), STRAIGHT_DEG);
+const meets = (a: ImportPoint, b: ImportPoint): boolean => within(dist(a, b), MEET_MM);
+
+/**
+ * Whether a round section is the size of a straight piece: as wide as it is drawn, or as the nominal size the file
+ * states for it as a size, in inches or by its metric name (some tools draw a pipe at its outside diameter and its
+ * bends at its nominal one). A piece comes in only when its stated size fits how wide it is drawn.
+ */
+function sizedAs(diameter: number, { far, sweep }: Meeting): boolean {
+  if (sweep.section.shape !== "round") return false;
+  const stated = far.runSizing?.nominalMm;
+  return [sweep.section.diameter, ...(stated === undefined ? [] : [stated, nominalDn(stated)])].some((d) => within(Math.abs(d - diameter), MEET_MM));
+}
+
+/**
+ * A bend with no box, whose body is one arc that shows where it is instead. Each end of the arc lies on one of its
+ * openings and on that run's end, and faces along the run; the arc turns as far as the runs do (a right angle or
+ * less), and its section is as wide as theirs (the fitting rule then gives it their size, and refuses it when they
+ * differ). Its place, plane, way round and bend radius all follow from its ends and how they face, so an arc drawn
+ * anywhere else, or turning any other way, isn't read.
+ */
+function sweptBend(fitting: ImportProduct, reading: Reading): boolean {
+  const arc = fitting.geometry.roundArc;
+  const [a, b] = reading.moves;
+  if (fitting.geometry.bounds || !arc || reading.type !== BEND || !a || !b) return false;
+  const turnDeg = angle(a.meeting.out, mul(b.meeting.out, -1));
+  if (!within(turnDeg, 90 + STRAIGHT_DEG) || !within(Math.abs(arc.sweepDeg - turnDeg), 2 * STRAIGHT_DEG)) return false;
+  // A tighter bend would fold the section through itself.
+  if (!within(arc.radiusMm, arc.bendRadiusMm)) return false;
+  const [first, last] = arc.ends;
+  const fits = ({ meeting, to }: Reading["moves"][number], end: ImportRoundArcEnd): boolean => {
+    const { port, at, out } = meeting;
+    return !!port.position && !!port.direction && !!at && meets(port.position, at) && meets(end.at, port.position) && meets(end.at, at)
+      && alongside(port.direction, mul(out, -1)) && alongside(end.out, port.direction) && alongside(end.out, mul(out, -1))
+      && sizedAs(2 * arc.radiusMm, meeting) && dot(sub(to, at), out) >= -ROUNDING;
+  };
+  return (fits(a, first) && fits(b, last)) || (fits(a, last) && fits(b, first));
+}
+
+/**
+ * Whether nothing but this fitting is joined to the run ends it would move. Something else joined there (another
+ * fitting, read or not, a cap, a piece) comes in at the end as the file draws it, so moving that end could lose it.
+ * `joined`: the products joined to each connection point, whichever side the file writes the join on.
+ */
+function aloneAtItsEnds(fitting: ImportProduct, reading: Reading, joined: Joined): boolean {
+  return reading.moves.every(({ meeting: { at, far, farPort } }) =>
+    far.ports.every((port) => (joined.get(port.id) ?? []).every((other) => {
+      // Where the join is: a point with no place of its own is where what it joins says.
+      const where = port.position ?? other.port.position;
+      return other.product === fitting || (port.id !== farPort.id && !(at && where && meets(where, at)));
+    })));
+}
+
+interface Owner {
+  readonly product: ImportProduct;
+  readonly port: ImportPort;
+}
+type Joined = ReadonlyMap<string, readonly Owner[]>;
+
+/** What is joined to each connection point, by its id. */
+function joinedAt(products: readonly ImportProduct[], owners: ReadonlyMap<string, Owner>): Joined {
+  const out = new Map<string, Owner[]>();
+  const note = (id: string, owner: Owner) => {
+    const known = out.get(id);
+    if (known) known.push(owner);
+    else out.set(id, [owner]);
+  };
+  for (const product of products) for (const port of product.ports) for (const id of port.connectedTo) {
+    note(id, { product, port });
+    const other = owners.get(id);
+    if (other) note(port.id, other);
+  }
+  return out;
 }
 
 /** Half a straight piece's section, corner to corner: how far off its line a point on its face can be. */
@@ -89,9 +180,9 @@ function meetingOf(fitting: ImportProduct, port: ImportPort, farPort: ImportPort
   const said = farPort.position ?? port.position;
   const meeting = (end: Meeting["end"], at: ImportPoint | null): Meeting => ({ port, farPort, far, sweep, end, at, out: end === "start" ? mul(axis, -1) : axis });
   if (said) {
-    if (port.position && farPort.position && dist(port.position, farPort.position) > MEET_MM) return null;
-    if (dist(said, sweep.start) <= MEET_MM) return meeting("start", sweep.start);
-    if (dist(said, sweep.end) <= MEET_MM) return meeting("end", sweep.end);
+    if (port.position && farPort.position && !meets(port.position, farPort.position)) return null;
+    if (meets(said, sweep.start)) return meeting("start", sweep.start);
+    if (meets(said, sweep.end)) return meeting("end", sweep.end);
     // On the piece's side: between its ends, on its face.
     const v = sub(said, sweep.start);
     const ahead = dot(v, axis);
@@ -158,6 +249,8 @@ function faceHit(run: StraightSweep, from: ImportPoint, dir: ImportPoint): Impor
 interface Reading {
   readonly type: string;
   readonly tapDepthMm?: number;
+  /** For a bend read from its arc: the sizes the file writes on it, for the fitting rule to compare with its runs'. */
+  readonly arcSizesMm?: readonly number[];
   /** Each connection point given a place (the fitting's and the far ones), by id. */
   readonly points: ReadonlyMap<string, ImportPoint>;
   /** The run ends drawn on, each to its point. */
@@ -182,7 +275,7 @@ function readFitting(meetings: readonly Meeting[]): Reading | null {
       return { type: TRANSITION, points: at(mul(add(toA, toB), 0.5), [a, b]), moves: [{ meeting: a, to: toA }, { meeting: b, to: toB }] };
     }
     const n = nearest(a.at, a.out, b.at, b.out);
-    if (!n || n.gap > MEET_MM) return null;
+    if (!n || !within(n.gap, MEET_MM)) return null;
     // Each drawn on along its own line, to where it comes nearest the other (so it keeps its slope exactly).
     const toA = add(a.at, mul(a.out, n.s));
     const toB = add(b.at, mul(b.out, n.t));
@@ -231,7 +324,7 @@ export function settleRank(reading: Reading | undefined): number {
 export function meetAtFittings(products: readonly ImportProduct[], isFitting: (p: ImportProduct) => boolean, isRun: (p: ImportProduct) => boolean): ReadonlyMap<string, Reading> {
   const fittings = products.filter((p) => (unsaid(p.predefinedType) || (p.predefinedType === JUNCTION && !p.fittingMake && p.ports.length === 2)) && p.ports.length > 0 && isFitting(p));
   if (fittings.length === 0) return new Map();
-  const owners = new Map<string, { readonly product: ImportProduct; readonly port: ImportPort }>();
+  const owners = new Map<string, Owner>();
   for (const product of products) for (const port of product.ports) owners.set(port.id, { product, port });
   const sweeps = new Map<string, StraightSweep | null>();
   const sweepOf = (p: ImportProduct): StraightSweep | null => {
@@ -244,6 +337,9 @@ export function meetAtFittings(products: readonly ImportProduct[], isFitting: (p
   const readings = new Map<string, Reading>();
   /** Each run end that moves, by run and end, with the fittings that move it: an end two fittings move moves for neither. */
   const movedBy = new Map<string, string[]>();
+  let joined: Joined | undefined;
+  /** The fittings read from their arc. */
+  const swept = new Set<string>();
   for (const fitting of fittings) {
     const meetings: Meeting[] = [];
     for (const port of fitting.ports) {
@@ -255,7 +351,7 @@ export function meetAtFittings(products: readonly ImportProduct[], isFitting: (p
       meetings.push(meeting);
     }
     if (meetings.length !== fitting.ports.length) continue;
-    const reading = readFitting(meetings) ?? readCap(fitting, meetings);
+    let reading = readFitting(meetings) ?? readCap(fitting, meetings);
     if (!reading) continue;
     // A declared junction already has a rule. Only reseat a physical collar if its one
     // straight sweep exactly bridges the verified branch section and the trunk face.
@@ -270,7 +366,11 @@ export function meetAtFittings(products: readonly ImportProduct[], isFitting: (p
     // Positioned openings still need a local fitting. Check the proposed move to the face of a tap,
     // not just the distance to the host axis beyond that face.
     const box = fitting.geometry.bounds;
-    if (reading.moves.some(({ meeting, to }) => !meeting.at || !inBox(box, meeting.at, MEET_MM)
+    if (sweptBend(fitting, reading)) {
+      if (!aloneAtItsEnds(fitting, reading, (joined ??= joinedAt(products, owners)))) continue;
+      swept.add(fitting.sourceId);
+      reading = { ...reading, arcSizesMm: fitting.writtenSizesMm ?? [] };
+    } else if (reading.moves.some(({ meeting, to }) => !meeting.at || !inBox(box, meeting.at, MEET_MM)
       || !inBox(box, to, MEET_MM) || dot(sub(to, meeting.at), meeting.out) < -1e-6)) continue;
     readings.set(fitting.sourceId, reading);
     for (const { meeting } of reading.moves) {
@@ -278,7 +378,13 @@ export function meetAtFittings(products: readonly ImportProduct[], isFitting: (p
       movedBy.set(key, [...(movedBy.get(key) ?? []), fitting.sourceId]);
     }
   }
-  for (const by of movedBy.values()) if (by.length > 1) for (const id of by) readings.delete(id);
+  // An arc's reading gives way first, so that it takes nothing else with it.
+  const contested = [...movedBy.values()].filter((by) => by.length > 1);
+  for (const by of contested) for (const id of by) if (swept.has(id)) readings.delete(id);
+  for (const by of contested) {
+    const others = by.filter((id) => !swept.has(id));
+    if (others.length > 1) for (const id of others) readings.delete(id);
+  }
   return readings;
 }
 
@@ -303,6 +409,7 @@ export function stageFitting(product: ImportProduct, reading: Reading, ctx: Impo
   const staged: ImportRuleContext = {
     ...ctx,
     ...(reading.tapDepthMm !== undefined && { tapDepthMm: reading.tapDepthMm }),
+    ...(reading.arcSizesMm && { arcSizesMm: reading.arcSizesMm }),
     converted: (id) => runs.get(id) ?? ctx.converted(id),
     joinedTo: (port) => ctx.joinedTo(port).map((join) => ({ ...join, port: position(join.port) })),
   };

@@ -9,9 +9,11 @@
  * corner per line against what is already drawn, step a parallel run beside
  * another instead of on top of it, and keep the home-run tag clear of text.
  */
-import { lightingControlsDiagramGraph } from "../src/diagrams/controls-diagram";
-import { rotatePlanVector, builtinFormTemplate, diagramHintsSchema, evaluateFormSchedule, builtinPartType, drawPartSymbol, type PartLabelBox, visiblePlanParts, withUpgradePolicy, type ModelState, type PartInstance, type Primitive, type Vec2, type ViewElement } from "@permitzip/bim-kernel";
+import { lightingControlsDiagramGraph, layoutLightingControlsDiagram } from "../src/diagrams/controls-diagram";
+import { rotatePlanVector, builtinFormTemplate, diagramHintsSchema, evaluateFormSchedule, builtinPartType, drawPartSymbol, type PartLabelBox, visiblePlanParts, withUpgradePolicy, type ModelState, type PartInstance, type Primitive, type Vec2, type ViewElement, ONE_LINE_TEXT_MM, oneLineTextHeight } from "@permitzip/bim-kernel";
 import { circuitGraphicsSchema, circuitHomeRunsOnPaper, circuitJoinNear, circuitJoinsOnPaper, circuitSwitchLegLabelsOnPaper, layoutCircuitGraphics, deriveCircuitGraphics, drawCircuitGraphics, type CircuitGraphic, type CircuitGraphicsProps } from "../src/annotation/circuit-graphics";
+import { partTypeSnapshots } from "../../bim-kernel/__tests__/fixtures/part-type-snapshots";
+import { lightingZones } from "../src/controls/switch-groups";
 import { Building, TYPES } from "../../bim-kernel/__tests__/fixtures/electrical-building";
 import { EffectGraph, effectReads, EffectRun } from "@permitzip/bim-kernel";
 import { ELECTRICAL_EFFECTS } from "../src/connections/effects";
@@ -389,7 +391,7 @@ describe("the home-run tag keeps clear of the panel's own text", () => {
 });
 
 describe("power and switched lighting on the same plan", () => {
-  function row(withSwitches = false) {
+  function row(withSwitches = false, separateFeed = false) {
     const b = new Building();
     b.place("panel", "panel480", { panel_name: "H1" }, "H1", { x: -5000, y: 0 });
     for (const [id, typeId, x] of [
@@ -402,7 +404,8 @@ describe("power and switched lighting on the same plan", () => {
       if (!partType) throw new Error(typeId);
       b.ok({ type: "place_part", partId: id, typeId, ...(b.head.elements[typeId] ? {} : { partType }), levelId: "lvl-1", position: { x, y: 0 }, values: { switch_leg: "a" } });
     }
-    const members = ["f1", "f2", "f3"];
+    const members = separateFeed ? ["f1", "f3"] : ["f1", "f2", "f3"];
+    if (separateFeed) b.ok({ type: "create_service_link", linkId: "other", sourceId: "panel", positions: [3], members: [{ elementId: "f2" }] });
     if (withSwitches) {
       b.ok({ type: "set_parameters", id: "sw", scope: "type", values: { voltage: 277 } });
       b.ok({ type: "place_part", partId: "sw2", typeId: "builtin:switch-dimmer@1", levelId: "lvl-1", position: { x: 6000, y: 0 }, values: { switch_leg: "b" } });
@@ -471,6 +474,10 @@ describe("power and switched lighting on the same plan", () => {
     b.ok({ type: "create_service_link", linkId: "second", sourceId: "panel", positions: [3], members: ["s3", "lamp2"].map(elementId => ({ elementId })) });
     plan(b, {});
     const m = b.head;
+    const diagram = lightingControlsDiagramGraph(m.elements, diagramHintsSchema.parse({}));
+    expect(diagram.roots[0]?.children).toHaveLength(2);
+    const schedule = evaluateFormSchedule(m, { kind: "lighting_controls", template: builtinFormTemplate("lighting_controls") });
+    expect(schedule.grid.rows).toHaveLength(2);
     const shown = shownParts(m);
     const render = (showCircuits: boolean) => deriveCircuitGraphics(m, {
       ...view(m), props: { ...view(m).props, circuitGraphics: { showCircuits } },
@@ -495,10 +502,15 @@ describe("power and switched lighting on the same plan", () => {
       shown.set(id, { ...control, values: { ...control.values, control_type: "0-10v" } });
     }
     expect(render(false).filter(g => g.kind === "switch_leg")).toEqual([]);
+    const cropped = lightingControlsDiagramGraph({ ...m.elements, ...Object.fromEntries(shown) },
+      diagramHintsSchema.parse({ excludeEquipmentIds: ["lamp1", "s3"] }));
+    expect(cropped.roots[0]?.children).toHaveLength(2);
+    expect(cropped.reads).toEqual(expect.arrayContaining(["lamp1", "s3"]));
+    expect(cropped.reads).toEqual([...new Set(cropped.reads)].sort());
   });
 
-  function keypadPlan(familyName = "Scene keypad", role = "", protocol = "low_voltage") {
-    const base = row(true);
+  function keypadPlan(familyName = "Scene keypad", role = "", protocol = "low_voltage", separateFeed = false) {
+    const base = row(true, separateFeed);
     const elements = { ...base.elements };
     const t = elements["builtin:switch-dimmer@1"];
     if (t?.kind !== "part_type") throw new Error("missing control type");
@@ -516,6 +528,116 @@ describe("power and switched lighting on the same plan", () => {
     }
     return { ...base, elements };
   }
+
+  it.each(["sw", "f1"])("uses only live %s types to draw switch legs", id => {
+    const m = keypadPlan();
+    const { missing, deleted, restored } = partTypeSnapshots(m, id);
+    const legs = (model: ModelState) => deriveCircuitGraphics(model, view(model), shownParts(model), SCALE)
+      .filter(g => g.kind === "switch_leg").flatMap(g => g.joins.flat());
+    expect(legs(m)).toContain(id);
+    expect(legs(deleted)).toEqual(legs(missing));
+    expect(legs(deleted)).not.toContain(id);
+    expect(legs(restored)).toEqual(legs(m));
+  });
+
+  it("requires matching, low-voltage signal declarations to operate loads on more than one circuit", () => {
+    const model = keypadPlan("Scene keypad", "", "low_voltage", true);
+    const zones = (lastSignal: string, lastProtocol: string, dedicatedController = false) => {
+      const elements = { ...model.elements };
+      // f2 has another supply. Its matching letter cannot authorize a shared leg.
+      for (const id of ["sw", "f1", "f2"]) {
+        const part = elements[id];
+        if (part?.kind !== "part") throw Error(id);
+        elements[id] = { ...part,
+          values: { ...part.values, ...(dedicatedController && id === "f1" ? { "electrical.switch_leg": "other" } : {}),
+            "electrical.control_type": id === "f2" ? lastProtocol : "low_voltage",
+            "electrical.control_signal": id === "f2" ? lastSignal : "Studio occupancy" } };
+      }
+      return lightingZones(elements).filter(z => z.leg === "21a");
+    };
+    expect(zones("", "low_voltage")).toHaveLength(2);
+    expect(zones("Hall occupancy", "low_voltage")).toHaveLength(2);
+    expect(zones("Studio occupancy", "line_voltage")).toHaveLength(2);
+    expect(zones("Hall occupancy", "low_voltage", true)).toHaveLength(2);
+    expect(zones("", "low_voltage", true)).toHaveLength(2);
+    expect(zones("Studio occupancy", "low_voltage", true)).toHaveLength(1);
+    const together = zones("Studio occupancy", "low_voltage");
+    expect(together).toHaveLength(1);
+    expect(together[0]?.loads.map(load => load.id).sort()).toEqual(["f1", "f2"]);
+  });
+
+  it.each([["dali", "0-10v", "DALI"], ["0-10v", "dali", "0-10V Dimming"]])(
+    "keeps a generic sensor from bridging %s and %s across two circuits", (first, second, label) => {
+      const model = keypadPlan("Scene keypad", "", "low_voltage", true);
+      for (const id of ["sw", "f1", "f2"]) {
+        const part = model.elements[id];
+        if (part?.kind !== "part") throw Error(id);
+        model.elements[id] = { ...part, values: { ...part.values,
+          "electrical.control_type": id === "sw" ? "low_voltage" : id === "f1" ? first : second,
+          "electrical.control_signal": "Studio occupancy" } };
+      }
+      const split = lightingZones(model.elements).filter(z => z.leg === "21a");
+      expect(split).toHaveLength(2);
+      expect(split.find(z => z.controllers.length)?.loads.map(p => p.id)).toEqual(["f1"]);
+      const other = model.elements.f2;
+      if (other?.kind !== "part") throw Error("missing f2");
+      const elements = { ...model.elements, f2: { ...other, values: { ...other.values, "electrical.control_type": first } } };
+      expect(lightingZones(elements).filter(z => z.leg === "21a")).toHaveLength(1);
+      const form = evaluateFormSchedule({ ...model, elements }, { kind: "lighting_controls", template: builtinFormTemplate("lighting_controls") });
+      expect(form.grid.rows.find(r => r[0] === "21A")?.[4]).toBe(label);
+      const diagram = lightingControlsDiagramGraph(elements, diagramHintsSchema.parse({}));
+      const zone = diagram.roots.flatMap(r => r.children).find(z => z.id === "zone:21a");
+      expect(zone?.lines[1]?.text).toBe(first === "dali" ? "DALI" : "0-10V DIM");
+    });
+
+  it("keeps the printed zone header above the divider when a label wraps", () => {
+    const model = keypadPlan();
+    const elements = { ...model.elements };
+    const leg = "north reception and support rooms floor two controls";
+    for (const id of ["sw", "f1", "f2"]) {
+      const part = elements[id];
+      if (part?.kind !== "part") throw Error(id);
+      elements[id] = { ...part, values: { ...part.values, "electrical.switch_leg": leg } };
+    }
+    const hints = diagramHintsSchema.parse({});
+    const graph = lightingControlsDiagramGraph(elements, hints);
+    const drawing = layoutLightingControlsDiagram({ elements, graph, hints, roots: graph.roots });
+    const zone = drawing.items.filter(item => item.nodeId === `zone:${leg}`);
+    const label = zone.find(item => item.shape === "text" && item.lines[0]?.text === `ZONE ${leg.toUpperCase()}`);
+    const divider = zone.find(item => item.shape === "line" && item.points[0].y === item.points[1].y);
+    if (label?.shape !== "text" || divider?.shape !== "line") throw Error("missing header");
+    expect(label.at.y - oneLineTextHeight(label.lines, label.widthMm, ONE_LINE_TEXT_MM)).toBeGreaterThan(divider.points[0].y);
+  });
+
+  it.each(["shared", "dedicated", "unwired"] as const)("reflects each physical branch and separates controller power (%s)", mode => {
+    const model = keypadPlan("Scene keypad", "", "low_voltage", true);
+    const elements = { ...model.elements };
+    for (const id of ["sw", "f1", "f2"]) {
+      const part = elements[id];
+      if (part?.kind !== "part") throw Error(id);
+      elements[id] = { ...part,
+        ...(mode === "unwired" && id === "f2" ? { served: {} } : {}),
+        values: { ...part.values, ...(mode !== "shared" && id === "f1" ? { "electrical.switch_leg": "other" } : {}),
+          "electrical.control_signal": "Studio occupancy" } };
+    }
+    if (mode === "unwired") delete elements.other;
+    const hints = diagramHintsSchema.parse({});
+    const graph = lightingControlsDiagramGraph(elements, hints);
+    const drawing = layoutLightingControlsDiagram({ elements, graph, hints, roots: graph.roots });
+    const lines = drawing.items.flatMap(item => item.nodeId === "zone:21a" && item.shape === "text" ? item.lines.map(line => line.text) : []);
+    const taps = drawing.items.flatMap(item => item.nodeId === "zone:21a" && item.shape === "line" && item.points[1].y === drawing.entries!.panel!.y
+      ? [item.points[0].x] : []);
+    expect(new Set(taps).size).toBe(mode === "shared" ? 2 : mode === "dedicated" ? 1 : 0);
+    const schedule = evaluateFormSchedule({ ...model, elements }, { kind: "lighting_controls", template: builtinFormTemplate("lighting_controls") });
+    const row = schedule.grid.rows.find(r => r[0] === "21A");
+    const feeds = mode === "shared" ? "H1-1, H1-3" : mode === "dedicated" ? "H1-3" : "";
+    expect(lines).toContain(feeds || "CKT TBD");
+    expect(row?.[5]).toBe(feeds || "—");
+    if (mode !== "shared") {
+      expect(lines).toContain("CTRL POWER: H1-1");
+      expect(row?.[2]).toContain("Power: H1-1");
+    }
+  });
 
   it("draws solid power to wall keypads and separate low-voltage legs to each zone", () => {
     const m = keypadPlan();
@@ -553,6 +675,68 @@ describe("power and switched lighting on the same plan", () => {
     const zones = diagram.roots.flatMap(r => r.children);
     expect(zones.find(z => z.service === "emergency")?.lines).toContainEqual({ text: "LOAD: f2" });
     expect(zones.find(z => z.elementId === "sw")?.lines).toContainEqual({ text: "LOAD: f1" });
+  });
+
+  it("draws a solid emergency feed even when the fixture retains a wireless control protocol", () => {
+    const m = keypadPlan();
+    const part = m.elements.f2;
+    if (part?.kind !== "part") throw new Error("missing fixture");
+    m.elements.f2 = { ...part, values: { ...part.values, "electrical.control_emergency_mode": "unswitched", "electrical.control_type": "wireless" } };
+    const hints = diagramHintsSchema.parse({});
+    const graph = lightingControlsDiagramGraph(m.elements, hints);
+    const drawing = layoutLightingControlsDiagram({ elements: m.elements, graph, hints, roots: graph.roots });
+    const emergency = graph.roots.flatMap(root => root.children).find(zone => zone.service === "emergency");
+    if (!emergency) throw new Error("missing emergency feed");
+    const drops = drawing.items.flatMap(item => item.shape === "line" && item.nodeId === emergency.id ? [item] : []);
+    expect(drops.length).toBeGreaterThan(0);
+    expect(drops.some(drop => drop.dashed)).toBe(false);
+    expect(drawing.items.some(item => item.shape === "line" && item.nodeId !== emergency.id && item.dashed)).toBe(true);
+    expect(emergency.lines).toContainEqual({ text: "CONSTANT HOT" });
+    const legend = drawing.items.flatMap(item => item.shape === "text" && item.nodeId === "legend" ? item.lines.map(line => line.text) : []).join(" ");
+    expect(legend).toContain("CONSTANT HOT");
+    expect(legend).toContain("LOW-VOLT CAT5 / 24V");
+    expect(legend).not.toContain("RF WIRELESS LINK");
+  });
+
+  it("does not label a normal zone as constant hot when its controller is absent", () => {
+    const m = keypadPlan();
+    const hints = diagramHintsSchema.parse({ excludeEquipmentIds: ["sw", "sw2"] });
+    const graph = lightingControlsDiagramGraph(m.elements, hints);
+    const drawing = layoutLightingControlsDiagram({ elements: m.elements, graph, hints, roots: graph.roots });
+    const text = drawing.items.flatMap(item => item.shape === "text" ? item.lines.map(line => line.text) : []);
+    expect(text).toContain("NO CONTROLLER");
+    expect(text.join(" ")).not.toMatch(/CONSTANT HOT|UNSWITCHED/);
+    expect(graph.roots[0]?.children[0]?.lines).toContainEqual({ text: "CTRL: NONE ASSIGNED" });
+  });
+
+  it("keeps emergency feeds on their actual panels and leaves a missing feed open", () => {
+    const b = new Building();
+    for (const i of [1, 2, 3]) {
+      b.place(`lamp${i}`, "light", { voltage: 120, load_va: 40 }, `E${i}`, { x: i * 2000, y: 2000 });
+      if (i === 3) continue;
+      b.place(`p${i}`, "panel208", { panel_name: `P${i}` }, `P${i}`, { x: i * 2000, y: 0 });
+      b.ok({ type: "create_service_link", linkId: `feed${i}`, sourceId: `p${i}`, positions: [1], members: [{ elementId: `lamp${i}` }] });
+    }
+    const elements = { ...b.head.elements };
+    for (const id of ["lamp1", "lamp2", "lamp3"]) {
+      const light = elements[id];
+      if (light?.kind !== "part") throw new Error(id);
+      elements[id] = { ...light, values: { ...light.values, emergency_mode: "unswitched", control_type: "wireless" } };
+    }
+    const hints = diagramHintsSchema.parse({});
+    const graph = lightingControlsDiagramGraph(elements, hints);
+    const drawing = layoutLightingControlsDiagram({ elements, graph, hints, roots: graph.roots });
+    for (const i of [1, 2]) {
+      const panel = graph.roots.find(node => node.id === `p${i}`);
+      expect(panel?.children.map(node => node.elementId)).toEqual([`lamp${i}`]);
+    }
+    const detached = graph.roots.find(node => node.elementId === "lamp3");
+    if (!detached) throw new Error("Missing unconnected lamp");
+    const items = drawing.items.filter(item => item.nodeId === detached.id);
+    expect(items.flatMap(item => item.shape === "text" ? item.lines.map(line => line.text) : [])).toContain("SOURCE TBD");
+    expect(drawing.items.some(item => item.shape === "line" && item.dashed)).toBe(false);
+    const schedule = evaluateFormSchedule({ ...b.head, elements }, { kind: "lighting_controls", template: builtinFormTemplate("lighting_controls") });
+    expect(schedule.grid.rows.map(row => row[4])).toEqual(["Constant Hot", "Constant Hot", "Constant Hot"]);
   });
 
   it("counts custom controls as controllers in both lighting forms and diagrams", () => {
@@ -953,3 +1137,19 @@ describe("explicit feeder paths", () => {
     }
   });
 });
+
+it("keeps home runs on different panels separate when group names contain colons", () => withUpgradePolicy(() => true, () => {
+  const b = new Building();
+  b.place("panel", "panel208", { panel_name: "P1" }, "P1", { x: -4000, y: 0 });
+  b.place("panel:east", "panel208", { panel_name: "P2" }, "P2", { x: 4000, y: 0 });
+  for (const [sourceId, position, x] of [["panel", 1, -2000], ["panel", 3, -1000], ["panel:east", 5, 2000]] as const) {
+    const id = `r${position}`;
+    b.place(id, "receptacle", { voltage: 120, load_va: 180 }, id, { x, y: 0 });
+    b.ok({ type: "create_service_link", linkId: `c${position}`, sourceId, positions: [position], members: [{ elementId: id }] });
+  }
+  plan(b, { style: "arcs", hints: { c1: { mwbcGroup: "east:lights" }, c3: { mwbcGroup: "east:lights" }, c5: { mwbcGroup: "lights" } } });
+  const runs = deriveCircuitGraphics(b.head, view(b.head), shownParts(b.head), SCALE);
+  expect(runs.find(g => g.linkId === "c1")?.homeRun).toMatchObject({ label: "P1-1,3", arrows: 2, mwbcHots: 2 });
+  expect(runs.find(g => g.linkId === "c3")?.homeRun).toBeNull();
+  expect(runs.find(g => g.linkId === "c5")?.homeRun?.label).toBe("P2-5");
+}));

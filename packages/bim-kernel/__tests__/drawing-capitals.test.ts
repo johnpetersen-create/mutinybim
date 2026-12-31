@@ -252,6 +252,25 @@ describe("capitals on drawings", () => {
     expect(mask).toBeGreaterThan(textWidth("regular", "WARM WATER MAIN", 2.5 / 0.72));
   });
 
+  // Standard Helvetica glyph advances in thousandths of an em. A 4.2 mm
+  // capital height gives a 5.83 mm em and 0.924 mm mask padding on each side.
+  it.each([
+    { label: "D", units: 722 },
+    { label: "wmw", units: 722 + 833 + 722 },
+    { label: "DwmW", units: 722 + 722 + 833 + 944 },
+  ])("measures the mask of $label as drawn when automatic capitals are off", ({ label, units }) => {
+    for (const anchor of ["start", "middle", "end"] as const) {
+      const scene = { ...sceneOf(label, { anchor, size: 4.2, mask: true }), printCapitals: false };
+      const svg = withDrawingCapitals(true, () => sceneToSvg(scene));
+      expect(words(svg)).toEqual([label]);
+      const box = /<rect x="([\d.]+)" [^>]*width="([\d.]+)"[^>]*fill="#fff" stroke="none"/.exec(svg);
+      const advance = 5.83 * units / 1000;
+      const offset = anchor === "start" ? 0 : anchor === "middle" ? advance / 2 : advance;
+      expect(Number(box?.[2])).toBeCloseTo(advance + 2 * 0.924, 1);
+      expect(Number(box?.[1])).toBeCloseTo(100 - offset - 0.924, 1);
+    }
+  });
+
   it("gives the print hash of what prints, so case alone is no revision", () => {
     expect(printSceneHash(sceneOf("Supply air"))).toBe(printSceneHash(sceneOf("SUPPLY AIR")));
     expect(printSceneHash(sceneOf("Supply air"))).not.toBe(printSceneHash(sceneOf("RETURN AIR")));
