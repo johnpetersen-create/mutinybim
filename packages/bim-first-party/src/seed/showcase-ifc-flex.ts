@@ -240,7 +240,7 @@ export function showcaseIfcFlexSheet(model: ModelState): Command[] {
         { runs: [{ text: "Run ifc-flex to read both with ifc.flex(ctx, id): its GlobalId, size, length along the curve, every point of its centreline and what each end joins." }] },
       ],
     },
-    { type: "place_viewport", viewportId: "vp-m720-ifc-flex-plan", sheetId: SHEET, viewId: PLAN, center: { x: 220, y: 183 }, scale: 25, title: "none" },
-    { type: "place_viewport", viewportId: "vp-m720-ifc-flex-elev", sheetId: SHEET, viewId: ELEVATION, center: { x: 208, y: 108 }, scale: 25, title: "none" },
+    { type: "place_viewport", viewportId: "vp-m720-ifc-flex-plan", sheetId: SHEET, viewId: PLAN, center: { x: 172, y: 183 }, scale: 25, title: "none" },
+    { type: "place_viewport", viewportId: "vp-m720-ifc-flex-elev", sheetId: SHEET, viewId: ELEVATION, center: { x: 160, y: 108 }, scale: 25, title: "none" },
   ];
 }
