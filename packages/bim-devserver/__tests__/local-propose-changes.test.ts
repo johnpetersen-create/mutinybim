@@ -705,6 +705,8 @@ describe('Propose changes in the local demo', () => {
     return t.product('Level 1', entity, name, [i * 4000, 14_000, 2800], t.body([t.extrude(t.circle(radius), 3000, t.axis3([0, 0, 0], [1 / n, 0, rise / n], [0, 1, 0]))]), type);
   }
 
+  const TILTS = [0.15, 0.16, 0.17, 0.18, 0.19, 0.2];
+
   /** Six conduits that each rise at an angle the model refuses on landing, optionally with four walls and a level duct that convert. */
   function refusedConduits(withConvertibleItems = false): typeof IFC {
     const t = IfcText.start('mm');
@@ -713,7 +715,7 @@ describe('Propose changes in the local demo', () => {
       for (let i = 0; i < 4; i++) t.wall('Level 1', `Wall ${i + 1}`, [0, i * 2000], 6000, 200, 3000);
       t.assign(t.system('Supply Air 1', 'AIRCONDITIONING'), [roundRun(t, 'IFCDUCTSEGMENT', '.RIGIDSEGMENT.', 'Duct', 6, 0, 100)]);
     }
-    const conduits = [0.15, 0.16, 0.17, 0.18, 0.19, 0.2].map((rise, i) => roundRun(t, 'IFCCABLECARRIERSEGMENT', '.CONDUITSEGMENT.', `Conduit ${i}`, i, rise, 11.7));
+    const conduits = TILTS.map((rise, i) => roundRun(t, 'IFCCABLECARRIERSEGMENT', '.CONDUITSEGMENT.', `Conduit ${i}`, i, rise, 11.7));
     // A round shape says nothing of a trade size, so the file states it. Without one they would stay linked before landing.
     const size = [t.add('IFCPROPERTYSINGLEVALUE', "'diameter',$,IFCPOSITIVELENGTHMEASURE(19.05),$"), t.add('IFCPROPERTYSINGLEVALUE', "'conduitType',$,IFCLABEL('emt'),$")];
     const stated = t.add('IFCPROPERTYSET', `${t.guid()},$,'MutinyBIM_Run',$,(${size.map((id) => `#${id}`).join(',')})`);
@@ -724,12 +726,20 @@ describe('Propose changes in the local demo', () => {
   /** Why each of the six stayed linked: the model's own refusal, on landing. */
   const REFUSED = expect.stringMatching(/^6 converted items didn't fit the model and stay on the linked model \(.*isn't level .*, straight up and down, or at a .* slope/);
 
+  /** Six rigid ducts at the same slopes. */
+  function tiltedDucts(): typeof IFC {
+    const t = IfcText.start('mm');
+    t.storey('Level 1', 0);
+    t.assign(t.system('Supply Air 1', 'AIRCONDITIONING'), TILTS.map((rise, i) => roundRun(t, 'IFCDUCTSEGMENT', '.RIGIDSEGMENT.', `Duct ${i}`, i, rise, 100)));
+    return Buffer.from(t.text());
+  }
+
   /** Four walls, and seven flexible ducts with no axis or ports, the first of them level. */
   function flexibleDucts(): typeof IFC {
     const t = IfcText.start('mm');
     t.storey('Level 1', 0);
     for (let i = 0; i < 4; i++) t.wall('Level 1', `Wall ${i + 1}`, [0, i * 2000], 6000, 200, 3000);
-    t.assign(t.system('Supply Air 1', 'AIRCONDITIONING'), [0, 0.15, 0.16, 0.17, 0.18, 0.19, 0.2].map((rise, i) => roundRun(t, 'IFCDUCTSEGMENT', '.FLEXIBLESEGMENT.', `Duct ${i}`, i, rise, 100)));
+    t.assign(t.system('Supply Air 1', 'AIRCONDITIONING'), [0, ...TILTS].map((rise, i) => roundRun(t, 'IFCDUCTSEGMENT', '.FLEXIBLESEGMENT.', `Duct ${i}`, i, rise, 100)));
     return Buffer.from(t.text());
   }
 
@@ -824,6 +834,37 @@ describe('Propose changes in the local demo', () => {
       expect(actual.report?.classes).toEqual(predicted.report?.classes);
       expect(actual.report?.notes).toContainEqual(REFUSED);
       expect(await s.host.registry.list(projectId)).toContainEqual(expect.objectContaining({ branchId: actual.branchId }));
+    } finally {
+      await s.close();
+    }
+  });
+
+  it('brings in tilted ducts at the slopes the file draws, as the preview said', async () => {
+    const s = await serve(dir, inProcessReader, { chunkSize: 3 });
+    try {
+      const { referenceId } = await link(s, true, undefined, tiltedDucts());
+      await s.linked.linkedModels.update!({ projectId, referenceId, patch: { disciplines: ['mechanical'] } });
+      const agreementVersion = proposeStateSchema.parse((await state(s, referenceId)).body).agreement.version;
+      const asked = proposeStartedSchema.parse((await preview(s, referenceId, { agreementVersion })).body);
+      const predicted = await finished(s, referenceId, asked.runId);
+      expect(predicted).toMatchObject({ status: 'done', branchId: null, report: { converted: 6, stayLinked: 0 } });
+      expect(predicted.report?.classes.flatMap((c) => c.linked)).toEqual([]);
+      expect(await s.host.registry.list(projectId)).toEqual([]);
+
+      const made = proposeStartedSchema.parse((await start(s, referenceId, { agreementVersion, name: 'Ducts' })).body);
+      const actual = await finished(s, referenceId, made.runId);
+      expect(actual).toMatchObject({ status: 'done', branchId: expect.any(String) });
+      const { objectEvidence, firstSave, ...report } = actual.report!;
+      expect(objectEvidence?.rows.map((row) => row.outcome)).toEqual(TILTS.map(() => 'converted'));
+      expect(firstSave?.revision).toBeGreaterThan(0);
+      expect(report).toEqual(predicted.report);
+
+      const branch = (await s.host.registry.list(projectId)).find((b) => b.branchId === actual.branchId);
+      const head = await (await s.host.open(branch!.modelId))!.store.head();
+      const ducts = elementValues(head.elements).flatMap((e) => (e.kind === 'run_segment' ? [e] : []));
+      expect(ducts.map((d) => d.domain)).toEqual(TILTS.map(() => 'duct'));
+      const slopes = ducts.map((d) => Math.abs(d.end.z - d.start.z) / Math.hypot(d.end.x - d.start.x, d.end.y - d.start.y)).sort((a, b) => a - b);
+      TILTS.forEach((rise, i) => expect(slopes[i]).toBeCloseTo(rise, 5));
     } finally {
       await s.close();
     }
