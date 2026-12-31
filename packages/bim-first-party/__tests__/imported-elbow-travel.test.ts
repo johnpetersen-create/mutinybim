@@ -92,13 +92,14 @@ describe.each<[string, (p: ImportProduct) => ImportProduct]>([
     const edge = (mm: number, ...how: [RunSize, string, Partial<RunFitting>?]) => [at(mm - 10, ...how), at(mm + 10, ...how)];
     const HERE = ["not-checked", "clear"];
     expect(edge(80 + 400, round(400), "runs")).toEqual(HERE);
-    expect(edge(80 + 400 + 50, round(400), "runs", { insulation: { kind: "wrap", thicknessMm: 50 } as RunFitting["insulation"] })).toEqual(HERE);
     // Its bend radius isn't known, so a loose end counts as far away as the widest usual bend. One joined to a run that has gone, or to a part, has no leg there either.
     for (const links of ["nothing", "gone", door.id]) expect(edge(80 + 4_000, round(400), links)).toEqual(HERE);
     expect(edge(80 + 2_000, pipe(200), "nothing", { domain: "pipe" })).toEqual(HERE);
     expect(edge(80 + 2_000, conduit(200), "nothing", { domain: "conduit" })).toEqual(HERE);
     // Joined, the inside of a wide bend is all its runs leave.
     expect(edge(80 + 600, pipe(200), "runs", { domain: "pipe" })).toEqual(HERE);
+    // Insulation adds its own thickness, once.
+    expect(edge(80 + 600 + 50, pipe(200), "runs", { domain: "pipe", insulation: { kind: "wrap", thicknessMm: 50 } as RunFitting["insulation"] })).toEqual(HERE);
     expect(edge(80 + 600, conduit(200), "runs", { domain: "conduit" })).toEqual(HERE);
     // A size or insulation that can't be right says nothing about its reach.
     for (const diameter of [0, -200, NaN]) for (const mm of [470, 60_000]) expect(at(mm, round(diameter), "runs")).toBe("not-checked");
